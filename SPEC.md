@@ -3807,7 +3807,8 @@ never another `Db`'s, of the same file or of another.
   empties. A refresh in place (ROADMAP 6.6.13) would refresh the documents with the engine's
   `ReadOnlyDatabase::refresh` (ADR-0060), which keeps the segments that did not change, and with them their entries,
   when it finds nothing new and when it takes what is new incrementally (new WAL records, or a later commit, of
-  which it opens only the new segments). When it reloads in full it opens every segment again, as today's refresh
+  which it opens only the segments whose manifest entry changed: the new ones, and those whose tombstones did).
+  When it reloads in full it opens every segment again, as today's refresh
   does (ADR-0060 item 4): after a commit that flushed records the reader had replayed from the WAL, a dropped
   collection, a changed schema, or another history at the path. So 6.6.13 would end the emptying at the refreshes
   between such commits, not the one at each flush commit that a reader following the WAL meets (keeping the
