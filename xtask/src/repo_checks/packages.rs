@@ -3,13 +3,15 @@
 //!
 //! - **No run-time read outside the crate.** `cargo test` runs a crate's tests with the crate directory as the working
 //!   directory, and `env!("CARGO_MANIFEST_DIR")` is that directory, so a test reaches outside it only through a path
-//!   that climbs: a `..` component in a literal of the statement that names `CARGO_MANIFEST_DIR` (`.join("../x")`,
-//!   `concat!(env!(..), "/../x")`, `format!("{}/../x", env!(..))`), a `.parent(` or `.ancestors(` call in the
-//!   statement that names `CARGO_MANIFEST_DIR` or `current_dir(` (`Path::new(env!(..)).parent()`,
-//!   `std::env::current_dir()?.ancestors()`), or a literal starting with `../` handed to `Path::new`,
-//!   `PathBuf::from`, `File::open`, `File::create` or any `fs::` call. All three are refused in every source file of
-//!   a published crate ([`published_crates`]). A `../` or a `.parent(` elsewhere (a message, a comment, a statement
-//!   that starts from another path) is not a read.
+//!   that climbs: a `..` component in a literal of the statement that names `CARGO_MANIFEST_DIR` or `current_dir(`
+//!   (`.join("../x")`, `concat!(env!(..), "/../x")`, `format!("{}/../x", env!(..))`,
+//!   `current_dir()?.join("../x")`), a `.parent(` or `.ancestors(` call in such a statement
+//!   (`Path::new(env!(..)).parent()`, `std::env::current_dir()?.ancestors()`), or a literal starting with `../`
+//!   handed to `Path::new`, `PathBuf::from`, `File::open`, `File::create` or any `fs::` call. All three are refused
+//!   in every source file of a published crate ([`published_crates`]). A `../` or a `.parent(` elsewhere (a message,
+//!   a comment, a statement that starts from another path) is not a read. The rule is per statement and conservative
+//!   within it: a `.parent(` on a descendant of the root in the same statement
+//!   (`Path::new(env!(..)).join("tests/x").parent()`) is refused too; put it in a statement of its own.
 //! - **No dev-dependency that is never published.** `cargo package` strips path-only dev-dependencies, so a test that
 //!   needs one does not build from the package. A published crate's `[dev-dependencies]` may name no workspace member
 //!   whose own manifest writes `publish = false` (`x.workspace = true` is resolved through the root
@@ -207,17 +209,7 @@ pub(super) fn runtime_reads_outside(file: &Path, text: &str) -> Vec<String> {
             continue;
         }
         let statement = statement_around(text, at);
-        for (_, literal) in literals(statement) {
-            if climbs(literal) {
-                found.push(format!(
-                    "{}:{}: `CARGO_MANIFEST_DIR` with \"{literal}\", a path that climbs out of the crate directory, \
-                     which `cargo package` does not ship",
-                    file.display(),
-                    line_of(at)
-                ));
-            }
-        }
-        found.extend(climbing_calls(
+        found.extend(climbs_from(
             file,
             line_of(at),
             "CARGO_MANIFEST_DIR",
@@ -230,12 +222,7 @@ pub(super) fn runtime_reads_outside(file: &Path, text: &str) -> Vec<String> {
             continue;
         }
         let statement = statement_around(text, at);
-        found.extend(climbing_calls(
-            file,
-            line_of(at),
-            "current_dir()",
-            statement,
-        ));
+        found.extend(climbs_from(file, line_of(at), "current_dir()", statement));
     }
     for (at, literal) in literals(text) {
         if !(literal.starts_with("../") || literal.starts_with("..\\") || literal == "..")
@@ -255,21 +242,36 @@ pub(super) fn runtime_reads_outside(file: &Path, text: &str) -> Vec<String> {
     found
 }
 
-/// The messages for each of [`CLIMB_CALLS`] in `statement` (its string literals dropped), a statement at `line` of
-/// `file` that starts from `root` (`CARGO_MANIFEST_DIR` or `current_dir()`), the crate directory.
-fn climbing_calls(file: &Path, line: usize, root: &str, statement: &str) -> Vec<String> {
-    let code = code_of(statement);
-    CLIMB_CALLS
-        .iter()
-        .filter(|call| code.contains(*call))
-        .map(|call| {
+/// The messages for every climb in `statement`, a statement at `line` of `file` that starts from `root`
+/// (`CARGO_MANIFEST_DIR` or `current_dir()`), the crate directory: each string literal with a `..` component
+/// ([`climbs`]), then each of [`CLIMB_CALLS`] in the statement's code (its string literals dropped). The two roots
+/// are the same directory under `cargo test`, so both forms are refused on either.
+fn climbs_from(file: &Path, line: usize, root: &str, statement: &str) -> Vec<String> {
+    let mut found: Vec<String> = literals(statement)
+        .into_iter()
+        .filter(|(_, literal)| climbs(literal))
+        .map(|(_, literal)| {
             format!(
-                "{}:{line}: `{root}` with `{call}`, a call that climbs out of the crate directory, which \
+                "{}:{line}: `{root}` with \"{literal}\", a path that climbs out of the crate directory, which \
                  `cargo package` does not ship",
                 file.display()
             )
         })
-        .collect()
+        .collect();
+    let code = code_of(statement);
+    found.extend(
+        CLIMB_CALLS
+            .iter()
+            .filter(|call| code.contains(*call))
+            .map(|call| {
+                format!(
+                    "{}:{line}: `{root}` with `{call}`, a call that climbs out of the crate directory, which \
+                     `cargo package` does not ship",
+                    file.display()
+                )
+            }),
+    );
+    found
 }
 
 /// The directory (relative to the root) of the workspace member a dependency entry names: `path` of the entry
@@ -378,6 +380,9 @@ fn each_refused_spelling_of_a_climbing_read_is_classified() {
         r#"let dir = std::env::current_dir()?.parent().unwrap().join("tests/fixtures/x");"#,
         r"let dir = env::current_dir().unwrap().ancestors().nth(2).unwrap().to_path_buf();",
         "let dir = current_dir()\n    .unwrap()\n    .parent()\n    .unwrap()\n    .to_path_buf();",
+        // A `..` literal on the working directory, as on `CARGO_MANIFEST_DIR`.
+        r#"let dir = std::env::current_dir().unwrap().join("../../tests/fixtures/x");"#,
+        "let dir = env::current_dir()\n    .unwrap()\n    .join(\"../x\");",
     ] {
         let found = check(text);
         assert_eq!(found.len(), 1, "{text}: {found:?}");
