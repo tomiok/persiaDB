@@ -82,10 +82,14 @@
 //!    contribution descending, then most recently written first, which here is recency (no merge moves a document:
 //!    [`database`]; the model counts the writes, [`Model::written`], and reads no location of the engine's). The
 //!    response's `fallback` is `static_rank` when the weight is above 0 and `recency` otherwise. Each relaxed hit's
-//!    explanation is a `relaxed` node of its step around that tree. [`l5_ranks_by_static_rank_then_recency_by_hand`]
-//!    pins one order by hand for every type, `fn` and a weight of 0, and [`static_rank_edges_by_hand`] a missing
-//!    value, a `-0.0` and a saturated contribution, which the checks count when they compare one
-//!    ([`cover_rank_edges`]).
+//!    explanation is a `relaxed` node of its step around that tree. Four tests by hand run fixed cases through
+//!    these same checks and assert what SPEC gives, on every run: [`l5_ranks_by_static_rank_then_recency_by_hand`]
+//!    one order for every type, `fn` and a weight of 0; [`a_weight_of_0_is_no_static_rank_by_hand`] a weight of 0 in
+//!    a query's hit and in an L5 hit, over documents that hold each type's extremes; [`static_rank_edges_by_hand`]
+//!    a missing value, a `-0.0` and a contribution past `f64::MAX` on an `f64` field; and
+//!    [`static_rank_extremes_by_hand`] each type's extremes under both `fn`s, at the largest weight and under
+//!    `linear` at 1 too, each value and contribution worked out by hand. The checks count the edges they compare
+//!    ([`cover_rank_edges`], [`Reference::cover_fallback`]), and those tests assert the counts of their own cases.
 //!
 //! Queries hold `prefix` and `fuzzy` leaves of few expansions (SPEC §7.1: the terms of highest collection `df`, ties
 //! by bytes, one shared `idf`, a `fuzzy` term's edit-distance weight), checked by invariants 1–4 like any leaf. The
@@ -93,16 +97,27 @@
 //! steps the reference cascade builds, so the property does not pass vacuously. The rarest kinds of step are built
 //! on purpose in every case, not left to the seed (ROADMAP 8.1.27): one synonym writing of each shape ([`synonyms`]),
 //! compiled alone and once searched ([`shaped_text`]); texts built from the live documents ([`built_texts`]); and each
-//! `fuzzy` step that finds a hit, searched again at the bound where its expansions are cut. So the coverage asserts
-//! hold on any `PROPTEST_RNG_SEED`. The static rank's rarest draws are the exception (a weight of 0, a `-0.0`, a
-//! saturated contribution: a case's static rank is one draw, which no text can build): they are asserted on the
-//! suite's own seed only, and written by hand for any seed (invariant 7). A saturated contribution in a query's hit
-//! is met there by a match-all query that [`check`] builds after the last operation of each case with a static rank.
+//! `fuzzy` step that finds a hit, searched again at the bound where its expansions are cut. So their coverage asserts
+//! hold on any `PROPTEST_RNG_SEED`.
 //!
-//! The coverage asserts run only where `PROPTEST_CASES` is unset (the suite's own 48 cases, or 512 with `slow`): a
-//! run that sets it (the nightly job does, `just test-slow`) compares every case it draws and asserts no coverage,
-//! and a run that sets `PROPTEST_RNG_SEED` skips the asserts of the suite's seed. The two tests by hand assert the
-//! edges they count on every run.
+//! A case's static rank is one draw, which no text can build, so its keys are counted over draws. The common ones (a
+//! collection with a static rank and without, each type and `fn`, L5 ordered by recency and by the static rank, an
+//! older document above a more recent one, equal static ranks, a missing value) are each met by several of a run's
+//! cases (the least common, equal static ranks above 0 at L5, by one case in ten or more on the seeds measured), and
+//! are asserted over the random cases with the steps'. The rare ones (a weight of 0, a `-0.0`, a saturated
+//! contribution: a few cases of a run, or none) are asserted over no random case: the tests by hand of invariant 7
+//! are their coverage, as fixed cases, and [`collection_searches_match_the_reference`] only prints which of them
+//! its cases did not reach ([`RARE_RANK_EDGES`]). The tests by hand assert the common ones of their own cases too.
+//!
+//! After the last operation of a case with a static rank, [`check`] also compares a query that matches every live
+//! document: one that holds no title or body word is found by no word, so no other query is sure to score it and
+//! have its `with_static_rank` node compared. It is one more comparison of each such case, on every seed, and no
+//! coverage assert counts on it.
+//!
+//! The coverage asserts over the random cases run only where `PROPTEST_CASES` is unset (the suite's own 48 cases, or
+//! 512 with `slow`): a run that sets it (the nightly job does, `just test-slow`) compares every case it draws and
+//! asserts no coverage of them. The tests by hand draw nothing: they compare and assert the same on every run,
+//! whatever `PROPTEST_CASES`, `PROPTEST_RNG_SEED` and the features are.
 
 #![allow(
     clippy::unwrap_used,
@@ -1711,12 +1726,20 @@ fn check_query_score(tree: &Explanation, want: Scored) -> Result<(), TestCaseErr
 /// Coverage of the static rank's edges (invariant 7), for an explained hit whose node (`node`: a query hit's
 /// `with_static_rank`, or L5's `static_rank`) was just compared with the reference, bit for bit: a document without
 /// a value, a contribution saturated at `f64::MAX` (SPEC §7.2), and an `f64` value written as `-0.0`, which is
-/// stored and read as `0.0` (SPEC §6.4.1). Only with a static rank of weight above 0, which is what has such a node
-/// or reads a value.
+/// stored and read as `0.0` (SPEC §6.4.1). Those only with a static rank of weight above 0, which is what has such a
+/// node or reads a value. With one of weight 0, the hit of a query that was just found to have no `with_static_rank`
+/// node ([`check_static_rank`]) is counted as [`WEIGHT_0_QUERY`]; L5's node at weight 0 is counted where its value is
+/// compared ([`check_relaxed`]).
 fn cover_rank_edges(rank: Option<Rank>, drawn: Option<Drawn>, node: &str) {
-    let Some(rank) = rank.filter(|r| r.weight > 0.0) else {
+    let Some(rank) = rank else {
         return;
     };
+    if rank.weight <= 0.0 {
+        if node == QUERY_NODE {
+            cover(WEIGHT_0_QUERY.to_owned());
+        }
+        return;
+    }
     let (contribution, value) = rank.contribution(drawn);
     if value.is_none() {
         cover(format!("{node} without a value"));
@@ -1736,6 +1759,42 @@ fn cover_rank_edges(rank: Option<Rank>, drawn: Option<Drawn>, node: &str) {
 const QUERY_NODE: &str = "static rank";
 /// What [`cover_rank_edges`] counts an L5 hit's `static_rank` node under.
 const L5_NODE: &str = "fallback static rank";
+/// What [`cover_rank_edges`] counts a query's hit under in a collection whose static rank has weight 0: it has no
+/// `with_static_rank` node, and scores its query's score alone (SPEC §7.2, §7.7).
+const WEIGHT_0_QUERY: &str = "query hit without a static rank node at weight 0";
+
+/// The static rank's rare edges (invariant 7), as the checks count them: a weight of 0 (one case with a static rank
+/// in seven), and a saturated contribution and a `-0.0` (an `f64` field, and one document in twenty-five). A run's
+/// random cases may draw none of one, so no assert counts on them there: the tests by hand run each as a fixed case
+/// through the same checks and assert its count, on every run ([`a_weight_of_0_is_no_static_rank_by_hand`],
+/// [`static_rank_edges_by_hand`], [`static_rank_extremes_by_hand`]).
+const RARE_RANK_EDGES: [&str; 7] = [
+    "fallback hit by recency at weight 0",
+    "fallback value not stated at weight 0",
+    WEIGHT_0_QUERY,
+    "static rank of -0.0 read as 0.0",
+    "static rank saturated",
+    "fallback static rank saturated",
+    "fallback static rank of -0.0 read as 0.0",
+];
+
+/// The count of each coverage key so far on this thread ([`COVERAGE`]).
+fn coverage() -> BTreeMap<String, usize> {
+    COVERAGE.with_borrow(Clone::clone)
+}
+
+/// Asserts that the checks counted each of `keys` since `before` was read ([`coverage`]): a test by hand's own cases
+/// reached it, whatever another test counted on the same thread before.
+fn assert_covered_since(before: &BTreeMap<String, usize>, keys: &[&str]) {
+    let now = coverage();
+    let count = |map: &BTreeMap<String, usize>, key: &str| map.get(key).copied().unwrap_or(0);
+    for &key in keys {
+        assert!(
+            count(&now, key) > count(before, key),
+            "no {key} in this test's cases: {now:#?}"
+        );
+    }
+}
 
 /// Invariants 1 to 7 after an operation; `last` after the case's last one, which also searches the texts built from the
 /// live documents ([`built_texts`]) and, in a case with a static rank, a query that matches every one of them.
@@ -1778,10 +1837,11 @@ fn check(
             .map(|scored| Scored::of_query(scored, contribution))
     };
     // After the last operation of a case with a static rank, also a query that matches every live document
-    // (invariant 7), checked as the case's own are. A document that drew an edge of the rank field and holds no
-    // title or body word is found by no word, so no other query is sure to score it, and L5 would be the one step
-    // that states its edge. The query is built, not drawn, and comes after the case's own, so the cases of a seed
-    // and the turns of their queries stay the same.
+    // (invariant 7), checked as the case's own are. A document that holds no title or body word is found by no
+    // word, so no other query is sure to score it, and L5 would be the one step that compares its static rank. No
+    // coverage assert counts on this query: it is here for the comparison, of every live document's
+    // `with_static_rank` node in each such case. It is built, not drawn, and comes after the case's own, so the cases
+    // of a seed and the turns of their queries stay the same.
     let match_all = (last && case.rank.is_some()).then_some((RefQuery::All, None));
     for (i, (q, filter)) in case.queries.iter().chain(&match_all).enumerate() {
         // A case's filter joins its query at a root of its own (SPEC §7.1): the query beside it as the `must`, or as a
@@ -2518,6 +2578,8 @@ fn collection_searches_match_the_reference() {
             "corrected",
             "fallback hit",
             // Invariant 7 (ROADMAP 10.1.65): collections with a static rank and without one, and L5 ordered by each.
+            // Draws, not built on purpose, but ones several cases of any run make (the file's header), so they are
+            // asserted here as the steps are; the tests by hand assert them of their own cases too.
             "no static rank",
             "static rank on I64",
             "static rank on F64",
@@ -2535,33 +2597,18 @@ fn collection_searches_match_the_reference() {
         ] {
             assert!(coverage.get(key).is_some_and(|&n| n > 0), "no {key} step");
         }
-        // The static rank's rarer draws (invariant 7): a weight of 0 (one ranked case in seven), a saturated
-        // contribution and a `-0.0` (an `f64` field, and one document in twenty-five). A seed may draw none of one
-        // in 48 cases, so they are asserted on the suite's own seed, where the cases are the same on every run and
-        // a change of the draws that loses one fails here (as this whole block, only where `PROPTEST_CASES` is
-        // unset: the nightly job sets it, and asserts no coverage). On any seed,
-        // [`l5_ranks_by_static_rank_then_recency_by_hand`] pins a weight of 0 and [`static_rank_edges_by_hand`] the
-        // edges.
-        if std::env::var("PROPTEST_RNG_SEED").is_err() {
-            // A saturated contribution in a query's hit needs the most: an `f64` field, `fn: linear`, a weight of 1
-            // or more, and a document of the largest value that a query matches. In the suite's 48 cases the random
-            // queries and the built texts score none (a document with no title or body word is found by no word);
-            // the match-all query that `check` runs after a ranked case's last operation scores one.
-            // [`static_rank_edges_by_hand`] compares one on every run.
-            for key in [
-                "fallback hit by recency at weight 0",
-                "fallback value not stated at weight 0",
-                "static rank of -0.0 read as 0.0",
-                "static rank saturated",
-                "fallback static rank saturated",
-                "fallback static rank of -0.0 read as 0.0",
-            ] {
-                assert!(
-                    coverage.get(key).is_some_and(|&n| n > 0),
-                    "no {key} on the suite's seed"
-                );
-            }
-        }
+    }
+    // The static rank's rare edges are asserted over no random case ([`RARE_RANK_EDGES`]): a run may draw none of
+    // one, on any seed and at any number of cases, and the tests by hand assert each over fixed cases on every run.
+    // This only says which of them this run's cases did not reach, for whoever changes the draws; it fails nothing.
+    let missed: Vec<&str> = RARE_RANK_EDGES
+        .into_iter()
+        .filter(|&key| coverage.get(key).is_none_or(|&n| n == 0))
+        .collect();
+    if !missed.is_empty() {
+        eprintln!(
+            "rare static rank edges no case of this run drew (the tests by hand assert them): {missed:?}"
+        );
     }
 }
 
@@ -2942,9 +2989,11 @@ fn hit_ids(out: &RelaxedResults) -> Vec<&str> {
 /// and `d4` a negative one, which rank as 0, the memtable's first. With a weight of 0, or without a static rank,
 /// every score is 0 and recency alone orders. Each hit's `static_rank` node states its document's value under a
 /// weight above 0, and none otherwise (SPEC §7.7). Each history is also checked against the reference after every
-/// operation (invariants 1–7).
+/// operation (invariants 1–7), and those checks counted, in these cases alone, each kind of collection and of L5
+/// order the random cases are asserted to draw.
 #[test]
 fn l5_ranks_by_static_rank_then_recency_by_hand() {
+    let before = coverage();
     let doc = |rank: Option<i64>| Values {
         rank: rank.map(Drawn::Small),
         ..titled(&[], &["cat"])
@@ -3031,16 +3080,37 @@ fn l5_ranks_by_static_rank_then_recency_by_hand() {
             assert_eq!(order, Some(FallbackOrder::Recency));
         }
     }
+    assert_covered_since(
+        &before,
+        &[
+            "no static rank",
+            "static rank on I64",
+            "static rank on F64",
+            "static rank on Datetime",
+            "static rank linear: true",
+            "static rank linear: false",
+            "fallback hit by recency",
+            "fallback hit by static rank",
+            "fallback static rank above a more recent document",
+            "fallback equal static ranks by recency",
+            "fallback equal static ranks above 0 by recency",
+            "fallback static rank without a value",
+            "fallback hit by recency at weight 0",
+            "fallback value not stated at weight 0",
+        ],
+    );
 }
 
-/// The static rank's edges by hand (ROADMAP 10.1.65; SPEC §6.2.3, §6.4.1, §7.2), which a seed's random cases may
+/// The static rank's edges by hand (ROADMAP 10.1.65; SPEC §6.2.3, §6.4.1, §7.2), which a run's random cases may
 /// not draw: an `f64` value written as `-0.0` is read as `0.0`, a contribution past `f64::MAX` saturates there, as
 /// the total of a query's hit does, and a document without a value adds nothing. Each is stated by a query hit's
 /// `with_static_rank` node (`cat`, in every document) and by an L5 hit's `static_rank` node (`bee`, in none), and
 /// each history is checked against the reference (invariants 1–7), whose checks count the edges they compared
-/// ([`cover_rank_edges`]): the counts say that those checks reach each edge, on any seed.
+/// ([`cover_rank_edges`]): the counts say that those checks reached each edge in these cases, on every run.
+/// [`static_rank_extremes_by_hand`] does the same for each type's extremes under both `fn`s.
 #[test]
 fn static_rank_edges_by_hand() {
+    let before = coverage();
     let doc = |rank: Option<Drawn>| Values {
         rank,
         ..titled(&[], &["cat"])
@@ -3098,16 +3168,476 @@ fn static_rank_edges_by_hand() {
         // The largest total is `f64::MAX` too: a query's score added to it saturates (SPEC §7.2).
         assert_eq!(out.hits[0].hit.score, f64::MAX, "{text}");
     }
-    let coverage = COVERAGE.with_borrow(Clone::clone);
-    for node in [QUERY_NODE, L5_NODE] {
-        for edge in ["without a value", "saturated", "of -0.0 read as 0.0"] {
-            let key = format!("{node} {edge}");
+    assert_covered_since(&before, &RANK_EDGE_KEYS);
+}
+
+/// What the checks count a missing value, a saturated contribution and a `-0.0` under ([`cover_rank_edges`]), in a
+/// query's hit and in an L5 hit.
+const RANK_EDGE_KEYS: [&str; 6] = [
+    "static rank without a value",
+    "static rank saturated",
+    "static rank of -0.0 read as 0.0",
+    "fallback static rank without a value",
+    "fallback static rank saturated",
+    "fallback static rank of -0.0 read as 0.0",
+];
+
+/// The largest `weight` a static rank may have (SPEC §6.2.3).
+const LARGEST_WEIGHT: f64 = 1000.0;
+
+/// One document of the static rank's extremes by hand ([`rank_extremes`]): the value written to its [`RANK`] field
+/// (`None`: no value), and what SPEC §6.2.3 gives it, each worked out by hand and none read from the engine or from
+/// the reference.
+struct Extreme {
+    written: Option<Value>,
+    /// The float the value reads as: an integer or a datetime's microseconds as the nearest float, a `-0.0` as `0.0`
+    /// (§6.4.1).
+    read: Option<f64>,
+    /// `linear` at the largest weight: `1000 · max(v, 0)`, at most `f64::MAX`.
+    linear: f64,
+    /// `ln(1 + max(v, 0))` to 15 digits, which `log1p` is within a rounding of.
+    ln: f64,
+}
+
+impl Extreme {
+    /// `max(v, 0)`, which both functions see (SPEC §6.2.3): 0 for a negative value and for none.
+    fn clamped(&self) -> f64 {
+        self.read.map_or(0.0, |v| v.max(0.0))
+    }
+
+    /// The contribution SPEC §6.2.3 gives the document: `weight · fn(v)`, a product above `f64::MAX` saturated there.
+    /// `linear` at the largest weight is the table's own number, and at a weight of 1 it is `max(v, 0)` itself;
+    /// `log1p` is the product as a float computes it, which [`Self::ln`] holds to 13 digits.
+    fn contribution(&self, linear: bool, weight: f64) -> f64 {
+        if !linear {
+            let product = weight * self.clamped().ln_1p();
+            let by_hand = weight * self.ln;
             assert!(
-                coverage.get(&key).is_some_and(|&n| n > 0),
-                "no {key}: {coverage:#?}"
+                (product - by_hand).abs() <= 1e-13 * by_hand,
+                "log1p of {:?}: {product} is not {by_hand}",
+                self.read
             );
+            product
+        } else if weight == LARGEST_WEIGHT {
+            self.linear
+        } else {
+            assert!(weight == 1.0, "no number by hand at weight {weight}");
+            self.clamped()
         }
     }
+}
+
+/// The documents `d0` to `d6` of [`static_rank_extremes_by_hand`] and [`a_weight_of_0_is_no_static_rank_by_hand`] for
+/// a [`RANK`] field of `kind`: `d0` to `d5` hold the type's edges as the random cases draw them ([`Drawn::Edge`],
+/// checked against what [`Rank::value`] writes), and `d6` has no value.
+///
+/// Whether a contribution can reach `f64::MAX`, where SPEC §6.2.3 saturates it, with a `weight` of at most 1000:
+/// - `i64`: no. `i64::MAX` is no float, and reads as the nearest, 2⁶³ (as `i64::MAX − 1` does), so `linear` gives at
+///   most 1000 · 2⁶³ = 125 · 2⁶⁶, a float, about 9.2 · 10²¹.
+/// - `datetime`: no. The last one, 253 402 300 799 999 999 µs, is no float either: floats are 32 apart there, and the
+///   nearest is 253 402 300 800 000 000 (the datetime before it reads as the same), so `linear` gives at most about
+///   2.5 · 10²⁰.
+/// - `f64`: yes, under `linear` alone. `f64::MAX` at a weight above 1 is past it, and saturates; at a weight of 1 it
+///   is `f64::MAX` itself. 10³⁰⁰ at the largest weight is about 10³⁰³, below it.
+/// - `log1p` of any of them: no. `ln(1 + f64::MAX)` is about 709.78, so it gives at most about 7.1 · 10⁵.
+///
+/// A negative value contributes 0 under both functions, the type's smallest too, as a 0 and a missing value do
+/// (`max(v, 0)`); its node states the value as it is. An `f64` written as `-0.0` is read as `0.0`.
+fn rank_extremes(kind: RankKind) -> Vec<Extreme> {
+    const TWO_63: f64 = 9_223_372_036_854_775_808.0;
+    const TWO_60: f64 = 1_152_921_504_606_846_976.0;
+    /// The float nearest to the last datetime.
+    const LAST: f64 = 253_402_300_800_000_000.0;
+    let rows: [(Value, f64, f64, f64); 6] = match kind {
+        RankKind::I64 => [
+            // ln(1 + 2⁶³) = 63 ln 2, to 15 digits.
+            (
+                Value::I64(i64::MAX),
+                TWO_63,
+                9_223_372_036_854_775_808_000.0,
+                43.668_272_375_276_6,
+            ),
+            (Value::I64(i64::MIN), -TWO_63, 0.0, 0.0),
+            // 1000 · 2⁶⁰ = 125 · 2⁶³, a float; ln(1 + 2⁶⁰) = 60 ln 2.
+            (
+                Value::I64(1 << 60),
+                TWO_60,
+                1_152_921_504_606_846_976_000.0,
+                41.588_830_833_596_7,
+            ),
+            (Value::I64(0), 0.0, 0.0, 0.0),
+            (Value::I64(-1), -1.0, 0.0, 0.0),
+            (
+                Value::I64(i64::MAX - 1),
+                TWO_63,
+                9_223_372_036_854_775_808_000.0,
+                43.668_272_375_276_6,
+            ),
+        ],
+        RankKind::F64 => [
+            // 1000 times `f64::MAX` is past `f64::MAX`. ln(1 + f64::MAX) = 1024 ln 2, to 15 digits.
+            (
+                Value::F64(f64::MAX),
+                f64::MAX,
+                f64::MAX,
+                709.782_712_893_384,
+            ),
+            (Value::F64(-1e300), -1e300, 0.0, 0.0),
+            // ln(1 + 10³⁰⁰) = 300 ln 10.
+            (
+                Value::F64(1e300),
+                1e300,
+                1000.0 * 1e300,
+                690.775_527_898_214,
+            ),
+            (Value::F64(0.0), 0.0, 0.0, 0.0),
+            (Value::F64(-0.0), 0.0, 0.0, 0.0),
+            // ln(1 + x) = x − x²/2 + …, and x² is below every float here.
+            (Value::F64(1e-300), 1e-300, 1000.0 * 1e-300, 1e-300),
+        ],
+        RankKind::Datetime => [
+            // 9999-12-31T23:59:59.999999Z. 1000 · 253 402 300 800 000 000 is a float.
+            (
+                Value::Datetime(253_402_300_799_999_999),
+                LAST,
+                253_402_300_800_000_000_000.0,
+                40.073_754_742_472_4,
+            ),
+            // 0000-01-01T00:00:00Z, a float.
+            (
+                Value::Datetime(-62_167_219_200_000_000),
+                -62_167_219_200_000_000.0,
+                0.0,
+                0.0,
+            ),
+            (
+                Value::Datetime(1_700_000_000_000_000),
+                1_700_000_000_000_000.0,
+                1_700_000_000_000_000_000.0,
+                35.069_404_645_972_9,
+            ),
+            (Value::Datetime(0), 0.0, 0.0, 0.0),
+            (Value::Datetime(-1), -1.0, 0.0, 0.0),
+            (
+                Value::Datetime(253_402_300_799_999_998),
+                LAST,
+                253_402_300_800_000_000_000.0,
+                40.073_754_742_472_4,
+            ),
+        ],
+    };
+    assert_eq!(
+        (MIN_DATETIME, MAX_DATETIME),
+        (-62_167_219_200_000_000, 253_402_300_799_999_999),
+        "the datetimes the table is written for (SPEC §6.4.1)"
+    );
+    // The value a rank of this type writes for each edge, sign of a zero included.
+    let rank = Rank {
+        linear: true,
+        weight: 1.0,
+        kind,
+        stored: true,
+    };
+    let same = |a: &Value, b: &Value| match (a, b) {
+        (Value::F64(a), Value::F64(b)) => a.to_bits() == b.to_bits(),
+        _ => a == b,
+    };
+    let mut extremes: Vec<Extreme> = (0..EDGES)
+        .zip(rows)
+        .map(|(edge, (written, read, linear, ln))| {
+            let drawn = rank.value(Drawn::Edge(edge));
+            assert!(
+                same(&drawn, &written),
+                "{kind:?} edge {edge}: {drawn:?} is not the table's {written:?}"
+            );
+            Extreme {
+                written: Some(written),
+                read: Some(read),
+                linear,
+                ln,
+            }
+        })
+        .collect();
+    extremes.push(Extreme {
+        written: None,
+        read: None,
+        linear: 0.0,
+        ln: 0.0,
+    });
+    extremes
+}
+
+/// The history of [`rank_extremes`]' documents, the same for every type: `d0` and `d1` in a first segment, `d2` to
+/// `d4` in a second, `d5` and `d6` in the memtable, each with the one word `cat` in `body`. So a query for `cat`
+/// scores every document the same, its ties rank in the order of the ids (segment order with the memtable last,
+/// then docid, SPEC §7.3), and L5's recency is the reverse of it (SPEC §7.6).
+fn extreme_ops() -> Vec<Op> {
+    let doc = |edge: Option<u8>| Values {
+        rank: edge.map(Drawn::Edge),
+        ..titled(&[], &["cat"])
+    };
+    vec![
+        Op::Put(0, doc(Some(0))),
+        Op::Put(1, doc(Some(1))),
+        Op::Commit,
+        Op::Put(2, doc(Some(2))),
+        Op::Put(3, doc(Some(3))),
+        Op::Put(4, doc(Some(4))),
+        Op::Commit,
+        Op::Put(5, doc(Some(5))),
+        Op::Put(6, doc(None)),
+    ]
+}
+
+/// What an explained hit states of its static rank (SPEC §7.7), from its `with_static_rank` node (a query's hit) or
+/// its `static_rank` node (L5's).
+struct Stated {
+    id: String,
+    /// The hit's score.
+    score: f64,
+    /// The node's score.
+    node: f64,
+    /// A `with_static_rank` node's query score; none at L5, which scores no query.
+    query: Option<f64>,
+    contribution: f64,
+    value: Option<f64>,
+}
+
+fn stated(out: &RelaxedResults) -> Vec<Stated> {
+    out.hits
+        .iter()
+        .map(|h| {
+            let id = h.hit.document.id().to_owned();
+            let score = h.hit.score;
+            match h.hit.explanation.as_ref().map(Explanation::scoring) {
+                Some(Explanation::StaticRank { score: node, value }) => Stated {
+                    id,
+                    score,
+                    node: *node,
+                    query: None,
+                    contribution: *node,
+                    value: *value,
+                },
+                Some(Explanation::WithStaticRank {
+                    score: node,
+                    query,
+                    static_rank,
+                    value,
+                }) => Stated {
+                    id,
+                    score,
+                    node: *node,
+                    query: Some(query.score()),
+                    contribution: *static_rank,
+                    value: *value,
+                },
+                other => panic!("{id} explained as {other:?}"),
+            }
+        })
+        .collect()
+}
+
+/// Each type's extremes by hand (ROADMAP 10.1.65; SPEC §6.2.3, §6.4.1, §7.2, §7.6, §7.7), as fixed cases: whatever a
+/// run's random cases draw, every run compares these and asserts them. For an `i64`, an `f64` and a `datetime` field,
+/// under `linear` at a weight of 1 and at the largest weight, and under `log1p` at the largest weight, the documents
+/// of [`rank_extremes`] (the type's largest and smallest values, large ones, the zeros, a tiny one, none) are
+/// searched for `cat`, which they all hold (a query's hits, explained by `with_static_rank` nodes), and for `bee`,
+/// which none holds (L5's hits, explained by `static_rank` nodes). Each hit's node states the contribution and the
+/// value the table gives, bit for bit; a query's hit scores the query's score plus the contribution, saturated at
+/// `f64::MAX`, and an L5 hit the contribution alone; a query's hits rank by that total and L5's by the contribution,
+/// then recency. A contribution is `f64::MAX` only where [`rank_extremes`] says one can be: an `f64` field's largest
+/// value under `linear`.
+///
+/// [`search_ranked`] also runs each case through the suite's own checks after every operation (invariants 1–7): the
+/// reference's contribution and value are compared with the engine's there, and those checks counted each edge in
+/// these cases.
+#[test]
+fn static_rank_extremes_by_hand() {
+    let before = coverage();
+    let ops = extreme_ops();
+    // The query's score of every document, which holds the same one word: read where nothing is added to it, in the
+    // collection without a static rank.
+    let unranked = search_ranked(&ops, &Input::Text("cat"), 1000, None);
+    let q = unranked.hits[0].hit.score;
+    assert_eq!(unranked.hits.len(), 7);
+    assert!(q > 0.0 && unranked.hits.iter().all(|h| h.hit.score == q));
+    assert!((LARGEST_WEIGHT * f64::MAX).is_infinite(), "past `f64::MAX`");
+    for kind in [RankKind::I64, RankKind::F64, RankKind::Datetime] {
+        let extremes = rank_extremes(kind);
+        // By the total, ties in the order of the ids; and at L5 by the contribution, ties in the reverse order. The
+        // largest value and the one before it read as one float in an `i64` and a `datetime` field, and tie. A
+        // tiny `f64` (`d5`) is above 0, so it ranks above the zeros at L5, and is lost in the total of a query's
+        // hit, which rounds to the query's score: there it ties with them.
+        let (by_total, by_rank) = if kind == RankKind::F64 {
+            (
+                ["d0", "d2", "d1", "d3", "d4", "d5", "d6"],
+                ["d0", "d2", "d5", "d6", "d4", "d3", "d1"],
+            )
+        } else {
+            (
+                ["d0", "d5", "d2", "d1", "d3", "d4", "d6"],
+                ["d5", "d0", "d2", "d6", "d4", "d3", "d1"],
+            )
+        };
+        for (linear, weight) in [(true, 1.0), (true, LARGEST_WEIGHT), (false, LARGEST_WEIGHT)] {
+            let rank = Rank {
+                linear,
+                weight,
+                kind,
+                stored: linear,
+            };
+            let expected: Vec<f64> = extremes
+                .iter()
+                .map(|e| e.contribution(linear, weight))
+                .collect();
+            let cases = [
+                ("cat", RelaxLevel::Exact, by_total, None),
+                (
+                    "bee",
+                    RelaxLevel::Fallback,
+                    by_rank,
+                    Some(FallbackOrder::StaticRank),
+                ),
+            ];
+            for (text, level, order, fallback) in cases {
+                let what = format!("{kind:?}, linear: {linear}, weight {weight}, {text}");
+                let out = search_ranked(&ops, &Input::Text(text), 1000, Some(rank));
+                assert_eq!(out.relaxation.level, level, "{what}");
+                assert_eq!(out.relaxation.fallback, fallback, "{what}");
+                let hits = stated(&out);
+                let ids: Vec<&str> = hits.iter().map(|h| h.id.as_str()).collect();
+                assert_eq!(ids, order, "{what}");
+                let mut saturated = Vec::new();
+                for hit in &hits {
+                    let what = format!("{what}, {}", hit.id);
+                    let index: usize = hit.id.trim_start_matches('d').parse().unwrap();
+                    let (extreme, contribution) = (&extremes[index], expected[index]);
+                    assert_eq!(
+                        hit.contribution.to_bits(),
+                        contribution.to_bits(),
+                        "{what}: {} is not {contribution}",
+                        hit.contribution
+                    );
+                    assert_eq!(
+                        hit.value.map(f64::to_bits),
+                        extreme.read.map(f64::to_bits),
+                        "{what}: {:?} is not {:?}, written as {:?}",
+                        hit.value,
+                        extreme.read,
+                        extreme.written
+                    );
+                    // The total (SPEC §7.2): the query's score plus the contribution, saturated; at L5 the
+                    // contribution alone (§7.6).
+                    let total = match hit.query {
+                        Some(query) => {
+                            assert_eq!(query.to_bits(), q.to_bits(), "{what}");
+                            (q + contribution).min(f64::MAX)
+                        }
+                        None => contribution,
+                    };
+                    assert_eq!(hit.query.is_some(), level == RelaxLevel::Exact, "{what}");
+                    assert_eq!(hit.node.to_bits(), total.to_bits(), "{what}");
+                    assert_eq!(hit.score.to_bits(), total.to_bits(), "{what}");
+                    if hit.contribution == f64::MAX {
+                        saturated.push(hit.id.as_str());
+                    }
+                }
+                let reaches = if kind == RankKind::F64 && linear {
+                    vec!["d0"]
+                } else {
+                    Vec::new()
+                };
+                assert_eq!(saturated, reaches, "{what}");
+            }
+        }
+    }
+    assert_covered_since(&before, &RANK_EDGE_KEYS);
+}
+
+/// A static rank of weight 0 by hand (ROADMAP 10.1.65; SPEC §7.2, §7.6, §7.7), as fixed cases every run compares and
+/// asserts: it is no static rank. For an `i64`, an `f64` and a `datetime` field and both `fn`s, over the documents
+/// of [`rank_extremes`], so the values a weight above 0 would rank by are each type's extremes: a search answers
+/// exactly what it answers in the collection without a static rank (the hits, their order, their scores bit for
+/// bit, their explanations and the response's relaxation). By hand, a query's hit (`cat`) scores its query's score
+/// and has no `with_static_rank` node; an L5 hit (`bee`) scores 0, its `static_rank` node states no value, also
+/// for a document that has one, and L5's order is recency alone, which the response says.
+///
+/// [`search_ranked`] also runs each case through the suite's own checks (invariants 1–7), which counted a weight of
+/// 0 in a query's hit and in an L5 hit in these cases.
+#[test]
+fn a_weight_of_0_is_no_static_rank_by_hand() {
+    let before = coverage();
+    let ops = extreme_ops();
+    let seen = |out: &RelaxedResults| -> Vec<_> {
+        out.hits
+            .iter()
+            .map(|h| {
+                let (id, score) = (h.hit.document.id().to_owned(), h.hit.score.to_bits());
+                let explanation = h.hit.explanation.clone();
+                (id, score, h.hit.location, h.level, h.step, explanation)
+            })
+            .collect()
+    };
+    let ascending = ["d0", "d1", "d2", "d3", "d4", "d5", "d6"];
+    let descending = ["d6", "d5", "d4", "d3", "d2", "d1", "d0"];
+    for (text, level, order) in [
+        ("cat", RelaxLevel::Exact, ascending),
+        ("bee", RelaxLevel::Fallback, descending),
+    ] {
+        let unranked = search_ranked(&ops, &Input::Text(text), 1000, None);
+        for kind in [RankKind::I64, RankKind::F64, RankKind::Datetime] {
+            // The documents hold the type's extremes.
+            assert_eq!(rank_extremes(kind).len(), ascending.len());
+            for linear in [false, true] {
+                let what = format!("{kind:?}, linear: {linear}, {text}");
+                let rank = Rank {
+                    linear,
+                    weight: 0.0,
+                    kind,
+                    stored: linear,
+                };
+                let out = search_ranked(&ops, &Input::Text(text), 1000, Some(rank));
+                assert_eq!(out.relaxation, unranked.relaxation, "{what}");
+                assert_eq!(seen(&out), seen(&unranked), "{what}");
+                assert_eq!(out.relaxation.level, level, "{what}");
+                let ids: Vec<&str> = out.hits.iter().map(|h| h.hit.document.id()).collect();
+                assert_eq!(ids, order, "{what}");
+                for h in &out.hits {
+                    let scoring = h.hit.explanation.as_ref().map(Explanation::scoring);
+                    if level == RelaxLevel::Fallback {
+                        // Score 0, and no value: `d0` to `d5` have one.
+                        assert_eq!(h.hit.score.to_bits(), 0.0_f64.to_bits(), "{what}");
+                        let Some(Explanation::StaticRank { score, value }) = scoring else {
+                            panic!("{what}: L5 explained as {scoring:?}");
+                        };
+                        assert_eq!((score.to_bits(), *value), (0, None), "{what}");
+                    } else {
+                        // The query's score alone, the same for every document, and the query's tree alone.
+                        assert!(h.hit.score > 0.0, "{what}");
+                        assert_eq!(h.hit.score.to_bits(), out.hits[0].hit.score.to_bits());
+                        let node = matches!(
+                            scoring,
+                            Some(
+                                Explanation::WithStaticRank { .. } | Explanation::StaticRank { .. }
+                            )
+                        );
+                        assert!(!node, "{what}: a static rank node at weight 0: {scoring:?}");
+                        assert_eq!(scoring.map(Explanation::score), Some(h.hit.score), "{what}");
+                    }
+                }
+                let by_recency = (level == RelaxLevel::Fallback).then_some(FallbackOrder::Recency);
+                assert_eq!(out.relaxation.fallback, by_recency, "{what}");
+            }
+        }
+    }
+    assert_covered_since(
+        &before,
+        &[
+            "fallback hit by recency at weight 0",
+            "fallback value not stated at weight 0",
+            WEIGHT_0_QUERY,
+        ],
+    );
 }
 
 /// SPEC §7.1.3 by hand (ROADMAP 8.1.19): L3's step for `ca` over `body` and `title` holds two `prefix`es of 50, and a

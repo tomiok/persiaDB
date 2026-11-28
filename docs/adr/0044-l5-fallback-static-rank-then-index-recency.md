@@ -143,15 +143,32 @@ the query's own tolerance.
 The suite counts the edges its checks compare (a document without a value, a `-0.0`, a contribution saturated at
 `f64::MAX`, a weight of 0). Where the counts are asserted:
 
-- **In the random cases**, only in a run that leaves `PROPTEST_CASES` unset, as the PR job's `cargo test --workspace`
-  does. The nightly job sets it (`just test-slow`), so it compares every case it draws and asserts no coverage. A
-  document without a value is asserted on any seed. A `-0.0`, a saturated contribution and a weight of 0 are asserted
-  on the suite's own seed only (`PROPTEST_RNG_SEED` unset too): another seed's cases may draw none. A saturated
-  contribution in a query's hit is met on that seed by a match-all query, which the suite runs after the last
-  operation of each case with a static rank: a document of the largest value may hold no word, and then no word
-  finds it.
-- **In two histories written by hand**, on every run. One asserts the counts of a missing value, a `-0.0` and a
-  saturated contribution, each in a query's hit and in an L5 hit; the other pins a weight of 0 by its results.
+- **In fixed cases written by hand**, on every run, whatever `PROPTEST_CASES`, `PROPTEST_RNG_SEED` and the features
+  are: they draw nothing. Four tests run their histories through the suite's own checks, which compare the engine
+  with the reference after every operation, then assert the counts of their own cases and the results SPEC gives:
+  - `a_weight_of_0_is_no_static_rank_by_hand`: for each type and `fn`, over documents that hold the type's
+    extremes, a search answers exactly what it answers in the collection without a static rank. A query's hit has no
+    `with_static_rank` node and scores its query's score; an L5 hit scores 0 and states no value, in recency order.
+  - `static_rank_extremes_by_hand`: each type's extremes (`i64::MAX`, `i64::MIN` and 2⁶⁰; `f64::MAX`, ±10³⁰⁰,
+    10⁻³⁰⁰ and `±0.0`; the last and the first datetime; a negative one, a 0 and a missing value of each) under
+    `linear` at the weights 1 and 1000 and under `log1p` at 1000, in a query's hit and in an L5 hit. Each value and
+    contribution is compared bit for bit with a number worked out by hand from SPEC §6.2.3. Only an `f64` field
+    under `linear` can reach `f64::MAX`, and the test says so of each type; a negative value contributes 0.
+  - `static_rank_edges_by_hand`: a missing value, a `-0.0` and a contribution past `f64::MAX`, on an `f64` field.
+  - `l5_ranks_by_static_rank_then_recency_by_hand`: one L5 order for every type, `fn` and a weight of 0.
+- **In the random cases**, only the common draws, and only in a run that leaves `PROPTEST_CASES` unset, as the PR
+  job's `cargo test --workspace` does. The nightly job sets it (`just test-slow`), so it compares every case it
+  draws and asserts no coverage of them. The common draws are a collection with a static rank and without, each type
+  and `fn`, L5 ordered by recency and by the static rank, an older document above a more recent one, equal static
+  ranks, and a document without a value: each was drawn by 6 or more of a run's cases on the three seeds measured
+  (the suite's own, 1 and 2). The rare draws (a `-0.0`, a saturated contribution, a weight of 0) are asserted over
+  no random case, since a run may draw none of one: the test prints which of them its cases did not reach, and
+  fails nothing. As first written, this amendment asserted them on the suite's own seed alone; a change of the
+  draws would have broken that, and the nightly run never asserted it, so the fixed cases above replaced it.
+
+After the last operation of each case with a static rank the suite also compares a match-all query: a document may
+hold no word, and then no word finds it, so no other query is sure to have its `with_static_rank` node compared. No
+coverage assert counts on that query.
 
 **An explained L5 hit at weight 0 states no value.** The suite found the one point where the engine and a letter
 reading of SPEC §7.7 differed: SPEC said the `static_rank` node states "the field's value it came from (none when the
