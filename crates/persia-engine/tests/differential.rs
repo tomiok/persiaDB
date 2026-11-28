@@ -88,7 +88,8 @@
 //!    a query's hit and in an L5 hit, over documents that hold each type's extremes; [`static_rank_edges_by_hand`]
 //!    a missing value, a `-0.0` and a contribution past `f64::MAX` on an `f64` field; and
 //!    [`static_rank_extremes_by_hand`] each type's extremes under both `fn`s, at the largest weight and under
-//!    `linear` at 1 too, each value and contribution worked out by hand. The checks count the edges they compare
+//!    `linear` at 1 too, each value and `linear` contribution worked out by hand (a `log1p` one is held to 13 digits
+//!    of the logarithm worked out by hand). The checks count the edges they compare
 //!    ([`cover_rank_edges`], [`Reference::cover_fallback`]), and those tests assert the counts of their own cases.
 //!
 //! Queries hold `prefix` and `fuzzy` leaves of few expansions (SPEC §7.1: the terms of highest collection `df`, ties
@@ -2552,7 +2553,7 @@ fn run<S>(
     }
 }
 
-/// Invariants 1–5 over random histories and queries. The cascade's levels must run, or invariant 5 passes vacuously:
+/// Invariants 1–7 over random histories and queries. The cascade's levels must run, or invariant 5 passes vacuously:
 /// each kind of step listed is built, and finds hits, in some case (ROADMAP 8.1.19), on any seed (ROADMAP 8.1.27).
 /// The static rank's keys (invariant 7) are not in that list: they are draws, which the tests by hand assert over
 /// fixed cases, and this test prints the ones its cases did not reach.
@@ -2611,7 +2612,8 @@ fn collection_searches_match_the_reference() {
     // Invariant 7's keys (ROADMAP 10.1.65) are asserted over no random case, the common draws
     // ([`COMMON_RANK_DRAWS`]) no more than the rare edges ([`RARE_RANK_EDGES`]): a static rank is drawn, not built
     // on purpose, so a run may draw none of one, and the tests by hand assert each over fixed cases on every run.
-    // This only says which of them this run's cases did not reach, for whoever changes the draws; it fails nothing.
+    // This only says which of them this run's cases did not reach, for whoever changes the draws (run with
+    // `-- --nocapture`: a passing test's output is captured); it fails nothing.
     let missed: Vec<&str> = COMMON_RANK_DRAWS
         .into_iter()
         .chain(RARE_RANK_EDGES)
@@ -2966,7 +2968,11 @@ fn search_ranked(
         explain: true,
         ..SearchRequest::default()
     };
-    let exec = Execution::default().threads(Threads::Current);
+    // A clock that never moves, as `check_relaxed` gives the cascade: the relaxation budget is otherwise read on the
+    // system clock, and a test thread held off for 50 ms mid-cascade would answer `truncated`.
+    let exec = Execution::default()
+        .threads(Threads::Current)
+        .budget_clock(Arc::new(ManualClock::new(0)));
     match input {
         Input::Text(text) => {
             let registry = registry();

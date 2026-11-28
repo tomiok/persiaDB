@@ -152,15 +152,18 @@ The suite counts the edges its checks compare (a document without a value, a `-0
   - `static_rank_extremes_by_hand`: each type's extremes (`i64::MAX`, `i64::MIN` and 2⁶⁰; `f64::MAX`, ±10³⁰⁰,
     10⁻³⁰⁰ and `±0.0`; the last and the first datetime; a negative one, a 0 and a missing value of each) under
     `linear` at the weights 1 and 1000 and under `log1p` at 1000, in a query's hit and in an L5 hit. Each value and
-    contribution is compared bit for bit with a number worked out by hand from SPEC §6.2.3. Only an `f64` field
-    under `linear` can reach `f64::MAX`, and the test says so of each type; a negative value contributes 0.
+    each `linear` contribution is compared bit for bit with a number worked out by hand from SPEC §6.2.3. A `log1p`
+    contribution is compared bit for bit with `weight · ln_1p(max(v, 0))` as a float computes it, which the test
+    holds to 13 digits of the logarithm worked out by hand. Only an `f64` field under `linear` can reach
+    `f64::MAX`, and the test says so of each type; a negative value contributes 0.
   - `static_rank_edges_by_hand`: a missing value, a `-0.0` and a contribution past `f64::MAX`, on an `f64` field.
   - `l5_ranks_by_static_rank_then_recency_by_hand`: one L5 order for every type, `fn` and a weight of 0. It also
     asserts the counts of the common draws named below, of its own cases (the query node's missing value is
     asserted by the two tests above it).
 - **In the random cases**, none. A case's static rank and its documents' values are draws, not built on purpose, so
   a run may leave any of these counts at 0 while every comparison passes, and no assert counts on them: the test
-  prints which of them its cases did not reach, and fails nothing. That holds for the common draws (a collection
+  prints which of them its cases did not reach (shown under `-- --nocapture`, as a passing test's output is
+  captured), and fails nothing. That holds for the common draws (a collection
   with a static rank and without, each type and `fn`, L5 ordered by recency and by the static rank, an older
   document above a more recent one, equal static ranks, and a document without a value: each was drawn by 6 or more
   of a run's cases on the three seeds measured, the suite's own, 1 and 2) as for the rare ones (a `-0.0`, a
