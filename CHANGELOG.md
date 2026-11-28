@@ -526,6 +526,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   a filter.
 
 ### Changed
+- `persia`: the block cache of a `Db` is specified (ROADMAP 10.2.5, ADR-0063 amended; SPEC §10.6, §14), with no change
+  to the public API. `OpenOptions::block_cache_bytes` accepts every size, and the open reserves nothing for it: 0
+  keeps nothing, so each read decodes and checks its block again (in `persia-engine`, a `BlockCache` of capacity 0 no
+  longer keeps an item that costs no byte, such as an empty block, and its reads no longer take the cache's lock),
+  and a size above what the database's segments decode to, `u64::MAX` included, never evicts. Each `Db` reads
+  through a cache of its own; the API has no cache handle, so several `Db`s cannot share one (whether a server
+  process needs that is left to ROADMAP 11.4.7). `BlockCacheStats` says what its numbers are: `hits` and `misses`
+  count from the open and are never reset, also not by `Db::refresh`; `entries` and `bytes` are what the cache holds
+  at the call, at most `capacity` bytes; the entries of a segment leave the cache when a merge or a refresh replaces
+  it; and a `Db` opened again starts from an empty cache. A refresh keeps the cache and its counters. Today it
+  replaces every segment, also when it finds nothing new, so the reads after it decode their blocks again: that is
+  the implementation, not part of the contract (a refresh in place is ROADMAP 6.6.13). The default stays 8 MiB, the
+  engine's first value, not one taken from measurements (ROADMAP 15.2.4).
+- SPEC §7.5.2 and §7.7 and the rustdoc of `Explanation::StaticRank` now say what an explained L5 `fallback` hit states
+  in a collection whose static rank has `weight` 0 (ROADMAP 10.1.65, ADR-0044 amended): no `value`, also for a
+  document that has one, since L5 then ranks by recency and reads none. The behaviour is unchanged; the texts said
+  "none when the document lacks it" and did not name a weight of 0.
 - A collection's static rank (`ranking.static_rank`, SPEC §6.2.3, §7.2) is now added to the score of every hit of a
   query, not only to L5 `fallback` hits (ROADMAP 10.1.45, ADR-0044 amended): the query's score, then
   `weight · fn(v)`, saturated at `f64::MAX`, in a plain search and every relaxed step that scores words. Of two

@@ -553,6 +553,10 @@ The intended surface (SPEC §8, §9.6, ROADMAP 10.1):
 - `put_blob` / `get_blob` / ranged reads. A convenience `put` that takes a document and a blob writes
   the blob first, then commits the document.
 - A stable error type. Library code returns `Result`; corrupted bytes are an error, never a panic.
+- One block cache per `Db` (SPEC §10.6, ROADMAP 10.2.5): `OpenOptions::block_cache_bytes` sets its size in decoded
+  bytes. The default is 8 MiB, the engine's first value and not a measured one (ROADMAP 15.2.4). Every size opens:
+  0 keeps nothing, and a size above the data never evicts. Two `Db`s never share a cache. `Db::block_cache_stats`
+  reads its hits and misses since the open, and the entries and bytes it holds now.
 
 Handles are `Send` and `Sync`. Many readers share a snapshot. A second writer fails immediately.
 A `put` is visible to later searches on that database (read-your-writes, SPEC §8.2–§8.4).

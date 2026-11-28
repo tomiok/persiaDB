@@ -301,7 +301,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | `Boost` | Its factor. For a fuzzy term, that factor is the edit-distance weight. |
 | `Constant` | Its score. |
 | `All` | An empty `q`: 0. |
-| `StaticRank` | An L5 hit: the contribution, and the field value it came from. `None` when the document lacks it, or when the collection has no static rank. |
+| `StaticRank` | An L5 hit: the contribution, and the field value it came from. `None` when the document lacks it, or when the collection has no static rank or one of weight 0. |
 | `WithStaticRank` | A hit of a query in a collection with a static rank: the query's tree (`query`), then the contribution (`static_rank`) and the field value it came from (`value`, `None` when the document lacks it). Its score is the tree's plus the contribution. |
 
 Filters and excluded clauses are left out. They score nothing. The root score (`Explanation::score`) is the hit's score: the same postings and norms, summed in the same order. Explain covers the page's hits only, in one more pass over the views that hold them.

@@ -2023,8 +2023,9 @@ the keys of each object in it; a value that is absent is left out, never `null`:
   `length`, `factor`, `tf`), `bool` (`score`, `must`, `proximity` when it has one: `score` and `pairs`, each `first`,
   `weight`, `field` and `distance` when a field holds both words, `closeness`, `score`; then `should`), `boost`
   (`score`, `boost`, `query`), `constant_score` (`score`, `query`), `match_all` (`score`), `static_rank` (`score`,
-  `value` when the document has one), `with_static_rank` (`score`, `query`, `static_rank`: an object of `score` and
-  `value` when the document has one, as the `static_rank` node holds them; ROADMAP 10.1.45) and `relaxed` (`level`,
+  `value` when the document has one and the static rank a `weight` above 0, §7.7), `with_static_rank` (`score`,
+  `query`, `static_rank`: an object of `score` and `value` when the document has one, as the `static_rank` node
+  holds them; ROADMAP 10.1.45) and `relaxed` (`level`,
   `step`, `applied` except at L0, `score`, `explanation`).
 
 Writing a response fails only on a broken invariant (a field id of another schema, a value of another type than its
@@ -2499,7 +2500,10 @@ A `bool` lists every `must` clause and the `should` clauses that match, in query
 nothing and are not listed); a `bool` with proximity pairs (§7.2) also lists, between them, its bonus and per pair the
 first word's index, `λ · min(idf)`, the field the closeness came from, `d`, `π` and their product (0 when no field
 holds both within the window); a `boost` reports its factor (for a fuzzy term, the edit-distance weight from §7.1); a
-`constant_score` its score; `match_all` scores 0. An L5 `fallback` hit (§7.6) is explained as `static_rank`: its score, the static rank of §6.2.3 (0 without `ranking.static_rank`), and the field's value it came from (none when the document lacks it). A hit of a query in a collection with a static rank
+`constant_score` its score; `match_all` scores 0. An L5 `fallback` hit (§7.6) is explained as `static_rank`: its score, the static rank of §6.2.3 (0 without `ranking.static_rank`, or with its `weight` 0), and the field's value it came from (none when the document lacks it).
+A static rank of `weight` 0 is none here too (ROADMAP 10.1.65): L5 then ranks by recency and reads no value (§7.6), so
+the node states none, also for a document that has one, as a query's hit then has no `with_static_rank` node to state
+it in (below). A hit of a query in a collection with a static rank
 (§7.2, ROADMAP 10.1.45) is explained as `with_static_rank` around its query's tree: its score, the tree, and the
 contribution as L5 states it (`static_rank`: its score and the value), the tree's score plus the contribution; in a
 relaxed hit's `relaxed` node (below) the step's tree is this node, except at L5, whose tree is `static_rank` alone.
@@ -3770,13 +3774,53 @@ each refresh. The cache is an option of the open (`DatabaseOptions::block_cache`
 for a read-only one), unset by default: each open then makes a new one for that database, of 8 MiB
 (`BlockCache::DEFAULT_CAPACITY`), so two databases of one process do not evict each other's blocks, however their
 options were built. One cache given to several databases is shared by them under its
-one budget, as the server is to give its databases one (ROADMAP 11.4.7). Its counters (hits, misses, entries, bytes)
+one budget. Its counters (hits, misses, entries, bytes)
 are read from the database (`Database::block_cache_stats`, `ReadOnlyDatabase::block_cache_stats`). That is the
-engine's side; the embedded API's option for the size (`OpenOptions`) and a default taken from measurements are
-planned (ROADMAP 10.2.5, 15.2.4). A segment opened outside a database without a given cache reads through one per
+engine's side. A segment opened outside a database without a given cache reads through one per
 process (8 MiB, `BlockCache::shared`). The capacity bounds what the cache keeps: a reader keeps
 the block it is reading in each stream it reads, also after the cache evicts it.
 It holds no state of its own on disk.
+
+The embedded API (ROADMAP 10.2.5, ADR-0063 amended) gives every `Db` one such cache of its own, which it hands to the
+engine at a read-write open, at a read-only open and at each refresh of that one: never the per-process cache, and
+never another `Db`'s, of the same file or of another.
+- **Size.** `OpenOptions::block_cache_bytes(u64)`, in decoded bytes, 8 MiB by default
+  (`BlockCache::DEFAULT_CAPACITY`). The default is the value the engine started with, not a measured one: one taken
+  from measurements is ROADMAP 15.2.4, and may replace it. Every value is a valid size, and none is refused or
+  clamped at the open, which reserves nothing (the cache grows as blocks are read). `0` keeps nothing, so every read
+  decodes and checks its block again and returns what it would with a cache. A block that decodes to more than the
+  size is not kept. A size above what the database's segments decode to, `u64::MAX` included, never evicts: the
+  cache keeps each block read until its segment is dropped. The accounting is in `u64` and saturates, on 32-bit
+  targets too.
+- **Counters.** `Db::block_cache_stats` (and `AsyncDb::block_cache_stats`, on the caller's thread) reads
+  `BlockCacheStats`. `hits` and `misses` count the `Db`'s reads since its open, the open's own reads included, and
+  nothing resets them: not a commit, a merge or a refresh, which all keep the cache. `entries` and `bytes` are what
+  the cache holds at the call: `bytes` never passes `capacity`, and both fall when the cache evicts and when a
+  segment is dropped with its entries (a merge or a refresh replaced it and no read holds it). `capacity` is the
+  size. Nothing of it is on disk or shared: a `Db` opened again, after a close or beside the first, starts with an
+  empty cache and its counters at 0.
+- **Refresh.** A `Db::refresh` keeps the cache, its size and its counters, and the reads after it go through it.
+  Which entries it keeps follows from which segments it replaces, and that is the implementation's, not a promise:
+  today the facade's refresh is a new read-only open of the database, swapped in (ADR-0060), so it replaces every
+  segment, also when it finds nothing new, the entries of all of them leave the cache, and the reads after it decode
+  their blocks again. A reader that refreshes on a timer (§11.4) therefore reads through a cache each refresh
+  empties. A refresh in place (ROADMAP 6.6.13) would refresh the documents with the engine's
+  `ReadOnlyDatabase::refresh` (ADR-0060), which keeps the segments that did not change, and with them their entries,
+  when it finds nothing new and when it takes what is new incrementally (new WAL records, or a later commit, of
+  which it opens only the segments whose manifest entry changed: the new ones, and those whose tombstones did).
+  When it reloads in full it opens every segment again, as today's refresh
+  does (ADR-0060 item 4): after a commit that flushed records the reader had replayed from the WAL, a dropped
+  collection, a changed schema, or another history at the path. So 6.6.13 would end the emptying at the refreshes
+  between such commits, not the one at each flush commit that a reader following the WAL meets (keeping the
+  segments across such a flush is ROADMAP 6.6.14). Nothing above changes with either.
+- **One cache for several `Db`s** has no form in the embedded API. The engine allows it (above), but the facade
+  exposes no cache handle, and a `Db` can only be given a size. What the server needs (ROADMAP 11.4.7: one cache for
+  all the server's segments, sized by a flag, its hits and misses in the metrics, §12.4 "cache hit ratio") is not
+  decided here. A server process that serves one database has it in this option and these counters on its one `Db`.
+  A process that opens several `Db`s under one budget (a reader or a co-located router of several shards, each an
+  independent database, §11.1, §11.2) needs a facade handle with a lifetime of its own, in every binding too
+  (ADR-0018). Whether a server process opens one database or several is decided with the server (M11) and the
+  shards (M13), and the handle with it.
 
 The memtable's views share one copy per field of its column keys and of a `keyword` column's dictionary and ords
 (ROADMAP 7.5.7), as the segments share their decoded dictionaries. A view's copy is the part of the column below its
@@ -3905,6 +3949,9 @@ Key knobs: `memtable_bytes`, `commit_interval`, `fsync_policy`, `merge_threads`,
 Defaults: `memtable_bytes` 64 MiB (with a 10 s idle flush), `commit_interval` 60 s (§8.2 step 3); `merge_threads` 1
 (0 merges on the writer's thread); `merge.*` as in §8.5; `compaction.dead_space_percent` 40 and
 `compaction.min_dead_bytes` 1 MiB, `compaction.automatic` on (§4.6).
+`block_cache_bytes`, the size of a database's cache of decoded blocks (§10.6; `OpenOptions::block_cache_bytes`,
+apart from `cache_ram_bytes` and `cache_disk_*`, the caches of remote reads): 8 MiB, the engine's first value and not
+a measured one (ROADMAP 15.2.4); every size is accepted, and 0 keeps nothing.
 Embedded only, with the cargo feature `async`: `async_threads`, the threads of a database's async pool
 (`OpenOptions::async_threads`), default `min(4, cores)`, 0 refused at open (ADR-0064).
 

@@ -113,9 +113,14 @@ pub struct CacheStats {
 /// decoded bytes, for all the segments that use it: the process-wide [`BlockCache::shared`] (of
 /// [`BlockCache::DEFAULT_CAPACITY`]) unless [`super::Segment::open_with_cache`] gives it another. A database opens
 /// every segment with the cache of its options ([`crate::db::DatabaseOptions::block_cache`], by default one of its
-/// own, ROADMAP 10.2.5), and the server is to give its databases one sized by its configuration (planned: ROADMAP
-/// 11.4.7). Blocks are decoded outside the lock, so readers of other blocks do not wait; two readers that miss the same
-/// block at once may both decode it, and one copy is kept.
+/// own, ROADMAP 10.2.5). The embedded API gives each of its databases one of the size its open asked for
+/// (`persia::OpenOptions::block_cache_bytes`); the server is to size its cache by its configuration (planned: ROADMAP
+/// 11.4.7, which also decides whether its databases share one). Blocks are decoded outside the lock, so readers of
+/// other blocks do not wait; two readers that miss the same block at once may both decode it, and one copy is kept.
+///
+/// Any capacity is valid. With 0 nothing is kept: every read decodes its block, and takes no lock to do so. The bytes
+/// held are counted in `u64` with saturating arithmetic, so a capacity of `u64::MAX` only means that nothing is
+/// evicted.
 ///
 /// The capacity bounds what the cache keeps, not what readers hold. A reader keeps the framed block it is reading in
 /// each stream it reads (a posting list up to four: postings, frequencies, skip entries and positions; a norms cursor
@@ -163,7 +168,15 @@ impl BlockCache {
         Arc::clone(SHARED.get_or_init(|| Arc::new(Self::default())))
     }
 
-    /// A cache that keeps at most `capacity` decoded bytes. A block larger than that is decoded on each read.
+    /// A cache that keeps at most `capacity` decoded bytes. A block larger than that is decoded on each read. With a
+    /// capacity of 0 it keeps nothing, an empty block included.
+    ///
+    /// ```
+    /// use persia_engine::segment::BlockCache;
+    ///
+    /// assert_eq!(BlockCache::new(0).capacity(), 0); // no cache: every read decodes its block
+    /// assert_eq!(BlockCache::new(u64::MAX).capacity(), u64::MAX); // never evicts; nothing is reserved
+    /// ```
     pub fn new(capacity: u64) -> Self {
         Self {
             capacity,
@@ -190,6 +203,8 @@ impl BlockCache {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        #[cfg(test)]
+        LOCKS.with(|n| n.set(n.get().wrapping_add(1)));
         // The state stays consistent whatever panicked while holding the lock: every update is a few plain writes.
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -216,6 +231,12 @@ impl BlockCache {
         (kind, field, item): (SectionKind, u32, Item),
         decode: impl FnOnce() -> Result<(T, u64), E>,
     ) -> Result<Arc<T>, E> {
+        // A capacity of 0 keeps nothing (SPEC §10.6): not an item that costs no byte either, which would fit. So
+        // there is nothing to look up, and the read is a miss that does not take the lock.
+        if self.capacity == 0 {
+            self.misses.fetch_add(1, Ordering::Relaxed);
+            return decode().map(|(value, _)| Arc::new(value));
+        }
         let key = Key {
             segment,
             kind,
@@ -260,8 +281,20 @@ impl BlockCache {
 }
 
 #[cfg(test)]
+thread_local! {
+    /// How often this thread took a cache's lock ([`BlockCache::lock`]; tests: a read of a cache of capacity 0 takes
+    /// none). Per thread, so the tests run beside this one do not count.
+    static LOCKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How often this thread took a cache's lock so far.
+    fn locks() -> u64 {
+        LOCKS.with(std::cell::Cell::get)
+    }
 
     fn get(cache: &BlockCache, segment: u64, index: u32, len: usize) -> Arc<Vec<u8>> {
         let key = (SectionKind::Postings, 1, index);
@@ -377,5 +410,84 @@ mod tests {
         let key = (SectionKind::Postings, 1, 0);
         assert_eq!(cache.get(0, key, || Err::<Vec<u8>, _>(7)), Err(7));
         assert_eq!(cache.stats().blocks, 0);
+    }
+
+    /// A capacity of 0 keeps nothing (SPEC §10.6), an item that costs no byte included (an empty block): every read
+    /// decodes, and none is a hit.
+    #[test]
+    fn a_capacity_of_zero_keeps_nothing() {
+        let cache = BlockCache::new(0);
+        for (index, len) in [(0, 0), (1, 100)] {
+            let a = get(&cache, 0, index, len);
+            let b = get(&cache, 0, index, len);
+            assert!(!Arc::ptr_eq(&a, &b), "a block of {len} bytes was kept");
+        }
+        let empty = (SectionKind::Columns, 1, Item::KeywordDictionary);
+        for _ in 0..2 {
+            cache
+                .get_item(0, empty, || Ok::<_, ()>((7_u32, 0)))
+                .unwrap();
+        }
+        let s = cache.stats();
+        assert_eq!((s.hits, s.misses, s.blocks, s.bytes), (0, 6, 0, 0));
+    }
+
+    /// A cache of capacity 0 has nothing to look up, so its reads do not take the lock (ADR-0063, amended: the size
+    /// for the least memory, whose readers would otherwise all queue on a lock that guards nothing). The lock's
+    /// acquisitions on this thread are counted ([`LOCKS`]), so a read that takes it fails an assert here; a cache with
+    /// a capacity takes it on each of the same reads, which shows that the count sees them.
+    #[test]
+    fn a_capacity_of_zero_reads_without_the_lock() {
+        /// How often each read took `cache`'s lock: a block, an item, and a decode that fails.
+        fn taken(cache: &BlockCache) -> [u64; 3] {
+            let mut before = locks();
+            let mut since = || {
+                let now = locks();
+                let taken = now.wrapping_sub(before);
+                before = now;
+                taken
+            };
+            let block = get(cache, 0, 0, 100);
+            assert_eq!(block.len(), 100);
+            let block = since();
+            let key = (SectionKind::Columns, 1, Item::KeywordDictionary);
+            let value = cache.get_item(0, key, || Ok::<_, ()>((7_u32, 4))).unwrap();
+            assert_eq!(*value, 7);
+            let item = since();
+            // A failed decode is its error, and still a miss.
+            let failed = cache.get(0, (SectionKind::Postings, 1, 1), || Err::<Vec<u8>, _>(7));
+            assert_eq!(failed, Err(7));
+            [block, item, since()]
+        }
+        let cache = BlockCache::new(0);
+        assert_eq!(taken(&cache), [0; 3], "a read of a capacity of 0 locked");
+        let s = cache.stats();
+        assert_eq!((s.hits, s.misses, s.blocks, s.bytes), (0, 3, 0, 0));
+        // The control: with a capacity, each of those reads looks its key up under the lock.
+        let kept = taken(&BlockCache::new(1 << 10));
+        assert!(
+            kept.iter().all(|&n| n > 0),
+            "the count is not live: {kept:?}"
+        );
+    }
+
+    /// The largest capacity never evicts, and what it counts saturates instead of overflowing (SPEC §10.6).
+    #[test]
+    fn the_largest_capacity_never_evicts() {
+        let cache = BlockCache::new(u64::MAX);
+        // An item that costs as much as the whole capacity is kept, and the blocks after it still are.
+        let all = (SectionKind::Columns, 1, Item::KeywordDictionary);
+        cache
+            .get_item(0, all, || Ok::<_, ()>((1_u8, u64::MAX)))
+            .unwrap();
+        for index in 0..10 {
+            get(&cache, 0, index, 100);
+        }
+        let s = cache.stats();
+        assert_eq!((s.misses, s.blocks, s.bytes), (11, 11, u64::MAX));
+        for index in 0..10 {
+            get(&cache, 0, index, 100);
+        }
+        assert_eq!(cache.stats().hits, 10, "nothing was evicted");
     }
 }
