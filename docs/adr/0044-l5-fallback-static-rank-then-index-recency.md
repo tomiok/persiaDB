@@ -121,3 +121,20 @@ ranking, not only when no word matched. Reading SPEC down to "static rank orders
 that ranks nothing a caller searches for. The cost is a column read per scored document and looser bounds (measured in
 `docs/benchmarks.md`, `search_static_rank`), only in collections that set a static rank; others plan exactly as
 before (no wrapper).
+
+## Amendment (2026-11-28): the differential suite draws a static rank (ROADMAP 10.1.65)
+
+The second Consequence above says the differential suite's schema has no static rank, so its reference checks L5's
+matches and recency order alone. It no longer holds: most cases of `tests/differential.rs` now draw a static rank (on
+an `i64`, `f64` or `datetime` field, either `fn`, a weight that may be 0; the other cases keep none), and the reference
+cascade models items 3 and 4 and the amendment above. A hit of a step that scores a query scores the reference's
+score plus the reference's contribution; an L5 hit scores the contribution alone; and L5's hits are in the
+reference's order, the contribution descending, then the document written last first. That last key is recency as
+item 4 defines it only because the suite commits no merge (item 4: location is not write time once one does), so the
+model counts writes and reads no location of the engine's. The response's `fallback` (item 6) is compared too:
+`static_rank` when the weight is above 0, `recency` otherwise.
+
+One point is left uncompared, because nothing here or in SPEC §7.7 decides it: whether an explained L5 hit of a
+collection whose static rank has weight 0 states the field's value. The engine states none (it ranks such a
+collection by recency and reads no column); SPEC §7.7 says "none when the document lacks it" and does not name a
+weight of 0, as §7.2 and §7.6 do for the score and the order.

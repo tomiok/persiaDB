@@ -25,8 +25,8 @@
 //!    of 3 characters or more as a `prefix` of 50 expansions, after the tier step `prefix:last` unless L2's last rung
 //!    came first), then L4 `fuzzy` (each term of 4 characters or more as a `fuzzy` of 50 expansions at 1 edit, 2
 //!    from 8 characters, after the tier step `fuzzy:1` when a term takes 2), then L5 `fallback` (every live document
-//!    the root's filters keep and its `must_not` does not match, by recency: memtable first, then segments and docids
-//!    descending), and under `filters: "last_resort"` L6
+//!    the root's filters keep and its `must_not` does not match, by the collection's static rank, then recency: the
+//!    memtable first, then segments and docids descending, invariant 7), and under `filters: "last_resort"` L6
 //!    `filters` (the root without its filters, when it has some and searches a word: the case's filter is the soft one,
 //!    `soft_filter` or marked soft, ROADMAP 8.2.13), each step's matches the earlier
 //!    steps lack, scored as the reference scores that step; L0 alone, ranked as a plain search, when it has
@@ -67,6 +67,19 @@
 //!    bonus and without, in turn) ranks as the score order re-sorted, among exact score ties, by the reference's `n`
 //!    values, then location: every strategy, pages walked by cursor across ties, and on the pool a page of `k` and
 //!    the one after its cursor (ROADMAP 7.4.11; SPEC §7.4).
+//! 7. With a static rank (ROADMAP 10.1.65; SPEC §6.2.3, §7.2, §7.6, ADR-0044), which most cases draw ([`rank`]: on an
+//!    `i64`, `f64` or `datetime` field (`votes`), either `fn`, a weight that may be 0, values missing, negative, `±0.0`,
+//!    equal, at the type's extremes and large enough to saturate; the other cases have none, as before), invariants
+//!    1 to 6 hold on the totals: every hit of a search and of every relaxed step that scores a query scores the
+//!    reference's score plus the reference's contribution of its document's value (`tests/reference/static_rank.rs`),
+//!    and its explanation is a `with_static_rank` node stating that contribution and value, bit for bit, around the
+//!    query's tree, exactly when the weight is above 0. An L5 hit scores the contribution alone, explained as
+//!    `static_rank`, and L5's hits are in the reference's order ([`Reference::fallback_order`]): contribution
+//!    descending, then most recently written first, which here is recency (no merge moves a document: [`database`];
+//!    the model counts the writes, [`Model::written`], and reads no location of the engine's). The response's
+//!    `fallback` is `static_rank` when the weight is above 0 and `recency` otherwise. Each relaxed hit's explanation
+//!    is a `relaxed` node of its step around that tree. [`l5_ranks_by_static_rank_then_recency_by_hand`] pins one
+//!    order by hand for every type, `fn` and a weight of 0.
 //!
 //! Queries hold `prefix` and `fuzzy` leaves of few expansions (SPEC §7.1: the terms of highest collection `df`, ties
 //! by bytes, one shared `idf`, a `fuzzy` term's edit-distance weight), checked by invariants 1–4 like any leaf. The
@@ -100,7 +113,7 @@ use persia_engine::db::{
     CollectionSnapshot, CollectionViews, Database, DatabaseOptions, Execution, Located,
     ManualClock, RelaxedQuery, RelaxedResults, SearchHit, SearchRequest, SegmentIds, Threads,
 };
-use persia_engine::document::{Document, Value};
+use persia_engine::document::{Document, MAX_DATETIME, MIN_DATETIME, Value};
 use persia_engine::memtable::MemtableView;
 use persia_engine::merge::{MergeOptions, MergePolicy};
 use persia_engine::query::{
@@ -108,10 +121,10 @@ use persia_engine::query::{
     FilterValue, FuzzyQuery, PhraseQuery, PhraseTerm, PrefixQuery, Query, QueryCompiler,
     QueryError, QueryLimits, TermQuery, WeightedTerm,
 };
-use persia_engine::relax::{RelaxLevel, RelaxOptions, RelaxPlan};
+use persia_engine::relax::{FallbackOrder, RelaxLevel, RelaxOptions, RelaxPlan};
 use persia_engine::schema::{
     AnalyzerRef, CollectionSchema, FieldId, FieldKind, FilterRelaxation, KeywordOptions, Level,
-    Levels, SchemaBuilder, TextOptions,
+    Levels, RankFn, RankingConfig, SchemaBuilder, StaticRank, TextOptions,
 };
 use persia_engine::search::{
     Explanation, Missing, Order, Pruning, SearchPlan, Sort, SortKey, SortValue,
@@ -124,6 +137,7 @@ use proptest::test_runner::{RngSeed, TestCaseError, TestRunner};
 use reference::bm25f::{Clause, Corpus, Doc, Field as RefField};
 use reference::filter::selects;
 use reference::search::Query as RefQuery;
+use reference::static_rank as ref_rank;
 
 /// As `tests/search.rs`: the largest difference from the reference's score, relative to the query's scale.
 const EPSILON: f64 = 1e-9;
@@ -176,7 +190,18 @@ fn registry() -> &'static AnalyzerRegistry {
     })
 }
 
+/// The schema of a collection without a static rank: `title`, `body`, `tag` and `n`.
 fn schema(p: &Params, synonyms: &[Vec<String>]) -> CollectionSchema {
+    schema_with(p, synonyms, None)
+}
+
+/// The field a case's static rank is on. A new schema's field ids follow the byte order of the names, and the
+/// strategies build their filters and queries from the ids of [`schema`]'s fields before a case draws its static
+/// rank, so the name sorts after theirs: `title`, `body`, `tag` and `n` keep their ids beside it.
+const RANK: &str = "votes";
+
+/// [`schema`], with the field [`RANK`] and the static rank on it when the case has one (invariant 7).
+fn schema_with(p: &Params, synonyms: &[Vec<String>], rank: Option<Rank>) -> CollectionSchema {
     // `title` by `whitespace` and `body` by `standard-stop` (ROADMAP 8.1.24, 8.1.25): on the documents' lowercase words
     // (none a stopword) both give the words as they are, at positions 0, 1, 2... (the reference's tokens); user text
     // and synonym terms analyze apart in them ([`analyze`]).
@@ -190,14 +215,116 @@ fn schema(p: &Params, synonyms: &[Vec<String>]) -> CollectionSchema {
                 .positions(true),
         )
     };
-    SchemaBuilder::new("c")
+    let builder = SchemaBuilder::new("c")
         .field("title", text("whitespace", p[0]))
         .field("body", text("standard-stop", p[1]))
         .field("tag", FieldKind::Keyword(KeywordOptions::default()))
         .field("n", FieldKind::I64 { stored: false })
-        .synonyms(synonyms.to_vec())
-        .build()
-        .unwrap()
+        .synonyms(synonyms.to_vec());
+    let builder = match rank {
+        Some(rank) => {
+            let mut static_rank = StaticRank::new(RANK);
+            static_rank.weight = rank.weight;
+            static_rank.function = if rank.linear {
+                RankFn::Linear
+            } else {
+                RankFn::Log1p
+            };
+            let stored = rank.stored;
+            let kind = match rank.kind {
+                RankKind::I64 => FieldKind::I64 { stored },
+                RankKind::F64 => FieldKind::F64 { stored },
+                RankKind::Datetime => FieldKind::Datetime { stored },
+            };
+            builder
+                .field(RANK, kind)
+                .ranking(RankingConfig::default().static_rank(Some(static_rank)))
+        }
+        None => builder,
+    };
+    builder.build().unwrap()
+}
+
+/// The type of a case's [`RANK`] field: each one a static rank may be on (SPEC §6.2.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RankKind {
+    I64,
+    F64,
+    Datetime,
+}
+
+/// A collection's static rank in a case (SPEC §6.2.3, invariant 7): `weight · fn(v)` of the field [`RANK`], of type
+/// `kind`, stored or not (the column is read either way).
+#[derive(Debug, Clone, Copy)]
+struct Rank {
+    /// `fn`: `linear`, else `log1p`.
+    linear: bool,
+    /// `0 ≤ weight ≤ 1000`; at 0 nothing is added and L5 ranks by recency alone.
+    weight: f64,
+    kind: RankKind,
+    stored: bool,
+}
+
+/// What a document's [`RANK`] value was drawn as, whatever the field's type ([`Rank::value`] gives the type's value).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Drawn {
+    /// A small number, negative ones too (which rank as 0): the same order in every type, and two documents that
+    /// draw the same one tie.
+    Small(i64),
+    /// One of the type's edges, `0..EDGES`: its extremes, zeros, and values that saturate a contribution or absorb a
+    /// query's score.
+    Edge(u8),
+}
+
+/// How many edges a type has ([`Drawn::Edge`]).
+const EDGES: u8 = 6;
+
+impl Rank {
+    /// The [`RANK`] value written for `drawn`. An infinite `f64` cannot be indexed (SPEC §6.2.2).
+    fn value(self, drawn: Drawn) -> Value {
+        match (self.kind, drawn) {
+            (RankKind::I64, Drawn::Small(v)) => Value::I64(v),
+            // Sevenths: fractions no float holds exactly.
+            #[allow(clippy::cast_precision_loss)] // small values, exact
+            (RankKind::F64, Drawn::Small(v)) => Value::F64(v as f64 / 7.0),
+            (RankKind::Datetime, Drawn::Small(v)) => Value::Datetime(v * 1_000_003),
+            // `i64::MAX − 1` reads as the same float as `i64::MAX`: two keys, one contribution.
+            (RankKind::I64, Drawn::Edge(e)) => {
+                Value::I64([i64::MAX, i64::MIN, 1 << 60, 0, -1, i64::MAX - 1][usize::from(e)])
+            }
+            (RankKind::F64, Drawn::Edge(e)) => {
+                Value::F64([f64::MAX, -1e300, 1e300, 0.0, -0.0, 1e-300][usize::from(e)])
+            }
+            // The last datetime and the one before it read as the same float too.
+            (RankKind::Datetime, Drawn::Edge(e)) => Value::Datetime(
+                [
+                    MAX_DATETIME,
+                    MIN_DATETIME,
+                    1_700_000_000_000_000,
+                    0,
+                    -1,
+                    MAX_DATETIME - 1,
+                ][usize::from(e)],
+            ),
+        }
+    }
+
+    /// The reference's contribution of a document that drew `drawn` (`None`: no value), and the value it read, as
+    /// SPEC §6.2.3 says: an integer or a datetime's microseconds as a float; `-0.0` is stored as `0.0` (§6.4.1).
+    fn contribution(self, drawn: Option<Drawn>) -> (f64, Option<f64>) {
+        #[allow(clippy::cast_precision_loss)]
+        let value = drawn.map(|d| match self.value(d) {
+            Value::I64(v) | Value::Datetime(v) => v as f64,
+            Value::F64(v) => v + 0.0,
+            other => panic!("{other:?}"),
+        });
+        let function = if self.linear {
+            ref_rank::RankFn::Linear
+        } else {
+            ref_rank::RankFn::Log1p
+        };
+        (ref_rank::contribution(self.weight, function, value), value)
+    }
 }
 
 /// `title`, `body`, `tag` (the reference's field indices), then `n`.
@@ -394,14 +521,25 @@ fn quoted(term: &str, order: &[usize; 2], params: &Params) -> Option<RefQuery> {
     one_of(should)
 }
 
-/// A document's values: the reference's fields and `n`.
+/// A document's values: the reference's fields, `n`, and what its [`RANK`] value was drawn as (written only in a case
+/// with a static rank, [`Values::ranked`]).
 #[derive(Debug, Clone)]
 struct Values {
     doc: Doc,
     n: Option<i64>,
+    rank: Option<Drawn>,
 }
 
 impl Values {
+    /// [`Self::document`] with its [`RANK`] value under `rank` (the field's id and the case's static rank).
+    fn ranked(&self, fields: &[FieldId; 4], id: &str, rank: Option<(FieldId, Rank)>) -> Document {
+        let d = self.document(fields, id);
+        match rank.zip(self.rank) {
+            Some(((field, rank), drawn)) => d.with(field, rank.value(drawn)),
+            None => d,
+        }
+    }
+
     fn document(&self, fields: &[FieldId; 4], id: &str) -> Document {
         let mut d = Document::new(id);
         for f in [TITLE, BODY] {
@@ -585,11 +723,56 @@ fn values() -> impl Strategy<Value = Values> {
             0..3,
         ),
         prop::option::of(prop::sample::select(&NS[..])),
+        drawn(),
     )
-        .prop_map(|(title, body, tags, n)| Values {
+        .prop_map(|(title, body, tags, n, rank)| Values {
             doc: vec![title, body, tags],
             n,
+            rank,
         })
+}
+
+/// A document's [`RANK`] value (invariant 7): none for one in five; else a small number, often one of two that many
+/// documents share, so equal static ranks (which recency orders) are common, or one of the type's edges.
+fn drawn() -> impl Strategy<Value = Option<Drawn>> {
+    prop::option::weighted(
+        0.8,
+        prop_oneof![
+            4 => (-500..=1500_i64).prop_map(Drawn::Small),
+            3 => prop::sample::select(&[7_i64, 300][..]).prop_map(Drawn::Small),
+            3 => (0..EDGES).prop_map(Drawn::Edge),
+        ],
+    )
+}
+
+/// A case's static rank (invariant 7): none in three cases of ten, so the collections without one stay covered; else
+/// on each type, with each `fn`, at the default weight, the largest, a random one, or 0 (which adds nothing and
+/// leaves L5 to recency, SPEC §7.6).
+fn rank() -> impl Strategy<Value = Option<Rank>> {
+    prop::option::weighted(
+        0.7,
+        (
+            any::<bool>(),
+            prop_oneof![
+                2 => Just(1.0),
+                1 => Just(1000.0),
+                3 => 0.001..10.0_f64,
+                1 => Just(0.0),
+            ],
+            prop_oneof![
+                Just(RankKind::I64),
+                Just(RankKind::F64),
+                Just(RankKind::Datetime)
+            ],
+            any::<bool>(),
+        )
+            .prop_map(|(linear, weight, kind, stored)| Rank {
+                linear,
+                weight,
+                kind,
+                stored,
+            }),
+    )
 }
 
 #[derive(Debug, Clone)]
@@ -793,6 +976,8 @@ struct Case {
     /// alternatives (SPEC §6.3.2), rather than at the defaults.
     compile_at_limit: bool,
     k: usize,
+    /// The collection's static rank, when it has one (invariant 7).
+    rank: Option<Rank>,
 }
 
 /// A case's user text (invariant 5).
@@ -1185,6 +1370,7 @@ fn case_with(stopwords: u64) -> impl Strategy<Value = Case> {
             // Compiled at the case's `max_terms` most of the time, so the compilation's bound cuts runs (ROADMAP 8.1.24).
             prop::bool::weighted(0.7),
             1..6_usize,
+            rank(),
         )
             .prop_map(
                 |(
@@ -1197,6 +1383,7 @@ fn case_with(stopwords: u64) -> impl Strategy<Value = Case> {
                     max_terms,
                     compile_at_limit,
                     k,
+                    rank,
                 )| Case {
                     params,
                     synonyms,
@@ -1207,6 +1394,7 @@ fn case_with(stopwords: u64) -> impl Strategy<Value = Case> {
                     max_terms,
                     compile_at_limit,
                     k,
+                    rank,
                 },
             )
     })
@@ -1216,18 +1404,25 @@ fn case_with(stopwords: u64) -> impl Strategy<Value = Case> {
 // The model
 
 /// What the collection holds, as the reference sees it: every segment's documents (deleted ones too, which the
-/// statistics count), and the memtable's operations since the last commit.
+/// statistics count), the memtable's operations since the last commit, and when each id was last written.
 #[derive(Default)]
 struct Model {
     /// Per segment in manifest order: each document's id, values, and whether it is the live copy of its id.
     segments: Vec<Vec<(String, Values, bool)>>,
     /// Per id, its last put (`Some`) or delete (`None`) since the last commit.
     memtable: BTreeMap<String, Option<Values>>,
+    /// Per id, the count of writes when it was last written: of two live documents, the one written later is the more
+    /// recent. That is L5's recency (SPEC §7.6: the memtable first, then the segments from the last to the first, each
+    /// by docid descending) as long as no merge moves a document, as here ([`database`]): docids are in insertion order
+    /// (SPEC §5.4), a flush keeps it (§8.3), and segments are listed in commit order.
+    written: BTreeMap<String, u64>,
 }
 
 impl Model {
     fn write(&mut self, id: &str, values: Option<Values>) {
         self.memtable.insert(id.to_owned(), values);
+        let count = self.written.values().max().map_or(0, |last| last + 1);
+        self.written.insert(id.to_owned(), count);
     }
 
     /// A commit: the memtable's puts become a segment, every older copy of an id it names is deleted, and a segment
@@ -1395,7 +1590,38 @@ fn check_explanation(
     Ok(())
 }
 
-/// Invariants 1 to 5 after an operation; `last` after the case's last one, which also searches the texts built from the
+/// Invariant 7 for a hit a query scored. With a static rank of weight above 0 (`weighted`), `e` is a
+/// `with_static_rank` node: its contribution and the value read are the reference's (`rank`), bit for bit, and its
+/// score is its query's tree's plus the contribution, saturated (SPEC §7.2, §7.7). Otherwise `e` is the query's tree
+/// alone. Returns that tree.
+fn check_static_rank(
+    e: &Explanation,
+    rank: (f64, Option<f64>),
+    weighted: bool,
+) -> Result<&Explanation, TestCaseError> {
+    let Explanation::WithStaticRank {
+        score,
+        query,
+        static_rank,
+        value,
+    } = e
+    else {
+        prop_assert!(!weighted, "no static rank node: {:?}", e);
+        return Ok(e);
+    };
+    prop_assert!(weighted, "a static rank node of no static rank: {:?}", e);
+    prop_assert_eq!(static_rank.to_bits(), rank.0.to_bits(), "{:?}", e);
+    prop_assert_eq!(value.map(f64::to_bits), rank.1.map(f64::to_bits), "{:?}", e);
+    prop_assert_eq!(
+        score.to_bits(),
+        ref_rank::total(query.score(), rank.0).to_bits(),
+        "{:?}",
+        e
+    );
+    Ok(query)
+}
+
+/// Invariants 1 to 7 after an operation; `last` after the case's last one, which also searches the texts built from the
 /// live documents ([`built_texts`]).
 fn check(
     c: &CollectionSnapshot,
@@ -1411,11 +1637,28 @@ fn check(
     let views = c.views(memtable).unwrap();
     let stats = c.search_statistics(memtable);
     let all = live.len().max(1);
-    // The reference's score of `step` for live document `id`, its filters selecting by the document's values.
+    // Invariant 7: the reference's static rank of live document `id`, its contribution and the value read; nothing
+    // without a static rank. A weight of 0 adds nothing and has no explanation node (SPEC §7.2, §7.7).
+    let static_rank = |id: &str| {
+        case.rank
+            .map_or((0.0, None), |r| r.contribution(live[id].rank))
+    };
+    let weighted = case.rank.is_some_and(|r| r.weight > 0.0);
+    if let Some(rank) = case.rank {
+        cover(format!("static rank on {:?}", rank.kind));
+        cover(format!("static rank linear: {}", rank.linear));
+    } else {
+        cover("no static rank".to_owned());
+    }
+    // The reference's score of `step` for live document `id`, its filters selecting by the document's values: the
+    // query's score plus the static rank's contribution (SPEC §7.2), which the scale counts too.
     let eval = |step: &RefQuery, id: &str, proximity: bool| {
         let v = &live[id];
         let document = v.document(&fields, id);
-        corpus.eval_filtered(step, &v.doc, proximity, &|f| selects(f, &document, schema))
+        let (contribution, _) = static_rank(id);
+        corpus
+            .eval_filtered(step, &v.doc, proximity, &|f| selects(f, &document, schema))
+            .map(|(score, scale)| (ref_rank::total(score, contribution), scale + contribution))
     };
     for (i, (q, filter)) in case.queries.iter().enumerate() {
         // A case's filter joins its query at a root of its own (SPEC §7.1): the query beside it as the `must`, or as a
@@ -1554,7 +1797,8 @@ fn check(
         for h in &full {
             let e = h.explanation.as_ref().unwrap();
             prop_assert_eq!(e.score().to_bits(), h.score.to_bits());
-            check_explanation(e, &live[h.document.id()].doc, &fields)?;
+            let tree = check_static_rank(e, static_rank(h.document.id()), weighted)?;
+            check_explanation(tree, &live[h.document.id()].doc, &fields)?;
         }
         for segment in views.segments() {
             one_pass(&plan, &segment)?;
@@ -1600,6 +1844,9 @@ fn check(
             params: &case.params,
             live: &live,
             eval: &|q, id| eval(q, id, false),
+            static_rank: &static_rank,
+            weighted,
+            written: &model.written,
             max_expansions: case.max_expansions,
             max_terms: case.max_terms,
             runs: &[],
@@ -1723,6 +1970,9 @@ fn check(
             params: &case.params,
             live: &live,
             eval: &|q, id| eval(q, id, false),
+            static_rank: &static_rank,
+            weighted,
+            written: &model.written,
             max_expansions: case.max_expansions,
             max_terms: case.max_terms,
             runs: &runs,
@@ -2008,7 +2258,8 @@ fn database(schema: CollectionSchema) -> Database<SimFile> {
 }
 
 fn run_case(case: &Case) -> Result<(), TestCaseError> {
-    let schema = schema(&case.params, &case.synonyms);
+    let schema = schema_with(&case.params, &case.synonyms, case.rank);
+    let rank = case.rank.map(|r| (schema.field(RANK).unwrap().id(), r));
     let fields = ids(&schema);
     let mut db = database(schema);
     let mut model = Model::default();
@@ -2016,7 +2267,7 @@ fn run_case(case: &Case) -> Result<(), TestCaseError> {
         match op {
             Op::Put(id, v) => {
                 let id = format!("d{id}");
-                db.put("c", &v.document(&fields, &id), Durability::Buffered)
+                db.put("c", &v.ranked(&fields, &id, rank), Durability::Buffered)
                     .unwrap();
                 model.write(&id, Some(v.clone()));
             }
@@ -2117,6 +2368,18 @@ fn collection_searches_match_the_reference() {
             "fuzzy:skipped",
             "corrected",
             "fallback hit",
+            // Invariant 7 (ROADMAP 10.1.65): collections with a static rank and without one, and L5 ordered by each.
+            "no static rank",
+            "static rank on I64",
+            "static rank on F64",
+            "static rank on Datetime",
+            "static rank linear: true",
+            "static rank linear: false",
+            "fallback hit by recency",
+            "fallback hit by static rank",
+            "fallback static rank above a more recent document",
+            "fallback equal static ranks by recency",
+            "fallback equal static ranks above 0 by recency",
             "filters hit",
         ] {
             assert!(coverage.get(key).is_some_and(|&n| n > 0), "no {key} step");
@@ -2225,6 +2488,7 @@ fn the_model_tracks_segments() {
     let v = |w: &str| Values {
         doc: vec![vec![], vec![w.to_owned()], vec![]],
         n: None,
+        rank: None,
     };
     let schema = schema(&params, &[]);
     let fields = ids(&schema);
@@ -2302,6 +2566,7 @@ fn a_prefix_keeps_the_term_of_highest_collection_df() {
     let body = |w: &str| Values {
         doc: vec![vec![], vec![w.to_owned()], vec![]],
         n: None,
+        rank: None,
     };
     let prefix = RefQuery::Prefix {
         field: BODY,
@@ -2376,6 +2641,7 @@ fn titled(title: &[&str], body: &[&str]) -> Values {
     Values {
         doc: vec![words(title), words(body), Vec::new()],
         n: None,
+        rank: None,
     }
 }
 
@@ -2388,6 +2654,16 @@ enum Input<'a> {
 /// `input` relaxed with the collection's levels over the collection `ops` leave, its steps held to `max_expansions`,
 /// after every operation of the case is checked against the reference (invariants 1–5).
 fn search_input(ops: &[Op], input: &Input<'_>, max_expansions: usize) -> RelaxedResults {
+    search_ranked(ops, input, max_expansions, None)
+}
+
+/// [`search_input`] in a collection with the static rank `rank` (invariant 7), explained.
+fn search_ranked(
+    ops: &[Op],
+    input: &Input<'_>,
+    max_expansions: usize,
+    rank: Option<Rank>,
+) -> RelaxedResults {
     let (queries, texts) = match input {
         Input::Text(text) => {
             let clauses = text.split(' ').map(|w| (w.to_owned(), false)).collect();
@@ -2415,14 +2691,28 @@ fn search_input(ops: &[Op], input: &Input<'_>, max_expansions: usize) -> Relaxed
         max_terms: QueryLimits::default().max_terms,
         compile_at_limit: false,
         k: 2,
+        rank,
     };
     run_case(&case).unwrap();
-    let schema = schema(&case.params, &case.synonyms);
+    let schema = schema_with(&case.params, &case.synonyms, rank);
     let fields = ids(&schema);
+    let ranked = rank.map(|r| (schema.field(RANK).unwrap().id(), r));
     let mut db = database(schema.clone());
-    let mut model = Model::default();
     for op in ops {
-        apply(&mut db, &mut model, &fields, op);
+        match op {
+            Op::Put(id, v) => {
+                let id = format!("d{id}");
+                db.put("c", &v.ranked(&fields, &id, ranked), Durability::Buffered)
+                    .unwrap();
+            }
+            Op::Delete(id) => {
+                db.delete("c", &format!("d{id}"), Durability::Buffered)
+                    .unwrap();
+            }
+            Op::Commit => {
+                db.commit().unwrap();
+            }
+        }
     }
     let relax = RelaxPlan::new(schema.relaxation(), &RelaxOptions::default())
         .unwrap()
@@ -2436,6 +2726,7 @@ fn search_input(ops: &[Op], input: &Input<'_>, max_expansions: usize) -> Relaxed
     let views = c.views(&memtable).unwrap();
     let request = SearchRequest {
         limit: 10,
+        explain: true,
         ..SearchRequest::default()
     };
     let exec = Execution::default().threads(Threads::Current);
@@ -2465,6 +2756,74 @@ fn hit_ids(out: &RelaxedResults) -> Vec<&str> {
     let mut hits: Vec<&str> = out.hits.iter().map(|h| h.hit.document.id()).collect();
     hits.sort_unstable();
     hits
+}
+
+/// SPEC §7.6's L5 order by hand (ROADMAP 10.1.65, ADR-0044), for every type and `fn` of a static rank: the static
+/// rank descending, then recency. `bee` is in no document and too short for L4, so L5 returns them all. `d3` has the
+/// largest value; `d1` (written again, in the memtable), `d2` and `d0` share one, most recent first; `d5` has none
+/// and `d4` a negative one, which rank as 0, the memtable's first. With a weight of 0, or without a static rank,
+/// every score is 0 and recency alone orders. Each history is also checked against the reference after every
+/// operation (invariants 1–7).
+#[test]
+fn l5_ranks_by_static_rank_then_recency_by_hand() {
+    let doc = |rank: Option<i64>| Values {
+        rank: rank.map(Drawn::Small),
+        ..titled(&[], &["cat"])
+    };
+    let ops = [
+        Op::Put(0, doc(Some(5))),
+        Op::Put(1, doc(None)),
+        Op::Commit,
+        Op::Put(2, doc(Some(5))),
+        Op::Put(3, doc(Some(900))),
+        Op::Put(4, doc(Some(-3))),
+        Op::Commit,
+        Op::Put(5, doc(None)),
+        Op::Put(1, doc(Some(5))),
+    ];
+    let search = |rank: Option<Rank>| {
+        let out = search_ranked(&ops, &Input::Text("bee"), 1000, rank);
+        assert_eq!(out.relaxation.level, RelaxLevel::Fallback, "{rank:?}");
+        let ids: Vec<String> = out
+            .hits
+            .iter()
+            .map(|h| h.hit.document.id().to_owned())
+            .collect();
+        let scores: Vec<f64> = out.hits.iter().map(|h| h.hit.score).collect();
+        (ids, scores, out.relaxation.fallback)
+    };
+    let by_recency = ["d1", "d5", "d4", "d3", "d2", "d0"];
+    let (ids, scores, order) = search(None);
+    assert_eq!(ids, by_recency);
+    assert_eq!(scores, [0.0; 6]);
+    assert_eq!(order, Some(FallbackOrder::Recency));
+    for kind in [RankKind::I64, RankKind::F64, RankKind::Datetime] {
+        for linear in [false, true] {
+            let rank = |weight| Rank {
+                linear,
+                weight,
+                kind,
+                stored: linear,
+            };
+            let (ids, scores, order) = search(Some(rank(0.5)));
+            assert_eq!(
+                ids,
+                ["d3", "d1", "d2", "d0", "d5", "d4"],
+                "{kind:?} {linear}"
+            );
+            assert!(scores[0] > scores[1] && scores[1] > 0.0, "{scores:?}");
+            assert!(scores[1] == scores[2] && scores[2] == scores[3]);
+            assert_eq!(scores[4..], [0.0; 2]);
+            assert_eq!(order, Some(FallbackOrder::StaticRank));
+            if (kind, linear) == (RankKind::I64, true) {
+                assert_eq!(scores, [450.0, 2.5, 2.5, 2.5, 0.0, 0.0]);
+            }
+            let (ids, scores, order) = search(Some(rank(0.0)));
+            assert_eq!(ids, by_recency, "{kind:?} {linear} at weight 0");
+            assert_eq!(scores, [0.0; 6]);
+            assert_eq!(order, Some(FallbackOrder::Recency));
+        }
+    }
 }
 
 /// SPEC §7.1.3 by hand (ROADMAP 8.1.19): L3's step for `ca` over `body` and `title` holds two `prefix`es of 50, and a
@@ -2673,10 +3032,11 @@ fn cover(key: String) {
 /// Invariant 5: relaxed with the collection's levels (ROADMAP 8.1.19), held to the case's `max_expansions` and
 /// `max_terms` (SPEC §7.1.3), a search returns what the reference cascade ([`Reference::cascade`]) returns: the same
 /// steps, in order, with what each applied (`:cut` and `:skipped` included) and its level; each step's matches the
-/// earlier steps lack, scored and ranked as the reference scores the step's query (L5: by recency); the response's
-/// `level`, its `fallback` and `filters_dropped` flags, and for user text its `original` and its hit step's
-/// `effective`. L0 alone ranks as the `plain` search when it has `min_results` hits, and pages are slices of the one
-/// ranking. A `window` pass (L1's cut window, ROADMAP 8.1.18) runs only the plans that hold L1.
+/// earlier steps lack, scored and ranked as the reference scores the step's query (L5: by its static rank, then
+/// recency, in the reference's order exactly, invariant 7); each hit's explanation, a `relaxed` node of its step; the
+/// response's `level`, its `fallback` (L5's order) and `filters_dropped` flags, and for user text its `original` and
+/// its hit step's `effective`. L0 alone ranks as the `plain` search when it has `min_results` hits, and pages are
+/// slices of the one ranking. A `window` pass (L1's cut window, ROADMAP 8.1.18) runs only the plans that hold L1.
 fn check_relaxed(
     views: &CollectionViews<'_>,
     engine: Engine<'_>,
@@ -2764,9 +3124,18 @@ fn check_relaxed(
             .rposition(|s| s.matches.as_ref().is_some_and(|m| !m.is_empty()))
             .unwrap_or(0);
         let hit_level = steps[hit_step].level;
+        // Flagged when L5 is the hit step, with the order it ranked by (SPEC §7.6): the static rank when its weight
+        // is above 0, recency alone otherwise.
+        let order_of = if reference.weighted {
+            FallbackOrder::StaticRank
+        } else {
+            FallbackOrder::Recency
+        };
         prop_assert_eq!(
-            relaxed.relaxation.fallback.is_some(),
-            hit_level == RelaxLevel::Fallback
+            relaxed.relaxation.fallback,
+            (hit_level == RelaxLevel::Fallback).then_some(order_of),
+            "{}",
+            what()
         );
         prop_assert_eq!(
             relaxed.relaxation.filters_dropped,
@@ -2851,21 +3220,68 @@ fn check_relaxed(
                 }
             }
             // Within a step, as in a plain search: score descending, ties by segment order (memtable last), then
-            // docid (SPEC §7.3). L5 ranks by recency: every score 0, the memtable first, then segments and docids
-            // descending.
+            // docid (SPEC §7.3). L5 ranks by its static rank, the hit's score (0 for every hit without one of weight
+            // above 0), then by recency: the memtable first, then segments and docids descending.
             let l5 = step.level == RelaxLevel::Fallback;
             for pair in hits.windows(2) {
                 let (a, b) = (&pair[0].hit, &pair[1].hit);
-                let recency = l5 && a.score == 0.0 && b.score == 0.0;
                 prop_assert!(
-                    recency && order(a.location) > order(b.location)
-                        || !l5 && a.score > b.score
+                    a.score > b.score
+                        || l5 && a.score == b.score && order(a.location) > order(b.location)
                         || !l5 && a.score == b.score && order(a.location) < order(b.location),
                     "step {}: {:?} before {:?}",
                     i,
                     (a.location, a.score),
                     (b.location, b.score)
                 );
+            }
+            // Invariant 7. L5's hits score the reference's static rank, bit for bit, in the reference's order, which
+            // reads no location of the engine's: the static rank, then the document written last.
+            if l5 {
+                let found: Vec<&str> = hits.iter().map(|h| h.hit.document.id()).collect();
+                let want = reference.fallback_order(matches.keys());
+                prop_assert_eq!(&found, &want, "L5's order for {}", what());
+                for h in &hits {
+                    let (contribution, _) = (reference.static_rank)(h.hit.document.id());
+                    prop_assert_eq!(h.hit.score.to_bits(), contribution.to_bits());
+                    prop_assert!(reference.weighted || h.hit.score.to_bits() == 0);
+                }
+                reference.cover_fallback(&want);
+            }
+            // Each hit's explanation (SPEC §7.7): a `relaxed` node of its step around the step's tree, which is
+            // `static_rank` at L5 and the query's tree elsewhere, around its static rank when the collection has one.
+            for h in &hits {
+                let id = h.hit.document.id();
+                let Some(Explanation::Relaxed(wrapped)) = h.hit.explanation.as_ref() else {
+                    prop_assert!(false, "not a relaxed node: {:?}", h.hit.explanation);
+                    continue;
+                };
+                prop_assert_eq!((wrapped.level, wrapped.step), (step.level, i));
+                let applied = (i > 0).then_some(step.applied.as_str());
+                prop_assert_eq!(wrapped.applied.as_deref(), applied);
+                prop_assert_eq!(wrapped.explanation.score().to_bits(), h.hit.score.to_bits());
+                let (contribution, value) = (reference.static_rank)(id);
+                if l5 {
+                    let Explanation::StaticRank { score, value: read } = &*wrapped.explanation
+                    else {
+                        prop_assert!(false, "L5 explained as {:?}", wrapped.explanation);
+                        continue;
+                    };
+                    prop_assert_eq!(score.to_bits(), contribution.to_bits());
+                    // The value the static rank came from. SPEC §7.7 does not say whether a static rank of weight 0,
+                    // which reads no value to rank (§7.6), still states the document's (the engine states none): it
+                    // is compared when the weight is above 0, and must be absent without a static rank.
+                    if reference.weighted {
+                        prop_assert_eq!(read.map(f64::to_bits), value.map(f64::to_bits));
+                    } else if value.is_none() {
+                        prop_assert_eq!(*read, None);
+                    }
+                } else {
+                    let rank = (contribution, value);
+                    let tree = check_static_rank(&wrapped.explanation, rank, reference.weighted)?;
+                    let nested = matches!(tree, Explanation::StaticRank { .. });
+                    prop_assert!(!nested, "L5's node at another step: {:?}", tree);
+                }
             }
         }
         let whole: Vec<SearchHit> = relaxed.hits.iter().map(|h| h.hit.clone()).collect();
@@ -2914,6 +3330,14 @@ struct Reference<'a> {
     params: &'a Params,
     live: &'a BTreeMap<String, Values>,
     eval: &'a Eval<'a>,
+    /// The static rank of the live document of an id (invariant 7; SPEC §6.2.3): its contribution, which is what L5
+    /// scores and orders its hits by, and the value it read. `(0, None)` without a static rank.
+    static_rank: &'a dyn Fn(&str) -> (f64, Option<f64>),
+    /// Whether the collection has a static rank of weight above 0: every hit of a query then adds its contribution,
+    /// and L5 ranks by it; otherwise nothing is added and L5 ranks by recency alone (SPEC §7.2, §7.6).
+    weighted: bool,
+    /// When each id was last written ([`Model::written`]): of two live documents, the greater is the more recent.
+    written: &'a BTreeMap<String, u64>,
     max_expansions: usize,
     max_terms: usize,
     runs: &'a [RefRun],
@@ -3188,11 +3612,23 @@ impl Reference<'_> {
                     });
                     continue;
                 };
+                // L5 scores no word: its step only selects, and a hit's score is its static rank alone (SPEC §7.2,
+                // §7.6), not the step's query's score with the static rank added.
+                let l5 = level == RelaxLevel::Fallback;
                 let matches: BTreeMap<String, (f64, f64)> = self
                     .live
                     .keys()
                     .filter(|id| !taken.contains(*id))
-                    .filter_map(|id| (self.eval)(&query, id).map(|s| (id.clone(), s)))
+                    .filter_map(|id| {
+                        let scored = (self.eval)(&query, id)?;
+                        let (contribution, _) = (self.static_rank)(id);
+                        let scored = if l5 {
+                            (contribution, contribution)
+                        } else {
+                            scored
+                        };
+                        Some((id.clone(), scored))
+                    })
                     .collect();
                 taken.extend(matches.keys().cloned());
                 // A cut step matches less than its level built, so it stands for no earlier step (SPEC §7.1.3).
@@ -3218,6 +3654,49 @@ impl Reference<'_> {
             }
         }
         steps
+    }
+
+    /// L5's order of the documents `ids` (SPEC §7.6, ADR-0044): the static rank descending, then recency, the
+    /// document written last first ([`Model::written`]). Without a static rank of weight above 0 every static rank is
+    /// 0, and recency alone orders.
+    fn fallback_order<'i>(&self, ids: impl Iterator<Item = &'i String>) -> Vec<&'i str> {
+        let mut ids: Vec<&str> = ids.map(String::as_str).collect();
+        ids.sort_by(|a, b| {
+            let (rank_a, rank_b) = ((self.static_rank)(a).0, (self.static_rank)(b).0);
+            rank_b
+                .total_cmp(&rank_a)
+                .then_with(|| self.written[*b].cmp(&self.written[*a]))
+        });
+        ids
+    }
+
+    /// Coverage of L5's order (invariant 7), for its hits in order: by recency alone, without a static rank or with
+    /// one of weight 0; by a static rank that put an older document above a more recent one; and equal static ranks,
+    /// above 0 too, which recency ordered.
+    fn cover_fallback(&self, ordered: &[&str]) {
+        if ordered.is_empty() {
+            return;
+        }
+        if !self.weighted {
+            cover("fallback hit by recency".to_owned());
+            if self.schema.ranking().static_rank.is_some() {
+                cover("fallback hit by recency at weight 0".to_owned());
+            }
+            return;
+        }
+        cover("fallback hit by static rank".to_owned());
+        for pair in ordered.windows(2) {
+            let (above, below) = ((self.static_rank)(pair[0]).0, (self.static_rank)(pair[1]).0);
+            if above > below && self.written[pair[0]] < self.written[pair[1]] {
+                cover("fallback static rank above a more recent document".to_owned());
+            }
+            if above == below {
+                cover("fallback equal static ranks by recency".to_owned());
+                if above > 0.0 {
+                    cover("fallback equal static ranks above 0 by recency".to_owned());
+                }
+            }
+        }
     }
 
     /// The steps `level` builds for `root` once the cascade reaches it, after `steps` (SPEC §7.6).
