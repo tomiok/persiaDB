@@ -299,3 +299,37 @@ Snapshot change: the three lines `where alloc::rcs::arc::Arc<Slot<T>>: ...` beca
 `impl<T> core::marker::Send for persia::JobFuture<T> where T: core::marker::Send`, the same for `Sync`, and
 `impl<T> core::marker::Unpin for persia::JobFuture<T>`. The snapshot test now checks that no line names `Slot<` and
 that the three lines are listed.
+
+## Amendment (2026-11-28): the pack refresh stays under the state lock (ROADMAP 10.1.38)
+
+Item 14 of the 2026-11-27 amendment recorded that on a read-only database a running `refresh` holds the write side of
+the state lock while it refreshes the pack, so the lookups that take the read side (`collection`, `collection_names`,
+`AsyncCollection::schema`, `to_struct`, and every search, get and blob read, which take it too) wait for that I/O, and
+left moving it out for later. Decided now: **it stays**, and SPEC §10.6 says what a lookup observes.
+
+1. **Why it cannot simply move.** The pack is one `PackStore` handle behind an `Arc` that every blob read shares, and
+   `PackStore::refresh` catches it up **in place**. Refreshing it before the swap, outside the lock, would make the new
+   pack visible to blob reads while the documents are still the old ones: a mix SPEC §9.3's pairing rule (documents
+   change only together with the pack refresh) forbids, and one a read of a blob a later document references could
+   observe before that document exists. The swap of the documents and the pack must be one event under the write side.
+2. **Why a second handle is not taken.** A move that keeps the pairing needs a fresh pack handle prepared outside the
+   lock and swapped in with the documents. The only primitive for that is `PackStore::reopen`, which is a full
+   read-only open: recovery rebuilds the index by scanning every committed frame (`12288..log_end`), so each refresh
+   would re-read the whole pack, where today's `refresh` reads the slot and only the frames appended since. A
+   primitive that forks the current handle's index and catches the fork up incrementally (and remaps the fork where
+   the mapped-pack path of ROADMAP 10.1.23 is on) is a new persia-blob API whose design belongs to an ADR of its own,
+   and is not needed for correctness.
+3. **What the wait is.** A lookup that arrives during the event waits for the documents' swap and the pack's catch-up:
+   one open of the pack file, the slot pages, and a scan of the frames committed since the last refresh. Two cases
+   read the pack whole: a refresh that finds the pack newly created (the first `put_blob`), and one that finds it
+   replaced by a GC rewrite (`PackReplaced`, then `PackStore::reopen`). The reopen of the documents, the longer part
+   of a refresh, runs before the lock is taken, as before; only another refresh waits for it.
+4. **What a lookup observes.** Before the event the old pair, after it the new pair, never a mix; a blob stream in
+   flight keeps the handle it reads. On an error nothing changes: the documents are put back when the pack refresh
+   fails, and the reader lease is updated (`set_open`) only when it succeeds. This amendment changes no code path;
+   it adds the hidden test hook `OpenOptions::refresh_hook` (`RefreshHook`, `RefreshStep::{Reopened, RefreshingPack}`,
+   item 9's kind of hook), called on the refreshing thread, so `crates/persia/tests/refresh_lock.rs` can hold a refresh
+   inside its pack refresh and pin that lookups started meanwhile complete with the new state once it ends, and that
+   two refreshes and a lookup racing it all complete.
+5. **When to revisit.** If a reader that refreshes on a timer (SPEC §11.4) shows lookups waiting on packs the writer
+   appends to heavily, the fork-and-catch-up primitive of item 2 is the way, with its own ADR and a benchmark.

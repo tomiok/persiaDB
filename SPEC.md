@@ -3814,6 +3814,19 @@ never another `Db`'s, of the same file or of another.
   collection, a changed schema, or another history at the path. So 6.6.13 would end the emptying at the refreshes
   between such commits, not the one at each flush commit that a reader following the WAL meets (keeping the
   segments across such a flush is ROADMAP 6.6.14). Nothing above changes with either.
+- **A refresh and the lookups beside it.** On a read-only `Db` the refresh swaps the documents and refreshes the pack
+  as one event, under the write side of the state's lock: the reopened documents go in and the pack handle, which
+  every blob read shares, is caught up in place (§9.3, ADR-0060), both while the lock is held. Every call that reads
+  the state (`collection`, `collection_names`, `Collection::schema`, `to_struct`, a search or get, a blob read) takes
+  the read side, so one that runs during a refresh observes the pair before that event or the pair after it, never
+  the new documents with the old pack or the old documents with the new one, and one that arrives while the event
+  runs waits for it, the pack refresh included (ADR-0064 item 14 and its 2026-11-28 amendment: the pack refresh is
+  not moved out from under the lock, because the pack is one shared handle refreshed in place, and a second handle
+  would re-read the whole pack at each refresh). The wait is bounded by what the writer appended to the pack since
+  the last refresh, except at a refresh that finds the pack newly created or replaced by a GC rewrite (§18.10), which
+  reads it whole. The reopen of the documents, the longer part, runs before the lock is taken; only another refresh
+  waits for it. A blob stream already in flight keeps the handle it reads. Nothing changes on an error: the lookups
+  after a failed refresh see the pair they saw before it.
 - **One cache for several `Db`s** has no form in the embedded API. The engine allows it (above), but the facade
   exposes no cache handle, and a `Db` can only be given a size. What the server needs (ROADMAP 11.4.7: one cache for
   all the server's segments, sized by a flag, its hits and misses in the metrics, §12.4 "cache hit ratio") is not

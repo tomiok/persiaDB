@@ -535,6 +535,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   a filter.
 
 ### Changed
+- `persia`: SPEC §10.6 now says what a call on a read-only `Db` observes beside a running `Db::refresh` (ROADMAP
+  10.1.38, ADR-0064 amended; no change to the code path): the documents and the blob pack are swapped as one event, so
+  a call sees the pair before it or the pair after it, never a mix, and one that arrives during the event waits for
+  it, the pack refresh included. The wait is bounded by what the writer appended to the pack since the last refresh,
+  except when the pack was created or rewritten since. The reopen of the documents, the longer part, runs before.
 - `persia`: the block cache of a `Db` is specified (ROADMAP 10.2.5, ADR-0063 amended; SPEC §10.6, §14), with no change
   to the public API. `OpenOptions::block_cache_bytes` accepts every size, and the open reserves nothing for it: 0
   keeps nothing, so each read decodes and checks its block again (in `persia-engine`, a `BlockCache` of capacity 0 no

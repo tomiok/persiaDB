@@ -1052,6 +1052,29 @@ impl<F: ContainerFile + Sync + 'static> ReadOnlyBlobDatabase<F> {
     /// previous documents and keeps the pack handle this reader had, so the documents and the pack stay paired.
     /// [`PackStore::refresh`] itself does not reopen (ROADMAP 9.2.13).
     pub fn refresh(&mut self, reopened: ReadOnlyDatabase<F>) -> Result<bool, Error> {
+        self.refresh_then(reopened, || {})
+    }
+
+    /// Test hook: [`ReadOnlyBlobDatabase::refresh`] with `before_pack` called once the reopened documents are in and
+    /// before the pack refresh reads the pack; a `before_pack` that blocks holds the refresh there, with `&mut self`
+    /// held. The embedded API's `OpenOptions::refresh_hook` reaches this (ROADMAP 10.1.38).
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub fn refresh_hooked(
+        &mut self,
+        reopened: ReadOnlyDatabase<F>,
+        before_pack: impl FnOnce(),
+    ) -> Result<bool, Error> {
+        self.refresh_then(reopened, before_pack)
+    }
+
+    /// [`ReadOnlyBlobDatabase::refresh`], with `before_pack` called between the documents' replacement and the pack
+    /// refresh.
+    fn refresh_then(
+        &mut self,
+        reopened: ReadOnlyDatabase<F>,
+        before_pack: impl FnOnce(),
+    ) -> Result<bool, Error> {
         let found = reopened.container().header().db_uuid;
         if found != self.db.container().header().db_uuid {
             return Err(persia_blob::Error::PackOfAnotherDatabase { found }.into());
@@ -1066,6 +1089,7 @@ impl<F: ContainerFile + Sync + 'static> ReadOnlyBlobDatabase<F> {
         }
         self.check_not_older(&reopened)?;
         let previous = std::mem::replace(&mut self.db, reopened);
+        before_pack();
         let found = match self.blobs.store().refresh() {
             Ok(found) => found,
             Err(persia_blob::Error::PackReplaced { .. }) => match self.blobs.store().reopen() {

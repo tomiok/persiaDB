@@ -218,7 +218,9 @@ impl Db {
     /// Brings a read-only database up to what its writer has made durable since the open or the last refresh: its
     /// commits and its logged writes (SPEC §8.4, §8.6). A read-only `Db` shows one fixed state until then: calls made
     /// meanwhile, from any thread, read the same state, and a call that runs during the refresh reads the state before
-    /// it or after it, never a mix. A read-write `Db` always reads its latest writes: there, `refresh` does nothing.
+    /// it or after it, never a mix: the documents and the blob pack are swapped as one event, and a call that arrives
+    /// while that event runs waits for it, the pack refresh included (SPEC §10.6; ADR-0064 item 14). A read-write
+    /// `Db` always reads its latest writes: there, `refresh` does nothing.
     ///
     /// ```
     /// use persia::OpenOptions;
@@ -575,7 +577,11 @@ impl Inner {
     }
 
     /// [`Db::refresh`]: a new read-only open of the documents, taken without the state's lock so reads go on meanwhile
-    /// (only another refresh waits), then paired with the pack and swapped in under the write lock ([`ReadOnlyBlobDatabase::refresh`], ADR-0060).
+    /// (only another refresh waits), then paired with the pack and swapped in under the write lock
+    /// ([`ReadOnlyBlobDatabase::refresh`], ADR-0060). The pack refresh runs under that lock too (SPEC §10.6; ADR-0064
+    /// item 14 and its 2026-11-28 amendment): the pack is one handle, shared with every blob read, and it is caught
+    /// up in place, so the documents and the pack can change only as one event under the write side. A lookup sees
+    /// the pair before that event or the pair after it, never a mix, and waits while the event runs.
     pub(crate) fn refresh(&self) -> Result<()> {
         self.check_open()?;
         let Mode::ReadOnly(state) = &self.mode else {
@@ -587,9 +593,21 @@ impl Inner {
             &self.options.read_only_options(&self.block_cache),
         )
         .map_err(|e| Error::wrap(e).context(format_args!("refreshing {}", self.path.display())))?;
+        #[cfg(feature = "test-hooks")]
+        if let Some(hook) = &self.options.refresh_hook {
+            (hook.0)(crate::RefreshStep::Reopened);
+        }
         let mut guard = state.write().unwrap_or_else(PoisonError::into_inner);
         let db = guard.as_mut().ok_or_else(Error::closed)?;
-        db.refresh(reopened)
+        #[cfg(feature = "test-hooks")]
+        let refreshed = db.refresh_hooked(reopened, || {
+            if let Some(hook) = &self.options.refresh_hook {
+                (hook.0)(crate::RefreshStep::RefreshingPack);
+            }
+        });
+        #[cfg(not(feature = "test-hooks"))]
+        let refreshed = db.refresh(reopened);
+        refreshed
             .map(drop)
             .map_err(|e| Error::wrap(e).context(format_args!("refreshing {}", self.path.display())))
     }
