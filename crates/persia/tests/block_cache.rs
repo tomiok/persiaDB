@@ -10,7 +10,8 @@
 //!    move no counter of another, and each has the size its own open asked for.
 //! 4. A read-only `Db` counts its reads, and a refresh keeps its cache: the size, and the counters, which go on from
 //!    where they were, the reads after it counted in the same cache. A refresh adds nothing by reading nothing new,
-//!    and never leaves a block in the cache twice. Whether a refresh that finds nothing new keeps the entries it had
+//!    and never leaves a block in the cache twice: after one that took a commit, and the same reads, the cache holds
+//!    what a reader opened on that commit holds. Whether a refresh that finds nothing new keeps the entries it had
 //!    is not an invariant: today's refresh opens every segment again and so drops them (SPEC §10.6, ROADMAP 6.6.13),
 //!    and the tests hold under that and under a refresh that keeps the segments it already has.
 //! 5. The counters are the open's own: a database closed and opened again starts from an empty cache.
@@ -255,12 +256,20 @@ fn a_read_only_db_counts_its_reads_in_its_own_cache() {
 /// Invariant 4: a refresh keeps the cache, whether it finds a commit or nothing. Its size stays, its counters go on,
 /// and the reads after it are counted in it. What the cache holds is of the segments open now, each block once: a
 /// refresh that finds nothing new adds nothing, and the same documents read again after it are held as they were
-/// before it, not twice.
+/// before it, not twice. After a refresh that took a commit, and the same reads, it holds what a reader opened on
+/// that commit holds after them: the first segment's blocks once, and the new segment's.
 ///
-/// Not asserted, on purpose: whether those reads hit or decode again. Today they decode again, because the facade's
-/// refresh is a new read-only open swapped in, which replaces every segment and so drops the entries of all of
-/// them, also when nothing changed (SPEC §10.6). That is the implementation and not the contract: a refresh that
-/// keeps the segments it already has (ROADMAP 6.6.13) keeps their entries, and must pass this test unchanged.
+/// Not asserted, on purpose: whether the reads right after a refresh hit or decode again. Today they decode again,
+/// because the facade's refresh is a new read-only open swapped in, which replaces every segment and so drops the
+/// entries of all of them, also when nothing changed (SPEC §10.6). That is the implementation and not the contract:
+/// a refresh that keeps the segments it already has (ROADMAP 6.6.13) keeps their entries, and must pass this test
+/// unchanged. So what the cache holds is compared only once the reads after a refresh have filled it again, when
+/// both designs hold the same blocks.
+///
+/// What the test controls: the file (one writer, which commits when the test says), the reads (the same `get`s, of
+/// the same documents, in the reader and in the reader it is compared with), and a cache that evicts nothing (4 MiB
+/// for about 400 KiB of documents, checked: reading again misses nothing). Nothing is assumed of how large a segment
+/// is beside another.
 #[test]
 fn a_refresh_keeps_the_cache_and_its_counters() {
     /// The counters of `later` go on from `earlier`'s, in a cache of the same size.
@@ -322,24 +331,89 @@ fn a_refresh_keeps_the_cache_and_its_counters() {
         .unwrap();
     writer.commit().unwrap();
     assert!(c.get("new").unwrap().is_none(), "not before the refresh");
+    // Looking for a document the reader does not see yet read no block: the cache holds what it held. The
+    // comparison below counts on it under a refresh that keeps the first segment's entries, which would keep such a
+    // block too, while a reader opened later never looks for `new` in the first segment.
+    let unseen = stats(&reader);
+    assert_eq!(
+        (unseen.entries, unseen.bytes),
+        (again.entries, again.bytes),
+        "a lookup that found nothing"
+    );
     reader.refresh().unwrap();
     let refreshed = stats(&reader);
     goes_on(&again, &refreshed);
-    assert!(c.get("new").unwrap().is_some());
-    read_all(&reader, &c);
+    read_everything(&reader, &c);
     let after = stats(&reader);
     goes_on(&refreshed, &after);
     assert!(
         after.hits + after.misses > refreshed.hits + refreshed.misses,
         "{refreshed:?} -> {after:?}"
     );
-    // The first segment's blocks once, and the new segment's beside them.
+    // The new segment's blocks are in this cache, beside the first segment's.
     assert!(
-        after.bytes > again.bytes && after.bytes < 2 * again.bytes,
+        after.entries > again.entries && after.bytes > again.bytes,
         "{again:?} -> {after:?}"
     );
+
+    // Every block those reads need is in the cache now, whatever the refresh kept: the same reads again only hit,
+    // and add nothing.
+    read_everything(&reader, &c);
+    let reread = stats(&reader);
+    assert_eq!(reread.misses, after.misses, "{after:?} -> {reread:?}");
+    assert!(reread.hits > after.hits, "{after:?} -> {reread:?}");
+    assert_eq!(
+        (reread.entries, reread.bytes),
+        (after.entries, after.bytes),
+        "{after:?} -> {reread:?}"
+    );
+
+    // And each block is there once, none left of what the refresh replaced. Measured, not estimated: a reader
+    // opened now, on the same commit, with a cache of its own of the same size, makes the same reads, and holds
+    // exactly the blocks of both segments that its open and those reads need. The refreshed reader holds as many
+    // entries and bytes: a block held twice, or one left of a segment that was replaced, would be an entry and
+    // bytes more, and the new segment's blocks missing would be fewer. That is so however large the new segment is
+    // beside the first.
+    let (filled, hits) = opened_now(&path, after.capacity);
+    assert_eq!(
+        (after.entries, after.bytes),
+        (filled.entries, filled.bytes),
+        "refreshed: {after:?}, opened on the same commit: {filled:?}"
+    );
+    // With both caches full, the same reads are the same hits in each.
+    assert_eq!(reread.hits - after.hits, hits, "{after:?} -> {reread:?}");
     reader.close().unwrap();
     writer.close().unwrap();
+}
+
+/// The reads [`a_refresh_keeps_the_cache_and_its_counters`] makes once its reader sees the second commit: the new
+/// document, then the first segment's ([`read_all`]).
+fn read_everything(db: &Db, c: &Collection) {
+    assert!(c.get("new").unwrap().is_some());
+    read_all(db, c);
+}
+
+/// A read-only `Db` opened now at `path`, with a cache of its own of `capacity`, which evicts nothing here: what
+/// its cache holds after [`read_everything`], and how many hits the same reads are once it holds them.
+fn opened_now(path: &Path, capacity: u64) -> (BlockCacheStats, u64) {
+    let db = OpenOptions::new()
+        .read_only(true)
+        .block_cache_bytes(capacity)
+        .open(path)
+        .unwrap();
+    let c = db.collection("c").unwrap();
+    read_everything(&db, &c);
+    let filled = stats(&db);
+    read_everything(&db, &c);
+    let again = stats(&db);
+    assert_eq!(again.misses, filled.misses, "{filled:?} -> {again:?}");
+    assert_eq!(
+        (again.entries, again.bytes),
+        (filled.entries, filled.bytes),
+        "{filled:?} -> {again:?}"
+    );
+    db.close().unwrap();
+    (filled, again.hits - filled.hits)
 }
 
 /// Invariant 5: the counters and the cache are the open's own, and nothing of them is in the file.

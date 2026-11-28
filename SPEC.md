@@ -2500,10 +2500,11 @@ A `bool` lists every `must` clause and the `should` clauses that match, in query
 nothing and are not listed); a `bool` with proximity pairs (§7.2) also lists, between them, its bonus and per pair the
 first word's index, `λ · min(idf)`, the field the closeness came from, `d`, `π` and their product (0 when no field
 holds both within the window); a `boost` reports its factor (for a fuzzy term, the edit-distance weight from §7.1); a
-`constant_score` its score; `match_all` scores 0. An L5 `fallback` hit (§7.6) is explained as `static_rank`: its score, the static rank of §6.2.3 (0 without `ranking.static_rank`, or with its `weight` 0), and the field's value it came from (none when the document lacks it).
-A static rank of `weight` 0 is none here too (ROADMAP 10.1.65): L5 then ranks by recency and reads no value (§7.6), so
-the node states none, also for a document that has one, as a query's hit then has no `with_static_rank` node to state
-it in (below). A hit of a query in a collection with a static rank
+`constant_score` its score; `match_all` scores 0. An L5 `fallback` hit (§7.6) is explained as `static_rank`: its score,
+the static rank of §6.2.3 (0 without `ranking.static_rank`, or with its `weight` 0), and the field's value it came from
+(none when the document lacks it). A static rank of `weight` 0 is none here too (ROADMAP 10.1.65): L5 then ranks by
+recency and reads no value (§7.6), so the node states none, also for a document that has one, as a query's hit then has
+no `with_static_rank` node to state it in (below). A hit of a query in a collection with a static rank
 (§7.2, ROADMAP 10.1.45) is explained as `with_static_rank` around its query's tree: its score, the tree, and the
 contribution as L5 states it (`static_rank`: its score and the value), the tree's score plus the contribution; in a
 relaxed hit's `relaxed` node (below) the step's tree is this node, except at L5, whose tree is `static_rank` alone.
