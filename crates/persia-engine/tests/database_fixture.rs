@@ -41,8 +41,7 @@ use persia_storage::container::sim::SimFile;
 use persia_storage::container::{Container, Mode};
 
 fn path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures/database/v1.0/blob-ref.persia")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/database/v1.0/blob-ref.persia")
 }
 
 fn schema() -> CollectionSchema {
@@ -155,7 +154,7 @@ fn golden_database_is_stable_and_opens() {
 
 fn database_path(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures/database/v1.0")
+        .join("tests/fixtures/database/v1.0")
         .join(name)
 }
 

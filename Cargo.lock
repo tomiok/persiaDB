@@ -669,7 +669,6 @@ dependencies = [
  "persia-analysis",
  "persia-format",
  "persia-storage",
- "persia-testutil",
  "proptest",
  "rayon",
  "roaring",
@@ -678,6 +677,16 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tracing",
+]
+
+[[package]]
+name = "persia-engine-tests"
+version = "0.0.0"
+dependencies = [
+ "persia-analysis",
+ "persia-engine",
+ "persia-storage",
+ "persia-testutil",
 ]
 
 [[package]]

@@ -25,7 +25,7 @@ use persia_format::superblock::Slot;
 use proptest::prelude::*;
 
 fn fixture_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/blob-pack/v1")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/blob-pack/v1")
 }
 
 fn manifest_of(data: &[u8], chunk: u32, upload: u128) -> BlobManifest {

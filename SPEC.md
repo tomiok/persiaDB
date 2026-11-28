@@ -511,7 +511,13 @@ database that never stored a blob has no `.persia.blobs` file (§9.3), and is co
 blocked for the copy:
 1. `dest` names the copy's container; its pack goes to `<dest>.blobs` beside it (§9.3), only if the database has a
    pack. If anything is at either name the backup fails with `AlreadyExists` before anything is written: a backup
-   never replaces a file. The directory of `dest` must exist (it is not created) and support hard links.
+   never replaces a file. The directory of `dest` must exist (it is not created) and support hard links. A relative
+   `dest` resolves against the process's current working directory at the call, a bare file name (`copy.persia`)
+   meaning the working directory itself; `<dest>.blobs` is derived from the same `dest`, so both files land in that
+   one directory, and so do the temporary names of step 4. The async form (`AsyncDb::backup`, ADR-0064 item 11)
+   makes the path absolute at the call, so a change of the working directory before its job runs does not move the
+   backup; the synchronous form writes while the call runs. A `file://` URL has no relative form (§10.2): one
+   without an absolute path is `InvalidArgument`.
 2. On a read-write database, under the writer mutex (one write's time): a commit (§4.5), so the copy holds every
    write that returned before the call; then a hold on automatic compaction (§4.6) and one on blob GC (§9.5), kept
    until the copy ends; then the container's committed state, then the pack's, in that order (the rule of the third
@@ -3814,6 +3820,19 @@ never another `Db`'s, of the same file or of another.
   collection, a changed schema, or another history at the path. So 6.6.13 would end the emptying at the refreshes
   between such commits, not the one at each flush commit that a reader following the WAL meets (keeping the
   segments across such a flush is ROADMAP 6.6.14). Nothing above changes with either.
+- **A refresh and the lookups beside it.** On a read-only `Db` the refresh swaps the documents and refreshes the pack
+  as one event, under the write side of the state's lock: the reopened documents go in and the pack handle, which
+  every blob read shares, is caught up in place (§9.3, ADR-0060), both while the lock is held. Every call that reads
+  the state (`collection`, `collection_names`, `Collection::schema`, `to_struct`, a search or get, a blob read) takes
+  the read side, so one that runs during a refresh observes the pair before that event or the pair after it, never
+  the new documents with the old pack or the old documents with the new one, and one that arrives while the event
+  runs waits for it, the pack refresh included (ADR-0064 item 14 and its 2026-11-28 amendment: the pack refresh is
+  not moved out from under the lock, because the pack is one shared handle refreshed in place, and a second handle
+  would re-read the whole pack at each refresh). The wait is bounded by what the writer appended to the pack since
+  the last refresh, except at a refresh that finds the pack newly created or replaced by a GC rewrite (§18.10), which
+  reads it whole. The reopen of the documents, the longer part, runs before the lock is taken; only another refresh
+  waits for it. A blob stream already in flight keeps the handle it reads. Nothing changes on an error: the lookups
+  after a failed refresh see the pair they saw before it.
 - **One cache for several `Db`s** has no form in the embedded API. The engine allows it (above), but the facade
   exposes no cache handle, and a `Db` can only be given a size. What the server needs (ROADMAP 11.4.7: one cache for
   all the server's segments, sized by a flag, its hits and misses in the metrics, §12.4 "cache hit ratio") is not
@@ -3965,15 +3984,24 @@ Embedded only, with the cargo feature `async`: `async_threads`, the threads of a
   be gated by a `rocompat_flags` bit instead. Readers never branch on `format_minor`, only on flags (ADR-0008).
 - `incompat_flags` for features old readers cannot handle; `rocompat_flags` for read-only-safe features.
 - Each segment records its own format version ⇒ mixed-version databases are valid; compaction upgrades gradually.
-- Golden files for every released format version live in `tests/fixtures/format/v<major>.<minor>/` and are opened
-  by CI forever. `cargo xtask fixtures` writes (and CI checks) only the directory of the version the build writes;
-  a released version's directory is never regenerated.
+- Golden files live **in the crate whose tests own them**, under `crates/<owner>/tests/fixtures/<family>/v<version>/`
+  (ROADMAP 10.1.55, ADR-0063): a published crate's package ships its tests with every file they read, so a test of
+  the published crate runs from the package alone. The families and their owners: `format` (`persia-format`),
+  `manifest`, `tombstones`, `wal`, `segment` and `database` (`persia-engine`), `blob-manifest`, `blob-pack` and
+  `blob-lease` (`persia-blob`), `local` (`persia-storage`). A test of another crate that needs a family reads a
+  byte-equal copy under its own `tests/fixtures/<family>/` (`persia-storage`'s container tests read `format/v1.0`,
+  `persia-cli`'s segment tests two files of `segment/v1.0`); a repo check (`cargo test -p xtask`) requires each copy
+  to equal the owner's file byte for byte, and no golden family at the repository root. `.gitattributes` marks every
+  `tests/fixtures/` tree binary.
+- Golden files for every released format version live in `crates/persia-format/tests/fixtures/format/v<major>.<minor>/`
+  and are opened by CI forever. `cargo xtask fixtures` writes (and CI checks) only the directory of the version the
+  build writes; a released version's directory is never regenerated.
 - Encodings that live inside frames or objects rather than in the container layout have their own version field and
-  golden files under `tests/fixtures/<encoding>/v<version>/` (manifests: `tests/fixtures/manifest/v1/`, ADR-0024; tombstone sidecars: `tests/fixtures/tombstones/v1/`, ADR-0030; blob manifests: `tests/fixtures/blob-manifest/v1/`, ADR-0035),
+  golden files under `<owner>/tests/fixtures/<encoding>/v<version>/` (manifests: `crates/persia-engine/tests/fixtures/manifest/v1/`, ADR-0024; tombstone sidecars: `crates/persia-engine/tests/fixtures/tombstones/v1/`, ADR-0030; blob manifests: `crates/persia-blob/tests/fixtures/blob-manifest/v1/`, ADR-0035),
   checked by the owning crate's tests; missing ones are written on request (`PERSIA_WRITE_MANIFEST_FIXTURES=1`, `PERSIA_WRITE_TOMBSTONE_FIXTURES=1`, `PERSIA_WRITE_BLOB_MANIFEST_FIXTURES=1`),
   existing ones never.
 - Whole databases written by the engine's commit path, which exercise every encoding inside a container together,
-  live in `tests/fixtures/database/v<major>.<minor>/` (container format version), checked by `persia-engine`'s tests
+  live in `crates/persia-engine/tests/fixtures/database/v<major>.<minor>/` (container format version), checked by `persia-engine`'s tests
   and written on request when missing (`PERSIA_WRITE_DATABASE_FIXTURES=1`; ROADMAP 6.3.8). `blob-ref.persia` holds a
   segment whose `BlobRef` has `user_meta`, and a WAL record after the last commit; `tombstones.persia` (ROADMAP 6.4.3)
   three segments, two versions of one tombstone sidecar, and a delete in the WAL. `emptied.persia` (ROADMAP 6.4.6): the same

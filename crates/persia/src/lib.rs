@@ -47,6 +47,9 @@ mod internal;
 mod location;
 mod maintenance;
 mod options;
+// The test hook of `Db::refresh` (ROADMAP 10.1.38).
+#[cfg(feature = "test-hooks")]
+mod refresh_hook;
 mod search;
 mod typed;
 
@@ -66,6 +69,9 @@ pub use error::{Error, ErrorCode, Result};
 #[doc(hidden)]
 pub use options::DetachedSlot;
 pub use options::OpenOptions;
+#[cfg(feature = "test-hooks")]
+#[doc(hidden)]
+pub use refresh_hook::{RefreshHook, RefreshStep};
 // Search requests and responses (SPEC §7): plain values (ADR-0063 item 2). Every re-export of a lower crate is
 // `#[doc(inline)]`: its items are documented here, as part of this crate, and its public-API snapshot lists them in
 // full (ROADMAP 10.1.12, `crates/persia/public-api.txt`).

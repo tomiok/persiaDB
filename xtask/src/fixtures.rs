@@ -1,10 +1,11 @@
 //! `cargo xtask fixtures`: write the golden container fixtures of the current format version (SPEC §15).
 //!
 //! Like generated code (ADR-0003), the fixtures are produced here, committed, and `--check` fails if regenerating
-//! them would change a byte. `persia-format`'s `tests/fixtures.rs` opens every file and checks what it must hold,
+//! them would change a byte. `persia-format`'s `tests/fixtures.rs`, beside them, opens every file and checks what it must hold,
 //! so a reader change that breaks an old container is caught even when the writer changed along with it.
 //!
-//! Each format version has its own directory, `tests/fixtures/format/v<major>.<minor>/`. This command writes and
+//! Each format version has its own directory, `crates/persia-format/tests/fixtures/format/v<major>.<minor>/` (SPEC §15:
+//! golden files live in the crate whose tests own them). This command writes and
 //! checks only the directory of the version this build writes ([`FORMAT_MAJOR`].[`FORMAT_MINOR`]). Once that
 //! version is released it is frozen (SPEC §15): its directory is never regenerated, the version bump moves the
 //! generator to a new directory, and the reader test keeps opening the old one.
@@ -42,7 +43,7 @@ pub(crate) struct Fixture {
 /// The fixture directory of the format version this build writes, relative to the repository root.
 pub(crate) fn dir() -> PathBuf {
     PathBuf::from(format!(
-        "tests/fixtures/format/v{FORMAT_MAJOR}.{FORMAT_MINOR}"
+        "crates/persia-format/tests/fixtures/format/v{FORMAT_MAJOR}.{FORMAT_MINOR}"
     ))
 }
 

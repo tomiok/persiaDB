@@ -53,7 +53,7 @@ fn tree(root: &Path) -> Vec<String> {
 }
 
 fn fixture_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/local/v1")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/local/v1")
 }
 
 // Golden: the files a store writes for these keys (ADR-0012). A change here breaks every existing store.

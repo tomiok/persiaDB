@@ -29,7 +29,7 @@ const ID: u128 = 0x0123_4567_89ab_cdef_fedc_ba98_7654_3210;
 const UUID: [u8; 16] = [0x11; 16];
 
 fn fixture_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/blob-lease/v1")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/blob-lease/v1")
 }
 
 fn golden() -> [(&'static str, LeaseRecord); 2] {

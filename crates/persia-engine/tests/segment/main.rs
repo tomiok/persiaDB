@@ -499,7 +499,7 @@ fn golden_docs(schema: &CollectionSchema) -> Vec<Document> {
 }
 
 fn fixture_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/segment/v1.0/basic.pseg")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/segment/v1.0/basic.pseg")
 }
 
 #[test]

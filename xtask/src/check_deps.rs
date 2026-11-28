@@ -47,6 +47,12 @@ const ALLOWED: &[(&str, &[&str])] = &[
     // Never published (ROADMAP 10.1.42): doctests of the website guides and checks of docs/ against `persia`'s public
     // API, as a dev-dependency only.
     ("persia-docs", &["persia"]),
+    // Never published (ROADMAP 10.1.55): the engine tests that need `persia-testutil`, as dev-dependencies only; the
+    // analysis registry and the simulated container file are what those tests drive the engine with.
+    (
+        "persia-engine-tests",
+        &["persia-engine", "persia-analysis", "persia-storage"],
+    ),
     (TESTUTIL, &[]),
     (XTASK, &["persia-format"]),
 ];

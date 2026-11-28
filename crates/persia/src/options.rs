@@ -82,6 +82,9 @@ pub struct OpenOptions {
     /// Test hook: called by `Db::backup` at each of its steps.
     #[cfg(feature = "test-hooks")]
     pub(crate) backup_hook: Option<crate::BackupHook>,
+    /// Test hook: called by `Db::refresh` at each of its steps.
+    #[cfg(feature = "test-hooks")]
+    pub(crate) refresh_hook: Option<crate::RefreshHook>,
     /// How the async pool is set up (ADR-0064 item 12).
     #[cfg(feature = "async")]
     pub(crate) pool: crate::asynchronous::PoolOptions,
@@ -121,6 +124,8 @@ impl OpenOptions {
             detached: None,
             #[cfg(feature = "test-hooks")]
             backup_hook: None,
+            #[cfg(feature = "test-hooks")]
+            refresh_hook: None,
             #[cfg(feature = "async")]
             pool: crate::asynchronous::PoolOptions::default(),
         }
@@ -395,6 +400,17 @@ impl OpenOptions {
     #[must_use]
     pub fn backup_hook(mut self, hook: crate::BackupHook) -> Self {
         self.backup_hook = Some(hook);
+        self
+    }
+
+    /// Test hook: called by `Db::refresh` at each of its steps, on the caller's thread; a hook that blocks holds the
+    /// refresh there. At `RefreshStep::RefreshingPack` the refresh holds the write side of the read-only state lock
+    /// (ADR-0064 item 14), so a lookup on another thread waits until the hook returns and the refresh ends.
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    #[must_use]
+    pub fn refresh_hook(mut self, hook: crate::RefreshHook) -> Self {
+        self.refresh_hook = Some(hook);
         self
     }
 

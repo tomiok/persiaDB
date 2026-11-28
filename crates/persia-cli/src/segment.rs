@@ -362,7 +362,7 @@ mod tests {
     /// sound one gives back the write error (which the binary treats as success).
     #[test]
     fn verify_runs_when_the_report_cannot_be_written() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/segment/v1.0");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/segment/v1.0");
         let schema = dir.join("basic.schema.json");
         let sound = inspect(&mut ClosedPipe, &dir.join("basic.pseg"), &schema, true).unwrap_err();
         let io = sound

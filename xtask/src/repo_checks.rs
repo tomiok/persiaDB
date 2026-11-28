@@ -2,7 +2,8 @@
 //! `.gitignore`/`.gitattributes` behavior (verified through git itself rather than by parsing the files),
 //! digest-pinned docker-compose images, dependencies pinned to the version a module was audited against, the
 //! website guides (`repo_checks/guides.rs`, `repo_checks/guide_api.rs`), the include paths of the published
-//! crates and the fuzz seed copies (`repo_checks/includes.rs`), and the shown samples equal to a doctest
+//! crates and the fuzz seed copies (`repo_checks/includes.rs`), what their tests read at run time, their
+//! dev-dependencies and the golden fixture copies (`repo_checks/packages.rs`), and the shown samples equal to a doctest
 //! (`repo_checks/samples.rs`).
 
 #[cfg(test)]
@@ -11,6 +12,8 @@ mod guide_api;
 mod guides;
 #[cfg(test)]
 mod includes;
+#[cfg(test)]
+mod packages;
 #[cfg(test)]
 mod samples;
 

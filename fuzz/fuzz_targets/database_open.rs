@@ -7,7 +7,7 @@
 //!
 //! The first input byte picks the mode. Even: the rest is the container file. Odd: the rest is a list of edits
 //! (`u16` offset from the first frame, then a byte to XOR) applied to the golden database
-//! (`tests/fixtures/database/v1.0/blob-ref.persia`), after which every frame's CRC is fixed, so edits reach the
+//! (`crates/persia-engine/tests/fixtures/database/v1.0/blob-ref.persia`), after which every frame's CRC is fixed, so edits reach the
 //! manifest, the segment and the WAL chunk instead of stopping at a frame checksum.
 #![no_main]
 
@@ -20,7 +20,8 @@ use persia_storage::container::sim::SimFile;
 use persia_storage::container::{Container, Mode};
 use std::sync::Arc;
 
-const GOLDEN: &[u8] = include_bytes!("../../tests/fixtures/database/v1.0/blob-ref.persia");
+const GOLDEN: &[u8] =
+    include_bytes!("../../crates/persia-engine/tests/fixtures/database/v1.0/blob-ref.persia");
 const FIRST_FRAME: usize = 12_288;
 
 fn options() -> DatabaseOptions {

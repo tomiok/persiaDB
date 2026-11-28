@@ -146,7 +146,7 @@ fn at_seq(seq: u64, mut last: ManifestDiff, fence: u64, wal_start: u64) -> Manif
 // ---- Golden fixtures (invariant 1) ----
 
 fn fixture_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/manifest/v1")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/manifest/v1")
 }
 
 /// One commit with no collections.

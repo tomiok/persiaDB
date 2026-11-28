@@ -535,6 +535,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   a filter.
 
 ### Changed
+- Golden fixtures live in the crate whose tests own them (ROADMAP 10.1.55, ADR-0063 amended; SPEC §15):
+  `crates/persia-format/tests/fixtures/format/`, `crates/persia-engine/tests/fixtures/{manifest,tombstones,wal,segment,database}/`,
+  `crates/persia-blob/tests/fixtures/{blob-manifest,blob-pack,blob-lease}/` and `crates/persia-storage/tests/fixtures/local/`,
+  moved from the repository root with no byte changed; `cargo xtask fixtures` writes the format directory there. The
+  engine's two relaxation suites (`relax_zero_results`, `relax_quality`) run from the never-published
+  `crates/persia-engine-tests`, so the published crates' tests build from their packages alone; two repo checks keep
+  it so (no run-time read outside a published crate, no never-published dev-dependency).
+- `persia`: `Db::backup` and SPEC §4.8 say how a relative `dest` resolves (ROADMAP 10.1.50): against the process's
+  working directory at the call, a bare file name meaning the working directory itself, with `<dest>.blobs` and the
+  temporary names in that same directory; `AsyncDb::backup` makes it absolute at the call. A `file://` URL has no
+  relative form (`InvalidArgument`). No change to the code path; a test now covers it.
+- `persia`: SPEC §10.6 now says what a call on a read-only `Db` observes beside a running `Db::refresh` (ROADMAP
+  10.1.38, ADR-0064 amended; no change to the code path): the documents and the blob pack are swapped as one event, so
+  a call sees the pair before it or the pair after it, never a mix, and one that arrives during the event waits for
+  it, the pack refresh included. The wait is bounded by what the writer appended to the pack since the last refresh,
+  except when the pack was created or rewritten since. The reopen of the documents, the longer part, runs before.
 - `persia`: the block cache of a `Db` is specified (ROADMAP 10.2.5, ADR-0063 amended; SPEC §10.6, §14), with no change
   to the public API. `OpenOptions::block_cache_bytes` accepts every size, and the open reserves nothing for it: 0
   keeps nothing, so each read decodes and checks its block again (in `persia-engine`, a `BlockCache` of capacity 0 no

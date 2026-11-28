@@ -50,7 +50,7 @@ use persia_format::checksum::crc32c;
 use proptest::prelude::*;
 
 fn fixture_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/blob-manifest/v1")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/blob-manifest/v1")
 }
 
 /// The manifest the chunker gives for `data`.
