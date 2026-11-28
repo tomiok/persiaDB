@@ -306,7 +306,11 @@ impl Db {
     }
 
     /// How the database's block cache is used (SPEC §10.6, ROADMAP 10.2.5), for metrics: every segment the `Db`
-    /// opens reads through this one cache, sized by [`OpenOptions::block_cache_bytes`].
+    /// opens reads through this one cache, sized by [`OpenOptions::block_cache_bytes`]. It is this `Db`'s own, on a
+    /// read-write and on a read-only one: the reads of another `Db`, of the same file too, do not count here. See
+    /// [`BlockCacheStats`] for what each number is and when it changes.
+    ///
+    /// The call reads the counters where they are, on the caller's thread: it reads no file and waits for no write.
     ///
     /// ```
     /// # if cfg!(miri) { return Ok(()); } // real files: Miri's isolation has no filesystem
@@ -347,19 +351,54 @@ impl Db {
     }
 }
 
-/// How a database's block cache is used ([`Db::block_cache_stats`]): counts since the open, and what it holds now.
+/// How a database's block cache is used ([`Db::block_cache_stats`], SPEC §10.6): two counters since the open, what
+/// the cache holds now, and its size.
+///
+/// - **`hits` and `misses` only grow.** They count the reads of this `Db` since its open, the open's own included,
+///   and nothing resets them: not a commit, a merge, or a [`Db::refresh`], which all keep the cache. Their sum is
+///   the reads so far, and `hits` over that sum the hit ratio.
+/// - **`entries` and `bytes` are what the cache holds at the call.** `bytes` never passes `capacity`. Both fall
+///   when the cache evicts to stay within its size, and when a segment is dropped, whose entries leave with it: a
+///   merge replaced it, or a [`Db::refresh`] did. Which segments a refresh replaces is not part of this contract.
+///   Today it replaces every one, also when it finds nothing new, so the reads after a refresh decode their blocks
+///   again. A refresh that keeps the segments that did not change, and their entries, is planned (SPEC §10.6,
+///   ROADMAP 6.6.13) for the refreshes that need not load the whole database again: one that follows a commit
+///   which flushed writes the reader had already read from the log would still replace every segment.
+/// - **They are the open's own, in memory only.** Nothing of the cache is in the file. A `Db` opened again, after
+///   a close or beside this one, starts with an empty cache and its counters at 0, and no other `Db` moves these.
+///
+/// ```
+/// use persia::{Db, Document};
+///
+/// # if cfg!(miri) { return Ok(()); } // real files: Miri's isolation has no filesystem
+/// # let dir = tempfile::tempdir()?;
+/// let db = Db::open(dir.path().join("app.persia"))?;
+/// let notes = db.create_collection_json(r#"{"name": "notes", "fields": {"body": {"type": "text"}}}"#)?;
+/// notes.put(&Document::new("a"))?;
+/// db.commit()?; // into a segment, which reads go through the cache for
+///
+/// assert!(notes.get("a")?.is_some());
+/// let first = db.block_cache_stats()?;
+/// assert!(first.misses > 0 && first.bytes > 0 && first.bytes <= first.capacity);
+///
+/// assert!(notes.get("a")?.is_some()); // the same blocks again: served from the cache
+/// let second = db.block_cache_stats()?;
+/// assert!(second.hits > first.hits);
+/// assert!(second.bytes <= second.capacity);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct BlockCacheStats {
-    /// Reads served from the cache.
+    /// Reads served from the cache, since the open.
     pub hits: u64,
-    /// Reads that decoded what they read.
+    /// Reads that decoded what they read, since the open.
     pub misses: u64,
     /// Entries cached now: decoded blocks and `keyword` dictionaries.
     pub entries: u64,
-    /// Decoded bytes cached now.
+    /// Decoded bytes cached now: at most `capacity`.
     pub bytes: u64,
-    /// The most decoded bytes it holds ([`OpenOptions::block_cache_bytes`]).
+    /// The most decoded bytes the cache keeps: the size of the open ([`OpenOptions::block_cache_bytes`]).
     pub capacity: u64,
 }
 impl Drop for Db {
