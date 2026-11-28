@@ -155,16 +155,19 @@ The suite counts the edges its checks compare (a document without a value, a `-0
     contribution is compared bit for bit with a number worked out by hand from SPEC §6.2.3. Only an `f64` field
     under `linear` can reach `f64::MAX`, and the test says so of each type; a negative value contributes 0.
   - `static_rank_edges_by_hand`: a missing value, a `-0.0` and a contribution past `f64::MAX`, on an `f64` field.
-  - `l5_ranks_by_static_rank_then_recency_by_hand`: one L5 order for every type, `fn` and a weight of 0.
-- **In the random cases**, only the common draws, and only in a run that leaves `PROPTEST_CASES` unset, as the PR
-  job's `cargo test --workspace` does. The nightly job sets it (`just test-slow`), so it compares every case it
-  draws and asserts no coverage of them. The common draws are a collection with a static rank and without, each type
-  and `fn`, L5 ordered by recency and by the static rank, an older document above a more recent one, equal static
-  ranks, and a document without a value: each was drawn by 6 or more of a run's cases on the three seeds measured
-  (the suite's own, 1 and 2). The rare draws (a `-0.0`, a saturated contribution, a weight of 0) are asserted over
-  no random case, since a run may draw none of one: the test prints which of them its cases did not reach, and
-  fails nothing. As first written, this amendment asserted them on the suite's own seed alone; a change of the
-  draws would have broken that, and the nightly run never asserted it, so the fixed cases above replaced it.
+  - `l5_ranks_by_static_rank_then_recency_by_hand`: one L5 order for every type, `fn` and a weight of 0. It also
+    asserts the counts of the common draws named below, of its own cases (the query node's missing value is
+    asserted by the two tests above it).
+- **In the random cases**, none. A case's static rank and its documents' values are draws, not built on purpose, so
+  a run may leave any of these counts at 0 while every comparison passes, and no assert counts on them: the test
+  prints which of them its cases did not reach, and fails nothing. That holds for the common draws (a collection
+  with a static rank and without, each type and `fn`, L5 ordered by recency and by the static rank, an older
+  document above a more recent one, equal static ranks, and a document without a value: each was drawn by 6 or more
+  of a run's cases on the three seeds measured, the suite's own, 1 and 2) as for the rare ones (a `-0.0`, a
+  saturated contribution, a weight of 0). As first written, this amendment asserted the rare ones on the suite's own
+  seed alone and the common ones on any seed, in a run that leaves `PROPTEST_CASES` unset; a change of the draws
+  would have broken either, and the nightly run (`just test-slow` sets `PROPTEST_CASES`) asserted neither, so the
+  fixed cases above replaced both.
 
 After the last operation of each case with a static rank the suite also compares a match-all query: a document may
 hold no word, and then no word finds it, so no other query is sure to have its `with_static_rank` node compared. No

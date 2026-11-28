@@ -100,24 +100,25 @@
 //! `fuzzy` step that finds a hit, searched again at the bound where its expansions are cut. So their coverage asserts
 //! hold on any `PROPTEST_RNG_SEED`.
 //!
-//! A case's static rank is one draw, which no text can build, so its keys are counted over draws. The common ones (a
-//! collection with a static rank and without, each type and `fn`, L5 ordered by recency and by the static rank, an
-//! older document above a more recent one, equal static ranks, a missing value) are each met by several of a run's
-//! cases (the least common, equal static ranks above 0 at L5, by one case in ten or more on the seeds measured), and
-//! are asserted over the random cases with the steps'. The rare ones (a weight of 0, a `-0.0`, a saturated
-//! contribution: a few cases of a run, or none) are asserted over no random case: the tests by hand of invariant 7
-//! are their coverage, as fixed cases, and [`collection_searches_match_the_reference`] only prints which of them
-//! its cases did not reach ([`RARE_RANK_EDGES`]). The tests by hand assert the common ones of their own cases too.
+//! A case's static rank is one draw, which no text can build, so its keys are counted over draws, and none of them
+//! is asserted over the random cases: a change of the draws, or another seed, may leave one undrawn while every
+//! comparison passes. The common ones ([`COMMON_RANK_DRAWS`]: a collection with a static rank and without, each type
+//! and `fn`, L5 ordered by recency and by the static rank, an older document above a more recent one, equal static
+//! ranks, a missing value) were each met by several cases of a run on the seeds measured (the least common, equal
+//! static ranks above 0 at L5, by one case in ten or more); the rare ones ([`RARE_RANK_EDGES`]: a weight of 0, a
+//! `-0.0`, a saturated contribution) by a few cases of a run, or none. The tests by hand of invariant 7 are the
+//! coverage of both, as fixed cases whose counts they assert, and [`collection_searches_match_the_reference`] only
+//! prints which of them its cases did not reach.
 //!
 //! After the last operation of a case with a static rank, [`check`] also compares a query that matches every live
 //! document: one that holds no title or body word is found by no word, so no other query is sure to score it and
 //! have its `with_static_rank` node compared. It is one more comparison of each such case, on every seed, and no
 //! coverage assert counts on it.
 //!
-//! The coverage asserts over the random cases run only where `PROPTEST_CASES` is unset (the suite's own 48 cases, or
-//! 512 with `slow`): a run that sets it (the nightly job does, `just test-slow`) compares every case it draws and
-//! asserts no coverage of them. The tests by hand draw nothing: they compare and assert the same on every run,
-//! whatever `PROPTEST_CASES`, `PROPTEST_RNG_SEED` and the features are.
+//! The coverage asserts over the random cases (the steps') run only where `PROPTEST_CASES` is unset (the suite's own
+//! 48 cases, or 512 with `slow`): a run that sets it (the nightly job does, `just test-slow`) compares every case it
+//! draws and asserts no coverage of them. The tests by hand draw nothing: they compare and assert the same on every
+//! run, whatever `PROPTEST_CASES`, `PROPTEST_RNG_SEED` and the features are.
 
 #![allow(
     clippy::unwrap_used,
@@ -1778,6 +1779,29 @@ const RARE_RANK_EDGES: [&str; 7] = [
     "fallback static rank of -0.0 read as 0.0",
 ];
 
+/// The static rank's common draws (invariant 7), as the checks count them: a collection without a static rank and
+/// with one of each type and `fn`, L5 ordered by recency and by the static rank, an older document above a more
+/// recent one, equal static ranks, and a document without a value. Several cases of a run drew each on the seeds
+/// measured, but they are draws ([`rank`], [`drawn`]), not built on purpose, so no assert counts on them over the
+/// random cases either: the tests by hand assert each over fixed cases, on every run
+/// ([`l5_ranks_by_static_rank_then_recency_by_hand`] all but the query node's missing value, which
+/// [`static_rank_edges_by_hand`] and [`static_rank_extremes_by_hand`] assert).
+const COMMON_RANK_DRAWS: [&str; 13] = [
+    "no static rank",
+    "static rank on I64",
+    "static rank on F64",
+    "static rank on Datetime",
+    "static rank linear: true",
+    "static rank linear: false",
+    "fallback hit by recency",
+    "fallback hit by static rank",
+    "fallback static rank above a more recent document",
+    "fallback equal static ranks by recency",
+    "fallback equal static ranks above 0 by recency",
+    "static rank without a value",
+    "fallback static rank without a value",
+];
+
 /// The count of each coverage key so far on this thread ([`COVERAGE`]).
 fn coverage() -> BTreeMap<String, usize> {
     COVERAGE.with_borrow(Clone::clone)
@@ -2530,6 +2554,8 @@ fn run<S>(
 
 /// Invariants 1–5 over random histories and queries. The cascade's levels must run, or invariant 5 passes vacuously:
 /// each kind of step listed is built, and finds hits, in some case (ROADMAP 8.1.19), on any seed (ROADMAP 8.1.27).
+/// The static rank's keys (invariant 7) are not in that list: they are draws, which the tests by hand assert over
+/// fixed cases, and this test prints the ones its cases did not reach.
 #[test]
 fn collection_searches_match_the_reference() {
     let cases = if cfg!(feature = "slow") { 512 } else { 48 };
@@ -2577,37 +2603,23 @@ fn collection_searches_match_the_reference() {
             "fuzzy:skipped",
             "corrected",
             "fallback hit",
-            // Invariant 7 (ROADMAP 10.1.65): collections with a static rank and without one, and L5 ordered by each.
-            // Draws, not built on purpose, but ones several cases of any run make (the file's header), so they are
-            // asserted here as the steps are; the tests by hand assert them of their own cases too.
-            "no static rank",
-            "static rank on I64",
-            "static rank on F64",
-            "static rank on Datetime",
-            "static rank linear: true",
-            "static rank linear: false",
-            "fallback hit by recency",
-            "fallback hit by static rank",
-            "fallback static rank above a more recent document",
-            "fallback equal static ranks by recency",
-            "fallback equal static ranks above 0 by recency",
-            "static rank without a value",
-            "fallback static rank without a value",
             "filters hit",
         ] {
             assert!(coverage.get(key).is_some_and(|&n| n > 0), "no {key} step");
         }
     }
-    // The static rank's rare edges are asserted over no random case ([`RARE_RANK_EDGES`]): a run may draw none of
-    // one, on any seed and at any number of cases, and the tests by hand assert each over fixed cases on every run.
+    // Invariant 7's keys (ROADMAP 10.1.65) are asserted over no random case, the common draws
+    // ([`COMMON_RANK_DRAWS`]) no more than the rare edges ([`RARE_RANK_EDGES`]): a static rank is drawn, not built
+    // on purpose, so a run may draw none of one, and the tests by hand assert each over fixed cases on every run.
     // This only says which of them this run's cases did not reach, for whoever changes the draws; it fails nothing.
-    let missed: Vec<&str> = RARE_RANK_EDGES
+    let missed: Vec<&str> = COMMON_RANK_DRAWS
         .into_iter()
+        .chain(RARE_RANK_EDGES)
         .filter(|&key| coverage.get(key).is_none_or(|&n| n == 0))
         .collect();
     if !missed.is_empty() {
         eprintln!(
-            "rare static rank edges no case of this run drew (the tests by hand assert them): {missed:?}"
+            "static rank draws no case of this run made (the tests by hand assert them): {missed:?}"
         );
     }
 }
@@ -2990,7 +3002,7 @@ fn hit_ids(out: &RelaxedResults) -> Vec<&str> {
 /// every score is 0 and recency alone orders. Each hit's `static_rank` node states its document's value under a
 /// weight above 0, and none otherwise (SPEC §7.7). Each history is also checked against the reference after every
 /// operation (invariants 1–7), and those checks counted, in these cases alone, each kind of collection and of L5
-/// order the random cases are asserted to draw.
+/// order the random cases commonly draw ([`COMMON_RANK_DRAWS`]) and are not asserted to.
 #[test]
 fn l5_ranks_by_static_rank_then_recency_by_hand() {
     let before = coverage();
