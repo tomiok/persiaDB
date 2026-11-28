@@ -769,6 +769,16 @@ Deps: M6, M7, M8, M9. First user-facing release: `v0.1`.
 ## 10.5 Release engineering
 - [ ] 10.5.1 Versioning, changelog, `cargo publish --dry-run` in CI
 - [ ] 10.5.2 Tag `v0.1.0-alpha` with explicit "format unstable" notice
+- [ ] 10.5.3 (v1.0) Release workflow for prebuilt binaries: a version tag builds `persia` (the `persia-cli` crate) and `persia-server` with the pinned toolchain for Linux x86_64 and aarch64, macOS x86_64 and arm64, and Windows x86_64, one archive per binary and target, named by version and target triple, with `LICENSE` and `NOTICE` inside. The workflow has a dry run on a branch that publishes nothing. [T] The dry run produces the ten archives, and each binary, run on a runner of its target, prints the tag's version. See also: 10.5.1, 10.5.2, 11.5.3
+- [ ] 10.5.4 (v1.0) Signed GitHub Releases with checksums: the release workflow publishes the archives of 10.5.3 as a GitHub Release with a `SHA256SUMS` file and a signature over it and over each archive. The signing scheme (keyless Sigstore, or a project key such as minisign), where its public material lives and the commands that verify a download are written down in `docs/releasing.md`; no signing secret is in the repository. [T] The published checksums match the archives, each signature verifies with the documented command, and an archive with one byte changed fails both. See also: 15.4.2, 11.5.3
+- [ ] 10.5.5 (v1.0) `cargo-binstall` metadata: `[package.metadata.binstall]` in `persia-cli` and `persia-server` names the release archives of 10.5.4 per target, so `cargo binstall` installs the prebuilt binary and builds from source on any other target. [T] A CI step resolves every supported target to an asset that exists in the release, and installs `persia` that way on one runner per operating system. See also: 10.5.1, 14.6.10
+- [ ] 10.5.6 (v1.0) Homebrew tap: a tap repository with formulae for `persia` and `persia-server` that install the release archives on macOS x86_64 and arm64 and on Linux, their `sha256` taken from the release's checksum file and updated by the release workflow. [T] `brew install` from the tap on a macOS runner of each architecture installs a `persia` that prints the tag's version, and `brew audit` passes on both formulae. See also: 10.5.4
+- [ ] 10.5.7 (v1.0) Install script: `install.sh` (POSIX `sh`) detects the operating system and architecture, downloads the matching release archive, checks it against the release's checksum file before anything is installed (and its signature when the verifying tool is present), installs into a directory the caller can choose, and exits non-zero with a message on a platform no archive exists for. A PowerShell script does the same on Windows. The README's install section names the script, `cargo binstall` and the tap. [T] In CI the script installs `persia` on a Linux and a macOS runner; an archive that fails its checksum installs nothing and exits non-zero. See also: 10.5.4, 11.5.1
+- [ ] 10.5.8 (v1.0) `docs/stability.md`, what a version number promises: semantic versioning of the Rust API (the surface `crates/persia/public-api.txt` records), of the server's HTTP API, and of the on-disk format, whose version is a number of its own (SPEC §15). For each: what a major, a minor and a patch release may change, and what holds before 1.0. README and `CONTRIBUTING.md` link the page. [T] A repository check finds the page, its section for each of the three surfaces, its link to SPEC §15, and the links from README and `CONTRIBUTING.md`. See also: 10.1.12, 15.5.2
+- [ ] 10.5.9 (v1.0) Deprecation policy in `docs/stability.md`: how a public item, a request field or a CLI flag is deprecated (`#[deprecated]` with `since` and a note naming the replacement, a "Deprecated" CHANGELOG entry, a warning from the server and the CLI), the fewest minor releases it stays before a major release removes it, and that the on-disk format follows SPEC §15 instead. [T] The page states the rule with one worked example, and a repository check fails a `#[deprecated]` in `persia` that has no `since` or no note. See also: 10.5.8
+- [ ] 10.5.10 (v1.0) MSRV policy after 1.0: an ADR and `docs/stability.md` say which Rust versions a release supports (for example the last N stable releases) and that raising the MSRV is a minor release, never a patch; a CI job builds and tests the workspace on the declared MSRV. This is the ADR CLAUDE.md asks for before the first publish; it replaces the rule that the MSRV equals the pinned toolchain, and the tests in `xtask/src/repo_checks.rs` that enforce that rule change with it. [T] The MSRV job fails a change that uses an item newer than the declared MSRV, and a repository check fails a `rust-version` that differs from the one the page states. See also: 0.1.2.1, 10.5.1
+- [ ] 10.5.11 (v1.0) Supported-versions table: `docs/stability.md` and `SECURITY.md` state which release lines receive fixes and security fixes, and for how long; the release checklist updates the table at each release. `SECURITY.md` lists `main` only today. [T] A repository check fails when the release line of the workspace's version is missing from the table in `SECURITY.md`. See also: 0.1.3.3, 15.5.5
+- [ ] 10.5.12 (v1.0) `cargo-semver-checks` in CI: a job compares `persia`'s public API with the last released version and fails a change that breaks it without the version bump `docs/stability.md` requires. It complements the snapshot of 10.1.12, which shows that the surface changed, not whether the change breaks a caller. Until the first publish it compares against the last tag, and says so. The tool runs in CI and is a dependency of no crate. [T] A branch that removes a public item without a major bump fails the job, and one that only adds an item passes. See also: 10.1.12, 10.5.1
 
 ---
 
@@ -802,6 +812,9 @@ Deps: M10.
 - [ ] 11.4.6 Limits: max message size, concurrent requests, per-request deadlines
 - [ ] 11.4.7 Block cache size in the server config (found in 5.3.15): one `BlockCache` (SPEC §10.6) for all the server's segments, sized by a flag (default from 15.2.4), hit and miss counters in the metrics of 11.4.4
 - [ ] 11.4.8 (v1.0) `ReadOnlyDatabase::relaxation_stats`: a read-only handle's searches count into its snapshot's collections (`CollectionSnapshot::relaxation_stats`), but it has no database-wide sum as `Database` has; add one (with `ReadOnlyDatabase::refresh`, ROADMAP 6.6.6, keeping the counts of the collections it reloads) so the server's metrics (11.4.4) can serve from a read-only handle (found in 8.3.3)
+- [ ] 11.4.10 (v1.1) Scoped search-only API keys: a key carries a scope, the operations it may call (search and get; no write, no admin call) and the collections it may name. A request outside the scope is refused with a permission error that does not say whether the collection exists. A key without a scope keeps what 11.4.5 gives it. An ADR decides how a scope is stored or derived (a key record on the server, or a signed token derived from a parent key). [T] A scoped key searches its collections and is refused on a write, on another collection and on an admin call, over HTTP and over gRPC. See also: 11.4.5, 23.1.3
+- [ ] 11.4.11 (v1.1) An enforced filter on a scoped key: the key names a filter (SPEC §7.1.2) that the server adds to every search as a hard filter, joined with the request's own by AND. It is never relaxed (SPEC §7.6), at L5 either; facets and counts see only the documents it passes; a `get` of a document outside it is not found. [T] No search with the key returns, counts or facets a document outside its filter, at any relaxation level and with any request filter, checked against the reference model with the filter applied. See also: 11.4.10, M30
+- [ ] 11.4.12 (v1.1) Expiry of a scoped key: a key carries an instant after which it is refused, read on the server's injected clock. An expired key gets the error an unknown key gets, and the server's metrics count the refusals. [T] With an injected clock a key is accepted before its expiry and refused at and after it, with no sleep in the test. See also: 11.4.10, 23.1.3
 
 ## 11.5 Packaging
 - [ ] 11.5.1 Multi-stage Dockerfile: distroless, non-root, read-only rootfs
@@ -1023,6 +1036,8 @@ Two orderings differ from a straight list of the features. Multi-tenant is M22 a
 
 M32 is ranking rules (v1.1). Its BM25+/BM25L leaf (32.3.1) is v1.2 and ships only if the nDCG baseline justifies it. M33 (v1.1) is the search features v1.0 does not cover: CJK segmentation and pluggable tokenizers, reindex with an alias swap, delete-by-query, numeric and range facets, and distinct/group-by. M34 (v1.2) is user-facing backup and export, and analytics of zero-result queries. The read-only WASM build Persia Studio loads is 16.6.
 
+M37 to M42 were added on 2026-11-28, after the table above was written; its rows are unchanged. M37 (v1.2) is vector search over embeddings the caller supplies, and hybrid retrieval, with no model: the bundled model stays in M27 (v2.2). M38 (v1.1) is search in the browser over a prebuilt index on a static host. M39 is document patches and conditional writes (v1.1) and document expiry (v1.2). M40 is what an embedding application can observe: spans and a metrics hook (v1.0) and a slow-query log (v1.1). M41 (v1.1) is retrievers for RAG frameworks and a read-only lexical MCP server. M42 is community and governance (v1.0; continuous fuzzing is v1.1). The v1.0 leaves of M40 and M42 are meant for the v1.0 release but sit outside M0–M15, so they do not move the MVP percentage.
+
 ---
 
 # M16 — Embedded SDKs (target: v1.1)
@@ -1120,6 +1135,8 @@ Deps: M10, M15.
 - [ ] 19.1.1 Subcommands `elasticsearch`, `meilisearch`, and `sqlite-fts5` beside JSONL (10.4.2). Shared flags: source, mapping file, batch size, checkpoint path
 - [ ] 19.1.2 Mapping from a source field to a Persia field type and analyzer (SPEC §6.1, §6.2). Unknown fields are stored extras or skipped, per flag. A `strict` collection rejects what SPEC §6.4 rejects
 - [ ] 19.1.3 [T] Dry-run prints the mapping and the counts and writes no file
+- [ ] 19.1.4 (v1.1) `persia import --infer-schema <FILE>`: reads the JSON Lines input and writes a collection schema (JSON, SPEC §6.2) to `<FILE>` for review. It imports nothing: no database is opened or created. The rules are documented and deterministic: a field's type from its values (`text`, `keyword`, `i64`, `f64`, `bool`, `datetime`), what a field of mixed types, a null, a nested object or an array becomes, and how many lines are read. The reviewed file is then given to `--schema`, which creates the collection (10.4.2). An import without `--schema` stays as 10.4.2 left it: the collection must exist, and nothing is inferred or created silently. [T] The same input always writes the same schema file; a field of mixed types follows the documented rule; an import of the same input with the written schema accepts every line; the command writes no database. See also: 10.4.2, 19.1.2
+- [ ] 19.1.5 (v1.1) The inference says what it guessed: a report (stderr, or `--json`) lists, per field, the type chosen, how many lines had the field, and each place the rule had to choose (a string that could be `keyword` or `text`, an integer that could be a `datetime`), so the review has something to check. The inference is fuzzed with the `jsonl_lines` corpus. [T] The report names every field of the schema file and every choice the rule made, and arbitrary input lines never panic the inference. See also: 19.1.4
 
 ## 19.2 Elasticsearch
 - [ ] 19.2.1 Read `_source` pages (scroll or point-in-time). Map text, keyword, long, double, boolean, and date onto SPEC §6.1. Any other type is stored JSON or a documented skip
@@ -1463,6 +1480,14 @@ Ordered ranking rules, applied as a lexicographic bucket sort. The default order
 ## 32.5 Collection ranking defaults
 - [ ] 32.5.1 (v1.1) Collection-level ranking defaults in `ranking`: a default tie-break appended to every sort led by the score (`"tie_break": [{"field": "updated_at", "order": "desc"}]`, pruned as 7.4.11 prunes a request's), and the proximity weight `λ`, or `false` (7.3.5, ADR-0036). Both are schema options, so a new manifest `version` (SPEC §8.7): SPEC, version bump, ADR and golden fixture, one bump for both. A request's own `sort` and `proximity` override them. [T] An old manifest opens with today's behavior; a cursor from a sort with the default tie-break pages exactly; pruned == exhaustive with the default
 
+## 32.6 Curation rules
+- [ ] 32.6.1 (v1.1) SPEC and ADR for per-query curation in the engine: where a pin or a hide is stored (rules of a collection, keyed by the analyzed query), how a query matches a rule, and when rules run relative to scoring, sorting, pagination, facets and relaxation. Rules never drop a filter (SPEC §7.6): a pinned document that fails the request's hard filter is not returned. Any on-disk record follows the format discipline (SPEC §15). 25.3.2 asks for the same decision for the dashboard; it is taken here, and that leaf then cites it. [T] The SPEC section and the ADR are merged, with a golden fixture for any new record. See also: 25.3.2
+- [ ] 32.6.2 (v1.1) Pin: the documents a rule pins for a query come first, in the rule's order, when they pass the request's filters; the other hits follow in their ranked order, with no duplicate. `explain` says a hit was pinned, and a cursor pages across the pinned hits and the ranked ones. [T] A pinned id is first for its query and unmoved for another query; a pinned document the filter excludes is absent; differential against the reference model with the rule applied. See also: 32.6.1, 25.3.4
+- [ ] 32.6.3 (v1.1) Hide: a document a rule hides for a query is in no page of that query, at any relaxation level, L5 included, and in its counts and facets as 32.6.1 decides. [T] A hidden id never appears for its query, however far the cascade relaxes, and appears for another query. See also: 32.6.1, 25.3.4
+
+## 32.7 More like this
+- [ ] 32.7.1 (v1.1) More-like-this query: given a document id, or a text, the engine picks the terms that describe it best (by term frequency and document frequency, from the fields the request names, with stated bounds on how many) and searches them as a weighted disjunction, under `QueryLimits`, without returning the source document. SPEC §7.1 first. [T] The chosen terms and their weights match the reference model's on random corpora; the source document is absent; an id that does not exist is not found. See also: 32.1.1
+
 ---
 
 # M33 — Search features (target: v1.1)
@@ -1472,6 +1497,10 @@ v1.0 ships per-character CJK (4.1.1.2), keyword facets (7.5.3), and delete-by-id
 
 ## 33.1 Analysis
 - [ ] 33.1.1 (v1.1) CJK segmentation beyond the per-character fallback (4.1.1.2), and pluggable tokenizers a collection can register beside the built-in analyzers (SPEC §6.3). A pluggable tokenizer is code in this repo or registered by the host; it is not another search engine. [T] A CJK string segments the same way on index and on query, and a registered tokenizer's tokens round-trip into postings
+- [ ] 33.1.2 (v1.1) Built-in `ru` and `nl` analyzers: stopword lists and stemmers written in this repo, as 4.3 wrote the others, and listed in SPEC §6.3. [T] Golden word lists per language; stemming is idempotent where documented; a word analyzes alike on index and on query. See also: 4.4.10, 4.3.4
+- [ ] 33.1.3 (v1.1) Built-in `sv` and `tr` analyzers, with the Turkish case rules (dotted and dotless i) in that analyzer's lowercasing only. [T] As 33.1.2; `I`, `İ`, `ı` and `i` fold as Turkish does under `tr`, and as before under every other analyzer. See also: 4.2.2, 4.4.10, 33.1.2
+- [ ] 33.1.4 (v1.1) Built-in `ar` analyzer: normalization (diacritics and tatweel removed, the alef and yeh forms unified), a stopword list and a light stemmer. [T] As 33.1.2, with golden pairs for each normalization rule. See also: 4.4.10, 33.1.2
+- [ ] 33.1.5 (v1.2) Per-document analyzer selection from a language field: a `text` field's schema may name a field of the document whose value (a language code) picks the analyzer for that document, with a default for a missing or unknown value. SPEC §6.3 first: what a query analyzes with (the request's language, or every analyzer the field lists), how statistics and stopwords work across analyzers in one field, and what a schema change means (SPEC §6.2.4). Any on-disk change follows the format discipline (SPEC §15). [T] Two documents of different languages in one field are each found by a query in their language, and the reference model agrees. See also: 33.1.1, 4.4.10
 
 ## 33.2 Reindex
 - [ ] 33.2.1 (v1.1) Reindex a collection and swap an alias so readers move to the new collection in one commit. SPEC §6.2.4 already requires a reindex when analysis changes; it does not name the alias. Any new on-disk record follows the format discipline (SPEC §15). [T] Readers see the old collection until the swap commits, then the new one, and a crash during the swap leaves one of the two, not a mix
@@ -1558,3 +1587,100 @@ Post-MVP analytics over the hits of a search (ADR-0055). These leaves are outsid
 ## 36.4 API
 - [ ] 36.4.1 (v1.2) CLI and embedded API surface for aggregations; SDK exposure tracked with M14-style follow-ups. Those follow-ups are new post-MVP leaves, not edits to M14. [T] The CLI and the embedded API return the engine's metrics for one snapshot
 
+---
+
+# M37 — Bring-your-own vectors and hybrid search (target: v1.2)
+Deps: M7, M15.
+
+Vector search over embeddings the caller computes, and hybrid retrieval that fuses it with the lexical ranking. No model ships with it, and no inference runtime becomes a dependency of any crate (ADR-0001, `cargo xtask check-deps`): a caller embeds text wherever it likes and stores the numbers. SPEC §1.2 and §18.6 reserve vectors for after v1. M27 (v2.2) is unchanged: it names the same field type and hybrid query (27.1, 27.2) beside the bundled embedding model (27.3), and the model stays there. A leaf here that covers an M27 leaf says so, so it is not implemented twice; when it is done, check that M27 leaf too. See also: M27
+
+## 37.1 Vector fields
+- [ ] 37.1.1 (v1.2) ADR and SPEC for vectors: the segment layout (SPEC §18.6), the metrics (cosine, dot product, Euclidean), the index structure of 37.2.1, the `incompat_flags` bit (SPEC §15), and that no model and no inference runtime is a dependency. A reader that does not know the bit refuses the file. Covers 27.1.1. [T] The ADR is accepted, and SPEC §5 and §6 describe the section and the field type. See also: 27.1.1
+- [ ] 37.1.2 (v1.2) Field type `vector`: a fixed dimension of finite `f32` values the caller supplies in the document (a JSON array of numbers). A wrong dimension, a NaN or an infinity is `InvalidArgument` at the put. The schema hash includes the dimension and the metric (SPEC §6.2); evolution can add the field and cannot change either. Covers 27.1.2. [T] A document round-trips its vector bit for bit through the WAL, a flush and a merge; each invalid vector is refused and nothing is written. See also: 27.1.2
+
+## 37.2 Approximate nearest neighbours
+- [ ] 37.2.1 (v1.2) The ANN index of a segment, written in this repo (pillar 2: no vector-search library as a dependency): the writer and the reader of the vector section in the structure the ADR chose, built at a flush and rebuilt at a merge, with deleted documents filtered by the tombstones. A golden fixture and a fuzz target. Covers 27.1.3 and 27.1.4. [T] A round-trip property; truncation, a NaN and a link out of range are `Corrupt`, never a panic; the fixture opens. See also: 27.1.3, 27.1.4
+- [ ] 37.2.2 (v1.2) Vector query: the `k` nearest documents to a query vector under the field's metric, across the segments and the memtable (which is scanned exactly), with the request's hard filters applied and never relaxed (SPEC §7.6). The recall the index is built for is stated in SPEC and measured against an exact scan on the 15.1 harness, as a number anyone can reproduce. [T] Differential against a brute-force scan on the reference model within the stated bound; a filter removes a near neighbour; a deleted document is never returned. See also: 27.2.2
+
+## 37.3 Hybrid retrieval
+- [ ] 37.3.1 (v1.2) Hybrid query: a request carries text, a vector, or both (SPEC §7.1). With both, the lexical ranking and the vector ranking are fused by reciprocal rank fusion (RRF), its constant in SPEC and settable per request; `explain` states a hit's rank in each ranking and its fused score. SPEC says what relaxation does to a hybrid request (it relaxes the text side only) and that filters apply to both sides. Covers 27.2.1. [T] The fused order of an example computed by hand; a text-only and a vector-only request return what each ranking returns alone; differential against the reference model's fusion. See also: 27.2.1
+
+---
+
+# M38 — Static browser search (target: v1.1)
+Deps: M16.
+
+Search for a static site with no server: the site's build writes a Persia index beside its pages, and a read-only WASM package in the browser queries it by fetching byte ranges of that file over HTTP. It builds on the read-only WASM build of 16.6. It does not wait on the M28 browser package, which writes and needs the portable backend of 28.1. See also: 16.6.1, M28
+
+## 38.1 Range-request reader
+- [ ] 38.1.1 (v1.1) A read-only `Storage` backend for the WASM build that reads a database file by HTTP range requests (`fetch` with `Range`) and verifies every checksum the native reader verifies. It never writes, locks or fsyncs (SPEC §4.5, ADR-0018). A host that ignores `Range` is detected: by an option the file is then fetched whole, or the open fails with a message that says why. [T] Against a local static file server a query returns the ids the native engine returns on the same file, and the bytes fetched are the ranges the read needed, not the whole file; a host without range support takes the documented path. See also: 16.6.1, 12.4.3
+- [ ] 38.1.2 (v1.1) The browser package (its path under `sdk/` and its npm name are decided with 16.6): `open(url)` and `search(request)` with the request JSON of SPEC §7.1.4, typed results, and the WASM module loaded on first use. It is built outside the Cargo workspace, as `@persiadb/node` is (ADR-0003). [T] A headless-browser test opens a fixture index from a static server and returns the expected hits; `npm pack --dry-run` runs in CI. See also: 16.6.1, 28.2.1
+- [ ] 38.1.3 (v1.1) A build command that writes the index a static host serves: from JSON Lines of pages (URL, title, headings, body), one compacted database file, with a small manifest of its length and checksum that the package reads first so a rebuilt index is not read through a stale cache. [T] The file it writes opens in the native engine and in the package, and the manifest's length and checksum are the file's. See also: 10.4.2, 38.1.1
+
+## 38.2 Site generators
+- [ ] 38.2.1 (v1.1) Astro integration: at the end of a build it extracts each page's URL, title, headings and text, writes the index with 38.1.3 into the output directory and adds the package; a guide page, with this project's website as its first user. [T] A fixture Astro site builds, and a headless-browser query on the built site returns the page that holds the term. See also: 38.1.2, 38.1.3
+- [ ] 38.2.2 (v1.1) Docusaurus and MkDocs plugins with the contract of 38.2.1 (the MkDocs one is a Python package that calls the build command of 38.1.3), each with its guide page. [T] As 38.2.1, on a fixture site of each generator. See also: 38.2.1
+
+---
+
+# M39 — Partial updates, conditional writes and expiry (target: v1.1)
+Deps: M6, M10, M15.
+
+v1.0 writes whole documents: a put replaces the document of an id and a delete removes it (SPEC §8.1, ROADMAP 6.4). These leaves add a patch, a write that applies only when the document has not changed since the caller read it, and documents that expire. The patch and the conditional write are v1.1; expiry is v1.2. See also: 6.4.3
+
+## 39.1 Patch
+- [ ] 39.1.1 (v1.1) Document patch: set or remove fields of the document of an id without sending the rest, as `Collection::patch` and in the request JSON. SPEC §8.1 first: the patch form, what a patch of a missing id answers, and that the result is validated as a put of the merged document is (SPEC §6.4). The writer reads the current document, its own unflushed writes included, and logs the merged document, so the WAL and the segments need no new record; a blob reference the patch does not touch is kept. [T] A patch then a get equals a put of the merged document, across a flush, a merge and a crash before the commit; a patch that breaks a `strict` schema is `InvalidArgument` and changes nothing; differential against the reference model with random puts, patches and deletes. See also: 6.4.3, 6.4.4
+
+## 39.2 Conditional writes
+- [ ] 39.2.1 (v1.1) A document's sequence number: SPEC §8 defines the `seq` of the write that last changed a document, returned by `get`, by a search hit on request and by the write itself, and stable across a flush and a merge. If the segments do not already keep it, storing it is an on-disk change (SPEC, format version or feature flag, ADR, golden fixture). [T] A document's `seq` is the same before and after a flush, a merge and a reopen, and grows at every write of that id. See also: 6.4.1
+- [ ] 39.2.2 (v1.1) Compare-and-set with `if_seq`: a put, a patch or a delete that carries `if_seq` applies only when the document's `seq` equals it and is `Conflict` otherwise, with the current `seq` in the error; one form applies only when the id does not exist. A batch says per item which applied. [T] Of two writes carrying the same `if_seq` one applies and the other is `Conflict`, on threads and across a crash between them; a stale `if_seq` never changes the document. See also: 39.2.1, 6.4.3
+
+## 39.3 Expiry
+- [ ] 39.3.1 (v1.2) Document expiry: a collection's schema names a `datetime` field as the document's expiry (SPEC §6.2 first, with its schema-evolution rule). A document whose expiry has passed, on the database's injected clock read once per snapshot, is in no search, get, count or facet, as a deleted one is not. [T] With an injected clock a document is returned before its expiry and not at or after it, with no sleep; a document without the field never expires. See also: 6.4.3
+- [ ] 39.3.2 (v1.2) Expired documents leave the file: the maintenance thread turns them into tombstones at a commit and a merge drops them, so their space and their blobs are reclaimed as a delete's are (SPEC §8.5, §9.5). A crash in between neither brings an expired document back nor loses a live one. [T] After the expiry and a merge the document's bytes are gone and its blob is collectable; a crash at each step leaves every unexpired document readable. See also: 39.3.1, 9.5.2
+
+---
+
+# M40 — Embedded observability (target: v1.0)
+Deps: M10.
+
+What an application embedding `persia` can see of it: spans and a metrics hook in v1.0, a slow-query log in v1.1. The server's exporters (11.4.4) are built on these; nothing here adds an exporter, a subscriber or a runtime to the embedded stack. These leaves are outside M0–M15, so they do not move the MVP percentage. See also: 11.4.4, 8.3.3
+
+## 40.1 Spans and metrics
+- [ ] 40.1.1 (v1.0) `tracing` spans in the embedded API: open and recovery, commit, flush, merge, search (its relaxation level, its hit count and whether it was truncated as fields) and blob put and get each run in a span with documented, stable names and fields. The library installs no subscriber. No document content, query text or filter value is a field by default (SPEC §17). [T] With a test subscriber each operation emits its span with the documented fields, and a search's span carries no query text. See also: 11.4.4
+- [ ] 40.1.2 (v1.0) A metrics hook on `OpenOptions`: an observer the caller supplies, which the `Db` calls with typed events (a search finished, a commit, a flush, a merge, with their counts and their durations on the database's clock), and a `Db::metrics` snapshot of the counters the `Db` keeps itself, the relaxation counters of 8.3.3 and the block cache's among them. Public types with `missing_docs`, doctests and their `public-api.txt` lines. An observer that panics does not poison the database. The embedded stack gains no exporter dependency. [T] The observer sees one event per operation with the documented fields, on an injected clock; two `Db`s do not share counters; after an observer panics the `Db` still works. See also: 8.3.3, 11.4.4, 10.2.5
+
+## 40.2 Slow queries
+- [ ] 40.2.1 (v1.1) Slow-query log: a threshold on `OpenOptions`; a search that runs longer emits one `tracing` event and one observer event with its duration, its relaxation steps and their counts, and a fingerprint of the query. The query's text and its filter values are included only when the caller opts in (SPEC §17). [T] With an injected clock a search over the threshold is logged once and one under it is not; the event has no query text unless the option is set. See also: 40.1.2, 34.2.1
+
+---
+
+# M41 — RAG and framework integrations (target: v1.1)
+Deps: M14.
+
+Retrievers that let a retrieval-augmented application use a Persia file as its lexical index, on the embedded Python package (14.6.8), and a read-only MCP server. Ranking is BM25F with relaxation, as `Collection::search` returns it: no vectors, no embedding model and no call to a chat model. Vectors are M37. M27 (v2.2) keeps the bundled model, its MCP server with `suggest` (27.4) and single-file RAG (27.5). See also: 14.6.8, M27
+
+## 41.1 Retrievers
+- [ ] 41.1.1 (v1.1) LangChain retriever: a Python package beside the embedded one that implements the framework's retriever interface over `Collection.search` and returns each hit's text, id, score and stored fields as the framework's document type, with filters and `limit` passed through. The framework is a dependency of this package only, in a version range whose two ends CI tests. [T] On a fixture database the retriever returns the ids `Collection::search` returns, in order; the oldest and the newest supported framework versions pass. See also: 14.6.8, 14.6.9
+- [ ] 41.1.2 (v1.1) LlamaIndex retriever, with the contract of 41.1.1. [T] As 41.1.1. See also: 41.1.1
+- [ ] 41.1.3 (v1.1) Haystack retriever component, with the contract of 41.1.1. [T] As 41.1.1. See also: 41.1.1
+
+## 41.2 MCP
+- [ ] 41.2.1 (v1.1) A read-only lexical MCP server: `search` and `get` tools over the public API on a read-only open of a file, over stdio. It has no tool that writes, no vectors and no model. An MCP library would be a new dependency of a binary: justify it in the PR, or speak the protocol's JSON-RPC by hand (ADR-0001). It is the lexical part of 27.4.1; when it is done, 27.4.1 keeps `suggest` and whatever M27 adds. [T] A scripted MCP client and `Collection::search` return the same ids on a fixture database, and the tool list has no write. See also: 27.4.1, 27.4.2
+- [ ] 41.2.2 (v1.1) A guide page per integration: install, open a file, retrieve, and what is not there (no embeddings, no answer generation), with samples CI runs. [T] The samples run in CI against the fixture database. See also: 41.1.1, 41.2.1
+
+---
+
+# M42 — Community and governance (target: v1.0)
+Deps: M0.
+
+What an outside contributor and a downstream user need beside the code: who decides, how a design change is proposed, where to ask, and how a vulnerability reaches users. v1.0, except continuous fuzzing (v1.1). These leaves are outside M0–M15, so they do not move the MVP percentage. See also: 0.1.3.3
+
+## 42.1 Governance
+- [ ] 42.1.1 (v1.0) `MAINTAINERS.md`: the maintainers and their areas, how a decision is made and by whom when they disagree, how someone becomes a maintainer, and who can cut a release. `CONTRIBUTING.md` links it. [T] A repository check finds the file and the link. See also: 0.1.3.3
+- [ ] 42.1.2 (v1.0) An RFC and ADR process for external contributors, in `CONTRIBUTING.md`: when a change needs an ADR (the on-disk format, the public API, a dependency, a SPEC decision), a template in `docs/adr/`, how a proposal is opened, discussed and accepted or declined, and who numbers and merges it. [T] A repository check finds the template, and every ADR written after it has the template's headings. See also: 0.1.3.3, 15.5.1
+- [ ] 42.1.3 (v1.0) GitHub Discussions and first-contribution labels: Discussions enabled, with categories for questions, ideas and show-and-tell, and linked from the README and the issue-template chooser (`.github/ISSUE_TEMPLATE/config.yml`); `good first issue` and `help wanted` labels created by `cargo xtask github-setup` and put on a first set of leaves, each with the context a newcomer needs. [T] `github-setup`'s label list has both labels (its unit test), and the chooser links Discussions. See also: 0.1.3.3
+
+## 42.2 Security channels
+- [ ] 42.2.1 (v1.0) RustSec: `SECURITY.md` says that a vulnerability in a published crate gets a RustSec advisory (`rustsec/advisory-db`) beside the GitHub advisory, so users of `cargo audit` and `cargo deny` are told, and the release checklist names the step and who files it. [T] A repository check finds the step in `SECURITY.md` and in the release checklist. See also: 0.1.3.3, 15.4.2, 15.5.5
+- [ ] 42.2.2 (v1.1) Continuous fuzzing: the `fuzz/` targets run on OSS-Fuzz, or on an equivalent service that fuzzes continuously and reports privately, with the committed seed corpora, the build pinned to the dated nightly, and crash reports going to the security contact, never to a public issue. [T] The service's build check of every target passes in CI, and a crash seeded in a scratch target reaches the private channel. See also: 15.3.4, 1.11.1
