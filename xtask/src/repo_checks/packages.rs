@@ -4,9 +4,12 @@
 //! - **No run-time read outside the crate.** `cargo test` runs a crate's tests with the crate directory as the working
 //!   directory, and `env!("CARGO_MANIFEST_DIR")` is that directory, so a test reaches outside it only through a path
 //!   that climbs: a `..` component in a literal of the statement that names `CARGO_MANIFEST_DIR` (`.join("../x")`,
-//!   `concat!(env!(..), "/../x")`, `format!("{}/../x", env!(..))`), or a literal starting with `../` handed to
-//!   `Path::new`, `PathBuf::from`, `File::open`, `File::create` or any `fs::` call. Both are refused in every source
-//!   file of a published crate ([`published_crates`]). A `../` elsewhere (a message, a comment) is not a read.
+//!   `concat!(env!(..), "/../x")`, `format!("{}/../x", env!(..))`), a `.parent(` or `.ancestors(` call in the
+//!   statement that names `CARGO_MANIFEST_DIR` or `current_dir(` (`Path::new(env!(..)).parent()`,
+//!   `std::env::current_dir()?.ancestors()`), or a literal starting with `../` handed to `Path::new`,
+//!   `PathBuf::from`, `File::open`, `File::create` or any `fs::` call. All three are refused in every source file of
+//!   a published crate ([`published_crates`]). A `../` or a `.parent(` elsewhere (a message, a comment, a statement
+//!   that starts from another path) is not a read.
 //! - **No dev-dependency that is never published.** `cargo package` strips path-only dev-dependencies, so a test that
 //!   needs one does not build from the package. A published crate's `[dev-dependencies]` may name no workspace member
 //!   whose own manifest writes `publish = false` (`x.workspace = true` is resolved through the root
@@ -163,8 +166,39 @@ fn in_line_comment(text: &str, at: usize) -> bool {
     false
 }
 
+/// The calls that climb a path: each goes to an ancestor of its receiver, so on the crate directory or the working
+/// directory (where `cargo test` runs a crate's tests) each leaves the crate without a `..` literal.
+const CLIMB_CALLS: &[&str] = &[".parent(", ".ancestors("];
+
+/// The code of `text`: the contents of its string literals dropped (the quotes stay) and its `//` comments cut, so a
+/// `.parent(` in a message or a comment is not read as a call. Once the literals are empty, every `//` left is a
+/// comment (`"file://x"` is gone).
+fn code_of(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut from = 0;
+    for (start, inner) in literals(text) {
+        // Up to and including the opening quote; `from` lands on the closing one.
+        out.push_str(text.get(from..=start).unwrap_or_default());
+        from = start + 1 + inner.len();
+    }
+    out.push_str(text.get(from..).unwrap_or_default());
+    out.lines()
+        .map(|line| line.split("//").next().unwrap_or_default())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Whether offset `at` is inside a string literal of `text` (its quotes excluded).
+fn in_literal(text: &str, at: usize) -> bool {
+    literals(text)
+        .iter()
+        .any(|&(start, inner)| start < at && at < start + 1 + inner.len())
+}
+
 /// The run-time reads outside the crate in `text`, the source of `file`, as `file:line: ...` messages (the module
-/// doc's two forms). A `CARGO_MANIFEST_DIR` hit is reported at the line that names it; a `//` comment is no read.
+/// doc's three forms). A `CARGO_MANIFEST_DIR` or `current_dir()` hit is reported at the line that names it; a `//`
+/// comment is no read, and `current_dir(` inside a string or after a `.` (`Command::current_dir`, a setter) is not
+/// `std::env`'s.
 pub(super) fn runtime_reads_outside(file: &Path, text: &str) -> Vec<String> {
     let line_of = |at: usize| text.get(..at).map_or(0, |head| head.matches('\n').count()) + 1;
     let mut found = Vec::new();
@@ -172,7 +206,8 @@ pub(super) fn runtime_reads_outside(file: &Path, text: &str) -> Vec<String> {
         if in_line_comment(text, at) {
             continue;
         }
-        for (_, literal) in literals(statement_around(text, at)) {
+        let statement = statement_around(text, at);
+        for (_, literal) in literals(statement) {
             if climbs(literal) {
                 found.push(format!(
                     "{}:{}: `CARGO_MANIFEST_DIR` with \"{literal}\", a path that climbs out of the crate directory, \
@@ -182,6 +217,25 @@ pub(super) fn runtime_reads_outside(file: &Path, text: &str) -> Vec<String> {
                 ));
             }
         }
+        found.extend(climbing_calls(
+            file,
+            line_of(at),
+            "CARGO_MANIFEST_DIR",
+            statement,
+        ));
+    }
+    for (at, _) in text.match_indices("current_dir(") {
+        let after_dot = text.get(..at).is_some_and(|head| head.ends_with('.'));
+        if after_dot || in_line_comment(text, at) || in_literal(text, at) {
+            continue;
+        }
+        let statement = statement_around(text, at);
+        found.extend(climbing_calls(
+            file,
+            line_of(at),
+            "current_dir()",
+            statement,
+        ));
     }
     for (at, literal) in literals(text) {
         if !(literal.starts_with("../") || literal.starts_with("..\\") || literal == "..")
@@ -199,6 +253,23 @@ pub(super) fn runtime_reads_outside(file: &Path, text: &str) -> Vec<String> {
         }
     }
     found
+}
+
+/// The messages for each of [`CLIMB_CALLS`] in `statement` (its string literals dropped), a statement at `line` of
+/// `file` that starts from `root` (`CARGO_MANIFEST_DIR` or `current_dir()`), the crate directory.
+fn climbing_calls(file: &Path, line: usize, root: &str, statement: &str) -> Vec<String> {
+    let code = code_of(statement);
+    CLIMB_CALLS
+        .iter()
+        .filter(|call| code.contains(*call))
+        .map(|call| {
+            format!(
+                "{}:{line}: `{root}` with `{call}`, a call that climbs out of the crate directory, which \
+                 `cargo package` does not ship",
+                file.display()
+            )
+        })
+        .collect()
 }
 
 /// The directory (relative to the root) of the workspace member a dependency entry names: `path` of the entry
@@ -300,6 +371,13 @@ fn each_refused_spelling_of_a_climbing_read_is_classified() {
         r#"let f = File::open("../x").unwrap();"#,
         r#"let f = std::fs::File::create( "../x" ).unwrap();"#,
         r#"let p = Path::new("..");"#,
+        // Climbing without a `..` literal: an ancestor of the crate directory or of the working directory.
+        r#"let dir = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().join("tests/fixtures/x");"#,
+        "fn dir() -> PathBuf {\n    Path::new(env!(\"CARGO_MANIFEST_DIR\"))\n        .parent()\n        .unwrap()\n        .join(\"tests/fixtures/x\")\n}",
+        r#"let dir = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap().join("x");"#,
+        r#"let dir = std::env::current_dir()?.parent().unwrap().join("tests/fixtures/x");"#,
+        r"let dir = env::current_dir().unwrap().ancestors().nth(2).unwrap().to_path_buf();",
+        "let dir = current_dir()\n    .unwrap()\n    .parent()\n    .unwrap()\n    .to_path_buf();",
     ] {
         let found = check(text);
         assert_eq!(found.len(), 1, "{text}: {found:?}");
@@ -320,6 +398,14 @@ fn each_refused_spelling_of_a_climbing_read_is_classified() {
         "// `Path::new(env!(\"CARGO_MANIFEST_DIR\")).join(\"../x\")` would be refused\nlet x = 1;",
         // A symlink's content is resolved against the link's directory, not read from the working directory.
         r#"std::os::unix::fs::symlink("../real/app.persia", &link).unwrap();"#,
+        // A `.parent(` in the next statement, on another path, in a message, or in a comment is not a climb; the
+        // `Command::current_dir` setter is not `std::env::current_dir`.
+        "let p = Path::new(env!(\"CARGO_MANIFEST_DIR\")).join(\"tests/x\");\nlet parent = p.parent().unwrap();",
+        r"let parent = dir.path().parent().unwrap();",
+        r#"let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/x"); assert!(ok, ".parent( is refused");"#,
+        r"let here = std::env::current_dir().unwrap(); // not its .parent( or .ancestors(",
+        r"let out = Command::new(bin).current_dir(dir.path().parent().unwrap()).output().unwrap();",
+        r#"let s = "std::env::current_dir().parent()";"#,
     ] {
         let found = check(text);
         assert!(found.is_empty(), "{text}: {found:?}");

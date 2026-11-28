@@ -304,8 +304,9 @@ that the three lines are listed.
 
 Item 14 of the 2026-11-27 amendment recorded that on a read-only database a running `refresh` holds the write side of
 the state lock while it refreshes the pack, so the lookups that take the read side (`collection`, `collection_names`,
-`AsyncCollection::schema`, `to_struct`, and every search, get and blob read, which take it too) wait for that I/O, and
-left moving it out for later. Decided now: **it stays**, and SPEC §10.6 says what a lookup observes.
+`Collection::schema` and its async form, `to_struct`, and every search, get and blob read, which take it too) wait
+for that I/O, and left moving it out for later. Decided now: **it stays**, and SPEC §10.6 says what a lookup
+observes.
 
 1. **Why it cannot simply move.** The pack is one `PackStore` handle behind an `Arc` that every blob read shares, and
    `PackStore::refresh` catches it up **in place**. Refreshing it before the swap, outside the lock, would make the new

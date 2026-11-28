@@ -29,7 +29,19 @@ impl CwdGuard {
 
 impl Drop for CwdGuard {
     fn drop(&mut self) {
-        std::env::set_current_dir(&self.0).unwrap();
+        let restored = std::env::set_current_dir(&self.0);
+        if std::thread::panicking() {
+            // A second panic while unwinding from a failed assertion would abort the binary and lose the assertion's
+            // message: report the failure to restore instead.
+            if let Err(error) = restored {
+                eprintln!(
+                    "could not restore the working directory {}: {error}",
+                    self.0.display()
+                );
+            }
+        } else {
+            restored.unwrap();
+        }
     }
 }
 

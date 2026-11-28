@@ -1057,7 +1057,10 @@ impl<F: ContainerFile + Sync + 'static> ReadOnlyBlobDatabase<F> {
 
     /// Test hook: [`ReadOnlyBlobDatabase::refresh`] with `before_pack` called once the reopened documents are in and
     /// before the pack refresh reads the pack; a `before_pack` that blocks holds the refresh there, with `&mut self`
-    /// held. The embedded API's `OpenOptions::refresh_hook` reaches this (ROADMAP 10.1.38).
+    /// held. The embedded API's `OpenOptions::refresh_hook` reaches this (ROADMAP 10.1.38). `before_pack` must not
+    /// panic: it runs with the new documents in and the previous pack still current, and an unwind there leaves the
+    /// two unpaired (the embedded API's lookups ignore a poisoned lock), the mix SPEC §10.6 rules out; a hook
+    /// signals a test through a channel or a barrier and asserts on the test's thread.
     #[cfg(feature = "test-hooks")]
     #[doc(hidden)]
     pub fn refresh_hooked(

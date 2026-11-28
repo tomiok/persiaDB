@@ -517,10 +517,13 @@ the golden files of SPEC §15 lived under the repository root's `tests/fixtures/
 4. **Two repo checks close the gaps for good** (`packages.rs`, run by `cargo test -p xtask` as the include check is).
    `published_crates_read_nothing_outside_their_directory_at_run_time` refuses, in every source file of a published
    crate (the manifests decide which, as in item 6), a `..` component in a string literal of the statement that
-   names `CARGO_MANIFEST_DIR` (`.join("../x")`, `concat!(env!(..), "/../x")`, `format!("{}/../x", env!(..))`) and a
-   literal starting with `../` handed to `Path::new`, `PathBuf::from`, `File::open`, `File::create` or any `fs::`
-   call (`cargo test` runs a crate's tests in its directory, so `../` leaves it); a `../` in a message or a comment
-   is not a read. `no_published_crate_has_a_dev_dependency_that_is_never_published` reads each published crate's
+   names `CARGO_MANIFEST_DIR` (`.join("../x")`, `concat!(env!(..), "/../x")`, `format!("{}/../x", env!(..))`), a
+   `.parent(` or `.ancestors(` call in the statement that names `CARGO_MANIFEST_DIR` or `std::env`'s `current_dir(`
+   (`Path::new(env!(..)).parent()`, `current_dir()?.ancestors()`: a climb with no `..` literal; the
+   `Command::current_dir` setter, written `.current_dir(`, is not one), and a literal starting with `../` handed to
+   `Path::new`, `PathBuf::from`, `File::open`, `File::create` or any `fs::` call (`cargo test` runs a crate's tests in
+   its directory, so `../` leaves it); a `../` or a `.parent(` in a message or a comment is not a read.
+   `no_published_crate_has_a_dev_dependency_that_is_never_published` reads each published crate's
    `[dev-dependencies]`, resolves `x.workspace = true` through the root `[workspace.dependencies]` and a `path`
    against the crate's directory, and refuses a member whose own manifest writes `publish = false`. Both have unit
    cases per spelling and are shown not vacuous on the real tree (`xtask` reads the root; `persia-engine-tests`

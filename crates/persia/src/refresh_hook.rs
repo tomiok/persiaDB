@@ -17,7 +17,10 @@ pub enum RefreshStep {
 }
 
 /// Test hook: called by [`Db::refresh`](crate::Db::refresh) at each [`RefreshStep`], on the caller's thread. A hook
-/// that blocks holds the refresh there.
+/// that blocks holds the refresh there. A hook must not panic: at [`RefreshStep::RefreshingPack`] the new documents
+/// are in and the pack is not yet refreshed, and an unwind there would leave the two unpaired under a lock the
+/// lookups take ignoring poison (the mix SPEC §10.6 rules out); signal the test through a channel or a barrier and
+/// assert on its thread.
 #[doc(hidden)]
 #[derive(Clone)]
 pub struct RefreshHook(pub Arc<dyn Fn(RefreshStep) + Send + Sync>);
