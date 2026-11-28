@@ -9,7 +9,7 @@ use std::process::{Command, Output};
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures/segment/v1.0")
+        .join("tests/fixtures/segment/v1.0")
         .join(name)
 }
 

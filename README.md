@@ -122,8 +122,8 @@ The binary is `persia`, in [`persia-cli`](./crates/persia-cli/src/main.rs).
 git clone https://github.com/tomiok/persiaDB.git
 cd persiaDB
 cargo run -p persia-cli -- inspect segment \
-  tests/fixtures/segment/v1.0/basic.pseg \
-  --schema tests/fixtures/segment/v1.0/basic.schema.json \
+  crates/persia-engine/tests/fixtures/segment/v1.0/basic.pseg \
+  --schema crates/persia-engine/tests/fixtures/segment/v1.0/basic.schema.json \
   --verify
 cargo run -p persia-cli -- stats path/to/app.persia
 ```

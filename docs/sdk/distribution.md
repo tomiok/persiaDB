@@ -23,7 +23,7 @@ An unknown `format_major` or an unknown incompat flag fails at open with `unsupp
 (SPEC §4.2, SPEC §15). The SDK surfaces that code and does not try to migrate the file. Migration, if
 it ever exists, is a core tool (`persia` CLI, ROADMAP 10.4), not a background step inside `Open`.
 
-Golden fixtures under `tests/fixtures/format/v<major>.<minor>/` stay the core's tests (SPEC §15). The
+Golden fixtures under `crates/persia-format/tests/fixtures/format/v<major>.<minor>/` stay the core's tests (SPEC §15). The
 bindings do not copy them. One conformance scenario opens a fixture the core already wrote, once such a
 fixture is a database rather than a header. Today the fixtures are format primitives, not databases.
 

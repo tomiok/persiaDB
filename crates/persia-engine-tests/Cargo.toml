@@ -1,0 +1,27 @@
+[package]
+name = "persia-engine-tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+# Never published (ROADMAP 10.1.55, ADR-0063): the engine's integration tests that need `persia-testutil`, which is
+# never published either, so `cargo package -p persia-engine` ships no test that cannot build. `false` written here,
+# not inherited; `xtask/src/repo_checks/includes.rs` reads it to pick the published crates.
+publish = false
+
+[dependencies]
+
+[dev-dependencies]
+# The tests use the engine's public API only (nothing `pub(crate)`), with the analysis registry and the simulated
+# container file the engine's own tests use; the synthetic corpus and queries come from `persia-testutil`.
+persia-engine.workspace = true
+persia-analysis.workspace = true
+persia-storage.workspace = true
+persia-testutil.workspace = true
+
+[features]
+# Extended property tests: gate them with #[cfg(feature = "slow")]; nightly CI runs them.
+slow = []
+
+[lints]
+workspace = true

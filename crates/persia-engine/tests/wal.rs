@@ -205,7 +205,7 @@ fn observed(memtables: &BTreeMap<String, Memtable>, universe: &State) -> State {
 // ---- Golden fixtures (invariant 1) ----
 
 fn fixture_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/wal/v1")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/wal/v1")
 }
 
 fn goldens() -> Vec<(&'static str, Vec<Op>)> {

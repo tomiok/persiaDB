@@ -37,7 +37,7 @@ use proptest::prelude::*;
 use roaring::RoaringBitmap;
 
 fn fixture_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/tombstones/v1")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tombstones/v1")
 }
 
 /// One deleted document: an array container.

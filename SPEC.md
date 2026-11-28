@@ -3984,15 +3984,24 @@ Embedded only, with the cargo feature `async`: `async_threads`, the threads of a
   be gated by a `rocompat_flags` bit instead. Readers never branch on `format_minor`, only on flags (ADR-0008).
 - `incompat_flags` for features old readers cannot handle; `rocompat_flags` for read-only-safe features.
 - Each segment records its own format version ⇒ mixed-version databases are valid; compaction upgrades gradually.
-- Golden files for every released format version live in `tests/fixtures/format/v<major>.<minor>/` and are opened
-  by CI forever. `cargo xtask fixtures` writes (and CI checks) only the directory of the version the build writes;
-  a released version's directory is never regenerated.
+- Golden files live **in the crate whose tests own them**, under `crates/<owner>/tests/fixtures/<family>/v<version>/`
+  (ROADMAP 10.1.55, ADR-0063): a published crate's package ships its tests with every file they read, so a test of
+  the published crate runs from the package alone. The families and their owners: `format` (`persia-format`),
+  `manifest`, `tombstones`, `wal`, `segment` and `database` (`persia-engine`), `blob-manifest`, `blob-pack` and
+  `blob-lease` (`persia-blob`), `local` (`persia-storage`). A test of another crate that needs a family reads a
+  byte-equal copy under its own `tests/fixtures/<family>/` (`persia-storage`'s container tests read `format/v1.0`,
+  `persia-cli`'s segment tests two files of `segment/v1.0`); a repo check (`cargo test -p xtask`) requires each copy
+  to equal the owner's file byte for byte, and no golden family at the repository root. `.gitattributes` marks every
+  `tests/fixtures/` tree binary.
+- Golden files for every released format version live in `crates/persia-format/tests/fixtures/format/v<major>.<minor>/`
+  and are opened by CI forever. `cargo xtask fixtures` writes (and CI checks) only the directory of the version the
+  build writes; a released version's directory is never regenerated.
 - Encodings that live inside frames or objects rather than in the container layout have their own version field and
-  golden files under `tests/fixtures/<encoding>/v<version>/` (manifests: `tests/fixtures/manifest/v1/`, ADR-0024; tombstone sidecars: `tests/fixtures/tombstones/v1/`, ADR-0030; blob manifests: `tests/fixtures/blob-manifest/v1/`, ADR-0035),
+  golden files under `<owner>/tests/fixtures/<encoding>/v<version>/` (manifests: `crates/persia-engine/tests/fixtures/manifest/v1/`, ADR-0024; tombstone sidecars: `crates/persia-engine/tests/fixtures/tombstones/v1/`, ADR-0030; blob manifests: `crates/persia-blob/tests/fixtures/blob-manifest/v1/`, ADR-0035),
   checked by the owning crate's tests; missing ones are written on request (`PERSIA_WRITE_MANIFEST_FIXTURES=1`, `PERSIA_WRITE_TOMBSTONE_FIXTURES=1`, `PERSIA_WRITE_BLOB_MANIFEST_FIXTURES=1`),
   existing ones never.
 - Whole databases written by the engine's commit path, which exercise every encoding inside a container together,
-  live in `tests/fixtures/database/v<major>.<minor>/` (container format version), checked by `persia-engine`'s tests
+  live in `crates/persia-engine/tests/fixtures/database/v<major>.<minor>/` (container format version), checked by `persia-engine`'s tests
   and written on request when missing (`PERSIA_WRITE_DATABASE_FIXTURES=1`; ROADMAP 6.3.8). `blob-ref.persia` holds a
   segment whose `BlobRef` has `user_meta`, and a WAL record after the last commit; `tombstones.persia` (ROADMAP 6.4.3)
   three segments, two versions of one tombstone sidecar, and a delete in the WAL. `emptied.persia` (ROADMAP 6.4.6): the same

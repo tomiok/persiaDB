@@ -36,6 +36,7 @@ crates/
   persia-server/    # gRPC + HTTP server binary (Docker image)
   persia-cli/       # `persia` CLI: inspect, dump, verify, compact, bench
   persia-testutil/  # dev-only: shared proptest strategies, synthetic generators, test helpers (never a normal dependency)
+  persia-engine-tests/ # never published: the engine tests that need persia-testutil (relax suites), as a dev-dependency only
   persia-docs/      # never published: website guide doctests + docs/ tables checked against persia's public API
 sdk/
   rust/             # persia-client, network client (SPEC §13.2). Not created yet.
@@ -43,7 +44,7 @@ sdk/
   persia/           # planned embedded Go binding, package persia, cgo (ADR-0018). Not created yet.
   node/             # planned TypeScript N-API package (ADR-0018). Outside the Cargo workspace. Not created yet.
 tests/
-  fixtures/         # golden files opened by CI forever (SPEC §15); format/v<major>.<minor>/ per format version
+  fixtures/         # none at the root: golden files live in the owning crate, crates/<owner>/tests/fixtures/<family>/v<version>/ (SPEC §15)
   integration/      # cross-crate + docker-compose based tests
   synthetic/        # data generators, load & chaos scenarios
 benches/            # criterion + end-to-end benchmark harness

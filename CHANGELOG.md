@@ -535,6 +535,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   a filter.
 
 ### Changed
+- Golden fixtures live in the crate whose tests own them (ROADMAP 10.1.55, ADR-0063 amended; SPEC §15):
+  `crates/persia-format/tests/fixtures/format/`, `crates/persia-engine/tests/fixtures/{manifest,tombstones,wal,segment,database}/`,
+  `crates/persia-blob/tests/fixtures/{blob-manifest,blob-pack,blob-lease}/` and `crates/persia-storage/tests/fixtures/local/`,
+  moved from the repository root with no byte changed; `cargo xtask fixtures` writes the format directory there. The
+  engine's two relaxation suites (`relax_zero_results`, `relax_quality`) run from the never-published
+  `crates/persia-engine-tests`, so the published crates' tests build from their packages alone; two repo checks keep
+  it so (no run-time read outside a published crate, no never-published dev-dependency).
 - `persia`: `Db::backup` and SPEC §4.8 say how a relative `dest` resolves (ROADMAP 10.1.50): against the process's
   working directory at the call, a bare file name meaning the working directory itself, with `<dest>.blobs` and the
   temporary names in that same directory; `AsyncDb::backup` makes it absolute at the call. A `file://` URL has no

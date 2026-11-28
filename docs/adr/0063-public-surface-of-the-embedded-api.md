@@ -474,3 +474,57 @@ not change: no line of `crates/persia/public-api.txt` is added or removed.
    it asked for; a refresh keeps the size and the counters, counts the reads after it in the same cache and holds
    each block once (asserted so that it holds whether or not a refresh keeps the segments it already has); a
    reopen behaves as item 5 says.
+
+## Amendment (2026-11-28): published crates' tests ship with their package (ROADMAP 10.1.55)
+
+Continues item 6 of the 2026-11-27 amendment (the include check, ROADMAP 10.1.53), which left two gaps of the same
+kind: the include check reads compile-time includes only, while `persia-engine`'s `relax_zero_results.rs` and
+`relax_quality.rs` need `persia-testutil`, a never-published path-only dev-dependency that `cargo package` strips, and
+the golden files of SPEC §15 lived under the repository root's `tests/fixtures/`, which tests of `persia-format`,
+`persia-storage`, `persia-blob`, `persia-engine` and `persia-cli` read at run time through
+`env!("CARGO_MANIFEST_DIR")` and `../../`. Decided, before any `publish = false` is flipped (none is in this change):
+
+1. **The two relax suites move to a never-published crate, `crates/persia-engine-tests`** (`publish = false` written
+   in its manifest, as `persia-docs` and `persia-testutil` do), verbatim: the same cases, seeds, baseline
+   (`tests/relax_quality/baseline.txt`) and `slow` gating, run by `cargo test --workspace` as before and alone by
+   `cargo test -p persia-engine-tests`. Its dev-dependencies are `persia-engine`, `persia-analysis`,
+   `persia-storage` (the registry and the simulated container file the suites drive the engine with) and
+   `persia-testutil`; the engine no longer has a dev-dependency on `persia-testutil`. The alternative, moving
+   `persia_testutil::synthetic` into the engine behind an off-by-default feature its own dev-dependency on itself
+   turns on, was not taken: it ships 550 lines of corpus and query generators in the published engine, adds a
+   self-dependency the engine does not have today, and leaves `persia-testutil` empty; the suites use only the
+   engine's public API, so a crate beside the engine runs them unchanged, and the generators stay where the
+   benchmark harness and the synthetic scenarios (`benches/`, `tests/synthetic/`) can share them. Item 6's reason
+   against a second never-published crate (three seed tests of engine internals) does not apply to these two: they
+   reach nothing `pub(crate)`. `xtask check-deps` lists the crate (`ALLOWED`) and the no-async walk includes it
+   (`EMBEDDED`), as for `persia-docs`.
+2. **Each golden family lives in the crate whose tests own it**, under `crates/<owner>/tests/fixtures/<family>/v<version>/`
+   (SPEC §15 now names the owners: `format` in `persia-format`; `manifest`, `tombstones`, `wal`, `segment`,
+   `database` in `persia-engine`; `blob-manifest`, `blob-pack`, `blob-lease` in `persia-blob`; `local` in
+   `persia-storage`). Every file moved by `git mv` with no byte changed (each a 100% rename), `cargo xtask fixtures`
+   writes and checks `crates/persia-format/tests/fixtures/format/v<major>.<minor>/`, the `PERSIA_WRITE_*_FIXTURES`
+   switches write beside the tests that read them, and the `database_open` fuzz target includes the golden database
+   at its new place. The option of keeping the root as the source with copies in every reader (about 600 KB of
+   duplicates, and a generator that refreshes copies) was not taken; moving the tests into a never-published crate
+   was not either, as SPEC §15 says the owning crate's tests check the files and these tests check their own crate.
+3. **Two cross-crate readers read byte-equal copies**: `persia-storage`'s `container.rs` opens the six `format/v1.0`
+   containers (about 100 KB) from `crates/persia-storage/tests/fixtures/format/v1.0/`, and `persia-cli`'s
+   `segment.rs` tests read `basic.pseg` and `basic.schema.json` (about 20 KB) from
+   `crates/persia-cli/tests/fixtures/segment/v1.0/`. `fixture_copies_equal_their_owners_file`
+   (`xtask/src/repo_checks/packages.rs`) requires every file under a member's `tests/fixtures/<family>/`, for a
+   family another crate owns (`FAMILY_OWNERS`), to equal the owner's file byte for byte, every owner to hold its
+   family, and no golden file to be under the root's `tests/fixtures/`. The fuzz seed copies keep their own check.
+4. **Two repo checks close the gaps for good** (`packages.rs`, run by `cargo test -p xtask` as the include check is).
+   `published_crates_read_nothing_outside_their_directory_at_run_time` refuses, in every source file of a published
+   crate (the manifests decide which, as in item 6), a `..` component in a string literal of the statement that
+   names `CARGO_MANIFEST_DIR` (`.join("../x")`, `concat!(env!(..), "/../x")`, `format!("{}/../x", env!(..))`) and a
+   literal starting with `../` handed to `Path::new`, `PathBuf::from`, `File::open`, `File::create` or any `fs::`
+   call (`cargo test` runs a crate's tests in its directory, so `../` leaves it); a `../` in a message or a comment
+   is not a read. `no_published_crate_has_a_dev_dependency_that_is_never_published` reads each published crate's
+   `[dev-dependencies]`, resolves `x.workspace = true` through the root `[workspace.dependencies]` and a `path`
+   against the crate's directory, and refuses a member whose own manifest writes `publish = false`. Both have unit
+   cases per spelling and are shown not vacuous on the real tree (`xtask` reads the root; `persia-engine-tests`
+   depends on `persia-testutil`).
+5. **What this does not do.** It flips no `publish = false`, and it does not run `cargo package` in CI: the two checks
+   and the include check are the static form of "the package builds its tests". A `cargo package` dry run per
+   published crate is the dynamic form, for the leaf that flips the first `publish`.

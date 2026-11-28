@@ -21,7 +21,7 @@ const USAGE: &str = "usage: cargo xtask <command>
 commands:
   check-deps   enforce crate dependency rules (CLAUDE.md \"Architecture\", \"Dependencies\")
   progress     regenerate PROGRESS.md from ROADMAP.md [--record [--date YYYY-MM-DD] | --check]
-  fixtures     write the current format version's golden fixtures in tests/fixtures/format/ [--check]
+  fixtures     write the current format version's golden fixtures in crates/persia-format/tests/fixtures/format/ [--check]
   miri-filters check that `just miri`'s test filters and --skips match the tests they name
   public-api   write crates/persia/public-api.txt, persia's public API from rustdoc JSON (dated nightly) [--check]
   github-setup create/update GitHub labels and milestones [--repo OWNER/NAME] [--apply]";

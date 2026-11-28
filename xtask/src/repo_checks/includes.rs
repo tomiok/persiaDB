@@ -99,7 +99,7 @@ fn includes_outside(file: &Path, text: &str, crate_dir: &Path) -> Vec<String> {
 }
 
 /// Every file under `dir` (relative to the root) that `keep` accepts, relative to the root, sorted.
-fn files_under(dir: &Path, keep: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
+pub(super) fn files_under(dir: &Path, keep: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
     let mut files = Vec::new();
     let mut pending = vec![dir.to_path_buf()];
     while let Some(next) = pending.pop() {
@@ -118,14 +118,14 @@ fn files_under(dir: &Path, keep: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
 }
 
 /// Every `.rs` file under `dir` (relative to the root), relative to the root.
-fn rust_files(dir: &Path) -> Vec<PathBuf> {
+pub(super) fn rust_files(dir: &Path) -> Vec<PathBuf> {
     files_under(dir, |f| f.extension().is_some_and(|e| e == "rs"))
 }
 
 /// Whether a member whose manifest's `[package]` is `package` is meant to be published: unless it writes
 /// `publish = false` or `publish = []` itself, as a crate that is never published does. An inherited
 /// `publish.workspace = true` is the workspace's `false` today, flipped for every such crate at once.
-fn meant_to_publish(package: &toml::Table) -> bool {
+pub(super) fn meant_to_publish(package: &toml::Table) -> bool {
     match package.get("publish") {
         Some(toml::Value::Boolean(publish)) => *publish,
         Some(toml::Value::Array(registries)) => !registries.is_empty(),
@@ -136,7 +136,7 @@ fn meant_to_publish(package: &toml::Table) -> bool {
 /// The directories (relative to the root) of every member of the root workspace, from its `members` (a `dir/*`
 /// pattern is every subdirectory of `dir` with a `Cargo.toml`; any other glob is refused, as this does not expand
 /// it), sorted.
-fn members() -> Vec<PathBuf> {
+pub(super) fn members() -> Vec<PathBuf> {
     let manifest: toml::Table = read("Cargo.toml").parse().unwrap();
     let members = manifest["workspace"]["members"].as_array().unwrap();
     let mut dirs = Vec::new();
@@ -161,7 +161,7 @@ fn members() -> Vec<PathBuf> {
 }
 
 /// The members [`meant_to_publish`], read from their manifests.
-fn published_crates() -> Vec<PathBuf> {
+pub(super) fn published_crates() -> Vec<PathBuf> {
     members()
         .into_iter()
         .filter(|dir| {
@@ -185,6 +185,7 @@ fn published_crates_include_nothing_outside_their_directory() {
         ("crates/persia-blob", true),
         ("crates/persia-cli", true),
         ("crates/persia-docs", false),
+        ("crates/persia-engine-tests", false),
         ("crates/persia-testutil", false),
         ("xtask", false),
     ] {

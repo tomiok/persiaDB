@@ -117,7 +117,7 @@ fn with_pack(bytes: &[u8]) -> SimFs {
 
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures/blob-pack/v1")
+        .join("tests/fixtures/blob-pack/v1")
         .join(name)
 }
 

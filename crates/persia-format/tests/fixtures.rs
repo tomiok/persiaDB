@@ -107,7 +107,7 @@ const V1_0: &[Expected] = &[
 const VERSIONS: &[(&str, &[Expected])] = &[("v1.0", V1_0)];
 
 fn fixtures_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/format")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/format")
 }
 
 fn read_fixture(version: &str, name: &str) -> Vec<u8> {
