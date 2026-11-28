@@ -9,7 +9,10 @@
 //! 3. Each `Db` has a cache of its own, read-write or read-only, of the same file or of another: the reads of one
 //!    move no counter of another, and each has the size its own open asked for.
 //! 4. A read-only `Db` counts its reads, and a refresh keeps its cache: the size, and the counters, which go on from
-//!    where they were. The entries of the segments a refresh replaced leave the cache with them.
+//!    where they were, the reads after it counted in the same cache. A refresh adds nothing by reading nothing new,
+//!    and never leaves a block in the cache twice. Whether a refresh that finds nothing new keeps the entries it had
+//!    is not an invariant: today's refresh opens every segment again and so drops them (SPEC §10.6, ROADMAP 6.6.13),
+//!    and the tests hold under that and under a refresh that keeps the segments it already has.
 //! 5. The counters are the open's own: a database closed and opened again starts from an empty cache.
 //!
 //! The reads are `get`s of committed documents, each a few blocks of its segment. Nothing here depends on time or on
@@ -249,10 +252,15 @@ fn a_read_only_db_counts_its_reads_in_its_own_cache() {
     writer.close().unwrap();
 }
 
-/// Invariant 4: a refresh keeps the cache, whether it finds a commit or nothing. Its size stays and its counters go
-/// on. What the cache holds is of the segments open now: a refresh opens every segment again (it is a new read-only
-/// open, swapped in), so the entries of the ones it replaced leave with them, the same documents read again after
-/// it are decoded again, and they are held once, not twice.
+/// Invariant 4: a refresh keeps the cache, whether it finds a commit or nothing. Its size stays, its counters go on,
+/// and the reads after it are counted in it. What the cache holds is of the segments open now, each block once: a
+/// refresh that finds nothing new adds nothing, and the same documents read again after it are held as they were
+/// before it, not twice.
+///
+/// Not asserted, on purpose: whether those reads hit or decode again. Today they decode again, because the facade's
+/// refresh is a new read-only open swapped in, which replaces every segment and so drops the entries of all of
+/// them, also when nothing changed (SPEC §10.6). That is the implementation and not the contract: a refresh that
+/// keeps the segments it already has (ROADMAP 6.6.13) keeps their entries, and must pass this test unchanged.
 #[test]
 fn a_refresh_keeps_the_cache_and_its_counters() {
     /// The counters of `later` go on from `earlier`'s, in a cache of the same size.
@@ -287,13 +295,21 @@ fn a_refresh_keeps_the_cache_and_its_counters() {
     reader.refresh().unwrap();
     let idle = stats(&reader);
     goes_on(&before, &idle);
+    // Nothing new was committed, so the refresh had nothing new to read into the cache: it holds no more than
+    // before (today less: the entries of the segment opened again are gone).
+    assert!(
+        idle.entries <= before.entries && idle.bytes <= before.bytes,
+        "{before:?} -> {idle:?}"
+    );
     read_all(&reader, &c);
     let again = stats(&reader);
     goes_on(&idle, &again);
-    // Decoded again: the refresh opened the segment again, and the entries of the one it replaced are gone. A
-    // refresh that kept the segments it already has would make this an equality (SPEC §10.6 says which it is).
-    assert!(idle.entries < before.entries, "{before:?} -> {idle:?}");
-    assert!(again.misses > idle.misses, "{idle:?} -> {again:?}");
+    // The reads after the refresh went through this cache, as hits or as misses: a refresh that opened its
+    // segments through another cache would leave these counters where they were.
+    assert!(
+        again.hits + again.misses > idle.hits + idle.misses,
+        "{idle:?} -> {again:?}"
+    );
     assert_eq!(
         (again.entries, again.bytes),
         (before.entries, before.bytes),

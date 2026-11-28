@@ -114,12 +114,13 @@ pub struct CacheStats {
 /// [`BlockCache::DEFAULT_CAPACITY`]) unless [`super::Segment::open_with_cache`] gives it another. A database opens
 /// every segment with the cache of its options ([`crate::db::DatabaseOptions::block_cache`], by default one of its
 /// own, ROADMAP 10.2.5). The embedded API gives each of its databases one of the size its open asked for
-/// (`persia::OpenOptions::block_cache_bytes`), which the server's configuration is to set for its database (planned:
-/// ROADMAP 11.4.7). Blocks are decoded outside the lock, so readers of other blocks do not wait; two readers that miss
-/// the same block at once may both decode it, and one copy is kept.
+/// (`persia::OpenOptions::block_cache_bytes`); the server is to size its cache by its configuration (planned: ROADMAP
+/// 11.4.7, which also decides whether its databases share one). Blocks are decoded outside the lock, so readers of
+/// other blocks do not wait; two readers that miss the same block at once may both decode it, and one copy is kept.
 ///
-/// Any capacity is valid. With 0 nothing is kept, and every read decodes its block. The bytes held are counted in
-/// `u64` with saturating arithmetic, so a capacity of `u64::MAX` only means that nothing is evicted.
+/// Any capacity is valid. With 0 nothing is kept: every read decodes its block, and takes no lock to do so. The bytes
+/// held are counted in `u64` with saturating arithmetic, so a capacity of `u64::MAX` only means that nothing is
+/// evicted.
 ///
 /// The capacity bounds what the cache keeps, not what readers hold. A reader keeps the framed block it is reading in
 /// each stream it reads (a posting list up to four: postings, frequencies, skip entries and positions; a norms cursor
@@ -228,6 +229,12 @@ impl BlockCache {
         (kind, field, item): (SectionKind, u32, Item),
         decode: impl FnOnce() -> Result<(T, u64), E>,
     ) -> Result<Arc<T>, E> {
+        // A capacity of 0 keeps nothing (SPEC §10.6): not an item that costs no byte either, which would fit. So
+        // there is nothing to look up, and the read is a miss that does not take the lock.
+        if self.capacity == 0 {
+            self.misses.fetch_add(1, Ordering::Relaxed);
+            return decode().map(|(value, _)| Arc::new(value));
+        }
         let key = Key {
             segment,
             kind,
@@ -242,8 +249,7 @@ impl BlockCache {
         self.misses.fetch_add(1, Ordering::Relaxed);
         let (value, cost) = decode()?;
         let value = Arc::new(value);
-        // A capacity of 0 keeps nothing (SPEC §10.6): not an item that costs no byte either, which would fit.
-        if self.capacity == 0 || cost > self.capacity {
+        if cost > self.capacity {
             return Ok(value);
         }
         let mut state = self.lock();
@@ -410,6 +416,27 @@ mod tests {
         }
         let s = cache.stats();
         assert_eq!((s.hits, s.misses, s.blocks, s.bytes), (0, 6, 0, 0));
+    }
+
+    /// A cache of capacity 0 has nothing to look up, so its reads do not take the lock (ADR-0063, amended: the size
+    /// for the least memory, whose readers would otherwise all queue on a lock that guards nothing). The reads here
+    /// run while the lock is held: one that took it would not return (a `Mutex` does not re-enter; it panics or
+    /// waits for ever).
+    #[test]
+    fn a_capacity_of_zero_reads_without_the_lock() {
+        let cache = BlockCache::new(0);
+        let held = cache.lock();
+        let block = get(&cache, 0, 0, 100);
+        assert_eq!(block.len(), 100);
+        let item = (SectionKind::Columns, 1, Item::KeywordDictionary);
+        let value = cache.get_item(0, item, || Ok::<_, ()>((7_u32, 4))).unwrap();
+        assert_eq!(*value, 7);
+        // A failed decode is its error, and still a miss.
+        let failed = cache.get(0, (SectionKind::Postings, 1, 1), || Err::<Vec<u8>, _>(7));
+        assert_eq!(failed, Err(7));
+        drop(held);
+        let s = cache.stats();
+        assert_eq!((s.hits, s.misses, s.blocks, s.bytes), (0, 3, 0, 0));
     }
 
     /// The largest capacity never evicts, and what it counts saturates instead of overflowing (SPEC §10.6).

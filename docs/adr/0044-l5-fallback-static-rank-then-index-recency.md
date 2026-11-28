@@ -134,7 +134,23 @@ item 4 defines it only because the suite commits no merge (item 4: location is n
 model counts writes and reads no location of the engine's. The response's `fallback` (item 6) is compared too:
 `static_rank` when the weight is above 0, `recency` otherwise.
 
-One point is left uncompared, because nothing here or in SPEC §7.7 decides it: whether an explained L5 hit of a
-collection whose static rank has weight 0 states the field's value. The engine states none (it ranks such a
-collection by recency and reads no column); SPEC §7.7 says "none when the document lacks it" and does not name a
-weight of 0, as §7.2 and §7.6 do for the score and the order.
+A total is held to the reference within the query's tolerance (`1e-9` of the query's scale) plus the rounding of the
+sum, never a share of the contribution: a `linear` rank of a `datetime` contributes about 10⁹, and a tolerance
+relative to it would be as wide as a whole text score. Since such a contribution's rounding still hides a small
+error in the query's score, the query's tree of every explained hit is also held to the reference's query score at
+the query's own tolerance. The suite counts the edges its checks compare (a document without a value, a `-0.0`, a
+contribution saturated at `f64::MAX`, a weight of 0) and asserts them: in the random cases on its own seed, and in
+two histories written by hand on any seed.
+
+**An explained L5 hit at weight 0 states no value.** The suite found the one point where the engine and a letter
+reading of SPEC §7.7 differed: SPEC said the `static_rank` node states "the field's value it came from (none when the
+document lacks it)" and did not name a weight of 0, while the engine states none in a collection whose static rank
+has weight 0, also for a document that has a value (`Ranking::of` gives such a collection the recency walk, which
+reads no column). SPEC §7.5.2 and §7.7 and the rustdoc of `Explanation::StaticRank` now say what the engine does, and
+the suite compares the value exactly: the document's above weight 0, none otherwise. The reasons for writing the
+engine's reading into SPEC rather than changing the engine: a weight of 0 is no static rank everywhere else (§7.2 adds
+nothing, §7.6 ranks by recency and the response says `"recency"`, §7.7 gives a query's hit no `with_static_rank`
+node, so the value is stated nowhere for it); the node states the value the score "came from", and a score of 0 at
+weight 0 came from none; and it is what the engine already does, so no response changes. The other reading, a node
+that states the document's value at weight 0, would be one column read per explained L5 hit and a few lines in
+`hit_values`; it was not taken, and stays open to a caller who needs it.

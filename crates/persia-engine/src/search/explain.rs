@@ -64,12 +64,13 @@ pub enum Explanation {
     /// `match_all`, or a `bool` with neither `must` nor `should`: 0.
     All,
     /// A hit of the relaxation cascade's L5 `fallback` (SPEC §7.6, §7.7), which no query word scores: its score is the
-    /// collection's static rank (SPEC §6.2.3), 0 without one.
+    /// collection's static rank (SPEC §6.2.3), 0 without one or with one of `weight` 0.
     StaticRank {
         /// The score.
         score: f64,
         /// The static rank field's value as the static rank reads it (a `datetime` in microseconds); `None` when the
-        /// collection has no static rank or the document no value.
+        /// document has no value, and when the collection has no static rank or one of `weight` 0: L5 then ranks by
+        /// recency and reads no value (SPEC §7.6, §7.7), so none is stated, also for a document that has one.
         value: Option<f64>,
     },
     /// A hit of a query in a collection with a static rank (SPEC §6.2.3, §7.2, §7.7, ROADMAP 10.1.45): the query's tree,

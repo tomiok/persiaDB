@@ -429,20 +429,24 @@ not change: no line of `crates/persia/public-api.txt` is added or removed.
    (`merge_threads(0)`, a zero `idle_flush`). A size of 0 has one: a `Db` that keeps no decoded block, each read
    decoding and checking what it reads, which is the least memory a `Db` can run in and what a caller measuring an
    uncached read asks for. It is exact since this leaf: the engine kept an item that costs no byte in a cache of
-   capacity 0, and no longer does. A large size needs no bound either. The open reserves nothing (the cache grows as
+   capacity 0, and no longer does; and since such a cache has nothing to look up, its reads do not take the
+   cache's lock, on which the readers of a `Db` would otherwise all queue for nothing. A large size needs no bound
+   either. The open reserves nothing (the cache grows as
    blocks are read), a size above what the segments decode to only means nothing is evicted, and the cache counts in
    `u64` with saturating arithmetic, with no conversion to `usize`, so `u64::MAX` overflows nothing on a 32-bit
    target either. A bound would be an arbitrary number that a machine with more memory makes wrong.
-3. **One cache per `Db`, and no shared cache in v1.0.** Each open makes its own, also the read-only opens of one
-   file and the `Db`s of several files: they never share the per-process cache (`BlockCache::shared`) or each
+3. **One cache per `Db`, and no cache handle in this leaf.** Each open makes its own, also the read-only opens of
+   one file and the `Db`s of several files: they never share the per-process cache (`BlockCache::shared`) or each
    other's, so neither evicts the other's blocks, and their sizes add up. Sharing one budget among several `Db`s
    would need a facade handle (a `persia` type with a constructor, a lifetime and a place in `OpenOptions`, and the
-   same in the C ABI, Go and TypeScript, ADR-0018), which item 1 allows but nothing needs yet: the server serves one
-   database (SPEC §12.2 has no level above collections), so ROADMAP 11.4.7's "one cache for all the server's
-   segments, sized by a flag" is this option on its one `Db`, and its hit and miss metrics are
-   `Db::block_cache_stats` (the server may depend on `persia` alone, `cargo xtask check-deps`). A process that opens
-   several `Db`s under one budget (a reader of several shards, SPEC §11) is the caller that would justify the
-   handle; it is decided with that caller, and adding it then breaks nothing here.
+   same in the C ABI, Go and TypeScript, ADR-0018), which item 1 allows and this leaf does not add. Whether the
+   server needs it is not decided here. ROADMAP 11.4.7 asks for "one `BlockCache` for all the server's segments,
+   sized by a flag", with hit and miss counters, and the server may depend on `persia` alone (`cargo xtask
+   check-deps`). If a server process serves one database, that is this option on its one `Db`, and its metrics are
+   `Db::block_cache_stats`. If it opens several (SPEC §11.1 makes each shard an independent database, and §11.2
+   leaves open whether a reader or a co-located router holds several; §12.2 is a sketch, and `persia-server` is
+   not written), it has as many budgets as `Db`s until the handle exists. That is M11's and M13's decision, and
+   adding the handle then breaks nothing here.
 4. **The default stays 8 MiB** (`BlockCache::DEFAULT_CAPACITY`), the value the engine started with. It is not a
    measured value and the documentation says so; ROADMAP 15.2.4 measures one and may change it.
 5. **The counters.** `BlockCacheStats` is a `#[non_exhaustive]` struct of five `u64` fields, so a counter can be
@@ -450,12 +454,18 @@ not change: no line of `crates/persia/public-api.txt` is added or removed.
    counters, and a reset would lose reads between two scrapes. `entries` and `bytes` are gauges of what the cache
    holds at the call, and `capacity` is the size. They are the open's own and in memory only: a `Db` opened again
    starts from an empty cache and zero counters (the cache has no state on disk, SPEC §10.6). A `Db::refresh` keeps
-   the cache, its size and its counters; since the facade's refresh is a new read-only open swapped in (ADR-0060),
-   it opens every segment again, also when it finds nothing new, so the entries of the segments it replaces leave
-   the cache and the reads after it decode their blocks again. The documentation states that as it is.
+   the cache, its size and its counters, and the entries of a segment leave when the refresh replaces it. That is
+   the contract. Which segments a refresh replaces is not: today the facade's refresh is a new read-only open
+   swapped in (ADR-0060), so it replaces every segment, also when it finds nothing new, and the reads after it
+   decode their blocks again. For a reader that refreshes on a timer (SPEC §11.4) that is a cache emptied at every
+   refresh, a defect of the implementation that the documentation names as such and no test pins; ROADMAP 6.6.13
+   (refresh the documents in place, as the engine's `ReadOnlyDatabase::refresh` does) removes it, and its cost is
+   not measured here.
    `block_cache_stats` stays fallible (`ErrorCode::Closed`), as the other calls that read a database's state are:
    in Rust `close` consumes the handle, so the error is for the bindings, whose handles outlive a close (ADR-0018).
 6. **Tests** (`crates/persia/tests/block_cache.rs`): a size of 64 KiB evicts and stays within it while the default
    keeps the same reads; 0 and `u64::MAX` open and behave as item 2 says; two `Db`s do not move each other's
    counters, read-write or read-only, on one file or two; a read-only `Db` counts its reads in a cache of the size
-   it asked for; a refresh and a reopen behave as item 5 says.
+   it asked for; a refresh keeps the size and the counters, counts the reads after it in the same cache and holds
+   each block once (asserted so that it holds whether or not a refresh keeps the segments it already has); a
+   reopen behaves as item 5 says.
