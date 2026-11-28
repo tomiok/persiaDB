@@ -203,6 +203,8 @@ impl BlockCache {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        #[cfg(test)]
+        LOCKS.with(|n| n.set(n.get().wrapping_add(1)));
         // The state stays consistent whatever panicked while holding the lock: every update is a few plain writes.
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -279,8 +281,20 @@ impl BlockCache {
 }
 
 #[cfg(test)]
+thread_local! {
+    /// How often this thread took a cache's lock ([`BlockCache::lock`]; tests: a read of a cache of capacity 0 takes
+    /// none). Per thread, so the tests run beside this one do not count.
+    static LOCKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How often this thread took a cache's lock so far.
+    fn locks() -> u64 {
+        LOCKS.with(std::cell::Cell::get)
+    }
 
     fn get(cache: &BlockCache, segment: u64, index: u32, len: usize) -> Arc<Vec<u8>> {
         let key = (SectionKind::Postings, 1, index);
@@ -419,24 +433,42 @@ mod tests {
     }
 
     /// A cache of capacity 0 has nothing to look up, so its reads do not take the lock (ADR-0063, amended: the size
-    /// for the least memory, whose readers would otherwise all queue on a lock that guards nothing). The reads here
-    /// run while the lock is held: one that took it would not return (a `Mutex` does not re-enter; it panics or
-    /// waits for ever).
+    /// for the least memory, whose readers would otherwise all queue on a lock that guards nothing). The lock's
+    /// acquisitions on this thread are counted ([`LOCKS`]), so a read that takes it fails an assert here; a cache with
+    /// a capacity takes it on each of the same reads, which shows that the count sees them.
     #[test]
     fn a_capacity_of_zero_reads_without_the_lock() {
+        /// How often each read took `cache`'s lock: a block, an item, and a decode that fails.
+        fn taken(cache: &BlockCache) -> [u64; 3] {
+            let mut before = locks();
+            let mut since = || {
+                let now = locks();
+                let taken = now.wrapping_sub(before);
+                before = now;
+                taken
+            };
+            let block = get(cache, 0, 0, 100);
+            assert_eq!(block.len(), 100);
+            let block = since();
+            let key = (SectionKind::Columns, 1, Item::KeywordDictionary);
+            let value = cache.get_item(0, key, || Ok::<_, ()>((7_u32, 4))).unwrap();
+            assert_eq!(*value, 7);
+            let item = since();
+            // A failed decode is its error, and still a miss.
+            let failed = cache.get(0, (SectionKind::Postings, 1, 1), || Err::<Vec<u8>, _>(7));
+            assert_eq!(failed, Err(7));
+            [block, item, since()]
+        }
         let cache = BlockCache::new(0);
-        let held = cache.lock();
-        let block = get(&cache, 0, 0, 100);
-        assert_eq!(block.len(), 100);
-        let item = (SectionKind::Columns, 1, Item::KeywordDictionary);
-        let value = cache.get_item(0, item, || Ok::<_, ()>((7_u32, 4))).unwrap();
-        assert_eq!(*value, 7);
-        // A failed decode is its error, and still a miss.
-        let failed = cache.get(0, (SectionKind::Postings, 1, 1), || Err::<Vec<u8>, _>(7));
-        assert_eq!(failed, Err(7));
-        drop(held);
+        assert_eq!(taken(&cache), [0; 3], "a read of a capacity of 0 locked");
         let s = cache.stats();
         assert_eq!((s.hits, s.misses, s.blocks, s.bytes), (0, 3, 0, 0));
+        // The control: with a capacity, each of those reads looks its key up under the lock.
+        let kept = taken(&BlockCache::new(1 << 10));
+        assert!(
+            kept.iter().all(|&n| n > 0),
+            "the count is not live: {kept:?}"
+        );
     }
 
     /// The largest capacity never evicts, and what it counts saturates instead of overflowing (SPEC §10.6).

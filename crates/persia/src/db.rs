@@ -361,8 +361,9 @@ impl Db {
 ///   when the cache evicts to stay within its size, and when a segment is dropped, whose entries leave with it: a
 ///   merge replaced it, or a [`Db::refresh`] did. Which segments a refresh replaces is not part of this contract.
 ///   Today it replaces every one, also when it finds nothing new, so the reads after a refresh decode their blocks
-///   again; a refresh that keeps the segments that did not change, and their entries, is planned (SPEC §10.6,
-///   ROADMAP 6.6.13).
+///   again. A refresh that keeps the segments that did not change, and their entries, is planned (SPEC §10.6,
+///   ROADMAP 6.6.13) for the refreshes that need not load the whole database again: one that follows a commit
+///   which flushed writes the reader had already read from the log would still replace every segment.
 /// - **They are the open's own, in memory only.** Nothing of the cache is in the file. A `Db` opened again, after
 ///   a close or beside this one, starts with an empty cache and its counters at 0, and no other `Db` moves these.
 ///

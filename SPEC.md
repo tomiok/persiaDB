@@ -3804,8 +3804,14 @@ never another `Db`'s, of the same file or of another.
   today the facade's refresh is a new read-only open of the database, swapped in (ADR-0060), so it replaces every
   segment, also when it finds nothing new, the entries of all of them leave the cache, and the reads after it decode
   their blocks again. A reader that refreshes on a timer (§11.4) therefore reads through a cache each refresh
-  empties. A refresh in place, which keeps the segments that did not change and with them their entries, as the
-  engine's `ReadOnlyDatabase::refresh` already does, is ROADMAP 6.6.13; nothing above changes with it.
+  empties. A refresh in place (ROADMAP 6.6.13) would refresh the documents with the engine's
+  `ReadOnlyDatabase::refresh` (ADR-0060), which keeps the segments that did not change, and with them their entries,
+  when it finds nothing new and when it takes what is new incrementally (new WAL records, or a later commit, of
+  which it opens only the new segments). When it reloads in full it opens every segment again, as today's refresh
+  does (ADR-0060 item 4): after a commit that flushed records the reader had replayed from the WAL, a dropped
+  collection, a changed schema, or another history at the path. So 6.6.13 would end the emptying at the refreshes
+  between such commits, not the one at each flush commit that a reader following the WAL meets (keeping the
+  segments across such a flush is ROADMAP 6.6.14). Nothing above changes with either.
 - **One cache for several `Db`s** has no form in the embedded API. The engine allows it (above), but the facade
   exposes no cache handle, and a `Db` can only be given a size. What the server needs (ROADMAP 11.4.7: one cache for
   all the server's segments, sized by a flag, its hits and misses in the metrics, §12.4 "cache hit ratio") is not

@@ -96,7 +96,13 @@
 //! `fuzzy` step that finds a hit, searched again at the bound where its expansions are cut. So the coverage asserts
 //! hold on any `PROPTEST_RNG_SEED`. The static rank's rarest draws are the exception (a weight of 0, a `-0.0`, a
 //! saturated contribution: a case's static rank is one draw, which no text can build): they are asserted on the
-//! suite's own seed, and written by hand for any seed (invariant 7).
+//! suite's own seed only, and written by hand for any seed (invariant 7). A saturated contribution in a query's hit
+//! is met there by a match-all query that [`check`] builds after the last operation of each case with a static rank.
+//!
+//! The coverage asserts run only where `PROPTEST_CASES` is unset (the suite's own 48 cases, or 512 with `slow`): a
+//! run that sets it (the nightly job does, `just test-slow`) compares every case it draws and asserts no coverage,
+//! and a run that sets `PROPTEST_RNG_SEED` skips the asserts of the suite's seed. The two tests by hand assert the
+//! edges they count on every run.
 
 #![allow(
     clippy::unwrap_used,
@@ -1732,7 +1738,7 @@ const QUERY_NODE: &str = "static rank";
 const L5_NODE: &str = "fallback static rank";
 
 /// Invariants 1 to 7 after an operation; `last` after the case's last one, which also searches the texts built from the
-/// live documents ([`built_texts`]).
+/// live documents ([`built_texts`]) and, in a case with a static rank, a query that matches every one of them.
 fn check(
     c: &CollectionSnapshot,
     memtable: &MemtableView,
@@ -1771,7 +1777,13 @@ fn check(
             .eval_filtered(step, &v.doc, proximity, &|f| selects(f, &document, schema))
             .map(|scored| Scored::of_query(scored, contribution))
     };
-    for (i, (q, filter)) in case.queries.iter().enumerate() {
+    // After the last operation of a case with a static rank, also a query that matches every live document
+    // (invariant 7), checked as the case's own are. A document that drew an edge of the rank field and holds no
+    // title or body word is found by no word, so no other query is sure to score it, and L5 would be the one step
+    // that states its edge. The query is built, not drawn, and comes after the case's own, so the cases of a seed
+    // and the turns of their queries stay the same.
+    let match_all = (last && case.rank.is_some()).then_some((RefQuery::All, None));
+    for (i, (q, filter)) in case.queries.iter().chain(&match_all).enumerate() {
         // A case's filter joins its query at a root of its own (SPEC §7.1): the query beside it as the `must`, or as a
         // `should`, which the filter makes optional (every selected document matches, scoring the query or 0). The
         // reference evaluates that root, filters included (ROADMAP 8.1.15).
@@ -2209,9 +2221,12 @@ fn check(
 /// after the case's last operation only.
 ///
 /// In a case with a static rank (`ranked`, invariant 7), also a word of the first live document that drew each edge
-/// of the rank field ([`Drawn::Edge`]: the extremes, the zeros, a value that saturates), so a query scores that
-/// document whenever the last state holds one, with its edge in the total and in the `with_static_rank` node. L5,
-/// which returns every document, would otherwise be the only step sure to meet an edge the random queries miss.
+/// of the rank field ([`Drawn::Edge`]: the extremes, the zeros, a value that saturates) and holds a title or body
+/// word, so user text scores a document of that edge whenever the last state holds one with such a word, its edge in
+/// the total and in the `with_static_rank` node. An edge whose live documents hold no title or body word gets no
+/// text: no word finds them. The match-all query [`check`] runs after the last operation of such a case scores those
+/// too, as a programmatic query; without the two, L5, which returns every document, would be the only step sure to
+/// meet an edge the random queries miss.
 fn built_texts(live: &BTreeMap<String, Values>, ranked: bool) -> Vec<Text> {
     let text = |words: Vec<String>| Text {
         clauses: words.into_iter().map(|w| (w, false)).collect(),
@@ -2523,25 +2538,24 @@ fn collection_searches_match_the_reference() {
         // The static rank's rarer draws (invariant 7): a weight of 0 (one ranked case in seven), a saturated
         // contribution and a `-0.0` (an `f64` field, and one document in twenty-five). A seed may draw none of one
         // in 48 cases, so they are asserted on the suite's own seed, where the cases are the same on every run and
-        // a change of the draws that loses one fails here. On any seed,
+        // a change of the draws that loses one fails here (as this whole block, only where `PROPTEST_CASES` is
+        // unset: the nightly job sets it, and asserts no coverage). On any seed,
         // [`l5_ranks_by_static_rank_then_recency_by_hand`] pins a weight of 0 and [`static_rank_edges_by_hand`] the
         // edges.
         if std::env::var("PROPTEST_RNG_SEED").is_err() {
             // A saturated contribution in a query's hit needs the most: an `f64` field, `fn: linear`, a weight of 1
-            // or more, and a document of the largest value that a query matches. The suite's seed draws none in its
-            // 48 cases (the one such document of a last state holds no word, so only L5 returns it) and does in the
-            // 512 of `slow`; [`static_rank_edges_by_hand`] compares one on every run.
-            let slow = cfg!(feature = "slow").then_some("static rank saturated");
+            // or more, and a document of the largest value that a query matches. In the suite's 48 cases the random
+            // queries and the built texts score none (a document with no title or body word is found by no word);
+            // the match-all query that `check` runs after a ranked case's last operation scores one.
+            // [`static_rank_edges_by_hand`] compares one on every run.
             for key in [
                 "fallback hit by recency at weight 0",
                 "fallback value not stated at weight 0",
                 "static rank of -0.0 read as 0.0",
+                "static rank saturated",
                 "fallback static rank saturated",
                 "fallback static rank of -0.0 read as 0.0",
-            ]
-            .into_iter()
-            .chain(slow)
-            {
+            ] {
                 assert!(
                     coverage.get(key).is_some_and(|&n| n > 0),
                     "no {key} on the suite's seed"

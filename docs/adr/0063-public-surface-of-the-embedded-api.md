@@ -458,9 +458,14 @@ not change: no line of `crates/persia/public-api.txt` is added or removed.
    the contract. Which segments a refresh replaces is not: today the facade's refresh is a new read-only open
    swapped in (ADR-0060), so it replaces every segment, also when it finds nothing new, and the reads after it
    decode their blocks again. For a reader that refreshes on a timer (SPEC §11.4) that is a cache emptied at every
-   refresh, a defect of the implementation that the documentation names as such and no test pins; ROADMAP 6.6.13
-   (refresh the documents in place, as the engine's `ReadOnlyDatabase::refresh` does) removes it, and its cost is
-   not measured here.
+   refresh, a defect of the implementation that the documentation names as such and no test pins. ROADMAP 6.6.13
+   (refresh the documents in place, with the engine's `ReadOnlyDatabase::refresh`) removes part of it. That refresh
+   keeps the segments that did not change, and so their entries, when it finds nothing new and when it takes what
+   is new incrementally; when it reloads in full it opens every segment again, as today (ADR-0060 item 4: a commit
+   that flushed records the reader had replayed from the WAL, a dropped collection, a changed schema, another
+   history at the path). So 6.6.13 removes the emptying at each poll that falls between the writer's commits, not
+   the one at each flush commit that a reader following the WAL meets: that one is ROADMAP 6.6.14's (an incremental
+   refresh across a flush of replayed records). The cost of neither is measured here.
    `block_cache_stats` stays fallible (`ErrorCode::Closed`), as the other calls that read a database's state are:
    in Rust `close` consumes the handle, so the error is for the bindings, whose handles outlive a close (ADR-0018).
 6. **Tests** (`crates/persia/tests/block_cache.rs`): a size of 64 KiB evicts and stays within it while the default

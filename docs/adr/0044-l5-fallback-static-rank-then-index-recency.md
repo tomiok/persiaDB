@@ -138,9 +138,20 @@ A total is held to the reference within the query's tolerance (`1e-9` of the que
 sum, never a share of the contribution: a `linear` rank of a `datetime` contributes about 10⁹, and a tolerance
 relative to it would be as wide as a whole text score. Since such a contribution's rounding still hides a small
 error in the query's score, the query's tree of every explained hit is also held to the reference's query score at
-the query's own tolerance. The suite counts the edges its checks compare (a document without a value, a `-0.0`, a
-contribution saturated at `f64::MAX`, a weight of 0) and asserts them: in the random cases on its own seed, and in
-two histories written by hand on any seed.
+the query's own tolerance.
+
+The suite counts the edges its checks compare (a document without a value, a `-0.0`, a contribution saturated at
+`f64::MAX`, a weight of 0). Where the counts are asserted:
+
+- **In the random cases**, only in a run that leaves `PROPTEST_CASES` unset, as the PR job's `cargo test --workspace`
+  does. The nightly job sets it (`just test-slow`), so it compares every case it draws and asserts no coverage. A
+  document without a value is asserted on any seed. A `-0.0`, a saturated contribution and a weight of 0 are asserted
+  on the suite's own seed only (`PROPTEST_RNG_SEED` unset too): another seed's cases may draw none. A saturated
+  contribution in a query's hit is met on that seed by a match-all query, which the suite runs after the last
+  operation of each case with a static rank: a document of the largest value may hold no word, and then no word
+  finds it.
+- **In two histories written by hand**, on every run. One asserts the counts of a missing value, a `-0.0` and a
+  saturated contribution, each in a query's hit and in an L5 hit; the other pins a weight of 0 by its results.
 
 **An explained L5 hit at weight 0 states no value.** The suite found the one point where the engine and a letter
 reading of SPEC §7.7 differed: SPEC said the `static_rank` node states "the field's value it came from (none when the
