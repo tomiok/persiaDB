@@ -89,6 +89,12 @@ impl Db {
     /// container to `dest` and, if the database has stored a blob, its pack to `<dest>.blobs` beside it. The copy
     /// opens as the database was at one commit, with every blob its documents reference.
     ///
+    /// A relative `dest` resolves against the process's current working directory at the call: a bare file name
+    /// (`"copy.persia"`) is a file in the working directory itself, and `"sub/copy.persia"` is under its `sub`, which
+    /// must exist. `<dest>.blobs` is derived from the same `dest`, so both files, and the temporary names below, land
+    /// in that one directory. A `file://` URL has no relative form: one without an absolute path is
+    /// [`ErrorCode::InvalidArgument`].
+    ///
     /// On a read-write database the backup first commits, so it holds every write that returned before the call;
     /// it then takes the committed state of the container and then of the pack under the writer mutex (a commit's
     /// time), and copies them with the mutex released: writes, commits and reads go on during the copy, and none

@@ -511,7 +511,13 @@ database that never stored a blob has no `.persia.blobs` file (§9.3), and is co
 blocked for the copy:
 1. `dest` names the copy's container; its pack goes to `<dest>.blobs` beside it (§9.3), only if the database has a
    pack. If anything is at either name the backup fails with `AlreadyExists` before anything is written: a backup
-   never replaces a file. The directory of `dest` must exist (it is not created) and support hard links.
+   never replaces a file. The directory of `dest` must exist (it is not created) and support hard links. A relative
+   `dest` resolves against the process's current working directory at the call, a bare file name (`copy.persia`)
+   meaning the working directory itself; `<dest>.blobs` is derived from the same `dest`, so both files land in that
+   one directory, and so do the temporary names of step 4. The async form (`AsyncDb::backup`, ADR-0064 item 11)
+   makes the path absolute at the call, so a change of the working directory before its job runs does not move the
+   backup; the synchronous form writes while the call runs. A `file://` URL has no relative form (§10.2): one
+   without an absolute path is `InvalidArgument`.
 2. On a read-write database, under the writer mutex (one write's time): a commit (§4.5), so the copy holds every
    write that returned before the call; then a hold on automatic compaction (§4.6) and one on blob GC (§9.5), kept
    until the copy ends; then the container's committed state, then the pack's, in that order (the rule of the third

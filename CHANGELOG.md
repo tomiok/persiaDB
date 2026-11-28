@@ -535,6 +535,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   a filter.
 
 ### Changed
+- `persia`: `Db::backup` and SPEC §4.8 say how a relative `dest` resolves (ROADMAP 10.1.50): against the process's
+  working directory at the call, a bare file name meaning the working directory itself, with `<dest>.blobs` and the
+  temporary names in that same directory; `AsyncDb::backup` makes it absolute at the call. A `file://` URL has no
+  relative form (`InvalidArgument`). No change to the code path; a test now covers it.
 - `persia`: SPEC §10.6 now says what a call on a read-only `Db` observes beside a running `Db::refresh` (ROADMAP
   10.1.38, ADR-0064 amended; no change to the code path): the documents and the blob pack are swapped as one event, so
   a call sees the pair before it or the pair after it, never a mix, and one that arrives during the event waits for

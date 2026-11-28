@@ -225,8 +225,8 @@ impl AsyncDb {
     /// after.
     ///
     /// `dest` is read at the call, as the synchronous backup reads it: an empty or malformed one, or a URL of another
-    /// scheme, is refused at once and nothing is queued, and a relative one names a place under the working directory
-    /// at the call, not when the job runs.
+    /// scheme, is refused at once and nothing is queued, and a relative one resolves against the working directory
+    /// at the call, not when the job runs (`<dest>.blobs` beside it, as [`Db::backup`](crate::Db::backup) says).
     ///
     /// ```
     /// # use std::future::Future;
