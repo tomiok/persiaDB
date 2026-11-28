@@ -758,7 +758,14 @@ fn the_calls_that_do_no_io_answer_on_the_callers_thread() {
 
     assert_eq!(db.path(), path);
     assert!(!db.is_read_only());
-    assert_eq!(db.block_cache_stats().unwrap().capacity, 1 << 20);
+    // The handle reads the database's own cache (ROADMAP 10.2.5): its size, and the reads of its pool's jobs.
+    let cache = db.block_cache_stats().unwrap();
+    assert_eq!(cache.capacity, 1 << 20);
+    assert!(cache.misses > 0, "the get read its segment: {cache:?}");
+    assert!(block_on(notes.get("seed")).unwrap().is_some());
+    assert_eq!(ran(&probe), (JobKind::Get, None));
+    let again = db.block_cache_stats().unwrap();
+    assert!(again.hits > cache.hits, "{cache:?} -> {again:?}");
     assert_eq!(notes.name(), "notes");
     assert!(notes.schema().unwrap().field("body").is_some());
     assert_eq!(notes.durability(), persia::Durability::Fsync);

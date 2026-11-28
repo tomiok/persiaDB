@@ -410,3 +410,52 @@ dropped async future stopped a running search. The request now takes one, in bot
    `Collection::search` called on that thread, not while it waits in the queue. A timeout that counts the queue is
    left open (a new ROADMAP leaf, if a caller needs it). The timeout is not part of a cursor's request fingerprint
    (ROADMAP 10.1.24): it does not change the ranking.
+
+## Amendment (2026-11-28): the block cache on `OpenOptions` and its counters (ROADMAP 10.2.5)
+
+The engine reads every segment of a database through one cache of decoded blocks (SPEC §10.6), given at the open
+(`DatabaseOptions::block_cache`, `ReadOnlyOptions::block_cache`). An earlier wave gave the facade a first form of it,
+`OpenOptions::block_cache_bytes(u64)`, `Db::block_cache_stats` and `BlockCacheStats`, without deciding its bounds,
+whether a cache can be shared, or what the counters promise. This amendment decides those. The public surface does
+not change: no line of `crates/persia/public-api.txt` is added or removed.
+
+1. **The form is a size, `OpenOptions::block_cache_bytes(u64)`.** The name follows `memtable_bytes`. The type is
+   `u64`, not `usize` as `memtable_bytes` is: the engine's capacity and every counter of `BlockCacheStats` are `u64`,
+   so the size set is the `capacity` read back on every target, and a C binding passes a fixed-width integer
+   (ADR-0018). The engine's `BlockCache` stays on no list of item 2: it is a handle with behaviour (item 1), and a
+   size is all a caller of one `Db` can say about it.
+2. **Every size is accepted; none is refused or clamped.** `validate()` refuses the settings that have no useful
+   meaning (`memtable_bytes(0)` would flush a segment at every write), and keeps the ones that have one
+   (`merge_threads(0)`, a zero `idle_flush`). A size of 0 has one: a `Db` that keeps no decoded block, each read
+   decoding and checking what it reads, which is the least memory a `Db` can run in and what a caller measuring an
+   uncached read asks for. It is exact since this leaf: the engine kept an item that costs no byte in a cache of
+   capacity 0, and no longer does. A large size needs no bound either. The open reserves nothing (the cache grows as
+   blocks are read), a size above what the segments decode to only means nothing is evicted, and the cache counts in
+   `u64` with saturating arithmetic, with no conversion to `usize`, so `u64::MAX` overflows nothing on a 32-bit
+   target either. A bound would be an arbitrary number that a machine with more memory makes wrong.
+3. **One cache per `Db`, and no shared cache in v1.0.** Each open makes its own, also the read-only opens of one
+   file and the `Db`s of several files: they never share the per-process cache (`BlockCache::shared`) or each
+   other's, so neither evicts the other's blocks, and their sizes add up. Sharing one budget among several `Db`s
+   would need a facade handle (a `persia` type with a constructor, a lifetime and a place in `OpenOptions`, and the
+   same in the C ABI, Go and TypeScript, ADR-0018), which item 1 allows but nothing needs yet: the server serves one
+   database (SPEC §12.2 has no level above collections), so ROADMAP 11.4.7's "one cache for all the server's
+   segments, sized by a flag" is this option on its one `Db`, and its hit and miss metrics are
+   `Db::block_cache_stats` (the server may depend on `persia` alone, `cargo xtask check-deps`). A process that opens
+   several `Db`s under one budget (a reader of several shards, SPEC §11) is the caller that would justify the
+   handle; it is decided with that caller, and adding it then breaks nothing here.
+4. **The default stays 8 MiB** (`BlockCache::DEFAULT_CAPACITY`), the value the engine started with. It is not a
+   measured value and the documentation says so; ROADMAP 15.2.4 measures one and may change it.
+5. **The counters.** `BlockCacheStats` is a `#[non_exhaustive]` struct of five `u64` fields, so a counter can be
+   added. `hits` and `misses` count since the open and nothing resets them: a metrics scraper wants monotonic
+   counters, and a reset would lose reads between two scrapes. `entries` and `bytes` are gauges of what the cache
+   holds at the call, and `capacity` is the size. They are the open's own and in memory only: a `Db` opened again
+   starts from an empty cache and zero counters (the cache has no state on disk, SPEC §10.6). A `Db::refresh` keeps
+   the cache, its size and its counters; since the facade's refresh is a new read-only open swapped in (ADR-0060),
+   it opens every segment again, also when it finds nothing new, so the entries of the segments it replaces leave
+   the cache and the reads after it decode their blocks again. The documentation states that as it is.
+   `block_cache_stats` stays fallible (`ErrorCode::Closed`), as the other calls that read a database's state are:
+   in Rust `close` consumes the handle, so the error is for the bindings, whose handles outlive a close (ADR-0018).
+6. **Tests** (`crates/persia/tests/block_cache.rs`): a size of 64 KiB evicts and stays within it while the default
+   keeps the same reads; 0 and `u64::MAX` open and behave as item 2 says; two `Db`s do not move each other's
+   counters, read-write or read-only, on one file or two; a read-only `Db` counts its reads in a cache of the size
+   it asked for; a refresh and a reopen behave as item 5 says.

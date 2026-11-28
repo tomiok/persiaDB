@@ -93,9 +93,47 @@ Every call returns `persia::Result`. Its `Error` is opaque: `Error::code` return
 
 With the cargo feature `async`, `AsyncDb` and `AsyncCollection` offer the same calls as futures (`JobFuture`) that run on a small pool of the database's own threads (`OpenOptions::async_threads`, `min(4, cores)` by default). They need no async runtime. The synchronous API is the core (ADR-0064).
 
+## Block cache
+
+A `Db` keeps the blocks it has decoded from its segments in a cache, so a later read of one does not decompress and check it again (SPEC §10.6). `OpenOptions::block_cache_bytes` sets the size of that cache in decoded bytes, and `Db::block_cache_stats` reads how it is used.
+
+- **Size.** The default is 8 MiB. That is the value the engine started with, not a measured one: a default from measurements is ROADMAP 15.2.4. Every size opens, and the open reserves nothing. `0` keeps nothing, so every read decodes its block again and returns the same results. A size larger than what the database decodes to never evicts.
+- **One cache per `Db`.** Two `Db`s of one process never share a cache, also when they open the same file: each has the size its own open asked for, and their sizes add up. A read-only `Db` uses its cache at the open and at every `Db::refresh`.
+- **Counters.** `BlockCacheStats` holds `hits` and `misses`, which count from the open and are never reset, and `entries`, `bytes`, and `capacity`: what the cache holds now, and its size. A refresh keeps the cache and its counters, and opens every segment again, so the blocks cached before it are decoded again when they are next read. A `Db` opened again starts from an empty cache.
+
+```rust
+use persia::{Db, OpenOptions};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("app.persia");
+    let db = OpenOptions::new().block_cache_bytes(32 << 20).open(&path)?;
+    let notes = db.create_collection_json(r#"{"name": "notes", "fields": {"body": {"type": "text"}}}"#)?;
+    notes.put_json(r#"{"id": "a", "body": "quick brown fox"}"#)?;
+    db.commit()?; // into a segment: reads of it go through the cache
+
+    assert!(notes.get("a")?.is_some()); // decodes the blocks it reads
+    assert!(notes.get("a")?.is_some()); // the same blocks, from the cache
+    let stats = db.block_cache_stats()?;
+    assert_eq!(stats.capacity, 32 << 20);
+    assert!(stats.misses > 0 && stats.hits > 0 && stats.bytes <= stats.capacity);
+    println!("{} of {} reads were hits", stats.hits, stats.hits + stats.misses);
+
+    // Another `Db` of the same file has a cache of its own, of the size its own open asked for.
+    let reader = OpenOptions::new().read_only(true).open(&path)?;
+    assert_eq!(reader.block_cache_stats()?.capacity, 8 << 20);
+    reader.close()?;
+    db.close()?;
+    let reopened = Db::open(&path)?; // opened again: an empty cache, and its own counters
+    assert_eq!(reopened.block_cache_stats()?.hits, 0);
+    reopened.close()?;
+    Ok(())
+}
+```
+
 ## Configuration
 
-Embedded mode has no authentication and no config file. Knobs are `OpenOptions` builders with defaults (SPEC §14): a 64 MiB memtable with a 10 second idle flush, a 60 second commit interval, `Fsync` durability, one merge thread, and an 8 MiB block cache. Blob options are per call (`PutBlobOptions`), and relaxation settings are per collection (the schema's `relaxation`) or per request (`SearchRequest::relax`).
+Embedded mode has no authentication and no config file. Knobs are `OpenOptions` builders with defaults (SPEC §14): a 64 MiB memtable with a 10 second idle flush, a 60 second commit interval, `Fsync` durability, one merge thread, and an 8 MiB block cache (see [Block cache](#block-cache)). Blob options are per call (`PutBlobOptions`), and relaxation settings are per collection (the schema's `relaxation`) or per request (`SearchRequest::relax`).
 
 ## Command line
 

@@ -244,16 +244,40 @@ impl OpenOptions {
         self
     }
 
-    /// The size of the database's block cache, in decoded bytes (SPEC §10.6, ROADMAP 10.2.5): every segment the
-    /// `Db` opens reads its blocks through this one cache, its own, not one shared with other databases.
-    /// 8 MiB by default (SPEC §14, until ROADMAP 15.2.4 measures a better one); 0 caches nothing.
-    /// [`Db::block_cache_stats`] reads how it is used.
+    /// The size of the database's block cache, in bytes (SPEC §10.6, ROADMAP 10.2.5): the most decoded blocks,
+    /// counted by their decoded bytes, that the `Db` keeps so a later read of one does not decompress and check it
+    /// again. Every segment the `Db` opens reads through this one cache: at the open, after a flush or a merge,
+    /// and, read-only, at each [`Db::refresh`]. [`Db::block_cache_stats`] reads how it is used.
+    ///
+    /// The cache is the `Db`'s own. Two `Db`s of one process, of one file or of two, never share one: neither
+    /// evicts the other's blocks, each has the size its own open asked for, and their sizes add up. One cache
+    /// shared by several `Db`s is not part of this API (ADR-0063, amended).
+    ///
+    /// 8 MiB by default. That is the value the engine started with, not a measured one: ROADMAP 15.2.4 is to
+    /// measure a default, which may then change.
+    ///
+    /// Every size is accepted, and nothing is reserved for it at the open (the cache grows as blocks are read):
+    /// - 0 keeps nothing, so every read decodes and checks its block again. Reads return the same results.
+    /// - A block that decodes to more than the size is never kept.
+    /// - There is no upper bound. A size above what the database's segments decode to, `u64::MAX` included,
+    ///   never evicts: the cache then keeps every block read until its segment is dropped (a merge or a refresh
+    ///   replaced it, or the `Db` closed).
+    ///
+    /// The size bounds what the cache keeps, not the memory of the reads in progress: each holds the blocks it is
+    /// reading, also after the cache evicts them.
     ///
     /// ```
     /// # if cfg!(miri) { return Ok(()); } // real files: Miri's isolation has no filesystem
     /// # let dir = tempfile::tempdir()?;
     /// let db = persia::OpenOptions::new().block_cache_bytes(64 << 20).open(dir.path().join("app.persia"))?;
     /// assert_eq!(db.block_cache_stats()?.capacity, 64 << 20);
+    ///
+    /// // A reader of the same file has a cache of its own, of its own size.
+    /// let reader = persia::OpenOptions::new()
+    ///     .read_only(true)
+    ///     .block_cache_bytes(1 << 20)
+    ///     .open(dir.path().join("app.persia"))?;
+    /// assert_eq!(reader.block_cache_stats()?.capacity, 1 << 20);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     #[must_use]
@@ -420,7 +444,8 @@ impl OpenOptions {
 
     /// Refuses the settings that have no useful meaning (see [`OpenOptions::open`]). `merge_threads(0)` is not one
     /// (each merge runs on the maintenance thread), nor a zero `idle_flush` or `commit_interval` (every maintenance
-    /// round that finds unflushed writes commits them).
+    /// round that finds unflushed writes commits them), nor any `block_cache_bytes`: 0 is a `Db` that keeps no decoded
+    /// block, and the engine's cache counts in `u64` and saturates, so no size overflows it (SPEC §10.6).
     fn validate(&self) -> Result<()> {
         let refused = if self.memtable_bytes == 0 {
             Some("memtable_bytes must be at least 1: 0 would flush a segment at every write")
@@ -549,5 +574,29 @@ mod tests {
         // Without one, the system's: not 1970.
         let system = OpenOptions::new().database_options(&Arc::new(BlockCache::default()));
         assert!(system.clock.unix_micros() > 1_000_000_000_000_000);
+    }
+
+    /// SPEC §10.6: the size is the capacity of the cache each open makes for its `Db`, 8 MiB unless set, and every
+    /// size is valid: 0 and `u64::MAX` pass the open's checks and reach the engine as they are.
+    #[test]
+    fn the_block_cache_size_reaches_the_engine_and_every_size_is_valid() {
+        assert_eq!(OpenOptions::new().new_block_cache().capacity(), 8 << 20);
+        assert_eq!(BlockCache::DEFAULT_CAPACITY, 8 << 20);
+        for bytes in [0, 1, 64 << 10, u64::MAX] {
+            let options = OpenOptions::new().block_cache_bytes(bytes);
+            assert!(options.validate().is_ok(), "{bytes}");
+            let cache = options.new_block_cache();
+            assert_eq!(cache.capacity(), bytes);
+            // The engine is given that cache, not left to make its own.
+            let engine = options.database_options(&cache);
+            assert!(
+                engine
+                    .block_cache
+                    .is_some_and(|given| Arc::ptr_eq(&given, &cache))
+            );
+            // One per open, and never the process-wide one.
+            assert!(!Arc::ptr_eq(&cache, &options.new_block_cache()));
+            assert!(!Arc::ptr_eq(&cache, &BlockCache::shared()));
+        }
     }
 }

@@ -526,6 +526,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   a filter.
 
 ### Changed
+- `persia`: the block cache of a `Db` is specified (ROADMAP 10.2.5, ADR-0063 amended; SPEC §10.6, §14), with no change
+  to the public API. `OpenOptions::block_cache_bytes` accepts every size, and the open reserves nothing for it: 0
+  keeps nothing, so each read decodes and checks its block again (in `persia-engine`, a `BlockCache` of capacity 0 no
+  longer keeps an item that costs no byte, such as an empty block), and a size above what the database's segments
+  decode to, `u64::MAX` included, never evicts. Each `Db` reads through a cache of its own; one cache for several
+  `Db`s is not offered in v1.0. `BlockCacheStats` says what its numbers are: `hits` and `misses` count from the
+  open and are never reset, also not by `Db::refresh`; `entries` and `bytes` are what the cache holds at the call,
+  at most `capacity` bytes; a refresh opens every segment again, so the entries of the segments it replaced leave
+  the cache; and a `Db` opened again starts from an empty cache. The default stays 8 MiB, the engine's first value,
+  not one taken from measurements (ROADMAP 15.2.4).
 - A collection's static rank (`ranking.static_rank`, SPEC §6.2.3, §7.2) is now added to the score of every hit of a
   query, not only to L5 `fallback` hits (ROADMAP 10.1.45, ADR-0044 amended): the query's score, then
   `weight · fn(v)`, saturated at `f64::MAX`, in a plain search and every relaxed step that scores words. Of two
