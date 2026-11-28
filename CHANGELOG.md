@@ -9,6 +9,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Roadmap: added leaves for the gaps a review of the plan found (no code changes). In M10 and M11: release
+  distribution (prebuilt signed binaries, checksums, `cargo-binstall`, a Homebrew tap, an install script; 10.5.3 to
+  10.5.7), a stability policy (`docs/stability.md`, deprecation, MSRV after 1.0, supported versions,
+  `cargo-semver-checks`; 10.5.8 to 10.5.12) and scoped search-only API keys (11.4.10 to 11.4.12, v1.1). In the
+  post-MVP milestones: schema inference on import (19.1.4, 19.1.5), per-query pins and hides and a more-like-this
+  query (32.6, 32.7), analyzers for `ru`, `nl`, `sv`, `tr` and `ar` and per-document analyzer selection (33.1.2 to
+  33.1.5). New milestones: M37 bring-your-own vectors and hybrid search (v1.2, no bundled model), M38 static browser
+  search (v1.1), M39 partial updates, conditional writes and expiry, M40 embedded observability, M41 RAG and
+  framework integrations (v1.1), M42 community and governance. The MVP count grows by the ten v1.0 leaves of 10.5.
 - `persia::SearchRequest::timeout(Duration)` and the request JSON's `timeout_ms` (ROADMAP 10.1.44, ADR-0063 amended;
   SPEC §7.1.4, §7.3): how long a search may run, from when the request starts to run, after it is parsed (for
   `AsyncCollection::search`, when its job starts on the pool). Past it the search fails at the engine's next check
