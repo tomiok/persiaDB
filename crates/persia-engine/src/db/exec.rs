@@ -33,10 +33,10 @@ pub enum Threads {
     Current,
     /// On rayon's global pool (one thread per CPU unless configured otherwise). Called from a thread of another
     /// rayon pool (a [`SearchPool`] or the caller's own), on that pool instead. A search whose estimated work
-    /// ([`SearchPlan::estimated_work`](crate::search::SearchPlan::estimated_work)) is below
-    /// [`CALLING_THREAD_WORK`] runs on the calling thread instead, as [`Threads::Current`] would (SPEC §7.3,
-    /// ROADMAP 15.2.10): dispatching a view per task costs more than such a search does, and the hits are the same
-    /// either way. [`Threads::Current`] and [`Threads::Pool`] are never redirected.
+    /// ([`SearchPlan::estimated_work`](crate::search::SearchPlan::estimated_work)) is below the engine's threshold
+    /// (`CALLING_THREAD_WORK`, 1 500 postings today) runs on the calling thread instead, as [`Threads::Current`]
+    /// would (SPEC §7.3, ROADMAP 15.2.10): dispatching a view per task costs more than such a search does, and the
+    /// hits are the same either way. [`Threads::Current`] and [`Threads::Pool`] are never redirected.
     #[default]
     Global,
     /// On this pool.
@@ -51,7 +51,7 @@ pub enum Threads {
 /// 140 against 172, at 4 603 162 against 297; the lines cross near 1 560 postings (about 59 ns per posting on the
 /// calling thread against about 60 µs to dispatch 13 views). Not a knob: it is what this fit says, and a caller
 /// that knows better picks [`Threads::Current`] or its own pool.
-pub const CALLING_THREAD_WORK: u64 = 1_500;
+pub(crate) const CALLING_THREAD_WORK: u64 = 1_500;
 
 /// A thread pool searches run on ([`Threads::Pool`]). Clones share the threads.
 #[derive(Debug, Clone)]
@@ -313,7 +313,7 @@ impl Execution {
     /// that order, or the error of the first view in that order that fails. Whether a view fails can depend on the
     /// timing (a pruned view does not read the blocks a threshold from another view skips, SPEC §7.3); hits returned
     /// without an error do not. On the calling thread (always for a single view, and on [`Threads::Global`] when
-    /// `work`, the search's estimated postings, is below [`CALLING_THREAD_WORK`]) no view starts after one fails.
+    /// `work`, the search's estimated postings, is below `CALLING_THREAD_WORK`) no view starts after one fails.
     pub(super) fn run<T: Send, E: Send>(
         &self,
         views: &[usize],

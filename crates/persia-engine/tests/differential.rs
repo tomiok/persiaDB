@@ -146,14 +146,6 @@ use persia_engine::db::{
     Threads,
 };
 
-/// The suite's own pool: a `Threads::Global` search of these small cases runs on the calling thread (SPEC §7.3,
-/// ROADMAP 15.2.10), so the concurrent legs (shared thresholds, pages on the pool) run on a pool of their own, which
-/// is never redirected.
-fn pool() -> SearchPool {
-    static POOL: std::sync::OnceLock<SearchPool> = std::sync::OnceLock::new();
-    POOL.get_or_init(|| SearchPool::new(std::num::NonZeroUsize::new(3).unwrap()).unwrap())
-        .clone()
-}
 use persia_engine::document::{Document, MAX_DATETIME, MIN_DATETIME, Value};
 use persia_engine::memtable::MemtableView;
 use persia_engine::merge::{MergeOptions, MergePolicy};
@@ -179,6 +171,15 @@ use reference::bm25f::{Clause, Corpus, Doc, Field as RefField};
 use reference::filter::selects;
 use reference::search::Query as RefQuery;
 use reference::static_rank as ref_rank;
+
+/// The suite's own pool: a `Threads::Global` search of these small cases runs on the calling thread (SPEC §7.3,
+/// ROADMAP 15.2.10), so the concurrent legs (shared thresholds, pages on the pool) run on a pool of their own, which
+/// is never redirected.
+fn pool() -> SearchPool {
+    static POOL: std::sync::OnceLock<SearchPool> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| SearchPool::new(std::num::NonZeroUsize::new(3).unwrap()).unwrap())
+        .clone()
+}
 
 /// As `tests/search.rs`: the largest difference from the reference's score, relative to the query's scale.
 const EPSILON: f64 = 1e-9;

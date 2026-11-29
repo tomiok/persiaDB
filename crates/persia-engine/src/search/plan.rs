@@ -88,8 +88,9 @@ pub(super) enum Node {
 /// The fewest postings a word counts for in [`Node::work`]: a word costs about 2.4 µs per view before it reads a
 /// posting (its term looked up and its list opened in each view, `search_fixed_cost/term_rare`: 31.7 µs over 13
 /// views for 27 postings), which is what about 40 postings cost to walk (59 ns each, `search_fixed_cost_fit`), so a
-/// step of 50 rare expansions (an L3 or L4 step, SPEC §7.6) counts at least 2 000 and keeps the pool, where it belongs
-/// (ROADMAP 15.2.10 review).
+/// step of 50 rare expansions (an L3 or L4 step, SPEC §7.6) counts at least 2 000 and keeps the pool, as every such
+/// step did before the fix (`search_fixed_cost_fit/or10_rare`: neither side wins at ten words; ROADMAP 15.2.10
+/// review).
 const TERM_FLOOR: u64 = 40;
 
 impl Node {
