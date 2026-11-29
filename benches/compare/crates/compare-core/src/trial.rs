@@ -406,7 +406,7 @@ mod tests {
         fn index(&mut self, docs: &[Doc]) -> Result<()> {
             for d in docs {
                 self.seen += 1;
-                if SKIP == 0 || self.seen % SKIP != 0 {
+                if SKIP == 0 || !self.seen.is_multiple_of(SKIP) {
                     let mut d = d.clone();
                     if MANGLE {
                         d.fields.body.push('!');

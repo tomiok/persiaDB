@@ -220,10 +220,10 @@ impl Engine for Meili {
         let (status, v) = m.call("DELETE", &format!("/indexes/{INDEX}"), None)?;
         if status == 202 {
             // Deleting an index that does not exist is accepted, then fails as `index_not_found`: nothing to clean.
-            if let Err(e) = m.wait(Self::task_of(&v)?) {
-                if !format!("{e:#}").contains("index_not_found") {
-                    return Err(e);
-                }
+            if let Err(e) = m.wait(Self::task_of(&v)?)
+                && !format!("{e:#}").contains("index_not_found")
+            {
+                return Err(e);
             }
         }
         m.wait(Self::task_of(&m.ok(
