@@ -116,3 +116,44 @@ code (not of the API) can. The 200k microseconds are a debug build's. The `w199/
 [T] of 15.2.18: the counter totals reconcile with `df` and the block count per view (asserted by the test on the
 fixture and on the 200k index); the split numbers reproduce within 2.2 % on the second run for `w3` and `w100`
 (`w199/collect`, not used for a conclusion, moved 6 %).
+
+## 6. Fix (15.2.19)
+
+### Phase 1: a one-field word scores directly
+
+`WordMatcher::score` (`search/word.rs`) takes a one-field path when the scorer has one field and the matcher one
+`WordField`: the document's frequency and norm go to `TermScorer::score_one(tf, norm)` (`score.rs`), which does
+the f64 operations of `TermScorer::score` of one hit in the same order (`0.0 + tf · factor[norm]`, then
+`score_tf`), so every score is bit for bit the general path's; `bounded_norm` still checks the norm against the
+block's `min_norm`, now read once per block (`WordField::block_norm`) instead of a `block_max()` lookup per
+document; `hits.fill(None)` and the per-field `Option`s are gone from the path. A word with several fields, a
+`keyword` field's word (no norms: unchanged path through the same branch), a phrase, a `bool`: untouched.
+
+Before (`p0`, the saved baseline at 681fd7e) → after (`p1`), criterion means, µs, one run each:
+
+| Bench | p0 | p1 | change |
+|---|---|---|---|
+| `search_single_term_split/w3/next` | 207.9 | 200.7 | −3.4 % |
+| `search_single_term_split/w3/next_score` | 470.5 | 382.4 | **−18.7 %** |
+| `search_single_term_split/w3/collect` | 536.8 | 444.1 | **−17.3 %** |
+| `search_single_term_split/w100/next_score` | 262.1 | 218.0 | −16.8 % |
+| `search_single_term_split/w100/collect` | 306.4 | 257.9 | −15.8 % |
+| `search_single_term_split/w199/collect` | 16.71 | 16.81 | +0.6 % |
+| `search_top10/term` | 480.5 | 394.5 | **−17.9 %** |
+| `search_top10/or` | 1 222.6 | 1 065.9 | −12.8 % |
+| `search_top10/and` | 439.3 | 408.2 | −7.1 % |
+| `search_top10/phrase` | 661.2 | 638.7 | −3.4 % |
+| `search_fixed_cost/term/current/execute` | 494.2 | 452.2 | −8.5 % |
+| `search_fixed_cost/term/global/execute` | 197.0 | 186.0 | −5.6 % |
+| `search_fixed_cost/term_mid/current/execute` | 299.0 | 282.4 | −5.5 % |
+| `search_fixed_cost/term_rare/current/execute` | 32.2 | 31.4 | −2.5 % |
+| `search_fixed_cost/and_rare/current/execute` | 63.2 | 62.6 | −1.0 % |
+| `search_relaxed/plain`, `l0`, `off`, `l1` | 447.1, 447.1, 447.0, 907.8 | 435.6, 430.7, 436.4, 865.2 | −2.6 %, −3.7 %, −2.4 %, −4.7 % |
+
+Per posting on `w3`: scoring 31 → 21 ns, the whole `collect` 61.4 → 50.6 ns. `cargo test -p persia-engine` green
+(the differential suite and the pruning proptest among them: scores bit for bit), the counters test reconciles with
+the same table as §3. Mutations: the fast path passing `None` as `min_norm` (the norm check skipped) fails
+`segment::sections::a_norm_below_its_block_min_norm_fails_the_search`; the fast path scoring with norm 0 fails the
+relaxation and pruning suites (`db::relaxed::tests::random::the_cascade_ranks_pages_and_prunes_as_one_ranking` and
+seven more in the first batch). Phase 1 leaves 21 of the 31 ns of scoring and the 8–11 ns of the heap, so phase 2
+follows.

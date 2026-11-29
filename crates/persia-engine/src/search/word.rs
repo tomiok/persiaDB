@@ -23,6 +23,9 @@ pub(super) struct WordField<'a, V: SearchView + 'a> {
     pub(super) field: FieldId,
     /// `None` for a `keyword` field, which has no norms.
     pub(super) norms: Option<V::Norms<'a>>,
+    /// The current block's last docid and `min_norm`, read once per block by the one-field path of
+    /// [`Matcher::score`] (ROADMAP 15.2.19); `None` until a block is scored.
+    pub(super) block_norm: Option<(u32, u8)>,
 }
 
 /// The union of a word's fields; at least one.
@@ -231,8 +234,37 @@ impl<'a, V: SearchView + 'a> Matcher for WordMatcher<'a, V> {
     }
 
     fn score(&mut self) -> Result<f64, ReadError> {
-        if self.pos.doc().is_none() {
+        let Some(doc) = self.pos.doc() else {
             return Ok(0.0);
+        };
+        // One field (a `term` over one field, the common case, ROADMAP 15.2.19): its frequency and norm score
+        // directly, without the per-field `Option`s, `hits.fill(None)` and a `block_max()` lookup per document.
+        // `TermScorer::score_one` does the f64 operations of `TermScorer::score` of one hit in the same order, so the
+        // score is bit for bit the same, and `bounded_norm` checks the norm against the block as before.
+        if self.scorer.fields().len() == 1
+            && let [field] = self.fields.as_mut_slice()
+            && field.slot == 0
+            && field.postings.doc() == Some(doc)
+        {
+            let tf = field.postings.freq()?;
+            let norm = match field.norms.as_mut() {
+                Some(norms) => {
+                    // Blocks partition the list by docid, so a cached block holds every document up to its last.
+                    let min_norm = match field.block_norm {
+                        Some((last, min)) if doc <= last => Some(min),
+                        _ => {
+                            field.block_norm = field
+                                .postings
+                                .block_max()
+                                .map(|b| (b.last_docid, b.min_norm));
+                            field.block_norm.map(|(_, min)| min)
+                        }
+                    };
+                    bounded_norm(norms, field.field, doc, min_norm)?
+                }
+                None => 0,
+            };
+            return Ok(self.scorer.score_one(tf, norm));
         }
         let scorer = self.scorer;
         Ok(scorer.score(self.field_hits()?))

@@ -554,6 +554,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   a filter.
 
 ### Changed
+- A word over one field scores without the per-field `Option`s and a block lookup per document (ROADMAP 15.2.19,
+  phase 1): scores bit for bit as before, hits unchanged. Measured by `search_single_term_split` and `search_top10`
+  (`crates/persia-engine/benches/search.rs`).
 - A search on the default shared thread pool runs on the calling thread when its estimated work (the postings its
   query's matchers walk at most, `SearchPlan::estimated_work`) is below an engine threshold (ROADMAP 15.2.10, SPEC
   §7.3): dispatching a task per segment cost more than a short search did. Hits and scores are unchanged; a caller

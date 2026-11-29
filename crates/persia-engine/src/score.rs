@@ -356,6 +356,20 @@ impl TermScorer {
         self.score_tf(self.tf(hits))
     }
 
+    /// [`Self::score`] of one hit in field 0 (`tf`, `norm`), for a word over one field (ROADMAP 15.2.19): the same
+    /// f64 operations in the same order ([`Self::tf`] of one hit is the fold `0.0 + tf · factor`, and `0.0 + x` is
+    /// `x` bit for bit for the non-negative `x` a product of a frequency and a positive factor is), so the score is
+    /// bit for bit the one the general path gives.
+    #[inline]
+    pub fn score_one(&self, tf: u32, norm: u8) -> f64 {
+        let weighted = if tf > 0 {
+            0.0 + f64::from(tf) * self.factor(0, norm).unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        self.score_tf(weighted)
+    }
+
     /// The score of a document whose `tf~` is `tf`.
     ///
     /// `0.0` when `tf` is not positive, and also when a positive `tf` is so small that
