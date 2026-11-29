@@ -85,13 +85,21 @@ pub(super) enum Node {
     Nothing,
 }
 
+/// The fewest postings a word counts for in [`Node::work`]: a word costs about 2.4 µs per view before it reads a
+/// posting (its term looked up and its list opened in each view, `search_fixed_cost/term_rare`: 31.7 µs over 13
+/// views for 27 postings), which is what about 40 postings cost to walk (59 ns each, `search_fixed_cost_fit`), so a
+/// step of 50 rare expansions (an L3 or L4 step, SPEC §7.6) counts at least 2 000 and keeps the pool, where it belongs
+/// (ROADMAP 15.2.10 review).
+const TERM_FLOOR: u64 = 40;
+
 impl Node {
     /// The postings the node's matcher walks at most over the whole collection, as [`Matcher::cost`] bounds a
     /// built matcher, read from what planning already holds (ROADMAP 15.2.10); `None` where the walk is not
     /// bounded by postings: `match_all`, and a `bool` with filters (a filter scans a column or selects a bitmap
-    /// per view). A word is its scorer's postings; a phrase its cheapest term's; a conjunction leads with its
-    /// cheapest clause, the `should` clauses beside it being walked at its matches, and so do exclusions; a
-    /// disjunction walks every clause; a `minimum_should_match` makes the `should` clauses one more required clause.
+    /// per view). A word is its postings, at least [`TERM_FLOOR`]; a phrase its cheapest term's, at least the
+    /// floor; a conjunction leads with its cheapest clause, the `should` clauses beside it being walked at its
+    /// matches, and so do exclusions; a disjunction walks every clause; a `minimum_should_match` makes the `should`
+    /// clauses one more required clause.
     fn work(&self) -> Option<u64> {
         let sum = |nodes: &[Node]| {
             nodes
@@ -99,7 +107,9 @@ impl Node {
                 .try_fold(0_u64, |total, n| n.work().map(|w| total.saturating_add(w)))
         };
         match self {
-            Node::Word { postings, .. } | Node::Phrase { postings, .. } => Some(*postings),
+            Node::Word { postings, .. } | Node::Phrase { postings, .. } => {
+                Some((*postings).max(TERM_FLOOR))
+            }
             Node::Bool {
                 must,
                 should,
@@ -127,9 +137,40 @@ impl Node {
 impl SearchPlan {
     /// An upper bound of the postings the plan's matchers walk over the whole collection, from the collection
     /// statistics it was planned with, or `None` when the query's work is not bounded by postings (a `match_all`,
-    /// a `bool` with filters): what SPEC §7.3's work estimate reads to run a cheap search on the calling thread
-    /// under the shared pool (ROADMAP 15.2.10). It is a count of postings, not of matches: a conjunction counts
-    /// its cheapest clause, a disjunction every clause, an expansion each kept term at the most common one's `df`.
+    /// a `bool` with filters, a `bool` of exclusions alone): what SPEC §7.3's work estimate reads to run a cheap
+    /// search on the calling thread under the shared pool (ROADMAP 15.2.10). It is a count of postings, not of
+    /// matches: a conjunction counts its cheapest clause, a disjunction every clause, an expansion each kept term
+    /// at the most common one's `df`, and every word at least 40 (what opening its list in each view costs).
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use persia_analysis::AnalyzerRegistry;
+    /// use persia_engine::document::{Document, Value};
+    /// use persia_engine::query::{BoolQuery, Query, TermQuery};
+    /// use persia_engine::schema::{FieldKind, SchemaBuilder, TextOptions};
+    /// use persia_engine::search::SearchPlan;
+    /// use persia_engine::segment::{Segment, SegmentBuilder, SegmentMeta, SegmentWriter};
+    /// use persia_engine::stats::SegmentStatistics;
+    /// use persia_format::ByteSource;
+    ///
+    /// let schema = SchemaBuilder::new("c").field("body", FieldKind::Text(TextOptions::default())).build()?;
+    /// let body = schema.field("body").map(|f| f.id()).ok_or("no field")?;
+    /// let mut b = SegmentBuilder::new(&schema, &AnalyzerRegistry::builtin())?;
+    /// for (id, text) in [("a", "red shoes"), ("b", "red hat"), ("c", "blue hat")] {
+    ///     b.add(&Document::new(id).with(body, Value::String(text.into())))?;
+    /// }
+    /// let meta = SegmentMeta { segment_id: 1, created_at: 0, merge_generation: 0 };
+    /// let segment = Segment::open(ByteSource::new(SegmentWriter::new(&b, meta).finish()?.into()), &schema)?;
+    /// let stats = SegmentStatistics::new(&Arc::new(schema.clone()), &[Arc::new(segment)]);
+    /// let term = |t: &str| Query::Term(TermQuery { field: body, term: t.into() });
+    /// // `red` is in 2 documents: a word counts its `df`, at least 40.
+    /// assert_eq!(SearchPlan::new(&term("red"), &schema, &stats)?.estimated_work(), Some(40));
+    /// // A disjunction counts every clause; `match_all` has no bound.
+    /// let any = Query::Bool(BoolQuery { should: vec![term("red"), term("hat")], ..BoolQuery::default() });
+    /// assert_eq!(SearchPlan::new(&any, &schema, &stats)?.estimated_work(), Some(80));
+    /// assert_eq!(SearchPlan::new(&Query::MatchAll, &schema, &stats)?.estimated_work(), None);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn estimated_work(&self) -> Option<u64> {
         self.root.work()
@@ -557,12 +598,17 @@ fn plan<S: StatisticsProvider + ?Sized>(
         )
     };
     Ok(match query {
-        // The `df`s below were read by the scorers too; a second read is a cache lookup (`stage/plan` times it).
-        Query::Term(q) => Node::Word {
-            scorer: TermScorer::for_term(q, schema, stats)?,
-            terms: vec![(q.field, q.term.as_bytes().to_vec(), is_text(q.field))],
-            postings: stats.df(q.field, q.term.as_bytes())?,
-        },
+        // A term's `df` is read once, for its scorer and its postings (as `TermScorer::for_term` builds it). A
+        // combined's and a phrase's scorers read theirs inside their constructors, so the postings read them again:
+        // a cache hit under the statistics' cache cap, a second sum over the segments above it (`stage/plan`).
+        Query::Term(q) => {
+            let df = stats.df(q.field, q.term.as_bytes())?;
+            Node::Word {
+                scorer: TermScorer::new(&[FieldParams::of(schema, q.field, None)?], df, stats)?,
+                terms: vec![(q.field, q.term.as_bytes().to_vec(), is_text(q.field))],
+                postings: df,
+            }
+        }
         Query::Combined(q) => Node::Word {
             scorer: TermScorer::for_combined(q, schema, stats)?,
             terms: q
@@ -1349,8 +1395,8 @@ mod tests {
     #[test]
     fn the_estimated_work_counts_the_postings_the_matchers_walk() {
         let (schema, stats, body, title, _) = fixture();
-        assert_eq!(work(&term(body, "a"), &schema, &stats), Some(10));
-        assert_eq!(work(&term(body, "zz"), &schema, &stats), Some(0));
+        assert_eq!(work(&term(body, "a"), &schema, &stats), Some(40)); // df 10, the floor
+        assert_eq!(work(&term(body, "zz"), &schema, &stats), Some(40)); // df 0, the floor
         let combined = Query::Combined(CombinedQuery {
             fields: vec![
                 WeightedTerm {
@@ -1365,7 +1411,7 @@ mod tests {
                 },
             ],
         });
-        assert_eq!(work(&combined, &schema, &stats), Some(15));
+        assert_eq!(work(&combined, &schema, &stats), Some(40)); // 10 + 5, the floor
         let phrase = Query::Phrase(PhraseQuery {
             field: body,
             terms: vec![
@@ -1384,12 +1430,12 @@ mod tests {
             must: vec![term(body, "c"), term(body, "a")],
             ..BoolQuery::default()
         });
-        assert_eq!(work(&conjunction, &schema, &stats), Some(10));
+        assert_eq!(work(&conjunction, &schema, &stats), Some(40));
         let disjunction = Query::Bool(BoolQuery {
             should: vec![term(body, "c"), term(body, "a")],
             ..BoolQuery::default()
         });
-        assert_eq!(work(&disjunction, &schema, &stats), Some(1_010));
+        assert_eq!(work(&disjunction, &schema, &stats), Some(1_040));
         let optional = Query::Bool(BoolQuery {
             must: vec![term(body, "b")],
             should: vec![term(body, "c")],
@@ -1402,7 +1448,7 @@ mod tests {
             minimum_should_match: 1,
             ..BoolQuery::default()
         });
-        assert_eq!(work(&required_should, &schema, &stats), Some(10));
+        assert_eq!(work(&required_should, &schema, &stats), Some(40));
         let excluded = Query::Bool(BoolQuery {
             must: vec![term(body, "b")],
             must_not: vec![term(body, "c")],
@@ -1413,7 +1459,14 @@ mod tests {
             query: Box::new(term(body, "a")),
             boost: 2.0,
         });
-        assert_eq!(work(&boosted, &schema, &stats), Some(10));
+        assert_eq!(work(&boosted, &schema, &stats), Some(40));
+        // Fifty words no document holds (an L4 step of rare corrections): each counts the floor, so the step keeps
+        // the pool (2 000 is above `CALLING_THREAD_WORK`).
+        let fifty = Query::Bool(BoolQuery {
+            should: (0..50).map(|i| term(body, &format!("zz{i}"))).collect(),
+            ..BoolQuery::default()
+        });
+        assert_eq!(work(&fifty, &schema, &stats), Some(50 * TERM_FLOOR));
     }
 
     /// A walk that postings do not bound has no estimate: `match_all`, a `bool` with a filter, exclusions alone.

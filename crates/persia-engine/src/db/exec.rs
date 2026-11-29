@@ -47,7 +47,7 @@ pub enum Threads {
 /// a search on [`Threads::Global`] runs on the calling thread (SPEC §7.3, ROADMAP 15.2.10). Fitted on
 /// `search_fixed_cost_fit` (`crates/persia-engine/benches/search.rs`: one term over 50 000 documents in 13
 /// segments, the execution alone, calling thread against the pool, 2026-11-29, AMD Ryzen 5 3600): at `df` 27 the
-/// pool costs 91 µs against 31 on the calling thread, at 974 119 against 93, at 1 417 125 against 120, at 2 391
+/// pool costs 92 µs against 31 on the calling thread, at 974 119 against 93, at 1 417 125 against 120, at 2 391
 /// 140 against 172, at 4 603 162 against 297; the lines cross near 1 560 postings (about 59 ns per posting on the
 /// calling thread against about 60 µs to dispatch 13 views). Not a knob: it is what this fit says, and a caller
 /// that knows better picks [`Threads::Current`] or its own pool.
@@ -164,6 +164,9 @@ pub struct Execution {
     /// Runs the views on the calling thread, the last first, so later views publish before earlier ones search.
     #[cfg(test)]
     pub(super) last_first: bool,
+    /// Records the thread each view ran on, for the tests of where a search runs (ROADMAP 15.2.10).
+    #[cfg(test)]
+    pub(super) ran_on: Option<Arc<Mutex<Vec<std::thread::ThreadId>>>>,
 }
 
 impl Execution {
@@ -318,6 +321,15 @@ impl Execution {
         task: impl Fn(usize) -> Result<T, E> + Sync + Send,
     ) -> Result<Vec<T>, E> {
         use rayon::prelude::*;
+        #[cfg(test)]
+        let task = |index| {
+            if let Some(seen) = &self.ran_on {
+                seen.lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(std::thread::current().id());
+            }
+            task(index)
+        };
         #[cfg(test)]
         if self.last_first {
             let mut found = views
@@ -563,6 +575,74 @@ mod tests {
         );
         let unbounded = threads_of(&exec, None);
         assert!(unbounded.iter().all(|t| *t != caller), "{unbounded:?}");
+    }
+
+    /// The glue (ROADMAP 15.2.10): a search over two segments passes its plan's estimate to the dispatch, so a
+    /// term in two documents runs both views on the calling thread and a term in 1 600 documents runs them on the
+    /// pool. Both searches return the same hits either way; this checks only where the views ran.
+    #[test]
+    fn a_cheap_search_runs_its_views_on_the_calling_thread_and_a_long_one_on_the_pool() {
+        use crate::db::{Database, DatabaseOptions, SearchRequest};
+        use crate::document::{Document, Value};
+        use crate::query::{Query, TermQuery};
+        use crate::schema::{FieldKind, SchemaBuilder, TextOptions};
+        use crate::search::{Projection, SearchPlan};
+        use crate::wal::Durability;
+        use persia_storage::container::sim::SimFile;
+
+        let schema = SchemaBuilder::new("c")
+            .field("body", FieldKind::Text(TextOptions::default()))
+            .build()
+            .unwrap();
+        let body = schema.field("body").unwrap().id();
+        let mut db =
+            Database::create_on(SimFile::new(), [3; 16], DatabaseOptions::default()).unwrap();
+        db.create_collection(schema).unwrap();
+        // Two segments of 800 documents: `common` in every one (df 1 600, above the threshold), `rare` in two.
+        for segment in 0..2 {
+            for i in 0..800 {
+                let text = if i == 0 { "common rare" } else { "common" };
+                let doc =
+                    Document::new(format!("d{segment}-{i}")).with(body, Value::String(text.into()));
+                db.put("c", &doc, Durability::Buffered).unwrap();
+            }
+            db.commit().unwrap();
+        }
+        let snapshot = db.snapshot();
+        let coll = snapshot.collection("c").unwrap();
+        assert_eq!(coll.segments().len(), 2);
+        let memtable = coll.memtable();
+        let views = coll.views(&memtable).unwrap();
+        let stats = coll.search_statistics(&memtable);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let exec = Execution {
+            ran_on: Some(Arc::clone(&seen)),
+            ..Execution::default()
+        };
+        assert!(matches!(exec.threads, Threads::Global));
+        let request = SearchRequest {
+            limit: 10,
+            projection: Projection::None,
+            ..SearchRequest::default()
+        };
+        let caller = std::thread::current().id();
+        for (term, on_caller) in [("rare", true), ("common", false)] {
+            lock(&seen).clear();
+            let query = Query::Term(TermQuery {
+                field: body,
+                term: term.into(),
+            });
+            let plan =
+                SearchPlan::with_terms(&query, coll.schema(), &stats, &exec.terms(&views)).unwrap();
+            let hits = views.search_with(&plan, &request, &exec).unwrap().hits;
+            assert_eq!(hits.len(), if on_caller { 2 } else { 10 });
+            let ran = lock(&seen).clone();
+            assert_eq!(ran.len(), 2, "{term}: one task per segment");
+            assert!(
+                ran.iter().all(|t| (*t == caller) == on_caller),
+                "{term} ran on {ran:?}, caller {caller:?}"
+            );
+        }
     }
 
     /// The caller's own choice is never redirected: `Current` stays on the calling thread however much work, a

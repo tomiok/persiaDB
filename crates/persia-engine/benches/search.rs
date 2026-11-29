@@ -737,8 +737,6 @@ fn fixed_cost_fit(c: &mut Criterion) {
     let memtable = coll.memtable();
     let schema = coll.schema();
     let views = coll.views(&memtable).unwrap();
-    let text_compiler = QueryCompiler::new(schema, &AnalyzerRegistry::builtin()).unwrap();
-    let fields = DefaultFields::all(schema);
     let request = SearchRequest {
         limit: 10,
         projection: Projection::None,
@@ -746,17 +744,38 @@ fn fixed_cost_fit(c: &mut Criterion) {
     };
     let mut group = c.benchmark_group("search_fixed_cost_fit");
     let stats = coll.search_statistics(&memtable);
-    for word in [
+    let term = |word: &str| {
+        Query::Term(TermQuery {
+            field: body,
+            term: word.into(),
+        })
+    };
+    // `or10_rare`: the ten rarest words as one disjunction (the shape an L3 or L4 step of the cascade has, SPEC
+    // §7.6): each word pays its per-view floor. Measured 2026-11-29: 390 µs on the calling thread and 390 on the
+    // pool, so neither wins; the estimate (the `df`s summed, every word at least `TERM_FLOOR`) keeps it on the
+    // pool, where every such step ran before the fix.
+    let rarest = Query::Bool(BoolQuery {
+        should: (190..200).map(|i| term(&format!("w{i}"))).collect(),
+        ..BoolQuery::default()
+    });
+    let rows: Vec<(String, Query)> = [
         "w199", "w195", "w190", "w185", "w180", "w170", "w150", "w100",
-    ] {
+    ]
+    .iter()
+    .map(|w| ((*w).to_owned(), term(w)))
+    .chain([("or10_rare".to_owned(), rarest)])
+    .collect();
+    for (word, query) in &rows {
         let df = stats.df(body, word.as_bytes()).unwrap();
-        println!("df search_fixed_cost_fit/{word}: {df}");
-        let compiled = text_compiler.compile(word, &fields, &QueryLimits::default());
         for (threads, t) in [("current", Threads::Current), ("global", Threads::Global)] {
             let exec = Execution::default().threads(t);
-            let plan =
-                SearchPlan::with_terms(compiled.query(), schema, &stats, &exec.terms(&views))
-                    .unwrap();
+            let plan = SearchPlan::with_terms(query, schema, &stats, &exec.terms(&views)).unwrap();
+            if threads == "current" {
+                println!(
+                    "df search_fixed_cost_fit/{word}: {df} (estimated work {:?})",
+                    plan.estimated_work()
+                );
+            }
             group.bench_function(format!("{word}/{threads}"), |b| {
                 b.iter(|| black_box(views.search_with(&plan, &request, &exec).unwrap()));
             });
