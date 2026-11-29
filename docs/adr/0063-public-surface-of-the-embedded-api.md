@@ -555,16 +555,16 @@ check can apply it, and the check:
 2. **Which items carry a block of their own.** A struct, enum, union, trait, type alias, free function, free
    constant, static and macro, and a **method that is not a getter**. A **getter** is a method whose only parameter
    is `&self` (a shared borrow of `Self`, with or without a lifetime) and whose return type is not a `Result` or a
-   `JobFuture`: `Db::path(&self) -> &Path`, `Collection::durability(&self) -> Durability`, `BlobRef::size(&self) -> u64`.
-   A method taking `self` by value (`ErrorCode::as_str(self)`, `Db::close(self)`), `&mut self`, or any other
-   parameter is not one, and neither is a `&self` method that may fail or starts a job (`Db::commit(&self) ->
-   Result<()>`, `Db::refresh`, `Collection::schema(&self) -> Result<CollectionSchema>`, `Db::block_cache_stats`,
-   `AsyncDb::commit(&self) -> JobFuture<()>`): each carries its own block, however small. The rule reads the
-   signature only, from rustdoc's JSON: the one input, and the return type's `resolved_path` as the source wrote
-   it, whose last segment `Result` (`persia::Result`, `core::result::Result`, `io::Result`) or `JobFuture` makes the
-   method no getter; the outermost type only (`Option<Result<..>>` would be a getter's, none exists), not the
-   rendered text. (The first form of this rule read `&self` alone; the review of the leaf narrowed it, as it made
-   `Db::commit` and `Db::refresh` members their type's block covers.)
+   `JobFuture`: `Db::path(&self) -> &Path`, `Collection::durability(&self) -> Durability`,
+   `BlobRef::size(&self) -> u64`. A method taking `self` by value (`ErrorCode::as_str(self)`, `Db::close(self)`),
+   `&mut self`, or any other parameter is not one, and neither is a `&self` method that may fail or starts a job
+   (`Db::commit(&self) -> Result<()>`, `Db::refresh`, `Collection::schema(&self) -> Result<CollectionSchema>`,
+   `Db::block_cache_stats`, `AsyncDb::commit(&self) -> JobFuture<()>`): each carries its own block, however small.
+   The rule reads the signature only, from rustdoc's JSON: the one input, and the return type's `resolved_path` as
+   the source wrote it, whose last segment `Result` (`persia::Result`, `core::result::Result`, `io::Result`) or
+   `JobFuture` makes the method no getter; the outermost type only (`Option<Result<..>>` would be a getter's, none
+   exists), not the rendered text. (The first form of this rule read `&self` alone; the review of the leaf narrowed
+   it, as it made `Db::commit` and `Db::refresh` members their type's block covers.)
 3. **Which items the owner's block covers.** A getter, a field, a variant, a variant's field, an associated constant,
    an associated type and a trait's items are covered by the block of the item they belong to: the type (for a
    variant's field, its variant or its enum), the trait. Their own block, when they have one, counts too. A module
@@ -579,12 +579,13 @@ check can apply it, and the check:
    (`persia::Db::close (method)`, sorted by path), before it reports the snapshot. The list cannot be short of the
    listing: `surface()` fails unless the items recorded are as many as the listing's lines that name one (every line
    but an `impl` line and a `pub use` line of a crate outside the rendering), so a renderer arm that lists a kind of
-   item without recording it fails the command rather than passing the check vacuously. Here and not in a crate's test or a `cargo doc`
-   line: the items are exactly the ones the snapshot lists (hidden items are not in the JSON, the features are the
-   snapshot's), from JSON this command already builds, so the check costs no second rustdoc run and lands where the
-   snapshot is gated, CI's `repo-checks` job and `just repo-checks`. A crate's own test could not see the surface
-   across crates without running rustdoc itself. The doctests run where every doctest runs: `cargo test --workspace`
-   in CI's `test` job, and `just miri` for `persia-format`'s and `persia-blob`'s (item 6).
+   item without recording it fails the command rather than passing the check vacuously. Here and not in a crate's
+   test or a `cargo doc` line: the items are exactly the ones the snapshot lists (hidden items are not in the
+   JSON, the features are the snapshot's), from JSON this command already builds, so the check costs no second
+   rustdoc run and lands where the snapshot is gated, CI's `repo-checks` job and `just repo-checks`. A crate's own
+   test could not see the surface across crates without running rustdoc itself. The doctests run where every
+   doctest runs: `cargo test --workspace` in CI's `test` job, and `just miri` for `persia-format`'s and
+   `persia-blob`'s (item 6).
 5. **Exemptions** are `EXEMPT` in `doctests.rs`, `(path, reason)` pairs; the list is empty at this writing. Every
    item of the surface carries or is covered by a block, including `JobFuture` (its docs poll it with a no-op waker)
    and the `#[non_exhaustive]` response types (`Explanation` and its parts, `Correction`, `FacetCounts`, `Hit`,
