@@ -143,8 +143,7 @@ pub fn has_doctest(docs: &str) -> bool {
 }
 
 /// The items of `items` the policy requires to carry a runnable block, or to be covered by their owner's, and that
-/// are neither, each as `path (kind)`, sorted by path (the order the listing has them in); `exempt` are the paths
-/// passed without one.
+/// are neither, each as `path (kind)`, sorted by path; `exempt` are the paths passed without one.
 ///
 /// # Errors
 /// A stale exemption: an entry of `exempt` that names no item of `items`, or one that is covered without it.
