@@ -220,6 +220,22 @@ fn single_term_counters_reconcile_with_df_and_blocks() {
         assert!(c.heap_kept >= df.min(10));
         let ideal = ideal_skips(coll, &plan, &scorer, body, word.as_bytes());
         assert!(ideal <= blocks);
+        // The per-document path (an explained search, which the block path leaves alone) scores the same
+        // documents (ROADMAP 15.2.19): the pass stops where that path stops scoring a block.
+        counters::reset();
+        let explained = SearchRequest {
+            explain: true,
+            ..request()
+        };
+        views.search_with(&plan, &explained, &exec).unwrap();
+        let per_document = counters::snapshot();
+        assert_eq!(
+            per_document.docs_scored, c.docs_scored,
+            "{word}: the block path scores {} documents, the per-document path {}",
+            c.docs_scored, per_document.docs_scored
+        );
+        // An explained search decodes blocks again to explain its page's hits, so only the documents scored compare.
+        assert!(per_document.blocks_decoded >= c.blocks_decoded);
         println!("{}", row(word, df, blocks, ideal, &c, micros));
     }
 }

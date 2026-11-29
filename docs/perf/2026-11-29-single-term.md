@@ -173,10 +173,16 @@ exactly those `next` would yield. The collector (`collect`, `collect_where`) run
 `blockwise` (the caller's: `prune && !explain`, i.e. the score alone, no facets, no explain; `top_k_with`
 always) and scores at most `Ticks::until_due()` documents per pass, so the looks at the watch (deadline,
 cancellation, shared thresholds) fall on the same matches as today; the interrupt wrapper counts one reader
-step per document taken (`Watched::block_take`), the same count as `next` would. The threshold moves after a pass
-instead of after each kept hit: inside a region in force every document is scored either way (SPEC §7.3), so no
-document is scored or skipped differently; the other views see a raise up to one block later. Deleted documents:
-a list with tombstones takes the per-document path. No on-disk change.
+step per document taken (`Watched::block_take`), the same count as `next` would. A raised threshold goes back to the matcher
+at once (`offer` returns it): the pass stops before the next document when the threshold reaches the block's
+bound, exactly where `competitive` would skip the block's rest on the per-document path, and a pass that starts
+under such a threshold scores nothing, so the same documents are scored on both paths and the same corrupt norm
+fails a search (review of 15.2.19: a first version scored the whole block, up to 127 documents the per-document
+path skips, and `tests/segment/sections.rs::the_block_path_skips_what_the_per_document_path_skips` now holds
+both paths to it; `tests/search_counters.rs` asserts `docs_scored` equal between a block-wise run and an
+explained one, which takes the per-document path). The looks at the watch come before the due match on both
+paths (`Ticks` keeps the due match pending after a look taken for it). Deleted documents: a list with tombstones
+takes the per-document path. No on-disk change.
 
 p1 → p2 (criterion means, µs, one run each; `p0` for reference):
 

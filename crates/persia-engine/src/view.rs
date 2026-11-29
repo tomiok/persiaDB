@@ -83,7 +83,8 @@ pub trait PostingsIterator {
     /// The frequencies are checked against the block's `max_tf` as [`Self::freq`] checks them.
     ///
     /// # Errors
-    /// As [`Self::next`].
+    /// As [`Self::next`]. After an error the iterator has moved past the documents it took: a matcher must not
+    /// resume it.
     fn block_take(&mut self, _n: usize) -> Result<Option<BlockRest<'_>>, ReadError> {
         Ok(None)
     }

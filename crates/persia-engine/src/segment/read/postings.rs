@@ -293,13 +293,13 @@ impl<'s> Postings<'s> {
 
     /// The documents after the current one through its block's end, at most `n`, with their frequencies (decoded
     /// once per block, checked against `max_tf`), moving to the last of them (ROADMAP 15.2.19): the documents
-    /// [`Self::next`] would yield next. `None` when not on a document, when the block has no document left, or when
-    /// the list has tombstones (they are skipped by [`Self::next`], not here).
+    /// [`Self::next`] would yield next. `None` for `n = 0`, when not on a document, when the block has no document
+    /// left, or when the list has tombstones (they are skipped by [`Self::next`], not here).
     ///
     /// # Errors
-    /// As [`Self::freq`].
+    /// As [`Self::freq`]; the iterator is then exhausted, as after any error.
     pub fn block_take(&mut self, n: usize) -> Result<Option<BlockRest<'_>>, ReadError> {
-        if self.state != State::At || self.tombstones.is_some() {
+        if n == 0 || self.state != State::At || self.tombstones.is_some() {
             return Ok(None);
         }
         let from = self.cur.saturating_add(1);
