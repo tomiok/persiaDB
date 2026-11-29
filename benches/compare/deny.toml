@@ -1,0 +1,41 @@
+# cargo-deny for the comparison harness workspace (benches/compare/Cargo.lock). Run from benches/compare:
+#   cargo deny check
+# Same licenses and advisories policy as the root deny.toml. No engine bans: this workspace exists to run Tantivy,
+# a program under test (ADR-0001, BENCHMARKS.md §10.2); the root deny.toml still bans it from the product graph.
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+# Every ignored advisory needs a reason and an issue link.
+ignore = []
+
+[licenses]
+version = 2
+# Permissive licenses compatible with distributing Persia DB under Apache-2.0.
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "MIT",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "BSL-1.0",
+    "Zlib",
+    "Unicode-3.0",
+    "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.93
+# The allow list anticipates the allowed crates (CLAUDE.md); not all are used yet.
+unused-allowed-license = "allow"
+
+[licenses.private]
+# Our own crates are `publish = false` until release; they are Apache-2.0 regardless.
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
