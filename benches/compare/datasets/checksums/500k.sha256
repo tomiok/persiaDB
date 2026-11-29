@@ -1,0 +1,4 @@
+# Canonical files of tier 500k (compare prepare --seed 20261128; compare gen-queries --seed 1 --per-kind 200).
+3bcd975d9a97f6e770f30931114d936b474e5b8a5501cd98f451579dbc52828c  corpus.jsonl
+034cac43247a0bca36c767a5aa736cf9632cb4f2ed97569dd8e206813359e1d0  relevance.jsonl
+0ddf6c73e033c9b51fd571d4d51b53484d11f789f60f480cbf920f1dc26dd894  queries-1.jsonl

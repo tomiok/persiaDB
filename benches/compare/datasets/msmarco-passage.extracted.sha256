@@ -1,0 +1,3 @@
+# Files extracted from the archives in msmarco-passage.sha256 (8,841,823 passages; 101,093 dev queries).
+86e0c5820be6b22280337a67e54cbb626645453d9ac3c377bac45abb81c5653d  collection.tsv
+757b7e935ff46728be84cbf7d195c3e6ae479d6449d92bbb87b09fe56bebf5ee  queries.dev.tsv
