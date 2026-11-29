@@ -1,0 +1,118 @@
+# Finding: the per-posting cost of a single-term search (ROADMAP 15.2.18)
+
+Status: finding, 2026-11-29. Internal, single desktop, not publishable. Every number names its bench or test id;
+criterion numbers are means of two runs (run 1 / run 2) unless one run is stated. Follows
+`docs/perf/2026-11-29-term-and.md`, whose fit (`search_fixed_cost_fit`) measured about 59 ns per posting of a
+single term on the calling thread, where block-max WAND with `limit 10` was expected to skip most blocks.
+
+## 1. Method (no profiler: `perf` is refused on this machine without root)
+
+- **Counters** (`persia_engine::search::counters`, built only under `test-hooks` or `cfg(test)`, `bump` empty
+  otherwise): blocks decoded (`Postings::load_block`), frequency blocks decoded (`load_freqs`), skip entries read,
+  bounds taken (`WordMatcher::block_bound`), regions skipped by bound (`WordMatcher::competitive`, the branch whose
+  bound is at most the threshold), documents scored (every document a collector's matcher yields, `collect` and
+  `collect_where`), heap offers kept (`TopK::push` returned true), threshold updates (`set_min_competitive`), norm
+  block misses (`NormsCursor::get_slow`). Thread-local, so every measured search runs on `Threads::Current`.
+  The normal build is unchanged: `search_top10/term` 485.0 → 487.1 µs and `search_top10/and` 432.7 → 437.4 µs
+  against the baseline taken just before the counters went in (+0.7 % / +1.2 %, the run-to-run range).
+- **Split** (`search_single_term_split/{w3,w100,w199}/{setup,next,next_score,collect}`,
+  `crates/persia-engine/benches/search.rs`): on the `search_fixed_cost` collection (50 000 synthetic documents in
+  13 segments), per iteration a block-max WAND matcher per segment (`setup`), then walked with `next` alone (decode
+  and iterate), `next` + `score` (adds the frequency, the norm and BM25), and `collect(k = 10)` (adds the heap, the
+  threshold and the pruning). `(leg − setup) / df` is the cost per posting of each layer. The views are raw
+  segment views: no interrupt wrapper (`Watched::step`, a `Cell` increment per `next`/`advance`) and no shared
+  thresholds, so the real path pays a little more than `next` says.
+- **Reconciliation test** (`tests/search_counters.rs::single_term_counters_reconcile_with_df_and_blocks`,
+  `--features test-hooks`): the counters of a real `search_with` over the 13 views, asserted against `df` and the
+  block count, printed with the **ideal skip count**: per segment, the blocks whose bound (`max_tf`, `min_norm`)
+  scores at most that segment's final 10th score, the most block-max WAND could skip with a threshold it only
+  reaches at the end. The real search can exceed it: the views share thresholds (SPEC §7.3), and a block whose
+  first documents were scored before a threshold arrived is counted as decoded and then skipped for its rest.
+- **200k index** (`tests/search_counters.rs::counters_on_the_200k_index`, `#[ignore]`, `PERSIA_PROFILE_INDEX` and
+  `PERSIA_PROFILE_QUERIES`): the same counters over the comparison harness's 200k MS MARCO index (6 segments,
+  200 000 documents, opened read-only) for the 200 `term` and 200 `and` queries of `queries-1.jsonl`, each compiled
+  as the harness compiles it. Its microseconds are a debug build's and the governor's: not reported as time.
+
+## 2. The split: ns per posting (run 1 / run 2)
+
+| Query (`df` over 13 views) | `setup` µs | `next` µs | `next_score` µs | `collect` µs | iterate ns/posting | + score ns/posting | + heap, threshold, pruning ns/posting | total ns/posting |
+|---|---|---|---|---|---|---|---|---|
+| `w3` (8 571) | 10.40 / 10.41 | 210.4 / 210.4 | 475.9 / 466.0 | 539.9 / 537.7 | **23.3 / 23.3** | **+31.0 / +29.8** | **+7.5 / +8.4** | **61.8 / 61.5** |
+| `w100` (4 603) | 11.06 / 11.03 | 119.0 / 119.6 | 260.7 / 261.6 | 312.4 / 310.6 | **23.5 / 23.6** | **+30.8 / +30.9** | **+11.2 / +10.6** | **65.5 / 65.1** |
+| `w199` (27) | 9.85 / 9.75 | 12.72 / 12.73 | 16.41 / 16.28 | 18.08 / 16.72 | 106 (13 views for 27 postings: the per-view floor, not a per-posting cost) | +137 / +131 | +62 / +17 | 305 / 258 |
+
+Run 2 against run 1 (criterion): every `w3` and `w100` leg within −2.2 % … +0.5 %; `w199/collect` −6.2 % on a 17 µs
+bench (its per-posting figures are floor-dominated and not used below). The total of 61.5–65.5 ns per posting
+reproduces the 59 ns of `search_fixed_cost_fit` (which includes the setup in its slope).
+
+**Attribution of the 62–65 ns:** iterating 23 ns (**37 %**: block decode of docids, in-block stepping, `Pos`
+bookkeeping, the region check of `competitive`), scoring 30–31 ns (**48 %**: `field_hits` — `hits.fill(None)`,
+`freq()` after its block's lazy decode, `block_max()` for the block's `min_norm`, `bounded_norm` through the norms
+cursor — then `TermScorer::score`: one table lookup, a multiply and a division), the heap, the threshold and the
+pruning 8–11 ns (**15 %**: `TopK::push`'s `peek_mut` compare per offered document, the `Ticks` check, the threshold
+compare). Decode itself is a small part of the 23 ns: a block of 128 docids plus its 128 frequencies unpacks at
+about 1.4 ns per value (`docs/benchmarks.md`, `postings_block/decode`), about 3 ns of the 23.
+
+## 3. The counters: what pruning removes
+
+`tests/search_counters.rs`, fixture (13 segments, `limit 10`):
+
+| Query | `df` | blocks | decoded | skipped (actual) | skipped (ideal) | docs scored | scored / `df` | heap kept | threshold updates | bounds taken | norm misses |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `w3` | 8 571 | 75 | 70 | 5 | 3 | 8 364 | 97.6 % | 628 | 333 | 88 | 13 |
+| `w100` | 4 603 | 40 | 39 | 1 | 1 | 4 600 | 99.9 % | 576 | 290 | 53 | 13 |
+| `w199` | 27 | 11 | 11 | 2 | 0 | 24 | 88.9 % | 24 | 0 | 14 | 9 |
+
+200k MS MARCO index (6 segments), sums over the 200 queries of each row:
+
+| Row | `df` (sum) | blocks | decoded | skipped (actual) | skipped (ideal) | docs scored | scored / `df` | heap kept | threshold updates | bounds taken | norm misses |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `term` | 935 677 | 7 995 | 7 567 (94.6 %) | 464 | 293 | 900 124 | **96.2 %** | 42 567 (4.7 % of scored) | 26 442 | 9 130 | 2 684 |
+| `and` | 2 193 356 | 18 778 | 13 201 (70.3 %) | 0 | 0 | 12 638 | 0.6 % | 5 136 | 2 002 | 5 821 | 2 816 |
+
+Reading:
+- **Cause 1 (pruning does not bite) is confirmed, and it is structure, not a bug.** A `term` query scores 96–100 %
+  of its postings; block-max WAND skips 1–7 % of the blocks, and the ideal (the final threshold applied to every
+  block) is no better: 3 of 75 for `w3`, 293 of 7 995 on the 200k `term` row. With 6–13 segments a list of a few
+  thousand postings is 3–6 blocks per view, the threshold exists only after 10 hits of the view, and a bound over
+  128 documents (`max_tf`, `min_norm`) is almost always above the 10th score. Skipping is correct and cheap where
+  it happens (a skipped block is never decoded: `shallow_advance` reads skip entries only), there is just almost
+  nothing to skip at this list length and segment count. The `and` row is different in kind: its conjunction
+  decodes 70 % of its terms' blocks (the leapfrog's `advance` decodes the block it lands in) to score 0.6 % of the
+  postings, so there the cost is decode and skip-entry walking, not scoring.
+- **Cause 2 (per-document cost) is the bulk**: 48 % scoring, 15 % heap and threshold, and most of the 37 %
+  "iterate" is per-document bookkeeping, not decode. Each scored document costs ~10 calls and several `Option`
+  branches, and the heap is consulted for every document although only 4.7 % of them are kept.
+- **Cause 3 (scalar decode, 15.2.1)** is ~3 ns of 62 (≈ 5 %): SIMD unpacking would not move a `term` row.
+
+Why the harness's `term` row is 0.7 ms: its mean `df` is 4 678 over 6 segments (935 677 / 200), scored at
+~62 ns per posting plus the per-view floor gives about 0.3–0.35 ms of engine time per query on the calling thread;
+the rest is the pool dispatch of the default `Threads::Global` for lists above the 15.2.10 threshold (most of
+them), the facade, and the long tail of frequent words (the p99 queries have `df` in the tens of thousands).
+
+## 4. What this implies for a fix (proposed next leaf 15.2.19, not implemented here)
+
+**Block-at-a-time scoring of a word** (15.2.2-shaped): when a word's matcher enters a decoded block, decode the
+block's frequencies and read the block's norm bytes once, compute the 128 scores in one tight loop (the same
+`TermScorer::score_tf(tf · factor[norm])` per document, so every score is bit for bit the same), and offer the
+heap only the documents whose score is above the threshold in force. It removes, per posting, the `field_hits`
+assembly (`fill`, `Option`s, `block_max`), the per-document `bounded_norm` call, most heap compares and most of
+the `Pos` bookkeeping: an expected ~62 → ~25–30 ns per posting, i.e. `search_top10/term` 487 → ~250 µs and the
+`term` row's engine time about halved, with the corruption checks kept per document (`tf ≤ max_tf` at decode,
+`norm ≥ min_norm` per document). Hits and scores unchanged (SPEC §7.3's pruning rules are untouched: the
+threshold is applied to the same scores). No SPEC change (the execution strategy is not specified beyond the
+bit-for-bit rule), no on-disk change. A cheaper first step inside the same leaf: for a one-field word, skip
+`hits.fill(None)` and the `Option` wrapping, read `min_norm` once per block instead of `block_max()` per document.
+
+Not proposed: pruning changes (there is nothing to skip at these list lengths), SIMD decode (5 %).
+
+## 5. What this finding cannot say without `perf`
+
+How the 23 ns of "iterate" split between decode, the in-block step and the `Pos`/region bookkeeping, and how the
+30 ns of "score" split between `field_hits` and the BM25 arithmetic; only a profile or a further split of the
+code (not of the API) can. The 200k microseconds are a debug build's. The `w199/collect` run-to-run change of
+6 % is a 17 µs bench's noise.
+
+[T] of 15.2.18: the counter totals reconcile with `df` and the block count per view (asserted by the test on the
+fixture and on the 200k index); the split numbers reproduce within 2.2 % on the second run for `w3` and `w100`
+(`w199/collect`, not used for a conclusion, moved 6 %).
