@@ -7,6 +7,12 @@
 /fuzz/coverage/
 /fuzz/corpus-local/
 
+# Comparison harness (benches/compare): its own build, downloaded corpora, indexes and results. Only manifests,
+# checksum lists and code are committed (BENCHMARKS.md §6.7).
+/benches/compare/target/
+/benches/compare/data/
+/benches/compare/results/
+
 # Snapshot-test leftovers (insta); accepted *.snap files are committed
 *.snap.new
 *.pending-snap

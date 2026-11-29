@@ -1,0 +1,16 @@
+# Meilisearch for the comparison harness (benches/compare/README.md). Pinned by digest (BENCHMARKS.md §3.6);
+# loopback only; an explicit memory limit. Data under the git-ignored data/ directory.
+#   docker compose -f benches/compare/docker-compose.meilisearch.yml up -d
+services:
+  meilisearch:
+    image: getmeili/meilisearch:v1.58.0@sha256:cee0d2e31191594ff8e1651eb144aabd95b389a0bc3532327ecfb9ed91dffe7e
+    container_name: persia-compare-meili
+    ports:
+      - "127.0.0.1:7700:7700"
+    environment:
+      MEILI_ENV: development
+      MEILI_NO_ANALYTICS: "true"
+    volumes:
+      - ./data/meili:/meili_data
+    mem_limit: 8g
+    restart: "no"

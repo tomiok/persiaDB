@@ -1,0 +1,5 @@
+# MS MARCO passage ranking, upstream files (BENCHMARKS.md §6.5). Archive checksums recorded at first fetch,
+# 2026-11-28, from https://msmarco.z22.web.core.windows.net/msmarcoranking/ (see MANIFEST.md).
+70667529e474322327d6441c8f7b621f2a805a7f6220897d9f80e5a8294bd62e  collection.tar.gz
+05e4c62c9c8520cd695725340d4c990627fd1a92eb8a71b88e3c746031ba6de8  queries.tar.gz
+ddc607dbe7b748d7168e8675a242f0811d47febaa2e69d3af09d7ab249c68d7e  qrels.dev.small.tsv
