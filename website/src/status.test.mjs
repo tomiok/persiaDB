@@ -39,9 +39,12 @@ function walk(dir) {
 }
 
 test('the live tree names the embedded API, not the engine', () => {
-	for (const id of ['M5', 'M6', 'M7', 'M8', 'M9']) {
+	for (const id of ['M5', 'M6', 'M7', 'M9']) {
 		assert.equal(progress.milestones.find((ms) => ms.id === id)?.state, 'done', id);
 	}
+	// M8 was done; performance batch 1 (ROADMAP 8.2.17, 8.2.18, 8.4.7, 8.4.8, v1.0) reopened it with leaves on the
+	// cascade's order and the relevance gap, so it is done or in progress with every level built.
+	assert.ok(['done', 'in progress'].includes(progress.milestones.find((ms) => ms.id === 'M8')?.state), 'M8');
 	assert.equal(status.walReady, true);
 	for (const text of [status.engineShort, status.engineNow, status.libraryNow]) {
 		assert.match(text, /WAL with chunks, group commit, and replay/);
@@ -76,7 +79,7 @@ test('the live tree names the embedded API, not the engine', () => {
 	assert.match(status.tokens['%%FEATURES_LEAD%%'], /run through Collection::search/);
 	assert.match(status.tokens['%%OPEN_CELL%%'], /Db::open and OpenOptions::open open a database file/);
 	assert.match(status.m5Cell, /Segments are searched through Collection::search/);
-	assert.match(status.tokens['%%RELAXATION_CELL%%'], /^Done \(M8, \d+\/\d+\)\./);
+	assert.match(status.tokens['%%RELAXATION_CELL%%'], /^(Done|In progress) \(M8, \d+\/\d+\)\./);
 	assert.match(status.tokens['%%BLOB_CELL%%'], /^The blob store is done \(M9, \d+\/\d+\)\.$/);
 	assert.match(status.tokens['%%STATE_M1%%'], /^Done \(M1, \d+\/\d+\)\.$/);
 	assert.match(status.pillarEngine, /Scoring and query execution are done/);
@@ -343,9 +346,9 @@ test('docs pages do not keep the stale inventory, and tokens expand', () => {
 	}
 	const faq = substituteStatusText(readFileSync(path.join(docsDir, 'guide/faq.md'), 'utf8'));
 	assert.match(faq, /WAL with chunks, group commit, and replay/);
-	// The cascade is done (M8): the FAQ states the finished milestone, not the in-progress "every cascade level builds a
-	// query" sentence of before.
-	assert.match(faq, /Done \(M8, \d+\/\d+\)\. L4 fuzzy reports a correction/);
+	// Every cascade level is built: the FAQ states the milestone (done, or in progress since performance batch 1 added
+	// v1.0 leaves to M8) and never the pre-M8 "levels after exact do not build a query" sentence.
+	assert.match(faq, /(Done|In progress) \(M8, \d+\/\d+\)\. (L4 fuzzy reports a correction|Every cascade level builds a query)/);
 	assert.match(faq, /The embedded API is persia::Db/);
 	assert.match(faq, /BM25F scorer/);
 	assert.equal(faq.includes('There is no query engine'), false);
