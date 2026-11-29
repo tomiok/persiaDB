@@ -133,23 +133,15 @@ Before (`p0`, the saved baseline at 681fd7e) → after (`p1`), criterion means, 
 
 | Bench | p0 | p1 | change |
 |---|---|---|---|
-| `search_single_term_split/w3/next` | 207.9 | 200.7 | −3.4 % |
-| `search_single_term_split/w3/next_score` | 470.5 | 382.4 | **−18.7 %** |
-| `search_single_term_split/w3/collect` | 536.8 | 444.1 | **−17.3 %** |
+| `search_single_term_split/w3/next` | 207.9 | 200.7 | −3.4 % | — || `search_single_term_split/w3/next_score` | 470.5 | 382.4 | **−18.7 %** | — || `search_single_term_split/w3/collect` | 536.8 | 444.1 | **−17.3 %** |
 | `search_single_term_split/w100/next_score` | 262.1 | 218.0 | −16.8 % |
 | `search_single_term_split/w100/collect` | 306.4 | 257.9 | −15.8 % |
-| `search_single_term_split/w199/collect` | 16.71 | 16.81 | +0.6 % |
-| `search_top10/term` | 480.5 | 394.5 | **−17.9 %** |
+| `search_single_term_split/w199/collect` | 16.71 | 16.81 | +0.6 % | — || `search_top10/term` | 480.5 | 394.5 | **−17.9 %** |
 | `search_top10/or` | 1 222.6 | 1 065.9 | −12.8 % |
-| `search_top10/and` | 439.3 | 408.2 | −7.1 % |
-| `search_top10/phrase` | 661.2 | 638.7 | −3.4 % |
+| `search_top10/and` | 439.3 | 408.2 | −7.1 % | — || `search_top10/phrase` | 661.2 | 638.7 | −3.4 % |
 | `search_fixed_cost/term/current/execute` | 494.2 | 452.2 | −8.5 % |
-| `search_fixed_cost/term/global/execute` | 197.0 | 186.0 | −5.6 % |
-| `search_fixed_cost/term_mid/current/execute` | 299.0 | 282.4 | −5.5 % |
-| `search_fixed_cost/term_rare/current/execute` | 32.2 | 31.4 | −2.5 % |
-| `search_fixed_cost/and_rare/current/execute` | 63.2 | 62.6 | −1.0 % |
-| `search_relaxed/plain`, `l0`, `off`, `l1` | 447.1, 447.1, 447.0, 907.8 | 435.6, 430.7, 436.4, 865.2 | −2.6 %, −3.7 %, −2.4 %, −4.7 % |
-
+| `search_fixed_cost/term/global/execute` | 197.0 | 186.0 | −5.6 % | — || `search_fixed_cost/term_mid/current/execute` | 299.0 | 282.4 | −5.5 % |
+| `search_fixed_cost/term_rare/current/execute` | 32.2 | 31.4 | −2.5 % | — || `search_fixed_cost/and_rare/current/execute` | 63.2 | 62.6 | −1.0 % | — || `search_relaxed/plain`, `l0`, `off`, `l1` | 447.1, 447.1, 447.0, 907.8 | 435.6, 430.7, 436.4, 865.2 | −2.6 %, −3.7 %, −2.4 %, −4.7 % | — |
 Per posting on `w3`: scoring 31 → 21 ns, the whole `collect` 61.4 → 50.6 ns. `cargo test -p persia-engine` green
 (the differential suite and the pruning proptest among them: scores bit for bit), the counters test reconciles with
 the same table as §3. Mutations: the fast path passing `None` as `min_norm` (the norm check skipped) fails
@@ -186,26 +178,21 @@ takes the per-document path. No on-disk change.
 
 p1 → p2 (criterion means, µs, one run each; `p0` for reference):
 
-| Bench | p0 | p1 | p2 | p1 → p2 |
-|---|---|---|---|---|
-| `search_single_term_split/w3/collect` | 536.8 | 444.1 | **149.6** | **−66.3 %** |
-| `search_single_term_split/w100/collect` | 306.4 | 257.9 | **97.6** | **−62.2 %** |
-| `search_single_term_split/w199/collect` | 16.71 | 16.81 | 16.30 | −3.0 % |
-| `search_single_term_split/w3/next`, `/next_score` (unchanged paths) | 207.9, 470.5 | 200.7, 382.4 | 201.3, 379.3 | +0.3 %, −0.8 % |
-| `search_top10/term` | 480.5 | 394.5 | **116.2** | **−70.6 %** |
-| `search_top10/and`, `or`, `phrase` | 439.3, 1 222.6, 661.2 | 408.2, 1 065.9, 638.7 | 415.2, 1 079.5, 650.2 | +1.7 %, +1.3 %, +1.8 % (within range; below p0) |
-| `search_fixed_cost/term/current/execute` | 494.2 | 452.2 | **208.1** | −54.0 % |
-| `search_fixed_cost/term/global/execute` | 197.0 | 186.0 | 144.9 | −22.1 % |
-| `search_fixed_cost/term_mid/current/execute` | 299.0 | 282.4 | 140.4 | −50.3 % |
-| `search_fixed_cost/term_rare/current/execute` | 32.2 | 31.4 | 31.6 | +0.6 % |
-| `search_fixed_cost/and_rare/current/execute`, `and/current/execute` | 63.2, 496.5 | 62.6, 487.4 | 62.8, 495.3 | +0.3 %, +1.6 % |
-| `search_relaxed/plain`, `l0`, `off`, `l1` (a two-word query: the per-document path) | 447.1, 447.1, 447.0, 907.8 | 435.6, 430.7, 436.4, 865.2 | 444.0, 439.4, 446.0, 894.5 | +1.9 … +3.4 % against p1, −0.7 … −1.7 % against p0 |
-
-Per posting on `w3`, `collect`: 61.4 (p0) → 50.6 (p1) → **16.2 ns** (p2): the scoring and heap layers went from
-38 ns to about 0 beyond the iterate layer's 23 ns, which the block path also halves (no `Pos`/region step per
-document). Counters (`tests/search_counters.rs`, p2): the same documents scored (`w3` 8 364, `w100` 4 600, `w199`
-24), the same blocks decoded and skipped, the same heap offers kept (628, 576, 24); threshold updates 333 → 51 and
-290 → 35 (one per pass instead of one per kept hit), bounds taken 88 → 87. `cargo test -p persia-engine` and
+| Bench | p0 | p1 | p2 | p1 → p2 | p3 (shipped: after the review fix-up, the bound check per offer) |
+|---|---|---|---|---|---|
+| `search_single_term_split/w3/collect` | 536.8 | 444.1 | **149.6** | **−66.3 %** | **174.1** (+16 % vs p2, −67.6 % vs p0) |
+| `search_single_term_split/w100/collect` | 306.4 | 257.9 | **97.6** | **−62.2 %** | **108.4** (+11 %, −64.6 % vs p0) |
+| `search_single_term_split/w199/collect` | 16.71 | 16.81 | 16.30 | −3.0 % | — || `search_single_term_split/w3/next`, `/next_score` (unchanged paths) | 207.9, 470.5 | 200.7, 382.4 | 201.3, 379.3 | +0.3 %, −0.8 % | — || `search_top10/term` | 480.5 | 394.5 | **116.2** | **−70.6 %** | **136.8** (+17 %, −71.5 % vs p0) |
+| `search_top10/and`, `or`, `phrase` | 439.3, 1 222.6, 661.2 | 408.2, 1 065.9, 638.7 | 415.2, 1 079.5, 650.2 | +1.7 %, +1.3 %, +1.8 % (within range; below p0) | — || `search_fixed_cost/term/current/execute` | 494.2 | 452.2 | **208.1** | −54.0 % | **203.9** (−2 %) |
+| `search_fixed_cost/term/global/execute` | 197.0 | 186.0 | 144.9 | −22.1 % | — || `search_fixed_cost/term_mid/current/execute` | 299.0 | 282.4 | 140.4 | −50.3 % | 137.4 (−2 %) |
+| `search_fixed_cost/term_rare/current/execute` | 32.2 | 31.4 | 31.6 | +0.6 % | — || `search_fixed_cost/and_rare/current/execute`, `and/current/execute` | 63.2, 496.5 | 62.6, 487.4 | 62.8, 495.3 | +0.3 %, +1.6 % | — || `search_relaxed/plain`, `l0`, `off`, `l1` (a two-word query: the per-document path) | 447.1, 447.1, 447.0, 907.8 | 435.6, 430.7, 436.4, 865.2 | 444.0, 439.4, 446.0, 894.5 | +1.9 … +3.4 % against p1, −0.7 … −1.7 % against p0 | — |
+Per posting on `w3`, `collect`: 61.4 (p0) → 50.6 (p1) → 16.2 ns (p2) → **19.1 ns (p3, shipped)**: the scoring and
+heap layers went from 38 ns to about 3 (the bound check per offer the review asked for), and the block path halves
+the iterate layer's 23 ns too (no `Pos`/region step per document). Counters (`tests/search_counters.rs`, p3): the
+same documents scored as the per-document path (`w3` 8 364, `w100` 4 600, `w199` 24, asserted), the same blocks
+decoded and skipped, the same heap offers kept (628, 576, 24), threshold updates 333 and 290 as before (a raise
+reaches the matcher per kept hit); bounds taken 88, 53 and 18 (18 against 14 for `w199`: the block path takes a
+block's bound before any threshold exists, as `competitive` would at the first threshold). `cargo test -p persia-engine` and
 `cargo test -p persia` green: the differential suite and the pruning proptest see scores bit for bit and the same
 hits. Mutations (phase 2): the block path passing `None` as `min_norm` fails
 `segment::sections::a_norm_below_its_block_min_norm_fails_the_search`; the block path offering without `keep` fails

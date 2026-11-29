@@ -631,6 +631,10 @@ pub(crate) fn collect_where(
         // threshold goes back to the matcher at once, which stops the pass where its per-document path would stop
         // scoring the block; a pass scores at most the matches left to the next look, the look is taken after a
         // full one, so the looks at `watch` come every `WATCH_EVERY` matches as on the per-document path.
+        // One difference stays, under a thread pool only: the per-document path scores the due match after the look
+        // that raised `min`, the block path checks the raised `min` before taking it; reachable only when another
+        // view's threshold arrives at a 256-boundary and reaches the bound, a regime where the scored set is
+        // timing-dependent on either path.
         if blockwise && prune {
             loop {
                 let budget = ticks.until_due();
@@ -725,12 +729,14 @@ mod tests {
     struct Recorder {
         published: Vec<f64>,
         finished: Option<Vec<u32>>,
-        checks: usize,
+        /// The matches `keep` had seen at each look (a test's `keep` counts into `seen`).
+        looks_at: Vec<usize>,
+        seen: std::rc::Rc<std::cell::Cell<usize>>,
     }
 
     impl Watch for Recorder {
         fn check(&mut self) -> Result<Option<f64>, Interrupt> {
-            self.checks += 1;
+            self.looks_at.push(self.seen.get());
             Ok(None)
         }
 
@@ -764,10 +770,12 @@ mod tests {
         assert_eq!(watch.published, [] as [f64; 0]);
     }
 
-    /// The looks at the watch come every `WATCH_EVERY` matches on the block path as on the per-document path
-    /// (ROADMAP 15.2.19 review): over a segment of 1 400 documents holding the term, one in a hundred twice (so the
-    /// threshold reaches a block's bound only once ten of those are kept, after a thousand matches), both paths look
-    /// the same number of times, and more than once.
+    /// The looks at the watch fall on the same matches on the block path as on the per-document path (ROADMAP
+    /// 15.2.19 review): over a segment of 1 400 documents holding the term, one in a hundred twice, every block's
+    /// bound is a two-occurrence frequency at a one-token norm, which no document has, so no block is skipped and
+    /// all 1 400 are scored; the looks come before the 1st, 256th, 512th, 768th, 1 024th and 1 280th match on both
+    /// paths, so `keep` has seen 0, 255, 511, … matches at each (a count alone would not tell a drift of one match
+    /// per look, 0, 255, 510, …, apart).
     #[test]
     fn the_block_path_looks_at_the_watch_as_often_as_the_per_document_path() {
         use std::sync::Arc;
@@ -809,16 +817,29 @@ mod tests {
             term: "w".into(),
         });
         let plan = SearchPlan::new(&query, &schema, &stats).unwrap();
-        let mut looks = Vec::new();
         for blockwise in [false, true] {
             let mut matcher = plan.matcher_with(&view, Pruning::BlockMaxWand).unwrap();
-            let mut watch = Recorder::default();
-            let hits =
-                collect_where(&mut matcher, 10, true, blockwise, |_, _| true, &mut watch).unwrap();
+            let seen = std::rc::Rc::new(std::cell::Cell::new(0_usize));
+            let mut watch = Recorder {
+                seen: std::rc::Rc::clone(&seen),
+                ..Recorder::default()
+            };
+            let keep = |_, _| {
+                seen.set(seen.get() + 1);
+                true
+            };
+            let hits = collect_where(&mut matcher, 10, true, blockwise, keep, &mut watch).unwrap();
             assert_eq!(hits.len(), 10);
-            looks.push(watch.checks);
+            assert_eq!(
+                seen.get(),
+                1400,
+                "blockwise {blockwise}: every document scored"
+            );
+            assert_eq!(
+                watch.looks_at,
+                [0, 255, 511, 767, 1023, 1279],
+                "blockwise {blockwise}: the matches `keep` had seen at each look"
+            );
         }
-        assert!(looks[0] > 1, "{looks:?}");
-        assert_eq!(looks[0], looks[1], "looks per document path, block path");
     }
 }
