@@ -1,6 +1,6 @@
 //! Counters of what a search does, for the per-posting cost finding (ROADMAP 15.2.18): blocks decoded and skipped,
 //! documents scored, heap offers, threshold updates. They exist only under `cfg(any(test, feature = "test-hooks"))`;
-//! otherwise [`bump`] has an empty body and every counting point compiles to nothing, so the normal build pays no
+//! otherwise `bump` has an empty body and every counting point compiles to nothing, so the normal build pays no
 //! atomic, no branch and no load for them. The counters are thread-local: a search on [`Threads::Current`](crate::db::Threads::Current)
 //! counts on the thread that reads them, one on a pool counts on the pool's threads, which a reader on the calling
 //! thread does not see. Not a stable API: hidden, for the tests and benches of this crate.
@@ -8,7 +8,7 @@
 #[cfg(any(test, feature = "test-hooks"))]
 use std::cell::Cell;
 
-/// What one search did, since the last [`reset`].
+/// What one search did, since the last `reset`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Counters {
@@ -99,7 +99,7 @@ pub(crate) fn bump(counter: Counter) {
     }
 }
 
-/// This thread's counters since the last [`reset`].
+/// This thread's counters since the last `reset`.
 #[cfg(any(test, feature = "test-hooks"))]
 #[must_use]
 pub fn snapshot() -> Counters {
