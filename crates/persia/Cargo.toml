@@ -41,3 +41,8 @@ workspace = true
 [[bench]]
 name = "response_json"
 harness = false
+
+# ROADMAP 15.2.9: the facade's `Collection::search` against the engine's calls on the same snapshot, by stage.
+[[bench]]
+name = "search"
+harness = false

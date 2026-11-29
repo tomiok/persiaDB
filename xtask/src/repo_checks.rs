@@ -268,6 +268,8 @@ mod tests {
         "crates/persia-blob/src/pack/store/read_only_mapped.rs", // ADR-0017 amended: the read-only pack's mapping
         "crates/persia-analysis/tests/allocations.rs",           // ADR-0026: counting allocator
         "crates/persia-engine/tests/flush_memory.rs",            // ADR-0026: counting allocator
+        "crates/persia-engine/benches/search.rs", // ADR-0026 amended (ROADMAP 15.2.9): counting allocator
+        "crates/persia/benches/search.rs", // ADR-0026 amended (ROADMAP 15.2.9): counting allocator
     ];
 
     #[test]

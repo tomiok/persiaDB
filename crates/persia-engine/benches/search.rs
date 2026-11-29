@@ -7,10 +7,13 @@
 //! a collection whose static rank every hit adds (`search_static_rank`, 10.1.45).
 //! Deterministic input (a fixed-seed generator), so runs compare. Run: `cargo bench -p persia-engine --bench search`.
 
-#![allow(missing_docs, clippy::unwrap_used)]
+// ADR-0026 (amended for ROADMAP 15.2.9): the counting allocator of `search_fixed_cost`.
+#![allow(missing_docs, clippy::unwrap_used, unsafe_code)]
 
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use persia_analysis::AnalyzerRegistry;
@@ -21,6 +24,7 @@ use persia_engine::db::{
     CancelToken, Clock, Database, DatabaseOptions, Execution, ManualClock, SearchHit,
     SearchRequest, SegmentIds, SystemClock, Threads,
 };
+use persia_engine::merge::{MergeOptions, MergePolicy};
 use persia_engine::query::{
     BoolQuery, DefaultFields, Filter, FilterValue, FuzzyQuery, PhraseQuery, PhraseTerm,
     PrefixQuery, Query, QueryCompiler, QueryLimits, TermQuery,
@@ -41,6 +45,57 @@ use persia_storage::container::sim::SimFile;
 const DOCS: u64 = 50_000;
 /// Words `w0`.. `w199`, drawn skewed toward low numbers so lists range from long to short.
 const VOCABULARY: u64 = 200;
+
+/// Allocations (and reallocations) by every thread of this process (ROADMAP 15.2.9): a search on
+/// `Threads::Global` allocates on the pool's threads too, so the count is process-wide, not per thread as in the
+/// allocation tests of ADR-0026.
+static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
+
+/// The system allocator, counting each allocation and reallocation (ADR-0026).
+struct Counting;
+
+// SAFETY: every method forwards to `System` with the caller's arguments, so `Counting` upholds `GlobalAlloc`'s
+// contract exactly when `System` does; the counter is a static atomic, which never allocates or unwinds.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        // SAFETY: the caller's `layout` is forwarded unchanged (non-zero size, per `GlobalAlloc::alloc`).
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        // SAFETY: as in `alloc`.
+        unsafe { System.alloc_zeroed(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: `ptr` came from this allocator, that is from `System`, with this `layout`.
+        unsafe { System.dealloc(ptr, layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        // SAFETY: `ptr` came from `System` with `layout`; `new_size` is the caller's, valid per `GlobalAlloc`.
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+/// Allocations one call of `f` makes (the mean over `ROUNDS` calls after one warm-up call), printed as a line of
+/// the bench output: criterion measures time alone. Its value is what the call allocates on every thread.
+fn allocations_per_call(name: &str, mut f: impl FnMut()) {
+    const ROUNDS: u64 = 200;
+    f();
+    let before = ALLOCATIONS.load(Ordering::Relaxed);
+    for _ in 0..ROUNDS {
+        f();
+    }
+    let per_call = ALLOCATIONS.load(Ordering::Relaxed).saturating_sub(before) / ROUNDS;
+    println!("allocations/call {name}: {per_call}");
+}
 
 /// Document `i`'s `at`: one second apart, from late 2023 (microseconds).
 fn time(i: u64) -> i64 {
@@ -512,11 +567,39 @@ fn bench_schema(positions: bool, synonyms: Vec<Vec<String>>) -> CollectionSchema
 fn collection_of(
     schema: CollectionSchema,
     segments: u64,
+    fields: [FieldId; 4],
+) -> (Database<SimFile>, [FieldId; 4]) {
+    collection_with(schema, segments, fields, MergePolicy::default())
+}
+
+/// [`collection`] in `segments` segments however many: the policy never merges them (the default would merge 8
+/// of this size, SPEC §8.5), so a fixture of the harness's 13 segments keeps its count (ROADMAP 15.2.9).
+fn collection_in(segments: u64) -> (Database<SimFile>, [FieldId; 4]) {
+    let schema = bench_schema(false, Vec::new());
+    let id = |name| schema.field(name).unwrap().id();
+    let fields = [id("body"), id("price"), id("tag"), id("at")];
+    let policy = MergePolicy {
+        segments_per_merge: usize::try_from(segments).unwrap() + 1,
+        ..MergePolicy::default()
+    };
+    collection_with(schema, segments, fields, policy)
+}
+
+/// [`collection_of`] under `policy`: the documents are committed every `⌈DOCS / segments⌉` of them, so a count
+/// that does not divide `DOCS` still gives exactly `segments` segments.
+fn collection_with(
+    schema: CollectionSchema,
+    segments: u64,
     [body, price, tag, at]: [FieldId; 4],
+    policy: MergePolicy,
 ) -> (Database<SimFile>, [FieldId; 4]) {
     let options = DatabaseOptions {
         clock: Arc::new(ManualClock::new(1_700_000_000_000_000)) as _,
         segment_ids: SegmentIds::seeded(1),
+        merge: MergeOptions {
+            policy,
+            ..MergeOptions::default()
+        },
         ..DatabaseOptions::default()
     };
     let mut db = Database::create_on(SimFile::new(), [1; 16], options).unwrap();
@@ -531,12 +614,116 @@ fn collection_of(
             .with(tag, Value::String(format!("t{}", rng.next() % 10)))
             .with(at, Value::Datetime(time(i)));
         db.put("bench", &doc, Durability::Buffered).unwrap();
-        if (i + 1) % (DOCS / segments) == 0 {
+        if (i + 1) % DOCS.div_ceil(segments) == 0 {
             db.commit().unwrap();
         }
     }
     db.commit().unwrap();
     (db, [body, price, tag, at])
+}
+
+/// The fixed cost of a short search (ROADMAP 15.2.9): the harness's `term` (`w3`) and `and` (`w3 w40`) rows, top
+/// 10 and no document read, over the same documents in 13 segments (what persia's index had at the 200k tier), on
+/// the calling thread and on rayon's global pool, each as a request pays it with `relax: false` (`plain`: the
+/// statistics, the plan and `search_with` per call), as the execution alone (`execute`: the plan built once), and
+/// through `search_relaxed` with the collection's cascade (`relaxed`: L0 has enough hits, so no later level is
+/// built) and with it disabled (`off`). `stage/*` are the parts a call is made of that do not run the views:
+/// compiling the text, the search statistics, the views, the plan and the relaxation plan.
+fn fixed_cost(c: &mut Criterion) {
+    let (db, _) = collection_in(13);
+    let snapshot = db.snapshot();
+    let coll = snapshot.collection("bench").unwrap();
+    assert_eq!(coll.segments().len(), 13);
+    let memtable = coll.memtable();
+    let schema = coll.schema();
+    let views = coll.views(&memtable).unwrap();
+    let text_compiler = QueryCompiler::new(schema, &AnalyzerRegistry::builtin()).unwrap();
+    let fields = DefaultFields::all(schema);
+    let request = SearchRequest {
+        limit: 10,
+        projection: Projection::None,
+        ..SearchRequest::default()
+    };
+    let relax = RelaxPlan::new(schema.relaxation(), &RelaxOptions::default()).unwrap();
+    let off = RelaxPlan::new(schema.relaxation(), &RelaxOptions::disabled()).unwrap();
+    let mut group = c.benchmark_group("search_fixed_cost");
+    // `w3` is in about a third of the documents and `w40` in a tenth (the skewed draw), so `term` and `and` walk
+    // long lists; `w100` is in about 0.5% and `w199` in about 20 documents of the 50 000, so `term_mid`,
+    // `term_rare` and `and_rare` leave the cost that does not depend on the postings walked.
+    for (row, text) in [
+        ("term", "w3"),
+        ("and", "w3 w40"),
+        ("term_mid", "w100"),
+        ("term_rare", "w199"),
+        ("and_rare", "w3 w199"),
+    ] {
+        let compiled = text_compiler.compile(text, &fields, &QueryLimits::default());
+        for (threads, t) in [("current", Threads::Current), ("global", Threads::Global)] {
+            let exec = Execution::default().threads(t);
+            // `plain`: the statistics, the plan and the search per call, as a `relax: false` request pays them.
+            let with_plan = || {
+                let stats = coll.search_statistics(&memtable);
+                let plan =
+                    SearchPlan::with_terms(compiled.query(), schema, &stats, &exec.terms(&views))
+                        .unwrap();
+                black_box(views.search_with(&plan, &request, &exec).unwrap())
+            };
+            allocations_per_call(&format!("search_fixed_cost/{row}/{threads}/plain"), || {
+                with_plan();
+            });
+            group.bench_function(format!("{row}/{threads}/plain"), |b| b.iter(with_plan));
+            let stats = coll.search_statistics(&memtable);
+            let plan =
+                SearchPlan::with_terms(compiled.query(), schema, &stats, &exec.terms(&views))
+                    .unwrap();
+            let execute = || black_box(views.search_with(&plan, &request, &exec).unwrap());
+            allocations_per_call(
+                &format!("search_fixed_cost/{row}/{threads}/execute"),
+                || {
+                    execute();
+                },
+            );
+            group.bench_function(format!("{row}/{threads}/execute"), |b| b.iter(execute));
+            for (name, plan) in [("relaxed", &relax), ("off", &off)] {
+                let relaxed = || {
+                    let out = views
+                        .search_relaxed(&compiled, &request, plan, &exec)
+                        .unwrap();
+                    assert_eq!(out.relaxation.level, RelaxLevel::Exact);
+                    black_box(out)
+                };
+                allocations_per_call(&format!("search_fixed_cost/{row}/{threads}/{name}"), || {
+                    relaxed();
+                });
+                group.bench_function(format!("{row}/{threads}/{name}"), |b| b.iter(relaxed));
+            }
+        }
+        let exec = Execution::default().threads(Threads::Current);
+        group.bench_function(format!("{row}/stage/compile"), |b| {
+            b.iter(|| black_box(text_compiler.compile(text, &fields, &QueryLimits::default())));
+        });
+        group.bench_function(format!("{row}/stage/statistics"), |b| {
+            b.iter(|| black_box(coll.search_statistics(&memtable)));
+        });
+        group.bench_function(format!("{row}/stage/views"), |b| {
+            b.iter(|| black_box(coll.views(&memtable).unwrap()));
+        });
+        let stats = coll.search_statistics(&memtable);
+        group.bench_function(format!("{row}/stage/plan"), |b| {
+            b.iter(|| {
+                black_box(
+                    SearchPlan::with_terms(compiled.query(), schema, &stats, &exec.terms(&views))
+                        .unwrap(),
+                )
+            });
+        });
+        group.bench_function(format!("{row}/stage/relax_plan"), |b| {
+            b.iter(|| {
+                black_box(RelaxPlan::new(schema.relaxation(), &RelaxOptions::default()).unwrap())
+            });
+        });
+    }
+    group.finish();
 }
 
 /// Whole requests over a committed collection: 10 hits of a term by score (pruned, and with a later key), by a column of random values and
@@ -1377,6 +1564,7 @@ criterion_group!(
     relaxed_filters,
     relaxed_compiled,
     relaxed_facets,
-    compile
+    compile,
+    fixed_cost
 );
 criterion_main!(benches);

@@ -97,6 +97,18 @@ impl Collection {
         self.db.write("hold the writer", |_| Ok(f()))
     }
 
+    /// Test hook (ROADMAP 15.2.9): `f` on the collection in the latest published snapshot, as every read of the
+    /// facade takes it. The benches of `crates/persia/benches/search.rs` time the facade's stages against the
+    /// engine's calls on the very snapshot a [`Collection::search`] would run on. Not an API: the engine's types.
+    ///
+    /// # Errors
+    /// [`ErrorCode::Closed`], [`ErrorCode::NotFound`] if the collection was dropped.
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub fn with_snapshot<T>(&self, f: impl FnOnce(&CollectionSnapshot) -> T) -> Result<T> {
+        self.read(|c| Ok(f(c)))
+    }
+
     /// `f` on the collection in the latest published snapshot (SPEC §8.4): no lock held across it.
     pub(crate) fn read<T>(&self, f: impl FnOnce(&CollectionSnapshot) -> Result<T>) -> Result<T> {
         let snapshot = self.db.snapshot()?;

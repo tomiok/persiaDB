@@ -23,6 +23,13 @@ parallel tests of that binary from disturbing each other. The file `allow`s `uns
 pattern into their own test file and list it here. Listed: `crates/persia-engine/tests/flush_memory.rs` (ROADMAP
 5.1.6), which tracks live bytes and their peak the same way to check the memory bound of a segment flush.
 
+Amendment (2026-11-29, ROADMAP 15.2.9): the same pattern in two bench binaries, `crates/persia-engine/benches/search.rs`
+(`search_fixed_cost`) and `crates/persia/benches/search.rs` (`facade_vs_engine`), which print the allocations one
+search makes beside criterion's times (the hot-path allocation audit's first numbers, ROADMAP 15.2.2). There the
+counter is a process-wide static atomic, not a thread-local: a search on `Threads::Global` allocates on rayon's
+threads too, and a bench binary runs one measurement at a time, so nothing else disturbs the count. Both files
+`allow` `unsafe_code` for the allocator alone, with the same `SAFETY` comments, and are listed in `UNSAFE_ALLOWED`.
+
 ## Consequences
 
 - The allocation-free claim is checked in CI for every built-in analyzer: once the counts of a round of values are
