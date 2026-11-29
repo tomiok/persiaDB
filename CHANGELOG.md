@@ -554,6 +554,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   a filter.
 
 ### Changed
+- A search on the default shared thread pool runs on the calling thread when its estimated work (the postings its
+  query's matchers walk at most, `SearchPlan::estimated_work`) is below an engine threshold (ROADMAP 15.2.10, SPEC
+  §7.3): dispatching a task per segment cost more than a short search did. Hits and scores are unchanged; a caller
+  that chose `Threads::Current` or its own pool is never redirected. Measured by `search_fixed_cost` and
+  `search_fixed_cost_fit` (`crates/persia-engine/benches/search.rs`) and `facade_vs_engine`
+  (`crates/persia/benches/search.rs`).
 - Golden fixtures live in the crate whose tests own them (ROADMAP 10.1.55, ADR-0063 amended; SPEC §15):
   `crates/persia-format/tests/fixtures/format/`, `crates/persia-engine/tests/fixtures/{manifest,tombstones,wal,segment,database}/`,
   `crates/persia-blob/tests/fixtures/{blob-manifest,blob-pack,blob-lease}/` and `crates/persia-storage/tests/fixtures/local/`,

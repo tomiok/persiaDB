@@ -457,7 +457,7 @@ impl CollectionViews<'_> {
         let segments: Vec<_> = self.segments().collect();
         let run = self.with_documents(&segments);
         let thresholds = Thresholds::new(segments.len().saturating_add(1), &run, part.window);
-        let found = exec.run(&run, |index| {
+        let found = exec.run(&run, plan.estimated_work(), |index| {
             let mut watch = thresholds.watch(exec, index);
             match segments.get(index) {
                 Some(view) => search.view(view, index, &mut watch, |docid| Located::Segment {

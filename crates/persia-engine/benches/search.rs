@@ -36,7 +36,7 @@ use persia_engine::schema::{
 };
 use persia_engine::search::{FacetRequest, Order, Projection, Pruning, SearchPlan, Sort, SortKey};
 use persia_engine::segment::{Segment, SegmentBuilder, SegmentMeta, SegmentWriter};
-use persia_engine::stats::SegmentStatistics;
+use persia_engine::stats::{SegmentStatistics, StatisticsProvider};
 use persia_engine::view::SegmentView;
 use persia_engine::wal::Durability;
 use persia_format::ByteSource;
@@ -722,6 +722,45 @@ fn fixed_cost(c: &mut Criterion) {
                 black_box(RelaxPlan::new(schema.relaxation(), &RelaxOptions::default()).unwrap())
             });
         });
+    }
+    group.finish();
+}
+
+/// The crossover of ROADMAP 15.2.10 on the `search_fixed_cost` collection: terms of increasing `df` (printed), the
+/// execution alone on the calling thread and on the pool, to fit `CALLING_THREAD_WORK` in `db/exec.rs`: the pool
+/// wins only above it. Under the fitted threshold `global` is redirected to the calling thread below it, so after
+/// the fix the two columns meet there.
+fn fixed_cost_fit(c: &mut Criterion) {
+    let (db, [body, ..]) = collection_in(13);
+    let snapshot = db.snapshot();
+    let coll = snapshot.collection("bench").unwrap();
+    let memtable = coll.memtable();
+    let schema = coll.schema();
+    let views = coll.views(&memtable).unwrap();
+    let text_compiler = QueryCompiler::new(schema, &AnalyzerRegistry::builtin()).unwrap();
+    let fields = DefaultFields::all(schema);
+    let request = SearchRequest {
+        limit: 10,
+        projection: Projection::None,
+        ..SearchRequest::default()
+    };
+    let mut group = c.benchmark_group("search_fixed_cost_fit");
+    let stats = coll.search_statistics(&memtable);
+    for word in [
+        "w199", "w195", "w190", "w185", "w180", "w170", "w150", "w100",
+    ] {
+        let df = stats.df(body, word.as_bytes()).unwrap();
+        println!("df search_fixed_cost_fit/{word}: {df}");
+        let compiled = text_compiler.compile(word, &fields, &QueryLimits::default());
+        for (threads, t) in [("current", Threads::Current), ("global", Threads::Global)] {
+            let exec = Execution::default().threads(t);
+            let plan =
+                SearchPlan::with_terms(compiled.query(), schema, &stats, &exec.terms(&views))
+                    .unwrap();
+            group.bench_function(format!("{word}/{threads}"), |b| {
+                b.iter(|| black_box(views.search_with(&plan, &request, &exec).unwrap()));
+            });
+        }
     }
     group.finish();
 }
@@ -1565,6 +1604,7 @@ criterion_group!(
     relaxed_compiled,
     relaxed_facets,
     compile,
-    fixed_cost
+    fixed_cost,
+    fixed_cost_fit
 );
 criterion_main!(benches);

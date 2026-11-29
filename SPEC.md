@@ -1810,8 +1810,16 @@ positive. The weight is not given a floor: any finite `w_f` in `(0, 1000]` is le
   documents; that only loosens pruning.
 - Segments are searched in parallel: each non-empty view (a segment or the memtable with a document; an empty one
   matches nothing) is a task on a thread pool (the caller's choice: the calling thread, a shared default pool, or its
-  own pool). Each view keeps its own top-k; they merge in view order into the global top-k (the order below), so the
-  hits, scores bit for bit, do not depend on the threads or the timing. A view that keeps `k` hits shares the worst one's score `t` with the others while they run:
+  own pool). Under the shared default pool, a search whose estimated work is below an engine threshold runs its views
+  on the calling thread instead, in view order, as the calling-thread choice does (ROADMAP 15.2.10: dispatching a task
+  per view costs more than such a search). The estimate is the postings the query's matchers walk at most, read from
+  the collection statistics the plan already holds (a term's `df`, a combined's fields' `df`s summed, a phrase's or a
+  conjunction's cheapest clause, a disjunction's clauses summed, an expansion's kept terms at the most common one's
+  `df`); a query whose work is not bounded by postings (`match_all`, a `bool` with filters) has none and keeps the
+  pool. The threshold is the engine's, fitted on its benchmarks, not a setting. A search that chose the calling thread
+  or its own pool is never redirected. Each view keeps its own top-k; they merge in view order into the global top-k
+  (the order below), so the hits, scores bit for bit, do not depend on the threads or the timing, the redirection
+  included. A view that keeps `k` hits shares the worst one's score `t` with the others while they run:
   with the score alone, a later view may skip a document scoring at most `t` (the shared hits win its ties), an earlier view only one
   scoring below `t` (its tie would rank first). When the views that have finished are a prefix of the view order
   (always on the calling thread, where they run in order), the `k`-th best score of all their hits merged is shared

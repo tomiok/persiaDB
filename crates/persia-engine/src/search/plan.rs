@@ -51,11 +51,17 @@ pub(super) enum Node {
     Word {
         terms: Vec<(FieldId, Vec<u8>, bool)>,
         scorer: TermScorer,
+        /// The postings its matcher walks at most over the collection: the fields' `df`s summed (one list per
+        /// field), an expansion's kept term at the most common one's `df` (SPEC §7.3's work estimate, ROADMAP
+        /// 15.2.10). Kept here, not in the scorer, whose layout the single-term hot loop is sensitive to.
+        postings: u64,
     },
     Phrase {
         field: FieldId,
         terms: Vec<(Vec<u8>, u32)>,
         scorer: TermScorer,
+        /// Its cheapest term's `df`: the terms are walked as a conjunction, which leads with its cheapest list.
+        postings: u64,
     },
     Bool {
         must: Vec<Node>,
@@ -77,6 +83,57 @@ pub(super) enum Node {
     All,
     /// No document: an expansion that kept no term.
     Nothing,
+}
+
+impl Node {
+    /// The postings the node's matcher walks at most over the whole collection, as [`Matcher::cost`] bounds a
+    /// built matcher, read from what planning already holds (ROADMAP 15.2.10); `None` where the walk is not
+    /// bounded by postings: `match_all`, and a `bool` with filters (a filter scans a column or selects a bitmap
+    /// per view). A word is its scorer's postings; a phrase its cheapest term's; a conjunction leads with its
+    /// cheapest clause, the `should` clauses beside it being walked at its matches, and so do exclusions; a
+    /// disjunction walks every clause; a `minimum_should_match` makes the `should` clauses one more required clause.
+    fn work(&self) -> Option<u64> {
+        let sum = |nodes: &[Node]| {
+            nodes
+                .iter()
+                .try_fold(0_u64, |total, n| n.work().map(|w| total.saturating_add(w)))
+        };
+        match self {
+            Node::Word { postings, .. } | Node::Phrase { postings, .. } => Some(*postings),
+            Node::Bool {
+                must,
+                should,
+                filter,
+                minimum_should_match,
+                ..
+            } => {
+                if !filter.is_empty() {
+                    return None;
+                }
+                let mut required: Vec<u64> =
+                    must.iter().map(Node::work).collect::<Option<Vec<u64>>>()?;
+                if (*minimum_should_match >= 1 || must.is_empty()) && !should.is_empty() {
+                    required.push(sum(should)?);
+                }
+                required.into_iter().min()
+            }
+            Node::Scaled(inner, _) => inner.work(),
+            Node::All => None,
+            Node::Nothing => Some(0),
+        }
+    }
+}
+
+impl SearchPlan {
+    /// An upper bound of the postings the plan's matchers walk over the whole collection, from the collection
+    /// statistics it was planned with, or `None` when the query's work is not bounded by postings (a `match_all`,
+    /// a `bool` with filters): what SPEC §7.3's work estimate reads to run a cheap search on the calling thread
+    /// under the shared pool (ROADMAP 15.2.10). It is a count of postings, not of matches: a conjunction counts
+    /// its cheapest clause, a disjunction every clause, an expansion each kept term at the most common one's `df`.
+    #[must_use]
+    pub fn estimated_work(&self) -> Option<u64> {
+        self.root.work()
+    }
 }
 
 type BoxedMatcher<'a> = Box<dyn Matcher + 'a>;
@@ -500,9 +557,11 @@ fn plan<S: StatisticsProvider + ?Sized>(
         )
     };
     Ok(match query {
+        // The `df`s below were read by the scorers too; a second read is a cache lookup (`stage/plan` times it).
         Query::Term(q) => Node::Word {
             scorer: TermScorer::for_term(q, schema, stats)?,
             terms: vec![(q.field, q.term.as_bytes().to_vec(), is_text(q.field))],
+            postings: stats.df(q.field, q.term.as_bytes())?,
         },
         Query::Combined(q) => Node::Word {
             scorer: TermScorer::for_combined(q, schema, stats)?,
@@ -511,11 +570,22 @@ fn plan<S: StatisticsProvider + ?Sized>(
                 .iter()
                 .map(|c| (c.field, c.term.as_bytes().to_vec(), true))
                 .collect(),
+            postings: q.fields.iter().try_fold(0_u64, |sum, c| {
+                stats
+                    .df(c.field, c.term.as_bytes())
+                    .map(|df| sum.saturating_add(df))
+            })?,
         },
         Query::Phrase(q) => {
             phrase_runs(q, schema)?;
+            let dfs = q
+                .terms
+                .iter()
+                .map(|t| stats.df(q.field, t.term.as_bytes()))
+                .collect::<Result<Vec<u64>, ReadError>>()?;
             Node::Phrase {
                 scorer: TermScorer::for_phrase(q, schema, stats)?,
+                postings: dfs.into_iter().min().unwrap_or(0),
                 field: q.field,
                 // Positions are relative to the first term, which need not be at 0.
                 terms: q
@@ -607,10 +677,12 @@ fn proximity_pairs(
             Node::Word {
                 terms: a,
                 scorer: sa,
+                ..
             },
             Node::Word {
                 terms: b,
                 scorer: sb,
+                ..
             },
         ] = w
         else {
@@ -766,6 +838,7 @@ fn plan_expansion<S: StatisticsProvider + ?Sized>(
         let word = Node::Word {
             scorer: TermScorer::new(&[params], blended, p.stats)?,
             terms: vec![(field.id(), term.clone(), text)],
+            postings: blended,
         };
         let weight = score.weight(expansion, &term);
         // 1.0 is exact when the weight formula gives it (an exact fuzzy term, every prefix). Multiplying by it
@@ -804,7 +877,7 @@ fn build<'a, V: SearchView>(
     ctx: Build<'_>,
 ) -> Result<BoxedMatcher<'a>, ReadError> {
     Ok(match node {
-        Node::Word { terms, scorer } => match word_matcher(terms, scorer, view, pruning)? {
+        Node::Word { terms, scorer, .. } => match word_matcher(terms, scorer, view, pruning)? {
             Some(m) => Box::new(m),
             None => Box::new(Empty),
         },
@@ -812,6 +885,7 @@ fn build<'a, V: SearchView>(
             field,
             terms,
             scorer,
+            ..
         } => match phrase_matcher(*field, terms, scorer, view)? {
             Some(m) => Box::new(m),
             None => Box::new(Empty),
@@ -1199,4 +1273,172 @@ fn phrase_runs(q: &PhraseQuery, schema: &CollectionSchema) -> Result<(), QueryEr
         });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::*;
+    use crate::query::{
+        BoolQuery, BoostQuery, CombinedQuery, FilterValue, PhraseQuery, PhraseTerm, TermQuery,
+        WeightedTerm,
+    };
+    use crate::schema::{KeywordOptions, SchemaBuilder, TextOptions};
+    use crate::stats::FieldTotals;
+
+    /// Fixed statistics: `a` in 10 documents of `body` and 5 of `title`, `b` in 100 of `body`, `c` in 1 000.
+    struct Stats {
+        df: HashMap<(FieldId, Vec<u8>), u64>,
+    }
+
+    impl StatisticsProvider for Stats {
+        fn doc_count(&self) -> u64 {
+            10_000
+        }
+
+        fn field(&self, _: FieldId) -> FieldTotals {
+            FieldTotals {
+                docs_with_field: 10_000,
+                sum_field_len: 100_000,
+            }
+        }
+
+        fn df(&self, field: FieldId, term: &[u8]) -> Result<u64, ReadError> {
+            Ok(self.df.get(&(field, term.to_vec())).copied().unwrap_or(0))
+        }
+    }
+
+    fn fixture() -> (CollectionSchema, Stats, FieldId, FieldId, FieldId) {
+        let schema = SchemaBuilder::new("c")
+            .field(
+                "body",
+                FieldKind::Text(TextOptions::default().positions(true)),
+            )
+            .field("title", FieldKind::Text(TextOptions::default()))
+            .field("tag", FieldKind::Keyword(KeywordOptions::default()))
+            .build()
+            .unwrap();
+        let id = |name: &str| schema.field(name).unwrap().id();
+        let (body, title, tag) = (id("body"), id("title"), id("tag"));
+        let df = HashMap::from([
+            ((body, b"a".to_vec()), 10),
+            ((title, b"a".to_vec()), 5),
+            ((body, b"b".to_vec()), 100),
+            ((body, b"c".to_vec()), 1_000),
+        ]);
+        (schema, Stats { df }, body, title, tag)
+    }
+
+    fn term(field: FieldId, term: &str) -> Query {
+        Query::Term(TermQuery {
+            field,
+            term: term.to_owned(),
+        })
+    }
+
+    fn work(query: &Query, schema: &CollectionSchema, stats: &Stats) -> Option<u64> {
+        SearchPlan::new(query, schema, stats)
+            .unwrap()
+            .estimated_work()
+    }
+
+    /// SPEC §7.3's work estimate (ROADMAP 15.2.10): a term's `df`, a combined's fields summed, a phrase's and a
+    /// conjunction's cheapest clause, a disjunction's clauses summed, `should` beside `must` walked at `must`'s
+    /// matches unless a `minimum_should_match` requires it, a boost its query's.
+    #[test]
+    fn the_estimated_work_counts_the_postings_the_matchers_walk() {
+        let (schema, stats, body, title, _) = fixture();
+        assert_eq!(work(&term(body, "a"), &schema, &stats), Some(10));
+        assert_eq!(work(&term(body, "zz"), &schema, &stats), Some(0));
+        let combined = Query::Combined(CombinedQuery {
+            fields: vec![
+                WeightedTerm {
+                    field: body,
+                    term: "a".into(),
+                    weight: 1.0,
+                },
+                WeightedTerm {
+                    field: title,
+                    term: "a".into(),
+                    weight: 1.0,
+                },
+            ],
+        });
+        assert_eq!(work(&combined, &schema, &stats), Some(15));
+        let phrase = Query::Phrase(PhraseQuery {
+            field: body,
+            terms: vec![
+                PhraseTerm {
+                    term: "c".into(),
+                    position: 0,
+                },
+                PhraseTerm {
+                    term: "b".into(),
+                    position: 1,
+                },
+            ],
+        });
+        assert_eq!(work(&phrase, &schema, &stats), Some(100));
+        let conjunction = Query::Bool(BoolQuery {
+            must: vec![term(body, "c"), term(body, "a")],
+            ..BoolQuery::default()
+        });
+        assert_eq!(work(&conjunction, &schema, &stats), Some(10));
+        let disjunction = Query::Bool(BoolQuery {
+            should: vec![term(body, "c"), term(body, "a")],
+            ..BoolQuery::default()
+        });
+        assert_eq!(work(&disjunction, &schema, &stats), Some(1_010));
+        let optional = Query::Bool(BoolQuery {
+            must: vec![term(body, "b")],
+            should: vec![term(body, "c")],
+            ..BoolQuery::default()
+        });
+        assert_eq!(work(&optional, &schema, &stats), Some(100));
+        let required_should = Query::Bool(BoolQuery {
+            must: vec![term(body, "c")],
+            should: vec![term(body, "a")],
+            minimum_should_match: 1,
+            ..BoolQuery::default()
+        });
+        assert_eq!(work(&required_should, &schema, &stats), Some(10));
+        let excluded = Query::Bool(BoolQuery {
+            must: vec![term(body, "b")],
+            must_not: vec![term(body, "c")],
+            ..BoolQuery::default()
+        });
+        assert_eq!(work(&excluded, &schema, &stats), Some(100));
+        let boosted = Query::Boost(BoostQuery {
+            query: Box::new(term(body, "a")),
+            boost: 2.0,
+        });
+        assert_eq!(work(&boosted, &schema, &stats), Some(10));
+    }
+
+    /// A walk that postings do not bound has no estimate: `match_all`, a `bool` with a filter, exclusions alone.
+    #[test]
+    fn work_not_bounded_by_postings_has_no_estimate() {
+        let (schema, stats, body, _, tag) = fixture();
+        assert_eq!(work(&Query::MatchAll, &schema, &stats), None);
+        let filtered = Query::Bool(BoolQuery {
+            must: vec![term(body, "a")],
+            filter: vec![Filter::Term {
+                field: tag,
+                value: FilterValue::Keyword("x".into()),
+            }],
+            ..BoolQuery::default()
+        });
+        assert_eq!(work(&filtered, &schema, &stats), None);
+        let exclusions_alone = Query::Bool(BoolQuery {
+            must_not: vec![term(body, "a")],
+            ..BoolQuery::default()
+        });
+        assert_eq!(work(&exclusions_alone, &schema, &stats), None);
+        let all_in_a_conjunction = Query::Bool(BoolQuery {
+            must: vec![term(body, "a"), Query::MatchAll],
+            ..BoolQuery::default()
+        });
+        assert_eq!(work(&all_in_a_conjunction, &schema, &stats), None);
+    }
 }
