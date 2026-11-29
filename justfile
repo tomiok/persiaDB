@@ -92,7 +92,6 @@ deny:
 # Everything CI runs, in CI order
 check: lint test repo-checks deny
 
-
 # Comparison datasets: fetch MS MARCO (pass --accept-msmarco-terms after reading datasets/MANIFEST.md), verify,
 # split into the tiers and generate the queries; then check them against the committed pins
 compare-data accept="":
