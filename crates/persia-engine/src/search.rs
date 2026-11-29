@@ -317,11 +317,36 @@ pub trait Matcher {
     fn field_positions(&mut self, _field: FieldId) -> Result<&[u32], ReadError> {
         Ok(&[])
     }
+
+    /// Scores the documents after the current one through its block's end, at most `budget` of them, offering each
+    /// to `offer` with its score in docid order, and moves to the last of them (ROADMAP 15.2.19): the documents
+    /// [`Self::next`] would yield next, with the scores [`Self::score`] would give, in one pass over the decoded
+    /// block. Returns how many; 0 when the block is done, or when the matcher has no block path (the default:
+    /// every matcher but a word over one field), and the caller goes on with [`Self::next`]. A document is offered
+    /// once: never one `next` yielded or will yield.
+    ///
+    /// # Errors
+    /// As [`Self::score`]: a corrupt norm of an offered document fails it, as scoring the document would.
+    fn score_block(
+        &mut self,
+        _budget: usize,
+        _offer: &mut dyn FnMut(u32, f64),
+    ) -> Result<usize, ReadError> {
+        Ok(0)
+    }
 }
 
 impl<M: Matcher + ?Sized> Matcher for Box<M> {
     fn field_positions(&mut self, field: FieldId) -> Result<&[u32], ReadError> {
         (**self).field_positions(field)
+    }
+
+    fn score_block(
+        &mut self,
+        budget: usize,
+        offer: &mut dyn FnMut(u32, f64),
+    ) -> Result<usize, ReadError> {
+        (**self).score_block(budget, offer)
     }
 
     fn cost(&self) -> u64 {
@@ -402,12 +427,20 @@ pub fn collect(matcher: &mut (impl Matcher + ?Sized), k: usize) -> Result<Vec<Hi
     while let Some(docid) = matcher.next()? {
         counters::bump(counters::Counter::DocsScored);
         // The threshold only moves when a hit is kept; most are not, once the heap is warm.
-        if top.push(docid, matcher.score()?)
-            && {
+        if top.push(docid, matcher.score()?) {
+            counters::bump(counters::Counter::HeapKept);
+        }
+        // The rest of the block in one pass, where the matcher has a block path (ROADMAP 15.2.19): `push` decides
+        // each offer as it decides a yielded document's, and the threshold moves after the pass, which changes no
+        // result (a region in force is scored whole either way, SPEC §7.3).
+        while matcher.score_block(usize::MAX, &mut |d, s| {
+            counters::bump(counters::Counter::DocsScored);
+            if top.push(d, s) {
                 counters::bump(counters::Counter::HeapKept);
-                true
             }
-            && let Some(t) = top.threshold()
+        })? > 0
+        {}
+        if let Some(t) = top.threshold()
             && threshold.is_none_or(|old| t > old)
         {
             counters::bump(counters::Counter::ThresholdUpdates);
@@ -498,6 +531,17 @@ impl Ticks {
         self.0 = 0;
         true
     }
+
+    /// Matches that may still be yielded before the next look: what a block path may score at once (ROADMAP
+    /// 15.2.19). The match after them is the one [`Self::due`] reports.
+    pub(crate) fn until_due(&self) -> usize {
+        usize::try_from(WATCH_EVERY.saturating_sub(self.0).saturating_sub(1)).unwrap_or(0)
+    }
+
+    /// Counts `n` matches a block path yielded without a look, at most [`Self::until_due`].
+    pub(crate) fn credit(&mut self, n: usize) {
+        self.0 = self.0.saturating_add(u32::try_from(n).unwrap_or(u32::MAX));
+    }
 }
 
 /// As [`collect`], keeping only the matches `keep` accepts (a cursor's, SPEC §7.4); `keep` sees every match the
@@ -511,6 +555,7 @@ pub(crate) fn collect_where(
     matcher: &mut (impl Matcher + ?Sized),
     k: usize,
     prune: bool,
+    blockwise: bool,
     mut keep: impl FnMut(u32, f64) -> bool,
     watch: &mut impl Watch,
 ) -> Result<Vec<Hit>, ExecError> {
@@ -527,12 +572,36 @@ pub(crate) fn collect_where(
             look(watch, matcher, prune)?;
         }
         let score = matcher.score()?;
-        if keep(docid, score)
-            && top.push(docid, score)
-            && {
-                counters::bump(counters::Counter::HeapKept);
-                true
+        let mut kept = keep(docid, score) && top.push(docid, score);
+        if kept {
+            counters::bump(counters::Counter::HeapKept);
+        }
+        // The rest of the block in one pass where the matcher has a block path and the search prunes by the score
+        // alone (ROADMAP 15.2.19): the same documents, scores and `keep` decisions `next` would give; the looks at
+        // `watch` at the same matches (a pass scores at most the matches left before the next look); the threshold
+        // moved after the pass, which changes no result, as a region in force is scored whole either way (SPEC §7.3).
+        if blockwise && prune {
+            loop {
+                let budget = ticks.until_due();
+                let scored = matcher.score_block(budget, &mut |d, s| {
+                    counters::bump(counters::Counter::DocsScored);
+                    if keep(d, s) && top.push(d, s) {
+                        counters::bump(counters::Counter::HeapKept);
+                        kept = true;
+                    }
+                })?;
+                ticks.credit(scored);
+                if scored < budget {
+                    break;
+                }
+                // The next document is the one a look is due at.
+                if ticks.due() {
+                    look(watch, matcher, prune)?;
+                }
             }
+        }
+        // The threshold only moves when a hit is kept; most are not, once the heap is warm.
+        if kept
             && prune
             && let Some(t) = top.threshold()
             && threshold.is_none_or(|old| t > old)
@@ -632,7 +701,7 @@ mod tests {
     #[test]
     fn a_pruning_collector_hands_its_hits_to_the_merged_threshold() {
         let mut watch = Recorder::default();
-        let hits = collect_where(&mut docs(), 2, true, |_, _| true, &mut watch).unwrap();
+        let hits = collect_where(&mut docs(), 2, true, false, |_, _| true, &mut watch).unwrap();
         assert_eq!(hits.len(), 2);
         assert_eq!(watch.finished, Some(vec![1, 2]));
         assert_eq!(watch.published, [0.0]);
@@ -641,7 +710,7 @@ mod tests {
     #[test]
     fn a_collector_that_does_not_prune_hands_nothing() {
         let mut watch = Recorder::default();
-        collect_where(&mut docs(), 2, false, |_, _| true, &mut watch).unwrap();
+        collect_where(&mut docs(), 2, false, false, |_, _| true, &mut watch).unwrap();
         assert_eq!(watch.finished, None);
         assert_eq!(watch.published, [] as [f64; 0]);
     }

@@ -291,4 +291,52 @@ impl<'a, V: SearchView + 'a> Matcher for WordMatcher<'a, V> {
             raise(&mut self.min, score);
         }
     }
+
+    /// The one-field word's block path (ROADMAP 15.2.19): the rest of the current block, from the postings' decoded
+    /// docids and frequencies, each scored as [`Matcher::score`] scores it (`score_one`, the norm checked against the
+    /// block's `min_norm`). A word's competitive region is its block, so every document of the block is one `next`
+    /// would yield.
+    fn score_block(
+        &mut self,
+        budget: usize,
+        offer: &mut dyn FnMut(u32, f64),
+    ) -> Result<usize, ReadError> {
+        let Some(doc) = self.pos.doc() else {
+            return Ok(0);
+        };
+        if budget == 0 || self.scorer.fields().len() != 1 {
+            return Ok(0);
+        }
+        let [field] = self.fields.as_mut_slice() else {
+            return Ok(0);
+        };
+        if field.slot != 0 || field.postings.doc() != Some(doc) {
+            return Ok(0);
+        }
+        let min_norm = match field.block_norm {
+            Some((last, min)) if doc <= last => Some(min),
+            _ => {
+                field.block_norm = field
+                    .postings
+                    .block_max()
+                    .map(|b| (b.last_docid, b.min_norm));
+                field.block_norm.map(|(_, min)| min)
+            }
+        };
+        let scorer = self.scorer;
+        let Some(rest) = field.postings.block_take(budget)? else {
+            return Ok(0);
+        };
+        let mut last = doc;
+        for (&d, &tf) in rest.docs.iter().zip(rest.freqs) {
+            let norm = match field.norms.as_mut() {
+                Some(norms) => bounded_norm(norms, field.field, d, min_norm)?,
+                None => 0,
+            };
+            offer(d, scorer.score_one(tf, norm));
+            last = d;
+        }
+        self.pos = Pos::At(last);
+        Ok(rest.docs.len())
+    }
 }

@@ -18,7 +18,7 @@ use crate::memtable::MemtableView;
 use crate::schema::FieldId;
 use crate::score::FieldHit;
 use crate::segment::{BlockMax, FieldStats, KeyBlock, Overlap, ReadError, Segment};
-use crate::view::{KeyReader, KeywordReader, PostingsIterator, SearchView, TermEnum};
+use crate::view::{BlockRest, KeyReader, KeywordReader, PostingsIterator, SearchView, TermEnum};
 
 /// How many steps a reader takes between two looks at its interrupts: a posting moved to, a block skipped, a term,
 /// a column key or a document's values read. A look reads a clock; a step costs a few nanoseconds.
@@ -129,6 +129,17 @@ impl<P: PostingsIterator> PostingsIterator for Watched<'_, P> {
 
     fn term_bound(&self) -> FieldHit {
         self.inner.term_bound()
+    }
+
+    /// One step per document taken, as [`Self::next`] would have counted them.
+    fn block_take(&mut self, n: usize) -> Result<Option<BlockRest<'_>>, ReadError> {
+        let taken = self.inner.block_take(n)?;
+        if let Some(rest) = &taken {
+            for _ in 0..rest.docs.len() {
+                self.steps.step()?;
+            }
+        }
+        Ok(taken)
     }
 }
 

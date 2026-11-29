@@ -359,13 +359,15 @@ fn view_top_k<V: SearchView>(
     let steps = Steps::new(exec);
     let view = Interruptible::new(view, &steps);
     let mut matcher = plan.matcher_with(&view, exec.pruning)?;
-    Ok(collect_where(&mut matcher, k, true, |_, _| true, watch)?
-        .into_iter()
-        .map(|h| CollectionHit {
-            location: location(h.docid),
-            score: h.score,
-        })
-        .collect())
+    Ok(
+        collect_where(&mut matcher, k, true, true, |_, _| true, watch)?
+            .into_iter()
+            .map(|h| CollectionHit {
+                location: location(h.docid),
+                score: h.score,
+            })
+            .collect(),
+    )
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {

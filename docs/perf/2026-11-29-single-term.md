@@ -157,3 +157,59 @@ the same table as §3. Mutations: the fast path passing `None` as `min_norm` (th
 relaxation and pruning suites (`db::relaxed::tests::random::the_cascade_ranks_pages_and_prunes_as_one_ranking` and
 seven more in the first batch). Phase 1 leaves 21 of the 31 ns of scoring and the 8–11 ns of the heap, so phase 2
 follows.
+
+### Phase 2: a block scored in one pass
+
+`Matcher::score_block(budget, offer)` (`search.rs`; default: nothing, so every matcher but a one-field word keeps
+the per-document path) and `PostingsIterator::block_take(n)` (`view.rs`; default `None`: the memtable's postings,
+and a segment list with tombstones, which `next` skips document by document) let `WordMatcher` (`search/word.rs`)
+score the rest of the current block from the decoded docids and frequencies (`Postings::block_take`:
+`load_freqs` once per block, `tf ≤ max_tf` checked there as before) with the norm of each document read through the
+norms cursor and checked against the block's `min_norm` (`bounded_norm`, as the per-document path), each score by
+`score_one` (bit for bit the general path's), and offer every document to the collector, where `keep` (the cursor
+filter) and `TopK::push` decide as they decide a yielded document (the block path has no threshold compare of
+its own: `push` decides every offer). A word's competitive region is its block, so the documents scored are
+exactly those `next` would yield. The collector (`collect`, `collect_where`) runs the block path only when
+`blockwise` (the caller's: `prune && !explain`, i.e. the score alone, no facets, no explain; `top_k_with`
+always) and scores at most `Ticks::until_due()` documents per pass, so the looks at the watch (deadline,
+cancellation, shared thresholds) fall on the same matches as today; the interrupt wrapper counts one reader
+step per document taken (`Watched::block_take`), the same count as `next` would. The threshold moves after a pass
+instead of after each kept hit: inside a region in force every document is scored either way (SPEC §7.3), so no
+document is scored or skipped differently; the other views see a raise up to one block later. Deleted documents:
+a list with tombstones takes the per-document path. No on-disk change.
+
+p1 → p2 (criterion means, µs, one run each; `p0` for reference):
+
+| Bench | p0 | p1 | p2 | p1 → p2 |
+|---|---|---|---|---|
+| `search_single_term_split/w3/collect` | 536.8 | 444.1 | **149.6** | **−66.3 %** |
+| `search_single_term_split/w100/collect` | 306.4 | 257.9 | **97.6** | **−62.2 %** |
+| `search_single_term_split/w199/collect` | 16.71 | 16.81 | 16.30 | −3.0 % |
+| `search_single_term_split/w3/next`, `/next_score` (unchanged paths) | 207.9, 470.5 | 200.7, 382.4 | 201.3, 379.3 | +0.3 %, −0.8 % |
+| `search_top10/term` | 480.5 | 394.5 | **116.2** | **−70.6 %** |
+| `search_top10/and`, `or`, `phrase` | 439.3, 1 222.6, 661.2 | 408.2, 1 065.9, 638.7 | 415.2, 1 079.5, 650.2 | +1.7 %, +1.3 %, +1.8 % (within range; below p0) |
+| `search_fixed_cost/term/current/execute` | 494.2 | 452.2 | **208.1** | −54.0 % |
+| `search_fixed_cost/term/global/execute` | 197.0 | 186.0 | 144.9 | −22.1 % |
+| `search_fixed_cost/term_mid/current/execute` | 299.0 | 282.4 | 140.4 | −50.3 % |
+| `search_fixed_cost/term_rare/current/execute` | 32.2 | 31.4 | 31.6 | +0.6 % |
+| `search_fixed_cost/and_rare/current/execute`, `and/current/execute` | 63.2, 496.5 | 62.6, 487.4 | 62.8, 495.3 | +0.3 %, +1.6 % |
+| `search_relaxed/plain`, `l0`, `off`, `l1` (a two-word query: the per-document path) | 447.1, 447.1, 447.0, 907.8 | 435.6, 430.7, 436.4, 865.2 | 444.0, 439.4, 446.0, 894.5 | +1.9 … +3.4 % against p1, −0.7 … −1.7 % against p0 |
+
+Per posting on `w3`, `collect`: 61.4 (p0) → 50.6 (p1) → **16.2 ns** (p2): the scoring and heap layers went from
+38 ns to about 0 beyond the iterate layer's 23 ns, which the block path also halves (no `Pos`/region step per
+document). Counters (`tests/search_counters.rs`, p2): the same documents scored (`w3` 8 364, `w100` 4 600, `w199`
+24), the same blocks decoded and skipped, the same heap offers kept (628, 576, 24); threshold updates 333 → 51 and
+290 → 35 (one per pass instead of one per kept hit), bounds taken 88 → 87. `cargo test -p persia-engine` and
+`cargo test -p persia` green: the differential suite and the pruning proptest see scores bit for bit and the same
+hits. Mutations (phase 2): the block path passing `None` as `min_norm` fails
+`segment::sections::a_norm_below_its_block_min_norm_fails_the_search`; the block path offering without `keep` fails
+the cursor and relaxation suites; the block path's frequencies misaligned by one passes the differential suite (its corpora hold every term once,
+and a dropped last document rarely reaches a top 10) and fails the new `tests/block_path.rs`, which compares the
+block path's `collect` with the per-document walk over 6 blocks of varied frequencies and lengths, docids and
+scores bit for bit; a block path that leaves the block's last document out changes nothing, since `next` yields
+whatever the block path did not take (that composition is why the path is safe to cut short at a look). The block path has no threshold compare to mutate: `TopK::push`
+decides every offer, as the leaf allows.
+
+What the harness would see: the `term` row's engine time per query is dominated by scoring ~4 700 postings over
+6 views; at 16 ns instead of 62 ns per posting that is ~75 µs instead of ~290 µs of scoring per query. The
+`benches/compare` rows are the root session's (ROADMAP 15.2.19's text).

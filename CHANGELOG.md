@@ -554,8 +554,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   a filter.
 
 ### Changed
-- A word over one field scores without the per-field `Option`s and a block lookup per document (ROADMAP 15.2.19,
-  phase 1): scores bit for bit as before, hits unchanged. Measured by `search_single_term_split` and `search_top10`
+- A single-term search scores each decoded postings block in one pass over its docids, frequencies and norm bytes
+  and offers the top-k heap every document of it (ROADMAP 15.2.19): a word over one field also scores without the
+  per-field `Option`s and a block lookup per document. Only when the word is the root of the view's search under
+  the score alone, with no facets, explain or per-candidate filter; the per-document path stays everywhere else.
+  Scores bit for bit as before, hits unchanged, the same documents scored, the interrupt and deadline reads at the
+  same cadence. Measured by `search_single_term_split`, `search_top10` and `search_fixed_cost`
   (`crates/persia-engine/benches/search.rs`).
 - A search on the default shared thread pool runs on the calling thread when its estimated work (the postings its
   query's matchers walk at most, `SearchPlan::estimated_work`) is below an engine threshold (ROADMAP 15.2.10, SPEC
