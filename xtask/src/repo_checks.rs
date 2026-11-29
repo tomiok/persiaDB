@@ -205,6 +205,9 @@ mod tests {
             "fuzz/corpus/frame_scanner/seed1",
             "fuzz/Cargo.lock",
             "Cargo.lock",
+            "benches/compare/Cargo.lock",
+            "benches/compare/datasets/checksums/200k.sha256",
+            "benches/compare/DECISION.md",
             ".claude/settings.json",
         ] {
             assert!(!ignored(path), "{path} must be committable");
@@ -218,6 +221,9 @@ mod tests {
             "fuzz/target/x",
             "fuzz/artifacts/frame_scanner/crash-1",
             "fuzz/corpus-local/reader/abc",
+            "benches/compare/target/release/compare",
+            "benches/compare/data/msmarco/200k/corpus.jsonl",
+            "benches/compare/results/2026-11-29-200k-abc.json",
             "app.persia",
             "app.persia.blobs",
             "crates/persia-format/src/snapshots/header.snap.new",
