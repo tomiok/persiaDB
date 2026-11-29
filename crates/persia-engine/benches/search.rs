@@ -37,7 +37,7 @@ use persia_engine::schema::{
 use persia_engine::search::{FacetRequest, Order, Projection, Pruning, SearchPlan, Sort, SortKey};
 use persia_engine::segment::{Segment, SegmentBuilder, SegmentMeta, SegmentWriter};
 use persia_engine::stats::{SegmentStatistics, StatisticsProvider};
-use persia_engine::view::SegmentView;
+use persia_engine::view::{SearchView, SegmentView};
 use persia_engine::wal::Durability;
 use persia_format::ByteSource;
 use persia_storage::container::sim::SimFile;
@@ -1607,6 +1607,79 @@ fn static_rank(c: &mut Criterion) {
     group.finish();
 }
 
+/// The per-posting cost of a single term (ROADMAP 15.2.18), split on the `search_fixed_cost` collection (13 segments):
+/// per iteration, a block-max WAND matcher is built over each segment (`setup`), then walked with `next` alone
+/// (decode and iterate), with `next` and `score` (adds the frequency, the norm and BM25), and through `collect` with
+/// `k = 10` (adds the heap, the threshold and the pruning). `(leg − setup) / df` is the cost per posting of each layer.
+/// The views are raw segment views: no interrupt wrapper, no shared thresholds (a lower bound of the real path).
+fn single_term_split(c: &mut Criterion) {
+    let (db, [body, ..]) = collection_in(13);
+    let snapshot = db.snapshot();
+    let coll = snapshot.collection("bench").unwrap();
+    let memtable = coll.memtable();
+    let schema = coll.schema();
+    let stats = coll.search_statistics(&memtable);
+    let views: Vec<_> = coll.segment_views().collect();
+    let mut group = c.benchmark_group("search_single_term_split");
+    for word in ["w3", "w100", "w199"] {
+        let query = Query::Term(TermQuery {
+            field: body,
+            term: word.into(),
+        });
+        let df: u64 = views
+            .iter()
+            .map(|v| {
+                v.postings(body, word.as_bytes())
+                    .unwrap()
+                    .map_or(0, |p| u64::from(p.df()))
+            })
+            .sum();
+        println!("df search_single_term_split/{word}: {df}");
+        let plan = SearchPlan::new(&query, schema, &stats).unwrap();
+        let matchers = || -> Vec<_> {
+            views
+                .iter()
+                .map(|v| plan.matcher_with(v, Pruning::BlockMaxWand).unwrap())
+                .collect()
+        };
+        group.bench_function(format!("{word}/setup"), |b| {
+            b.iter(|| black_box(matchers()));
+        });
+        group.bench_function(format!("{word}/next"), |b| {
+            b.iter(|| {
+                let mut n = 0_u64;
+                for mut m in matchers() {
+                    while m.next().unwrap().is_some() {
+                        n += 1;
+                    }
+                }
+                black_box(n)
+            });
+        });
+        group.bench_function(format!("{word}/next_score"), |b| {
+            b.iter(|| {
+                let mut sum = 0.0_f64;
+                for mut m in matchers() {
+                    while m.next().unwrap().is_some() {
+                        sum += m.score().unwrap();
+                    }
+                }
+                black_box(sum)
+            });
+        });
+        group.bench_function(format!("{word}/collect"), |b| {
+            b.iter(|| {
+                let mut kept = 0_usize;
+                for mut m in matchers() {
+                    kept += persia_engine::search::collect(&mut m, 10).unwrap().len();
+                }
+                black_box(kept)
+            });
+        });
+    }
+    group.finish();
+}
+
 criterion_group!(
     benches,
     bench,
@@ -1624,6 +1697,7 @@ criterion_group!(
     relaxed_facets,
     compile,
     fixed_cost,
-    fixed_cost_fit
+    fixed_cost_fit,
+    single_term_split
 );
 criterion_main!(benches);

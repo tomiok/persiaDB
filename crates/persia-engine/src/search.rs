@@ -42,6 +42,8 @@
 mod block_max_wand;
 mod boolean;
 mod check;
+#[doc(hidden)]
+pub mod counters;
 mod expand;
 mod explain;
 mod facet;
@@ -398,11 +400,17 @@ pub fn collect(matcher: &mut (impl Matcher + ?Sized), k: usize) -> Result<Vec<Hi
     let mut top = TopK::new(k);
     let mut threshold = None;
     while let Some(docid) = matcher.next()? {
+        counters::bump(counters::Counter::DocsScored);
         // The threshold only moves when a hit is kept; most are not, once the heap is warm.
         if top.push(docid, matcher.score()?)
+            && {
+                counters::bump(counters::Counter::HeapKept);
+                true
+            }
             && let Some(t) = top.threshold()
             && threshold.is_none_or(|old| t > old)
         {
+            counters::bump(counters::Counter::ThresholdUpdates);
             threshold = Some(t);
             matcher.set_min_competitive(t);
         }
@@ -514,16 +522,22 @@ pub(crate) fn collect_where(
     let mut threshold = None;
     let mut ticks = Ticks::default();
     while let Some(docid) = matcher.next()? {
+        counters::bump(counters::Counter::DocsScored);
         if ticks.due() {
             look(watch, matcher, prune)?;
         }
         let score = matcher.score()?;
         if keep(docid, score)
             && top.push(docid, score)
+            && {
+                counters::bump(counters::Counter::HeapKept);
+                true
+            }
             && prune
             && let Some(t) = top.threshold()
             && threshold.is_none_or(|old| t > old)
         {
+            counters::bump(counters::Counter::ThresholdUpdates);
             threshold = Some(t);
             matcher.set_min_competitive(t);
             watch.publish(t);

@@ -11,6 +11,7 @@ use crate::score::{FieldHit, TermScorer};
 use crate::segment::ReadError;
 use crate::view::{PostingsIterator, SearchView};
 
+use super::counters::{Counter, bump};
 use super::{Matcher, Pos, Pruning, ScoreBound, bounded_norm, raise};
 
 /// One field of the word that the view holds the term in.
@@ -154,6 +155,7 @@ impl<'a, V: SearchView + 'a> WordMatcher<'a, V> {
             if region.score > min {
                 return Ok(Some((target, region.up_to)));
             }
+            bump(Counter::BlocksSkippedByBound);
             // `up_to` is at least `target` (a block from `target` on ends there or later); `max` keeps the walk moving
             // whatever a bound says.
             let Some(after) = region.up_to.max(target).checked_add(1) else {
@@ -243,6 +245,7 @@ impl<'a, V: SearchView + 'a> Matcher for WordMatcher<'a, V> {
     /// The fields' blocks holding their first document at or after `target`: through the first of those blocks to
     /// end, each field's documents in that range are in its block, so its `max_tf` and `min_norm` bound them.
     fn block_bound(&mut self, target: u32) -> Result<Option<ScoreBound>, ReadError> {
+        bump(Counter::BoundsTaken);
         let bound = self.field_blocks(target);
         if bound.is_err() {
             // A field whose postings failed is exhausted: so is the word, rather than scoring without it.

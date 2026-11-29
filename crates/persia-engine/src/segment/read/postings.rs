@@ -13,6 +13,7 @@ use roaring::RoaringBitmap;
 use super::error::{ReadError, SegmentCorruption};
 use super::stream::{Cursor, Stream};
 use super::terms::{Lists, SKIP_ENTRY_LEN, TermInfo};
+use crate::search::counters::{Counter, bump};
 
 /// The deleted documents of one segment (SPEC §8.3): left out of every [`Postings`] they are applied to.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -502,6 +503,7 @@ impl<'s> Postings<'s> {
     }
 
     fn read_entry(&mut self, j: usize) -> Result<SkipEntry, ReadError> {
+        bump(Counter::SkipEntriesRead);
         let skip_off = self
             .info
             .skip
@@ -697,6 +699,7 @@ impl<'s> Postings<'s> {
                 },
             ));
         }
+        bump(Counter::BlocksDecoded);
         self.len = n;
         self.block = Some(k);
         Ok(())
@@ -744,6 +747,7 @@ impl<'s> Postings<'s> {
                     )
                 })?;
         }
+        bump(Counter::FreqBlocksDecoded);
         self.tfs_of = Some(k);
         Ok(())
     }

@@ -28,6 +28,9 @@ tempfile.workspace = true
 [features]
 # Extended property tests: gate them with #[cfg(feature = "slow")]; nightly CI runs them.
 slow = []
+# The search counters of ROADMAP 15.2.18 (`search::counters`) and nothing else: for this crate's benches and the
+# tests that read them. No dependency; the normal build compiles the counting points to nothing.
+test-hooks = []
 
 [lints]
 workspace = true
