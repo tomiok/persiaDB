@@ -130,6 +130,17 @@ impl RelaxOptions {
     /// `min_results` in [`RelaxationConfig::MIN_RESULTS`], a `budget_ms` in [`RelaxationConfig::BUDGET_MS`], custom
     /// `levels` distinct and in cascade order. [`RelaxPlan::new`] checks the same.
     ///
+    /// ```
+    /// use persia_engine::relax::{RelaxError, RelaxOptions};
+    /// use persia_engine::schema::RelaxationConfig;
+    ///
+    /// let options = RelaxOptions { min_results: Some(5), ..RelaxOptions::default() };
+    /// options.validate()?;
+    /// let too_many = RelaxOptions { min_results: Some(RelaxationConfig::MIN_RESULTS.end() + 1), ..RelaxOptions::default() };
+    /// assert!(matches!(too_many.validate(), Err(RelaxError::OutOfRange { .. })));
+    /// # Ok::<(), RelaxError>(())
+    /// ```
+    ///
     /// # Errors
     /// [`RelaxError::OutOfRange`] or [`RelaxError::Levels`] for the first setting that breaks its rule.
     pub fn validate(&self) -> Result<(), RelaxError> {

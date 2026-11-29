@@ -246,10 +246,40 @@ pub fn surface(crates: &Crates) -> Result<Surface> {
         out.push_str(line);
         out.push('\n');
     }
+    items_match_lines(&out, r.items.len())?;
     Ok(Surface {
         text: out,
         items: r.items,
     })
+}
+
+/// The lines of a listing `text` that name an item: every line but an `impl` line and a `pub use` line (a re-export of
+/// a crate outside the rendering, named and not expanded). Those are the items the doctest check reads.
+fn item_lines(text: &str) -> usize {
+    text.lines()
+        .filter(|line| {
+            !(line.starts_with("impl")
+                || line.starts_with("unsafe impl")
+                || line.starts_with("pub use "))
+        })
+        .count()
+}
+
+/// Checks that the `items` recorded for the doctest check (ROADMAP 10.3.1) are as many as the lines of `text` that name
+/// one ([`item_lines`]): an item every `pub` line names is in the check, so an arm of the renderer that lists a kind
+/// of item without recording it cannot pass the check vacuously.
+///
+/// # Errors
+/// The two counts differ.
+pub(super) fn items_match_lines(text: &str, items: usize) -> Result<()> {
+    let lines = item_lines(text);
+    if lines != items {
+        bail!(
+            "the listing has {lines} lines that name an item but {items} items were recorded for the doctest check: a \
+             renderer arm lists an item without recording it (xtask/src/public_api/render.rs)"
+        );
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -278,11 +308,12 @@ fn docs(item: &J) -> String {
 }
 
 /// Whether a function's signature is a getter's under the doctest policy (ADR-0063, ROADMAP 10.3.1): exactly one
-/// parameter, `&self` (a shared borrow of `Self`, with or without a lifetime). `self`, `&mut self` and every method
-/// with another parameter are not getters.
+/// parameter, `&self` (a shared borrow of `Self`, with or without a lifetime), and a return type that is not a
+/// `Result` or a `JobFuture` ([`returns_result_or_future`]). `self`, `&mut self`, every method with another parameter,
+/// and a `&self` method that may fail or returns a future (`Db::commit`, `AsyncDb::refresh`) are not getters.
 fn is_getter(f: &J) -> bool {
     let inputs = f.pointer("/sig/inputs").and_then(J::as_array);
-    match inputs.map(Vec::as_slice) {
+    let shared_self = match inputs.map(Vec::as_slice) {
         Some([input]) => {
             input.get(0).and_then(J::as_str) == Some("self")
                 && input
@@ -294,7 +325,19 @@ fn is_getter(f: &J) -> bool {
                     })
         }
         _ => false,
-    }
+    };
+    shared_self && !returns_result_or_future(f.pointer("/sig/output"))
+}
+
+/// Whether a function's return type `output` is a path whose last segment is `Result` (`persia::Result`,
+/// `core::result::Result`, `io::Result`: a call that does something and may fail) or `JobFuture` (an async call), read
+/// from rustdoc's `resolved_path` as the source wrote it; the outermost type only (`Option<Result<..>>` is not one).
+fn returns_result_or_future(output: Option<&J>) -> bool {
+    output
+        .and_then(|o| o.pointer("/resolved_path/path"))
+        .and_then(J::as_str)
+        .and_then(|path| path.rsplit("::").next())
+        .is_some_and(|last| last == "Result" || last == "JobFuture")
 }
 
 impl<'a> Renderer<'a> {

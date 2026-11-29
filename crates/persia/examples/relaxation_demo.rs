@@ -27,13 +27,20 @@ fn main() -> anyhow::Result<()> {
     );
     anyhow::ensure!(ids(&page) == ["n1", "n2"] || ids(&page) == ["n2", "n1"]);
 
-    // A typo: L0 finds nothing, L4 `fuzzy` corrects "helo" to "hello" and says so.
+    // A typo: L0 finds nothing. L3 `prefix` builds a step too ("helo" is the last term and 2+ characters long,
+    // SPEC §7.6), which finds nothing: no term starts with "helo". L4 `fuzzy` then corrects it to "hello" and says
+    // so; `applied` lists both steps, in the order they were built.
     let page = notes.search(&SearchRequest::new("helo"))?;
     report("helo", &page);
     anyhow::ensure!(
         page.relaxation.level == RelaxLevel::Fuzzy,
         "{:?}",
         page.relaxation
+    );
+    anyhow::ensure!(
+        page.relaxation.applied == ["prefix", "fuzzy"],
+        "{:?}",
+        page.relaxation.applied
     );
     let corrected = page.relaxation.corrected();
     anyhow::ensure!(

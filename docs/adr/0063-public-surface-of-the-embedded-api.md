@@ -538,8 +538,9 @@ the golden files of SPEC §15 lived under the repository root's `tests/fixtures/
 ## Amendment (2026-11-28): every public item has a doctest (ROADMAP 10.3.1)
 
 "Every public item" is the surface `crates/persia/public-api.txt` records (the snapshot amendment above): 510 `pub`
-lines at this writing, 62 types, 221 methods and functions, 87 fields, 128 variants and variant fields, 12
-associated constants, beside 588 `impl` lines. Re-exported items (from `persia-engine`, `persia-blob`,
+lines at this writing, 62 types, 221 methods and functions (71 of them `&self`-only, 56 of those getters under item
+2, so 227 items carry a block of their own), 87 fields, 128 variants and variant fields, 12 associated constants,
+beside 588 `impl` lines. Re-exported items (from `persia-engine`, `persia-blob`,
 `persia-format`, `persia-analysis`) are part of it; their docs live in the defining crate. The policy, mechanical so a
 check can apply it, and the check:
 
@@ -553,10 +554,17 @@ check can apply it, and the check:
    the block is on the item in its defining crate, where `cargo test -p <crate> --doc` runs it.
 2. **Which items carry a block of their own.** A struct, enum, union, trait, type alias, free function, free
    constant, static and macro, and a **method that is not a getter**. A **getter** is a method whose only parameter
-   is `&self` (a shared borrow of `Self`, with or without a lifetime): `Db::path(&self)`, `Collection::schema(&self)`,
-   `BlobRef::size(&self)`. A method taking `self` by value (`ErrorCode::as_str(self)`, `Db::close(self)`), `&mut self`,
-   or any other parameter is not one and carries its own block, however small. The rule reads the signature only:
-   `Db::block_cache_stats(&self) -> Result<..>` is a getter under it, though it reads the database.
+   is `&self` (a shared borrow of `Self`, with or without a lifetime) and whose return type is not a `Result` or a
+   `JobFuture`: `Db::path(&self) -> &Path`, `Collection::durability(&self) -> Durability`, `BlobRef::size(&self) -> u64`.
+   A method taking `self` by value (`ErrorCode::as_str(self)`, `Db::close(self)`), `&mut self`, or any other
+   parameter is not one, and neither is a `&self` method that may fail or starts a job (`Db::commit(&self) ->
+   Result<()>`, `Db::refresh`, `Collection::schema(&self) -> Result<CollectionSchema>`, `Db::block_cache_stats`,
+   `AsyncDb::commit(&self) -> JobFuture<()>`): each carries its own block, however small. The rule reads the
+   signature only, from rustdoc's JSON: the one input, and the return type's `resolved_path` as the source wrote
+   it, whose last segment `Result` (`persia::Result`, `core::result::Result`, `io::Result`) or `JobFuture` makes the
+   method no getter; the outermost type only (`Option<Result<..>>` would be a getter's, none exists), not the
+   rendered text. (The first form of this rule read `&self` alone; the review of the leaf narrowed it, as it made
+   `Db::commit` and `Db::refresh` members their type's block covers.)
 3. **Which items the owner's block covers.** A getter, a field, a variant, a variant's field, an associated constant,
    an associated type and a trait's items are covered by the block of the item they belong to: the type (for a
    variant's field, its variant or its enum), the trait. Their own block, when they have one, counts too. A module
@@ -568,7 +576,10 @@ check can apply it, and the check:
    crate's JSON; it now records each item it lists with its `docs` string, its kind, whether a method is a getter,
    and its owner (`Surface::items`), and the check applies items 1 to 3 to that list. The command fails, with or
    without `--check`, listing each item that lacks a block by its `public-api.txt` path and kind
-   (`persia::Db::close (method)`), before it reports the snapshot. Here and not in a crate's test or a `cargo doc`
+   (`persia::Db::close (method)`, sorted by path), before it reports the snapshot. The list cannot be short of the
+   listing: `surface()` fails unless the items recorded are as many as the listing's lines that name one (every line
+   but an `impl` line and a `pub use` line of a crate outside the rendering), so a renderer arm that lists a kind of
+   item without recording it fails the command rather than passing the check vacuously. Here and not in a crate's test or a `cargo doc`
    line: the items are exactly the ones the snapshot lists (hidden items are not in the JSON, the features are the
    snapshot's), from JSON this command already builds, so the check costs no second rustdoc run and lands where the
    snapshot is gated, CI's `repo-checks` job and `just repo-checks`. A crate's own test could not see the surface
@@ -580,9 +591,10 @@ check can apply it, and the check:
    `Relaxation`, `SearchResponse`), which a doctest reaches through a search since no other crate can build them. An
    entry that names no listed item, or one that is covered without it, is stale and fails the check, so the list
    cannot outlive its reason; each entry also carries a comment, and is recorded here.
-6. **What was added**: 100 doctests, one per item the policy found without one: 90 in `persia-engine` (the schema
-   types and their setters, `Document` and its methods, `Filter`, `FilterValue`, `Durability`, the sort and facet
-   types, `Correction`, `RelaxOptions::disabled` and `from_json`, `Explanation` and its six parts), 7 in `persia`
+6. **What was added**: 102 doctests, one per item the policy found without one: 92 in `persia-engine` (the schema
+   types and their setters, `CollectionSchema::to_json`, `Document` and its methods, `Filter`, `FilterValue`,
+   `Durability`, the sort and facet types, `Correction`, `RelaxOptions::disabled`, `from_json` and `validate`,
+   `Explanation` and its six parts), 7 in `persia`
    (`Blob`, `BlobReader`, `Hit`, `Relaxation`, `SearchResponse`, `PutBlobOptions::expected_size`,
    `ResumeToken::new`), 2 in `persia-format` (`BlobRef`, `BlobId::from_bytes`), 1 in `persia-analysis`
    (`BuiltinAnalyzer`). The `persia-format` ones are value-level (no file, no clock), as `just miri` runs that crate's

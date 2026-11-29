@@ -229,6 +229,17 @@ impl CollectionSchema {
 
     /// The schema as JSON with every option written out, ids and analyzer versions included (ADR-0022).
     ///
+    /// ```
+    /// use persia_engine::schema::{CollectionSchema, FieldKind, SchemaBuilder};
+    ///
+    /// let schema = SchemaBuilder::new("c").field("title", FieldKind::Stored).build()?;
+    /// let json: serde_json::Value = serde_json::from_str(&schema.to_json()?)?;
+    /// assert_eq!(json["fields"]["title"]["type"], "stored");
+    /// assert_eq!(json["relaxation"]["min_results"], 1); // every option written out, the defaults included
+    /// assert_eq!(CollectionSchema::from_json(&schema.to_json()?)?, schema);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
     /// # Errors
     /// [`SchemaError::Json`] if serialization fails, which a valid schema does not cause.
     pub fn to_json(&self) -> Result<String, SchemaError> {

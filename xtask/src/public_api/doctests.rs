@@ -9,9 +9,11 @@
 //!   `should_panic`; not `ignore`, `no_run`, `compile_fail`, `text` or another language).
 //! - A struct, enum, union, trait, type alias, free function, free constant, static, macro and a **method that is not a
 //!   getter** carry one of their own ([`Kind::needs_own_block`]).
-//! - A **getter** is a method whose only parameter is `&self`. It, a field, a variant, a variant's field, an
-//!   associated constant or type, and a trait's items, are covered by the block of the item they belong to (the
-//!   type, the trait; a variant's field by its variant or its enum): their doctest is the owner's.
+//! - A **getter** is a method whose only parameter is `&self` and whose return type is not a `Result` or a
+//!   `JobFuture` (a `&self` call that may fail, or starts a job, does something: `Db::commit`, `AsyncDb::refresh`).
+//!   It, a field, a variant, a variant's field, an associated constant or type, and a trait's items, are covered by
+//!   the block of the item they belong to (the type, the trait; a variant's field by its variant or its enum): their
+//!   doctest is the owner's.
 //! - A module is a namespace: the items in it are checked, the module itself needs no block.
 //! - `impl Trait for Type` lines name no item and need no block: the type's covers them.
 //! - [`EXEMPT`] lists the items that cannot carry a runnable block, each with its reason; an entry that names no
@@ -65,7 +67,8 @@ pub enum Kind {
     Static,
     /// `pub macro`.
     Macro,
-    /// A method of an inherent impl: `getter` when its only parameter is `&self`.
+    /// A method of an inherent impl: `getter` when its only parameter is `&self` and it returns no `Result` or
+    /// `JobFuture`.
     Method {
         /// Whether the method is a getter under the policy.
         getter: bool,
@@ -140,7 +143,8 @@ pub fn has_doctest(docs: &str) -> bool {
 }
 
 /// The items of `items` the policy requires to carry a runnable block, or to be covered by their owner's, and that
-/// are neither, each as `path (kind)`, in the listing's order; `exempt` are the paths passed without one.
+/// are neither, each as `path (kind)`, sorted by path (the order the listing has them in); `exempt` are the paths
+/// passed without one.
 ///
 /// # Errors
 /// A stale exemption: an entry of `exempt` that names no item of `items`, or one that is covered without it.
@@ -172,7 +176,7 @@ pub fn missing(items: &[Item], exempt: &[(&str, &str)]) -> Result<Vec<String>> {
             needed_exemptions.insert(&item.path);
             continue;
         }
-        out.push(format!("{} ({})", item.path, item.kind.word()));
+        out.push((item.path.as_str(), item.kind.word()));
     }
     for (path, _) in exempt {
         if !needed_exemptions.contains(path) {
@@ -187,7 +191,11 @@ pub fn missing(items: &[Item], exempt: &[(&str, &str)]) -> Result<Vec<String>> {
             );
         }
     }
-    Ok(out)
+    out.sort_unstable();
+    Ok(out
+        .into_iter()
+        .map(|(path, kind)| format!("{path} ({kind})"))
+        .collect())
 }
 
 /// Whether an owner of `path` has a block: the owner, or an owner of it (a variant's field through its variant to the
@@ -348,12 +356,12 @@ mod tests {
         assert_eq!(
             missing(&items, &[]).unwrap(),
             [
-                "fix::Foo (struct)",
-                "fix::Foo::x (field)",
-                "fix::Foo::len (getter)",
                 "fix::E (enum)",
                 "fix::E::B (variant)",
                 "fix::E::B::x (variant field)",
+                "fix::Foo (struct)",
+                "fix::Foo::len (getter)",
+                "fix::Foo::x (field)",
             ]
         );
     }
