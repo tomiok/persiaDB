@@ -30,12 +30,18 @@ test:
     cargo test --workspace
     # The guide doctests with persia's public features only; see the test job in .github/workflows/ci.yml
     cargo test -p persia-docs
+    # The examples, each a whole program that asserts what it shows (ROADMAP 10.3.2); CI's test job runs the same
+    cargo run -p persia --example quickstart
+    cargo run -p persia --example products_search
+    cargo run -p persia --example blobs
+    cargo run -p persia --example relaxation_demo
 
 # Extended property tests (what nightly CI runs)
 test-slow:
     PROPTEST_CASES=10000 cargo test --workspace --features slow --release
 
 # Dependency direction/allowlist, script tests, PROGRESS.md and fixture freshness, `just miri` filters, the public-API snapshot
+# and every public item's doctest (ROADMAP 10.3.1)
 repo-checks:
     cargo xtask check-deps
     cargo xtask progress --check
@@ -57,7 +63,8 @@ repo-checks:
 # pack's codecs, `pack::layout`, run). Native runs cover all of those.
 # CI runs this recipe.
 
-# Regenerate crates/persia/public-api.txt, the public API of `persia` (ROADMAP 10.1.12; rustdoc JSON, needs the dated nightly)
+# Regenerate crates/persia/public-api.txt, the public API of `persia` (ROADMAP 10.1.12; rustdoc JSON, needs the dated nightly);
+# also fails when a listed item lacks a doctest (ROADMAP 10.3.1, ADR-0063)
 public-api:
     cargo xtask public-api
 

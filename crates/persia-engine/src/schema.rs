@@ -61,11 +61,34 @@ pub const MAX_SYNONYM_BYTES: usize = 1 << 20;
 pub const MAX_SCHEMA_JSON_LEN: usize = 4 << 20;
 
 /// The number segments use for a field (SPEC §6.2.1). Ids of a schema are exactly `0..field_count`.
+///
+/// ```
+/// use persia_engine::schema::{FieldKind, SchemaBuilder};
+///
+/// let schema = SchemaBuilder::new("c")
+///     .field("year", FieldKind::I64 { stored: true })
+///     .field("brand", FieldKind::Stored)
+///     .build()?;
+/// // Ids follow the names' byte order: `brand` before `year`.
+/// let (brand, year) = (schema.field("brand").ok_or("no field")?.id(), schema.field("year").ok_or("no field")?.id());
+/// assert_eq!((brand.get(), year.get()), (0, 1));
+/// assert!(brand < year);
+/// assert_eq!(year.to_string(), "1");
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FieldId(u32);
 
 impl FieldId {
     /// The id as a number.
+    ///
+    /// ```
+    /// use persia_engine::schema::{FieldKind, SchemaBuilder};
+    ///
+    /// let schema = SchemaBuilder::new("c").field("title", FieldKind::Stored).build()?;
+    /// assert_eq!(schema.field("title").map(|f| f.id().get()), Some(0));
+    /// # Ok::<(), persia_engine::schema::SchemaError>(())
+    /// ```
     pub const fn get(self) -> u32 {
         self.0
     }
@@ -84,6 +107,16 @@ impl fmt::Display for FieldId {
 }
 
 /// One field of a [`CollectionSchema`].
+///
+/// ```
+/// use persia_engine::schema::{FieldKind, FieldType, SchemaBuilder, TextOptions};
+///
+/// let schema = SchemaBuilder::new("c").field("title", FieldKind::Text(TextOptions::default().boost(2.0))).build()?;
+/// let title = schema.field("title").ok_or("no field")?;
+/// assert_eq!((title.id().get(), title.name(), title.field_type()), (0, "title", FieldType::Text));
+/// assert_eq!(title.kind(), &FieldKind::Text(TextOptions::default().boost(2.0)));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug, Clone, PartialEq)]
 pub struct Field {
     id: FieldId,
@@ -113,7 +146,19 @@ impl Field {
     }
 }
 
-/// A validated collection schema (SPEC §6.2).
+/// A validated collection schema (SPEC §6.2): built by [`SchemaBuilder::build`] or parsed from its JSON definition
+/// ([`Self::from_json`]), with the same result.
+///
+/// ```
+/// use persia_engine::schema::{CollectionSchema, FieldKind, FieldType, SchemaBuilder};
+///
+/// let built = SchemaBuilder::new("events").field("at", FieldKind::Datetime { stored: true }).build()?;
+/// let parsed = CollectionSchema::from_json(r#"{"name": "events", "fields": {"at": {"type": "datetime"}}}"#)?;
+/// assert_eq!(built, parsed);
+/// assert_eq!((built.name(), built.fields().len(), built.strict()), ("events", 1, true));
+/// assert_eq!(built.field("at").map(|f| f.field_type()), Some(FieldType::Datetime));
+/// # Ok::<(), persia_engine::schema::SchemaError>(())
+/// ```
 #[derive(Debug, Clone, PartialEq)]
 pub struct CollectionSchema {
     name: String,
@@ -132,6 +177,16 @@ impl CollectionSchema {
     /// The entry point for untrusted input: it rejects text over [`MAX_SCHEMA_JSON_LEN`] before parsing. The serde
     /// `Deserialize` impl is for trusted, already-bounded sources: it cannot see the input size, and a
     /// `serde_json::Value` has already merged duplicate keys.
+    ///
+    /// ```
+    /// use persia_engine::schema::{CollectionSchema, SchemaError};
+    ///
+    /// let schema = CollectionSchema::from_json(r#"{"name": "notes", "fields": {"body": {"type": "text"}}}"#)?;
+    /// assert_eq!(schema.name(), "notes");
+    /// let unknown = CollectionSchema::from_json(r#"{"name": "notes", "fields": {}, "colour": "red"}"#);
+    /// assert!(matches!(unknown, Err(SchemaError::Json(_))));
+    /// # Ok::<(), SchemaError>(())
+    /// ```
     ///
     /// # Errors
     /// [`SchemaError::Json`] for malformed or non-conforming JSON, another variant for a rule of SPEC §6.2.1–§6.2.3.
@@ -174,6 +229,17 @@ impl CollectionSchema {
 
     /// The schema as JSON with every option written out, ids and analyzer versions included (ADR-0022).
     ///
+    /// ```
+    /// use persia_engine::schema::{CollectionSchema, FieldKind, SchemaBuilder};
+    ///
+    /// let schema = SchemaBuilder::new("c").field("title", FieldKind::Stored).build()?;
+    /// let json: serde_json::Value = serde_json::from_str(&schema.to_json()?)?;
+    /// assert_eq!(json["fields"]["title"]["type"], "stored");
+    /// assert_eq!(json["relaxation"]["min_results"], 1); // every option written out, the defaults included
+    /// assert_eq!(CollectionSchema::from_json(&schema.to_json()?)?, schema);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
     /// # Errors
     /// [`SchemaError::Json`] if serialization fails, which a valid schema does not cause.
     pub fn to_json(&self) -> Result<String, SchemaError> {
@@ -191,11 +257,29 @@ impl CollectionSchema {
     }
 
     /// The field named `name`.
+    ///
+    /// ```
+    /// use persia_engine::schema::{FieldKind, SchemaBuilder};
+    ///
+    /// let schema = SchemaBuilder::new("c").field("price", FieldKind::F64 { stored: true }).build()?;
+    /// assert_eq!(schema.field("price").map(|f| f.name()), Some("price"));
+    /// assert!(schema.field("cost").is_none());
+    /// # Ok::<(), persia_engine::schema::SchemaError>(())
+    /// ```
     pub fn field(&self, name: &str) -> Option<&Field> {
         self.by_name.get(name).and_then(|id| self.field_by_id(*id))
     }
 
     /// The field with id `id`.
+    ///
+    /// ```
+    /// use persia_engine::schema::{FieldKind, SchemaBuilder};
+    ///
+    /// let schema = SchemaBuilder::new("c").field("price", FieldKind::F64 { stored: true }).build()?;
+    /// let price = schema.field("price").ok_or("no field")?;
+    /// assert_eq!(schema.field_by_id(price.id()), Some(price));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn field_by_id(&self, id: FieldId) -> Option<&Field> {
         self.fields.get(usize::try_from(id.get()).ok()?)
     }
@@ -271,6 +355,22 @@ struct Parts {
 }
 
 /// Builds a [`CollectionSchema`] in code; field ids are assigned from the names (SPEC §6.2.1).
+///
+/// ```
+/// use persia_engine::schema::{FieldKind, KeywordOptions, RelaxationConfig, SchemaBuilder, TextOptions};
+///
+/// let schema = SchemaBuilder::new("products")
+///     .field("title", FieldKind::Text(TextOptions::default().positions(true)))
+///     .field("brand", FieldKind::Keyword(KeywordOptions::default().facet(true)))
+///     .field("price", FieldKind::F64 { stored: true })
+///     .relaxation(RelaxationConfig::default().min_results(3))
+///     .synonyms(vec![vec!["sneaker".into(), "trainer".into()]])
+///     .strict(false)
+///     .build()?;
+/// assert_eq!(schema.fields().len(), 3);
+/// assert_eq!((schema.relaxation().min_results, schema.synonyms().len(), schema.strict()), (3, 1, false));
+/// # Ok::<(), persia_engine::schema::SchemaError>(())
+/// ```
 #[derive(Debug, Clone)]
 pub struct SchemaBuilder {
     parts: Parts,
@@ -279,6 +379,15 @@ pub struct SchemaBuilder {
 
 impl SchemaBuilder {
     /// A builder for collection `name` with no fields and default settings.
+    ///
+    /// ```
+    /// use persia_engine::schema::{RankingConfig, RelaxationConfig, SchemaBuilder};
+    ///
+    /// let schema = SchemaBuilder::new("notes").build()?;
+    /// assert_eq!((schema.name(), schema.fields().len(), schema.strict()), ("notes", 0, true));
+    /// assert_eq!((schema.ranking(), schema.relaxation()), (&RankingConfig::default(), &RelaxationConfig::default()));
+    /// # Ok::<(), persia_engine::schema::SchemaError>(())
+    /// ```
     pub fn new(name: impl Into<String>) -> Self {
         Self {
             parts: Parts {
@@ -293,6 +402,20 @@ impl SchemaBuilder {
     }
 
     /// Adds a field.
+    ///
+    /// ```
+    /// use persia_engine::schema::{FieldKind, SchemaBuilder, SchemaError};
+    ///
+    /// let schema = SchemaBuilder::new("c").field("stock", FieldKind::I64 { stored: false }).build()?;
+    /// assert!(schema.field("stock").is_some());
+    /// // Two fields of one name do not build.
+    /// let twice = SchemaBuilder::new("c")
+    ///     .field("stock", FieldKind::I64 { stored: false })
+    ///     .field("stock", FieldKind::Stored)
+    ///     .build();
+    /// assert!(matches!(twice, Err(SchemaError::DuplicateField { .. })));
+    /// # Ok::<(), SchemaError>(())
+    /// ```
     #[must_use]
     pub fn field(mut self, name: impl Into<String>, kind: FieldKind) -> Self {
         self.fields.push((name.into(), kind));
@@ -300,6 +423,18 @@ impl SchemaBuilder {
     }
 
     /// Sets the ranking settings.
+    ///
+    /// ```
+    /// use persia_engine::schema::{FieldKind, RankingConfig, SchemaBuilder, StaticRank};
+    ///
+    /// let ranking = RankingConfig::default().static_rank(Some(StaticRank::new("sales").weight(0.5)));
+    /// let schema = SchemaBuilder::new("c")
+    ///     .field("sales", FieldKind::I64 { stored: true })
+    ///     .ranking(ranking.clone())
+    ///     .build()?;
+    /// assert_eq!(schema.ranking(), &ranking);
+    /// # Ok::<(), persia_engine::schema::SchemaError>(())
+    /// ```
     #[must_use]
     pub fn ranking(mut self, ranking: RankingConfig) -> Self {
         self.parts.ranking = ranking;
@@ -307,6 +442,15 @@ impl SchemaBuilder {
     }
 
     /// Sets the default relaxation settings.
+    ///
+    /// ```
+    /// use persia_engine::schema::{RelaxationConfig, SchemaBuilder};
+    ///
+    /// let exact_only = RelaxationConfig::default().enabled(false);
+    /// let schema = SchemaBuilder::new("c").relaxation(exact_only.clone()).build()?;
+    /// assert_eq!(schema.relaxation(), &exact_only);
+    /// # Ok::<(), persia_engine::schema::SchemaError>(())
+    /// ```
     #[must_use]
     pub fn relaxation(mut self, relaxation: RelaxationConfig) -> Self {
         self.parts.relaxation = relaxation;
@@ -314,6 +458,15 @@ impl SchemaBuilder {
     }
 
     /// Sets the synonym groups.
+    ///
+    /// ```
+    /// use persia_engine::schema::SchemaBuilder;
+    ///
+    /// let groups = vec![vec!["sofa".to_owned(), "couch".to_owned()]];
+    /// let schema = SchemaBuilder::new("c").synonyms(groups.clone()).build()?;
+    /// assert_eq!(schema.synonyms(), groups);
+    /// # Ok::<(), persia_engine::schema::SchemaError>(())
+    /// ```
     #[must_use]
     pub fn synonyms(mut self, synonyms: Vec<Vec<String>>) -> Self {
         self.parts.synonyms = synonyms;
@@ -321,6 +474,14 @@ impl SchemaBuilder {
     }
 
     /// Sets whether unknown document fields are rejected (default `true`, SPEC §6.4).
+    ///
+    /// ```
+    /// use persia_engine::schema::SchemaBuilder;
+    ///
+    /// assert!(SchemaBuilder::new("c").build()?.strict());
+    /// assert!(!SchemaBuilder::new("c").strict(false).build()?.strict());
+    /// # Ok::<(), persia_engine::schema::SchemaError>(())
+    /// ```
     #[must_use]
     pub fn strict(mut self, strict: bool) -> Self {
         self.parts.strict = strict;
@@ -328,6 +489,15 @@ impl SchemaBuilder {
     }
 
     /// Validates and builds the schema.
+    ///
+    /// ```
+    /// use persia_engine::schema::{SchemaBuilder, SchemaError};
+    ///
+    /// assert_eq!(SchemaBuilder::new("notes").build()?.name(), "notes");
+    /// // A name that breaks SPEC §6.2.1's rule does not build.
+    /// assert!(matches!(SchemaBuilder::new("Bad Name").build(), Err(SchemaError::CollectionName { .. })));
+    /// # Ok::<(), SchemaError>(())
+    /// ```
     ///
     /// # Errors
     /// The first rule of SPEC §6.2.1–§6.2.3 the definition breaks.

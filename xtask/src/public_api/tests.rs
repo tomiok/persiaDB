@@ -4,8 +4,8 @@
 
 use serde_json::{Value as J, json};
 
-use super::render::FORMAT_VERSION;
-use super::{Crate, Crates, SNAPSHOT, diff, render};
+use super::render::{FORMAT_VERSION, render};
+use super::{Crate, Crates, SNAPSHOT, diff};
 
 /// A crate `fix` with a `#[non_exhaustive]` struct `Foo` (a public and a private field, an inherent impl with a
 /// public and a private method, a `Clone` impl and a blanket impl), a private function, and a re-export of
@@ -522,4 +522,145 @@ fn the_snapshot_is_built_with_the_dated_nightly() {
     let file = std::fs::read_to_string(root.join(".github/nightly-toolchain")).unwrap();
     assert_eq!(nightly, file.trim());
     assert!(nightly.starts_with("nightly-20"), "{nightly}");
+}
+
+/// ROADMAP 10.3.1: the renderer records each listed item with its docs, kind, owner and getter flag, from the
+/// defining crate's JSON for a re-export, and the doctest check reads that list: here `Foo` carries a block, so its
+/// field and its getter pass, while `Bar` (re-exported, no block) and a method with a parameter fail by their paths.
+#[test]
+fn the_surface_records_each_listed_item_with_its_docs_for_the_doctest_check() {
+    use super::doctests::{Item, Kind, check, missing};
+    let mut set = function(
+        "set",
+        true,
+        &json!([["at", {"primitive": "usize"}]]),
+        Some(&json!({"primitive": "usize"})),
+    );
+    set["docs"] = json!("Sets something.");
+    let mut commit = function(
+        "commit",
+        true,
+        &json!([]),
+        Some(&json!({"resolved_path": {"path": "Result", "id": 28, "args": null}})),
+    );
+    commit["docs"] = json!("Commits: `&self` only, but it may fail.");
+    let mut spawn = function(
+        "spawn",
+        true,
+        &json!([]),
+        Some(&json!({"resolved_path": {"path": "JobFuture", "id": 60, "args": null}})),
+    );
+    spawn["docs"] = json!("Starts a job: `&self` only, but returns a future.");
+    let mut clear = function("clear", true, &json!([]), None);
+    clear["docs"] = json!("Clears, `&mut self` only.\n\n```text\nnot code\n```\n");
+    *clear
+        .pointer_mut("/inner/function/sig/inputs/0/1/borrowed_ref/is_mutable")
+        .unwrap() = json!(true);
+    let mut fix = fix(&[(30, set), (31, clear), (32, commit), (33, spawn)]);
+    fix["index"]["1"]["docs"] = json!("A struct.\n\n```\nassert_eq!(1, 1);\n```\n");
+    fix["index"]["2"]["docs"] = json!("A field, documented in prose only.");
+    let crates = Crates::new(
+        Crate::parse(&fix.to_string()).unwrap(),
+        vec![Crate::parse(&other().to_string()).unwrap()],
+    )
+    .unwrap();
+    let surface = super::surface(&crates).unwrap();
+    assert_eq!(surface.text, rendered(&fix));
+    let item = |path: &str| -> &Item {
+        surface
+            .items
+            .iter()
+            .find(|i| i.path == path)
+            .unwrap_or_else(|| panic!("{path} is not recorded"))
+    };
+    assert_eq!(
+        (item("fix::Foo").kind, item("fix::Foo").owner.as_deref()),
+        (Kind::Struct, None)
+    );
+    assert!(item("fix::Foo").docs.starts_with("A struct."));
+    assert_eq!(
+        (
+            item("fix::Foo::x").kind,
+            item("fix::Foo::x").owner.as_deref()
+        ),
+        (Kind::Field, Some("fix::Foo"))
+    );
+    // `new(&self) -> Self` is a getter by signature; `set(&self, at)`, `clear(&mut self)`, and the `&self`-only
+    // `commit(&self) -> Result` and `spawn(&self) -> JobFuture` are not.
+    assert_eq!(item("fix::Foo::new").kind, Kind::Method { getter: true });
+    assert_eq!(
+        item("fix::Foo::commit").kind,
+        Kind::Method { getter: false }
+    );
+    assert_eq!(item("fix::Foo::spawn").kind, Kind::Method { getter: false });
+    assert_eq!(item("fix::Foo::set").kind, Kind::Method { getter: false });
+    assert_eq!(item("fix::Foo::clear").kind, Kind::Method { getter: false });
+    // The re-export is recorded under the path a user writes, with the defining crate's docs (none here).
+    assert_eq!(
+        (item("fix::Bar").kind, item("fix::Bar").docs.as_str()),
+        (Kind::Struct, "")
+    );
+    assert_eq!(
+        (
+            item("fix::Bar::get").kind,
+            item("fix::Bar::get").owner.as_deref()
+        ),
+        (Kind::Method { getter: true }, Some("fix::Bar"))
+    );
+    // Private items and impl lines are not recorded.
+    assert!(
+        surface
+            .items
+            .iter()
+            .all(|i| i.path != "fix::Foo::private" && i.path != "fix::helper")
+    );
+    assert_eq!(surface.items.len(), 10, "{:?}", surface.items);
+
+    assert_eq!(
+        missing(&surface.items, &[]).unwrap(),
+        [
+            "fix::Bar (struct)",
+            "fix::Bar::get (getter)",
+            "fix::Foo::clear (method)",
+            "fix::Foo::commit (method)",
+            "fix::Foo::set (method)",
+            "fix::Foo::spawn (method)",
+        ]
+    );
+    let err = check(&surface.items).unwrap_err().to_string();
+    assert!(
+        err.contains("6 public item(s) lack a doctest") && err.contains("fix::Bar (struct)"),
+        "{err}"
+    );
+}
+
+/// ROADMAP 10.3.1 (review): the items recorded for the doctest check are as many as the listing's lines that name
+/// one, `impl` and `pub use` lines left out, so a renderer arm that lists without recording fails the rendering
+/// rather than passing the check vacuously.
+#[test]
+fn the_recorded_items_are_as_many_as_the_listing_lines_that_name_one() {
+    use super::render::items_match_lines;
+    let mut fix = fix(&[]);
+    // A re-export of a crate outside the rendering: a `pub use` line, which names no item of the surface.
+    fix["index"]["50"] = json!({"id": 50, "name": null, "visibility": "public", "attrs": [],
+        "inner": {"use": {"source": "std::vec::Vec", "name": "Vec", "id": null, "is_glob": false}}});
+    fix["index"]["0"]["inner"]["module"]["items"] = json!([1, 6, 7, 50]);
+    let crates = Crates::new(
+        Crate::parse(&fix.to_string()).unwrap(),
+        vec![Crate::parse(&other().to_string()).unwrap()],
+    )
+    .unwrap();
+    let surface = super::surface(&crates).unwrap();
+    assert!(surface.text.contains("pub use fix::Vec = std::vec::Vec\n"));
+    assert!(
+        surface
+            .text
+            .contains("impl core::clone::Clone for fix::Foo\n")
+    );
+    assert_eq!(surface.items.len(), 6, "{:?}", surface.items);
+    assert!(items_match_lines(&surface.text, surface.items.len()).is_ok());
+    let err = items_match_lines(&surface.text, surface.items.len() + 1)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("6 lines") && err.contains("7 items"), "{err}");
 }

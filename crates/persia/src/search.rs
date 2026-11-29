@@ -411,7 +411,26 @@ fn query_limits() -> QueryLimits {
     QueryLimits::default()
 }
 
-/// The page a search returns (SPEC §7.5).
+/// The page a search returns (SPEC §7.5): its hits, the facet counts, what the relaxation cascade did, and whether
+/// the query was cut to fit the limits. [`Self::to_json`] writes it in the response JSON form of SPEC §7.5.2.
+///
+/// ```
+/// use persia::{RelaxLevel, SearchRequest};
+///
+/// # if cfg!(miri) { return Ok(()); } // real files: Miri's isolation has no filesystem
+/// # let dir = tempfile::tempdir()?;
+/// # let db = persia::Db::open(dir.path().join("app.persia"))?;
+/// let notes = db.create_collection_json(r#"{"name": "notes", "fields": {"body": {"type": "text"}}}"#)?;
+/// notes.put_json(r#"{"id": "n1", "body": "hello world"}"#)?;
+/// notes.put_json(r#"{"id": "n2", "body": "hello again"}"#)?;
+/// let page = notes.search(&SearchRequest::new("hello").limit(1))?;
+/// assert_eq!((page.hits.len(), page.facets.len(), page.query_truncated), (1, 0, false));
+/// assert_eq!(page.relaxation.level, RelaxLevel::Exact); // L0 had a hit
+/// assert!(page.next_cursor().is_some()); // a second page follows
+/// let json: serde_json::Value = serde_json::from_str(&page.to_json()?)?;
+/// assert_eq!(json["hits"].as_array().map(Vec::len), Some(1));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct SearchResponse {
@@ -464,7 +483,25 @@ impl SearchResponse {
     }
 }
 
-/// One hit of a [`SearchResponse`].
+/// One hit of a [`SearchResponse`]: the document as stored, its score, the relaxation level that matched it, its
+/// explanation when asked for, and the cursor token of the page after it.
+///
+/// ```
+/// use persia::{RelaxLevel, SearchRequest};
+///
+/// # if cfg!(miri) { return Ok(()); } // real files: Miri's isolation has no filesystem
+/// # let dir = tempfile::tempdir()?;
+/// # let db = persia::Db::open(dir.path().join("app.persia"))?;
+/// let notes = db.create_collection_json(r#"{"name": "notes", "fields": {"body": {"type": "text"}}}"#)?;
+/// notes.put_json(r#"{"id": "n1", "body": "hello world"}"#)?;
+/// let page = notes.search(&SearchRequest::new("hello").explain(true))?;
+/// let hit = &page.hits[0];
+/// assert_eq!((hit.document.id(), hit.level), ("n1", RelaxLevel::Exact));
+/// assert!(hit.score > 0.0);
+/// assert_eq!(hit.explanation.as_ref().map(|e| e.score()), Some(hit.score));
+/// assert_eq!(page.next_cursor(), Some(hit.cursor.as_str()));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct Hit {
@@ -575,7 +612,28 @@ struct RelaxedStep {
     rank_score: f64,
 }
 
-/// What the relaxation cascade did for a response (SPEC §7.6).
+/// What the relaxation cascade did for a response (SPEC §7.6): the level it reached, what each step applied, the
+/// text as read and as searched, and whether the budget cut it short.
+///
+/// ```
+/// use persia::{RelaxLevel, SearchRequest};
+///
+/// # if cfg!(miri) { return Ok(()); } // real files: Miri's isolation has no filesystem
+/// # let dir = tempfile::tempdir()?;
+/// # let db = persia::Db::open(dir.path().join("app.persia"))?;
+/// let notes = db.create_collection_json(r#"{"name": "notes", "fields": {"body": {"type": "text"}}}"#)?;
+/// notes.put_json(r#"{"id": "n1", "body": "hello world"}"#)?;
+/// // No document holds "zebra": L0 finds nothing, L2 drops the term.
+/// let relaxation = notes.search(&SearchRequest::new("hello zebra"))?.relaxation;
+/// assert_eq!((relaxation.level, relaxation.truncated), (RelaxLevel::DropTerms, false));
+/// assert_eq!(relaxation.applied, ["drop_terms:75%"]); // 1 of the 2 terms
+/// assert_eq!(relaxation.original.as_deref(), Some("hello zebra"));
+/// assert_eq!(relaxation.effective.as_deref(), Some("hello"));
+/// // L0 had the hit: nothing applied.
+/// let exact = notes.search(&SearchRequest::new("hello"))?.relaxation;
+/// assert_eq!((exact.level, exact.applied.is_empty()), (RelaxLevel::Exact, true));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Relaxation {

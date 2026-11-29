@@ -68,6 +68,16 @@ pub use options::{RelaxError, RelaxOptions, RelaxSettings};
 pub(crate) use synonyms::Expansion;
 
 /// A level of the relaxation cascade (SPEC §7.6), ordered as the cascade runs them: L0 first.
+///
+/// ```
+/// use persia_engine::relax::RelaxLevel;
+/// use persia_engine::schema::Level;
+///
+/// assert!(RelaxLevel::Exact < RelaxLevel::Fuzzy && RelaxLevel::Fuzzy < RelaxLevel::Fallback);
+/// // A collection's `levels` setting names the levels between L0 and L5.
+/// assert_eq!(RelaxLevel::from(Level::DropTerms), RelaxLevel::DropTerms);
+/// assert_eq!(RelaxLevel::Fallback.to_string(), "fallback");
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum RelaxLevel {
@@ -90,6 +100,12 @@ pub enum RelaxLevel {
 
 impl RelaxLevel {
     /// The level's name in responses (SPEC §7.6).
+    ///
+    /// ```
+    /// use persia_engine::relax::RelaxLevel;
+    ///
+    /// assert_eq!((RelaxLevel::Exact.name(), RelaxLevel::DropTerms.name()), ("exact", "drop_terms"));
+    /// ```
     pub const fn name(self) -> &'static str {
         match self {
             Self::Exact => "exact",
@@ -154,7 +170,18 @@ pub enum FallbackOrder {
 }
 
 impl FallbackOrder {
-    /// The order L5 ranks by in a collection ranked by `ranking`.
+    /// The order L5 ranks by in a collection ranked by `ranking`: by its static rank when it has one of a weight above
+    /// 0, by recency otherwise.
+    ///
+    /// ```
+    /// use persia_engine::relax::FallbackOrder;
+    /// use persia_engine::schema::{RankingConfig, StaticRank};
+    ///
+    /// let weightless = RankingConfig::default().static_rank(Some(StaticRank::new("sales").weight(0.0)));
+    /// assert_eq!(FallbackOrder::of(&weightless), FallbackOrder::Recency);
+    /// let weighted = RankingConfig::default().static_rank(Some(StaticRank::new("sales")));
+    /// assert_eq!(FallbackOrder::of(&weighted), FallbackOrder::StaticRank);
+    /// ```
     pub fn of(ranking: &RankingConfig) -> Self {
         match &ranking.static_rank {
             Some(rank) if rank.weight > 0.0 => Self::StaticRank,
@@ -163,6 +190,13 @@ impl FallbackOrder {
     }
 
     /// Its name in responses: `"static_rank"` or `"recency"`.
+    ///
+    /// ```
+    /// use persia_engine::relax::FallbackOrder;
+    ///
+    /// assert_eq!((FallbackOrder::StaticRank.name(), FallbackOrder::Recency.name()), ("static_rank", "recency"));
+    /// assert_eq!(FallbackOrder::Recency.to_string(), "recency");
+    /// ```
     pub const fn name(self) -> &'static str {
         match self {
             Self::StaticRank => "static_rank",
@@ -290,6 +324,34 @@ pub(crate) struct Step {
 
 /// A word the fuzzy level replaced (SPEC §7.6 `"corrected"`, ROADMAP 8.2.4.3): a word no document holds, and the term
 /// of highest collection `df` within its distance, which the response searched instead.
+///
+/// ```
+/// use persia_engine::db::{Database, DatabaseOptions};
+/// use persia_engine::document::{Document, Value};
+/// use persia_engine::relax::{RelaxLevel, RelaxOptions};
+/// use persia_engine::schema::{FieldKind, Level, Levels, SchemaBuilder, TextOptions};
+/// use persia_engine::search::request::{QueryRequest, QueryResults, RunOptions};
+/// use persia_engine::wal::Durability;
+/// use persia_storage::container::sim::SimFile;
+///
+/// let schema = SchemaBuilder::new("shoes").field("title", FieldKind::Text(TextOptions::default())).build()?;
+/// let title = schema.field("title").ok_or("no field")?.id();
+/// let mut db = Database::create_on(SimFile::new(), [7; 16], DatabaseOptions::default())?;
+/// db.create_collection(schema)?;
+/// db.put("shoes", &Document::new("a").with(title, Value::String("red sandals".into())), Durability::Fsync)?;
+/// let snapshot = db.snapshot();
+/// let shoes = snapshot.collection("shoes").ok_or("no collection")?;
+///
+/// // Only the fuzzy level: a typo in "sandals" is corrected rather than dropped.
+/// let fuzzy = RelaxOptions { levels: Some(Levels::Custom(vec![Level::Fuzzy])), ..RelaxOptions::default() };
+/// let response = QueryRequest::new("red snadals").with_relax(fuzzy).run(shoes, &RunOptions::default())?;
+/// let QueryResults::Relaxed(found) = &response.results else { return Err("not relaxed".into()) };
+/// assert_eq!(found.relaxation.level, RelaxLevel::Fuzzy);
+/// let correction = &found.relaxation.corrected[0];
+/// assert_eq!((correction.original.as_str(), correction.corrected.as_str()), ("snadals", "sandals"));
+/// assert_eq!(found.relaxation.effective.as_deref(), Some("red sandals"));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Correction {

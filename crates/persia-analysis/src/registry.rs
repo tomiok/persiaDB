@@ -11,7 +11,17 @@ use crate::{
     WhitespaceTokenizer,
 };
 
-/// A built-in analyzer version (SPEC §6.3.3).
+/// A built-in analyzer version (SPEC §6.3.3): one entry of [`BUILTIN_ANALYZERS`].
+///
+/// ```
+/// use persia_analysis::{BUILTIN_ANALYZERS, BuiltinAnalyzer, DEFAULT_ANALYZER};
+///
+/// let standard = BuiltinAnalyzer { name: DEFAULT_ANALYZER, version: 1 };
+/// assert!(BUILTIN_ANALYZERS.contains(&standard));
+/// assert!(BUILTIN_ANALYZERS.iter().any(|a| a.name == "en"));
+/// // Listed ascending by name, then version.
+/// assert!(BUILTIN_ANALYZERS.windows(2).all(|pair| pair[0] < pair[1]));
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BuiltinAnalyzer {
     /// The analyzer's name, as a schema names it.

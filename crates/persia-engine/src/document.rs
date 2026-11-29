@@ -68,6 +68,14 @@ pub const MAX_DOCUMENT_JSON_LEN: usize = 16 << 20;
 pub const MAX_DOCUMENT_LEN: usize = 16 << 20;
 
 /// A field's value (SPEC §6.4.1).
+///
+/// ```
+/// use persia_engine::document::Value;
+///
+/// assert_eq!(Value::I64(3).kind(), "an i64");
+/// assert_eq!(Value::Strings(vec!["a".into(), "b".into()]).kind(), "a list of strings");
+/// assert_eq!(Value::Json(serde_json::json!({"any": [1, 2]})).kind(), "a JSON value");
+/// ```
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     /// One string: `text` or `keyword`.
@@ -125,6 +133,25 @@ pub enum FieldSet {
 ///
 /// A `Document` holds values of any shape; [`Document::validate`] checks them against a schema, and
 /// [`Document::encode`] validates before encoding.
+///
+/// ```
+/// use persia_engine::document::{Document, Value};
+/// use persia_engine::schema::{FieldKind, SchemaBuilder, TextOptions};
+///
+/// let schema = SchemaBuilder::new("products")
+///     .field("title", FieldKind::Text(TextOptions::default()))
+///     .field("price", FieldKind::F64 { stored: true })
+///     .build()?;
+/// let (title, price) = (schema.field("title").ok_or("no field")?.id(), schema.field("price").ok_or("no field")?.id());
+/// let doc = Document::new("p1")
+///     .with(title, Value::String("red shoes".into()))
+///     .with(price, Value::F64(79.5));
+/// assert_eq!((doc.id(), doc.fields().count(), doc.blob_ref()), ("p1", 2, None));
+/// assert_eq!(doc.get(price), Some(&Value::F64(79.5)));
+/// doc.validate(&schema)?;
+/// assert_eq!(Document::from_json(&doc.to_json(&schema)?, &schema)?, doc);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug, Clone, PartialEq)]
 pub struct Document {
     id: String,
@@ -135,6 +162,15 @@ pub struct Document {
 
 impl Document {
     /// A document with id `id` and no fields.
+    ///
+    /// ```
+    /// use persia_engine::document::Document;
+    ///
+    /// let doc = Document::new("p1");
+    /// assert_eq!(doc.id(), "p1");
+    /// assert_eq!(doc.fields().count(), 0);
+    /// assert!(doc.extra().is_empty() && doc.blob_ref().is_none());
+    /// ```
     pub fn new(id: impl Into<String>) -> Self {
         Self {
             id: id.into(),
@@ -155,16 +191,54 @@ impl Document {
     }
 
     /// Sets or clears the blob reference.
+    ///
+    /// ```
+    /// use std::collections::BTreeMap;
+    /// use persia_engine::document::Document;
+    /// use persia_format::{BlobId, BlobRef};
+    ///
+    /// let blob = BlobRef::new(BlobId::from_bytes([1; 32]), 3, "text/plain", 1 << 20, BTreeMap::new())?;
+    /// let mut doc = Document::new("a");
+    /// doc.set_blob_ref(Some(blob.clone()));
+    /// assert_eq!(doc.blob_ref(), Some(&blob));
+    /// doc.set_blob_ref(None);
+    /// assert_eq!(doc.blob_ref(), None);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn set_blob_ref(&mut self, blob_ref: Option<BlobRef>) {
         self.blob_ref = blob_ref;
     }
 
     /// Sets field `field` to `value` (`-0.0` becomes `0.0`) and returns the previous value.
+    ///
+    /// ```
+    /// use persia_engine::document::{Document, Value};
+    /// use persia_engine::schema::{FieldKind, SchemaBuilder};
+    ///
+    /// let schema = SchemaBuilder::new("c").field("price", FieldKind::F64 { stored: true }).build()?;
+    /// let price = schema.field("price").ok_or("no field")?.id();
+    /// let mut doc = Document::new("a");
+    /// assert_eq!(doc.insert(price, Value::F64(-0.0)), None);
+    /// assert!(matches!(doc.get(price), Some(Value::F64(v)) if v.is_sign_positive()));
+    /// assert_eq!(doc.insert(price, Value::F64(2.5)), Some(Value::F64(0.0)));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn insert(&mut self, field: FieldId, value: Value) -> Option<Value> {
         self.fields.insert(field, value.canonical())
     }
 
     /// [`Self::insert`] for building a document in one expression.
+    ///
+    /// ```
+    /// use persia_engine::document::{Document, Value};
+    /// use persia_engine::schema::{FieldKind, SchemaBuilder};
+    ///
+    /// let schema = SchemaBuilder::new("c").field("stock", FieldKind::I64 { stored: true }).build()?;
+    /// let stock = schema.field("stock").ok_or("no field")?.id();
+    /// let doc = Document::new("a").with(stock, Value::I64(1)).with(stock, Value::I64(2)); // the later value wins
+    /// assert_eq!(doc.get(stock), Some(&Value::I64(2)));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn with(mut self, field: FieldId, value: Value) -> Self {
         self.insert(field, value);
@@ -172,11 +246,38 @@ impl Document {
     }
 
     /// Removes field `field` and returns its value.
+    ///
+    /// ```
+    /// use persia_engine::document::{Document, Value};
+    /// use persia_engine::schema::{FieldKind, SchemaBuilder};
+    ///
+    /// let schema = SchemaBuilder::new("c").field("stock", FieldKind::I64 { stored: true }).build()?;
+    /// let stock = schema.field("stock").ok_or("no field")?.id();
+    /// let mut doc = Document::new("a").with(stock, Value::I64(1));
+    /// assert_eq!(doc.remove(stock), Some(Value::I64(1)));
+    /// assert_eq!((doc.remove(stock), doc.get(stock)), (None, None));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn remove(&mut self, field: FieldId) -> Option<Value> {
         self.fields.remove(&field)
     }
 
     /// The value of field `field`.
+    ///
+    /// ```
+    /// use persia_engine::document::{Document, Value};
+    /// use persia_engine::schema::{FieldKind, SchemaBuilder};
+    ///
+    /// let schema = SchemaBuilder::new("c")
+    ///     .field("stock", FieldKind::I64 { stored: true })
+    ///     .field("title", FieldKind::Stored)
+    ///     .build()?;
+    /// let (stock, title) = (schema.field("stock").ok_or("no field")?.id(), schema.field("title").ok_or("no field")?.id());
+    /// let doc = Document::new("a").with(stock, Value::I64(4));
+    /// assert_eq!(doc.get(stock), Some(&Value::I64(4)));
+    /// assert_eq!(doc.get(title), None);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn get(&self, field: FieldId) -> Option<&Value> {
         self.fields.get(&field)
     }
@@ -188,6 +289,21 @@ impl Document {
 
     /// Sets the extra field `name` (a field outside the schema, kept as `stored` by a non-strict collection) and
     /// returns the previous value.
+    ///
+    /// ```
+    /// use persia_engine::document::{Document, DocumentError};
+    /// use persia_engine::schema::SchemaBuilder;
+    ///
+    /// let mut doc = Document::new("a");
+    /// assert_eq!(doc.insert_extra("colour", serde_json::json!("red")), None);
+    /// assert_eq!(doc.insert_extra("colour", serde_json::json!("blue")), Some(serde_json::json!("red")));
+    /// assert_eq!(doc.extra().get("colour"), Some(&serde_json::json!("blue")));
+    /// // A strict collection refuses it; a non-strict one keeps it.
+    /// let strict = SchemaBuilder::new("c").build()?;
+    /// assert!(matches!(doc.validate(&strict), Err(DocumentError::UnknownField { .. })));
+    /// doc.validate(&SchemaBuilder::new("c").strict(false).build()?)?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn insert_extra(
         &mut self,
         name: impl Into<String>,
@@ -202,6 +318,24 @@ impl Document {
     }
 
     /// Keeps the fields `field` accepts and the extra fields `extra` accepts, by name; drops the others.
+    ///
+    /// ```
+    /// use persia_engine::document::{Document, Value};
+    /// use persia_engine::schema::{FieldKind, SchemaBuilder};
+    ///
+    /// let schema = SchemaBuilder::new("c")
+    ///     .field("price", FieldKind::I64 { stored: true })
+    ///     .field("stock", FieldKind::I64 { stored: false })
+    ///     .build()?;
+    /// let (price, stock) = (schema.field("price").ok_or("no field")?.id(), schema.field("stock").ok_or("no field")?.id());
+    /// let mut doc = Document::new("a").with(price, Value::I64(10)).with(stock, Value::I64(3));
+    /// doc.insert_extra("note", serde_json::json!("x"));
+    /// // Keep what the schema stores, and no extra field.
+    /// doc.retain(|id| schema.field_by_id(id).is_some_and(|f| f.kind().stored()), |_| false);
+    /// assert_eq!(doc.fields().map(|(id, _)| id).collect::<Vec<_>>(), [price]);
+    /// assert!(doc.extra().is_empty());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn retain(
         &mut self,
         mut field: impl FnMut(FieldId) -> bool,
@@ -212,6 +346,19 @@ impl Document {
     }
 
     /// Checks the document against `schema` (SPEC §6.4.1).
+    ///
+    /// ```
+    /// use persia_engine::document::{Document, DocumentError, Value};
+    /// use persia_engine::schema::{FieldKind, SchemaBuilder};
+    ///
+    /// let schema = SchemaBuilder::new("c").field("price", FieldKind::I64 { stored: true }).build()?;
+    /// let price = schema.field("price").ok_or("no field")?.id();
+    /// Document::new("a").with(price, Value::I64(10)).validate(&schema)?;
+    /// let text = Document::new("a").with(price, Value::String("ten".into()));
+    /// assert!(matches!(text.validate(&schema), Err(DocumentError::WrongType { .. })));
+    /// assert!(matches!(Document::new("").validate(&schema), Err(DocumentError::IdLen { .. })));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     ///
     /// # Errors
     /// The first rule the document breaks.
@@ -276,6 +423,19 @@ impl Document {
 
     /// Parses a JSON document for `schema` and validates it (SPEC §6.4.1).
     ///
+    /// ```
+    /// use persia_engine::document::{Document, DocumentError, Value};
+    /// use persia_engine::schema::{FieldKind, SchemaBuilder};
+    ///
+    /// let schema = SchemaBuilder::new("c").field("at", FieldKind::Datetime { stored: true }).build()?;
+    /// let at = schema.field("at").ok_or("no field")?.id();
+    /// let doc = Document::from_json(r#"{"id": "e1", "at": "2026-01-01T00:00:00Z"}"#, &schema)?;
+    /// assert_eq!((doc.id(), doc.get(at)), ("e1", Some(&Value::Datetime(1_767_225_600_000_000))));
+    /// let no_id = Document::from_json(r#"{"at": "2026-01-01T00:00:00Z"}"#, &schema);
+    /// assert!(matches!(no_id, Err(DocumentError::Json(_))));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
     /// # Errors
     /// [`DocumentError::Json`] for malformed JSON, duplicate keys or a missing id, another variant for a value
     /// rule.
@@ -285,6 +445,17 @@ impl Document {
 
     /// The document as JSON (SPEC §6.4.1, "Output"): `serde_json`'s text of its [`DocumentJson`], the one writer of a
     /// document's JSON form.
+    ///
+    /// ```
+    /// use persia_engine::document::{Document, Value};
+    /// use persia_engine::schema::{FieldKind, SchemaBuilder};
+    ///
+    /// let schema = SchemaBuilder::new("c").field("stock", FieldKind::I64 { stored: true }).build()?;
+    /// let stock = schema.field("stock").ok_or("no field")?.id();
+    /// let json = Document::new("a").with(stock, Value::I64(3)).to_json(&schema)?;
+    /// assert_eq!(serde_json::from_str::<serde_json::Value>(&json)?, serde_json::json!({"id": "a", "stock": 3}));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     ///
     /// # Errors
     /// [`DocumentError::UnknownFieldId`] if a field is not in `schema`, [`DocumentError::WrongType`] if a value

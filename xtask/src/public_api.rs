@@ -14,7 +14,15 @@
 //! rustdoc runs with `-D warnings` (ROADMAP 10.1.49): a rustdoc warning in `persia` or one of [`SOURCES`] fails the
 //! command, with or without `--check`. This build is the one CI runs rustdoc on those crates in, so it is the gate
 //! for their docs; the other workspace crates' docs are built by nothing in CI.
+//!
+//! Every listed item has a doctest (ROADMAP 10.3.1; ADR-0063's amendment of 2026-11-28): with or without `--check`,
+//! the command also reads each listed item's docs from the same JSON ([`doctests`]) and fails, naming each item by its
+//! `public-api.txt` path, when one the policy requires to carry a fenced Rust block rustdoc runs has none, and when an
+//! exemption of [`doctests::EXEMPT`] is stale. Here, not in a crate's test: the items are exactly the ones the
+//! snapshot lists, from JSON this command already builds, so the check costs no second rustdoc run and lands in CI's
+//! `repo-checks` job (and `just repo-checks`) with the snapshot.
 
+pub mod doctests;
 mod render;
 
 use std::path::{Path, PathBuf};
@@ -22,7 +30,7 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
-pub use render::{Crate, Crates, render};
+pub use render::{Crate, Crates, surface};
 
 /// The committed snapshot, relative to the repository root.
 pub const SNAPSHOT: &str = "crates/persia/public-api.txt";
@@ -43,7 +51,17 @@ const HEADER: &str = "# The public API of `persia` with the feature `async` (ROA
 
 pub fn run(root: &Path, args: &[String]) -> Result<bool> {
     let check = check_mode(args)?;
-    let rendered = format!("{HEADER}{}", render(&build(root)?)?);
+    let surface = surface(&build(root)?)?;
+    // Every listed item has a doctest (ROADMAP 10.3.1), in both modes: the items are the ones the snapshot lists,
+    // read from the same JSON. Reported before the snapshot, and the command fails on either.
+    let documented = match doctests::check(&surface.items) {
+        Ok(()) => true,
+        Err(report) => {
+            eprintln!("{report}");
+            false
+        }
+    };
+    let rendered = format!("{HEADER}{}", surface.text);
     let path = root.join(SNAPSHOT);
     if check {
         let committed = std::fs::read_to_string(&path)
@@ -51,7 +69,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<bool> {
         match diff(&committed, &rendered) {
             None => {
                 println!("{SNAPSHOT} is up to date");
-                Ok(true)
+                Ok(documented)
             }
             Some(report) => {
                 eprintln!(
@@ -63,7 +81,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<bool> {
     } else {
         std::fs::write(&path, rendered).with_context(|| format!("writing {}", path.display()))?;
         println!("wrote {SNAPSHOT}");
-        Ok(true)
+        Ok(documented)
     }
 }
 

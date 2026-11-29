@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod check_deps;
+mod fences;
 mod fixtures;
 mod github_setup;
 mod miri_filters;
@@ -23,7 +24,8 @@ commands:
   progress     regenerate PROGRESS.md from ROADMAP.md [--record [--date YYYY-MM-DD] | --check]
   fixtures     write the current format version's golden fixtures in crates/persia-format/tests/fixtures/format/ [--check]
   miri-filters check that `just miri`'s test filters and --skips match the tests they name
-  public-api   write crates/persia/public-api.txt, persia's public API from rustdoc JSON (dated nightly) [--check]
+  public-api   write crates/persia/public-api.txt, persia's public API from rustdoc JSON (dated nightly), and check
+               that every listed item has a doctest [--check]
   github-setup create/update GitHub labels and milestones [--repo OWNER/NAME] [--apply]";
 
 fn main() -> ExitCode {

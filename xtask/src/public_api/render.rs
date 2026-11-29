@@ -14,6 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{Context, Result, bail};
 use serde_json::Value as J;
 
+use super::doctests::{Item, Kind};
+
 /// The rustdoc JSON format this renderer reads: the one of the dated nightly in `.github/nightly-toolchain`.
 pub const FORMAT_VERSION: u64 = 61;
 
@@ -198,15 +200,34 @@ struct At<'a> {
     id: J,
 }
 
-/// The lines of `crates`' root surface, sorted, one per line with a final newline.
+/// A crate's public surface: its listing, and each listed item with its docs.
+pub struct Surface {
+    /// The lines of the listing, sorted, one per line with a final newline.
+    pub text: String,
+    /// Every item a `pub` line of [`Self::text`] names (not the `impl` lines), with its docs as rustdoc's JSON has
+    /// them, for the doctest coverage check (`doctests.rs`, ROADMAP 10.3.1). In the order the items were reached.
+    pub items: Vec<Item>,
+}
+
+/// The lines of `crates`' root surface, sorted, one per line with a final newline (the tests' view of a rendering).
 ///
 /// # Errors
 /// JSON whose shape this renderer does not know.
+#[cfg(test)]
 pub fn render(crates: &Crates) -> Result<String> {
+    Ok(surface(crates)?.text)
+}
+
+/// `crates`' root surface: the lines [`render`] writes, and the items they name with their docs.
+///
+/// # Errors
+/// JSON whose shape this renderer does not know.
+pub fn surface(crates: &Crates) -> Result<Surface> {
     let mut r = Renderer {
         crates,
         names: BTreeMap::new(),
         lines: BTreeSet::new(),
+        items: Vec::new(),
         stated_used: BTreeSet::new(),
     };
     let root = crates.by_name.get(&crates.root).context("no root crate")?;
@@ -225,7 +246,40 @@ pub fn render(crates: &Crates) -> Result<String> {
         out.push_str(line);
         out.push('\n');
     }
-    Ok(out)
+    items_match_lines(&out, r.items.len())?;
+    Ok(Surface {
+        text: out,
+        items: r.items,
+    })
+}
+
+/// The lines of a listing `text` that name an item: every line but an `impl` line and a `pub use` line (a re-export of
+/// a crate outside the rendering, named and not expanded). Those are the items the doctest check reads.
+fn item_lines(text: &str) -> usize {
+    text.lines()
+        .filter(|line| {
+            !(line.starts_with("impl")
+                || line.starts_with("unsafe impl")
+                || line.starts_with("pub use "))
+        })
+        .count()
+}
+
+/// Checks that the `items` recorded for the doctest check (ROADMAP 10.3.1) are as many as the lines of `text` that name
+/// one ([`item_lines`]): an item every `pub` line names is in the check, so an arm of the renderer that lists a kind
+/// of item without recording it cannot pass the check vacuously.
+///
+/// # Errors
+/// The two counts differ.
+pub(super) fn items_match_lines(text: &str, items: usize) -> Result<()> {
+    let lines = item_lines(text);
+    if lines != items {
+        bail!(
+            "the listing has {lines} lines that name an item but {items} items were recorded for the doctest check: a \
+             renderer arm lists an item without recording it (xtask/src/public_api/render.rs)"
+        );
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -239,11 +293,66 @@ struct Renderer<'a> {
     /// Canonical path → the path a user writes.
     names: BTreeMap<String, String>,
     lines: BTreeSet<String>,
+    /// The items the lines name, with their docs ([`Surface::items`]).
+    items: Vec<Item>,
     /// The `(type, trait)` of each [`STATED_AUTO_TRAIT_BOUNDS`] entry a rendered impl used.
     stated_used: BTreeSet<(String, String)>,
 }
 
+/// The docs of a rustdoc JSON item: its `docs` string, empty when `null`.
+fn docs(item: &J) -> String {
+    item.get("docs")
+        .and_then(J::as_str)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// Whether a function's signature is a getter's under the doctest policy (ADR-0063, ROADMAP 10.3.1): exactly one
+/// parameter, `&self` (a shared borrow of `Self`, with or without a lifetime), and a return type that is not a
+/// `Result` or a `JobFuture` ([`returns_result_or_future`]). `self`, `&mut self`, every method with another parameter,
+/// and a `&self` method that may fail or returns a future (`Db::commit`, `AsyncDb::refresh`) are not getters.
+fn is_getter(f: &J) -> bool {
+    let inputs = f.pointer("/sig/inputs").and_then(J::as_array);
+    let shared_self = match inputs.map(Vec::as_slice) {
+        Some([input]) => {
+            input.get(0).and_then(J::as_str) == Some("self")
+                && input
+                    .get(1)
+                    .and_then(|t| t.get("borrowed_ref"))
+                    .is_some_and(|r| {
+                        r.get("is_mutable").and_then(J::as_bool) == Some(false)
+                            && r.pointer("/type/generic").and_then(J::as_str) == Some("Self")
+                    })
+        }
+        _ => false,
+    };
+    shared_self && !returns_result_or_future(f.pointer("/sig/output"))
+}
+
+/// Whether a function's return type `output` is a path whose last segment is `Result` (`persia::Result`,
+/// `core::result::Result`, `io::Result`: a call that does something and may fail) or `JobFuture` (an async call), read
+/// from rustdoc's `resolved_path` as the source wrote it; the outermost type only (`Option<Result<..>>` is not one).
+fn returns_result_or_future(output: Option<&J>) -> bool {
+    output
+        .and_then(|o| o.pointer("/resolved_path/path"))
+        .and_then(J::as_str)
+        .and_then(|path| path.rsplit("::").next())
+        .is_some_and(|last| last == "Result" || last == "JobFuture")
+}
+
 impl<'a> Renderer<'a> {
+    /// Records `item`, listed at `path`, for the doctest check (in the lines pass only, as the lines are).
+    fn record(&mut self, pass: Pass, item: &J, path: &str, kind: Kind, owner: Option<&str>) {
+        if pass == Pass::Lines {
+            self.items.push(Item {
+                path: path.to_owned(),
+                kind,
+                owner: owner.map(str::to_owned),
+                docs: docs(item),
+            });
+        }
+    }
+
     fn krate(&self, name: &str) -> Result<&'a Crate> {
         self.crates
             .by_name
@@ -351,10 +460,12 @@ impl<'a> Renderer<'a> {
         match kind.as_str() {
             "module" => {
                 self.line(pass, format!("pub mod {path}"));
+                self.record(pass, item, path, Kind::Module, None);
                 self.module(at, path, pass)?;
             }
             "struct" => {
                 let generics = self.generics(at.krate, body.get("generics"))?;
+                self.record(pass, item, path, Kind::Struct, None);
                 let kind = body.get("kind").context("a struct without kind")?;
                 if let Some(fields) = kind.get("tuple").and_then(J::as_array) {
                     let mut types = Vec::new();
@@ -388,6 +499,7 @@ impl<'a> Renderer<'a> {
             "enum" => {
                 let generics = self.generics(at.krate, body.get("generics"))?;
                 self.line(pass, format!("{attrs}pub enum {path}{generics}"));
+                self.record(pass, item, path, Kind::Enum, None);
                 for variant in body
                     .get("variants")
                     .and_then(J::as_array)
@@ -400,14 +512,17 @@ impl<'a> Renderer<'a> {
             }
             "union" => {
                 self.line(pass, format!("{attrs}pub union {path}"));
+                self.record(pass, item, path, Kind::Union, None);
                 self.impls(at, body, path, pass)?;
             }
             "function" => {
                 let sig = self.function(at.krate, body, path)?;
                 self.line(pass, sig);
+                self.record(pass, item, path, Kind::Function, None);
             }
             "trait" => {
                 self.line(pass, format!("{attrs}pub trait {path}"));
+                self.record(pass, item, path, Kind::Trait, None);
                 for id in body
                     .get("items")
                     .and_then(J::as_array)
@@ -418,24 +533,30 @@ impl<'a> Renderer<'a> {
                         krate: at.krate,
                         id: id.clone(),
                     };
-                    let line = self.assoc(&child, path, true)?;
+                    let line = self.assoc(&child, path, true, pass)?;
                     self.line(pass, line);
                 }
             }
             "constant" => {
                 let ty = self.ty(at.krate, body.get("type"))?;
                 self.line(pass, format!("pub const {path}: {ty}"));
+                self.record(pass, item, path, Kind::Const, None);
             }
             "static" => {
                 let ty = self.ty(at.krate, body.get("type"))?;
                 self.line(pass, format!("pub static {path}: {ty}"));
+                self.record(pass, item, path, Kind::Static, None);
             }
             "type_alias" => {
                 let generics = self.generics(at.krate, body.get("generics"))?;
                 let ty = self.ty(at.krate, body.get("type"))?;
                 self.line(pass, format!("pub type {path}{generics} = {ty}"));
+                self.record(pass, item, path, Kind::TypeAlias, None);
             }
-            "macro" | "proc_macro" => self.line(pass, format!("pub macro {path}")),
+            "macro" | "proc_macro" => {
+                self.line(pass, format!("pub macro {path}"));
+                self.record(pass, item, path, Kind::Macro, None);
+            }
             other => bail!("item kind {other} at {path}: not supported"),
         }
         Ok(())
@@ -463,6 +584,12 @@ impl<'a> Renderer<'a> {
                 .and_then(J::as_str)
                 .context("a field without a name")?;
             let ty = self.ty(krate, f.pointer("/inner/struct_field"))?;
+            let kind = if what == "field" {
+                Kind::Field
+            } else {
+                Kind::VariantField
+            };
+            self.record(pass, f, &format!("{path}::{name}"), kind, Some(path));
             self.line(pass, format!("pub {what} {path}::{name}: {ty}"));
         }
         Ok(())
@@ -482,6 +609,7 @@ impl<'a> Renderer<'a> {
             .pointer("/inner/variant/kind")
             .context("a variant without kind")?;
         let vpath = format!("{path}::{name}");
+        self.record(pass, v, &vpath, Kind::Variant, Some(path));
         if let Some(fields) = kind.get("tuple").and_then(J::as_array) {
             let mut types = Vec::new();
             for field in fields {
@@ -537,7 +665,7 @@ impl<'a> Renderer<'a> {
                             id: item.clone(),
                         };
                         if is_public(self.item(&child)?) {
-                            let line = self.assoc(&child, path, false)?;
+                            let line = self.assoc(&child, path, false, pass)?;
                             self.line(pass, line);
                         }
                     }
@@ -585,8 +713,9 @@ impl<'a> Renderer<'a> {
         Ok(())
     }
 
-    /// An associated item of a type's inherent impl, or a trait's item.
-    fn assoc(&mut self, at: &At<'a>, path: &str, in_trait: bool) -> Result<String> {
+    /// An associated item of a type's inherent impl, or a trait's item, recorded for the doctest check with `path`
+    /// (the type or the trait) as its owner.
+    fn assoc(&mut self, at: &At<'a>, path: &str, in_trait: bool, pass: Pass) -> Result<String> {
         let item = self.item(at)?;
         let name = item
             .get("name")
@@ -595,13 +724,33 @@ impl<'a> Renderer<'a> {
         let inner = item.get("inner").context("an item without inner")?;
         let item_path = format!("{path}::{name}");
         if let Some(f) = inner.get("function") {
+            let kind = if in_trait {
+                Kind::TraitItem
+            } else {
+                Kind::Method {
+                    getter: is_getter(f),
+                }
+            };
+            self.record(pass, item, &item_path, kind, Some(path));
             return self.function(at.krate, f, &item_path);
         }
         if let Some(c) = inner.get("assoc_const") {
+            let kind = if in_trait {
+                Kind::TraitItem
+            } else {
+                Kind::AssocConst
+            };
+            self.record(pass, item, &item_path, kind, Some(path));
             let ty = self.ty(at.krate, c.get("type"))?;
             return Ok(format!("pub const {item_path}: {ty}"));
         }
         if let Some(t) = inner.get("assoc_type") {
+            let kind = if in_trait {
+                Kind::TraitItem
+            } else {
+                Kind::AssocType
+            };
+            self.record(pass, item, &item_path, kind, Some(path));
             let bounds = self.bounds(at.krate, t.get("bounds"))?;
             let value = match t.get("type").filter(|v| !v.is_null()) {
                 Some(v) => format!(" = {}", self.ty(at.krate, Some(v))?),

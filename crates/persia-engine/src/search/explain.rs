@@ -25,6 +25,36 @@ use super::word::WordMatcher;
 use super::{Matcher, Pruning, sum_in_order};
 
 /// How a document's score adds up (SPEC §7.7): a tree like the query's, with only the clauses that match it.
+///
+/// A request with `explain` carries one per hit; its [`score`](Self::score) is the hit's, bit for bit.
+///
+/// ```
+/// use persia_engine::db::{Database, DatabaseOptions};
+/// use persia_engine::document::{Document, Value};
+/// use persia_engine::relax::RelaxOptions;
+/// use persia_engine::schema::{FieldKind, SchemaBuilder, TextOptions};
+/// use persia_engine::search::Explanation;
+/// use persia_engine::search::request::{QueryRequest, QueryResults, RunOptions};
+/// use persia_engine::wal::Durability;
+/// use persia_storage::container::sim::SimFile;
+///
+/// let schema = SchemaBuilder::new("shoes").field("title", FieldKind::Text(TextOptions::default())).build()?;
+/// let title = schema.field("title").ok_or("no field")?.id();
+/// let mut db = Database::create_on(SimFile::new(), [7; 16], DatabaseOptions::default())?;
+/// db.create_collection(schema)?;
+/// db.put("shoes", &Document::new("a").with(title, Value::String("red sandals".into())), Durability::Fsync)?;
+/// let snapshot = db.snapshot();
+/// let shoes = snapshot.collection("shoes").ok_or("no collection")?;
+///
+/// let request = QueryRequest::new("red").with_explain(true).with_relax(RelaxOptions::disabled());
+/// let response = request.run(shoes, &RunOptions::default())?;
+/// let QueryResults::Plain(results) = &response.results else { return Err("relaxed".into()) };
+/// let hit = &results.hits[0];
+/// let explanation = hit.explanation.as_ref().ok_or("no explanation")?;
+/// assert_eq!(explanation.score(), hit.score);
+/// assert!(matches!(explanation, Explanation::Word(word) if word.fields[0].field == title));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum Explanation {
@@ -112,6 +142,36 @@ impl Explanation {
 
 /// Which step of the relaxation cascade matched a hit (SPEC §7.6, §7.7, ROADMAP 8.3.4), around its step's explanation,
 /// whose score it has, bit for bit.
+///
+/// ```
+/// use persia_engine::db::{Database, DatabaseOptions};
+/// use persia_engine::document::{Document, Value};
+/// use persia_engine::relax::RelaxLevel;
+/// use persia_engine::schema::{FieldKind, SchemaBuilder, TextOptions};
+/// use persia_engine::search::Explanation;
+/// use persia_engine::search::request::{QueryRequest, QueryResults, RunOptions};
+/// use persia_engine::wal::Durability;
+/// use persia_storage::container::sim::SimFile;
+///
+/// let schema = SchemaBuilder::new("shoes").field("title", FieldKind::Text(TextOptions::default())).build()?;
+/// let title = schema.field("title").ok_or("no field")?.id();
+/// let mut db = Database::create_on(SimFile::new(), [7; 16], DatabaseOptions::default())?;
+/// db.create_collection(schema)?;
+/// db.put("shoes", &Document::new("a").with(title, Value::String("red sandals".into())), Durability::Fsync)?;
+/// let snapshot = db.snapshot();
+/// let shoes = snapshot.collection("shoes").ok_or("no collection")?;
+///
+/// // No document holds "zebra": L0 finds nothing, L2 drops the term.
+/// let request = QueryRequest::new("red zebra").with_explain(true);
+/// let response = request.run(shoes, &RunOptions::default())?;
+/// let QueryResults::Relaxed(found) = &response.results else { return Err("not relaxed".into()) };
+/// let hit = &found.hits[0];
+/// let Some(Explanation::Relaxed(relaxed)) = &hit.hit.explanation else { return Err("not a relaxed hit".into()) };
+/// assert_eq!((relaxed.level, relaxed.step), (RelaxLevel::DropTerms, hit.step));
+/// assert_eq!(relaxed.applied.as_deref(), Some("drop_terms:75%")); // 1 of the 2 terms
+/// assert_eq!(relaxed.explanation.score(), hit.hit.score);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct RelaxedExplanation {
@@ -138,6 +198,42 @@ impl Explanation {
 }
 
 /// A `bool`'s proximity bonus (SPEC §7.2, ADR-0036): its pairs' scores summed in pair order.
+///
+/// Only a search that does not relax scores the bonus, over the fields that index positions.
+///
+/// ```
+/// use persia_engine::db::{Database, DatabaseOptions};
+/// use persia_engine::document::{Document, Value};
+/// use persia_engine::relax::RelaxOptions;
+/// use persia_engine::schema::{FieldKind, SchemaBuilder, TextOptions};
+/// use persia_engine::search::Explanation;
+/// use persia_engine::search::request::{QueryRequest, QueryResults, RunOptions};
+/// use persia_engine::wal::Durability;
+/// use persia_storage::container::sim::SimFile;
+///
+/// let text = TextOptions::default().positions(true);
+/// let schema = SchemaBuilder::new("shoes").field("title", FieldKind::Text(text)).build()?;
+/// let title = schema.field("title").ok_or("no field")?.id();
+/// let mut db = Database::create_on(SimFile::new(), [7; 16], DatabaseOptions::default())?;
+/// db.create_collection(schema)?;
+/// db.put("shoes", &Document::new("a").with(title, Value::String("red sandals".into())), Durability::Fsync)?;
+/// let snapshot = db.snapshot();
+/// let shoes = snapshot.collection("shoes").ok_or("no collection")?;
+///
+/// let request = QueryRequest::new("red sandals")
+///     .with_proximity(true)
+///     .with_relax(RelaxOptions::disabled())
+///     .with_explain(true);
+/// let response = request.run(shoes, &RunOptions::default())?;
+/// let QueryResults::Plain(results) = &response.results else { return Err("relaxed".into()) };
+/// let Some(Explanation::Bool { proximity: Some(bonus), must, .. }) = &results.hits[0].explanation else {
+///     return Err("not a bool with a bonus".into());
+/// };
+/// assert_eq!((must.len(), bonus.pairs.len()), (2, 1));
+/// assert_eq!(bonus.score, bonus.pairs[0].score);
+/// assert!(bonus.score > 0.0);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct ProximityExplanation {
@@ -148,6 +244,41 @@ pub struct ProximityExplanation {
 }
 
 /// One pair of adjacent `must` words: `score = weight · closeness`.
+///
+/// ```
+/// use persia_engine::db::{Database, DatabaseOptions};
+/// use persia_engine::document::{Document, Value};
+/// use persia_engine::relax::RelaxOptions;
+/// use persia_engine::schema::{FieldKind, SchemaBuilder, TextOptions};
+/// use persia_engine::search::Explanation;
+/// use persia_engine::search::request::{QueryRequest, QueryResults, RunOptions};
+/// use persia_engine::wal::Durability;
+/// use persia_storage::container::sim::SimFile;
+///
+/// let text = TextOptions::default().positions(true);
+/// let schema = SchemaBuilder::new("shoes").field("title", FieldKind::Text(text)).build()?;
+/// let title = schema.field("title").ok_or("no field")?.id();
+/// let mut db = Database::create_on(SimFile::new(), [7; 16], DatabaseOptions::default())?;
+/// db.create_collection(schema)?;
+/// db.put("shoes", &Document::new("a").with(title, Value::String("red leather sandals".into())), Durability::Fsync)?;
+/// let snapshot = db.snapshot();
+/// let shoes = snapshot.collection("shoes").ok_or("no collection")?;
+///
+/// let request = QueryRequest::new("red sandals")
+///     .with_proximity(true)
+///     .with_relax(RelaxOptions::disabled())
+///     .with_explain(true);
+/// let response = request.run(shoes, &RunOptions::default())?;
+/// let QueryResults::Plain(results) = &response.results else { return Err("relaxed".into()) };
+/// let Some(Explanation::Bool { proximity: Some(bonus), .. }) = &results.hits[0].explanation else {
+///     return Err("not a bool with a bonus".into());
+/// };
+/// let pair = &bonus.pairs[0];
+/// // "red" and "sandals" are two positions apart in `title`: closeness is 1 / 2².
+/// assert_eq!((pair.first, pair.field, pair.distance, pair.closeness), (0, Some(title), Some(2), 0.25));
+/// assert_eq!(pair.score, pair.weight * pair.closeness);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct PairExplanation {
@@ -167,6 +298,35 @@ pub struct PairExplanation {
 
 /// One query word scored as a BM25F term (SPEC §7.2): `score = idf · tf~ · (k1 + 1) / (k1 + tf~)`, with `tf~` the
 /// sum of its fields' contributions.
+///
+/// ```
+/// use persia_engine::db::{Database, DatabaseOptions};
+/// use persia_engine::document::{Document, Value};
+/// use persia_engine::relax::RelaxOptions;
+/// use persia_engine::schema::{FieldKind, SchemaBuilder, TextOptions};
+/// use persia_engine::search::Explanation;
+/// use persia_engine::search::request::{QueryRequest, QueryResults, RunOptions};
+/// use persia_engine::wal::Durability;
+/// use persia_storage::container::sim::SimFile;
+///
+/// let schema = SchemaBuilder::new("shoes").field("title", FieldKind::Text(TextOptions::default())).build()?;
+/// let title = schema.field("title").ok_or("no field")?.id();
+/// let mut db = Database::create_on(SimFile::new(), [7; 16], DatabaseOptions::default())?;
+/// db.create_collection(schema)?;
+/// db.put("shoes", &Document::new("a").with(title, Value::String("red sandals".into())), Durability::Fsync)?;
+/// let snapshot = db.snapshot();
+/// let shoes = snapshot.collection("shoes").ok_or("no collection")?;
+///
+/// let request = QueryRequest::new("red").with_explain(true).with_relax(RelaxOptions::disabled());
+/// let response = request.run(shoes, &RunOptions::default())?;
+/// let QueryResults::Plain(results) = &response.results else { return Err("relaxed".into()) };
+/// let Some(Explanation::Word(word)) = &results.hits[0].explanation else { return Err("not a word".into()) };
+/// assert_eq!((word.k1, word.fields.len()), (1.2, 1)); // the schema's default `k1`; one field holds the word
+/// assert_eq!(word.tf, word.fields[0].contribution);
+/// let bm25 = word.idf * word.tf * (word.k1 + 1.0) / (word.k1 + word.tf);
+/// assert!((word.score - bm25).abs() < 1e-9);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct WordExplanation {
@@ -183,6 +343,35 @@ pub struct WordExplanation {
 }
 
 /// One field's part of a word's `tf~` (SPEC §7.2): `contribution = tf · factor`.
+///
+/// ```
+/// use persia_engine::db::{Database, DatabaseOptions};
+/// use persia_engine::document::{Document, Value};
+/// use persia_engine::relax::RelaxOptions;
+/// use persia_engine::schema::{FieldKind, SchemaBuilder, TextOptions};
+/// use persia_engine::search::Explanation;
+/// use persia_engine::search::request::{QueryRequest, QueryResults, RunOptions};
+/// use persia_engine::wal::Durability;
+/// use persia_storage::container::sim::SimFile;
+///
+/// let schema = SchemaBuilder::new("shoes").field("title", FieldKind::Text(TextOptions::default())).build()?;
+/// let title = schema.field("title").ok_or("no field")?.id();
+/// let mut db = Database::create_on(SimFile::new(), [7; 16], DatabaseOptions::default())?;
+/// db.create_collection(schema)?;
+/// db.put("shoes", &Document::new("a").with(title, Value::String("red sandals, red laces".into())), Durability::Fsync)?;
+/// let snapshot = db.snapshot();
+/// let shoes = snapshot.collection("shoes").ok_or("no collection")?;
+///
+/// let request = QueryRequest::new("red").with_explain(true).with_relax(RelaxOptions::disabled());
+/// let response = request.run(shoes, &RunOptions::default())?;
+/// let QueryResults::Plain(results) = &response.results else { return Err("relaxed".into()) };
+/// let Some(Explanation::Word(word)) = &results.hits[0].explanation else { return Err("not a word".into()) };
+/// let field = &word.fields[0];
+/// // "red" twice in a four-token field.
+/// assert_eq!((field.field, field.term.as_slice(), field.tf, field.length), (title, &b"red"[..], 2, Some(4)));
+/// assert_eq!(field.contribution, f64::from(field.tf) * field.factor);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct FieldExplanation {
@@ -203,6 +392,36 @@ pub struct FieldExplanation {
 }
 
 /// A phrase scored as one term over its field (SPEC §7.2), from its phrase frequency.
+///
+/// ```
+/// use persia_engine::db::{Database, DatabaseOptions};
+/// use persia_engine::document::{Document, Value};
+/// use persia_engine::relax::RelaxOptions;
+/// use persia_engine::schema::{FieldKind, SchemaBuilder, TextOptions};
+/// use persia_engine::search::Explanation;
+/// use persia_engine::search::request::{QueryRequest, QueryResults, RunOptions};
+/// use persia_engine::wal::Durability;
+/// use persia_storage::container::sim::SimFile;
+///
+/// let text = TextOptions::default().positions(true); // a phrase needs positions
+/// let schema = SchemaBuilder::new("shoes").field("title", FieldKind::Text(text)).build()?;
+/// let title = schema.field("title").ok_or("no field")?.id();
+/// let mut db = Database::create_on(SimFile::new(), [7; 16], DatabaseOptions::default())?;
+/// db.create_collection(schema)?;
+/// db.put("shoes", &Document::new("a").with(title, Value::String("red sandals".into())), Durability::Fsync)?;
+/// let snapshot = db.snapshot();
+/// let shoes = snapshot.collection("shoes").ok_or("no collection")?;
+///
+/// let request = QueryRequest::new("\"red sandals\"").with_explain(true).with_relax(RelaxOptions::disabled());
+/// let response = request.run(shoes, &RunOptions::default())?;
+/// let QueryResults::Plain(results) = &response.results else { return Err("relaxed".into()) };
+/// let Some(Explanation::Phrase(phrase)) = &results.hits[0].explanation else { return Err("not a phrase".into()) };
+/// assert_eq!((phrase.field, phrase.freq, phrase.length), (title, 1, 2));
+/// assert_eq!(phrase.terms, [b"red".to_vec(), b"sandals".to_vec()]);
+/// assert_eq!(phrase.tf, f64::from(phrase.freq) * phrase.factor);
+/// assert_eq!(phrase.score, results.hits[0].score);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct PhraseExplanation {

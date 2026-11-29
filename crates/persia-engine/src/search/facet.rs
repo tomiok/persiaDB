@@ -46,6 +46,21 @@ pub struct FacetRequest {
 impl FacetRequest {
     /// The `size` most frequent values of `field` among the matches.
     ///
+    /// ```
+    /// use persia_engine::schema::{FieldKind, KeywordOptions, SchemaBuilder};
+    /// use persia_engine::search::{FacetRequest, MAX_FACET_SIZE, RequestError};
+    ///
+    /// let schema = SchemaBuilder::new("c")
+    ///     .field("brand", FieldKind::Keyword(KeywordOptions::default().facet(true)))
+    ///     .build()?;
+    /// let brand = schema.field("brand").ok_or("no field")?.id();
+    /// let facet = FacetRequest::new(brand, 3, &schema)?;
+    /// assert_eq!((facet.field(), facet.size()), (brand, 3));
+    /// let too_many = FacetRequest::new(brand, MAX_FACET_SIZE + 1, &schema);
+    /// assert!(matches!(too_many, Err(RequestError::FacetSize { .. })));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
     /// # Errors
     /// [`RequestError::FacetField`] for a field that is not a `keyword` field with `facet: true`;
     /// [`RequestError::FacetSize`] for a size outside `1..=`[`MAX_FACET_SIZE`].
@@ -96,6 +111,15 @@ impl FacetRequest {
 }
 
 /// One value of a facet and the matches holding it.
+///
+/// ```
+/// use persia_engine::search::FacetValue;
+///
+/// let acme = FacetValue { value: b"acme".to_vec(), count: 2 };
+/// assert_eq!(String::from_utf8(acme.value.clone())?, "acme");
+/// assert_eq!(acme, FacetValue { value: "acme".into(), count: 2 });
+/// # Ok::<(), std::string::FromUtf8Error>(())
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FacetValue {
     /// The keyword value.
@@ -105,6 +129,39 @@ pub struct FacetValue {
 }
 
 /// A facet's counts: its values with the highest counts, then ascending bytes (SPEC §7.5).
+///
+/// ```
+/// use persia_engine::db::{Database, DatabaseOptions};
+/// use persia_engine::document::{Document, Value};
+/// use persia_engine::schema::{FieldKind, KeywordOptions, SchemaBuilder};
+/// use persia_engine::search::request::{QueryRequest, QueryResults, RunOptions};
+/// use persia_engine::search::{FacetCounts, FacetRequest, FacetValue};
+/// use persia_engine::wal::Durability;
+/// use persia_storage::container::sim::SimFile;
+///
+/// let schema = SchemaBuilder::new("shoes")
+///     .field("brand", FieldKind::Keyword(KeywordOptions::default().facet(true)))
+///     .build()?;
+/// let brand = schema.field("brand").ok_or("no field")?.id();
+/// let mut db = Database::create_on(SimFile::new(), [7; 16], DatabaseOptions::default())?;
+/// db.create_collection(schema.clone())?;
+/// for (id, by) in [("a", "acme"), ("b", "zeta"), ("c", "acme")] {
+///     db.put("shoes", &Document::new(id).with(brand, Value::String(by.into())), Durability::Fsync)?;
+/// }
+/// let snapshot = db.snapshot();
+/// let shoes = snapshot.collection("shoes").ok_or("no collection")?;
+///
+/// // An empty `q` matches every document; the facet counts them by brand, most frequent first.
+/// let request = QueryRequest::new("").with_facets([FacetRequest::new(brand, 10, &schema)?]);
+/// let response = request.run(shoes, &RunOptions::default())?;
+/// let QueryResults::Relaxed(found) = &response.results else { return Err("not relaxed".into()) };
+/// let expected = FacetCounts {
+///     field: brand,
+///     values: vec![FacetValue { value: b"acme".to_vec(), count: 2 }, FacetValue { value: b"zeta".to_vec(), count: 1 }],
+/// };
+/// assert_eq!(found.facets, [expected]);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FacetCounts {
     /// The field.

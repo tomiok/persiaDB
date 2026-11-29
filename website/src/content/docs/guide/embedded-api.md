@@ -60,6 +60,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+Whole programs beyond this one are the crate's examples, [`crates/persia/examples/`](https://github.com/tomiok/persiaDB/tree/main/crates/persia/examples): `quickstart`, `products_search` (a catalog with a filter, a sort, facets and paging), `blobs` and `relaxation_demo`. Each asserts what it shows and runs in CI; in a clone, `cargo run -p persia --example products_search` runs one.
+
 ## Open and close
 
 - `Db::open` takes a path or a `file://` URL. It creates the container and any missing parent directories when nothing is at the path, and opens an existing database without replacing it (SPEC §8.1). `s3://`, `gs://`, and `az://` return `ErrorCode::Unsupported` in this build: object storage is milestone M12.

@@ -9,6 +9,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Four examples of the `persia` crate, `crates/persia/examples/` (ROADMAP 10.3.2), each a whole program over a
+  temporary directory that asserts what it shows and exits non-zero otherwise, run by CI's test job and `just test`:
+  `quickstart` (the README program over a temporary directory, its outcome asserted), `products_search` (a catalog
+  schema built in code, a filter, a sort, facet counts, paging by `offset` and by cursor), `blobs` (`Db::put_blob`,
+  `Db::get_blob`, `Db::get_blob_range`, `Collection::put_with_blob`, and a dangling `BlobRef` refused with
+  `ErrorCode::NotFound`) and `relaxation_demo` (SPEC §7.6: a typo corrected at `fuzzy`, an absent word dropped at
+  `drop_terms`, a query with no match answered by `fallback`, and the same queries with `RelaxOptions::disabled()`
+  returning nothing). `cargo run -p persia --example <name>` runs one; the README and the embedded API guide link
+  them.
+- Every public item of `persia` has a doctest (ROADMAP 10.3.1, ADR-0063 amended): 102 runnable examples added to the
+  docs of the items `crates/persia/public-api.txt` lists, in the crates that define them (`persia-engine`'s schema,
+  document, filter, sort, facet, relaxation and explanation types and their setters; `persia`'s `Blob`,
+  `BlobReader`, `Hit`, `Relaxation` and `SearchResponse`; `persia-format`'s `BlobRef`; `persia-analysis`'s
+  `BuiltinAnalyzer`). The policy: a struct, enum, type alias, trait, free function and every method that is not a
+  getter (one whose only parameter is `&self` and that returns no `Result` or `JobFuture`) carries a fenced Rust
+  block rustdoc runs; a getter, a field, a variant and an associated constant are covered by their type's. For
+  contributors, `cargo xtask public-api` (both modes, so CI's `repo-checks` job) now also fails naming each listed
+  item that lacks one, and a stale exemption; the fence tokenizer the guide checks use moved to
+  `xtask/src/fences.rs`, shared with it.
 - Roadmap: added leaves for the gaps a review of the plan found (no code changes). In M10 and M11: release
   distribution (prebuilt signed binaries, checksums, `cargo-binstall`, a Homebrew tap, an install script; 10.5.3 to
   10.5.7), a stability policy (`docs/stability.md`, deprecation, MSRV after 1.0, supported versions,

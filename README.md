@@ -30,7 +30,7 @@
 </p>
 
 <!-- BEGIN GENERATED progress:summary by `cargo xtask progress`. Do not edit by hand. -->
-**Pre-alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **489 of 647** MVP leaves done (76%), 0 in progress (last snapshot 2026-11-28). Post-MVP work is 0 of 289 and sits outside that percentage.
+**Pre-alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **491 of 647** MVP leaves done (76%), 0 in progress (last snapshot 2026-11-29). Post-MVP work is 0 of 291 and sits outside that percentage.
 <!-- END GENERATED progress:summary -->
 
 On `main` today, the [`persia`](./crates/persia/src/lib.rs) crate opens a single-file database, stores documents and blobs, and runs a ranked search (BM25F, filters, sorts, facets, cursors) that relaxes by default when a query finds too few hits. Writes go through a checksummed WAL with crash recovery, and commits, merges, and compaction run on the database's own thread. Nothing is published yet, and format 1.0 is unstable until the v1.0 release ([SPEC §15](./SPEC.md#15-versioning-and-compatibility)); the internals are in [`SPEC.md`](./SPEC.md).
@@ -97,6 +97,15 @@ Beyond the snippet:
 - **Search**: `SearchRequest` builders for `fields`, `filter`, `soft_filter`, `sort`, `limit`, `offset`, `after` (a cursor), `facets`, `explain`, and `relax`; or the request JSON with `search_json`.
 - **Blobs**: `Db::put_blob`, `Db::get_blob`, `Db::get_blob_range`, and `Collection::put_with_blob`, stored in the `<name>.persia.blobs` pack.
 - **Options**: `OpenOptions` (`read_only`, `create_if_missing`, `durability`, `memtable_bytes`, `block_cache_bytes`, ...). Every error carries a stable `ErrorCode`.
+
+Whole programs are in [`crates/persia/examples/`](https://github.com/tomiok/persiaDB/tree/main/crates/persia/examples): the quickstart over a temporary directory, a product catalog with a filter, a sort, facets and paging, blobs stored and read back, and the relaxation cascade answering queries that match nothing as typed. Each asserts what it shows, and CI runs them:
+
+```sh
+cargo run -p persia --example quickstart
+cargo run -p persia --example products_search
+cargo run -p persia --example blobs
+cargo run -p persia --example relaxation_demo
+```
 
 The API reference is `cargo doc -p persia --open`. Go and TypeScript will call the same Rust core in-process; see [SDKs](#sdks).
 
@@ -304,7 +313,7 @@ MVP (M0–M15) is the v1.0 release. The live graph, the burn-up, and the ready-n
 | **M7** Query engine & ranking | ✅ done | 51/51 |
 | **M8** Zero-results avoidance | ✅ done | 55/55 |
 | **M9** Blob store | ✅ done | 44/44 |
-| **M10** Embedded API | 🔨 in progress | 58/73 |
+| **M10** Embedded API | 🔨 in progress | 60/73 |
 | **M11** Server | ⏳ blocked | 0/25 |
 | **M12** Cloud storage backends | ⏳ blocked | 0/29 |
 | **M13** Distribution & Kubernetes | ⏳ blocked | 0/33 |
