@@ -7,7 +7,7 @@ single term on the calling thread, where block-max WAND with `limit 10` was expe
 
 ## 1. Method (no profiler: `perf` is refused on this machine without root)
 
-- **Counters** (`persia_engine::search::counters`, built only under `test-hooks` or `cfg(test)`, `bump` empty
+- **Counters** (`search::counters`, crate-private; `search::test_hooks` re-exports `snapshot`, `reset` and `Counters` under `test-hooks`; built only under `test-hooks` or `cfg(test)`, `bump` empty
   otherwise): blocks decoded (`Postings::load_block`), frequency blocks decoded (`load_freqs`), skip entries read,
   bounds taken (`WordMatcher::block_bound`), regions skipped by bound (`WordMatcher::competitive`, the branch whose
   bound is at most the threshold), documents scored (every document a collector's matcher yields, `collect` and

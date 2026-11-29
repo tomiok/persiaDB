@@ -25,7 +25,7 @@ use persia_engine::merge::{MergeOptions, MergePolicy};
 use persia_engine::query::{DefaultFields, Query, QueryLimits, TermQuery};
 use persia_engine::schema::{FieldId, FieldKind, KeywordOptions, SchemaBuilder, TextOptions};
 use persia_engine::score::{FieldHit, TermScorer};
-use persia_engine::search::counters::{self, Counters};
+use persia_engine::search::test_hooks::{self as counters, Counters};
 use persia_engine::search::{Projection, Pruning, SearchPlan, collect};
 use persia_engine::stats::StatisticsProvider;
 use persia_engine::view::SearchView;

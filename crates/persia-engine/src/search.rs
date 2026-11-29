@@ -42,8 +42,14 @@
 mod block_max_wand;
 mod boolean;
 mod check;
+pub(crate) mod counters;
+/// Test hook (ROADMAP 15.2.18): the search counters, for the tests and benches of this crate alone. Built only
+/// under `test-hooks`; the normal build has no counters API.
+#[cfg(feature = "test-hooks")]
 #[doc(hidden)]
-pub mod counters;
+pub mod test_hooks {
+    pub use super::counters::{Counters, reset, snapshot};
+}
 mod expand;
 mod explain;
 mod facet;

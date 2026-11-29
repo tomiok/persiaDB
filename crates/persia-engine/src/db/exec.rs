@@ -559,8 +559,10 @@ mod tests {
     }
 
     /// SPEC §7.3, ROADMAP 15.2.10: under the shared pool, a search whose estimated work is below the threshold runs
-    /// on the calling thread; at or above it, or with no estimate, on the pool. rayon never runs an injected job on
-    /// the injecting thread, so a pool thread is never the caller's.
+    /// on the calling thread; at or above it, or with no estimate, its views are dispatched to the pool. Only the
+    /// cheap case is pinned by thread: rayon's global pool may run a dispatched job on the calling thread as well
+    /// (a caller that is a worker, few cores), so a dispatched search is checked to run every view, and the threads
+    /// are pinned on an own pool, which the caller is never a worker of.
     #[test]
     fn cheap_work_runs_on_the_calling_thread_under_the_global_pool() {
         let caller = std::thread::current().id();
@@ -568,18 +570,19 @@ mod tests {
         assert!(matches!(exec.threads, Threads::Global));
         let cheap = threads_of(&exec, Some(CALLING_THREAD_WORK - 1));
         assert_eq!(cheap, vec![caller; 3]);
-        let at_threshold = threads_of(&exec, Some(CALLING_THREAD_WORK));
-        assert!(
-            at_threshold.iter().all(|t| *t != caller),
-            "{at_threshold:?}"
-        );
-        let unbounded = threads_of(&exec, None);
-        assert!(unbounded.iter().all(|t| *t != caller), "{unbounded:?}");
+        assert_eq!(threads_of(&exec, Some(CALLING_THREAD_WORK)).len(), 3);
+        assert_eq!(threads_of(&exec, None).len(), 3);
+        let pool = SearchPool::new(NonZeroUsize::new(2).unwrap()).unwrap();
+        let own = Execution::default().threads(Threads::Pool(pool));
+        for work in [Some(CALLING_THREAD_WORK), None] {
+            let ran = threads_of(&own, work);
+            assert!(ran.iter().all(|t| *t != caller), "{work:?}: {ran:?}");
+        }
     }
 
     /// The glue (ROADMAP 15.2.10): a search over two segments passes its plan's estimate to the dispatch, so a
-    /// term in two documents runs both views on the calling thread and a term in 1 600 documents runs them on the
-    /// pool. Both searches return the same hits either way; this checks only where the views ran.
+    /// term in two documents runs both views on the calling thread and a term in 1 600 documents has them
+    /// dispatched. Both searches return the same hits either way; this checks only where the views ran.
     #[test]
     fn a_cheap_search_runs_its_views_on_the_calling_thread_and_a_long_one_on_the_pool() {
         use crate::db::{Database, DatabaseOptions, SearchRequest};
@@ -615,19 +618,26 @@ mod tests {
         let views = coll.views(&memtable).unwrap();
         let stats = coll.search_statistics(&memtable);
         let seen = Arc::new(Mutex::new(Vec::new()));
-        let exec = Execution {
-            ran_on: Some(Arc::clone(&seen)),
-            ..Execution::default()
-        };
-        assert!(matches!(exec.threads, Threads::Global));
         let request = SearchRequest {
             limit: 10,
             projection: Projection::None,
             ..SearchRequest::default()
         };
         let caller = std::thread::current().id();
-        for (term, on_caller) in [("rare", true), ("common", false)] {
+        let pool = SearchPool::new(NonZeroUsize::new(2).unwrap()).unwrap();
+        // `rare` under the shared pool runs on the caller. `common` is dispatched: on the shared pool the caller
+        // may take part in its own jobs, so only the task count is pinned there; an own pool pins the threads.
+        let cases = [
+            ("rare", Threads::Global, Some(true)),
+            ("common", Threads::Global, None),
+            ("common", Threads::Pool(pool), Some(false)),
+        ];
+        for (term, threads, on_caller) in cases {
             lock(&seen).clear();
+            let exec = Execution {
+                ran_on: Some(Arc::clone(&seen)),
+                ..Execution::default().threads(threads)
+            };
             let query = Query::Term(TermQuery {
                 field: body,
                 term: term.into(),
@@ -635,13 +645,15 @@ mod tests {
             let plan =
                 SearchPlan::with_terms(&query, coll.schema(), &stats, &exec.terms(&views)).unwrap();
             let hits = views.search_with(&plan, &request, &exec).unwrap().hits;
-            assert_eq!(hits.len(), if on_caller { 2 } else { 10 });
+            assert_eq!(hits.len(), if term == "rare" { 2 } else { 10 });
             let ran = lock(&seen).clone();
             assert_eq!(ran.len(), 2, "{term}: one task per segment");
-            assert!(
-                ran.iter().all(|t| (*t == caller) == on_caller),
-                "{term} ran on {ran:?}, caller {caller:?}"
-            );
+            if let Some(on_caller) = on_caller {
+                assert!(
+                    ran.iter().all(|t| (*t == caller) == on_caller),
+                    "{term} ran on {ran:?}, caller {caller:?}"
+                );
+            }
         }
     }
 
