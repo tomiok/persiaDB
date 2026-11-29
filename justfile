@@ -36,6 +36,7 @@ test-slow:
     PROPTEST_CASES=10000 cargo test --workspace --features slow --release
 
 # Dependency direction/allowlist, script tests, PROGRESS.md and fixture freshness, `just miri` filters, the public-API snapshot
+# and every public item's doctest (ROADMAP 10.3.1)
 repo-checks:
     cargo xtask check-deps
     cargo xtask progress --check
@@ -57,7 +58,8 @@ repo-checks:
 # pack's codecs, `pack::layout`, run). Native runs cover all of those.
 # CI runs this recipe.
 
-# Regenerate crates/persia/public-api.txt, the public API of `persia` (ROADMAP 10.1.12; rustdoc JSON, needs the dated nightly)
+# Regenerate crates/persia/public-api.txt, the public API of `persia` (ROADMAP 10.1.12; rustdoc JSON, needs the dated nightly);
+# also fails when a listed item lacks a doctest (ROADMAP 10.3.1, ADR-0063)
 public-api:
     cargo xtask public-api
 

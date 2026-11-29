@@ -12,6 +12,14 @@ use super::chunk::{ChunkBuilder, ChunkFull, HEADER_LEN, MAX_CHUNK_LEN, WalRecord
 pub const DEFAULT_CHUNK_TARGET: usize = 1 << 20;
 
 /// How durable a write is when the call returns (SPEC §8.2.1).
+///
+/// ```
+/// use persia_engine::wal::Durability;
+///
+/// // The default is the safest: written and synced before the call returns.
+/// assert_eq!(Durability::default(), Durability::Fsync);
+/// assert_ne!(Durability::Buffered, Durability::Async);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Durability {
     /// In the writer's memory until the next write-out; lost on a crash.

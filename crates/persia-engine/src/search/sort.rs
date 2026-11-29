@@ -20,6 +20,13 @@ use crate::view::{KeyReader, KeywordReader, SearchView};
 pub const MAX_SORT_KEYS: usize = 16;
 
 /// The direction of a sort key.
+///
+/// ```
+/// use persia_engine::search::{Order, SortKey};
+///
+/// // The default sort is the score, largest first.
+/// assert_eq!(SortKey::score(), SortKey::Score { order: Order::Desc });
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Order {
     /// Smallest first.
@@ -29,6 +36,19 @@ pub enum Order {
 }
 
 /// Where documents without a value go, whatever the order (SPEC §7.4).
+///
+/// ```
+/// use persia_engine::schema::{FieldKind, SchemaBuilder};
+/// use persia_engine::search::{Missing, Order, SortKey};
+///
+/// let schema = SchemaBuilder::new("c").field("price", FieldKind::F64 { stored: true }).build()?;
+/// let price = schema.field("price").ok_or("no field")?.id();
+/// assert_eq!(Missing::default(), Missing::Last);
+/// // `SortKey::field` puts them last; a struct literal puts them where asked.
+/// let first = SortKey::Field { field: price, order: Order::Desc, missing: Missing::First };
+/// assert_ne!(first, SortKey::field(price, Order::Desc));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Missing {
     /// After every document with a value.
@@ -39,6 +59,19 @@ pub enum Missing {
 }
 
 /// One key of a [`Sort`].
+///
+/// ```
+/// use persia_engine::schema::{FieldKind, SchemaBuilder};
+/// use persia_engine::search::{Missing, Order, Sort, SortKey};
+///
+/// let schema = SchemaBuilder::new("c").field("price", FieldKind::F64 { stored: true }).build()?;
+/// let price = schema.field("price").ok_or("no field")?.id();
+/// let by_price = SortKey::field(price, Order::Asc);
+/// assert_eq!(by_price, SortKey::Field { field: price, order: Order::Asc, missing: Missing::Last });
+/// let sort = Sort::new([by_price, SortKey::score()], &schema)?;
+/// assert_eq!(sort.keys().collect::<Vec<_>>(), [by_price, SortKey::score()]);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortKey {
     /// The score (SPEC §7.2).
@@ -59,11 +92,28 @@ pub enum SortKey {
 
 impl SortKey {
     /// The score, best first: the default sort.
+    ///
+    /// ```
+    /// use persia_engine::search::{Order, SortKey};
+    ///
+    /// assert_eq!(SortKey::score(), SortKey::Score { order: Order::Desc });
+    /// ```
     pub const fn score() -> Self {
         Self::Score { order: Order::Desc }
     }
 
     /// `field` in `order`, documents without a value last.
+    ///
+    /// ```
+    /// use persia_engine::schema::{FieldKind, SchemaBuilder};
+    /// use persia_engine::search::{Missing, Order, SortKey};
+    ///
+    /// let schema = SchemaBuilder::new("c").field("year", FieldKind::I64 { stored: true }).build()?;
+    /// let year = schema.field("year").ok_or("no field")?.id();
+    /// let key = SortKey::field(year, Order::Desc);
+    /// assert_eq!(key, SortKey::Field { field: year, order: Order::Desc, missing: Missing::Last });
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub const fn field(field: FieldId, order: Order) -> Self {
         Self::Field {
             field,
@@ -150,6 +200,15 @@ impl Default for Sort {
 
 impl Sort {
     /// By score, best first.
+    ///
+    /// ```
+    /// use persia_engine::search::{Sort, SortKey};
+    ///
+    /// let sort = Sort::score();
+    /// assert!(sort.is_score());
+    /// assert_eq!(sort.keys().collect::<Vec<_>>(), [SortKey::score()]);
+    /// assert_eq!(Sort::default(), sort);
+    /// ```
     pub fn score() -> Self {
         Self {
             keys: vec![(SortKey::score(), Kind::Score)],
@@ -157,6 +216,23 @@ impl Sort {
     }
 
     /// By `keys` in order; none is [`Self::score`].
+    ///
+    /// ```
+    /// use persia_engine::schema::{FieldKind, KeywordOptions, SchemaBuilder};
+    /// use persia_engine::search::{Order, RequestError, Sort, SortKey};
+    ///
+    /// let schema = SchemaBuilder::new("c")
+    ///     .field("brand", FieldKind::Keyword(KeywordOptions::default()))
+    ///     .field("note", FieldKind::Stored)
+    ///     .build()?;
+    /// let (brand, note) = (schema.field("brand").ok_or("no field")?.id(), schema.field("note").ok_or("no field")?.id());
+    /// let sort = Sort::new([SortKey::field(brand, Order::Asc)], &schema)?;
+    /// assert_eq!(sort.keys().len(), 1);
+    /// // A `stored` field has no column to sort by.
+    /// let stored = Sort::new([SortKey::field(note, Order::Asc)], &schema);
+    /// assert!(matches!(stored, Err(RequestError::SortField { .. })));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     ///
     /// # Errors
     /// [`RequestError::TooManySortKeys`] above [`MAX_SORT_KEYS`]; [`RequestError::SortField`] for a field not in

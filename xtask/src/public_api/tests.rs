@@ -4,8 +4,8 @@
 
 use serde_json::{Value as J, json};
 
-use super::render::FORMAT_VERSION;
-use super::{Crate, Crates, SNAPSHOT, diff, render};
+use super::render::{FORMAT_VERSION, render};
+use super::{Crate, Crates, SNAPSHOT, diff};
 
 /// A crate `fix` with a `#[non_exhaustive]` struct `Foo` (a public and a private field, an inherent impl with a
 /// public and a private method, a `Clone` impl and a blanket impl), a private function, and a re-export of
@@ -522,4 +522,92 @@ fn the_snapshot_is_built_with_the_dated_nightly() {
     let file = std::fs::read_to_string(root.join(".github/nightly-toolchain")).unwrap();
     assert_eq!(nightly, file.trim());
     assert!(nightly.starts_with("nightly-20"), "{nightly}");
+}
+
+/// ROADMAP 10.3.1: the renderer records each listed item with its docs, kind, owner and getter flag, from the
+/// defining crate's JSON for a re-export, and the doctest check reads that list: here `Foo` carries a block, so its
+/// field and its getter pass, while `Bar` (re-exported, no block) and a method with a parameter fail by their paths.
+#[test]
+fn the_surface_records_each_listed_item_with_its_docs_for_the_doctest_check() {
+    use super::doctests::{Item, Kind, check, missing};
+    let mut set = function(
+        "set",
+        true,
+        &json!([["at", {"primitive": "usize"}]]),
+        Some(&json!({"primitive": "usize"})),
+    );
+    set["docs"] = json!("Sets something.");
+    let mut clear = function("clear", true, &json!([]), None);
+    clear["docs"] = json!("Clears, `&mut self` only.\n\n```text\nnot code\n```\n");
+    *clear
+        .pointer_mut("/inner/function/sig/inputs/0/1/borrowed_ref/is_mutable")
+        .unwrap() = json!(true);
+    let mut fix = fix(&[(30, set), (31, clear)]);
+    fix["index"]["1"]["docs"] = json!("A struct.\n\n```\nassert_eq!(1, 1);\n```\n");
+    fix["index"]["2"]["docs"] = json!("A field, documented in prose only.");
+    let crates = Crates::new(
+        Crate::parse(&fix.to_string()).unwrap(),
+        vec![Crate::parse(&other().to_string()).unwrap()],
+    )
+    .unwrap();
+    let surface = super::surface(&crates).unwrap();
+    assert_eq!(surface.text, rendered(&fix));
+    let item = |path: &str| -> &Item {
+        surface
+            .items
+            .iter()
+            .find(|i| i.path == path)
+            .unwrap_or_else(|| panic!("{path} is not recorded"))
+    };
+    assert_eq!(
+        (item("fix::Foo").kind, item("fix::Foo").owner.as_deref()),
+        (Kind::Struct, None)
+    );
+    assert!(item("fix::Foo").docs.starts_with("A struct."));
+    assert_eq!(
+        (
+            item("fix::Foo::x").kind,
+            item("fix::Foo::x").owner.as_deref()
+        ),
+        (Kind::Field, Some("fix::Foo"))
+    );
+    // `new(&self) -> Self` is a getter by signature; `set(&self, at)` and `clear(&mut self)` are not.
+    assert_eq!(item("fix::Foo::new").kind, Kind::Method { getter: true });
+    assert_eq!(item("fix::Foo::set").kind, Kind::Method { getter: false });
+    assert_eq!(item("fix::Foo::clear").kind, Kind::Method { getter: false });
+    // The re-export is recorded under the path a user writes, with the defining crate's docs (none here).
+    assert_eq!(
+        (item("fix::Bar").kind, item("fix::Bar").docs.as_str()),
+        (Kind::Struct, "")
+    );
+    assert_eq!(
+        (
+            item("fix::Bar::get").kind,
+            item("fix::Bar::get").owner.as_deref()
+        ),
+        (Kind::Method { getter: true }, Some("fix::Bar"))
+    );
+    // Private items and impl lines are not recorded.
+    assert!(
+        surface
+            .items
+            .iter()
+            .all(|i| i.path != "fix::Foo::private" && i.path != "fix::helper")
+    );
+    assert_eq!(surface.items.len(), 8, "{:?}", surface.items);
+
+    assert_eq!(
+        missing(&surface.items, &[]).unwrap(),
+        [
+            "fix::Foo::set (method)",
+            "fix::Foo::clear (method)",
+            "fix::Bar (struct)",
+            "fix::Bar::get (getter)",
+        ]
+    );
+    let err = check(&surface.items).unwrap_err().to_string();
+    assert!(
+        err.contains("4 public item(s) lack a doctest") && err.contains("fix::Bar (struct)"),
+        "{err}"
+    );
 }

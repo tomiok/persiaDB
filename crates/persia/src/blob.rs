@@ -195,6 +195,24 @@ impl Inner {
 
 /// A blob being read ([`Db::get_blob`]): a [`Read`] that owns a share of the database (no lifetime), so it can
 /// move to another thread. Once the database is closed its reads fail with [`ErrorCode::Closed`].
+///
+/// ```
+/// use std::io::Read;
+///
+/// # if cfg!(miri) { return Ok(()); } // real files: Miri's isolation has no filesystem
+/// # let dir = tempfile::tempdir()?;
+/// let db = persia::Db::open(dir.path().join("app.persia"))?;
+/// let blob = db.put_blob(&b"hello blob"[..], &persia::PutBlobOptions::default())?;
+/// let mut reader = db.get_blob(&blob)?;
+/// let mut bytes = Vec::new();
+/// reader.read_to_end(&mut bytes)?;
+/// assert_eq!(bytes, b"hello blob");
+/// // A reader outlives its `Db` handle, but not the database: closed, it reads nothing more.
+/// let mut reader = db.get_blob(&blob)?;
+/// db.close()?;
+/// assert!(reader.read_to_end(&mut bytes).is_err());
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub struct BlobReader {
     db: Arc<Inner>,
     blob_ref: BlobRef,

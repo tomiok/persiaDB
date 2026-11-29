@@ -124,7 +124,19 @@ impl PutBlobOptions {
 
     /// The length in bytes the caller expects the whole blob to have; a mismatch is `InvalidArgument` and stores
     /// nothing. The reader is read at most one byte past it. A resume needs this or [`expected_id`](Self::expected_id).
-    /// See [`PutBlobOptions`] for an example.
+    ///
+    /// ```
+    /// use persia::{ErrorCode, PutBlobOptions};
+    ///
+    /// # if cfg!(miri) { return Ok(()); } // real files: Miri's isolation has no filesystem
+    /// # let dir = tempfile::tempdir()?;
+    /// # let db = persia::Db::open(dir.path().join("app.persia"))?;
+    /// let five = PutBlobOptions::new().expected_size(5);
+    /// assert_eq!(db.put_blob(&b"hello"[..], &five)?.size(), 5);
+    /// // Six bytes where five were promised: refused, nothing stored.
+    /// assert_eq!(db.put_blob(&b"hello!"[..], &five).unwrap_err().code(), ErrorCode::InvalidArgument);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn expected_size(mut self, size: u64) -> Self {
         self.expected_size = Some(size);
@@ -234,6 +246,15 @@ impl ResumeToken {
     /// The token of the upload `upload_id`, staged with chunks of `chunk_size` bytes. It is not checked here: a
     /// chunk size the encodings cannot hold is `InvalidArgument` when it is used, and one below the writer's floor
     /// (64 KiB) is refused by the store (SPEC §9.2).
+    ///
+    /// ```
+    /// use persia::ResumeToken;
+    ///
+    /// // The two parts a program keeps across a restart rebuild the token.
+    /// let token = ResumeToken::new(42, 4 << 20);
+    /// assert_eq!(ResumeToken::new(token.upload_id(), token.chunk_size()), token);
+    /// assert_ne!(ResumeToken::new(43, 4 << 20), token);
+    /// ```
     #[must_use]
     pub const fn new(upload_id: u128, chunk_size: u32) -> Self {
         Self {
@@ -271,6 +292,23 @@ impl ResumeToken {
 /// The blob of a document (SPEC §9.5, §9.6), for [`Collection::put_with_blob`](crate::Collection::put_with_blob):
 /// bytes to store with it, or a blob [`Db::put_blob`](crate::Db::put_blob) stored before. Bytes are stored, and
 /// durable, before the document is logged; a stored blob must be in this database's store.
+///
+/// ```
+/// use persia::{Blob, Document, PutBlobOptions};
+///
+/// # if cfg!(miri) { return Ok(()); } // real files: Miri's isolation has no filesystem
+/// # let dir = tempfile::tempdir()?;
+/// # let db = persia::Db::open(dir.path().join("app.persia"))?;
+/// let files = db.create_collection_json(r#"{"name": "files", "fields": {}}"#)?;
+/// // Bytes stored with the document.
+/// let blob = files.put_with_blob(&Document::new("a"), Blob::from_reader(&b"hello"[..]))?;
+/// assert_eq!(db.get_blob_range(&blob, 0..5)?, b"hello");
+/// // A blob stored before, shared by a second document: the same reference.
+/// let same = files.put_with_blob(&Document::new("b"), Blob::Stored(blob.clone()))?;
+/// assert_eq!(same, blob);
+/// assert_eq!(files.get("b")?.and_then(|doc| doc.blob_ref().cloned()), Some(blob));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[non_exhaustive]
 pub enum Blob<'r> {
     /// Bytes to store, from a reader ([`Blob::from_reader`]).

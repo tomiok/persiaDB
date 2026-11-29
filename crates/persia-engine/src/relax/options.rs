@@ -50,6 +50,14 @@ impl RelaxOptions {
     pub const MAX_JSON_LEN: usize = 64 << 10;
 
     /// `relax: false`: L0 only, whatever the collection's settings.
+    ///
+    /// ```
+    /// use persia_engine::relax::RelaxOptions;
+    ///
+    /// let exact = RelaxOptions::disabled();
+    /// assert_eq!(exact.enabled, Some(false));
+    /// assert_eq!(RelaxOptions { enabled: None, ..exact }, RelaxOptions::default()); // nothing else is set
+    /// ```
     pub fn disabled() -> Self {
         Self {
             enabled: Some(false),
@@ -60,6 +68,20 @@ impl RelaxOptions {
     /// Parses a query's `relax` (SPEC §7.6): `false` (`enabled: false`), `true` (`enabled: true`), or an object of
     /// SPEC §6.2.3's `relaxation` keys, read strictly as a collection definition is (ADR-0022), and checks it
     /// ([`Self::validate`]).
+    ///
+    /// ```
+    /// use persia_engine::relax::{RelaxError, RelaxOptions};
+    /// use persia_engine::schema::{Fallback, Level, Levels};
+    ///
+    /// let options = RelaxOptions::from_json(r#"{"levels": ["prefix", "fuzzy"], "fallback": "none", "budget_ms": 20}"#)?;
+    /// assert_eq!(options.levels, Some(Levels::Custom(vec![Level::Prefix, Level::Fuzzy])));
+    /// assert_eq!((options.fallback, options.budget_ms, options.enabled), (Some(Fallback::None), Some(20), None));
+    /// assert_eq!(RelaxOptions::from_json("true")?, RelaxOptions { enabled: Some(true), ..RelaxOptions::default() });
+    /// // Levels out of cascade order break a rule of SPEC §6.2.3.
+    /// let out_of_order = RelaxOptions::from_json(r#"{"levels": ["fuzzy", "prefix"]}"#);
+    /// assert!(matches!(out_of_order, Err(RelaxError::Levels { .. })));
+    /// # Ok::<(), RelaxError>(())
+    /// ```
     ///
     /// # Errors
     /// [`RelaxError::Json`] for JSON over [`Self::MAX_JSON_LEN`], malformed, of another shape, with an unknown or

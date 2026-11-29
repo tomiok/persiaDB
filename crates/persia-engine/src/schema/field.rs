@@ -7,6 +7,13 @@ use persia_analysis::{AnalyzerRegistry, current_builtin_version, is_analyzer_nam
 pub use persia_analysis::{BUILTIN_ANALYZERS, BuiltinAnalyzer, DEFAULT_ANALYZER};
 
 /// The value types of SPEC §6.1.
+///
+/// ```
+/// use persia_engine::schema::{FieldKind, FieldType};
+///
+/// assert_eq!(FieldKind::Datetime { stored: true }.field_type(), FieldType::Datetime);
+/// assert_eq!(FieldType::Datetime.to_string(), "datetime");
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum FieldType {
@@ -28,6 +35,12 @@ pub enum FieldType {
 
 impl FieldType {
     /// The type's name in a collection definition (`"text"`, `"i64"`, ...).
+    ///
+    /// ```
+    /// use persia_engine::schema::FieldType;
+    ///
+    /// assert_eq!((FieldType::Text.name(), FieldType::I64.name()), ("text", "i64"));
+    /// ```
     pub const fn name(self) -> &'static str {
         match self {
             Self::Text => "text",
@@ -48,6 +61,16 @@ impl fmt::Display for FieldType {
 }
 
 /// A field's type with the options that apply to it (SPEC §6.2.2).
+///
+/// ```
+/// use persia_engine::schema::{FieldKind, FieldType, KeywordOptions};
+///
+/// let price = FieldKind::F64 { stored: false };
+/// assert_eq!((price.field_type(), price.stored()), (FieldType::F64, false));
+/// let brand = FieldKind::Keyword(KeywordOptions::default().facet(true));
+/// assert_eq!((brand.field_type(), brand.stored()), (FieldType::Keyword, true));
+/// assert!(FieldKind::Stored.stored());
+/// ```
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum FieldKind {
@@ -108,6 +131,16 @@ impl FieldKind {
 }
 
 /// Options of a `text` field (SPEC §6.2.2).
+///
+/// The defaults: the `standard` analyzer, `boost` 1, no positions, `k1` 1.2, `b` 0.75, stored.
+///
+/// ```
+/// use persia_engine::schema::{AnalyzerRef, TextOptions};
+///
+/// let text = TextOptions::default();
+/// assert_eq!(text.analyzer, AnalyzerRef::default());
+/// assert_eq!((text.boost, text.positions, text.k1, text.b, text.stored), (1.0, false, 1.2, 0.75, true));
+/// ```
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct TextOptions {
@@ -161,6 +194,12 @@ impl TextOptions {
     }
 
     /// These options with BM25F field weight `boost`.
+    ///
+    /// ```
+    /// use persia_engine::schema::TextOptions;
+    ///
+    /// assert_eq!(TextOptions::default().boost(3.0).boost, 3.0);
+    /// ```
     #[must_use]
     pub const fn boost(mut self, boost: f64) -> Self {
         self.boost = boost;
@@ -168,6 +207,12 @@ impl TextOptions {
     }
 
     /// These options with positions indexed, or not.
+    ///
+    /// ```
+    /// use persia_engine::schema::TextOptions;
+    ///
+    /// assert!(TextOptions::default().positions(true).positions);
+    /// ```
     #[must_use]
     pub const fn positions(mut self, positions: bool) -> Self {
         self.positions = positions;
@@ -175,6 +220,12 @@ impl TextOptions {
     }
 
     /// These options with BM25 term-frequency saturation `k1`.
+    ///
+    /// ```
+    /// use persia_engine::schema::TextOptions;
+    ///
+    /// assert_eq!(TextOptions::default().k1(1.5).k1, 1.5);
+    /// ```
     #[must_use]
     pub const fn k1(mut self, k1: f64) -> Self {
         self.k1 = k1;
@@ -182,6 +233,12 @@ impl TextOptions {
     }
 
     /// These options with BM25 length normalization `b`.
+    ///
+    /// ```
+    /// use persia_engine::schema::TextOptions;
+    ///
+    /// assert_eq!(TextOptions::default().b(0.5).b, 0.5);
+    /// ```
     #[must_use]
     pub const fn b(mut self, b: f64) -> Self {
         self.b = b;
@@ -189,6 +246,12 @@ impl TextOptions {
     }
 
     /// These options with the value stored (`get` returns it), or not.
+    ///
+    /// ```
+    /// use persia_engine::schema::TextOptions;
+    ///
+    /// assert!(!TextOptions::default().stored(false).stored);
+    /// ```
     #[must_use]
     pub const fn stored(mut self, stored: bool) -> Self {
         self.stored = stored;
@@ -196,7 +259,14 @@ impl TextOptions {
     }
 }
 
-/// Options of a `keyword` field (SPEC §6.2.2).
+/// Options of a `keyword` field (SPEC §6.2.2). The defaults: no facets, stored.
+///
+/// ```
+/// use persia_engine::schema::KeywordOptions;
+///
+/// let keyword = KeywordOptions::default();
+/// assert_eq!((keyword.facet, keyword.stored), (false, true));
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct KeywordOptions {
@@ -231,6 +301,12 @@ impl KeywordOptions {
     }
 
     /// These options with the value stored (`get` returns it), or not.
+    ///
+    /// ```
+    /// use persia_engine::schema::KeywordOptions;
+    ///
+    /// assert!(!KeywordOptions::default().stored(false).stored);
+    /// ```
     #[must_use]
     pub const fn stored(mut self, stored: bool) -> Self {
         self.stored = stored;
@@ -272,6 +348,15 @@ pub struct AnalyzerRef {
 
 impl AnalyzerRef {
     /// The current version of built-in analyzer `name`, not pinned, or `None` if there is no such analyzer.
+    ///
+    /// ```
+    /// use persia_engine::schema::AnalyzerRef;
+    ///
+    /// let en = AnalyzerRef::builtin("en").ok_or("no en")?;
+    /// assert_eq!((en.name(), en.is_pinned(), en.is_builtin()), ("en", false, true));
+    /// assert_eq!(AnalyzerRef::builtin("klingon"), None);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn builtin(name: &str) -> Option<Self> {
         let version = current_builtin_version(name)?;
         Some(Self {
@@ -282,6 +367,15 @@ impl AnalyzerRef {
     }
 
     /// Version `version` of built-in analyzer `name`, pinned, or `None` if it does not exist.
+    ///
+    /// ```
+    /// use persia_engine::schema::AnalyzerRef;
+    ///
+    /// let en = AnalyzerRef::new("en", 1).ok_or("no en@1")?;
+    /// assert_eq!((en.to_string().as_str(), en.version(), en.is_pinned()), ("en@1", 1, true));
+    /// assert_eq!(AnalyzerRef::new("en", 999), None);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn new(name: &str, version: u32) -> Option<Self> {
         let exists = BUILTIN_ANALYZERS
             .iter()
@@ -295,6 +389,14 @@ impl AnalyzerRef {
 
     /// Parses `"name"` (the current version, not pinned) or `"name@version"` (pinned; canonical decimal, no sign or
     /// leading zero) of a built-in analyzer.
+    ///
+    /// ```
+    /// use persia_engine::schema::AnalyzerRef;
+    ///
+    /// assert_eq!(AnalyzerRef::parse("es"), AnalyzerRef::builtin("es"));
+    /// assert_eq!(AnalyzerRef::parse("es@1"), AnalyzerRef::new("es", 1));
+    /// assert_eq!(AnalyzerRef::parse("es@01"), None); // not canonical
+    /// ```
     pub fn parse(text: &str) -> Option<Self> {
         if !text.contains('@') {
             return Self::builtin(text);

@@ -20,6 +20,27 @@ pub const MAX_FILTER_JSON_LEN: usize = 1 << 20;
 
 /// A filter (SPEC §7.1.2): built by hand, or read from the `filter` or `soft_filter` of a request's JSON. A search
 /// checks it against the collection's schema and the query limits (SPEC §7.1.3) before it runs.
+///
+/// The two forms are one value: a filter built in code equals the same filter read from its JSON.
+///
+/// ```
+/// use std::ops::Bound;
+/// use persia_engine::query::{Filter, FilterValue, QueryLimits};
+/// use persia_engine::schema::{FieldKind, KeywordOptions, SchemaBuilder};
+///
+/// let schema = SchemaBuilder::new("products")
+///     .field("brand", FieldKind::Keyword(KeywordOptions::default()))
+///     .field("price", FieldKind::I64 { stored: true })
+///     .build()?;
+/// let (brand, price) = (schema.field("brand").ok_or("no field")?.id(), schema.field("price").ok_or("no field")?.id());
+/// let built = Filter::And(vec![
+///     Filter::Term { field: brand, value: FilterValue::Keyword("acme".into()) },
+///     Filter::Range { field: price, lower: Bound::Unbounded, upper: Bound::Included(FilterValue::I64(100)) },
+/// ]);
+/// let json = r#"{"and": [{"term": ["brand", "acme"]}, {"range": ["price", {"lte": 100}]}]}"#;
+/// assert_eq!(Filter::from_json(json, &schema, &QueryLimits::default())?, built);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum Filter {
@@ -63,6 +84,19 @@ pub enum Filter {
 }
 
 /// A value of a [`Filter`], typed like the field it applies to (SPEC §6.4.1).
+///
+/// ```
+/// use persia_engine::query::{Filter, FilterValue, QueryLimits};
+/// use persia_engine::schema::{FieldKind, SchemaBuilder};
+///
+/// let schema = SchemaBuilder::new("c").field("in_stock", FieldKind::Bool { stored: true }).build()?;
+/// let in_stock = schema.field("in_stock").ok_or("no field")?.id();
+/// // A JSON value is read as the field's type: a `bool` field takes a `Bool`.
+/// let filter = Filter::from_json(r#"{"term": ["in_stock", true]}"#, &schema, &QueryLimits::default())?;
+/// assert_eq!(filter, Filter::Term { field: in_stock, value: FilterValue::Bool(true) });
+/// assert!(Filter::from_json(r#"{"term": ["in_stock", 1]}"#, &schema, &QueryLimits::default()).is_err());
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug, Clone, PartialEq)]
 pub enum FilterValue {
     /// A `keyword` value, at most [`MAX_KEYWORD_LEN`] bytes.

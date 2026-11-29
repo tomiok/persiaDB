@@ -4,7 +4,15 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-/// Ranking settings (SPEC §6.2.3).
+/// Ranking settings (SPEC §6.2.3). The default has no static rank.
+///
+/// ```
+/// use persia_engine::schema::{RankingConfig, StaticRank};
+///
+/// assert_eq!(RankingConfig::default().static_rank, None);
+/// let by_sales = RankingConfig::default().static_rank(Some(StaticRank::new("sales")));
+/// assert_eq!(by_sales.static_rank.map(|r| r.field), Some("sales".to_owned()));
+/// ```
 #[derive(Debug, Clone, Default, PartialEq)]
 #[non_exhaustive]
 pub struct RankingConfig {
@@ -15,7 +23,15 @@ pub struct RankingConfig {
 // The setters of `#[non_exhaustive]` settings (ROADMAP 10.1.16, ADR-0063 amended): another crate starts from
 // `default()` and sets what it needs.
 impl RankingConfig {
-    /// These settings with `static_rank` (see [`StaticRank::weight`] for an example).
+    /// These settings with `static_rank`, or without one.
+    ///
+    /// ```
+    /// use persia_engine::schema::{RankingConfig, StaticRank};
+    ///
+    /// let ranking = RankingConfig::default().static_rank(Some(StaticRank::new("sales")));
+    /// assert!(ranking.static_rank.is_some());
+    /// assert_eq!(ranking.static_rank(None), RankingConfig::default());
+    /// ```
     #[must_use]
     pub fn static_rank(mut self, static_rank: Option<StaticRank>) -> Self {
         self.static_rank = static_rank;
@@ -24,6 +40,13 @@ impl RankingConfig {
 }
 
 /// `weight · function(value of field)`, added to every hit's score (SPEC §6.2.3, §7.2).
+///
+/// ```
+/// use persia_engine::schema::{RankFn, StaticRank};
+///
+/// let rank = StaticRank::new("sales");
+/// assert_eq!((rank.field.as_str(), rank.weight, rank.function), ("sales", 1.0, RankFn::Log1p));
+/// ```
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct StaticRank {
@@ -37,6 +60,13 @@ pub struct StaticRank {
 
 impl StaticRank {
     /// A static rank on `field` with weight 1 and [`RankFn::Log1p`].
+    ///
+    /// ```
+    /// use persia_engine::schema::{RankFn, StaticRank};
+    ///
+    /// let rank = StaticRank::new(String::from("views"));
+    /// assert_eq!((rank.field.as_str(), rank.weight, rank.function), ("views", 1.0, RankFn::Log1p));
+    /// ```
     pub fn new(field: impl Into<String>) -> Self {
         Self {
             field: field.into(),
@@ -62,6 +92,12 @@ impl StaticRank {
     }
 
     /// This static rank with `function`.
+    ///
+    /// ```
+    /// use persia_engine::schema::{RankFn, StaticRank};
+    ///
+    /// assert_eq!(StaticRank::new("sales").function(RankFn::Linear).function, RankFn::Linear);
+    /// ```
     #[must_use]
     pub const fn function(mut self, function: RankFn) -> Self {
         self.function = function;
@@ -70,6 +106,14 @@ impl StaticRank {
 }
 
 /// The function of a [`StaticRank`].
+///
+/// ```
+/// use persia_engine::schema::RankFn;
+///
+/// assert_eq!(RankFn::default(), RankFn::Log1p);
+/// assert_eq!(serde_json::to_string(&RankFn::Linear)?, r#""linear""#);
+/// # Ok::<(), serde_json::Error>(())
+/// ```
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
@@ -83,6 +127,12 @@ pub enum RankFn {
 
 impl RankFn {
     /// The function's name in a collection definition.
+    ///
+    /// ```
+    /// use persia_engine::schema::RankFn;
+    ///
+    /// assert_eq!((RankFn::Log1p.name(), RankFn::Linear.name()), ("log1p", "linear"));
+    /// ```
     pub const fn name(self) -> &'static str {
         match self {
             Self::Log1p => "log1p",
@@ -92,6 +142,20 @@ impl RankFn {
 }
 
 /// Collection defaults of the relaxation cascade (SPEC §6.2.3, §7.6); a query's `relax` overrides them.
+///
+/// The defaults: enabled, `min_results` 1, every level, the `static_rank` fallback, no fill, filters never relaxed, a
+/// budget of 50 ms. [`Self::MIN_RESULTS`] and [`Self::BUDGET_MS`] bound `min_results` and `budget_ms`.
+///
+/// ```
+/// use persia_engine::schema::{Fallback, FilterRelaxation, Levels, RelaxationConfig};
+///
+/// let relax = RelaxationConfig::default();
+/// assert_eq!((relax.enabled, relax.min_results, relax.fill, relax.budget_ms), (true, 1, false, 50));
+/// assert_eq!((relax.levels, relax.fallback, relax.filters), (Levels::Default, Fallback::StaticRank, FilterRelaxation::Never));
+/// assert!(RelaxationConfig::MIN_RESULTS.contains(&relax.min_results));
+/// assert!(RelaxationConfig::BUDGET_MS.contains(&relax.budget_ms));
+/// assert!(!RelaxationConfig::MIN_RESULTS.contains(&0));
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RelaxationConfig {
@@ -161,6 +225,12 @@ impl RelaxationConfig {
     }
 
     /// These settings relaxing while there are fewer hits than `min_results`.
+    ///
+    /// ```
+    /// use persia_engine::schema::RelaxationConfig;
+    ///
+    /// assert_eq!(RelaxationConfig::default().min_results(5).min_results, 5);
+    /// ```
     #[must_use]
     pub const fn min_results(mut self, min_results: u32) -> Self {
         self.min_results = min_results;
@@ -168,6 +238,13 @@ impl RelaxationConfig {
     }
 
     /// These settings with `levels` after L0.
+    ///
+    /// ```
+    /// use persia_engine::schema::{Level, Levels, RelaxationConfig};
+    ///
+    /// let relax = RelaxationConfig::default().levels(Levels::Custom(vec![Level::Fuzzy]));
+    /// assert_eq!(relax.levels.resolve(), [Level::Fuzzy]);
+    /// ```
     #[must_use]
     pub fn levels(mut self, levels: Levels) -> Self {
         self.levels = levels;
@@ -175,6 +252,12 @@ impl RelaxationConfig {
     }
 
     /// These settings with `fallback` at L5.
+    ///
+    /// ```
+    /// use persia_engine::schema::{Fallback, RelaxationConfig};
+    ///
+    /// assert_eq!(RelaxationConfig::default().fallback(Fallback::None).fallback, Fallback::None);
+    /// ```
     #[must_use]
     pub const fn fallback(mut self, fallback: Fallback) -> Self {
         self.fallback = fallback;
@@ -182,6 +265,12 @@ impl RelaxationConfig {
     }
 
     /// These settings filling the page past `min_results`, or not.
+    ///
+    /// ```
+    /// use persia_engine::schema::RelaxationConfig;
+    ///
+    /// assert!(RelaxationConfig::default().fill(true).fill);
+    /// ```
     #[must_use]
     pub const fn fill(mut self, fill: bool) -> Self {
         self.fill = fill;
@@ -189,6 +278,13 @@ impl RelaxationConfig {
     }
 
     /// These settings with `filters`: whether filters may be relaxed.
+    ///
+    /// ```
+    /// use persia_engine::schema::{FilterRelaxation, RelaxationConfig};
+    ///
+    /// let relax = RelaxationConfig::default().filters(FilterRelaxation::LastResort);
+    /// assert_eq!(relax.filters, FilterRelaxation::LastResort);
+    /// ```
     #[must_use]
     pub const fn filters(mut self, filters: FilterRelaxation) -> Self {
         self.filters = filters;
@@ -196,6 +292,12 @@ impl RelaxationConfig {
     }
 
     /// These settings with a work budget of `budget_ms` milliseconds.
+    ///
+    /// ```
+    /// use persia_engine::schema::RelaxationConfig;
+    ///
+    /// assert_eq!(RelaxationConfig::default().budget_ms(20).budget_ms, 20);
+    /// ```
     #[must_use]
     pub const fn budget_ms(mut self, budget_ms: u32) -> Self {
         self.budget_ms = budget_ms;
@@ -203,6 +305,14 @@ impl RelaxationConfig {
     }
 }
 /// Which relaxation levels run after L0 (SPEC §7.6).
+///
+/// ```
+/// use persia_engine::schema::{Level, Levels};
+///
+/// assert_eq!(Levels::default().resolve(), Level::ALL);
+/// assert_eq!(Levels::Custom(vec![Level::Prefix, Level::Fuzzy]).resolve(), [Level::Prefix, Level::Fuzzy]);
+/// assert!(Levels::Custom(Vec::new()).resolve().is_empty()); // L0 and the fallback only
+/// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Levels {
     /// Every level, as this version of the engine defines them: a later version may add levels.
@@ -237,6 +347,15 @@ impl Levels {
 }
 
 /// A relaxation level between L0 (`exact`) and L5 (`fallback`); ordered as the cascade runs them.
+///
+/// ```
+/// use persia_engine::schema::Level;
+///
+/// assert!(Level::Synonyms < Level::DropTerms && Level::DropTerms < Level::Prefix && Level::Prefix < Level::Fuzzy);
+/// assert_eq!(Level::ALL.len(), 4);
+/// assert_eq!(serde_json::from_str::<Level>(r#""drop_terms""#)?, Level::DropTerms);
+/// # Ok::<(), serde_json::Error>(())
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -256,6 +375,13 @@ impl Level {
     pub const ALL: [Self; 4] = [Self::Synonyms, Self::DropTerms, Self::Prefix, Self::Fuzzy];
 
     /// The level's name in a collection definition and in responses.
+    ///
+    /// ```
+    /// use persia_engine::schema::Level;
+    ///
+    /// assert_eq!(Level::DropTerms.name(), "drop_terms");
+    /// assert_eq!(Level::Fuzzy.to_string(), "fuzzy");
+    /// ```
     pub const fn name(self) -> &'static str {
         match self {
             Self::Synonyms => "synonyms",
@@ -273,6 +399,14 @@ impl fmt::Display for Level {
 }
 
 /// What the last relaxation level (L5) returns (SPEC §7.6).
+///
+/// ```
+/// use persia_engine::schema::Fallback;
+///
+/// assert_eq!(Fallback::default(), Fallback::StaticRank);
+/// assert_eq!(serde_json::from_str::<Fallback>(r#""none""#)?, Fallback::None);
+/// # Ok::<(), serde_json::Error>(())
+/// ```
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -286,6 +420,12 @@ pub enum Fallback {
 
 impl Fallback {
     /// The fallback's name in a collection definition.
+    ///
+    /// ```
+    /// use persia_engine::schema::Fallback;
+    ///
+    /// assert_eq!((Fallback::StaticRank.name(), Fallback::None.name()), ("static_rank", "none"));
+    /// ```
     pub const fn name(self) -> &'static str {
         match self {
             Self::StaticRank => "static_rank",
@@ -295,6 +435,14 @@ impl Fallback {
 }
 
 /// Whether the cascade may relax filters (SPEC §7.6).
+///
+/// ```
+/// use persia_engine::schema::FilterRelaxation;
+///
+/// assert_eq!(FilterRelaxation::default(), FilterRelaxation::Never);
+/// assert_eq!(serde_json::from_str::<FilterRelaxation>(r#""last_resort""#)?, FilterRelaxation::LastResort);
+/// # Ok::<(), serde_json::Error>(())
+/// ```
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -309,6 +457,12 @@ pub enum FilterRelaxation {
 
 impl FilterRelaxation {
     /// The setting's name in a collection definition.
+    ///
+    /// ```
+    /// use persia_engine::schema::FilterRelaxation;
+    ///
+    /// assert_eq!((FilterRelaxation::Never.name(), FilterRelaxation::LastResort.name()), ("never", "last_resort"));
+    /// ```
     pub const fn name(self) -> &'static str {
         match self {
             Self::Never => "never",

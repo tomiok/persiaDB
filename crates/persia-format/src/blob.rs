@@ -42,6 +42,15 @@ impl BlobId {
     pub const HEX_LEN: usize = 64;
 
     /// The id with these SHA-256 bytes. The caller computed them from the blob's content (ADR-0002).
+    ///
+    /// ```
+    /// use persia_format::BlobId;
+    ///
+    /// let id = BlobId::from_bytes([0xab; BlobId::LEN]);
+    /// assert_eq!(id.as_bytes(), &[0xab; 32]);
+    /// assert_eq!(id.to_string(), "ab".repeat(BlobId::LEN));
+    /// assert_eq!(id.to_string().len(), BlobId::HEX_LEN);
+    /// ```
     pub const fn from_bytes(bytes: [u8; Self::LEN]) -> Self {
         Self(bytes)
     }
@@ -175,7 +184,23 @@ pub enum BlobRefDefect {
 /// A document's reference to a blob: `{ blob_id, size, mime, chunk_size, user_meta? }` (SPEC §9.1).
 ///
 /// Every `BlobRef` satisfies the value rules of SPEC §9.1: they are checked when one is built and when one is
-/// decoded. An empty `user_meta` is the same value as an absent one.
+/// decoded. An empty `user_meta` is the same value as an absent one. A blob store hands one out for every blob it
+/// stores (in `persia`, `Db::put_blob`; `persia::blob_ref` builds one from its fields); the getters read it back.
+///
+/// ```
+/// use std::collections::BTreeMap;
+/// use persia_format::{BlobId, BlobRef};
+///
+/// let id = BlobId::from_bytes([7; 32]);
+/// let meta = BTreeMap::from([("filename".to_owned(), "cat.jpg".to_owned())]);
+/// let blob = BlobRef::new(id, 10 << 20, "image/jpeg", 4 << 20, meta.clone())?;
+/// assert_eq!((blob.blob_id(), blob.size(), blob.mime(), blob.chunk_size()), (id, 10 << 20, "image/jpeg", 4 << 20));
+/// assert_eq!((blob.user_meta(), blob.chunk_count()), (&meta, 3));
+/// // The value rules of SPEC §9.1: a chunk size above `MAX_CHUNK_SIZE`, or a MIME type above `MAX_MIME_LEN` bytes.
+/// assert!(BlobRef::new(id, 1, "text/plain", BlobRef::MAX_CHUNK_SIZE + 1, BTreeMap::new()).is_err());
+/// assert!(BlobRef::new(id, 1, "x".repeat(BlobRef::MAX_MIME_LEN + 1), 1 << 20, BTreeMap::new()).is_err());
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct BlobRef {
     blob_id: BlobId,
