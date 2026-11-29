@@ -9,6 +9,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Four examples of the `persia` crate, `crates/persia/examples/` (ROADMAP 10.3.2), each a whole program over a
+  temporary directory that asserts what it shows and exits non-zero otherwise, run by CI's test job and `just test`:
+  `quickstart` (the README program), `products_search` (a catalog schema built in code, a filter, a sort, facet
+  counts, paging by `offset` and by cursor), `blobs` (`Db::put_blob`, `Db::get_blob`, `Db::get_blob_range`,
+  `Collection::put_with_blob`, and a dangling `BlobRef` refused with `ErrorCode::NotFound`) and `relaxation_demo`
+  (SPEC §7.6: a typo corrected at `fuzzy`, an absent word dropped at `drop_terms`, a query with no match answered by
+  `fallback`, and the same queries with `RelaxOptions::disabled()` returning nothing). `cargo run -p persia --example
+  <name>` runs one; the README and the embedded API guide link them.
 - Every public item of `persia` has a doctest (ROADMAP 10.3.1, ADR-0063 amended): 100 runnable examples added to the
   docs of the items `crates/persia/public-api.txt` lists, in the crates that define them (`persia-engine`'s schema,
   document, filter, sort, facet, relaxation and explanation types and their setters; `persia`'s `Blob`,

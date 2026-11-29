@@ -98,6 +98,15 @@ Beyond the snippet:
 - **Blobs**: `Db::put_blob`, `Db::get_blob`, `Db::get_blob_range`, and `Collection::put_with_blob`, stored in the `<name>.persia.blobs` pack.
 - **Options**: `OpenOptions` (`read_only`, `create_if_missing`, `durability`, `memtable_bytes`, `block_cache_bytes`, ...). Every error carries a stable `ErrorCode`.
 
+Whole programs are in [`crates/persia/examples/`](https://github.com/tomiok/persiaDB/tree/main/crates/persia/examples): the quickstart over a temporary directory, a product catalog with a filter, a sort, facets and paging, blobs stored and read back, and the relaxation cascade answering queries that match nothing as typed. Each asserts what it shows, and CI runs them:
+
+```sh
+cargo run -p persia --example quickstart
+cargo run -p persia --example products_search
+cargo run -p persia --example blobs
+cargo run -p persia --example relaxation_demo
+```
+
 The API reference is `cargo doc -p persia --open`. Go and TypeScript will call the same Rust core in-process; see [SDKs](#sdks).
 
 ## Comparison

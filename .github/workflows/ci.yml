@@ -75,6 +75,12 @@ jobs:
       # across every member it builds (persia-cli's `internal`), so only this run links the doctests to the `persia` a
       # user gets, where `persia::internal` does not compile (crates/persia-docs/src/guides.rs).
       - run: cargo test -p persia-docs
+      # The examples of crates/persia/examples run as whole programs (ROADMAP 10.3.2): each asserts what it shows
+      # and exits non-zero when the API no longer does it. `just test` runs the same four lines.
+      - run: cargo run -p persia --example quickstart
+      - run: cargo run -p persia --example products_search
+      - run: cargo run -p persia --example blobs
+      - run: cargo run -p persia --example relaxation_demo
       # ADR-0025: a dependency or toolchain change that moves a built-in analyzer's output must fail its PR, not a
       # nightly run after the merge. Seconds in release (only persia-analysis is built).
       - name: Analyzer fingerprints

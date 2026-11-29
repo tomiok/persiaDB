@@ -30,6 +30,11 @@ test:
     cargo test --workspace
     # The guide doctests with persia's public features only; see the test job in .github/workflows/ci.yml
     cargo test -p persia-docs
+    # The examples, each a whole program that asserts what it shows (ROADMAP 10.3.2); CI's test job runs the same
+    cargo run -p persia --example quickstart
+    cargo run -p persia --example products_search
+    cargo run -p persia --example blobs
+    cargo run -p persia --example relaxation_demo
 
 # Extended property tests (what nightly CI runs)
 test-slow:

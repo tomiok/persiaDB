@@ -22,6 +22,8 @@ persia-storage.workspace = true
 criterion.workspace = true
 proptest.workspace = true
 tempfile.workspace = true
+# The examples (`examples/`, ROADMAP 10.3.2): whole programs with an `anyhow` main.
+anyhow.workspace = true
 
 [features]
 # The runtime-agnostic async API (`AsyncDb`, `AsyncCollection`; ADR-0064): no dependency, std futures only.
