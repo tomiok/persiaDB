@@ -108,7 +108,7 @@ fn the_default_size_keeps_what_the_tiny_one_evicts() {
     let dir = tempfile::tempdir().unwrap();
     let db = writing().open(dir.path().join("app.persia")).unwrap();
     let c = fill(&db);
-    assert_eq!(stats(&db).capacity, 8 << 20, "8 MiB by default");
+    assert_eq!(stats(&db).capacity, 64 << 20, "64 MiB by default");
     read_all(&db, &c);
     let first = stats(&db);
     assert!(

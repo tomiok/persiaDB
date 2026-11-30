@@ -126,7 +126,7 @@ impl Segment {
     /// block table of every block-framed section, the CRC of the raw ones, and the shape of the FSTs and record
     /// arrays. Blocks are checked when they are decoded.
     ///
-    /// The segment reads its blocks through the process-wide [`BlockCache::shared`] (8 MiB for all the segments opened
+    /// The segment reads its blocks through the process-wide [`BlockCache::shared`] (64 MiB for all the segments opened
     /// this way, ROADMAP 5.3.15); [`Self::open_with_cache`] takes another, as a database does for every segment it
     /// opens ([`crate::db::DatabaseOptions::block_cache`]).
     ///

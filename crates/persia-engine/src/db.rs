@@ -435,7 +435,7 @@ pub struct DatabaseOptions {
     pub compaction: CompactionOptions,
     /// The cache of decoded blocks every segment this database opens reads through (SPEC §10.6, ROADMAP 10.2.5): the
     /// segments its open recovers, those its flushes and merges write, and those a schema change opens again. `None`
-    /// (the default): each open makes a new cache of [`BlockCache::DEFAULT_CAPACITY`] (8 MiB) for that database
+    /// (the default): each open makes a new cache of [`BlockCache::DEFAULT_CAPACITY`] (64 MiB) for that database
     /// alone, however many opens use options built alike. `Some`: that cache, shared by every database
     /// given the same `Arc`, under its one budget. [`Database::block_cache`] and [`Database::block_cache_stats`]
     /// read the one in use.

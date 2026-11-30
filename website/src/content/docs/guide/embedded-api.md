@@ -99,7 +99,7 @@ With the cargo feature `async`, `AsyncDb` and `AsyncCollection` offer the same c
 
 A `Db` keeps the blocks it has decoded from its segments in a cache, so a later read of one does not decompress and check it again (SPEC §10.6). `OpenOptions::block_cache_bytes` sets the size of that cache in decoded bytes, and `Db::block_cache_stats` reads how it is used.
 
-- **Size.** The default is 8 MiB. That is the value the engine started with, not a measured one: a default from measurements is ROADMAP 15.2.4. Every size opens, and the open reserves nothing. `0` keeps nothing, so every read decodes its block again and returns the same results. A size larger than what the database decodes to never evicts.
+- **Size.** The default is 64 MiB, a measured value (ROADMAP 15.2.4, ADR-0070): on a 200k-document index of the comparison harness it holds everything a warm `term` or `and` query decodes, with every projection; the engine started at 8 MiB, which was not measured. The cost is memory, at most that many decoded bytes per `Db` once the cache is full, and nothing at the open. Every size opens, and the open reserves nothing. `0` keeps nothing, so every read decodes its block again and returns the same results. A size larger than what the database decodes to never evicts.
 - **One cache per `Db`.** Two `Db`s of one process never share a cache, also when they open the same file: each has the size its own open asked for, and their sizes add up. A read-only `Db` uses its cache at the open and at every `Db::refresh`.
 - **Counters.** `BlockCacheStats` holds `hits` and `misses`, which count from the open and are never reset, and `entries`, `bytes`, and `capacity`: what the cache holds now, and its size. A refresh keeps the cache and its counters. Today it also opens every segment again, even when nothing changed, so the blocks cached before it are decoded again when they are next read. That is how the refresh is built now, not something to rely on. ROADMAP 6.6.13 plans a refresh that keeps the unchanged segments and their cached blocks whenever it does not have to load the whole database again. It would still open every segment again after a commit that flushed writes the reader had already read from the log. A `Db` opened again starts from an empty cache.
 
@@ -135,7 +135,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Configuration
 
-Embedded mode has no authentication and no config file. Knobs are `OpenOptions` builders with defaults (SPEC §14): a 64 MiB memtable with a 10 second idle flush, a 60 second commit interval, `Fsync` durability, one merge thread, and an 8 MiB block cache (see [Block cache](#block-cache)). Blob options are per call (`PutBlobOptions`), and relaxation settings are per collection (the schema's `relaxation`) or per request (`SearchRequest::relax`).
+Embedded mode has no authentication and no config file. Knobs are `OpenOptions` builders with defaults (SPEC §14): a 64 MiB memtable with a 10 second idle flush, a 60 second commit interval, `Fsync` durability, one merge thread, and a 64 MiB block cache (see [Block cache](#block-cache)). Blob options are per call (`PutBlobOptions`), and relaxation settings are per collection (the schema's `relaxation`) or per request (`SearchRequest::relax`).
 
 ## Command line
 

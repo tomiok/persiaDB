@@ -33,7 +33,7 @@ pub type DetachedSlot = Arc<Mutex<Option<JoinHandle<()>>>>;
 /// | [`commit_interval`](Self::commit_interval) | 60 s | `commit_interval` |
 /// | [`merge_threads`](Self::merge_threads) | 1 | `merge_threads` |
 /// | [`durability`](Self::durability) | [`Durability::Fsync`] | `fsync_policy` |
-/// | [`block_cache_bytes`](Self::block_cache_bytes) | 8 MiB | (SPEC §10.6) |
+/// | [`block_cache_bytes`](Self::block_cache_bytes) | 64 MiB | (SPEC §10.6) |
 /// | [`mapped_reads`](Self::mapped_reads) | on a local disk, not on Windows | (SPEC §4.7) |
 /// | `async_threads` (feature `async`) | `min(4, cores)` | (ADR-0064) |
 ///
@@ -258,8 +258,9 @@ impl OpenOptions {
     /// evicts the other's blocks, each has the size its own open asked for, and their sizes add up. One cache
     /// shared by several `Db`s is not part of this API (ADR-0063, amended).
     ///
-    /// 8 MiB by default. That is the value the engine started with, not a measured one: ROADMAP 15.2.4 is to
-    /// measure a default, which may then change.
+    /// 64 MiB by default, measured (ROADMAP 15.2.4, ADR-0070): on a 200k-document, 82 MB index it holds the decoded
+    /// working set of the harness's `term` and `and` rows with every projection (`docs/perf/2026-11-30-cache-sweep.md`),
+    /// and the cost is RAM, at most that many decoded bytes per `Db`, nothing at the open.
     ///
     /// Every size is accepted, and nothing is reserved for it at the open (the cache grows as blocks are read):
     /// - 0 keeps nothing, so every read decodes and checks its block again. Reads return the same results.
@@ -592,12 +593,12 @@ mod tests {
         assert!(system.clock.unix_micros() > 1_000_000_000_000_000);
     }
 
-    /// SPEC §10.6: the size is the capacity of the cache each open makes for its `Db`, 8 MiB unless set, and every
+    /// SPEC §10.6: the size is the capacity of the cache each open makes for its `Db`, 64 MiB unless set, and every
     /// size is valid: 0 and `u64::MAX` pass the open's checks and reach the engine as they are.
     #[test]
     fn the_block_cache_size_reaches_the_engine_and_every_size_is_valid() {
-        assert_eq!(OpenOptions::new().new_block_cache().capacity(), 8 << 20);
-        assert_eq!(BlockCache::DEFAULT_CAPACITY, 8 << 20);
+        assert_eq!(OpenOptions::new().new_block_cache().capacity(), 64 << 20);
+        assert_eq!(BlockCache::DEFAULT_CAPACITY, 64 << 20);
         for bytes in [0, 1, 64 << 10, u64::MAX] {
             let options = OpenOptions::new().block_cache_bytes(bytes);
             assert!(options.validate().is_ok(), "{bytes}");
