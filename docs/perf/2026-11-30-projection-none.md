@@ -64,9 +64,12 @@ and the block cache's misses per timed query at the 8 MiB default:
 | `term` | 0.458–0.470 / 0.766–0.799 | **0.212 / 0.538** (−54 % / −30 %) | 24.6 → 13.8 |
 | `and` | 0.367–0.378 / 0.860–0.898 | **0.305 / 0.775** (−17 % / −10 %) | 33.9 → 29.8 |
 
-`term` reads as the root profile predicted (half of its latency was the rows). `and` gains less: its remaining
-misses are its two terms' postings and term-info blocks, which the 8 MiB cache does not hold (29.8 misses per
-query; `docs/perf/2026-11-30-cache-sweep.md` §2 measures what each size leaves).
+`term` reads as the root profile predicted (half of its latency was the rows). `and` gains less, and keeps 29.8
+misses per query at 8 MiB. What those misses decode, from the sweep's profile at 8 MiB (`docs/perf/2026-11-30-cache-sweep.md`
+§3, `and`, `none`): the `IdList` and `BlobRefs` records of its hits 19.5 % of the samples, the postings 9.1 %, the
+term info 6.8 %, every decode 36.1 %; so most of what the `and` row still decodes is the id lookups of its page,
+not its two terms' blocks (`term`, `none`, the same size: `IdList` 7.9 %, postings 4.3 %, term info 2.9 %). The
+sweep's §2 measures what each cache size leaves of them.
 
 ## 4. The eligible rows (`benches/compare`, 200k tier, persia and Tantivy, 5 measured repetitions)
 
@@ -82,13 +85,21 @@ data and protocol; medians of 5 measured repetitions, ranges in parentheses.
 | `and` | 0.361 (0.359–0.378) / 0.822 (0.807–0.867) | **0.294 (0.291–0.302) / 0.739 (0.737–0.753)** | **−19 % / −10 %** | 0.081 / 0.237 | 4.6x / 3.6x → **3.6x / 3.1x** |
 
 The `term` row reads as the root profile predicted (0.445 → about 0.22–0.25 expected; 0.212 measured): the rows
-were half of its latency. The `and` row gains less than its 25 % share of samples suggested, because what the fix
-removed from it was partly hidden behind its remaining cache misses (29.8 per query at 8 MiB, the sweep's §2), which
-the calling thread pays either way. The other core rows, which also read a page of 10 hits, move too (`phrase` p99
+were half of its latency. The `and` row gains less than its 25 % share of samples suggested (−19 % at p50); why is
+under Hypotheses below. The other core rows, which also read a page of 10 hits, move too (`phrase` p99
 1.680 → 1.606, `filtered` 0.981 → 0.827, `sorted` 1.326 → 1.115, `facet` 2.053 → 1.804 ms), and the provisional
 verdict goes from NO-GO to IN-BETWEEN. **Area 1's exit (3x at p50 and p99) is still not met**: `term` p99 4.2x,
 `and` 3.6x / 3.1x. The next cost is the block cache at its default (`docs/perf/2026-11-30-cache-sweep.md`), then
 `term`'s long-list walk (15.2.18's territory).
+
+### Hypotheses (not measured here)
+
+- **Why `and` gains less than its share of samples.** The sweep's profile at 8 MiB (§3 there, `and`, `none`) has the
+  id lookups of its page at 19.5 % of the samples, more than `term`'s 7.9 % at the same size: the `and` row's hits
+  spread over more `IdList` blocks than `term`'s, so its page's `identity` reads miss the 8 MiB cache more often
+  (29.8 misses per query against 13.8), and a miss there costs at least what a row miss did (the sweep's §2.2 item 7).
+  So part of what the fix removed from `and` came back as `IdList` misses on the calling thread. Measured only as
+  the shares above; a run of `and` with the `IdList` pinned, or 15.2.26, would test it.
 
 [T] of 15.2.20: `facade_projection/<row>/none` shows the row read gone on the default cache (−3 to −11 %; the
 `no_cache` variant does not isolate it, §2); the `benches/compare` `term` and `and` rows before/after above,
