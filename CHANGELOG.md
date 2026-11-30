@@ -554,6 +554,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   a filter.
 
 ### Changed
+- A hit with `projection: "none"` is read from its segment's `IdList` and `BlobRefs` records, not its `DocStore` row (SPEC §7.5.1, ROADMAP 15.2.20): the same ids, blob references, scores, sort values and cursors as before; a damaged row no longer fails such a search, and a damaged id or blob-reference record now does. With a block cache much smaller than the default, or none, such a search is slower than before this change: the id and blob-reference records then miss the cache as the row did, and each of their misses costs more (ROADMAP 15.2.26). The block cache's default size is unchanged.
 - A single-term search scores each decoded postings block in one pass over its docids, frequencies and norm bytes
   and offers the top-k heap every document of it (ROADMAP 15.2.19): a word over one field also scores without the
   per-field `Option`s and a block lookup per document. Only when the word is the root of the view's search under

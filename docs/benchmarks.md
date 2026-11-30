@@ -886,3 +886,17 @@ extensions. Bytes per second.
 | Recorded | `sha256` | `chunk_all` |
 |---|--:|--:|
 | 2026-11-07, rustc 1.99.0, AMD Ryzen 5 3600, Linux (ROADMAP 9.1.1, 9.1.2, 63be88a) | 1.87 GiB/s | 1.31 GiB/s |
+
+## `persia` block cache size against the 200k tier's rows (ROADMAP 15.2.21)
+
+- Source: `docs/perf/2026-11-30-cache-sweep.md` (a profile grid of `benches/compare`'s persia adapter, not a
+  criterion bench; measurement only, the default unchanged, input to ROADMAP 15.2.4)
+- Recorded: 2026-11-30, persia `06ce33c`, the 200k MS MARCO index (81 739 400 bytes, 6 segments), `adapter-persia
+  profile`, 20 timed passes over a row's 200 queries, two repetitions; context numbers, never a measured row
+
+| Row, projection | 8 MiB (the default): p50 ms, misses per query | 32 MiB | 64 MiB |
+|---|---|---|---|
+| `term`, `none` | 0.201 / 0.207, 13.8 | 0.118 / 0.120, 0 | 0.122 / 0.121, 0 |
+| `and`, `none` | 0.295 / 0.296, 29.8 | 0.099 / 0.100, 0 | 0.096 / 0.097, 0 |
+| `term`, `all` | 0.445 / 0.445, 24.6 | 0.334 / 0.329, 11.2 | 0.127 / 0.127, 0 |
+| `and`, `all` | 0.368 / 0.360, 33.9 | 0.246 / 0.248, 9.1 | 0.100 / 0.100, 0 |

@@ -4147,3 +4147,71 @@ fn the_block_path_skips_what_the_per_document_path_skips() {
         );
     }
 }
+
+/// A hit with the projection `none` is read from `IdList` and `BlobRefs`, never from its `DocStore` row (SPEC
+/// §7.5.1, ROADMAP 15.2.20): a damaged row fails `document` and leaves `identity` whole, with the id and the blob
+/// reference the row would have carried; a damaged id or blob reference fails `identity` as the corruption it is.
+#[test]
+fn identity_reads_no_document_row() {
+    use persia_engine::view::{SearchView, SegmentView};
+
+    let (schema, bytes) = fixture();
+    // Doc 1 has a blob, doc 0 has none. Every byte of both rows damaged: the CBOR no longer decodes.
+    let mut s = Seg::parse(&bytes);
+    edit_records(&mut s, SectionKind::DocStore, |r| {
+        for d in [0, 1] {
+            r[d] = vec![0xff; r[d].len()];
+        }
+    });
+    let seg = open(&schema, &s.to_bytes()).unwrap();
+    let view = SegmentView::new(&seg, None);
+    for d in [0, 1] {
+        assert!(view.document(d).unwrap_err().is_corruption(), "doc {d}");
+    }
+    let d0 = view.identity(0).unwrap();
+    assert_eq!(d0.id(), "d0000");
+    assert_eq!(d0.blob_ref(), None);
+    assert_eq!(d0.fields().count(), 0);
+    assert!(d0.extra().is_empty());
+    let d1 = view.identity(1).unwrap();
+    assert_eq!(d1.id(), "d0001");
+    assert_eq!(d1.blob_ref(), Some(&blob(1)));
+    assert_eq!(d1.fields().count(), 0);
+
+    // The other way round: the row is whole, the id or the blob reference is not.
+    let mut s = Seg::parse(&bytes);
+    edit_records(&mut s, SectionKind::IdList, |r| r[0] = vec![0xff]);
+    let seg = open(&schema, &s.to_bytes()).unwrap();
+    let view = SegmentView::new(&seg, None);
+    assert!(view.document(0).is_ok());
+    let err = view.identity(0).unwrap_err();
+    assert!(err.is_corruption(), "{err:?}");
+    assert!(
+        matches!(
+            &err,
+            ReadError::Section {
+                kind: SectionKind::IdList,
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+    let mut s = Seg::parse(&bytes);
+    // A byte after the one encoding (a newer version would be `Unsupported`, not a corruption).
+    edit_records(&mut s, SectionKind::BlobRefs, |r| r[1].push(0));
+    let seg = open(&schema, &s.to_bytes()).unwrap();
+    let view = SegmentView::new(&seg, None);
+    assert!(view.document(1).is_ok());
+    let err = view.identity(1).unwrap_err();
+    assert!(err.is_corruption(), "{err:?}");
+    assert!(
+        matches!(
+            &err,
+            ReadError::Section {
+                kind: SectionKind::BlobRefs,
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+}

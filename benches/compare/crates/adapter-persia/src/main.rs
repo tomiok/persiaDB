@@ -34,18 +34,32 @@ struct Persia {
     docs: Collection,
     schema: CollectionSchema,
     path: PathBuf,
+    /// The projection of every timed request: `none` unless the options say `all` (ROADMAP 15.2.21).
+    projection: &'static str,
 }
 
-fn open(path: &Path) -> Result<Db> {
+/// The projection the options ask for: `none` (the default, the id alone as on every engine) or `all`.
+fn projection_of(opts: &EngineOptions) -> Result<&'static str> {
+    match opts.projection.as_deref() {
+        None | Some("none") => Ok("none"),
+        Some("all") => Ok("all"),
+        Some(other) => bail!("options.projection must be \"none\" or \"all\", not {other:?}"),
+    }
+}
+
+fn open(path: &Path, block_cache_bytes: Option<u64>) -> Result<Db> {
     // Fsync is the default; set explicitly so a default change cannot move a number (BENCHMARKS.md §3.7).
-    OpenOptions::new()
-        .durability(Durability::Fsync)
+    let mut options = OpenOptions::new().durability(Durability::Fsync);
+    if let Some(bytes) = block_cache_bytes {
+        options = options.block_cache_bytes(bytes);
+    }
+    options
         .open(path)
         .with_context(|| format!("open {}", path.display()))
 }
 
 impl Persia {
-    fn from_db(db: Db, path: PathBuf) -> Result<Self> {
+    fn from_db(db: Db, path: PathBuf, opts: &EngineOptions) -> Result<Self> {
         let docs = db.collection(COLLECTION)?;
         let schema = docs.schema()?;
         Ok(Self {
@@ -53,6 +67,7 @@ impl Persia {
             docs,
             schema,
             path,
+            projection: projection_of(opts)?,
         })
     }
 
@@ -60,12 +75,12 @@ impl Persia {
         self.db.as_ref().context("database closed")
     }
 
-    fn request(query: &Query, variant: &str, k: usize) -> Result<Value> {
+    fn request(&self, query: &Query, variant: &str, k: usize) -> Result<Value> {
         let text = match query.kind {
             Kind::Phrase => format!("\"{}\"", query.text()),
             _ => query.text(),
         };
-        let mut r = json!({"q": text, "limit": k, "projection": "none"});
+        let mut r = json!({"q": text, "limit": k, "projection": self.projection});
         let relax = match (query.kind, variant) {
             (Kind::Relevance, "default") | (_, "relaxed") => None,
             (Kind::Relevance, "fill10") => Some(json!({"min_results": 10, "fill": true})),
@@ -113,7 +128,7 @@ impl Persia {
 }
 
 impl Engine for Persia {
-    fn info(_opts: &EngineOptions) -> Result<EngineInfo> {
+    fn info(opts: &EngineOptions) -> Result<EngineInfo> {
         let sha = std::env::var("PERSIA_COMPARE_GIT_SHA")
             .unwrap_or_else(|_| "see env.git_sha".to_owned());
         Ok(EngineInfo {
@@ -159,21 +174,29 @@ impl Engine for Persia {
                     "DECISION.md rule 3",
                 ),
                 Knob::new("proximity", "false", "default (ADR-0036)"),
-                Knob::new("projection", "none", "id only, as on every engine"),
                 Knob::new(
-                    "memtable / merges / block cache",
-                    "defaults",
-                    "SPEC §8.2, §8.5, §10.6",
+                    "projection",
+                    projection_of(opts)?,
+                    "`none`: id only, as on every engine; `all` only as a sweep knob of `profile` (ROADMAP 15.2.21)",
                 ),
+                Knob::new(
+                    "block cache",
+                    opts.block_cache_bytes.map_or_else(
+                        || "default (SPEC §10.6)".to_owned(),
+                        |b| format!("{b} bytes (sweep knob of `profile`, ROADMAP 15.2.21)"),
+                    ),
+                    "OpenOptions::block_cache_bytes",
+                ),
+                Knob::new("memtable / merges", "defaults", "SPEC §8.2, §8.5"),
             ],
         })
     }
 
-    fn create(dir: &Path, _opts: &EngineOptions) -> Result<Self> {
+    fn create(dir: &Path, opts: &EngineOptions) -> Result<Self> {
         let path = dir.join(FILE);
-        let db = open(&path)?;
+        let db = open(&path, opts.block_cache_bytes)?;
         db.create_collection_json(&schema_json().to_string())?;
-        Self::from_db(db, path)
+        Self::from_db(db, path, opts)
     }
 
     fn index(&mut self, docs: &[Doc]) -> Result<()> {
@@ -204,7 +227,11 @@ impl Engine for Persia {
         // count (SPEC §8.5); it is the target the Tantivy adapter is merged to.
         self.db.take().context("database closed")?.close()?;
         let n = Self::segments(opts.persia_cli.as_ref(), &self.path)?;
-        *self = Self::from_db(open(&self.path)?, self.path.clone())?;
+        *self = Self::from_db(
+            open(&self.path, opts.block_cache_bytes)?,
+            self.path.clone(),
+            opts,
+        )?;
         Ok(Segments {
             after_load: n,
             at_query: n,
@@ -224,10 +251,33 @@ impl Engine for Persia {
             .then_some("no disjunction in the request API: user text is AND (SPEC §7.1.1), the query AST is internal")
     }
 
+    fn counters(&self) -> Option<std::collections::BTreeMap<String, u64>> {
+        // A failure is printed, never swallowed: a sweep must not print null counters without saying why.
+        let stats = match self.db.as_ref()?.block_cache_stats() {
+            Ok(stats) => stats,
+            Err(e) => {
+                eprintln!("block_cache_stats failed; the counters are null: {e:#}");
+                return None;
+            }
+        };
+        Some(
+            [
+                ("block_cache.hits", stats.hits),
+                ("block_cache.misses", stats.misses),
+                ("block_cache.entries", stats.entries),
+                ("block_cache.bytes", stats.bytes),
+                ("block_cache.capacity", stats.capacity),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v))
+            .collect(),
+        )
+    }
+
     fn search(&mut self, query: &Query, variant: &str, k: usize) -> Result<Outcome> {
         let resp = self
             .docs
-            .search_json(&Self::request(query, variant, k)?.to_string())?;
+            .search_json(&self.request(query, variant, k)?.to_string())?;
         Ok(Outcome {
             ids: resp
                 .hits
@@ -266,9 +316,9 @@ impl Engine for Persia {
         Ok(())
     }
 
-    fn open_cold(dir: &Path, _opts: &EngineOptions) -> Result<Self> {
+    fn open_cold(dir: &Path, opts: &EngineOptions) -> Result<Self> {
         let path = dir.join(FILE);
-        Self::from_db(open(&path)?, path)
+        Self::from_db(open(&path, opts.block_cache_bytes)?, path, opts)
     }
 }
 

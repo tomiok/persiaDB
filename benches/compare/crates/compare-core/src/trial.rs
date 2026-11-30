@@ -62,9 +62,23 @@ pub struct ProfileConfig {
     pub options: EngineOptions,
 }
 
+/// What [`profile`] prints: the rows, and the engine's counters ([`Engine::counters`]) read after the warm-up
+/// passes and after the timed passes, so a sweep (ROADMAP 15.2.21) reads the timed passes' difference.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Profiled {
+    /// The options the run was given (the sweep's knobs among them).
+    pub options: EngineOptions,
+    /// The rows' latencies: context, never a measured row.
+    pub rows: BTreeMap<String, Row>,
+    /// The engine's counters after the warm-up passes, when it has any.
+    pub counters_after_warmup: Option<BTreeMap<String, u64>>,
+    /// The engine's counters after the timed passes, when it has any.
+    pub counters_after_timed: Option<BTreeMap<String, u64>>,
+}
+
 /// Runs the rows of [`ProfileConfig::kinds`] on an existing index: the engine's cold open, the warm-up passes, then
 /// the timed passes, as [`run`] times its warm rows (the same plan order and the same `K`).
-pub fn profile<E: Engine>(cfg: &ProfileConfig) -> Result<BTreeMap<String, Row>> {
+pub fn profile<E: Engine>(cfg: &ProfileConfig) -> Result<Profiled> {
     let queries = read_queries(&cfg.queries)?;
     let mut engine = E::open_cold(&cfg.dir, &cfg.options)?;
     let plan: Vec<_> = plan::<E>(&queries)
@@ -77,9 +91,16 @@ pub fn profile<E: Engine>(cfg: &ProfileConfig) -> Result<BTreeMap<String, Row>> 
     for _ in 0..cfg.warmup_passes {
         timed_passes(&mut engine, &plan, 1, &mut None)?;
     }
+    let counters_after_warmup = engine.counters();
     let rows = timed_passes(&mut engine, &plan, cfg.passes, &mut None)?;
+    let counters_after_timed = engine.counters();
     engine.close()?;
-    Ok(rows)
+    Ok(Profiled {
+        options: cfg.options.clone(),
+        rows,
+        counters_after_warmup,
+        counters_after_timed,
+    })
 }
 
 /// How many stored bodies the correctness pass fetches back.

@@ -1995,7 +1995,11 @@ A hit returns its location, score, sort values (§7.4: its cursor) and document:
 one (§9.1), and its stored fields (§6.4.2) after the projection. The projection is every stored and extra field
 (default), none, or a list of names: a field of the schema with `stored: true`, or in a collection that is not
 `strict` an extra field; another name is an error. A document lacking a projected field returns without it. In a
-request's JSON it is the key `projection` (§7.1.4).
+request's JSON it is the key `projection` (§7.1.4). With `none`, a hit of a segment is read from its `IdList` and
+`BlobRefs` records alone (§5.3.6), never from its `DocStore` row: the row's blocks are neither decoded nor checked,
+so a damaged row fails only a search whose projection is not `none`, and a damaged `IdList` or `BlobRefs` record
+only a search whose projection is `none` (the row carries the id and the blob reference too, §6.4.2; `verify` checks
+that the records and the rows agree, §5.5, ADR-0031) (ROADMAP 15.2.20).
 
 #### 7.5.2 Response JSON
 A response is one JSON object (ROADMAP 10.1.13, ADR-0065), written by the engine beside the request JSON it answers

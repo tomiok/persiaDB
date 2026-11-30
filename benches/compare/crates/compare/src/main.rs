@@ -316,6 +316,9 @@ fn dispatch() -> Result<ExitCode> {
                     persia_cli: Some(std::path::absolute(&persia_cli)?),
                     meili_url: Some(meili_url),
                     meili_data: Some(std::path::absolute(&meili_data)?),
+                    // Sweep knobs of `adapter-persia profile` (ROADMAP 15.2.21): a run keeps the engine's defaults.
+                    block_cache_bytes: None,
+                    projection: None,
                 },
                 repo: harness_dir().join("../.."),
                 seed: Some(seed),

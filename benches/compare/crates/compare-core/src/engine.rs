@@ -56,6 +56,16 @@ pub struct EngineOptions {
     pub meili_url: Option<String>,
     /// Engine-specific: the host directory bound to the Meilisearch container's data dir.
     pub meili_data: Option<PathBuf>,
+    /// Engine-specific (persia, ROADMAP 15.2.21): the block cache size in decoded bytes
+    /// (`OpenOptions::block_cache_bytes`); `None` leaves the engine's default. A sweep knob of `adapter-persia
+    /// profile`, never set by `compare run`.
+    #[serde(default)]
+    pub block_cache_bytes: Option<u64>,
+    /// Engine-specific (persia, ROADMAP 15.2.21): the projection of every timed request (`"none"` or `"all"`,
+    /// SPEC §7.5.1); `None` is `"none"`, the id alone, as on every engine. A sweep knob of `adapter-persia
+    /// profile`, never set by `compare run`.
+    #[serde(default)]
+    pub projection: Option<String>,
 }
 
 /// One search's result, reduced to what the harness checks and scores.
@@ -122,6 +132,13 @@ pub trait Engine: Sized {
 
     /// Peak memory of the engine's own process when it is not this one (a server), kB.
     fn server_peak_kb(&self) -> Option<u64> {
+        None
+    }
+
+    /// The engine's own counters since its open, when it has any (persia: its block cache's hits, misses, entries,
+    /// bytes and capacity, SPEC §10.6). Read by `adapter-<engine> profile` around its passes (ROADMAP 15.2.21);
+    /// never a measured row.
+    fn counters(&self) -> Option<std::collections::BTreeMap<String, u64>> {
         None
     }
 

@@ -134,3 +134,13 @@ pass, every repetition (warm-up included) with its machine checks, the discards,
 `results/raw/<run-id>/` keeps each adapter's config and report. Both directories are git-ignored. Commit the
 SHA-256 list (`compare sha256 results/<run-id>.json results/raw/<run-id>/*`) beside any report, so the report can
 be checked against the raw files.
+
+## `adapter-<engine> profile`: warm passes a profiler can attach to (ROADMAP 15.2.9, 15.2.21)
+
+`adapter-persia profile --dir <index of an earlier trial> --queries <tier>/queries-1.jsonl --kinds term,and
+--passes 20 --warmup-passes 2 [--options '{"block_cache_bytes": 33554432, "projection": "all"}']` runs the rows
+named warm on an index a `trial` with `correctness_only: true` left in place, and prints the rows' latencies with
+the engine's counters (persia: its block cache's hits, misses, entries, bytes and capacity) read after the warm-up
+passes and after the timed passes. Its numbers are context, never a measured row. The two `--options` knobs are
+persia's sweep knobs (`OpenOptions::block_cache_bytes`; the projection of every request, `none` by default, `all`
+to read the rows): `compare run` never sets them, so a run's rows and knob table keep the engine's defaults.

@@ -139,11 +139,11 @@ fn dispatch<E: Engine>() -> Result<ExitCode> {
                 warmup_passes,
                 options: options(o.as_deref())?,
             };
-            let rows = profile::<E>(&cfg)?;
+            let profiled = profile::<E>(&cfg)?;
             eprintln!(
                 "profile: not a measured run (no load, no eligibility); numbers are context only"
             );
-            println!("{}", serde_json::to_string_pretty(&rows)?);
+            println!("{}", serde_json::to_string_pretty(&profiled)?);
             Ok(ExitCode::SUCCESS)
         }
     }

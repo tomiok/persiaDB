@@ -385,6 +385,10 @@ impl<V: SearchView> SearchView for Interruptible<'_, V> {
         self.view.document(docid)
     }
 
+    fn identity(&self, docid: u32) -> Result<Document, ReadError> {
+        self.view.identity(docid)
+    }
+
     fn docid_of(&self, id: &str) -> Result<Option<u32>, ReadError> {
         self.view.docid_of(id)
     }
