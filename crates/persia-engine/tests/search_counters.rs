@@ -1,0 +1,394 @@
+//! What a single-term search does, counted (ROADMAP 15.2.18): blocks decoded and skipped by bound, documents scored,
+//! heap offers and threshold updates (`persia_engine::search::counters`, `test-hooks` only), on the 13-segment
+//! collection of `benches/search.rs`'s `search_fixed_cost` (the same generator and seed), and the ideal skip rate:
+//! the blocks whose bound is at most the view's final 10th score, the most block-max WAND could skip. The ignored
+//! test reads the same counters on the 200k MS MARCO index of `benches/compare` when `PERSIA_PROFILE_INDEX` names it.
+//! Every search runs on the calling thread: the counters are thread-local.
+
+#![cfg(feature = "test-hooks")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::cast_precision_loss
+)]
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use persia_analysis::AnalyzerRegistry;
+use persia_engine::db::{
+    CollectionSnapshot, Database, DatabaseOptions, Execution, ManualClock, ReadOnlyDatabase,
+    SearchRequest, SegmentIds, Threads,
+};
+use persia_engine::document::{Document, Value};
+use persia_engine::merge::{MergeOptions, MergePolicy};
+use persia_engine::query::{DefaultFields, Query, QueryLimits, TermQuery};
+use persia_engine::schema::{FieldId, FieldKind, KeywordOptions, SchemaBuilder, TextOptions};
+use persia_engine::score::{FieldHit, TermScorer};
+use persia_engine::search::test_hooks::{self as counters, Counters};
+use persia_engine::search::{Projection, Pruning, SearchPlan, collect};
+use persia_engine::stats::StatisticsProvider;
+use persia_engine::view::SearchView;
+use persia_engine::wal::Durability;
+use persia_storage::container::sim::SimFile;
+
+const DOCS: u64 = 50_000;
+const SEGMENTS: u64 = 13;
+const VOCABULARY: u64 = 200;
+const BLOCK: u64 = 128;
+
+/// xorshift64*: the bench's generator and seed, so the collection is the bench's.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+    }
+
+    fn word(&mut self) -> u64 {
+        let a = self.next() % VOCABULARY;
+        let b = self.next() % VOCABULARY;
+        a.min(b)
+    }
+}
+
+/// `search_fixed_cost`'s collection: 50 000 documents in 13 segments, never merged.
+fn fixture() -> (Database<SimFile>, FieldId) {
+    let schema = SchemaBuilder::new("bench")
+        .field("body", FieldKind::Text(TextOptions::default()))
+        .field("price", FieldKind::I64 { stored: true })
+        .field("at", FieldKind::Datetime { stored: false })
+        .field(
+            "tag",
+            FieldKind::Keyword(KeywordOptions::default().facet(true)),
+        )
+        .build()
+        .unwrap();
+    let id = |name: &str| schema.field(name).unwrap().id();
+    let (body, price, tag, at) = (id("body"), id("price"), id("tag"), id("at"));
+    let options = DatabaseOptions {
+        clock: Arc::new(ManualClock::new(1_700_000_000_000_000)) as _,
+        segment_ids: SegmentIds::seeded(1),
+        merge: MergeOptions {
+            policy: MergePolicy {
+                segments_per_merge: usize::try_from(SEGMENTS).unwrap() + 1,
+                ..MergePolicy::default()
+            },
+            ..MergeOptions::default()
+        },
+        ..DatabaseOptions::default()
+    };
+    let mut db = Database::create_on(SimFile::new(), [1; 16], options).unwrap();
+    db.create_collection(schema).unwrap();
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    for i in 0..DOCS {
+        let len = 5 + rng.next() % 30;
+        let text: Vec<String> = (0..len).map(|_| format!("w{}", rng.word())).collect();
+        let doc = Document::new(format!("d{i}"))
+            .with(body, Value::String(text.join(" ")))
+            .with(price, Value::I64(i64::try_from(rng.next() % 1000).unwrap()))
+            .with(tag, Value::String(format!("t{}", rng.next() % 10)))
+            .with(
+                at,
+                Value::Datetime(1_700_000_000_000_000 + i64::try_from(i).unwrap() * 1_000_000),
+            );
+        db.put("bench", &doc, Durability::Buffered).unwrap();
+        if (i + 1) % DOCS.div_ceil(SEGMENTS) == 0 {
+            db.commit().unwrap();
+        }
+    }
+    db.commit().unwrap();
+    (db, body)
+}
+
+/// The term's `df` summed over the segments, and its postings blocks (128 documents each, the last one shorter).
+fn df_and_blocks(coll: &CollectionSnapshot, field: FieldId, term: &[u8]) -> (u64, u64) {
+    let mut df = 0;
+    let mut blocks = 0;
+    for view in coll.segment_views() {
+        if let Some(p) = view.postings(field, term).unwrap() {
+            let d = u64::from(p.df());
+            df += d;
+            blocks += d.div_ceil(BLOCK);
+        }
+    }
+    (df, blocks)
+}
+
+/// The most block-max WAND could skip: per segment, the blocks whose bound (`max_tf`, `min_norm`) scores at most the
+/// segment's final 10th score. A segment with fewer than 10 hits has no threshold, so none.
+fn ideal_skips(
+    coll: &CollectionSnapshot,
+    plan: &SearchPlan,
+    scorer: &TermScorer,
+    field: FieldId,
+    term: &[u8],
+) -> u64 {
+    let mut ideal = 0;
+    for view in coll.segment_views() {
+        let mut matcher = plan.matcher_with(&view, Pruning::BlockMaxWand).unwrap();
+        let hits = collect(&mut matcher, 10).unwrap();
+        let Some(threshold) = hits.get(9).map(|h| h.score) else {
+            continue;
+        };
+        let Some(mut postings) = view.postings(field, term).unwrap() else {
+            continue;
+        };
+        let mut target = 0_u32;
+        while let Some(block) = postings.shallow_advance(target).unwrap() {
+            if scorer.score(&[Some(FieldHit::from(block))]) <= threshold {
+                ideal += 1;
+            }
+            let Some(next) = block.last_docid.checked_add(1) else {
+                break;
+            };
+            target = next;
+        }
+    }
+    ideal
+}
+
+fn request() -> SearchRequest {
+    SearchRequest {
+        limit: 10,
+        projection: Projection::None,
+        ..SearchRequest::default()
+    }
+}
+
+const HEADER: &str = "| query | df | blocks | decoded | skipped actual | skipped ideal | docs scored | heap kept | threshold updates | bounds taken | norm misses | µs |";
+
+fn row(name: &str, df: u64, blocks: u64, ideal: u64, c: &Counters, micros: f64) -> String {
+    format!(
+        "| {name} | {df} | {blocks} | {} | {} | {ideal} | {} | {} | {} | {} | {} | {micros:.1} |",
+        c.blocks_decoded,
+        c.blocks_skipped_by_bound,
+        c.docs_scored,
+        c.heap_kept,
+        c.threshold_updates,
+        c.bounds_taken,
+        c.norm_block_misses
+    )
+}
+
+/// The counters of `w3` (about a third of the documents), `w100` (about 0.5 %) and `w199` (27 documents) over 13
+/// segments reconcile with the term's `df` and its blocks: no more documents scored than `df`, no more blocks
+/// decoded or skipped than there are, frequencies decoded at most once per decoded block, 10 hits kept at least.
+#[test]
+fn single_term_counters_reconcile_with_df_and_blocks() {
+    let (db, body) = fixture();
+    let snapshot = db.snapshot();
+    let coll = snapshot.collection("bench").unwrap();
+    assert_eq!(coll.segments().len(), usize::try_from(SEGMENTS).unwrap());
+    let memtable = coll.memtable();
+    let views = coll.views(&memtable).unwrap();
+    let stats = coll.search_statistics(&memtable);
+    let exec = Execution::default().threads(Threads::Current);
+    println!("{HEADER}");
+    for word in ["w3", "w100", "w199"] {
+        let term = TermQuery {
+            field: body,
+            term: word.into(),
+        };
+        let plan = SearchPlan::new(&Query::Term(term.clone()), coll.schema(), &stats).unwrap();
+        let scorer = TermScorer::for_term(&term, coll.schema(), &stats).unwrap();
+        let (df, blocks) = df_and_blocks(coll, body, word.as_bytes());
+        assert_eq!(df, stats.df(body, word.as_bytes()).unwrap());
+        counters::reset();
+        let start = Instant::now();
+        let hits = views.search_with(&plan, &request(), &exec).unwrap().hits;
+        let micros = start.elapsed().as_secs_f64() * 1e6;
+        let c = counters::snapshot();
+        assert_eq!(hits.len(), usize::try_from(df.min(10)).unwrap());
+        assert!(
+            c.docs_scored <= df,
+            "{word}: scored {} of df {df}",
+            c.docs_scored
+        );
+        // A block can be both decoded (its first documents scored before a threshold arrived) and then skipped for
+        // the rest of it, so the two are bounded by the block count each, not together.
+        assert!(
+            c.blocks_decoded <= blocks && c.blocks_skipped_by_bound <= blocks,
+            "{word}: decoded {} and skipped {} over {blocks} blocks",
+            c.blocks_decoded,
+            c.blocks_skipped_by_bound
+        );
+        assert!(c.freq_blocks_decoded <= c.blocks_decoded);
+        assert!(c.heap_kept >= df.min(10));
+        let ideal = ideal_skips(coll, &plan, &scorer, body, word.as_bytes());
+        assert!(ideal <= blocks);
+        // The per-document path (an explained search, which the block path leaves alone) scores the same
+        // documents (ROADMAP 15.2.19): the pass stops where that path stops scoring a block.
+        counters::reset();
+        let explained = SearchRequest {
+            explain: true,
+            ..request()
+        };
+        views.search_with(&plan, &explained, &exec).unwrap();
+        let per_document = counters::snapshot();
+        assert_eq!(
+            per_document.docs_scored, c.docs_scored,
+            "{word}: the block path scores {} documents, the per-document path {}",
+            c.docs_scored, per_document.docs_scored
+        );
+        // An explained search decodes blocks again to explain its page's hits, so only the documents scored compare.
+        assert!(per_document.blocks_decoded >= c.blocks_decoded);
+        println!("{}", row(word, df, blocks, ideal, &c, micros));
+    }
+}
+
+/// The `(field, term)` leaves of a compiled query: its words, each field of a combined, through `bool` and `boost`.
+fn leaf_terms(query: &Query, out: &mut Vec<(FieldId, Vec<u8>)>) {
+    match query {
+        Query::Term(t) => out.push((t.field, t.term.as_bytes().to_vec())),
+        Query::Combined(c) => {
+            for w in &c.fields {
+                out.push((w.field, w.term.as_bytes().to_vec()));
+            }
+        }
+        Query::Bool(b) => {
+            for q in b.must.iter().chain(&b.should) {
+                leaf_terms(q, out);
+            }
+        }
+        Query::Boost(b) => leaf_terms(&b.query, out),
+        _ => {}
+    }
+}
+
+#[derive(Default)]
+struct Aggregate {
+    queries: u64,
+    df: u64,
+    blocks: u64,
+    ideal: u64,
+    counters: Counters,
+    micros: f64,
+}
+
+impl Aggregate {
+    fn add(&mut self, df: u64, blocks: u64, ideal: u64, c: &Counters, micros: f64) {
+        self.queries += 1;
+        self.df += df;
+        self.blocks += blocks;
+        self.ideal += ideal;
+        let s = &mut self.counters;
+        s.blocks_decoded += c.blocks_decoded;
+        s.freq_blocks_decoded += c.freq_blocks_decoded;
+        s.skip_entries_read += c.skip_entries_read;
+        s.bounds_taken += c.bounds_taken;
+        s.blocks_skipped_by_bound += c.blocks_skipped_by_bound;
+        s.docs_scored += c.docs_scored;
+        s.heap_kept += c.heap_kept;
+        s.threshold_updates += c.threshold_updates;
+        s.norm_block_misses += c.norm_block_misses;
+        self.micros += micros;
+    }
+}
+
+/// The same counters on the comparison harness's 200k MS MARCO index (`benches/compare`, ROADMAP 15.2.18), opened
+/// read-only, over the `term` and `and` rows of its query file: per row, the sums over its 200 queries and the mean
+/// microseconds per query (context: the governor is not controlled here). `PERSIA_PROFILE_INDEX` names the index
+/// file, `PERSIA_PROFILE_QUERIES` the query file (the tier's `queries-1.jsonl`); both are read as given, never a path built
+/// from this crate's directory (the published-crate rule of `xtask`).
+#[test]
+#[ignore = "ROADMAP 15.2.18: needs PERSIA_PROFILE_INDEX and PERSIA_PROFILE_QUERIES, the 200k MS MARCO index and query file of benches/compare"]
+fn counters_on_the_200k_index() {
+    let Ok(index) = std::env::var("PERSIA_PROFILE_INDEX") else {
+        eprintln!("PERSIA_PROFILE_INDEX unset: nothing to read");
+        return;
+    };
+    let Ok(queries) = std::env::var("PERSIA_PROFILE_QUERIES") else {
+        eprintln!("PERSIA_PROFILE_QUERIES unset: nothing to read");
+        return;
+    };
+    let db = ReadOnlyDatabase::open(&index, &AnalyzerRegistry::builtin()).unwrap();
+    let snapshot = db.snapshot();
+    let coll = snapshot.collection("docs").unwrap();
+    let schema = coll.schema();
+    println!(
+        "index {index}: {} segments, {} documents",
+        coll.segments().len(),
+        coll.search_statistics(&coll.memtable()).doc_count()
+    );
+    let memtable = coll.memtable();
+    let views = coll.views(&memtable).unwrap();
+    let stats = coll.search_statistics(&memtable);
+    let exec = Execution::default().threads(Threads::Current);
+    let fields = DefaultFields::all(schema);
+    let text = std::fs::read_to_string(&queries).unwrap();
+    println!("{HEADER}");
+    for kind in ["term", "and"] {
+        let mut agg = Aggregate::default();
+        for line in text.lines() {
+            let v: serde_json::Value = serde_json::from_str(line).unwrap();
+            if v["kind"] != kind {
+                continue;
+            }
+            let words: Vec<&str> = v["words"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|w| w.as_str())
+                .collect();
+            let compiled =
+                coll.compiler()
+                    .compile(&words.join(" "), &fields, &QueryLimits::default());
+            let plan =
+                SearchPlan::with_terms(compiled.query(), schema, &stats, &exec.terms(&views))
+                    .unwrap();
+            let mut terms = Vec::new();
+            leaf_terms(compiled.query(), &mut terms);
+            let (mut df, mut blocks) = (0, 0);
+            for (field, term) in &terms {
+                let (d, b) = df_and_blocks(coll, *field, term);
+                df += d;
+                blocks += b;
+            }
+            counters::reset();
+            let start = Instant::now();
+            views.search_with(&plan, &request(), &exec).unwrap();
+            let micros = start.elapsed().as_secs_f64() * 1e6;
+            let c = counters::snapshot();
+            // The ideal skip rate needs one term and its scorer: the `term` row's shape.
+            let ideal = match terms.as_slice() {
+                [(field, term)] if kind == "term" => {
+                    let scorer = TermScorer::for_term(
+                        &TermQuery {
+                            field: *field,
+                            term: String::from_utf8_lossy(term).into_owned(),
+                        },
+                        schema,
+                        &stats,
+                    )
+                    .unwrap();
+                    ideal_skips(coll, &plan, &scorer, *field, term)
+                }
+                _ => 0,
+            };
+            assert!(
+                c.docs_scored <= df,
+                "{}: scored {} of df {df}",
+                v["id"],
+                c.docs_scored
+            );
+            assert!(c.blocks_decoded <= blocks && c.blocks_skipped_by_bound <= blocks);
+            agg.add(df, blocks, ideal, &c, micros);
+        }
+        let n = agg.queries.max(1) as f64;
+        println!(
+            "{}",
+            row(
+                &format!("{kind} ({} queries, sums; mean µs)", agg.queries),
+                agg.df,
+                agg.blocks,
+                agg.ideal,
+                &agg.counters,
+                agg.micros / n
+            )
+        );
+    }
+}

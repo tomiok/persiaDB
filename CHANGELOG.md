@@ -554,6 +554,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   a filter.
 
 ### Changed
+- A single-term search scores each decoded postings block in one pass over its docids, frequencies and norm bytes
+  and offers the top-k heap every document of it (ROADMAP 15.2.19): a word over one field also scores without the
+  per-field `Option`s and a block lookup per document. Only when the word is the root of the view's search under
+  the score alone, with no facets, explain or per-candidate filter; the per-document path stays everywhere else.
+  Scores bit for bit as before, hits unchanged; the block pass stops where the per-document path stops scoring a
+  block (the threshold at the block's bound), so the same documents are scored and the same corrupt norm fails a
+  search; the interrupt and deadline reads come at the same matches. Measured by `search_single_term_split`, `search_top10` and `search_fixed_cost`
+  (`crates/persia-engine/benches/search.rs`).
+- A search on the default shared thread pool runs on the calling thread when its estimated work (the postings its
+  query's matchers walk at most, `SearchPlan::estimated_work`) is below an engine threshold (ROADMAP 15.2.10, SPEC
+  §7.3): dispatching a task per segment cost more than a short search did. Hits and scores are unchanged; a caller
+  that chose `Threads::Current` or its own pool is never redirected. Measured by `search_fixed_cost` and
+  `search_fixed_cost_fit` (`crates/persia-engine/benches/search.rs`) and `facade_vs_engine`
+  (`crates/persia/benches/search.rs`).
 - Golden fixtures live in the crate whose tests own them (ROADMAP 10.1.55, ADR-0063 amended; SPEC §15):
   `crates/persia-format/tests/fixtures/format/`, `crates/persia-engine/tests/fixtures/{manifest,tombstones,wal,segment,database}/`,
   `crates/persia-blob/tests/fixtures/{blob-manifest,blob-pack,blob-lease}/` and `crates/persia-storage/tests/fixtures/local/`,

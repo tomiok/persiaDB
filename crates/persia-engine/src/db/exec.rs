@@ -32,12 +32,26 @@ pub enum Threads {
     /// On the calling thread, one view after another.
     Current,
     /// On rayon's global pool (one thread per CPU unless configured otherwise). Called from a thread of another
-    /// rayon pool (a [`SearchPool`] or the caller's own), on that pool instead.
+    /// rayon pool (a [`SearchPool`] or the caller's own), on that pool instead. A search whose estimated work
+    /// ([`SearchPlan::estimated_work`](crate::search::SearchPlan::estimated_work)) is below the engine's threshold
+    /// (`CALLING_THREAD_WORK`, 1 500 postings today) runs on the calling thread instead, as [`Threads::Current`]
+    /// would (SPEC §7.3, ROADMAP 15.2.10): dispatching a view per task costs more than such a search does, and the
+    /// hits are the same either way. [`Threads::Current`] and [`Threads::Pool`] are never redirected.
     #[default]
     Global,
     /// On this pool.
     Pool(SearchPool),
 }
+
+/// Below this many postings of estimated work ([`SearchPlan::estimated_work`](crate::search::SearchPlan::estimated_work)),
+/// a search on [`Threads::Global`] runs on the calling thread (SPEC §7.3, ROADMAP 15.2.10). Fitted on
+/// `search_fixed_cost_fit` (`crates/persia-engine/benches/search.rs`: one term over 50 000 documents in 13
+/// segments, the execution alone, calling thread against the pool, 2026-11-29, AMD Ryzen 5 3600): at `df` 27 the
+/// pool costs 92 µs against 31 on the calling thread, at 974 119 against 93, at 1 417 125 against 120, at 2 391
+/// 140 against 172, at 4 603 162 against 297; the lines cross near 1 560 postings (about 59 ns per posting on the
+/// calling thread against about 60 µs to dispatch 13 views). Not a knob: it is what this fit says, and a caller
+/// that knows better picks [`Threads::Current`] or its own pool.
+pub(crate) const CALLING_THREAD_WORK: u64 = 1_500;
 
 /// A thread pool searches run on ([`Threads::Pool`]). Clones share the threads.
 #[derive(Debug, Clone)]
@@ -150,6 +164,9 @@ pub struct Execution {
     /// Runs the views on the calling thread, the last first, so later views publish before earlier ones search.
     #[cfg(test)]
     pub(super) last_first: bool,
+    /// Records the thread each view ran on, for the tests of where a search runs (ROADMAP 15.2.10).
+    #[cfg(test)]
+    pub(super) ran_on: Option<Arc<Mutex<Vec<std::thread::ThreadId>>>>,
 }
 
 impl Execution {
@@ -295,13 +312,24 @@ impl Execution {
     /// Runs `task` for each of `views` (view indices, ascending), on [`Self::threads`], and returns their results in
     /// that order, or the error of the first view in that order that fails. Whether a view fails can depend on the
     /// timing (a pruned view does not read the blocks a threshold from another view skips, SPEC §7.3); hits returned
-    /// without an error do not. On the calling thread (always for a single view) no view starts after one fails.
+    /// without an error do not. On the calling thread (always for a single view, and on [`Threads::Global`] when
+    /// `work`, the search's estimated postings, is below `CALLING_THREAD_WORK`) no view starts after one fails.
     pub(super) fn run<T: Send, E: Send>(
         &self,
         views: &[usize],
+        work: Option<u64>,
         task: impl Fn(usize) -> Result<T, E> + Sync + Send,
     ) -> Result<Vec<T>, E> {
         use rayon::prelude::*;
+        #[cfg(test)]
+        let task = |index| {
+            if let Some(seen) = &self.ran_on {
+                seen.lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(std::thread::current().id());
+            }
+            task(index)
+        };
         #[cfg(test)]
         if self.last_first {
             let mut found = views
@@ -313,8 +341,11 @@ impl Execution {
             found.reverse();
             return Ok(found);
         }
+        // Only the shared pool is redirected: a caller that chose its thread or its pool keeps it (SPEC §7.3).
+        let cheap = matches!(self.threads, Threads::Global)
+            && work.is_some_and(|postings| postings < CALLING_THREAD_WORK);
         let all: Vec<Result<T, E>> = match &self.threads {
-            _ if views.len() <= 1 => return views.iter().copied().map(task).collect(),
+            _ if views.len() <= 1 || cheap => return views.iter().copied().map(task).collect(),
             Threads::Current => return views.iter().copied().map(task).collect(),
             Threads::Global => views.par_iter().copied().map(task).collect(),
             Threads::Pool(pool) => pool
@@ -517,6 +548,127 @@ mod tests {
             .zip(scores)
             .map(|(docid, &score)| Hit { docid, score })
             .collect()
+    }
+
+    /// The thread each of three views ran on.
+    fn threads_of(exec: &Execution, work: Option<u64>) -> Vec<std::thread::ThreadId> {
+        exec.run(&[0, 1, 2], work, |_| {
+            Ok::<_, core::convert::Infallible>(std::thread::current().id())
+        })
+        .unwrap_or_default()
+    }
+
+    /// SPEC §7.3, ROADMAP 15.2.10: under the shared pool, a search whose estimated work is below the threshold runs
+    /// on the calling thread; at or above it, or with no estimate, its views are dispatched to the pool. Only the
+    /// cheap case is pinned by thread: rayon's global pool may run a dispatched job on the calling thread as well
+    /// (a caller that is a worker, few cores), so a dispatched search is checked to run every view, and the threads
+    /// are pinned on an own pool, which the caller is never a worker of.
+    #[test]
+    fn cheap_work_runs_on_the_calling_thread_under_the_global_pool() {
+        let caller = std::thread::current().id();
+        let exec = Execution::default();
+        assert!(matches!(exec.threads, Threads::Global));
+        let cheap = threads_of(&exec, Some(CALLING_THREAD_WORK - 1));
+        assert_eq!(cheap, vec![caller; 3]);
+        assert_eq!(threads_of(&exec, Some(CALLING_THREAD_WORK)).len(), 3);
+        assert_eq!(threads_of(&exec, None).len(), 3);
+        let pool = SearchPool::new(NonZeroUsize::new(2).unwrap()).unwrap();
+        let own = Execution::default().threads(Threads::Pool(pool));
+        for work in [Some(CALLING_THREAD_WORK), None] {
+            let ran = threads_of(&own, work);
+            assert!(ran.iter().all(|t| *t != caller), "{work:?}: {ran:?}");
+        }
+    }
+
+    /// The glue (ROADMAP 15.2.10): a search over two segments passes its plan's estimate to the dispatch, so a
+    /// term in two documents runs both views on the calling thread and a term in 1 600 documents has them
+    /// dispatched. Both searches return the same hits either way; this checks only where the views ran.
+    #[test]
+    fn a_cheap_search_runs_its_views_on_the_calling_thread_and_a_long_one_on_the_pool() {
+        use crate::db::{Database, DatabaseOptions, SearchRequest};
+        use crate::document::{Document, Value};
+        use crate::query::{Query, TermQuery};
+        use crate::schema::{FieldKind, SchemaBuilder, TextOptions};
+        use crate::search::{Projection, SearchPlan};
+        use crate::wal::Durability;
+        use persia_storage::container::sim::SimFile;
+
+        let schema = SchemaBuilder::new("c")
+            .field("body", FieldKind::Text(TextOptions::default()))
+            .build()
+            .unwrap();
+        let body = schema.field("body").unwrap().id();
+        let mut db =
+            Database::create_on(SimFile::new(), [3; 16], DatabaseOptions::default()).unwrap();
+        db.create_collection(schema).unwrap();
+        // Two segments of 800 documents: `common` in every one (df 1 600, above the threshold), `rare` in two.
+        for segment in 0..2 {
+            for i in 0..800 {
+                let text = if i == 0 { "common rare" } else { "common" };
+                let doc =
+                    Document::new(format!("d{segment}-{i}")).with(body, Value::String(text.into()));
+                db.put("c", &doc, Durability::Buffered).unwrap();
+            }
+            db.commit().unwrap();
+        }
+        let snapshot = db.snapshot();
+        let coll = snapshot.collection("c").unwrap();
+        assert_eq!(coll.segments().len(), 2);
+        let memtable = coll.memtable();
+        let views = coll.views(&memtable).unwrap();
+        let stats = coll.search_statistics(&memtable);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let request = SearchRequest {
+            limit: 10,
+            projection: Projection::None,
+            ..SearchRequest::default()
+        };
+        let caller = std::thread::current().id();
+        let pool = SearchPool::new(NonZeroUsize::new(2).unwrap()).unwrap();
+        // `rare` under the shared pool runs on the caller. `common` is dispatched: on the shared pool the caller
+        // may take part in its own jobs, so only the task count is pinned there; an own pool pins the threads.
+        let cases = [
+            ("rare", Threads::Global, Some(true)),
+            ("common", Threads::Global, None),
+            ("common", Threads::Pool(pool), Some(false)),
+        ];
+        for (term, threads, on_caller) in cases {
+            lock(&seen).clear();
+            let exec = Execution {
+                ran_on: Some(Arc::clone(&seen)),
+                ..Execution::default().threads(threads)
+            };
+            let query = Query::Term(TermQuery {
+                field: body,
+                term: term.into(),
+            });
+            let plan =
+                SearchPlan::with_terms(&query, coll.schema(), &stats, &exec.terms(&views)).unwrap();
+            let hits = views.search_with(&plan, &request, &exec).unwrap().hits;
+            assert_eq!(hits.len(), if term == "rare" { 2 } else { 10 });
+            let ran = lock(&seen).clone();
+            assert_eq!(ran.len(), 2, "{term}: one task per segment");
+            if let Some(on_caller) = on_caller {
+                assert!(
+                    ran.iter().all(|t| (*t == caller) == on_caller),
+                    "{term} ran on {ran:?}, caller {caller:?}"
+                );
+            }
+        }
+    }
+
+    /// The caller's own choice is never redirected: `Current` stays on the calling thread however much work, a
+    /// pool of its own runs even a cheap search.
+    #[test]
+    fn current_and_an_own_pool_are_never_redirected() {
+        let caller = std::thread::current().id();
+        let current = Execution::default().threads(Threads::Current);
+        assert_eq!(threads_of(&current, Some(u64::MAX)), vec![caller; 3]);
+        assert_eq!(threads_of(&current, None), vec![caller; 3]);
+        let pool = SearchPool::new(NonZeroUsize::new(2).unwrap()).unwrap();
+        let own = Execution::default().threads(Threads::Pool(pool));
+        let on_pool = threads_of(&own, Some(0));
+        assert!(on_pool.iter().all(|t| *t != caller), "{on_pool:?}");
     }
 
     #[test]

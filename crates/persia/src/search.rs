@@ -345,6 +345,17 @@ impl SearchRequest {
         self
     }
 
+    /// Test hook (ROADMAP 15.2.9): the engine's request this lowers to for `schema`, what [`Collection::search`]
+    /// builds before it runs; the benches time it as a stage of its own. Not an API: the engine's type.
+    ///
+    /// # Errors
+    /// As [`Collection::search`] for a part that does not fit `schema`.
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub fn lower_for(&self, schema: &CollectionSchema) -> Result<QueryRequest> {
+        self.lower(schema)
+    }
+
     /// The engine's request for `schema`.
     fn lower(&self, schema: &CollectionSchema) -> Result<QueryRequest> {
         let mut request = QueryRequest::new(self.q.clone())
@@ -757,6 +768,20 @@ fn relaxed_hit(hit: RelaxedHit, schema: &CollectionSchema) -> Result<Hit> {
     })
 }
 
+impl SearchResponse {
+    /// Test hook (ROADMAP 15.2.9): the facade's response for the engine's `response`, a search of the collection
+    /// of `schema`: the assembly [`Collection::search`] ends with, timed as a stage of its own by the benches. Not
+    /// an API: the engine's type.
+    ///
+    /// # Errors
+    /// As [`Collection::search`] for a hit whose sort values do not fit `schema`.
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub fn from_engine(response: QueryResponse, schema: Arc<CollectionSchema>) -> Result<Self> {
+        self::response(response, schema)
+    }
+}
+
 /// The facade's response for `response`, a search of the collection of `schema`.
 fn response(response: QueryResponse, schema: Arc<CollectionSchema>) -> Result<SearchResponse> {
     let query_truncated = response.query_truncated;
@@ -847,6 +872,17 @@ impl Collection {
     /// `run` reading the request's timeout and the relaxation budget on the database's clock (ROADMAP 10.1.44).
     fn run_options(&self, run: RunOptions) -> RunOptions {
         run.budget_clock(self.db.options.search_clock())
+    }
+
+    /// Test hook (ROADMAP 15.2.9): the engine's run options a [`Collection::search`] runs with (the database's
+    /// clock for the budget and the timeout, the query limits), so a bench can run the lowered request on the
+    /// engine as the facade does, and [`SearchResponse::from_engine`] turn what it returns into the facade's
+    /// response. Not an API: the engine's type.
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    #[must_use]
+    pub fn engine_run_options(&self) -> RunOptions {
+        self.run_options(RunOptions::new()).limits(query_limits())
     }
 
     /// [`search`](Self::search) run as `run` says.

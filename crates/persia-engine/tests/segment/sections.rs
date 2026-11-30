@@ -4051,3 +4051,99 @@ fn a_norm_below_its_block_min_norm_fails_the_search() {
         }
     }
 }
+
+/// The block path of a single-term search (ROADMAP 15.2.19) scores the documents the per-document path scores and
+/// no other: with `k = 1`, once a document of a block scores the block's bound (its `max_tf` at its `min_norm`), the
+/// threshold reaches the bound and the rest of the block is skipped on either path, so a corrupt norm later in the
+/// block fails neither; scored exhaustively, it fails both. Two layouts: the bound-scoring document first in the
+/// block (the threshold reaches the bound before the block pass starts) and second (it reaches it inside the pass).
+#[test]
+fn the_block_path_skips_what_the_per_document_path_skips() {
+    use std::sync::Arc;
+
+    use persia_analysis::AnalyzerRegistry;
+    use persia_engine::query::{Query, TermQuery};
+    use persia_engine::schema::{FieldKind, SchemaBuilder, TextOptions};
+    use persia_engine::search::{Pruning, SearchPlan};
+    use persia_engine::segment::{SegmentBuilder, SegmentMeta, SegmentWriter};
+    use persia_engine::stats::SegmentStatistics;
+    use persia_engine::view::SegmentView;
+
+    for bound_first in [true, false] {
+        let schema = SchemaBuilder::new("c")
+            .field("title", FieldKind::Text(TextOptions::default()))
+            .build()
+            .unwrap();
+        let title = id(&schema, "title");
+        let mut b = SegmentBuilder::new(&schema, &AnalyzerRegistry::builtin()).unwrap();
+        // The bound-scoring document: `alpha` twice in two tokens (the block's `max_tf` at its `min_norm`); the
+        // others hold it once among five tokens. Doc 3 gets a norm below `min_norm` below.
+        let bound_doc = u32::from(!bound_first);
+        for i in 0..6_u32 {
+            let text = if i == bound_doc {
+                "alpha alpha"
+            } else {
+                "alpha beta gamma delta eps"
+            };
+            b.add(&Document::new(format!("d{i}")).with(title, Value::String(text.into())))
+                .unwrap();
+        }
+        let meta = SegmentMeta {
+            segment_id: 1,
+            created_at: 0,
+            merge_generation: 0,
+        };
+        let bytes = SegmentWriter::new(&b, meta).finish().unwrap();
+        let mut seg = Seg::parse(&bytes);
+        seg.edit_stream(SectionKind::Norms, title.get(), |n| {
+            assert!(n[3] > n[usize::try_from(bound_doc).unwrap()]);
+            n[3] = 0;
+        });
+        let segment = Arc::new(open(&schema, &seg.to_bytes()).unwrap());
+        let schema = Arc::new(schema);
+        let stats = SegmentStatistics::new(&schema, &[Arc::clone(&segment)]);
+        let view = SegmentView::new(&segment, None);
+        let query = Query::Term(TermQuery {
+            field: title,
+            term: "alpha".into(),
+        });
+        let plan = SearchPlan::new(&query, &schema, &stats).unwrap();
+        // The block path (`top_k_with` collects block-wise) keeps the bound-scoring document and never scores doc 3.
+        let hits = plan.top_k_with(&view, 1, Pruning::BlockMaxWand).unwrap();
+        assert_eq!(
+            hits.iter().map(|h| h.docid).collect::<Vec<_>>(),
+            [bound_doc]
+        );
+        // The per-document path: the same hit, the same threshold, and doc 3 never reached.
+        let mut m = plan.matcher_with(&view, Pruning::BlockMaxWand).unwrap();
+        let mut best = None::<(u32, f64)>;
+        while let Some(d) = m.next().unwrap() {
+            assert_ne!(
+                d, 3,
+                "doc 3 is skipped once the threshold reaches the bound"
+            );
+            let s = m.score().unwrap();
+            if best.is_none_or(|(_, b)| s > b) {
+                best = Some((d, s));
+                m.set_min_competitive(s);
+            }
+        }
+        let (d, s) = best.unwrap();
+        assert_eq!((d, s.to_bits()), (bound_doc, hits[0].score.to_bits()));
+        // Exhaustive scoring reaches doc 3 and fails, on either path.
+        assert!(plan.top_k_with(&view, 1, Pruning::Exhaustive).is_err());
+        let mut m = plan.matcher_with(&view, Pruning::Exhaustive).unwrap();
+        let mut failed = false;
+        while let Some(d) = m.next().unwrap() {
+            if d == 3 {
+                failed = m.score().is_err();
+                break;
+            }
+            m.score().unwrap();
+        }
+        assert!(
+            failed,
+            "the per-document path fails on doc 3 when it scores it"
+        );
+    }
+}

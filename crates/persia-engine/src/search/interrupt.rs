@@ -18,7 +18,7 @@ use crate::memtable::MemtableView;
 use crate::schema::FieldId;
 use crate::score::FieldHit;
 use crate::segment::{BlockMax, FieldStats, KeyBlock, Overlap, ReadError, Segment};
-use crate::view::{KeyReader, KeywordReader, PostingsIterator, SearchView, TermEnum};
+use crate::view::{BlockRest, KeyReader, KeywordReader, PostingsIterator, SearchView, TermEnum};
 
 /// How many steps a reader takes between two looks at its interrupts: a posting moved to, a block skipped, a term,
 /// a column key or a document's values read. A look reads a clock; a step costs a few nanoseconds.
@@ -64,12 +64,20 @@ impl<'s> Steps<'s> {
     /// One step: every [`READ_EVERY`]th looks at the interrupts.
     #[inline]
     fn step(&self) -> Result<(), ReadError> {
-        let n = self.count.get() + 1;
-        if n < READ_EVERY {
-            self.count.set(n);
+        self.credit(1)
+    }
+
+    /// `n` steps at once (a block path's documents, ROADMAP 15.2.19): one look when they reach the
+    /// [`READ_EVERY`]th, the count going on past it as `n` single steps would leave it (fewer than [`READ_EVERY`] at a
+    /// time, so at most one look).
+    #[inline]
+    fn credit(&self, n: u32) -> Result<(), ReadError> {
+        let total = self.count.get().saturating_add(n);
+        if total < READ_EVERY {
+            self.count.set(total);
             return Ok(());
         }
-        self.count.set(0);
+        self.count.set(total % READ_EVERY);
         self.stop.check().map_err(ReadError::Interrupted)
     }
 }
@@ -129,6 +137,16 @@ impl<P: PostingsIterator> PostingsIterator for Watched<'_, P> {
 
     fn term_bound(&self) -> FieldHit {
         self.inner.term_bound()
+    }
+
+    /// One step per document taken, as [`Self::next`] would have counted them, credited at once.
+    fn block_take(&mut self, n: usize) -> Result<Option<BlockRest<'_>>, ReadError> {
+        let taken = self.inner.block_take(n)?;
+        if let Some(rest) = &taken {
+            self.steps
+                .credit(u32::try_from(rest.docs.len()).unwrap_or(u32::MAX))?;
+        }
+        Ok(taken)
     }
 }
 

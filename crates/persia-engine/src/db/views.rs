@@ -330,7 +330,7 @@ impl CollectionViews<'_> {
         let segments: Vec<_> = self.segments().collect();
         let run = self.with_documents(&segments);
         let thresholds = Thresholds::new(segments.len().saturating_add(1), &run, k);
-        let found = exec.run(&run, |index| {
+        let found = exec.run(&run, plan.estimated_work(), |index| {
             let mut watch = thresholds.watch(exec, index);
             match segments.get(index) {
                 Some(view) => view_top_k(plan, view, k, exec, &mut watch, |docid| {
@@ -359,13 +359,15 @@ fn view_top_k<V: SearchView>(
     let steps = Steps::new(exec);
     let view = Interruptible::new(view, &steps);
     let mut matcher = plan.matcher_with(&view, exec.pruning)?;
-    Ok(collect_where(&mut matcher, k, true, |_, _| true, watch)?
-        .into_iter()
-        .map(|h| CollectionHit {
-            location: location(h.docid),
-            score: h.score,
-        })
-        .collect())
+    Ok(
+        collect_where(&mut matcher, k, true, true, |_, _| true, watch)?
+            .into_iter()
+            .map(|h| CollectionHit {
+                location: location(h.docid),
+                score: h.score,
+            })
+            .collect(),
+    )
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {

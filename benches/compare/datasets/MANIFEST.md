@@ -11,7 +11,8 @@ stored in git except this file and the checksum lists. The data lives under the 
 > own independent legal review" for "use of the dataset or any research outputs in your products or services".
 > Until a maintainer decides, results from this corpus stay **internal**. They are never redistributed and never
 > published (BENCHMARKS.md §1, §12 already forbid publishing them, for other reasons). `datasets/fetch.sh`
-> refuses to download without `--accept-msmarco-terms`, so a person makes that call each time.
+> refuses to download without `--accept-msmarco-terms`, so a person makes that call each time. The maintainer's
+> decision for the internal use is recorded below ("Decision", ROADMAP 15.1.12); everything it leaves out still holds.
 
 ## Identity
 
@@ -56,6 +57,10 @@ the official dev qrels: human judgments, so nDCG, MRR and recall may be computed
 | Redistribution | **No.** Not the archives, not the canonical JSONL, not excerpts. Only URLs, checksums and counts are committed. |
 | Publishing aggregate results | **Not allowed by this harness** (BENCHMARKS.md §1, §12: no publication before M0–M15). Separately, the terms are silent on publishing aggregate metrics. Research papers do publish them, but this project is not clearly "non-commercial research". **Flag: legal review before any external use, internal decisions included if the project's status requires it.** |
 | Commercial artifacts | The corpus must never ship in a commercial artifact (BENCHMARKS.md §6.4). |
+
+## Decision (ROADMAP 15.1.12)
+
+Decision (2026-11-29, maintainer): the harness's use is an internal engineering evaluation of persia's own engine: the corpus is downloaded locally, never redistributed, never shipped in any artifact, and its results are never published. The maintainer reads that as within the non-commercial research terms. Publishing numbers, shipping the corpus or any commercial use is outside this decision and needs legal review first. fetch.sh keeps requiring --accept-msmarco-terms.
 
 ## Canonical tiers
 

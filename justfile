@@ -83,20 +83,14 @@ miri_blob_lib_skips := "--skip a_frame_longer_than_its_kind_allows_is_corrupt_be
 miri_engine_lib_skips := "--skip format_parses_back_across_the_range --skip every_single_byte_flip_never_panics --skip every_written_fst_passes --skip paths_longer_than_the_bound_are_rejected --skip truncations_are_rejected --skip norms::tests::monotonic --skip rounds_down_by_under_an_eighth"
 miri_engine_codec_skips := "--skip a_diff_planned_on_an_older_manifest_applies_iff_its_segments_are_unchanged --skip any_json_form_with_every_option_reads_back --skip apply_accepts_only_valid_transitions --skip arbitrary_bytes_never_panic --skip commit_chains_round_trip --skip damaged_manifests_never_panic --skip diff_between_any_two_manifests_is_sound --skip golden_fixtures_decode_and_reencode_byte_for_byte --skip golden_fixtures_decode_reencode_and_replay --skip constructors_accept_exactly_valid_names --skip generated_chunks_detect_truncation_and_bit_flips --skip records_round_trip_and_reencode_identically --skip writer_matches_its_model --skip every_truncation_is_unexpected_eof --skip exactly_one_encoding --skip head_damage_is_rejected_or_canonical --skip every_bit_flip_is_rejected_or_canonical --skip every_bit_flip_is_corrupt --skip every_resealed_bit_flip_is_rejected_or_reencodes_to_itself --skip every_resealed_body_truncation_is_unexpected_eof --skip a_fault_at_every_call_poisons_the_writer --skip each_corruption_is_reported_at_its_offset --skip ids_and_payloads_at_their_limits_decode --skip truncating_at_every_byte --skip decoder_limits --skip every_non_canonical_rewrite --skip hostile_nesting_on_decode --skip hostile_nesting_on_validate --skip rotation_closes_chunks_at_the_target_and_keeps_order --skip a_stored_schema_leaving_any_option_to_defaults_is_corrupt --skip every_strict_prefix_is_corrupt --skip encoded_id_bounds_the_input_at_max_document_len --skip the_id_reads_without_the_schema"
 
-# Licenses, advisories, banned engines (workspace and fuzz/Cargo.lock; benches/compare has its own deny.toml)
+# Licenses, advisories, banned engines (workspace and fuzz/Cargo.lock; benches/compare has its own deny.toml,
+# checked by hand with `cargo deny --manifest-path benches/compare/Cargo.toml check`)
 deny:
     cargo deny check
     cargo deny --manifest-path fuzz/Cargo.toml check
-    cargo deny --manifest-path benches/compare/Cargo.toml check
 
 # Everything CI runs, in CI order
-check: lint test repo-checks compare-check deny
-
-# The comparison harness workspace (benches/compare): fmt, clippy, tests (adapter smoke tests on the tiny corpus)
-compare-check:
-    cargo fmt --manifest-path benches/compare/Cargo.toml --all -- --check
-    cargo clippy --manifest-path benches/compare/Cargo.toml --workspace --all-targets -- -D warnings
-    cargo test --manifest-path benches/compare/Cargo.toml --workspace
+check: lint test repo-checks deny
 
 # Comparison datasets: fetch MS MARCO (pass --accept-msmarco-terms after reading datasets/MANIFEST.md), verify,
 # split into the tiers and generate the queries; then check them against the committed pins

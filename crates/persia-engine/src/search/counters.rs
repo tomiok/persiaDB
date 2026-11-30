@@ -1,0 +1,136 @@
+//! Counters of what a search does, for the per-posting cost finding (ROADMAP 15.2.18): blocks decoded and skipped,
+//! documents scored, heap offers, threshold updates. They exist only under `cfg(any(test, feature = "test-hooks"))`;
+//! otherwise `bump` has an empty body and every counting point compiles to nothing, so the normal build pays no
+//! atomic, no branch and no load for them. The counters are thread-local: a search on [`Threads::Current`](crate::db::Threads::Current)
+//! counts on the thread that reads them, one on a pool counts on the pool's threads, which a reader on the calling
+//! thread does not see. Not a stable API: hidden, for the tests and benches of this crate.
+
+#[cfg(any(test, feature = "test-hooks"))]
+use std::cell::Cell;
+
+/// What one search did, since the last `reset`.
+#[cfg(any(test, feature = "test-hooks"))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Counters {
+    /// Postings blocks whose docids were decoded (`Postings::load_block`).
+    pub blocks_decoded: u64,
+    /// Postings blocks whose frequencies were decoded (`Postings::load_freqs`): at most one per decoded block.
+    pub freq_blocks_decoded: u64,
+    /// Skip entries read from the segment (each once per postings cursor).
+    pub skip_entries_read: u64,
+    /// Block bounds a word took (`Matcher::block_bound` of a word: one `shallow_advance` per field).
+    pub bounds_taken: u64,
+    /// Regions a word passed over because their bound was at most the threshold (block-max WAND): for a single
+    /// term, one per block skipped without decoding it.
+    pub blocks_skipped_by_bound: u64,
+    /// Documents a collector scored (every document a matcher yielded).
+    pub docs_scored: u64,
+    /// Documents the top-k heap kept (pushed in, or replacing the worst kept hit).
+    pub heap_kept: u64,
+    /// Times a collector raised the matcher's threshold (`set_min_competitive`).
+    pub threshold_updates: u64,
+    /// Norm lookups that left the kept norms block (`NormsCursor::get_slow`).
+    pub norm_block_misses: u64,
+}
+
+/// A counter of [`Counters`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Counter {
+    BlocksDecoded,
+    FreqBlocksDecoded,
+    SkipEntriesRead,
+    BoundsTaken,
+    BlocksSkippedByBound,
+    DocsScored,
+    HeapKept,
+    ThresholdUpdates,
+    NormBlockMisses,
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+thread_local! {
+    /// `const`-initialized, so reading it never allocates.
+    static COUNTERS: Cell<Counters> = const { Cell::new(Counters::ZERO) };
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+impl Counters {
+    /// Every counter at 0.
+    pub const ZERO: Self = Self {
+        blocks_decoded: 0,
+        freq_blocks_decoded: 0,
+        skip_entries_read: 0,
+        bounds_taken: 0,
+        blocks_skipped_by_bound: 0,
+        docs_scored: 0,
+        heap_kept: 0,
+        threshold_updates: 0,
+        norm_block_misses: 0,
+    };
+
+    #[cfg(any(test, feature = "test-hooks"))]
+    fn bump(mut self, counter: Counter) -> Self {
+        let slot = match counter {
+            Counter::BlocksDecoded => &mut self.blocks_decoded,
+            Counter::FreqBlocksDecoded => &mut self.freq_blocks_decoded,
+            Counter::SkipEntriesRead => &mut self.skip_entries_read,
+            Counter::BoundsTaken => &mut self.bounds_taken,
+            Counter::BlocksSkippedByBound => &mut self.blocks_skipped_by_bound,
+            Counter::DocsScored => &mut self.docs_scored,
+            Counter::HeapKept => &mut self.heap_kept,
+            Counter::ThresholdUpdates => &mut self.threshold_updates,
+            Counter::NormBlockMisses => &mut self.norm_block_misses,
+        };
+        *slot = slot.saturating_add(1);
+        self
+    }
+}
+
+/// Adds one to `counter` on this thread; nothing at all without `test` or `test-hooks`.
+#[inline]
+pub(crate) fn bump(counter: Counter) {
+    #[cfg(any(test, feature = "test-hooks"))]
+    {
+        // `try_with`: a thread tearing down keeps no count.
+        let _ignored = COUNTERS.try_with(|c| c.set(c.get().bump(counter)));
+    }
+    #[cfg(not(any(test, feature = "test-hooks")))]
+    {
+        let _ = counter;
+    }
+}
+
+/// This thread's counters since the last `reset`.
+#[cfg(any(test, feature = "test-hooks"))]
+#[must_use]
+pub fn snapshot() -> Counters {
+    COUNTERS.with(Cell::get)
+}
+
+/// Zeroes this thread's counters.
+#[cfg(any(test, feature = "test-hooks"))]
+pub fn reset() {
+    COUNTERS.with(|c| c.set(Counters::ZERO));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counters_count_on_their_thread_and_reset() {
+        reset();
+        bump(Counter::DocsScored);
+        bump(Counter::DocsScored);
+        bump(Counter::BlocksDecoded);
+        let seen = snapshot();
+        assert_eq!((seen.docs_scored, seen.blocks_decoded), (2, 1));
+        let other = std::thread::spawn(snapshot)
+            .join()
+            .unwrap_or(Counters::ZERO);
+        assert_eq!(other, Counters::ZERO);
+        reset();
+        assert_eq!(snapshot(), Counters::ZERO);
+    }
+}

@@ -106,6 +106,7 @@ impl NormsCursor<'_> {
 
     #[inline(never)]
     fn get_slow(&mut self, at: u64) -> Result<u8, ReadError> {
+        crate::search::counters::bump(crate::search::counters::Counter::NormBlockMisses);
         let Some(stream) = self.stream else {
             return Ok(0);
         };

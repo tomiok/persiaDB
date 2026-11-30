@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::corpus::{CorpusReader, planted_token};
@@ -40,6 +40,46 @@ pub struct TrialConfig {
     pub correctness_only: bool,
     /// Engine options.
     pub options: EngineOptions,
+}
+
+/// What `adapter-<engine> profile` runs (ROADMAP 15.2.9): passes over the rows of `kinds` alone, on an index an
+/// earlier `trial` left in `dir` (`correctness_only: true` leaves it). No load, no cold open timing, no correctness
+/// pass, no eligibility: it exists so a profiler can be attached to one row's searches, warm. Its numbers are
+/// context, never a measured row.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProfileConfig {
+    /// The index directory of an earlier trial.
+    pub dir: PathBuf,
+    /// Timed queries JSONL (the tier's query file).
+    pub queries: PathBuf,
+    /// The rows to run; the others are skipped.
+    pub kinds: Vec<Kind>,
+    /// Timed passes.
+    pub passes: usize,
+    /// Untimed passes first.
+    pub warmup_passes: usize,
+    /// Engine options.
+    pub options: EngineOptions,
+}
+
+/// Runs the rows of [`ProfileConfig::kinds`] on an existing index: the engine's cold open, the warm-up passes, then
+/// the timed passes, as [`run`] times its warm rows (the same plan order and the same `K`).
+pub fn profile<E: Engine>(cfg: &ProfileConfig) -> Result<BTreeMap<String, Row>> {
+    let queries = read_queries(&cfg.queries)?;
+    let mut engine = E::open_cold(&cfg.dir, &cfg.options)?;
+    let plan: Vec<_> = plan::<E>(&queries)
+        .into_iter()
+        .filter(|(_, q, _)| cfg.kinds.contains(&q.kind))
+        .collect();
+    if plan.is_empty() {
+        bail!("no runnable query of the kinds {:?}", cfg.kinds);
+    }
+    for _ in 0..cfg.warmup_passes {
+        timed_passes(&mut engine, &plan, 1, &mut None)?;
+    }
+    let rows = timed_passes(&mut engine, &plan, cfg.passes, &mut None)?;
+    engine.close()?;
+    Ok(rows)
 }
 
 /// How many stored bodies the correctness pass fetches back.

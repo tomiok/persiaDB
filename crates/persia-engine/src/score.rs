@@ -356,6 +356,21 @@ impl TermScorer {
         self.score_tf(self.tf(hits))
     }
 
+    /// [`Self::score`] of one hit in field 0 (`tf`, `norm`), for a word over one field (ROADMAP 15.2.19), bit for bit
+    /// the general path's: [`Self::tf`] of one hit is a `Sum` of one addend `tf · factor` (folded from `-0.0` since
+    /// Rust 1.83, from `0.0` before), and `0.0 + x` here gives the same bits as either fold for every addend `x ≥ 0`,
+    /// which a frequency times a positive factor is; the one case where the folds differ, `x = 0`, gives `0.0` from
+    /// `0.0 + 0.0` and `-0.0` from `-0.0 + 0.0`, and [`Self::score_tf`] maps both to `0.0`.
+    #[inline]
+    pub fn score_one(&self, tf: u32, norm: u8) -> f64 {
+        let weighted = if tf > 0 {
+            0.0 + f64::from(tf) * self.factor(0, norm).unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        self.score_tf(weighted)
+    }
+
     /// The score of a document whose `tf~` is `tf`.
     ///
     /// `0.0` when `tf` is not positive, and also when a positive `tf` is so small that

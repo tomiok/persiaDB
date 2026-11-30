@@ -75,6 +75,28 @@ pub trait PostingsIterator {
     /// The largest frequency and the smallest norm byte of the whole list, without reading it: they bound the
     /// score of each of its documents (`MaxScore`, SPEC §7.3). They may cover deleted documents.
     fn term_bound(&self) -> FieldHit;
+
+    /// The documents after the current one through its block's end, at most `n`, with their frequencies, moving
+    /// to the last of them (ROADMAP 15.2.19): a block path scores them in one pass. `None` when not on a document,
+    /// when the block has no document left, or when the iterator has none to give (the default: a list without
+    /// blocks, or one whose deleted documents it would have to skip), and the caller goes on with [`Self::next`].
+    /// The frequencies are checked against the block's `max_tf` as [`Self::freq`] checks them.
+    ///
+    /// # Errors
+    /// As [`Self::next`]. After an error the iterator has moved past the documents it took: a matcher must not
+    /// resume it.
+    fn block_take(&mut self, _n: usize) -> Result<Option<BlockRest<'_>>, ReadError> {
+        Ok(None)
+    }
+}
+
+/// What [`PostingsIterator::block_take`] gives: the documents taken and, in the same order, their frequencies.
+#[derive(Debug, Clone, Copy)]
+pub struct BlockRest<'a> {
+    /// The docids, ascending.
+    pub docs: &'a [u32],
+    /// Their frequencies, each at least 1.
+    pub freqs: &'a [u32],
 }
 
 /// The norm bytes of one `text` field (SPEC §5.3.4), by docid.
@@ -521,6 +543,10 @@ pub trait SearchView {
 impl PostingsIterator for Postings<'_> {
     fn df(&self) -> u32 {
         Postings::df(self)
+    }
+
+    fn block_take(&mut self, n: usize) -> Result<Option<BlockRest<'_>>, ReadError> {
+        Postings::block_take(self, n)
     }
 
     fn doc(&self) -> Option<u32> {

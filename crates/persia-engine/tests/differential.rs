@@ -142,8 +142,10 @@ use std::sync::Arc;
 use persia_analysis::AnalyzerRegistry;
 use persia_engine::db::{
     CollectionSnapshot, CollectionViews, Database, DatabaseOptions, Execution, Located,
-    ManualClock, RelaxedQuery, RelaxedResults, SearchHit, SearchRequest, SegmentIds, Threads,
+    ManualClock, RelaxedQuery, RelaxedResults, SearchHit, SearchPool, SearchRequest, SegmentIds,
+    Threads,
 };
+
 use persia_engine::document::{Document, MAX_DATETIME, MIN_DATETIME, Value};
 use persia_engine::memtable::MemtableView;
 use persia_engine::merge::{MergeOptions, MergePolicy};
@@ -169,6 +171,15 @@ use reference::bm25f::{Clause, Corpus, Doc, Field as RefField};
 use reference::filter::selects;
 use reference::search::Query as RefQuery;
 use reference::static_rank as ref_rank;
+
+/// The suite's own pool: a `Threads::Global` search of these small cases runs on the calling thread (SPEC §7.3,
+/// ROADMAP 15.2.10), so the concurrent legs (shared thresholds, pages on the pool) run on a pool of their own, which
+/// is never redirected.
+fn pool() -> SearchPool {
+    static POOL: std::sync::OnceLock<SearchPool> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| SearchPool::new(std::num::NonZeroUsize::new(3).unwrap()).unwrap())
+        .clone()
+}
 
 /// As `tests/search.rs`: the largest difference from the reference's score, relative to the query's scale.
 const EPSILON: f64 = 1e-9;
@@ -2022,7 +2033,8 @@ fn check(
 
         // Invariant 3: every strategy and thread, pages and cursors.
         for pruning in STRATEGIES {
-            for threads in [Threads::Current, Threads::Global] {
+            // The pool is the test's own: the shared one would run these small cases on the calling thread (SPEC §7.3).
+            for threads in [Threads::Current, Threads::Pool(pool())] {
                 let exec = Execution::new(pruning).threads(threads);
                 let whole = views.search_with(&plan, &request, &exec).unwrap().hits;
                 prop_assert_eq!(bits(&whole), bits(&full), "{:?}", pruning);
@@ -2447,7 +2459,7 @@ fn check_score_then_column(
                 pruning
             );
             // On the pool: a page of `k`, then the page after its last cursor.
-            let pool = Execution::new(pruning).threads(Threads::Global);
+            let pool = Execution::new(pruning).threads(Threads::Pool(pool()));
             let first = views.search_with(plan, &page(None), &pool).unwrap().hits;
             prop_assert_eq!(&bits(&first)[..], &bits(&want)[..k.min(want.len())]);
             if let Some(last) = first.last() {

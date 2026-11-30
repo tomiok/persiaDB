@@ -457,7 +457,7 @@ impl CollectionViews<'_> {
         let segments: Vec<_> = self.segments().collect();
         let run = self.with_documents(&segments);
         let thresholds = Thresholds::new(segments.len().saturating_add(1), &run, part.window);
-        let found = exec.run(&run, |index| {
+        let found = exec.run(&run, plan.estimated_work(), |index| {
             let mut watch = thresholds.watch(exec, index);
             match segments.get(index) {
                 Some(view) => search.view(view, index, &mut watch, |docid| Located::Segment {
@@ -704,14 +704,22 @@ impl Search<'_> {
                     core::cmp::Ordering::Greater => false,
                 })
             };
-            collect_where(&mut matcher, self.part.window, prune, keep, watch)?
-                .into_iter()
-                .map(|h| Ranked {
-                    location: location(h.docid),
-                    score: h.score,
-                    values: vec![SortValue::Score(h.score)],
-                })
-                .collect()
+            // The block path (ROADMAP 15.2.19) only when nothing but the score decides: no explain (SPEC §7.7).
+            collect_where(
+                &mut matcher,
+                self.part.window,
+                prune,
+                prune && !self.part.explain,
+                keep,
+                watch,
+            )?
+            .into_iter()
+            .map(|h| Ranked {
+                location: location(h.docid),
+                score: h.score,
+                values: vec![SortValue::Score(h.score)],
+            })
+            .collect()
         } else {
             // Without a facet, no match must be seen: a column sort may skip those that cannot rank (ROADMAP 7.5.6).
             let seen = counting.then_some(seen);

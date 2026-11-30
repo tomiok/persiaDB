@@ -13,6 +13,8 @@ use roaring::RoaringBitmap;
 use super::error::{ReadError, SegmentCorruption};
 use super::stream::{Cursor, Stream};
 use super::terms::{Lists, SKIP_ENTRY_LEN, TermInfo};
+use crate::search::counters::{Counter, bump};
+use crate::view::BlockRest;
 
 /// The deleted documents of one segment (SPEC §8.3): left out of every [`Postings`] they are applied to.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -289,6 +291,31 @@ impl<'s> Postings<'s> {
         Ok(&self.positions)
     }
 
+    /// The documents after the current one through its block's end, at most `n`, with their frequencies (decoded
+    /// once per block, checked against `max_tf`), moving to the last of them (ROADMAP 15.2.19): the documents
+    /// [`Self::next`] would yield next. `None` for `n = 0`, when not on a document, when the block has no document
+    /// left, or when the list has tombstones (they are skipped by [`Self::next`], not here).
+    ///
+    /// # Errors
+    /// As [`Self::freq`]; the iterator is then exhausted, as after any error.
+    pub fn block_take(&mut self, n: usize) -> Result<Option<BlockRest<'_>>, ReadError> {
+        if n == 0 || self.state != State::At || self.tombstones.is_some() {
+            return Ok(None);
+        }
+        let from = self.cur.saturating_add(1);
+        if from >= self.len {
+            return Ok(None);
+        }
+        let to = from.saturating_add(n).min(self.len);
+        let result = self.load_freqs();
+        self.done_on_error(result)?;
+        let (Some(docs), Some(tfs)) = (self.docs.get(from..to), self.tfs.get(from..to)) else {
+            return Ok(None);
+        };
+        self.cur = to.saturating_sub(1);
+        Ok(Some(BlockRest { docs, freqs: tfs }))
+    }
+
     /// The score bounds of the current document's block; `None` when not on a document.
     pub fn block_max(&self) -> Option<BlockMax> {
         if self.state != State::At {
@@ -502,6 +529,7 @@ impl<'s> Postings<'s> {
     }
 
     fn read_entry(&mut self, j: usize) -> Result<SkipEntry, ReadError> {
+        bump(Counter::SkipEntriesRead);
         let skip_off = self
             .info
             .skip
@@ -697,6 +725,7 @@ impl<'s> Postings<'s> {
                 },
             ));
         }
+        bump(Counter::BlocksDecoded);
         self.len = n;
         self.block = Some(k);
         Ok(())
@@ -744,6 +773,7 @@ impl<'s> Postings<'s> {
                     )
                 })?;
         }
+        bump(Counter::FreqBlocksDecoded);
         self.tfs_of = Some(k);
         Ok(())
     }

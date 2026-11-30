@@ -9,8 +9,8 @@ use clap::{Parser, Subcommand};
 
 use crate::corpus::{tiny_corpus, write_jsonl};
 use crate::engine::{Engine, EngineOptions};
-use crate::query::{GenOptions, generate, write_queries};
-use crate::trial::{TrialConfig, run};
+use crate::query::{GenOptions, Kind, generate, write_queries};
+use crate::trial::{ProfileConfig, TrialConfig, profile, run};
 
 #[derive(Parser)]
 struct Cli {
@@ -37,6 +37,28 @@ enum Cmd {
     },
     /// Index the built-in tiny corpus, run the correctness pass and one pass of every row; no timing claim.
     Smoke {
+        /// Engine options as JSON.
+        #[arg(long)]
+        options: Option<String>,
+    },
+    /// Warm passes over some rows on an index an earlier `trial` left in place (ROADMAP 15.2.9): a process a
+    /// profiler can be attached to. Prints the rows' latencies as JSON; they are context, never a measured row.
+    Profile {
+        /// The index directory of an earlier trial (`correctness_only: true` leaves it there).
+        #[arg(long)]
+        dir: PathBuf,
+        /// Timed queries JSONL.
+        #[arg(long)]
+        queries: PathBuf,
+        /// Row ids to run (`term`, `and`, ...), comma-separated.
+        #[arg(long, value_delimiter = ',')]
+        kinds: Vec<String>,
+        /// Timed passes.
+        #[arg(long, default_value_t = 20)]
+        passes: usize,
+        /// Untimed passes first.
+        #[arg(long, default_value_t = 1)]
+        warmup_passes: usize,
         /// Engine options as JSON.
         #[arg(long)]
         options: Option<String>,
@@ -94,6 +116,35 @@ fn dispatch<E: Engine>() -> Result<ExitCode> {
             } else {
                 ExitCode::from(EXIT_CORRECTNESS)
             })
+        }
+        Cmd::Profile {
+            dir,
+            queries,
+            kinds,
+            passes,
+            warmup_passes,
+            options: o,
+        } => {
+            // A row id is its kebab-case `Kind` (the query file's `kind` field).
+            let kinds = kinds
+                .iter()
+                .map(|k| serde_json::from_value(serde_json::Value::String(k.clone())))
+                .collect::<Result<Vec<Kind>, _>>()
+                .context("--kinds")?;
+            let cfg = ProfileConfig {
+                dir,
+                queries,
+                kinds,
+                passes,
+                warmup_passes,
+                options: options(o.as_deref())?,
+            };
+            let rows = profile::<E>(&cfg)?;
+            eprintln!(
+                "profile: not a measured run (no load, no eligibility); numbers are context only"
+            );
+            println!("{}", serde_json::to_string_pretty(&rows)?);
+            Ok(ExitCode::SUCCESS)
         }
     }
 }
