@@ -26,6 +26,14 @@ of capacity 0, where every block read is a miss: `none` returns the same ids wit
 blocks fewer than `all`). Mutation check: `page_hits` ignoring the projection, and the segment view reading the
 row for `identity`, each fail the database-level test; the files were restored byte for byte. `cargo test -p
 persia-engine` (the differential suite included) and `cargo test -p persia` pass unchanged; clippy and fmt clean.
+After review, `projection_identity` (three database-level tests over a merged segment, two flushed ones and a memtable
+holding new documents and new versions, documents with and without blobs): for a term query, a sorted query paged by
+cursor (the second page after either projection's cursor) and a relaxed search, every `none` hit equals the `all` hit
+with its fields dropped, bit for bit in the score, the sort values, the location, the relaxation step and the cursor.
+Its mutation check: the segment view's `identity` dropping the blob reference, reading the next docid's id, the trait
+default (the memtable's path) dropping the blob reference, and `page_hits` swapping the two paths, each fail all
+three tests; the trait default keeping the fields is an equivalent mutant (`page_hits` applies the projection after
+the read, which drops them), noted and not counted. The files were restored byte for byte.
 
 ## 2. Microbench: `facade_projection` (criterion, `crates/persia/benches/search.rs`, new)
 
