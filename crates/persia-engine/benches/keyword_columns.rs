@@ -2,7 +2,7 @@
 //! plus 5 000 in the memtable, each with its own `sku` (so every segment's dictionary holds 10 000 values) and a
 //! `price`. Each request takes a fresh memtable view and views, as a request does: 10 hits of `w3` sorted by `sku`,
 //! by score with a `sku` facet, both at once, and sorted by `price`, every view on the calling thread
-//! (`search_keyword_columns`) and on rayon's global pool (`search_keyword_columns_pool`, ROADMAP 7.5.7). Deterministic
+//! (`search_keyword_columns`) and on the engine's shared pool (`search_keyword_columns_pool`, ROADMAP 7.5.7). Deterministic
 //! input (a fixed-seed generator). `search_keyword_columns_write` upserts one memtable document before each `sort_sku`
 //! request, so each request copies the memtable's columns again.
 //! Run: `cargo bench -p persia-engine --bench keyword_columns`.

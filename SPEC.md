@@ -1810,7 +1810,11 @@ positive. The weight is not given a floor: any finite `w_f` in `(0, 1000]` is le
   documents; that only loosens pruning.
 - Segments are searched in parallel: each non-empty view (a segment or the memtable with a document; an empty one
   matches nothing) is a task on a thread pool (the caller's choice: the calling thread, a shared default pool, or its
-  own pool). Under the shared default pool, a search whose estimated work is below an engine threshold runs its views
+  own pool). The shared default pool is the engine's own, of four threads (fewer on a machine with less parallelism),
+  started on first use and shared by every search of the process that chooses it (ROADMAP 15.2.23, measured: a
+  query has as many tasks as views, and a pool of one thread per logical CPU woke workers that found no view, which
+  cost CPU and context switches and bought no latency; `docs/perf/2026-11-30-pool.md`); a caller that wants
+  another size builds its own pool. Under the shared default pool, a search whose estimated work is below an engine threshold runs its views
   on the calling thread instead, in view order, as the calling-thread choice does (ROADMAP 15.2.10: dispatching a task
   per view costs more than such a search). The estimate is the postings the query's matchers walk at most, read from
   the collection statistics the plan already holds (a term's `df`, a combined's fields' `df`s summed, a phrase's or a

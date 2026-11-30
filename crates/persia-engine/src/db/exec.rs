@@ -31,12 +31,18 @@ use crate::view::SegmentView;
 pub enum Threads {
     /// On the calling thread, one view after another.
     Current,
-    /// On rayon's global pool (one thread per CPU unless configured otherwise). Called from a thread of another
-    /// rayon pool (a [`SearchPool`] or the caller's own), on that pool instead. A search whose estimated work
-    /// ([`SearchPlan::estimated_work`](crate::search::SearchPlan::estimated_work)) is below the engine's threshold
-    /// (`CALLING_THREAD_WORK`, 1 500 postings today) runs on the calling thread instead, as [`Threads::Current`]
-    /// would (SPEC §7.3, ROADMAP 15.2.10): dispatching a view per task costs more than such a search does, and the
-    /// hits are the same either way. [`Threads::Current`] and [`Threads::Pool`] are never redirected.
+    /// On the engine's shared pool: `SHARED_POOL_THREADS` threads (4, or the machine's parallelism when that is
+    /// less), started on first use and shared by every search of the process that chooses this (SPEC §7.3,
+    /// ROADMAP 15.2.23: measured on the 200k tier, four threads read the best p99 and a p50 within range of the
+    /// best, at under half the CPU per query and a quarter of the context switches of one thread per logical CPU,
+    /// which rayon's global pool has; `docs/perf/2026-11-30-pool.md`). Until that leaf this was rayon's global
+    /// pool; a caller that wants another size builds a [`SearchPool`] and picks [`Threads::Pool`]. A search whose
+    /// estimated work ([`SearchPlan::estimated_work`](crate::search::SearchPlan::estimated_work)) is below the
+    /// engine's threshold (`CALLING_THREAD_WORK`, 1 500 postings today) runs on the calling thread instead, as
+    /// [`Threads::Current`] would (SPEC §7.3, ROADMAP 15.2.10): dispatching a view per task costs more than such a
+    /// search does, and the hits are the same either way. [`Threads::Current`] and [`Threads::Pool`] are never
+    /// redirected. Should the shared pool's threads fail to start (the operating system refused them), every
+    /// search that chooses it runs on the calling thread.
     #[default]
     Global,
     /// On this pool.
@@ -52,6 +58,31 @@ pub enum Threads {
 /// calling thread against about 60 µs to dispatch 13 views). Not a knob: it is what this fit says, and a caller
 /// that knows better picks [`Threads::Current`] or its own pool.
 pub(crate) const CALLING_THREAD_WORK: u64 = 1_500;
+
+/// The threads of the shared pool of [`Threads::Global`], at most (fewer on a machine with less parallelism): fitted
+/// on the harness's 200k `term` and `and` rows (ROADMAP 15.2.23, `docs/perf/2026-11-30-pool.md`, AMD Ryzen 5 3600,
+/// 6 cores and 12 threads): against rayon's global pool of 12, the same rows read a lower p50 and p99 with 4
+/// threads, at 0.33 ms of CPU per `term` query against 0.74 and 4 context switches against 17, and 6 or 12 threads
+/// bought nothing a single query could use (a query has as many views as segments, 6 there, and the calling
+/// thread's own work is a third of its latency). Not a knob: a caller that knows its load builds a [`SearchPool`].
+pub(crate) const SHARED_POOL_THREADS: usize = 4;
+
+/// The shared pool, started on first use; `Err` when the operating system refused its threads, and every search
+/// that chooses [`Threads::Global`] then runs on the calling thread (no panic in a library on an OS failure).
+static SHARED_POOL: LazyLock<Result<rayon::ThreadPool, PoolError>> = LazyLock::new(|| {
+    let threads = std::thread::available_parallelism()
+        .map_or(SHARED_POOL_THREADS, |n| n.get().min(SHARED_POOL_THREADS));
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .thread_name(|i| format!("persia-search-{i}"))
+        .build()
+        .map_err(|e| PoolError(e.to_string()))
+});
+
+/// The shared pool of [`Threads::Global`], if its threads started.
+pub(crate) fn shared_pool() -> Option<&'static rayon::ThreadPool> {
+    SHARED_POOL.as_ref().ok()
+}
 
 /// A thread pool searches run on ([`Threads::Pool`]). Clones share the threads.
 #[derive(Debug, Clone)]
@@ -347,7 +378,11 @@ impl Execution {
         let all: Vec<Result<T, E>> = match &self.threads {
             _ if views.len() <= 1 || cheap => return views.iter().copied().map(task).collect(),
             Threads::Current => return views.iter().copied().map(task).collect(),
-            Threads::Global => views.par_iter().copied().map(task).collect(),
+            Threads::Global => match shared_pool() {
+                Some(pool) => pool.install(|| views.par_iter().copied().map(task).collect()),
+                // The operating system refused the pool's threads: the calling thread it is.
+                None => return views.iter().copied().map(task).collect(),
+            },
             Threads::Pool(pool) => pool
                 .0
                 .install(|| views.par_iter().copied().map(task).collect()),
@@ -559,10 +594,9 @@ mod tests {
     }
 
     /// SPEC §7.3, ROADMAP 15.2.10: under the shared pool, a search whose estimated work is below the threshold runs
-    /// on the calling thread; at or above it, or with no estimate, its views are dispatched to the pool. Only the
-    /// cheap case is pinned by thread: rayon's global pool may run a dispatched job on the calling thread as well
-    /// (a caller that is a worker, few cores), so a dispatched search is checked to run every view, and the threads
-    /// are pinned on an own pool, which the caller is never a worker of.
+    /// on the calling thread; at or above it, or with no estimate, its views are dispatched to the pool, whose
+    /// threads the caller is never one of (the engine's own pool since ROADMAP 15.2.23; before, rayon's global
+    /// pool could run a dispatched job on a calling thread that was one of its workers), as on an own pool.
     #[test]
     fn cheap_work_runs_on_the_calling_thread_under_the_global_pool() {
         let caller = std::thread::current().id();
@@ -570,13 +604,44 @@ mod tests {
         assert!(matches!(exec.threads, Threads::Global));
         let cheap = threads_of(&exec, Some(CALLING_THREAD_WORK - 1));
         assert_eq!(cheap, vec![caller; 3]);
-        assert_eq!(threads_of(&exec, Some(CALLING_THREAD_WORK)).len(), 3);
-        assert_eq!(threads_of(&exec, None).len(), 3);
         let pool = SearchPool::new(NonZeroUsize::new(2).unwrap()).unwrap();
         let own = Execution::default().threads(Threads::Pool(pool));
-        for work in [Some(CALLING_THREAD_WORK), None] {
-            let ran = threads_of(&own, work);
-            assert!(ran.iter().all(|t| *t != caller), "{work:?}: {ran:?}");
+        for exec in [&exec, &own] {
+            for work in [Some(CALLING_THREAD_WORK), None] {
+                let ran = threads_of(exec, work);
+                assert_eq!(ran.len(), 3, "{work:?}");
+                assert!(ran.iter().all(|t| *t != caller), "{work:?}: {ran:?}");
+            }
+        }
+    }
+
+    /// ROADMAP 15.2.23: the shared pool has `SHARED_POOL_THREADS` threads (the machine's parallelism when that is
+    /// less), named after the engine, and a dispatched search's views run on them and nowhere else.
+    #[test]
+    fn the_shared_pool_has_four_threads_named_after_the_engine() {
+        let pool = shared_pool().expect("the shared pool's threads start");
+        let expected = std::thread::available_parallelism()
+            .map_or(SHARED_POOL_THREADS, |n| n.get().min(SHARED_POOL_THREADS));
+        assert_eq!(SHARED_POOL_THREADS, 4);
+        assert_eq!(pool.current_num_threads(), expected);
+        let names = Mutex::new(Vec::new());
+        Execution::default()
+            .run(&[0, 1, 2, 3, 4, 5], None, |_| {
+                let name = std::thread::current().name().map(str::to_owned);
+                lock(&names).push(name);
+                Ok::<_, core::convert::Infallible>(())
+            })
+            .unwrap();
+        let names = lock(&names).clone();
+        assert_eq!(names.len(), 6);
+        for name in names {
+            let name = name.expect("a pool thread is named");
+            let index: usize = name
+                .strip_prefix("persia-search-")
+                .unwrap_or_else(|| panic!("{name}"))
+                .parse()
+                .unwrap();
+            assert!(index < expected, "{name}");
         }
     }
 
@@ -625,11 +690,11 @@ mod tests {
         };
         let caller = std::thread::current().id();
         let pool = SearchPool::new(NonZeroUsize::new(2).unwrap()).unwrap();
-        // `rare` under the shared pool runs on the caller. `common` is dispatched: on the shared pool the caller
-        // may take part in its own jobs, so only the task count is pinned there; an own pool pins the threads.
+        // `rare` under the shared pool runs on the caller. `common` is dispatched to the pool's own threads, the
+        // engine's shared pool (ROADMAP 15.2.23) or an own one, which the caller is never a worker of.
         let cases = [
             ("rare", Threads::Global, Some(true)),
-            ("common", Threads::Global, None),
+            ("common", Threads::Global, Some(false)),
             ("common", Threads::Pool(pool), Some(false)),
         ];
         for (term, threads, on_caller) in cases {

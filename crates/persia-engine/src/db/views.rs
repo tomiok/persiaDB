@@ -296,7 +296,7 @@ impl CollectionViews<'_> {
     /// The best `k` hits of `plan` in the collection, pruning with `pruning` (ROADMAP 7.4.3, 7.4.4): score
     /// descending, then the segments in the order of [`CollectionSnapshot::segments`] and the memtable last, then
     /// docid. `plan` should be planned with [`CollectionSnapshot::search_statistics`] of the same memtable view.
-    /// As [`Self::top_k_with`] with [`Execution::new`]`(pruning)`: the views run on rayon's global pool.
+    /// As [`Self::top_k_with`] with [`Execution::new`]`(pruning)`: the views run on the engine's shared pool.
     ///
     /// # Errors
     /// As [`Self::top_k_with`]; never [`ExecError::Interrupted`].

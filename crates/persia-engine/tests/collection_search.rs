@@ -104,7 +104,7 @@ fn ids(c: &CollectionSnapshot, memtable: &MemtableView, hits: &[CollectionHit]) 
         .collect()
 }
 
-/// Every way the views can run: the calling thread, rayon's global pool, and a pool of 4 (ROADMAP 7.6.1).
+/// Every way the views can run: the calling thread, the engine's shared pool, and a pool of 4 (ROADMAP 7.6.1).
 fn threads() -> [Threads; 3] {
     static POOL: OnceLock<SearchPool> = OnceLock::new();
     let pool = POOL.get_or_init(|| SearchPool::new(NonZeroUsize::new(4).unwrap()).unwrap());

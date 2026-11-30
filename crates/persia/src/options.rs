@@ -1,4 +1,3 @@
-
 /// | [`block_cache_bytes`](Self::block_cache_bytes) | half the container's length at the open, at least 64 MiB | (SPEC §10.6) |//! How a database is opened (SPEC §8.1, §14; ROADMAP 10.1.1).
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
