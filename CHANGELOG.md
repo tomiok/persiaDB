@@ -558,7 +558,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   a pool the engine owns, of four threads (fewer on a machine with less parallelism; `persia-search-N`), started on
   first use, instead of rayon's global pool of one thread per logical CPU (ROADMAP 15.2.23, ADR-0064 amended,
   SPEC §7.3): `RAYON_NUM_THREADS` no longer sizes searches; an engine caller that wants another size builds a
-  `SearchPool`. The hits are the same; what changes is the CPU a query costs.
+  `SearchPool`. A `Threads::Global` search started from a worker of another rayon pool (an own `SearchPool`, the
+  embedding's) now runs on the shared pool too, where before it ran on that worker's pool. The hits are the same;
+  what changes is the CPU a query costs.
 - The default block cache of a `Db` (`OpenOptions::block_cache_bytes` unset, SPEC §10.6) is half the database
   file's length at the open, at least 64 MiB: a measured rule (ROADMAP 15.2.4 as revised by 15.2.25, ADR-0070);
   it was a fixed 8 MiB, the engine's first value. The cost is memory in proportion to the index: at most that many

@@ -849,8 +849,8 @@ fn requests(c: &mut Criterion) {
     group.finish();
 }
 
-/// The same collection in 4 segments: 10 hits by score and by a column, the views on the calling thread and on rayon's
-/// global pool (ROADMAP 7.6.1).
+/// The same collection in 4 segments: 10 hits by score and by a column, the views on the calling thread and on the engine's
+/// shared pool (ROADMAP 7.6.1).
 fn parallel(c: &mut Criterion) {
     let (db, [body, price, ..]) = collection(4, false);
     let snapshot = db.snapshot();

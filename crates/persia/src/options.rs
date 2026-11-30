@@ -1,4 +1,5 @@
-/// | [`block_cache_bytes`](Self::block_cache_bytes) | half the container's length at the open, at least 64 MiB | (SPEC §10.6) |//! How a database is opened (SPEC §8.1, §14; ROADMAP 10.1.1).
+//! How a database is opened (SPEC §8.1, §14; ROADMAP 10.1.1).
+
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::thread::JoinHandle;
@@ -32,7 +33,7 @@ pub type DetachedSlot = Arc<Mutex<Option<JoinHandle<()>>>>;
 /// | [`commit_interval`](Self::commit_interval) | 60 s | `commit_interval` |
 /// | [`merge_threads`](Self::merge_threads) | 1 | `merge_threads` |
 /// | [`durability`](Self::durability) | [`Durability::Fsync`] | `fsync_policy` |
-/// | [`block_cache_bytes`](Self::block_cache_bytes) | 64 MiB | (SPEC §10.6) |
+/// | [`block_cache_bytes`](Self::block_cache_bytes) | half the container's length at the open, at least 64 MiB | (SPEC §10.6) |
 /// | [`mapped_reads`](Self::mapped_reads) | on a local disk, not on Windows | (SPEC §4.7) |
 /// | `async_threads` (feature `async`) | `min(4, cores)` | (ADR-0064) |
 ///

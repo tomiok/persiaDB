@@ -231,3 +231,40 @@ fn a_view_of_a_segment_the_infos_do_not_cover_looks_the_term_up() {
         }
     }
 }
+
+#[test]
+fn a_view_given_the_infos_leaves_the_deleted_documents_out_as_the_lookup_does() {
+    let mut db = database();
+    // Delete two documents of the second segment: the next commit writes a tombstone sidecar for it.
+    db.delete("c", "d1-1", Durability::Buffered).unwrap();
+    db.delete("c", "d1-3", Durability::Buffered).unwrap();
+    db.commit().unwrap();
+    let snapshot = db.snapshot();
+    let c = snapshot.collection("c").unwrap();
+    let body = c.schema().field("body").unwrap().id();
+    let memtable = c.memtable();
+    let stats = c.search_statistics(&memtable);
+    let views = c.views(&memtable).unwrap();
+    let mut deleted_seen = 0;
+    for term in ["shared", "second"] {
+        let infos = stats.term_infos(body, term.as_bytes()).unwrap().unwrap();
+        for (segment, view) in views.segments().enumerate() {
+            let looked_up = view.postings(body, term.as_bytes()).unwrap().map(docids);
+            let known = view
+                .postings_known(body, term.as_bytes(), Some(&infos))
+                .unwrap()
+                .map(docids);
+            assert_eq!(known, looked_up, "{term} in segment {segment}");
+            // The segment's `df` still counts the deleted documents (SPEC §7.2); the iterator leaves them out.
+            if let Some(ids) = &known {
+                let df = infos.slots()[segment].1.as_ref().unwrap().df();
+                if ids.len() < usize::try_from(df).unwrap() {
+                    deleted_seen += 1;
+                    assert_eq!(ids.len(), 3, "{term} in segment {segment}");
+                    assert!(!ids.contains(&1) && !ids.contains(&3), "{term}: {ids:?}");
+                }
+            }
+        }
+    }
+    assert_eq!(deleted_seen, 2, "both terms of the tombstoned segment");
+}

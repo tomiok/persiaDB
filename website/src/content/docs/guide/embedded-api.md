@@ -121,9 +121,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(stats.misses > 0 && stats.hits > 0 && stats.bytes <= stats.capacity);
     println!("{} of {} reads were hits", stats.hits, stats.hits + stats.misses);
 
-    // Another `Db` of the same file has a cache of its own, of the size its own open asked for.
+    // Another `Db` of the same file has a cache of its own, of the size its own open asked for: unset, half
+    // the file's length at the open, at least 64 MiB (this small file gets the floor).
     let reader = OpenOptions::new().read_only(true).open(&path)?;
-    assert_eq!(reader.block_cache_stats()?.capacity, 8 << 20);
+    assert_eq!(reader.block_cache_stats()?.capacity, 64 << 20);
     reader.close()?;
     db.close()?;
     let reopened = Db::open(&path)?; // opened again: an empty cache, and its own counters

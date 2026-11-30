@@ -57,7 +57,10 @@ const INFO_SLOT_BYTES: usize = size_of::<(u64, Option<TermInfo>)>();
 pub struct TermInfos(Arc<[(u64, Option<TermInfo>)]>);
 
 impl TermInfos {
-    /// The slot of the segment with instance token `instance`, if the infos cover it.
+    /// The slot of the segment with instance token `instance`, if the infos cover it. A linear scan: a plan asks
+    /// once per term per view, over as many slots as segments (six to thirteen on the benchmarks), which costs
+    /// less than handing each view its index in the statistics' order would; worth revisiting past a few hundred
+    /// segments.
     pub(crate) fn for_segment(&self, instance: u64) -> Option<&Option<TermInfo>> {
         self.0
             .iter()
@@ -152,6 +155,19 @@ pub trait StatisticsProvider {
     /// As [`Self::df`].
     fn term_infos(&self, _field: FieldId, _term: &[u8]) -> Result<Option<TermInfos>, ReadError> {
         Ok(None)
+    }
+
+    /// [`Self::df`] and [`Self::term_infos`] of a term in one call: a provider that reads both from one lookup
+    /// (the segment statistics) walks its segments once past its cache's cap, where two calls would walk twice.
+    ///
+    /// # Errors
+    /// As [`Self::df`].
+    fn term_entry(
+        &self,
+        field: FieldId,
+        term: &[u8],
+    ) -> Result<(u64, Option<TermInfos>), ReadError> {
+        Ok((self.df(field, term)?, self.term_infos(field, term)?))
     }
 }
 
@@ -339,6 +355,18 @@ impl SegmentStatistics {
             .and_then(|terms| terms.get(term).cloned())
     }
 
+    /// The term's `df` summed over the segments, keeping nothing: for an expansion's candidates, which the cache
+    /// does not take ([`StatisticsProvider::expansion_df`]) and which [`Self::lookup`]'s slots would allocate for.
+    fn sum_df(&self, field: FieldId, term: &[u8]) -> Result<u64, ReadError> {
+        let mut df = 0_u64;
+        for segment in &self.segments {
+            if let Some(info) = segment.terms(field)?.get(term)? {
+                df = df.saturating_add(u64::from(info.df()));
+            }
+        }
+        Ok(df)
+    }
+
     /// The term's info in each segment, once, and its `df` summed from them.
     fn lookup(&self, field: FieldId, term: &[u8]) -> Result<Cached, ReadError> {
         let mut df = 0_u64;
@@ -404,6 +432,19 @@ impl StatisticsProvider for SegmentStatistics {
         Ok(Some(self.lookup_and_keep(field, term)?.infos))
     }
 
+    fn term_entry(
+        &self,
+        field: FieldId,
+        term: &[u8],
+    ) -> Result<(u64, Option<TermInfos>), ReadError> {
+        self.check_field(field)?;
+        let entry = match self.cached(field, term) {
+            Some(entry) => entry,
+            None => self.lookup_and_keep(field, term)?,
+        };
+        Ok((entry.df, Some(entry.infos)))
+    }
+
     fn expansion_df(
         &self,
         field: FieldId,
@@ -421,7 +462,7 @@ impl StatisticsProvider for SegmentStatistics {
         // search asks again.
         match self.cached(field, term) {
             Some(entry) => Ok(entry.df),
-            None => Ok(self.lookup(field, term)?.df),
+            None => self.sum_df(field, term),
         }
     }
 
@@ -492,6 +533,16 @@ impl StatisticsProvider for SearchStatistics<'_> {
     fn term_infos(&self, field: FieldId, term: &[u8]) -> Result<Option<TermInfos>, ReadError> {
         self.segments.term_infos(field, term)
     }
+
+    fn term_entry(
+        &self,
+        field: FieldId,
+        term: &[u8],
+    ) -> Result<(u64, Option<TermInfos>), ReadError> {
+        let (segments, infos) = self.segments.term_entry(field, term)?;
+        let memtable = u64::from(self.memtable.df(field, term)?);
+        Ok((segments.saturating_add(memtable), infos))
+    }
 }
 
 #[cfg(test)]
@@ -538,6 +589,18 @@ mod tests {
         for _ in 0..2 {
             for (term, df) in expected {
                 assert_eq!(stats.df(body, term.as_bytes()).unwrap(), df, "{term}");
+                // Past the cap too, the infos are the segment's own (ROADMAP 15.2.24), with the same `df`.
+                let infos = stats.term_infos(body, term.as_bytes()).unwrap().unwrap();
+                let slots = infos.slots();
+                assert_eq!(slots.len(), 1, "{term}");
+                assert_eq!(
+                    slots[0].1.as_ref().map_or(0, |i| u64::from(i.df())),
+                    df,
+                    "{term}"
+                );
+                let (entry_df, entry_infos) = stats.term_entry(body, term.as_bytes()).unwrap();
+                assert_eq!(entry_df, df, "{term}");
+                assert_eq!(entry_infos.unwrap().slots().len(), 1, "{term}");
             }
         }
         let cache = stats.df.read().unwrap();

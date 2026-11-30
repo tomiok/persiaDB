@@ -607,32 +607,37 @@ fn plan<S: StatisticsProvider + ?Sized>(
         // combined's and a phrase's scorers read theirs inside their constructors, so the postings read them again:
         // a cache hit under the statistics' cache cap, a second sum over the segments above it (`stage/plan`).
         Query::Term(q) => {
-            let df = stats.df(q.field, q.term.as_bytes())?;
+            // One lookup for the `df` and the per-segment infos (ROADMAP 15.2.24): past the statistics' cache cap
+            // two calls would walk the segments twice.
+            let (df, known) = stats.term_entry(q.field, q.term.as_bytes())?;
             Node::Word {
                 scorer: TermScorer::new(&[FieldParams::of(schema, q.field, None)?], df, stats)?,
                 terms: vec![(q.field, q.term.as_bytes().to_vec(), is_text(q.field))],
-                known: vec![stats.term_infos(q.field, q.term.as_bytes())?],
+                known: vec![known],
                 postings: df,
             }
         }
-        Query::Combined(q) => Node::Word {
-            scorer: TermScorer::for_combined(q, schema, stats)?,
-            terms: q
+        Query::Combined(q) => {
+            // One lookup per field for the summed `df` and the infos (the scorer reads each `df` again inside
+            // `for_combined`, a cache hit under the cap).
+            let entries = q
                 .fields
                 .iter()
-                .map(|c| (c.field, c.term.as_bytes().to_vec(), true))
-                .collect(),
-            known: q
-                .fields
-                .iter()
-                .map(|c| stats.term_infos(c.field, c.term.as_bytes()))
-                .collect::<Result<Vec<_>, ReadError>>()?,
-            postings: q.fields.iter().try_fold(0_u64, |sum, c| {
-                stats
-                    .df(c.field, c.term.as_bytes())
-                    .map(|df| sum.saturating_add(df))
-            })?,
-        },
+                .map(|c| stats.term_entry(c.field, c.term.as_bytes()))
+                .collect::<Result<Vec<_>, ReadError>>()?;
+            Node::Word {
+                scorer: TermScorer::for_combined(q, schema, stats)?,
+                terms: q
+                    .fields
+                    .iter()
+                    .map(|c| (c.field, c.term.as_bytes().to_vec(), true))
+                    .collect(),
+                postings: entries
+                    .iter()
+                    .fold(0_u64, |sum, (df, _)| sum.saturating_add(*df)),
+                known: entries.into_iter().map(|(_, known)| known).collect(),
+            }
+        }
         Query::Phrase(q) => {
             phrase_runs(q, schema)?;
             let dfs = q

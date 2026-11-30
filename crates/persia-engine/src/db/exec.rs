@@ -390,6 +390,7 @@ impl Execution {
                 // the hits are the same as when every view ran on the pool (a shared threshold depends on which
                 // views finished, never on which thread ran them).
                 Some(pool) => {
+                    // Not reached with fewer than two views (returned above); kept total rather than indexed.
                     let Some((&first, rest)) = views.split_first() else {
                         return Ok(Vec::new());
                     };
@@ -641,6 +642,32 @@ mod tests {
             let ran = threads_of(&own, work);
             assert_eq!(ran.len(), 3, "{work:?}");
             assert!(ran.iter().all(|t| *t != caller), "{work:?}: {ran:?}");
+        }
+    }
+
+    /// A failing view's error is the one returned, in view order, whether it ran on the calling thread (view 0 under
+    /// the shared pool, ROADMAP 15.2.22) or on the pool, and whatever the threads: the first failing view in order
+    /// wins when two fail.
+    #[test]
+    fn the_first_failing_view_in_order_gives_the_error_wherever_it_ran() {
+        let pool = SearchPool::new(NonZeroUsize::new(2).unwrap()).unwrap();
+        for threads in [Threads::Current, Threads::Global, Threads::Pool(pool)] {
+            let exec = Execution::default().threads(threads.clone());
+            for work in [
+                Some(CALLING_THREAD_WORK - 1),
+                Some(CALLING_THREAD_WORK),
+                None,
+            ] {
+                let fails_at = |bad: &'static [usize]| {
+                    exec.run(&[0, 1, 2, 3], work, |i| {
+                        if bad.contains(&i) { Err(i) } else { Ok(i) }
+                    })
+                };
+                assert_eq!(fails_at(&[0]), Err(0), "{threads:?} {work:?}");
+                assert_eq!(fails_at(&[2]), Err(2), "{threads:?} {work:?}");
+                assert_eq!(fails_at(&[3, 1]), Err(1), "{threads:?} {work:?}");
+                assert_eq!(fails_at(&[]), Ok(vec![0, 1, 2, 3]), "{threads:?} {work:?}");
+            }
         }
     }
 
