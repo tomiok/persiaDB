@@ -38,7 +38,7 @@ pub enum Threads {
     /// which rayon's global pool has; `docs/perf/2026-11-30-pool.md`). Until that leaf this was rayon's global
     /// pool; a caller that wants another size builds a [`SearchPool`] and picks [`Threads::Pool`]. A search whose
     /// estimated work ([`SearchPlan::estimated_work`](crate::search::SearchPlan::estimated_work)) is below the
-    /// engine's threshold (`CALLING_THREAD_WORK`, 1 500 postings today) runs on the calling thread instead, as
+    /// engine's threshold (`CALLING_THREAD_WORK`, 2 000 postings today) runs on the calling thread instead, as
     /// [`Threads::Current`] would (SPEC §7.3, ROADMAP 15.2.10): dispatching a view per task costs more than such a
     /// search does, and the hits are the same either way. [`Threads::Current`] and [`Threads::Pool`] are never
     /// redirected. Should the shared pool's threads fail to start (the operating system refused them), every
@@ -50,14 +50,17 @@ pub enum Threads {
 }
 
 /// Below this many postings of estimated work ([`SearchPlan::estimated_work`](crate::search::SearchPlan::estimated_work)),
-/// a search on [`Threads::Global`] runs on the calling thread (SPEC §7.3, ROADMAP 15.2.10). Fitted on
+/// a search on [`Threads::Global`] runs on the calling thread (SPEC §7.3, ROADMAP 15.2.10). Re-fitted on
 /// `search_fixed_cost_fit` (`crates/persia-engine/benches/search.rs`: one term over 50 000 documents in 13
-/// segments, the execution alone, calling thread against the pool, 2026-11-29, AMD Ryzen 5 3600): at `df` 27 the
-/// pool costs 92 µs against 31 on the calling thread, at 974 119 against 93, at 1 417 125 against 120, at 2 391
-/// 140 against 172, at 4 603 162 against 297; the lines cross near 1 560 postings (about 59 ns per posting on the
-/// calling thread against about 60 µs to dispatch 13 views). Not a knob: it is what this fit says, and a caller
-/// that knows better picks [`Threads::Current`] or its own pool.
-pub(crate) const CALLING_THREAD_WORK: u64 = 1_500;
+/// segments, the execution alone, calling thread against the shared pool of 4 with the first view on the calling
+/// thread, the threshold disabled for the fit, 2026-11-30, AMD Ryzen 5 3600; ROADMAP 15.2.22,
+/// `docs/perf/2026-11-30-calling-thread.md`): at `df` 27 the pool costs 58 µs against 28 on the calling thread,
+/// at 731 71 against 59, at 974 73 against 59, at 1 417 75 against 70, at 2 391 84 against 89, at 4 603 95
+/// against 136; the lines cross near 1 950 postings (about 24 ns per posting on the calling thread against about
+/// 30 µs of dispatch and 8 ns per posting on the pool). The first fit, before 15.2.19's block scoring and
+/// 15.2.23's pool, read 59 ns per posting against 60 µs of dispatch and crossed near 1 560. Not a knob: it is
+/// what this fit says, and a caller that knows better picks [`Threads::Current`] or its own pool.
+pub(crate) const CALLING_THREAD_WORK: u64 = 2_000;
 
 /// The threads of the shared pool of [`Threads::Global`], at most (fewer on a machine with less parallelism): fitted
 /// on the harness's 200k `term` and `and` rows (ROADMAP 15.2.23, `docs/perf/2026-11-30-pool.md`, AMD Ryzen 5 3600,
@@ -379,7 +382,27 @@ impl Execution {
             _ if views.len() <= 1 || cheap => return views.iter().copied().map(task).collect(),
             Threads::Current => return views.iter().copied().map(task).collect(),
             Threads::Global => match shared_pool() {
-                Some(pool) => pool.install(|| views.par_iter().copied().map(task).collect()),
+                // The calling thread takes the first view itself while the pool runs the rest (ROADMAP 15.2.22):
+                // it is not a worker, so it would otherwise park on rayon's latch until the last view finished,
+                // one wake-up pair and one worker per query for nothing. `in_place_scope` runs its body here, not
+                // on the pool, and waits for what it spawned; the rest of the views are one job on the pool, split
+                // among its workers by `par_iter` from the worker that takes it. The results keep view order, so
+                // the hits are the same as when every view ran on the pool (a shared threshold depends on which
+                // views finished, never on which thread ran them).
+                Some(pool) => {
+                    let Some((&first, rest)) = views.split_first() else {
+                        return Ok(Vec::new());
+                    };
+                    let mut others: Vec<Result<T, E>> = Vec::new();
+                    let mine = pool.in_place_scope(|scope| {
+                        scope.spawn(|_| others = rest.par_iter().copied().map(&task).collect());
+                        task(first)
+                    });
+                    let mut all = Vec::with_capacity(views.len());
+                    all.push(mine);
+                    all.append(&mut others);
+                    all
+                }
                 // The operating system refused the pool's threads: the calling thread it is.
                 None => return views.iter().copied().map(task).collect(),
             },
@@ -604,14 +627,20 @@ mod tests {
         assert!(matches!(exec.threads, Threads::Global));
         let cheap = threads_of(&exec, Some(CALLING_THREAD_WORK - 1));
         assert_eq!(cheap, vec![caller; 3]);
+        // Dispatched under the shared pool, the first view runs on the calling thread and the rest on the pool's
+        // threads (ROADMAP 15.2.22); on an own pool every view runs on the pool.
+        for work in [Some(CALLING_THREAD_WORK), None] {
+            let ran = threads_of(&exec, work);
+            assert_eq!(ran.len(), 3, "{work:?}");
+            assert_eq!(ran[0], caller, "{work:?}: {ran:?}");
+            assert!(ran[1..].iter().all(|t| *t != caller), "{work:?}: {ran:?}");
+        }
         let pool = SearchPool::new(NonZeroUsize::new(2).unwrap()).unwrap();
         let own = Execution::default().threads(Threads::Pool(pool));
-        for exec in [&exec, &own] {
-            for work in [Some(CALLING_THREAD_WORK), None] {
-                let ran = threads_of(exec, work);
-                assert_eq!(ran.len(), 3, "{work:?}");
-                assert!(ran.iter().all(|t| *t != caller), "{work:?}: {ran:?}");
-            }
+        for work in [Some(CALLING_THREAD_WORK), None] {
+            let ran = threads_of(&own, work);
+            assert_eq!(ran.len(), 3, "{work:?}");
+            assert!(ran.iter().all(|t| *t != caller), "{work:?}: {ran:?}");
         }
     }
 
@@ -634,7 +663,10 @@ mod tests {
             .unwrap();
         let names = lock(&names).clone();
         assert_eq!(names.len(), 6);
-        for name in names {
+        // The first view ran here (ROADMAP 15.2.22), the other five on the pool's threads.
+        let mine = std::thread::current().name().map(str::to_owned);
+        assert_eq!(names.iter().filter(|n| *n == &mine).count(), 1, "{names:?}");
+        for name in names.into_iter().filter(|n| *n != mine) {
             let name = name.expect("a pool thread is named");
             let index: usize = name
                 .strip_prefix("persia-search-")
@@ -666,9 +698,9 @@ mod tests {
         let mut db =
             Database::create_on(SimFile::new(), [3; 16], DatabaseOptions::default()).unwrap();
         db.create_collection(schema).unwrap();
-        // Two segments of 800 documents: `common` in every one (df 1 600, above the threshold), `rare` in two.
+        // Two segments of 1 100 documents: `common` in every one (df 2 200, above the threshold), `rare` in two.
         for segment in 0..2 {
-            for i in 0..800 {
+            for i in 0..1_100 {
                 let text = if i == 0 { "common rare" } else { "common" };
                 let doc =
                     Document::new(format!("d{segment}-{i}")).with(body, Value::String(text.into()));
@@ -690,12 +722,13 @@ mod tests {
         };
         let caller = std::thread::current().id();
         let pool = SearchPool::new(NonZeroUsize::new(2).unwrap()).unwrap();
-        // `rare` under the shared pool runs on the caller. `common` is dispatched to the pool's own threads, the
-        // engine's shared pool (ROADMAP 15.2.23) or an own one, which the caller is never a worker of.
+        // `rare` under the shared pool runs on the caller. `common` is dispatched: under the shared pool the
+        // calling thread takes the first view and the pool's threads the other (ROADMAP 15.2.22, 15.2.23); on an
+        // own pool, which the caller is never a worker of, every view runs on the pool.
         let cases = [
-            ("rare", Threads::Global, Some(true)),
-            ("common", Threads::Global, Some(false)),
-            ("common", Threads::Pool(pool), Some(false)),
+            ("rare", Threads::Global, 2),
+            ("common", Threads::Global, 1),
+            ("common", Threads::Pool(pool), 0),
         ];
         for (term, threads, on_caller) in cases {
             lock(&seen).clear();
@@ -713,12 +746,11 @@ mod tests {
             assert_eq!(hits.len(), if term == "rare" { 2 } else { 10 });
             let ran = lock(&seen).clone();
             assert_eq!(ran.len(), 2, "{term}: one task per segment");
-            if let Some(on_caller) = on_caller {
-                assert!(
-                    ran.iter().all(|t| (*t == caller) == on_caller),
-                    "{term} ran on {ran:?}, caller {caller:?}"
-                );
-            }
+            assert_eq!(
+                ran.iter().filter(|t| **t == caller).count(),
+                on_caller,
+                "{term} ran on {ran:?}, caller {caller:?}"
+            );
         }
     }
 

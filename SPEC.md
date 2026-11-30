@@ -1814,7 +1814,10 @@ positive. The weight is not given a floor: any finite `w_f` in `(0, 1000]` is le
   started on first use and shared by every search of the process that chooses it (ROADMAP 15.2.23, measured: a
   query has as many tasks as views, and a pool of one thread per logical CPU woke workers that found no view, which
   cost CPU and context switches and bought no latency; `docs/perf/2026-11-30-pool.md`); a caller that wants
-  another size builds its own pool. Under the shared default pool, a search whose estimated work is below an engine threshold runs its views
+  another size builds its own pool. Under the shared default pool the calling thread, which is not one of the
+  pool's threads, runs the first view itself while the pool runs the others, instead of waiting idle for them
+  (ROADMAP 15.2.22: one worker and one wake-up fewer per search; the hits are the same, since each view keeps its
+  own top-k and the merge is in view order, below). Under the shared default pool, a search whose estimated work is below an engine threshold runs its views
   on the calling thread instead, in view order, as the calling-thread choice does (ROADMAP 15.2.10: dispatching a task
   per view costs more than such a search). The estimate is the postings the query's matchers walk at most, read from
   the collection statistics the plan already holds (a term's `df`, a combined's fields' `df`s summed, a phrase's or a
