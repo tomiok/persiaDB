@@ -252,7 +252,14 @@ impl Engine for Persia {
     }
 
     fn counters(&self) -> Option<std::collections::BTreeMap<String, u64>> {
-        let stats = self.db.as_ref()?.block_cache_stats().ok()?;
+        // A failure is printed, never swallowed: a sweep must not print null counters without saying why.
+        let stats = match self.db.as_ref()?.block_cache_stats() {
+            Ok(stats) => stats,
+            Err(e) => {
+                eprintln!("block_cache_stats failed; the counters are null: {e:#}");
+                return None;
+            }
+        };
         Some(
             [
                 ("block_cache.hits", stats.hits),
