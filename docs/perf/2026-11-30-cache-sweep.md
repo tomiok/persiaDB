@@ -120,6 +120,14 @@ same queries over the same index decode the same blocks).
    long-list walk, 15.2.18's territory), and it is the largest remaining fixed cost of both rows.
 6. **`projection: "all"` after 15.2.20** costs 0.01 ms more than `none` at p50 once cached (the 10 rows' CBOR
    decode) and about 23 MB more working set (the rows' blocks).
+7. **With a cache under 4 MiB, `none` is slower than `all` at this head**, that is, slower than the row path
+   15.2.20 replaced (the `all` rows still take it): cache 0, `term` 0.847 against 0.767 ms at p50 and `and` 0.541
+   against 0.492; 1 MiB, `term` 0.611 against 0.593 and `and` 0.444 against 0.416 (the p99s the same way: 1.166
+   against 1.071, 1.182 against 1.098 at 0). From 4 MiB `none` is the faster (`term` 0.397 against 0.507, `and`
+   0.384 against 0.392) and the gap grows with the cache. The misses per query are about the same on both paths
+   (0: 63.9 against 64.2 and 73.2 against 73.3; 1 MiB: 38.5 against 40.1 and 56.6 against 57.1, `none` fewer), so
+   each miss of the `none` path costs more than one of the row path; §3 reads the same (no cache: the `IdList`'s
+   decodes 46.4 % of `term`'s samples against the rows' 42.5 %, zstd 45.4 % against 40.9 %). Why is in §4.
 
 ## 3. Facts: where the decodes go at each size (`perf record` of the frame-pointer build, one run per cell)
 
@@ -187,8 +195,19 @@ copy, and zstd is 0.0 %.
   its hit rates at a given size are an upper bound for that size; a mixed workload (every row at once, or a user's
   query stream) touches more blocks and would want more than 32 MiB to hit as often. The 500k tier would scale the
   working set with the index (not run here: its data is not pinned in this checkout).
-- **The `IdList` is cheap to keep.** Its decoded size on this index is about 3 MB (200 000 record ends of 8 bytes,
-  then the ids), so a cache a few MiB larger than the postings' and terms' working set keeps every id lookup a hit.
+- **The `IdList` is cheap to keep and costly to miss.** Its decoded size on this index is about 3 MB (200 000 record
+  ends of 8 bytes, then the ids), so a cache a few MiB larger than the postings' and terms' working set keeps every
+  id lookup a hit (the grid: 0.6 % of the samples at 16 MiB, 0 misses from 32 MiB). Below that, §2.2 item 7 holds:
+  `none` is slower than the row path it replaced. The reading of the code: a record read on either path is two or
+  three block reads (`store::record`, `crates/persia-engine/src/segment/read/store.rs`: the record's end and the one
+  before it, 8 bytes each in the ends' block, which a cache of 0 decodes twice, then the record's bytes), so
+  `identity` costs the `IdList`'s two or three reads plus the `BlobRefs`' (none on this index, which has no blob:
+  the section is absent) where `document` costs the row's two or three; the counts match the grid's equal misses.
+  Why an `IdList` miss costs more than a row miss is not measured: the candidates are the ids' blocks decoding
+  slower than the rows' (zstd's share, §3) and the ends' block decoded twice per hit. One block read per id lookup
+  (the ends kept decoded per open segment, 8 bytes a document, or the id and its end in one block), or the row path
+  when the cache is below a threshold, would remove the regression on small caches: proposed as 15.2.26, not done
+  here.
 - **The pool overlaps `and`'s decodes.** `and`'s per-miss slope (6.1 / 5.3 µs) is lower than `term`'s because its
   lists run on the pool, where misses in different views overlap; the calling thread's own misses (`IdList`, term
   info at plan time) do not.

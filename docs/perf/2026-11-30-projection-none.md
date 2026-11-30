@@ -47,7 +47,12 @@ them). The fixture's store fits the 8 MiB cache for the most part, so the rows r
 decode there: 4–6 µs for 10 hits. The `no_cache` rows do not isolate the row read: with no cache every read decodes a
 16 KiB block, the `IdList`'s record ends and record included (two or three blocks per hit), about as many as the
 row's, so that variant measures "decode everything" and moves within ±2 % (one row −6.9 %). The 200k index, whose
-store is ten times the cache, is where the fix shows.
+store is ten times the cache, is where the fix shows. It is also where the other side shows: on that index with a
+cache under 4 MiB, `none` is slower than `all`, that is, slower than the row path it replaced (`docs/perf/2026-11-30-cache-sweep.md`
+§2.2 item 7: cache 0, `term` 0.847 against 0.767 ms at p50, `and` 0.541 against 0.492; 1 MiB, `term` 0.611 against
+0.593; with about the same misses per query, so each `IdList` miss costs more than a row miss; §4 there has the
+reading of the code and 15.2.26 the fix proposed). At the 8 MiB default and above `none` is the faster, by the
+whole row read.
 
 ## 3. The harness's rows, context (`adapter-persia profile`, the 200k index of the root profile, 6 segments, 20 passes)
 
