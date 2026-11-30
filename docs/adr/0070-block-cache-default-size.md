@@ -1,6 +1,7 @@
-# ADR-0070: The block cache's default size is 64 MiB, fixed, measured on the 200k tier
+# ADR-0070: The block cache's default size is half the container's length at the open, at least 64 MiB
 
-- Status: proposed; amended 2026-11-30 (ROADMAP 15.2.25: the default is half the container's length at the open, at
+- Status: proposed; amended 2026-11-30 (ROADMAP 15.2.25: the original decision below was a fixed 64 MiB, measured on
+  the 200k tier; the amendment at the end makes it half the container's length at the open, at
   least 64 MiB, after the 500k grid)
 - Date: 2026-11-30
 - Related: SPEC §10.6, §14; ROADMAP 15.2.4, 15.2.21, 15.2.25, 10.2.5, 11.4.7; ADR-0063 (amended 2026-11-28);
