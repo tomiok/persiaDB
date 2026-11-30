@@ -89,7 +89,10 @@ fn the_statistics_keep_each_segments_info_beside_the_summed_df() {
         let per_segment: Vec<u32> = infos
             .slots()
             .iter()
-            .map(|(_, info)| info.as_ref().map_or(0, persia_engine::segment::TermInfo::df))
+            .map(|(_, info)| {
+                info.as_ref()
+                    .map_or(0, persia_engine::segment::TermInfo::df)
+            })
             .collect();
         let expected: Vec<u32> = present.iter().map(|p| if *p { 5 } else { 0 }).collect();
         assert_eq!(per_segment, expected, "{term}");

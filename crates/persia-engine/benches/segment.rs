@@ -320,7 +320,6 @@ fn bench_records_over_many_blocks(c: &mut Criterion) {
     group.finish();
 }
 
-
 /// Documents of the record-read benchmark: enough that the `DocStore` spans hundreds of 16 KiB blocks and the
 /// `IdList` dozens, as the 200k tier's segments do in proportion.
 const RECORD_DOCS: u32 = 50_000;
