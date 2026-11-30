@@ -533,6 +533,19 @@ pub trait SearchView {
     /// [`ReadError::DocOutOfRange`] for a docid at or above [`Self::doc_count`]; a corruption of the source.
     fn document(&self, docid: u32) -> Result<Document, ReadError>;
 
+    /// Document `docid`'s identity alone: its id and blob reference, with no stored field, which is what a hit
+    /// with [`Projection::None`](crate::search::Projection::None) returns (SPEC §7.5.1). A segment reads its
+    /// `IdList` and `BlobRefs` records (SPEC §5.3.6) and never its `DocStore` row, so the row's blocks are neither
+    /// decoded nor checked (ROADMAP 15.2.20); by default, [`Self::document`] with its fields dropped.
+    ///
+    /// # Errors
+    /// As [`Self::document`].
+    fn identity(&self, docid: u32) -> Result<Document, ReadError> {
+        let mut document = self.document(docid)?;
+        document.retain(|_| false, |_| false);
+        Ok(document)
+    }
+
     /// The docid of the live document with id `id`, if there is one.
     ///
     /// # Errors
@@ -753,6 +766,14 @@ impl SearchView for SegmentView<'_> {
 
     fn document(&self, docid: u32) -> Result<Document, ReadError> {
         self.segment.document(docid)
+    }
+
+    fn identity(&self, docid: u32) -> Result<Document, ReadError> {
+        // The id and the blob reference come from their own record arrays (SPEC §5.3.6): the `DocStore` row is
+        // not read, so its block is neither decoded nor checked (ROADMAP 15.2.20).
+        let mut document = Document::new(self.segment.id_of(docid)?);
+        document.set_blob_ref(self.segment.blob_ref(docid)?);
+        Ok(document)
     }
 
     fn docid_of(&self, id: &str) -> Result<Option<u32>, ReadError> {

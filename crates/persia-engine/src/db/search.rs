@@ -507,11 +507,19 @@ impl CollectionViews<'_> {
         let origin = self.cursor_origin();
         let mut hits = Vec::with_capacity(page.len());
         for hit in page {
-            let mut document = match hit.location {
-                Located::Segment { index, docid } => {
+            // `none` reads the id and the blob reference alone (`SearchView::identity`): a segment then never
+            // decodes the hit's `DocStore` row, the largest cost of the harness's `term` and `and` rows
+            // (ROADMAP 15.2.20, `docs/perf/2026-11-30-root-profile.md`). The other projections read the row.
+            let identity_only = matches!(projection, Projection::None);
+            let mut document = match (hit.location, identity_only) {
+                (Located::Segment { index, docid }, true) => {
+                    segment_view(segments, index)?.identity(docid)?
+                }
+                (Located::Segment { index, docid }, false) => {
                     segment_view(segments, index)?.document(docid)?
                 }
-                Located::Memtable(docid) => self.memtable().document(docid)?,
+                (Located::Memtable(docid), true) => self.memtable().identity(docid)?,
+                (Located::Memtable(docid), false) => self.memtable().document(docid)?,
             };
             projection.apply(&mut document);
             hits.push(SearchHit {

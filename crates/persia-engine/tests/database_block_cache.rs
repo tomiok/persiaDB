@@ -498,3 +498,76 @@ fn closing_a_database_frees_its_entries_in_a_shared_cache() {
     assert_eq!((empty.blocks, empty.bytes), (0, 0), "{empty:?}");
     shared_is_untouched();
 }
+
+/// A search with the projection `none` reads no document row (SPEC §7.5.1, ROADMAP 15.2.20). On a cache that keeps
+/// nothing every block read is a miss, so the misses count the blocks decoded: with rows of several blocks each, a
+/// `none` search of a segment decodes fewer blocks than an `all` search of the same hits, and returns the same ids,
+/// without a field.
+#[test]
+fn a_projection_none_search_reads_no_document_row() {
+    use persia_engine::db::SearchRequest;
+    use persia_engine::query::Query;
+    use persia_engine::search::{Projection, Pruning, SearchPlan};
+
+    // The file's schema: `body` is stored (`TextOptions::default`).
+    let body = schema().field("body").unwrap().id();
+    let cache = Arc::new(BlockCache::new(0));
+    let mut db = Database::create_on(
+        SimFile::new(),
+        [3; 16],
+        DatabaseOptions {
+            block_cache: Some(Arc::clone(&cache)),
+            ..unmerged()
+        },
+    )
+    .unwrap();
+    db.create_collection(schema()).unwrap();
+    // Three rows of about 64 KiB each: several 16 KiB blocks per row (SPEC §5.2), one word so the index stays small.
+    for id in ["a", "b", "c"] {
+        let text = format!("{id} ").repeat(32 << 10);
+        let doc = Document::new(id).with(body, Value::String(text));
+        db.put("c", &doc, Durability::Fsync).unwrap();
+    }
+    db.commit().unwrap();
+    let snapshot = db.snapshot();
+    let c = snapshot.collection("c").unwrap();
+    assert_eq!(c.segments().len(), 1);
+    let memtable = c.memtable();
+    let views = c.views(&memtable).unwrap();
+    let plan = SearchPlan::new(
+        &Query::MatchAll,
+        c.schema(),
+        &c.search_statistics(&memtable),
+    )
+    .unwrap();
+    let search = |projection: Projection| {
+        let before = cache.stats().misses;
+        let request = SearchRequest {
+            limit: 10,
+            projection,
+            ..SearchRequest::default()
+        };
+        let results = views.search(&plan, &request, Pruning::default()).unwrap();
+        let hits: Vec<(String, usize)> = results
+            .hits
+            .iter()
+            .map(|h| (h.document.id().to_owned(), h.document.fields().count()))
+            .collect();
+        (hits, cache.stats().misses - before)
+    };
+    let (all, misses_all) = search(Projection::All);
+    let (none, misses_none) = search(Projection::None);
+    assert_eq!(all.len(), 3);
+    assert_eq!(
+        all.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(),
+        none.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>()
+    );
+    assert!(all.iter().all(|(_, fields)| *fields == 1), "{all:?}");
+    assert!(none.iter().all(|(_, fields)| *fields == 0), "{none:?}");
+    // `all` decodes the three rows' blocks (at least four 16 KiB blocks each); `none` the `IdList`'s one.
+    assert!(
+        misses_all >= misses_none + 12,
+        "none {misses_none}, all {misses_all}"
+    );
+    shared_is_untouched();
+}
