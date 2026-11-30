@@ -124,14 +124,21 @@ fn time(i: u64) -> i64 {
 
 /// A database in a temporary directory holding the collection `bench` in [`SEGMENTS`] segments: the maintenance
 /// thread is held (a test hook), so no merge changes the count, and the writes are buffered (the load is not what
-/// is timed).
+/// is timed). The block cache is the default one.
 fn fixture() -> (tempfile::TempDir, Db, Collection) {
+    fixture_with(None)
+}
+
+/// [`fixture`] with a block cache of `cache` bytes (`None`: the default, SPEC §10.6).
+fn fixture_with(cache: Option<u64>) -> (tempfile::TempDir, Db, Collection) {
     let dir = tempfile::tempdir().unwrap();
-    let db = OpenOptions::new()
+    let mut options = OpenOptions::new()
         .durability(Durability::Buffered)
-        .hold_maintenance(true)
-        .open(dir.path().join("bench.persia"))
-        .unwrap();
+        .hold_maintenance(true);
+    if let Some(bytes) = cache {
+        options = options.block_cache_bytes(bytes);
+    }
+    let db = options.open(dir.path().join("bench.persia")).unwrap();
     let schema = SchemaBuilder::new("bench")
         .field("body", FieldKind::Text(TextOptions::default()))
         .field("price", FieldKind::I64 { stored: true })
@@ -334,5 +341,29 @@ fn facade_vs_engine(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, facade_vs_engine);
+/// The harness's exact request with `projection` in place of `none`.
+fn projection_json(text: &str, projection: &str) -> String {
+    format!(r#"{{"q": "{text}", "limit": 10, "projection": "{projection}", "relax": false}}"#)
+}
+
+/// ROADMAP 15.2.20: the whole call of the harness's exact request with the projection `none` against `all`, on the
+/// default block cache and on none (`block_cache_bytes(0)`: every read decodes its block, which is what a store
+/// larger than the cache pays on the 200k tier, `docs/perf/2026-11-30-root-profile.md`).
+fn facade_projection(c: &mut Criterion) {
+    let mut group = c.benchmark_group("facade_projection");
+    for (cache, bytes) in [("cache", None), ("no_cache", Some(0))] {
+        let (_dir, _db, coll) = fixture_with(bytes);
+        for (row, text) in ROWS {
+            for projection in ["none", "all"] {
+                let json = projection_json(text, projection);
+                group.bench_function(format!("{cache}/{row}/{projection}"), |b| {
+                    b.iter(|| black_box(coll.search_json(&json).unwrap()));
+                });
+            }
+        }
+    }
+    group.finish();
+}
+
+criterion_group!(benches, facade_vs_engine, facade_projection);
 criterion_main!(benches);
