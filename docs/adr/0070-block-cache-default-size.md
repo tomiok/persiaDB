@@ -1,6 +1,7 @@
 # ADR-0070: The block cache's default size is 64 MiB, fixed, measured on the 200k tier
 
-- Status: proposed
+- Status: proposed; amended 2026-11-30 (ROADMAP 15.2.25: the default is half the container's length at the open, at
+  least 64 MiB, after the 500k grid)
 - Date: 2026-11-30
 - Related: SPEC §10.6, §14; ROADMAP 15.2.4, 15.2.21, 15.2.25, 10.2.5, 11.4.7; ADR-0063 (amended 2026-11-28);
   `docs/perf/2026-11-30-cache-sweep.md`, `docs/benchmarks/compare-2026-11-30-200k-after-15.2.4.md`
@@ -73,3 +74,34 @@ single desktop, not publishable (BENCHMARKS.md §1, §12).
   `crates/persia-engine/tests/database_block_cache.rs`) pin 64 MiB.
 - Revisited by ROADMAP 15.2.25 (the 500k grid): if the working set scales with the index past 64 MiB, the leaf says
   so and this ADR is amended with the rule it chooses, in its own commit.
+
+## Amendment (2026-11-30, ROADMAP 15.2.25): half the container's length at the open, at least 64 MiB
+
+The 500k grid (`docs/perf/2026-11-30-cache-sweep.md` §7, the same day) read decision item 2's condition: the
+working set scales with the index (`none` 24–29 → 47–61 MB, `all` 44–47 → 71–77 MB for a file 82 → 193 MB), and
+at the decision tier a fixed 64 MiB holds the harness's `none` rows (0 misses) and not the default projection's
+(`all`: about 13 misses per query, the rows' blocks, 2.5x the cached latency). Item 1's reason for 64 over 32 MiB,
+that the default projection's rows are cached beside the postings, no longer held at 500k. So:
+
+1. **The embedded default is a rule, the one §5 of the sweep named: `OpenOptions::block_cache_bytes` unset sizes
+   the cache at half the container file's length at the open, at least 64 MiB** (`default_block_cache_bytes` in
+   `crates/persia/src/options.rs`). At 200k that is 64 MiB, exactly where the eligible run `2026-11-30-200k-aa2c494eb5bb`
+   was taken, so that run stays the rule's evidence there; at 500k it is 96 666 444 bytes (92.19 MiB), run as four
+   more cells of the grid with 0 misses on every one (§7.6). Half the file leaves a margin over the largest working
+   set at both tiers (0.57 of the file at 200k with `all`, 0.40 at 500k), and the floor keeps a small database
+   from a cache smaller than what its queries decode. A set size is taken as it is.
+2. **What item 2 objected to, answered.** The size is read once, at the open, from the file's length (a
+   `metadata` call, no read of the file; a file the open creates, or one it cannot stat, counts 0 and gets the
+   floor, and the open itself reports what is wrong with it); the cache is not resized as the database grows, and
+   SPEC §10.6 says so: a `Db` that grows keeps its size until it is opened again, which is what a reader that
+   refreshes on a timer or a writer that runs for days gets. Dead space counts in the length, so the size is a
+   little generous before a compaction. No `OpenOptions` field or method changes: the setter is the same, the
+   default is what changed, and `BlockCacheStats::capacity` reports the computed size.
+3. **The cost is now in proportion to the index**, bounded and never reserved: a 1 GB index gets up to 512 MiB of
+   decoded blocks per `Db` if its queries touch that much. SPEC §10.6 and the guide say when to set a size instead
+   (many `Db`s in one process, a large index beside little memory). The engine's own default, `DatabaseOptions::block_cache`
+   unset, and `BlockCache::shared` stay at the floor, `BlockCache::DEFAULT_CAPACITY` 64 MiB: the engine has no
+   file length at hand, and the facade is where the file is.
+4. **Not measured**: an eligible 500k `compare run` at the rule's value (15.2.8's 500k row is a session of its own);
+   the rule at an index far larger than 500k (its working-set share may keep falling, which makes the rule
+   generous, not short); a mixed query stream wider than one row's 200 queries, the margin's use.

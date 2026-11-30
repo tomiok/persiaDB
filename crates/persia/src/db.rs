@@ -160,7 +160,10 @@ impl Db {
     /// Opens the database at the filesystem path `path` as `options` say, and starts its maintenance thread when it
     /// is read-write.
     pub(crate) fn open_at(path: PathBuf, options: &OpenOptions) -> Result<Self> {
-        let block_cache = options.new_block_cache();
+        // The container's length sizes the default cache (SPEC §10.6); a file not there yet (a create) or not
+        // readable counts 0, and the open below reports what is wrong with it.
+        let container_len = std::fs::metadata(&path).map_or(0, |m| m.len());
+        let block_cache = options.new_block_cache(container_len);
         let mode = if options.read_only {
             open_read_only(&path, options, &block_cache)?
         } else {
@@ -400,7 +403,8 @@ pub struct BlockCacheStats {
     pub entries: u64,
     /// Decoded bytes cached now: at most `capacity`.
     pub bytes: u64,
-    /// The most decoded bytes the cache keeps: the size of the open ([`OpenOptions::block_cache_bytes`]).
+    /// The most decoded bytes the cache keeps: the size of the open ([`OpenOptions::block_cache_bytes`], or its
+    /// default from the container's length).
     pub capacity: u64,
 }
 impl Drop for Db {

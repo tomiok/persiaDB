@@ -3792,8 +3792,8 @@ one such cache (ROADMAP 10.2.5): the segments an open recovers, those a flush an
 verifying open included), those a schema change opens again, and those of a read-only database, at its open and at
 each refresh. The cache is an option of the open (`DatabaseOptions::block_cache`; `ReadOnlyOptions::block_cache`
 for a read-only one), unset by default: each open then makes a new one for that database, of 64 MiB
-(`BlockCache::DEFAULT_CAPACITY`, the measured default of ROADMAP 15.2.4 and ADR-0070), so two databases of one
-process do not evict each other's blocks, however their options were built. One cache given to several databases is shared by them under its
+(`BlockCache::DEFAULT_CAPACITY`, the floor of the embedded API's measured rule below, ROADMAP 15.2.4 and
+ADR-0070), so two databases of one process do not evict each other's blocks, however their options were built. One cache given to several databases is shared by them under its
 one budget. Its counters (hits, misses, entries, bytes)
 are read from the database (`Database::block_cache_stats`, `ReadOnlyDatabase::block_cache_stats`). That is the
 engine's side. A segment opened outside a database without a given cache reads through one per
@@ -3804,19 +3804,24 @@ It holds no state of its own on disk.
 The embedded API (ROADMAP 10.2.5, ADR-0063 amended) gives every `Db` one such cache of its own, which it hands to the
 engine at a read-write open, at a read-only open and at each refresh of that one: never the per-process cache, and
 never another `Db`'s, of the same file or of another.
-- **Size.** `OpenOptions::block_cache_bytes(u64)`, in decoded bytes, 64 MiB by default
-  (`BlockCache::DEFAULT_CAPACITY`), a measured value (ROADMAP 15.2.4, ADR-0070; the engine started at 8 MiB, which
-  was not measured). What it is sized to: on the comparison harness's 200k-document index (82 MB on disk, six
-  segments), the decoded working set of a row's 200 queries over a warm run is under 32 MiB with `projection:
-  "none"` and under 64 MiB with `all`, the default projection (the page's rows beside the postings, term info and
-  record arrays), so at 64 MiB a warm `term` or `and` query misses nothing, while at 8 MiB every query decoded
-  blocks again (`docs/perf/2026-11-30-cache-sweep.md`; its eligible before/after rows are
-  `docs/benchmarks/compare-2026-11-30-200k-after-15.2.4.md`). The default is a fixed size, not a rule on the
-  index's size: a rule would need the size at the open and a resize as the database grows, and an index whose
-  working set is larger (more documents, a wider query stream) sets its own; the 500k tier (ROADMAP 15.2.25) says
-  whether the working set scales with the index. What it costs: memory, at most this many decoded bytes per `Db`
-  once the cache is full, held until the `Db` closes (two `Db`s cost twice), and nothing at the open, where the
-  cache is empty; the adapter's peak RSS at 8 MiB and at 64 MiB is in the report above. Every value is a valid size, and none is refused or
+- **Size.** `OpenOptions::block_cache_bytes(u64)`, in decoded bytes. Unset, the size is **half the container's
+  length at the open, at least 64 MiB** (`BlockCache::DEFAULT_CAPACITY`, the floor and the engine's own default),
+  a measured rule (ROADMAP 15.2.4 as revised by 15.2.25, ADR-0070 amended; the engine started at a fixed 8 MiB,
+  which was not measured). What it is sized to: on the comparison harness's indexes, the decoded working set of a
+  row's 200 queries over a warm run is under 0.36 of the file's length with `projection: "none"` and under 0.57
+  with `all`, the default projection (the page's rows beside the postings, term info and record arrays), at the
+  200k tier (82 MB on disk, six segments: 24–29 MB and 44–47 MB) and at the 500k tier (193 MB, eight segments:
+  47–61 MB and 71–77 MB), so half the file holds either with a margin and a warm `term` or `and` query misses
+  nothing, while a fixed 64 MiB held the 500k tier's `none` rows and not its `all` rows, and 8 MiB held none of
+  them (`docs/perf/2026-11-30-cache-sweep.md` §2, §5, §7; the eligible before/after rows at 200k, where the rule
+  gives 64 MiB, are `docs/benchmarks/compare-2026-11-30-200k-after-15.2.4.md`). The length is the container
+  file's, read once at the open (dead space counts, so the size is a little generous before a compaction, §4.6):
+  a database that grows afterwards keeps that size until it is opened again, and a file the open creates starts at
+  the floor. What it costs: memory in proportion to the index, at most this many decoded bytes per `Db` once the
+  cache is full, held until the `Db` closes (two `Db`s cost twice), nothing at the open, where the cache is empty,
+  and nothing reserved; the adapter's peak RSS at 8 MiB and at 64 MiB is in the report above. A process holding
+  many `Db`s, or one on a large index with little memory, sets a size, which is taken as it is whatever the file's
+  length. Every value is a valid size, and none is refused or
   clamped at the open, which reserves nothing (the cache grows as blocks are read). `0` keeps nothing, so every read
   decodes and checks its block again and returns what it would with a cache. A block that decodes to more than the
   size is not kept. A size above what the database's segments decode to, `u64::MAX` included, never evicts: the
@@ -3993,8 +3998,9 @@ Defaults: `memtable_bytes` 64 MiB (with a 10 s idle flush), `commit_interval` 60
 (0 merges on the writer's thread); `merge.*` as in §8.5; `compaction.dead_space_percent` 40 and
 `compaction.min_dead_bytes` 1 MiB, `compaction.automatic` on (§4.6).
 `block_cache_bytes`, the size of a database's cache of decoded blocks (§10.6; `OpenOptions::block_cache_bytes`,
-apart from `cache_ram_bytes` and `cache_disk_*`, the caches of remote reads): 64 MiB, measured (ROADMAP 15.2.4,
-ADR-0070; the engine's first value was 8 MiB); every size is accepted, and 0 keeps nothing.
+apart from `cache_ram_bytes` and `cache_disk_*`, the caches of remote reads): unset, half the container's length at
+the open, at least 64 MiB, measured (ROADMAP 15.2.4 as revised by 15.2.25, ADR-0070 amended; the engine's first
+value was a fixed 8 MiB); every size is accepted, taken as it is, and 0 keeps nothing.
 Embedded only, with the cargo feature `async`: `async_threads`, the threads of a database's async pool
 (`OpenOptions::async_threads`), default `min(4, cores)`, 0 refused at open (ADR-0064).
 
