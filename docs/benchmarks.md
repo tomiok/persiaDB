@@ -890,11 +890,12 @@ extensions. Bytes per second.
 ## `persia` block cache size against the 200k tier's rows (ROADMAP 15.2.21)
 
 - Source: `docs/perf/2026-11-30-cache-sweep.md` (a profile grid of `benches/compare`'s persia adapter, not a
-  criterion bench; measurement only, the default unchanged, input to ROADMAP 15.2.4)
+  criterion bench; measurement only, input to ROADMAP 15.2.4, which set the default to 64 MiB from it: ADR-0070,
+  `docs/benchmarks/compare-2026-11-30-200k-after-15.2.4.md`)
 - Recorded: 2026-11-30, persia `06ce33c`, the 200k MS MARCO index (81 739 400 bytes, 6 segments), `adapter-persia
   profile`, 20 timed passes over a row's 200 queries, two repetitions; context numbers, never a measured row
 
-| Row, projection | 8 MiB (the default): p50 ms, misses per query | 32 MiB | 64 MiB |
+| Row, projection | 8 MiB (the default then): p50 ms, misses per query | 32 MiB | 64 MiB (the default since 15.2.4) |
 |---|---|---|---|
 | `term`, `none` | 0.201 / 0.207, 13.8 | 0.118 / 0.120, 0 | 0.122 / 0.121, 0 |
 | `and`, `none` | 0.295 / 0.296, 29.8 | 0.099 / 0.100, 0 | 0.096 / 0.097, 0 |

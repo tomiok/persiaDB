@@ -56,7 +56,7 @@ rule tied to the index's size, the cost being RAM and nothing at the open.
 Measure, then decide: the default changed in the same PR as one eligible `benches/compare` run at the chosen value
 (the 200k tier, persia and Tantivy, 5 measured repetitions, no `--allow-noisy`), read against the batch's eligible
 row at the 8 MiB default, `2026-11-30-200k-06ce33c969da` (`docs/benchmarks/compare-2026-11-30-200k-after-15.2.20.md`):
-run `RUN_ID_AFTER_15_2_4`, `docs/benchmarks/compare-2026-11-30-200k-after-15.2.4.md`, with its results SHA-256, the
+run `2026-11-30-200k-aa2c494eb5bb`, `docs/benchmarks/compare-2026-11-30-200k-after-15.2.4.md`, with its results SHA-256, the
 block cache's hits and misses per `term` and `and` query at the new default (`adapter-persia profile --options`)
 and the adapter's peak RSS at 8 MiB and at 64 MiB. Every number is in those two documents, none here: internal,
 single desktop, not publishable (BENCHMARKS.md §1, §12).

@@ -95,7 +95,7 @@ fn every_db_reads_through_a_cache_of_its_own() {
 
     // A read-write `Db` has its own too, of the default size.
     let writer = Db::open(dir.path().join("other.persia")).unwrap();
-    assert_eq!(writer.block_cache_stats().unwrap().capacity, 8 << 20);
+    assert_eq!(writer.block_cache_stats().unwrap().capacity, 64 << 20);
     writer.close().unwrap();
     first.close().unwrap();
     second.close().unwrap();

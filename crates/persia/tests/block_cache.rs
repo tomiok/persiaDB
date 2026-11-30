@@ -221,7 +221,7 @@ fn a_read_only_db_counts_its_reads_in_its_own_cache() {
     let other = reading.block_cache_bytes(1 << 20).open(&path).unwrap();
     assert_eq!(stats(&reader).capacity, TINY);
     assert_eq!(stats(&other).capacity, 1 << 20);
-    assert_eq!(stats(&writer).capacity, 8 << 20);
+    assert_eq!(stats(&writer).capacity, 64 << 20);
 
     let (writers, others, opened) = (stats(&writer), stats(&other), stats(&reader));
     let c = reader.collection("c").unwrap();

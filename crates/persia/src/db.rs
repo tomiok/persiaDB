@@ -319,7 +319,7 @@ impl Db {
     /// # let dir = tempfile::tempdir()?;
     /// let db = persia::Db::open(dir.path().join("app.persia"))?;
     /// let stats = db.block_cache_stats()?;
-    /// assert_eq!((stats.capacity, stats.hits, stats.bytes), (8 << 20, 0, 0)); // nothing read yet
+    /// assert_eq!((stats.capacity, stats.hits, stats.bytes), (64 << 20, 0, 0)); // nothing read yet
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     ///
