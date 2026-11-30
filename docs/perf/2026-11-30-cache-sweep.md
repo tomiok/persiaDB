@@ -4,6 +4,8 @@ Status: measurement only, 2026-11-30. Internal, single desktop, not publishable 
 number names its run or file; nothing here is a product claim, and **nothing here changes a default**: the block
 cache's default stays 8 MiB (`BlockCache::DEFAULT_CAPACITY`, SPEC §10.6), and the size this data suggests is
 written in §5 as text, as input to ROADMAP 15.2.4, which decides with its own eligible evidence and a SPEC/ADR note.
+Appended 2026-11-30, after 15.2.4 set the default to 64 MiB from §5 (ADR-0070): §7, the same grid on the 500k tier
+(ROADMAP 15.2.25), which reads that choice at the decision tier and is why 15.2.4 was revised to a rule.
 
 ## 1. Facts: what was run
 
@@ -234,3 +236,255 @@ note.
 Pending at the time of this commit: the machine is still on governor `performance` with `kernel.perf_event_paranoid = 1`
 (set before the root session, `docs/perf/2026-11-30-root-profile.md`); the owner runs the two restoring commands after
 this batch's last measurement, and the read-back values are recorded here and in that document.
+
+## 7. The grid on the 500k tier (ROADMAP 15.2.25)
+
+Status: measurement, 2026-11-30, appended after 15.2.4 set the default to 64 MiB (ADR-0070) from §5; this section is
+the 500k reading of that choice. Internal, single desktop, not publishable. Every number names its file under
+`/tmp/persia-wave8/sweep500/` on the 15.2.8 machine (kept uncommitted, as §1's) and head `aa2c494` (the 15.2.4
+commit, tree clean of source changes: the three dirty paths were this finding, the ROADMAP and `docs/benchmarks.md`).
+
+### 7.1 Facts: what was run
+
+- **Data**: the 500k tier as pinned (`datasets/checksums/500k.sha256`: `corpus.jsonl`, `relevance.jsonl` and
+  `queries-1.jsonl` verified `OK` with `sha256sum -c` before the index was built; the data was already present
+  under the checkout's `data/` from `just compare-data`, so nothing was downloaded again).
+- **Index**: `benches/compare/data/work/profile-persia-500k/bench.persia`, built by `adapter-persia trial` with
+  `correctness_only: true` from a config like the 200k profile index's (`/tmp/persia-wave8/profile-500k.config.json`:
+  the 500k corpus, batches of 10 000, no `target_segments`, the persia CLI of this checkout), correctness pass
+  green, **193 332 888 bytes, 8 segments** (five of 80 000 documents, the rest smaller) once settled: see 7.2.
+- **Command**: `/tmp/persia-wave8/sweep500.sh`, `sweep.sh` of §1 with the 500k paths and one more size:
+  `adapter-persia profile --dir data/work/profile-persia-500k --queries data/msmarco/500k/queries-1.jsonl --kinds
+  <row> --passes 20 --warmup-passes 2 --options '{"block_cache_bytes": <size>, "projection": "<projection>"}'`
+  for every size in 0, 1, 4, 8, 16, 32, 64 (the default since 15.2.4), 128, 256, 512 MiB (above the index's 184
+  MiB on disk), row in `term`, `and`, projection in `none`, `all`, two repetitions of the whole grid (80 runs,
+  each a new process and a fresh cache, 2 warm-up passes then 20 timed passes over the row's 200 queries), then
+  `perf record -F 2000 -g -D 700` of the frame-pointer build (`target-fp/`, built as §3's) per cell. The
+  latencies are context, never a measured row; hits and misses are `Db::block_cache_stats` per timed query.
+- **Machine**: as §1 (AMD Ryzen 5 3600, governor `performance` on every CPU, `perf_event_paranoid` 1,
+  `kptr_restrict` 1, all read back at the start and not changed). Start 14:51:36, grid end 14:54:30, perf records
+  end 14:56:05 (−03:00). 1-minute load 0.96 at the start (the desktop's own processes, a browser tab among them,
+  were using about 0.3–0.6 cores all afternoon: the eligible run of 15.2.4 had to wait for them) and 2.2–3.0
+  during the grid (the sweep's own `and` rows keep several cores busy); `k10temp` Tctl 66 °C at the start, 79 °C at
+  the end, under the harness's 90 °C limit. Not a `compare run`: no eligibility block exists for it (§1's last
+  bullet).
+
+### 7.2 A first grid was discarded: the index settled under it
+
+The first run of the grid (14:44:42–14:49:38, kept as `/tmp/persia-wave8/sweep500-unsettled/`, 121 outputs) is not
+a measurement and is not read here. The trial's close had left the 500k index at 294 557 712 bytes with merges
+pending, and the grid's first read-write opens ran them and the automatic compaction (SPEC §4.6) in the background:
+the file was rewritten to 193 332 888 bytes at 14:46, a minute into repetition 1. Its rows show it: the two
+repetitions disagreed by 20–40 % at p50 and in misses per query at every size under the working set (`term/none`
+at 8 MiB 56 against 36.1 misses per query), the block reads per query varied with the cache size (225 at 0, 611 at
+1 MiB, 114 at 64 MiB: the merges' and the compaction's reads of the input segments went through the same cache and
+were counted beside the queries'), and the entries at 64 MiB differed between repetitions (3 459 against 2 874
+blocks: fewer segments after the merges). After it, one more `profile` run left the file byte-identical (SHA-256
+`1374fb0df7044504…` before and after) and reproduced repetition 2 (p50 0.136 ms, 396 112 hits), so the index was
+settled, and the grid below was run again from the start. Two things to keep: a profile index must be opened once
+and left to settle before a grid (the 200k index of §1 had been, by the root session's runs), and a sweep's reads
+per query must be checked to be the same at every size (they are below: 90 for `term`, 108 for `and`), which is
+how an index changing under the sweep shows.
+
+### 7.3 Facts: the grid (rep 1 / rep 2; misses and hits per timed query; hit rate over the timed passes)
+
+### `term`, projection `none`
+
+| cache | p50 ms (rep 1 / rep 2) | p99 ms (rep 1 / rep 2) | misses per query (rep 1 / rep 2) | hits per query | hit rate | entries, bytes at the end (rep 1) |
+|---|---|---|---|---|---|---|
+| 0 | 0.859 / 0.864 | 1.259 / 1.268 | 90.3 / 90.3 | 0 | 0 % | 0, 0 |
+| 1 MiB | 0.757 / 0.756 | 1.166 / 1.166 | 74.3 / 74.4 | 16 | 17.8 % | 65, 1040672 |
+| 4 MiB | 0.643 / 0.645 | 1.101 / 1.117 | 43.5 / 43.5 | 47 | 51.8 % | 258, 4190423 |
+| 8 MiB | 0.534 / 0.541 | 0.92 / 0.941 | 36.1 / 36.1 | 54 | 60 % | 514, 8384727 |
+| 16 MiB | 0.354 / 0.361 | 0.711 / 0.737 | 25.4 / 25.4 | 65 | 71.9 % | 1036, 16766935 |
+| 32 MiB | 0.186 / 0.186 | 0.58 / 0.583 | 11.2 / 11.2 | 79 | 87.6 % | 2061, 33546700 |
+| 64 MiB | 0.139 / 0.141 | 0.575 / 0.566 | 0 / 0 | 90 | 100 % | 2874, 46829799 |
+| 128 MiB | 0.14 / 0.144 | 0.565 / 0.582 | 0 / 0 | 90 | 100 % | 2874, 46829799 |
+| 256 MiB | 0.14 / 0.141 | 0.57 / 0.568 | 0 / 0 | 90 | 100 % | 2874, 46829799 |
+| 512 MiB | 0.139 / 0.139 | 0.567 / 0.573 | 0 / 0 | 90 | 100 % | 2874, 46829799 |
+
+### `term`, projection `all`
+
+| cache | p50 ms (rep 1 / rep 2) | p99 ms (rep 1 / rep 2) | misses per query (rep 1 / rep 2) | hits per query | hit rate | entries, bytes at the end (rep 1) |
+|---|---|---|---|---|---|---|
+| 0 | 0.778 / 0.787 | 1.183 / 1.192 | 90.5 / 90.5 | 0 | 0 % | 0, 0 |
+| 1 MiB | 0.696 / 0.693 | 1.104 / 1.098 | 74.9 / 74.9 | 16 | 17.3 % | 65, 1040672 |
+| 4 MiB | 0.622 / 0.631 | 1.044 / 1.068 | 45.6 / 45.6 | 45 | 49.6 % | 257, 4186400 |
+| 8 MiB | 0.596 / 0.602 | 0.96 / 0.954 | 40.5 / 40.5 | 50 | 55.2 % | 513, 8380704 |
+| 16 MiB | 0.542 / 0.539 | 0.942 / 0.934 | 33.4 / 33.4 | 57 | 63.1 % | 1034, 16769206 |
+| 32 MiB | 0.453 / 0.457 | 0.823 / 0.833 | 23.3 / 23.3 | 67 | 74.2 % | 2058, 33546422 |
+| 64 MiB | 0.379 / 0.38 | 0.852 / 0.855 | 12.8 / 12.8 | 78 | 85.8 % | 4106, 67098239 |
+| 128 MiB | 0.154 / 0.146 | 0.705 / 0.593 | 0 / 0 | 90 | 100 % | 4326, 70702719 |
+| 256 MiB | 0.146 / 0.149 | 0.605 / 0.628 | 0 / 0 | 90 | 100 % | 4326, 70702719 |
+| 512 MiB | 0.149 / 0.146 | 0.601 / 0.589 | 0 / 0 | 91 | 100 % | 4326, 70702719 |
+
+### `and`, projection `none`
+
+| cache | p50 ms (rep 1 / rep 2) | p99 ms (rep 1 / rep 2) | misses per query (rep 1 / rep 2) | hits per query | hit rate | entries, bytes at the end (rep 1) |
+|---|---|---|---|---|---|---|
+| 0 | 0.79 / 0.797 | 1.123 / 1.141 | 108.5 / 108.5 | 0 | 0 % | 0, 0 |
+| 1 MiB | 0.694 / 0.699 | 1.053 / 1.064 | 84.8 / 84.8 | 24 | 21.9 % | 64, 1038352 |
+| 4 MiB | 0.651 / 0.649 | 1.043 / 1.027 | 68.4 / 68.4 | 40 | 37 % | 257, 4186400 |
+| 8 MiB | 0.62 / 0.627 | 0.987 / 1.009 | 58.9 / 58.9 | 50 | 45.7 % | 514, 8388245 |
+| 16 MiB | 0.507 / 0.512 | 0.889 / 0.909 | 46.3 / 46.3 | 62 | 57.3 % | 1027, 16772088 |
+| 32 MiB | 0.307 / 0.308 | 0.746 / 0.753 | 25.3 / 25.3 | 83 | 76.7 % | 2052, 33553322 |
+| 64 MiB | 0.15 / 0.147 | 0.596 / 0.584 | 0 / 0 | 108 | 100 % | 3739, 61014320 |
+| 128 MiB | 0.145 / 0.149 | 0.567 / 0.602 | 0 / 0 | 108 | 100 % | 3739, 61014320 |
+| 256 MiB | 0.148 / 0.149 | 0.573 / 0.601 | 0 / 0 | 108 | 100 % | 3739, 61014320 |
+| 512 MiB | 0.148 / 0.149 | 0.597 / 0.593 | 0 / 0 | 108 | 100 % | 3739, 61014320 |
+
+### `and`, projection `all`
+
+| cache | p50 ms (rep 1 / rep 2) | p99 ms (rep 1 / rep 2) | misses per query (rep 1 / rep 2) | hits per query | hit rate | entries, bytes at the end (rep 1) |
+|---|---|---|---|---|---|---|
+| 0 | 0.742 / 0.747 | 1.05 / 1.098 | 108.6 / 108.6 | 0 | 0 % | 0, 0 |
+| 1 MiB | 0.635 / 0.641 | 0.987 / 1.026 | 85.1 / 85.1 | 24 | 21.7 % | 64, 1038352 |
+| 4 MiB | 0.635 / 0.637 | 1.03 / 0.978 | 69.1 / 69.1 | 39 | 36.3 % | 257, 4186400 |
+| 8 MiB | 0.625 / 0.632 | 0.976 / 0.981 | 60.3 / 60.4 | 48 | 44.4 % | 513, 8380704 |
+| 16 MiB | 0.588 / 0.59 | 0.963 / 0.953 | 49.2 / 49.2 | 59 | 54.7 % | 1026, 16764547 |
+| 32 MiB | 0.483 / 0.485 | 0.877 / 0.901 | 32.3 / 32.3 | 76 | 70.2 % | 2050, 33541763 |
+| 64 MiB | 0.381 / 0.377 | 0.949 / 0.953 | 13 / 13 | 96 | 88.1 % | 4098, 67096195 |
+| 128 MiB | 0.153 / 0.151 | 0.62 / 0.632 | 0 / 0 | 109 | 100 % | 4716, 77095094 |
+| 256 MiB | 0.154 / 0.151 | 0.64 / 0.636 | 0 / 0 | 109 | 100 % | 4716, 77095094 |
+| 512 MiB | 0.153 / 0.153 | 0.633 / 0.624 | 0 / 0 | 109 | 100 % | 4716, 77095094 |
+
+Reading the columns as in §2. The reads per query (hits plus misses) are the same at every size and in both
+repetitions: 90 (`term`, `none`), 90–91 (`term`, `all`), 108 (`and`, `none`), 109 (`and`, `all`); the one block
+more with `all` is the row's.
+
+### 7.4 What reproduces
+
+Every p50 of the grid repeats within 0.009 ms between the two repetitions (the largest gaps: `term/all` at 4 MiB,
+0.622 against 0.631, and at 0, 0.778 against 0.787; `term/all` at 128 MiB, 0.154 against 0.146; every other cell
+within 0.007), every p99 within 0.052 ms but one (`term/all` at 128 MiB, 0.705 against 0.593; the next, `and/all`
+at 4 MiB, 1.030 against 0.978, and at 0, 1.050 against 1.098), and the misses per query are identical to the first
+decimal in 37 of the 40 cells and within 0.2 in the other three (`term/none` and `term/all` at 1 MiB, `and/all` at
+8 MiB). The index is byte-identical before and after the grid (SHA-256 `1374fb0df7044504…`, 7.2).
+
+### 7.5 Facts the grid states, read against §2 (the 200k tier)
+
+1. **The working set scales with the index, as §4's hypothesis says.** The decoded working set of a row's 200
+   queries, read as the cache's bytes once the misses are 0: `term/none` 46.8 MB (2 874 blocks; 23.9 MB at 200k,
+   ×1.96), `and/none` 61.0 MB (3 739; 29.0 MB, ×2.10), `term/all` 70.7 MB (4 326; 46.7 MB, ×1.51), `and/all` 77.1
+   MB (4 716; 44.4 MB, ×1.74). The index on disk went 81.7 → 193.3 MB (×2.37, with 8 segments against 6). So the
+   `none` working set is 0.24–0.36 of the file at either tier and the `all` working set 0.37–0.57 of it; as a share
+   of the file, both fall from 200k to 500k, `all`'s the more (the page's rows are 10 per query whatever the tier, and a
+   term's postings grow with `df`, not with the row count).
+2. **At the 64 MiB default the harness's rows are cached, the default projection's are not.** `term/none` and
+   `and/none` read 0 misses per query from 64 MiB (p50 0.139 / 0.141 and 0.150 / 0.147 ms; 128–512 MiB add
+   nothing), as at 200k from 32 MiB. With `all`, 64 MiB misses 12.8 (`term`) / 13.0 (`and`) blocks per query, the
+   rows' blocks (7.7's owners: 11.6 % / 12.8 % of the samples in the record arrays at 64 MiB, zstd 9.6 % / 10.8 %),
+   and the rows read 0.379 / 0.381 ms at p50 against 0.146–0.154 once cached at 128 MiB: 2.5x. At 8 MiB, the
+   default before 15.2.4, every cell still missed 36–60 blocks per query.
+3. **The cost per miss** (the slope from 0 to the cached size, as §2.2 item 3): `term/none` (0.859 − 0.139) / 90.3 =
+   **8.0 µs per miss**, `term/all` 7.0, `and/none` 5.9, `and/all` 5.4: the same order as at 200k (11.4 / 10.0 /
+   6.1 / 5.3), a little lower on `term` (its views run on the pool at this tier more often: the queries' `df`s are
+   2.5x larger, so more of them pass the calling-thread threshold and their misses overlap).
+4. **The cached rows against Tantivy**: no eligible 500k row exists in this batch (15.2.8's note), so no ratio is
+   read here.
+
+### 7.6 Does 15.2.4's choice hold at 500k? The rule's cells
+
+It holds for the harness's shape (`projection: "none"`: 0 misses from 64 MiB, item 2) and **does not hold for the
+default projection** (`all`: 13 misses per query at 64 MiB, the row path 2.5x slower than cached). ADR-0070 chose 64
+over 32 MiB precisely so that the default projection's rows are cached beside the postings; at the decision tier a
+fixed 64 MiB no longer does that, and item 1 says the working set keeps growing with the index. So 15.2.4 is
+revised (its own commit, after this one): the default is **half the container's length at the open, at least
+64 MiB** (`block_cache_bytes` unset; a set size is taken as it is), which is 64 MiB on the 200k index (81.7 MB /
+2 < 64 MiB: the eligible run of 15.2.4 ran at exactly the rule's value there) and 96 666 444 bytes (92.19 MiB) on
+this one. The rule's value on this index, run as four more cells of the grid (`sweep500-rule.sh`, two
+repetitions, 14:57:26–14:57:35, load 0.95 at the start):
+
+
+### `term`, projection `none`
+
+| cache | p50 ms (rep 1 / rep 2) | p99 ms (rep 1 / rep 2) | misses per query (rep 1 / rep 2) | hits per query | hit rate | entries, bytes at the end (rep 1) |
+|---|---|---|---|---|---|---|
+| 92.1883 MiB | 0.139 / 0.137 | 0.558 / 0.56 | 0 / 0 | 90 | 100 % | 2874, 46829799 |
+
+### `term`, projection `all`
+
+| cache | p50 ms (rep 1 / rep 2) | p99 ms (rep 1 / rep 2) | misses per query (rep 1 / rep 2) | hits per query | hit rate | entries, bytes at the end (rep 1) |
+|---|---|---|---|---|---|---|
+| 92.1883 MiB | 0.144 / 0.144 | 0.607 / 0.59 | 0 / 0 | 91 | 100 % | 4326, 70702719 |
+
+### `and`, projection `none`
+
+| cache | p50 ms (rep 1 / rep 2) | p99 ms (rep 1 / rep 2) | misses per query (rep 1 / rep 2) | hits per query | hit rate | entries, bytes at the end (rep 1) |
+|---|---|---|---|---|---|---|
+| 92.1883 MiB | 0.15 / 0.152 | 0.588 / 0.615 | 0 / 0 | 108 | 100 % | 3739, 61014320 |
+
+### `and`, projection `all`
+
+| cache | p50 ms (rep 1 / rep 2) | p99 ms (rep 1 / rep 2) | misses per query (rep 1 / rep 2) | hits per query | hit rate | entries, bytes at the end (rep 1) |
+|---|---|---|---|---|---|---|
+| 92.1883 MiB | 0.157 / 0.152 | 0.69 / 0.636 | 0 / 0 | 109 | 100 % | 4716, 77095094 |
+
+Every cell reads 0 misses per query, the cache holding the `all` working set (70.7 / 77.1 MB) under the 92.19 MiB,
+and the rows read as at 128 MiB (`term/all` 0.144 / 0.144 ms, `and/all` 0.157 / 0.152 at p50). Half the file
+leaves a margin over the largest working set at both tiers (0.57 of the file at 200k with `all`, 0.40 here), and
+the margin is what a mixed query stream, wider than one row's 200 queries, would use (§4's second hypothesis, still
+not measured). The cost is memory in proportion to the index, bounded, never reserved; ADR-0070's amendment and SPEC
+§10.6 say what that means and when to set a size instead.
+
+### 7.7 Facts: where the decodes go at each size (`perf record` of the frame-pointer build, one run per cell)
+
+As §3, with the same script (`sweep-perf.sh` over `sweep500/`): the share of all CPU samples of the process whose
+stack holds a `BlockCache::get_item` miss decoding a block of that owner, and the share inside zstd. One column
+differs from §3's table: `record arrays` is `store::record`, the `DocStore` row with `all` and the `IdList` record
+with `none` (both read through the record-array reader of SPEC §5.3.6; §3 split them by the caller, `document`
+against `id_of`). The records are short (0.5–1.2 s of timed passes, 966–2 305 samples each), so a share is coarse
+to about ±2 points; the direction per size is what to read.
+
+| cache | row | projection | samples | record arrays | postings | terms | columns/norms | all decodes (get_item) | zstd |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | `term` | `none` | 1376 | 34.0 % | 2.4 % | 1.2 % | 2.1 % | 39.7 % | 33.3 % |
+| 0 | `term` | `all` | 1433 | 30.1 % | 2.7 % | 1.3 % | 2.2 % | 36.3 % | 28.8 % |
+| 0 | `and` | `none` | 1505 | 28.7 % | 6.2 % | 3.2 % | 2.8 % | 40.9 % | 27.8 % |
+| 0 | `and` | `all` | 1511 | 26.2 % | 5.9 % | 3.3 % | 3.4 % | 38.8 % | 25.0 % |
+| 1 MiB | `term` | `none` | 2305 | 24.0 % | 6.7 % | 2.9 % | 5.2 % | 38.8 % | 22.5 % |
+| 1 MiB | `term` | `all` | 2298 | 20.8 % | 6.4 % | 2.8 % | 5.2 % | 35.2 % | 19.0 % |
+| 1 MiB | `and` | `none` | 2256 | 19.3 % | 12.9 % | 6.1 % | 3.9 % | 42.2 % | 18.1 % |
+| 1 MiB | `and` | `all` | 2178 | 16.6 % | 13.5 % | 6.6 % | 4.0 % | 40.8 % | 15.2 % |
+| 4 MiB | `term` | `none` | 2038 | 22.4 % | 6.4 % | 3.0 % | 1.4 % | 33.1 % | 20.9 % |
+| 4 MiB | `term` | `all` | 2060 | 20.9 % | 7.0 % | 3.2 % | 1.4 % | 32.5 % | 18.8 % |
+| 4 MiB | `and` | `none` | 2250 | 18.7 % | 13.2 % | 6.7 % | 2.1 % | 40.7 % | 17.4 % |
+| 4 MiB | `and` | `all` | 2177 | 16.7 % | 14.0 % | 7.3 % | 1.8 % | 39.7 % | 14.9 % |
+| 8 MiB | `term` | `none` | 2007 | 18.4 % | 6.5 % | 3.1 % | 1.3 % | 29.2 % | 16.7 % |
+| 8 MiB | `term` | `all` | 2012 | 19.3 % | 6.7 % | 3.0 % | 1.3 % | 30.4 % | 16.9 % |
+| 8 MiB | `and` | `none` | 2140 | 17.8 % | 13.0 % | 6.8 % | 1.8 % | 39.4 % | 16.2 % |
+| 8 MiB | `and` | `all` | 2104 | 16.5 % | 13.3 % | 6.8 % | 1.4 % | 38.0 % | 14.5 % |
+| 16 MiB | `term` | `none` | 1871 | 10.3 % | 7.0 % | 3.8 % | 1.6 % | 22.7 % | 8.9 % |
+| 16 MiB | `term` | `all` | 2014 | 16.9 % | 5.9 % | 3.3 % | 1.4 % | 27.4 % | 14.3 % |
+| 16 MiB | `and` | `none` | 2124 | 14.6 % | 12.2 % | 7.3 % | 1.6 % | 35.7 % | 13.2 % |
+| 16 MiB | `and` | `all` | 2141 | 16.1 % | 12.3 % | 7.0 % | 1.5 % | 36.8 % | 13.8 % |
+| 32 MiB | `term` | `none` | 1464 | 1.6 % | 4.6 % | 3.0 % | 1.6 % | 10.8 % | 1.0 % |
+| 32 MiB | `term` | `all` | 1884 | 14.0 % | 4.4 % | 2.4 % | 1.6 % | 22.4 % | 11.9 % |
+| 32 MiB | `and` | `none` | 1829 | 9.1 % | 9.0 % | 6.5 % | 1.5 % | 26.0 % | 7.9 % |
+| 32 MiB | `and` | `all` | 1930 | 14.1 % | 8.5 % | 5.7 % | 1.8 % | 30.0 % | 11.9 % |
+| 64 MiB | `term` | `none` | 966 | 0.5 % | 1.5 % | 0.6 % | 1.2 % | 3.9 % | 0.0 % |
+| 64 MiB | `term` | `all` | 1525 | 11.6 % | 2.2 % | 1.7 % | 1.2 % | 16.8 % | 9.6 % |
+| 64 MiB | `and` | `none` | 1135 | 0.6 % | 3.3 % | 1.7 % | 1.9 % | 7.5 % | 0.0 % |
+| 64 MiB | `and` | `all` | 1582 | 12.8 % | 4.1 % | 3.2 % | 1.6 % | 21.8 % | 10.8 % |
+| 128 MiB | `term` | `none` | 1024 | 0.6 % | 1.8 % | 0.7 % | 1.6 % | 4.7 % | 0.0 % |
+| 128 MiB | `term` | `all` | 1132 | 0.6 % | 1.7 % | 0.6 % | 1.4 % | 4.3 % | 0.0 % |
+| 128 MiB | `and` | `none` | 1083 | 0.5 % | 3.1 % | 1.9 % | 1.9 % | 7.3 % | 0.0 % |
+| 128 MiB | `and` | `all` | 1245 | 0.5 % | 4.0 % | 1.7 % | 1.7 % | 7.9 % | 0.0 % |
+| 256 MiB | `term` | `none` | 988 | 0.6 % | 1.6 % | 0.9 % | 1.2 % | 4.2 % | 0.0 % |
+| 256 MiB | `term` | `all` | 1059 | 0.7 % | 1.3 % | 0.4 % | 1.1 % | 3.5 % | 0.0 % |
+| 256 MiB | `and` | `none` | 1208 | 0.5 % | 3.7 % | 1.5 % | 1.7 % | 7.4 % | 0.0 % |
+| 256 MiB | `and` | `all` | 1211 | 0.4 % | 3.5 % | 1.8 % | 1.5 % | 7.3 % | 0.0 % |
+| 512 MiB | `term` | `none` | 1063 | 0.6 % | 1.7 % | 0.6 % | 1.4 % | 4.2 % | 0.0 % |
+| 512 MiB | `term` | `all` | 1076 | 0.7 % | 1.6 % | 0.6 % | 1.5 % | 4.3 % | 0.0 % |
+| 512 MiB | `and` | `none` | 1125 | 0.7 % | 3.7 % | 1.7 % | 1.4 % | 7.5 % | 0.0 % |
+| 512 MiB | `and` | `all` | 1223 | 0.5 % | 3.6 % | 2.0 % | 1.8 % | 7.9 % | 0.0 % |
+
+What the table states, as §3 did: with `none` the record arrays (here the `IdList`) are the largest decode up to
+16 MiB and gone by 32 MiB (`term` 1.6 %, `and` 9.1 % there, 0.5–0.6 % at 64 MiB); with `all` the rows' blocks stay
+the largest decode through 64 MiB (11.6 % / 12.8 %, zstd 9.6 % / 10.8 %) and vanish at 128 MiB, which is item 2 of
+7.5 in samples. The postings and term-info decodes of `and` (13 % + 7 % at 1–8 MiB) fall to 3–4 % + 2 % by 64 MiB;
+what is left above the working set is the 4–8 % of a cache hit's lookup and copy, and zstd reads 0.0 %. Item 7 of
+§2.2 (`none` slower than `all` on a cache under 4 MiB) holds here too, at every size under the working set: at 0,
+`term` 0.859 against 0.778 ms and `and` 0.790 against 0.742; at 8 MiB `term/none` is already the faster (0.534
+against 0.596) but `and/none` is not until 16 MiB (0.620 against 0.625, then 0.507 against 0.588). 15.2.26
+measures which read costs the extra.
