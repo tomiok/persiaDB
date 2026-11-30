@@ -15,8 +15,8 @@ of SPEC §5.3.6 (each `doc_count` records in docid order, small beside the store
 delegates. `CollectionViews::page_hits` (`db/search.rs`) takes it when the projection is `none`; `all` and a list
 keep reading the row. Hits, scores, sort values and the response are unchanged: SPEC §7.5.1 already defined `none`
 as the id and the blob reference, and gains one sentence saying where they are read from, so a damaged row fails
-only a search that projects a field, and a damaged `IdList` or `BlobRefs` record only a search that projects none
-(the row carries the id and the blob reference too).
+only a search whose projection is not `none`, and a damaged `IdList` or `BlobRefs` record only a search whose
+projection is `none` (the row carries the id and the blob reference too; `verify` checks that they agree, ADR-0031).
 
 Tests: `segment::sections::identity_reads_no_document_row` (both rows of a fixture overwritten with `0xff`:
 `document` fails as a corruption, `identity` returns the id and the blob reference; a damaged `IdList` record and a

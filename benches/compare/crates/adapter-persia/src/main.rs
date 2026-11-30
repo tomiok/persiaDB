@@ -182,7 +182,7 @@ impl Engine for Persia {
                 Knob::new(
                     "block cache",
                     opts.block_cache_bytes.map_or_else(
-                        || "default (8 MiB, SPEC §10.6)".to_owned(),
+                        || "default (SPEC §10.6)".to_owned(),
                         |b| format!("{b} bytes (sweep knob of `profile`, ROADMAP 15.2.21)"),
                     ),
                     "OpenOptions::block_cache_bytes",

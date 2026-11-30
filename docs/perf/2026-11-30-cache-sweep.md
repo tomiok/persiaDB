@@ -25,6 +25,9 @@ written in §5 as text, as input to ROADMAP 15.2.4, which decides with its own e
   at the start and 1.0–1.16 during the grid (the sweep's own process: a `term` run keeps 2–3 cores busy, so the
   average rises above 1 by itself; no other process ran), `k10temp` Tctl 66 °C at the start, 78 °C at the end,
   under the harness's 90 °C disturbance limit. Start 01:46:24, end 01:49:18 (−03:00), perf records included.
+- **Outputs**: the 72 `profile` outputs and the 36 `perf.data` files were kept under `/tmp/persia-wave8/sweep/` on the
+  machine and are not committed (git-ignored results of a `profile`, not a `compare run`); the tables of §2 and §3 are
+  their record, built from them by the two scripts beside `sweep.sh`.
 - **Eligibility, stated plainly**: this is not a `compare run`, so the driver's eligibility block does not exist
   for it; the conditions it would check are the ones above (governor, a quiet start, a clean sha, repetitions).
 
@@ -206,4 +209,6 @@ note.
 
 ## 6. Machine teardown
 
-TEARDOWN_PLACEHOLDER
+Pending at the time of this commit: the machine is still on governor `performance` with `kernel.perf_event_paranoid = 1`
+(set before the root session, `docs/perf/2026-11-30-root-profile.md`); the owner runs the two restoring commands after
+this batch's last measurement, and the read-back values are recorded here and in that document.
