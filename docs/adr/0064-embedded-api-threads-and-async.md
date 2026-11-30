@@ -361,3 +361,10 @@ latency over four threads (p99 0.42 ms with four against 0.45 with twelve; p50 0
 3. **The number is measured at concurrency 1 on a 6-core machine**; the server's load test (ROADMAP 15.1.3) is
    where concurrency is read, and the constant is re-fitted there if it reads otherwise. The engine's
    calling-thread threshold (SPEC §7.3, 15.2.10) and 15.2.22's view on the calling thread stand beside it.
+   What that leaves open, stated plainly (the review of PR #154): the default was fitted on a single client, one
+   search at a time, and it trades CPU per query for parallelism the process no longer has. Searches running
+   concurrently from several threads of the embedding share the four threads, where on rayon's pool each found
+   idle workers of its own, so under concurrent load the process's search throughput may be lower than before
+   this amendment. That is not a measured fact either way: the harness's `profile` has one client, and the size
+   is not raised to the CPU count on the strength of that guess. 15.1.3 measures it; SPEC §7.3 says the same, so
+   an embedding that runs many concurrent searches knows to build its own `SearchPool` meanwhile.

@@ -1814,7 +1814,11 @@ positive. The weight is not given a floor: any finite `w_f` in `(0, 1000]` is le
   started on first use and shared by every search of the process that chooses it (ROADMAP 15.2.23, measured: a
   query has as many tasks as views, and a pool of one thread per logical CPU woke workers that found no view, which
   cost CPU and context switches and bought no latency; `docs/perf/2026-11-30-pool.md`); a caller that wants
-  another size builds its own pool. Under the shared default pool the calling thread, which is not one of the
+  another size builds its own pool. **The four were fitted on one client**, a search at a time: with searches
+  running concurrently from several threads, four threads are shared by all of them, and the process's search
+  throughput may be lower than it was on rayon's pool of one thread per logical CPU, where each search found idle
+  workers; that case is not measured, the server's load test (ROADMAP 15.1.3) reads it, and the size is re-fitted
+  there if it reads otherwise. Under the shared default pool the calling thread, which is not one of the
   pool's threads, runs the first view itself while the pool runs the others, instead of waiting idle for them
   (ROADMAP 15.2.22: one worker and one wake-up fewer per search; the hits are the same, since each view keeps its
   own top-k and the merge is in view order, below). Under the shared default pool, a search whose estimated work is below an engine threshold runs its views
