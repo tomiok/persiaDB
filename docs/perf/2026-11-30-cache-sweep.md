@@ -96,9 +96,12 @@ working set of 200 queries is cached and the misses are 0.
 
 ### 2.1 What reproduces
 
-Every p50 of the grid repeats within 0.01 ms between the two repetitions (the largest gap: `term/none` at 16 MiB,
-0.131 against 0.140), every p99 within 0.03 ms, and the misses per query to the first decimal in every cell (the
-same queries over the same index decode the same blocks).
+Every p50 of the grid repeats within 0.015 ms between the two repetitions (the largest gaps: `term/all` at 1 MiB,
+0.593 against 0.578; `and/none` at 1 MiB, 0.444 against 0.430; `term/none` at 16 MiB, 0.131 against 0.140; every
+other cell within 0.009), every p99 within 0.038 ms (the largest: `and/all` at 1 MiB, 0.987 against 0.949; the next,
+`term/all` at 1 MiB, 0.029; every cell from 8 MiB on within 0.022), and the misses per query are identical to the
+first decimal in 34 of the 36 cells and 0.1 apart in the other two (`term/none` at 4 MiB, 25.5 against 25.4;
+`term/all` at 1 MiB, 40.1 against 40.2): the same queries over the same index decode the same blocks.
 
 ### 2.2 Facts the grid states
 
