@@ -425,7 +425,10 @@ and the rows read as at 128 MiB (`term/all` 0.144 / 0.144 ms, `and/all` 0.157 / 
 leaves a margin over the largest working set at both tiers (0.57 of the file at 200k with `all`, 0.40 here), and
 the margin is what a mixed query stream, wider than one row's 200 queries, would use (§4's second hypothesis, still
 not measured). The cost is memory in proportion to the index, bounded, never reserved; ADR-0070's amendment and SPEC
-§10.6 say what that means and when to set a size instead.
+§10.6 say what that means and when to set a size instead. The rule has no ceiling: the two tiers here are 82 and
+193 MB, and whether the working-set share holds on a container of several GB, where half the length is a cache of
+GBs per `Db`, is not measured; a cap, if any, is ROADMAP 15.2.28's, decided on a grid there (ADR-0070 amendment
+item 5).
 
 ### 7.7 Facts: where the decodes go at each size (`perf record` of the frame-pointer build, one run per cell)
 

@@ -266,7 +266,9 @@ impl OpenOptions {
     /// afterwards keeps that size until it is opened again, and a file created by the open starts at 64 MiB. The
     /// cost is memory, in proportion to the index: at most that many decoded bytes per `Db` once the cache is full,
     /// nothing at the open, and nothing reserved. A process that holds many `Db`s, or one on a large index with
-    /// little memory, sets a size here instead; a set size is taken as it is, whatever the file's length.
+    /// little memory, sets a size here instead; a set size is taken as it is, whatever the file's length. The rule
+    /// has no ceiling and was measured on those two indexes only: a container of several GB opens with a cache of
+    /// half its length (ROADMAP 15.2.28 measures that case and decides whether the rule gets a cap).
     ///
     /// Every size is accepted, and nothing is reserved for it at the open (the cache grows as blocks are read):
     /// - 0 keeps nothing, so every read decodes and checks its block again. Reads return the same results.

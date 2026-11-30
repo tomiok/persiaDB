@@ -3828,7 +3828,11 @@ never another `Db`'s, of the same file or of another.
   cache is full, held until the `Db` closes (two `Db`s cost twice), nothing at the open, where the cache is empty,
   and nothing reserved; the adapter's peak RSS at 8 MiB and at 64 MiB is in the report above. A process holding
   many `Db`s, or one on a large index with little memory, sets a size, which is taken as it is whatever the file's
-  length. Every value is a valid size, and none is refused or
+  length. **The rule has a floor and no ceiling**, and it was measured at those two tiers only: a container far
+  larger (several GB) opens with a cache of half its length per `Db`, filled only if its queries decode that much,
+  and no measurement yet says whether its working set keeps the share the two tiers read or whether a cap, fixed
+  or a fraction of the machine's memory, is needed; that is ROADMAP 15.2.28, decided on a grid there, and until
+  then a `Db` on such a container sets a size. Every value is a valid size, and none is refused or
   clamped at the open, which reserves nothing (the cache grows as blocks are read). `0` keeps nothing, so every read
   decodes and checks its block again and returns what it would with a cache. A block that decodes to more than the
   size is not kept. A size above what the database's segments decode to, `u64::MAX` included, never evicts: the

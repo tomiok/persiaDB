@@ -105,3 +105,11 @@ that the default projection's rows are cached beside the postings, no longer hel
 4. **Not measured**: an eligible 500k `compare run` at the rule's value (15.2.8's 500k row is a session of its own);
    the rule at an index far larger than 500k (its working-set share may keep falling, which makes the rule
    generous, not short); a mixed query stream wider than one row's 200 queries, the margin's use.
+5. **The rule has no ceiling, and that is a gap, not a decision** (found in the review of performance batch 2,
+   PR #154). Half the length is unbounded above: a 20 GB container opens with a 10 GB cache per `Db`, filled only
+   if its queries decode that much, and the two tiers measured (82 and 193 MB) say nothing about a container of
+   several GB, where the share may fall (a cap costs nothing) or hold (a cap costs misses). A cap, fixed or a
+   fraction of the machine's memory, is not set here, because no grid was run at that size and this ADR invents no
+   number: ROADMAP 15.2.28 runs the grid on a far larger index and decides the ceiling from it. Until then SPEC
+   §10.6 and the option's doc say the rule is unbounded and where it was measured, and a process on a large index
+   beside little memory sets a size, as item 3 says.
