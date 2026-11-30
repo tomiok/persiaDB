@@ -18,6 +18,7 @@ use crate::memtable::MemtableView;
 use crate::schema::FieldId;
 use crate::score::FieldHit;
 use crate::segment::{BlockMax, FieldStats, KeyBlock, Overlap, ReadError, Segment};
+use crate::stats::TermInfos;
 use crate::view::{BlockRest, KeyReader, KeywordReader, PostingsIterator, SearchView, TermEnum};
 
 /// How many steps a reader takes between two looks at its interrupts: a posting moved to, a block skipped, a term,
@@ -245,6 +246,18 @@ impl<V: SearchView> SearchView for Interruptible<'_, V> {
         Ok(self
             .view
             .postings(field, term)?
+            .map(|p| Watched::new(p, self.steps)))
+    }
+
+    fn postings_known(
+        &self,
+        field: FieldId,
+        term: &[u8],
+        known: Option<&TermInfos>,
+    ) -> Result<Option<Self::Postings<'_>>, ReadError> {
+        Ok(self
+            .view
+            .postings_known(field, term, known)?
             .map(|p| Watched::new(p, self.steps)))
     }
 

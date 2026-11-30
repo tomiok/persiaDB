@@ -35,14 +35,42 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use crate::memtable::MemtableView;
 use crate::schema::{CollectionSchema, FieldId, FieldType};
-use crate::segment::{FieldStats, ReadError, Segment};
+use crate::segment::{FieldStats, ReadError, Segment, TermInfo};
 use crate::view::SearchView;
 
 /// Approximate bytes of memory the `df` cache of a [`SegmentStatistics`] holds at most; past it, `df` is summed on
 /// each call.
 const DF_CACHE_BYTES: usize = 4 << 20;
-/// What an entry of the cache costs besides its term's bytes: the boxed key's header, the `df`, and hash-table slack.
+/// What an entry of the cache costs besides its term's bytes and its term infos: the boxed key's header, the `df`,
+/// the infos' `Arc` header, and hash-table slack.
 const DF_ENTRY_OVERHEAD: usize = 64;
+
+/// What one segment's slot of an entry's term infos costs ([`TermInfos`]: the instance token and the info).
+const INFO_SLOT_BYTES: usize = size_of::<(u64, Option<TermInfo>)>();
+
+/// A term's [`TermInfo`] in each segment of a snapshot, read once when the statistics summed its `df` and carried
+/// by the plan to the views, so a segment's view opens the term's postings without looking the term up again in
+/// its dictionary (ROADMAP 15.2.24). One slot per segment, in the statistics' segment order: the segment's instance
+/// token (`Segment::instance`, crate-private) and its info, `None` when the segment lacks the term. A view of a segment
+/// that is not among them (another snapshot's) finds no slot and looks the term up itself.
+#[derive(Debug, Clone)]
+pub struct TermInfos(Arc<[(u64, Option<TermInfo>)]>);
+
+impl TermInfos {
+    /// The slot of the segment with instance token `instance`, if the infos cover it.
+    pub(crate) fn for_segment(&self, instance: u64) -> Option<&Option<TermInfo>> {
+        self.0
+            .iter()
+            .find(|(owner, _)| *owner == instance)
+            .map(|(_, info)| info)
+    }
+
+    /// The slots, in the statistics' segment order: each segment's instance token and its info, `None` where the
+    /// segment lacks the term.
+    pub fn slots(&self) -> &[(u64, Option<TermInfo>)] {
+        &self.0
+    }
+}
 
 /// The statistics of one `text` or `keyword` field over a collection (SPEC §5.1, §7.2).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -114,6 +142,16 @@ pub trait StatisticsProvider {
     /// As [`Self::df`].
     fn expansion_kept(&self, _field: FieldId, _term: &[u8]) -> Result<(), ReadError> {
         Ok(())
+    }
+
+    /// The term's [`TermInfo`] per segment of this provider, as [`Self::df`] read them (ROADMAP 15.2.24), for the
+    /// plan to carry to the views; `None` from a provider that has no segments' infos at hand (the default), and
+    /// the views look the term up themselves.
+    ///
+    /// # Errors
+    /// As [`Self::df`].
+    fn term_infos(&self, _field: FieldId, _term: &[u8]) -> Result<Option<TermInfos>, ReadError> {
+        Ok(None)
     }
 }
 
@@ -220,10 +258,18 @@ pub struct SegmentStatistics {
 
 #[derive(Debug)]
 struct DfCache {
-    terms: HashMap<FieldId, HashMap<Box<[u8]>, u64>>,
-    /// Approximate memory held: term bytes plus [`DF_ENTRY_OVERHEAD`] per entry.
+    terms: HashMap<FieldId, HashMap<Box<[u8]>, Cached>>,
+    /// Approximate memory held: per entry, its term's bytes, [`DF_ENTRY_OVERHEAD`] and [`INFO_SLOT_BYTES`] per
+    /// segment.
     bytes: usize,
     cap: usize,
+}
+
+/// One entry of the cache: a term's `df` over the segments, and the infos it was summed from (ROADMAP 15.2.24).
+#[derive(Debug, Clone)]
+struct Cached {
+    df: u64,
+    infos: TermInfos,
 }
 
 impl SegmentStatistics {
@@ -282,25 +328,54 @@ impl SegmentStatistics {
         }
     }
 
-    /// The cached `df` of `term` in `field`, if any.
-    fn cached(&self, field: FieldId, term: &[u8]) -> Option<u64> {
+    /// The cached entry of `term` in `field`, if any.
+    fn cached(&self, field: FieldId, term: &[u8]) -> Option<Cached> {
         // A poisoned lock only means another reader panicked mid-insert; the map itself is consistent.
         self.df
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .terms
             .get(&field)
-            .and_then(|terms| terms.get(term).copied())
+            .and_then(|terms| terms.get(term).cloned())
     }
 
-    fn sum_df(&self, field: FieldId, term: &[u8]) -> Result<u64, ReadError> {
+    /// The term's info in each segment, once, and its `df` summed from them.
+    fn lookup(&self, field: FieldId, term: &[u8]) -> Result<Cached, ReadError> {
         let mut df = 0_u64;
+        let mut slots = Vec::with_capacity(self.segments.len());
         for segment in &self.segments {
-            if let Some(info) = segment.terms(field)?.get(term)? {
+            let info = segment.terms(field)?.get(term)?;
+            if let Some(info) = &info {
                 df = df.saturating_add(u64::from(info.df()));
             }
+            slots.push((segment.instance(), info));
         }
-        Ok(df)
+        Ok(Cached {
+            df,
+            infos: TermInfos(slots.into()),
+        })
+    }
+
+    /// Looks `term` up and keeps the entry under the cap, as [`StatisticsProvider::df`] does.
+    fn lookup_and_keep(&self, field: FieldId, term: &[u8]) -> Result<Cached, ReadError> {
+        let entry = self.lookup(field, term)?;
+        let mut cache = self.df.write().unwrap_or_else(PoisonError::into_inner);
+        let bytes = cache
+            .bytes
+            .saturating_add(term.len())
+            .saturating_add(DF_ENTRY_OVERHEAD)
+            .saturating_add(self.segments.len().saturating_mul(INFO_SLOT_BYTES));
+        if bytes <= cache.cap
+            && cache
+                .terms
+                .entry(field)
+                .or_default()
+                .insert(term.into(), entry.clone())
+                .is_none()
+        {
+            cache.bytes = bytes;
+        }
+        Ok(entry)
     }
 }
 
@@ -315,26 +390,18 @@ impl StatisticsProvider for SegmentStatistics {
 
     fn df(&self, field: FieldId, term: &[u8]) -> Result<u64, ReadError> {
         self.check_field(field)?;
-        if let Some(df) = self.cached(field, term) {
-            return Ok(df);
+        if let Some(entry) = self.cached(field, term) {
+            return Ok(entry.df);
         }
-        let df = self.sum_df(field, term)?;
-        let mut cache = self.df.write().unwrap_or_else(PoisonError::into_inner);
-        let bytes = cache
-            .bytes
-            .saturating_add(term.len())
-            .saturating_add(DF_ENTRY_OVERHEAD);
-        if bytes <= cache.cap
-            && cache
-                .terms
-                .entry(field)
-                .or_default()
-                .insert(term.into(), df)
-                .is_none()
-        {
-            cache.bytes = bytes;
+        Ok(self.lookup_and_keep(field, term)?.df)
+    }
+
+    fn term_infos(&self, field: FieldId, term: &[u8]) -> Result<Option<TermInfos>, ReadError> {
+        self.check_field(field)?;
+        if let Some(entry) = self.cached(field, term) {
+            return Ok(Some(entry.infos));
         }
-        Ok(df)
+        Ok(Some(self.lookup_and_keep(field, term)?.infos))
     }
 
     fn expansion_df(
@@ -353,8 +420,8 @@ impl StatisticsProvider for SegmentStatistics {
         // Read from the cache, never added to it: a term that loses the cap would take the place of one a later
         // search asks again.
         match self.cached(field, term) {
-            Some(df) => Ok(df),
-            None => self.sum_df(field, term),
+            Some(entry) => Ok(entry.df),
+            None => Ok(self.lookup(field, term)?.df),
         }
     }
 
@@ -420,6 +487,11 @@ impl StatisticsProvider for SearchStatistics<'_> {
     fn expansion_kept(&self, field: FieldId, term: &[u8]) -> Result<(), ReadError> {
         self.segments.expansion_kept(field, term)
     }
+
+    /// The segments' infos; the memtable view looks its own terms up (its index is in memory).
+    fn term_infos(&self, field: FieldId, term: &[u8]) -> Result<Option<TermInfos>, ReadError> {
+        self.segments.term_infos(field, term)
+    }
 }
 
 #[cfg(test)]
@@ -459,8 +531,8 @@ mod tests {
     fn the_cache_stops_at_its_cap_and_answers_stay_right() {
         let (schema, segment) = collection();
         let body = schema.field("body").unwrap().id();
-        // Room for two entries of two-byte terms.
-        let cap = 2 * (2 + DF_ENTRY_OVERHEAD);
+        // Room for two entries of two-byte terms, each with one segment's info slot.
+        let cap = 2 * (2 + DF_ENTRY_OVERHEAD + INFO_SLOT_BYTES);
         let stats = SegmentStatistics::with_cache_cap(&schema, &[segment], cap);
         let expected = [("aa", 1), ("bb", 2), ("cc", 2), ("dd", 1), ("ee", 0)];
         for _ in 0..2 {

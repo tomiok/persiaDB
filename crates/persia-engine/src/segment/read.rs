@@ -222,6 +222,12 @@ impl Segment {
         self.footer.segment_id
     }
 
+    /// This open segment's instance token: distinct for every [`Segment::open`] of this process, what its block
+    /// cache entries and the statistics' term infos (`stats::TermInfos`) are keyed by.
+    pub(crate) fn instance(&self) -> u64 {
+        self.instance
+    }
+
     /// Number of documents; docids are `0..doc_count` (SPEC §5.4).
     pub fn doc_count(&self) -> u32 {
         self.footer.doc_count
