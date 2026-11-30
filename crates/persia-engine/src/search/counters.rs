@@ -9,6 +9,7 @@
 use std::cell::Cell;
 
 /// What one search did, since the last `reset`.
+#[cfg(any(test, feature = "test-hooks"))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Counters {
@@ -53,6 +54,7 @@ thread_local! {
     static COUNTERS: Cell<Counters> = const { Cell::new(Counters::ZERO) };
 }
 
+#[cfg(any(test, feature = "test-hooks"))]
 impl Counters {
     /// Every counter at 0.
     pub const ZERO: Self = Self {
