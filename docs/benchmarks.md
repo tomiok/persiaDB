@@ -735,8 +735,8 @@ review's other change (the metrics' `fetch_add`) left out, while 067702e run aga
 placement effect of the rebuilt binary on code this change does not touch, not work it adds.
 
 Answered 2026-12-01 (ROADMAP 15.2.7, `docs/perf/2026-12-01-relaxed-l0-layout.md`): the two builds rebuilt and profiled, the
-+4–6 % is code placement: the same instructions per iteration, the IPC 6 % lower, the cycles in `Postings::advance` and
-`WordMatcher::advance`, whose machine code is identical in the two binaries at other addresses; `plain` moved the same.
++4–6 % is code placement: the same instructions per iteration, the IPC 6 % lower on the `w3 w40` benches and 3 % on `l1`, the cycles in `Postings::advance` and
+`WordMatcher::advance`, whose machine code is the same in the two binaries at other addresses; `plain` moved the same, and the slow build rebuilt with 64-byte function alignment reads at or under the fast one on every bench.
 
 ROADMAP 8.2.12 (a `fuzzy` keeps the fewest edits first, so L4's tier steps nest; an excluded expansion the step
 subsumes counts once): the expansion walk now reads each accepted term's edit distance again to rank it. Command:
