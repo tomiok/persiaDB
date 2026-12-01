@@ -12,7 +12,7 @@ use crate::query::{
 use crate::schema::{CollectionSchema, Field, FieldId, FieldKind};
 use crate::score::{FieldParams, ScoreError, TermScorer};
 use crate::segment::{ReadError, prefix_successor};
-use crate::stats::StatisticsProvider;
+use crate::stats::{StatisticsProvider, TermInfos};
 use crate::view::SearchView;
 
 use super::block_max_wand::BlockMaxWand;
@@ -50,6 +50,10 @@ pub(super) enum Node {
     /// A `term` or `combined`: per field of the scorer, its term and whether it is a `text` field (has norms).
     Word {
         terms: Vec<(FieldId, Vec<u8>, bool)>,
+        /// Per entry of `terms`, the term's info per segment as the statistics read it at planning (ROADMAP
+        /// 15.2.24), so a segment's view opens its postings without a second dictionary read; `None` from a
+        /// provider without them.
+        known: Vec<Option<TermInfos>>,
         scorer: TermScorer,
         /// The postings its matcher walks at most over the collection: the fields' `df`s summed (one list per
         /// field), an expansion's kept term at the most common one's `df` (SPEC §7.3's work estimate, ROADMAP
@@ -603,26 +607,37 @@ fn plan<S: StatisticsProvider + ?Sized>(
         // combined's and a phrase's scorers read theirs inside their constructors, so the postings read them again:
         // a cache hit under the statistics' cache cap, a second sum over the segments above it (`stage/plan`).
         Query::Term(q) => {
-            let df = stats.df(q.field, q.term.as_bytes())?;
+            // One lookup for the `df` and the per-segment infos (ROADMAP 15.2.24): past the statistics' cache cap
+            // two calls would walk the segments twice.
+            let (df, known) = stats.term_entry(q.field, q.term.as_bytes())?;
             Node::Word {
                 scorer: TermScorer::new(&[FieldParams::of(schema, q.field, None)?], df, stats)?,
                 terms: vec![(q.field, q.term.as_bytes().to_vec(), is_text(q.field))],
+                known: vec![known],
                 postings: df,
             }
         }
-        Query::Combined(q) => Node::Word {
-            scorer: TermScorer::for_combined(q, schema, stats)?,
-            terms: q
+        Query::Combined(q) => {
+            // One lookup per field for the summed `df` and the infos (the scorer reads each `df` again inside
+            // `for_combined`, a cache hit under the cap).
+            let entries = q
                 .fields
                 .iter()
-                .map(|c| (c.field, c.term.as_bytes().to_vec(), true))
-                .collect(),
-            postings: q.fields.iter().try_fold(0_u64, |sum, c| {
-                stats
-                    .df(c.field, c.term.as_bytes())
-                    .map(|df| sum.saturating_add(df))
-            })?,
-        },
+                .map(|c| stats.term_entry(c.field, c.term.as_bytes()))
+                .collect::<Result<Vec<_>, ReadError>>()?;
+            Node::Word {
+                scorer: TermScorer::for_combined(q, schema, stats)?,
+                terms: q
+                    .fields
+                    .iter()
+                    .map(|c| (c.field, c.term.as_bytes().to_vec(), true))
+                    .collect(),
+                postings: entries
+                    .iter()
+                    .fold(0_u64, |sum, (df, _)| sum.saturating_add(*df)),
+                known: entries.into_iter().map(|(_, known)| known).collect(),
+            }
+        }
         Query::Phrase(q) => {
             phrase_runs(q, schema)?;
             let dfs = q
@@ -885,6 +900,7 @@ fn plan_expansion<S: StatisticsProvider + ?Sized>(
         let word = Node::Word {
             scorer: TermScorer::new(&[params], blended, p.stats)?,
             terms: vec![(field.id(), term.clone(), text)],
+            known: vec![p.stats.term_infos(field.id(), &term)?],
             postings: blended,
         };
         let weight = score.weight(expansion, &term);
@@ -924,7 +940,12 @@ fn build<'a, V: SearchView>(
     ctx: Build<'_>,
 ) -> Result<BoxedMatcher<'a>, ReadError> {
     Ok(match node {
-        Node::Word { terms, scorer, .. } => match word_matcher(terms, scorer, view, pruning)? {
+        Node::Word {
+            terms,
+            known,
+            scorer,
+            ..
+        } => match word_matcher(terms, known, scorer, view, pruning)? {
             Some(m) => Box::new(m),
             None => Box::new(Empty),
         },
@@ -976,13 +997,15 @@ fn build<'a, V: SearchView>(
 /// The matcher of a planned word over `view`; `None` when the view holds its term in none of its fields.
 pub(super) fn word_matcher<'a, V: SearchView>(
     terms: &'a [(FieldId, Vec<u8>, bool)],
+    known: &'a [Option<TermInfos>],
     scorer: &'a TermScorer,
     view: &'a V,
     pruning: Pruning,
 ) -> Result<Option<WordMatcher<'a, V>>, ReadError> {
     let mut fields = Vec::with_capacity(terms.len());
     for (slot, (field, term, text)) in terms.iter().enumerate() {
-        let Some(postings) = view.postings(*field, term)? else {
+        let known = known.get(slot).and_then(Option::as_ref);
+        let Some(postings) = view.postings_known(*field, term, known)? else {
             continue;
         };
         let norms = if *text {

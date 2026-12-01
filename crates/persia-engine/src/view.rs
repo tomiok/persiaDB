@@ -23,6 +23,7 @@ use crate::segment::{
     BlockMax, BoolColumn, FieldStats, KeyBlock, KeywordOrds, NormsCursor, NumericKeys, Overlap,
     Postings, ReadError, Segment, TermStream, Tombstones,
 };
+use crate::stats::TermInfos;
 
 /// The documents of one term, in docid order, with their frequencies and positions; the interface of
 /// [`Postings`].
@@ -290,6 +291,25 @@ pub trait SearchView {
         field: FieldId,
         term: &[u8],
     ) -> Result<Option<Self::Postings<'_>>, ReadError>;
+
+    /// As [`Self::postings`], given what the plan already knows of the term (ROADMAP 15.2.24): `known` is the
+    /// term's info per segment as the statistics read it when they summed its `df`. A segment view that finds its
+    /// own segment among them opens the postings from that info, or answers `None` when the slot says the segment
+    /// lacks the term, without looking the term up again in its dictionary; any other view, and a view of a
+    /// segment the infos do not cover, looks it up as [`Self::postings`] does. The iterator is the same either
+    /// way: the info is the one the lookup would read.
+    ///
+    /// # Errors
+    /// As [`Self::postings`].
+    fn postings_known(
+        &self,
+        field: FieldId,
+        term: &[u8],
+        known: Option<&TermInfos>,
+    ) -> Result<Option<Self::Postings<'_>>, ReadError> {
+        let _ = known;
+        self.postings(field, term)
+    }
 
     /// The terms of a `text` or `keyword` field between `lower` and `upper` (byte order) that `automaton` accepts
     /// ([`AlwaysMatch`] for every one), in byte order: a prefix, a range, a Levenshtein automaton (SPEC §7.6). A term
@@ -636,6 +656,14 @@ impl<'s> SegmentView<'s> {
         }
     }
 
+    /// `postings` without the documents the view's tombstones delete.
+    fn without_tombstoned(&self, postings: Postings<'s>) -> Postings<'s> {
+        match self.tombstones {
+            Some(t) => postings.with_tombstones(t),
+            None => postings,
+        }
+    }
+
     /// The segment.
     pub fn segment(&self) -> &'s Segment {
         self.segment
@@ -690,11 +718,25 @@ impl SearchView for SegmentView<'_> {
         let Some(info) = terms.get(term)? else {
             return Ok(None);
         };
-        let postings = terms.postings(&info)?;
-        Ok(Some(match self.tombstones {
-            Some(t) => postings.with_tombstones(t),
-            None => postings,
-        }))
+        Ok(Some(self.without_tombstoned(terms.postings(&info)?)))
+    }
+
+    fn postings_known(
+        &self,
+        field: FieldId,
+        term: &[u8],
+        known: Option<&TermInfos>,
+    ) -> Result<Option<Postings<'_>>, ReadError> {
+        // The slot of this very open segment (its instance token), or the lookup: another open of the same segment
+        // has infos of its own, which `TermIndex::postings` would refuse as foreign.
+        let Some(slot) = known.and_then(|k| k.for_segment(self.segment.instance())) else {
+            return self.postings(field, term);
+        };
+        let Some(info) = slot else {
+            return Ok(None);
+        };
+        let terms = self.segment.terms(field)?;
+        Ok(Some(self.without_tombstoned(terms.postings(info)?)))
     }
 
     fn terms<'a, A: Automaton + 'a>(

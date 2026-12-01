@@ -150,8 +150,11 @@ impl Default for BlockCache {
 }
 
 impl BlockCache {
-    /// The capacity of [`BlockCache::shared`], which segments opened with [`super::Segment::open`] share: 8 MiB.
-    pub const DEFAULT_CAPACITY: u64 = 8 << 20;
+    /// The capacity of [`BlockCache::shared`], which segments opened with [`super::Segment::open`] share, and the
+    /// default of a database's cache when none is given: 64 MiB, measured (ROADMAP 15.2.4, ADR-0070: on a
+    /// 200k-document, 82 MB index it holds the decoded working set of the harness's `term` and `and` rows with every
+    /// projection). The embedded API sizes a `Db`'s cache by its file's length with this as the floor (SPEC §10.6).
+    pub const DEFAULT_CAPACITY: u64 = 64 << 20;
 
     /// The cache of [`BlockCache::DEFAULT_CAPACITY`] that every segment opened with [`super::Segment::open`] in this
     /// process shares, so however many segments it opens, the cache keeps at most that many decoded bytes for them.

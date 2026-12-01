@@ -160,7 +160,7 @@ impl Db {
     /// Opens the database at the filesystem path `path` as `options` say, and starts its maintenance thread when it
     /// is read-write.
     pub(crate) fn open_at(path: PathBuf, options: &OpenOptions) -> Result<Self> {
-        let block_cache = options.new_block_cache();
+        let block_cache = options.new_block_cache(container_len_of(&path));
         let mode = if options.read_only {
             open_read_only(&path, options, &block_cache)?
         } else {
@@ -319,7 +319,7 @@ impl Db {
     /// # let dir = tempfile::tempdir()?;
     /// let db = persia::Db::open(dir.path().join("app.persia"))?;
     /// let stats = db.block_cache_stats()?;
-    /// assert_eq!((stats.capacity, stats.hits, stats.bytes), (8 << 20, 0, 0)); // nothing read yet
+    /// assert_eq!((stats.capacity, stats.hits, stats.bytes), (64 << 20, 0, 0)); // nothing read yet
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     ///
@@ -400,7 +400,8 @@ pub struct BlockCacheStats {
     pub entries: u64,
     /// Decoded bytes cached now: at most `capacity`.
     pub bytes: u64,
-    /// The most decoded bytes the cache keeps: the size of the open ([`OpenOptions::block_cache_bytes`]).
+    /// The most decoded bytes the cache keeps: the size of the open ([`OpenOptions::block_cache_bytes`], or its
+    /// default from the container's length).
     pub capacity: u64,
 }
 impl Drop for Db {
@@ -734,6 +735,13 @@ fn opening(path: &Path, error: DocumentsError) -> Error {
     Error::wrap(error).context(format_args!("opening {}", path.display()))
 }
 
+/// The container file's length at `path`, which sizes the default block cache (SPEC §10.6: half of it, at least
+/// 64 MiB): a `metadata` call, no read of the file. A file not there yet (a create) or not readable counts 0, so
+/// the cache gets the floor, and the open itself reports what is wrong with the path.
+fn container_len_of(path: &Path) -> u64 {
+    std::fs::metadata(path).map_or(0, |m| m.len())
+}
+
 fn open_read_only(path: &Path, options: &OpenOptions, cache: &Arc<BlockCache>) -> Result<Mode> {
     check_parents(path)?;
     if !exists(path)? {
@@ -957,5 +965,33 @@ mod tests {
         .unwrap_err();
         assert_eq!(io.code(), ErrorCode::Io);
         assert!(std::error::Error::source(&io).is_some());
+    }
+}
+
+#[cfg(test)]
+mod container_len_tests {
+    use super::*;
+
+    /// SPEC §10.6 (ROADMAP 15.2.4 as revised by 15.2.25): the open sizes the default cache by the file's length,
+    /// read with `metadata`: a sparse file of 300 MiB reads as 300 MiB (nothing is read), a missing path as 0.
+    #[test]
+    fn the_container_length_is_the_files_metadata_length_or_zero() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("big.persia");
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(300 << 20).unwrap();
+        drop(file);
+        assert_eq!(container_len_of(&path), 300 << 20);
+        assert_eq!(
+            OpenOptions::new()
+                .new_block_cache(container_len_of(&path))
+                .capacity(),
+            150 << 20
+        );
+        assert_eq!(container_len_of(&dir.path().join("missing.persia")), 0);
+        assert_eq!(
+            container_len_of(dir.path()),
+            std::fs::metadata(dir.path()).unwrap().len()
+        );
     }
 }

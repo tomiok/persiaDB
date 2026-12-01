@@ -321,7 +321,7 @@ impl ReadOnlyOptions {
     }
 }
 
-/// A database's own block cache (SPEC §10.6): 8 MiB.
+/// A database's own block cache (SPEC §10.6): 64 MiB.
 fn new_cache() -> Arc<BlockCache> {
     Arc::new(BlockCache::default())
 }

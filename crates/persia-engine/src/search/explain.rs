@@ -519,10 +519,15 @@ impl<'a, V: SearchView> Explainer<'a, V> {
                 .collect()
         };
         Ok(match node {
-            Node::Word { terms, scorer, .. } => Self::Word {
+            Node::Word {
+                terms,
+                known,
+                scorer,
+                ..
+            } => Self::Word {
                 terms,
                 scorer,
-                matcher: word_matcher(terms, scorer, view, Pruning::Exhaustive)?,
+                matcher: word_matcher(terms, known, scorer, view, Pruning::Exhaustive)?,
             },
             Node::Phrase {
                 field,

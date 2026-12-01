@@ -19,7 +19,7 @@ use persia_engine::schema::{
     CollectionSchema, FieldId, FieldKind, KeywordOptions, SchemaBuilder, TextOptions,
 };
 use persia_engine::segment::{
-    Segment, SegmentBuilder, SegmentMeta, SegmentWriter, TermInfo, WriteOptions,
+    BlockCache, Segment, SegmentBuilder, SegmentMeta, SegmentWriter, TermInfo, WriteOptions,
 };
 use persia_engine::view::{PostingsIterator, SearchView};
 use persia_format::ByteSource;
@@ -320,6 +320,63 @@ fn bench_records_over_many_blocks(c: &mut Criterion) {
     group.finish();
 }
 
+/// Documents of the record-read benchmark: enough that the `DocStore` spans hundreds of 16 KiB blocks and the
+/// `IdList` dozens, as the 200k tier's segments do in proportion.
+const RECORD_DOCS: u32 = 50_000;
+
+/// A hit's record reads at three cache sizes (ROADMAP 15.2.26): its id (`id_of`, the `IdList` record array of
+/// SPEC §5.3.6) against its row (`document`, the `DocStore`), 1 000 documents spread over the segment. With no
+/// cache a record read decodes its two ends' block twice and its bytes' block once; with a cache of one block the
+/// ends' block is decoded once (the second end hits) and the bytes' block evicts it; with a cache holding every
+/// block nothing is decoded. The differences between the three columns are the cost of one ends' block decode
+/// and of one bytes' block decode, per section.
+fn bench_record_reads(c: &mut Criterion) {
+    let schema = SchemaBuilder::new("records")
+        .field("body", FieldKind::Text(TextOptions::default()))
+        .build()
+        .unwrap();
+    let body = schema.field("body").unwrap().id();
+    let registry = AnalyzerRegistry::builtin();
+    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    // Ids like the MS MARCO corpus's (7 digits, not in order), rows of about 60 words.
+    let docs: Vec<Document> = (0..RECORD_DOCS)
+        .map(|i| {
+            let id = 1_000_000 + (u64::from(i).wrapping_mul(7_919) % 9_000_000);
+            let text: Vec<String> = (0..60).map(|_| rng.word()).collect();
+            Document::new(id.to_string()).with(body, Value::String(text.join(" ")))
+        })
+        .collect();
+    let built = build(&schema, &registry, &docs);
+    let bytes = SegmentWriter::new(&built, META).finish().unwrap();
+    let source = ByteSource::new(bytes.into());
+    let step = usize::try_from(RECORD_DOCS / 1_000).unwrap();
+
+    let mut group = c.benchmark_group("segment_record_reads");
+    group.throughput(Throughput::Elements(1_000));
+    for (cache, capacity) in [("no_cache", 0), ("one_block", 20 << 10), ("all", 64 << 20)] {
+        let seg = Segment::open_with_cache(
+            source.clone(),
+            &schema,
+            std::sync::Arc::new(BlockCache::new(capacity)),
+        )
+        .unwrap();
+        group.bench_function(format!("id_of/{cache}"), |b| {
+            b.iter(|| {
+                for d in (0..RECORD_DOCS).step_by(step) {
+                    black_box(seg.id_of(d).unwrap());
+                }
+            });
+        });
+        group.bench_function(format!("document/{cache}"), |b| {
+            b.iter(|| {
+                for d in (0..RECORD_DOCS).step_by(step) {
+                    black_box(seg.document(d).unwrap());
+                }
+            });
+        });
+    }
+    group.finish();
+}
 /// Documents of the column benchmark: f64 keys span the whole key range, so FOR blocks are wide (64 bits) and many
 /// cross a framed block.
 const COLUMN_DOCS: u32 = 50_000;
@@ -558,6 +615,7 @@ criterion_group!(
     bench_norms,
     bench_open_large_dict,
     bench_records_over_many_blocks,
+    bench_record_reads,
     bench_columns,
     bench_memtable,
     bench_rejected_put

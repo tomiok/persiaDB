@@ -554,7 +554,8 @@ The intended surface (SPEC §8, §9.6, ROADMAP 10.1):
   the blob first, then commits the document.
 - A stable error type. Library code returns `Result`; corrupted bytes are an error, never a panic.
 - One block cache per `Db` (SPEC §10.6, ROADMAP 10.2.5): `OpenOptions::block_cache_bytes` sets its size in decoded
-  bytes. The default is 8 MiB, the engine's first value and not a measured one (ROADMAP 15.2.4). Every size opens:
+  bytes. Unset, it is half the database file's length at the open, at least 64 MiB, a measured rule (ROADMAP 15.2.4
+  as revised by 15.2.25, ADR-0070; the engine started at a fixed 8 MiB). Every size opens:
   0 keeps nothing, and a size above the data never evicts. Two `Db`s never share a cache. `Db::block_cache_stats`
   reads its hits and misses since the open, and the entries and bytes it holds now.
 

@@ -126,7 +126,7 @@ impl Segment {
     /// block table of every block-framed section, the CRC of the raw ones, and the shape of the FSTs and record
     /// arrays. Blocks are checked when they are decoded.
     ///
-    /// The segment reads its blocks through the process-wide [`BlockCache::shared`] (8 MiB for all the segments opened
+    /// The segment reads its blocks through the process-wide [`BlockCache::shared`] (64 MiB for all the segments opened
     /// this way, ROADMAP 5.3.15); [`Self::open_with_cache`] takes another, as a database does for every segment it
     /// opens ([`crate::db::DatabaseOptions::block_cache`]).
     ///
@@ -220,6 +220,12 @@ impl Segment {
     /// The segment's id (SPEC §5.1).
     pub fn segment_id(&self) -> u128 {
         self.footer.segment_id
+    }
+
+    /// This open segment's instance token: distinct for every [`Segment::open`] of this process, what its block
+    /// cache entries and the statistics' term infos (`stats::TermInfos`) are keyed by.
+    pub(crate) fn instance(&self) -> u64 {
+        self.instance
     }
 
     /// Number of documents; docids are `0..doc_count` (SPEC §5.4).

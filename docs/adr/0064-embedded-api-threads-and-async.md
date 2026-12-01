@@ -1,6 +1,7 @@
 # ADR-0064: Threads of the embedded API: one maintenance thread per read-write `Db`, a bounded `Drop`, and an async API we own
 
-- Status: proposed
+- Status: proposed; amended 2026-11-30 (ROADMAP 15.2.23: the search pool is the engine's own, four threads, not
+  rayon's global pool)
 - Date: 2026-11-23
 - Related: SPEC §8.1, §8.2, §8.4, §8.5, §14; ROADMAP 10.1.6, 10.1.11, 10.2.1–10.2.3, 10.2.6; ADR-0029, ADR-0032,
   ADR-0063; `docs/sdk/c-abi.md`
@@ -334,3 +335,36 @@ observes.
    two refreshes and a lookup racing it all complete.
 5. **When to revisit.** If a reader that refreshes on a timer (SPEC §11.4) shows lookups waiting on packs the writer
    appends to heavily, the fork-and-catch-up primitive of item 2 is the way, with its own ADR and a benchmark.
+
+## Amendment (2026-11-30): the search pool is the engine's own, of four threads (ROADMAP 15.2.23)
+
+The decision above counts the embedded stack's threads (one maintenance thread per read-write `Db`, joined at
+`close`; the async pool with the feature). One set was implicit: the views of a search under `Threads::Global`,
+the facade's only choice, ran on **rayon's global pool**, one thread per logical CPU, started by rayon on first use,
+never joined, and shared with whatever else the embedding runs on rayon (ADR-0032 noted the sharing for merges,
+which got a thread of their own). ROADMAP 15.2.23 measured that pool (`docs/perf/2026-11-30-pool.md`): a query has
+as many tasks as views (six on the harness's 200k index), so twelve workers woken per query found nothing to do
+most of the time, which cost 0.74 ms of CPU and 17 context switches per `term` query of 0.13 ms, and bought no
+latency over four threads (p99 0.42 ms with four against 0.45 with twelve; p50 0.10 against 0.13).
+
+1. **`Threads::Global` runs on a pool the engine owns**: `SHARED_POOL_THREADS` (4, or the machine's parallelism
+   when that is less) rayon threads named `persia-search-N`, built on first use (`LazyLock`), shared by every
+   search of the process that chooses it. Rayon's global pool is no longer used by the engine, and
+   `RAYON_NUM_THREADS` no longer sizes searches; a caller that wants another size builds a `SearchPool` and picks
+   `Threads::Pool`, as before.
+2. **Thread accounting.** Four process-wide threads, started lazily by the first dispatched search, not joined at
+   any `Db`'s `close` (they belong to the process, as rayon's did, and park on a futex when idle); the facade's
+   `close` promise (item 2 of the decision) is unchanged, since these threads hold no handle to a `Db`: a view's
+   task borrows the snapshot for the search's duration, and `close` waits for searches as it did. Should the
+   operating system refuse the threads, the pool is `Err` and every `Threads::Global` search runs on the calling
+   thread (no panic in a library on an OS failure).
+3. **The number is measured at concurrency 1 on a 6-core machine**; the server's load test (ROADMAP 15.1.3) is
+   where concurrency is read, and the constant is re-fitted there if it reads otherwise. The engine's
+   calling-thread threshold (SPEC §7.3, 15.2.10) and 15.2.22's view on the calling thread stand beside it.
+   What that leaves open, stated plainly (the review of PR #154): the default was fitted on a single client, one
+   search at a time, and it trades CPU per query for parallelism the process no longer has. Searches running
+   concurrently from several threads of the embedding share the four threads, where on rayon's pool each found
+   idle workers of its own, so under concurrent load the process's search throughput may be lower than before
+   this amendment. That is not a measured fact either way: the harness's `profile` has one client, and the size
+   is not raised to the CPU count on the strength of that guess. 15.1.3 measures it; SPEC §7.3 says the same, so
+   an embedding that runs many concurrent searches knows to build its own `SearchPool` meanwhile.

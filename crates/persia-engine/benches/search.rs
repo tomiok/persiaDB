@@ -624,7 +624,7 @@ fn collection_with(
 
 /// The fixed cost of a short search (ROADMAP 15.2.9): the harness's `term` (`w3`) and `and` (`w3 w40`) rows, top
 /// 10 and no document read, over the same documents in 13 segments (what persia's index had at the 200k tier), on
-/// the calling thread and on rayon's global pool, each as a request pays it with `relax: false` (`plain`: the
+/// the calling thread and on the engine's shared pool, each as a request pays it with `relax: false` (`plain`: the
 /// statistics, the plan and `search_with` per call), as the execution alone (`execute`: the plan built once), and
 /// through `search_relaxed` with the collection's cascade (`relaxed`: L0 has enough hits, so no later level is
 /// built) and with it disabled (`off`). `stage/*` are the parts a call is made of that do not run the views:
@@ -849,8 +849,8 @@ fn requests(c: &mut Criterion) {
     group.finish();
 }
 
-/// The same collection in 4 segments: 10 hits by score and by a column, the views on the calling thread and on rayon's
-/// global pool (ROADMAP 7.6.1).
+/// The same collection in 4 segments: 10 hits by score and by a column, the views on the calling thread and on the engine's
+/// shared pool (ROADMAP 7.6.1).
 fn parallel(c: &mut Criterion) {
     let (db, [body, price, ..]) = collection(4, false);
     let snapshot = db.snapshot();

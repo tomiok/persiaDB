@@ -127,7 +127,7 @@ fn read(snapshot: &Snapshot, ids: &[&str]) {
 fn a_database_has_a_cache_of_its_own_by_default() {
     // The default names no cache: each open makes its own.
     assert!(DatabaseOptions::default().block_cache.is_none());
-    assert_eq!(BlockCache::DEFAULT_CAPACITY, 8 << 20);
+    assert_eq!(BlockCache::DEFAULT_CAPACITY, 64 << 20);
 
     // Two options values built alike (`DatabaseOptions` is not `Clone`: its `SegmentIds` must not repeat) give each
     // database a cache of its own; so does a reopen below.

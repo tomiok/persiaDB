@@ -99,7 +99,7 @@ With the cargo feature `async`, `AsyncDb` and `AsyncCollection` offer the same c
 
 A `Db` keeps the blocks it has decoded from its segments in a cache, so a later read of one does not decompress and check it again (SPEC §10.6). `OpenOptions::block_cache_bytes` sets the size of that cache in decoded bytes, and `Db::block_cache_stats` reads how it is used.
 
-- **Size.** The default is 8 MiB. That is the value the engine started with, not a measured one: a default from measurements is ROADMAP 15.2.4. Every size opens, and the open reserves nothing. `0` keeps nothing, so every read decodes its block again and returns the same results. A size larger than what the database decodes to never evicts.
+- **Size.** Unset, the size is half the database file's length at the open, at least 64 MiB: a measured rule (ROADMAP 15.2.4 as revised by 15.2.25, ADR-0070). On the comparison harness's 200k-document and 500k-document indexes that holds everything a warm `term` or `and` query decodes, with every projection; the engine started at a fixed 8 MiB, which was not measured, and a fixed 64 MiB held the larger index's rows only without the stored fields. The length is read once, at the open: a `Db` that grows afterwards keeps its size until it is opened again, and a file the open creates starts at 64 MiB. The cost is memory in proportion to the index, at most that many decoded bytes per `Db` once the cache is full, and nothing at the open; a process with many `Db`s, or little memory beside a large index, sets a size, which is taken as it is. Every size opens, and the open reserves nothing. `0` keeps nothing, so every read decodes its block again and returns the same results. A size larger than what the database decodes to never evicts.
 - **One cache per `Db`.** Two `Db`s of one process never share a cache, also when they open the same file: each has the size its own open asked for, and their sizes add up. A read-only `Db` uses its cache at the open and at every `Db::refresh`.
 - **Counters.** `BlockCacheStats` holds `hits` and `misses`, which count from the open and are never reset, and `entries`, `bytes`, and `capacity`: what the cache holds now, and its size. A refresh keeps the cache and its counters. Today it also opens every segment again, even when nothing changed, so the blocks cached before it are decoded again when they are next read. That is how the refresh is built now, not something to rely on. ROADMAP 6.6.13 plans a refresh that keeps the unchanged segments and their cached blocks whenever it does not have to load the whole database again. It would still open every segment again after a commit that flushed writes the reader had already read from the log. A `Db` opened again starts from an empty cache.
 
@@ -121,9 +121,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(stats.misses > 0 && stats.hits > 0 && stats.bytes <= stats.capacity);
     println!("{} of {} reads were hits", stats.hits, stats.hits + stats.misses);
 
-    // Another `Db` of the same file has a cache of its own, of the size its own open asked for.
+    // Another `Db` of the same file has a cache of its own, of the size its own open asked for: unset, half
+    // the file's length at the open, at least 64 MiB (this small file gets the floor).
     let reader = OpenOptions::new().read_only(true).open(&path)?;
-    assert_eq!(reader.block_cache_stats()?.capacity, 8 << 20);
+    assert_eq!(reader.block_cache_stats()?.capacity, 64 << 20);
     reader.close()?;
     db.close()?;
     let reopened = Db::open(&path)?; // opened again: an empty cache, and its own counters
@@ -135,7 +136,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Configuration
 
-Embedded mode has no authentication and no config file. Knobs are `OpenOptions` builders with defaults (SPEC §14): a 64 MiB memtable with a 10 second idle flush, a 60 second commit interval, `Fsync` durability, one merge thread, and an 8 MiB block cache (see [Block cache](#block-cache)). Blob options are per call (`PutBlobOptions`), and relaxation settings are per collection (the schema's `relaxation`) or per request (`SearchRequest::relax`).
+Embedded mode has no authentication and no config file. Knobs are `OpenOptions` builders with defaults (SPEC §14): a 64 MiB memtable with a 10 second idle flush, a 60 second commit interval, `Fsync` durability, one merge thread, and a block cache of half the file's length, at least 64 MiB (see [Block cache](#block-cache)). Blob options are per call (`PutBlobOptions`), and relaxation settings are per collection (the schema's `relaxation`) or per request (`SearchRequest::relax`).
 
 ## Command line
 

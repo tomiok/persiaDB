@@ -33,7 +33,7 @@ pub type DetachedSlot = Arc<Mutex<Option<JoinHandle<()>>>>;
 /// | [`commit_interval`](Self::commit_interval) | 60 s | `commit_interval` |
 /// | [`merge_threads`](Self::merge_threads) | 1 | `merge_threads` |
 /// | [`durability`](Self::durability) | [`Durability::Fsync`] | `fsync_policy` |
-/// | [`block_cache_bytes`](Self::block_cache_bytes) | 8 MiB | (SPEC §10.6) |
+/// | [`block_cache_bytes`](Self::block_cache_bytes) | half the container's length at the open, at least 64 MiB | (SPEC §10.6) |
 /// | [`mapped_reads`](Self::mapped_reads) | on a local disk, not on Windows | (SPEC §4.7) |
 /// | `async_threads` (feature `async`) | `min(4, cores)` | (ADR-0064) |
 ///
@@ -67,8 +67,9 @@ pub struct OpenOptions {
     commit_interval: Duration,
     merge_threads: usize,
     pub(crate) durability: Durability,
-    /// The size of the `Db`'s block cache, in decoded bytes.
-    block_cache_bytes: u64,
+    /// The size of the `Db`'s block cache, in decoded bytes, when set; `None` is the default rule
+    /// ([`default_block_cache_bytes`]: half the container's length at the open, at least 64 MiB).
+    block_cache_bytes: Option<u64>,
     /// Whether a read-only open maps its container; the engine's default when `None`.
     mapped_reads: Option<bool>,
     /// Where the database reads the time; the system's clocks when `None`.
@@ -116,7 +117,7 @@ impl OpenOptions {
             commit_interval: CommitPolicy::DEFAULT_INTERVAL,
             merge_threads: MergeOptions::DEFAULT_THREADS,
             durability: Durability::Fsync,
-            block_cache_bytes: BlockCache::DEFAULT_CAPACITY,
+            block_cache_bytes: None,
             mapped_reads: None,
             clock: None,
             hold_maintenance: false,
@@ -258,8 +259,16 @@ impl OpenOptions {
     /// evicts the other's blocks, each has the size its own open asked for, and their sizes add up. One cache
     /// shared by several `Db`s is not part of this API (ADR-0063, amended).
     ///
-    /// 8 MiB by default. That is the value the engine started with, not a measured one: ROADMAP 15.2.4 is to
-    /// measure a default, which may then change.
+    /// Unset, the size is **half the container's length at the open, at least 64 MiB** (measured, ROADMAP 15.2.4 as
+    /// revised by 15.2.25, ADR-0070 amended): on the comparison harness's 200k-document (82 MB) and 500k-document
+    /// (193 MB) indexes that holds the decoded working set of a warm `term` or `and` row with every projection
+    /// (`docs/perf/2026-11-30-cache-sweep.md` §5, §7). The length is read once, at the open: a `Db` that grows
+    /// afterwards keeps that size until it is opened again, and a file created by the open starts at 64 MiB. The
+    /// cost is memory, in proportion to the index: at most that many decoded bytes per `Db` once the cache is full,
+    /// nothing at the open, and nothing reserved. A process that holds many `Db`s, or one on a large index with
+    /// little memory, sets a size here instead; a set size is taken as it is, whatever the file's length. The rule
+    /// has no ceiling and was measured on those two indexes only: a container of several GB opens with a cache of
+    /// half its length (ROADMAP 15.2.28 measures that case and decides whether the rule gets a cap).
     ///
     /// Every size is accepted, and nothing is reserved for it at the open (the cache grows as blocks are read):
     /// - 0 keeps nothing, so every read decodes and checks its block again. Reads return the same results.
@@ -287,7 +296,7 @@ impl OpenOptions {
     /// ```
     #[must_use]
     pub fn block_cache_bytes(mut self, bytes: u64) -> Self {
-        self.block_cache_bytes = bytes;
+        self.block_cache_bytes = Some(bytes);
         self
     }
 
@@ -532,10 +541,25 @@ impl OpenOptions {
         }
     }
 
-    /// A new block cache of the size these options say, for one `Db` (SPEC §10.6).
-    pub(crate) fn new_block_cache(&self) -> Arc<BlockCache> {
-        Arc::new(BlockCache::new(self.block_cache_bytes))
+    /// A new block cache for one `Db` (SPEC §10.6): of the size set, or of the default for a container of
+    /// `container_len` bytes ([`default_block_cache_bytes`]).
+    pub(crate) fn new_block_cache(&self, container_len: u64) -> Arc<BlockCache> {
+        let bytes = self
+            .block_cache_bytes
+            .unwrap_or_else(|| default_block_cache_bytes(container_len));
+        Arc::new(BlockCache::new(bytes))
     }
+}
+
+/// The default size of a `Db`'s block cache for a container of `container_len` bytes (SPEC §10.6, ROADMAP 15.2.4
+/// as revised by 15.2.25, ADR-0070 amended): half the container's length, at least [`BlockCache::DEFAULT_CAPACITY`]
+/// (64 MiB). Measured on the comparison harness's 200k and 500k indexes (`docs/perf/2026-11-30-cache-sweep.md` §5,
+/// §7): the decoded working set of a warm `term` or `and` row is under 0.36 of the file with `projection: "none"`
+/// and under 0.57 with `all`, the default projection, at both tiers, so half the file holds either with a margin;
+/// 64 MiB is where the 200k index's eligible run was taken, and the floor keeps a small database from a cache
+/// smaller than what its queries decode.
+pub(crate) fn default_block_cache_bytes(container_len: u64) -> u64 {
+    (container_len / 2).max(BlockCache::DEFAULT_CAPACITY)
 }
 
 #[cfg(test)]
@@ -592,16 +616,16 @@ mod tests {
         assert!(system.clock.unix_micros() > 1_000_000_000_000_000);
     }
 
-    /// SPEC §10.6: the size is the capacity of the cache each open makes for its `Db`, 8 MiB unless set, and every
+    /// SPEC §10.6: the size is the capacity of the cache each open makes for its `Db`, 64 MiB unless set, and every
     /// size is valid: 0 and `u64::MAX` pass the open's checks and reach the engine as they are.
     #[test]
     fn the_block_cache_size_reaches_the_engine_and_every_size_is_valid() {
-        assert_eq!(OpenOptions::new().new_block_cache().capacity(), 8 << 20);
-        assert_eq!(BlockCache::DEFAULT_CAPACITY, 8 << 20);
+        assert_eq!(OpenOptions::new().new_block_cache(0).capacity(), 64 << 20);
+        assert_eq!(BlockCache::DEFAULT_CAPACITY, 64 << 20);
         for bytes in [0, 1, 64 << 10, u64::MAX] {
             let options = OpenOptions::new().block_cache_bytes(bytes);
             assert!(options.validate().is_ok(), "{bytes}");
-            let cache = options.new_block_cache();
+            let cache = options.new_block_cache(0);
             assert_eq!(cache.capacity(), bytes);
             // The engine is given that cache, not left to make its own.
             let engine = options.database_options(&cache);
@@ -611,8 +635,37 @@ mod tests {
                     .is_some_and(|given| Arc::ptr_eq(&given, &cache))
             );
             // One per open, and never the process-wide one.
-            assert!(!Arc::ptr_eq(&cache, &options.new_block_cache()));
+            assert!(!Arc::ptr_eq(&cache, &options.new_block_cache(0)));
             assert!(!Arc::ptr_eq(&cache, &BlockCache::shared()));
+        }
+    }
+}
+
+#[cfg(test)]
+mod block_cache_rule_tests {
+    use super::*;
+
+    /// SPEC §10.6 (ROADMAP 15.2.4 as revised by 15.2.25): unset, the size is half the container's length, at least
+    /// 64 MiB; a set size is taken as it is, whatever the length.
+    #[test]
+    fn the_default_block_cache_size_is_half_the_container_at_least_64_mib() {
+        assert_eq!(default_block_cache_bytes(0), 64 << 20);
+        assert_eq!(default_block_cache_bytes(81_739_400), 64 << 20); // the 200k index
+        assert_eq!(default_block_cache_bytes((128 << 20) - 1), 64 << 20);
+        assert_eq!(default_block_cache_bytes(128 << 20), 64 << 20);
+        assert_eq!(default_block_cache_bytes((128 << 20) + 2), (64 << 20) + 1);
+        assert_eq!(default_block_cache_bytes(193_332_888), 96_666_444); // the 500k index
+        assert_eq!(default_block_cache_bytes(1 << 40), 1 << 39);
+        assert_eq!(default_block_cache_bytes(u64::MAX), u64::MAX / 2);
+        for len in [0, 193_332_888, u64::MAX] {
+            assert_eq!(
+                OpenOptions::new().new_block_cache(len).capacity(),
+                default_block_cache_bytes(len)
+            );
+            for bytes in [0, 1 << 20, 64 << 20, u64::MAX] {
+                let set = OpenOptions::new().block_cache_bytes(bytes);
+                assert_eq!(set.new_block_cache(len).capacity(), bytes, "{len} {bytes}");
+            }
         }
     }
 }
