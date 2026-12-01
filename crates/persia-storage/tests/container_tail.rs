@@ -9,9 +9,10 @@
 //! 4. Without a path (`open_on`) nothing can be quarantined: anything but zeros and stale frames fails the open.
 //! 5. A crash at any step of a quarantining open never loses the tail: either the container is unchanged, or it is
 //!    truncated and a quarantine file holding the whole tail is durable.
-//! 6. A `Segment`, `TombstoneSidecar` or `Manifest` frame after the stop is a cut commit's and never acknowledged, whatever
-//!    its `frame_seq` (ROADMAP 15.2.27): it is skipped like a stale frame, so the tail is truncated (quarantined
-//!    first only if other non-zero bytes are there), while a WAL frame behind it at or above the expected
+//! 6. A `Segment`, `TombstoneSidecar` or `Manifest` frame after the stop is a cut commit's and not itself
+//!    acknowledged, whatever its `frame_seq` (ROADMAP 15.2.27): it does not refuse the open, but it is garbage as in
+//!    2 (its payload may hold the only copy of a damaged WAL frame's records), so the tail is quarantined, then
+//!    truncated, and without a path the open fails as in 4; a WAL frame behind it at or above the expected
 //!    `frame_seq` still makes the open refuse as in 3.
 
 #![allow(
@@ -269,12 +270,12 @@ fn with_cut_commit(kinds: &[FrameKind]) -> (SimFs, Vec<u64>) {
 }
 
 /// Invariant 6 (ROADMAP 15.2.27): a `Segment`, `TombstoneSidecar` or `Manifest` frame after the stop belongs to a commit
-/// whose superblock slot was never written, so it holds no acknowledged write whatever its `frame_seq`, and the
-/// default `Repair::Safe` open treats the tail as any other torn append: truncated, after a quarantine copy only if
-/// other non-zero bytes are there. The state is what a crash leaves when a commit's step 1 appends two frames, its
+/// whose superblock slot was never written, so it is not itself acknowledged whatever its `frame_seq`: the default
+/// `Repair::Safe` open does not refuse, and copies the tail aside before truncating it, since the frame's payload may
+/// hold the only copy of acknowledged records; without a path it still fails. The state is what a crash leaves when a commit's step 1 appends two frames, its
 /// sync fails, and the write-back reorders them.
 #[test]
-fn a_cut_commits_frames_behind_a_torn_one_are_discarded_like_a_torn_tail() {
+fn a_cut_commits_frames_behind_a_torn_one_are_quarantined_then_truncated() {
     for kinds in [
         &[FrameKind::Segment, FrameKind::TombstoneSidecar][..],
         &[FrameKind::Segment, FrameKind::Manifest],
@@ -285,9 +286,8 @@ fn a_cut_commits_frames_behind_a_torn_one_are_discarded_like_a_torn_tail() {
         ],
         &[FrameKind::TombstoneSidecar, FrameKind::Segment],
     ] {
-        // Two shapes: the first frame lost its first sector (its other bytes are garbage, so the tail is copied
-        // aside first), or the whole frame never reached the disk (zeros: truncated without a copy, as a torn tail
-        // is, since nothing in the tail can be acknowledged and the WAL still holds what the cut flush wrote).
+        // Two shapes: the first frame lost its first sector, or the whole frame never reached the disk (zeros at
+        // the stop, which could as well be a damaged synced WAL frame the later frames' payload covers).
         for whole in [false, true] {
             let ctx = format!("{kinds:?}, whole first frame lost: {whole}");
             let (fs, offsets) = with_cut_commit(kinds);
@@ -305,7 +305,20 @@ fn a_cut_commits_frames_behind_a_torn_one_are_discarded_like_a_torn_tail() {
                 matches!(ro.recovery().scan_end, ScanEnd::Corrupt { offset, .. } if offset == a),
                 "{ctx}"
             );
+            assert!(!ro.recovery().stale_tail, "{ctx}: not a stale tail");
             drop(ro);
+
+            let file = SimFile::from_bytes(before.clone());
+            let err = Container::open_on(file.clone(), Mode::ReadWrite).unwrap_err();
+            assert!(
+                matches!(err, Error::CorruptTail { offset, acknowledged: None, .. } if offset == a),
+                "{ctx}: without a path: {err}"
+            );
+            assert_eq!(
+                file.bytes(),
+                before,
+                "{ctx}: without a path nothing changed"
+            );
 
             let c = Container::open_in(vfs(&fs), DB, Mode::ReadWrite)
                 .unwrap_or_else(|e| panic!("{ctx}: the read-write open refused: {e}"));
@@ -315,14 +328,10 @@ fn a_cut_commits_frames_behind_a_torn_one_are_discarded_like_a_torn_tail() {
                 Some(before.len() as u64),
                 "{ctx}"
             );
-            if whole {
-                assert_eq!(c.recovery().quarantined, None, "{ctx}");
-                assert!(c.recovery().stale_tail, "{ctx}");
-                assert_eq!(quarantine_files(&fs), [], "{ctx}");
-            } else {
-                let q = c.recovery().quarantined.clone().unwrap();
-                assert_eq!(fs.read(&q).unwrap(), &before[a as usize..], "{ctx}");
-            }
+            assert!(!c.recovery().stale_tail, "{ctx}");
+            let q = c.recovery().quarantined.clone().unwrap();
+            assert_eq!(fs.read(&q).unwrap(), &before[a as usize..], "{ctx}");
+            assert_eq!(quarantine_files(&fs).len(), 1, "{ctx}");
             drop(c);
             let after = fs.crash(CrashLoss::All);
             assert_eq!(

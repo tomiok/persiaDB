@@ -1015,9 +1015,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `persia-storage`: a read-write open no longer refuses a container whose last commit was cut at its first sync
   with one of its frames torn and a later one whole (ROADMAP 15.2.27, ADR-0014 amended, SPEC §4.4 and §4.5): a
   Segment, TombstoneSidecar or Manifest frame after the stop belongs to a commit whose superblock slot was never
-  written, so it holds no acknowledged write whatever its `frame_seq`, and the tail is truncated like a torn tail
-  (after a quarantine copy when other non-zero bytes are there) instead of failing with `CorruptTail` until a
-  caller asks for `Repair::Quarantine`. A WAL frame behind such a frame, synced and so possibly acknowledged, still
+  written, so it is not itself an acknowledged write whatever its `frame_seq`, and the tail is copied to a
+  quarantine file and truncated instead of failing with `CorruptTail` until a caller asks for `Repair::Quarantine`
+  (the copy is kept because such a frame may hold the only copy of records a damaged WAL frame held). A WAL frame behind such a frame, synced and so possibly acknowledged, still
   refuses the open as before. Found by a crash test; the state is reachable by any commit that appends two or more
   frames and crashes with their pages written out of order.
 - `persia`: a create whose blob pack fails to open removes the new container while it still holds the writer lock

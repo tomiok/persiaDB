@@ -19,7 +19,7 @@
 //!    one's documents.
 //! 6. A flush commit cut at its step-1 sync whose later frame (a tombstone sidecar) survives the crash while its
 //!    segment is torn opens read-write without a repair being asked for, and keeps every acknowledged write (ROADMAP
-//!    15.2.27; the open has a path, so the torn bytes are quarantined, SPEC §4.4).
+//!    15.2.27; the open has a path, so the tail is quarantined, then truncated, SPEC §4.4).
 
 #![allow(
     clippy::unwrap_used,
@@ -763,10 +763,10 @@ fn frame_at(bytes: &[u8], offset: u64) -> Option<(FrameKind, u64)> {
 /// `docs/perf/2026-11-30-record-reads.md` §4): a flush commit's step 1 (SPEC §4.5) appends a `Segment` frame and a
 /// `TombstoneSidecar` frame, and its sync fails; a crash whose write-back reorders the two leaves the segment torn at
 /// `log_end` and the sidecar valid after it. Neither frame is acknowledged (the commit's slot was never written), so
-/// the read-write open treats the tail as torn, quarantines it (the open has a path) and keeps every acknowledged
-/// write: here the synced WAL chunks before the segment. Before the refinement the sidecar's `frame_seq`, at least
+/// the read-write open does not refuse: it quarantines the tail (the open has a path), truncates it and keeps every
+/// acknowledged write: here the synced WAL chunks before the segment. Before the refinement the sidecar's `frame_seq`, at least
 /// the expected one, made the open refuse (`CorruptTail { acknowledged: Some(sidecar) }`, ADR-0014 case 1). Every
-/// fault point of the commit and a seeded set of crashes are run; the state above must be reached at least once.
+/// fault point of the commit and a seeded set of crashes are run, the seeds widening until the state above is reached.
 #[test]
 fn a_flush_cut_at_its_first_sync_with_its_later_frame_surviving_opens_and_keeps_every_acknowledged_write()
  {
@@ -823,95 +823,98 @@ fn a_flush_cut_at_its_first_sync_with_its_later_frame_surviving_opens_and_keeps_
 
     let mut reached = 0;
     let mut checked = 0;
-    for point in 0..calls {
-        for seed in 0..16_u64 {
-            let copy = base.crash(CrashLoss::Nothing);
-            let container = Container::open_in(vfs_of(&copy), path, Mode::ReadWrite).unwrap();
-            let mut db = Database::open_container(container, options()).unwrap();
-            copy.set_fault(Some(SimFault::FailAt(copy.mutations() + point)));
-            assert!(db.commit().is_err(), "call {point}: the fault fired");
-            copy.set_fault(None);
-            drop(db);
-            let losses: &[CrashLoss] = if seed == 0 {
-                &[CrashLoss::Seeded(seed), CrashLoss::All]
-            } else {
-                &[CrashLoss::Seeded(seed)]
-            };
-            for &loss in losses {
-                let ctx = format!("call {point} of {calls}, {loss:?}");
-                let crashed = copy.crash(loss);
-                let bytes = crashed.read(path).unwrap();
-                let valid_sidecar = frame_at(&bytes, sidecar)
-                    .filter(|&(kind, _)| kind == FrameKind::TombstoneSidecar)
-                    .map(|(_, len)| sidecar..sidecar + len);
-                let torn_then_valid =
-                    frame_at(&bytes, segment).is_none() && valid_sidecar.is_some();
-                reached += usize::from(torn_then_valid);
-                // Whether the tail holds non-zero bytes outside the cut commit's valid frame: then it is copied
-                // aside before the truncation (SPEC §4.4), else truncated like a torn tail.
-                let garbage = bytes[usize::try_from(segment).unwrap()..]
-                    .iter()
-                    .zip(segment..)
-                    .any(|(&b, at)| {
-                        b != 0 && !valid_sidecar.as_ref().is_some_and(|r| r.contains(&at))
-                    });
-
-                let ro = Container::open_in(vfs_of(&crashed), path, Mode::ReadOnly)
-                    .unwrap_or_else(|e| panic!("{ctx}: read-only container: {e}"));
-                // A read-only open reads up to the corruption (SPEC §4.5.1); `verify` would report the tail.
-                let reader = ReadOnlyDatabase::open_container(ro, &AnalyzerRegistry::builtin())
-                    .unwrap_or_else(|e| panic!("{ctx}: read-only open: {e}"));
-                assert_eq!(observed(&reader.snapshot()), expected, "{ctx}: read-only");
-                drop(reader);
-
-                let container = Container::open_in(vfs_of(&crashed), path, Mode::ReadWrite)
-                    .unwrap_or_else(|e| panic!("{ctx}: the writer's open refused: {e}"));
-                if torn_then_valid {
-                    assert_eq!(
-                        container.end(),
-                        segment,
-                        "{ctx}: truncated at the torn segment"
-                    );
-                    assert_eq!(
-                        container.recovery().quarantined.is_some(),
-                        garbage,
-                        "{ctx}: copied aside only when the tail has garbage"
-                    );
-                    assert_eq!(container.recovery().stale_tail, !garbage, "{ctx}");
-                }
-                let mut db = Database::open_container(container, options())
-                    .unwrap_or_else(|e| panic!("{ctx}: the writer's open: {e}"));
-                assert_eq!(
-                    observed(&db.snapshot()),
-                    expected,
-                    "{ctx}: the writer's open"
-                );
-                db.commit().unwrap_or_else(|e| panic!("{ctx}: commit: {e}"));
+    // Whether the state is reached depends on the frames' sizes (a 16-byte change in the segment flipped it in
+    // `mark_only.rs`), so the seeds widen until it is, deterministically; `container_tail.rs` builds the state
+    // directly at the container level.
+    for seeds in [0..16_u64, 16..64, 64..256] {
+        if reached > 0 {
+            break;
+        }
+        for point in 0..calls {
+            for seed in seeds.clone() {
+                let copy = base.crash(CrashLoss::Nothing);
+                let container = Container::open_in(vfs_of(&copy), path, Mode::ReadWrite).unwrap();
+                let mut db = Database::open_container(container, options()).unwrap();
+                copy.set_fault(Some(SimFault::FailAt(copy.mutations() + point)));
+                assert!(db.commit().is_err(), "call {point}: the fault fired");
+                copy.set_fault(None);
                 drop(db);
-                let again = crashed.crash(CrashLoss::All);
-                let ro = Container::open_in(vfs_of(&again), path, Mode::ReadOnly)
-                    .unwrap_or_else(|e| panic!("{ctx}: read-only container after the repair: {e}"));
-                let reader = ReadOnlyDatabase::open_container(ro, &AnalyzerRegistry::builtin())
-                    .unwrap_or_else(|e| panic!("{ctx}: read-only open after the repair: {e}"));
-                reader
-                    .verify()
-                    .unwrap_or_else(|e| panic!("{ctx}: verify after the repair: {e}"));
-                assert_eq!(
-                    observed(&reader.snapshot()),
-                    expected,
-                    "{ctx}: read-only after the repair"
-                );
-                drop(reader);
-                let container = Container::open_in(vfs_of(&again), path, Mode::ReadWrite)
-                    .unwrap_or_else(|e| panic!("{ctx}: reopen: {e}"));
-                let db = Database::open_container(container, options())
-                    .unwrap_or_else(|e| panic!("{ctx}: reopen: {e}"));
-                assert_eq!(
-                    observed(&db.snapshot()),
-                    expected,
-                    "{ctx}: after commit and reopen"
-                );
-                checked += 1;
+                let losses: &[CrashLoss] = if seed == 0 {
+                    &[CrashLoss::Seeded(seed), CrashLoss::All]
+                } else {
+                    &[CrashLoss::Seeded(seed)]
+                };
+                for &loss in losses {
+                    let ctx = format!("call {point} of {calls}, {loss:?}");
+                    let crashed = copy.crash(loss);
+                    let bytes = crashed.read(path).unwrap();
+                    let valid_sidecar = frame_at(&bytes, sidecar)
+                        .filter(|&(kind, _)| kind == FrameKind::TombstoneSidecar)
+                        .map(|(_, len)| sidecar..sidecar + len);
+                    let torn_then_valid =
+                        frame_at(&bytes, segment).is_none() && valid_sidecar.is_some();
+                    reached += usize::from(torn_then_valid);
+
+                    let ro = Container::open_in(vfs_of(&crashed), path, Mode::ReadOnly)
+                        .unwrap_or_else(|e| panic!("{ctx}: read-only container: {e}"));
+                    // A read-only open reads up to the corruption (SPEC §4.5.1); `verify` would report the tail.
+                    let reader = ReadOnlyDatabase::open_container(ro, &AnalyzerRegistry::builtin())
+                        .unwrap_or_else(|e| panic!("{ctx}: read-only open: {e}"));
+                    assert_eq!(observed(&reader.snapshot()), expected, "{ctx}: read-only");
+                    drop(reader);
+
+                    let container = Container::open_in(vfs_of(&crashed), path, Mode::ReadWrite)
+                        .unwrap_or_else(|e| panic!("{ctx}: the writer's open refused: {e}"));
+                    if torn_then_valid {
+                        assert_eq!(
+                            container.end(),
+                            segment,
+                            "{ctx}: truncated at the torn segment"
+                        );
+                        // The sidecar's payload is non-zero and not acknowledged by itself, so the tail is copied
+                        // aside, never discarded (ADR-0014 amended).
+                        assert!(
+                            container.recovery().quarantined.is_some(),
+                            "{ctx}: the tail is copied aside"
+                        );
+                        assert!(!container.recovery().stale_tail, "{ctx}");
+                    }
+                    let mut db = Database::open_container(container, options())
+                        .unwrap_or_else(|e| panic!("{ctx}: the writer's open: {e}"));
+                    assert_eq!(
+                        observed(&db.snapshot()),
+                        expected,
+                        "{ctx}: the writer's open"
+                    );
+                    db.commit().unwrap_or_else(|e| panic!("{ctx}: commit: {e}"));
+                    drop(db);
+                    let again = crashed.crash(CrashLoss::All);
+                    let ro = Container::open_in(vfs_of(&again), path, Mode::ReadOnly)
+                        .unwrap_or_else(|e| {
+                            panic!("{ctx}: read-only container after the repair: {e}")
+                        });
+                    let reader = ReadOnlyDatabase::open_container(ro, &AnalyzerRegistry::builtin())
+                        .unwrap_or_else(|e| panic!("{ctx}: read-only open after the repair: {e}"));
+                    reader
+                        .verify()
+                        .unwrap_or_else(|e| panic!("{ctx}: verify after the repair: {e}"));
+                    assert_eq!(
+                        observed(&reader.snapshot()),
+                        expected,
+                        "{ctx}: read-only after the repair"
+                    );
+                    drop(reader);
+                    let container = Container::open_in(vfs_of(&again), path, Mode::ReadWrite)
+                        .unwrap_or_else(|e| panic!("{ctx}: reopen: {e}"));
+                    let db = Database::open_container(container, options())
+                        .unwrap_or_else(|e| panic!("{ctx}: reopen: {e}"));
+                    assert_eq!(
+                        observed(&db.snapshot()),
+                        expected,
+                        "{ctx}: after commit and reopen"
+                    );
+                    checked += 1;
+                }
             }
         }
     }

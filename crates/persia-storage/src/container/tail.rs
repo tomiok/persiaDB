@@ -6,10 +6,10 @@
 //! caller asks for [`Repair::Quarantine`]. One with a lower `frame_seq` can never be acknowledged data (ADR-0013): a
 //! leftover, e.g. a stale block exposed by a crash during a file extension. A `Segment`, `TombstoneSidecar` or `Manifest`
 //! frame cannot be either, whatever its `frame_seq` (ROADMAP 15.2.27): after `log_end` it belongs to a commit cut
-//! before its superblock slot (SPEC §4.5), so like a stale frame it decides nothing and the search goes on behind
-//! it. Zeros, stale frames and a cut commit's frames are truncated like a torn tail. Anything else (the remains of
-//! an append whose pages reached the disk out of order) is first copied to a quarantine file next to the container,
-//! then truncated.
+//! before its superblock slot (SPEC §4.5), so it does not refuse the open and the search goes on behind it, but its
+//! payload may hold the only copy of acknowledged records, so it is quarantined with the rest. Zeros and stale
+//! frames are truncated like a torn tail. Anything else (the remains of an append whose pages reached the disk out
+//! of order, a cut commit's frames) is first copied to a quarantine file next to the container, then truncated.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -40,10 +40,10 @@ pub enum Repair {
 /// What follows the stop of a corrupt scan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum TailContents {
-    /// Only zeros, frames whose `frame_seq` is below the expected one, and frames of a cut commit (a `Segment`,
-    /// `TombstoneSidecar` or `Manifest` frame, which only its commit's slot acknowledges).
+    /// Only zeros and frames whose `frame_seq` is below the expected one.
     Discardable,
-    /// Other non-zero bytes, but no valid frame that could continue the run.
+    /// Other non-zero bytes (a cut commit's `Segment`, `TombstoneSidecar` or `Manifest` frame included), but no valid
+    /// frame that could continue the run.
     Garbage,
     /// A valid frame at this offset whose `frame_seq` is at least the expected one and whose kind a sync alone
     /// acknowledges (not a `Segment`, `TombstoneSidecar` or `Manifest` frame, which only a completed commit does), or
@@ -89,7 +89,9 @@ pub(super) fn classify<F: ContainerFile>(
 /// belongs to a commit that did not complete and holds no acknowledged write, whatever its `frame_seq` (ROADMAP
 /// 15.2.27). A `WalChunk` frame is acknowledged by its sync alone (SPEC §8.2) and is the frame ADR-0014's rule is
 /// for; a `Padding`, blob or unknown kind no writer of a container appends today stays under that rule, since
-/// nothing here vouches for it.
+/// nothing here vouches for it. "Cut" holds under the writer lock: a read-only open beside a live writer may read a
+/// stale `log_end`, behind which such a frame may since have been committed; it only reads, and a garbage tail and one that
+/// may hold acknowledged writes both leave its `stale_tail` clear, so nothing it reports changes (SPEC §4.5.1).
 const fn only_a_commit_acknowledges(kind: FrameKind) -> bool {
     matches!(
         kind,
@@ -136,10 +138,11 @@ fn search(
                 }
                 Ok(frame) if only_a_commit_acknowledges(frame.kind()) => {
                     // A frame of a commit that was cut before its slot (SPEC §4.5): whatever its `frame_seq`, it
-                    // holds no acknowledged write, so like a stale frame it decides nothing and is skipped whole.
-                    // The frames behind it may (a WAL frame synced after it), so the search goes on; whether the
-                    // tail is quarantined is up to the other bytes, as the frame at the stop may be a damaged
-                    // synced one (ADR-0014).
+                    // is not itself an acknowledged write, so it does not refuse the open, and it is skipped whole
+                    // so that a WAL frame synced behind it is still found. Its payload may hold the only copy of
+                    // acknowledged records (a synced WAL frame at the stop, damaged, that a later flush covered),
+                    // so it is garbage: copied aside before the truncation, never discarded (ADR-0014).
+                    garbage = true;
                     at = at.saturating_add(frame.total_len());
                     continue;
                 }

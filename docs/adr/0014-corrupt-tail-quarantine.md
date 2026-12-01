@@ -24,7 +24,8 @@ On a scan that ends in corruption at `o`, a read-write open searches `o..end` fo
    (a newer writer's, which nothing may truncate, SPEC §4.4), may be an acknowledged write (a synced WAL frame behind a
    damaged one): the open fails with `CorruptTail`, naming that frame's offset, and changes nothing. A caller may ask
    for `Repair::Quarantine`, which treats it like case 3.
-2. Only zeros and stale frames (`frame_seq` below the expected one): truncated at `o` like a torn tail.
+2. Only zeros and stale frames (`frame_seq` below the expected one): truncated at `o` like a torn tail. (A cut
+   commit's frames are case 3, see the 2026-11-30 amendment.)
 3. Anything else: the bytes `o..end` are first copied to `<name>.quarantine.<o as 16 hex digits>.<nonce>.<n>` next to the
    container, the copy is synced and its directory synced; only then is the container truncated at `o` and synced.
    The open reports the copy's path (`Recovery::quarantined`).
@@ -71,19 +72,22 @@ sizes (a 16-byte change in the segment flipped it).
    `fdatasync` returns (SPEC §4.5, §8.2), so one behind a damaged frame may be an acknowledged write and the rule
    stands for it. A Segment, TombstoneSidecar or Manifest frame is acknowledged only by its commit's step 3; after
    `log_end` it belongs to a commit cut before that step, so it holds no acknowledged write whatever its
-   `frame_seq`, and the records the cut flush wrote are still in the WAL (a cut commit does not advance
-   `wal_start` past them). The search skips such a frame whole, as it skips a stale one, and goes on behind it:
-   a WalChunk frame there at or above the expected `frame_seq` still decides case 1.
-2. **What is left is classified as before.** Zeros, stale frames and cut commits' frames alone are case 2:
-   truncated at `o`, no copy (nothing in the tail can be acknowledged, and the frames are redundant with the WAL).
-   Other non-zero bytes beside them (the torn frame's remains) are case 3: copied aside, then truncated; the
-   damaged frame at `o` may still be a synced one, and the copy is the evidence for that case, as before. Without a
-   path, case 3 fails as before.
+   `frame_seq`, so it never decides case 1. The search skips such a frame whole and goes on behind it: a WalChunk
+   frame there at or above the expected `frame_seq` still decides case 1.
+2. **Such a frame is case 3, not case 2: copied aside, never discarded.** The frame is not itself acknowledged,
+   but its payload may be the only surviving copy of acknowledged records: a synced WAL frame at `o`, damaged to
+   zeros, whose records a later flush wrote into the segment behind it. The classifier cannot tell that from a
+   stop at the cut commit's own torn frame, so "the WAL still holds them" is not something it can rely on, and
+   the Consequences above (nothing that might be acknowledged is lost silently; the bytes removed are kept in a
+   file) apply. The tail is quarantined, then truncated; without a path (`open_on`) it still fails, as case 3
+   does. What changes is only that a `Repair::Safe` open with a path no longer refuses the state the crash test
+   found; the embedded API always opens with a path.
 3. **Padding, blob and unknown kinds stay under decision 1.** No writer of a container appends a Padding frame
    today, blob kinds belong to the pack, and an unknown kind is a newer writer's: nothing here vouches for them, so
    a valid one at or above the expected `frame_seq` keeps the open refusing. A false alarm, never a loss.
-4. **Tests**: `crates/persia-storage/tests/container_tail.rs` (invariant 6: both crash shapes for each kind order,
-   a WAL or Padding frame behind a cut commit's frame still kept) and `crates/persia-engine/tests/database_crash.rs`
+4. **Tests**: `crates/persia-storage/tests/container_tail.rs` (invariant 6: both crash shapes for each kind order
+   quarantined then truncated, and refused without a path; a WAL or Padding frame behind a cut commit's frame still
+   kept) and `crates/persia-engine/tests/database_crash.rs`
    (invariant 6: a flush cut at every mutating call of its commit on a simulated file system, the triaged state
    reached by seeded crashes, the writer's open succeeding and keeping every acknowledged write, shown to fail first
    with the sidecar named). SPEC §4.4 and §4.5 say the rule.
