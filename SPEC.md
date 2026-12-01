@@ -784,8 +784,8 @@ the corruption of the column at the hit's docid, never a value of the response.
 | `Columns` | 8 | keyword/i64/f64/datetime/bool field | block | doc values for filter/sort/facet | keyword = dictionary + ords; numerics = FOR; bool = roaring (§5.3.5) |
 | `DocStore` | 9 | segment | block | stored fields of documents (CBOR, §6.4.2) | record array, zstd blocks (§5.3.6) |
 | `IdMap` | 10 | segment | raw | external id → internal `docid` | FST (§5.3.6) |
-| `IdList` | 11 | segment | block | internal `docid` → external id | record array (§5.3.6) |
-| `BlobRefs` | 12 | segment | block | docid → blob_ref | record array (§5.3.6) |
+| `IdList` | 11 | segment | block | internal `docid` → external id | record array, uncompressed blocks (§5.3.6) |
+| `BlobRefs` | 12 | segment | block | docid → blob_ref | record array, uncompressed blocks (§5.3.6) |
 
 Deleted docids are **not** a segment section: segments are immutable, so deletions are stored in
 tombstone sidecars (SPEC §8.3).
@@ -898,7 +898,11 @@ back to back: record `d` spans `[end[d−1], end[d])` (`end[−1] = 0`). `DocSto
 `IdList` their ids (UTF-8 bytes) and `BlobRefs` their `BlobRef` encodings (§9.1), empty for a document without a blob;
 each has `doc_count` records, in docid order. A record may span blocks (§5.2). Ends that decrease, or a last end
 other than the stream length minus `8·n`, are corruption, and so is an empty `IdList` record or a non-empty `BlobRefs`
-record that is not exactly one `BlobRef` encoding. `IdMap` is an FST from each id to its
+record that is not exactly one `BlobRef` encoding. The codec is the writer's per block (§5.2), and a reader takes
+either: today's writer stores `DocStore` blocks with `Zstd` and `IdList` and `BlobRefs` blocks with `None` (ROADMAP
+15.2.26: ids in no order compress little, and a zstd decode of one cost a `projection: "none"` hit more than the row
+it replaced on a small block cache, `docs/perf/2026-11-30-record-reads.md`); segments written before kept `Zstd`
+there and read the same. `IdMap` is an FST from each id to its
 docid; no path of it is longer than the longest id (512 bytes, §6.4.1), and a segment holds an id at most once (the builder rejects a duplicate; the memtable keeps one version per id, and a flush tombstones the older segments' copies, §8.3).
 
 ### 5.4 Internal doc ids

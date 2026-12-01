@@ -21,11 +21,16 @@ pub(super) fn doc_store(
         SectionKind::DocStore,
         b.rows.ends.iter().copied(),
         &b.rows.bytes,
+        Compression::Zstd {
+            level: options.zstd_level,
+        },
         options,
     )
 }
 
-/// The `IdList` section: each document's id.
+/// The `IdList` section: each document's id. Its blocks are stored uncompressed (SPEC §5.2 lets the writer choose
+/// per block): ids in no order compress little, and a zstd decode of one costs a `projection: "none"` hit more than
+/// the row read it replaced on a small block cache (ROADMAP 15.2.26, `docs/perf/2026-11-30-record-reads.md`).
 pub(super) fn id_list(
     b: &SegmentBuilder,
     out: &mut Sections,
@@ -37,6 +42,7 @@ pub(super) fn id_list(
         SectionKind::IdList,
         ends.iter().copied(),
         bytes,
+        Compression::None,
         options,
     )
 }
@@ -57,7 +63,7 @@ pub(super) fn id_map(
 }
 
 /// The `BlobRefs` section, if any document has a blob: each document's `BlobRef` encoding (SPEC §9.1), empty for
-/// a document without one.
+/// a document without one. Uncompressed blocks, as the `IdList`'s and for the same reason (ROADMAP 15.2.26).
 pub(super) fn blob_refs(
     b: &SegmentBuilder,
     out: &mut Sections,
@@ -74,20 +80,26 @@ pub(super) fn blob_refs(
         }
         end
     });
-    record_array(out, SectionKind::BlobRefs, ends, &b.blob_bytes, options)
+    record_array(
+        out,
+        SectionKind::BlobRefs,
+        ends,
+        &b.blob_bytes,
+        Compression::None,
+        options,
+    )
 }
 
-/// A record array (SPEC §5.3.6): the end of each record, relative to the first, then the records; zstd blocks.
+/// A record array (SPEC §5.3.6): the end of each record, relative to the first, then the records, in blocks of
+/// `compression`.
 fn record_array(
     out: &mut Sections,
     kind: SectionKind,
     ends: impl Iterator<Item = usize>,
     bytes: &[u8],
+    compression: Compression,
     options: WriteOptions,
 ) -> Result<(), SegmentError> {
-    let compression = Compression::Zstd {
-        level: options.zstd_level,
-    };
     out.framed(kind, SEGMENT_FIELD, compression, options, |s| {
         let mut w = Writer::new();
         for end in ends {

@@ -569,6 +569,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   a database (`BlockCache::shared`) are the floor, 64 MiB. The rule has no ceiling and was measured on the harness's
   200k and 500k indexes only: a `Db` on a container far larger than those, beside little memory, sets a size
   (ROADMAP 15.2.28 measures the large-index case and decides whether the rule gets a cap).
+- New segments store their `IdList` and `BlobRefs` blocks uncompressed (ROADMAP 15.2.26, SPEC §5.3.6; the codec is
+  the writer's choice per block, SPEC §5.2): a `projection: "none"` search on a block cache much smaller than the
+  default, or none, no longer costs more than reading the rows did. The `DocStore` keeps zstd blocks. Segments
+  written before read as they did, and a merge rewrites them the new way. No format version change; a segment grows
+  by about the uncompressed size of its ids.
 - A hit with `projection: "none"` is read from its segment's `IdList` and `BlobRefs` records, not its `DocStore` row (SPEC §7.5.1, ROADMAP 15.2.20): the same ids, blob references, scores, sort values and cursors as before; a damaged row no longer fails such a search, and a damaged id or blob-reference record now does. With a block cache much smaller than the default, or none, such a search is slower than before this change: the id and blob-reference records then miss the cache as the row did, and each of their misses costs more (ROADMAP 15.2.26). The block cache's default size is unchanged.
 - A single-term search scores each decoded postings block in one pass over its docids, frequencies and norm bytes
   and offers the top-k heap every document of it (ROADMAP 15.2.19): a word over one field also scores without the
