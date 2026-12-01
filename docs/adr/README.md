@@ -49,7 +49,7 @@ SPEC.md says *what* the system does; ADRs say *why* it is that way and what was 
 | [0024](./0024-manifest-encoding-and-commit-diffs.md) | Manifest encoding and commits as diffs | proposed |
 | [0025](./0025-unicode-version-bumps-of-builtin-analyzers.md) | Unicode version bumps give changed built-in analyzers new versions; superseded ones keep working | proposed |
 | [0026](./0026-counting-allocator-in-tests.md) | A counting global allocator in allocation tests | proposed |
-| [0027](./0027-segment-footer-and-sections.md) | Segment footer, section kinds and section encodings | proposed |
+| [0027](./0027-segment-footer-and-sections.md) | Segment footer, section kinds and section encodings | proposed (amended 2026-12-01: `IdList` and `BlobRefs` blocks uncompressed, ROADMAP 15.2.26) |
 | [0028](./0028-wal-chunks-and-replay.md) | WAL chunks, durability levels and replay | proposed |
 | [0029](./0029-local-flush-commit-and-snapshots.md) | Local flush, commit and snapshot publication | proposed |
 | [0030](./0030-tombstone-sidecars.md) | Tombstone sidecars, and upserts and deletes through the commit | proposed |

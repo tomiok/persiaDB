@@ -131,9 +131,9 @@ fn codecs(f: &super::decode::Footer, kind: u16, field: u32) -> Vec<persia_format
 }
 
 /// ROADMAP 15.2.26 (SPEC §5.2, §5.3.6): today's writer stores every `IdList` and `BlobRefs` block uncompressed, so
-/// a `projection: "none"` hit reads its id without a zstd decode, and keeps the `DocStore`'s rows in zstd blocks (the writer falls back to `None` per block where zstd does
-/// not shrink one);
-/// the frozen `multiblock.pseg`, written before, has zstd `IdList` blocks and reads the same (`golden_multiblock_segment`).
+/// a `projection: "none"` hit reads its id without a zstd decode, and keeps the `DocStore`'s rows in zstd blocks
+/// (the writer falls back to `None` per block where zstd does not shrink one). The frozen `multiblock.pseg`, written
+/// before, has zstd `IdList` blocks where zstd shrank them and reads the same (`golden_multiblock_segment`).
 #[test]
 fn ids_and_blob_refs_are_stored_uncompressed_and_rows_in_zstd() {
     use persia_format::compress::Codec;

@@ -900,9 +900,9 @@ each has `doc_count` records, in docid order. A record may span blocks (§5.2). 
 other than the stream length minus `8·n`, are corruption, and so is an empty `IdList` record or a non-empty `BlobRefs`
 record that is not exactly one `BlobRef` encoding. The codec is the writer's per block (§5.2), and a reader takes
 either: today's writer stores `DocStore` blocks with `Zstd` and `IdList` and `BlobRefs` blocks with `None` (ROADMAP
-15.2.26: ids in no order compress little, and a zstd decode of one cost a `projection: "none"` hit more than the row
-it replaced on a small block cache, `docs/perf/2026-11-30-record-reads.md`); segments written before kept `Zstd`
-there and read the same. `IdMap` is an FST from each id to its
+15.2.26: a zstd decode of an ids block cost a `projection: "none"` hit more than the row read it replaced, on a
+small block cache, `docs/perf/2026-11-30-record-reads.md`); segments written before have `Zstd` there where zstd
+shrank a block, and read the same. `IdMap` is an FST from each id to its
 docid; no path of it is longer than the longest id (512 bytes, §6.4.1), and a segment holds an id at most once (the builder rejects a duplicate; the memtable keeps one version per id, and a flush tombstones the older segments' copies, §8.3).
 
 ### 5.4 Internal doc ids
@@ -4062,7 +4062,10 @@ Embedded only, with the cargo feature `async`: `async_threads`, the threads of a
   and written on request when missing (`PERSIA_WRITE_DATABASE_FIXTURES=1`; ROADMAP 6.3.8). `blob-ref.persia` holds a
   segment whose `BlobRef` has `user_meta`, and a WAL record after the last commit; `tombstones.persia` (ROADMAP 6.4.3)
   three segments, two versions of one tombstone sidecar, and a delete in the WAL. `emptied.persia` (ROADMAP 6.4.6): the same
-  commits, whose third removes the segment it empties instead of writing its second sidecar.
+  commits, whose third removes the segment it empties instead of writing its second sidecar. Since ROADMAP 15.2.26
+  (`IdList` and `BlobRefs` blocks uncompressed, §5.3.6) the byte-stable files of the first and last are
+  `blob-ref-raw-ids.persia` and `emptied-raw-ids.persia`; `blob-ref.persia` and `emptied.persia`, an older writer's,
+  are kept and only opened, as `tombstones.persia` is.
 - A format version is frozen once released (tagged). Until then its layout may be amended in place by an ADR
   (e.g. ADR-0008); every change after release bumps the version and updates fixtures. Until v1.0 there is no
   compatibility promise across released versions.
