@@ -113,3 +113,50 @@ fn golden_multiblock_segment() {
         "fixtures stay under 1 MiB (CLAUDE.md)"
     );
 }
+
+/// The codec of every block of section `(kind, field)` of the segment `f`.
+fn codecs(f: &super::decode::Footer, kind: u16, field: u32) -> Vec<persia_format::compress::Codec> {
+    let section = &f.sections[&(kind, field)];
+    let reader = persia_format::block::BlockReader::open(section, 0).unwrap();
+    (0..reader.block_count())
+        .map(|i| {
+            let start = usize::try_from(reader.block_range(i).unwrap().start).unwrap();
+            persia_format::block::BlockHeader::decode(&mut persia_format::Reader::new(
+                &section[start..],
+            ))
+            .unwrap()
+            .codec
+        })
+        .collect()
+}
+
+/// ROADMAP 15.2.26 (SPEC §5.2, §5.3.6): today's writer stores every `IdList` and `BlobRefs` block uncompressed, so
+/// a `projection: "none"` hit reads its id without a zstd decode, and keeps the `DocStore`'s rows in zstd blocks
+/// (the writer falls back to `None` per block where zstd does not shrink one). The frozen `multiblock.pseg`, written
+/// before, has zstd `IdList` blocks where zstd shrank them and reads the same (`golden_multiblock_segment`).
+#[test]
+fn ids_and_blob_refs_are_stored_uncompressed_and_rows_in_zstd() {
+    use persia_format::compress::Codec;
+    let schema = schema();
+    let docs = docs(&schema);
+    let f = super::decode::parse(&build(&schema, &docs, OPTIONS));
+    let field = super::decode::SEGMENT_FIELD;
+    for (kind, name) in [(11, "IdList"), (12, "BlobRefs")] {
+        let codecs = codecs(&f, kind, field);
+        assert!(codecs.len() > 1, "{name} spans blocks");
+        assert!(
+            codecs.iter().all(|&c| c == Codec::None),
+            "{name}: {codecs:?}"
+        );
+    }
+    let rows = codecs(&f, 9, field);
+    assert!(rows.contains(&Codec::Zstd), "DocStore: {rows:?}");
+
+    let stored = super::decode::parse(
+        &std::fs::read(fixture_path().with_file_name("multiblock.pseg")).unwrap(),
+    );
+    assert!(
+        codecs(&stored, 11, field).contains(&Codec::Zstd),
+        "the frozen fixture keeps its older writer's zstd ids (where zstd shrank a block)"
+    );
+}

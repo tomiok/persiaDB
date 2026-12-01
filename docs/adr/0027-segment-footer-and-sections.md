@@ -1,6 +1,6 @@
 # ADR-0027: Segment footer, section kinds and section encodings
 
-- Status: proposed (decision 12 added 2026-10-27, ROADMAP 5.4.5)
+- Status: proposed (decision 12 added 2026-10-27, ROADMAP 5.4.5; decision 10 amended 2026-12-01, ROADMAP 15.2.26)
 - Date: 2026-10-26
 - Related: SPEC §5.1, §5.2, §5.3 (§5.3.1–§5.3.6), §6.2.5, §15; ROADMAP 5.1, 5.2 (5.2.1–5.2.9)
 
@@ -55,7 +55,8 @@ statistics and section table of a 1024-field schema, and the TermInfo record had
      covers every cardinality in v1. The dictionary duplicates the `TermDict` keys, because an FST cannot map an
      ordinal back to its key cheaply.
 10. **Record arrays.** `DocStore`, `IdList` and `BlobRefs` all use one layout: `u64` ends, then the records, zstd
-    blocks. Rows may span blocks, as SPEC §5.2 already allows.
+    blocks (`IdList` and `BlobRefs` uncompressed since the 2026-12-01 amendment). Rows may span blocks, as SPEC §5.2
+    already allows.
 11. **Builder rules.** A segment has at least one document. Within one segment a duplicate id is rejected; upserts
     across segments are the write path's business (§8.3). A rejected document (invalid, duplicate, segment full, or an
     internal limit such as positions past `u32::MAX`) leaves the builder's contents exactly as they were: the
@@ -77,7 +78,8 @@ statistics and section table of a 1024-field schema, and the TermInfo record had
   A dependency update that changed either would fail that test instead of silently changing the format. The golden
   test compares decoded content (block streams, raw sections, footer fields), not compressed bytes, and writes the
   fixture at a pinned zstd level, so a zstd update does not break a frozen fixture.
-- About 24 bytes per document for the three record arrays' ends, before zstd. 56 bytes per term for TermInfo, before
+- About 24 bytes per document for the three record arrays' ends, before zstd (the `DocStore`'s; the `IdList`'s and
+  `BlobRefs`' are stored as is since the amendment). 56 bytes per term for TermInfo, before
   any compression; inlining tiny posting lists (pulsing) is left for later.
 - The keyword dictionary costs a second copy of the distinct values.
 - Readers (ROADMAP 5.3) must validate every rule SPEC §5.3 lists. The writer cannot violate them, and the
@@ -97,3 +99,17 @@ statistics and section table of a 1024-field schema, and the TermInfo record had
   self-checking the same way, whatever the payload, for 4 bytes.
 - **Variable-length (varint) TermInfo.** It is smaller, but needs an index to stay O(1). It is worth revisiting with
   pulsing.
+
+## Amendment (2026-12-01): `IdList` and `BlobRefs` blocks are stored uncompressed (ROADMAP 15.2.26)
+
+Decision 10 said the three record arrays are written in zstd blocks. The layout is unchanged, but the writer now
+stores the `IdList` and `BlobRefs` blocks with codec `None` and keeps zstd for the `DocStore`. A `projection:
+"none"` hit reads its id and blob reference from those two arrays (ROADMAP 15.2.20). On a block cache much smaller
+than the default, a zstd decode of an ids block cost that hit 7.5 µs more than the row read it replaced
+(`docs/perf/2026-11-30-record-reads.md` §1, §5). SPEC §5.2 already leaves the codec to the writer per block, and
+every reader takes either, so no format version, feature flag or reader change follows. Segments written before
+keep zstd blocks where zstd shrank them and read the same. A merge writes through the same writer, so merged
+segments get the new codec (SPEC §5.5's byte-identity with a flush still holds). The cost is the difference
+between the uncompressed and compressed sizes of the ids and blob references on disk: 2.7 % on the comparison
+harness's 200k index. The golden databases written before (whose `BlobRefs` blocks are zstd, which their tests
+assert) are kept and opened by tests, and new ones pin the new bytes (SPEC §15).

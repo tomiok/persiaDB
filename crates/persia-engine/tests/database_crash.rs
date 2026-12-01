@@ -17,6 +17,9 @@
 //! 5. The workload changes a schema and drops and recreates a collection while records are unflushed (ROADMAP
 //!    6.3.10): a fault in those commits keeps invariants 1 to 3, and the recreated collection never shows the dropped
 //!    one's documents.
+//! 6. A flush commit cut at its step-1 sync whose later frame (a tombstone sidecar) survives the crash while its
+//!    segment is torn opens read-write without a repair being asked for, and keeps every acknowledged write (ROADMAP
+//!    15.2.27; the open has a path, so the tail is quarantined, then truncated, SPEC §4.4).
 
 #![allow(
     clippy::unwrap_used,
@@ -745,4 +748,197 @@ fn a_crash_inside_create_collection_or_a_size_triggered_flush_keeps_every_acknow
     }
     assert_eq!(checked, total * 6);
     eprintln!("{quarantined} of {checked} crashes left a corrupt tail (quarantined)");
+}
+
+/// The kind and total length of the frame at `offset` of `bytes`, if a whole, valid one is there.
+fn frame_at(bytes: &[u8], offset: u64) -> Option<(FrameKind, u64)> {
+    let start = usize::try_from(offset).ok()?;
+    let rest = bytes.get(start..)?;
+    persia_format::frame::Frame::decode(&mut persia_format::Reader::with_base_offset(rest, offset))
+        .ok()
+        .map(|f| (f.kind(), f.total_len()))
+}
+
+/// Invariant 6 (ROADMAP 15.2.27; found by 15.2.26's run of `mark_only.rs`, triaged in
+/// `docs/perf/2026-11-30-record-reads.md` §4): a flush commit's step 1 (SPEC §4.5) appends a `Segment` frame and a
+/// `TombstoneSidecar` frame, and its sync fails; a crash whose write-back reorders the two leaves the segment torn at
+/// `log_end` and the sidecar valid after it. Neither frame is acknowledged (the commit's slot was never written), so
+/// the read-write open does not refuse: it quarantines the tail (the open has a path), truncates it and keeps every
+/// acknowledged write: here the synced WAL chunks before the segment. Before the refinement the sidecar's `frame_seq`, at least
+/// the expected one, made the open refuse (`CorruptTail { acknowledged: Some(sidecar) }`, ADR-0014 case 1). Every
+/// fault point of the commit and a seeded set of crashes are run, the seeds widening until the state above is reached.
+#[test]
+fn a_flush_cut_at_its_first_sync_with_its_later_frame_surviving_opens_and_keeps_every_acknowledged_write()
+ {
+    let path = Path::new("/db.persia");
+    let vfs_of = |fs: &SimFs| -> Arc<dyn Vfs<File = _>> { Arc::new(fs.clone()) };
+    let fs = SimFs::new();
+    {
+        let container = Container::create_in(vfs_of(&fs), path).unwrap();
+        let mut db = Database::create_container(container, options()).unwrap();
+        db.create_collection(schema("a")).unwrap();
+        db.put("a", &doc("x", "first"), Durability::Fsync).unwrap();
+        db.put("a", &doc("z", "kept"), Durability::Fsync).unwrap();
+        db.commit().unwrap();
+        // Acknowledged: synced WAL chunks after `log_end`. The next commit's segment holds both, and its sidecar
+        // deletes the first segment's `x` (`z` keeps that segment from being emptied and removed instead).
+        db.put("a", &doc("x", "second"), Durability::Fsync).unwrap();
+        db.put("a", &doc("y", "new"), Durability::Fsync).unwrap();
+    }
+    let base = fs.crash(CrashLoss::Nothing);
+    let mut expected = State::new();
+    expected.entry("a").or_default().extend([
+        ("x".to_owned(), "second".to_owned()),
+        ("y".to_owned(), "new".to_owned()),
+        ("z".to_owned(), "kept".to_owned()),
+    ]);
+
+    // Without a fault: the commit's mutating calls, and where its two frames go (the layout is the same on every
+    // copy of `base`).
+    let (calls, segment, sidecar) = {
+        let copy = base.crash(CrashLoss::Nothing);
+        let container = Container::open_in(vfs_of(&copy), path, Mode::ReadWrite).unwrap();
+        let segment = container.end();
+        let mut db = Database::open_container(container, options()).unwrap();
+        let start = copy.mutations();
+        db.commit().unwrap();
+        let calls = copy.mutations() - start;
+        drop(db);
+        let bytes = copy.read(path).unwrap();
+        let header = persia_format::frame::FrameHeader::decode(
+            &mut persia_format::Reader::with_base_offset(
+                &bytes[usize::try_from(segment).unwrap()..],
+                segment,
+            ),
+        )
+        .unwrap();
+        assert_eq!(header.kind(), FrameKind::Segment);
+        let sidecar = segment + header.total_len();
+        assert_eq!(
+            frame_at(&bytes, sidecar).map(|(kind, _)| kind),
+            Some(FrameKind::TombstoneSidecar)
+        );
+        (calls, segment, sidecar)
+    };
+
+    let mut reached = 0;
+    let mut checked = 0;
+    // Whether the state is reached depends on the frames' sizes (a 16-byte change in the segment flipped it in
+    // `mark_only.rs`), so the seeds widen until it is, deterministically; `container_tail.rs` builds the state
+    // directly at the container level.
+    for seeds in [0..16_u64, 16..64, 64..256] {
+        if reached > 0 {
+            break;
+        }
+        for point in 0..calls {
+            for seed in seeds.clone() {
+                let copy = base.crash(CrashLoss::Nothing);
+                let container = Container::open_in(vfs_of(&copy), path, Mode::ReadWrite).unwrap();
+                let mut db = Database::open_container(container, options()).unwrap();
+                copy.set_fault(Some(SimFault::FailAt(copy.mutations() + point)));
+                assert!(db.commit().is_err(), "call {point}: the fault fired");
+                copy.set_fault(None);
+                drop(db);
+                let losses: &[CrashLoss] = if seed == 0 {
+                    &[CrashLoss::Seeded(seed), CrashLoss::All]
+                } else {
+                    &[CrashLoss::Seeded(seed)]
+                };
+                for &loss in losses {
+                    let ctx = format!("call {point} of {calls}, {loss:?}");
+                    let crashed = copy.crash(loss);
+                    let bytes = crashed.read(path).unwrap();
+                    let valid_sidecar = frame_at(&bytes, sidecar)
+                        .filter(|&(kind, _)| kind == FrameKind::TombstoneSidecar)
+                        .map(|(_, len)| sidecar..sidecar + len);
+                    let torn_then_valid =
+                        frame_at(&bytes, segment).is_none() && valid_sidecar.is_some();
+                    reached += usize::from(torn_then_valid);
+
+                    let ro = Container::open_in(vfs_of(&crashed), path, Mode::ReadOnly)
+                        .unwrap_or_else(|e| panic!("{ctx}: read-only container: {e}"));
+                    // A read-only open reads up to the corruption (SPEC §4.5.1); `verify` would report the tail.
+                    let reader = ReadOnlyDatabase::open_container(ro, &AnalyzerRegistry::builtin())
+                        .unwrap_or_else(|e| panic!("{ctx}: read-only open: {e}"));
+                    assert_eq!(observed(&reader.snapshot()), expected, "{ctx}: read-only");
+                    drop(reader);
+
+                    let container = Container::open_in(vfs_of(&crashed), path, Mode::ReadWrite)
+                        .unwrap_or_else(|e| panic!("{ctx}: the writer's open refused: {e}"));
+                    // The torn segment's tail, if it was copied aside. Only this state's copy is checked here; the
+                    // other crash shapes' quarantines are invariant 5 of `container_tail.rs`.
+                    let quarantined = container
+                        .recovery()
+                        .quarantined
+                        .clone()
+                        .filter(|_| torn_then_valid);
+                    if torn_then_valid {
+                        assert_eq!(
+                            container.end(),
+                            segment,
+                            "{ctx}: truncated at the torn segment"
+                        );
+                        // The sidecar's payload is non-zero and not acknowledged by itself, so the tail is copied
+                        // aside, never discarded (ADR-0014 amended).
+                        let q = quarantined
+                            .as_deref()
+                            .unwrap_or_else(|| panic!("{ctx}: no quarantine file"));
+                        assert!(
+                            crashed.read(q).unwrap() == bytes[usize::try_from(segment).unwrap()..],
+                            "{ctx}: the quarantine file holds the whole tail"
+                        );
+                        assert!(!container.recovery().stale_tail, "{ctx}");
+                    }
+                    let mut db = Database::open_container(container, options())
+                        .unwrap_or_else(|e| panic!("{ctx}: the writer's open: {e}"));
+                    assert_eq!(
+                        observed(&db.snapshot()),
+                        expected,
+                        "{ctx}: the writer's open"
+                    );
+                    db.commit().unwrap_or_else(|e| panic!("{ctx}: commit: {e}"));
+                    drop(db);
+                    let again = crashed.crash(CrashLoss::All);
+                    if let Some(q) = &quarantined {
+                        assert!(
+                            again.read(q).unwrap() == bytes[usize::try_from(segment).unwrap()..],
+                            "{ctx}: the quarantine file survives the next crash whole"
+                        );
+                    }
+                    let ro = Container::open_in(vfs_of(&again), path, Mode::ReadOnly)
+                        .unwrap_or_else(|e| {
+                            panic!("{ctx}: read-only container after the repair: {e}")
+                        });
+                    let reader = ReadOnlyDatabase::open_container(ro, &AnalyzerRegistry::builtin())
+                        .unwrap_or_else(|e| panic!("{ctx}: read-only open after the repair: {e}"));
+                    reader
+                        .verify()
+                        .unwrap_or_else(|e| panic!("{ctx}: verify after the repair: {e}"));
+                    assert_eq!(
+                        observed(&reader.snapshot()),
+                        expected,
+                        "{ctx}: read-only after the repair"
+                    );
+                    drop(reader);
+                    let container = Container::open_in(vfs_of(&again), path, Mode::ReadWrite)
+                        .unwrap_or_else(|e| panic!("{ctx}: reopen: {e}"));
+                    let db = Database::open_container(container, options())
+                        .unwrap_or_else(|e| panic!("{ctx}: reopen: {e}"));
+                    assert_eq!(
+                        observed(&db.snapshot()),
+                        expected,
+                        "{ctx}: after commit and reopen"
+                    );
+                    checked += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        reached > 0,
+        "no crash of {checked} left the segment torn and the sidecar valid behind it"
+    );
+    eprintln!(
+        "{reached} of {checked} crashes left the segment torn with the sidecar valid behind it"
+    );
 }

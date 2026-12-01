@@ -247,13 +247,28 @@ the file is logically truncated at `o`. On a torn tail, before appending again t
 the file at `o` and syncs it, so frames that once followed `o` cannot reappear behind new ones (ROADMAP 2.4.4).
 On corruption the bytes after `o` may hold acknowledged writes (WAL frames synced after `log_end`, SPEC §8.2), so
 they are not destroyed silently (ADR-0014): a read-write open searches them for valid frames (at 8-aligned offsets
-holding the magic). If one has a `frame_seq` at or above the one expected at `o`, or flags this build does not know
-(a newer writer's frame), it may be acknowledged: the open fails, naming it, unless the caller asks for quarantine.
-Zeros and stale frames (lower `frame_seq`, ADR-0013) are truncated like a torn tail. Anything else is first copied
-to `<name>.quarantine.<o as 16 hex digits>.<nonce>.<n>` next to the container (file and directory synced), then
-truncated. Without a path there is nowhere to copy to, and the open fails. The search reads at most four times the
-tail's length; past that budget (many bogus frame candidates) nothing is known and the open fails as in the first
-case.
+holding the magic). If one has a `frame_seq` at or above the one expected at `o` and is of a kind a sync alone
+acknowledges (a WalChunk frame, §4.5; a Padding, blob or unknown kind, which nothing vouches for, counts as one), or
+has flags this build does not know (a newer writer's frame), it may be acknowledged: the open fails, naming it,
+unless the caller asks for quarantine. A Segment or TombstoneSidecar frame after `o` at or above the expected
+`frame_seq` is never acknowledged: it belongs to step 1 of a commit cut before its superblock slot (§4.5), so the
+search skips it whole and goes on behind it; it does not refuse the open, but its payload may hold the only copy
+of acknowledged records (a synced WAL frame at `o`, damaged, that a later flush covered), so it counts as other
+bytes below (ADR-0014 amended, ROADMAP 15.2.27). A Manifest frame there is not exempt: it is appended only after
+step 1's sync succeeded (§4.5), so everything in front of it was synced, the damage at `o` is not a crash's, and
+it may be acknowledged like a WalChunk frame. Two limits follow. The rule assumes `log_end` is the newest valid
+slot's, so that every such frame after it is a cut commit's; a newer slot damaged later, so that recovery picks the
+older one, is outside this contract, as in §4.7. And the guarantee is narrowed for one shape of media damage: a
+synced WAL frame at `o` damaged after its sync, with only a cut commit's step 1 frames behind it, opens under the
+default policy, and its acknowledged records are then only in the quarantine file. The search cannot tell that
+from a crash that tore the cut commit's own first frame: a damaged frame's header is checked only by the CRC in its
+trailer, and which records a segment holds is not the container's to read. Zeros and stale frames (lower
+`frame_seq`, of any kind, ADR-0013) are truncated like a torn tail. Anything else is first copied to
+`<name>.quarantine.<o as 16 hex digits>.<nonce>.<n>` next to the container (file and directory synced), then
+truncated. Without a path there is nowhere to copy to, and the open fails. A quarantine is logged as a warning with
+the container's path, `o` and the bytes copied, and the embedded API reports the file (`Db::quarantined`). The
+search reads at most four times the tail's length; past that budget (many bogus frame candidates) nothing is known
+and the open fails as in the first case.
 
 ### 4.5 Commit protocol (local)
 1. Append Segment / WalChunk frames. `fdatasync`.
@@ -261,7 +276,12 @@ case.
 3. Write the *inactive* superblock slot with `seq+1`. `fdatasync`.
 4. Publish in-memory state to readers.
 
-A crash before step 3 completes leaves the previous superblock valid ⇒ the prior commit.
+A crash before step 3 completes leaves the previous superblock valid ⇒ the prior commit. The Segment,
+TombstoneSidecar and Manifest frames of its steps 1 and 2 are then unacknowledged whatever their `frame_seq`.
+Step 1's Segment and TombstoneSidecar frames never make recovery refuse the open: it copies them aside and
+truncates them with the rest of a corrupt tail (§4.4). Step 2's Manifest frame is appended only after step 1's
+`fdatasync` returned, so a valid one proves that what precedes it was synced, and damage in front of it is refused
+as for a WalChunk frame, which is acknowledged by a sync alone (below, §8.2).
 
 The new slot holds `log_end` = the end of the last appended frame (frames appended after the Manifest are committed
 with it), `next_frame_seq` = the next frame's `frame_seq`, and a `wal_start` that is a frame start (or `log_end`)
@@ -775,8 +795,8 @@ the corruption of the column at the hit's docid, never a value of the response.
 | `Columns` | 8 | keyword/i64/f64/datetime/bool field | block | doc values for filter/sort/facet | keyword = dictionary + ords; numerics = FOR; bool = roaring (§5.3.5) |
 | `DocStore` | 9 | segment | block | stored fields of documents (CBOR, §6.4.2) | record array, zstd blocks (§5.3.6) |
 | `IdMap` | 10 | segment | raw | external id → internal `docid` | FST (§5.3.6) |
-| `IdList` | 11 | segment | block | internal `docid` → external id | record array (§5.3.6) |
-| `BlobRefs` | 12 | segment | block | docid → blob_ref | record array (§5.3.6) |
+| `IdList` | 11 | segment | block | internal `docid` → external id | record array, uncompressed blocks (§5.3.6) |
+| `BlobRefs` | 12 | segment | block | docid → blob_ref | record array, uncompressed blocks (§5.3.6) |
 
 Deleted docids are **not** a segment section: segments are immutable, so deletions are stored in
 tombstone sidecars (SPEC §8.3).
@@ -889,7 +909,11 @@ back to back: record `d` spans `[end[d−1], end[d])` (`end[−1] = 0`). `DocSto
 `IdList` their ids (UTF-8 bytes) and `BlobRefs` their `BlobRef` encodings (§9.1), empty for a document without a blob;
 each has `doc_count` records, in docid order. A record may span blocks (§5.2). Ends that decrease, or a last end
 other than the stream length minus `8·n`, are corruption, and so is an empty `IdList` record or a non-empty `BlobRefs`
-record that is not exactly one `BlobRef` encoding. `IdMap` is an FST from each id to its
+record that is not exactly one `BlobRef` encoding. The codec is the writer's per block (§5.2), and a reader takes
+either: today's writer stores `DocStore` blocks with `Zstd` and `IdList` and `BlobRefs` blocks with `None` (ROADMAP
+15.2.26: a zstd decode of an ids block cost a `projection: "none"` hit more than the row read it replaced, on a
+small block cache, `docs/perf/2026-11-30-record-reads.md`); segments written before have `Zstd` there where zstd
+shrank a block, and read the same. `IdMap` is an FST from each id to its
 docid; no path of it is longer than the longest id (512 bytes, §6.4.1), and a segment holds an id at most once (the builder rejects a duplicate; the memtable keeps one version per id, and a flush tombstones the older segments' copies, §8.3).
 
 ### 5.4 Internal doc ids
@@ -4049,7 +4073,10 @@ Embedded only, with the cargo feature `async`: `async_threads`, the threads of a
   and written on request when missing (`PERSIA_WRITE_DATABASE_FIXTURES=1`; ROADMAP 6.3.8). `blob-ref.persia` holds a
   segment whose `BlobRef` has `user_meta`, and a WAL record after the last commit; `tombstones.persia` (ROADMAP 6.4.3)
   three segments, two versions of one tombstone sidecar, and a delete in the WAL. `emptied.persia` (ROADMAP 6.4.6): the same
-  commits, whose third removes the segment it empties instead of writing its second sidecar.
+  commits, whose third removes the segment it empties instead of writing its second sidecar. Since ROADMAP 15.2.26
+  (`IdList` and `BlobRefs` blocks uncompressed, §5.3.6) the byte-stable files of the first and last are
+  `blob-ref-raw-ids.persia` and `emptied-raw-ids.persia`; `blob-ref.persia` and `emptied.persia`, an older writer's,
+  are kept and only opened, as `tombstones.persia` is.
 - A format version is frozen once released (tagged). Until then its layout may be amended in place by an ADR
   (e.g. ADR-0008); every change after release bumps the version and updates fixtures. Until v1.0 there is no
   compatibility promise across released versions.

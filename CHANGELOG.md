@@ -9,6 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- `Db::quarantined` (`persia`): the file a read-write open copied a corrupt tail of the database file to before
+  truncating it, or `None` (SPEC §4.4, ADR-0014). Such a copy is now an ordinary outcome of some crashes (ROADMAP
+  15.2.27), and `persia-storage` also logs a warning with the container's path, the offset and the bytes copied.
+  Nothing removes the files yet (ROADMAP 15.2.29).
 - Four examples of the `persia` crate, `crates/persia/examples/` (ROADMAP 10.3.2), each a whole program over a
   temporary directory that asserts what it shows and exits non-zero otherwise, run by CI's test job and `just test`:
   `quickstart` (the README program over a temporary directory, its outcome asserted), `products_search` (a catalog
@@ -569,7 +573,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   a database (`BlockCache::shared`) are the floor, 64 MiB. The rule has no ceiling and was measured on the harness's
   200k and 500k indexes only: a `Db` on a container far larger than those, beside little memory, sets a size
   (ROADMAP 15.2.28 measures the large-index case and decides whether the rule gets a cap).
-- A hit with `projection: "none"` is read from its segment's `IdList` and `BlobRefs` records, not its `DocStore` row (SPEC §7.5.1, ROADMAP 15.2.20): the same ids, blob references, scores, sort values and cursors as before; a damaged row no longer fails such a search, and a damaged id or blob-reference record now does. With a block cache much smaller than the default, or none, such a search is slower than before this change: the id and blob-reference records then miss the cache as the row did, and each of their misses costs more (ROADMAP 15.2.26). The block cache's default size is unchanged.
+- New segments store their `IdList` and `BlobRefs` blocks uncompressed (ROADMAP 15.2.26, SPEC §5.3.6; the codec is
+  the writer's choice per block, SPEC §5.2): a `projection: "none"` search on a block cache much smaller than the
+  default, or none, no longer costs more than reading the rows did (measured in
+  `docs/perf/2026-11-30-record-reads.md` §5). The `DocStore` keeps zstd blocks. Segments
+  written before read as they did, and a merge rewrites them the new way. No format version change; a segment grows
+  by the difference between the uncompressed and compressed sizes of its ids and blob references (2.7 % for the 200k index measured there).
+- A hit with `projection: "none"` is read from its segment's `IdList` and `BlobRefs` records, not its `DocStore` row (SPEC §7.5.1, ROADMAP 15.2.20): the same ids, blob references, scores, sort values and cursors as before; a damaged row no longer fails such a search, and a damaged id or blob-reference record now does. With a block cache much smaller than the default, or none, such a search was slower than before this change, each id or blob-reference miss costing more than a row miss, until the entry above (ROADMAP 15.2.26) stored those records uncompressed. The block cache's default size is unchanged.
 - A single-term search scores each decoded postings block in one pass over its docids, frequencies and norm bytes
   and offers the top-k heap every document of it (ROADMAP 15.2.19): a word over one field also scores without the
   per-field `Option`s and a block lookup per document. Only when the word is the root of the view's search under
@@ -1012,6 +1022,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   skip like unknown kinds. Golden files in `tests/fixtures/blob-pack/v1/`.
 
 ### Fixed
+- `persia-storage`: a read-write open no longer refuses a container whose last commit was cut at its first sync
+  with one of its frames torn and a later one whole (ROADMAP 15.2.27, ADR-0014 amended, SPEC §4.4 and §4.5): a
+  Segment or TombstoneSidecar frame after the stop belongs to step 1 of a commit whose superblock slot was never
+  written, so it is not itself an acknowledged write whatever its `frame_seq`, and the tail is copied to a
+  quarantine file and truncated instead of failing with `CorruptTail` until a caller asks for `Repair::Quarantine`
+  (the copy is kept because such a frame may hold the only copy of records a damaged WAL frame held). A WAL frame
+  behind such a frame, synced and so possibly acknowledged, still refuses the open as before, and so does a
+  Manifest frame, which is appended only after the frames in front of it were synced. Found by a crash test; the
+  state is reachable by any commit whose first step appends two or more frames and crashes with their pages written
+  out of order. One shape of media damage is no longer refused: a database whose synced WAL frame was damaged after
+  its sync, with only such step 1 frames behind it, now opens, and that frame's records are then only in the
+  quarantine file. The open logs a warning naming the quarantine file, and `Db::quarantined` returns it (Added).
 - `persia`: a create whose blob pack fails to open removes the new container while it still holds the writer lock
   (ROADMAP 10.2.7), not after releasing it: an open or a create racing it can no longer open the file being removed,
   or have a database it just created there removed. The writer lock is what keeps them out: on Unix the lock on the

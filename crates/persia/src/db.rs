@@ -62,6 +62,8 @@ pub(crate) struct Inner {
     /// The database's own block cache (SPEC §10.6): every segment it opens, at the open, in a refresh, a flush or a merge,
     /// reads through it.
     block_cache: Arc<BlockCache>,
+    /// The file a read-write open copied a corrupt tail of the container to before truncating it, if it did.
+    quarantined: Option<PathBuf>,
     mode: Mode,
 }
 
@@ -166,6 +168,7 @@ impl Db {
         } else {
             open_read_write(&path, options, &block_cache)?
         };
+        let quarantined = quarantined_by(&mode);
         let db = Self {
             inner: Arc::new(Inner {
                 path,
@@ -174,6 +177,7 @@ impl Db {
                 closed: AtomicBool::new(false),
                 refreshing: Mutex::new(()),
                 block_cache,
+                quarantined,
                 mode,
             }),
         };
@@ -213,6 +217,35 @@ impl Db {
     #[must_use]
     pub fn is_read_only(&self) -> bool {
         self.inner.is_read_only()
+    }
+
+    /// The file this open copied a corrupt tail of the database file to before truncating it (SPEC §4.4, ADR-0014),
+    /// or `None` if it did not. A read-write open does that when the bytes after the last commit are damaged and no
+    /// valid frame there may be an acknowledged write by itself, e.g. after a crash cut a commit whose frames reached
+    /// the disk out of order. The file may still hold acknowledged records (a synced log frame damaged on the medium,
+    /// whose records a cut commit's segment held), which is why it is kept: `<name>.quarantine.<offset>.<nonce>.<n>`
+    /// beside the database, which no open reads or removes (`persia container sweep --quarantine` removes such files).
+    /// The open also logs a warning naming it. A read-only open never quarantines.
+    ///
+    /// ```
+    /// # if cfg!(miri) { return Ok(()); } // real files: Miri's isolation has no filesystem
+    /// use std::io::Write as _;
+    /// # let dir = tempfile::tempdir()?;
+    /// let path = dir.path().join("app.persia");
+    /// let db = persia::Db::open(&path)?;
+    /// assert_eq!(db.quarantined(), None);
+    /// db.close()?;
+    ///
+    /// // Damaged bytes after the last commit: copied aside, then truncated.
+    /// std::fs::OpenOptions::new().append(true).open(&path)?.write_all(&[0xab; 64])?;
+    /// let db = persia::Db::open(&path)?;
+    /// let copy = db.quarantined().unwrap();
+    /// assert_eq!(std::fs::read(copy)?, [0xab; 64]);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn quarantined(&self) -> Option<&Path> {
+        self.inner.quarantined.as_deref()
     }
 
     /// Brings a read-only database up to what its writer has made durable since the open or the last refresh: its
@@ -875,6 +908,16 @@ fn open_read_write(path: &Path, options: &OpenOptions, cache: &Arc<BlockCache>) 
             path.display()
         ),
     ))
+}
+
+/// The file a read-write open in `mode` quarantined a corrupt tail of the container to, if it did.
+fn quarantined_by(mode: &Mode) -> Option<PathBuf> {
+    match mode {
+        Mode::ReadWrite { writer, .. } => lock(writer)
+            .as_ref()
+            .and_then(|w| w.log().container().recovery().quarantined.clone()),
+        Mode::ReadOnly(_) => None,
+    }
 }
 
 fn read_write(db: Writer, options: &OpenOptions) -> Mode {

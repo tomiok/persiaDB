@@ -15,6 +15,10 @@
 //!    the fully deleted segment.
 //! 4. `emptied.persia` (ROADMAP 6.4.6): the same commits today, whose third removes the segment it empties instead of
 //!    writing that sidecar. It is stable byte for byte and opens to the same documents.
+//! 5. Since ROADMAP 15.2.26 the segment writer stores the `IdList` and `BlobRefs` blocks uncompressed (SPEC §5.2,
+//!    §5.3.6): invariants 1 and 4's byte stability is that of `blob-ref-raw-ids.persia` and `emptied-raw-ids.persia`,
+//!    and `blob-ref.persia` and `emptied.persia`, written with zstd `BlobRefs` blocks (asserted), are kept as an older
+//!    writer's files and open forever to the same documents (SPEC §15: a reader takes either codec per block).
 
 #![allow(
     clippy::unwrap_used,
@@ -33,10 +37,15 @@ use persia_engine::memtable::IdState;
 use persia_engine::schema::{
     CollectionSchema, FieldKind, KeywordOptions, SchemaBuilder, TextOptions,
 };
+use persia_engine::segment::{SectionKind, Segment};
 use persia_engine::view::SearchView;
 use persia_engine::wal::Durability;
 use persia_format::blob::{BlobId, BlobRef};
-use persia_format::frame::FrameKind;
+use persia_format::block::{BlockHeader, BlockReader};
+use persia_format::compress::Codec;
+use persia_format::frame::{FrameKind, FrameScanner};
+use persia_format::superblock::FIRST_FRAME_OFFSET;
+use persia_format::{ByteSource, Reader};
 use persia_storage::container::sim::SimFile;
 use persia_storage::container::{Container, Mode};
 
@@ -108,23 +117,37 @@ fn write() -> Vec<u8> {
 
 #[test]
 fn golden_database_is_stable_and_opens() {
-    let path = path();
     let written = write();
-    if std::env::var_os("PERSIA_WRITE_DATABASE_FIXTURES").is_some() && !path.exists() {
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, &written).unwrap();
-    }
-    let stored = std::fs::read(&path).unwrap_or_else(|e| {
-        panic!(
-            "{}: {e} (PERSIA_WRITE_DATABASE_FIXTURES=1 writes it)",
-            path.display()
-        )
-    });
+    let stored = stored("blob-ref-raw-ids.persia", || written.clone());
     assert_eq!(
         written, stored,
         "the commit path changed the database's bytes"
     );
+    check_blob_ref(stored);
+}
 
+#[test]
+fn golden_database_with_compressed_ids_still_opens() {
+    // Kept as a file of the segment writer before ROADMAP 15.2.26, which stored `IdList` and `BlobRefs` blocks in
+    // zstd where zstd shrank them, so such segments keep opening: do not regenerate it.
+    let stored = std::fs::read(path()).unwrap_or_else(|e| {
+        panic!(
+            "{}: {e}: kept as written before ROADMAP 15.2.26; restore it from git",
+            path().display()
+        )
+    });
+    // What it is kept for: its `BlobRefs` block is zstd (rewritten by today's writer it would be `None`, and the test
+    // would prove nothing). Its one `IdList` block was too small for zstd to shrink, so the older writer stored it
+    // `None` as well; `multiblock.pseg` pins reading zstd `IdList` blocks (`tests/segment/golden.rs`).
+    let blob_refs = codecs(&stored, SectionKind::BlobRefs);
+    assert_eq!(blob_refs, [Codec::Zstd]);
+    assert_eq!(codecs(&stored, SectionKind::IdList), [Codec::None]);
+    check_blob_ref(stored);
+}
+
+/// What both blob-reference databases show: the committed segment with the blob reference and its `user_meta`, and
+/// the replayed document after it.
+fn check_blob_ref(stored: Vec<u8>) {
     // The frames, as a container reader sees them.
     let container =
         Container::open_on(SimFile::from_bytes(stored.clone()), Mode::ReadOnly).unwrap();
@@ -261,14 +284,63 @@ fn golden_database_with_a_fully_deleted_segment_still_opens() {
 #[test]
 fn golden_database_dropping_an_emptied_segment_is_stable_and_opens() {
     let written = write_tombstones();
-    let stored = stored("emptied.persia", || written.clone());
+    let stored = stored("emptied-raw-ids.persia", || written.clone());
     assert_eq!(
         written, stored,
         "the commit path changed the database's bytes"
     );
+    check_emptied(stored);
+}
+
+#[test]
+fn golden_database_dropping_an_emptied_segment_with_compressed_ids_still_opens() {
+    // Kept as a file of the segment writer before ROADMAP 15.2.26 (zstd `BlobRefs` blocks): do not regenerate it.
+    let stored = stored("emptied.persia", || {
+        panic!("emptied.persia is kept as written before ROADMAP 15.2.26; restore it from git")
+    });
+    // What it is kept for, as for `blob-ref.persia`: zstd `BlobRefs` blocks.
+    assert_eq!(
+        codecs(&stored, SectionKind::BlobRefs),
+        [Codec::Zstd, Codec::Zstd]
+    );
+    check_emptied(stored);
+}
+
+/// What both emptied databases show (ROADMAP 6.4.6).
+fn check_emptied(stored: Vec<u8>) {
     let db = Database::open_on(SimFile::from_bytes(stored), options()).unwrap();
     assert_eq!(db.seq(), 5);
     // S1 is gone: its last live document was deleted by the commit that replaced `photo-1` (ROADMAP 6.4.6).
     assert_eq!(sidecars(&db), [None, None]);
     check_tombstoned(&db, 0);
+}
+
+/// The codec of every block of each `kind` section of every Segment frame in the container `bytes`, so a test of an
+/// older writer's file can show the file still holds what it is kept for.
+fn codecs(bytes: &[u8], kind: SectionKind) -> Vec<Codec> {
+    let start = usize::try_from(FIRST_FRAME_OFFSET).unwrap();
+    let mut codecs = Vec::new();
+    for frame in FrameScanner::new(&bytes[start..], FIRST_FRAME_OFFSET) {
+        if frame.kind() != FrameKind::Segment {
+            continue;
+        }
+        let payload = frame.payload(usize::MAX).unwrap().into_owned();
+        let segment = Segment::open(ByteSource::new(payload.clone().into()), &schema()).unwrap();
+        for s in segment
+            .sections()
+            .unwrap()
+            .iter()
+            .filter(|s| s.kind == kind)
+        {
+            let at = usize::try_from(s.offset).unwrap();
+            let section = &payload[at..at + usize::try_from(s.len).unwrap()];
+            let reader = BlockReader::open(section, 0).unwrap();
+            for i in 0..reader.block_count() {
+                let block = usize::try_from(reader.block_range(i).unwrap().start).unwrap();
+                let header = BlockHeader::decode(&mut Reader::new(&section[block..])).unwrap();
+                codecs.push(header.codec);
+            }
+        }
+    }
+    codecs
 }

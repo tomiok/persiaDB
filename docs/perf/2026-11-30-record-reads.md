@@ -135,10 +135,51 @@ The same state is reachable with today's writer (any commit whose step 1 appends
 with its pages reordered), and the test's sweep reaches it or not by the frames' sizes: a 16-byte change flipped it.
 That refinement of the tail classification (`crates/persia-storage/src/container/tail.rs`, SPEC §4.4 and §4.5.1,
 ADR-0014 amended, a deterministic regression test from the sequence above on a `SimFile`, its own `code-reviewer`
-pass) is ROADMAP 15.2.27; this leaf's writer change lands after it. The test was not weakened, skipped or
-rerun to green: the writer change was taken out of the branch instead.
+pass) is ROADMAP 15.2.27; this leaf's writer change lands after it. (Refined in the review of PR #155: a Manifest
+frame there still refuses, since one is appended only after step 1's sync returned; ADR-0014 amendment item 2.)
+The test was not weakened, skipped or rerun to green: the writer change was taken out of the branch instead.
 
 [T] of 15.2.26, as of this batch: measured, chosen, and shown on a scratch build (§3); **not landed**, so the
 sweep's rows at 0 and 1 MiB on the branch's head are §1.2's; `identity_reads_no_document_row` and the
 equivalence test pass unchanged (the writer is unchanged on the branch). The `segment_record_reads` bench is on
 the branch (committed with 15.2.24).
+
+## 5. Landed (2026-12-01): the writer change and its before/after on the landing head
+
+15.2.27's fix landed first on the same branch (`641bea4`, `cd003a9`), then the writer change (`0186d16`: `IdList`
+and `BlobRefs` blocks with codec `None`, the `DocStore` keeping zstd; golden files as §2 says). `mark_only.rs`
+passes with it, the sweep that found 15.2.27 included.
+
+Measured at head `0186d16` (clean tree; governor `performance` on every core, `perf_event_paranoid` 1,
+`kptr_restrict` 1; load under 1.0 at the start), both sides read by that head's `adapter-persia profile`, 20 passes,
+2 warm-up passes, two repetitions: **before** is the root profile's index (`data/work/profile-persia`, written by
+the old writer, 81 739 400 bytes), **after** an index written by `adapter-persia trial` at this head with the same
+configuration (`data/work/profile-persia-raw-ids`, 83 936 232 bytes, the scratch build's size to the byte; two
+settling passes first). Both indexes hashed the same before and after the cells. Outputs:
+`/tmp/persia-wave8/l6h/<side>-rep<n>-<size>-<projection>-<row>.json`, kept uncommitted on the 15.2.8 machine.
+Cells: p50 rep 1 / rep 2, p99 rep 1 / rep 2 (ms), misses per timed query.
+
+Before:
+
+| cache | `term/none` | `term/all` | `and/none` | `and/all` |
+|---|---|---|---|---|
+| 0 | 0.806 / 0.809, 1.146 / 1.135, 58.1 | 0.720 / 0.727, 1.019 / 1.026, 58.3 | 0.495 / 0.496, 1.161 / 1.141, 58.7 | 0.452 / 0.461, 1.074 / 1.075, 58.8 |
+| 1 MiB | 0.571 / 0.568, 0.926 / 0.923, 31.6 | 0.536 / 0.538, 0.851 / 0.864, 33.3 | 0.374 / 0.366, 0.951 / 0.938, 40.2 | 0.362 / 0.357, 0.883 / 0.886, 41.0 |
+| 8 MiB | 0.110 / 0.108, 0.403 / 0.402, 5.1 | 0.377 / 0.385, 0.672 / 0.693, 17.7 | 0.173 / 0.172, 0.595 / 0.600, 11.4 | 0.269 / 0.272, 0.775 / 0.770, 17.6 |
+| 64 MiB | 0.082 / 0.082, 0.396 / 0.395, 0 | 0.086 / 0.086, 0.399 / 0.402, 0 | 0.086 / 0.086, 0.403 / 0.409, 0 | 0.090 / 0.090, 0.415 / 0.432, 0 |
+
+After:
+
+| cache | `term/none` | `term/all` | `and/none` | `and/all` |
+|---|---|---|---|---|
+| 0 | **0.134 / 0.136**, 0.436 / 0.444, 58.1 | 0.717 / 0.726, 1.020 / 1.024, 58.3 | **0.150 / 0.154**, 0.457 / 0.460, 58.7 | 0.452 / 0.450, 1.061 / 1.064, 58.8 |
+| 1 MiB | **0.137 / 0.135**, 0.450 / 0.449, 31.6 | 0.534 / 0.530, 0.850 / 0.848, 33.3 | **0.150 / 0.151**, 0.467 / 0.465, 40.3 | 0.358 / 0.356, 0.873 / 0.861, 41.0 |
+| 8 MiB | 0.098 / 0.100, 0.399 / 0.405, 5.1 | 0.381 / 0.384, 0.696 / 0.698, 17.7 | 0.121 / 0.121, 0.432 / 0.435, 11.4 | 0.271 / 0.276, 0.757 / 0.777, 17.6 |
+| 64 MiB | 0.082 / 0.083, 0.393 / 0.401, 0 | 0.088 / 0.086, 0.407 / 0.398, 0 | 0.088 / 0.087, 0.411 / 0.405, 0 | 0.089 / 0.089, 0.421 / 0.427, 0 |
+
+Read against the leaf's [T]: at 0 and 1 MiB the `none` rows read far under the `all` rows (`term` 0.135 against
+0.72 ms at 0, `and` 0.15 against 0.45; before, `none` was the slower by 0.08 / 0.04 ms), with the same misses per
+query; the `all` rows are unchanged within range at every size; at 64 MiB, the default's floor, every row is
+unchanged within range (p50 within 0.002 ms, p99 within 0.017). At 8 MiB, no longer the default, the `none` rows
+read lower (`and` 0.172 → 0.121 ms) and the `all` rows the same. The numbers agree with §3's scratch build within
+0.005 ms at p50. `identity_reads_no_document_row` and the database-level equivalence test pass unchanged.
