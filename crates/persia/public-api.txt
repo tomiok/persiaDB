@@ -852,6 +852,7 @@ pub fn persia::Db::is_read_only(&self) -> bool
 pub fn persia::Db::open(location: impl core::convert::AsRef<std::path::Path>) -> persia::Result<Self>
 pub fn persia::Db::path(&self) -> &std::path::Path
 pub fn persia::Db::put_blob(&self, reader: impl alloc::io::read::Read, options: &persia::PutBlobOptions) -> persia::Result<persia::BlobRef>
+pub fn persia::Db::quarantined(&self) -> core::option::Option<&std::path::Path>
 pub fn persia::Db::refresh(&self) -> persia::Result<()>
 pub fn persia::Document::blob_ref(&self) -> core::option::Option<&persia::BlobRef>
 pub fn persia::Document::extra(&self) -> &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
