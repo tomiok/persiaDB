@@ -250,18 +250,20 @@ they are not destroyed silently (ADR-0014): a read-write open searches them for 
 holding the magic). If one has a `frame_seq` at or above the one expected at `o` and is of a kind a sync alone
 acknowledges (a WalChunk frame, §4.5; a Padding, blob or unknown kind, which nothing vouches for, counts as one), or
 has flags this build does not know (a newer writer's frame), it may be acknowledged: the open fails, naming it,
-unless the caller asks for quarantine. A Segment, TombstoneSidecar or Manifest frame after `o` is never
-acknowledged, whatever its `frame_seq`: it belongs to a commit cut before its superblock slot (§4.5 step 3), so the
+unless the caller asks for quarantine. A Segment or TombstoneSidecar frame after `o` at or above the expected
+`frame_seq` is never acknowledged: it belongs to step 1 of a commit cut before its superblock slot (§4.5), so the
 search skips it whole and goes on behind it; it does not refuse the open, but its payload may hold the only copy
 of acknowledged records (a synced WAL frame at `o`, damaged, that a later flush covered), so it counts as other
-bytes below (ADR-0014 amended, ROADMAP 15.2.27). Two limits follow. The rule assumes `log_end` is the newest
-valid slot's, so that every such frame after it is a cut commit's; a newer slot damaged later, so that recovery
-picks the older one, is outside this contract, as in §4.7. And one loss is accepted: a synced WAL frame at `o`
-damaged after its sync (media corruption, not a crash) with only a cut commit's frames behind it opens under the
-default policy, and its acknowledged records are then only in the quarantine file. The search cannot tell that from
-a stop at the cut commit's own torn frame: a damaged frame's header is checked only by the CRC in its trailer, and
-which records a segment holds is not the container's to read. Zeros and stale frames (lower `frame_seq`,
-ADR-0013) are truncated like a torn tail. Anything else is first copied to
+bytes below (ADR-0014 amended, ROADMAP 15.2.27). A Manifest frame there is not exempt: it is appended only after
+step 1's sync succeeded (§4.5), so everything in front of it was synced, the damage at `o` is not a crash's, and
+it may be acknowledged like a WalChunk frame. Two limits follow. The rule assumes `log_end` is the newest valid
+slot's, so that every such frame after it is a cut commit's; a newer slot damaged later, so that recovery picks the
+older one, is outside this contract, as in §4.7. And the guarantee is narrowed for one shape of media damage: a
+synced WAL frame at `o` damaged after its sync, with only a cut commit's step 1 frames behind it, opens under the
+default policy, and its acknowledged records are then only in the quarantine file. The search cannot tell that
+from a crash that tore the cut commit's own first frame: a damaged frame's header is checked only by the CRC in its
+trailer, and which records a segment holds is not the container's to read. Zeros and stale frames (lower
+`frame_seq`, of any kind, ADR-0013) are truncated like a torn tail. Anything else is first copied to
 `<name>.quarantine.<o as 16 hex digits>.<nonce>.<n>` next to the container (file and directory synced), then
 truncated. Without a path there is nowhere to copy to, and the open fails. A quarantine is logged as a warning with
 the container's path, `o` and the bytes copied, and the embedded API reports the file (`Db::quarantined`). The
@@ -275,9 +277,11 @@ and the open fails as in the first case.
 4. Publish in-memory state to readers.
 
 A crash before step 3 completes leaves the previous superblock valid ⇒ the prior commit. The Segment,
-TombstoneSidecar and Manifest frames of its steps 1 and 2 are then unacknowledged whatever their `frame_seq`, so
-they never make recovery refuse the open; it copies them aside and truncates them with the rest of a corrupt tail
-(§4.4). Only a WalChunk frame is acknowledged by a sync alone (below, §8.2).
+TombstoneSidecar and Manifest frames of its steps 1 and 2 are then unacknowledged whatever their `frame_seq`.
+Step 1's Segment and TombstoneSidecar frames never make recovery refuse the open: it copies them aside and
+truncates them with the rest of a corrupt tail (§4.4). Step 2's Manifest frame is appended only after step 1's
+`fdatasync` returned, so a valid one proves that what precedes it was synced, and damage in front of it is refused
+as for a WalChunk frame, which is acknowledged by a sync alone (below, §8.2).
 
 The new slot holds `log_end` = the end of the last appended frame (frames appended after the Manifest are committed
 with it), `next_frame_seq` = the next frame's `frame_seq`, and a `wal_start` that is a frame start (or `log_end`)

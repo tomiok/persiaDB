@@ -110,6 +110,6 @@ than the default, a zstd decode of an ids block cost that hit 7.5 µs more than 
 every reader takes either, so no format version, feature flag or reader change follows. Segments written before
 keep zstd blocks where zstd shrank them and read the same. A merge writes through the same writer, so merged
 segments get the new codec (SPEC §5.5's byte-identity with a flush still holds). The cost is the difference
-between the ids' uncompressed and compressed sizes on disk: 2.7 % on the comparison harness's 200k index. The golden
-databases written before (whose `BlobRefs` blocks are zstd, which their tests assert) are kept and opened by
-tests, and new ones pin the new bytes (SPEC §15).
+between the uncompressed and compressed sizes of the ids and blob references on disk: 2.7 % on the comparison
+harness's 200k index. The golden databases written before (whose `BlobRefs` blocks are zstd, which their tests
+assert) are kept and opened by tests, and new ones pin the new bytes (SPEC §15).

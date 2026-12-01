@@ -865,7 +865,8 @@ fn a_flush_cut_at_its_first_sync_with_its_later_frame_surviving_opens_and_keeps_
 
                     let container = Container::open_in(vfs_of(&crashed), path, Mode::ReadWrite)
                         .unwrap_or_else(|e| panic!("{ctx}: the writer's open refused: {e}"));
-                    // The torn segment's tail, if it was copied aside.
+                    // The torn segment's tail, if it was copied aside. Only this state's copy is checked here; the
+                    // other crash shapes' quarantines are invariant 5 of `container_tail.rs`.
                     let quarantined = container
                         .recovery()
                         .quarantined

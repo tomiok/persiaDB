@@ -4,12 +4,14 @@
 //! The bytes after the stop are searched for valid frames. One whose `frame_seq` is at least the one expected at
 //! the stop may be an acknowledged write (a synced WAL frame behind a damaged one): it is never discarded unless the
 //! caller asks for [`Repair::Quarantine`]. One with a lower `frame_seq` can never be acknowledged data (ADR-0013): a
-//! leftover, e.g. a stale block exposed by a crash during a file extension. A `Segment`, `TombstoneSidecar` or `Manifest`
-//! frame cannot be either, whatever its `frame_seq` (ROADMAP 15.2.27): after `log_end` it belongs to a commit cut
+//! leftover, e.g. a stale block exposed by a crash during a file extension. A `Segment` or `TombstoneSidecar` frame
+//! at or above the expected `frame_seq` is neither (ROADMAP 15.2.27): after `log_end` it belongs to a commit cut
 //! before its superblock slot (SPEC §4.5), so it does not refuse the open and the search goes on behind it, but its
-//! payload may hold the only copy of acknowledged records, so it is quarantined with the rest. Zeros and stale
-//! frames are truncated like a torn tail. Anything else (the remains of an append whose pages reached the disk out
-//! of order, a cut commit's frames) is first copied to a quarantine file next to the container, then truncated.
+//! payload may hold the only copy of acknowledged records, so it is quarantined with the rest. A `Manifest` frame
+//! there refuses like a WAL frame: one is appended only after its commit's step 1 synced everything before it, so a
+//! damaged frame in front of it was synced. Zeros and stale frames are truncated like a torn tail. Anything else (the
+//! remains of an append whose pages reached the disk out of order, a cut commit's step 1 frames) is first copied to a
+//! quarantine file next to the container, then truncated.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -31,12 +33,13 @@ pub enum Repair {
     /// Truncate zeros and stale frames; quarantine other bytes first; refuse ([`Error::CorruptTail`]) if a frame
     /// there may hold an acknowledged write.
     ///
-    /// A cut commit's `Segment`, `TombstoneSidecar` or `Manifest` frames never refuse (ROADMAP 15.2.27). One loss
-    /// is accepted for that: a synced WAL frame at the stop damaged after its sync (media corruption, not a crash)
-    /// with only such frames behind it opens, and its acknowledged records are then only in the quarantine file
-    /// ([`Recovery::quarantined`](super::Recovery::quarantined)). Nothing here can tell it from a stop at the cut
-    /// commit's own torn frame: a damaged header is covered only by the CRC in its trailer, and which records a
-    /// segment covers is the engine's to read (SPEC §4.4, ADR-0014).
+    /// A cut commit's `Segment` and `TombstoneSidecar` frames never refuse (ROADMAP 15.2.27). That narrows the
+    /// guarantee for one shape of media damage: a WAL frame at the stop damaged after its sync, with only such
+    /// frames behind it, opens, and its acknowledged records are then only in the quarantine file
+    /// ([`Recovery::quarantined`](super::Recovery::quarantined)), which is why that file is kept. Nothing here can
+    /// tell it from a crash that tore the cut commit's own first frame: a damaged header is covered only by the CRC
+    /// in its trailer, and which records a segment holds is the engine's to read. With the commit's `Manifest` frame
+    /// behind as well, the open refuses: that frame proves the bytes before it were synced (SPEC §4.4, ADR-0014).
     #[default]
     Safe,
     /// Like [`Repair::Safe`], but frames that may hold acknowledged writes are quarantined and truncated too, so
@@ -49,12 +52,13 @@ pub enum Repair {
 pub(super) enum TailContents {
     /// Only zeros and frames whose `frame_seq` is below the expected one.
     Discardable,
-    /// Other non-zero bytes (a cut commit's `Segment`, `TombstoneSidecar` or `Manifest` frame included), but no valid
-    /// frame that could continue the run.
+    /// Other non-zero bytes (a cut commit's `Segment` or `TombstoneSidecar` frame included), but no valid frame that
+    /// could continue the run.
     Garbage,
     /// A valid frame at this offset whose `frame_seq` is at least the expected one and whose kind a sync alone
-    /// acknowledges (not a `Segment`, `TombstoneSidecar` or `Manifest` frame, which only a completed commit does), or
-    /// whose flags this build does not know (a newer writer's frame, which nothing may truncate, SPEC §4.4).
+    /// acknowledges or that proves the bytes in front of it were synced (any but a `Segment` or `TombstoneSidecar`
+    /// frame, see `cut_commit_step_one`), or whose flags this build does not know (a newer writer's frame, which
+    /// nothing may truncate, SPEC §4.4).
     MayBeAcknowledged(u64),
     /// The search gave up: candidate frames claimed so many bytes that checking them would cost more than
     /// [`READ_BUDGET_FACTOR`] times the tail. Nothing is known, so nothing may be discarded.
@@ -91,19 +95,19 @@ pub(super) fn classify<F: ContainerFile>(
     }
 }
 
-/// Whether a frame of `kind` is acknowledged only by the commit it belongs to (SPEC §4.5: a `Segment` or
-/// `TombstoneSidecar` frame by step 3's superblock slot, a `Manifest` frame likewise), so that after `log_end` it
-/// belongs to a commit that did not complete and holds no acknowledged write, whatever its `frame_seq` (ROADMAP
-/// 15.2.27). A `WalChunk` frame is acknowledged by its sync alone (SPEC §8.2) and is the frame ADR-0014's rule is
-/// for; a `Padding`, blob or unknown kind no writer of a container appends today stays under that rule, since
-/// nothing here vouches for it. "Cut" holds under the writer lock: a read-only open beside a live writer may read a
-/// stale `log_end`, behind which such a frame may since have been committed; it only reads, and a garbage tail and one that
-/// may hold acknowledged writes both leave its `stale_tail` clear, so nothing it reports changes (SPEC §4.5.1).
-const fn only_a_commit_acknowledges(kind: FrameKind) -> bool {
-    matches!(
-        kind,
-        FrameKind::Segment | FrameKind::TombstoneSidecar | FrameKind::Manifest
-    )
+/// Whether a valid frame of `kind` after the stop, at or above the expected `frame_seq`, belongs to step 1 of a commit
+/// that was cut, and so is not an acknowledged write by itself (ROADMAP 15.2.27). A `Segment` or `TombstoneSidecar`
+/// frame is acknowledged only by its commit's superblock slot (SPEC §4.5, step 3); after `log_end` that slot was never
+/// written. Step 1's frames can reach the disk in any order when its sync fails, so a torn one in front of a whole
+/// one is a crash's work. A `Manifest` frame is not one of them: it is appended only after step 1's sync succeeded
+/// (a failed sync stops the writer), so everything in front of a valid one was synced, damage at the stop was not a
+/// crash's, and ADR-0014's rule stands. So does it for a `WalChunk` frame, acknowledged by its sync alone (SPEC §8.2),
+/// and for a `Padding`, blob or unknown kind, which no writer of a container appends today and nothing here vouches
+/// for. "Cut" holds under the writer lock: a read-only open beside a live writer may read a stale `log_end`, behind
+/// which such a frame may since have been committed; it only reads, and a garbage tail and one that may hold
+/// acknowledged writes both leave its `stale_tail` clear, so nothing it reports changes (SPEC §4.5.1).
+const fn cut_commit_step_one(kind: FrameKind) -> bool {
+    matches!(kind, FrameKind::Segment | FrameKind::TombstoneSidecar)
 }
 
 /// Why a search stopped early.
@@ -143,10 +147,10 @@ fn search(
                     at = at.saturating_add(frame.total_len());
                     continue;
                 }
-                Ok(frame) if only_a_commit_acknowledges(frame.kind()) => {
-                    // A frame of a commit that was cut before its slot (SPEC §4.5): whatever its `frame_seq`, it
-                    // is not itself an acknowledged write, so it does not refuse the open, and it is skipped whole
-                    // so that a WAL frame synced behind it is still found. Its payload may hold the only copy of
+                Ok(frame) if cut_commit_step_one(frame.kind()) => {
+                    // A step 1 frame of a commit cut before its slot (SPEC §4.5): whatever its `frame_seq`, it is
+                    // not itself an acknowledged write, so it does not refuse the open, and it is skipped whole so
+                    // that a WAL or Manifest frame behind it is still found. Its payload may hold the only copy of
                     // acknowledged records (a synced WAL frame at the stop, damaged, that a later flush covered),
                     // so it is garbage: copied aside before the truncation, never discarded (ADR-0014).
                     garbage = true;

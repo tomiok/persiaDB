@@ -628,7 +628,7 @@ impl<F: ContainerFile> Container<F> {
                     quarantine = %copy.display(),
                     offset,
                     bytes = file_len.saturating_sub(offset),
-                    "opening the container copied a corrupt tail to a quarantine file, then truncated it"
+                    "opening the container copied a corrupt tail to a quarantine file; truncating the container there"
                 );
                 self.recovery.quarantined = Some(copy);
             }

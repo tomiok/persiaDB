@@ -135,8 +135,9 @@ The same state is reachable with today's writer (any commit whose step 1 appends
 with its pages reordered), and the test's sweep reaches it or not by the frames' sizes: a 16-byte change flipped it.
 That refinement of the tail classification (`crates/persia-storage/src/container/tail.rs`, SPEC §4.4 and §4.5.1,
 ADR-0014 amended, a deterministic regression test from the sequence above on a `SimFile`, its own `code-reviewer`
-pass) is ROADMAP 15.2.27; this leaf's writer change lands after it. The test was not weakened, skipped or
-rerun to green: the writer change was taken out of the branch instead.
+pass) is ROADMAP 15.2.27; this leaf's writer change lands after it. (Refined in the review of PR #155: a Manifest
+frame there still refuses, since one is appended only after step 1's sync returned; ADR-0014 amendment item 2.)
+The test was not weakened, skipped or rerun to green: the writer change was taken out of the branch instead.
 
 [T] of 15.2.26, as of this batch: measured, chosen, and shown on a scratch build (§3); **not landed**, so the
 sweep's rows at 0 and 1 MiB on the branch's head are §1.2's; `identity_reads_no_document_row` and the

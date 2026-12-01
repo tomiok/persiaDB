@@ -8,9 +8,9 @@
 //! *valid*; a valid frame with `frame_seq >= e` of a kind other than the commit kinds below, or one rejected only
 //! for unknown `flags` (a newer writer's frame, SPEC §4.4), decides case (a) at its offset; a valid one below `e` is
 //! stale and skipped whole; any other non-zero 8-byte word makes the tail garbage. The kind clause of ROADMAP 15.2.27
-//! is modeled: a valid `Segment`, `TombstoneSidecar` or `Manifest` frame at or above `e` is a cut commit's, skipped
-//! whole like a stale one but making the tail garbage (quarantined, never discarded), and planted frames are of
-//! those kinds as well as WAL frames. The implementation's read budget (`Undecided`) is not modeled: the generators
+//! is modeled: a valid `Segment` or `TombstoneSidecar` frame at or above `e` is a cut commit's step 1 frame, skipped
+//! whole like a stale one but making the tail garbage (quarantined, never discarded), while a `Manifest` frame there
+//! decides case (a) like a WAL frame; planted frames are of those kinds as well as WAL frames. The implementation's read budget (`Undecided`) is not modeled: the generators
 //! never approach it, and `a_tail_too_costly_to_search_is_never_discarded` covers it.
 //!
 //! Invariants:
@@ -183,7 +183,7 @@ enum Damage {
     AppendZeros(usize),
     AppendBytes(Vec<u8>),
     /// A freshly encoded valid frame of the kind at an aligned offset (the file grows if needed): a WAL frame, or a
-    /// cut commit's `Segment`, `TombstoneSidecar` or `Manifest` frame (ROADMAP 15.2.27).
+    /// cut commit's `Segment` or `TombstoneSidecar` frame, or a `Manifest` frame (ROADMAP 15.2.27).
     Plant(Index, Seq, usize, FrameKind),
     /// A valid frame but for unknown `flags` (a newer writer's), CRC fixed up, at an aligned offset.
     PlantUnknownFlags(Index, u64),
@@ -337,12 +337,9 @@ fn classify(bytes: &[u8], o: u64, expected_seq: u64) -> (Expected, bool) {
                     at += total as usize;
                     continue;
                 }
-                // A cut commit's frame (SPEC §4.4, ROADMAP 15.2.27): never acknowledged, skipped whole, garbage.
-                AtWord::Valid(
-                    _,
-                    total,
-                    FrameKind::Segment | FrameKind::TombstoneSidecar | FrameKind::Manifest,
-                ) => {
+                // A cut commit's step 1 frame (SPEC §4.4, ROADMAP 15.2.27): never acknowledged, skipped whole,
+                // garbage. A `Manifest` frame is not one: it proves the bytes in front were synced; case (a).
+                AtWord::Valid(_, total, FrameKind::Segment | FrameKind::TombstoneSidecar) => {
                     garbage = true;
                     cut = true;
                     at += total as usize;
