@@ -36,9 +36,10 @@ pub enum Repair {
     /// A cut commit's `Segment` and `TombstoneSidecar` frames never refuse (ROADMAP 15.2.27). That narrows the
     /// guarantee for one shape of media damage: a WAL frame at the stop damaged after its sync, with only such
     /// frames behind it, opens, and its acknowledged records are then only in the quarantine file
-    /// ([`Recovery::quarantined`](super::Recovery::quarantined)), which is why that file is kept. Nothing here can
-    /// tell it from a crash that tore the cut commit's own first frame: a damaged header is covered only by the CRC
-    /// in its trailer, and which records a segment holds is the engine's to read. With the commit's `Manifest` frame
+    /// ([`Recovery::quarantined`](super::Recovery::quarantined)), which is why that file is kept. (A crash reaches the
+    /// same shape with a `Durability::Async` WAL frame, which never promised to survive one: nothing acknowledged is
+    /// lost then.) Nothing here can tell it from a crash that tore the cut commit's own first frame: a damaged
+    /// header is covered only by the CRC in its trailer, and which records a segment holds is the engine's to read. With the commit's `Manifest` frame
     /// behind as well, the open refuses: that frame proves the bytes before it were synced (SPEC §4.4, ADR-0014).
     #[default]
     Safe,
@@ -100,8 +101,9 @@ pub(super) fn classify<F: ContainerFile>(
 /// frame is acknowledged only by its commit's superblock slot (SPEC §4.5, step 3); after `log_end` that slot was never
 /// written. Step 1's frames can reach the disk in any order when its sync fails, so a torn one in front of a whole
 /// one is a crash's work. A `Manifest` frame is not one of them: it is appended only after step 1's sync succeeded
-/// (a failed sync stops the writer), so everything in front of a valid one was synced, damage at the stop was not a
-/// crash's, and ADR-0014's rule stands. So does it for a `WalChunk` frame, acknowledged by its sync alone (SPEC §8.2),
+/// (a failed sync stops the writer; a premise of SPEC §4.5 the engine keeps, not one this module checks), so
+/// everything in front of a valid one was synced, damage at the stop was not a crash's, and ADR-0014's rule
+/// stands. So does it for a `WalChunk` frame, acknowledged by its sync alone (SPEC §8.2),
 /// and for a `Padding`, blob or unknown kind, which no writer of a container appends today and nothing here vouches
 /// for. "Cut" holds under the writer lock: a read-only open beside a live writer may read a stale `log_end`, behind
 /// which such a frame may since have been committed; it only reads, and a garbage tail and one that may hold
