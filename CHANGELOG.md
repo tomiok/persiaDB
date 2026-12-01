@@ -1012,6 +1012,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   skip like unknown kinds. Golden files in `tests/fixtures/blob-pack/v1/`.
 
 ### Fixed
+- `persia-storage`: a read-write open no longer refuses a container whose last commit was cut at its first sync
+  with one of its frames torn and a later one whole (ROADMAP 15.2.27, ADR-0014 amended, SPEC §4.4 and §4.5): a
+  Segment, TombstoneSidecar or Manifest frame after the stop belongs to a commit whose superblock slot was never
+  written, so it holds no acknowledged write whatever its `frame_seq`, and the tail is truncated like a torn tail
+  (after a quarantine copy when other non-zero bytes are there) instead of failing with `CorruptTail` until a
+  caller asks for `Repair::Quarantine`. A WAL frame behind such a frame, synced and so possibly acknowledged, still
+  refuses the open as before. Found by a crash test; the state is reachable by any commit that appends two or more
+  frames and crashes with their pages written out of order.
 - `persia`: a create whose blob pack fails to open removes the new container while it still holds the writer lock
   (ROADMAP 10.2.7), not after releasing it: an open or a create racing it can no longer open the file being removed,
   or have a database it just created there removed. The writer lock is what keeps them out: on Unix the lock on the

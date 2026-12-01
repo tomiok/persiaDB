@@ -247,9 +247,13 @@ the file is logically truncated at `o`. On a torn tail, before appending again t
 the file at `o` and syncs it, so frames that once followed `o` cannot reappear behind new ones (ROADMAP 2.4.4).
 On corruption the bytes after `o` may hold acknowledged writes (WAL frames synced after `log_end`, SPEC §8.2), so
 they are not destroyed silently (ADR-0014): a read-write open searches them for valid frames (at 8-aligned offsets
-holding the magic). If one has a `frame_seq` at or above the one expected at `o`, or flags this build does not know
-(a newer writer's frame), it may be acknowledged: the open fails, naming it, unless the caller asks for quarantine.
-Zeros and stale frames (lower `frame_seq`, ADR-0013) are truncated like a torn tail. Anything else is first copied
+holding the magic). If one has a `frame_seq` at or above the one expected at `o` and is of a kind a sync alone
+acknowledges (a WalChunk frame, §4.5; a Padding, blob or unknown kind, which nothing vouches for, counts as one), or
+has flags this build does not know (a newer writer's frame), it may be acknowledged: the open fails, naming it,
+unless the caller asks for quarantine. A Segment, TombstoneSidecar or Manifest frame after `o` is never
+acknowledged, whatever its `frame_seq`: it belongs to a commit cut before its superblock slot (§4.5 step 3), so the
+search skips it whole, as it skips a stale frame, and goes on behind it (ADR-0014 amended, ROADMAP 15.2.27).
+Zeros, stale frames (lower `frame_seq`, ADR-0013) and such cut commits' frames are truncated like a torn tail. Anything else is first copied
 to `<name>.quarantine.<o as 16 hex digits>.<nonce>.<n>` next to the container (file and directory synced), then
 truncated. Without a path there is nowhere to copy to, and the open fails. The search reads at most four times the
 tail's length; past that budget (many bogus frame candidates) nothing is known and the open fails as in the first
@@ -261,7 +265,10 @@ case.
 3. Write the *inactive* superblock slot with `seq+1`. `fdatasync`.
 4. Publish in-memory state to readers.
 
-A crash before step 3 completes leaves the previous superblock valid ⇒ the prior commit.
+A crash before step 3 completes leaves the previous superblock valid ⇒ the prior commit. The Segment,
+TombstoneSidecar and Manifest frames of its steps 1 and 2 are then unacknowledged whatever their `frame_seq` (the
+records they flushed are still in the WAL, which the cut commit did not advance past them), and recovery may
+truncate them like a torn tail (§4.4); only a WalChunk frame is acknowledged by a sync alone (below, §8.2).
 
 The new slot holds `log_end` = the end of the last appended frame (frames appended after the Manifest are committed
 with it), `next_frame_seq` = the next frame's `frame_seq`, and a `wal_start` that is a frame start (or `log_end`)

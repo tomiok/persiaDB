@@ -8,7 +8,10 @@
 //! *valid*; a valid frame with `frame_seq >= e`, or one rejected only for unknown `flags` (a newer writer's frame,
 //! SPEC §4.4), decides case (a) at its offset; a valid one below `e` is stale and skipped whole; any other non-zero
 //! 8-byte word makes the tail garbage. The implementation's read budget (`Undecided`) is not modeled: the generators
-//! never approach it, and `a_tail_too_costly_to_search_is_never_discarded` covers it.
+//! never approach it, and `a_tail_too_costly_to_search_is_never_discarded` covers it. Nor is the kind clause of
+//! ROADMAP 15.2.27 (a `Segment`, `TombstoneSidecar` or `Manifest` frame after `o` is skipped like a stale one, whatever
+//! its `frame_seq`): the frames generated after `log_end` are all WAL frames, for which the reference above is the
+//! whole rule; `container_tail.rs` covers the other kinds by hand.
 //!
 //! Invariants:
 //! 1. Clean scan: opens, nothing changes. Torn tail: truncated at the stop, no quarantine file.

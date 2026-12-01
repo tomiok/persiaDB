@@ -1,8 +1,9 @@
 # ADR-0014: A read-write open quarantines a corrupt tail unless it may hold acknowledged writes
 
-- Status: accepted
+- Status: accepted; amended 2026-11-30 (ROADMAP 15.2.27: a cut commit's Segment, TombstoneSidecar or Manifest frame
+  after the stop is never acknowledged, whatever its `frame_seq`)
 - Date: 2026-10-16
-- Related: SPEC §4.4, §4.5.1, §8.2; ADR-0009, ADR-0013; ROADMAP 2.4.10
+- Related: SPEC §4.4, §4.5, §4.5.1, §8.2; ADR-0009, ADR-0013; ROADMAP 2.4.10, 15.2.27
 
 ## Context
 
@@ -53,3 +54,36 @@ copy: case 3 fails like case 1, without an offset. A read-only open never change
   an operator would want to investigate; the copy costs little.
 - **Resume the scan after the damaged frame** (skip it and keep later frames): would replay a WAL with a hole in it;
   the engine cannot know what the lost frame held.
+
+## Amendment (2026-11-30): a cut commit's frames after the stop are never acknowledged (ROADMAP 15.2.27)
+
+Found by the crash test of ROADMAP 15.2.26 (`crates/persia-engine/tests/mark_only.rs`,
+`a_crash_at_any_write_of_its_replay_time_flushes_keeps_the_mark_the_writers`, "call 9 of 14, Seeded(9)"; triaged
+in `docs/perf/2026-11-30-record-reads.md` §4): a flush commit's step 1 (SPEC §4.5) appends a Segment frame and a
+TombstoneSidecar frame and its `fdatasync` fails; a crash whose write-back reorders the two leaves the segment torn
+at `log_end` and the sidecar valid behind it. Decision 1 above called the sidecar `MayBeAcknowledged`, its
+`frame_seq` being at least the expected one, and the open refused under `Repair::Safe`, though nothing acknowledged
+was at stake: both frames belong to a commit whose superblock slot was never written. The same state is reachable
+with any commit whose step 1 appends two or more frames, and whether a given sweep reaches it depends on the frames'
+sizes (a 16-byte change in the segment flipped it).
+
+1. **Decision 1 is for the frames a sync alone acknowledges.** A WalChunk frame is acknowledged when its group's
+   `fdatasync` returns (SPEC §4.5, §8.2), so one behind a damaged frame may be an acknowledged write and the rule
+   stands for it. A Segment, TombstoneSidecar or Manifest frame is acknowledged only by its commit's step 3; after
+   `log_end` it belongs to a commit cut before that step, so it holds no acknowledged write whatever its
+   `frame_seq`, and the records the cut flush wrote are still in the WAL (a cut commit does not advance
+   `wal_start` past them). The search skips such a frame whole, as it skips a stale one, and goes on behind it:
+   a WalChunk frame there at or above the expected `frame_seq` still decides case 1.
+2. **What is left is classified as before.** Zeros, stale frames and cut commits' frames alone are case 2:
+   truncated at `o`, no copy (nothing in the tail can be acknowledged, and the frames are redundant with the WAL).
+   Other non-zero bytes beside them (the torn frame's remains) are case 3: copied aside, then truncated; the
+   damaged frame at `o` may still be a synced one, and the copy is the evidence for that case, as before. Without a
+   path, case 3 fails as before.
+3. **Padding, blob and unknown kinds stay under decision 1.** No writer of a container appends a Padding frame
+   today, blob kinds belong to the pack, and an unknown kind is a newer writer's: nothing here vouches for them, so
+   a valid one at or above the expected `frame_seq` keeps the open refusing. A false alarm, never a loss.
+4. **Tests**: `crates/persia-storage/tests/container_tail.rs` (invariant 6: both crash shapes for each kind order,
+   a WAL or Padding frame behind a cut commit's frame still kept) and `crates/persia-engine/tests/database_crash.rs`
+   (invariant 6: a flush cut at every mutating call of its commit on a simulated file system, the triaged state
+   reached by seeded crashes, the writer's open succeeding and keeping every acknowledged write, shown to fail first
+   with the sidecar named). SPEC §4.4 and §4.5 say the rule.

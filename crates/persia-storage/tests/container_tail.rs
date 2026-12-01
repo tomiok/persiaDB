@@ -9,6 +9,10 @@
 //! 4. Without a path (`open_on`) nothing can be quarantined: anything but zeros and stale frames fails the open.
 //! 5. A crash at any step of a quarantining open never loses the tail: either the container is unchanged, or it is
 //!    truncated and a quarantine file holding the whole tail is durable.
+//! 6. A `Segment`, `TombstoneSidecar` or `Manifest` frame after the stop is a cut commit's and never acknowledged, whatever
+//!    its `frame_seq` (ROADMAP 15.2.27): it is skipped like a stale frame, so the tail is truncated (quarantined
+//!    first only if other non-zero bytes are there), while a WAL frame behind it at or above the expected
+//!    `frame_seq` still makes the open refuse as in 3.
 
 #![allow(
     clippy::unwrap_used,
@@ -235,4 +239,142 @@ fn a_failed_quarantine_copy_leaves_no_partial_file_and_the_container_unchanged()
     assert_eq!(c.end(), a);
     let q = c.recovery().quarantined.clone().unwrap();
     assert_eq!(after.read(&q).unwrap(), &before[a as usize..]);
+}
+
+/// A committed container, then the frames of one commit's step 1 (SPEC §4.5) of `kinds`, in order, the first of
+/// 1 500 bytes and the rest of 96, synced but not committed (the commit was cut before its slot); returns the file
+/// system and each frame's offset.
+fn with_cut_commit(kinds: &[FrameKind]) -> (SimFs, Vec<u64>) {
+    let fs = SimFs::new();
+    fs.create_dir(Path::new("/db")).unwrap();
+    fs.sync_dir(Path::new("/")).unwrap();
+    let mut c = Container::create_in(vfs(&fs), DB).unwrap();
+    let m = c.append(FrameKind::Manifest, b"m", NONE).unwrap();
+    c.commit(Commit {
+        manifest: m,
+        wal_start: m.end(),
+        fence_token: 0,
+    })
+    .unwrap();
+    let offsets = kinds
+        .iter()
+        .enumerate()
+        .map(|(i, &kind)| {
+            let payload = if i == 0 { vec![1; 1500] } else { vec![2; 96] };
+            c.append(kind, &payload, NONE).unwrap().offset
+        })
+        .collect();
+    c.sync().unwrap();
+    (fs, offsets)
+}
+
+/// Invariant 6 (ROADMAP 15.2.27): a `Segment`, `TombstoneSidecar` or `Manifest` frame after the stop belongs to a commit
+/// whose superblock slot was never written, so it holds no acknowledged write whatever its `frame_seq`, and the
+/// default `Repair::Safe` open treats the tail as any other torn append: truncated, after a quarantine copy only if
+/// other non-zero bytes are there. The state is what a crash leaves when a commit's step 1 appends two frames, its
+/// sync fails, and the write-back reorders them.
+#[test]
+fn a_cut_commits_frames_behind_a_torn_one_are_discarded_like_a_torn_tail() {
+    for kinds in [
+        &[FrameKind::Segment, FrameKind::TombstoneSidecar][..],
+        &[FrameKind::Segment, FrameKind::Manifest],
+        &[
+            FrameKind::Segment,
+            FrameKind::TombstoneSidecar,
+            FrameKind::Manifest,
+        ],
+        &[FrameKind::TombstoneSidecar, FrameKind::Segment],
+    ] {
+        // Two shapes: the first frame lost its first sector (its other bytes are garbage, so the tail is copied
+        // aside first), or the whole frame never reached the disk (zeros: truncated without a copy, as a torn tail
+        // is, since nothing in the tail can be acknowledged and the WAL still holds what the cut flush wrote).
+        for whole in [false, true] {
+            let ctx = format!("{kinds:?}, whole first frame lost: {whole}");
+            let (fs, offsets) = with_cut_commit(kinds);
+            let a = offsets[0];
+            let lost = if whole {
+                (offsets[1] - a) as usize
+            } else {
+                512
+            };
+            damage(&fs, a, &vec![0; lost]);
+            let before = fs.read(Path::new(DB)).unwrap();
+
+            let ro = Container::open_in(vfs(&fs), DB, Mode::ReadOnly).unwrap();
+            assert!(
+                matches!(ro.recovery().scan_end, ScanEnd::Corrupt { offset, .. } if offset == a),
+                "{ctx}"
+            );
+            drop(ro);
+
+            let c = Container::open_in(vfs(&fs), DB, Mode::ReadWrite)
+                .unwrap_or_else(|e| panic!("{ctx}: the read-write open refused: {e}"));
+            assert_eq!(c.end(), a, "{ctx}");
+            assert_eq!(
+                c.recovery().truncated_from,
+                Some(before.len() as u64),
+                "{ctx}"
+            );
+            if whole {
+                assert_eq!(c.recovery().quarantined, None, "{ctx}");
+                assert!(c.recovery().stale_tail, "{ctx}");
+                assert_eq!(quarantine_files(&fs), [], "{ctx}");
+            } else {
+                let q = c.recovery().quarantined.clone().unwrap();
+                assert_eq!(fs.read(&q).unwrap(), &before[a as usize..], "{ctx}");
+            }
+            drop(c);
+            let after = fs.crash(CrashLoss::All);
+            assert_eq!(
+                after.read(Path::new(DB)).unwrap(),
+                &before[..a as usize],
+                "{ctx}"
+            );
+            let c = Container::open_in(vfs(&after), DB, Mode::ReadWrite).unwrap();
+            assert!(
+                matches!(c.recovery().scan_end, ScanEnd::Clean { .. }),
+                "{ctx}"
+            );
+        }
+    }
+}
+
+/// Invariant 3 still: the search goes on past a cut commit's frame, and a WAL frame behind it at or above the
+/// expected `frame_seq` may be a synced, acknowledged write (SPEC §4.5: a WAL frame is acknowledged by its sync
+/// alone), so the open refuses unless `Repair::Quarantine`. The same for a `Padding` frame, which no writer appends
+/// today and the rule does not vouch for.
+#[test]
+fn a_wal_or_padding_frame_behind_a_cut_commits_frame_is_still_kept() {
+    for kinds in [
+        &[FrameKind::Segment, FrameKind::WalChunk][..],
+        &[
+            FrameKind::Segment,
+            FrameKind::TombstoneSidecar,
+            FrameKind::WalChunk,
+        ],
+        &[FrameKind::Segment, FrameKind::Padding],
+    ] {
+        let ctx = format!("{kinds:?}");
+        let (fs, offsets) = with_cut_commit(kinds);
+        let a = offsets[0];
+        let kept = *offsets.last().unwrap();
+        damage(&fs, a, &[0; 512]);
+        let before = fs.read(Path::new(DB)).unwrap();
+        let err = Container::open_in(vfs(&fs), DB, Mode::ReadWrite).unwrap_err();
+        assert!(
+            matches!(err, Error::CorruptTail { offset, acknowledged: Some(at), .. } if offset == a && at == kept),
+            "{ctx}: {err}"
+        );
+        assert_eq!(
+            fs.read(Path::new(DB)).unwrap(),
+            before,
+            "{ctx}: nothing changed"
+        );
+        assert_eq!(quarantine_files(&fs), [], "{ctx}");
+
+        let c = Container::open_in_with(vfs(&fs), DB, Mode::ReadWrite, Repair::Quarantine).unwrap();
+        assert_eq!(c.end(), a, "{ctx}");
+        let q = c.recovery().quarantined.clone().unwrap();
+        assert_eq!(fs.read(&q).unwrap(), &before[a as usize..], "{ctx}");
+    }
 }

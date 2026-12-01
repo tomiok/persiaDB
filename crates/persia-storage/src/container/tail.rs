@@ -4,14 +4,17 @@
 //! The bytes after the stop are searched for valid frames. One whose `frame_seq` is at least the one expected at
 //! the stop may be an acknowledged write (a synced WAL frame behind a damaged one): it is never discarded unless the
 //! caller asks for [`Repair::Quarantine`]. One with a lower `frame_seq` can never be acknowledged data (ADR-0013): a
-//! leftover, e.g. a stale block exposed by a crash during a file extension. Zeros and such stale frames are
-//! truncated like a torn tail. Anything else (the remains of an append whose pages reached the disk out of order) is
-//! first copied to a quarantine file next to the container, then truncated.
+//! leftover, e.g. a stale block exposed by a crash during a file extension. A `Segment`, `TombstoneSidecar` or `Manifest`
+//! frame cannot be either, whatever its `frame_seq` (ROADMAP 15.2.27): after `log_end` it belongs to a commit cut
+//! before its superblock slot (SPEC §4.5), so like a stale frame it decides nothing and the search goes on behind
+//! it. Zeros, stale frames and a cut commit's frames are truncated like a torn tail. Anything else (the remains of
+//! an append whose pages reached the disk out of order) is first copied to a quarantine file next to the container,
+//! then truncated.
 
 use std::io;
 use std::path::{Path, PathBuf};
 
-use persia_format::frame::{FRAME_MAGIC, StreamScanner};
+use persia_format::frame::{FRAME_MAGIC, FrameKind, StreamScanner};
 use persia_format::widen::u64_from_usize;
 
 use super::path::temp_path;
@@ -37,12 +40,14 @@ pub enum Repair {
 /// What follows the stop of a corrupt scan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum TailContents {
-    /// Only zeros and frames whose `frame_seq` is below the expected one.
+    /// Only zeros, frames whose `frame_seq` is below the expected one, and frames of a cut commit (a `Segment`,
+    /// `TombstoneSidecar` or `Manifest` frame, which only its commit's slot acknowledges).
     Discardable,
     /// Other non-zero bytes, but no valid frame that could continue the run.
     Garbage,
-    /// A valid frame at this offset whose `frame_seq` is at least the expected one, or whose flags this build does
-    /// not know (a newer writer's frame, which nothing may truncate, SPEC §4.4).
+    /// A valid frame at this offset whose `frame_seq` is at least the expected one and whose kind a sync alone
+    /// acknowledges (not a `Segment`, `TombstoneSidecar` or `Manifest` frame, which only a completed commit does), or
+    /// whose flags this build does not know (a newer writer's frame, which nothing may truncate, SPEC §4.4).
     MayBeAcknowledged(u64),
     /// The search gave up: candidate frames claimed so many bytes that checking them would cost more than
     /// [`READ_BUDGET_FACTOR`] times the tail. Nothing is known, so nothing may be discarded.
@@ -79,6 +84,19 @@ pub(super) fn classify<F: ContainerFile>(
     }
 }
 
+/// Whether a frame of `kind` is acknowledged only by the commit it belongs to (SPEC §4.5: a `Segment` or
+/// `TombstoneSidecar` frame by step 3's superblock slot, a `Manifest` frame likewise), so that after `log_end` it
+/// belongs to a commit that did not complete and holds no acknowledged write, whatever its `frame_seq` (ROADMAP
+/// 15.2.27). A `WalChunk` frame is acknowledged by its sync alone (SPEC §8.2) and is the frame ADR-0014's rule is
+/// for; a `Padding`, blob or unknown kind no writer of a container appends today stays under that rule, since
+/// nothing here vouches for it.
+const fn only_a_commit_acknowledges(kind: FrameKind) -> bool {
+    matches!(
+        kind,
+        FrameKind::Segment | FrameKind::TombstoneSidecar | FrameKind::Manifest
+    )
+}
+
 /// Why a search stopped early.
 enum Stop {
     Io(io::Error),
@@ -113,6 +131,15 @@ fn search(
             match StreamScanner::new(at, len).check_frame(&mut *read)? {
                 Ok(frame) if frame.frame_seq() < expected => {
                     // A stale frame: skip it whole, so bytes inside it are never taken for frames.
+                    at = at.saturating_add(frame.total_len());
+                    continue;
+                }
+                Ok(frame) if only_a_commit_acknowledges(frame.kind()) => {
+                    // A frame of a commit that was cut before its slot (SPEC §4.5): whatever its `frame_seq`, it
+                    // holds no acknowledged write, so like a stale frame it decides nothing and is skipped whole.
+                    // The frames behind it may (a WAL frame synced after it), so the search goes on; whether the
+                    // tail is quarantined is up to the other bytes, as the frame at the stop may be a damaged
+                    // synced one (ADR-0014).
                     at = at.saturating_add(frame.total_len());
                     continue;
                 }
