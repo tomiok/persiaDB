@@ -733,6 +733,11 @@ less `l0/compiled`) is 13.3 µs against 14.3 µs. `l0`, `l0/compiled` and `l1` d
 (they compile once, or without synonyms), yet moved +4–6%, the same on a second run of each build and with the
 review's other change (the metrics' `fetch_add`) left out, while 067702e run again moved +0.2% to +2.2%: likely a
 placement effect of the rebuilt binary on code this change does not touch, not work it adds.
+
+Answered 2026-12-01 (ROADMAP 15.2.7, `docs/perf/2026-12-01-relaxed-l0-layout.md`): the two builds rebuilt and profiled, the
++4–6 % is code placement: the same instructions per iteration, the IPC 6 % lower, the cycles in `Postings::advance` and
+`WordMatcher::advance`, whose machine code is identical in the two binaries at other addresses; `plain` moved the same.
+
 ROADMAP 8.2.12 (a `fuzzy` keeps the fewest edits first, so L4's tier steps nest; an excluded expansion the step
 subsumes counts once): the expansion walk now reads each accepted term's edit distance again to rank it. Command:
 `cargo bench -p persia-engine --bench search -- 'search_expansion_collection|search_top10_expansion|search_relaxed/(l4|l4/tiers)$'`,
