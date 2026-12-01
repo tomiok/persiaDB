@@ -5,13 +5,13 @@
 //! Reference (independent of `tail.rs`): the scan from `log_end` expecting the committed `next_frame_seq` is a
 //! `FrameScanner` over the file's bytes. If it ends in corruption at `o`, with `e` the `frame_seq` expected there,
 //! the bytes `o..end` are searched at every 8-aligned offset: a frame that `Frame::decode` accepts there is
-//! *valid*; a valid frame with `frame_seq >= e`, or one rejected only for unknown `flags` (a newer writer's frame,
-//! SPEC §4.4), decides case (a) at its offset; a valid one below `e` is stale and skipped whole; any other non-zero
-//! 8-byte word makes the tail garbage. The implementation's read budget (`Undecided`) is not modeled: the generators
-//! never approach it, and `a_tail_too_costly_to_search_is_never_discarded` covers it. Nor is the kind clause of
-//! ROADMAP 15.2.27 (a `Segment`, `TombstoneSidecar` or `Manifest` frame after `o` is skipped like a stale one, whatever
-//! its `frame_seq`): the frames generated after `log_end` are all WAL frames, for which the reference above is the
-//! whole rule; `container_tail.rs` covers the other kinds by hand.
+//! *valid*; a valid frame with `frame_seq >= e` of a kind other than the commit kinds below, or one rejected only
+//! for unknown `flags` (a newer writer's frame, SPEC §4.4), decides case (a) at its offset; a valid one below `e` is
+//! stale and skipped whole; any other non-zero 8-byte word makes the tail garbage. The kind clause of ROADMAP 15.2.27
+//! is modeled: a valid `Segment`, `TombstoneSidecar` or `Manifest` frame at or above `e` is a cut commit's, skipped
+//! whole like a stale one but making the tail garbage (quarantined, never discarded), and planted frames are of
+//! those kinds as well as WAL frames. The implementation's read budget (`Undecided`) is not modeled: the generators
+//! never approach it, and `a_tail_too_costly_to_search_is_never_discarded` covers it.
 //!
 //! Invariants:
 //! 1. Clean scan: opens, nothing changes. Torn tail: truncated at the stop, no quarantine file.
@@ -182,8 +182,9 @@ enum Damage {
     Truncate(Index),
     AppendZeros(usize),
     AppendBytes(Vec<u8>),
-    /// A freshly encoded valid frame at an aligned offset (the file grows if needed).
-    Plant(Index, Seq, usize),
+    /// A freshly encoded valid frame of the kind at an aligned offset (the file grows if needed): a WAL frame, or a
+    /// cut commit's `Segment`, `TombstoneSidecar` or `Manifest` frame (ROADMAP 15.2.27).
+    Plant(Index, Seq, usize, FrameKind),
     /// A valid frame but for unknown `flags` (a newer writer's), CRC fixed up, at an aligned offset.
     PlantUnknownFlags(Index, u64),
     /// A copy of an existing frame (committed or not) at an aligned offset.
@@ -205,8 +206,14 @@ fn damage() -> impl Strategy<Value = Damage> {
             i(),
             prop_oneof![4 => (0_u64..10).prop_map(Seq::Small), 1 => Just(Seq::Max), 1 => any::<u64>().prop_map(Seq::Any)],
             prop_oneof![0_usize..100, 70_000_usize..70_100],
+            prop_oneof![
+                3 => Just(FrameKind::WalChunk),
+                1 => Just(FrameKind::Segment),
+                1 => Just(FrameKind::TombstoneSidecar),
+                1 => Just(FrameKind::Manifest),
+            ],
         )
-            .prop_map(|(a, s, n)| Damage::Plant(a, s, n)),
+            .prop_map(|(a, s, n, k)| Damage::Plant(a, s, n, k)),
         1 => (i(), 0_u64..10).prop_map(|(a, s)| Damage::PlantUnknownFlags(a, s)),
         2 => (i(), i()).prop_map(|(f, a)| Damage::Copy(f, a)),
         1 => (i(), prop_oneof![Just(0_usize), 1_usize..100, 65_530_usize..65_560])
@@ -248,7 +255,7 @@ fn apply(bytes: &mut Vec<u8>, built: &Built, d: &Damage) {
         Damage::Truncate(at) => bytes.truncate(pick(at, log_end, len)),
         Damage::AppendZeros(n) => bytes.resize(len + n, 0),
         Damage::AppendBytes(ref v) => bytes.extend_from_slice(v),
-        Damage::Plant(at, ref seq, n) => {
+        Damage::Plant(at, ref seq, n, kind) => {
             let seq = match *seq {
                 Seq::Small(k) => k,
                 Seq::Max => u64::MAX,
@@ -256,7 +263,7 @@ fn apply(bytes: &mut Vec<u8>, built: &Built, d: &Damage) {
             };
             let at = pick_aligned(at, log_end, len);
             let mut w = Writer::with_base_offset(at as u64);
-            encode_frame(&mut w, FrameKind::WalChunk, seq, &payload(n, 99), NONE).unwrap();
+            encode_frame(&mut w, kind, seq, &payload(n, 99), NONE).unwrap();
             put(bytes, at, w.as_slice());
         }
         Damage::PlantUnknownFlags(at, seq) => {
@@ -303,8 +310,8 @@ enum Expected {
 
 /// What `Frame::decode` says of a frame at `at`.
 enum AtWord {
-    /// Valid: `(frame_seq, total_len)`.
-    Valid(u64, u64),
+    /// Valid: `(frame_seq, total_len, kind)`.
+    Valid(u64, u64, FrameKind),
     /// Valid but for unknown `flags`: a newer writer's frame, never discarded (SPEC §4.4).
     Unsupported,
     Invalid,
@@ -312,24 +319,37 @@ enum AtWord {
 
 fn frame_at(bytes: &[u8], at: usize) -> AtWord {
     match Frame::decode(&mut Reader::with_base_offset(&bytes[at..], at as u64)) {
-        Ok(f) => AtWord::Valid(f.frame_seq(), f.total_len()),
+        Ok(f) => AtWord::Valid(f.frame_seq(), f.total_len(), f.kind()),
         Err(persia_format::Error::Unsupported { .. }) => AtWord::Unsupported,
         Err(_) => AtWord::Invalid,
     }
 }
 
-fn classify(bytes: &[u8], o: u64, expected_seq: u64) -> Expected {
+/// The reference search from the stop `o`; the flag says whether it skipped a cut commit's frame.
+fn classify(bytes: &[u8], o: u64, expected_seq: u64) -> (Expected, bool) {
     let mut at = o as usize;
     let mut garbage = false;
+    let mut cut = false;
     while at < bytes.len() {
         if bytes[at..].starts_with(&FRAME_MAGIC) {
             match frame_at(bytes, at) {
-                AtWord::Valid(seq, total) if seq < expected_seq => {
+                AtWord::Valid(seq, total, _) if seq < expected_seq => {
+                    at += total as usize;
+                    continue;
+                }
+                // A cut commit's frame (SPEC §4.4, ROADMAP 15.2.27): never acknowledged, skipped whole, garbage.
+                AtWord::Valid(
+                    _,
+                    total,
+                    FrameKind::Segment | FrameKind::TombstoneSidecar | FrameKind::Manifest,
+                ) => {
+                    garbage = true;
+                    cut = true;
                     at += total as usize;
                     continue;
                 }
                 AtWord::Valid(..) | AtWord::Unsupported => {
-                    return Expected::Acknowledged(o, at as u64);
+                    return (Expected::Acknowledged(o, at as u64), cut);
                 }
                 AtWord::Invalid => {}
             }
@@ -338,25 +358,32 @@ fn classify(bytes: &[u8], o: u64, expected_seq: u64) -> Expected {
         garbage |= word.iter().any(|&b| b != 0);
         at += 8;
     }
-    if garbage {
+    let expected = if garbage {
         Expected::Garbage(o)
     } else {
         Expected::Discardable(o)
-    }
+    };
+    (expected, cut)
 }
 
 /// The scan end the open must report, and what a read-write open must do.
 fn reference(bytes: &[u8], log_end: u64, next_seq: u64) -> (ScanEnd, Expected) {
+    let (end, expected, _) = reference_noting_cut(bytes, log_end, next_seq);
+    (end, expected)
+}
+
+/// [`reference`], and whether its search skipped a cut commit's frame.
+fn reference_noting_cut(bytes: &[u8], log_end: u64, next_seq: u64) -> (ScanEnd, Expected, bool) {
     let mut s = FrameScanner::new(&bytes[log_end as usize..], log_end).expect_frame_seq(next_seq);
     s.by_ref().for_each(drop);
     let end = s.end().unwrap().clone();
-    let expected = match end {
-        ScanEnd::Clean { .. } => Expected::Clean,
-        ScanEnd::TornTail { offset, .. } => Expected::Torn(offset),
-        ScanEnd::Unsupported { .. } => Expected::Unsupported,
+    let (expected, cut) = match end {
+        ScanEnd::Clean { .. } => (Expected::Clean, false),
+        ScanEnd::TornTail { offset, .. } => (Expected::Torn(offset), false),
+        ScanEnd::Unsupported { .. } => (Expected::Unsupported, false),
         ScanEnd::Corrupt { offset, .. } => classify(bytes, offset, s.next_frame_seq().unwrap()),
     };
-    (end, expected)
+    (end, expected, cut)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -574,6 +601,8 @@ fn the_generator_reaches_every_outcome() {
     let mut runner = TestRunner::new(config(1));
     let strategy = (build(), proptest::collection::vec(damage(), 1..4));
     let mut seen = [false; 6];
+    // Searches that skipped a cut commit's frame, by outcome: garbage, and acknowledged (a WAL frame behind it).
+    let (mut cut_garbage, mut cut_acknowledged) = (false, false);
     for _ in 0..400 {
         let (b, damages) = strategy.new_tree(&mut runner).unwrap().current();
         let built = build_container(&b);
@@ -581,7 +610,10 @@ fn the_generator_reaches_every_outcome() {
         for d in &damages {
             apply(&mut bytes, &built, d);
         }
-        let i = match reference(&bytes, built.log_end, built.next_seq).1 {
+        let (_, expected, cut) = reference_noting_cut(&bytes, built.log_end, built.next_seq);
+        cut_garbage |= cut && matches!(expected, Expected::Garbage(_));
+        cut_acknowledged |= cut && matches!(expected, Expected::Acknowledged(..));
+        let i = match expected {
             Expected::Clean => 0,
             Expected::Torn(_) => 1,
             Expected::Unsupported => 2,
@@ -596,6 +628,10 @@ fn the_generator_reaches_every_outcome() {
         [seen[0], seen[1], seen[3], seen[4], seen[5]],
         [true; 5],
         "{seen:?}"
+    );
+    assert!(
+        cut_garbage && cut_acknowledged,
+        "a cut commit's frame skipped: garbage {cut_garbage}, a WAL frame behind it {cut_acknowledged}"
     );
 }
 

@@ -621,6 +621,15 @@ impl<F: ContainerFile> Container<F> {
                 Repair::Quarantine,
             ) => {
                 let copy = tail::quarantine(vfs, path, &self.file, offset, file_len)?;
+                // An ordinary crash can end here (a cut commit's frames, ROADMAP 15.2.27), and the file stays until
+                // someone removes it, so say so.
+                tracing::warn!(
+                    container = %path.display(),
+                    quarantine = %copy.display(),
+                    offset,
+                    bytes = file_len.saturating_sub(offset),
+                    "opening the container copied a corrupt tail to a quarantine file, then truncated it"
+                );
                 self.recovery.quarantined = Some(copy);
             }
             (TailContents::Garbage | TailContents::Undecided, ..) => return Err(refuse(None)),

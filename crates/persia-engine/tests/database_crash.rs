@@ -865,6 +865,12 @@ fn a_flush_cut_at_its_first_sync_with_its_later_frame_surviving_opens_and_keeps_
 
                     let container = Container::open_in(vfs_of(&crashed), path, Mode::ReadWrite)
                         .unwrap_or_else(|e| panic!("{ctx}: the writer's open refused: {e}"));
+                    // The torn segment's tail, if it was copied aside.
+                    let quarantined = container
+                        .recovery()
+                        .quarantined
+                        .clone()
+                        .filter(|_| torn_then_valid);
                     if torn_then_valid {
                         assert_eq!(
                             container.end(),
@@ -873,9 +879,12 @@ fn a_flush_cut_at_its_first_sync_with_its_later_frame_surviving_opens_and_keeps_
                         );
                         // The sidecar's payload is non-zero and not acknowledged by itself, so the tail is copied
                         // aside, never discarded (ADR-0014 amended).
+                        let q = quarantined
+                            .as_deref()
+                            .unwrap_or_else(|| panic!("{ctx}: no quarantine file"));
                         assert!(
-                            container.recovery().quarantined.is_some(),
-                            "{ctx}: the tail is copied aside"
+                            crashed.read(q).unwrap() == bytes[usize::try_from(segment).unwrap()..],
+                            "{ctx}: the quarantine file holds the whole tail"
                         );
                         assert!(!container.recovery().stale_tail, "{ctx}");
                     }
@@ -889,6 +898,12 @@ fn a_flush_cut_at_its_first_sync_with_its_later_frame_surviving_opens_and_keeps_
                     db.commit().unwrap_or_else(|e| panic!("{ctx}: commit: {e}"));
                     drop(db);
                     let again = crashed.crash(CrashLoss::All);
+                    if let Some(q) = &quarantined {
+                        assert!(
+                            again.read(q).unwrap() == bytes[usize::try_from(segment).unwrap()..],
+                            "{ctx}: the quarantine file survives the next crash whole"
+                        );
+                    }
                     let ro = Container::open_in(vfs_of(&again), path, Mode::ReadOnly)
                         .unwrap_or_else(|e| {
                             panic!("{ctx}: read-only container after the repair: {e}")

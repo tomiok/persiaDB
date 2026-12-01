@@ -30,6 +30,13 @@ const CHUNK: u64 = 64 * 1024;
 pub enum Repair {
     /// Truncate zeros and stale frames; quarantine other bytes first; refuse ([`Error::CorruptTail`]) if a frame
     /// there may hold an acknowledged write.
+    ///
+    /// A cut commit's `Segment`, `TombstoneSidecar` or `Manifest` frames never refuse (ROADMAP 15.2.27). One loss
+    /// is accepted for that: a synced WAL frame at the stop damaged after its sync (media corruption, not a crash)
+    /// with only such frames behind it opens, and its acknowledged records are then only in the quarantine file
+    /// ([`Recovery::quarantined`](super::Recovery::quarantined)). Nothing here can tell it from a stop at the cut
+    /// commit's own torn frame: a damaged header is covered only by the CRC in its trailer, and which records a
+    /// segment covers is the engine's to read (SPEC §4.4, ADR-0014).
     #[default]
     Safe,
     /// Like [`Repair::Safe`], but frames that may hold acknowledged writes are quarantined and truncated too, so

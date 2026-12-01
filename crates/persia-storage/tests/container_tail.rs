@@ -14,6 +14,9 @@
 //!    2 (its payload may hold the only copy of a damaged WAL frame's records), so the tail is quarantined, then
 //!    truncated, and without a path the open fails as in 4; a WAL frame behind it at or above the expected
 //!    `frame_seq` still makes the open refuse as in 3.
+//! 7. An accepted loss: a synced WAL frame at the stop damaged after its sync, with only a cut commit's frames
+//!    behind it, opens under `Repair::Safe`, and its records are then only in the quarantine file (6 cannot tell it
+//!    from a stop at the cut commit's own torn frame).
 
 #![allow(
     clippy::unwrap_used,
@@ -339,6 +342,11 @@ fn a_cut_commits_frames_behind_a_torn_one_are_quarantined_then_truncated() {
                 &before[..a as usize],
                 "{ctx}"
             );
+            assert_eq!(
+                after.read(&q).unwrap(),
+                &before[a as usize..],
+                "{ctx}: the quarantine copy survives the crash whole"
+            );
             let c = Container::open_in(vfs(&after), DB, Mode::ReadWrite).unwrap();
             assert!(
                 matches!(c.recovery().scan_end, ScanEnd::Clean { .. }),
@@ -386,4 +394,54 @@ fn a_wal_or_padding_frame_behind_a_cut_commits_frame_is_still_kept() {
         let q = c.recovery().quarantined.clone().unwrap();
         assert_eq!(fs.read(&q).unwrap(), &before[a as usize..], "{ctx}");
     }
+}
+
+/// Invariant 7, an accepted loss (ROADMAP 15.2.27, ADR-0014 amendment item 2): a synced WAL frame at the stop that
+/// was damaged after its sync (media corruption, outside the crash model), with only a cut commit's frames behind it,
+/// opens under the default `Repair::Safe`: the acknowledged records it held are then only in the quarantine file
+/// (and in the cut segment's payload there), not in the opened container. The classifier cannot tell this from a
+/// stop at the cut commit's own torn frame: a damaged frame's header is checked only by the CRC in its trailer, and
+/// what a segment covers is the engine's to read. Without a path the open still fails.
+#[test]
+fn a_damaged_synced_wal_frame_with_only_a_cut_commits_frames_behind_is_kept_only_in_quarantine() {
+    let fs = SimFs::new();
+    fs.create_dir(Path::new("/db")).unwrap();
+    fs.sync_dir(Path::new("/")).unwrap();
+    let mut c = Container::create_in(vfs(&fs), DB).unwrap();
+    let m = c.append(FrameKind::Manifest, b"m", NONE).unwrap();
+    c.commit(Commit {
+        manifest: m,
+        wal_start: m.end(),
+        fence_token: 0,
+    })
+    .unwrap();
+    // An acknowledged WAL frame (synced), then a flush's step 1 and 2 frames, synced, cut before its slot.
+    let wal = c.append(FrameKind::WalChunk, &[7; 1500], NONE).unwrap();
+    c.sync().unwrap();
+    let segment = c.append(FrameKind::Segment, &[7; 900], NONE).unwrap();
+    c.append(FrameKind::Manifest, b"cut", NONE).unwrap();
+    c.sync().unwrap();
+    drop(c);
+    let a = wal.offset;
+    damage(&fs, a, &vec![0; (segment.offset - a) as usize]);
+    let before = fs.read(Path::new(DB)).unwrap();
+
+    let file = SimFile::from_bytes(before.clone());
+    let err = Container::open_on(file, Mode::ReadWrite).unwrap_err();
+    assert!(
+        matches!(err, Error::CorruptTail { offset, acknowledged: None, .. } if offset == a),
+        "without a path: {err}"
+    );
+
+    let c = Container::open_in(vfs(&fs), DB, Mode::ReadWrite).unwrap();
+    assert_eq!(
+        c.end(),
+        a,
+        "the damaged WAL frame is gone from the container"
+    );
+    let q = c.recovery().quarantined.clone().unwrap();
+    drop(c);
+    let after = fs.crash(CrashLoss::All);
+    assert_eq!(after.read(&q).unwrap(), &before[a as usize..]);
+    assert_eq!(after.read(Path::new(DB)).unwrap(), &before[..a as usize]);
 }

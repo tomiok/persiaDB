@@ -254,12 +254,19 @@ unless the caller asks for quarantine. A Segment, TombstoneSidecar or Manifest f
 acknowledged, whatever its `frame_seq`: it belongs to a commit cut before its superblock slot (§4.5 step 3), so the
 search skips it whole and goes on behind it; it does not refuse the open, but its payload may hold the only copy
 of acknowledged records (a synced WAL frame at `o`, damaged, that a later flush covered), so it counts as other
-bytes below (ADR-0014 amended, ROADMAP 15.2.27). Zeros and stale frames (lower `frame_seq`, ADR-0013) are
-truncated like a torn tail. Anything else is first copied
-to `<name>.quarantine.<o as 16 hex digits>.<nonce>.<n>` next to the container (file and directory synced), then
-truncated. Without a path there is nowhere to copy to, and the open fails. The search reads at most four times the
-tail's length; past that budget (many bogus frame candidates) nothing is known and the open fails as in the first
-case.
+bytes below (ADR-0014 amended, ROADMAP 15.2.27). Two limits follow. The rule assumes `log_end` is the newest
+valid slot's, so that every such frame after it is a cut commit's; a newer slot damaged later, so that recovery
+picks the older one, is outside this contract, as in §4.7. And one loss is accepted: a synced WAL frame at `o`
+damaged after its sync (media corruption, not a crash) with only a cut commit's frames behind it opens under the
+default policy, and its acknowledged records are then only in the quarantine file. The search cannot tell that from
+a stop at the cut commit's own torn frame: a damaged frame's header is checked only by the CRC in its trailer, and
+which records a segment holds is not the container's to read. Zeros and stale frames (lower `frame_seq`,
+ADR-0013) are truncated like a torn tail. Anything else is first copied to
+`<name>.quarantine.<o as 16 hex digits>.<nonce>.<n>` next to the container (file and directory synced), then
+truncated. Without a path there is nowhere to copy to, and the open fails. A quarantine is logged as a warning with
+the container's path, `o` and the bytes copied, and the embedded API reports the file (`Db::quarantined`). The
+search reads at most four times the tail's length; past that budget (many bogus frame candidates) nothing is known
+and the open fails as in the first case.
 
 ### 4.5 Commit protocol (local)
 1. Append Segment / WalChunk frames. `fdatasync`.

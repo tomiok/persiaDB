@@ -82,6 +82,16 @@ sizes (a 16-byte change in the segment flipped it).
    file) apply. The tail is quarantined, then truncated; without a path (`open_on`) it still fails, as case 3
    does. What changes is only that a `Repair::Safe` open with a path no longer refuses the state the crash test
    found; the embedded API always opens with a path.
+   **The loss this accepts.** Before, a synced WAL frame at `o` damaged after its sync (media corruption, not a
+   crash), with only a cut commit's frames behind it, made a `Repair::Safe` open refuse; now it opens, and that
+   frame's acknowledged records are only in the quarantine file (in the cut segment's payload, if the flush
+   covered them). Refusing only that case would need the classifier to know which WAL records a cut commit's
+   Segment or Manifest frame covers: the damaged frame's header is covered only by the CRC in its trailer, so its
+   kind cannot be trusted, and a segment's or manifest's payload is the engine's format, which `persia-storage`
+   does not read. That would take a format change (e.g. the WAL range a commit covers in a frame header) for a
+   case outside the crash model, so the loss is accepted, made visible instead: the open logs a warning with the
+   container's path, `o` and the bytes copied, and `Db::quarantined` names the file. Pinned by
+   `container_tail.rs` invariant 7.
 3. **Padding, blob and unknown kinds stay under decision 1.** No writer of a container appends a Padding frame
    today, blob kinds belong to the pack, and an unknown kind is a newer writer's: nothing here vouches for them, so
    a valid one at or above the expected `frame_seq` keeps the open refusing. A false alarm, never a loss.
@@ -91,3 +101,8 @@ sizes (a 16-byte change in the segment flipped it).
    (invariant 6: a flush cut at every mutating call of its commit on a simulated file system, the triaged state
    reached by seeded crashes, the writer's open succeeding and keeping every acknowledged write, shown to fail first
    with the sidecar named). SPEC §4.4 and §4.5 say the rule.
+5. **It assumes `log_end` is the newest slot's.** Every Segment, TombstoneSidecar or Manifest frame after a
+   `log_end` is a cut commit's only if that `log_end` comes from the newest slot written. A newer slot damaged
+   later, so that recovery picks the older one, leaves a committed commit's frames after the older `log_end`; this
+   rule would quarantine and truncate them. That is outside the contract, as SPEC §4.7 says of a slot damaged
+   later; SPEC §4.4 says so too.
