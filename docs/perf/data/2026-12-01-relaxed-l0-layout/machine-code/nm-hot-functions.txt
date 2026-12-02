@@ -1,0 +1,50 @@
+# nm -S --demangle and objdump of the seven hot functions: binary, address, size, address mod 64, instruction count,
+# lines differing from bench-067702e in the strict diff (call/jump targets and <symbol> comments masked; displacements and immediates kept).
+# Made by fnstrict2.sh (below) on every binary.
+Postings>::advance$ bench-067702e 0x39cf30 size 988 mod64 48 instr 234 differing-lines-vs-067702e 0
+Postings>::advance$ bench-a842767 0x319a90 size 988 mod64 16 instr 234 differing-lines-vs-067702e 4
+Postings>::advance$ bench-a842767-align 0x328b40 size 988 mod64 0 instr 234 differing-lines-vs-067702e 4
+Postings>::advance$ bench-a842767-align5 0x31f040 size 988 mod64 0 instr 234 differing-lines-vs-067702e 4
+persia_format::postings::advance_to$ bench-067702e 0x3f8980 size 182 mod64 0 instr 50 differing-lines-vs-067702e 0
+persia_format::postings::advance_to$ bench-a842767 0x3faab0 size 182 mod64 48 instr 50 differing-lines-vs-067702e 0
+persia_format::postings::advance_to$ bench-a842767-align 0x4124c0 size 182 mod64 0 instr 50 differing-lines-vs-067702e 0
+persia_format::postings::advance_to$ bench-a842767-align5 0x402ea0 size 182 mod64 32 instr 50 differing-lines-vs-067702e 0
+WordMatcher.*as persia_engine::search::Matcher>::advance$ bench-067702e 0x36d070 size 1738 mod64 48 instr 393 differing-lines-vs-067702e 0
+WordMatcher.*as persia_engine::search::Matcher>::advance$ bench-a842767 0x3b2580 size 1738 mod64 0 instr 393 differing-lines-vs-067702e 8
+WordMatcher.*as persia_engine::search::Matcher>::advance$ bench-a842767-align 0x3c63c0 size 1738 mod64 0 instr 393 differing-lines-vs-067702e 8
+WordMatcher.*as persia_engine::search::Matcher>::advance$ bench-a842767-align5 0x3b94e0 size 1738 mod64 32 instr 393 differing-lines-vs-067702e 8
+Postings>::entry$ bench-067702e 0x39bf80 size 3333 mod64 0 instr 705 differing-lines-vs-067702e 0
+Postings>::entry$ bench-a842767 0x318ae0 size 3333 mod64 32 instr 705 differing-lines-vs-067702e 34
+Postings>::entry$ bench-a842767-align 0x327b40 size 3333 mod64 0 instr 705 differing-lines-vs-067702e 34
+Postings>::entry$ bench-a842767-align5 0x31e080 size 3333 mod64 0 instr 705 differing-lines-vs-067702e 34
+Reader>::read_postings_block$ bench-067702e 0x3f66a0 size 1174 mod64 32 instr 321 differing-lines-vs-067702e 0
+Reader>::read_postings_block$ bench-a842767 0x3f87d0 size 1174 mod64 16 instr 321 differing-lines-vs-067702e 0
+Reader>::read_postings_block$ bench-a842767-align 0x40ff00 size 1174 mod64 0 instr 321 differing-lines-vs-067702e 0
+Reader>::read_postings_block$ bench-a842767-align5 0x400ac0 size 1174 mod64 0 instr 321 differing-lines-vs-067702e 0
+WordMatcher.*>::field_hits$ bench-067702e 0x35ee80 size 1020 mod64 0 instr 231 differing-lines-vs-067702e 0
+WordMatcher.*>::field_hits$ bench-a842767 0x39ef60 size 1006 mod64 32 instr 227 differing-lines-vs-067702e 128
+WordMatcher.*>::field_hits$ bench-a842767-align 0x3b2380 size 1006 mod64 0 instr 227 differing-lines-vs-067702e 128
+WordMatcher.*>::field_hits$ bench-a842767-align5 0x3a5ba0 size 1006 mod64 32 instr 227 differing-lines-vs-067702e 128
+Conjunction<alloc::boxed::Box<dyn persia_engine::search::Matcher>>>::align$ bench-067702e 0x3651e0 size 316 mod64 32 instr 96 differing-lines-vs-067702e 0
+Conjunction<alloc::boxed::Box<dyn persia_engine::search::Matcher>>>::align$ bench-a842767 0x2ec9b0 size 316 mod64 48 instr 96 differing-lines-vs-067702e 0
+Conjunction<alloc::boxed::Box<dyn persia_engine::search::Matcher>>>::align$ bench-a842767-align 0x2f95c0 size 316 mod64 0 instr 96 differing-lines-vs-067702e 0
+Conjunction<alloc::boxed::Box<dyn persia_engine::search::Matcher>>>::align$ bench-a842767-align5 0x2f12c0 size 316 mod64 0 instr 96 differing-lines-vs-067702e 0
+
+# fnstrict2.sh:
+# #!/bin/bash
+# # The §5 method on more binaries: fnstrict2.sh <bin>... ; writes <bin>.strict.<fn>.asm (call/jump targets and
+# # <symbol> comments masked, displacements and immediates kept) and prints, per function and binary, address, size,
+# # address mod 64 and the strict-diff line count against bench-067702e.
+# cd /tmp/persia-wave8/a1/l7 || exit 1
+# pats=('Postings>::advance$' 'persia_format::postings::advance_to$' 'WordMatcher.*as persia_engine::search::Matcher>::advance$' 'Postings>::entry$' 'Reader>::read_postings_block$' 'WordMatcher.*>::field_hits$' 'Conjunction<alloc::boxed::Box<dyn persia_engine::search::Matcher>>>::align$')
+# for p in "${pats[@]}"; do
+#   f=$(echo "$p" | tr -c 'A-Za-z' '_')
+#   for b in "$@"; do
+#     line=$(nm -S --demangle $b | grep -E " [tT] .*$p" | head -1)
+#     a=$((16#$(echo "$line" | awk '{print $1}'))); s=$((16#$(echo "$line" | awk '{print $2}')))
+#     objdump -d --no-show-raw-insn --start-address=$a --stop-address=$((a + s)) $b | grep -E '^\s+[0-9a-f]+:' \
+#       | sed -E 's/^\s+[0-9a-f]+:\s+//; s/#.*$//; s/<[^>]*>/<SYM>/g; s/^(call|j[a-z]+)\s+[0-9a-f]+/\1 TARGET/; s/\s+$//' > $b.strict.$f.asm
+#     d=$(diff bench-067702e.strict.$f.asm $b.strict.$f.asm | grep -c '^[<>]')
+#     printf '%-58s %-24s 0x%x size %4d mod64 %2d instr %4s differing-lines-vs-067702e %s\n' "$p" "$b" "$a" "$s" $((a % 64)) "$(wc -l < $b.strict.$f.asm)" "$d"
+#   done
+# done

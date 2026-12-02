@@ -1,0 +1,33 @@
+# ca842767-search_relaxed-l0-compiled: perf report --no-children --sort sym -g none, cycles:u, --percent-limit 0.3, top 30 lines
+# Samples: 45K of event 'cycles:u'
+# Event count (approx.): 44920017588
+    16.62%  [.] <persia_engine::segment::read::postings::Postings>::advance
+    14.14%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+    11.50%  [.] persia_format::postings::advance_to
+     4.93%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score
+     4.88%  [.] <persia_engine::segment::read::postings::Postings>::entry
+     4.63%  [.] <persia_format::reader::Reader>::read_postings_block
+     3.81%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>>>::field_hits
+     3.67%  [.] <persia_engine::search::boolean::Conjunction<alloc::boxed::Box<dyn persia_engine::search::Matcher>>>::align
+     2.37%  [.] <persia_engine::search::boolean::Conjunction<alloc::boxed::Box<dyn persia_engine::search::Matcher>> as persia_engine::search::Matcher>::score
+     2.27%  [.] <persia_engine::segment::read::postings::Postings>::load_freqs
+     1.93%  [.] persia_engine::search::collect_where::<alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#3}, persia_engine::db::exec::ViewWatch>
+     1.91%  [.] <persia_format::reader::Reader>::read_packed_block
+     1.51%  [.] <persia_engine::search::boolean::Conjunction<alloc::boxed::Box<dyn persia_engine::search::Matcher>>>::walk
+     1.29%  [.] <persia_engine::search::top_k::TopK>::push
+     1.15%  [.] __memmove_avx_unaligned_erms
+     0.99%  [.] <alloc::collections::binary_heap::BinaryHeap<persia_engine::search::top_k::Worst>>::sift_down_range
+     0.62%  [.] _int_malloc
+     0.62%  [.] <persia_engine::segment::arena::Arena>::intern
+     0.58%  [.] persia_analysis::token::push_spans::<unicode_segmentation::word::UnicodeWordIndices>
+     0.55%  [.] ZSTD_compressBlock_doubleFast
+     0.50%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>>>::field_blocks
+     0.49%  [.] <persia_engine::search::boolean::Conjunction<alloc::boxed::Box<dyn persia_engine::search::Matcher>> as persia_engine::search::Matcher>::advance
+     0.47%  [.] malloc
+     0.46%  [.] __memcmp_avx2_movbe
+     0.46%  [.] _int_free
+     0.45%  [.] <core::hash::sip::Hasher<core::hash::sip::Sip13Rounds> as core::hash::Hasher>::write
+     0.43%  [.] <persia_engine::search::boolean::Conjunction<alloc::boxed::Box<dyn persia_engine::search::Matcher>>>::align_above
+     0.40%  [.] <persia_analysis::token_stream::TokenStream>::push
+     0.38%  [.] unicode_segmentation::word::ascii_word_ok
+     0.38%  [.] <persia_analysis::token_stream::TokenStream>::rewrite::<<persia_analysis::nfkc::NfkcFilter as persia_analysis::token::TokenFilter>::apply::{closure#0}>
