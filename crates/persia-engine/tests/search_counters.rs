@@ -364,6 +364,12 @@ fn single_term_counters_reconcile_with_df_and_blocks() {
             c.docs_scored,
             c.heap_kept
         );
+        // The block path's runs took their norms from the held norms block as slices (ROADMAP 15.2.34): the path
+        // is bit for bit the per-document one, so only this counter tells it ran.
+        assert!(
+            df < 1000 || c.norm_runs_held > 0,
+            "{word}: no run of the block path had its norms held"
+        );
         let ideal = ideal_skips(coll, &plan, &scorer, body, word.as_bytes());
         assert!(ideal <= blocks);
         // The per-document path (an explained search, which the block path leaves alone) scores the same

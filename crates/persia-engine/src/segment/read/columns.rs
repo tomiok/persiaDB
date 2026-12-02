@@ -104,33 +104,27 @@ impl NormsCursor<'_> {
         self.get_slow(at)
     }
 
-    /// The norms of `docids` into `out`, slot for slot, when the block this cursor holds has every one of them:
-    /// `true`, and nothing was read. `false` when it holds none, lacks one of them, or `out` is not `docids`' length;
-    /// `out` is then unspecified (ROADMAP 15.2.34). `docids` is a run of a postings block, ascending, so its first
-    /// and last tell; each one is checked all the same.
+    /// The norms of the longest prefix of `docids` (a run of a postings block, ascending) that the block this cursor
+    /// holds has, into `out` slot for slot, and how many: 0 when it holds no block or not the first docid, `out`'s
+    /// length at most. Nothing is read, so nothing can fail (ROADMAP 15.2.34). The rest of the run lies past the held
+    /// block: [`Self::get`] reads it a document at a time, and its first read holds that block for the next run.
     #[inline]
-    pub fn get_held(&self, docids: &[u32], out: &mut [u8]) -> bool {
-        let (Some((start, block)), Some(&first), Some(&last)) =
-            (&self.block, docids.first(), docids.last())
-        else {
-            return false;
+    pub fn held_prefix(&self, docids: &[u32], out: &mut [u8]) -> usize {
+        let Some((start, block)) = &self.block else {
+            return 0;
         };
-        let in_block = |docid: u32| -> Option<usize> {
-            u64::from(docid)
-                .checked_sub(*start)
-                .and_then(|i| usize::try_from(i).ok())
-                .filter(|&i| i < block.len())
-        };
-        if in_block(first).is_none() || in_block(last).is_none() || out.len() != docids.len() {
-            return false;
-        }
+        let mut held = 0_usize;
         for (slot, &docid) in out.iter_mut().zip(docids) {
-            let Some(&norm) = in_block(docid).and_then(|i| block.get(i)) else {
-                return false;
+            // A docid before the block (none, in an ascending run from one the block holds) wraps to an index no
+            // block has: not held, as a docid past the block is not.
+            let index = usize::try_from(u64::from(docid).wrapping_sub(*start)).ok();
+            let Some(&norm) = index.and_then(|i| block.get(i)) else {
+                break;
             };
             *slot = norm;
+            held = held.saturating_add(1);
         }
-        true
+        held
     }
 
     #[inline(never)]

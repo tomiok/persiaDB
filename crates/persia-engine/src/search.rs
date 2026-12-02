@@ -858,11 +858,18 @@ mod tests {
                 "blockwise {blockwise}: every document scored"
             );
             // The per-document path shows `keep` every match; the block path only those not below the heap's
-            // threshold (ROADMAP 15.2.34): the 14 double `w`s and the first documents, before the heap was full.
+            // threshold (ROADMAP 15.2.34): with a `keep` that accepts all, exactly the documents offered to the heap
+            // (the first ten, every single `w` tying the threshold while the ten kept are singles, the doubles, and
+            // each block's first document, which `next` yields), fewer than the 1 400 scored.
+            let offers = usize::try_from(counters::snapshot().heap_offers).unwrap();
             if blockwise {
-                assert!((10..1400).contains(&seen), "block path: `keep` saw {seen}");
+                assert!(
+                    (10..1400).contains(&seen) && seen == offers,
+                    "block path: `keep` saw {seen}, the heap was offered {offers}"
+                );
             } else {
                 assert_eq!(seen, 1400, "per-document path: `keep` sees every match");
+                assert_eq!(offers, 1400);
             }
             assert_eq!(
                 watch.looks_at,

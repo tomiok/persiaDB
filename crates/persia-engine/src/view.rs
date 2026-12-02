@@ -108,13 +108,13 @@ pub trait NormReader {
     /// A corruption of the source.
     fn get(&mut self, docid: u32) -> Result<u8, ReadError>;
 
-    /// The norms of `docids` (a run of a postings block, ascending) into `out`, slot for slot, when the reader holds
-    /// them all already, so nothing is read and nothing can fail: `true`. `false` otherwise, `out` unspecified; the
-    /// caller then reads them one by one with [`Self::get`], in order, as a document at a time would (ROADMAP
-    /// 15.2.34). By default `false`.
-    fn get_held(&mut self, docids: &[u32], out: &mut [u8]) -> bool {
+    /// The norms of the longest prefix of `docids` (a run of a postings block, ascending) the reader holds already,
+    /// into `out` slot for slot, and how many (at most `out`'s length): nothing is read, nothing can fail. The caller
+    /// reads the rest of the run one by one with [`Self::get`], in order, as a document at a time would (ROADMAP
+    /// 15.2.34). By default 0.
+    fn held_prefix(&mut self, docids: &[u32], out: &mut [u8]) -> usize {
         let _ = (docids, out);
-        false
+        0
     }
 }
 
@@ -123,8 +123,8 @@ impl NormReader for NormsCursor<'_> {
         NormsCursor::get(self, docid)
     }
 
-    fn get_held(&mut self, docids: &[u32], out: &mut [u8]) -> bool {
-        NormsCursor::get_held(self, docids, out)
+    fn held_prefix(&mut self, docids: &[u32], out: &mut [u8]) -> usize {
+        NormsCursor::held_prefix(self, docids, out)
     }
 }
 
