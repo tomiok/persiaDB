@@ -325,21 +325,25 @@ pub trait Matcher {
     }
 
     /// Scores the documents after the current one through its block's end, at most `budget` of them, offering each
-    /// to `offer` with its score in docid order, and moves to the last one offered (ROADMAP 15.2.19): the documents
-    /// [`Self::next`] would yield next, with the scores [`Self::score`] would give, in one pass over the decoded
-    /// block. `offer` returns the threshold it raised, if it did, which the matcher applies as
-    /// [`Self::set_min_competitive`] and stops the pass by where the per-document path would stop yielding (a word:
-    /// once the threshold reaches the block's bound), so the same documents are scored either way. Returns how
-    /// many were offered; 0 when the block is done, when the threshold in force already skips its rest, or when
-    /// the matcher has no block path (the default: every matcher but a word over one field): the caller goes on
-    /// with [`Self::next`]. A document is offered once: never one `next` yielded or will yield.
+    /// not below `threshold` to `offer` with its score in docid order, and moves to the last one scored (ROADMAP
+    /// 15.2.19): the documents [`Self::next`] would yield next, with the scores [`Self::score`] would give, in one
+    /// pass over the decoded block. `threshold` is the collector's ([`TopK::threshold`]): a document scoring below
+    /// it is scored and counted but not offered, since [`TopK::push`] would refuse it ([`below_threshold`], ROADMAP
+    /// 15.2.34). `offer` returns the threshold it raised, if it did, which replaces `threshold` for the rest of the
+    /// pass and which the matcher applies as [`Self::set_min_competitive`], stopping the pass by where the
+    /// per-document path would stop yielding (a word: once the threshold reaches the block's bound), so the same
+    /// documents are scored either way. Returns how many were scored; 0 when the block is done, when the threshold in
+    /// force already skips its rest, or when the matcher has no block path (the default: every matcher but a word
+    /// over one field): the caller goes on with [`Self::next`]. A document is scored once: never one `next` yielded
+    /// or will yield.
     ///
     /// # Errors
-    /// As [`Self::score`]: a corrupt norm of an offered document fails it, as scoring the document would. After an
+    /// As [`Self::score`]: a corrupt norm of a document scored fails it, as scoring the document would. After an
     /// error the matcher must not be resumed: its postings have moved.
     fn score_block(
         &mut self,
         _budget: usize,
+        _threshold: Option<f64>,
         _offer: &mut dyn FnMut(u32, f64) -> Option<f64>,
     ) -> Result<usize, ReadError> {
         Ok(0)
@@ -354,9 +358,10 @@ impl<M: Matcher + ?Sized> Matcher for Box<M> {
     fn score_block(
         &mut self,
         budget: usize,
+        threshold: Option<f64>,
         offer: &mut dyn FnMut(u32, f64) -> Option<f64>,
     ) -> Result<usize, ReadError> {
-        (**self).score_block(budget, offer)
+        (**self).score_block(budget, threshold, offer)
     }
 
     fn cost(&self) -> u64 {
@@ -453,12 +458,8 @@ pub fn collect(matcher: &mut (impl Matcher + ?Sized), k: usize) -> Result<Vec<Hi
         // The rest of the block in one pass, where the matcher has a block path (ROADMAP 15.2.19): `push` decides
         // each offer as it decides a yielded document's, and a raised threshold goes back to the matcher, which
         // stops the pass where its per-document path would stop scoring the block. A score below the threshold is
-        // refused before `push` is called, as `push` would refuse it (ROADMAP 15.2.34).
-        while matcher.score_block(usize::MAX, &mut |d, s| {
-            counters::bump(counters::Counter::DocsScored);
-            if below_threshold(threshold, s) {
-                return None;
-            }
+        // refused in the matcher, before `push` is called, as `push` would refuse it (ROADMAP 15.2.34).
+        while matcher.score_block(usize::MAX, threshold, &mut |d, s| {
             counters::bump(counters::Counter::HeapOffers);
             if top.push(d, s) {
                 counters::bump(counters::Counter::HeapKept);
@@ -594,10 +595,12 @@ impl Ticks {
     }
 }
 
-/// As [`collect`], keeping only the matches `keep` accepts (a cursor's, SPEC §7.4); `keep` sees every match the
-/// matcher yields, in docid order. Without `prune`, no threshold is passed on, so the matcher yields every match (a
-/// facet counts them all, SPEC §7.5), and it runs to its end even for `k = 0`. With `prune`, each rise of the
-/// threshold is published to `watch`, and the threshold `watch` gives is applied too.
+/// As [`collect`], keeping only the matches `keep` accepts (a cursor's, SPEC §7.4); `keep` sees, in docid order,
+/// every match the matcher yields, except that on the block path (`blockwise`) a match scoring below the heap's
+/// threshold, which no `keep` could get kept, is not shown to it (ROADMAP 15.2.34; a facet, which must see every
+/// match, never prunes, SPEC §7.5). Without `prune`, no threshold is passed on, so the matcher yields every match
+/// and `keep` sees them all, and it runs to its end even for `k = 0`. With `prune`, each rise of the threshold is
+/// published to `watch`, and the threshold `watch` gives is applied too.
 ///
 /// # Errors
 /// A corruption of the view the matcher reads; the interrupt `watch` reports.
@@ -617,10 +620,11 @@ pub(crate) fn collect_where(
     let mut threshold = None;
     let mut ticks = Ticks::default();
     while let Some(docid) = matcher.next()? {
-        counters::bump(counters::Counter::DocsScored);
         if ticks.due() {
             look(watch, matcher, prune)?;
         }
+        // Counted after the look, as the block path counts a document after the look taken before it.
+        counters::bump(counters::Counter::DocsScored);
         let score = matcher.score()?;
         // The threshold only moves when a hit is kept; most are not, once the heap is warm.
         if keep(docid, score)
@@ -654,11 +658,10 @@ pub(crate) fn collect_where(
         if blockwise && prune {
             loop {
                 let budget = ticks.until_due();
-                let scored = matcher.score_block(budget, &mut |d, s| {
-                    counters::bump(counters::Counter::DocsScored);
-                    // `keep` sees every match; a score below the heap's threshold is then refused before `push` is
-                    // called, as `push` would refuse it (ROADMAP 15.2.34).
-                    if !keep(d, s) || below_threshold(threshold, s) {
+                // A score below the heap's threshold is refused in the matcher, before `keep` and `push` are
+                // called, as `push` would refuse it whatever `keep` says (ROADMAP 15.2.34).
+                let scored = matcher.score_block(budget, threshold, &mut |d, s| {
+                    if !keep(d, s) {
                         return None;
                     }
                     counters::bump(counters::Counter::HeapOffers);
@@ -751,14 +754,13 @@ mod tests {
     struct Recorder {
         published: Vec<f64>,
         finished: Option<Vec<u32>>,
-        /// The matches `keep` had seen at each look (a test's `keep` counts into `seen`).
-        looks_at: Vec<usize>,
-        seen: std::rc::Rc<std::cell::Cell<usize>>,
+        /// The documents scored (`counters::DocsScored`, reset by the test) at each look.
+        looks_at: Vec<u64>,
     }
 
     impl Watch for Recorder {
         fn check(&mut self) -> Result<Option<f64>, Interrupt> {
-            self.looks_at.push(self.seen.get());
+            self.looks_at.push(counters::snapshot().docs_scored);
             Ok(None)
         }
 
@@ -796,7 +798,7 @@ mod tests {
     /// 15.2.19 review): over a segment of 1 400 documents holding the term, one in a hundred twice, every block's
     /// bound is a two-occurrence frequency at a one-token norm, which no document has, so no block is skipped and
     /// all 1 400 are scored; the looks come before the 1st, 256th, 512th, 768th, 1 024th and 1 280th match on both
-    /// paths, so `keep` has seen 0, 255, 511, … matches at each (a count alone would not tell a drift of one match
+    /// paths, so 0, 255, 511, … matches have been scored at each (a count alone would not tell a drift of one match
     /// per look, 0, 255, 510, …, apart).
     #[test]
     fn the_block_path_looks_at_the_watch_as_often_as_the_per_document_path() {
@@ -841,26 +843,31 @@ mod tests {
         let plan = SearchPlan::new(&query, &schema, &stats).unwrap();
         for blockwise in [false, true] {
             let mut matcher = plan.matcher_with(&view, Pruning::BlockMaxWand).unwrap();
-            let seen = std::rc::Rc::new(std::cell::Cell::new(0_usize));
-            let mut watch = Recorder {
-                seen: std::rc::Rc::clone(&seen),
-                ..Recorder::default()
-            };
+            let mut seen = 0_usize;
+            let mut watch = Recorder::default();
+            counters::reset();
             let keep = |_, _| {
-                seen.set(seen.get() + 1);
+                seen += 1;
                 true
             };
             let hits = collect_where(&mut matcher, 10, true, blockwise, keep, &mut watch).unwrap();
             assert_eq!(hits.len(), 10);
             assert_eq!(
-                seen.get(),
+                counters::snapshot().docs_scored,
                 1400,
                 "blockwise {blockwise}: every document scored"
             );
+            // The per-document path shows `keep` every match; the block path only those not below the heap's
+            // threshold (ROADMAP 15.2.34): the 14 double `w`s and the first documents, before the heap was full.
+            if blockwise {
+                assert!((10..1400).contains(&seen), "block path: `keep` saw {seen}");
+            } else {
+                assert_eq!(seen, 1400, "per-document path: `keep` sees every match");
+            }
             assert_eq!(
                 watch.looks_at,
                 [0, 255, 511, 767, 1023, 1279],
-                "blockwise {blockwise}: the matches `keep` had seen at each look"
+                "blockwise {blockwise}: the documents scored at each look"
             );
         }
     }

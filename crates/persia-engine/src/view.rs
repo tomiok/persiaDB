@@ -107,11 +107,24 @@ pub trait NormReader {
     /// # Errors
     /// A corruption of the source.
     fn get(&mut self, docid: u32) -> Result<u8, ReadError>;
+
+    /// The norms of `docids` (a run of a postings block, ascending) into `out`, slot for slot, when the reader holds
+    /// them all already, so nothing is read and nothing can fail: `true`. `false` otherwise, `out` unspecified; the
+    /// caller then reads them one by one with [`Self::get`], in order, as a document at a time would (ROADMAP
+    /// 15.2.34). By default `false`.
+    fn get_held(&mut self, docids: &[u32], out: &mut [u8]) -> bool {
+        let _ = (docids, out);
+        false
+    }
 }
 
 impl NormReader for NormsCursor<'_> {
     fn get(&mut self, docid: u32) -> Result<u8, ReadError> {
         NormsCursor::get(self, docid)
+    }
+
+    fn get_held(&mut self, docids: &[u32], out: &mut [u8]) -> bool {
+        NormsCursor::get_held(self, docids, out)
     }
 }
 

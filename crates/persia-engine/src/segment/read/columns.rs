@@ -104,6 +104,35 @@ impl NormsCursor<'_> {
         self.get_slow(at)
     }
 
+    /// The norms of `docids` into `out`, slot for slot, when the block this cursor holds has every one of them:
+    /// `true`, and nothing was read. `false` when it holds none, lacks one of them, or `out` is not `docids`' length;
+    /// `out` is then unspecified (ROADMAP 15.2.34). `docids` is a run of a postings block, ascending, so its first
+    /// and last tell; each one is checked all the same.
+    #[inline]
+    pub fn get_held(&self, docids: &[u32], out: &mut [u8]) -> bool {
+        let (Some((start, block)), Some(&first), Some(&last)) =
+            (&self.block, docids.first(), docids.last())
+        else {
+            return false;
+        };
+        let in_block = |docid: u32| -> Option<usize> {
+            u64::from(docid)
+                .checked_sub(*start)
+                .and_then(|i| usize::try_from(i).ok())
+                .filter(|&i| i < block.len())
+        };
+        if in_block(first).is_none() || in_block(last).is_none() || out.len() != docids.len() {
+            return false;
+        }
+        for (slot, &docid) in out.iter_mut().zip(docids) {
+            let Some(&norm) = in_block(docid).and_then(|i| block.get(i)) else {
+                return false;
+            };
+            *slot = norm;
+        }
+        true
+    }
+
     #[inline(never)]
     fn get_slow(&mut self, at: u64) -> Result<u8, ReadError> {
         crate::search::counters::bump(crate::search::counters::Counter::NormBlockMisses);

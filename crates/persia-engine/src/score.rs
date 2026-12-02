@@ -371,6 +371,16 @@ impl TermScorer {
         self.score_tf(weighted)
     }
 
+    /// [`Self::score_one`] of each `(tf, norm)` pair of `tfs` and `norms` into `out`, slot for slot, as far as the
+    /// shortest of the three goes: a run of a postings block scored in one pass (ROADMAP 15.2.34), every score bit
+    /// for bit `score_one`'s.
+    #[inline]
+    pub fn score_run(&self, tfs: &[u32], norms: &[u8], out: &mut [f64]) {
+        for ((score, &tf), &norm) in out.iter_mut().zip(tfs).zip(norms) {
+            *score = self.score_one(tf, norm);
+        }
+    }
+
     /// The score of a document whose `tf~` is `tf`.
     ///
     /// `0.0` when `tf` is not positive, and also when a positive `tf` is so small that

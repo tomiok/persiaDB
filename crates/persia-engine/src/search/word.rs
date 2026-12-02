@@ -9,9 +9,10 @@
 use crate::schema::FieldId;
 use crate::score::{FieldHit, TermScorer};
 use crate::segment::ReadError;
-use crate::view::{PostingsIterator, SearchView};
+use crate::view::{NormReader, PostingsIterator, SearchView};
 
 use super::counters::{Counter, bump};
+use super::top_k::below_threshold;
 use super::{Matcher, Pos, Pruning, ScoreBound, bounded_norm, raise};
 
 /// One field of the word that the view holds the term in.
@@ -300,6 +301,7 @@ impl<'a, V: SearchView + 'a> Matcher for WordMatcher<'a, V> {
     fn score_block(
         &mut self,
         budget: usize,
+        threshold: Option<f64>,
         offer: &mut dyn FnMut(u32, f64) -> Option<f64>,
     ) -> Result<usize, ReadError> {
         let Some(doc) = self.pos.doc() else {
@@ -353,31 +355,103 @@ impl<'a, V: SearchView + 'a> Matcher for WordMatcher<'a, V> {
         let Some(rest) = field.postings.block_take(budget)? else {
             return Ok(0);
         };
-        let mut last = doc;
-        let mut offered = 0;
-        let mut raised = None;
-        for (&d, &tf) in rest.docs.iter().zip(rest.freqs) {
-            let norm = match field.norms.as_mut() {
-                Some(norms) => bounded_norm(norms, field.field, d, min_norm)?,
-                None => 0,
+        let mut pass = Pass {
+            offer,
+            threshold,
+            bound: bound.score,
+            prunes,
+            raised: None,
+            last: doc,
+            scored: 0,
+        };
+        let mut norms_run = [0_u8; RUN];
+        let mut scores = [0.0_f64; RUN];
+        'runs: for (docs, tfs) in rest.docs.chunks(RUN).zip(rest.freqs.chunks(RUN)) {
+            // The run as slices (ROADMAP 15.2.34): its norms from the norms block the cursor holds, each at or above
+            // `min_norm` (the check `bounded_norm` makes per document, made over the slice), its scores in one pass,
+            // then each document considered in order.
+            let held = norms_run
+                .get_mut(..docs.len())
+                .filter(|held| held.len() == tfs.len());
+            let norms = match (held, field.norms.as_mut()) {
+                (Some(held), Some(norms)) => norms.get_held(docs, held).then_some(&*held),
+                (Some(held), None) => {
+                    held.fill(0);
+                    Some(&*held)
+                }
+                (None, _) => None,
             };
-            let threshold = offer(d, scorer.score_one(tf, norm));
-            last = d;
-            offered += 1;
-            // A raised threshold that reaches the bound ends the block, as `competitive` would skip its rest; the
-            // documents taken past `d` are the ones it skips (`next` moves past the block from here).
-            if prunes
-                && let Some(t) = threshold
-                && raise(&mut raised, t)
-                && bound.score <= t
+            if let Some(norms) = norms
+                && let Some(scores) = scores.get_mut(..norms.len())
+                && min_norm.is_none_or(|m| norms.iter().all(|&norm| norm >= m))
             {
-                break;
+                scorer.score_run(tfs, norms, scores);
+                for (&d, &score) in docs.iter().zip(&*scores) {
+                    if pass.consider(d, score) {
+                        break 'runs;
+                    }
+                }
+                continue;
+            }
+            // Otherwise a document at a time, in order, as `Matcher::score` reads them: a norms block is read, and a
+            // norm below `min_norm` fails the search, at the same document and after the same offers as on the
+            // per-document path, which never reaches the documents past where the pass stops.
+            for (&d, &tf) in docs.iter().zip(tfs) {
+                let norm = match field.norms.as_mut() {
+                    Some(norms) => bounded_norm(norms, field.field, d, min_norm)?,
+                    None => 0,
+                };
+                if pass.consider(d, scorer.score_one(tf, norm)) {
+                    break 'runs;
+                }
             }
         }
-        if prunes && let Some(t) = raised {
+        if prunes && let Some(t) = pass.raised {
             raise(&mut self.min, t);
         }
-        self.pos = Pos::At(last);
-        Ok(offered)
+        self.pos = Pos::At(pass.last);
+        Ok(pass.scored)
+    }
+}
+
+/// How many documents of a block the block path handles as one run (ROADMAP 15.2.34): their norms gathered from the
+/// norms block the cursor holds and checked against `min_norm` as a slice. A run with a norm outside that block, or
+/// below `min_norm`, goes a document at a time instead.
+const RUN: usize = 32;
+
+/// One pass of [`WordMatcher::score_block`] over a block's rest: what every document scored in it goes through.
+struct Pass<'o> {
+    offer: &'o mut dyn FnMut(u32, f64) -> Option<f64>,
+    /// The collector's threshold: what `offer` would refuse a score below (`below_threshold`), kept up to date from
+    /// what `offer` returns.
+    threshold: Option<f64>,
+    /// The bound the per-document path checks the threshold against for this block.
+    bound: f64,
+    prunes: bool,
+    /// The highest threshold `offer` returned.
+    raised: Option<f64>,
+    /// The last document scored.
+    last: u32,
+    scored: usize,
+}
+
+impl Pass<'_> {
+    /// Counts `doc` as scored and offers it unless its score is below the threshold (what `offer` would refuse);
+    /// `true` when the pass ends here: a raised threshold that reaches the bound ends the block, as `competitive`
+    /// would skip its rest, and the documents taken past `doc` are the ones it skips (`next` moves past the block
+    /// from here).
+    #[inline]
+    fn consider(&mut self, doc: u32, score: f64) -> bool {
+        bump(Counter::DocsScored);
+        self.last = doc;
+        self.scored = self.scored.saturating_add(1);
+        if below_threshold(self.threshold, score) {
+            return false;
+        }
+        let Some(t) = (self.offer)(doc, score) else {
+            return false;
+        };
+        self.threshold = Some(t);
+        self.prunes && raise(&mut self.raised, t) && self.bound <= t
     }
 }
