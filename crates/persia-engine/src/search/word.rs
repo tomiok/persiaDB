@@ -1,19 +1,33 @@
 //! The matcher of one query word (ROADMAP 7.4.1): a `term` (one field) or a `combined` (several), the documents
 //! holding the word in any of its fields, scored as one BM25F term (SPEC §7.2).
 //!
-//! Its bounds put the fields' `max_tf` and `min_norm` in place of a document's frequency and norm (ROADMAP 7.3.3):
-//! the term's for the whole list, a postings block's for [`Matcher::block_bound`]. Given a threshold, it skips what
-//! cannot beat it: under [`Pruning::BlockMaxWand`] the blocks whose bound is at most the threshold, under
-//! [`Pruning::MaxScore`] the whole list when its bound is.
+//! Its whole-list bound puts the fields' `max_tf` and `min_norm` in place of a document's frequency and norm (ROADMAP
+//! 7.3.3); a postings block's bound, for [`Matcher::block_bound`], is the largest score of the block's bounding pairs
+//! per field (SPEC §5.3.2, ROADMAP 15.2.33). Given a threshold, it skips what cannot beat it: under
+//! [`Pruning::BlockMaxWand`] the blocks whose bound is at most the threshold, under [`Pruning::MaxScore`] the whole
+//! list when its bound is. A document its block's pairs do not cover fails the search (SPEC §7.3).
 
 use crate::schema::FieldId;
 use crate::score::{FieldHit, TermScorer};
-use crate::segment::ReadError;
+use crate::segment::{BlockMax, ReadError};
 use crate::view::{BlockRest, NormReader, PostingsIterator, SearchView};
 
 use super::counters::{Counter, bump};
 use super::top_k::below_threshold;
-use super::{Matcher, Pos, Pruning, ScoreBound, bounded_norm, raise};
+use super::{Matcher, Pos, Pruning, ScoreBound, above_pairs, bounded_norm, raise};
+
+/// What a field keeps of the postings block it is in, read once per block (ROADMAP 15.2.19, 15.2.33): blocks
+/// partition the list by docid, so it holds for every document up to `last`.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct FieldBlock {
+    /// The block's last docid.
+    last: u32,
+    /// The block's smallest norm byte: a document's norm below it is corruption (`bounded_norm`).
+    min_norm: u8,
+    /// The bound of the field's addend over the block, [`TermScorer::block_tf`]: a document's addend above it is
+    /// corruption (SPEC §7.3).
+    bound_tf: f64,
+}
 
 /// One field of the word that the view holds the term in.
 pub(super) struct WordField<'a, V: SearchView + 'a> {
@@ -24,9 +38,27 @@ pub(super) struct WordField<'a, V: SearchView + 'a> {
     pub(super) field: FieldId,
     /// `None` for a `keyword` field, which has no norms.
     pub(super) norms: Option<V::Norms<'a>>,
-    /// The current block's last docid and `min_norm`, read once per block by the one-field path of
-    /// [`Matcher::score`] (ROADMAP 15.2.19); `None` until a block is scored.
-    pub(super) block_norm: Option<(u32, u8)>,
+    /// The current block's [`FieldBlock`]; `None` until a block is scored.
+    pub(super) block: Option<FieldBlock>,
+}
+
+impl<'a, V: SearchView + 'a> WordField<'a, V> {
+    /// The [`FieldBlock`] of the block holding `doc`, the postings' current document: the cached one when it still
+    /// covers `doc`, else read from the postings' block bounds. `None` when the postings give none.
+    #[inline]
+    fn block_of(&mut self, doc: u32, scorer: &TermScorer) -> Option<FieldBlock> {
+        match self.block {
+            Some(b) if doc <= b.last => Some(b),
+            _ => {
+                self.block = self.postings.block_max().map(|b| FieldBlock {
+                    last: b.last_docid,
+                    min_norm: b.min_norm(),
+                    bound_tf: scorer.block_tf(self.slot, &b),
+                });
+                self.block
+            }
+        }
+    }
 }
 
 /// The union of a word's fields; at least one.
@@ -34,6 +66,8 @@ pub(super) struct WordMatcher<'a, V: SearchView> {
     fields: Vec<WordField<'a, V>>,
     scorer: &'a TermScorer,
     hits: Vec<Option<FieldHit>>,
+    /// The fields' current blocks, for [`Self::field_blocks`].
+    blocks: Vec<Option<BlockMax>>,
     pos: Pos,
     /// [`Matcher::max_score`].
     max: f64,
@@ -59,6 +93,7 @@ impl<'a, V: SearchView + 'a> WordMatcher<'a, V> {
         let max = scorer.score(&hits);
         Self {
             fields,
+            blocks: vec![None; hits.len()],
             hits,
             scorer,
             pos: Pos::Unstarted,
@@ -71,47 +106,48 @@ impl<'a, V: SearchView + 'a> WordMatcher<'a, V> {
 
     /// [`Matcher::block_bound`], on any error leaving some field's postings exhausted.
     fn field_blocks(&mut self, target: u32) -> Result<Option<ScoreBound>, ReadError> {
-        self.hits.fill(None);
+        self.blocks.fill(None);
         let mut up_to = None::<u32>;
         for field in &mut self.fields {
             let Some(block) = field.postings.shallow_advance(target)? else {
                 continue;
             };
             up_to = Some(up_to.map_or(block.last_docid, |u| u.min(block.last_docid)));
-            if let Some(slot) = self.hits.get_mut(field.slot) {
-                *slot = Some(FieldHit::from(block));
+            if let Some(slot) = self.blocks.get_mut(field.slot) {
+                *slot = Some(block);
             }
         }
         Ok(up_to.map(|up_to| ScoreBound {
             up_to,
-            score: self.scorer.score(&self.hits),
+            score: self.scorer.block_bound(&self.blocks),
         }))
     }
 
     /// The current document's hit in each field of the scorer (`None` where it lacks the term), what
-    /// [`Matcher::score`] scores; every field `None` when not on a document. A norm below its block's `min_norm` is
-    /// corruption.
+    /// [`Matcher::score`] scores; every field `None` when not on a document. A norm below its block's `min_norm`, or
+    /// a hit whose addend is above its block's bound (a document the block's pairs do not cover), is corruption
+    /// (SPEC §7.3).
     pub(super) fn field_hits(&mut self) -> Result<&[Option<FieldHit>], ReadError> {
         self.hits.fill(None);
         let Some(doc) = self.pos.doc() else {
             return Ok(&self.hits);
         };
+        let scorer = self.scorer;
         for field in &mut self.fields {
             if field.postings.doc() != Some(doc) {
                 continue;
             }
-            let hit = FieldHit {
-                tf: field.postings.freq()?,
-                norm: match field.norms.as_mut() {
-                    Some(norms) => {
-                        let min_norm = field.postings.block_max().map(|b| b.min_norm);
-                        bounded_norm(norms, field.field, doc, min_norm)?
-                    }
-                    None => 0,
-                },
+            let block = field.block_of(doc, scorer);
+            let tf = field.postings.freq()?;
+            let norm = match field.norms.as_mut() {
+                Some(norms) => bounded_norm(norms, field.field, doc, block.map(|b| b.min_norm))?,
+                None => 0,
             };
+            if block.is_some_and(|b| scorer.product(field.slot, tf, norm) > b.bound_tf) {
+                return Err(above_pairs(field.field, doc));
+            }
             if let Some(slot) = self.hits.get_mut(field.slot) {
-                *slot = Some(hit);
+                *slot = Some(FieldHit { tf, norm });
             }
         }
         Ok(&self.hits)
@@ -240,34 +276,27 @@ impl<'a, V: SearchView + 'a> Matcher for WordMatcher<'a, V> {
         };
         // One field (a `term` over one field, the common case, ROADMAP 15.2.19): its frequency and norm score
         // directly, without the per-field `Option`s, `hits.fill(None)` and a `block_max()` lookup per document.
-        // `TermScorer::score_one` does the f64 operations of `TermScorer::score` of one hit in the same order, so the
-        // score is bit for bit the same, and `bounded_norm` checks the norm against the block as before.
-        if self.scorer.fields().len() == 1
+        // `TermScorer::product` then `score_tf` do the f64 operations of `TermScorer::score` of one hit in the same
+        // order (`score_one`), so the score is bit for bit the same; `bounded_norm` checks the norm against the
+        // block, and the addend is checked against the block's bound (SPEC §7.3), as `field_hits` does.
+        let scorer = self.scorer;
+        if scorer.fields().len() == 1
             && let [field] = self.fields.as_mut_slice()
             && field.slot == 0
             && field.postings.doc() == Some(doc)
         {
+            let block = field.block_of(doc, scorer);
             let tf = field.postings.freq()?;
             let norm = match field.norms.as_mut() {
-                Some(norms) => {
-                    // Blocks partition the list by docid, so a cached block holds every document up to its last.
-                    let min_norm = match field.block_norm {
-                        Some((last, min)) if doc <= last => Some(min),
-                        _ => {
-                            field.block_norm = field
-                                .postings
-                                .block_max()
-                                .map(|b| (b.last_docid, b.min_norm));
-                            field.block_norm.map(|(_, min)| min)
-                        }
-                    };
-                    bounded_norm(norms, field.field, doc, min_norm)?
-                }
+                Some(norms) => bounded_norm(norms, field.field, doc, block.map(|b| b.min_norm))?,
                 None => 0,
             };
-            return Ok(self.scorer.score_one(tf, norm));
+            let weighted = scorer.product(0, tf, norm);
+            if block.is_some_and(|b| weighted > b.bound_tf) {
+                return Err(above_pairs(field.field, doc));
+            }
+            return Ok(scorer.score_tf(weighted));
         }
-        let scorer = self.scorer;
         Ok(scorer.score(self.field_hits()?))
     }
 
@@ -276,7 +305,7 @@ impl<'a, V: SearchView + 'a> Matcher for WordMatcher<'a, V> {
     }
 
     /// The fields' blocks holding their first document at or after `target`: through the first of those blocks to
-    /// end, each field's documents in that range are in its block, so its `max_tf` and `min_norm` bound them.
+    /// end, each field's documents in that range are in its block, so its bounding pairs bound them.
     fn block_bound(&mut self, target: u32) -> Result<Option<ScoreBound>, ReadError> {
         bump(Counter::BoundsTaken);
         let bound = self.field_blocks(target);
@@ -295,9 +324,10 @@ impl<'a, V: SearchView + 'a> Matcher for WordMatcher<'a, V> {
 
     /// The one-field word's block path (ROADMAP 15.2.19): the rest of the current block, from the postings' decoded
     /// docids and frequencies, each scored as [`Matcher::score`] scores it (`score_one`, the norm checked against the
-    /// block's `min_norm`), and offered in docid order. It stops where the per-document path would stop scoring the
-    /// block: before a document when the threshold in force is at least the block's bound (`competitive` skips the
-    /// rest then), so the same documents are scored, and the same corrupt norm fails the search, on either path.
+    /// block's `min_norm` and the addend against the block's bound), and offered in docid order. It stops where the
+    /// per-document path would stop scoring the block: before a document when the threshold in force is at least the
+    /// block's bound (`competitive` skips the rest then), so the same documents are scored, and the same corrupt
+    /// document fails the search, on either path.
     fn score_block(
         &mut self,
         budget: usize,
@@ -340,17 +370,8 @@ impl<'a, V: SearchView + 'a> Matcher for WordMatcher<'a, V> {
         if field.slot != 0 || field.postings.doc() != Some(doc) {
             return Ok(0);
         }
-        let min_norm = match field.block_norm {
-            Some((last, min)) if doc <= last => Some(min),
-            _ => {
-                field.block_norm = field
-                    .postings
-                    .block_max()
-                    .map(|b| (b.last_docid, b.min_norm));
-                field.block_norm.map(|(_, min)| min)
-            }
-        };
         let scorer = self.scorer;
+        let block = field.block_of(doc, scorer);
         let prunes = self.pruning != Pruning::Exhaustive;
         let Some(rest) = field.postings.block_take(budget)? else {
             return Ok(0);
@@ -359,12 +380,20 @@ impl<'a, V: SearchView + 'a> Matcher for WordMatcher<'a, V> {
             offer,
             threshold,
             bound: bound.score,
+            // A block without bounds (none in practice: the block path runs on a segment's postings) checks no addend.
+            bound_tf: block.map_or(f64::INFINITY, |b| b.bound_tf),
             prunes,
             raised: None,
             last: doc,
             scored: 0,
         };
-        pass.score_runs(&mut field.norms, field.field, scorer, rest, min_norm)?;
+        pass.score_runs(
+            &mut field.norms,
+            field.field,
+            scorer,
+            rest,
+            block.map(|b| b.min_norm),
+        )?;
         if prunes && let Some(t) = pass.raised {
             raise(&mut self.min, t);
         }
@@ -390,6 +419,8 @@ struct Pass<'o> {
     threshold: Option<f64>,
     /// The bound the per-document path checks the threshold against for this block.
     bound: f64,
+    /// The block's bound of the field's addend ([`TermScorer::block_tf`]): a document above it is corruption.
+    bound_tf: f64,
     prunes: bool,
     /// The highest threshold `offer` returned.
     raised: Option<f64>,
@@ -403,7 +434,8 @@ impl Pass<'_> {
     /// [`Self::consider`] in order, until the pass ends or the documents run out.
     ///
     /// # Errors
-    /// A norm below `min_norm`, or a norms block that fails to read, at the document the per-document path would fail.
+    /// A norm below `min_norm`, an addend above the block's bound, or a norms block that fails to read, at the
+    /// document the per-document path would fail.
     fn score_runs<N: NormReader>(
         &mut self,
         norms: &mut Option<N>,
@@ -444,7 +476,17 @@ impl Pass<'_> {
             ) && held > 0
             {
                 bump(Counter::NormRunsHeld);
-                scorer.score_run(tfs, held_norms, scores);
+                if !scorer.score_run(tfs, held_norms, self.bound_tf, scores) {
+                    // Some document of the run is above the block's bound (SPEC §7.3): fail at the first, as the
+                    // per-document path would.
+                    let at = docs
+                        .iter()
+                        .zip(tfs)
+                        .zip(held_norms)
+                        .find(|&((_, &tf), &norm)| scorer.product(0, tf, norm) > self.bound_tf)
+                        .map_or(docs.first().copied().unwrap_or(self.last), |((&d, _), _)| d);
+                    return Err(above_pairs(field, at));
+                }
                 for (&d, &score) in docs.iter().zip(&*scores) {
                     if self.consider(d, score) {
                         break 'runs;
@@ -460,7 +502,11 @@ impl Pass<'_> {
                     Some(norms) => bounded_norm(norms, field, d, min_norm)?,
                     None => 0,
                 };
-                if self.consider(d, scorer.score_one(tf, norm)) {
+                let weighted = scorer.product(0, tf, norm);
+                if weighted > self.bound_tf {
+                    return Err(above_pairs(field, d));
+                }
+                if self.consider(d, scorer.score_tf(weighted)) {
                     break 'runs;
                 }
             }

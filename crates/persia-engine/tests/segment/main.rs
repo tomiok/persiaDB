@@ -3,9 +3,11 @@
 //! Reader (`read`, `corrupt`): everything reads back as the model; iteration, enumeration, footer rules, damage.
 //!
 //! The golden files `tests/fixtures/segment/v1.0/basic.pseg` (every section in one block) and `multiblock.pseg`
-//! (`golden`: sections over many blocks, two FOR blocks) pin the bytes of format 1.0: they are never regenerated once
-//! released (SPEC §15); `PERSIA_WRITE_SEGMENT_FIXTURES=1` writes one when it is missing. Both read with
-//! `basic.schema.json`.
+//! (`golden`: sections over many blocks, two FOR blocks) pin the bytes of format 1.0 as written before ROADMAP
+//! 15.2.33 (`incompat_flags` 0, 40-byte `Skip` entries): they are kept and only opened, never regenerated (SPEC §15,
+//! ADR-0071). `basic-skip-pairs.pseg` and `multiblock-skip-pairs.pseg` pin today's writer (`skip_pairs`, 48-byte
+//! entries with the blocks' bounding pairs) and are compared with it. `PERSIA_WRITE_SEGMENT_FIXTURES=1` writes one
+//! when it is missing. All read with `basic.schema.json`.
 
 #![allow(
     clippy::unwrap_used,
@@ -498,8 +500,82 @@ fn golden_docs(schema: &CollectionSchema) -> Vec<Document> {
         .collect()
 }
 
+/// The frozen `basic.pseg`: written before ROADMAP 15.2.33 (`incompat_flags` 0, 40-byte `Skip` entries), kept and
+/// only opened (SPEC §15, ADR-0071 decision 7).
 fn fixture_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/segment/v1.0/basic.pseg")
+}
+
+/// `basic-skip-pairs.pseg`: the same documents by today's writer (`skip_pairs` set, 48-byte entries), byte-stable.
+fn fixture_path_skip_pairs() -> PathBuf {
+    fixture_path().with_file_name("basic-skip-pairs.pseg")
+}
+
+/// Reads the golden file at `path`, writing it first when `PERSIA_WRITE_SEGMENT_FIXTURES` is set and it is missing
+/// (never regenerating an existing one, SPEC §15).
+fn stored_fixture(path: &PathBuf, bytes: &[u8]) -> Vec<u8> {
+    if std::env::var_os("PERSIA_WRITE_SEGMENT_FIXTURES").is_some() && !path.exists() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+    std::fs::read(path).unwrap_or_else(|e| {
+        panic!(
+            "{}: {e} (PERSIA_WRITE_SEGMENT_FIXTURES=1 writes it)",
+            path.display()
+        )
+    })
+}
+
+/// The frozen file reads as its documents through the strict decoder (in the layout its flag says) and through the
+/// reader, and passes `verify`; it is not compared with today's writer, which writes the other `Skip` layout.
+fn check_frozen(schema: &CollectionSchema, docs: &[Document], stored: &[u8]) {
+    let f = decode::parse(stored);
+    assert_eq!(f.incompat_flags, 0, "a frozen file has no incompat flag");
+    check(schema, docs, stored);
+    read::check_reads(schema, docs, stored);
+    let segment = read::open(schema, stored).unwrap();
+    assert!(!segment.skip_pairs());
+    assert_eq!(segment.incompat_flags(), 0);
+    segment.verify().unwrap();
+}
+
+/// Today's byte-stable file: it reads as its documents, and today's writer still produces the same content (same
+/// footer fields, same sections with the same decoded streams). Compressed bytes are not compared, so a zstd update
+/// cannot break the fixture (ADR-0027).
+fn check_byte_stable(
+    schema: &CollectionSchema,
+    docs: &[Document],
+    bytes: &[u8],
+    stored: &[u8],
+    path: &std::path::Path,
+) {
+    let f = decode::parse(stored);
+    assert_eq!(
+        f.incompat_flags,
+        decode::INCOMPAT_SKIP_PAIRS,
+        "today's writer sets skip_pairs on every segment (SPEC §5.1)"
+    );
+    assert_eq!(
+        decode::parse(bytes).incompat_flags,
+        decode::INCOMPAT_SKIP_PAIRS
+    );
+    check(schema, docs, stored);
+    assert_same_content(bytes, stored);
+    if bytes != stored {
+        eprintln!("note: {} differs only in compressed bytes", path.display());
+    }
+    read::check_reads(schema, docs, stored);
+    let segment = read::open(schema, stored).unwrap();
+    assert!(segment.skip_pairs());
+    assert_eq!(
+        segment.incompat_flags(),
+        persia_engine::segment::INCOMPAT_SKIP_PAIRS
+    );
+    segment.verify().unwrap();
+    assert!(
+        stored.len() < 1 << 20,
+        "fixtures stay under 1 MiB (CLAUDE.md)"
+    );
 }
 
 #[test]
@@ -509,55 +585,57 @@ fn golden_segment() {
     // A pinned zstd level: the default may change, the fixture may not.
     let bytes = build(&schema, &docs, GOLDEN_OPTIONS);
     check(&schema, &docs, &bytes);
-    let path = fixture_path();
-    if std::env::var_os("PERSIA_WRITE_SEGMENT_FIXTURES").is_some() && !path.exists() {
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, &bytes).unwrap();
+
+    // The frozen file of the writer before ROADMAP 15.2.33 (SPEC §15): read, never compared with today's writer.
+    let frozen_path = fixture_path();
+    let frozen = stored_fixture(&frozen_path, &bytes);
+    check_frozen(&schema, &docs, &frozen);
+    // Today's writer: the same documents, the `skip_pairs` layout, byte-stable.
+    let path = fixture_path_skip_pairs();
+    let stored = stored_fixture(&path, &bytes);
+    check_byte_stable(&schema, &docs, &bytes, &stored, &path);
+    // Both have skip entries and blob references; today's are the 48-byte entries, the frozen file's 40-byte ones.
+    let title = id(&schema, "title").get();
+    for (name, file, entry_len) in [("frozen", &frozen, 40), ("skip-pairs", &stored, 48)] {
+        let f = decode::parse(file);
+        let skip = f
+            .sections
+            .get(&(5, title))
+            .unwrap_or_else(|| panic!("{name}: the golden segment has skip entries"));
+        let stream = decode::stream(skip);
+        assert!(
+            !stream.is_empty() && stream.len().is_multiple_of(entry_len),
+            "{name}: {}",
+            stream.len()
+        );
+        assert!(
+            f.sections.contains_key(&(12, decode::SEGMENT_FIELD)),
+            "{name}: and blob references"
+        );
     }
-    let stored = std::fs::read(&path).unwrap_or_else(|e| {
-        panic!(
-            "{}: {e} (PERSIA_WRITE_SEGMENT_FIXTURES=1 writes it)",
-            path.display()
-        )
-    });
-    // The stored file must always read as its documents (what a reader of format 1.0 sees), and today's writer
-    // must still produce the same format: same footer fields and sections with the same content. Compressed
-    // bytes are not compared, so a zstd update cannot break a frozen fixture (ADR-0027).
-    check(&schema, &docs, &stored);
-    assert_same_content(&bytes, &stored);
-    if bytes != stored {
-        eprintln!("note: {} differs only in compressed bytes", path.display());
+    // The frozen file's Skip stream is 40-byte entries, today's 48-byte ones, of the same blocks: 6 entries each.
+    let entries = |file: &[u8], len: usize| {
+        decode::stream(&decode::parse(file).sections[&(5, title)]).len() / len
+    };
+    assert_eq!(entries(&frozen, 40), entries(&stored, 48));
+
+    // Their schema, for tools that open a fixture without this test's code (the `persia` CLI tests).
+    for path in [&frozen_path, &path] {
+        let schema_path = path.with_extension("schema.json");
+        if std::env::var_os("PERSIA_WRITE_SEGMENT_FIXTURES").is_some() && !schema_path.exists() {
+            std::fs::write(&schema_path, schema.to_json().unwrap() + "\n").unwrap();
+        }
+        let json = std::fs::read_to_string(&schema_path).unwrap_or_else(|e| {
+            panic!(
+                "{}: {e} (PERSIA_WRITE_SEGMENT_FIXTURES=1 writes it)",
+                schema_path.display()
+            )
+        });
+        assert_eq!(
+            CollectionSchema::from_json(&json).unwrap().hash(),
+            schema.hash()
+        );
     }
-    // Its schema, for tools that open the fixture without this test's code (the `persia` CLI tests).
-    let schema_path = path.with_extension("schema.json");
-    if std::env::var_os("PERSIA_WRITE_SEGMENT_FIXTURES").is_some() && !schema_path.exists() {
-        std::fs::write(&schema_path, schema.to_json().unwrap() + "\n").unwrap();
-    }
-    let json = std::fs::read_to_string(&schema_path).unwrap_or_else(|e| {
-        panic!(
-            "{}: {e} (PERSIA_WRITE_SEGMENT_FIXTURES=1 writes it)",
-            schema_path.display()
-        )
-    });
-    assert_eq!(
-        CollectionSchema::from_json(&json).unwrap().hash(),
-        schema.hash()
-    );
-    let segment = persia_engine::segment::Segment::open(
-        persia_format::ByteSource::new(stored.clone().into()),
-        &schema,
-    )
-    .unwrap();
-    segment.verify().unwrap();
-    let f = decode::parse(&stored);
-    assert!(
-        f.sections.contains_key(&(5, id(&schema, "title").get())),
-        "the golden segment has skip entries"
-    );
-    assert!(
-        f.sections.contains_key(&(12, decode::SEGMENT_FIELD)),
-        "and blob references"
-    );
 }
 
 /// Lists of 127, 128, 129 and 256 documents: the boundaries between a tail block, full blocks and Skip entries.

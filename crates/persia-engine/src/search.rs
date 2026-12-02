@@ -742,6 +742,20 @@ fn bounded_norm(
     Ok(norm)
 }
 
+/// The corruption of a document whose `tf · (w_f / denominator)` in `field` is above the largest of its postings
+/// block's bounding pairs' (SPEC §5.3.2, §7.3): no pair covers it, so it scores above the bound pruning skips the
+/// block by, and a document scored and one skipped would disagree. Never a hit dropped silently (ROADMAP 15.2.33).
+fn above_pairs(field: FieldId, docid: u32) -> ReadError {
+    ReadError::Section {
+        kind: SectionKind::Skip,
+        field: field.get(),
+        position: u64::from(docid),
+        reason: SegmentCorruption::Invalid {
+            what: "a document above its postings block's bounding pairs",
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use roaring::RoaringBitmap;
@@ -822,7 +836,16 @@ mod tests {
         let body = schema.field("body").unwrap().id();
         let mut b = SegmentBuilder::new(&schema, &AnalyzerRegistry::builtin()).unwrap();
         for i in 0..1400_u32 {
-            let text = if i % 100 == 99 { "w w" } else { "w" };
+            // One triple per block (ROADMAP 15.2.33: the tight block bound is a block's best document's score, so a
+            // threshold at a block's best skips the block's rest; with `k` above the number of blocks the threshold
+            // is a double's score, below every block's triple, and every document is scored), doubles elsewhere.
+            let text = if i % 128 == 0 {
+                "w w w"
+            } else if i % 100 == 99 {
+                "w w"
+            } else {
+                "w"
+            };
             b.add(&Document::new(format!("d{i}")).with(body, Value::String(text.into())))
                 .unwrap();
         }
@@ -850,8 +873,8 @@ mod tests {
                 seen += 1;
                 true
             };
-            let hits = collect_where(&mut matcher, 10, true, blockwise, keep, &mut watch).unwrap();
-            assert_eq!(hits.len(), 10);
+            let hits = collect_where(&mut matcher, 12, true, blockwise, keep, &mut watch).unwrap();
+            assert_eq!(hits.len(), 12);
             assert_eq!(
                 counters::snapshot().docs_scored,
                 1400,
@@ -859,12 +882,12 @@ mod tests {
             );
             // The per-document path shows `keep` every match; the block path only those not below the heap's
             // threshold (ROADMAP 15.2.34): with a `keep` that accepts all, exactly the documents offered to the heap
-            // (the first ten, every single `w` tying the threshold while the ten kept are singles, the doubles, and
+            // (the first twelve, every single `w` tying the threshold while the twelve kept are singles, the doubles and triples, and
             // each block's first document, which `next` yields), fewer than the 1 400 scored.
             let offers = usize::try_from(counters::snapshot().heap_offers).unwrap();
             if blockwise {
                 assert!(
-                    (10..1400).contains(&seen) && seen == offers,
+                    (12..1400).contains(&seen) && seen == offers,
                     "block path: `keep` saw {seen}, the heap was offered {offers}"
                 );
             } else {

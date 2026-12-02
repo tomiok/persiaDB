@@ -1012,6 +1012,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   7.67 ms → 5.84 ms on the calling thread (ROADMAP 7.5.5). Results are unchanged.
 
 ### Format
+- Segment `Skip` entries carry the block's **bounding pairs** (SPEC §5.3.2, §7.2, §7.3; ADR-0071; ROADMAP 15.2.33):
+  a 48-byte entry with up to four `(tf, norm)` pairs that together cover every document of the block (the frontier,
+  merged when longer), in place of the 40-byte entry's one `max_tf`, `min_norm` pair taken from different documents.
+  The largest of the pairs' scores is the block's bound for block-max WAND, exact under any statistics and tight
+  (the score a document of the block has) where the old bound was not. The segment footer's `incompat_flags` gets
+  its first bit, 0 `skip_pairs` (SPEC §5.1), set on every segment this build writes; builds before this one refuse
+  such a segment as unsupported, and this build reads both layouts (the frozen `segment/v1.0/basic.pseg`,
+  `multiblock.pseg` and the `database/v1.0` files written before are kept and opened; `basic-skip-pairs.pseg`,
+  `multiblock-skip-pairs.pseg`, `blob-ref-skip-pairs.persia` and `emptied-skip-pairs.persia` pin today's writer).
+  SPEC §7.3's corruption rule gains a check: a scored document above its block's pairs fails the search. The
+  TermInfo record is unchanged. `persia segment inspect` prints `incompat_flags` and each block's pairs.
 - Reader lease record (SPEC §9.3, ADR-0054): a new file kind `<name>.persia.blobs.leases/<id>.lease`, magic `PRLS`,
   version 1, 64 bytes with a CRC32C. Golden files in `tests/fixtures/blob-lease/v1/` (ROADMAP 9.2.16).
 - Blob manifest (SPEC §9.1.1): `flags` bit 0, `INLINE`, is now set on an inline blob's manifest, which holds the

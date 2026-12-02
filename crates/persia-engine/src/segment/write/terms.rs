@@ -11,22 +11,37 @@ use persia_format::{postings, varint};
 use super::super::SegmentError;
 use super::super::builder::inverted::{Grouped, Inverted, Posting};
 use super::super::kind::SectionKind;
+use super::super::pairs::{BLOCK_PAIRS, BlockPair, Normalization, bounding_pairs};
 use super::{Framed, Sections, Sink, WriteOptions};
 
 /// Bytes of a `TermInfo` record (SPEC §5.3.1).
 pub(super) const TERM_INFO_LEN: usize = 56;
-/// Bytes of a `Skip` entry (SPEC §5.3.2).
-pub(super) const SKIP_ENTRY_LEN: usize = 40;
+/// Bytes of a `Skip` entry (SPEC §5.3.2, the `skip_pairs` layout this writer writes).
+pub(super) const SKIP_ENTRY_LEN: usize = 48;
 
-/// One postings block's `Skip` entry (SPEC §5.3.2).
+/// One postings block's `Skip` entry (SPEC §5.3.2): its bounding pairs cover every document of the block; the
+/// first's `tf` is the block's `max_tf`, the last's `norm` its `min_norm`.
 #[derive(Debug, Clone, Copy)]
 struct SkipEntry {
     last_docid: u32,
-    max_tf: u32,
     postings_off: u64,
     freqs_off: u64,
     positions_off: u64,
-    min_norm: u8,
+    pairs: [BlockPair; BLOCK_PAIRS],
+}
+
+impl SkipEntry {
+    fn max_tf(&self) -> u32 {
+        self.pairs.first().map_or(0, |p| p.tf)
+    }
+
+    fn min_norm(&self) -> u8 {
+        self.pairs
+            .iter()
+            .take_while(|p| p.tf != 0)
+            .last()
+            .map_or(0, |p| p.norm)
+    }
 }
 
 /// The lists a pass over the postings encodes.
@@ -38,11 +53,12 @@ enum List {
 }
 
 /// Writes the term sections of `inverted`, whose postings `grouped` holds by term, into `out` (SPEC §5.3.1–§5.3.3).
-/// `norms` is the field's `Norms` array (a `text` field), for `min_norm`.
+/// `norms` is the field's `Norms` array (a `text` field), for the blocks' bounding pairs and `min_norm`, chosen
+/// under `normalization` (SPEC §5.3.2).
 ///
 /// Sections are written in segment order, each straight into the segment (ROADMAP 5.1.6): the `TermDict` from the
 /// terms alone; then one pass measures every list to learn where each starts (from bit widths and varint lengths,
-/// ROADMAP 5.1.7), writing the `TermInfo` records and keeping the `Skip` entries (40 bytes per 128 postings); then one
+/// ROADMAP 5.1.7), writing the `TermInfo` records and keeping the `Skip` entries (48 bytes per 128 postings); then one
 /// pass per stream encodes it and writes it.
 pub(super) fn write_terms(
     out: &mut Sections,
@@ -50,6 +66,7 @@ pub(super) fn write_terms(
     inverted: &Inverted,
     grouped: &Grouped<'_>,
     norms: Option<&[u8]>,
+    normalization: Normalization,
     options: WriteOptions,
 ) -> Result<(), SegmentError> {
     out.fst(SectionKind::TermDict, field, |dict| {
@@ -68,7 +85,7 @@ pub(super) fn write_terms(
         field,
         Compression::None,
         options,
-        |info| enc.term_infos(grouped, norms, info),
+        |info| enc.term_infos(grouped, norms, normalization, info),
     )?;
     for (list, kind, end) in [
         (List::Postings, SectionKind::Postings, ends.postings),
@@ -198,12 +215,14 @@ impl<'a> Encoder<'a> {
         &mut self,
         grouped: &Grouped<'_>,
         norms: Option<&[u8]>,
+        normalization: Normalization,
         info: &mut Framed<'_>,
     ) -> Result<(Writer, Ends), SegmentError> {
         let positions = self.inverted.positions.is_some();
         let mut at = Ends::default();
         let mut skip = Writer::new();
         let mut entries = Vec::new();
+        let mut docs = Vec::with_capacity(BLOCK_LEN);
         let mut record = Writer::new();
         let too_large = || SegmentError::TooLarge { what: "postings" };
         for rank in 0..grouped.order.len() {
@@ -211,11 +230,10 @@ impl<'a> Encoder<'a> {
             self.blocks(grouped, rank, |enc, prev| {
                 let mut entry = SkipEntry {
                     last_docid: 0,
-                    max_tf: 0,
                     postings_off: at.postings,
                     freqs_off: at.freqs,
                     positions_off: if positions { at.positions } else { 0 },
-                    min_norm: u8::MAX,
+                    pairs: [BlockPair::NONE; BLOCK_PAIRS],
                 };
                 let add = |sum: u64, len| sum.checked_add(len).ok_or_else(too_large);
                 at.postings = add(at.postings, enc.encoded_len(List::Postings, prev)?)?;
@@ -223,8 +241,9 @@ impl<'a> Encoder<'a> {
                 if positions {
                     at.positions = add(at.positions, enc.encoded_len(List::Positions, prev)?)?;
                 }
+                // The block's documents as `(tf, norm)` pairs, then its bounding pairs (SPEC §5.3.2).
+                docs.clear();
                 for p in &enc.block {
-                    entry.max_tf = entry.max_tf.max(p.tf);
                     let norm =
                         match norms {
                             Some(n) => n.get(usize_from_u32(p.doc)).copied().ok_or(
@@ -234,9 +253,10 @@ impl<'a> Encoder<'a> {
                             )?,
                             None => 0,
                         };
-                    entry.min_norm = entry.min_norm.min(norm);
+                    docs.push(BlockPair { tf: p.tf, norm });
                     entry.last_docid = p.doc;
                 }
+                entry.pairs = bounding_pairs(&mut docs, normalization);
                 entries.push(entry);
                 Ok(())
             })?;
@@ -246,8 +266,9 @@ impl<'a> Encoder<'a> {
                     what: "a term without postings",
                 });
             };
-            let max_tf = entries.iter().map(|e| e.max_tf).max().unwrap_or(0);
-            let min_norm = entries.iter().map(|e| e.min_norm).min().unwrap_or(0);
+            // The term's loose pair (SPEC §5.3.1): the largest `max_tf` and the smallest `min_norm` of its blocks.
+            let max_tf = entries.iter().map(SkipEntry::max_tf).max().unwrap_or(0);
+            let min_norm = entries.iter().map(SkipEntry::min_norm).min().unwrap_or(0);
             // Only lists with a full block have skip entries; a shorter one is a single tail block.
             let skip_off = if df >= BLOCK_LEN {
                 let off = u64::try_from(skip.len()).map_err(|_| too_large())?;
@@ -304,12 +325,13 @@ impl<'a> Encoder<'a> {
 fn write_skip(entries: &[SkipEntry], skip: &mut Writer) {
     for e in entries {
         skip.write_u32(e.last_docid);
-        skip.write_u32(e.max_tf);
         skip.write_u64(e.postings_off);
         skip.write_u64(e.freqs_off);
         skip.write_u64(e.positions_off);
-        skip.write_u8(e.min_norm);
-        skip.write_zeros(7);
+        for p in &e.pairs {
+            skip.write_u32(p.tf);
+            skip.write_u8(p.norm);
+        }
         debug_assert_eq!(skip.len() % SKIP_ENTRY_LEN, 0);
     }
 }

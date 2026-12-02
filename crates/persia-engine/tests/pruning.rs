@@ -10,6 +10,12 @@
 //! 4. The bounds hold: every score is at most `max_score`, and at most the `block_bound` of the range it is in.
 //! 5. All of it with the proximity bonus of adjacent `must` words (ROADMAP 7.3.5, SPEC §7.2) and without: the bonus
 //!    is at most its bound `B`, which every bound of the `bool` adds (ADR-0036).
+//! 6. The bounds are tight (ROADMAP 15.2.33, SPEC §5.3.2, ADR-0071): for a `term` over one `text` field under block-max
+//!    WAND, a block's `block_bound` is, bit for bit, the largest exhaustive score of the block's documents whenever
+//!    the block's frontier (the documents' `(tf, norm)` pairs no other covers, computed here from the postings and
+//!    norms) has at most `BLOCK_PAIRS` pairs, and at least it otherwise.
+//! 7. The bounds do not depend on the statistics (SPEC §5.3.2: "under any later average field length"): under a
+//!    provider with another document count and average length, invariants 1, 4 and 6 hold on the same segment.
 
 #![allow(
     clippy::unwrap_used,
@@ -35,8 +41,10 @@ use persia_engine::schema::{
     AnalyzerRef, CollectionSchema, FieldId, FieldKind, KeywordOptions, SchemaBuilder, TextOptions,
 };
 use persia_engine::search::{Hit, Matcher, Pruning, SearchPlan};
-use persia_engine::segment::{Segment, SegmentBuilder, SegmentMeta, SegmentWriter};
-use persia_engine::stats::{SearchStatistics, SegmentStatistics};
+use persia_engine::segment::{
+    BLOCK_PAIRS, ReadError, Segment, SegmentBuilder, SegmentMeta, SegmentWriter,
+};
+use persia_engine::stats::{FieldTotals, SearchStatistics, SegmentStatistics, StatisticsProvider};
 use persia_engine::view::{SearchView, SegmentView};
 use persia_format::ByteSource;
 use proptest::prelude::*;
@@ -430,6 +438,116 @@ fn bounds_hold(plan: &SearchPlan, view: &impl SearchView, all: &BTreeMap<u32, f6
     }
 }
 
+/// The frontier of a block's documents (SPEC §5.3.2): their `(tf, norm)` pairs that no other covers (a pair covers
+/// another with a frequency at most its own and a norm byte at least its own), by `tf` descending. The reference
+/// for invariant 6, from the pairs alone.
+fn frontier(mut docs: Vec<(u32, u8)>) -> Vec<(u32, u8)> {
+    docs.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let mut out: Vec<(u32, u8)> = Vec::new();
+    for (tf, norm) in docs {
+        // Every earlier pair has a frequency at least this one's: it is covered unless its norm is below them all.
+        if out.last().is_none_or(|last| norm < last.1) {
+            out.push((tf, norm));
+        }
+    }
+    out
+}
+
+/// Invariant 6, for the `term` plan of `term` in `field` over `segment` without tombstones (a block's pairs cover
+/// its deleted documents too, SPEC §5.3.2, so the tight bound is over every document of the block): walking
+/// `block_bound` from a target as [`bounds_hold`] does, each range is one block; its bound equals the largest
+/// exhaustive score in the range, bit for bit, when the block's frontier has at most `BLOCK_PAIRS` pairs, and is
+/// at least it otherwise. Returns `(tight, blocks)`: the blocks found tight and the blocks of a list with `Skip`
+/// entries, so a caller can see both branches of the invariant were reached.
+fn term_bounds_are_tight(
+    plan: &SearchPlan,
+    segment: &Segment,
+    field: FieldId,
+    term: &str,
+    what: &str,
+) -> (usize, usize) {
+    let view = SegmentView::new(segment, None);
+    let all = exhaust(plan, &view);
+    let mut m = plan.matcher_with(&view, Pruning::BlockMaxWand).unwrap();
+    let Some(mut postings) = view.postings(field, term.as_bytes()).unwrap() else {
+        assert!(all.is_empty(), "{what}: matches without postings");
+        return (0, 0);
+    };
+    // A list shorter than a block has no `Skip` entry: its one pair is the TermInfo's `(max_tf, min_norm)`, which
+    // SPEC §5.3.2 does not make tight (ROADMAP 15.2.37 holds the follow-up). Its bound is checked as a bound only.
+    let has_entries = postings.df() >= 128;
+    let mut norms = view.norms(field).unwrap();
+    let (mut tight, mut blocks) = (0, 0);
+    let mut target = 0_u32;
+    while let Some(b) = m.block_bound(target).unwrap() {
+        blocks += usize::from(has_entries);
+        // The block's documents as `(tf, norm)`, from the postings and norms themselves.
+        let mut docs = Vec::new();
+        let mut doc = postings.advance(target).unwrap();
+        while let Some(d) = doc {
+            if d > b.up_to {
+                break;
+            }
+            docs.push((postings.freq().unwrap(), norms.get(d).unwrap()));
+            doc = postings.next().unwrap();
+        }
+        assert!(
+            !docs.is_empty(),
+            "an empty range {target}..={} of {what}",
+            b.up_to
+        );
+        let best = all
+            .range(target..=b.up_to)
+            .map(|(_, s)| *s)
+            .fold(f64::MIN, f64::max);
+        assert!(
+            best <= b.score,
+            "a score {best} above block bound {b:?} from {target} of {what}"
+        );
+        let frontier = frontier(docs);
+        if has_entries && frontier.len() <= BLOCK_PAIRS {
+            assert_eq!(
+                b.score.to_bits(),
+                best.to_bits(),
+                "block bound {b:?} from {target} of {what} is not the best score {best} (frontier {frontier:?})"
+            );
+            tight += 1;
+        }
+        let Some(next) = b.up_to.checked_add(1) else {
+            break;
+        };
+        target = next;
+    }
+    (tight, blocks)
+}
+
+/// Invariant 7: the statistics of another collection holding this segment, as a merge or more segments would give
+/// them: `scale` times the document count and the average field lengths of `inner`, the `df`s unchanged (so at most
+/// the document count).
+struct Skewed<'a> {
+    inner: &'a SegmentStatistics,
+    docs: f64,
+    len: f64,
+}
+
+impl StatisticsProvider for Skewed<'_> {
+    fn doc_count(&self) -> u64 {
+        (self.inner.doc_count() as f64 * self.docs).max(1.0) as u64
+    }
+
+    fn field(&self, field: FieldId) -> FieldTotals {
+        let t = self.inner.field(field);
+        FieldTotals {
+            docs_with_field: t.docs_with_field.max(1),
+            sum_field_len: ((t.sum_field_len as f64 * self.len) as u64).max(1),
+        }
+    }
+
+    fn df(&self, field: FieldId, term: &[u8]) -> Result<u64, ReadError> {
+        self.inner.df(field, term)
+    }
+}
+
 struct Case {
     schema: CollectionSchema,
     fields: Fields,
@@ -498,8 +616,50 @@ fn check(case: &Case, shapes: &[Shape], k: usize, quantiles: &[f64], every: usiz
             bounds_hold(&plan, &mem, &all_mem, &what);
             threshold_contract(&plan, &seg, &all_seg, quantiles, every, &what);
             threshold_contract(&plan, &mem, &all_mem, quantiles, every, &what);
+            // Invariant 6, for the words alone (ROADMAP 15.2.33).
+            if let Shape::Term(w) = shape {
+                term_bounds_are_tight(
+                    &plan,
+                    &case.segment,
+                    case.fields.body,
+                    &format!("w{w}"),
+                    &what,
+                );
+            }
         }
     }
+}
+
+/// Invariants 6 and 7 (ROADMAP 15.2.33): every word's block bounds over the segment, under its own statistics and
+/// under two very different providers (the same segment in a collection of far shorter fields, and in one forty times
+/// larger with far longer fields): tight where the frontier fits, upper bounds everywhere, and the top-k unchanged.
+fn check_tight_bounds(case: &Case) -> (usize, usize) {
+    let arcs = [Arc::clone(&case.segment)];
+    let segment_stats = SegmentStatistics::new(&Arc::new(case.schema.clone()), &arcs);
+    let seg = SegmentView::new(&case.segment, case.tombstones.as_ref());
+    let skews = [(1.0, 1.0), (1.0, 0.02), (40.0, 50.0)];
+    let (mut tight, mut blocks) = (0, 0);
+    for w in 0..WORDS as u8 {
+        let term = format!("w{w}");
+        let query = Shape::Term(w).query(&case.fields);
+        for (docs, len) in skews {
+            let stats = Skewed {
+                inner: &segment_stats,
+                docs,
+                len,
+            };
+            let plan = SearchPlan::new(&query, &case.schema, &stats).unwrap();
+            let what = format!("{term} under statistics x{docs} docs, x{len} lengths");
+            let (t, n) =
+                term_bounds_are_tight(&plan, &case.segment, case.fields.body, &term, &what);
+            tight += t;
+            blocks += n;
+            let all = exhaust(&plan, &seg);
+            bounds_hold(&plan, &seg, &all, &what);
+            same_top_k(&plan, &seg, &[1, 10], &what);
+        }
+    }
+    (tight, blocks)
 }
 
 proptest! {
@@ -518,6 +678,31 @@ proptest! {
         let case = build(seed, n, deleted);
         check(&case, &shapes, k, &quantiles, every);
     }
+
+    /// Invariants 6 and 7 over every word (ROADMAP 15.2.33).
+    #[test]
+    fn term_block_bounds_are_tight_under_any_statistics(
+        seed in any::<u64>(),
+        n in 400..1200_usize,
+        deleted in prop_oneof![Just(0_u64), 0..300_u64],
+    ) {
+        let case = build(seed, n, deleted);
+        let (tight, blocks) = check_tight_bounds(&case);
+        prop_assert!(tight > 0 && blocks >= tight, "{tight} tight of {blocks} blocks");
+    }
+}
+
+/// Both branches of invariant 6 on one corpus: over 6000 documents of the three styles, the common words have blocks
+/// whose frontier fits in `BLOCK_PAIRS` (the bound is the best document's score) and blocks whose frontier is longer
+/// (the bound is merged, at least it); a corpus with neither would make the proptest vacuous.
+#[test]
+fn tight_and_merged_block_bounds_both_occur() {
+    let case = build(7, 6000, 0);
+    let (tight, blocks) = check_tight_bounds(&case);
+    assert!(
+        tight > 0 && tight < blocks,
+        "{tight} tight of {blocks} blocks: a branch of invariant 6 is never taken"
+    );
 }
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -12,9 +12,13 @@ use super::error::{ReadError, SegmentCorruption};
 use super::postings::Postings;
 use super::stream::{Cursor, Stream};
 
-/// Bytes of a `TermInfo` record and of a `Skip` entry (SPEC §5.3.1, §5.3.2).
+/// Bytes of a `TermInfo` record (SPEC §5.3.1).
 pub(super) const TERM_INFO_LEN: u64 = 56;
-pub(super) const SKIP_ENTRY_LEN: u64 = 40;
+/// Bytes of a `Skip` entry (SPEC §5.3.2): 48 with the segment's `skip_pairs` flag (the block's bounding pairs), 40
+/// without it (the layout before ROADMAP 15.2.33: one `max_tf`, `min_norm` pair).
+pub(super) fn skip_entry_len(pairs: bool) -> u64 {
+    if pairs { 48 } else { 40 }
+}
 
 /// What a field's `TermInfo` says about one term (SPEC §5.3.1), checked against its neighbours.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,6 +80,8 @@ struct InfoReader<'s> {
     count: u64,
     doc_count: u32,
     keyword: bool,
+    /// The segment's `skip_pairs` flag: the `Skip` entry layout (SPEC §5.3.2).
+    pairs: bool,
     lists: Lists<'s>,
     owner: (u64, u32),
 }
@@ -164,7 +170,7 @@ impl InfoReader<'_> {
         }
         let skip = if u64::from(df) >= u64::try_from(BLOCK_LEN).unwrap_or(128) {
             let fits = blocks
-                .checked_mul(SKIP_ENTRY_LEN)
+                .checked_mul(skip_entry_len(self.pairs))
                 .and_then(|n| skip_off.checked_add(n))
                 .zip(self.lists.skip.map(|s| s.len()))
                 .is_some_and(|(end, len)| end <= len);
@@ -215,6 +221,7 @@ impl<'s> TermIndex<'s> {
         lists: &Lists<'s>,
         doc_count: u32,
         keyword: bool,
+        pairs: bool,
         owner: (u64, u32),
     ) -> Self {
         let count = u64::try_from(dict.len()).unwrap_or(u64::MAX);
@@ -225,10 +232,16 @@ impl<'s> TermIndex<'s> {
                 count,
                 doc_count,
                 keyword,
+                pairs,
                 lists: *lists,
                 owner,
             }),
         }
+    }
+
+    /// Whether the segment's `Skip` entries carry bounding pairs (SPEC §5.3.2); false for an empty index.
+    pub(super) fn skip_pairs(&self) -> bool {
+        self.infos.as_ref().is_some_and(|i| i.pairs)
     }
 
     /// The field id this index belongs to.
@@ -282,6 +295,7 @@ impl<'s> TermIndex<'s> {
                 Some(&i.lists),
                 i.doc_count,
                 i.keyword,
+                i.pairs,
             )),
             _ => Err(ReadError::ForeignTermInfo),
         }

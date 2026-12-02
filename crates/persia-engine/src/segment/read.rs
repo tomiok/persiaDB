@@ -254,6 +254,18 @@ impl Segment {
         self.footer.rocompat_flags
     }
 
+    /// Incompatible feature flags (SPEC §5.1): every bit set is one this build knows, or the open would have failed.
+    /// Today's only bit is [`INCOMPAT_SKIP_PAIRS`](super::INCOMPAT_SKIP_PAIRS).
+    pub fn incompat_flags(&self) -> u64 {
+        self.footer.incompat_flags
+    }
+
+    /// Whether the segment's `Skip` entries carry the block's bounding pairs (48-byte entries, SPEC §5.3.2); without
+    /// it they are the 40-byte entries written before ROADMAP 15.2.33, each one `(max_tf, min_norm)` pair.
+    pub fn skip_pairs(&self) -> bool {
+        self.footer.incompat_flags & super::INCOMPAT_SKIP_PAIRS != 0
+    }
+
     /// The number of schema fields the segment was indexed with (SPEC §6.2.5); later fields have no data in it.
     pub fn schema_field_count(&self) -> u32 {
         self.footer.schema_field_count
@@ -375,6 +387,7 @@ impl Segment {
             &lists,
             self.doc_count(),
             keyword,
+            self.skip_pairs(),
             (self.instance, id),
         ))
     }

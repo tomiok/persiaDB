@@ -417,7 +417,8 @@ fn score_run_is_score_one_slot_for_slot() {
     for tf in [1_u32, 2, 3, 7, 100, u32::MAX] {
         let tfs = vec![tf; norms.len()];
         let mut out = vec![f64::NAN; norms.len()];
-        scorer.score_run(&tfs, &norms, &mut out);
+        // No bound to check here (`f64::INFINITY`): the pairs' check is `word.rs`'s and the segment tests'.
+        assert!(scorer.score_run(&tfs, &norms, f64::INFINITY, &mut out));
         for (i, (&score, &norm)) in out.iter().zip(&norms).enumerate() {
             assert_eq!(
                 score.to_bits(),
@@ -428,7 +429,7 @@ fn score_run_is_score_one_slot_for_slot() {
     }
     // The shortest slice bounds the pass: slots past it are left as they were.
     let mut out = [f64::NAN; 4];
-    scorer.score_run(&[1, 2], &[10, 20, 30], &mut out);
+    assert!(scorer.score_run(&[1, 2], &[10, 20, 30], f64::INFINITY, &mut out));
     let expected = [
         Some(scorer.score_one(1, 10)),
         Some(scorer.score_one(2, 20)),

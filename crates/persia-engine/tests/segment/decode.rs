@@ -14,9 +14,19 @@ use super::model::{Index, Occurrence};
 
 pub const SEGMENT_FIELD: u32 = u32::MAX;
 
+/// SPEC §5.1: `incompat_flags` bit 0, `skip_pairs` (ADR-0071): the segment's `Skip` entries are the 48-byte layout
+/// with four bounding pairs; without it, the 40-byte layout written before ROADMAP 15.2.33. No other bit is
+/// assigned, so any other is a failure of this decoder (the reader refuses it as unsupported).
+pub const INCOMPAT_SKIP_PAIRS: u64 = 1;
+
+/// The most bounding pairs a `Skip` entry holds (SPEC §5.3.2).
+const BLOCK_PAIRS: usize = 4;
+
 #[derive(Debug)]
 pub struct Footer {
     pub format: (u16, u16),
+    /// 0 or [`INCOMPAT_SKIP_PAIRS`].
+    pub incompat_flags: u64,
     pub segment_id: u128,
     pub schema_hash: u128,
     pub schema_encoding_version: u8,
@@ -50,7 +60,11 @@ pub fn parse(bytes: &[u8]) -> Footer {
     let mut r = Reader::new(body);
     let format = (r.read_u16().unwrap(), r.read_u16().unwrap());
     assert_eq!(r.read_u32().unwrap(), 0, "reserved");
-    assert_eq!(r.read_u64().unwrap(), 0, "incompat_flags");
+    let incompat_flags = r.read_u64().unwrap();
+    assert!(
+        incompat_flags == 0 || incompat_flags == INCOMPAT_SKIP_PAIRS,
+        "incompat_flags {incompat_flags:#x}: only skip_pairs (bit 0) is assigned (SPEC §5.1)"
+    );
     assert_eq!(r.read_u64().unwrap(), 0, "rocompat_flags");
     let segment_id = r.read_u128().unwrap();
     let schema_hash = r.read_u128().unwrap();
@@ -109,6 +123,7 @@ pub fn parse(bytes: &[u8]) -> Footer {
     assert!(r.is_empty(), "footer has trailing bytes");
     Footer {
         format,
+        incompat_flags,
         segment_id,
         schema_hash,
         schema_encoding_version,
@@ -173,6 +188,138 @@ fn read_run(r: &mut Reader<'_>, n: usize) -> Vec<u32> {
         out.push(r.read_varint_u32().unwrap());
     }
     out
+}
+
+/// One postings block as the decoder walked it: what its `Skip` entry must say about it (SPEC §5.3.2).
+struct Block {
+    last: u32,
+    /// The largest frequency in the block.
+    max_tf: u32,
+    /// Where the block starts in Postings, Freqs and Positions (0 without Positions).
+    start: (usize, usize, usize),
+    /// The smallest norm byte of its documents (0 in a keyword field).
+    min_norm: u8,
+    /// Its documents as `(tf, norm)`.
+    docs: Vec<(u32, u8)>,
+}
+
+/// The 40-byte `Skip` entry of a segment without `skip_pairs` (SPEC §5.3.2, "Without the flag"): one pair,
+/// `(max_tf, min_norm)`, and 7 reserved zero bytes.
+fn skip_entry_one_pair(rs: &mut Reader<'_>, block: &Block) {
+    let (bp, bf, bx) = block.start;
+    assert_eq!(rs.read_u32().unwrap(), block.last, "last_docid");
+    assert_eq!(rs.read_u32().unwrap(), block.max_tf, "max_tf");
+    assert_eq!(rs.read_u64().unwrap() as usize, bp, "postings_off");
+    assert_eq!(rs.read_u64().unwrap() as usize, bf, "freqs_off");
+    assert_eq!(rs.read_u64().unwrap() as usize, bx, "positions_off");
+    assert_eq!(rs.read_u8().unwrap(), block.min_norm, "min_norm");
+    rs.expect_zeros(7).unwrap();
+}
+
+/// The 48-byte `Skip` entry of a segment with `skip_pairs` (SPEC §5.3.2, ADR-0071): the offsets, then four pair
+/// slots. Every MUST of the SPEC is asserted against the block's documents: one to four pairs, the unused slots zero
+/// after the used ones, `tf` and `norm` both strictly decreasing, the first `tf` the block's `max_tf`, the last
+/// `norm` its `min_norm`, every document covered by some pair, every pair within the term's `(max_tf, min_norm)`,
+/// and every `norm` 0 in a keyword field. Also what the SPEC says of the writer without pinning its choice: the
+/// pairs are the frontier (the documents' pairs no other covers) when it has at most four, and otherwise four
+/// pairs that each cover a run of neighbouring frontier pairs, the runs partitioning the frontier. Which cuts the
+/// writer chooses is pinned by the golden files, not here.
+fn skip_entry_with_pairs(rs: &mut Reader<'_>, block: &Block, term: (u32, u8, bool)) {
+    let (term_max_tf, term_min_norm, keyword) = term;
+    let (bp, bf, bx) = block.start;
+    assert_eq!(rs.read_u32().unwrap(), block.last, "last_docid");
+    assert_eq!(rs.read_u64().unwrap() as usize, bp, "postings_off");
+    assert_eq!(rs.read_u64().unwrap() as usize, bf, "freqs_off");
+    assert_eq!(rs.read_u64().unwrap() as usize, bx, "positions_off");
+    let slots: Vec<(u32, u8)> = (0..BLOCK_PAIRS)
+        .map(|_| (rs.read_u32().unwrap(), rs.read_u8().unwrap()))
+        .collect();
+    let used = slots.iter().take_while(|p| p.0 != 0).count();
+    assert!((1..=BLOCK_PAIRS).contains(&used), "pairs {slots:?}");
+    assert!(
+        slots[used..].iter().all(|&p| p == (0, 0)),
+        "unused slots are zero: {slots:?}"
+    );
+    let pairs = &slots[..used];
+    for w in pairs.windows(2) {
+        assert!(
+            w[1].0 < w[0].0 && w[1].1 < w[0].1,
+            "tf and norm strictly decreasing: {pairs:?}"
+        );
+    }
+    assert_eq!(
+        pairs[0].0, block.max_tf,
+        "first pair's tf is max_tf: {pairs:?}"
+    );
+    assert_eq!(
+        pairs[used - 1].1,
+        block.min_norm,
+        "last pair's norm is min_norm: {pairs:?}"
+    );
+    let covers = |pair: (u32, u8), doc: (u32, u8)| doc.0 <= pair.0 && doc.1 >= pair.1;
+    for &doc in &block.docs {
+        assert!(
+            pairs.iter().any(|&p| covers(p, doc)),
+            "document {doc:?} covered by no pair of {pairs:?}"
+        );
+    }
+    for &p in pairs {
+        assert!(
+            (1..=term_max_tf).contains(&p.0) && p.1 >= term_min_norm,
+            "pair {p:?} outside the term's ({term_max_tf}, {term_min_norm})"
+        );
+        if keyword {
+            assert_eq!(p.1, 0, "a keyword pair's norm: {pairs:?}");
+        }
+    }
+    // The frontier: the distinct document pairs no other document pair covers, by `tf` descending; its norms then
+    // descend too (a pair with a larger tf and a norm at most another's would cover it).
+    let mut distinct = block.docs.clone();
+    distinct.sort_unstable();
+    distinct.dedup();
+    let mut frontier: Vec<(u32, u8)> = distinct
+        .iter()
+        .copied()
+        .filter(|&p| !distinct.iter().any(|&q| q != p && covers(q, p)))
+        .collect();
+    frontier.sort_unstable_by_key(|p| std::cmp::Reverse(p.0));
+    assert!(
+        frontier
+            .windows(2)
+            .all(|w| w[1].0 < w[0].0 && w[1].1 < w[0].1),
+        "frontier {frontier:?}"
+    );
+    if frontier.len() <= BLOCK_PAIRS {
+        assert_eq!(
+            pairs,
+            frontier.as_slice(),
+            "a frontier that fits is stored whole"
+        );
+        return;
+    }
+    assert_eq!(
+        used, BLOCK_PAIRS,
+        "a longer frontier is merged into four pairs"
+    );
+    // Each pair is `(first.tf, last.norm)` of a run of neighbouring frontier pairs; the runs cover the frontier
+    // in order.
+    let mut at = 0;
+    for &(tf, norm) in pairs {
+        assert_eq!(
+            frontier[at].0, tf,
+            "pair starts a run at frontier[{at}]: {pairs:?} / {frontier:?}"
+        );
+        let end = frontier[at..]
+            .iter()
+            .position(|p| p.1 == norm)
+            .unwrap_or_else(|| panic!("pair ({tf}, {norm}) ends no run: {frontier:?}"));
+        at += end + 1;
+    }
+    assert_eq!(
+        at,
+        frontier.len(),
+        "the runs partition the frontier: {pairs:?} / {frontier:?}"
+    );
 }
 
 /// What a field's term sections hold, as the model describes it, plus checks of TermInfo and Skip.
@@ -268,7 +415,19 @@ pub fn terms(f: &Footer, field: u32, norms: Option<&[u8]>, positions: bool) -> I
                 .map(|&d| norms.map_or(0, |n| n[d as usize]))
                 .min()
                 .unwrap();
-            blocks.push((docs[n - 1], max_tf, start, min_norm));
+            // The block's documents as `(tf, norm)`, what its bounding pairs must cover (SPEC §5.3.2).
+            let pairs_of_docs: Vec<(u32, u8)> = docs
+                .iter()
+                .zip(&tfs)
+                .map(|(&d, &tf)| (tf, norms.map_or(0, |n| n[d as usize])))
+                .collect();
+            blocks.push(Block {
+                last: docs[n - 1],
+                max_tf,
+                start,
+                min_norm,
+                docs: pairs_of_docs,
+            });
             for (i, (&doc, &tf)) in docs.iter().zip(&tfs).enumerate() {
                 let positions = block_positions.get(i).cloned().unwrap_or_default();
                 occurrences.push(Occurrence { doc, tf, positions });
@@ -285,12 +444,12 @@ pub fn terms(f: &Footer, field: u32, norms: Option<&[u8]>, positions: bool) -> I
         );
         assert_eq!(
             term_max_tf,
-            blocks.iter().map(|b| b.1).max().unwrap(),
+            blocks.iter().map(|b| b.max_tf).max().unwrap(),
             "term max_tf"
         );
         assert_eq!(
             term_min_norm,
-            blocks.iter().map(|b| b.3).min().unwrap(),
+            blocks.iter().map(|b| b.min_norm).min().unwrap(),
             "term min_norm"
         );
 
@@ -299,14 +458,13 @@ pub fn terms(f: &Footer, field: u32, norms: Option<&[u8]>, positions: bool) -> I
             let skip = skip.as_ref().expect("Skip section");
             assert_eq!(s_off, next_skip);
             let mut rs = Reader::new(&skip[s_off..]);
-            for &(last, max_tf, (bp, bf, bx), min_norm) in &blocks {
-                assert_eq!(rs.read_u32().unwrap(), last);
-                assert_eq!(rs.read_u32().unwrap(), max_tf);
-                assert_eq!(rs.read_u64().unwrap() as usize, bp);
-                assert_eq!(rs.read_u64().unwrap() as usize, bf);
-                assert_eq!(rs.read_u64().unwrap() as usize, bx);
-                assert_eq!(rs.read_u8().unwrap(), min_norm);
-                rs.expect_zeros(7).unwrap();
+            let term = (term_max_tf, term_min_norm, norms.is_none());
+            for block in &blocks {
+                if f.incompat_flags & INCOMPAT_SKIP_PAIRS != 0 {
+                    skip_entry_with_pairs(&mut rs, block, term);
+                } else {
+                    skip_entry_one_pair(&mut rs, block);
+                }
             }
             next_skip = s_off + rs.position();
         } else {

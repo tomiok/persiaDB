@@ -141,7 +141,7 @@ fn hits<V: SearchView>(
             };
             // Invariant 3, per block: the block's bounds cover the document's hit.
             let block = postings.block_max().unwrap();
-            assert!(block.max_tf >= hit.tf && block.min_norm <= hit.norm);
+            assert!(block.max_tf() >= hit.tf && block.min_norm() <= hit.norm);
             out.entry(docid).or_insert_with(|| vec![None; width])[i] = Some(hit);
         }
     }
