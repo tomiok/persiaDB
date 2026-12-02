@@ -1,0 +1,20 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 14K of event 'cycles:u'
+# Event count (approx.): 7845381300
+#
+# Overhead  Command        
+# ........  ...............
+#
+    36.92%  adapter-persia 
+    19.46%  persia-search-2
+    16.01%  persia-search-1
+    15.88%  persia-search-3
+    11.72%  persia-search-0
+     0.00%  persia-maintena
+#
+# (Cannot load tips.txt file, please install perf!)
+#

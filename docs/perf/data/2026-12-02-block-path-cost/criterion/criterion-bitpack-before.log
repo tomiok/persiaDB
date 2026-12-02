@@ -1,0 +1,71 @@
+   Compiling syn v2.0.119
+   Compiling serde_json v1.0.151
+   Compiling once_cell v1.21.4
+   Compiling tempfile v3.27.0
+   Compiling zerocopy-derive v0.8.62
+   Compiling rusty-fork v0.3.1
+   Compiling tinytemplate v1.2.1
+   Compiling zerocopy v0.8.62
+   Compiling half v2.7.1
+   Compiling ppv-lite86 v0.2.21
+   Compiling ciborium-ll v0.2.2
+   Compiling rand_chacha v0.9.0
+   Compiling ciborium v0.2.2
+   Compiling proptest v1.11.0
+   Compiling criterion v0.8.2
+   Compiling persia-format v0.0.0 (/home/tomasito/dev/persia/crates/persia-format)
+    Finished `bench` profile [optimized] target(s) in 17.01s
+     Running benches/bitpack.rs (target/release/deps/bitpack-8a41f967e11361a7)
+Gnuplot not found, using plotters backend
+Benchmarking bitpack/unpack/1
+Benchmarking bitpack/unpack/1: Warming up for 3.0000 s
+Benchmarking bitpack/unpack/1: Collecting 100 samples in estimated 5.0003 s (70M iterations)
+Benchmarking bitpack/unpack/1: Analyzing
+bitpack/unpack/1        time:   [71.333 ns 71.535 ns 71.712 ns]
+                        thrpt:  [1.7849 Gelem/s 1.7893 Gelem/s 1.7944 Gelem/s]
+Found 1 outliers among 100 measurements (1.00%)
+  1 (1.00%) high mild
+Benchmarking bitpack/unpack/4
+Benchmarking bitpack/unpack/4: Warming up for 3.0000 s
+Benchmarking bitpack/unpack/4: Collecting 100 samples in estimated 5.0000 s (63M iterations)
+Benchmarking bitpack/unpack/4: Analyzing
+bitpack/unpack/4        time:   [79.232 ns 79.440 ns 79.695 ns]
+                        thrpt:  [1.6061 Gelem/s 1.6113 Gelem/s 1.6155 Gelem/s]
+Found 6 outliers among 100 measurements (6.00%)
+  1 (1.00%) low mild
+  1 (1.00%) high mild
+  4 (4.00%) high severe
+Benchmarking bitpack/unpack/8
+Benchmarking bitpack/unpack/8: Warming up for 3.0000 s
+Benchmarking bitpack/unpack/8: Collecting 100 samples in estimated 5.0000 s (57M iterations)
+Benchmarking bitpack/unpack/8: Analyzing
+bitpack/unpack/8        time:   [86.892 ns 87.000 ns 87.135 ns]
+                        thrpt:  [1.4690 Gelem/s 1.4713 Gelem/s 1.4731 Gelem/s]
+Found 3 outliers among 100 measurements (3.00%)
+  2 (2.00%) high mild
+  1 (1.00%) high severe
+Benchmarking bitpack/unpack/13
+Benchmarking bitpack/unpack/13: Warming up for 3.0000 s
+Benchmarking bitpack/unpack/13: Collecting 100 samples in estimated 5.0000 s (49M iterations)
+Benchmarking bitpack/unpack/13: Analyzing
+bitpack/unpack/13       time:   [100.50 ns 100.80 ns 101.23 ns]
+                        thrpt:  [1.2645 Gelem/s 1.2698 Gelem/s 1.2736 Gelem/s]
+Found 4 outliers among 100 measurements (4.00%)
+  2 (2.00%) high mild
+  2 (2.00%) high severe
+Benchmarking bitpack/unpack/20
+Benchmarking bitpack/unpack/20: Warming up for 3.0000 s
+Benchmarking bitpack/unpack/20: Collecting 100 samples in estimated 5.0001 s (36M iterations)
+Benchmarking bitpack/unpack/20: Analyzing
+bitpack/unpack/20       time:   [129.98 ns 132.11 ns 134.39 ns]
+                        thrpt:  [952.47 Melem/s 968.90 Melem/s 984.79 Melem/s]
+Benchmarking bitpack/unpack/32
+Benchmarking bitpack/unpack/32: Warming up for 3.0000 s
+Benchmarking bitpack/unpack/32: Collecting 100 samples in estimated 5.0002 s (30M iterations)
+Benchmarking bitpack/unpack/32: Analyzing
+bitpack/unpack/32       time:   [165.19 ns 165.62 ns 166.14 ns]
+                        thrpt:  [770.44 Melem/s 772.84 Melem/s 774.89 Melem/s]
+Found 4 outliers among 100 measurements (4.00%)
+  2 (2.00%) high mild
+  2 (2.00%) high severe
+

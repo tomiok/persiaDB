@@ -1,0 +1,4 @@
+mutate-d start 2026-12-02T13:44:34-03:00 fbfdf0c; dirty: 0
+d1-shift-off-by-one: changed 1; exit 101; failed: bitpack::tests::every_width_round_trips_its_extremes bitpack::tests::decode_consumes_exactly_the_packed_length bitpack::tests::golden_width_1_lanes 
+d2-no-max-tf-check: changed 1; exit 101; failed: sections::postings_and_skip_rules 
+mutate-d done 2026-12-02T13:44:48-03:00; dirty: 0

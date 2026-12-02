@@ -1,0 +1,87 @@
+   Compiling persia-format v0.0.0 (/home/tomasito/dev/persia/crates/persia-format)
+    Finished `bench` profile [optimized] target(s) in 2.74s
+     Running benches/bitpack.rs (target/release/deps/bitpack-8a41f967e11361a7)
+Gnuplot not found, using plotters backend
+Benchmarking bitpack/unpack/1
+Benchmarking bitpack/unpack/1: Warming up for 3.0000 s
+Benchmarking bitpack/unpack/1: Collecting 100 samples in estimated 5.0002 s (114M iterations)
+Benchmarking bitpack/unpack/1: Analyzing
+bitpack/unpack/1        time:   [43.572 ns 43.604 ns 43.645 ns]
+                        thrpt:  [2.9328 Gelem/s 2.9355 Gelem/s 2.9377 Gelem/s]
+                 change:
+                        time:   [−38.732% −38.584% −38.442%] (p = 0.00 < 0.05)
+                        thrpt:  [+62.450% +62.824% +63.217%]
+                        Performance has improved.
+Found 7 outliers among 100 measurements (7.00%)
+  1 (1.00%) low mild
+  2 (2.00%) high mild
+  4 (4.00%) high severe
+Benchmarking bitpack/unpack/4
+Benchmarking bitpack/unpack/4: Warming up for 3.0000 s
+Benchmarking bitpack/unpack/4: Collecting 100 samples in estimated 5.0002 s (113M iterations)
+Benchmarking bitpack/unpack/4: Analyzing
+bitpack/unpack/4        time:   [43.980 ns 44.069 ns 44.163 ns]
+                        thrpt:  [2.8984 Gelem/s 2.9046 Gelem/s 2.9104 Gelem/s]
+                 change:
+                        time:   [−44.405% −44.263% −44.139%] (p = 0.00 < 0.05)
+                        thrpt:  [+79.017% +79.415% +79.874%]
+                        Performance has improved.
+Found 20 outliers among 100 measurements (20.00%)
+  10 (10.00%) low severe
+  2 (2.00%) low mild
+  4 (4.00%) high mild
+  4 (4.00%) high severe
+Benchmarking bitpack/unpack/8
+Benchmarking bitpack/unpack/8: Warming up for 3.0000 s
+Benchmarking bitpack/unpack/8: Collecting 100 samples in estimated 5.0002 s (114M iterations)
+Benchmarking bitpack/unpack/8: Analyzing
+bitpack/unpack/8        time:   [43.588 ns 43.719 ns 43.951 ns]
+                        thrpt:  [2.9123 Gelem/s 2.9278 Gelem/s 2.9366 Gelem/s]
+                 change:
+                        time:   [−50.020% −49.915% −49.784%] (p = 0.00 < 0.05)
+                        thrpt:  [+99.139% +99.660% +100.08%]
+                        Performance has improved.
+Found 6 outliers among 100 measurements (6.00%)
+  3 (3.00%) high mild
+  3 (3.00%) high severe
+Benchmarking bitpack/unpack/13
+Benchmarking bitpack/unpack/13: Warming up for 3.0000 s
+Benchmarking bitpack/unpack/13: Collecting 100 samples in estimated 5.0000 s (100M iterations)
+Benchmarking bitpack/unpack/13: Analyzing
+bitpack/unpack/13       time:   [49.802 ns 49.922 ns 50.059 ns]
+                        thrpt:  [2.5570 Gelem/s 2.5640 Gelem/s 2.5702 Gelem/s]
+                 change:
+                        time:   [−50.870% −50.654% −50.482%] (p = 0.00 < 0.05)
+                        thrpt:  [+101.95% +102.65% +103.54%]
+                        Performance has improved.
+Found 15 outliers among 100 measurements (15.00%)
+  2 (2.00%) low mild
+  3 (3.00%) high mild
+  10 (10.00%) high severe
+Benchmarking bitpack/unpack/20
+Benchmarking bitpack/unpack/20: Warming up for 3.0000 s
+Benchmarking bitpack/unpack/20: Collecting 100 samples in estimated 5.0002 s (95M iterations)
+Benchmarking bitpack/unpack/20: Analyzing
+bitpack/unpack/20       time:   [52.600 ns 52.837 ns 53.100 ns]
+                        thrpt:  [2.4106 Gelem/s 2.4225 Gelem/s 2.4334 Gelem/s]
+                 change:
+                        time:   [−61.449% −60.923% −60.387%] (p = 0.00 < 0.05)
+                        thrpt:  [+152.44% +155.90% +159.40%]
+                        Performance has improved.
+Found 15 outliers among 100 measurements (15.00%)
+  4 (4.00%) high mild
+  11 (11.00%) high severe
+Benchmarking bitpack/unpack/32
+Benchmarking bitpack/unpack/32: Warming up for 3.0000 s
+Benchmarking bitpack/unpack/32: Collecting 100 samples in estimated 5.0002 s (111M iterations)
+Benchmarking bitpack/unpack/32: Analyzing
+bitpack/unpack/32       time:   [44.664 ns 44.789 ns 44.928 ns]
+                        thrpt:  [2.8490 Gelem/s 2.8578 Gelem/s 2.8659 Gelem/s]
+                 change:
+                        time:   [−73.228% −73.120% −73.023%] (p = 0.00 < 0.05)
+                        thrpt:  [+270.68% +272.02% +273.52%]
+                        Performance has improved.
+Found 2 outliers among 100 measurements (2.00%)
+  1 (1.00%) high mild
+  1 (1.00%) high severe
+
