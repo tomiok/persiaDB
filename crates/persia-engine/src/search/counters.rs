@@ -26,6 +26,9 @@ pub struct Counters {
     pub blocks_skipped_by_bound: u64,
     /// Documents a collector scored (every document a matcher yielded).
     pub docs_scored: u64,
+    /// Documents offered to the top-k heap (`TopK::push` called): on the block path, those not below its threshold
+    /// (ROADMAP 15.2.34); on the per-document path, every document scored.
+    pub heap_offers: u64,
     /// Documents the top-k heap kept (pushed in, or replacing the worst kept hit).
     pub heap_kept: u64,
     /// Times a collector raised the matcher's threshold (`set_min_competitive`).
@@ -43,6 +46,7 @@ pub(crate) enum Counter {
     BoundsTaken,
     BlocksSkippedByBound,
     DocsScored,
+    HeapOffers,
     HeapKept,
     ThresholdUpdates,
     NormBlockMisses,
@@ -64,6 +68,7 @@ impl Counters {
         bounds_taken: 0,
         blocks_skipped_by_bound: 0,
         docs_scored: 0,
+        heap_offers: 0,
         heap_kept: 0,
         threshold_updates: 0,
         norm_block_misses: 0,
@@ -78,6 +83,7 @@ impl Counters {
             Counter::BoundsTaken => &mut self.bounds_taken,
             Counter::BlocksSkippedByBound => &mut self.blocks_skipped_by_bound,
             Counter::DocsScored => &mut self.docs_scored,
+            Counter::HeapOffers => &mut self.heap_offers,
             Counter::HeapKept => &mut self.heap_kept,
             Counter::ThresholdUpdates => &mut self.threshold_updates,
             Counter::NormBlockMisses => &mut self.norm_block_misses,

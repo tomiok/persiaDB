@@ -46,6 +46,28 @@ impl Ord for Worst {
     }
 }
 
+/// Whether a hit scoring `score` is certainly not kept by a collector whose [`TopK::threshold`] is `threshold`:
+/// `k` hits are kept and `score` is below the worst of them, so [`TopK::push`] would refuse it whatever its docid
+/// (ROADMAP 15.2.34: a caller compares here before calling `push`, which costs a heap peek and a [`Hit::rank`]).
+/// `None` (fewer than `k` kept) and a NaN score give `false`: `push` then decides as it always did. Exactly `push`'s
+/// refusal where it returns `true`: `score < t` holds only for two numbers, where it is [`f64::total_cmp`]'s `Less`
+/// (`-0.0` is not below `0.0` either way), the first key of [`Hit::rank`], which no docid tie-break overturns.
+///
+/// ```
+/// use persia_engine::search::{TopK, below_threshold};
+///
+/// let mut top = TopK::new(1);
+/// top.push(7, 2.0);
+/// assert!(below_threshold(top.threshold(), 1.5));
+/// assert!(!below_threshold(top.threshold(), 2.0), "a tie is `push`'s to refuse");
+/// assert!(!below_threshold(None, 1.5));
+/// ```
+#[inline]
+#[must_use]
+pub fn below_threshold(threshold: Option<f64>, score: f64) -> bool {
+    threshold.is_some_and(|t| score < t)
+}
+
 /// The best `k` hits pushed so far, by [`Hit::rank`]: O(log k) per hit, `k` hits of memory.
 ///
 /// ```
@@ -123,5 +145,43 @@ impl TopK {
             .into_iter()
             .map(|w| w.0)
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `below_threshold` refuses exactly what `push` refuses: for every score it says `true` of, a full heap with
+    /// that threshold keeps nothing; where it says `false`, `push` decides (a tie, a NaN, `-0.0` against `0.0`).
+    #[test]
+    fn below_threshold_agrees_with_push() {
+        let full = |threshold: f64| {
+            let mut top = TopK::new(2);
+            top.push(1, threshold + 1.0);
+            top.push(2, threshold);
+            assert_eq!(top.threshold(), Some(threshold));
+            top
+        };
+        for (score, threshold) in [
+            (0.5, 1.0),
+            (1.0, 1.0),
+            (1.5, 1.0),
+            (-0.0, 0.0),
+            (0.0, 0.0),
+            (f64::NAN, 1.0),
+            (-f64::NAN, 1.0),
+            (f64::MIN_POSITIVE, 0.0),
+        ] {
+            let kept = full(threshold).push(9, score);
+            if below_threshold(Some(threshold), score) {
+                assert!(!kept, "score {score} against {threshold}: refused by both");
+            }
+            if !score.is_nan() {
+                assert_eq!(kept, score > threshold, "score {score} against {threshold}");
+            }
+        }
+        assert!(!below_threshold(None, 0.0), "no threshold refuses nothing");
+        assert!(!below_threshold(Some(f64::NAN), 0.0));
     }
 }

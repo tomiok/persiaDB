@@ -82,7 +82,7 @@ pub use plan::SearchPlan;
 pub use request::{MAX_WINDOW, Projection, RequestError};
 pub use sort::{MAX_SORT_KEYS, Missing, Order, Sort, SortKey, SortValue};
 pub(crate) use sort::{Ties, sort_values, top_sorted};
-pub use top_k::{Hit, TopK};
+pub use top_k::{Hit, TopK, below_threshold};
 
 use crate::query::QueryError;
 use crate::schema::FieldId;
@@ -436,6 +436,7 @@ pub fn collect(matcher: &mut (impl Matcher + ?Sized), k: usize) -> Result<Vec<Hi
     let mut threshold = None;
     while let Some(docid) = matcher.next()? {
         counters::bump(counters::Counter::DocsScored);
+        counters::bump(counters::Counter::HeapOffers);
         // The threshold only moves when a hit is kept; most are not, once the heap is warm.
         if top.push(docid, matcher.score()?)
             && {
@@ -451,9 +452,14 @@ pub fn collect(matcher: &mut (impl Matcher + ?Sized), k: usize) -> Result<Vec<Hi
         }
         // The rest of the block in one pass, where the matcher has a block path (ROADMAP 15.2.19): `push` decides
         // each offer as it decides a yielded document's, and a raised threshold goes back to the matcher, which
-        // stops the pass where its per-document path would stop scoring the block.
+        // stops the pass where its per-document path would stop scoring the block. A score below the threshold is
+        // refused before `push` is called, as `push` would refuse it (ROADMAP 15.2.34).
         while matcher.score_block(usize::MAX, &mut |d, s| {
             counters::bump(counters::Counter::DocsScored);
+            if below_threshold(threshold, s) {
+                return None;
+            }
+            counters::bump(counters::Counter::HeapOffers);
             if top.push(d, s) {
                 counters::bump(counters::Counter::HeapKept);
                 if let Some(t) = top.threshold()
@@ -618,6 +624,10 @@ pub(crate) fn collect_where(
         let score = matcher.score()?;
         // The threshold only moves when a hit is kept; most are not, once the heap is warm.
         if keep(docid, score)
+            && {
+                counters::bump(counters::Counter::HeapOffers);
+                true
+            }
             && top.push(docid, score)
             && {
                 counters::bump(counters::Counter::HeapKept);
@@ -646,7 +656,13 @@ pub(crate) fn collect_where(
                 let budget = ticks.until_due();
                 let scored = matcher.score_block(budget, &mut |d, s| {
                     counters::bump(counters::Counter::DocsScored);
-                    if keep(d, s) && top.push(d, s) {
+                    // `keep` sees every match; a score below the heap's threshold is then refused before `push` is
+                    // called, as `push` would refuse it (ROADMAP 15.2.34).
+                    if !keep(d, s) || below_threshold(threshold, s) {
+                        return None;
+                    }
+                    counters::bump(counters::Counter::HeapOffers);
+                    if top.push(d, s) {
                         counters::bump(counters::Counter::HeapKept);
                         if let Some(t) = top.threshold()
                             && threshold.is_none_or(|old| t > old)
