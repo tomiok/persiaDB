@@ -30,7 +30,8 @@ the `bench` profile, no frame pointers, symbols kept):
 | `align` | `5d9b56c`, the same source | `RUSTFLAGS="-C llvm-args=-align-all-functions=6"` (every function at a 64-byte boundary), its own target directory |
 | `067702e` | the branch of PR #123 at 8.1.16 as first measured | a detached worktree, its own target directory |
 | `a842767` | the review fix-up the note measured against | the same worktree and target directory (the dependencies shared) |
-| `a842767-align` | `a842767`, the same source | `RUSTFLAGS="-C llvm-args=-align-all-functions=6"`, its own target directory: the direct test of §3.1, built after the review of this finding asked for it |
+| `a842767-align` | `a842767`, the same source | `RUSTFLAGS="-C llvm-args=-align-all-functions=6"`, its own target directory: built as the direct test of §3.1 |
+| `a842767-align5` | `a842767`, the same source | `RUSTFLAGS="-C llvm-args=-align-all-functions=5"` (every function at a 32-byte boundary), its own target directory: the second layout sample of §3.2 |
 
 The benches: `search_relaxed/{plain,l0,off,l0/compiled,l1}`, as the leaf names them, on the 4-segment collection
 of 50 000 synthetic documents, `w3 w40` (`l0`, `off`, `l0/compiled`, `plain`) and `w3 nosuch` with synonyms (`l1`),
@@ -50,20 +51,32 @@ relaxation disabled; `l0/compiled` compiles the text each iteration without syno
    `plain`, `l0` and `l1` on `067702e`, `a842767` and `a842767-align` with the data-side and front-end counters
    instead: `L1-dcache-load-misses:u,dTLB-load-misses:u,stalled-cycles-frontend:u,ic_fetch_stall.ic_stall_any:u`
    beside `task-clock,instructions:u,cycles:u` (`stalled-cycles-backend` is not supported on this CPU), read as
-   ratios of the deltas, which need no iteration count.
+   ratios of the deltas, which need no iteration count. A third pass (§3.2) ran the same without
+   `ic_fetch_stall.ic_stall_any` (six events, so nothing is multiplexed) on `a842767-align` and `a842767-align5`
+   for all five benches and on `067702e` and `a842767` for `off` and `l0/compiled`, which §3.1 had not run.
 3. **Self time by symbol:** `perf record -e cycles:u -F 4000 -D 4000 -o <file> -- <binary> --bench --exact --profile-time 10 <bench>`
    (the delay skips the setup and the warm-up), then `perf report --no-children --sort sym -g none --stdio`.
    User-space symbols come from the bench binary (not stripped; Rust names demangled by perf); no call graph (the
    `bench` profile has no frame pointers, and self time is what the question needs); `cycles:u`, so no kernel
    samples. 45 000–69 000 samples per profile. `perf`'s own cost is the same on every binary: every event ran at
    100 % enabled time (six hardware events, no multiplexing), and the record's 4 kHz is the same load on each.
-4. **The machine code:** `nm -S --demangle` for the address and size of each hot function in `067702e` and
-   `a842767`, `objdump -d --start-address --stop-address` of its body, and `diff` of the two bodies with only the
-   call and jump targets and the `<symbol>` comments masked: immediates and memory displacements are compared as
-   they are (a struct field whose offset changed would show).
+4. **The machine code:** `nm -S --demangle` for the address and size of each hot function in `067702e`,
+   `a842767` and the two aligned rebuilds of `a842767`, `objdump -d --start-address --stop-address` of its body,
+   and `diff` of the bodies with only the call and jump targets and the `<symbol>` comments masked: immediates
+   and memory displacements are compared as they are (a struct field whose offset changed would show).
 
-Raw outputs: `/tmp/persia-wave8/a1/l7/` on the 15.2.8 machine (criterion's saved baselines in
-`target/criterion/search_relaxed/*/{head,align,c067702e,ca842767}-r{1,2}/`), kept uncommitted.
+Raw outputs: `docs/perf/data/2026-12-01-relaxed-l0-layout/` (its `README.md` names each file: the `perf stat`
+outputs of the three passes as CSV, criterion's means of every saved baseline, the `perf report` lists of §4, the
+`nm` table and the masked `objdump` bodies of §5, and the binaries' SHA-256). Left out of it: the `perf record`
+data files (82 MB; the committed lists are their `perf report`), the bench binaries and criterion's sample files;
+the scratch directory `/tmp/persia-wave8/a1/l7/` on the 15.2.8 machine holds them. The binaries (SHA-256,
+`binaries.sha256` there): `067702e`
+`3c33e14ddc13bca8570c095b129cb6761d2c3d6a16534f74ca372fd1bac33548`, `a842767`
+`ad8c95945151ce3e0b2052f671c9fefef8e6fa32c506fd750281b354c0d12b59`, `a842767-align`
+`7560a6a889b859312bcc91944dd4f97f2ba97e022c356a94d14a1ad6b7f2f67c`, `a842767-align5`
+`1fb061fa27f4cc969a5bbf8ebd992d01406d8afe5dc0cf76b354ca24b988e809`, `head`
+`4cdb8fb95166d211d68863586a842e470693fe56084c5b084b1bc0fa1a0bb205`, `align`
+`c036366674573b4b1f6bc6d25f81b013107ecb5a25b5e30c18f5af8d76b899aa`.
 
 ## 2. Criterion: the pair reproduces, and head has no residual (µs, run 1 / run 2; criterion's 95 % interval ±0.3–2.1 µs on the `w3 w40` benches, up to ±4.7 on `l1`)
 
@@ -146,16 +159,71 @@ deltas over 20 s of iterations, run 1 / run 2):
 | `l1` | `a842767` | 932.0 / 932.6 | **2.52 / 2.52** | 2.48 / 2.43 | 10.2 / 11.2 | **10.9 % / 11.2 %** | 41.5 % / 41.5 % |
 | `l1` | `a842767-align` | **872.8 / 872.4** | **2.67 / 2.67** | 2.48 / 2.53 | 14.7 / 12.5 | **9.5 % / 9.7 %** | 44.5 % / 44.3 % |
 
-(`a842767-align`'s criterion means: `off` 440.1 / 448.9, `l0/compiled` 449.7 / 450.0; the IPCs of `067702e` and
-`a842767` in this pass agree with §3's within 0.03.) The same source as the slow build, with only the functions'
-alignment changed, reads **at or under `067702e`** on every bench (`plain` −1.0 % / −2.4 % against `067702e`, `l0`
-−1.1 % / −1.1 %, `l1` −1.2 % / −4.0 %), with the IPC back at 2.73–2.75 (`l1` 2.67, above both). The counters say
-where the lost cycles were: the front-end stall cycles are 9.7–9.9 % of cycles on `067702e`, **11.6–12.4 %** on
-`a842767` and 9.2–9.7 % on `a842767-align` (the two-point rise is about the cycles the IPC lost), while the
-data-side counters do not move with the build (L1d misses 1.4–1.7 per 1 000 instructions on all three `w3 w40`
-rows, dTLB misses under 15 per million; `ic_fetch_stall.ic_stall_any` is a broad counter, about 40–44 % on every
+(`a842767-align`'s criterion means: `off` 440.1 / 448.9, `l0/compiled` 449.7 / 450.0. The IPCs of `067702e` and
+`a842767` in this pass agree with §3's within 0.03 on `plain` and `l0`; on `l1`, `067702e` reads 2.62 / 2.65 here
+against 2.59 / 2.57 there, up to 0.08 apart, and `a842767` 2.52 / 2.52 against 2.52 / 2.49. This pass's seven
+events ran multiplexed at 83 % enabled time each, so its counts are perf's scaled estimates; §3's six ran at
+100 %.) The same source as the slow build, with only the functions' alignment changed, reads **at or under
+`067702e`** on every bench (`plain` −0.5 % / −2.4 % against `067702e`, `l0` −1.1 % / −1.1 %, `l1` −1.2 % /
+−4.0 %), with the IPC back at 2.73–2.75 (`l1` 2.67, above both). The counters say part of where the lost cycles
+were: the front-end stall cycles are 9.7–9.9 % of cycles on `067702e`, **11.6–12.4 %** on `a842767` and 9.2–9.7 %
+on `a842767-align`. That rise is less than half of the loss: the IPC drop 2.73 → 2.58 (`plain`) is 5.8 % more
+cycles for the same instructions, and the extra front-end stall cycles are about 2.6 % of the fast build's (11.6 %
+of 1.058 against 9.7 %); on `l0` the figures are 7.5 % and about 3.2 %. Where the other half stalls, these counters
+do not say (this CPU has no `stalled-cycles-backend`). The data-side counters do not move with the build (L1d
+misses 1.28–1.67 per 1 000 instructions over the nine `w3 w40` cells, the lowest being `a842767-align`'s `plain`
+run 1, dTLB misses under 15 per million; `ic_fetch_stall.ic_stall_any` is a broad counter, about 40–44 % on every
 build, and does not separate them). Which function alignment is a lucky one is not the point: the point is that
 the fix-up's code, under another alignment, has no 4–6 % in it.
+
+### 3.2 A second layout sample: `a842767` with 32-byte function alignment
+
+§3.1 is one alternative layout (its two runs are the same binary). A second: `a842767` rebuilt with
+`-align-all-functions=5` (`a842767-align5`), criterion twice, then the third `perf stat` pass (six events, 100 %
+enabled time) on both aligned rebuilds for all five benches and on the two original builds for the two benches
+§3.1 had not run. Ratios of the deltas over 20 s of iterations, run 1 / run 2; the `067702e` and `a842767` rows of
+`plain`, `l0` and `l1` are §3.1's:
+
+| bench | binary | criterion µs (run 1 / run 2) | IPC | front-end stall cycles | L1d misses per 1 000 instr. | dTLB misses per M instr. |
+|---|---|---|---|---|---|---|
+| `plain` | `a842767-align` | 445.9 / 442.1 | 2.73 / 2.75 | 9.5 % / 9.0 % | 1.31 / 1.57 | 3.7 / 5.5 |
+| `plain` | `a842767-align5` | 449.7 / 443.0 | 2.72 / 2.73 | 9.9 % / 9.8 % | 1.30 / 1.35 | 4.3 / 4.8 |
+| `l0` | `a842767-align` | 445.3 / 447.4 | 2.74 / 2.74 | 9.5 % / 9.3 % | 1.45 / 1.53 | 6.0 / 4.5 |
+| `l0` | `a842767-align5` | 450.9 / 450.9 | 2.73 / 2.73 | 9.8 % / 9.7 % | 1.35 / 1.47 | 4.5 / 4.5 |
+| `off` | `067702e` | 451.4 / 454.2 | 2.73 / 2.72 | 9.5 % / 9.8 % | 1.63 / 1.55 | 3.6 / 3.2 |
+| `off` | `a842767` | 471.3 / 477.9 | **2.57 / 2.56** | **11.9 % / 11.9 %** | 1.46 / 1.45 | 4.4 / 6.8 |
+| `off` | `a842767-align` | 440.1 / 448.9 | 2.74 / 2.74 | 9.3 % / 9.4 % | 1.47 / 1.33 | 4.3 / 5.7 |
+| `off` | `a842767-align5` | 444.5 / 449.1 | 2.73 / 2.73 | 10.0 % / 9.6 % | 1.36 / 1.50 | 4.8 / 4.5 |
+| `l0/compiled` | `067702e` | 453.6 / 455.8 | 2.73 / 2.73 | 9.9 % / 9.8 % | 1.64 / 1.44 | 6.2 / 6.2 |
+| `l0/compiled` | `a842767` | 470.3 / 479.4 | **2.57 / 2.56** | **11.8 % / 11.9 %** | 1.46 / 1.44 | 8.2 / 7.8 |
+| `l0/compiled` | `a842767-align` | 449.7 / 450.0 | 2.76 / 2.72 | 8.9 % / 9.8 % | 1.47 / 1.49 | 4.7 / 7.5 |
+| `l0/compiled` | `a842767-align5` | 449.5 / 452.8 | 2.72 / 2.72 | 9.9 % / 9.8 % | 1.85 / 2.32 | 5.4 / 4.7 |
+| `l1` | `a842767-align` | 872.8 / 872.4 | 2.67 / 2.67 | 9.5 % / 9.7 % | 2.53 / 2.34 | 11.4 / 12.6 |
+| `l1` | `a842767-align5` | **913.0 / 913.8** | **2.55 / 2.56** | **11.8 % / 11.4 %** | 2.16 / 2.58 | 10.8 / 11.4 |
+
+(`a842767-align`'s IPC and stall share in this pass agree with §3.1's within 0.02 and 0.7 points, so the
+multiplexing of §3.1 did not move them.) Two readings:
+
+- **On the four `w3 w40` benches the second sample reads like the first:** `a842767-align5` is 443–453 µs
+  against `067702e`'s 448–456 (−1.3 % to −0.1 % on the means of the two runs), IPC 2.72–2.73 against 2.72–2.74, front-end stall
+  share 9.6–10.0 % against 9.5–9.9 %. Two of three layouts of the fix-up's source read as the fast build; the
+  third, the one PR #123 happened to measure, reads 4–6 % over it with the IPC 6 % lower.
+- **On `l1` the second sample does not:** 913 µs, between `067702e` (883 / 908) and `a842767` (932 / 933), with
+  `a842767`'s IPC (2.55 against 2.52, `067702e` 2.62–2.65, `a842767-align` 2.67) and `a842767`'s front-end stall
+  share (11.4–11.8 % against 10.9–11.2 %, the two fast layouts 9.5–10.8 %). The same binary is a fast layout for
+  the `w3 w40` loop and a slow one for `l1`'s, whose hot loop is another function (`Disjunction::advance`).
+
+The self-time shares of the two aligned rebuilds (the §4 method, the three symbols of the `w3 w40` benches and
+`Disjunction::advance` on `l1`; 45 000–46 000 samples each): on `a842767-align`, `Postings::advance` /
+`WordMatcher::advance` / `advance_to` read 13.03 / 10.11 / 10.36 % on `plain`, 13.22 / 10.03 / 10.21 on `l0`,
+13.18 / 10.27 / 10.38 on `off`, 14.84 / 11.56 / 11.10 on `l0/compiled`, and on `l1` 9.59 / 7.43 / 6.59 with
+`Disjunction::advance` 7.27; on `a842767-align5`, 13.48 / 10.75 / 10.07, 12.41 / 11.06 / 9.41, 13.43 / 10.33 /
+10.28, 14.85 / 11.95 / 11.77, and on `l1` 9.79 / 7.56 / 6.17 with `Disjunction::advance` **8.67** (`067702e`
+6.93, `a842767` 8.36, `a842767-align` 7.27). On the fast layouts the two functions that gained on `a842767` sit
+between the `067702e` and the `a842767` shares (`Postings::advance` 12.50 → 14.99 there, 13.0–13.5 here), and on
+`l1` the slow sample's gain is in `Disjunction::advance`, as on `a842767`: the extra cycles land in the bench's
+hot loop whichever layout is the slow one, which is what §4 reads as a stall charged where the loop spends its time,
+not as a property of those functions.
 
 The `align` build (every function on a 64-byte boundary, the same source as `head`): the same instructions, IPC
 2.73–2.81 against 2.71–2.74, `plain` −1.8 %, `l0` −1.8 % / −0.1 %. And `off` on that one binary read 420.6 in run
@@ -212,25 +280,51 @@ Of the seven hot functions checked, six are the same code and one (`field_hits`,
 `Conjunction<PhrasePostings>::align` monomorphization (276 against 1 085 bytes, a different inlining) differs
 too, but phrase matchers are not on these benches' path. The two functions that took the cycles are the same code,
 linked 0.5 MB (`Postings::advance`) and 0.28 MB (`WordMatcher::advance`) away at a different offset within their
-cache lines (from 48 to 16 bytes past a 64-byte boundary, and from 48 to 0). Each is a loop of a few hundred
-instructions whose hot path spans several 32-byte fetch windows; which branches share a window, and how the µop
-cache lines fall, is what the offset changes.
+cache lines (from 48 to 16 bytes past a 64-byte boundary, and from 48 to 0).
+
+Where the same functions land in the two aligned rebuilds (the same `nm` and strict diff; "same as `a842767`" =
+the strict diff against `067702e` has the same differing lines as `a842767`'s, i.e. the aligned rebuilds carry
+`a842767`'s code):
+
+| function | `067702e` mod 64 | `a842767` mod 64 | `a842767-align` address, mod 64 | `a842767-align5` address, mod 64 | code |
+|---|---|---|---|---|---|
+| `Postings::advance` | 48 | 16 | `0x328b40`, **0** | `0x31f040`, **0** | same as `a842767` |
+| `WordMatcher::advance` | 48 | **0** | `0x3c63c0`, **0** | `0x3b94e0`, **32** | same as `a842767` |
+| `persia_format::postings::advance_to` | 0 | 48 | `0x4124c0`, 0 | `0x402ea0`, 32 | same |
+| `Postings::entry` | 0 | 32 | `0x327b40`, 0 | `0x31e080`, 0 | same as `a842767` |
+| `Reader::read_postings_block` | 32 | 16 | `0x40ff00`, 0 | `0x400ac0`, 0 | same |
+| `Conjunction<Box<dyn Matcher>>::align` | 32 | 48 | `0x2f95c0`, 0 | `0x2f12c0`, 0 | same |
+| `WordMatcher::field_hits` | 0 | 32 | `0x3b2380`, 0 | `0x3a5ba0`, 32 | `a842767`'s codegen |
+
+The offsets of the two functions that took the cycles do not sort the layouts. `WordMatcher::advance` sits at 0
+in `a842767` (slow) and in `a842767-align` (fast); `Postings::advance` sits at 0 in `a842767-align` and in
+`a842767-align5`, which is fast on the `w3 w40` benches and slow on `l1` (§3.2); `067702e` has both at 48 and is
+fast. The offset of a function's entry is one of several things a layout changes (which branches of a loop share a
+32-byte fetch window, how its µop-cache lines fall, where the functions it calls sit relative to it, what shares
+its branch-predictor sets), and the entry offsets alone, which is all this table measures, do not explain the three
+fast and one and a half slow layouts. What the table does say stands: the code is the same in all four.
 
 ## 6. Conclusion, and what it means for the release benches (15.1)
 
-**The 4–6 % is layout noise, shown.** Directly: the slow build's own source, rebuilt with another function
-alignment, reads at or under the fast build on every bench, with the IPC and the front-end stall share back where
-the fast build has them (§3.1). And by its parts: the fix-up added no instructions to `l0`, `l0/compiled`, `l1` or
-`plain` (§3), moved the cycles into two functions it did not touch whose machine code is the same in the two
-builds (§4, §5), lowered the IPC of the same instruction stream by 6 % (3 % on `l1`) with the data-side counters
-unchanged (§3, §3.1), and `plain`, which never enters the cascade or the compiler, moved with the three (§2). In
-this session a rebuild moved these benches by 5 % and a relaunch of one binary by 3 % (§3's `align/off`), both with
-the instruction count unchanged. At today's head there is no residual at all (§2). ROADMAP 15.2.7 is closed by
-this finding; no code changes.
+**The 4–6 % is not the fix-up's code; it is layout-dependent, and the mechanism is not isolated.** Not the
+fix-up's code: it added no instructions to `l0`, `l0/compiled`, `l1` or `plain` (§3), the IPC of the same
+instruction stream fell 6 % (3 % on `l1`) with the branch outcomes and the data-side counters unchanged (§3,
+§3.1), `plain`, which never enters the cascade or the compiler, moved with the three (§2), and the machine code of
+the hot functions is the same in every build (§5). Layout-dependent: the slow build's own source rebuilt with
+64-byte function alignment reads at or under the fast build on every bench, with the IPC and the front-end stall
+share back at the fast build's (§3.1), and rebuilt with 32-byte alignment reads as the fast build on the four
+`w3 w40` benches and between the two on `l1` (§3.2): three layouts of one source, two fast and one slow on the
+`w3 w40` loop, with `l1` sorting them differently. Not isolated: the front-end stall counter carries less than half
+of the lost cycles (§3.1), the hot functions' cache-line offsets do not sort the fast and slow layouts (§5), and
+this CPU has no back-end stall counter, so which structure (fetch window, µop cache, predictor) the slow layout
+trips is not named here. In this session a rebuild moved these benches by 5 % and a relaunch of one binary by 3 %
+(§3's `align/off`), both with the instruction count unchanged. At today's head there is no residual at all (§2).
+ROADMAP 15.2.7 asked for the cause or for layout noise shown as "the same code under another link order or
+function alignment"; the second is what §3.1 and §3.2 show. Closed by this finding; no code changes.
 
 What this finding proposes for the release benches of 15.1 and for every before/after this batch records (a
 proposal, not a rule adopted anywhere yet): a change of under about 5 % on a bench of this shape, read from one
 build against another, is not a result unless its instruction count moved with it (`perf stat`, two runs, the IPC
 column) or the self-time profile names the function. A `-C llvm-args=-align-all-functions=6` build is not a fix,
 only another sample of the layout (at head it moves `plain` −1.8 % and leaves the 3 % launch-to-launch spread; on
-`a842767` it happened to land well); the instruction count is the measure to keep beside the time.
+`a842767` both alignments landed well on the `w3 w40` benches and one of them on `l1`, §3.1–3.2); the instruction count is the measure to keep beside the time.

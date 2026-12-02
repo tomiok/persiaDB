@@ -1,0 +1,7 @@
+# SHA-256 of the bench binaries (crates/persia-engine/benches/search.rs, bench profile), not committed.
+3c33e14ddc13bca8570c095b129cb6761d2c3d6a16534f74ca372fd1bac33548  bench-067702e
+ad8c95945151ce3e0b2052f671c9fefef8e6fa32c506fd750281b354c0d12b59  bench-a842767
+7560a6a889b859312bcc91944dd4f97f2ba97e022c356a94d14a1ad6b7f2f67c  bench-a842767-align
+1fb061fa27f4cc969a5bbf8ebd992d01406d8afe5dc0cf76b354ca24b988e809  bench-a842767-align5
+4cdb8fb95166d211d68863586a842e470693fe56084c5b084b1bc0fa1a0bb205  head: target/release/deps/search-6c7330087a9c11c8
+c036366674573b4b1f6bc6d25f81b013107ecb5a25b5e30c18f5af8d76b899aa  align: <target-align>/release/deps/search-d65f3cfde94f497f
