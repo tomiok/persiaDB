@@ -1,0 +1,9 @@
+removing crates/persia-engine/proptest-regressions/db/relaxed/tests/facets.txt
+mutate2 start 2026-12-02T13:32:17-03:00; dirty: 0
+counters plain: exit 0; test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 4.78s
+m1 under test-hooks: exit 101; failed: single_term_counters_reconcile_with_df_and_blocks 
+thread 'single_term_counters_reconcile_with_df_and_blocks' (397502) panicked at crates/persia-engine/tests/search_counters.rs:360:9:
+w3: 8364 of 8364 scored documents offered to the heap, 628 kept
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+mutate2 done 2026-12-02T13:32:38-03:00; dirty: 0

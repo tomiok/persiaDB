@@ -355,6 +355,21 @@ fn single_term_counters_reconcile_with_df_and_blocks() {
         );
         assert!(c.freq_blocks_decoded <= c.blocks_decoded);
         assert!(c.heap_kept >= df.min(10));
+        // The block path offers the heap only the documents not below its threshold (ROADMAP 15.2.34): on a long
+        // list, a small part of those scored; every kept hit was offered.
+        assert!(
+            c.heap_offers >= c.heap_kept && (df < 1000 || c.heap_offers * 2 < c.docs_scored),
+            "{word}: {} of {} scored documents offered to the heap, {} kept",
+            c.heap_offers,
+            c.docs_scored,
+            c.heap_kept
+        );
+        // The block path's runs took their norms from the held norms block as slices (ROADMAP 15.2.34): the path
+        // is bit for bit the per-document one, so only this counter tells it ran.
+        assert!(
+            df < 1000 || c.norm_runs_held > 0,
+            "{word}: no run of the block path had its norms held"
+        );
         let ideal = ideal_skips(coll, &plan, &scorer, body, word.as_bytes());
         assert!(ideal <= blocks);
         // The per-document path (an explained search, which the block path leaves alone) scores the same

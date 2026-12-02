@@ -12,7 +12,7 @@ use persia_engine::document::{Document, Value};
 use persia_engine::query::{Query, TermQuery};
 use persia_engine::schema::{FieldKind, SchemaBuilder, TextOptions};
 use persia_engine::search::{Hit, Pruning, SearchPlan, collect};
-use persia_engine::segment::{Segment, SegmentBuilder, SegmentMeta, SegmentWriter};
+use persia_engine::segment::{Segment, SegmentBuilder, SegmentMeta, SegmentWriter, WriteOptions};
 use persia_engine::stats::SegmentStatistics;
 use persia_engine::view::SegmentView;
 use persia_format::ByteSource;
@@ -20,6 +20,11 @@ use persia_format::ByteSource;
 /// 700 documents (6 blocks of 128): document `i` holds `w` `1 + i % 4` times among `i % 7` other words, so
 /// frequencies and norms vary within every block; every third document lacks `w`.
 fn segment() -> (persia_engine::schema::CollectionSchema, Segment) {
+    segment_with(WriteOptions::default())
+}
+
+/// [`segment`] written with `options`: a small `block_size` cuts its norms into blocks of that many documents.
+fn segment_with(options: WriteOptions) -> (persia_engine::schema::CollectionSchema, Segment) {
     let schema = SchemaBuilder::new("c")
         .field("body", FieldKind::Text(TextOptions::default()))
         .build()
@@ -45,7 +50,10 @@ fn segment() -> (persia_engine::schema::CollectionSchema, Segment) {
         created_at: 0,
         merge_generation: 0,
     };
-    let bytes = SegmentWriter::new(&b, meta).finish().unwrap();
+    let bytes = SegmentWriter::new(&b, meta)
+        .with_options(options)
+        .finish()
+        .unwrap();
     (
         schema.clone(),
         Segment::open(ByteSource::new(bytes.into()), &schema).unwrap(),
@@ -222,4 +230,103 @@ fn the_collector_with_split_blocks_yields_the_walks_top_k() {
         .collect();
     let want: Vec<(usize, u32, u64)> = walked.iter().map(|w| (w.0, w.1, w.2.to_bits())).collect();
     assert_eq!(got, want);
+}
+
+/// The same over a segment whose norms are cut into blocks of 64 documents (ROADMAP 15.2.34 review): a 32-document
+/// run of the block path straddles a norms block every other run, so its held prefix is scored as a slice and its
+/// rest a document at a time, and the hits are still the walk's, docids and scores bit for bit.
+#[test]
+fn the_block_path_yields_what_the_walk_yields_across_norms_blocks() {
+    let (schema, segment) = segment_with(WriteOptions {
+        block_size: 64,
+        ..WriteOptions::default()
+    });
+    let body = schema.field("body").unwrap().id();
+    let segment = Arc::new(segment);
+    let stats = SegmentStatistics::new(&Arc::new(schema.clone()), &[Arc::clone(&segment)]);
+    let view = SegmentView::new(&segment, None);
+    let query = Query::Term(TermQuery {
+        field: body,
+        term: "w".into(),
+    });
+    let plan = SearchPlan::new(&query, &schema, &stats).unwrap();
+    let mut walked = Vec::new();
+    let mut matcher = plan.matcher_with(&view, Pruning::BlockMaxWand).unwrap();
+    while let Some(docid) = matcher.next().unwrap() {
+        walked.push(Hit {
+            docid,
+            score: matcher.score().unwrap(),
+        });
+    }
+    assert_eq!(walked.len(), 466);
+    let same = |a: &Hit, b: &Hit| a.docid == b.docid && a.score.to_bits() == b.score.to_bits();
+    let mut matcher = plan.matcher_with(&view, Pruning::BlockMaxWand).unwrap();
+    let mut all = collect(&mut matcher, walked.len()).unwrap();
+    all.sort_by_key(|h| h.docid);
+    assert!(all.len() == walked.len() && all.iter().zip(&walked).all(|(a, b)| same(a, b)));
+    let mut matcher = plan.matcher_with(&view, Pruning::BlockMaxWand).unwrap();
+    let top = collect(&mut matcher, 10).unwrap();
+    let mut expected = walked;
+    expected.sort_by(Hit::rank);
+    expected.truncate(10);
+    assert!(top.len() == 10 && top.iter().zip(&expected).all(|(a, b)| same(a, b)));
+}
+
+/// `NormsCursor::held_prefix` (ROADMAP 15.2.34): nothing before a read; after one, a run's prefix inside the held
+/// block, slot for slot what `get` gives; a run straddling the block's end stops there; one past it gives nothing;
+/// `out` bounds it; a read past the block holds the next one instead.
+#[test]
+fn held_prefix_is_the_run_inside_the_held_norms_block() {
+    use persia_engine::view::SearchView;
+
+    let (schema, segment) = segment_with(WriteOptions {
+        block_size: 64,
+        ..WriteOptions::default()
+    });
+    let body = schema.field("body").unwrap().id();
+    let view = SegmentView::new(&segment, None);
+    let mut norms = view.norms(body).unwrap();
+    let mut out = [0_u8; 8];
+    assert_eq!(
+        norms.held_prefix(&[0, 1, 2], &mut out),
+        0,
+        "nothing is held before a read"
+    );
+    norms.get(5).unwrap();
+    let run = [5_u32, 9, 40, 63];
+    assert_eq!(
+        norms.held_prefix(&run, &mut out),
+        4,
+        "the block holds 0..=63"
+    );
+    for (&got, &docid) in out.iter().zip(&run) {
+        assert_eq!(got, norms.get(docid).unwrap(), "docid {docid}");
+    }
+    assert_eq!(
+        norms.held_prefix(&[60, 63, 64, 65], &mut out),
+        2,
+        "the prefix stops at the block's end"
+    );
+    assert_eq!(
+        norms.held_prefix(&[64, 65], &mut out),
+        0,
+        "a run past the block"
+    );
+    assert_eq!(norms.held_prefix(&[], &mut out), 0);
+    assert_eq!(
+        norms.held_prefix(&[1, 2, 3], &mut out[..2]),
+        2,
+        "`out` bounds the prefix"
+    );
+    norms.get(70).unwrap();
+    assert_eq!(
+        norms.held_prefix(&[64, 70, 127], &mut out),
+        3,
+        "the next block is held now"
+    );
+    assert_eq!(
+        norms.held_prefix(&[63, 64], &mut out),
+        0,
+        "and the earlier one no longer"
+    );
 }

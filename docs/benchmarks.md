@@ -19,6 +19,7 @@ Throughput is in values per second (G = 10^9, M = 10^6).
 | Benchmark | Parameter | Throughput |
 |---|---|--:|
 | `bitpack/unpack` (128 × u32) | width 1 / 4 / 8 / 13 / 20 / 32 | 1.74 / 1.52 / 1.41 / 1.24 / 1.06 / 0.86 G |
+| `bitpack/unpack` (128 × u32; 2026-12-02, ROADMAP 15.2.34: one step per slot, the four lanes together, still scalar; criterion defaults, `--baseline before` against the same machine's run of the previous code the same hour: 1.79 / 1.61 / 1.47 / 1.27 / 0.97 / 0.77 G) | width 1 / 4 / 8 / 13 / 20 / 32 | 2.94 / 2.90 / 2.93 / 2.56 / 2.42 / 2.86 G |
 | `bitpack/pack` (128 × u32) | width 1 / 4 / 8 / 13 / 20 / 32 | 0.85 / 0.48 / 0.37 / 0.27 / 0.21 / 0.20 G |
 | `postings_block/decode` (unpack + delta + checks) | mean docid step 2 / 64 / 4096 | 778 / 693 / 680 M |
 | `for_block/iter` (1024 values, includes block validation) | width 7 / 20 / 64 | 341 / 343 / 352 M |

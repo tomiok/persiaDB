@@ -1,0 +1,4 @@
+mutant applied: yes
+mutant held-never: exit 101; failed: held_prefix_is_the_run_inside_the_held_norms_block single_term_counters_reconcile_with_df_and_blocks 
+ Running tests/block_path.rs (target/debug/deps/block_path-b526bc62b77e5301)	test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+ Running tests/search_counters.rs (target/debug/deps/search_counters-5bb69e473217589f)	test result: FAILED. 0 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 4.88s

@@ -140,25 +140,41 @@ impl Reader<'_> {
     /// then unchanged.
     pub fn read_packed_block(&mut self, width: BitWidth, out: &mut [u32; BLOCK_LEN]) -> Result<()> {
         let bytes = self.read_bytes(width.packed_len())?;
-        let (words, _) = bytes.as_chunks::<4>();
         let w = u32::from(width.get());
+        if w == 0 {
+            out.fill(0);
+            return Ok(());
+        }
+        // One step per slot, the four lanes together (ROADMAP 15.2.34; still scalar code: the SIMD decoder is
+        // 15.2.1): slot `j` of every lane lies at the same bit offset `j·w` of its lane's stream, in row `j·w / 32`
+        // and, when it straddles a word, the row after it, so the four values come out of one row pair with one
+        // shift and one mask, which the compiler can do four-wide. Row `r` is words `4r..4r + 4`.
+        let (rows, _) = bytes.as_chunks::<{ 4 * LANES }>();
         let mask = width.mask();
-        for lane in 0..LANES {
-            let mut lane_words = words
-                .iter()
-                .skip(lane)
-                .step_by(LANES)
-                .map(|&b| u32::from_le_bytes(b));
-            let (mut acc, mut available) = (0_u64, 0_u32);
-            for slot in out.iter_mut().skip(lane).step_by(LANES) {
-                if available < w {
-                    // available < w <= 32: the new word lands above the bits still buffered, below 2^64.
-                    acc |= u64::from(lane_words.next().unwrap_or(0)) << available;
-                    available = available.wrapping_add(u32::BITS);
-                }
-                *slot = low_u32(acc & mask);
-                acc >>= w; // w <= 32 < 64
-                available = available.wrapping_sub(w);
+        let (slots, _) = out.as_chunks_mut::<LANES>();
+        for (j, slot) in slots.iter_mut().enumerate() {
+            // j < 32 and w <= 32: the offset is below 1024, so the row index is below w <= 32 (the last row's
+            // highest slot ends exactly at the stream's end).
+            let offset = u32::try_from(j).unwrap_or(0).wrapping_mul(w);
+            let row = usize::try_from(offset / u32::BITS).unwrap_or(usize::MAX);
+            let shift = offset % u32::BITS;
+            let low = rows.get(row).copied().unwrap_or([0; 4 * LANES]);
+            // The row after: only read when the value straddles into it, and absent past the last row (a value
+            // never straddles past the stream's end).
+            let high = if shift.wrapping_add(w) > u32::BITS {
+                rows.get(row.wrapping_add(1))
+                    .copied()
+                    .unwrap_or([0; 4 * LANES])
+            } else {
+                [0; 4 * LANES]
+            };
+            let (low, _) = low.as_chunks::<4>();
+            let (high, _) = high.as_chunks::<4>();
+            for ((value, lo), hi) in slot.iter_mut().zip(low).zip(high) {
+                let pair =
+                    u64::from(u32::from_le_bytes(*lo)) | (u64::from(u32::from_le_bytes(*hi)) << 32);
+                // shift < 32 < 64; the masked value is below 2^w <= 2^32.
+                *value = low_u32((pair >> shift) & mask);
             }
         }
         Ok(())

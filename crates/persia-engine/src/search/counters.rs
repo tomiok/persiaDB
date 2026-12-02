@@ -26,12 +26,19 @@ pub struct Counters {
     pub blocks_skipped_by_bound: u64,
     /// Documents a collector scored (every document a matcher yielded).
     pub docs_scored: u64,
+    /// Documents offered to the top-k heap (`TopK::push` called): every document scored in `collect`; in
+    /// `collect_where`, every document `keep` accepted, and on its block path only those not below the heap's
+    /// threshold (ROADMAP 15.2.34).
+    pub heap_offers: u64,
     /// Documents the top-k heap kept (pushed in, or replacing the worst kept hit).
     pub heap_kept: u64,
     /// Times a collector raised the matcher's threshold (`set_min_competitive`).
     pub threshold_updates: u64,
     /// Norm lookups that left the kept norms block (`NormsCursor::get_slow`).
     pub norm_block_misses: u64,
+    /// Runs of the block path whose norms came from the held norms block as a slice, one document at least
+    /// (`NormReader::held_prefix`, ROADMAP 15.2.34).
+    pub norm_runs_held: u64,
 }
 
 /// A counter of [`Counters`].
@@ -43,9 +50,11 @@ pub(crate) enum Counter {
     BoundsTaken,
     BlocksSkippedByBound,
     DocsScored,
+    HeapOffers,
     HeapKept,
     ThresholdUpdates,
     NormBlockMisses,
+    NormRunsHeld,
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
@@ -64,9 +73,11 @@ impl Counters {
         bounds_taken: 0,
         blocks_skipped_by_bound: 0,
         docs_scored: 0,
+        heap_offers: 0,
         heap_kept: 0,
         threshold_updates: 0,
         norm_block_misses: 0,
+        norm_runs_held: 0,
     };
 
     #[cfg(any(test, feature = "test-hooks"))]
@@ -78,9 +89,11 @@ impl Counters {
             Counter::BoundsTaken => &mut self.bounds_taken,
             Counter::BlocksSkippedByBound => &mut self.blocks_skipped_by_bound,
             Counter::DocsScored => &mut self.docs_scored,
+            Counter::HeapOffers => &mut self.heap_offers,
             Counter::HeapKept => &mut self.heap_kept,
             Counter::ThresholdUpdates => &mut self.threshold_updates,
             Counter::NormBlockMisses => &mut self.norm_block_misses,
+            Counter::NormRunsHeld => &mut self.norm_runs_held,
         };
         *slot = slot.saturating_add(1);
         self

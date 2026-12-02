@@ -1,0 +1,3 @@
+?? .zed/
+?? docs/perf/data/2026-12-02-block-path-cost/
+git_sha 21b9522996862b3491eb3f0b47bca8b93007d28d

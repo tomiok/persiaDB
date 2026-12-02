@@ -1,0 +1,12 @@
+mutate start 2026-12-02T13:29:40-03:00 b122c43; dirty: 0
+m1-no-precheck: changed 1 file(s); exit 101; failed: search::tests::the_block_path_looks_at_the_watch_as_often_as_the_per_document_path 
+m2-no-min-norm-check: changed 1 file(s); exit 101; failed: sections::a_norm_below_its_block_min_norm_fails_the_search sections::the_block_path_skips_what_the_per_document_path_skips 
+m3-norms-misaligned: changed 2 file(s); exit 101; failed: db::relaxed::tests::facets::every_page_counts_the_facets_of_a_page_holding_every_hit search::phrase::tests::stacked_document_tokens_count_a_phrase_start_once search::tests::the_block_path_looks_at_the_watch_as_often_as_the_per_document_path db::relaxed::tests::random::the_cascade_ranks_pages_and_prunes_as_one_ranking 
+RESTORE FAILED after m3-norms-misaligned
+m4-no-stop: changed 2 file(s); exit 101; failed: sections::the_block_path_skips_what_the_per_document_path_skips 
+RESTORE FAILED after m4-no-stop
+m5-uncounted: changed 2 file(s); exit 101; failed: search::tests::the_block_path_looks_at_the_watch_as_often_as_the_per_document_path 
+RESTORE FAILED after m5-uncounted
+m6-wrong-norm: changed 2 file(s); exit 101; failed: search::tests::the_block_path_looks_at_the_watch_as_often_as_the_per_document_path 
+RESTORE FAILED after m6-wrong-norm
+mutate done 2026-12-02T13:32:16-03:00; dirty: 1

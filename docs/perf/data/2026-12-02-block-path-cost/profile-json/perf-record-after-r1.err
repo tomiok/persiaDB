@@ -1,0 +1,5 @@
+Events disabled
+Events enabled
+profile: not a measured run (no load, no eligibility); numbers are context only
+[ perf record: Woken up 2 times to write data ]
+[ perf record: Captured and wrote 0.670 MB /tmp/persia-wave8/t34/out/perf/persia-after-term-00114-r1.data (14560 samples) ]

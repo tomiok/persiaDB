@@ -396,3 +396,49 @@ fn score_is_monotonic_across_adjacent_floats() {
         }
     }
 }
+
+/// `score_run` is `score_one` slot for slot (ROADMAP 15.2.34): every norm byte, frequencies across the range the
+/// block path meets, and the shortest of its three slices sets how far it goes.
+#[test]
+fn score_run_is_score_one_slot_for_slot() {
+    let (s, title, _, _) = schema();
+    let params = FieldParams::of(&s, title, None).unwrap();
+    let scorer = TermScorer::new(
+        &[params],
+        1_000,
+        &Stats {
+            n: 50_000,
+            fields: HashMap::from([(title, totals(50_000, 400_000))]),
+            ..Stats::default()
+        },
+    )
+    .unwrap();
+    let norms: Vec<u8> = (0..=255).collect();
+    for tf in [1_u32, 2, 3, 7, 100, u32::MAX] {
+        let tfs = vec![tf; norms.len()];
+        let mut out = vec![f64::NAN; norms.len()];
+        scorer.score_run(&tfs, &norms, &mut out);
+        for (i, (&score, &norm)) in out.iter().zip(&norms).enumerate() {
+            assert_eq!(
+                score.to_bits(),
+                scorer.score_one(tf, norm).to_bits(),
+                "tf {tf}, norm {norm} (slot {i})"
+            );
+        }
+    }
+    // The shortest slice bounds the pass: slots past it are left as they were.
+    let mut out = [f64::NAN; 4];
+    scorer.score_run(&[1, 2], &[10, 20, 30], &mut out);
+    let expected = [
+        Some(scorer.score_one(1, 10)),
+        Some(scorer.score_one(2, 20)),
+        None,
+        None,
+    ];
+    for (got, want) in out.iter().zip(expected) {
+        match want {
+            Some(want) => assert_eq!(got.to_bits(), want.to_bits()),
+            None => assert!(got.is_nan(), "a slot past the shortest slice is left alone"),
+        }
+    }
+}
