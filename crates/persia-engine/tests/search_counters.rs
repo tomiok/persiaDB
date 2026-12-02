@@ -151,6 +151,61 @@ fn ideal_skips(
     ideal
 }
 
+/// `ideal_skips` with two bounds per block (ROADMAP 15.2.30): the stored one (`max_tf` and `min_norm` scored
+/// together, SPEC §5.3.2) and a tight one, the best score any document of the block actually has (the frequency and
+/// norm of one document, what Tantivy's skip list stores per block). Returns `(stored, tight)`: the blocks each bound
+/// would let the view's final threshold skip. `stored` is `ideal_skips`'s count, computed again as a check.
+fn tight_ideal_skips(
+    coll: &CollectionSnapshot,
+    plan: &SearchPlan,
+    scorer: &TermScorer,
+    field: FieldId,
+    term: &[u8],
+) -> (u64, u64) {
+    let (mut stored, mut tight) = (0, 0);
+    for view in coll.segment_views() {
+        let mut matcher = plan.matcher_with(&view, Pruning::BlockMaxWand).unwrap();
+        let hits = collect(&mut matcher, 10).unwrap();
+        let Some(threshold) = hits.get(9).map(|h| h.score) else {
+            continue;
+        };
+        let Some(mut blocks) = view.postings(field, term).unwrap() else {
+            continue;
+        };
+        let Some(mut docs) = view.postings(field, term).unwrap() else {
+            continue;
+        };
+        let mut norms = view.norms(field).unwrap();
+        let mut target = 0_u32;
+        while let Some(block) = blocks.shallow_advance(target).unwrap() {
+            if scorer.score(&[Some(FieldHit::from(block))]) <= threshold {
+                stored += 1;
+            }
+            let mut best = f64::MIN;
+            let mut doc = docs.advance(target).unwrap();
+            while let Some(d) = doc {
+                if d > block.last_docid {
+                    break;
+                }
+                let hit = FieldHit {
+                    tf: docs.freq().unwrap(),
+                    norm: norms.get(d).unwrap(),
+                };
+                best = best.max(scorer.score(&[Some(hit)]));
+                doc = docs.next().unwrap();
+            }
+            if best <= threshold {
+                tight += 1;
+            }
+            let Some(next) = block.last_docid.checked_add(1) else {
+                break;
+            };
+            target = next;
+        }
+    }
+    (stored, tight)
+}
+
 fn request() -> SearchRequest {
     SearchRequest {
         limit: 10,
@@ -172,6 +227,88 @@ fn row(name: &str, df: u64, blocks: u64, ideal: u64, c: &Counters, micros: f64) 
         c.bounds_taken,
         c.norm_block_misses
     )
+}
+
+/// One query of the 200k index (ROADMAP 15.2.30: the `term` row split by `df`): the row's columns after the query's
+/// id, its words, the analyzed terms and each term's `df` per segment view, in view order.
+const PER_QUERY_HEADER: &str = "| query | words | terms | df per view | df | blocks | decoded | skipped actual | skipped ideal | docs scored | heap kept | threshold updates | bounds taken | norm misses | µs | skipped ideal, tight bound |";
+
+/// The ideal skip rate needs one term and its scorer: the `term` row's shape (0 for any other query). `tight` is
+/// the same count with the block's best document's own score as the bound (ROADMAP 15.2.30); the stored bound's
+/// count is computed both ways and must agree.
+fn ideal_and_tight(
+    coll: &CollectionSnapshot,
+    plan: &SearchPlan,
+    stats: &(impl StatisticsProvider + ?Sized),
+    terms: &[(FieldId, Vec<u8>)],
+) -> (u64, u64) {
+    let [(field, term)] = terms else {
+        return (0, 0);
+    };
+    let scorer = TermScorer::for_term(
+        &TermQuery {
+            field: *field,
+            term: String::from_utf8_lossy(term).into_owned(),
+        },
+        coll.schema(),
+        stats,
+    )
+    .unwrap();
+    let ideal = ideal_skips(coll, plan, &scorer, *field, term);
+    let (stored, tight) = tight_ideal_skips(coll, plan, &scorer, *field, term);
+    assert_eq!(stored, ideal, "the two ideal counts differ");
+    (ideal, tight)
+}
+
+/// One query's line under `PER_QUERY_HEADER` without its last column: the id, the words, the leaf terms as analyzed
+/// and each one's `df` per view, then `row`'s columns from `(df, blocks, ideal)`.
+fn per_query_row(
+    coll: &CollectionSnapshot,
+    id: &str,
+    words: &[&str],
+    terms: &[(FieldId, Vec<u8>)],
+    (df, blocks, ideal): (u64, u64, u64),
+    c: &Counters,
+    micros: f64,
+) -> String {
+    let analyzed: Vec<String> = terms
+        .iter()
+        .map(|(_, t)| String::from_utf8_lossy(t).into_owned())
+        .collect();
+    let per_view: Vec<String> = terms
+        .iter()
+        .map(|(f, t)| {
+            view_dfs(coll, *f, t)
+                .iter()
+                .map(u64::to_string)
+                .collect::<Vec<_>>()
+                .join("+")
+        })
+        .collect();
+    row(
+        &format!(
+            "{id} | {} | {} | {}",
+            words.join(" "),
+            analyzed.join(" "),
+            per_view.join(" ; ")
+        ),
+        df,
+        blocks,
+        ideal,
+        c,
+        micros,
+    )
+}
+
+/// The term's `df` in each segment view, in view order: a view without the term reads 0.
+fn view_dfs(coll: &CollectionSnapshot, field: FieldId, term: &[u8]) -> Vec<u64> {
+    coll.segment_views()
+        .map(|view| {
+            view.postings(field, term)
+                .unwrap()
+                .map_or(0, |p| u64::from(p.df()))
+        })
+        .collect()
 }
 
 /// The counters of `w3` (about a third of the documents), `w100` (about 0.5 %) and `w199` (27 documents) over 13
@@ -320,9 +457,9 @@ fn counters_on_the_200k_index() {
     let exec = Execution::default().threads(Threads::Current);
     let fields = DefaultFields::all(schema);
     let text = std::fs::read_to_string(&queries).unwrap();
-    println!("{HEADER}");
     for kind in ["term", "and"] {
         let mut agg = Aggregate::default();
+        println!("{PER_QUERY_HEADER}");
         for line in text.lines() {
             let v: serde_json::Value = serde_json::from_str(line).unwrap();
             if v["kind"] != kind {
@@ -353,21 +490,10 @@ fn counters_on_the_200k_index() {
             views.search_with(&plan, &request(), &exec).unwrap();
             let micros = start.elapsed().as_secs_f64() * 1e6;
             let c = counters::snapshot();
-            // The ideal skip rate needs one term and its scorer: the `term` row's shape.
-            let ideal = match terms.as_slice() {
-                [(field, term)] if kind == "term" => {
-                    let scorer = TermScorer::for_term(
-                        &TermQuery {
-                            field: *field,
-                            term: String::from_utf8_lossy(term).into_owned(),
-                        },
-                        schema,
-                        &stats,
-                    )
-                    .unwrap();
-                    ideal_skips(coll, &plan, &scorer, *field, term)
-                }
-                _ => 0,
+            let (ideal, tight) = if kind == "term" {
+                ideal_and_tight(coll, &plan, &stats, &terms)
+            } else {
+                (0, 0)
             };
             assert!(
                 c.docs_scored <= df,
@@ -376,9 +502,22 @@ fn counters_on_the_200k_index() {
                 c.docs_scored
             );
             assert!(c.blocks_decoded <= blocks && c.blocks_skipped_by_bound <= blocks);
+            println!(
+                "{} {tight} |",
+                per_query_row(
+                    coll,
+                    v["id"].as_str().unwrap_or(""),
+                    &words,
+                    &terms,
+                    (df, blocks, ideal),
+                    &c,
+                    micros
+                )
+            );
             agg.add(df, blocks, ideal, &c, micros);
         }
         let n = agg.queries.max(1) as f64;
+        println!("{HEADER}");
         println!(
             "{}",
             row(

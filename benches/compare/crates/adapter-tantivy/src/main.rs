@@ -9,14 +9,17 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use compare_core::corpus::Doc;
 use compare_core::engine::{Engine, EngineInfo, EngineOptions, Knob, Outcome, Segments};
-use compare_core::query::{Filter, Kind, Query, SortSpec};
-use compare_core::schema::ANALYZER;
+use compare_core::query::{Filter, Kind, Query, SortSpec, read_queries};
+use compare_core::schema::{ANALYZER, K};
 use tantivy::aggregation::agg_req::Aggregations;
 use tantivy::aggregation::{AggContextParams, AggregationCollector};
 use tantivy::collector::TopDocs;
+use tantivy::fieldnorm::FieldNormReader;
 use tantivy::merge_policy::NoMergePolicy;
+use tantivy::postings::BlockSegmentPostings;
 use tantivy::query::{
-    BooleanQuery, ConstScoreQuery, FuzzyTermQuery, Occur, PhraseQuery, Query as TQuery, TermQuery,
+    Bm25Weight, BooleanQuery, ConstScoreQuery, FuzzyTermQuery, Occur, PhraseQuery, Query as TQuery,
+    TermQuery,
 };
 use tantivy::schema::{
     FAST, Field, INDEXED, IndexRecordOption, STORED, STRING, Schema, TextFieldIndexing,
@@ -441,7 +444,218 @@ impl Engine for Tantivy {
     }
 }
 
+/// Tantivy's postings block: 128 documents, the last block of a list shorter (`COMPRESSION_BLOCK_SIZE`, not exported).
+const BLOCK: u32 = 128;
+
+/// What one segment's walk of a term counted (the columns of `crates/persia-engine/tests/search_counters.rs` that
+/// have a Tantivy counterpart).
+#[derive(Debug, Default, Clone, Copy)]
+struct TermCounts {
+    df: u64,
+    blocks: u64,
+    decoded: u64,
+    skipped: u64,
+    ideal: u64,
+    scored: u64,
+    kept: u64,
+    threshold_updates: u64,
+}
+
+impl TermCounts {
+    fn add(&mut self, o: &Self) {
+        self.df += o.df;
+        self.blocks += o.blocks;
+        self.decoded += o.decoded;
+        self.skipped += o.skipped;
+        self.ideal += o.ideal;
+        self.scored += o.scored;
+        self.kept += o.kept;
+        self.threshold_updates += o.threshold_updates;
+    }
+}
+
+/// The top-`k` scores of one segment, as `TopNHeap` keeps them: a push only when the score beats the threshold,
+/// the threshold the k-th best once `k` are kept (`Score::MIN` before).
+struct TopScores {
+    k: usize,
+    kept: Vec<f32>,
+}
+
+impl TopScores {
+    fn threshold(&self) -> f32 {
+        if self.kept.len() == self.k {
+            self.kept.first().copied().unwrap_or(f32::MIN)
+        } else {
+            f32::MIN
+        }
+    }
+
+    /// Keeps `score`; `true` when it changed the threshold (the heap was full).
+    fn push(&mut self, score: f32) -> bool {
+        let pos = self.kept.partition_point(|s| *s < score);
+        self.kept.insert(pos, score);
+        if self.kept.len() > self.k {
+            self.kept.remove(0);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// One segment's walk of a term, mirroring `block_wand_single_scorer` (`tantivy/src/query/boolean_query/
+/// block_wand_union.rs`) through the public API: a block whose bound is at most the current threshold is skipped
+/// without decoding it; any other block is decoded and every document in it scored (the scorer never stops inside a
+/// block). The bound of a full block is the skip list's block max; the last, partial block has none in the skip
+/// list, so the scorer reads the term's max score for it (`BlockSegmentPostings::block_max_score` when the block is
+/// not loaded), which never skips it. `ideal` is the blocks whose bound is at most the segment's final threshold.
+fn walk_term(
+    postings: &mut BlockSegmentPostings,
+    norms: &FieldNormReader,
+    weight: &Bm25Weight,
+) -> TermCounts {
+    let df = postings.doc_freq();
+    let full = u64::from(df / BLOCK);
+    let blocks = u64::from(df.div_ceil(BLOCK));
+    let mut c = TermCounts {
+        df: u64::from(df),
+        blocks,
+        ..TermCounts::default()
+    };
+    let mut top = TopScores {
+        k: K,
+        kept: Vec::with_capacity(K + 1),
+    };
+    let mut bounds = Vec::with_capacity(usize::try_from(blocks).unwrap_or(0));
+    for b in 0..blocks {
+        // `read_block_postings` and `advance` load every block this tool visits: the count of what the scorer
+        // would decode is `decoded`, not what this walk decodes.
+        let bound = if b < full {
+            postings.block_max_score(norms, weight)
+        } else {
+            weight.max_score()
+        };
+        bounds.push(bound);
+        if bound <= top.threshold() {
+            c.skipped += 1;
+        } else {
+            c.decoded += 1;
+            let docs = postings.docs();
+            let freqs = postings.freqs();
+            for (doc, tf) in docs.iter().zip(freqs) {
+                c.scored += 1;
+                let score = weight.score(norms.fieldnorm_id(*doc), *tf);
+                if score > top.threshold() {
+                    c.kept += 1;
+                    if top.push(score) {
+                        c.threshold_updates += 1;
+                    }
+                }
+            }
+        }
+        if b + 1 < blocks {
+            postings.advance();
+        }
+    }
+    if top.kept.len() == K {
+        let final_threshold = top.threshold();
+        c.ideal = bounds.iter().filter(|b| **b <= final_threshold).count() as u64;
+    }
+    c
+}
+
+/// `adapter-tantivy term-counters <index dir> <queries.jsonl>` (ROADMAP 15.2.30): what Tantivy's block-max WAND
+/// does on each `term` query of the file, per segment and summed, counted through the public API (`walk_term`).
+/// The same request as the harness's `term` row (one term, top `K` by score); the index is one a `trial` left in
+/// place. Context, never a measured row.
+fn term_counters(dir: &Path, queries: &Path) -> Result<()> {
+    let index = Index::open_in_dir(dir)?;
+    index.tokenizers().register(TOKENIZER, analyzer());
+    let f = fields_of(&index.schema())?;
+    let searcher = reader(&index)?.searcher();
+    let mut analyzer = analyzer();
+    let queries = read_queries(queries)?;
+    println!(
+        "index {}: {} segments, {} documents",
+        dir.display(),
+        searcher.segment_readers().len(),
+        searcher.num_docs()
+    );
+    println!(
+        "| query | words | terms | df per segment | df | blocks | decoded | skipped actual | skipped ideal | docs scored | heap kept | threshold updates |"
+    );
+    for q in queries.iter().filter(|q| q.kind == Kind::Term) {
+        let mut tokens = Vec::new();
+        for w in &q.words {
+            let mut s = analyzer.token_stream(w);
+            while s.advance() {
+                tokens.push(s.token().text.clone());
+            }
+        }
+        let terms: Vec<Term> = tokens
+            .iter()
+            .map(|t| Term::from_field_text(f.body, t))
+            .collect();
+        let [term] = terms.as_slice() else {
+            println!(
+                "| {} | {} | {} | not one term: skipped | | | | | | | | |",
+                q.id,
+                q.words.join(" "),
+                tokens.join(" ")
+            );
+            continue;
+        };
+        let weight = Bm25Weight::for_terms(&searcher, &terms)?;
+        let mut sum = TermCounts::default();
+        let mut dfs = Vec::new();
+        for reader in searcher.segment_readers() {
+            let inverted = reader.inverted_index(f.body)?;
+            let Some(mut postings) =
+                inverted.read_block_postings(term, IndexRecordOption::WithFreqs)?
+            else {
+                dfs.push(0);
+                continue;
+            };
+            let norms = reader.get_fieldnorms_reader(f.body)?;
+            let c = walk_term(&mut postings, &norms, &weight);
+            dfs.push(c.df);
+            sum.add(&c);
+        }
+        println!(
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
+            q.id,
+            q.words.join(" "),
+            tokens.join(" "),
+            dfs.iter().map(u64::to_string).collect::<Vec<_>>().join("+"),
+            sum.df,
+            sum.blocks,
+            sum.decoded,
+            sum.skipped,
+            sum.ideal,
+            sum.scored,
+            sum.kept,
+            sum.threshold_updates
+        );
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
+    // A side tool of ROADMAP 15.2.30, outside the harness's subcommands: `term-counters <index dir> <queries>`.
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("term-counters") {
+        let (Some(dir), Some(queries)) = (args.get(2), args.get(3)) else {
+            eprintln!("usage: adapter-tantivy term-counters <index dir> <queries.jsonl>");
+            return ExitCode::FAILURE;
+        };
+        return match term_counters(Path::new(dir), Path::new(queries)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("term-counters: {e:#}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     compare_core::adapter_main::main::<Tantivy>()
 }
 
