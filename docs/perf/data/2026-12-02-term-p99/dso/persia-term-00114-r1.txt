@@ -1,0 +1,4 @@
+    93.73%  adapter-persia  
+     3.14%  libc.so.6       
+     3.12%  [unknown]       
+     0.01%  [vdso]          

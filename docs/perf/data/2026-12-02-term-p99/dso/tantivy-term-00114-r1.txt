@@ -1,0 +1,5 @@
+    95.19%  adapter-tantivy 
+     4.59%  libc.so.6       
+     0.14%  [unknown]       
+     0.07%  [vdso]          
+     0.01%  libm.so.6       

@@ -1,0 +1,45 @@
+    28.30%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score_block
+     8.85%  [.] <persia_engine::search::top_k::TopK>::push
+     7.47%  [.] persia_engine::search::collect_where::<alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#3}, persia_engine::db::exec::ViewWatch>::{closure#1}
+     6.33%  [.] <persia_format::reader::Reader>::read_postings_block
+     5.17%  [.] persia_engine::search::bounded_norm::<persia_engine::segment::read::columns::NormsCursor>
+     3.69%  [.] <persia_format::reader::Reader>::read_packed_block
+     3.09%  [.] <persia_engine::segment::read::postings::Postings>::load_freqs
+     2.28%  [.] <persia_engine::segment::read::postings::Postings>::entry
+     1.84%  [.] <alloc::collections::binary_heap::BinaryHeap<persia_engine::search::top_k::Worst>>::sift_down_range
+     1.55%  [.] persia_engine::search::collect_where::<alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#3}, persia_engine::db::exec::ViewWatch>
+     1.46%  [.] _int_malloc
+     1.18%  [.] <persia_engine::segment::read::cache::State>::touch
+     0.81%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>>>::field_blocks
+     0.75%  [.] <persia_engine::segment::read::stream::Stream>::block
+     0.74%  [.] <core::hash::sip::Hasher<core::hash::sip::Sip13Rounds> as core::hash::Hasher>::write
+     0.74%  [.] <persia_engine::segment::read::postings::Postings>::shallow_advance
+     0.67%  [.] __memmove_avx_unaligned_erms
+     0.66%  [.] malloc
+     0.61%  [.] <hashbrown::raw::RawTable<(persia_engine::segment::read::cache::Key, persia_engine::segment::read::cache::Entry)>>::find::<hashbrown::map::equivalent_key<persia_engine::segment::read::cache::Key, persia_engine::segment::read::cache::Key, persia_engine::segment::read::cache::Entry>::{closure#0}>
+     0.58%  [.] malloc_consolidate
+     0.53%  [.] _int_free
+     0.51%  [.] <persia_engine::segment::read::stream::Cursor>::reader
+     0.50%  [.] <persia_engine::segment::read::postings::Postings>::extent
+     0.45%  [.] crossbeam_epoch::default::with_handle::<crossbeam_epoch::default::pin::{closure#0}, crossbeam_epoch::guard::Guard>
+     0.44%  [.] cfree@GLIBC_2.2.5
+     0.44%  [.] <persia_engine::segment::read::postings::Postings>::load_block
+     0.44%  [.] persia_engine::search::request::base64url::encode
+     0.41%  [.] <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&persia_engine::segment::read::cache::Key>
+     0.41%  [.] <crossbeam_deque::deque::Stealer<rayon_core::job::JobRef>>::steal
+     0.39%  [.] <rayon_core::registry::WorkerThread>::find_work
+     0.38%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score
+     0.38%  [.] <std::sys::sync::mutex::futex::Mutex>::lock_contended
+     0.38%  [.] <persia_engine::db::views::CollectionViews>::collect
+     0.37%  [.] unlink_chunk.isra.0
+     0.37%  [.] persia_engine::segment::read::postings::read_run_into
+     0.35%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+     0.34%  [.] <rayon_core::registry::WorkerThread>::wait_until_cold
+     0.34%  [.] __memmove_avx_unaligned
+     0.34%  [.] realloc
+     0.31%  [.] <persia_engine::segment::read::postings::Postings>::advance
+     0.30%  [.] <persia_engine::search::interrupt::Watched<persia_engine::segment::read::postings::Postings> as persia_engine::view::PostingsIterator>::block_take
+     0.29%  [k] 0xffffffff83e96d00
+     0.27%  [.] _int_realloc
+     0.26%  [.] <persia_engine::score::TermScorer>::score_one
+     0.25%  [.] <persia_engine::segment::read::Segment>::stream

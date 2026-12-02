@@ -1,0 +1,6 @@
+    36.42%  adapter-persia 
+    21.00%  persia-search-2
+    16.56%  persia-search-3
+    14.96%  persia-search-1
+    11.05%  persia-search-0
+     0.00%  persia-maintena

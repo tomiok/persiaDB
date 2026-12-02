@@ -1,0 +1,43 @@
+    27.92%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score_block
+     8.80%  [.] <persia_engine::search::top_k::TopK>::push
+     7.76%  [.] persia_engine::search::collect_where::<alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#3}, persia_engine::db::exec::ViewWatch>::{closure#1}
+     6.34%  [.] <persia_format::reader::Reader>::read_postings_block
+     5.13%  [.] persia_engine::search::bounded_norm::<persia_engine::segment::read::columns::NormsCursor>
+     3.42%  [.] <persia_engine::segment::read::postings::Postings>::load_freqs
+     3.14%  [.] <persia_format::reader::Reader>::read_packed_block
+     2.01%  [.] <persia_engine::segment::read::postings::Postings>::entry
+     1.94%  [.] <alloc::collections::binary_heap::BinaryHeap<persia_engine::search::top_k::Worst>>::sift_down_range
+     1.47%  [.] _int_malloc
+     1.39%  [.] persia_engine::search::collect_where::<alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#3}, persia_engine::db::exec::ViewWatch>
+     1.13%  [.] <persia_engine::segment::read::cache::State>::touch
+     0.85%  [.] <core::hash::sip::Hasher<core::hash::sip::Sip13Rounds> as core::hash::Hasher>::write
+     0.84%  [.] <persia_engine::segment::read::stream::Stream>::block
+     0.77%  [.] __memmove_avx_unaligned_erms
+     0.76%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>>>::field_blocks
+     0.70%  [.] malloc
+     0.66%  [.] _int_free
+     0.62%  [.] cfree@GLIBC_2.2.5
+     0.57%  [.] persia_engine::segment::read::postings::read_run_into
+     0.55%  [.] <persia_engine::segment::read::postings::Postings>::shallow_advance
+     0.51%  [.] <hashbrown::raw::RawTable<(persia_engine::segment::read::cache::Key, persia_engine::segment::read::cache::Entry)>>::find::<hashbrown::map::equivalent_key<persia_engine::segment::read::cache::Key, persia_engine::segment::read::cache::Key, persia_engine::segment::read::cache::Entry>::{closure#0}>
+     0.49%  [.] <persia_engine::segment::read::stream::Cursor>::reader
+     0.49%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+     0.48%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score
+     0.47%  [.] crossbeam_epoch::default::with_handle::<crossbeam_epoch::default::pin::{closure#0}, crossbeam_epoch::guard::Guard>
+     0.45%  [.] malloc_consolidate
+     0.43%  [.] <rayon_core::registry::WorkerThread>::wait_until_cold
+     0.39%  [.] realloc
+     0.39%  [.] <crossbeam_deque::deque::Stealer<rayon_core::job::JobRef>>::steal
+     0.38%  [.] <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&persia_engine::segment::read::cache::Key>
+     0.38%  [.] <std::sys::sync::mutex::futex::Mutex>::lock_contended
+     0.38%  [.] <rayon_core::registry::WorkerThread>::find_work
+     0.37%  [k] 0xffffffff83e96d00
+     0.36%  [.] <persia_engine::segment::read::postings::Postings>::extent
+     0.34%  [.] __memmove_avx_unaligned
+     0.32%  [.] <persia_engine::segment::read::postings::Postings>::load_block
+     0.30%  [.] <persia_engine::db::search::Search>::view::<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>
+     0.29%  [.] <persia_engine::segment::read::Segment>::stream
+     0.28%  [.] unlink_chunk.isra.0
+     0.28%  [.] _int_free_merge_chunk
+     0.27%  [.] persia_engine::search::request::base64url::encode
+     0.26%  [.] <persia_engine::search::interrupt::Watched<persia_engine::segment::read::postings::Postings> as persia_engine::view::PostingsIterator>::block_take

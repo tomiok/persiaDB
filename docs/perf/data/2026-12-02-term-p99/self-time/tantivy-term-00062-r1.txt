@@ -1,0 +1,44 @@
+    43.55%  [.] tantivy::query::boolean_query::block_wand_union::block_wand_single_scorer
+     8.24%  [.] <tantivy::collector::sort_key::sort_by_score::SortBySimilarityScore as tantivy::collector::sort_key::sort_key_computer::SortKeyComputer>::collect_segment_top_k::{closure#1}
+     3.78%  [.] <tantivy_fst::raw::Fst<ownedbytes::OwnedBytes>>::get::<&[u8]>
+     3.18%  [.] bitpacking::bitpacker4x::sse3::pack_unpack_with_bits_7::unpack::<bitpacking::bitpacker4x::sse3::StrictDeltaIntegrate>
+     3.18%  [.] tantivy_common::vint::read_u32_vint
+     3.17%  [.] __memmove_avx_unaligned_erms
+     2.15%  [.] <tantivy::postings::block_segment_postings::BlockSegmentPostings>::load_block
+     1.98%  [.] <tantivy::store::index::block::CheckpointBlock>::deserialize
+     1.82%  [.] <tantivy::store::reader::StoreReader>::get_document_bytes
+     1.54%  [.] <tantivy::postings::block_segment_postings::BlockSegmentPostings>::block_max_score
+     1.35%  [.] bitpacking::bitpacker4x::sse3::pack_unpack_with_bits_2::unpack::<bitpacking::bitpacker4x::sse3::Store>
+     1.15%  [.] <tantivy::store::reader::StoreReader>::read_block
+     1.07%  [.] malloc
+     1.03%  [.] _int_free
+     1.02%  [.] <tantivy::postings::block_segment_postings::BlockSegmentPostings>::seek
+     0.99%  [.] cfree@GLIBC_2.2.5
+     0.96%  [.] <tantivy::index::segment_reader::SegmentReader>::inverted_index
+     0.88%  [.] core::str::converts::from_utf8
+     0.80%  [.] <tantivy::schema::document::de::BinaryDocumentDeserializer<ownedbytes::OwnedBytes> as tantivy::schema::document::de::DocumentDeserializer>::next_field::<tantivy::schema::document::owned_value::OwnedValue>
+     0.76%  [.] <tantivy::index::inverted_index_reader::InvertedIndexReader>::read_block_postings_from_terminfo
+     0.69%  [.] __memmove_avx_unaligned
+     0.66%  [.] bitpacking::bitpacker4x::sse3::pack_unpack_with_bits_8::unpack::<bitpacking::bitpacker4x::sse3::StrictDeltaIntegrate>
+     0.64%  [.] <bitpacking::bitpacker4x::sse3::UnsafeBitPackerImpl as bitpacking::UnsafeBitPacker>::decompress_strictly_sorted
+     0.59%  [.] <alloc::vec::into_iter::IntoIter<tantivy::DocAddress> as core::iter::traits::iterator::Iterator>::try_fold::<(), core::iter::adapters::map::map_try_fold<tantivy::DocAddress, core::result::Result<alloc::string::String, anyhow::Error>, (), core::ops::control_flow::ControlFlow<core::ops::control_flow::ControlFlow<alloc::string::String>>, <adapter_tantivy::Tantivy>::ids<alloc::vec::Vec<tantivy::DocAddress>>::{closure#0}, <core::iter::adapters::GenericShunt<core::iter::adapters::map::Map<alloc::vec::into_iter::IntoIter<tantivy::DocAddress>, <adapter_tantivy::Tantivy>::ids<alloc::vec::Vec<tantivy::DocAddress>>::{closure#0}>, core::result::Result<core::convert::Infallible, anyhow::Error>> as core::iter::traits::iterator::Iterator>::try_fold<(), core::iter::traits::iterator::Iterator::try_for_each::call<alloc::string::String, core::ops::control_flow::ControlFlow<alloc::string::String>, core::ops::control_flow::ControlFlow<alloc::string::String>::Break>::{closure#0}, core::ops::control_flow::ControlFlow<alloc::string::String>>::{closure#0}>::{closure#0}, core::ops::control_flow::ControlFlow<core::ops::control_flow::ControlFlow<alloc::string::String>>>
+     0.58%  [.] <tantivy::termdict::fst_termdict::term_info_store::TermInfoStore>::get
+     0.54%  [.] <bitpacking::bitpacker4x::sse3::UnsafeBitPackerImpl as bitpacking::UnsafeBitPacker>::decompress
+     0.54%  [.] <tantivy::postings::skip::SkipReader>::read_block_info
+     0.51%  [.] <tantivy::store::reader::StoreReader>::get::<tantivy::schema::document::default_document::CompactDoc>
+     0.48%  [.] <tantivy::schema::document::default_document::CompactDoc as tantivy::schema::document::de::DocumentDeserialize>::deserialize::<tantivy::schema::document::de::BinaryDocumentDeserializer<ownedbytes::OwnedBytes>>
+     0.47%  [.] core::slice::sort::shared::smallsort::insertion_sort_shift_left::<tantivy::collector::top_collector::ComparableDoc<f32, tantivy::DocAddress>, <[tantivy::collector::top_collector::ComparableDoc<f32, tantivy::DocAddress>]>::select_nth_unstable_by<<tantivy::collector::top_score_collector::TopNComputer<f32, tantivy::DocAddress, tantivy::collector::sort_key::order::NaturalComparator>>::truncate_top_n::{closure#0}>::{closure#0}>
+     0.45%  [.] <tantivy::collector::sort_key_top_collector::TopBySortKeyCollector<tantivy::collector::sort_key::sort_by_score::SortBySimilarityScore> as tantivy::collector::Collector>::merge_fruits
+     0.43%  [.] <alloc::vec::Vec<tantivy::query::explanation::Explanation> as core::clone::Clone>::clone
+     0.41%  [.] alloc::io::read::append_to_string::<alloc::io::read::default_read_to_string<core::io::util::Take<&mut ownedbytes::OwnedBytes>>::{closure#0}>
+     0.39%  [.] _int_malloc
+     0.34%  [.] <tantivy::schema::document::default_document::CompactDoc>::add_value::<&tantivy::schema::document::owned_value::OwnedValue>
+     0.34%  [.] <tantivy::schema::document::owned_value::OwnedValue as tantivy::schema::document::de::ValueDeserialize>::deserialize::<tantivy::schema::document::de::BinaryValueDeserializer<ownedbytes::OwnedBytes>>
+     0.33%  [.] bitpacking::bitpacker4x::sse3::pack_unpack_with_bits_3::unpack::<bitpacking::bitpacker4x::sse3::Store>
+     0.31%  [.] <alloc::vec::Vec<(f32, tantivy::DocAddress)> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<(f32, tantivy::DocAddress), core::iter::adapters::map::Map<alloc::vec::into_iter::IntoIter<(f32, u32)>, <tantivy::collector::sort_key::sort_by_score::SortBySimilarityScore as tantivy::collector::sort_key::sort_key_computer::SortKeyComputer>::collect_segment_top_k::{closure#2}>>>::from_iter
+     0.31%  [.] <&tantivy::schema::document::owned_value::OwnedValue as tantivy::schema::document::value::Value>::as_value
+     0.29%  [.] bitpacking::bitpacker4x::sse3::pack_unpack_with_bits_1::unpack::<bitpacking::bitpacker4x::sse3::Store>
+     0.29%  [.] <alloc::string::String as tantivy_common::serialize::BinarySerializable>::deserialize::<ownedbytes::OwnedBytes>
+     0.28%  [.] <tantivy::directory::composite_file::CompositeFile>::open_read_with_idx
+     0.28%  [.] <tantivy::schema::document::default_document::CompactDoc>::add_value_leaf
+     0.27%  [.] <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&tantivy::schema::field::Field>
