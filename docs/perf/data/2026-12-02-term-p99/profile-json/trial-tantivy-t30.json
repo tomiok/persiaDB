@@ -1,0 +1,126 @@
+{
+  "engine": {
+    "name": "tantivy",
+    "version": "tantivy 0.27.0 (crates.io, exact pin)",
+    "category": "embedded",
+    "knobs": [
+      {
+        "name": "IndexWriter::commit",
+        "value": "after every batch",
+        "note": "fsyncs segment files and meta.json before it returns"
+      },
+      {
+        "name": "Index::writer heap",
+        "value": "268435456 bytes",
+        "note": "split over min(cores, 8) indexing threads"
+      },
+      {
+        "name": "merge policy",
+        "value": "LogMergePolicy (default)",
+        "note": "during the load"
+      },
+      {
+        "name": "segment parity",
+        "value": "wait_merging_threads, then merge to the persia segment count (EngineOptions::target_segments)",
+        "note": "NoMergePolicy afterwards; BENCHMARKS.md §3.1"
+      },
+      {
+        "name": "body tokenizer",
+        "value": "SimpleTokenizer, RemoveLongFilter(256), LowerCaser, StopWordFilter(persia en list), Stemmer(English), AsciiFoldingFilter",
+        "note": "closest chain to persia en@1; SimpleTokenizer splits on non-alphanumerics, not UAX#29"
+      },
+      {
+        "name": "body index option",
+        "value": "WithFreqsAndPositions, stored",
+        "note": "phrase rows; stored for the round-trip check"
+      },
+      {
+        "name": "BM25",
+        "value": "k1 1.2, b 0.75",
+        "note": "Tantivy's fixed constants; BM25, not BM25F"
+      },
+      {
+        "name": "category",
+        "value": "STRING | FAST",
+        "note": "filter (const score 0) and terms aggregation for facets"
+      },
+      {
+        "name": "year / popularity",
+        "value": "i64 INDEXED|FAST / FAST",
+        "note": "range filter / sort by fast field"
+      },
+      {
+        "name": "typo (fuzzy variant)",
+        "value": "FuzzyTermQuery per term, distance 1 (4–7 chars) / 2 (≥ 8), transposition 1",
+        "note": "persia L4's distances"
+      },
+      {
+        "name": "typo (plain variant)",
+        "value": "no tolerance",
+        "note": "exact terms"
+      },
+      {
+        "name": "relevance or / and",
+        "value": "BooleanQuery Should / Must of TermQuery",
+        "note": "or = the query parser's default"
+      },
+      {
+        "name": "reader reload",
+        "value": "Manual, after prepare",
+        "note": "every query sees the whole committed corpus"
+      }
+    ]
+  },
+  "correctness": {
+    "passed": true,
+    "expected_docs": 200000,
+    "doc_count": 200000,
+    "planted_total": 64,
+    "planted_found": 64,
+    "roundtrip_total": 100,
+    "roundtrip_ok": 100,
+    "failures": []
+  },
+  "indexing": {
+    "docs": 200000,
+    "batch_size": 10000,
+    "batches": 20,
+    "engine_seconds": 10.788732535,
+    "docs_per_s": 18537.858766187313,
+    "commit": {
+      "count": 20,
+      "p50_ms": 169.343,
+      "p95_ms": 893.951,
+      "p99_ms": 6705.151,
+      "p999_ms": 6705.151,
+      "max_ms": 6705.151,
+      "mean_ms": 534.9248
+    }
+  },
+  "segments": {
+    "after_load": 6,
+    "at_query": 6
+  },
+  "size_bytes": 75460117,
+  "open_cold": {
+    "cache_drop": {
+      "method": "",
+      "files": 0,
+      "failed": 0,
+      "verified": false
+    },
+    "open_ms": 0.0,
+    "first_query_ms": 0.0
+  },
+  "rows": {},
+  "cold_rows": {},
+  "relevance": {},
+  "relaxation": {},
+  "unsupported": {},
+  "rss": {
+    "peak_index_kb": 350556,
+    "after_open_kb": null,
+    "peak_query_kb": null
+  },
+  "cpu_seconds": 11.9
+}

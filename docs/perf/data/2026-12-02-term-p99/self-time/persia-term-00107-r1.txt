@@ -1,0 +1,43 @@
+    27.88%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score_block
+     9.05%  [.] <persia_engine::search::top_k::TopK>::push
+     7.70%  [.] persia_engine::search::collect_where::<alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#3}, persia_engine::db::exec::ViewWatch>::{closure#1}
+     6.52%  [.] <persia_format::reader::Reader>::read_postings_block
+     5.03%  [.] persia_engine::search::bounded_norm::<persia_engine::segment::read::columns::NormsCursor>
+     3.24%  [.] <persia_engine::segment::read::postings::Postings>::load_freqs
+     3.16%  [.] <persia_format::reader::Reader>::read_packed_block
+     1.92%  [.] <persia_engine::segment::read::postings::Postings>::entry
+     1.88%  [.] <alloc::collections::binary_heap::BinaryHeap<persia_engine::search::top_k::Worst>>::sift_down_range
+     1.57%  [.] persia_engine::search::collect_where::<alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#3}, persia_engine::db::exec::ViewWatch>
+     1.31%  [.] _int_malloc
+     1.06%  [.] <persia_engine::segment::read::cache::State>::touch
+     0.88%  [.] <persia_engine::segment::read::stream::Stream>::block
+     0.73%  [.] malloc
+     0.69%  [.] persia_engine::search::request::base64url::encode
+     0.69%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>>>::field_blocks
+     0.67%  [.] <core::hash::sip::Hasher<core::hash::sip::Sip13Rounds> as core::hash::Hasher>::write
+     0.63%  [.] malloc_consolidate
+     0.59%  [.] __memmove_avx_unaligned_erms
+     0.57%  [.] _int_free
+     0.57%  [.] <persia_engine::segment::read::postings::Postings>::extent
+     0.56%  [.] <persia_engine::segment::read::postings::Postings>::shallow_advance
+     0.55%  [.] <hashbrown::raw::RawTable<(persia_engine::segment::read::cache::Key, persia_engine::segment::read::cache::Entry)>>::find::<hashbrown::map::equivalent_key<persia_engine::segment::read::cache::Key, persia_engine::segment::read::cache::Key, persia_engine::segment::read::cache::Entry>::{closure#0}>
+     0.54%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score
+     0.54%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+     0.52%  [.] cfree@GLIBC_2.2.5
+     0.48%  [.] <rayon_core::registry::WorkerThread>::find_work
+     0.48%  [.] <persia_engine::segment::read::stream::Cursor>::reader
+     0.47%  [.] <rayon_core::registry::WorkerThread>::wait_until_cold
+     0.46%  [.] <persia_engine::db::views::CollectionViews>::collect
+     0.45%  [.] crossbeam_epoch::default::with_handle::<crossbeam_epoch::default::pin::{closure#0}, crossbeam_epoch::guard::Guard>
+     0.42%  [.] <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&persia_engine::segment::read::cache::Key>
+     0.42%  [.] persia_engine::segment::read::postings::read_run_into
+     0.41%  [.] <std::sys::sync::mutex::futex::Mutex>::lock_contended
+     0.41%  [.] realloc
+     0.38%  [k] 0xffffffff83e96d00
+     0.36%  [.] __memmove_avx_unaligned
+     0.33%  [.] <persia_engine::segment::read::postings::Postings>::advance
+     0.32%  [.] __sched_yield
+     0.32%  [.] unlink_chunk.isra.0
+     0.31%  [.] <crossbeam_deque::deque::Stealer<rayon_core::job::JobRef>>::steal
+     0.28%  [.] <persia_engine::segment::read::postings::Postings>::load_block
+     0.28%  [.] <alloc::vec::into_iter::IntoIter<persia_engine::db::search::Ranked> as core::ops::drop::Drop>::drop

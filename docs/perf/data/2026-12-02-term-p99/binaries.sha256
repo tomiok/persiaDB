@@ -1,0 +1,8 @@
+470caf000c66ec17d4403bc0806285bbcc74faec2e39fd9210482d84733f73e2  /home/tomasito/dev/persia/benches/compare/target/release/adapter-persia
+130a672b043ef1282a0e2914bb99f227c8d02b55abd267b7ea2b5a79c38519f0  /home/tomasito/dev/persia/benches/compare/target/release/adapter-tantivy
+84e79e124b0e121d8f4c93bd4e1c18259b807048d4f967fa145058b9de8b44df  /home/tomasito/dev/persia/target/release/deps/search_counters-cee55e759aeb79ec
+b461d4bb1c8d67411bf664d6a31d939e96fa2f3d115fa8fec8da902b6832e784  /home/tomasito/dev/persia-wt/before-15.2.10/target/release/persia
+f1e9cc1b5177591f0fcd9389ffcdf143cacd520c0bfadd6db0db774263749647  /home/tomasito/dev/persia-wt/before-15.2.10/benches/compare/target/release/compare
+d8fc1de18bb5399edfe8609d7a4b3e378160cbd39861bed35a921a1ba6d08ed2  /home/tomasito/dev/persia-wt/before-15.2.10/benches/compare/target/release/adapter-persia
+17c0fbc30141edbf3e7a5ef97601d29ac048a96ec1e9b68e1aaaf14b210d4e56  /home/tomasito/dev/persia-wt/before-15.2.10/benches/compare/target/release/adapter-tantivy
+# the test binary of the committed source (its run: counters-persia-r4.txt): 4ba381be051baa336d1fce057894f11d765a3d6560f21cd83bd69449b33b06b0  target/release/deps/search_counters-cee55e759aeb79ec

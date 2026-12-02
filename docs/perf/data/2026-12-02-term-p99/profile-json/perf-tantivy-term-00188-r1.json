@@ -1,0 +1,28 @@
+{
+  "options": {
+    "target_segments": null,
+    "persia_cli": null,
+    "meili_url": null,
+    "meili_data": null,
+    "block_cache_bytes": null,
+    "projection": null
+  },
+  "rows": {
+    "term": {
+      "latency": {
+        "count": 100000,
+        "p50_ms": 0.051,
+        "p95_ms": 0.062,
+        "p99_ms": 0.075,
+        "p999_ms": 0.087,
+        "max_ms": 0.279,
+        "mean_ms": 0.05327648999999999
+      },
+      "qps": 18608.886160986287,
+      "queries": 1,
+      "zero_results": 0
+    }
+  },
+  "counters_after_warmup": null,
+  "counters_after_timed": null
+}

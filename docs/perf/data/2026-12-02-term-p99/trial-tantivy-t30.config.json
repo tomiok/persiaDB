@@ -1,0 +1,18 @@
+{
+  "corpus": "/home/tomasito/dev/persia-wt/perf-batch1/benches/compare/data/msmarco/200k/corpus.jsonl",
+  "queries": "/home/tomasito/dev/persia-wt/perf-batch1/benches/compare/data/msmarco/200k/queries-1.jsonl",
+  "relevance": null,
+  "dir": "/home/tomasito/dev/persia-wt/perf-batch1/benches/compare/data/work/profile-tantivy-t30",
+  "batch_size": 10000,
+  "passes": 1,
+  "warmup_passes": 0,
+  "correctness_only": true,
+  "options": {
+    "target_segments": 6,
+    "persia_cli": "/home/tomasito/dev/persia/target/release/persia",
+    "meili_url": null,
+    "meili_data": null,
+    "block_cache_bytes": null,
+    "projection": null
+  }
+}

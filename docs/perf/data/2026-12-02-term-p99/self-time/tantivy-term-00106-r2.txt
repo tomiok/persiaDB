@@ -1,0 +1,31 @@
+    52.48%  [.] tantivy::query::boolean_query::block_wand_union::block_wand_single_scorer
+     8.44%  [.] <tantivy::collector::sort_key::sort_by_score::SortBySimilarityScore as tantivy::collector::sort_key::sort_key_computer::SortKeyComputer>::collect_segment_top_k::{closure#1}
+     2.91%  [.] bitpacking::bitpacker4x::sse3::pack_unpack_with_bits_5::unpack::<bitpacking::bitpacker4x::sse3::StrictDeltaIntegrate>
+     2.88%  [.] <tantivy::postings::block_segment_postings::BlockSegmentPostings>::load_block
+     2.52%  [.] <tantivy::postings::block_segment_postings::BlockSegmentPostings>::block_max_score
+     2.14%  [.] tantivy_common::vint::read_u32_vint
+     2.08%  [.] bitpacking::bitpacker4x::sse3::pack_unpack_with_bits_6::unpack::<bitpacking::bitpacker4x::sse3::StrictDeltaIntegrate>
+     2.03%  [.] <tantivy_fst::raw::Fst<ownedbytes::OwnedBytes>>::get::<&[u8]>
+     1.92%  [.] __memmove_avx_unaligned_erms
+     1.43%  [.] <tantivy::store::index::block::CheckpointBlock>::deserialize
+     1.34%  [.] bitpacking::bitpacker4x::sse3::pack_unpack_with_bits_3::unpack::<bitpacking::bitpacker4x::sse3::Store>
+     1.32%  [.] bitpacking::bitpacker4x::sse3::pack_unpack_with_bits_4::unpack::<bitpacking::bitpacker4x::sse3::Store>
+     1.11%  [.] <tantivy::store::reader::StoreReader>::get_document_bytes
+     0.97%  [.] <tantivy::postings::skip::SkipReader>::read_block_info
+     0.97%  [.] <tantivy::postings::block_segment_postings::BlockSegmentPostings>::seek
+     0.88%  [.] <bitpacking::bitpacker4x::sse3::UnsafeBitPackerImpl as bitpacking::UnsafeBitPacker>::decompress_strictly_sorted
+     0.71%  [.] _int_free
+     0.64%  [.] cfree@GLIBC_2.2.5
+     0.64%  [.] malloc
+     0.60%  [.] <bitpacking::bitpacker4x::sse3::UnsafeBitPackerImpl as bitpacking::UnsafeBitPacker>::decompress
+     0.58%  [.] <tantivy::schema::document::de::BinaryDocumentDeserializer<ownedbytes::OwnedBytes> as tantivy::schema::document::de::DocumentDeserializer>::next_field::<tantivy::schema::document::owned_value::OwnedValue>
+     0.58%  [.] core::str::converts::from_utf8
+     0.56%  [.] <tantivy::index::inverted_index_reader::InvertedIndexReader>::read_block_postings_from_terminfo
+     0.56%  [.] __memmove_avx_unaligned
+     0.55%  [.] <tantivy::store::reader::StoreReader>::read_block
+     0.53%  [.] <tantivy::index::segment_reader::SegmentReader>::inverted_index
+     0.42%  [.] <tantivy::termdict::fst_termdict::term_info_store::TermInfoStore>::get
+     0.27%  [.] <tantivy::store::reader::StoreReader>::get::<tantivy::schema::document::default_document::CompactDoc>
+     0.26%  [.] <bitpacking::bitpacker4x::BitPacker4x as bitpacking::BitPacker>::decompress_strictly_sorted
+     0.26%  [.] <alloc::vec::Vec<tantivy::query::explanation::Explanation> as core::clone::Clone>::clone
+     0.25%  [.] <tantivy::collector::sort_key_top_collector::TopBySortKeyCollector<tantivy::collector::sort_key::sort_by_score::SortBySimilarityScore> as tantivy::collector::Collector>::merge_fruits
