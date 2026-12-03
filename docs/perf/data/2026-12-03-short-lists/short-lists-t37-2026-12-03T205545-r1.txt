@@ -1,0 +1,11 @@
+
+running 1 test
+index /home/tomasito/dev/persia-wt/perf-batch1/benches/compare/data/work/profile-persia-t33-after/bench.persia: 6 segments, 200000 documents
+| row | queries | view lists | short lists | their docs | reached | reached docs | skippable at the start threshold | their docs | skippable at the view's final threshold | their docs | docs scored by the search | loose / tight, short lists: p50 · p90 · p99 · max | long lists: p50 · p90 · p99 · max |
+| term | 200 | 1168 | 506 | 23225 | 470 | 22882 | 127 | 6907 | 127 | 6907 | 322361 | 1.100 · 1.211 · 1.289 · 1.360 | 1.116 · 1.180 · 1.251 · 1.329 |
+| and | 200 | 2764 | 1170 | 54129 | 1170 | 54129 | 0 | 0 | 0 | 0 | 12638 | 1.099 · 1.218 · 1.307 · 1.401 | 1.119 · 1.187 · 1.257 · 1.306 |
+| or | 200 | 2896 | 1251 | 58270 | 1053 | 45191 | 83 | 5523 | 84 | 5590 | 139614 | 1.095 · 1.203 · 1.288 · 1.356 | 1.119 · 1.182 · 1.241 · 1.292 |
+test short_lists_on_the_200k_index ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.57s
+
