@@ -27,7 +27,7 @@ use persia_engine::query::{BoolQuery, DefaultFields, Query, QueryLimits, TermQue
 use persia_engine::schema::{FieldId, FieldKind, KeywordOptions, SchemaBuilder, TextOptions};
 use persia_engine::score::{FieldHit, TermScorer};
 use persia_engine::search::test_hooks::{self as counters, Counters};
-use persia_engine::search::{Projection, Pruning, SearchPlan, collect};
+use persia_engine::search::{Matcher, Projection, Pruning, SearchPlan, collect};
 use persia_engine::stats::StatisticsProvider;
 use persia_engine::view::{SearchView, SegmentView};
 use persia_engine::wal::Durability;
@@ -575,6 +575,10 @@ fn counters_on_the_200k_index() {
 ///   `MaxScore`'s sense, the bounds up to its own (in ascending order) summing above the threshold;
 /// - the documents scored per row by the search itself (`counters`), the scale of what a tighter bound could save.
 ///
+/// One field per word is assumed, as the 200k schema has (`body`): a word of several fields would split into one
+/// list per field here (`leaf_terms`), each scored alone. On the `term` row the loose bound is checked against the
+/// matcher's own `max_score`.
+///
 /// Counts only: deterministic, so two runs print the same lines.
 #[test]
 #[ignore = "ROADMAP 15.2.37: needs PERSIA_PROFILE_INDEX and PERSIA_PROFILE_QUERIES, the 200k MS MARCO index and query file of benches/compare"]
@@ -656,25 +660,8 @@ fn short_lists_on_the_200k_index() {
                     .unwrap()
                 })
                 .collect();
-            let mut earlier: Vec<f64> = Vec::new();
-            for view in coll.segment_views() {
-                let start = tenth(&earlier);
-                let mut matcher = plan.matcher_with(&view, Pruning::BlockMaxWand).unwrap();
-                let hits = collect(&mut matcher, 10).unwrap();
-                let own = hits.get(9).map(|h| h.score);
-                let last = match (start, own) {
-                    (Some(a), Some(b)) => Some(a.max(b)),
-                    (a, b) => a.or(b),
-                };
-                earlier.extend(hits.iter().map(|h| h.score));
-                // Each word's list in this view: (loose, tight, df).
-                let lists: Vec<Option<(f64, f64, u64)>> = terms
-                    .iter()
-                    .zip(&scorers)
-                    .map(|((field, term), scorer)| list_bounds(&view, *field, term, scorer))
-                    .collect();
-                row.add_view(kind, &lists, start, last);
-            }
+            let id = v["id"].as_str().unwrap_or("");
+            add_views(&mut row, (kind, id), coll, &plan, (&terms, &scorers));
         }
         row.print(kind);
     }
@@ -841,5 +828,43 @@ impl ShortRow {
             self.at_last_docs,
             self.docs_scored
         );
+    }
+}
+
+/// One query's views in order, as a search on the calling thread runs them: each view's start and final thresholds
+/// and its words' lists, added to `row` (`short_lists_on_the_200k_index`).
+fn add_views(
+    row: &mut ShortRow,
+    (kind, id): (&str, &str),
+    coll: &CollectionSnapshot,
+    plan: &SearchPlan,
+    (terms, scorers): (&[(FieldId, Vec<u8>)], &[TermScorer]),
+) {
+    let mut earlier: Vec<f64> = Vec::new();
+    for view in coll.segment_views() {
+        let start = tenth(&earlier);
+        let mut matcher = plan.matcher_with(&view, Pruning::BlockMaxWand).unwrap();
+        let max_score = matcher.max_score();
+        let hits = collect(&mut matcher, 10).unwrap();
+        let own = hits.get(9).map(|h| h.score);
+        let last = match (start, own) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        };
+        earlier.extend(hits.iter().map(|h| h.score));
+        // Each word's list in this view: (loose, tight, df).
+        let lists: Vec<Option<(f64, f64, u64)>> = terms
+            .iter()
+            .zip(scorers)
+            .map(|((field, term), scorer)| list_bounds(&view, *field, term, scorer))
+            .collect();
+        // The loose bound is the matcher's own: a word's `max_score` is its list's pair scored.
+        if let ("term", [Some((loose, _, _))]) = (kind, lists.as_slice()) {
+            assert!(
+                (loose - max_score).abs() <= f64::EPSILON * max_score.max(1.0),
+                "{id}: loose {loose} against the matcher's max_score {max_score}"
+            );
+        }
+        row.add_view(kind, &lists, start, last);
     }
 }

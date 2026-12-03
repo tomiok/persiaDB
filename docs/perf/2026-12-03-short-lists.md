@@ -25,7 +25,8 @@ ADR, golden files): no fix leaf is opened.
   `PERSIA_PROFILE_INDEX`, `PERSIA_PROFILE_QUERIES` as for `counters_on_the_200k_index`). Per query, the segment views
   in order, as a search on the calling thread runs them:
   - each word's list in the view: its **loose** bound, the TermInfo pair scored (the word matcher's
-    `max_score`), and its **tight** one, the best score any of its documents has (what the list's frontier would
+    `max_score`; since the range review the test asserts the two equal on every `term` view, and a check run after it
+    printed the same tables, `short-lists-review-check.txt`), and its **tight** one, the best score any of its documents has (what the list's frontier would
     bound to where it fits in four pairs; an ideal);
   - the threshold the view **starts** from, the 10th best score of the earlier views' hits together (the merged
     threshold of `db::exec::Thresholds`, which covers every earlier view on the calling thread), and the view's
@@ -37,6 +38,7 @@ ADR, golden files): no fix leaf is opened.
     threshold;
   - per row, the documents the search itself scores (the engine's `docs_scored` counter over the row's searches),
     the scale of what a tighter bound could save.
+  One field per word: the 200k schema has one text field (`body`), so each word is one list per view.
   The counts are ideals: what the threshold a view starts from (or ends with) would skip, not what a run with a
   tight bound measured. "Their docs" is the lists' `df`, an upper bound on the scoring work they cause (a
   conjunction scores only the documents every word has).

@@ -16,9 +16,18 @@ use super::stream::{Cursor, Stream};
 pub(super) const TERM_INFO_LEN: u64 = 56;
 /// Bytes of a `Skip` entry (SPEC §5.3.2): 48 with the segment's `skip_pairs` flag (the block's bounding pairs), 40
 /// without it (the layout before ROADMAP 15.2.33: one `max_tf`, `min_norm` pair).
-pub(super) fn skip_entry_len(pairs: bool) -> u64 {
+pub(super) const fn skip_entry_len(pairs: bool) -> u64 {
     if pairs { 48 } else { 40 }
 }
+
+/// Bytes of a `Skip` entry with bounding pairs, as a `usize`: the chunk [`super::postings::Postings`] cuts a run of
+/// them into (ROADMAP 15.2.38), tied to [`skip_entry_len`] at compile time.
+pub(super) const SKIP_PAIRS_LEN: usize = 48;
+#[allow(
+    clippy::as_conversions,
+    reason = "a const assertion: 48 fits every integer type"
+)]
+const _: () = assert!(skip_entry_len(true) == SKIP_PAIRS_LEN as u64);
 
 /// What a field's `TermInfo` says about one term (SPEC §5.3.1), checked against its neighbours.
 #[derive(Debug, Clone, PartialEq, Eq)]

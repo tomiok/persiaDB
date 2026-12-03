@@ -79,3 +79,8 @@
 2026-12-03T18:37:37-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.51 1.04 1.22 | Tctl: +69.9°C  Tccd1: +64.5°C   | before term-row fp record (base)
 2026-12-03T18:37:39-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.79 1.09 1.23 | Tctl: +71.5°C  Tccd1: +65.2°C   | after term-row fp record (base)
 2026-12-03T18:39:58-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.27 0.77 1.09 | Tctl: +63.1°C  Tccd1: +63.0°C   | after the session's last measurement (by hand)
+2026-12-03T19:04:38-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.95 1.03 1.29 | Tctl: +76.4°C  Tccd1: +68.0°C   | before short-lists check after review
+2026-12-03T19:04:39-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.95 1.03 1.29 | Tctl: +76.8°C  Tccd1: +69.0°C   | after short-lists check after review
+2026-12-03T19:06:58-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.62 0.89 1.20 | Tctl: +71.9°C  Tccd1: +68.0°C   | before just check
+2026-12-03T19:08:39-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.33 1.06 1.23 | Tctl: +77.8°C  Tccd1: +73.0°C   | before just check (second, after the lint fix)
+2026-12-03T19:23:49-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 3.15 2.58 2.17 | Tctl: +66.9°C  Tccd1: +64.0°C   | after just check (end of session's runs)

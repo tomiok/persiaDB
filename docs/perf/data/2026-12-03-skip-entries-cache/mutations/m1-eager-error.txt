@@ -1,4 +1,8 @@
 test sections::a_skip_entry_fails_only_the_reads_that_reach_it ... FAILED
+test sections::a_skip_entry_of_a_text_list_fails_only_the_reads_that_reach_it ... FAILED
 ---- sections::a_skip_entry_fails_only_the_reads_that_reach_it stdout ----
-thread 'sections::a_skip_entry_fails_only_the_reads_that_reach_it' (1812274) panicked at crates/persia-engine/tests/segment/sections.rs:4942:68:
-test result: FAILED. 38 passed; 1 failed; 0 ignored; 0 measured; 66 filtered out; finished in 3.07s
+thread 'sections::a_skip_entry_fails_only_the_reads_that_reach_it' (1884721) panicked at crates/persia-engine/tests/segment/sections.rs:4890:72:
+---- sections::a_skip_entry_of_a_text_list_fails_only_the_reads_that_reach_it stdout ----
+thread 'sections::a_skip_entry_of_a_text_list_fails_only_the_reads_that_reach_it' (1884722) panicked at crates/persia-engine/tests/segment/sections.rs:4890:72:
+test result: FAILED. 38 passed; 2 failed; 0 ignored; 0 measured; 66 filtered out; finished in 3.06s
+error: test failed, to rerun pass `-p persia-engine --test segment`

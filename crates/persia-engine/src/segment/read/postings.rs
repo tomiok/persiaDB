@@ -13,7 +13,7 @@ use roaring::RoaringBitmap;
 use super::super::pairs::{BLOCK_PAIRS, BlockPair};
 use super::error::{ReadError, SegmentCorruption};
 use super::stream::{Cursor, Stream};
-use super::terms::{Lists, TermInfo, skip_entry_len};
+use super::terms::{Lists, SKIP_PAIRS_LEN, TermInfo, skip_entry_len};
 use crate::search::counters::{Counter, bump};
 use crate::view::BlockRest;
 
@@ -629,12 +629,13 @@ impl<'s> Postings<'s> {
     /// it the reader's calls and their results, not the checks (`docs/perf/2026-12-03-skip-entries-cache.md` §2).
     ///
     /// `Ok(false)` when it read nothing, and the next entry is read alone: the segment has 40-byte entries (written
-    /// before `skip_pairs`), the entry straddles two blocks or ends past the stream, the block does not read, or the
-    /// reservation fails; each of those reads the entry, or fails, exactly as before. An entry that fails its checks
+    /// before `skip_pairs`), the entry straddles two blocks or ends past the stream, or the reservation fails; each of
+    /// those reads the entry, or fails, exactly as before. A Skip block that does not read is that error, the one
+    /// [`Self::read_entry`] would return: a run loads its block only when the first entry lies whole in it, where the
+    /// entry alone would load the same block. An entry that fails its checks
     /// is that error if it is at or before `k` (the read needs it, and [`Self::read_entry`] would fail the same
     /// way), and otherwise ends the run before it: entries are only kept validated, in order.
     fn load_run(&mut self, k: usize) -> Result<bool, ReadError> {
-        const LEN: usize = 48;
         let first = self.entries.len();
         let (Some(skip_off), true) = (self.info.skip, self.pairs) else {
             return Ok(false);
@@ -653,14 +654,13 @@ impl<'s> Postings<'s> {
         let Some(cursor) = self.lists.as_mut().and_then(|l| l.skip.as_mut()) else {
             return Ok(false);
         };
-        let Ok(Some((block, bytes))) = cursor.shared_run(start, skip_entry_len(true), wanted)
-        else {
+        let Some((block, bytes)) = cursor.shared_run(start, skip_entry_len(true), wanted)? else {
             return Ok(false);
         };
         let Some(run) = block.get(bytes) else {
             return Ok(false);
         };
-        let n = run.len() / LEN;
+        let n = run.len() / SKIP_PAIRS_LEN;
         if n == 0
             || self.entries.try_reserve(n).is_err()
             || self.bounds.try_reserve(n).is_err()
@@ -668,7 +668,7 @@ impl<'s> Postings<'s> {
         {
             return Ok(false);
         }
-        let (entries, _) = run.as_chunks::<LEN>();
+        let (entries, _) = run.as_chunks::<SKIP_PAIRS_LEN>();
         let mut at = start;
         for (i, bytes) in entries.iter().enumerate() {
             let j = first.saturating_add(i);
@@ -1261,7 +1261,7 @@ const RUN_AHEAD: usize = 32;
 /// The fields of one 48-byte `Skip` entry (SPEC §5.3.2, the `skip_pairs` layout): what [`parse_entry`] reads from
 /// the same bytes, from fixed offsets of an array that cannot be short.
 #[inline]
-fn entry_of(b: &[u8; 48]) -> SkipEntry {
+fn entry_of(b: &[u8; SKIP_PAIRS_LEN]) -> SkipEntry {
     let u32_at = |at: usize| {
         let mut v = [0_u8; 4];
         if let Some(s) = b.get(at..at.saturating_add(4)) {

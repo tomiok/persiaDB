@@ -2,3 +2,5 @@
 2026-12-03T17:55:45-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.17 1.48 1.67 | Tctl: +78.2°C  Tccd1: +70.5°C   | after short-lists run t37-2026-12-03T205545-r1
 2026-12-03T17:55:45-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.17 1.48 1.67 | Tctl: +78.2°C  Tccd1: +70.2°C   | before short-lists run t37-2026-12-03T205545-r2
 2026-12-03T17:55:46-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.17 1.48 1.67 | Tctl: +78.8°C  Tccd1: +68.0°C   | after short-lists run t37-2026-12-03T205545-r2
+2026-12-03T19:04:38-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.95 1.03 1.29 | Tctl: +76.4°C  Tccd1: +68.0°C   | before short-lists check after review
+2026-12-03T19:04:39-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.95 1.03 1.29 | Tctl: +76.8°C  Tccd1: +69.0°C   | after short-lists check after review

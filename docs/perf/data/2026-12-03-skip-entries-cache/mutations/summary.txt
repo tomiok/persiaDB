@@ -1,6 +1,9 @@
-m1-eager-error: exit 101; failed: sections::a_skip_entry_fails_only_the_reads_that_reach_it 
-m2-first-of-run-only: exit 101; failed: sections::a_skip_entry_fails_only_the_reads_that_reach_it sections::postings_and_skip_rules 
-m3-run-unchecked: exit 101; failed: sections::a_skip_entry_fails_only_the_reads_that_reach_it sections::postings_and_skip_rules 
+m1-eager-error: exit 101; failed: sections::a_skip_entry_fails_only_the_reads_that_reach_it sections::a_skip_entry_of_a_text_list_fails_only_the_reads_that_reach_it 
+m2-first-of-run-only: exit 101; failed: sections::a_skip_entry_of_a_text_list_fails_only_the_reads_that_reach_it sections::a_skip_entry_fails_only_the_reads_that_reach_it sections::postings_and_skip_rules 
+m3-run-unchecked: exit 101; failed: sections::a_skip_entry_fails_only_the_reads_that_reach_it sections::a_skip_entry_of_a_text_list_fails_only_the_reads_that_reach_it sections::postings_and_skip_rules 
 m4-keyword-norm-check-gone: exit 101; failed: sections::postings_and_skip_rules sections::a_skip_entry_fails_only_the_reads_that_reach_it 
-h1-constant-hash: exit 101; failed: segment::read::cache::tests::the_key_hash_spreads_consecutive_blocks 
-h2-words-ignored: exit 101; failed: segment::read::cache::tests::the_key_hash_spreads_consecutive_blocks 
+m5-positions-growth-gone: exit 101; failed: sections::a_skip_entry_of_a_text_list_fails_only_the_reads_that_reach_it 
+m6-first-entry-check-gone: SED DID NOT APPLY
+m7-norm-order-gone: exit 101; failed: none
+m6-first-entry-check-gone: exit 101; failed: sections::postings_and_skip_rules sections::a_skip_entry_of_a_text_list_fails_only_the_reads_that_reach_it 
+m7-norm-order-gone: exit 101; failed: sections::a_skip_entry_of_a_text_list_fails_only_the_reads_that_reach_it sections::postings_and_skip_rules 

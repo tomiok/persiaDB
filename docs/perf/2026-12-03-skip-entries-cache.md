@@ -12,10 +12,9 @@ mostly not decoding: `Postings::load_entries` (5.8–6.4 % of the query) and the
 larger once every symbol of each path is counted: the skip entries' first read is 9.7–10.2 % of `from`'s cycles, about
 300 cycles per entry over 324 entries, most of it the reader's calls and their results, not the checks; the block
 cache is 7.3–8.3 %, 65.9 lookups per query at 1 120–1 180 cycles each, and a skipped block costs almost none of them
-(the lookups follow the frames the query's cursors move to; by the call-graph samples, about a fifth of the cache's time is the skip
-entries' looks, one per Skip block of each list). Two causes, two
-commits (§3): skip entries read as runs (`a93d9b3`), every entry validated by the same function in the same order and
-an invalid one failing only the read that reaches it; and the cache's keys hashed by the engine's own hasher
+(the lookups follow the frames the query's cursors move to; by the call-graph samples, about a fifth of the
+cache's time is the skip entries' looks, one per Skip block of each list). Two causes, two commits (§3): skip
+entries read as runs (`a93d9b3`), every entry validated by the same function in the same order and an invalid one failing only the read that reaches it; and the cache's keys hashed by the engine's own hasher
 (`d96ded1`). On `from`, per query, the entry path 95–100 K → 37–40 K cycles and the cache 74–78 K → 54–55 K; the
 `decode` column 41.4 / 43.6 → 26.7 / 25.0 cycles per scored document (45.8 / 47.0 → 31.7 / 29.1 with the whole entry
 path counted in it at both heads), `bound` 10.7 / 11.1 → 10.6 / 12.0. `search_single_term_split/w3/collect` −8.8 %,
@@ -36,7 +35,9 @@ cache's stale-entry compaction rehashing its whole order on one query (§4.4, op
   18:39:58, all `12 performance`, `perf_event_paranoid 1`, `kptr_restrict 1`; the 1-minute load and the CPU
   temperatures at each read are in the log). The desktop's own processes ran all along.
 - **Heads**: base = `origin/main` `17931c0` (#160 merged), built in a worktree with its own target directory, so its
-  binaries stayed for the A/B (`binaries-base.sha256`); head = `d96ded1`, both causes (`binaries-head.sha256`). Every
+  binaries stayed for the A/B (`binaries-base.sha256`); head = `d96ded1`, both causes (`binaries-head.sha256`). The range
+  review's fix-up came after every measurement and changes a Skip block's read error (propagated by the run instead of
+  read again), a constant, docs and tests: no path a measurement ran. Every
   cargo command ran through the session's serialized wrapper (`CARGO_BUILD_JOBS=2`, a `systemd-run` scope capped at
   16 GiB), one at a time; no cargo ran between a build and its measurements.
 - **Index**: `profile-persia-t33-after`, the 200k index in the base's shape (six segments, 84 250 720 bytes, `from`'s
@@ -93,7 +94,7 @@ entry and need not be is the reading. The annotation of `load_entries` (`annotat
 puts 22 % of its samples on `result.rs:2178` (the `?` after each read, a `Result` written to the stack and read
 back), 14 % on `postings.rs:682` (the entry's `Reader` built and copied) and 7 % on `parse_entry`'s pair loop
 (lines 1183–1184), where no line of the checks reaches 2 % (`postings.rs:756`, the pairs against the term's bounds,
-1.8 %). Around them, 13 out-of-line `Reader` calls per entry (`read_u32` five times, `read_u64` three, `read_u8` four), plus a
+1.8 %). Around them, 12 out-of-line `Reader` calls per entry (`read_u32` five times, `read_u64` three, `read_u8` four), plus a
 `Cursor::reader` per entry and three `try_reserve(1)` (2.5 % of the query, inclusive, in the frame-pointer
 records). Per list, not per entry: whether the list has a Skip section, the entry's position (`skip_off + j · 48`, a
 checked multiply and add), the look at the decoded Skip block, the reservation.
@@ -125,12 +126,15 @@ opened. The two causes fixed are the entries' reading and the key's hash.
   the same order with the same errors. An entry that fails is the read's error if it is at or before the one asked
   for; one past it ends the run before it, the entries before it kept: it fails only the read that reaches it, as
   before. The per-entry path is unchanged and still taken for 40-byte entries (segments written before `skip_pairs`),
-  an entry across two Skip blocks or past the stream, a Skip block that fails to read, and a failed reservation;
-  each reads the entry or fails exactly as before. Read-ahead validates at most 32 entries (4 096 documents) a walk
+  an entry across two Skip blocks or past the stream, and a failed reservation; each reads the entry or fails exactly
+  as before. A Skip block that fails to read is the run's error (since the range review's fix-up; first it was read
+  again by the per-entry path): a run loads its block only when the first entry lies whole in it, where the entry
+  alone loads the same block and fails the same way. Read-ahead validates at most 32 entries (4 096 documents) a walk
   that stops early does not use.
 - **The cache's own hasher** (`d96ded1`, `cache::KeyHasher`): the key's integers added and multiplied by an odd
-  constant, the state folded, multiplied and folded again in `finish` (a plain multiply-rotate left consecutive block
-  indices in 2 004 of 4 096 buckets; with the fold, more than 2 400 and all 128 of `hashbrown`'s tags).
+  constant, the state folded, multiplied and folded again in `finish` (with the fold, consecutive block indices reach more than 2 400 of
+  4 096 buckets and all 128 of `hashbrown`'s tags, the new test's bounds; context, not kept as data: a plain
+  multiply-rotate tried first reached 2 004 buckets in the same test).
 - `3cd283a` moves a type alias of `a93d9b3`'s test before its statements (`clippy::items_after_statements`).
 - **No on-disk change; the same entries, bounds and errors.** `cargo test -p persia-engine --features test-hooks`
   passes unchanged (78 suites); the counters are identical (§1). New tests:
@@ -138,7 +142,10 @@ opened. The two causes fixed are the entries' reading and the key's hash.
   each broken in one entry of an 81-entry list written with 1 000-byte blocks, at 17 places: run starts, middles and
   ends, both sides of a Skip block's end, entries straddling two blocks, the last entry; a read that needs only earlier
   entries succeeds, `shallow_advance` and `advance` that reach it fail with its error and position, fresh or mid-walk)
-  and `cache::tests::the_key_hash_spreads_consecutive_blocks`.
+  and, from the range review, `a_skip_entry_of_a_text_list_fails_only_the_reads_that_reach_it` (the rules a keyword
+  list cannot break, on a text list with Positions and several pairs per block: the positions offsets out of order or
+  past the lists, two pairs whose norms do not decrease, at the same 17 places; the first entry's offsets against the
+  term's record at entry 0), and `cache::tests::the_key_hash_spreads_consecutive_blocks`.
 
 ## 4. Before / after
 
@@ -165,7 +172,8 @@ bound reads per block is unchanged.
 | head: r1, r2, 50 000-pass r1, r2 | 38.9, 37.8, 40.3, 37.2 K | 115–124 | 55.3, 53.6, 54.0, 55.2 K | 65.9 | 812–839 |
 
 Every head record is below every base record in both groups: the entry path by 60 %, the cache by 28 %, about
-57–63 K and 19–24 K cycles of `from`'s 0.85–1.04 M.
+56–62 K and 19–23 K cycles of `from`'s 0.85–1.04 M (each head record against the base record of the same
+kind and number).
 
 ### 4.3 Criterion (means; `criterion/criterion-before.log` at `17931c0` against `criterion/criterion-after.log` at `d96ded1`; the alternating A/B, `ab/`; context, the same A/B with every function 64-byte aligned, `ab-align/`)
 
@@ -232,6 +240,12 @@ the cache's entries, is still there (`retain` 1.38 % of the row at the head): **
   - m4, the keyword-norm rule removed from the shared checks (a weakened check): fails both.
   - h1, a constant key hash, and h2, a hash that ignores the key's words: fail
     `the_key_hash_spreads_consecutive_blocks` (the map's behaviour tests pass with any hash, as they should).
+  - After the range review's fix-up, m1–m4 again (each also fails the new text-list test but m4, a keyword rule) and
+    three the keyword list cannot see (`scripts/mutate2.sh`, `scripts/mutate3.sh`): m5, the positions offsets'
+    growth rule removed, fails `a_skip_entry_of_a_text_list_fails_only_the_reads_that_reach_it` alone; m6, the first
+    entry's offsets rule removed, and m7, the norm half of the pairs' order rule removed, fail it and
+    `postings_and_skip_rules`. m6's and m7's first attempts tested nothing (a `sed` that did not apply, a replacement
+    that did not compile; both in `summary.txt`) and were run again.
 - **One mislabeled step, recovered.** `after.sh` was written from `before.sh` by substitution, and the substitution
   replaced the adapter's path before the record's tag, so the head's two method records ran as
   `persia-base-term-00114-r1` and `-r2` (17:28:42–43, the head's binary, `after.out`) and overwrote the base records'
@@ -246,7 +260,7 @@ the cache's entries, is still there (`retain` 1.38 % of the row at the head): **
   (31.7 / 29.1 with the whole entry path counted at both heads, from 45.8 / 47.0), `bound` 10.7 / 11.1 → 10.6 / 12.0
   (§4.1). `search_single_term_split` and `search_top10` do not regress but for `search_top10/or`'s code placement
   (§4.3). The corruption tests of the skip entries unchanged (`sections::postings_and_skip_rules`, the golden and
-  database fixture tests), one added.
+  database fixture tests), two added.
 - **Opened, ROADMAP 15.2.39** (v1.0): the cache's stale-entry compaction, one pass over the whole order on one query
   (§4.4): cheaper since `d96ded1`, still 1.38 % of the `term` row's cycles at the head and a stall that grows with the
   entries cached.
