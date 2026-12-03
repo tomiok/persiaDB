@@ -9,7 +9,7 @@
 
 use crate::schema::FieldId;
 use crate::score::{FieldHit, TermScorer};
-use crate::segment::{BlockMax, ReadError};
+use crate::segment::ReadError;
 use crate::view::{BlockRest, NormReader, PostingsIterator, SearchView};
 
 use super::counters::{Counter, bump};
@@ -40,6 +40,9 @@ pub(super) struct WordField<'a, V: SearchView + 'a> {
     pub(super) norms: Option<V::Norms<'a>>,
     /// The current block's [`FieldBlock`]; `None` until a block is scored.
     pub(super) block: Option<FieldBlock>,
+    /// The last block whose bound [`WordMatcher::field_blocks`] took, by its last docid (a block's identity in its
+    /// list), and its [`TermScorer::block_tf`]: a bound taken again in the same block reuses it (ROADMAP 15.2.33).
+    pub(super) bound: Option<(u32, f64)>,
 }
 
 impl<'a, V: SearchView + 'a> WordField<'a, V> {
@@ -66,8 +69,8 @@ pub(super) struct WordMatcher<'a, V: SearchView> {
     fields: Vec<WordField<'a, V>>,
     scorer: &'a TermScorer,
     hits: Vec<Option<FieldHit>>,
-    /// The fields' current blocks, for [`Self::field_blocks`].
-    blocks: Vec<Option<BlockMax>>,
+    /// The fields' block bounds of the addend, [`TermScorer::block_tf`], for [`Self::field_blocks`].
+    tfs: Vec<Option<f64>>,
     pos: Pos,
     /// [`Matcher::max_score`].
     max: f64,
@@ -93,7 +96,7 @@ impl<'a, V: SearchView + 'a> WordMatcher<'a, V> {
         let max = scorer.score(&hits);
         Self {
             fields,
-            blocks: vec![None; hits.len()],
+            tfs: vec![None; hits.len()],
             hits,
             scorer,
             pos: Pos::Unstarted,
@@ -106,20 +109,30 @@ impl<'a, V: SearchView + 'a> WordMatcher<'a, V> {
 
     /// [`Matcher::block_bound`], on any error leaving some field's postings exhausted.
     fn field_blocks(&mut self, target: u32) -> Result<Option<ScoreBound>, ReadError> {
-        self.blocks.fill(None);
+        self.tfs.fill(None);
+        let scorer = self.scorer;
         let mut up_to = None::<u32>;
         for field in &mut self.fields {
             let Some(block) = field.postings.shallow_advance(target)? else {
                 continue;
             };
             up_to = Some(up_to.map_or(block.last_docid, |u| u.min(block.last_docid)));
-            if let Some(slot) = self.blocks.get_mut(field.slot) {
-                *slot = Some(block);
+            let tf = match field.bound {
+                Some((last, tf)) if last == block.last_docid => tf,
+                _ => {
+                    let tf = scorer.block_tf(field.slot, &block);
+                    field.bound = Some((block.last_docid, tf));
+                    tf
+                }
+            };
+            if let Some(slot) = self.tfs.get_mut(field.slot) {
+                *slot = Some(tf);
             }
         }
+        // `TermScorer::block_bound` of the same blocks, bit for bit: the same addends summed in the same order.
         Ok(up_to.map(|up_to| ScoreBound {
             up_to,
-            score: self.scorer.block_bound(&self.blocks),
+            score: scorer.bound_of_tfs(&self.tfs),
         }))
     }
 

@@ -384,6 +384,15 @@ impl TermScorer {
         self.score_tf(sum)
     }
 
+    /// [`Self::block_bound`] from each field's [`Self::block_tf`] already computed (`None` where a field has no
+    /// block there), the same sum in field order and the same bits: a matcher keeps a block's `block_tf` while its
+    /// bound is taken again (ROADMAP 15.2.33).
+    #[inline]
+    pub fn bound_of_tfs(&self, tfs: &[Option<f64>]) -> f64 {
+        let sum: f64 = tfs.iter().take(self.fields.len()).filter_map(|t| *t).sum();
+        self.score_tf(sum)
+    }
+
     /// [`Self::score`] of one hit in field 0 (`tf`, `norm`), for a word over one field (ROADMAP 15.2.19), bit for bit
     /// the general path's: [`Self::tf`] of one hit is a `Sum` of one addend `tf · factor` (folded from `-0.0` since
     /// Rust 1.83, from `0.0` before), and `0.0 + x` here gives the same bits as either fold for every addend `x ≥ 0`,

@@ -1019,6 +1019,7 @@ pub(super) fn word_matcher<'a, V: SearchView>(
             postings,
             norms,
             block: None,
+            bound: None,
         });
     }
     Ok((!fields.is_empty()).then(|| WordMatcher::<V>::new(fields, scorer, pruning)))

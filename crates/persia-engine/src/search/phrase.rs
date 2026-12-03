@@ -106,8 +106,7 @@ impl<'a, V: SearchView + 'a> PhraseMatcher<'a, V> {
             .terms
             .clauses_mut()
             .iter()
-            .filter_map(|t| t.postings.block_max())
-            .map(|b| b.min_norm())
+            .filter_map(|t| t.postings.block_min_norm())
             .max();
         Ok(Some(FieldHit {
             tf: self.freq,

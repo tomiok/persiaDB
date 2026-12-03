@@ -63,6 +63,8 @@ impl Tombstones {
 pub struct BlockMax {
     /// The block's last docid: the bounds hold for documents up to it.
     pub last_docid: u32,
+    /// How many of `pairs` are used.
+    used: u8,
     /// The pairs, at least one, the unused slots [`BlockPair::NONE`] after the used ones.
     pairs: [BlockPair; BLOCK_PAIRS],
 }
@@ -75,45 +77,58 @@ impl BlockMax {
             tf: max_tf,
             norm: min_norm,
         };
-        Self { last_docid, pairs }
+        Self {
+            last_docid,
+            used: 1,
+            pairs,
+        }
     }
 
     /// Bounds of `pairs` (the used ones first, as a reader validated them).
     pub(super) fn with_pairs(last_docid: u32, pairs: [BlockPair; BLOCK_PAIRS]) -> Self {
-        Self { last_docid, pairs }
+        let used = u8::try_from(pairs.iter().take_while(|p| p.tf != 0).count()).unwrap_or(0);
+        Self {
+            last_docid,
+            used,
+            pairs,
+        }
     }
 
     /// The used pairs, in order.
+    #[inline]
     pub fn pairs(&self) -> &[BlockPair] {
-        let used = self.pairs.iter().take_while(|p| p.tf != 0).count();
-        self.pairs.get(..used).unwrap_or_default()
+        self.pairs.get(..usize::from(self.used)).unwrap_or_default()
     }
 
     /// Largest frequency in the block: the first pair's.
     pub fn max_tf(&self) -> u32 {
-        self.pairs.first().map_or(0, |p| p.tf)
+        self.pairs().first().map_or(0, |p| p.tf)
     }
 
     /// Smallest norm byte of the block's documents (SPEC §5.3.4): the last pair's; 0 for a `keyword` field.
+    #[inline]
     pub fn min_norm(&self) -> u8 {
         self.pairs().last().map_or(0, |p| p.norm)
     }
 }
 
-/// A `Skip` entry (SPEC §5.3.2), in either layout: the 40-byte one gives one pair.
+/// A `Skip` entry as read (SPEC §5.3.2), in either layout: the 40-byte one gives one pair.
 #[derive(Debug, Clone, Copy)]
 struct SkipEntry {
+    entry: Entry,
+    pairs: [BlockPair; BLOCK_PAIRS],
+}
+
+/// What [`Postings`] keeps of a `Skip` entry for the walk: its last docid and offsets. The bounding pairs are kept
+/// beside it, in `Postings::bounds`, so this stays 32 bytes: `advance` and `shallow_advance` read an entry's
+/// `last_docid` for every document they move to (ROADMAP 15.2.33's measurement: the pairs inline made the entry 64
+/// bytes and the per-document walk slower).
+#[derive(Debug, Clone, Copy)]
+struct Entry {
     last_docid: u32,
     postings_off: u64,
     freqs_off: u64,
     positions_off: u64,
-    pairs: [BlockPair; BLOCK_PAIRS],
-}
-
-impl SkipEntry {
-    fn max_tf(&self) -> u32 {
-        self.pairs.first().map_or(0, |p| p.tf)
-    }
 }
 
 /// Where block `k` of a list lies, and what bounds it.
@@ -181,8 +196,11 @@ pub struct Postings<'s> {
     keyword: bool,
     lists: Option<ListCursors<'s>>,
     block_count: u32,
-    /// The term's skip entries read so far (a validated prefix).
-    entries: Vec<SkipEntry>,
+    /// The term's skip entries read so far (a validated prefix), their bounding pairs and each block's `min_norm` (its
+    /// last pair's norm, read per scored document), entry for entry.
+    entries: Vec<Entry>,
+    bounds: Vec<[BlockPair; BLOCK_PAIRS]>,
+    min_norms: Vec<u8>,
     /// The decoded block, its docids and the current one.
     block: Option<u32>,
     docs: [u32; BLOCK_LEN],
@@ -232,6 +250,8 @@ impl<'s> Postings<'s> {
             lists,
             block_count,
             entries: Vec::new(),
+            bounds: Vec::new(),
+            min_norms: Vec::new(),
             block: None,
             docs: [0; BLOCK_LEN],
             len: 0,
@@ -359,6 +379,20 @@ impl<'s> Postings<'s> {
         Ok(Some(BlockRest { docs, freqs: tfs }))
     }
 
+    /// The smallest norm byte of the current document's block, `block_max().min_norm()` without building the bounds
+    /// (read per scored document by the norm check, SPEC §7.3); `None` when not on a document.
+    #[inline]
+    pub fn block_min_norm(&self) -> Option<u8> {
+        if self.state != State::At {
+            return None;
+        }
+        if self.info.skip.is_some() {
+            let k = usize::try_from(self.block?).ok()?;
+            return self.min_norms.get(k).copied();
+        }
+        Some(self.info.min_norm())
+    }
+
     /// The score bounds of the current document's block; `None` when not on a document.
     pub fn block_max(&self) -> Option<BlockMax> {
         if self.state != State::At {
@@ -366,8 +400,7 @@ impl<'s> Postings<'s> {
         }
         let k = usize::try_from(self.block?).ok()?;
         if self.info.skip.is_some() {
-            let e = self.entries.get(k)?;
-            return Some(block_max(e));
+            return self.block_max_at(k);
         }
         Some(BlockMax::one(
             self.docs.get(self.len.checked_sub(1)?).copied()?,
@@ -455,7 +488,7 @@ impl<'s> Postings<'s> {
             State::Unstarted | State::Done => 0,
         };
         if self.info.skip.is_some() {
-            while k < self.block_count && self.entry(k)?.last_docid < target {
+            while k < self.block_count && self.last_of(k)? < target {
                 k = k.saturating_add(1);
             }
             if k >= self.block_count {
@@ -503,9 +536,8 @@ impl<'s> Postings<'s> {
         let cached = self.entries.partition_point(|e| e.last_docid < target);
         let mut k = u32::try_from(cached).unwrap_or(u32::MAX);
         while k < self.block_count {
-            let e = self.entry(k)?;
-            if e.last_docid >= target {
-                return Ok(Some(block_max(&e)));
+            if self.last_of(k)? >= target {
+                return Ok(usize::try_from(k).ok().and_then(|k| self.block_max_at(k)));
             }
             k = k.saturating_add(1);
         }
@@ -554,21 +586,75 @@ impl<'s> Postings<'s> {
         }
     }
 
-    /// Skip entry `k`, reading and validating the entries before it first.
-    fn entry(&mut self, k: u32) -> Result<SkipEntry, ReadError> {
-        let k = usize::try_from(k).unwrap_or(usize::MAX);
+    /// Reads and validates the skip entries through entry `k`, keeping each one's walk data and its pairs.
+    fn load_entries(&mut self, k: usize) -> Result<(), ReadError> {
         while self.entries.len() <= k {
             let e = self.read_entry(self.entries.len())?;
             // At most one entry per 128 docids, but a long list can still need more than the allocator has.
-            if self.entries.try_reserve(1).is_err() {
+            if self.entries.try_reserve(1).is_err()
+                || self.bounds.try_reserve(1).is_err()
+                || self.min_norms.try_reserve(1).is_err()
+            {
                 return Err(self.out_of_memory(Which::Skip));
             }
-            self.entries.push(e);
+            let min_norm = e
+                .pairs
+                .iter()
+                .take_while(|p| p.tf != 0)
+                .last()
+                .map_or(0, |p| p.norm);
+            self.entries.push(e.entry);
+            self.bounds.push(e.pairs);
+            self.min_norms.push(min_norm);
         }
+        Ok(())
+    }
+
+    /// Skip entry `k`'s walk data, reading and validating the entries before it first.
+    fn entry(&mut self, k: u32) -> Result<Entry, ReadError> {
+        let k = usize::try_from(k).unwrap_or(usize::MAX);
+        self.load_entries(k)?;
         self.entries
             .get(k)
             .copied()
             .ok_or_else(|| self.corrupt(Which::Skip, 0, "a missing skip entry"))
+    }
+
+    /// Skip entry `k`'s last docid, as [`Self::entry`] reads it, without copying the entry.
+    #[inline]
+    fn last_of(&mut self, k: u32) -> Result<u32, ReadError> {
+        let k = usize::try_from(k).unwrap_or(usize::MAX);
+        if let Some(e) = self.entries.get(k) {
+            return Ok(e.last_docid);
+        }
+        self.last_of_unread(k)
+    }
+
+    /// [`Self::last_of`] of an entry not read yet: kept out of line, so the walk's loop stays small.
+    #[cold]
+    #[inline(never)]
+    fn last_of_unread(&mut self, k: usize) -> Result<u32, ReadError> {
+        self.load_entries(k)?;
+        self.entries
+            .get(k)
+            .map(|e| e.last_docid)
+            .ok_or_else(|| self.corrupt(Which::Skip, 0, "a missing skip entry"))
+    }
+
+    /// The bounds of block `k`, from its entry and its pairs, once read.
+    fn block_max_at(&self, k: usize) -> Option<BlockMax> {
+        let e = self.entries.get(k)?;
+        let pairs = self.bounds.get(k)?;
+        Some(BlockMax::with_pairs(e.last_docid, *pairs))
+    }
+
+    /// Block `k`'s largest frequency, once its entry is read: its first pair's `tf` (SPEC §5.3.2).
+    fn max_tf_at(&self, k: u32) -> u32 {
+        usize::try_from(k)
+            .ok()
+            .and_then(|k| self.bounds.get(k))
+            .and_then(|p| p.first())
+            .map_or(0, |p| p.tf)
     }
 
     fn read_entry(&mut self, j: usize) -> Result<SkipEntry, ReadError> {
@@ -594,8 +680,9 @@ impl<'s> Postings<'s> {
             .ok_or_else(|| missing(Which::Skip))?;
         let stream = cursor.stream;
         let mut r = cursor.reader(at, at.saturating_add(len))?;
-        let e = parse_entry(&mut r, self.pairs).map_err(|e| stream.error(e))?;
-        self.check_pairs(&e, at)?;
+        let read = parse_entry(&mut r, self.pairs).map_err(|e| stream.error(e))?;
+        self.check_pairs(&read, at)?;
+        let e = &read.entry;
 
         let bad = |what| Err(self.corrupt(Which::Skip, at, what));
         let info = &self.info;
@@ -636,7 +723,7 @@ impl<'s> Postings<'s> {
         if u64::from(e.last_docid) < min_last || e.last_docid >= self.doc_count {
             return bad("a skip entry's last_docid");
         }
-        Ok(e)
+        Ok(read)
     }
 
     /// The rules of an entry's bounding pairs (SPEC §5.3.2): at least one, the unused slots zero after the used
@@ -695,9 +782,10 @@ impl<'s> Postings<'s> {
             None
         };
         let prev = match k.checked_sub(1) {
-            Some(p) => Some(self.entry(p)?.last_docid),
+            Some(p) => Some(self.last_of(p)?),
             None => None,
         };
+        let max_tf = self.max_tf_at(k);
         let info = &self.info;
         Ok(Extent {
             postings: e.postings_off..next.map_or(info.postings.end, |n| n.postings_off),
@@ -708,7 +796,7 @@ impl<'s> Postings<'s> {
                 .map(|p| e.positions_off..next.map_or(p.end, |n| n.positions_off)),
             prev,
             last: Some(e.last_docid),
-            max_tf: e.max_tf(),
+            max_tf,
         })
     }
 
@@ -1080,10 +1168,6 @@ enum Which {
     Positions,
 }
 
-fn block_max(e: &SkipEntry) -> BlockMax {
-    BlockMax::with_pairs(e.last_docid, e.pairs)
-}
-
 /// Reads one `Skip` entry's bytes (SPEC §5.3.2): the 48-byte layout with four pair slots when `with_pairs`, else
 /// the 40-byte layout written before ROADMAP 15.2.33, whose `max_tf` and `min_norm` are the block's one pair.
 fn parse_entry(r: &mut Reader<'_>, with_pairs: bool) -> Result<SkipEntry, persia_format::Error> {
@@ -1099,10 +1183,12 @@ fn parse_entry(r: &mut Reader<'_>, with_pairs: bool) -> Result<SkipEntry, persia
             *slot = BlockPair { tf, norm };
         }
         return Ok(SkipEntry {
-            last_docid,
-            postings_off,
-            freqs_off,
-            positions_off,
+            entry: Entry {
+                last_docid,
+                postings_off,
+                freqs_off,
+                positions_off,
+            },
             pairs,
         });
     }
@@ -1117,10 +1203,12 @@ fn parse_entry(r: &mut Reader<'_>, with_pairs: bool) -> Result<SkipEntry, persia
         norm: min_norm,
     };
     Ok(SkipEntry {
-        last_docid,
-        postings_off,
-        freqs_off,
-        positions_off,
+        entry: Entry {
+            last_docid,
+            postings_off,
+            freqs_off,
+            positions_off,
+        },
         pairs,
     })
 }
