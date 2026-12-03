@@ -1,0 +1,68 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 105K of event 'cycles:u'
+# Event count (approx.): 43650780393
+#
+# Overhead  Symbol                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         
+# ........  .......................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................
+#
+    21.75%  [.] <persia_engine::search::word::Pass>::score_runs::<persia_engine::segment::read::columns::NormsCursor>
+     5.57%  [.] persia_engine::search::collect_where::<alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#3}, persia_engine::db::exec::ViewWatch>::{closure#1}
+     4.19%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>>>::field_blocks
+     3.49%  [.] <persia_format::reader::Reader>::read_packed_block
+     3.15%  [.] <alloc::collections::binary_heap::BinaryHeap<persia_engine::search::top_k::Worst>>::sift_down_range
+     2.79%  [.] <persia_engine::segment::read::postings::Postings>::shallow_advance
+     2.14%  [.] <persia_format::reader::Reader>::read_postings_block
+     2.03%  [.] <persia_engine::segment::read::cache::State>::touch
+     1.94%  [.] _int_malloc
+     1.67%  [.] <persia_engine::segment::read::postings::Postings>::load_freqs
+     1.60%  [.] persia_engine::search::collect_where::<alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#3}, persia_engine::db::exec::ViewWatch>
+     1.60%  [.] <persia_engine::segment::read::postings::Postings>::check_entry
+     1.51%  [.] <persia_engine::segment::read::cache::BlockCache>::get_item::<alloc::vec::Vec<u8>, persia_engine::segment::read::error::ReadError, <persia_engine::segment::read::cache::BlockCache>::get<persia_engine::segment::read::error::ReadError, <persia_engine::segment::read::stream::Stream>::block::{closure#0}>::{closure#0}>
+     1.34%  [.] __memmove_avx_unaligned_erms
+     1.28%  [.] malloc
+     1.23%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+     1.16%  [.] <persia_engine::segment::read::postings::Postings>::load_entries
+     1.16%  [.] _int_free
+     1.13%  [.] <hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, persia_engine::segment::read::cache::Entry, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::get_mut::<persia_engine::segment::read::cache::Key>
+     1.12%  [.] malloc_consolidate
+     0.98%  [.] crossbeam_epoch::default::with_handle::<crossbeam_epoch::default::pin::{closure#0}, crossbeam_epoch::guard::Guard>
+     0.97%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score_block
+     0.95%  [.] <persia_engine::search::top_k::TopK>::push
+     0.93%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score
+     0.90%  [.] <crossbeam_deque::deque::Stealer<rayon_core::job::JobRef>>::steal
+     0.89%  [.] persia_engine::search::request::base64url::encode
+     0.88%  [.] <persia_engine::segment::read::postings::Postings>::push_entry
+     0.81%  [.] <std::sys::sync::mutex::futex::Mutex>::lock_contended
+     0.80%  [.] <rayon_core::registry::WorkerThread>::find_work
+     0.76%  [.] cfree@GLIBC_2.2.5
+     0.62%  [.] <rayon_core::registry::WorkerThread>::wait_until_cold
+     0.60%  [.] <persia_engine::segment::read::postings::Postings>::extent
+     0.59%  [.] <persia_engine::db::views::CollectionViews>::collect
+     0.57%  [.] realloc
+     0.52%  [.] <alloc::collections::vec_deque::VecDeque<(persia_engine::segment::read::cache::Key, u64)>>::retain::<<persia_engine::segment::read::cache::State>::compact::{closure#0}>
+     0.52%  [.] __memmove_avx_unaligned
+     0.50%  [.] unlink_chunk.isra.0
+     0.47%  [.] <core::iter::adapters::chain::Chain<core::ops::range::Range<usize>, core::ops::range::Range<usize>> as core::iter::traits::iterator::Iterator>::try_fold::<(), core::iter::adapters::filter::filter_try_fold<usize, (), core::ops::control_flow::ControlFlow<rayon_core::job::JobRef>, <rayon_core::registry::WorkerThread>::steal::{closure#0}, core::iter::traits::iterator::Iterator::find_map::check<usize, rayon_core::job::JobRef, <rayon_core::registry::WorkerThread>::steal::{closure#1}>::{closure#0}>::{closure#0}, core::ops::control_flow::ControlFlow<rayon_core::job::JobRef>>
+     0.46%  [k] 0xffffffff83e96d00
+     0.45%  [.] <persia_engine::segment::read::Segment>::stream
+     0.44%  [.] <persia_engine::db::exec::ViewWatch as persia_engine::search::Watch>::finish
+     0.43%  [.] <persia_engine::segment::read::postings::Postings>::load_block
+     0.40%  [.] <persia_engine::segment::read::stream::Cursor>::reader
+     0.39%  [.] <persia_engine::segment::read::postings::Postings>::advance
+     0.37%  [.] __sched_yield
+     0.35%  [.] <alloc::vec::into_iter::IntoIter<persia_engine::db::search::Ranked> as core::ops::drop::Drop>::drop
+     0.34%  [.] <persia_engine::db::search::Search>::view::<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>
+     0.34%  [.] persia_engine::segment::read::postings::read_run_into
+     0.33%  [.] <persia_engine::search::sort::Sort>::compare
+     0.33%  [.] <core::iter::adapters::map::Map<core::slice::iter::Iter<persia_engine::score::FieldParams>, <persia_engine::score::TermScorer>::with_idf<persia_engine::stats::SearchStatistics>::{closure#1}> as core::iter::traits::iterator::Iterator>::fold::<(), core::iter::traits::iterator::Iterator::for_each::call<[f64; 256], <alloc::vec::Vec<[f64; 256]>>::extend_trusted<core::iter::adapters::map::Map<core::slice::iter::Iter<persia_engine::score::FieldParams>, <persia_engine::score::TermScorer>::with_idf<persia_engine::stats::SearchStatistics>::{closure#1}>>::{closure#0}>::{closure#0}>
+     0.31%  [.] <alloc::vec::into_iter::IntoIter<persia_engine::search::top_k::Hit> as core::iter::traits::iterator::Iterator>::fold::<(), core::iter::adapters::map::map_fold<persia_engine::search::top_k::Hit, persia_engine::db::search::Ranked, (), <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#4}, core::iter::traits::iterator::Iterator::for_each::call<persia_engine::db::search::Ranked, <alloc::vec::Vec<persia_engine::db::search::Ranked>>::extend_trusted<core::iter::adapters::map::Map<alloc::vec::into_iter::IntoIter<persia_engine::search::top_k::Hit>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#4}>>::{closure#0}>::{closure#0}>::{closure#0}>
+     0.28%  [.] <persia_engine::segment::read::stream::Cursor>::load
+     0.27%  [k] 0xffffffff83e8b298
+     0.26%  [.] _int_free_merge_chunk
+#
+# (Cannot load tips.txt file, please install perf!)
+#

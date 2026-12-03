@@ -1,0 +1,32 @@
+2026-12-03T16:49:11-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.00 1.42 1.24 | Tctl: +78.5°C  Tccd1: +69.0°C   | before perf persia-base-term-00114-r1-p50000
+perf persia-base-term-00114-r1-p50000 exit 0 2026-12-03T16:49:19-03:00
+2026-12-03T16:49:19-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.00 1.41 1.24 | Tctl: +79.6°C  Tccd1: +72.8°C   | after perf persia-base-term-00114-r1-p50000
+persia-base-term-00114-r1-p50000,119K,49617752634,50000,0.1396,6.659,6.978,0.95,1039795,5364,42,193.8,41.9,7.0,12.9,44.9,5736,12.5,1.5,16.7,10.6
+2026-12-03T16:49:19-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.00 1.41 1.24 | Tctl: +79.8°C  Tccd1: +70.2°C   | before perf persia-base-term-00114-r2-p50000
+perf persia-base-term-00114-r2-p50000 exit 0 2026-12-03T16:49:26-03:00
+2026-12-03T16:49:26-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.62 1.53 1.28 | Tctl: +81.4°C  Tccd1: +71.5°C   | after perf persia-base-term-00114-r2-p50000
+persia-base-term-00114-r2-p50000,116K,48049945349,50000,0.1365,6.516,6.827,0.95,1006923,5364,42,187.7,40.5,7.1,11.9,43.6,5564,12.0,1.4,16.3,11.0
+2026-12-03T16:49:27-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.62 1.53 1.28 | Tctl: +81.5°C  Tccd1: +68.2°C   | before callgraph persia-base-term-00114-cg-r1
+callgraph persia-base-term-00114-cg-r1 exit 0 2026-12-03T16:49:27-03:00
+2026-12-03T16:49:27-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.62 1.53 1.28 | Tctl: +81.2°C  Tccd1: +72.0°C   | after callgraph persia-base-term-00114-cg-r1
+callgraph persia-base-term-00114-cg-r1 reports done 2026-12-03T16:49:36-03:00
+2026-12-03T16:49:36-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.57 1.52 1.28 | Tctl: +79.4°C  Tccd1: +69.5°C   | before callgraph persia-base-term-00114-cg-r2
+callgraph persia-base-term-00114-cg-r2 exit 0 2026-12-03T16:49:36-03:00
+2026-12-03T16:49:36-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.52 1.51 1.27 | Tctl: +79.5°C  Tccd1: +70.2°C   | after callgraph persia-base-term-00114-cg-r2
+callgraph persia-base-term-00114-cg-r2 reports done 2026-12-03T16:49:37-03:00
+2026-12-03T16:50:13-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.52 1.52 1.28 | Tctl: +66.1°C  Tccd1: +63.5°C   | before callgraph persia-base-term-00114-cg-r1
+callgraph persia-base-term-00114-cg-r1 exit 0 2026-12-03T16:50:18-03:00
+2026-12-03T16:50:18-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.64 1.54 1.29 | Tctl: +76.0°C  Tccd1: +69.0°C   | after callgraph persia-base-term-00114-cg-r1
+callgraph persia-base-term-00114-cg-r1 reports done 2026-12-03T16:50:37-03:00
+2026-12-03T16:50:37-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.80 1.59 1.31 | Tctl: +77.5°C  Tccd1: +68.2°C   | before callgraph persia-base-term-00114-cg-r2
+callgraph persia-base-term-00114-cg-r2 exit 0 2026-12-03T16:50:42-03:00
+2026-12-03T16:50:42-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.73 1.58 1.31 | Tctl: +77.4°C  Tccd1: +69.2°C   | after callgraph persia-base-term-00114-cg-r2
+callgraph persia-base-term-00114-cg-r2 reports done 2026-12-03T16:50:57-03:00
+2026-12-03T16:53:04-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.67 1.57 1.34 | Tctl: +71.4°C  Tccd1: +69.0°C   | before callgraph persia-base-term-00114-fp-r1
+callgraph persia-base-term-00114-fp-r1 exit 0 2026-12-03T16:53:08-03:00
+2026-12-03T16:53:08-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.69 1.57 1.34 | Tctl: +81.0°C  Tccd1: +75.5°C   | after callgraph persia-base-term-00114-fp-r1
+callgraph persia-base-term-00114-fp-r1 reports done 2026-12-03T16:54:02-03:00
+2026-12-03T16:54:02-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.38 1.51 1.33 | Tctl: +81.2°C  Tccd1: +71.8°C   | before callgraph persia-base-term-00114-fp-r2
+callgraph persia-base-term-00114-fp-r2 exit 0 2026-12-03T16:54:06-03:00
+2026-12-03T16:54:06-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.51 1.53 1.34 | Tctl: +80.8°C  Tccd1: +72.5°C   | after callgraph persia-base-term-00114-fp-r2
+callgraph persia-base-term-00114-fp-r2 reports done 2026-12-03T16:55:00-03:00

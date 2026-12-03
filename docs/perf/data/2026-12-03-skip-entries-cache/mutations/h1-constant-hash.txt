@@ -1,0 +1,4 @@
+test segment::read::cache::tests::the_key_hash_spreads_consecutive_blocks ... FAILED
+---- segment::read::cache::tests::the_key_hash_spreads_consecutive_blocks stdout ----
+thread 'segment::read::cache::tests::the_key_hash_spreads_consecutive_blocks' (1814696) panicked at crates/persia-engine/src/segment/read/cache.rs:606:25:
+test result: FAILED. 15 passed; 1 failed; 0 ignored; 0 measured; 466 filtered out; finished in 0.01s

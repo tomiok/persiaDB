@@ -1,0 +1,40 @@
+    7.78 :   2df265:        movups  0x10(%rax), %xmm1 // postings.rs:682
+    5.44 :   2df269:        movaps  %xmm1, 0x1d0(%rsp)
+    3.81 :   2df2a9:        movq    %rax, 0xa0(%rsp) // result.rs:2178
+    3.13 :   2df413:        movq    %rbx, %rdi // postings.rs:1183
+    2.96 :   2df3d2:        movl    %eax, 0x74(%rsp)
+    2.92 :   2df44f:        movl    0x8c(%rsp), %edi // result.rs:2178
+    2.52 :   2df388:        movq    %rax, 0x120(%rsp)
+    2.33 :   2df30b:        movq    %rax, 0xd0(%rsp)
+    2.08 :   2df3ad:        movl    %eax, 0x8c(%rsp)
+    1.97 :   2df431:        movq    %rbx, %rdi // postings.rs:1184
+    1.95 :   2df3f4:        movq    %rbx, %rdi // postings.rs:1184
+    1.93 :   2df33e:        movq    %rax, 0x80(%rsp)
+    1.88 :   2df363:        movl    %eax, 0x98(%rsp)
+    1.81 :   2df2e8:        movq    %rax, 0x128(%rsp) // result.rs:2178
+    1.52 :   2dfdca:        movq    0xd0(%rsp), %rdx // mod.rs:1963
+    1.25 :   2dfd7a:        movq    0x2e0(%r15), %r12 // mod.rs:1029
+    1.21 :   2df271:        movaps  %xmm0, 0x1c0(%rsp)
+    1.19 :   2df678:        jne     0x2df908 <<persia_engine::segment::read::postings::Postings>::load_entries+0x858> // macros.rs:327
+    1.18 :   2e0900:        popq    %r12 // postings.rs:611
+    1.18 :   2dfe34:        movl    0x74(%rsp), %r13d
+    1.08 :   2dfb37:        testq   %rcx, %rcx // mod.rs:434
+    1.06 :   2df13a:        incq    %rbx // mod.rs:1038
+    1.01 :   2df702:        ja      0x2df8d4 <<persia_engine::segment::read::postings::Postings>::load_entries+0x824> // postings.rs:756
+    0.94 :   2dfe2b:        movq    %rbx, 0x8(%rax,%rcx)
+    0.94 :   2df670:        cmpl    $0x0, 0xf8(%rsp,%rdx) // pairs.rs:13
+    0.79 :   2df70b:        jb      0x2df8d4 <<persia_engine::segment::read::postings::Postings>::load_entries+0x824>
+    0.75 :   2df5f8:        movl    %r12d, 0x110(%rsp)
+    0.72 :   2dfddc:        movq    %r11, 0x18(%rax,%rcx)
+    0.66 :   2dfc3e:        incq    %rcx // uint_macros.rs:2496
+    0.65 :   2df2d3:        callq   *%r12 // postings.rs:1179
+    0.63 :   2df5c3:        movb    %r10b, 0xfc(%rsp) // postings.rs:683
+    0.56 :   2dfdd7:        movq    %r8, 0x10(%rax,%rcx)
+    0.52 :   2df651:        movl    $0x4, %ecx // take_while.rs:81
+    0.50 :   2dfd37:        je      0x2e000e <<persia_engine::segment::read::postings::Postings>::load_entries+0xf5e>
+    0.49 :   2dfcec:        movl    0x10(%rsp), %eax
+    0.49 :   2dfc58:        ja      0x2e0432 <<persia_engine::segment::read::postings::Postings>::load_entries+0x1382>
+    0.48 :   2e0904:        popq    %r14
+    0.48 :   2df7a6:        jae     0x2df8a0 <<persia_engine::segment::read::postings::Postings>::load_entries+0x7f0>
+    0.47 :   2df250:        cmpb    $-0x1, %sil
+    0.47 :   2df0b9:        pushq   %rbx

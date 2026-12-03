@@ -2,6 +2,7 @@
 //! [`BlockCache`] (ROADMAP 5.3.11), or a range at a time through a [`Cursor`] that keeps the last block it read, so
 //! sequential reads (postings blocks, skip entries, runs that span blocks) look each block up once.
 
+use core::ops::Range;
 use std::any::Any;
 use std::sync::Arc;
 
@@ -277,6 +278,9 @@ fn short(stream: &Stream<'_>, position: u64) -> ReadError {
     )
 }
 
+/// A decoded block of a stream and a range of its bytes ([`Cursor::shared_run`]).
+pub(super) type SharedRun = (Arc<Vec<u8>>, Range<usize>);
+
 /// Reads ranges of one stream, keeping the last block it read.
 #[derive(Debug, Clone)]
 pub(super) struct Cursor<'s> {
@@ -351,6 +355,42 @@ impl<'s> Cursor<'s> {
             pos = to_pos;
         }
         Ok(())
+    }
+
+    /// The decoded block that holds stream position `start`, kept as [`Self::read`] keeps it, and the range of it
+    /// that holds the most of `count` records of `len` bytes from `start` that lie whole in it (ROADMAP 15.2.38: a
+    /// run of `Skip` entries read with one look at their block). `None` when not even one does, `start` included
+    /// past the stream: the caller reads that record alone.
+    pub(super) fn shared_run(
+        &mut self,
+        start: u64,
+        len: u64,
+        count: usize,
+    ) -> Result<Option<SharedRun>, ReadError> {
+        let block_size = self.stream.block_size();
+        let index = start.checked_div(block_size).unwrap_or(0);
+        let block_start = index.saturating_mul(block_size);
+        let block_end = block_start
+            .saturating_add(block_size)
+            .min(self.stream.len());
+        let room = block_end
+            .saturating_sub(start)
+            .checked_div(len)
+            .unwrap_or(0);
+        let n = room.min(u64::try_from(count).unwrap_or(u64::MAX));
+        if n == 0 {
+            return Ok(None);
+        }
+        self.load(u32::try_from(index).unwrap_or(u32::MAX))?;
+        let Some((_, block)) = &self.block else {
+            return Ok(None);
+        };
+        let from = usize::try_from(start.saturating_sub(block_start)).unwrap_or(usize::MAX);
+        let to = usize::try_from(n.saturating_mul(len))
+            .ok()
+            .and_then(|l| from.checked_add(l))
+            .filter(|&to| to <= block.len());
+        Ok(to.map(|to| (Arc::clone(block), from..to)))
     }
 
     /// A [`Reader`] over stream bytes `start..end`, whose offsets are stream positions.

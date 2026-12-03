@@ -13,7 +13,7 @@ use roaring::RoaringBitmap;
 use super::super::pairs::{BLOCK_PAIRS, BlockPair};
 use super::error::{ReadError, SegmentCorruption};
 use super::stream::{Cursor, Stream};
-use super::terms::{Lists, TermInfo, skip_entry_len};
+use super::terms::{Lists, SKIP_PAIRS_LEN, TermInfo, skip_entry_len};
 use crate::search::counters::{Counter, bump};
 use crate::view::BlockRest;
 
@@ -587,27 +587,100 @@ impl<'s> Postings<'s> {
     }
 
     /// Reads and validates the skip entries through entry `k`, keeping each one's walk data and its pairs.
+    ///
+    /// A run of entries at a time where it can (ROADMAP 15.2.38, [`Self::load_run`]), one entry at a time otherwise.
+    /// Either way an entry is validated by [`Self::check_entry`], in order, and an invalid entry fails only a read
+    /// that needs it: a run that meets one past `k` stops before it, and the read that reaches it fails as before.
     fn load_entries(&mut self, k: usize) -> Result<(), ReadError> {
         while self.entries.len() <= k {
-            let e = self.read_entry(self.entries.len())?;
-            // At most one entry per 128 docids, but a long list can still need more than the allocator has.
-            if self.entries.try_reserve(1).is_err()
-                || self.bounds.try_reserve(1).is_err()
-                || self.min_norms.try_reserve(1).is_err()
-            {
-                return Err(self.out_of_memory(Which::Skip));
+            if !self.load_run(k)? {
+                let e = self.read_entry(self.entries.len())?;
+                // At most one entry per 128 docids, but a long list can still need more than the allocator has.
+                if self.entries.try_reserve(1).is_err()
+                    || self.bounds.try_reserve(1).is_err()
+                    || self.min_norms.try_reserve(1).is_err()
+                {
+                    return Err(self.out_of_memory(Which::Skip));
+                }
+                self.push_entry(&e);
             }
-            let min_norm = e
-                .pairs
-                .iter()
-                .take_while(|p| p.tf != 0)
-                .last()
-                .map_or(0, |p| p.norm);
-            self.entries.push(e.entry);
-            self.bounds.push(e.pairs);
-            self.min_norms.push(min_norm);
         }
         Ok(())
+    }
+
+    /// Keeps a validated entry: its walk data, its pairs and its block's `min_norm` (its last used pair's norm).
+    fn push_entry(&mut self, e: &SkipEntry) {
+        let min_norm = e
+            .pairs
+            .iter()
+            .take_while(|p| p.tf != 0)
+            .last()
+            .map_or(0, |p| p.norm);
+        self.entries.push(e.entry);
+        self.bounds.push(e.pairs);
+        self.min_norms.push(min_norm);
+    }
+
+    /// Reads the entries from the next unread one as a run (ROADMAP 15.2.38): through entry `k` and up to
+    /// [`RUN_AHEAD`] past it, as many as lie whole in the decoded block of the `Skip` stream that holds the first, with
+    /// one look at that block and one reservation, each entry's fields taken from its fixed bytes and validated by
+    /// [`Self::check_entry`] as [`Self::read_entry`] validates them. A mostly skipped list reads every entry it
+    /// passes (the bounds are what skip its blocks), and one at a time that cost about 300 cycles per entry, most of
+    /// it the reader's calls and their results, not the checks (`docs/perf/2026-12-03-skip-entries-cache.md` §2).
+    ///
+    /// `Ok(false)` when it read nothing, and the next entry is read alone: the segment has 40-byte entries (written
+    /// before `skip_pairs`), the entry straddles two blocks or ends past the stream, or the reservation fails; each of
+    /// those reads the entry, or fails, exactly as before. A Skip block that does not read is that error, the one
+    /// [`Self::read_entry`] would return: a run loads its block only when the first entry lies whole in it, where the
+    /// entry alone would load the same block. An entry that fails its checks
+    /// is that error if it is at or before `k` (the read needs it, and [`Self::read_entry`] would fail the same
+    /// way), and otherwise ends the run before it: entries are only kept validated, in order.
+    fn load_run(&mut self, k: usize) -> Result<bool, ReadError> {
+        let first = self.entries.len();
+        let (Some(skip_off), true) = (self.info.skip, self.pairs) else {
+            return Ok(false);
+        };
+        let block_count = usize::try_from(self.block_count).unwrap_or(usize::MAX);
+        let wanted = block_count
+            .min(k.saturating_add(1).saturating_add(RUN_AHEAD))
+            .saturating_sub(first);
+        let Some(start) = u64::try_from(first)
+            .ok()
+            .and_then(|j| j.checked_mul(skip_entry_len(true)))
+            .and_then(|o| o.checked_add(skip_off))
+        else {
+            return Ok(false);
+        };
+        let Some(cursor) = self.lists.as_mut().and_then(|l| l.skip.as_mut()) else {
+            return Ok(false);
+        };
+        let Some((block, bytes)) = cursor.shared_run(start, skip_entry_len(true), wanted)? else {
+            return Ok(false);
+        };
+        let Some(run) = block.get(bytes) else {
+            return Ok(false);
+        };
+        let n = run.len() / SKIP_PAIRS_LEN;
+        if n == 0
+            || self.entries.try_reserve(n).is_err()
+            || self.bounds.try_reserve(n).is_err()
+            || self.min_norms.try_reserve(n).is_err()
+        {
+            return Ok(false);
+        }
+        let (entries, _) = run.as_chunks::<SKIP_PAIRS_LEN>();
+        let mut at = start;
+        for (i, bytes) in entries.iter().enumerate() {
+            let j = first.saturating_add(i);
+            bump(Counter::SkipEntriesRead);
+            let e = entry_of(bytes);
+            if let Err(err) = self.check_entry(j, at, &e) {
+                return if j <= k { Err(err) } else { Ok(true) };
+            }
+            self.push_entry(&e);
+            at = at.saturating_add(skip_entry_len(true));
+        }
+        Ok(true)
     }
 
     /// Skip entry `k`'s walk data, reading and validating the entries before it first.
@@ -681,7 +754,17 @@ impl<'s> Postings<'s> {
         let stream = cursor.stream;
         let mut r = cursor.reader(at, at.saturating_add(len))?;
         let read = parse_entry(&mut r, self.pairs).map_err(|e| stream.error(e))?;
-        self.check_pairs(&read, at)?;
+        self.check_entry(j, at, &read)?;
+        Ok(read)
+    }
+
+    /// The rules of skip entry `j`, read at stream position `at`, given the entries before it (SPEC §5.3.2): its
+    /// pairs, its offsets against the term's lists and the previous entry's, its last docid against the previous
+    /// one's and `doc_count`. The one validation of [`Self::read_entry`] and [`Self::load_run`].
+    #[inline]
+    fn check_entry(&self, j: usize, at: u64, read: &SkipEntry) -> Result<(), ReadError> {
+        let j_u32 = u32::try_from(j).unwrap_or(u32::MAX);
+        self.check_pairs(read, at)?;
         let e = &read.entry;
 
         let bad = |what| Err(self.corrupt(Which::Skip, at, what));
@@ -723,7 +806,7 @@ impl<'s> Postings<'s> {
         if u64::from(e.last_docid) < min_last || e.last_docid >= self.doc_count {
             return bad("a skip entry's last_docid");
         }
-        Ok(read)
+        Ok(())
     }
 
     /// The rules of an entry's bounding pairs (SPEC §5.3.2): at least one, the unused slots zero after the used
@@ -1168,6 +1251,47 @@ enum Which {
     Freqs,
     Skip,
     Positions,
+}
+
+/// Most entries past the one asked for that [`Postings::load_run`] reads in a run (ROADMAP 15.2.38): 32 entries,
+/// 4 096 documents, 1 536 bytes. Enough that a list walked to its end reads its entries in few runs; few enough that a
+/// walk that stops early validates little it does not use.
+const RUN_AHEAD: usize = 32;
+
+/// The fields of one 48-byte `Skip` entry (SPEC §5.3.2, the `skip_pairs` layout): what [`parse_entry`] reads from
+/// the same bytes, from fixed offsets of an array that cannot be short.
+#[inline]
+fn entry_of(b: &[u8; SKIP_PAIRS_LEN]) -> SkipEntry {
+    let u32_at = |at: usize| {
+        let mut v = [0_u8; 4];
+        if let Some(s) = b.get(at..at.saturating_add(4)) {
+            v.copy_from_slice(s);
+        }
+        u32::from_le_bytes(v)
+    };
+    let u64_at = |at: usize| {
+        let mut v = [0_u8; 8];
+        if let Some(s) = b.get(at..at.saturating_add(8)) {
+            v.copy_from_slice(s);
+        }
+        u64::from_le_bytes(v)
+    };
+    let mut pairs = [BlockPair::NONE; BLOCK_PAIRS];
+    for (slot, at) in pairs.iter_mut().zip([28_usize, 33, 38, 43]) {
+        *slot = BlockPair {
+            tf: u32_at(at),
+            norm: b.get(at.saturating_add(4)).copied().unwrap_or(0),
+        };
+    }
+    SkipEntry {
+        entry: Entry {
+            last_docid: u32_at(0),
+            postings_off: u64_at(4),
+            freqs_off: u64_at(12),
+            positions_off: u64_at(20),
+        },
+        pairs,
+    }
 }
 
 /// Reads one `Skip` entry's bytes (SPEC §5.3.2): the 48-byte layout with four pair slots when `with_pairs`, else

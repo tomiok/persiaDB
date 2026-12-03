@@ -1,0 +1,3 @@
+record,lookups_per_query,source
+persia-base-term-00114-r1,65.9098,transcribed: the record's JSON (counters_after_timed - counters_after_warmup) as read at 16:50, before the head's mislabeled record overwrote the JSON at 17:28
+persia-base-term-00114-r2,65.9212,transcribed: as above

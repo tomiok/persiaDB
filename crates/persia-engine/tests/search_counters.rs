@@ -2,7 +2,8 @@
 //! heap offers and threshold updates (`persia_engine::search::counters`, `test-hooks` only), on the 13-segment
 //! collection of `benches/search.rs`'s `search_fixed_cost` (the same generator and seed), and the ideal skip rate:
 //! the blocks whose bound is at most the view's final 10th score, the most block-max WAND could skip. The ignored
-//! test reads the same counters on the 200k MS MARCO index of `benches/compare` when `PERSIA_PROFILE_INDEX` names it.
+//! test reads the same counters on the 200k MS MARCO index of `benches/compare` when `PERSIA_PROFILE_INDEX` names it,
+//! and another what the term-level bound costs on its lists shorter than a block (ROADMAP 15.2.37).
 //! Every search runs on the calling thread: the counters are thread-local.
 
 #![cfg(feature = "test-hooks")]
@@ -22,13 +23,13 @@ use persia_engine::db::{
 };
 use persia_engine::document::{Document, Value};
 use persia_engine::merge::{MergeOptions, MergePolicy};
-use persia_engine::query::{DefaultFields, Query, QueryLimits, TermQuery};
+use persia_engine::query::{BoolQuery, DefaultFields, Query, QueryLimits, TermQuery};
 use persia_engine::schema::{FieldId, FieldKind, KeywordOptions, SchemaBuilder, TextOptions};
 use persia_engine::score::{FieldHit, TermScorer};
 use persia_engine::search::test_hooks::{self as counters, Counters};
-use persia_engine::search::{Projection, Pruning, SearchPlan, collect};
+use persia_engine::search::{Matcher, Projection, Pruning, SearchPlan, collect};
 use persia_engine::stats::StatisticsProvider;
-use persia_engine::view::SearchView;
+use persia_engine::view::{SearchView, SegmentView};
 use persia_engine::wal::Durability;
 use persia_storage::container::sim::SimFile;
 
@@ -550,5 +551,320 @@ fn counters_on_the_200k_index() {
                 agg.micros / n
             )
         );
+    }
+}
+
+/// What the term-level bound costs on lists shorter than a block (ROADMAP 15.2.37, the measurement only), on the
+/// 200k MS MARCO index of `benches/compare` (`PERSIA_PROFILE_INDEX`, `PERSIA_PROFILE_QUERIES` as for
+/// `counters_on_the_200k_index`). A list of fewer than 128 documents has no Skip entry: its one block is bounded by
+/// the `TermInfo`'s `max_tf` and `min_norm` (SPEC §5.3.1), taken from different documents, the loose pair, where a
+/// longer list's blocks carry their bounding pairs since 15.2.33. Per row, `term`, `and` (the query text, AND as the
+/// harness sends it) and `or` (the same words as a `bool` of `should` words, the shape a disjunction and the
+/// relaxation's dropped words take; the harness has no `or` row for persia, `benches/compare/EQUIVALENCE.md`), over
+/// the segment views in order as a search on the calling thread runs them:
+///
+/// - `loose`: the list's bound as the matcher has it, its term-level pair scored (`Matcher::max_score` of the word);
+///   `tight`: the best score any of its documents has, what its frontier's pairs bound to where the frontier fits
+///   (SPEC §5.3.2), so an ideal;
+/// - the threshold a view starts from, the 10th best score of the views before it together (the merged threshold of
+///   `db::exec::Thresholds`, which on the calling thread covers every earlier view), and the view's final one, the
+///   larger of that and its own 10th;
+/// - a short list is *reached* when the loose bounds let the view score it at the threshold the view starts from,
+///   and *skippable* when the tight ones would not: for `term`, the list's bound above the threshold; for `and`, the
+///   sum of the words' bounds (every word in the view, else nothing is scored); for `or`, the list essential in
+///   `MaxScore`'s sense, the bounds up to its own (in ascending order) summing above the threshold;
+/// - the documents scored per row by the search itself (`counters`), the scale of what a tighter bound could save.
+///
+/// One field per word is assumed, as the 200k schema has (`body`): a word of several fields would split into one
+/// list per field here (`leaf_terms`), each scored alone. On the `term` row the loose bound is checked against the
+/// matcher's own `max_score`.
+///
+/// Counts only: deterministic, so two runs print the same lines.
+#[test]
+#[ignore = "ROADMAP 15.2.37: needs PERSIA_PROFILE_INDEX and PERSIA_PROFILE_QUERIES, the 200k MS MARCO index and query file of benches/compare"]
+fn short_lists_on_the_200k_index() {
+    let Ok(index) = std::env::var("PERSIA_PROFILE_INDEX") else {
+        eprintln!("PERSIA_PROFILE_INDEX unset: nothing to read");
+        return;
+    };
+    let Ok(queries) = std::env::var("PERSIA_PROFILE_QUERIES") else {
+        eprintln!("PERSIA_PROFILE_QUERIES unset: nothing to read");
+        return;
+    };
+    let db = ReadOnlyDatabase::open(&index, &AnalyzerRegistry::builtin()).unwrap();
+    let snapshot = db.snapshot();
+    let coll = snapshot.collection("docs").unwrap();
+    let schema = coll.schema();
+    let memtable = coll.memtable();
+    let views = coll.views(&memtable).unwrap();
+    let stats = coll.search_statistics(&memtable);
+    let exec = Execution::default().threads(Threads::Current);
+    let fields = DefaultFields::all(schema);
+    let text = std::fs::read_to_string(&queries).unwrap();
+    println!(
+        "index {index}: {} segments, {} documents",
+        coll.segments().len(),
+        stats.doc_count()
+    );
+    println!("{SHORT_HEADER}");
+    for kind in ["term", "and", "or"] {
+        let mut row = ShortRow::default();
+        for line in text.lines() {
+            let v: serde_json::Value = serde_json::from_str(line).unwrap();
+            if v["kind"] != kind {
+                continue;
+            }
+            let words: Vec<&str> = v["words"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|w| w.as_str())
+                .collect();
+            let compiled =
+                coll.compiler()
+                    .compile(&words.join(" "), &fields, &QueryLimits::default());
+            let mut terms = Vec::new();
+            leaf_terms(compiled.query(), &mut terms);
+            let query = if kind == "or" {
+                Query::Bool(BoolQuery {
+                    should: terms
+                        .iter()
+                        .map(|(field, term)| {
+                            Query::Term(TermQuery {
+                                field: *field,
+                                term: String::from_utf8_lossy(term).into_owned(),
+                            })
+                        })
+                        .collect(),
+                    ..BoolQuery::default()
+                })
+            } else {
+                compiled.query().clone()
+            };
+            let plan = SearchPlan::with_terms(&query, schema, &stats, &exec.terms(&views)).unwrap();
+            counters::reset();
+            views.search_with(&plan, &request(), &exec).unwrap();
+            row.docs_scored += counters::snapshot().docs_scored;
+            row.queries += 1;
+            let scorers: Vec<TermScorer> = terms
+                .iter()
+                .map(|(field, term)| {
+                    TermScorer::for_term(
+                        &TermQuery {
+                            field: *field,
+                            term: String::from_utf8_lossy(term).into_owned(),
+                        },
+                        schema,
+                        &stats,
+                    )
+                    .unwrap()
+                })
+                .collect();
+            let id = v["id"].as_str().unwrap_or("");
+            add_views(&mut row, (kind, id), coll, &plan, (&terms, &scorers));
+        }
+        row.print(kind);
+    }
+}
+
+/// The 10th best of `scores`, the merged threshold of the views they come from; `None` with fewer than 10.
+fn tenth(scores: &[f64]) -> Option<f64> {
+    let mut s = scores.to_vec();
+    s.sort_by(|a, b| b.total_cmp(a));
+    s.get(9).copied()
+}
+
+/// A word's list in `view`: its loose bound (the `TermInfo`'s pair scored), its tight one (its best document's score)
+/// and its `df`; `None` where the view lacks the word.
+fn list_bounds(
+    view: &SegmentView<'_>,
+    field: FieldId,
+    term: &[u8],
+    scorer: &TermScorer,
+) -> Option<(f64, f64, u64)> {
+    let mut postings = view.postings(field, term).unwrap()?;
+    let info = postings.term_info();
+    let bound = FieldHit {
+        tf: info.max_tf(),
+        norm: info.min_norm(),
+    };
+    let loose = scorer.score(&[Some(bound)]);
+    let mut norms = view.norms(field).unwrap();
+    let mut tight = 0.0_f64;
+    let mut df = 0_u64;
+    while let Some(d) = postings.next().unwrap() {
+        let hit = FieldHit {
+            tf: postings.freq().unwrap(),
+            norm: norms.get(d).unwrap(),
+        };
+        tight = tight.max(scorer.score(&[Some(hit)]));
+        df += 1;
+    }
+    assert!(
+        tight <= loose,
+        "a document above its list's bound: {tight} > {loose}"
+    );
+    Some((loose, tight, df))
+}
+
+const SHORT_HEADER: &str = "| row | queries | view lists | short lists | their docs | reached | reached docs | skippable at the start threshold | their docs | skippable at the view's final threshold | their docs | docs scored by the search | loose / tight, short lists: p50 · p90 · p99 · max | long lists: p50 · p90 · p99 · max |";
+
+#[derive(Default)]
+struct ShortRow {
+    queries: u64,
+    lists: u64,
+    short: u64,
+    short_docs: u64,
+    reached: u64,
+    reached_docs: u64,
+    at_start: u64,
+    at_start_docs: u64,
+    at_last: u64,
+    at_last_docs: u64,
+    docs_scored: u64,
+    short_ratios: Vec<f64>,
+    long_ratios: Vec<f64>,
+}
+
+impl ShortRow {
+    /// One view's lists of one query, at the threshold the view starts from and its final one.
+    fn add_view(
+        &mut self,
+        kind: &str,
+        lists: &[Option<(f64, f64, u64)>],
+        start: Option<f64>,
+        last: Option<f64>,
+    ) {
+        let present: Vec<(f64, f64, u64)> = lists.iter().flatten().copied().collect();
+        if kind == "and" && present.len() < lists.len() {
+            // A word missing from the view: the conjunction matches nothing there, no list is scored.
+            return;
+        }
+        for (i, &(loose, tight, df)) in present.iter().enumerate() {
+            self.lists += 1;
+            let ratio = if tight > 0.0 {
+                loose / tight
+            } else {
+                f64::INFINITY
+            };
+            if df >= 128 {
+                self.long_ratios.push(ratio);
+                continue;
+            }
+            self.short += 1;
+            self.short_docs += df;
+            self.short_ratios.push(ratio);
+            // The bound the view's search can prune list `i` by, with every short list's bound loose or tight.
+            let needed = |theta: Option<f64>, tight_short: bool| {
+                let Some(theta) = theta else {
+                    return true;
+                };
+                let bound =
+                    |&(l, t, d): &(f64, f64, u64)| if tight_short && d < 128 { t } else { l };
+                match kind {
+                    "term" => bound(&present[i]) > theta,
+                    "and" => present.iter().map(bound).sum::<f64>() > theta,
+                    _ => {
+                        // MaxScore: the clauses in ascending bound order; a clause is essential when the bounds
+                        // up to and including its own sum above the threshold.
+                        let mine = bound(&present[i]);
+                        let below: f64 = present
+                            .iter()
+                            .enumerate()
+                            .filter(|&(j, c)| {
+                                let b = bound(c);
+                                b.total_cmp(&mine).then(j.cmp(&i)).is_le()
+                            })
+                            .map(|(_, c)| bound(c))
+                            .sum();
+                        below > theta
+                    }
+                }
+            };
+            if !needed(start, false) {
+                continue;
+            }
+            self.reached += 1;
+            self.reached_docs += df;
+            if !needed(start, true) {
+                self.at_start += 1;
+                self.at_start_docs += df;
+            }
+            if !needed(last, true) {
+                self.at_last += 1;
+                self.at_last_docs += df;
+            }
+        }
+    }
+
+    fn print(&mut self, kind: &str) {
+        let q = |v: &mut Vec<f64>| -> String {
+            if v.is_empty() {
+                return "–".into();
+            }
+            v.sort_by(f64::total_cmp);
+            let at = |permille: usize| v[(v.len() - 1) * permille / 1000];
+            format!(
+                "{:.3} · {:.3} · {:.3} · {:.3}",
+                at(500),
+                at(900),
+                at(990),
+                v[v.len() - 1]
+            )
+        };
+        let short = q(&mut self.short_ratios);
+        let long = q(&mut self.long_ratios);
+        println!(
+            "| {kind} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {short} | {long} |",
+            self.queries,
+            self.lists,
+            self.short,
+            self.short_docs,
+            self.reached,
+            self.reached_docs,
+            self.at_start,
+            self.at_start_docs,
+            self.at_last,
+            self.at_last_docs,
+            self.docs_scored
+        );
+    }
+}
+
+/// One query's views in order, as a search on the calling thread runs them: each view's start and final thresholds
+/// and its words' lists, added to `row` (`short_lists_on_the_200k_index`).
+fn add_views(
+    row: &mut ShortRow,
+    (kind, id): (&str, &str),
+    coll: &CollectionSnapshot,
+    plan: &SearchPlan,
+    (terms, scorers): (&[(FieldId, Vec<u8>)], &[TermScorer]),
+) {
+    let mut earlier: Vec<f64> = Vec::new();
+    for view in coll.segment_views() {
+        let start = tenth(&earlier);
+        let mut matcher = plan.matcher_with(&view, Pruning::BlockMaxWand).unwrap();
+        let max_score = matcher.max_score();
+        let hits = collect(&mut matcher, 10).unwrap();
+        let own = hits.get(9).map(|h| h.score);
+        let last = match (start, own) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        };
+        earlier.extend(hits.iter().map(|h| h.score));
+        // Each word's list in this view: (loose, tight, df).
+        let lists: Vec<Option<(f64, f64, u64)>> = terms
+            .iter()
+            .zip(scorers)
+            .map(|((field, term), scorer)| list_bounds(&view, *field, term, scorer))
+            .collect();
+        // The loose bound is the matcher's own: a word's `max_score` is its list's pair scored.
+        if let ("term", [Some((loose, _, _))]) = (kind, lists.as_slice()) {
+            assert!(
+                (loose - max_score).abs() <= f64::EPSILON * max_score.max(1.0),
+                "{id}: loose {loose} against the matcher's max_score {max_score}"
+            );
+        }
+        row.add_view(kind, &lists, start, last);
     }
 }

@@ -1,0 +1,16 @@
+   22.24 result.rs:2178
+   14.43 postings.rs:682
+    4.92 mod.rs:1963
+    3.92 postings.rs:1184
+    3.13 postings.rs:1183
+    1.79 postings.rs:756
+    1.37 postings.rs:683
+    1.25 mod.rs:1029
+    1.19 macros.rs:327
+    1.18 postings.rs:611
+    1.08 mod.rs:434
+    1.06 mod.rs:1038
+    0.94 pairs.rs:13
+    0.66 uint_macros.rs:2496
+    0.65 postings.rs:1179
+    0.52 take_while.rs:81

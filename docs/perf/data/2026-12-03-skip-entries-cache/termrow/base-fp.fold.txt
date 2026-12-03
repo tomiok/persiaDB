@@ -1,0 +1,1 @@
+samples 24830; under get_item 11.54%; under compact (the retain) 2.69%, of it hashing 1.72%; hashing for lookups outside compact 1.18%

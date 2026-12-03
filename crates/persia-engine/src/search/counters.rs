@@ -17,7 +17,9 @@ pub struct Counters {
     pub blocks_decoded: u64,
     /// Postings blocks whose frequencies were decoded (`Postings::load_freqs`): at most one per decoded block.
     pub freq_blocks_decoded: u64,
-    /// Skip entries read from the segment (each once per postings cursor).
+    /// Skip entries read from the segment and validated, a run's read-ahead included (ROADMAP 15.2.38): once per
+    /// postings cursor, but for an entry a run meets invalid past the one asked for, which counts again when a read
+    /// reaches it.
     pub skip_entries_read: u64,
     /// Block bounds a word took (`Matcher::block_bound` of a word: one `shallow_advance` per field).
     pub bounds_taken: u64,

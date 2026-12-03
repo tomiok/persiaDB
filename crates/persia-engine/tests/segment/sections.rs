@@ -4801,3 +4801,247 @@ fn a_combined_word_and_an_explanation_fail_above_the_pairs() {
     let err = plan.explain(&view, BAD).unwrap_err();
     assert!(at_bad(&err), "{err:?}");
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Skip entries read as runs (ROADMAP 15.2.38).
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Documents of `long_lists`: every one tagged `all` and titled with `alpha`, so both lists' docids are `0..LONG`
+/// and block `b` ends at `128 · (b + 1) − 1`; 80 full blocks and a tail, 81 Skip entries.
+const LONG: u32 = 128 * 80 + 7;
+
+/// `LONG` documents, each tagged `all` (a keyword list: no Positions, every norm 0, one pair per block) and titled
+/// with 1 to 5 `alpha`s and 0 to 6 `x`s (a text list with Positions, and blocks of several frequencies and norms,
+/// so of several bounding pairs), written with 1 000-byte blocks: the Skip stream's blocks hold 20 or 21 of the
+/// 48-byte entries, and some entries straddle two blocks, so runs end at a block's end and an entry is read alone.
+fn long_lists() -> (CollectionSchema, Vec<u8>) {
+    let schema = schema();
+    let (tag, title) = (id(&schema, "tag"), id(&schema, "title"));
+    let docs: Vec<Document> = (0..LONG)
+        .map(|i| {
+            let words = format!(
+                "{}{}",
+                "alpha ".repeat(i as usize % 5 + 1),
+                "x ".repeat(i as usize % 7)
+            );
+            Document::new(format!("l{i:05}"))
+                .with(tag, Value::String("all".into()))
+                .with(title, Value::String(words))
+        })
+        .collect();
+    let options = WriteOptions {
+        block_size: 1_000,
+        ..WriteOptions::default()
+    };
+    (schema.clone(), build(&schema, &docs, options))
+}
+
+/// A rule of SPEC §5.3.2 broken in one entry: its name, what the error says, and the edit of the Skip stream given
+/// the entry's position and the previous entry's.
+type Rule = (&'static str, &'static str, fn(&mut [u8], usize, usize));
+
+/// Breaks each rule in entry `j` of `term`'s 81-entry list in field `field` alone, for each `j` of `at_j`, and checks
+/// that the reads needing only earlier entries succeed and the reads reaching entry `j` fail with its error at its
+/// position, fresh or mid-walk. `shallow_advance` to block `b` needs entries `0..=b`; `advance` to block `b` also
+/// needs entry `b + 1`, whose offsets end block `b`. Returns the cases checked.
+fn check_runs(field: &str, term: &'static str, rules: &[Rule], at_j: &[usize]) -> usize {
+    let (schema, bytes) = long_lists();
+    let fid = id(&schema, field).get();
+    let block_last = |b: u32| 128 * (b + 1) - 1;
+    let entries = 81_usize;
+    let seg = Seg::parse(&bytes);
+    let clean = open(&schema, &bytes).unwrap();
+    let mut terms = clean.terms(id(&schema, field)).unwrap();
+    let info = terms.get(term.as_bytes()).unwrap().unwrap();
+    assert_eq!(info.df(), LONG);
+    assert_eq!(
+        skip_at(&seg, fid, term, entries, 0) - skip_at(&seg, fid, term, 0, 0),
+        entries * sk::LEN
+    );
+    let mut checked = 0;
+    for &(name, what, edit) in rules {
+        for &j in at_j {
+            let mut s = Seg::parse(&bytes);
+            let e = skip_at(&s, fid, term, j, 0);
+            let p = skip_at(&s, fid, term, j.saturating_sub(1), 0);
+            s.edit_stream(SectionKind::Skip, fid, |b| edit(b, e, p));
+            let edited = s.to_bytes();
+            let segment = open(&schema, &edited).unwrap();
+            let mut terms = segment.terms(id(&schema, field)).unwrap();
+            let info = terms.get(term.as_bytes()).unwrap().unwrap();
+            let want = |r: Result<(), ReadError>, read: &str| match r {
+                Err(ReadError::Section {
+                    kind: SectionKind::Skip,
+                    field,
+                    position,
+                    reason: SegmentCorruption::Invalid { what: w },
+                }) if field == fid && position == e as u64 && w.contains(what) => {}
+                other => panic!(
+                    "{term} {name}, entry {j}, {read}: expected the entry's error at {e}, got {other:?}"
+                ),
+            };
+            let j32 = u32::try_from(j).unwrap();
+            // The first document at or after block j's start: entry j is the first a read of it needs.
+            let into_j = if j == 0 { 0 } else { block_last(j32 - 1) + 1 };
+
+            // shallow_advance: entries 0..j alone are fine, entry j is the error, from the start or mid-walk.
+            let mut walk = terms.postings(&info).unwrap();
+            if j >= 1 {
+                let before = walk.shallow_advance(block_last(j32 - 1)).unwrap();
+                assert_eq!(
+                    before.map(|b| b.last_docid),
+                    Some(block_last(j32 - 1)),
+                    "{term} {name}, entry {j}: a read before the entry"
+                );
+            }
+            want(
+                walk.shallow_advance(into_j).map(drop),
+                "shallow_advance mid-walk",
+            );
+            let mut fresh = terms.postings(&info).unwrap();
+            want(fresh.shallow_advance(into_j).map(drop), "shallow_advance");
+
+            // advance to block j − 1 needs entry j (its offsets end the block): fine up to block j − 2.
+            let mut docs = terms.postings(&info).unwrap();
+            if j >= 2 {
+                let target = block_last(j32 - 2);
+                assert_eq!(
+                    docs.advance(target).unwrap(),
+                    Some(target),
+                    "{term} {name}, entry {j}: advance before the entry"
+                );
+            }
+            let reach = if j == 0 { 0 } else { block_last(j32 - 1) };
+            want(docs.advance(reach).map(drop), "advance");
+            checked += 1;
+        }
+    }
+    checked
+}
+
+/// Runs start at entry 0 and read up to 32 past the one asked for, and Skip blocks end every 20–21 entries.
+const AT_J: [usize; 17] = [
+    1, 2, 19, 20, 21, 22, 31, 32, 33, 34, 41, 42, 63, 64, 65, 79, 80,
+];
+
+/// A skip entry that breaks a rule fails the read that needs it, with the error and position it always had, and
+/// no read before it (ROADMAP 15.2.38): `Postings` reads entries as runs past the one asked for, and a run that
+/// meets an invalid entry ahead of the read stops before it. Each rule of SPEC §5.3.2 the reader checks per entry,
+/// broken in entry `j` alone of the keyword list `all`, for `j` at the start, inside and at the end of a run, before
+/// and after a Skip block's end and on the last entry.
+#[test]
+fn a_skip_entry_fails_only_the_reads_that_reach_it() {
+    let rules: [Rule; 9] = [
+        (
+            "last_docid below the previous one's + 128",
+            "a skip entry's last_docid",
+            |b, e, p| {
+                put_u32(b, e + sk::LAST, le_u32(b, p + sk::LAST) + 1);
+            },
+        ),
+        (
+            "postings_off not above the previous one's",
+            "do not increase",
+            |b, e, p| {
+                put_u64(b, e + sk::POSTINGS, le_u64(b, p + sk::POSTINGS));
+            },
+        ),
+        (
+            "freqs_off not above the previous one's",
+            "do not increase",
+            |b, e, p| {
+                put_u64(b, e + sk::FREQS, le_u64(b, p + sk::FREQS));
+            },
+        ),
+        (
+            "postings_off past the term's lists",
+            "past the term's lists",
+            |b, e, _| {
+                put_u64(b, e + sk::POSTINGS, u64::MAX / 2);
+            },
+        ),
+        (
+            "a positions_off without Positions",
+            "positions_off without Positions",
+            |b, e, _| {
+                put_u64(b, e + sk::POSITIONS, 1);
+            },
+        ),
+        ("no bounding pair", "without a bounding pair", |b, e, _| {
+            put_u32(b, e + sk::pair(0), 0);
+        }),
+        (
+            "a used slot after an unused one",
+            "after an unused one",
+            |b, e, _| {
+                put_u32(b, e + sk::pair(2), 1);
+            },
+        ),
+        (
+            "a pair's tf above the term's max_tf",
+            "outside the term's",
+            |b, e, _| {
+                put_u32(b, e + sk::pair(0), 9);
+            },
+        ),
+        (
+            "a norm in a keyword field",
+            "a min_norm in a keyword field",
+            |b, e, _| {
+                b[e + sk::pair(0) + 4] = 1;
+            },
+        ),
+    ];
+    assert_eq!(
+        check_runs("tag", "all", &rules, &AT_J),
+        rules.len() * AT_J.len()
+    );
+}
+
+/// The same for the rules a keyword list cannot break (ROADMAP 15.2.38's review): on the text list `alpha`, with
+/// Positions and blocks of several bounding pairs, the positions offsets out of order or past the term's lists and
+/// two pairs whose norms do not decrease, at the same places; and the first entry's offsets against the term's
+/// record, at entry 0, which every read of the list needs.
+#[test]
+fn a_skip_entry_of_a_text_list_fails_only_the_reads_that_reach_it() {
+    let rules: [Rule; 3] = [
+        (
+            "positions_off not above the previous one's",
+            "do not increase",
+            |b, e, p| {
+                put_u64(b, e + sk::POSITIONS, le_u64(b, p + sk::POSITIONS));
+            },
+        ),
+        (
+            "positions_off past the term's lists",
+            "past the term's lists",
+            |b, e, _| {
+                put_u64(b, e + sk::POSITIONS, u64::MAX / 2);
+            },
+        ),
+        (
+            "a second pair whose norm is not below the first's",
+            "out of order",
+            |b, e, _| {
+                // The block's largest tf is at least 2 (every block holds tfs 1 to 5): a second pair one below it with
+                // the first pair's norm covers less in tf but not in norm.
+                let (tf, norm) = (le_u32(b, e + sk::pair(0)), b[e + sk::pair(0) + 4]);
+                assert!(tf >= 2, "a block whose largest tf is {tf}");
+                put_u32(b, e + sk::pair(1), tf - 1);
+                b[e + sk::pair(1) + 4] = norm;
+            },
+        ),
+    ];
+    assert_eq!(
+        check_runs("title", "alpha", &rules, &AT_J),
+        rules.len() * AT_J.len()
+    );
+    let first: [Rule; 1] = [(
+        "the first entry's postings_off other than the term's",
+        "first skip entry's offsets",
+        |b, e, _| {
+            put_u64(b, e + sk::POSTINGS, le_u64(b, e + sk::POSTINGS) + 1);
+        },
+    )];
+    assert_eq!(check_runs("title", "alpha", &first, &[0]), 1);
+}
