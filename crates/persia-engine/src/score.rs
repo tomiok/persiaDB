@@ -415,14 +415,16 @@ impl TermScorer {
     /// still written).
     #[inline]
     pub fn score_run(&self, tfs: &[u32], norms: &[u8], bound: f64, out: &mut [f64]) -> bool {
-        let mut largest = 0.0_f64;
+        // One flag OR-ed per document, not a running maximum: a maximum chains every document's `max` on the one
+        // before (a floating-point latency per document), the flag does not.
+        let mut over = false;
         for ((score, &tf), &norm) in out.iter_mut().zip(tfs).zip(norms) {
             // Frequencies are at least 1 here (`score_one` with `tf > 0`).
             let weighted = self.product(0, tf, norm);
-            largest = largest.max(weighted);
+            over |= weighted > bound;
             *score = self.score_tf(weighted);
         }
-        largest <= bound
+        !over
     }
 
     /// The score of a document whose `tf~` is `tf`.
