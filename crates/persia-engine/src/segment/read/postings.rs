@@ -58,7 +58,7 @@ impl Tombstones {
 
 /// Block-level score bounds of a postings block (SPEC §5.3.2), for block-max WAND (SPEC §7.3): its bounding pairs,
 /// which together cover every document of the block, ordered by `tf` strictly decreasing and `norm` strictly
-/// increasing. The largest of their scores bounds every score in the block exactly, under any statistics (SPEC §7.2).
+/// decreasing too. The largest of their scores bounds every score in the block exactly, under any statistics (SPEC §7.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BlockMax {
     /// The block's last docid: the bounds hold for documents up to it.

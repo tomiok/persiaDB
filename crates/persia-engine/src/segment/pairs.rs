@@ -69,8 +69,8 @@ impl Normalization {
 /// decision 3): the frontier, the documents' pairs no other covers, in `tf` descending order; when longer than
 /// [`BLOCK_PAIRS`], its neighbours merged into that many groups, each stored as the pair covering its group (its
 /// largest `tf`, its smallest `norm`), the groups chosen so that the bound under `normalization` is tightest (the
-/// smallest line value of the groups' pairs as large as possible, by a max-min dynamic programme; ties to the
-/// earliest cuts). Every document is covered by some pair, the pairs have `tf` strictly decreasing and `norm`
+/// smallest line value of the groups' pairs as large as possible, by a max-min dynamic programme; ties broken by
+/// the earliest start of each group, walking back from the last group). Every document is covered by some pair, the pairs have `tf` strictly decreasing and `norm`
 /// strictly decreasing too (no pair covers another), the first has the block's largest `tf` and the last its smallest `norm`. `docs` is reordered.
 ///
 /// Deterministic in `docs` and `normalization` (IEEE arithmetic in a fixed order), so a merge and a flush of the same
@@ -247,6 +247,45 @@ mod tests {
             for p in &pairs {
                 prop_assert!(p.tf <= max_tf && p.norm >= min_norm);
             }
+        }
+
+        /// The DP's cut is the best one (ADR-0071 decision 3): on frontiers of 5 to 9 pairs (a staircase: `tf` and
+        /// `norm` both strictly decreasing, so every document is on the frontier), the smallest line value of the
+        /// stored pairs equals, bit for bit, the largest such value over every cut into four groups, by brute force.
+        #[test]
+        fn the_merge_is_the_tightest_cut_into_four_groups(
+            tfs in prop::collection::btree_set(1_u32..200, 5..=9),
+            norms in prop::collection::btree_set(any::<u8>(), 9),
+            b in 0.0_f64..=1.0,
+            avglen in 1.0_f64..1000.0,
+        ) {
+            let m = tfs.len();
+            // Pair the largest `tf` with the largest norm, and so on down: a frontier of `m` pairs, `tf` descending.
+            let frontier: Vec<BlockPair> = tfs
+                .iter()
+                .rev()
+                .zip(norms.iter().rev())
+                .map(|(&tf, &norm)| BlockPair { tf, norm })
+                .collect();
+            prop_assume!(frontier.len() == m);
+            let normalization = Normalization { b, avglen };
+            let mut docs = frontier.clone();
+            let stored = bounding_pairs(&mut docs, normalization);
+            let value = |pairs: &[BlockPair]| {
+                pairs.iter().map(|&p| normalization.line(p)).fold(f64::INFINITY, f64::min)
+            };
+            let got = value(&stored);
+            let group = |i: usize, j: usize| BlockPair { tf: frontier[i].tf, norm: frontier[j - 1].norm };
+            let mut best = f64::NEG_INFINITY;
+            for c1 in 1..m {
+                for c2 in c1 + 1..m {
+                    for c3 in c2 + 1..m {
+                        let v = value(&[group(0, c1), group(c1, c2), group(c2, c3), group(c3, m)]);
+                        best = best.max(v);
+                    }
+                }
+            }
+            prop_assert_eq!(got.to_bits(), best.to_bits(), "stored {:?}", stored);
         }
 
         #[test]

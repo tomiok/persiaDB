@@ -839,8 +839,9 @@ apply the length guard of §6.3.1, and the guard's limit is the analyzer's). In 
 ```
 `max_tf` and `min_norm` bound the term's score before its list is read (MaxScore and block-max WAND, §7.3), without
 scanning its Skip entries; they are the largest `max_tf` and the smallest `min_norm` of those entries when it has
-them (§5.3.2). The record keeps this one loose pair (ROADMAP 15.2.33 changed the block entries, not it: the whole-list
-bound only orders clauses and bounds lists shorter than a block).
+them (§5.3.2). The record keeps this one loose pair (ROADMAP 15.2.33 changed the block entries, not it): it is the whole-list
+bound, the one `MaxScore` prunes by, a phrase's bound and the bound of a list shorter than a block, and tightening
+it is ROADMAP 15.2.37.
 A `text` field's terms are the token texts of its analyzer (§6.3); a `keyword` field's are its values, as they are.
 Lists MUST be written in term order, back to back: the `postings_off`, `freqs_off` and (with Positions)
 `positions_off` of record `i + 1` are where term `i`'s data ends in those streams, and the last term's ends at the
@@ -4098,7 +4099,7 @@ Embedded only, with the cargo feature `async`: `async_threads`, the threads of a
   `manifest`, `tombstones`, `wal`, `segment` and `database` (`persia-engine`), `blob-manifest`, `blob-pack` and
   `blob-lease` (`persia-blob`), `local` (`persia-storage`). A test of another crate that needs a family reads a
   byte-equal copy under its own `tests/fixtures/<family>/` (`persia-storage`'s container tests read `format/v1.0`,
-  `persia-cli`'s segment tests two files of `segment/v1.0`); a repo check (`cargo test -p xtask`) requires each copy
+  `persia-cli`'s segment tests four files of `segment/v1.0`); a repo check (`cargo test -p xtask`) requires each copy
   to equal the owner's file byte for byte, and no golden family at the repository root. `.gitattributes` marks every
   `tests/fixtures/` tree binary.
 - Golden files for every released format version live in `crates/persia-format/tests/fixtures/format/v<major>.<minor>/`

@@ -468,6 +468,7 @@ impl Pass<'_> {
                 }
                 _ => 0,
             };
+            let mut held = held;
             if let (Some(held_norms), Some(scores), Some(docs), Some(tfs)) = (
                 norms_run.get(..held),
                 run_scores.get_mut(..held),
@@ -476,27 +477,24 @@ impl Pass<'_> {
             ) && held > 0
             {
                 bump(Counter::NormRunsHeld);
-                if !scorer.score_run(tfs, held_norms, self.bound_tf, scores) {
-                    // Some document of the run is above the block's bound (SPEC §7.3): fail at the first, as the
-                    // per-document path would.
-                    let at = docs
-                        .iter()
-                        .zip(tfs)
-                        .zip(held_norms)
-                        .find(|&((_, &tf), &norm)| scorer.product(0, tf, norm) > self.bound_tf)
-                        .map_or(docs.first().copied().unwrap_or(self.last), |((&d, _), _)| d);
-                    return Err(above_pairs(field, at));
-                }
-                for (&d, &score) in docs.iter().zip(&*scores) {
-                    if self.consider(d, score) {
-                        break 'runs;
+                if scorer.score_run(tfs, held_norms, self.bound_tf, scores) {
+                    for (&d, &score) in docs.iter().zip(&*scores) {
+                        if self.consider(d, score) {
+                            break 'runs;
+                        }
                     }
+                } else {
+                    // A document of the run is above the block's bound (SPEC §7.3): the whole run goes down the
+                    // per-document path below, as for a norm below `min_norm`, so the search fails at that document
+                    // only if the pass reaches it (an offer before it may end the block, as `competitive` would).
+                    held = 0;
                 }
             }
-            // The rest of the run, past the held norms block (or the whole run, with a norm below `min_norm` in the
-            // prefix), a document at a time, in order, as `Matcher::score` reads them: a norms block is read (and held
-            // for the next run), and a norm below `min_norm` fails the search, at the same document and after the
-            // same offers as on the per-document path, which never reaches the documents past where the pass stops.
+            // The rest of the run, past the held norms block (or the whole run, with a norm below `min_norm` or an
+            // addend above the block's bound in the prefix), a document at a time, in order, as `Matcher::score` reads
+            // them: a norms block is read (and held for the next run), and a corrupt document fails the search, at the
+            // same document and after the same offers as on the per-document path, which never reaches the documents
+            // past where the pass stops.
             for (&d, &tf) in docs.iter().zip(tfs).skip(held) {
                 let norm = match norms.as_mut() {
                     Some(norms) => bounded_norm(norms, field, d, min_norm)?,

@@ -4608,3 +4608,196 @@ fn identity_reads_no_document_row() {
         "{err:?}"
     );
 }
+
+/// The block path stops where the per-document path stops for a document above its block's bounding pairs too
+/// (ROADMAP 15.2.33, 15.2.19's rule; the code review of the format change): a run holding such a document goes down the
+/// per-document path, so a search whose threshold reaches the block's bound before that document completes on both
+/// paths, and an exhaustive one fails at that document on both.
+///
+/// The block of `a_document_above_its_blocks_bounding_pairs_fails_the_search` (frontier `(4, 8), (1, 4)`), unedited
+/// pairs, and doc 3's norm byte lowered from 8 to 5: still at or above `min_norm` 4 (the norm check passes), but
+/// `(4, 5)` is covered by no pair. With `k = 1`, doc 1 (`(4, 8)`) scores the block's bound, which ends the block before
+/// doc 3.
+#[test]
+fn the_block_path_skips_what_the_per_document_path_skips_above_the_pairs() {
+    use std::sync::Arc;
+
+    use persia_analysis::AnalyzerRegistry;
+    use persia_engine::query::{Query, TermQuery};
+    use persia_engine::schema::{FieldKind, SchemaBuilder, TextOptions};
+    use persia_engine::search::{Pruning, SearchPlan};
+    use persia_engine::segment::{SegmentBuilder, SegmentMeta, SegmentWriter};
+    use persia_engine::stats::SegmentStatistics;
+    use persia_engine::view::SegmentView;
+
+    const N: u32 = 128;
+    const BAD: u32 = 3;
+    let schema = SchemaBuilder::new("c")
+        .field("title", FieldKind::Text(TextOptions::default()))
+        .build()
+        .unwrap();
+    let title = id(&schema, "title");
+    let mut b = SegmentBuilder::new(&schema, &AnalyzerRegistry::builtin()).unwrap();
+    for i in 0..N {
+        let text = if i == 0 {
+            "alpha beta gamma delta"
+        } else {
+            "alpha alpha alpha alpha beta gamma delta eps"
+        };
+        b.add(&Document::new(format!("d{i}")).with(title, Value::String(text.into())))
+            .unwrap();
+    }
+    let meta = SegmentMeta {
+        segment_id: 1,
+        created_at: 0,
+        merge_generation: 0,
+    };
+    let bytes = SegmentWriter::new(&b, meta).finish().unwrap();
+    let mut seg = Seg::parse(&bytes);
+    assert_eq!(skip_pairs(&seg, title.get(), "alpha", 0), [(4, 8), (1, 4)]);
+    seg.edit_stream(SectionKind::Norms, title.get(), |n| {
+        assert_eq!(n[BAD as usize], 8);
+        n[BAD as usize] = 5;
+    });
+    let segment = Arc::new(open(&schema, &seg.to_bytes()).unwrap());
+    assert!(segment.verify().is_err());
+    let schema = Arc::new(schema);
+    let stats = SegmentStatistics::new(&schema, &[Arc::clone(&segment)]);
+    let view = SegmentView::new(&segment, None);
+    let query = Query::Term(TermQuery {
+        field: title,
+        term: "alpha".into(),
+    });
+    let plan = SearchPlan::new(&query, &schema, &stats).unwrap();
+    // The block path (`top_k_with` collects block-wise) keeps doc 1 and never scores doc 3.
+    let hits = plan.top_k_with(&view, 1, Pruning::BlockMaxWand).unwrap();
+    assert_eq!(hits.iter().map(|h| h.docid).collect::<Vec<_>>(), [1]);
+    // The per-document path: the same hit and score, and doc 3 never reached.
+    let mut m = plan.matcher_with(&view, Pruning::BlockMaxWand).unwrap();
+    let mut best = None::<(u32, f64)>;
+    while let Some(d) = m.next().unwrap() {
+        assert_ne!(
+            d, BAD,
+            "doc 3 is skipped once the threshold reaches the bound"
+        );
+        let s = m.score().unwrap();
+        if best.is_none_or(|(_, b)| s > b) {
+            best = Some((d, s));
+            m.set_min_competitive(s);
+        }
+    }
+    assert_eq!(
+        best.map(|(d, s)| (d, s.to_bits())),
+        Some((1, hits[0].score.to_bits()))
+    );
+    // Exhaustive scoring reaches doc 3 and fails there, on either path.
+    let at_bad = |err: &ReadError| {
+        matches!(
+            err,
+            ReadError::Section { kind: SectionKind::Skip, position, reason: SegmentCorruption::Invalid { what }, .. }
+                if *position == u64::from(BAD)
+                    && *what == "a document above its postings block's bounding pairs"
+        )
+    };
+    let err = plan.top_k_with(&view, 1, Pruning::Exhaustive).unwrap_err();
+    assert!(at_bad(&err), "{err:?}");
+    let mut m = plan.matcher_with(&view, Pruning::Exhaustive).unwrap();
+    while let Some(d) = m.next().unwrap() {
+        if d == BAD {
+            let err = m.score().unwrap_err();
+            assert!(at_bad(&err), "{err:?}");
+            return;
+        }
+        m.score().unwrap();
+    }
+    panic!("the exhaustive walk never reached doc 3");
+}
+
+/// The pairs check on the multi-field path (`WordMatcher::field_hits`, which a `combined` word and an explanation
+/// read; ROADMAP 15.2.33): two `text` fields holding the same documents, the `title` block's first pair edited as in
+/// `a_document_above_its_blocks_bounding_pairs_fails_the_search`. A `combined` search over both fields fails at doc 1
+/// under every strategy, and so does explaining doc 1; doc 0, covered, explains.
+#[test]
+fn a_combined_word_and_an_explanation_fail_above_the_pairs() {
+    use std::sync::Arc;
+
+    use persia_analysis::AnalyzerRegistry;
+    use persia_engine::query::{CombinedQuery, Query, WeightedTerm};
+    use persia_engine::schema::{FieldKind, SchemaBuilder, TextOptions};
+    use persia_engine::search::{Pruning, SearchPlan};
+    use persia_engine::segment::{SegmentBuilder, SegmentMeta, SegmentWriter};
+    use persia_engine::stats::SegmentStatistics;
+    use persia_engine::view::SegmentView;
+
+    const N: u32 = 128;
+    const BAD: u32 = 1;
+    let schema = SchemaBuilder::new("c")
+        .field("title", FieldKind::Text(TextOptions::default()))
+        .field("body", FieldKind::Text(TextOptions::default()))
+        .build()
+        .unwrap();
+    let (title, body) = (id(&schema, "title"), id(&schema, "body"));
+    let mut b = SegmentBuilder::new(&schema, &AnalyzerRegistry::builtin()).unwrap();
+    for i in 0..N {
+        let text = if i == 0 {
+            "alpha beta gamma delta"
+        } else {
+            "alpha alpha alpha alpha beta gamma delta eps"
+        };
+        b.add(
+            &Document::new(format!("d{i}"))
+                .with(title, Value::String(text.into()))
+                .with(body, Value::String(text.into())),
+        )
+        .unwrap();
+    }
+    let meta = SegmentMeta {
+        segment_id: 1,
+        created_at: 0,
+        merge_generation: 0,
+    };
+    let bytes = SegmentWriter::new(&b, meta).finish().unwrap();
+    let mut seg = Seg::parse(&bytes);
+    assert_eq!(skip_pairs(&seg, title.get(), "alpha", 0), [(4, 8), (1, 4)]);
+    let at = skip_at(&seg, title.get(), "alpha", 0, sk::pair(0) + 4);
+    seg.edit_stream(SectionKind::Skip, title.get(), |b| b[at] = 9);
+    let segment = Arc::new(open(&schema, &seg.to_bytes()).unwrap());
+    let schema = Arc::new(schema);
+    let stats = SegmentStatistics::new(&schema, &[Arc::clone(&segment)]);
+    let view = SegmentView::new(&segment, None);
+    let query = Query::Combined(CombinedQuery {
+        fields: vec![
+            WeightedTerm {
+                field: title,
+                term: "alpha".into(),
+                weight: 1.0,
+            },
+            WeightedTerm {
+                field: body,
+                term: "alpha".into(),
+                weight: 1.0,
+            },
+        ],
+    });
+    let plan = SearchPlan::new(&query, &schema, &stats).unwrap();
+    let at_bad = |err: &ReadError| {
+        matches!(
+            err,
+            ReadError::Section { kind: SectionKind::Skip, field, position, reason: SegmentCorruption::Invalid { what } }
+                if *field == title.get()
+                    && *position == u64::from(BAD)
+                    && *what == "a document above its postings block's bounding pairs"
+        )
+    };
+    for pruning in [
+        Pruning::Exhaustive,
+        Pruning::MaxScore,
+        Pruning::BlockMaxWand,
+    ] {
+        let err = plan.top_k_with(&view, N as usize, pruning).unwrap_err();
+        assert!(at_bad(&err), "{pruning:?}: {err:?}");
+    }
+    assert!(plan.explain(&view, 0).unwrap().is_some());
+    let err = plan.explain(&view, BAD).unwrap_err();
+    assert!(at_bad(&err), "{err:?}");
+}

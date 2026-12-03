@@ -563,7 +563,7 @@ fn fixture_copies_equal_their_owners_file() {
             }
         }
     }
-    // persia-storage's six `format/v1.0` files and persia-cli's two `segment/v1.0` files: the check is not vacuous.
-    assert!(copies >= 8, "{copies} copies found");
+    // persia-storage's six `format/v1.0` files and persia-cli's four `segment/v1.0` files: the check is not vacuous.
+    assert!(copies >= 10, "{copies} copies found");
     assert!(differ.is_empty(), "{differ:#?}");
 }

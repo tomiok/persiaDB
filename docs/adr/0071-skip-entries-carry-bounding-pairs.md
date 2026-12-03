@@ -57,8 +57,8 @@ Two multi-pair forms were measured before deciding (`docs/perf/2026-12-02-skip-p
 
 1. **The entry stores up to four bounding pairs, no separate `max_tf` and `min_norm`.** A 48-byte entry:
    `last_docid u32`, the three `u64` offsets, then four `(tf u32, norm u8)` slots, the unused ones zero after the used
-   ones. The pairs MUST cover every document of the block, be ordered by `tf` strictly decreasing and `norm` strictly decreasing too
-   increasing, and be at least one; the first's `tf` is the block's largest frequency and the last's `norm` its
+   ones. The pairs MUST cover every document of the block, be ordered by `tf` strictly decreasing and `norm` strictly
+   decreasing too (the shorter field holds the word less often: no pair covers another), and be at least one; the first's `tf` is the block's largest frequency and the last's `norm` its
    smallest norm byte, so `max_tf` and `min_norm` are still there, as the first and last pair (the decoder's frequency
    check and the per-document norm check keep working on them). Four: the frontier scheme at K = 4 reaches 99.5 % of
    the ideal skips (4 626 of 4 647), K = 3 only 92 % (4 280), and five or six pairs would take a 64-byte entry for
@@ -76,7 +76,7 @@ Two multi-pair forms were measured before deciding (`docs/perf/2026-12-02-skip-p
    segment's own statistics (the field's `b`, the segment's own average field length as the writer computes it from
    the documents it writes) as low as possible: the group dominators' smallest line value `1/tf + r · len/tf` with
    `r = b / ((1 − b) · avglen)` (the value of the document whose score is largest is the smallest; `b = 1` compares
-   `len/tf` alone, `b = 0` compares `1/tf` alone), ties to the first cut in order. The DP is `O(m² · 4)` on at most
+   `len/tf` alone, `b = 0` compares `1/tf` alone), ties broken by the earliest start of each group, found walking back from the last group (deterministic; not the lexicographically first set of cuts). The DP is `O(m² · 4)` on at most
    128 points. The choice uses `f64` (the line values); IEEE arithmetic is deterministic for one sequence of
    operations, so a merge and a flush of the same documents write the same bytes (SPEC §5.5), which the merge tests
    check. A reader never depends on the choice: any covering set is valid.
@@ -91,8 +91,9 @@ Two multi-pair forms were measured before deciding (`docs/perf/2026-12-02-skip-p
    `tf · (w_f / denominator)` is above the largest of its block's pairs' products is corruption (a covering pair's
    product is at least the document's, so a valid block never fails), beside the frequency check at decode and the
    norm check at scoring, which stay on the first and last pair. `Segment::verify` checks the pairs' order, count,
-   consistency with the TermInfo record and that they cover every document of the block, and the strict test decoder
-   recomputes the writer's pairs.
+   consistency with the TermInfo record and that they cover every document of the block; the strict test decoder
+   checks every MUST of the layout against the block's documents (the frontier when it fits, a partition of it when
+   it does not) without pinning the writer's cuts, which the golden files pin.
 6. **The TermInfo record is unchanged.** Its `(max_tf, min_norm)` stays the whole-list bound (MaxScore's and the
    bound of a list shorter than a block), as SPEC §5.3.1 now says. ROADMAP 15.2.37 holds the follow-up.
 7. **Golden files.** The frozen `segment/v1.0/basic.pseg`, `multiblock.pseg` and the `database/v1.0` files written

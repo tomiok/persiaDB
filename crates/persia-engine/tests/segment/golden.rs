@@ -80,7 +80,7 @@ fn golden_multiblock_segment() {
     // As for basic.pseg: the frozen file (40-byte entries) reads as its documents; today's file reads as them too,
     // and today's writer produces the same content.
     let frozen = stored_fixture(&fixture_path().with_file_name("multiblock.pseg"), &bytes);
-    check_frozen(&schema, &docs, &frozen);
+    check_frozen(&schema, &docs, &frozen, &bytes);
     let path = fixture_path().with_file_name("multiblock-skip-pairs.pseg");
     let stored = stored_fixture(&path, &bytes);
     check_byte_stable(&schema, &docs, &bytes, &stored, &path);

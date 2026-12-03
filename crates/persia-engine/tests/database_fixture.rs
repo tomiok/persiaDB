@@ -207,7 +207,8 @@ fn check_blob_ref(stored: Vec<u8>) {
         panic!("note-2 is not replayed");
     };
     assert_eq!(memtable.document(late_id).unwrap(), late);
-    // Searches read the segment's `Skip` entries in either layout and the memtable's list.
+    // Searches read the segment and the memtable's list (no list here reaches 128 documents, so no `Skip` entry:
+    // the 40-byte layout is read by the frozen segment goldens, `tests/segment/golden.rs`).
     assert_eq!(search_ids(files, "title", "harbour"), ["photo-1"]);
     assert_eq!(search_ids(files, "title", "list"), ["note-1"]);
     assert_eq!(search_ids(files, "title", "commit"), ["note-2"]);

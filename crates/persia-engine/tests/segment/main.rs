@@ -528,9 +528,14 @@ fn stored_fixture(path: &PathBuf, bytes: &[u8]) -> Vec<u8> {
 
 /// The frozen file reads as its documents through the strict decoder (in the layout its flag says) and through the
 /// reader, and passes `verify`; it is not compared with today's writer, which writes the other `Skip` layout.
-fn check_frozen(schema: &CollectionSchema, docs: &[Document], stored: &[u8]) {
+/// A frozen file of the writer before ROADMAP 15.2.33 (40-byte Skip entries, no flag): it reads and verifies as its
+/// documents, and today's writer, `bytes`, writes the same segment but for the `Skip` entries and the flag: every other
+/// section's content and every other footer field are equal, and each entry keeps its last docid and offsets, its
+/// `max_tf` becoming the first pair's `tf` and its `min_norm` the last pair's `norm` (SPEC §5.3.2).
+fn check_frozen(schema: &CollectionSchema, docs: &[Document], stored: &[u8], bytes: &[u8]) {
     let f = decode::parse(stored);
     assert_eq!(f.incompat_flags, 0, "a frozen file has no incompat flag");
+    assert_same_content_but_skip(bytes, stored);
     check(schema, docs, stored);
     read::check_reads(schema, docs, stored);
     let segment = read::open(schema, stored).unwrap();
@@ -589,7 +594,7 @@ fn golden_segment() {
     // The frozen file of the writer before ROADMAP 15.2.33 (SPEC §15): read, never compared with today's writer.
     let frozen_path = fixture_path();
     let frozen = stored_fixture(&frozen_path, &bytes);
-    check_frozen(&schema, &docs, &frozen);
+    check_frozen(&schema, &docs, &frozen, &bytes);
     // Today's writer: the same documents, the `skip_pairs` layout, byte-stable.
     let path = fixture_path_skip_pairs();
     let stored = stored_fixture(&path, &bytes);
@@ -727,4 +732,122 @@ fn assert_same_content(a: &[u8], b: &[u8]) {
             );
         }
     }
+}
+
+/// `today`, a segment of today's writer (`skip_pairs`), is `frozen`, one written before ROADMAP 15.2.33, but for the
+/// flag and the `Skip` entries' layout (SPEC §5.3.2): the same footer fields, the same sections with the same content
+/// (decoded streams; raw ones byte for byte), and per Skip entry the same last docid and offsets, the old `max_tf`
+/// the first pair's `tf` and the old `min_norm` the last used pair's `norm`.
+fn assert_same_content_but_skip(today: &[u8], frozen: &[u8]) {
+    let (ft, ff) = (decode::parse(today), decode::parse(frozen));
+    assert_eq!(
+        (ft.incompat_flags, ff.incompat_flags),
+        (decode::INCOMPAT_SKIP_PAIRS, 0)
+    );
+    assert_eq!(
+        (
+            ft.format,
+            ft.segment_id,
+            ft.schema_hash,
+            ft.schema_encoding_version,
+            ft.field_count
+        ),
+        (
+            ff.format,
+            ff.segment_id,
+            ff.schema_hash,
+            ff.schema_encoding_version,
+            ff.field_count
+        )
+    );
+    assert_eq!(
+        (
+            ft.doc_count,
+            ft.merge_generation,
+            ft.created_at,
+            &ft.stats,
+            &ft.min_id,
+            &ft.max_id
+        ),
+        (
+            ff.doc_count,
+            ff.merge_generation,
+            ff.created_at,
+            &ff.stats,
+            &ff.min_id,
+            &ff.max_id
+        )
+    );
+    assert_eq!(
+        ft.sections.keys().collect::<Vec<_>>(),
+        ff.sections.keys().collect::<Vec<_>>()
+    );
+    let mut skip_sections = 0;
+    for ((kind, field), st) in &ft.sections {
+        let sf = &ff.sections[&(*kind, *field)];
+        if matches!(kind, 1 | 10) {
+            assert_eq!(st, sf, "raw section {kind} of field {field}");
+            continue;
+        }
+        let (dt, df) = (decode::stream(st), decode::stream(sf));
+        if *kind == 2 {
+            // TermInfo: equal records but `skip_off` (bytes 16..24), an offset into the Skip entries, which grew
+            // from 40 to 48 bytes each.
+            assert_eq!(dt.len(), df.len(), "TermInfo of field {field}");
+            for (r, (t, f)) in dt
+                .as_chunks::<56>()
+                .0
+                .iter()
+                .zip(df.as_chunks::<56>().0)
+                .enumerate()
+            {
+                assert_eq!(
+                    (&t[..16], &t[24..]),
+                    (&f[..16], &f[24..]),
+                    "TermInfo record {r} of field {field}"
+                );
+                let off = |b: &[u8]| u64::from_le_bytes(b[16..24].try_into().unwrap());
+                assert_eq!(off(f) % 40, 0);
+                assert_eq!(
+                    off(t),
+                    off(f) / 40 * 48,
+                    "skip_off of record {r} of field {field}"
+                );
+            }
+            continue;
+        }
+        if *kind != 5 {
+            assert_eq!(dt, df, "section {kind} of field {field}");
+            continue;
+        }
+        skip_sections += 1;
+        assert_eq!(dt.len() / 48, df.len() / 40, "entries of field {field}");
+        assert!(dt.len().is_multiple_of(48) && df.len().is_multiple_of(40));
+        let u32_at = |b: &[u8], at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+        let u64_at = |b: &[u8], at: usize| u64::from_le_bytes(b[at..at + 8].try_into().unwrap());
+        for (k, (t, f)) in dt
+            .as_chunks::<48>()
+            .0
+            .iter()
+            .zip(df.as_chunks::<40>().0)
+            .enumerate()
+        {
+            let at = format!("field {field}, entry {k}");
+            assert_eq!(u32_at(t, 0), u32_at(f, 0), "last_docid, {at}");
+            for (new, old) in [(4, 8), (12, 16), (20, 24)] {
+                assert_eq!(u64_at(t, new), u64_at(f, old), "offset, {at}");
+            }
+            let pairs: Vec<(u32, u8)> = (0..4)
+                .map(|i| (u32_at(t, 28 + 5 * i), t[28 + 5 * i + 4]))
+                .take_while(|p| p.0 != 0)
+                .collect();
+            assert_eq!(
+                pairs.first().map(|p| p.0),
+                Some(u32_at(f, 4)),
+                "max_tf, {at}"
+            );
+            assert_eq!(pairs.last().map(|p| p.1), Some(f[32]), "min_norm, {at}");
+        }
+    }
+    assert!(skip_sections > 0, "the fixture has Skip entries to compare");
 }
