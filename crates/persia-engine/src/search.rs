@@ -745,6 +745,8 @@ fn bounded_norm(
 /// The corruption of a document whose `tf · (w_f / denominator)` in `field` is above the largest of its postings
 /// block's bounding pairs' (SPEC §5.3.2, §7.3): no pair covers it, so it scores above the bound pruning skips the
 /// block by, and a document scored and one skipped would disagree. Never a hit dropped silently (ROADMAP 15.2.33).
+#[cold]
+#[inline(never)]
 fn above_pairs(field: FieldId, docid: u32) -> ReadError {
     ReadError::Section {
         kind: SectionKind::Skip,
