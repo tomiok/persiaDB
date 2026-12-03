@@ -1,0 +1,12 @@
+--- /tmp/persia-wave8/t33/out/mutations-head/no-pairs-check-field-hits.orig	2026-12-03 01:22:00.564757670 -0300
++++ crates/persia-engine/src/search/word.rs	2026-12-03 01:22:00.569090604 -0300
+@@ -158,9 +158,6 @@
+                 Some(norms) => bounded_norm(norms, field.field, doc, block.map(|b| b.min_norm))?,
+                 None => 0,
+             };
+-            if block.is_some_and(|b| scorer.product(field.slot, tf, norm) > b.bound_tf) {
+-                return Err(above_pairs(field.field, doc));
+-            }
+             if let Some(slot) = self.hits.get_mut(field.slot) {
+                 *slot = Some(FieldHit { tf, norm });
+             }

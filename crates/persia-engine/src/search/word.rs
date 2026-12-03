@@ -42,6 +42,8 @@ pub(super) struct WordField<'a, V: SearchView + 'a> {
     pub(super) block: Option<FieldBlock>,
     /// The last block whose bound [`WordMatcher::field_blocks`] took, by its last docid (a block's identity in its
     /// list), and its [`TermScorer::block_tf`]: a bound taken again in the same block reuses it (ROADMAP 15.2.33).
+    /// Valid while `postings` is the list it was taken from: a field's postings are never replaced, and one that
+    /// were would have to clear this.
     pub(super) bound: Option<(u32, f64)>,
 }
 

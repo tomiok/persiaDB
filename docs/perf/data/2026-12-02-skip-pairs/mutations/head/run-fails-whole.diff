@@ -1,0 +1,11 @@
+--- /tmp/persia-wave8/t33/out/mutations-head/run-fails-whole.orig	2026-12-03 01:22:52.212849979 -0300
++++ crates/persia-engine/src/search/word.rs	2026-12-03 01:22:52.216633220 -0300
+@@ -502,7 +502,7 @@
+                     // A document of the run is above the block's bound (SPEC §7.3): the whole run goes down the
+                     // per-document path below, as for a norm below `min_norm`, so the search fails at that document
+                     // only if the pass reaches it (an offer before it may end the block, as `competitive` would).
+-                    held = 0;
++                    return Err(above_pairs(field, docs.first().copied().unwrap_or(0)));
+                 }
+             }
+             // The rest of the run, past the held norms block (or the whole run, with a norm below `min_norm` or an

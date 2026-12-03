@@ -66,9 +66,10 @@ Two multi-pair forms were measured before deciding (`docs/perf/2026-12-02-skip-p
    per 128 postings than before, 0.06 bytes per posting.
 2. **Dominance, not the hull.** The frontier scheme is exact in floating point without a margin, keeps the exact
    ties (the `k`-th hit's own pair skips every other block whose best pair it is), and its coverage rule is one
-   comparison of two integers per pair, in the reader, in `Segment::verify` and in the SPEC. The hull's extra 20
-   skipped blocks per 4 647 (0.4 %, after its margin) do not pay for exact rational arithmetic in the writer and in
-   verify, a margin constant in the SPEC, and a bound that is no longer the score of a real document.
+   comparison of two integers per pair, in the reader, in `Segment::verify` and in the SPEC. Without a margin the
+   hull would skip 20 blocks more than the chosen scheme (4 646 against 4 626 of 4 647); with the margin floating
+   point needs, 210 fewer (4 416): it would cost exact rational arithmetic in the writer and in verify, a margin
+   constant in the SPEC, and a bound that is no longer the score of a real document, for fewer skips.
 3. **The writer stores the frontier, merged by a max-min dynamic programme when longer than four.** Per block, the
    distinct `(tf, norm)` pairs sorted by `tf` descending; a pair joins the frontier when its `norm` is below every
    norm before it. With more than four, the frontier (in that order) is cut into at most four groups of neighbours,
@@ -113,8 +114,12 @@ Two multi-pair forms were measured before deciding (`docs/perf/2026-12-02-skip-p
 - The writer computes a frontier per block (a sort of at most 128 pairs) and, on the blocks whose frontier is longer
   than four (19 % of the `term` row's), a small DP; indexing throughput is measured in the compare rows beside the
   query rows.
-- `BlockMax` carries the pairs; `FieldHit::from(BlockMax)` is gone (a block bound is no longer one hit), and
-  `TermScorer::block_bound` scores a block from its pairs.
+- `BlockMax` carries the pairs; `FieldHit::from(BlockMax)` is gone (a block bound is no longer one hit).
+  `TermScorer::block_tf` bounds one field's addend over a block from its pairs, and the word matcher sums the
+  fields' addend bounds, cached per block, with `TermScorer::bound_of_tfs`; `TermScorer::block_bound` is the same
+  bound from the blocks, the reference the cached path must equal bit for bit. The reader keeps a skip entry's walk
+  data apart from its pairs, so the per-document walk reads 32 bytes per entry, as `docs/perf/2026-12-02-skip-pairs.md`
+  §5 measured it must.
 
 ## Alternatives considered
 

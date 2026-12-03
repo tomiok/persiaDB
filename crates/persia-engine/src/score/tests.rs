@@ -443,3 +443,48 @@ fn score_run_is_score_one_slot_for_slot() {
         }
     }
 }
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+    /// `bound_of_tfs` of each field's `block_tf` is `block_bound` of the same blocks, bit for bit (ROADMAP 15.2.33: the
+    /// word matcher caches the addends and sums them with it), with fields missing a block (`None`) anywhere.
+    #[test]
+    fn bound_of_tfs_is_block_bound(
+        // Small frequencies, where the score is sensitive to the sum's last bits (large ones saturate it).
+        blocks in prop::collection::vec(prop::option::of((1_u32..6, any::<u8>())), 3),
+        boosts in (0.1_f64..10.0, 0.1_f64..10.0),
+    ) {
+        // Three fields: with two, any order of the sum gives the same bits (IEEE addition commutes), so only a third
+        // field tells the field order from another.
+        let (s, title, body, tag) = schema();
+        let fields = [
+            FieldParams::of(&s, title, Some(boosts.0)).unwrap(),
+            FieldParams::of(&s, body, Some(boosts.1)).unwrap(),
+            FieldParams::of(&s, tag, None).unwrap(),
+        ];
+        let scorer = TermScorer::new(
+            &fields,
+            1_000,
+            &Stats {
+                n: 50_000,
+                fields: HashMap::from([
+                    (title, totals(50_000, 400_000)),
+                    (body, totals(40_000, 9_000_000)),
+                    (tag, totals(30_000, 30_000)),
+                ]),
+                ..Stats::default()
+            },
+        )
+        .unwrap();
+        let blocks: Vec<Option<BlockMax>> = blocks
+            .iter()
+            .map(|b| b.map(|(tf, norm)| BlockMax::one(127, tf, norm)))
+            .collect();
+        let tfs: Vec<Option<f64>> = blocks
+            .iter()
+            .enumerate()
+            .map(|(slot, b)| b.as_ref().map(|b| scorer.block_tf(slot, b)))
+            .collect();
+        prop_assert_eq!(scorer.bound_of_tfs(&tfs).to_bits(), scorer.block_bound(&blocks).to_bits());
+    }
+}

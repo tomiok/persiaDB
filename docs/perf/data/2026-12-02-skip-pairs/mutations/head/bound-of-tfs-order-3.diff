@@ -1,0 +1,11 @@
+--- /tmp/persia-wave8/t33/score.rs.keep	2026-12-03 01:27:04.872835854 -0300
++++ crates/persia-engine/src/score.rs	2026-12-03 01:27:04.874804539 -0300
+@@ -390,7 +390,7 @@
+     /// bound is taken again (ROADMAP 15.2.33).
+     #[inline]
+     pub fn bound_of_tfs(&self, tfs: &[Option<f64>]) -> f64 {
+-        let sum: f64 = tfs.iter().take(self.fields.len()).filter_map(|t| *t).sum();
++        let sum: f64 = tfs.iter().take(self.fields.len()).rev().filter_map(|t| *t).sum();
+         self.score_tf(sum)
+     }
+ 

@@ -1,0 +1,11 @@
+--- /tmp/persia-wave8/t33/out/mutations-head/stale-bound-cache.orig	2026-12-03 01:24:32.493297649 -0300
++++ crates/persia-engine/src/search/word.rs	2026-12-03 01:24:32.497192420 -0300
+@@ -120,7 +120,7 @@
+             };
+             up_to = Some(up_to.map_or(block.last_docid, |u| u.min(block.last_docid)));
+             let tf = match field.bound {
+-                Some((last, tf)) if last == block.last_docid => tf,
++                Some((_, tf)) => tf,
+                 _ => {
+                     let tf = scorer.block_tf(field.slot, &block);
+                     field.bound = Some((block.last_docid, tf));

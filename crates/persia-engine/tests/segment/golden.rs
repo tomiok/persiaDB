@@ -197,3 +197,51 @@ fn ids_and_blob_refs_are_stored_uncompressed_and_rows_in_zstd() {
         "the frozen fixture keeps its older writer's zstd ids (where zstd shrank a block)"
     );
 }
+
+/// `Postings::block_min_norm`, the norm check's cheap read (ROADMAP 15.2.33), is `block_max().min_norm()` at every
+/// document of every list of every `text` and `keyword` field, in both Skip layouts (the frozen 40-byte files and
+/// today's 48-byte ones) and for lists shorter than a block (no Skip entry: the TermInfo's pair).
+#[test]
+fn block_min_norm_is_the_blocks_min_norm_in_both_layouts() {
+    use core::ops::Bound;
+
+    use persia_engine::schema::FieldType;
+
+    let schema = schema();
+    let mut long_lists = 0;
+    for name in [
+        "basic.pseg",
+        "basic-skip-pairs.pseg",
+        "multiblock.pseg",
+        "multiblock-skip-pairs.pseg",
+    ] {
+        let bytes = std::fs::read(fixture_path().with_file_name(name)).unwrap();
+        let segment = super::read::open(&schema, &bytes).unwrap();
+        for field in schema.fields() {
+            if !matches!(field.field_type(), FieldType::Text | FieldType::Keyword) {
+                continue;
+            }
+            let terms = segment.terms(field.id()).unwrap();
+            let mut stream = terms.range(Bound::Unbounded, Bound::Unbounded);
+            while let Some(next) = stream.next() {
+                let (term, info) = next.unwrap();
+                if info.df() >= 128 {
+                    long_lists += 1;
+                }
+                let mut p = terms.postings(&info).unwrap();
+                assert_eq!(p.block_min_norm(), None, "before the first document");
+                while p.next().unwrap().is_some() {
+                    assert_eq!(
+                        p.block_min_norm(),
+                        p.block_max().map(|b| b.min_norm()),
+                        "{name}, field {}, term {term:?}, doc {:?}",
+                        field.name(),
+                        p.doc()
+                    );
+                }
+                assert_eq!(p.block_min_norm(), None, "after the last document");
+            }
+        }
+    }
+    assert!(long_lists > 0, "the fixtures hold lists with Skip entries");
+}

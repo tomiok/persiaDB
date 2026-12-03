@@ -18,7 +18,8 @@ with no margin: the argument the one loose pair relied on, now tight (the bound 
 has whenever the frontier fits). SPEC §5.3.2, §7.2, §7.3 and §15, ADR-0071, `incompat_flags` bit 0 `skip_pairs`;
 the old 40-byte entries still read. The design was measured before it was decided (§2): the convex-hull alternative
 (the true block maximum under any normalization) needs a floating-point margin that forfeits the exact ties, 5 % of
-the skippable blocks, and exact rational arithmetic in the writer and in verify, for 0.4 % more skipped blocks.
+the skippable blocks, and exact rational arithmetic in the writer and in verify: with the margin it skips 4 416
+blocks at three pairs, 210 fewer than the chosen scheme's 4 626 (without it, 4 646: 20 more).
 
 **What it bought.** On the 200k `term` row (`tests/search_counters.rs`, two runs at each head, fresh six-segment
 indexes) block-max WAND now skips 5 164 blocks where it skipped 464, and scores 322 361 documents where it scored
@@ -129,7 +130,7 @@ the bounds live, not which documents are scored.
 - **`skipped actual` passes the per-view ideal** (5 164 against 4 626): the ideal applies each view's own final
   10th score, while the search shares the `k`-th best score across views (SPEC §7.3), so a later view skips blocks
   with a threshold above its own. The same holds before (464 against 293).
-- **`docs scored` fell to 36 % of the row** (900 124 to 322 361, of a `df` of 935 677), against Tantivy's 61.5 % on
+- **`docs scored` fell by 64 %** (900 124 to 322 361), to 34.5 % of the row's `df` of 935 677, against Tantivy's 61.5 % on
   its own index (`docs/perf/2026-12-02-term-p99.md` §2: 577 240 of 938 456). On `from` persia now scores 5 364, below
   Tantivy's 14 889: four pairs bound a block tighter than Tantivy's one pair under its own statistics, at the cost of
   8 more bytes per block, and stay a bound under any statistics.
@@ -160,8 +161,8 @@ were the code. Five changes took them out, each measured the same way (`quick-ex
 - the run's pairs check as an OR-ed flag instead of a running maximum (a serial floating-point chain per document):
   `w3/collect` +7 % to +2 % (`quick-expF/`);
 - the pairs corruption error built out of line (`#[cold]`): `next_score`, the per-document path of a single term,
-  +16 % to +1–3 % (`ab3/` against `quick-expG1/`; moving `block_of`'s refill out of line as well cost `and` 6 %,
-  `quick-expG/`, and was not kept).
+  +16 % to +1–3 % (`ab3/` against `quick-expG1/`; moving `block_of`'s refill out of line as well put `and` 2 % above
+  the base, where G1 left it 5 % below, `quick-expG/`, and was not kept).
 
 **The head against the base** (`criterion/criterion-after.log` at `8d4cb32` against `t33-before` from
 `criterion/criterion-before.log`: criterion's means and its change estimate, low / middle / high):
@@ -261,23 +262,37 @@ The interleaved A/B of the same two binaries (`ab4/ab4-table.txt`, base / head, 
   asserts the stored bound never skips a block the tight ideal would not.
 - **Review**: the format change got its own `code-reviewer` pass (no blocker; four should-fix items: the block path
   failing a search the per-document path completes on corrupt input, an untested multi-field check, a missing
-  ROADMAP leaf, the ADR's data to land in the PR), fixed in `a5889d6`.
-- **Mutations** (`mutations/mutate.out`, `stale-bound-cache.log`): every mutant failed a test.
+  ROADMAP leaf, the ADR's data to land in the PR), fixed in `a5889d6`. A second pass over the whole range found
+  one blocker (`PROGRESS.md` not regenerated after the new leaf) and four should-fix items (two wrong statements in
+  this note and the ADR, mutation evidence older than the code, no tests pinning the hot-path commits), all fixed in
+  the PR's last commit; its nit on two unreachable fallbacks in `BlockMax` (`unwrap_or(0)`, which would fail open) is
+  not taken, so that the code stays the one the compare rows measured.
+- **Tests pinning the hot-path commits** (from the range review): the bound cache (`a_cached_block_bound_is_the_bound_of_the_blocks_at_every_target`,
+  a `combined` word whose fields' blocks end at different docids, the matcher's bound against
+  `TermScorer::block_bound` at targets inside and across blocks), `block_min_norm` against `block_max().min_norm()`
+  at every document of every list of the four golden segments (both layouts, lists with and without Skip entries),
+  and `bound_of_tfs` against `block_bound` (a three-field property at small frequencies).
+- **Mutations at the head** (`mutations/head/mutate.out`, each mutant's diff beside it; `scripts/mutate-head.sh`;
+  run on `1f9e7be` plus this fix-up's tests and doc comments, the code of `8d4cb32`): every mutant failed a test. An
+  earlier run on the tree before the format change's review (`mutations/pre-review/`) is kept as context; its
+  block-path mutant targeted code the review fix-up replaced.
 
 | mutant | caught by (some) |
 |---|---|
-| the block bound one ulp too low (`block_tf(...).next_down()`) | `term_block_bounds_are_tight_under_any_statistics`, `pruning_matches_exhaustive`, `the_bound_holds_and_stays_tight_under_other_statistics`, the block path tests |
-| the writer drops a block's last pair | `segment_matches_model`, `golden_segment`, `a_segment_written_today_carries_valid_pairs_on_every_block` |
+| the block bound one ulp too low (`block_tf(...).next_down()`) | `pruning_matches_exhaustive`, `term_block_bounds_are_tight_under_any_statistics`, `the_bound_holds_and_stays_tight_under_other_statistics`, `the_block_path_yields_what_the_per_document_path_yields` |
+| the writer drops a block's last pair | `segment_matches_model`, `golden_segment`, `a_segment_written_today_carries_valid_pairs_on_every_block`, `a_document_above_its_blocks_bounding_pairs_fails_the_search` |
 | the reader skips the pairs' order check | `sections::postings_and_skip_rules` |
-| the writer merges into three pairs | `the_block_bound_is_the_best_documents_score_where_the_frontier_fits`, `term_block_bounds_are_tight_under_any_statistics` |
-| no pairs check on the per-document path | `a_document_above_its_blocks_bounding_pairs_fails_the_search` |
-| no pairs check on the block path | the same |
-| `verify` skips coverage | `whole_list_rules`, `a_document_above_its_blocks_bounding_pairs_fails_the_search` |
-| the bound from the first pair only | `pruning_matches_exhaustive`, `term_block_bounds_are_tight_under_any_statistics` |
-| the field bound cache ignores its block | `pruning_matches_exhaustive`, `block_max_wand_skips_through_the_first_block_to_end` and six more |
-| the DP keeps the largest instead of the smallest line value | `the_merge_is_the_tightest_cut_into_four_groups` |
-| the old block path (a run checked whole before any offer) | `the_block_path_skips_what_the_per_document_path_skips_above_the_pairs` |
-| no check in `field_hits` | `a_combined_word_and_an_explanation_fail_above_the_pairs` |
+| the writer merges into three pairs | `the_merge_is_the_tightest_cut_into_four_groups`, `term_block_bounds_are_tight_under_any_statistics`, `sections::whole_list_rules` |
+| the DP keeps the largest instead of the smallest line value | `the_merge_is_the_tightest_cut_into_four_groups`, `a_long_frontier_is_merged_into_four_groups_tightest_under_the_normalization` |
+| no pairs check on the one-field per-document path | `a_document_above_its_blocks_bounding_pairs_fails_the_search`, `the_block_path_skips_what_the_per_document_path_skips_above_the_pairs` |
+| no pairs check in a run of the block path (`over \|= false`) | the same two |
+| no pairs check in `field_hits` (a `combined` word, explain) | `a_combined_word_and_an_explanation_fail_above_the_pairs` |
+| a run with an uncovered document fails whole (the pre-review block path) | `the_block_path_skips_what_the_per_document_path_skips_above_the_pairs` |
+| `verify` skips coverage | `sections::whole_list_rules`, `a_document_above_its_blocks_bounding_pairs_fails_the_search` |
+| the block bound from the first pair only | `pruning_matches_exhaustive`, `term_block_bounds_are_tight_under_any_statistics`, `tight_and_merged_block_bounds_both_occur` |
+| the field bound cache ignores its block | `a_cached_block_bound_is_the_bound_of_the_blocks_at_every_target`, `pruning_matches_exhaustive` and six more |
+| `block_min_norm` off by one | `block_min_norm_is_the_blocks_min_norm_in_both_layouts` |
+| `bound_of_tfs` sums the fields in reverse | `bound_of_tfs_is_block_bound`, once it had three fields and small frequencies: with two fields IEEE addition commutes, and a large sum saturates the score, so the first run of this mutant survived (`bound-of-tfs-order.diff`) and the property was tightened (`bound-of-tfs-order-3.*`) |
 
 ## 7. The `benches/compare` rows, the bound's own effect, and what is left
 
@@ -304,7 +319,8 @@ the old one-pair bound read from 40-byte entries, after index = the pairs; two r
   tight-ideal blocks, past it through the shared threshold, §4), `docs scored` on `from` from 40 246 to 5 364 (the
   finding's 39 734, its index's view order, toward Tantivy's 14 889, and past it), the differential suite unchanged,
   the pruning proptest extended, two eligible rows before and after.
-- **The p99 moved less than the work**: −6 % and −8 % on the harness, −21 % in one process, −52 % on `from`. With
+- **The p99 moved less than the work**: −6 % and −8 % on the harness, −21 % in one process; `from` −52 % at p50 (0.257 to 0.123 ms) and −44 to −48 % at
+  p99 (0.297 to 0.166 and 0.154). With
   `from` halved the row's tail is other queries', flatter (p95 −34 %), and the harness adds about 0.06 ms per query
   that no bound reaches. `term` p99 is 2.10–2.11x Tantivy (2.01–2.06x on the intermediate runs at `ffb66c2`), still at
   or above DECISION.md's 2x go line.

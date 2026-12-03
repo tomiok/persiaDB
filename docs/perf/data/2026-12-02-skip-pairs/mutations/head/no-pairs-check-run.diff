@@ -1,0 +1,11 @@
+--- /tmp/persia-wave8/t33/out/mutations-head/no-pairs-check-run.orig	2026-12-03 01:21:06.175081623 -0300
++++ crates/persia-engine/src/score.rs	2026-12-03 01:21:06.178969273 -0300
+@@ -422,7 +422,7 @@
+         for ((score, &tf), &norm) in out.iter_mut().zip(tfs).zip(norms) {
+             // Frequencies are at least 1 here (`score_one` with `tf > 0`).
+             let weighted = self.product(0, tf, norm);
+-            over |= weighted > bound;
++            over |= false;
+             *score = self.score_tf(weighted);
+         }
+         !over

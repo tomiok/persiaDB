@@ -1,0 +1,10 @@
+--- /tmp/persia-wave8/t33/out/mutations-head/drop-last-pair.orig	2026-12-03 01:17:20.424825505 -0300
++++ crates/persia-engine/src/segment/write/terms.rs	2026-12-03 01:17:20.428534432 -0300
+@@ -257,6 +257,7 @@
+                     entry.last_docid = p.doc;
+                 }
+                 entry.pairs = bounding_pairs(&mut docs, normalization);
++                if let Some(i) = entry.pairs.iter().rposition(|p| p.tf != 0).filter(|&i| i > 0) { entry.pairs[i] = BlockPair::NONE; }
+                 entries.push(entry);
+                 Ok(())
+             })?;

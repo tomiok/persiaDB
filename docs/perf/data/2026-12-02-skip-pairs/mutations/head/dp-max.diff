@@ -1,0 +1,11 @@
+--- /tmp/persia-wave8/t33/out/mutations-head/dp-max.orig	2026-12-03 01:19:50.043838377 -0300
++++ crates/persia-engine/src/segment/pairs.rs	2026-12-03 01:19:50.047685362 -0300
+@@ -127,7 +127,7 @@
+                     .and_then(|row| row.get(i))
+                     .copied()
+                     .unwrap_or(f64::NEG_INFINITY);
+-                let v = prev.min(value(i, j));
++                let v = prev.max(value(i, j));
+                 if v > acc {
+                     acc = v;
+                     at = i;

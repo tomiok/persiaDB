@@ -372,7 +372,8 @@ impl TermScorer {
     /// The bound of the word's score over the blocks `blocks[i]` of its fields (`None` where a field has no block
     /// there), for block-max WAND (SPEC §7.3): each field's [`Self::block_tf`] summed in field order, as [`Self::tf`]
     /// sums a document's addends (so each partial sum is at least the document's, addition being monotonic), then
-    /// scored. An upper bound of [`Self::score`] of every document the blocks cover, under any statistics.
+    /// scored. An upper bound of [`Self::score`] of every document the blocks cover, under any statistics. The word
+    /// matcher computes it from cached addends with [`Self::bound_of_tfs`], which must equal this bit for bit.
     pub fn block_bound(&self, blocks: &[Option<BlockMax>]) -> f64 {
         debug_assert_eq!(self.fields.len(), self.factors.len());
         let sum: f64 = blocks

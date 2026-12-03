@@ -474,3 +474,106 @@ fn a_memtable_block_is_one_pair_of_max_tf_and_min_norm() {
     assert_eq!(shallow.pairs()[0].tf, 9);
     assert_eq!(shallow.pairs()[0].norm, min_norm);
 }
+
+/// Invariant 7: a word's block bound, which `WordMatcher` takes from each field's addend bound cached by the block's
+/// last docid (ROADMAP 15.2.33), is `TermScorer::block_bound` of the fields' blocks at that target, bit for bit, at
+/// every target: several inside one block (the cache reused), across blocks (refreshed), for a `combined` word over two
+/// fields whose blocks end at different docids. A cache that returned another block's bound would differ here, though
+/// a higher one would pass every soundness test.
+#[test]
+fn a_cached_block_bound_is_the_bound_of_the_blocks_at_every_target() {
+    use persia_engine::query::{CombinedQuery, Query, WeightedTerm};
+    use persia_engine::search::{Matcher, Pruning, SearchPlan};
+
+    let ws = AnalyzerRef::new("whitespace", 1).unwrap();
+    let schema = SchemaBuilder::new("c")
+        .field(
+            "body",
+            FieldKind::Text(TextOptions::default().analyzer(ws.clone())),
+        )
+        .field(
+            "title",
+            FieldKind::Text(TextOptions::default().analyzer(ws)),
+        )
+        .build()
+        .unwrap();
+    let body = schema.field("body").unwrap().id();
+    let title = schema.field("title").unwrap().id();
+    // `title` holds the term in two documents of three, `body` in all: the fields' blocks end at different docids.
+    let mut rng = Rng(23);
+    let docs: Vec<Document> = (0..1500)
+        .map(|i| {
+            let mut d = doc(
+                &format!("d{i}"),
+                body,
+                1 + rng.below(6) as u32,
+                8 + rng.below(200) as u32,
+            );
+            if i % 3 != 0 {
+                let (tf, len) = (1 + rng.below(4) as u32, 6 + rng.below(40) as u32);
+                let words: Vec<String> = (0..tf)
+                    .map(|_| TERM.to_owned())
+                    .chain((0..len - tf).map(|j| format!("g{j}")))
+                    .collect();
+                d = d.with(title, Value::String(words.join(" ")));
+            }
+            d
+        })
+        .collect();
+    let segment = Arc::new(open(&schema, write(&schema, &docs, 7)));
+    assert!(segment.skip_pairs());
+    let schema = Arc::new(schema);
+    let stats = SegmentStatistics::new(&schema, &[Arc::clone(&segment)]);
+    let view = SegmentView::new(&segment, None);
+    let combined = CombinedQuery {
+        fields: vec![
+            WeightedTerm {
+                field: body,
+                term: TERM.into(),
+                weight: 1.0,
+            },
+            WeightedTerm {
+                field: title,
+                term: TERM.into(),
+                weight: 2.5,
+            },
+        ],
+    };
+    let scorer = TermScorer::for_combined(&combined, &schema, &stats).unwrap();
+    let plan = SearchPlan::new(&Query::Combined(combined), &schema, &stats).unwrap();
+    let mut m = plan.matcher_with(&view, Pruning::BlockMaxWand).unwrap();
+    let mut fields = [
+        view.postings(body, TERM.as_bytes()).unwrap().unwrap(),
+        view.postings(title, TERM.as_bytes()).unwrap().unwrap(),
+    ];
+    let (mut checked, mut repeated) = (0, 0);
+    let mut last_up_to = None;
+    // Targets only grow, as a matcher's do; steps of 37 put several targets inside each 128-document block.
+    for target in (0..1500_u32).step_by(37) {
+        let Some(bound) = m.block_bound(target).unwrap() else {
+            break;
+        };
+        let blocks: Vec<Option<BlockMax>> = fields
+            .iter_mut()
+            .map(|p| p.shallow_advance(target).unwrap())
+            .collect();
+        let up_to = blocks.iter().flatten().map(|b| b.last_docid).min().unwrap();
+        assert_eq!(bound.up_to, up_to, "target {target}");
+        assert_eq!(
+            bound.score.to_bits(),
+            scorer.block_bound(&blocks).to_bits(),
+            "target {target}: the matcher's bound {} against the blocks' {}",
+            bound.score,
+            scorer.block_bound(&blocks)
+        );
+        checked += 1;
+        if last_up_to == Some(up_to) {
+            repeated += 1;
+        }
+        last_up_to = Some(up_to);
+    }
+    assert!(
+        checked > 20 && repeated > 10,
+        "{checked} targets, {repeated} in an earlier target's block"
+    );
+}
