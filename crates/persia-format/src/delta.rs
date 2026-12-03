@@ -50,6 +50,44 @@ pub fn decode_in_place(gaps: &mut [u32], prev: Option<u32>) -> Result<(), Corrup
     Ok(())
 }
 
+/// [`decode_in_place`] for gaps that are each below `2^bits`, as a block unpacked at width `bits` leaves them: the
+/// same values and the same error, with the overflow check made once for the whole slice where it can be
+/// (ROADMAP 15.2.35). `n` such gaps after `prev` reach at most `first_after(prev) + n · 2^bits − 1`, so when that is
+/// at most `u32::MAX` no value can overflow and none is checked; otherwise every value is, as [`decode_in_place`]
+/// does.
+///
+/// The precondition is the caller's: `read_postings_block` passes what `read_packed_block` unpacked at `bits`,
+/// every value masked to it. A gap at or above `2^bits` could wrap a value unchecked.
+///
+/// # Errors
+/// As [`decode_in_place`].
+pub(crate) fn decode_packed_in_place(
+    gaps: &mut [u32],
+    prev: Option<u32>,
+    bits: u8,
+) -> Result<(), Corruption> {
+    let next = first_after(prev);
+    // n · 2^bits + next, in a u64 (128 · 2^32 + 2^32 for a block); a failure of either step takes the checked path.
+    let reach = u64::try_from(gaps.len())
+        .ok()
+        .zip(1_u64.checked_shl(u32::from(bits)))
+        .and_then(|(n, step)| n.checked_mul(step))
+        .and_then(|span| span.checked_add(next));
+    match (reach, u32::try_from(next)) {
+        (Some(reach), Ok(mut base)) if reach <= 1 << u32::BITS => {
+            for gap in gaps {
+                // base + gap <= the slice's last value <= u32::MAX, by the bound above; base itself wraps to 0
+                // only past the last value, where it is not used.
+                let g = *gap;
+                *gap = base.wrapping_add(g);
+                base = base.wrapping_add(g.wrapping_add(1));
+            }
+            Ok(())
+        }
+        _ => decode_in_place(gaps, prev),
+    }
+}
+
 /// The smallest value allowed after `prev`: `prev + 1`, or 0 at the start of a list. Kept in a `u64` because
 /// `u32::MAX + 1` is a valid "nothing can follow" bound.
 pub(crate) fn first_after(prev: Option<u32>) -> u64 {
@@ -121,5 +159,53 @@ mod tests {
         );
         // Nothing to decode after u32::MAX is fine.
         assert_eq!(decode_in_place(&mut [], Some(u32::MAX)), Ok(()));
+    }
+
+    /// Both decoders on `gaps` after `prev`, which must agree.
+    fn both(gaps: &[u32], prev: Option<u32>, bits: u8) -> Result<Vec<u32>, Corruption> {
+        let mut checked = gaps.to_vec();
+        let mut packed = gaps.to_vec();
+        let a = decode_in_place(&mut checked, prev).map(|()| checked);
+        let b = decode_packed_in_place(&mut packed, prev, bits).map(|()| packed);
+        assert_eq!(a, b, "{prev:?} {bits}");
+        b
+    }
+
+    /// ROADMAP 15.2.35: at the bound's edge the unchecked path decodes to `u32::MAX` exactly, one past it the checked
+    /// path takes over, and gaps that do overflow still fail, at every width.
+    #[test]
+    fn the_hoisted_check_keeps_the_values_and_the_overflow() {
+        for bits in 0..=32_u8 {
+            let top = u32::try_from((1_u64 << bits) - 1).unwrap();
+            for n in [1_usize, 2, 127, 128] {
+                let widest = vec![top; n];
+                let span = u64::try_from(n).unwrap() << bits;
+                // first_after(prev) + span == 2^32: the last value is u32::MAX.
+                if let Some(first) = (1_u64 << 32).checked_sub(span) {
+                    let prev = first.checked_sub(1).map(|p| u32::try_from(p).unwrap());
+                    let values = both(&widest, prev, bits).unwrap();
+                    assert_eq!(values.last(), Some(&u32::MAX), "{bits} {n}");
+                    // One later: the widest gaps overflow, and are refused.
+                    let later = Some(prev.map_or(0, |p| p + 1));
+                    assert_eq!(
+                        both(&widest, later, bits),
+                        Err(Corruption::ValueOverflow { bits: 32 }),
+                        "{bits} {n}"
+                    );
+                    // One later with zero gaps: past the bound, no overflow (at width 0 they are the widest).
+                    if bits > 0 {
+                        both(&vec![0; n], later, bits).unwrap();
+                    }
+                }
+                both(&widest, None, bits).ok();
+                both(&widest, Some(u32::MAX), bits).ok();
+            }
+        }
+        // The block of `overflow_is_corrupt_at_block_start` (postings.rs): width 1, after u32::MAX - 200.
+        assert_eq!(
+            both(&[1; 128], Some(u32::MAX - 200), 1),
+            Err(Corruption::ValueOverflow { bits: 32 })
+        );
+        assert_eq!(both(&[], Some(u32::MAX), 0), Ok(vec![]));
     }
 }
