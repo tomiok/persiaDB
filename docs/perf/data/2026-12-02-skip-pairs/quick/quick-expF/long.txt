@@ -1,0 +1,12 @@
+search_top10/term base-r1 74.201µs
+search_single_term_split/w3/collect base-r1 108.48µs
+search_single_term_split/w100/collect base-r1 73.973µs
+search_top10/term expF-r1 35.434µs
+search_single_term_split/w3/collect expF-r1 110.99µs
+search_single_term_split/w100/collect expF-r1 76.394µs
+search_top10/term base-r2 73.875µs
+search_single_term_split/w3/collect base-r2 109.48µs
+search_single_term_split/w100/collect base-r2 73.387µs
+search_top10/term expF-r2 35.459µs
+search_single_term_split/w3/collect expF-r2 110.72µs
+search_single_term_split/w100/collect expF-r2 75.694µs

@@ -1,0 +1,219 @@
+Gnuplot not found, using plotters backend
+Benchmarking search_top10/term
+Benchmarking search_top10/term: Warming up for 3.0000 s
+Benchmarking search_top10/term: Collecting 100 samples in estimated 5.0196 s (141k iterations)
+Benchmarking search_top10/term: Analyzing
+search_top10/term       time:   [35.500 µs 35.572 µs 35.669 µs]
+                        change: [−1.1958% −0.9419% −0.6286%] (p = 0.00 < 0.05)
+                        Change within noise threshold.
+Found 4 outliers among 100 measurements (4.00%)
+  1 (1.00%) high mild
+  3 (3.00%) high severe
+Benchmarking search_top10/and
+Benchmarking search_top10/and: Warming up for 3.0000 s
+Benchmarking search_top10/and: Collecting 100 samples in estimated 6.3637 s (15k iterations)
+Benchmarking search_top10/and: Analyzing
+search_top10/and        time:   [420.29 µs 421.24 µs 422.43 µs]
+                        change: [+1.8425% +2.2241% +2.6105%] (p = 0.00 < 0.05)
+                        Performance has regressed.
+Found 6 outliers among 100 measurements (6.00%)
+  3 (3.00%) high mild
+  3 (3.00%) high severe
+Benchmarking search_top10/or
+Benchmarking search_top10/or: Warming up for 3.0000 s
+Benchmarking search_top10/or: Collecting 100 samples in estimated 7.3449 s (10k iterations)
+Benchmarking search_top10/or: Analyzing
+search_top10/or         time:   [732.65 µs 734.80 µs 737.11 µs]
+                        change: [+1.5040% +1.8231% +2.1533%] (p = 0.00 < 0.05)
+                        Performance has regressed.
+Found 2 outliers among 100 measurements (2.00%)
+  1 (1.00%) high mild
+  1 (1.00%) high severe
+Benchmarking search_top10/or50
+Benchmarking search_top10/or50: Warming up for 3.0000 s
+Benchmarking search_top10/or50: Collecting 100 samples in estimated 6.9151 s (300 iterations)
+Benchmarking search_top10/or50: Analyzing
+search_top10/or50       time:   [23.054 ms 23.066 ms 23.078 ms]
+                        change: [−0.1048% −0.0017% +0.0977%] (p = 0.97 > 0.05)
+                        No change in performance detected.
+Found 3 outliers among 100 measurements (3.00%)
+  3 (3.00%) high mild
+Benchmarking search_top10/phrase
+Benchmarking search_top10/phrase: Warming up for 3.0000 s
+Benchmarking search_top10/phrase: Collecting 100 samples in estimated 6.7432 s (10k iterations)
+Benchmarking search_top10/phrase: Analyzing
+search_top10/phrase     time:   [669.03 µs 669.99 µs 671.03 µs]
+                        change: [−0.9126% −0.6834% −0.4611%] (p = 0.00 < 0.05)
+                        Change within noise threshold.
+Found 8 outliers among 100 measurements (8.00%)
+  1 (1.00%) low mild
+  4 (4.00%) high mild
+  3 (3.00%) high severe
+Benchmarking search_top10/and_proximity
+Benchmarking search_top10/and_proximity: Warming up for 3.0000 s
+Benchmarking search_top10/and_proximity: Collecting 100 samples in estimated 5.0942 s (10k iterations)
+Benchmarking search_top10/and_proximity: Analyzing
+search_top10/and_proximity
+                        time:   [502.06 µs 502.88 µs 503.74 µs]
+                        change: [+0.6284% +0.7956% +0.9362%] (p = 0.00 < 0.05)
+                        Change within noise threshold.
+Found 9 outliers among 100 measurements (9.00%)
+  2 (2.00%) low severe
+  4 (4.00%) low mild
+  3 (3.00%) high severe
+
+Benchmarking search_relaxed/plain
+Benchmarking search_relaxed/plain: Warming up for 3.0000 s
+Benchmarking search_relaxed/plain: Collecting 100 samples in estimated 6.8924 s (15k iterations)
+Benchmarking search_relaxed/plain: Analyzing
+search_relaxed/plain    time:   [455.39 µs 456.29 µs 457.22 µs]
+                        change: [+1.5723% +1.8940% +2.1712%] (p = 0.00 < 0.05)
+                        Performance has regressed.
+Found 2 outliers among 100 measurements (2.00%)
+  2 (2.00%) high mild
+Benchmarking search_relaxed/l0
+Benchmarking search_relaxed/l0: Warming up for 3.0000 s
+Benchmarking search_relaxed/l0: Collecting 100 samples in estimated 6.9394 s (15k iterations)
+Benchmarking search_relaxed/l0: Analyzing
+search_relaxed/l0       time:   [456.58 µs 458.57 µs 461.45 µs]
+                        change: [+0.9255% +1.2443% +1.5990%] (p = 0.00 < 0.05)
+                        Change within noise threshold.
+Found 5 outliers among 100 measurements (5.00%)
+  3 (3.00%) low mild
+  2 (2.00%) high severe
+Benchmarking search_relaxed/l2
+Benchmarking search_relaxed/l2: Warming up for 3.0000 s
+
+Warning: Unable to complete 100 samples in 5.0s. You may wish to increase target time to 7.5s, enable flat sampling, or reduce sample count to 50.
+Benchmarking search_relaxed/l2: Collecting 100 samples in estimated 7.5374 s (5050 iterations)
+Benchmarking search_relaxed/l2: Analyzing
+search_relaxed/l2       time:   [1.4842 ms 1.4851 ms 1.4861 ms]
+                        change: [−0.1696% +0.0101% +0.1801%] (p = 0.91 > 0.05)
+                        No change in performance detected.
+Found 3 outliers among 100 measurements (3.00%)
+  2 (2.00%) high mild
+  1 (1.00%) high severe
+
+Benchmarking search_relaxed/facets/deep
+Benchmarking search_relaxed/facets/deep: Warming up for 3.0000 s
+
+Warning: Unable to complete 100 samples in 5.0s. You may wish to increase target time to 7.4s, enable flat sampling, or reduce sample count to 50.
+Benchmarking search_relaxed/facets/deep: Collecting 100 samples in estimated 7.3551 s (5050 iterations)
+Benchmarking search_relaxed/facets/deep: Analyzing
+search_relaxed/facets/deep
+                        time:   [1.4394 ms 1.4410 ms 1.4429 ms]
+                        change: [+0.1447% +0.6768% +1.0610%] (p = 0.00 < 0.05)
+                        Change within noise threshold.
+Found 14 outliers among 100 measurements (14.00%)
+  6 (6.00%) low mild
+  6 (6.00%) high mild
+  2 (2.00%) high severe
+
+allocations/call search_fixed_cost/term/current/plain: 294
+allocations/call search_fixed_cost/term/current/execute: 288
+Benchmarking search_fixed_cost/term/current/execute
+Benchmarking search_fixed_cost/term/current/execute: Warming up for 3.0000 s
+Benchmarking search_fixed_cost/term/current/execute: Collecting 100 samples in estimated 5.2602 s (66k iterations)
+Benchmarking search_fixed_cost/term/current/execute: Analyzing
+search_fixed_cost/term/current/execute
+                        time:   [79.749 µs 79.849 µs 79.962 µs]
+                        change: [−0.0277% +0.0884% +0.2168%] (p = 0.15 > 0.05)
+                        No change in performance detected.
+Found 4 outliers among 100 measurements (4.00%)
+  3 (3.00%) high mild
+  1 (1.00%) high severe
+allocations/call search_fixed_cost/term/current/relaxed: 300
+allocations/call search_fixed_cost/term/current/off: 300
+allocations/call search_fixed_cost/term/global/plain: 331
+allocations/call search_fixed_cost/term/global/execute: 327
+allocations/call search_fixed_cost/term/global/relaxed: 337
+allocations/call search_fixed_cost/term/global/off: 337
+allocations/call search_fixed_cost/and/current/plain: 514
+allocations/call search_fixed_cost/and/current/execute: 501
+allocations/call search_fixed_cost/and/current/relaxed: 520
+allocations/call search_fixed_cost/and/current/off: 520
+allocations/call search_fixed_cost/and/global/plain: 519
+allocations/call search_fixed_cost/and/global/execute: 506
+allocations/call search_fixed_cost/and/global/relaxed: 524
+allocations/call search_fixed_cost/and/global/off: 524
+allocations/call search_fixed_cost/term_mid/current/plain: 280
+allocations/call search_fixed_cost/term_mid/current/execute: 274
+allocations/call search_fixed_cost/term_mid/current/relaxed: 286
+allocations/call search_fixed_cost/term_mid/current/off: 286
+allocations/call search_fixed_cost/term_mid/global/plain: 296
+allocations/call search_fixed_cost/term_mid/global/execute: 291
+allocations/call search_fixed_cost/term_mid/global/relaxed: 302
+allocations/call search_fixed_cost/term_mid/global/off: 302
+allocations/call search_fixed_cost/term_rare/current/plain: 159
+allocations/call search_fixed_cost/term_rare/current/execute: 153
+allocations/call search_fixed_cost/term_rare/current/relaxed: 165
+allocations/call search_fixed_cost/term_rare/current/off: 165
+allocations/call search_fixed_cost/term_rare/global/plain: 159
+allocations/call search_fixed_cost/term_rare/global/execute: 153
+allocations/call search_fixed_cost/term_rare/global/relaxed: 165
+allocations/call search_fixed_cost/term_rare/global/off: 165
+allocations/call search_fixed_cost/and_rare/current/plain: 295
+allocations/call search_fixed_cost/and_rare/current/execute: 282
+allocations/call search_fixed_cost/and_rare/current/relaxed: 301
+allocations/call search_fixed_cost/and_rare/current/off: 301
+allocations/call search_fixed_cost/and_rare/global/plain: 295
+allocations/call search_fixed_cost/and_rare/global/execute: 282
+allocations/call search_fixed_cost/and_rare/global/relaxed: 301
+allocations/call search_fixed_cost/and_rare/global/off: 301
+
+df search_fixed_cost_fit/w199: 27 (estimated work Some(40))
+df search_fixed_cost_fit/w195: 225 (estimated work Some(225))
+df search_fixed_cost_fit/w190: 415 (estimated work Some(415))
+df search_fixed_cost_fit/w185: 731 (estimated work Some(731))
+df search_fixed_cost_fit/w180: 974 (estimated work Some(974))
+df search_fixed_cost_fit/w170: 1417 (estimated work Some(1417))
+df search_fixed_cost_fit/w150: 2391 (estimated work Some(2391))
+df search_fixed_cost_fit/w100: 4603 (estimated work Some(4603))
+df search_fixed_cost_fit/or10_rare: 0 (estimated work Some(2450))
+df search_single_term_split/w3: 8571
+Benchmarking search_single_term_split/w3/setup
+Benchmarking search_single_term_split/w3/setup: Warming up for 3.0000 s
+Benchmarking search_single_term_split/w3/setup: Collecting 100 samples in estimated 5.0064 s (631k iterations)
+Benchmarking search_single_term_split/w3/setup: Analyzing
+search_single_term_split/w3/setup
+                        time:   [7.8651 µs 7.8775 µs 7.8903 µs]
+                        change: [−2.1801% −2.0374% −1.8929%] (p = 0.00 < 0.05)
+                        Performance has improved.
+Found 1 outliers among 100 measurements (1.00%)
+  1 (1.00%) high mild
+Benchmarking search_single_term_split/w3/next
+Benchmarking search_single_term_split/w3/next: Warming up for 3.0000 s
+Benchmarking search_single_term_split/w3/next: Collecting 100 samples in estimated 5.5596 s (25k iterations)
+Benchmarking search_single_term_split/w3/next: Analyzing
+search_single_term_split/w3/next
+                        time:   [220.66 µs 220.90 µs 221.16 µs]
+                        change: [+1.3239% +1.4697% +1.6212%] (p = 0.00 < 0.05)
+                        Performance has regressed.
+Found 4 outliers among 100 measurements (4.00%)
+  4 (4.00%) high mild
+Benchmarking search_single_term_split/w3/next_score
+Benchmarking search_single_term_split/w3/next_score: Warming up for 3.0000 s
+Benchmarking search_single_term_split/w3/next_score: Collecting 100 samples in estimated 5.8602 s (15k iterations)
+Benchmarking search_single_term_split/w3/next_score: Analyzing
+search_single_term_split/w3/next_score
+                        time:   [384.15 µs 384.48 µs 384.85 µs]
+                        change: [+0.0943% +0.1993% +0.3094%] (p = 0.00 < 0.05)
+                        Change within noise threshold.
+Found 9 outliers among 100 measurements (9.00%)
+  1 (1.00%) low mild
+  7 (7.00%) high mild
+  1 (1.00%) high severe
+Benchmarking search_single_term_split/w3/collect
+Benchmarking search_single_term_split/w3/collect: Warming up for 3.0000 s
+Benchmarking search_single_term_split/w3/collect: Collecting 100 samples in estimated 5.1401 s (45k iterations)
+Benchmarking search_single_term_split/w3/collect: Analyzing
+search_single_term_split/w3/collect
+                        time:   [112.50 µs 112.63 µs 112.75 µs]
+                        change: [−0.4253% −0.2441% +0.0396%] (p = 0.02 < 0.05)
+                        Change within noise threshold.
+Found 4 outliers among 100 measurements (4.00%)
+  3 (3.00%) high mild
+  1 (1.00%) high severe
+df search_single_term_split/w100: 4603
+df search_single_term_split/w199: 27
+

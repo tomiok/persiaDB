@@ -1,0 +1,393 @@
+//! TEMPORARY, untracked (ROADMAP 15.2.33 design probe): per block of the 200k `term` row, how many (tf, len) pairs
+//! a stat-independent tight bound needs (the lower convex hull of the block's (len/tf, 1/tf) points), and how many
+//! blocks a K-slot entry would let each view's final threshold skip, against the stored and the tight-ideal bounds.
+#![cfg(feature = "test-hooks")]
+#![allow(clippy::all, missing_docs)]
+
+use persia_analysis::AnalyzerRegistry;
+use persia_engine::db::{CollectionSnapshot, Execution, ReadOnlyDatabase, Threads};
+use persia_engine::query::{DefaultFields, Query, QueryLimits, TermQuery};
+use persia_engine::schema::FieldId;
+use persia_engine::score::{FieldHit, FieldParams, TermScorer};
+use persia_engine::search::{Pruning, SearchPlan, collect};
+use persia_engine::view::SearchView;
+
+const FREE_VALUES: u32 = 24;
+fn decode(norm: u8) -> u32 {
+    let code = u32::from(norm);
+    match code.checked_sub(FREE_VALUES) {
+        None => code,
+        Some(c) => {
+            let bits = c & 0x07;
+            let v = match (c >> 3).checked_sub(1) {
+                None => bits,
+                Some(shift) => (bits | 0x08).checked_shl(shift).unwrap_or(u32::MAX),
+            };
+            FREE_VALUES.saturating_add(v)
+        }
+    }
+}
+fn encode(len: u32) -> u8 {
+    let len = len.min(i32::MAX as u32);
+    let Some(x) = len.checked_sub(FREE_VALUES) else {
+        return len as u8;
+    };
+    let bits = u32::BITS - x.leading_zeros();
+    let code = if bits < 4 {
+        x
+    } else {
+        let shift = bits - 4;
+        ((x >> shift) & 0x07) | ((shift + 1) << 3)
+    };
+    (FREE_VALUES + code) as u8
+}
+
+/// A point (len, tf): x = len/tf, y = 1/tf.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Pt {
+    len: u64,
+    tf: u64,
+}
+fn cross(a: Pt, b: Pt, c: Pt) -> i128 {
+    let (la, ta) = (a.len as i128, a.tf as i128);
+    let (lb, tb) = (b.len as i128, b.tf as i128);
+    let (lc, tc) = (c.len as i128, c.tf as i128);
+    (lb * ta - la * tb) * (ta - tc) - (ta - tb) * (lc * ta - la * tc)
+}
+fn x_less(a: Pt, b: Pt) -> std::cmp::Ordering {
+    // len_a/tf_a vs len_b/tf_b, then 1/tf ascending (larger tf first)
+    (a.len as u128 * b.tf as u128)
+        .cmp(&(b.len as u128 * a.tf as u128))
+        .then(b.tf.cmp(&a.tf))
+}
+
+/// Hull vertices from min-x (optimal as r → ∞) to min-y (max tf, optimal at r = 0).
+fn hull(mut pts: Vec<Pt>) -> Vec<Pt> {
+    // one point per tf: the min len
+    pts.sort_by(|a, b| a.tf.cmp(&b.tf).then(a.len.cmp(&b.len)));
+    pts.dedup_by(|b, a| a.tf == b.tf);
+    pts.sort_by(|a, b| x_less(*a, *b));
+    let mut h: Vec<Pt> = Vec::new();
+    for p in pts {
+        while h.len() >= 2 && cross(h[h.len() - 2], h[h.len() - 1], p) <= 0 {
+            h.pop();
+        }
+        h.push(p);
+    }
+    let max_tf = h.iter().map(|p| p.tf).max().unwrap();
+    let cut = h.iter().position(|p| p.tf == max_tf).unwrap();
+    h.truncate(cut + 1);
+    h
+}
+
+/// The pair bounding a group of hull vertices: tf the largest, len the largest ≤ tf · min(len_i/tf_i).
+fn dominator(group: &[Pt]) -> FieldHit {
+    let tf = group.iter().map(|p| p.tf).max().unwrap();
+    let min_s = group
+        .iter()
+        .min_by(|a, b| (a.len as u128 * b.tf as u128).cmp(&(b.len as u128 * a.tf as u128)))
+        .unwrap();
+    let len = (tf as u128 * min_s.len as u128 / min_s.tf as u128).min(u32::MAX as u128) as u32;
+    FieldHit {
+        tf: tf as u32,
+        norm: encode(len),
+    }
+}
+
+/// Every way to split `m` ordered items into at most `k` non-empty contiguous groups, as the groups' end indices.
+fn splits(m: usize, k: usize) -> Vec<Vec<usize>> {
+    fn rec(start: usize, m: usize, left: usize, cur: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+        if start == m {
+            out.push(cur.clone());
+            return;
+        }
+        if left == 0 {
+            return;
+        }
+        for end in start + 1..=m {
+            if end < m && left == 1 {
+                continue;
+            }
+            cur.push(end);
+            rec(end, m, left - 1, cur, out);
+            cur.pop();
+        }
+    }
+    let mut out = Vec::new();
+    rec(0, m, k, &mut Vec::new(), &mut out);
+    out
+}
+
+/// Line value a + r·s of a pair (as the reader's exact bound would rank it); smaller = higher score.
+fn line(p: FieldHit, r: f64) -> f64 {
+    let tf = p.tf as f64;
+    (1.0 / tf) + r * (decode(p.norm) as f64 / tf)
+}
+
+/// A K-slot entry from an ordered chain of points, each contiguous group replaced by `dom`, the split chosen as the
+/// tightest under the segment's own normalization `r_seg` (the largest envelope value there).
+fn best_split(chain: &[Pt], r_seg: f64, k: usize, dom: &dyn Fn(&[Pt]) -> FieldHit) -> Vec<FieldHit> {
+    let m = chain.len();
+    let candidates: Vec<Vec<usize>> = if m <= 14 {
+        splits(m, k)
+    } else {
+        let g = k.min(m);
+        vec![(1..=g).map(|i| i * m / g).collect()]
+    };
+    let mut best: Option<(f64, Vec<FieldHit>)> = None;
+    for ends in candidates {
+        let mut pairs = Vec::new();
+        let mut start = 0;
+        for &end in &ends {
+            pairs.push(dom(&chain[start..end]));
+            start = end;
+        }
+        let v = pairs.iter().map(|&p| line(p, r_seg)).fold(f64::INFINITY, f64::min);
+        if best.as_ref().is_none_or(|(bv, _)| v > *bv) {
+            best = Some((v, pairs));
+        }
+    }
+    let out = best.unwrap().1;
+    assert!(out.len() <= k);
+    out
+}
+
+/// Hull scheme (line dominance): tf the largest, len the largest ≤ tf · min(len_i/tf_i).
+fn dom_hull(group: &[Pt]) -> FieldHit {
+    dominator(group)
+}
+/// Frontier scheme (point dominance): tf the largest, len the smallest.
+fn dom_frontier(group: &[Pt]) -> FieldHit {
+    let tf = group.iter().map(|p| p.tf).max().unwrap();
+    let len = group.iter().map(|p| p.len).min().unwrap();
+    FieldHit { tf: tf as u32, norm: encode(len as u32) }
+}
+
+/// Pareto frontier: points no other point dominates (tf ≥ and len ≤), ordered by tf descending.
+fn frontier(mut pts: Vec<Pt>) -> Vec<Pt> {
+    pts.sort_by(|a, b| b.tf.cmp(&a.tf).then(a.len.cmp(&b.len)));
+    let mut out: Vec<Pt> = Vec::new();
+    for p in pts {
+        if out.last().is_none_or(|l| p.len < l.len) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+fn leaf_terms(query: &Query, out: &mut Vec<(FieldId, Vec<u8>)>) {
+    match query {
+        Query::Term(t) => out.push((t.field, t.term.as_bytes().to_vec())),
+        Query::Combined(c) => {
+            for w in &c.fields {
+                out.push((w.field, w.term.as_bytes().to_vec()));
+            }
+        }
+        Query::Bool(b) => {
+            for q in b.must.iter().chain(&b.should) {
+                leaf_terms(q, out);
+            }
+        }
+        Query::Boost(b) => leaf_terms(&b.query, out),
+        _ => {}
+    }
+}
+
+#[derive(Default, Debug, Clone)]
+struct Tally {
+    blocks: u64,
+    full_blocks: u64,
+    hull_hist: [u64; 8], // 1..=7, 8+
+    tfs_hist: [u64; 8],
+    skip_stored: u64,
+    skip_tight: u64,
+    skip_k: [u64; 6], // K = 1..=6, hull scheme
+    argmax_differs: u64,
+    exact_k: [u64; 6], // blocks whose K-slot bound equals the tight bound bit for bit
+    front_hist: [u64; 8],
+    skip_f: [u64; 6],
+    exact_f: [u64; 6],
+    tie_k3: u64,
+    tie_k3_margin_skips: u64,
+    tie_stored: u64,
+}
+impl Tally {
+    fn add(&mut self, o: &Tally) {
+        self.blocks += o.blocks;
+        self.full_blocks += o.full_blocks;
+        for i in 0..8 {
+            self.hull_hist[i] += o.hull_hist[i];
+            self.tfs_hist[i] += o.tfs_hist[i];
+        }
+        self.skip_stored += o.skip_stored;
+        self.skip_tight += o.skip_tight;
+        self.argmax_differs += o.argmax_differs;
+        self.tie_k3 += o.tie_k3;
+        self.tie_k3_margin_skips += o.tie_k3_margin_skips;
+        self.tie_stored += o.tie_stored;
+        for i in 0..8 {
+            self.front_hist[i] += o.front_hist[i];
+        }
+        for i in 0..6 {
+            self.skip_k[i] += o.skip_k[i];
+            self.exact_k[i] += o.exact_k[i];
+            self.skip_f[i] += o.skip_f[i];
+            self.exact_f[i] += o.exact_f[i];
+        }
+    }
+    fn row(&self, name: &str) -> String {
+        format!(
+            "| {name} | {} | {} | {:?} | {:?} | {} | {} | {:?} | {:?} | {} | {:?} | {:?} | {:?} | {} | {} | {} |",
+            self.blocks, self.full_blocks, self.hull_hist, self.tfs_hist, self.skip_stored, self.skip_tight,
+            self.skip_k, self.exact_k, self.argmax_differs, self.front_hist, self.skip_f, self.exact_f, self.tie_k3, self.tie_k3_margin_skips, self.tie_stored
+        )
+    }
+}
+
+fn probe(coll: &CollectionSnapshot, plan: &SearchPlan, scorer: &TermScorer, b: f64, field: FieldId, term: &[u8], r_coll: f64) -> Tally {
+    let mut t = Tally::default();
+    for view in coll.segment_views() {
+        let mut matcher = plan.matcher_with(&view, Pruning::BlockMaxWand).unwrap();
+        let hits = collect(&mut matcher, 10).unwrap();
+        let Some(threshold) = hits.get(9).map(|h| h.score) else {
+            continue;
+        };
+        let Some(mut blocks) = view.postings(field, term).unwrap() else {
+            continue;
+        };
+        let Some(mut docs) = view.postings(field, term).unwrap() else {
+            continue;
+        };
+        let st = view.field_stats(field).unwrap();
+        let avg_seg = if st.docs_with_field == 0 { 1.0 } else { st.sum_field_len as f64 / st.docs_with_field as f64 };
+        let r_seg = if b >= 1.0 { f64::INFINITY } else { b / ((1.0 - b) * avg_seg) };
+        let mut norms = view.norms(field).unwrap();
+        let mut target = 0_u32;
+        while let Some(block) = blocks.shallow_advance(target).unwrap() {
+            t.blocks += 1;
+            let stored = scorer.score(&[Some(FieldHit::from(block))]);
+            if stored <= threshold {
+                t.skip_stored += 1;
+                if stored == threshold {
+                    t.tie_stored += 1;
+                }
+            }
+            let mut pts = Vec::new();
+            let mut best = f64::MIN;
+            let mut doc = docs.advance(target).unwrap();
+            while let Some(d) = doc {
+                if d > block.last_docid {
+                    break;
+                }
+                let hit = FieldHit { tf: docs.freq().unwrap(), norm: norms.get(d).unwrap() };
+                best = best.max(scorer.score(&[Some(hit)]));
+                pts.push(Pt { len: decode(hit.norm) as u64, tf: hit.tf as u64 });
+                doc = docs.next().unwrap();
+            }
+            if pts.len() == 128 {
+                t.full_blocks += 1;
+            }
+            if best <= threshold {
+                t.skip_tight += 1;
+            }
+            let mut tfs: Vec<u64> = pts.iter().map(|p| p.tf).collect();
+            tfs.sort();
+            tfs.dedup();
+            t.tfs_hist[(tfs.len().min(8) - 1)] += 1;
+            let fr = frontier(pts.clone());
+            t.front_hist[(fr.len().min(8) - 1)] += 1;
+            let h = hull(pts);
+            t.hull_hist[(h.len().min(8) - 1)] += 1;
+            // argmax under r_coll vs r_seg
+            let value = |p: Pt, r: f64| (1.0 / p.tf as f64) + r * (p.len as f64 / p.tf as f64);
+            let jc = (0..h.len()).min_by(|&a, &c| value(h[a], r_coll).partial_cmp(&value(h[c], r_coll)).unwrap()).unwrap();
+            let js = (0..h.len()).min_by(|&a, &c| value(h[a], r_seg).partial_cmp(&value(h[c], r_seg)).unwrap()).unwrap();
+            if jc != js {
+                t.argmax_differs += 1;
+            }
+            for k in 1..=6 {
+                let pairs = best_split(&h, r_seg, k, &dom_hull);
+                let bound = pairs.iter().map(|p| scorer.score(&[Some(*p)])).fold(f64::MIN, f64::max);
+                assert!(bound >= best, "K={k} bound {bound} below best {best} (hull {h:?}, pairs {pairs:?})");
+                if bound <= threshold {
+                    t.skip_k[k - 1] += 1;
+                    if k == 3 && bound == threshold {
+                        t.tie_k3 += 1;
+                    }
+                }
+                if k == 3 {
+                    let margined = pairs.iter().map(|p| f64::from(p.tf) * scorer.factor(0, p.norm).unwrap()).fold(f64::MIN, f64::max) * (1.0 + 2f64.powi(-40));
+                    if scorer.score_tf(margined) <= threshold {
+                        t.tie_k3_margin_skips += 1;
+                    }
+                }
+                if bound == best {
+                    t.exact_k[k - 1] += 1;
+                }
+                let fp = best_split(&fr, r_seg, k, &dom_frontier);
+                let fb = fp.iter().map(|p| scorer.score(&[Some(*p)])).fold(f64::MIN, f64::max);
+                assert!(fb >= best, "frontier K={k} bound {fb} below best {best}");
+                if fb <= threshold {
+                    t.skip_f[k - 1] += 1;
+                }
+                if fb == best {
+                    t.exact_f[k - 1] += 1;
+                }
+            }
+            let Some(next) = block.last_docid.checked_add(1) else { break };
+            target = next;
+        }
+    }
+    t
+}
+
+#[test]
+#[ignore = "design probe: needs PERSIA_PROFILE_INDEX and PERSIA_PROFILE_QUERIES"]
+fn hull_probe_on_the_200k_index() {
+    let Ok(index) = std::env::var("PERSIA_PROFILE_INDEX") else { return };
+    let Ok(queries) = std::env::var("PERSIA_PROFILE_QUERIES") else { return };
+    let db = ReadOnlyDatabase::open(&index, &AnalyzerRegistry::builtin()).unwrap();
+    let snapshot = db.snapshot();
+    let coll = snapshot.collection("docs").unwrap();
+    let schema = coll.schema();
+    let memtable = coll.memtable();
+    let views = coll.views(&memtable).unwrap();
+    let stats = coll.search_statistics(&memtable);
+    let exec = Execution::default().threads(Threads::Current);
+    let fields = DefaultFields::all(schema);
+    let text = std::fs::read_to_string(&queries).unwrap();
+    println!("| query | blocks | full | hull size hist 1..7,8+ | distinct tf hist 1..7,8+ | skip stored | skip tight | hull skip K=1..6 | hull exact K=1..6 | argmax(coll) != argmax(seg) | frontier size hist | frontier skip K=1..6 | frontier exact K=1..6 | hull K=3 ties (bound == threshold) | hull K=3 skips with 2^-40 margin | stored ties |");
+    let mut all = Tally::default();
+    for line in text.lines() {
+        let v: serde_json::Value = serde_json::from_str(line).unwrap();
+        if v["kind"] != "term" {
+            continue;
+        }
+        let words: Vec<&str> = v["words"].as_array().unwrap().iter().filter_map(|w| w.as_str()).collect();
+        let compiled = coll.compiler().compile(&words.join(" "), &fields, &QueryLimits::default());
+        let plan = SearchPlan::with_terms(compiled.query(), schema, &stats, &exec.terms(&views)).unwrap();
+        let mut terms = Vec::new();
+        leaf_terms(compiled.query(), &mut terms);
+        let [(field, term)] = terms.as_slice() else { continue };
+        let params = FieldParams::of(schema, *field, None).unwrap();
+        let scorer = TermScorer::for_term(
+            &TermQuery { field: *field, term: String::from_utf8_lossy(term).into_owned() },
+            schema,
+            &stats,
+        )
+        .unwrap();
+        // collection avg len for r_coll
+        let (mut sum, mut n) = (0u64, 0u64);
+        for view in coll.segment_views() {
+            let st = view.field_stats(*field).unwrap();
+            sum += st.sum_field_len;
+            n += u64::from(st.docs_with_field);
+        }
+        let avg = if n == 0 { 1.0 } else { sum as f64 / n as f64 };
+        let r_coll = if params.b >= 1.0 { f64::INFINITY } else { params.b / ((1.0 - params.b) * avg) };
+        let t = probe(coll, &plan, &scorer, params.b, *field, term, r_coll);
+        println!("{}", t.row(&format!("{} {}", v["id"].as_str().unwrap_or(""), words.join(" "))));
+        all.add(&t);
+    }
+    println!("{}", all.row("term (200 queries, sums)"));
+}

@@ -1,0 +1,9 @@
+    20.11%  [.] <persia_engine::segment::read::postings::Postings>::advance
+    16.96%  [.] <persia_engine::search::word::WordMatcher<persia_engine::view::SegmentView> as persia_engine::search::Matcher>::advance
+     2.81%  [.] persia_format::postings::advance_to
+     1.49%  [.] <persia_engine::search::Pos>::of
+     1.00%  [.] <persia_engine::search::word::WordMatcher<persia_engine::view::SegmentView> as persia_engine::search::Matcher>::next
+     0.99%  [.] <persia_engine::segment::read::postings::Postings>::load_entries
+     0.84%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+     0.25%  [.] <persia_engine::segment::read::postings::Postings>::load_block
+     0.00%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::next

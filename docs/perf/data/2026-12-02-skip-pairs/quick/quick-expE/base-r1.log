@@ -1,0 +1,81 @@
+Gnuplot not found, using plotters backend
+Benchmarking search_top10/and
+Benchmarking search_top10/and: Warming up for 2.0000 s
+Benchmarking search_top10/and: Collecting 100 samples in estimated 5.9559 s (15k iterations)
+Benchmarking search_top10/and: Analyzing
+search_top10/and        time:   [396.03 µs 397.93 µs 400.09 µs]
+Found 2 outliers among 100 measurements (2.00%)
+  2 (2.00%) high mild
+Benchmarking search_top10/phrase
+Benchmarking search_top10/phrase: Warming up for 2.0000 s
+Benchmarking search_top10/phrase: Collecting 100 samples in estimated 6.3902 s (10k iterations)
+Benchmarking search_top10/phrase: Analyzing
+search_top10/phrase     time:   [632.67 µs 633.93 µs 635.47 µs]
+Found 5 outliers among 100 measurements (5.00%)
+  1 (1.00%) low mild
+  1 (1.00%) high mild
+  3 (3.00%) high severe
+
+allocations/call search_fixed_cost/term/current/plain: 291
+allocations/call search_fixed_cost/term/current/execute: 285
+allocations/call search_fixed_cost/term/current/relaxed: 297
+allocations/call search_fixed_cost/term/current/off: 297
+allocations/call search_fixed_cost/term/global/plain: 295
+allocations/call search_fixed_cost/term/global/execute: 290
+allocations/call search_fixed_cost/term/global/relaxed: 302
+allocations/call search_fixed_cost/term/global/off: 301
+allocations/call search_fixed_cost/and/current/plain: 434
+allocations/call search_fixed_cost/and/current/execute: 421
+allocations/call search_fixed_cost/and/current/relaxed: 440
+allocations/call search_fixed_cost/and/current/off: 440
+allocations/call search_fixed_cost/and/global/plain: 438
+allocations/call search_fixed_cost/and/global/execute: 426
+allocations/call search_fixed_cost/and/global/relaxed: 444
+allocations/call search_fixed_cost/and/global/off: 444
+allocations/call search_fixed_cost/term_mid/current/plain: 278
+allocations/call search_fixed_cost/term_mid/current/execute: 272
+allocations/call search_fixed_cost/term_mid/current/relaxed: 284
+allocations/call search_fixed_cost/term_mid/current/off: 284
+allocations/call search_fixed_cost/term_mid/global/plain: 282
+allocations/call search_fixed_cost/term_mid/global/execute: 277
+allocations/call search_fixed_cost/term_mid/global/relaxed: 289
+allocations/call search_fixed_cost/term_mid/global/off: 289
+allocations/call search_fixed_cost/term_rare/current/plain: 148
+allocations/call search_fixed_cost/term_rare/current/execute: 142
+allocations/call search_fixed_cost/term_rare/current/relaxed: 154
+allocations/call search_fixed_cost/term_rare/current/off: 154
+allocations/call search_fixed_cost/term_rare/global/plain: 148
+allocations/call search_fixed_cost/term_rare/global/execute: 142
+allocations/call search_fixed_cost/term_rare/global/relaxed: 154
+allocations/call search_fixed_cost/term_rare/global/off: 154
+allocations/call search_fixed_cost/and_rare/current/plain: 253
+allocations/call search_fixed_cost/and_rare/current/execute: 240
+allocations/call search_fixed_cost/and_rare/current/relaxed: 259
+allocations/call search_fixed_cost/and_rare/current/off: 259
+allocations/call search_fixed_cost/and_rare/global/plain: 253
+allocations/call search_fixed_cost/and_rare/global/execute: 240
+allocations/call search_fixed_cost/and_rare/global/relaxed: 259
+allocations/call search_fixed_cost/and_rare/global/off: 259
+df search_fixed_cost_fit/w199: 27 (estimated work Some(40))
+df search_fixed_cost_fit/w195: 225 (estimated work Some(225))
+df search_fixed_cost_fit/w190: 415 (estimated work Some(415))
+df search_fixed_cost_fit/w185: 731 (estimated work Some(731))
+df search_fixed_cost_fit/w180: 974 (estimated work Some(974))
+df search_fixed_cost_fit/w170: 1417 (estimated work Some(1417))
+df search_fixed_cost_fit/w150: 2391 (estimated work Some(2391))
+df search_fixed_cost_fit/w100: 4603 (estimated work Some(4603))
+df search_fixed_cost_fit/or10_rare: 0 (estimated work Some(2450))
+df search_single_term_split/w3: 8571
+Benchmarking search_single_term_split/w3/next
+Benchmarking search_single_term_split/w3/next: Warming up for 2.0000 s
+Benchmarking search_single_term_split/w3/next: Collecting 100 samples in estimated 4.9819 s (25k iterations)
+Benchmarking search_single_term_split/w3/next: Analyzing
+search_single_term_split/w3/next
+                        time:   [197.62 µs 197.90 µs 198.24 µs]
+Found 15 outliers among 100 measurements (15.00%)
+  3 (3.00%) low mild
+  4 (4.00%) high mild
+  8 (8.00%) high severe
+df search_single_term_split/w100: 4603
+df search_single_term_split/w199: 27
+
