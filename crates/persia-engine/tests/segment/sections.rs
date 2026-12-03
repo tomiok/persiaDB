@@ -4833,11 +4833,11 @@ fn long_list() -> (CollectionSchema, Vec<u8>) {
 /// needs entry `b + 1`, whose offsets end block `b`.
 #[test]
 fn a_skip_entry_fails_only_the_reads_that_reach_it() {
+    type Rule = (&'static str, &'static str, fn(&mut [u8], usize, usize));
     let (schema, bytes) = long_list();
     let tag = id(&schema, "tag").get();
     let block_last = |b: u32| 128 * (b + 1) - 1;
     let entries = 81_usize;
-    type Rule = (&'static str, &'static str, fn(&mut [u8], usize, usize));
     let rules: [Rule; 9] = [
         (
             "last_docid below the previous one's + 128",
