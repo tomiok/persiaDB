@@ -52,7 +52,7 @@ rows at the base read 2.19x and 2.03x (`docs/benchmarks/compare-2026-12-03-200k-
   `-r2`, 13:21:07–08; `persia-c7270de-term-00114-r1`, `-r2`, 13:46:45–46). **One weakness of the method here**: since
   15.2.33 `from` takes 0.13–0.15 ms, so 5 000 passes last 0.7 s and the 500 ms start delay leaves a sampled fraction
   of 0.46–0.52 and 5–6 K samples per record (15.2.34's had 14 K); the two records of one head differ by up to 10 % on
-  the whole query. So, labelled **context**, longer records of the same command with 50 000 passes (119–122 K
+  the whole query. So, labelled **context**, longer records of the same command with 50 000 passes (109–122 K
   samples, fraction 0.95–0.96): two at the base (`…-r1-p50000`, `-r2-p50000`), then base and head alternating twice
   (`persia-base-ab1-…`, `persia-c7270de-ab1-…`, `-ab2-…`). And two head records taken right after the builds, before
   the head's criterion run (`persia-c7270de-term-00114-prebench-r1`, `-r2`: `after.sh`'s criterion step failed and its
@@ -62,8 +62,8 @@ rows at the base read 2.19x and 2.03x (`docs/benchmarks/compare-2026-12-03-200k-
   scored document (/ 5 364). That isolates the change from the whole query's record-to-record noise.
 - **Microbenches** (`crates/persia-engine/benches/search.rs`): the base binary ran `--save-baseline t35-before` over
   `search_single_term_split`, `search_fixed_cost/term/current/execute`, `search_top10/` and `search_relaxed/`
-  (`criterion/criterion-before.log`, 13:12:29 to 13:21:06); the head binary the same set `--baseline t35-before`
-  (`criterion/criterion-after.log`, 13:38:23 to 13:46:44). Rows flagged as regressed were then run alternately, base
+  (`criterion/criterion-before.log`, 13:13:49 to 13:21:06); the head binary the same set `--baseline t35-before`
+  (`criterion/criterion-after.log`, 13:39:13 to 13:46:44). Rows flagged as regressed were then run alternately, base
   and head binaries, twice each (`ab/`, 13:48 to 14:03:29, each binary with its own `CRITERION_HOME`). Criterion
   defaults (3 s warm-up, 5 s measurement, 100 samples).
 - **Mutation checks**: `scripts/mutate.sh`, each mutant's failing tests in `mutations/`, the exact bytes restored
@@ -82,7 +82,7 @@ Shares of `from`'s cycles (`self-time/`; records r1 / r2, then the long context 
 | `Reader::read_packed_block` | 5.7 % | 3.38 / 3.65 % | 3.05 / 3.20 % | (15.2.1's SIMD leaf) |
 | `Postings::load_entries` | not listed | 5.89 / 5.81 % | 6.17 / 6.36 % | none |
 | block cache: `State::touch`, `get_item`, SipHash `write`, `hash_one`, the `HashMap` lookup, `VecDeque::retain` | 1.0 % (`touch`) | 6.71 / 6.96 % | 6.38 / 6.36 % | none |
-| `field_blocks` + `shallow_advance` (`bound`) | 1.3 % | 6.90 / 6.96 % | 6.28 / 6.24 % | none |
+| `field_blocks` + `shallow_advance` (`bound`) | 2.61 % (1.28 + 1.33) | 6.90 / 6.96 % | 6.28 / 6.24 % | none |
 
 - **The skip entries read again are gone as a cost of their own.** 15.2.33 keeps each entry's walk data in a 32-byte
   `Entry` vector and its pairs beside it, and `entry` now inlines to a vector read: the symbol no longer reaches the
@@ -155,10 +155,12 @@ more than the 2–3 % this change can remove.
 | records | `read_postings_block` per decoded block | `load_freqs` + `read_run_into` per decoded block | the three per scored document |
 |---|---|---|---|
 | base: r1, r2, two at 50 000 passes, ab1, ab2 | 772, 596, 672, 694, 675, 784 | 752, 587, 655, 674, 661, 815 | **11.9, 9.3, 10.4, 10.7, 10.5, 12.5** |
-| head: r1, r2, ab1, ab2, prebench r1, r2 | 481, 480, 503, 469, 437, 402 | 397, 327, 418, 391, 317, 346 | **6.9, 6.3, 7.2, 6.7, 5.9, 5.9** |
+| head: r1, r2, ab1, ab2, prebench r1, r2 | 481, 480, 503, 469, 437, 402 | 397, 327\*, 418, 391, 317\*, 346\* | **6.9, 6.3, 7.2, 6.7, 5.9, 5.9** |
 
-Every head record is below every base record: the delta loop from 600–780 to 400–500 cycles per 128-docid block, the
-frequency pass from 590–815 to 320–420, **4 to 5 cycles per scored document**, about the "5–6 cycles" 15.2.34's §6
+Every head record is below every base record: the delta loop from 596–784 to 402–503 cycles per 128-docid block, the
+frequency pass from 587–815 to 317–418 (391–418 on the head records that list `read_run_into`; \* marks a record
+where it fell below the report's 0.25 % floor and counts as 0, a lower bound by up to about 55 cycles per block),
+**4 to 5 cycles per scored document**, about the "5–6 cycles" 15.2.34's §6
 expected from the three causes together, of which the one dropped here was worth about one.
 
 ### 4.3 Criterion (means, `criterion/criterion-before.log` at `105750a` against `criterion/criterion-after.log` at `c7270de`; then the alternating A/B, `ab/`)
@@ -210,7 +212,10 @@ tables, the ranges and DECISION.md's reading are in `docs/benchmarks/compare-202
     `the_hoisted_overflow_check_matches_the_reference`, `every_bit_flip_in_a_full_block_is_detected_or_harmless`.
   - m2, the width ignored in the bound (`2^0` per gap): the same five.
   - m3, the bound 128 too generous: the unit test and `overflow_is_corrupt_at_block_start`. The proptest's draws
-    around its anchors (±3 000) did not land in that 128-docid window in this run; the unit test pins it.
+    (uniform bytes, ±3 000 around its anchors) could not reach it: random gaps sum to about half the maximum, and only
+    the widest gaps pass `u32::MAX` within 128 of the edge. The range review found it; the fix-up draws all-ones gaps a
+    third of the time and `prev` within ±200 of the anchors half the time, and m3 then fails the proptest too (three
+    runs, `mutations/summary.txt`).
   - m4, the frequency check off by one (`>` for `>=`), and m5, the frequency check removed:
     `sections::postings_and_skip_rules` (its "a frequency above its block's max_tf" cases).
 - **One failed step, recovered.** `after.sh` looked for the head's bench and counters binaries by an absolute path,
@@ -227,7 +232,8 @@ tables, the ranges and DECISION.md's reading are in `docs/benchmarks/compare-202
   15.2.38's. `cargo test -p persia-format` and the segment tests unchanged; the mutation of a hoisted overflow check
   fails (m1).
 - **Opened, ROADMAP 15.2.38** (v1.0): on a list whose blocks are mostly skipped, the skip entries' first read and
-  validation (`load_entries`, 5.3–6.4 % of `from`) and the block cache's per-access cost (6.4–7.3 %, SipHash on the
-  key 1.5–2.4 %) are now the decode column's largest parts.
-- **Not opened**: the bit unpacking (`read_packed_block` 3.0–3.8 %) is 15.2.1's SIMD leaf; `score_runs` (17–20 %) is
+  validation (`load_entries`, 5.8–6.4 % of `from` on the base records r1, r2 and the two 50 000-pass ones) and
+  the block cache's per-access cost (6.4–7.0 %, SipHash on the key 1.5–2.4 %) are now the decode column's largest parts.
+- **Not opened**: the bit unpacking (`read_packed_block` 3.05–3.65 %, the same four records) is 15.2.1's SIMD leaf;
+  `score_runs` (16.9–18.1 %) is
   the division 15.2.34's §6 describes.

@@ -10,3 +10,8 @@ m4-freq-check-off-by-one: exit 101; failed: sections::postings_and_skip_rules
 m5-freq-check-gone: exit 101; failed: sections::postings_and_skip_rules 
   restored
 mutate done 2026-12-03T13:33:24-03:00 dirty-vs-copies: clean
+review fix-up (after the range review): the proptest the_hoisted_overflow_check_matches_the_reference now draws the
+widest gaps (all-ones bytes) a third of the time and prev within ±200 of its anchors half the time; m3
+(the bound loosened by 128) re-applied, `cargo test -p persia-format --test postings_corruption the_hoisted` three
+times: FAILED each time (the first on a fresh seed, the next two also replaying the regressions file it wrote,
+removed after); bytes restored and compared with a copy.

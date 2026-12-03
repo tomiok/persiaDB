@@ -401,11 +401,15 @@ proptest! {
 fn prev_near_the_bound(w: u8) -> impl Strategy<Value = Option<u32>> {
     let edge = |span: u64| i64::try_from((1_u64 << 32).saturating_sub(span)).unwrap();
     let anchors = vec![edge(128 << w), edge(64 << w), edge(128)];
-    (proptest::sample::select(anchors), -3000_i64..3000).prop_map(|(anchor, d)| {
-        // `first` is the smallest docid the block may start at, `prev + 1`.
-        let first = u64::try_from((anchor + d).clamp(0, 1 << 32)).unwrap();
-        first.checked_sub(1).map(|p| u32::try_from(p).unwrap())
-    })
+    (
+        proptest::sample::select(anchors),
+        prop_oneof![-3000_i64..3000, -200_i64..200],
+    )
+        .prop_map(|(anchor, d)| {
+            // `first` is the smallest docid the block may start at, `prev + 1`.
+            let first = u64::try_from((anchor + d).clamp(0, 1 << 32)).unwrap();
+            first.checked_sub(1).map(|p| u32::try_from(p).unwrap())
+        })
 }
 
 proptest! {
@@ -414,7 +418,11 @@ proptest! {
     #[test]
     fn the_hoisted_overflow_check_matches_the_reference(
         (w, packed, prev) in (0_u8..=32).prop_flat_map(|w| {
-            (Just(w), proptest::collection::vec(any::<u8>(), 16 * usize::from(w)), prev_near_the_bound(w))
+            let n = 16 * usize::from(w);
+            // The widest gaps too: random bytes sum to about half the maximum, so only all-ones gaps can pass
+            // `u32::MAX` right at the edge, where a bound off by a little would let them through unchecked.
+            let packed = prop_oneof![1 => Just(vec![0xff; n]), 2 => proptest::collection::vec(any::<u8>(), n)];
+            (Just(w), packed, prev_near_the_bound(w))
         }),
         (base, prefix) in placement(),
     ) {
