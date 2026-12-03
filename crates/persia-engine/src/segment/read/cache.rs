@@ -4,6 +4,7 @@
 
 use std::any::Any;
 use std::collections::{HashMap, VecDeque};
+use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
@@ -38,9 +39,91 @@ struct Entry {
     cost: u64,
 }
 
+/// The hasher of the cache's [`Key`]s (ROADMAP 15.2.38): a multiplicative hash of the key's integers, instead of
+/// the standard library's keyed `SipHash`, which cost 1.9–2.2 % of the 200k `term` row's p99 query on its own (about
+/// 66 lookups per query, each hashing its key at least once, and the stale-entry compaction more;
+/// `docs/perf/2026-12-03-skip-entries-cache.md` §2).
+///
+/// Resistance to chosen collisions (what a random `SipHash` key buys a map of user strings) is not needed here: the
+/// engine makes every key, a segment instance number from a process counter, a section kind, a field id of the
+/// schema and a block index below the count of a block table validated at open, and none is chosen by a request.
+/// A crafted segment decides only its own block indices, `0..n` of its table, which this hash spreads: it can make
+/// its own lookups no slower than a crafted file's block count already does, and the map holds at most the cache's
+/// capacity of blocks whatever the keys.
+#[derive(Debug, Clone, Copy, Default)]
+struct KeyHasher(u64);
+
+impl KeyHasher {
+    /// An odd constant with its bits well spread: each multiply mixes the words so far into the high bits.
+    const K: u64 = 0xf135_7aea_2e62_a9c5;
+
+    #[inline]
+    fn add(&mut self, word: u64) {
+        self.0 = self.0.wrapping_add(word).wrapping_mul(Self::K);
+    }
+}
+
+impl Hasher for KeyHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        // Not used by `Key`'s derived `Hash` (its fields are integers), but any byte string hashes.
+        let (words, rest) = bytes.as_chunks::<8>();
+        for w in words {
+            self.add(u64::from_le_bytes(*w));
+        }
+        let mut last = [0_u8; 8];
+        if let Some(head) = last.get_mut(..rest.len()) {
+            head.copy_from_slice(rest);
+        }
+        self.add(u64::from_le_bytes(last) ^ u64::try_from(rest.len()).unwrap_or(0) << 56);
+    }
+
+    #[inline]
+    fn write_u8(&mut self, i: u8) {
+        self.add(u64::from(i));
+    }
+
+    #[inline]
+    fn write_u16(&mut self, i: u16) {
+        self.add(u64::from(i));
+    }
+
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.add(u64::from(i));
+    }
+
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.add(i);
+    }
+
+    #[inline]
+    fn write_usize(&mut self, i: usize) {
+        self.add(u64::try_from(i).unwrap_or(u64::MAX));
+    }
+
+    #[inline]
+    fn write_isize(&mut self, i: isize) {
+        self.add(u64::try_from(i.cast_unsigned()).unwrap_or(u64::MAX));
+    }
+
+    /// The state folded, multiplied and folded again, so every bit of every word reaches the low bits (where
+    /// `hashbrown` takes a bucket) and the top 7 (its tag): the multiplies alone leave consecutive block indices an
+    /// arithmetic progression in the bits a bucket reads.
+    #[inline]
+    fn finish(&self) -> u64 {
+        let x = self.0 ^ (self.0 >> 32);
+        let x = x.wrapping_mul(Self::K);
+        x ^ (x >> 29)
+    }
+}
+
+type KeyHash = BuildHasherDefault<KeyHasher>;
+
 #[derive(Debug, Default)]
 struct State {
-    blocks: HashMap<Key, Entry>,
+    blocks: HashMap<Key, Entry, KeyHash>,
     /// Uses, oldest first: `(key, tick)`. A block used again is pushed again; the older item goes stale and is
     /// skipped when it reaches the front.
     order: VecDeque<(Key, u64)>,
@@ -492,5 +575,53 @@ mod tests {
             get(&cache, 0, index, 100);
         }
         assert_eq!(cache.stats().hits, 10, "nothing was evicted");
+    }
+
+    /// The cache's key hash (ROADMAP 15.2.38) tells keys apart and spreads a segment's consecutive block indices
+    /// over `hashbrown`'s buckets (the low bits) and its tags (the top 7 bits) about as a random hash would: no
+    /// two of 6 · 4 · 3 · 4 096 keys hash alike, and 4 096 consecutive blocks of one section fill most of 4 096
+    /// buckets and all 128 tags.
+    #[test]
+    fn the_key_hash_spreads_consecutive_blocks() {
+        use std::hash::BuildHasher;
+        let hash = |segment, kind, field, index| {
+            KeyHash::default().hash_one(Key {
+                segment,
+                kind,
+                field,
+                item: Item::Block(index),
+            })
+        };
+        let kinds = [
+            SectionKind::Postings,
+            SectionKind::Freqs,
+            SectionKind::Skip,
+            SectionKind::Columns,
+        ];
+        let mut all = std::collections::HashSet::new();
+        for segment in 0..6 {
+            for kind in kinds {
+                for field in 1..4 {
+                    for index in 0..4096 {
+                        assert!(all.insert(hash(segment, kind, field, index)));
+                    }
+                }
+            }
+        }
+        let one: Vec<u64> = (0..4096)
+            .map(|i| hash(3, SectionKind::Postings, 2, i))
+            .collect();
+        let buckets: std::collections::HashSet<u64> = one.iter().map(|h| h & 4095).collect();
+        let tags: std::collections::HashSet<u64> = one.iter().map(|h| h >> 57).collect();
+        // A random hash fills 1 − 1/e of the buckets, about 2 589.
+        assert!(buckets.len() > 2400, "{} buckets of 4096", buckets.len());
+        assert_eq!(tags.len(), 128);
+        let dictionary = KeyHash::default().hash_one(Key {
+            segment: 3,
+            kind: SectionKind::Columns,
+            field: 2,
+            item: Item::KeywordDictionary,
+        });
+        assert!(!all.contains(&dictionary));
     }
 }
