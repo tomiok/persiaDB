@@ -1,0 +1,29 @@
+compare start 2026-12-03T17:56:38-03:00 head d96ded1f57a3672485466a5ad5056953b7fca141 dirty 0
+head builds done 2026-12-03T17:57:54-03:00
+base builds done 2026-12-03T17:59:26-03:00
+dc71d027c932ef2e040d874e212318666b48e8c83400ecb648595d6856f1a43e  /home/tomasito/dev/persia/target/release/persia
+b1b67cb0a940c5349c8a8ae0710cf673ccda478d9114d9eeb70dd1bbe0e207bf  /home/tomasito/dev/persia/benches/compare/target/release/compare
+966e2dc8afeb1c00e31654fa64e1884715451027d5a360fae786aa725e02231f  /home/tomasito/dev/persia/benches/compare/target/release/adapter-persia
+9a8aa82e2f8ade46eac425215df498fbc667144d838032fcaadc1e10cc6d7b7b  /home/tomasito/dev/persia/benches/compare/target/release/adapter-tantivy
+0241423b504996dc4a4396e72a63551433a9aa21500957a587704eb02a6c3746  /tmp/persia-wave8/t38/target-base/release/persia
+7e2bb708f40c023d303683c7a92a79cacfa2d1c0c1d5652df37d31c505c4af13  /tmp/persia-wave8/t38/target-base/release/compare
+f150e8b24e695d0106b64f81d6aca8c977e1cf666111ecaded21dda55bd08b78  /tmp/persia-wave8/t38/target-base/release/adapter-persia
+2b9e84d14b0e793579dbcd37ba6c6b7136d347233b4ade222287cd4556fb1f1a  /tmp/persia-wave8/t38/target-base/release/adapter-tantivy
+2026-12-03T17:59:26-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 2.21 1.76 1.73 | Tctl: +81.5°C  Tccd1: +76.8°C   | before compare run 1 at head
+compare run 1 exit 0 2026-12-03T18:08:35-03:00
+2026-12-03T18:08:35-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.11 1.33 1.52 | Tctl: +78.5°C  Tccd1: +67.5°C   | after compare run 1 at head
+2026-12-03T2100-200k-d96ded1f57a3.json
+2026-12-03T18:08:35-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.11 1.33 1.52 | Tctl: +78.5°C  Tccd1: +68.8°C   | before compare base run 1
+compare base run 1 exit 0 2026-12-03T18:19:08-03:00
+2026-12-03T18:19:08-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.20 1.27 1.39 | Tctl: +76.9°C  Tccd1: +67.8°C   | after compare base run 1
+2026-12-03T2108-200k-17931c039c02.json
+2026-12-03T18:19:08-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.20 1.27 1.39 | Tctl: +76.9°C  Tccd1: +67.5°C   | before compare run 2 at head
+compare run 2 exit 0 2026-12-03T18:28:08-03:00
+2026-12-03T18:28:08-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.46 1.33 1.36 | Tctl: +78.0°C  Tccd1: +67.8°C   | after compare run 2 at head
+2026-12-03T2119-200k-d96ded1f57a3.json
+2026-12-03T18:28:08-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.46 1.33 1.36 | Tctl: +78.0°C  Tccd1: +67.2°C   | before compare base run 2
+compare base run 2 exit 0 2026-12-03T18:36:16-03:00
+2026-12-03T18:36:16-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.29 1.30 1.31 | Tctl: +77.6°C  Tccd1: +68.0°C   | after compare base run 2
+2026-12-03T2128-200k-17931c039c02.json
+compare done 2026-12-03T18:36:16-03:00
+compare.sh exit 0

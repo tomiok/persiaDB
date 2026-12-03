@@ -1,0 +1,32 @@
+samples 15369, with get_item on the stack 971 (6.32%)
+--- inclusive share (the function on the stack, inlined frames included)
+  16.03%  field_blocks
+  12.77%  shallow_advance
+  12.08%  shallow_inner
+  11.24%  load_entries
+  10.34%  last_of_unread
+   8.56%  load_block
+   7.44%  read_entry
+   6.32%  get_item
+   5.39%  reader
+   4.69%  load_freqs
+   4.16%  touch
+   3.32%  extent
+   2.52%  try_reserve
+   2.41%  parse_entry
+   2.09%  page_hits
+   1.71%  identity
+   1.69%  write
+   1.67%  id_of
+   1.46%  hash_one
+   1.35%  retain
+   1.33%  compact
+   0.85%  check_pairs
+   0.83%  lock_contended
+--- samples under get_item, by the frames that asked (share of all samples)
+   1.53%  get_slow < bounded_norm < score
+   1.32%  record < record < id_of
+   1.22%  read_entry < load_entries < last_of_unread
+   1.18%  load_block < advance_inner < advance
+   0.96%  load_freqs < freq < freq
+   0.10%  get_slow < bounded_norm < score_runs
