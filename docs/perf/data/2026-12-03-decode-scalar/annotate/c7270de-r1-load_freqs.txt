@@ -1,0 +1,40 @@
+   14.31 :   2dee74:        movdqa  %xmm1, %xmm8
+    8.85 :   2deea4:        psubd   %xmm4, %xmm5
+    6.90 :   2dee83:        por     %xmm8, %xmm3
+    6.38 :   2dee88:        movdqa  %xmm6, %xmm7
+    4.94 :   2dee65:        movdqu  0x10(%r12,%r8,4), %xmm6
+    4.89 :   2deeb2:        movdqu  %xmm6, 0x10(%r12,%r8,4)
+    3.99 :   2def51:        popq    %r14
+    3.56 :   2decd0:        movdqa  %xmm1, 0x30(%rsp)
+    3.25 :   2decc7:        movdqu  0xb8(%rsp), %xmm1
+    2.89 :   2deb87:        movq    0x60(%rsp), %rcx
+    2.75 :   2ded83:        jne     0x2dedbe <<persia_engine::segment::read::postings::Postings>::load_freqs+0x2de>
+    2.74 :   2deeb9:        addq    $0x8, %r8
+    2.31 :   2deaf2:        pushq   %rbx
+    2.29 :   2deb6e:        cmpq    $-0x1, 0x330(%rbp)
+    2.19 :   2dee9f:        por     %xmm8, %xmm0
+    2.15 :   2dee44:        pxor    %xmm0, %xmm0
+    2.13 :   2deae9:        pushq   %rbp
+    1.98 :   2debdc:        cmpq    %rax, %r8
+    1.90 :   2ded17:        cmpl    $-0x1, 0x70(%rsp)
+    1.87 :   2decf6:        cmovbq  %r13, %r14
+    1.78 :   2dee7e:        pxor    %xmm4, %xmm8
+    1.60 :   2deed6:        cmpq    %rdi, %rsi
+    1.43 :   2ded1c:        je      0x2ded78 <<persia_engine::segment::read::postings::Postings>::load_freqs+0x298>
+    1.26 :   2dee90:        movdqa  %xmm1, %xmm8
+    1.22 :   2def55:        popq    %rbp
+    1.22 :   2debbc:        movzbl  0x40c(%rdi), %r9d
+    1.14 :   2deb76:        movq    %r15, %rsi
+    0.89 :   2deea8:        psubd   %xmm4, %xmm6
+    0.86 :   2dee53:        pxor    %xmm2, %xmm1
+    0.84 :   2debb5:        movl    0x408(%rdi), %r12d
+    0.81 :   2dedc8:        jbe     0x2dedf8 <<persia_engine::segment::read::postings::Postings>::load_freqs+0x318>
+    0.74 :   2deec6:        pslld   $0x1f, %xmm0
+    0.74 :   2deae7:        jne     0x2deb19 <<persia_engine::segment::read::postings::Postings>::load_freqs+0x39>
+    0.72 :   2def4d:        popq    %r12
+    0.69 :   2dee5f:        movdqu  (%r12,%r8,4), %xmm5
+    0.60 :   2deecb:        movmskps        %xmm0, %r8d
+    0.59 :   2dedc3:        cmpq    %rcx, 0x28(%rsp)
+    0.57 :   2dee9a:        pxor    %xmm4, %xmm8
+    0.03 :   2deb0f:        jne     0x2deb1d <<persia_engine::segment::read::postings::Postings>::load_freqs+0x3d>
+    0.00 :   2def5e:        jmp     0x2debb5 <<persia_engine::segment::read::postings::Postings>::load_freqs+0xd5>

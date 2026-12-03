@@ -1,0 +1,7 @@
+test delta::tests::the_hoisted_check_keeps_the_values_and_the_overflow ... FAILED
+test postings::tests::overflow_is_corrupt_at_block_start ... FAILED
+thread 'delta::tests::the_hoisted_check_keeps_the_values_and_the_overflow' (1517185) panicked at crates/persia-format/src/delta.rs:170:9:
+thread 'postings::tests::overflow_is_corrupt_at_block_start' (1517275) panicked at crates/persia-format/src/postings.rs:453:9:
+test result: FAILED. 242 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.63s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.50s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s

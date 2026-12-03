@@ -1,0 +1,12 @@
+compare start 2026-12-03T14:04:04-03:00 head c7270de1df44993b6875596f9f2b13732a4e1489 dirty 0
+cli build exit 0 2026-12-03T14:04:40-03:00
+compare build exit 0 2026-12-03T14:05:32-03:00
+2026-12-03T14:05:32-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 2.49 2.16 2.03 | Tctl: +79.4°C  Tccd1: +69.8°C   | before compare run 1 at head
+compare run 1 exit 0 2026-12-03T14:14:46-03:00
+2026-12-03T14:14:46-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.36 1.43 1.68 | Tctl: +75.6°C  Tccd1: +66.8°C   | after compare run 1 at head
+2026-12-03T1706-200k-c7270de1df44.json
+2026-12-03T14:14:46-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.36 1.43 1.68 | Tctl: +75.6°C  Tccd1: +66.8°C   | before compare run 2 at head
+compare run 2 exit 0 2026-12-03T14:23:05-03:00
+2026-12-03T14:23:05-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.32 1.35 1.52 | Tctl: +76.8°C  Tccd1: +65.2°C   | after compare run 2 at head
+2026-12-03T1715-200k-c7270de1df44.json
+compare done 2026-12-03T14:23:05-03:00

@@ -580,6 +580,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   written before read as they did, and a merge rewrites them the new way. No format version change; a segment grows
   by the difference between the uncompressed and compressed sizes of its ids and blob references (2.7 % for the 200k index measured there).
 - A hit with `projection: "none"` is read from its segment's `IdList` and `BlobRefs` records, not its `DocStore` row (SPEC §7.5.1, ROADMAP 15.2.20): the same ids, blob references, scores, sort values and cursors as before; a damaged row no longer fails such a search, and a damaged id or blob-reference record now does. With a block cache much smaller than the default, or none, such a search was slower than before this change, each id or blob-reference miss costing more than a row miss, until the entry above (ROADMAP 15.2.26) stored those records uncompressed. The block cache's default size is unchanged.
+- A full postings block's docids are decoded without a per-value overflow check when the block cannot overflow
+  (`prev + 128 · 2^width ≤ 2^32`: every block of a segment under 2^24 documents), and a block's frequencies are
+  checked against its `max_tf` and shifted in one pass (ROADMAP 15.2.35). The same bytes decode to the same values,
+  and a block whose docids pass `u32::MAX` or whose frequencies pass `max_tf` fails with the same corruption error. On
+  the comparison harness's 200k index a single-term search's `term` p99 reads 1.94x Tantivy's on two runs, against
+  2.03–2.19x for the code before the same afternoon (`docs/benchmarks/compare-2026-12-03-200k-after-15.2.35.md`).
 - Block-max WAND bounds a postings block by its bounding pairs (the new `Skip` entry, **Format** below; ROADMAP
   15.2.33): a block whose best document cannot beat the threshold is skipped where the old bound, a document with
   both the block's largest frequency and its shortest field, let it through. On the comparison harness's 200k index a

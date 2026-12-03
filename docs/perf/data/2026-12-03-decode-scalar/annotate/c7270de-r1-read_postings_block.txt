@@ -1,0 +1,40 @@
+   15.81 :   42c185:        movl    %r12d, (%r13,%rsi)
+   13.82 :   42c1a4:        leal    0x1(%r8,%r12), %edi
+   11.94 :   42c19f:        movl    %edi, 0x4(%r13,%rsi)
+   11.63 :   42c18a:        movl    0x4(%r13,%rsi), %edi
+   10.57 :   42c1c2:        addq    $0x10, %rsi
+    7.68 :   42c1bd:        movl    %r9d, 0xc(%r13,%rsi)
+    5.21 :   42c19a:        addl    %r9d, %edi
+    3.18 :   42c1ce:        cmpq    $0x200, %rsi
+    2.74 :   42c19d:        incl    %edi
+    2.29 :   42c0aa:        je      0x42c0f9 <<persia_format::reader::Reader>::read_postings_block+0x159>
+    2.20 :   42c1b3:        movl    0xc(%r13,%rsi), %r8d
+    1.70 :   42c1ae:        movl    %r8d, 0x8(%r13,%rsi)
+    1.55 :   42c006:        movl    %ecx, %ecx
+    1.21 :   42bfea:        cmpq    $0x4, %r11
+    1.16 :   42c194:        movl    %r12d, %r9d
+    1.15 :   42c05d:        popq    %rbp
+    1.02 :   42bfa1:        pushq   %r15
+    0.92 :   42c1a9:        leal    0x2(%r8,%r12), %r8d
+    0.67 :   42c17a:        xorl    %esi, %esi
+    0.61 :   42c1e8:        movups  0x18(%rsp), %xmm1
+    0.57 :   42c1b8:        leal    0x2(%r8,%rdi), %r9d
+    0.55 :   42c011:        cmovneq %rcx, %r12
+    0.49 :   42c18f:        movl    0x8(%r13,%rsi), %r8d
+    0.46 :   42c0f9:        movl    $0x80, %eax
+    0.45 :   42c062:        movq    $-0x1, %rdx
+    0.44 :   42c1ca:        addl    $0x3, %r12d
+    0.00 :   42c21b:        jmp     0x42c050 <<persia_format::reader::Reader>::read_postings_block+0xb0>
+    0.00 :   42c218:        movl    %edx, 0x18(%rax)
+    0.00 :   42c214:        movl    %r15d, 0x14(%rax)
+    0.00 :   42c210:        movb    $0x6, 0x10(%rax)
+    0.00 :   42c20c:        movq    %r14, 0x8(%rax)
+    0.00 :   42c206:        movl    $0x0, (%rax)
+    0.00 :   42c201:        jmp     0x42c050 <<persia_format::reader::Reader>::read_postings_block+0xb0>
+    0.00 :   42c1fb:        movl    $0xffffffff, (%rax)
+    0.00 :   42c1f8:        movb    %bl, 0x8(%rax)
+    0.00 :   42c1f4:        movl    %r15d, 0x4(%rax)
+    0.00 :   42c1f1:        movups  %xmm0, (%rcx)
+    0.00 :   42c1ed:        movups  %xmm1, 0x10(%rcx)
+    0.00 :   42c1e3:        movups  0x8(%rsp), %xmm0
+    0.00 :   42c1e1:        jne     0x42c206 <<persia_format::reader::Reader>::read_postings_block+0x266>

@@ -1,0 +1,4 @@
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test sections::postings_and_skip_rules ... FAILED
+thread 'sections::postings_and_skip_rules' (1519975) panicked at crates/persia-engine/tests/segment/sections.rs:637:5:
+test result: FAILED. 103 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 45.66s
