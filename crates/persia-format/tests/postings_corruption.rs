@@ -396,6 +396,47 @@ proptest! {
     }
 }
 
+/// A `prev` near where a width-`w` block's overflow check changes path (ROADMAP 15.2.35: unchecked while 128 gaps of
+/// width `w` cannot pass `u32::MAX`): at that edge, where random gaps cross `u32::MAX`, and where any gap does.
+fn prev_near_the_bound(w: u8) -> impl Strategy<Value = Option<u32>> {
+    let edge = |span: u64| i64::try_from((1_u64 << 32).saturating_sub(span)).unwrap();
+    let anchors = vec![edge(128 << w), edge(64 << w), edge(128)];
+    (
+        proptest::sample::select(anchors),
+        prop_oneof![-3000_i64..3000, -200_i64..200],
+    )
+        .prop_map(|(anchor, d)| {
+            // `first` is the smallest docid the block may start at, `prev + 1`.
+            let first = u64::try_from((anchor + d).clamp(0, 1 << 32)).unwrap();
+            first.checked_sub(1).map(|p| u32::try_from(p).unwrap())
+        })
+}
+
+proptest! {
+    /// ROADMAP 15.2.35: with the overflow check hoisted, a full block decodes as the SPEC reference does on both sides
+    /// of the bound: the same docids, the same `ValueOverflow` at the block start.
+    #[test]
+    fn the_hoisted_overflow_check_matches_the_reference(
+        (w, packed, prev) in (0_u8..=32).prop_flat_map(|w| {
+            let n = 16 * usize::from(w);
+            // The widest gaps too: random bytes sum to about half the maximum, so only all-ones gaps can pass
+            // `u32::MAX` right at the edge, where a bound off by a little would let them through unchecked.
+            let packed = prop_oneof![1 => Just(vec![0xff; n]), 2 => proptest::collection::vec(any::<u8>(), n)];
+            (Just(w), packed, prev_near_the_bound(w))
+        }),
+        (base, prefix) in placement(),
+    ) {
+        let gaps = reference_unpack(&packed, usize::from(w));
+        // The header agrees with the content where it decodes, so only an overflow (or the header rule) refuses.
+        let last = reference_undelta(&gaps, prev, 0).map_or(u32::MAX, |d| d[BLOCK_LEN - 1]);
+        let mut block = last.to_le_bytes().to_vec();
+        block.push(w);
+        block.extend(&packed);
+        // check_full asserts the reader equals the reference, value or error.
+        check_full(&block, base, &prefix, prev).ok();
+    }
+}
+
 /// Valid full blocks covering widths 0, small, 25-ish and 32, with and without `prev`, and `last_docid` at
 /// exactly its minimum.
 fn sample_full_blocks() -> Vec<([u32; BLOCK_LEN], Option<u32>)> {

@@ -1,0 +1,40 @@
+   25.68 :   42a139:        movl    %r12d, 0x4(%rbp,%rdx)
+   23.17 :   42a120:        movl    %edi, (%rbp,%rdx)
+   11.30 :   42a11e:        jne     0x42a17d <<persia_format::reader::Reader>::read_postings_block+0x1dd>
+   10.01 :   42a137:        jne     0x42a17d <<persia_format::reader::Reader>::read_postings_block+0x1dd>
+    5.47 :   42a130:        movq    %r12, %rdi
+    3.76 :   42a114:        addq    %r12, %rdi
+    3.09 :   42a006:        movl    %ecx, %ecx
+    2.73 :   42a11a:        shrq    $0x20, %r8
+    2.52 :   42a117:        movq    %rdi, %r8
+    1.91 :   42a145:        cmpq    $0x200, %rdx
+    1.41 :   42a154:        cmpl    %r15d, %edx
+    1.17 :   42a0ac:        je      0x42a100 <<persia_format::reader::Reader>::read_postings_block+0x160>
+    1.05 :   42a13e:        addq    $0x8, %rdx
+    0.85 :   42a12d:        incq    %r12
+    0.58 :   429fb2:        movq    0x10(%rsi), %r15
+    0.37 :   42a124:        movl    0x4(%rbp,%rdx), %r8d
+    0.37 :   42a063:        movq    $-0x1, %rdx
+    0.34 :   42a142:        incq    %r12
+    0.33 :   429ff5:        je      0x42a02c <<persia_format::reader::Reader>::read_postings_block+0x8c>
+    0.32 :   42a102:        movq    %r13, %rax
+    0.32 :   429fc7:        movq    %rdi, %rax
+    0.27 :   429fa0:        pushq   %rbp
+    0.25 :   42a078:        cmpq    $0x21, %r14
+    0.24 :   42a100:        xorl    %edx, %edx
+    0.24 :   429fe6:        setae   %bpl
+    0.23 :   429fa1:        pushq   %r15
+    0.22 :   42a178:        jmp     0x42a051 <<persia_format::reader::Reader>::read_postings_block+0xb1>
+    0.22 :   42a09b:        movq    %r8, %rbp
+    0.20 :   42a129:        leaq    (%rdi,%r8), %r12
+    0.14 :   42a0a7:        cmpl    $-0x1, 0x28(%rsp)
+    0.14 :   42a05e:        popq    %rbp
+    0.13 :   42a109:        nopl    (%rax)
+    0.09 :   42a15e:        movups  0x18(%rsp), %xmm1
+    0.08 :   42a14c:        jne     0x42a110 <<persia_format::reader::Reader>::read_postings_block+0x170>
+    0.08 :   42a073:        movzbl  (%r10,%r11), %r14d
+    0.07 :   429faa:        subq    $0x58, %rsp
+    0.06 :   42a133:        shrq    $0x20, %rdi
+    0.06 :   42a00e:        testb   $0x1, %dl
+    0.05 :   42a16e:        movb    %r14b, 0x8(%rax)
+    0.05 :   429fa5:        pushq   %r13

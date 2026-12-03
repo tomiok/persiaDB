@@ -1,0 +1,17 @@
+mutate start 2026-12-03T13:31:17-03:00 bb0edcb
+m1-always-unchecked: exit 101; failed: delta::tests::the_hoisted_check_keeps_the_values_and_the_overflow postings::tests::overflow_is_corrupt_at_block_start full_block_readers_match_spec_reference the_hoisted_overflow_check_matches_the_reference every_bit_flip_in_a_full_block_is_detected_or_harmless 
+  restored
+m2-width-ignored: exit 101; failed: delta::tests::the_hoisted_check_keeps_the_values_and_the_overflow postings::tests::overflow_is_corrupt_at_block_start full_block_readers_match_spec_reference the_hoisted_overflow_check_matches_the_reference every_bit_flip_in_a_full_block_is_detected_or_harmless 
+  restored
+m3-bound-off-by-span: exit 101; failed: delta::tests::the_hoisted_check_keeps_the_values_and_the_overflow postings::tests::overflow_is_corrupt_at_block_start 
+  restored
+m4-freq-check-off-by-one: exit 101; failed: sections::postings_and_skip_rules 
+  restored
+m5-freq-check-gone: exit 101; failed: sections::postings_and_skip_rules 
+  restored
+mutate done 2026-12-03T13:33:24-03:00 dirty-vs-copies: clean
+review fix-up (after the range review): the proptest the_hoisted_overflow_check_matches_the_reference now draws the
+widest gaps (all-ones bytes) a third of the time and prev within ±200 of its anchors half the time; m3
+(the bound loosened by 128) re-applied, `cargo test -p persia-format --test postings_corruption the_hoisted` three
+times: FAILED each time (the first on a fresh seed, the next two also replaying the regressions file it wrote,
+removed after); bytes restored and compared with a copy.

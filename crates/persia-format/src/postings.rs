@@ -181,7 +181,9 @@ impl Reader<'_> {
         let mut r = self.clone();
         let header = r.read_postings_header(prev)?;
         r.read_packed_block(header.width, out)?;
-        delta::decode_in_place(out, prev).map_err(corrupt)?;
+        // Every unpacked gap is below 2^width: the overflow check is made once per block where its room
+        // allows (ROADMAP 15.2.35).
+        delta::decode_packed_in_place(out, prev, header.width.get()).map_err(corrupt)?;
         let [.., decoded] = *out;
         if decoded != header.last_docid {
             return Err(corrupt(Corruption::LastDocidMismatch {

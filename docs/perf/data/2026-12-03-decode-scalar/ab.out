@@ -1,0 +1,10 @@
+2026-12-03T13:48:04-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.42 2.47 2.25 | Tctl: +70.4°C  Tccd1: +66.2°C   | before A/B base round 1
+base r1 exit 0 2026-12-03T13:51:49-03:00
+2026-12-03T13:51:59-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.49 2.01 2.11 | Tctl: +76.8°C  Tccd1: +67.8°C   | before A/B c7270de round 1
+c7270de r1 exit 0 2026-12-03T13:55:43-03:00
+2026-12-03T13:55:53-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.43 1.81 2.00 | Tctl: +69.9°C  Tccd1: +65.8°C   | before A/B base round 2
+base r2 exit 0 2026-12-03T13:59:40-03:00
+2026-12-03T13:59:40-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.38 1.69 1.91 | Tctl: +92.0°C  Tccd1: +73.0°C   | before A/B c7270de round 2
+c7270de r2 exit 0 2026-12-03T14:03:29-03:00
+2026-12-03T14:03:29-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 4.03 2.28 2.05 | Tctl: +91.5°C  Tccd1: +74.2°C   | after A/B
+ab done 2026-12-03T14:03:29-03:00

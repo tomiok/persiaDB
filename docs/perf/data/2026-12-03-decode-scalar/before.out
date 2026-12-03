@@ -1,0 +1,28 @@
+before start 2026-12-03T13:09:11-03:00 head 105750ac7540c6857e43f4b86dd359a4f8bb1689 dirty 0
+2026-12-03T13:09:11-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.11 1.01 0.83 | Tctl: +78.2°C  Tccd1: +69.0°C   | before builds (base 105750a)
+bench build exit 0 2026-12-03T13:10:32-03:00
+adapter build exit 0 2026-12-03T13:12:01-03:00
+counters build exit 0 2026-12-03T13:12:29-03:00
+builds done 2026-12-03T13:12:29-03:00
+f2a30155399a218fea45717f0e6c3a054fb92bb8a192c7355fb0a458c58152d3  search-base
+dacfb525e8db0a849a8ccd2fa8a9c55dfde7be1be29c7363af158fc9f6ac0504  adapter-persia-base
+ee3ba14063ef6c432bba8638a32502f8a26fc20a8c62f29f9d7df4803c229828  counters-base
+index 84250720	/home/tomasito/dev/persia-wt/perf-batch1/benches/compare/data/work/profile-persia-t33-after
+2026-12-03T13:12:29-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 3.20 2.08 1.29 | Tctl: +79.9°C  Tccd1: +70.5°C   | before counters base r1
+counters base r1 exit 0 2026-12-03T13:12:29-03:00
+2026-12-03T13:12:29-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 3.20 2.08 1.29 | Tctl: +79.8°C  Tccd1: +70.0°C   | before counters base r2
+counters base r2 exit 0 2026-12-03T13:12:29-03:00
+2026-12-03T13:13:49-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.87 1.60 1.18 | Tctl: +70.8°C  Tccd1: +64.0°C   | before criterion t35-before baseline
+criterion before exit 0 2026-12-03T13:21:06-03:00
+2026-12-03T13:21:06-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.55 1.56 1.29 | Tctl: +84.6°C  Tccd1: +74.2°C   | after criterion t35-before baseline
+before builds+criterion done 2026-12-03T13:21:06-03:00
+2026-12-03T13:21:06-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.55 1.56 1.29 | Tctl: +84.6°C  Tccd1: +73.0°C   | before perf persia-base-term-00114-r1
+perf persia-base-term-00114-r1 exit 0 2026-12-03T13:21:07-03:00
+2026-12-03T13:21:07-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.55 1.56 1.29 | Tctl: +83.1°C  Tccd1: +69.5°C   | after perf persia-base-term-00114-r1
+persia-base-term-00114-r1,6K,2787191275,5000,0.1491,0.391,0.746,0.52,1062865,5364,42,198.1,37.5,6.9,13.4,49.8,6357,13.7,1.4,17.8,11.6
+2026-12-03T13:21:07-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.55 1.56 1.29 | Tctl: +82.8°C  Tccd1: +74.8°C   | before perf persia-base-term-00114-r2
+perf persia-base-term-00114-r2 exit 0 2026-12-03T13:21:08-03:00
+2026-12-03T13:21:08-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.55 1.56 1.29 | Tctl: +81.9°C  Tccd1: +71.8°C   | after perf persia-base-term-00114-r2
+persia-base-term-00114-r2,5K,2294141589,5000,0.1321,0.316,0.660,0.48,959034,5364,42,178.8,34.7,6.6,11.7,45.2,5772,12.4,1.4,12.2,10.5
+2026-12-03T13:21:08-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.50 1.55 1.29 | Tctl: +81.6°C  Tccd1: +69.8°C   | before chain done
+before done 2026-12-03T13:21:08-03:00

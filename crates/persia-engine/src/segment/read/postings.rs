@@ -907,20 +907,22 @@ impl<'s> Postings<'s> {
         if !r.is_empty() {
             return Err(stream.corrupt(r.offset(), SegmentCorruption::TrailingBytes));
         }
-        // Two passes over the slice (ROADMAP 15.2.34): the largest value first, then the shift by one; the error
-        // is the block's, whichever value is over, as before.
-        let largest = tfs.iter().copied().max().unwrap_or(0);
-        if largest.checked_add(1).is_none_or(|t| t > ext.max_tf) {
+        // One pass over the slice (ROADMAP 15.2.35; two before, an unsigned maximum the baseline x86-64 target has
+        // no instruction for, then the shift): each value shifted by one, and flagged when it is at or above
+        // `max_tf` (`tf + 1 > max_tf`, `u32::MAX` included). The error is the block's, whichever value is over, as
+        // before; the values are then left shifted, which nothing reads (`tfs_of` is not set and the iterator ends).
+        let mut over = false;
+        for tf in &mut *tfs {
+            over |= *tf >= ext.max_tf;
+            *tf = tf.wrapping_add(1);
+        }
+        if over {
             return Err(stream.corrupt(
                 ext.freqs.start,
                 SegmentCorruption::Invalid {
                     what: "a frequency above its block's max_tf",
                 },
             ));
-        }
-        for tf in &mut *tfs {
-            // largest + 1 <= max_tf: no value saturates.
-            *tf = tf.saturating_add(1);
         }
         bump(Counter::FreqBlocksDecoded);
         self.tfs_of = Some(k);

@@ -68,7 +68,8 @@ What `compare run` enforces, in order:
 
 1. **Pins.** The tier's `corpus.jsonl`, `relevance.jsonl` and query file must match
    `datasets/checksums/<tier>.sha256`, or the run refuses to start (BENCHMARKS.md §6.5). Engine pins: persia's git
-   SHA (with `-dirty` when the tree has changes), Tantivy `=0.27.0` in `Cargo.toml`, the Meilisearch image digest.
+   SHA (with `-dirty` when a tracked file differs, docs included, and the differing paths in `env.dirty_paths`, so a
+   docs edit reads apart from a code change), Tantivy `=0.27.0` in `Cargo.toml`, the Meilisearch image digest.
 2. **Quiet machine.** Before the tier and before every repetition set, the 1-minute load average must be below
    1.0 (`--max-load`) and no `cargo`, `rustc`, `clippy-driver`, `rust-analyzer` or other adapter may be running.
    The driver waits up to `--quiet-wait` seconds, then refuses. `--allow-noisy` runs anyway and marks the results
@@ -131,9 +132,12 @@ Each one is stated here, so nobody reads a result as more than it is:
 `results/<run-id>.json` is a `RunResults` (schema version 1, `crates/compare-core/src/results.rs`). It holds the
 label, the pins, the protocol as run, the environment block, eligibility, each engine's knobs and correctness
 pass, every repetition (warm-up included) with its machine checks, the discards, and the per-engine summary.
-`results/raw/<run-id>/` keeps each adapter's config and report. Both directories are git-ignored. Commit the
-SHA-256 list (`compare sha256 results/<run-id>.json results/raw/<run-id>/*`) beside any report, so the report can
-be checked against the raw files.
+The run id is the start minute (UTC), the tier and the commit, `<YYYY-MM-DD>T<HHMM>-<tier>-<sha12>`, with `-2`,
+`-3`... for a second and third run started the same minute at one commit. An id whose results file or raw
+directory exists is never reused, and a results file is never overwritten: the results are the record of an
+eligible run (ROADMAP 15.2.36). `results/raw/<run-id>/` keeps each adapter's config and report. Both directories
+are git-ignored. Commit the SHA-256 list (`compare sha256 results/<run-id>.json results/raw/<run-id>/*`) beside any
+report, so the report can be checked against the raw files.
 
 ## `adapter-<engine> profile`: warm passes a profiler can attach to (ROADMAP 15.2.9, 15.2.21)
 

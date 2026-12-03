@@ -1,0 +1,3 @@
+?? .zed/
+?? crates/persia-format/tests/postings_corruption.proptest-regressions
+git_sha c7270de1df44993b6875596f9f2b13732a4e1489

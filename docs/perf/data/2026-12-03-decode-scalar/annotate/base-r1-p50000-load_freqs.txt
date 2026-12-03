@@ -1,0 +1,40 @@
+    5.57 :   38ef0a:        incq    %rdi
+    5.45 :   38ee6d:        movdqa  %xmm2, %xmm3
+    5.37 :   38ee65:        pandn   %xmm3, %xmm1
+    4.91 :   38ec78:        movdqu  0x88(%rsp), %xmm1
+    4.68 :   38ee5d:        pcmpgtd %xmm6, %xmm1
+    4.60 :   38ef9c:        movdqu  %xmm4, (%r11,%r8,4)
+    4.53 :   38ef80:        movdqa  %xmm3, %xmm2
+    3.84 :   38ef6c:        psubd   %xmm1, %xmm2
+    3.74 :   38ee8d:        addq    $0x8, %r8
+    3.73 :   38efa9:        addq    $0x8, %r8
+    3.48 :   38ee46:        movdqu  0x14(%r11,%r8,4), %xmm4
+    2.79 :   38ef78:        pcmpgtd %xmm5, %xmm4
+    2.49 :   38ee85:        pandn   %xmm4, %xmm2
+    2.41 :   38ee69:        por     %xmm5, %xmm1
+    2.20 :   38efa2:        movdqu  %xmm2, 0x10(%r11,%r8,4)
+    1.98 :   38ef7c:        por     %xmm2, %xmm4
+    1.72 :   38ef5d:        movdqu  0x10(%r11,%r8,4), %xmm3
+    1.66 :   38ee61:        pand    %xmm1, %xmm5
+    1.47 :   38ef94:        pcmpgtd %xmm5, %xmm2
+    1.33 :   38ef98:        por     %xmm3, %xmm2
+    1.26 :   38ef70:        movdqa  %xmm2, %xmm5
+    1.26 :   38ee89:        por     %xmm3, %xmm2
+    1.13 :   38ee55:        movdqa  %xmm3, %xmm6
+    1.08 :   38ee3b:        movdqa  %xmm1, %xmm2
+    1.05 :   38eeed:        jmp     0x38ef0d <<persia_engine::segment::read::postings::Postings>::load_freqs+0x49d>
+    1.04 :   38ef74:        pxor    %xmm0, %xmm5
+    0.93 :   38ee7d:        pcmpgtd %xmm5, %xmm2
+    0.87 :   38f029:        popq    %r12
+    0.82 :   38ef03:        cmpl    %r8d, %r9d
+    0.79 :   38ee4d:        movdqa  %xmm1, %xmm5
+    0.74 :   38ee30:        xorl    %r8d, %r8d
+    0.66 :   38ec87:        leaq    0x730(%r15), %rcx
+    0.66 :   38ec81:        movdqa  %xmm1, 0x30(%rsp)
+    0.65 :   38ef64:        movdqa  %xmm2, %xmm4
+    0.65 :   38ee11:        movq    0x10(%rsp), %r15
+    0.58 :   38ed83:        jbe     0x38edb9 <<persia_engine::segment::read::postings::Postings>::load_freqs+0x349>
+    0.52 :   38eecf:        pandn   %xmm2, %xmm1
+    0.48 :   38ea82:        pushq   %rbx
+    0.45 :   38ea79:        pushq   %rbp
+    0.44 :   38ef8c:        movdqa  %xmm3, %xmm5

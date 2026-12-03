@@ -302,14 +302,11 @@ pub fn run(args: &RunArgs) -> Result<PathBuf> {
         ineligible.push(msg);
     }
 
-    let run_id = format!(
-        "{}-{}-{}",
-        today(),
-        args.tier,
-        env.git_sha.get(..12).unwrap_or(&env.git_sha)
-    );
-    let raw_dir = args.results_dir.join("raw").join(&run_id);
-    std::fs::create_dir_all(&raw_dir)?;
+    let (run_id, raw_dir) = claim_run_id(
+        &args.results_dir,
+        &base_run_id(SystemTime::now(), &args.tier, &env.git_sha),
+    )?;
+    eprintln!("run id {run_id}");
     let mut options = args.options.clone();
     let base = |dir: PathBuf, correctness_only: bool, options: EngineOptions| TrialConfig {
         corpus: args.tier_dir.join("corpus.jsonl"),
@@ -484,8 +481,78 @@ pub fn run(args: &RunArgs) -> Result<PathBuf> {
         repetitions,
         discards,
     };
-    let path = args.results_dir.join(format!("{run_id}.json"));
-    std::fs::write(&path, serde_json::to_vec_pretty(&results)?)?;
+    write_results(
+        &args.results_dir,
+        &run_id,
+        &serde_json::to_vec_pretty(&results)?,
+    )
+}
+
+/// The run's id before any collision: its start, the tier and the commit, `<YYYY-MM-DD>T<HHMM>-<tier>-<sha12>`
+/// (UTC). The day alone let two runs at one commit write the same id (ROADMAP 15.2.36). A dirty tree shows in
+/// `env.git_sha` and `env.dirty_paths`, not here.
+pub fn base_run_id(start: SystemTime, tier: &str, git_sha: &str) -> String {
+    let sha = git_sha.strip_suffix("-dirty").unwrap_or(git_sha);
+    format!("{}-{tier}-{}", minute(start), sha.get(..12).unwrap_or(sha))
+}
+
+/// The most ids [`claim_run_id`] tries after `base`.
+const MAX_RUN_IDS: usize = 100;
+
+/// Claims the first free id of `base`, `base-2`, `base-3`... (two runs started the same minute at one commit get
+/// two ids) and returns it with its raw directory, created. An id is free when neither `results/<id>.json` nor
+/// `results/raw/<id>/` exists: the results are the record of an eligible run (README "Run protocol"), never
+/// overwritten. The directory is created with `create_dir`, so two runs racing for one id cannot both get it.
+pub fn claim_run_id(results_dir: &Path, base: &str) -> Result<(String, PathBuf)> {
+    for n in 1..=MAX_RUN_IDS {
+        let id = if n == 1 {
+            base.to_owned()
+        } else {
+            format!("{base}-{n}")
+        };
+        match claim(results_dir, &id)? {
+            Some(raw) => return Ok((id, raw)),
+            None => eprintln!("run id {id} is taken (its results file or raw directory exists)"),
+        }
+    }
+    bail!(
+        "run ids {base} to {base}-{MAX_RUN_IDS} are all taken in {}; refusing to start",
+        results_dir.display()
+    )
+}
+
+/// Creates `results/raw/<id>/` for a run, or refuses (`None`) when `results/<id>.json` or that directory already
+/// exists, touching neither.
+pub fn claim(results_dir: &Path, id: &str) -> Result<Option<PathBuf>> {
+    let file = results_dir.join(format!("{id}.json"));
+    if file
+        .try_exists()
+        .with_context(|| format!("check {}", file.display()))?
+    {
+        return Ok(None);
+    }
+    let parent = results_dir.join("raw");
+    std::fs::create_dir_all(&parent).with_context(|| format!("create {}", parent.display()))?;
+    let raw = parent.join(id);
+    match std::fs::create_dir(&raw) {
+        Ok(()) => Ok(Some(raw)),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("create {}", raw.display())),
+    }
+}
+
+/// Writes `results/<id>.json`, refusing when it exists (`create_new`): a results file is never overwritten.
+pub fn write_results(results_dir: &Path, id: &str, bytes: &[u8]) -> Result<PathBuf> {
+    use std::io::Write as _;
+    let path = results_dir.join(format!("{id}.json"));
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .with_context(|| format!("create {} (results are never overwritten)", path.display()))?;
+    f.write_all(bytes)
+        .and_then(|()| f.sync_all())
+        .with_context(|| format!("write {}", path.display()))?;
     Ok(path)
 }
 
@@ -505,11 +572,20 @@ fn remove(dir: &Path) -> Result<()> {
     }
 }
 
-/// Today's date, UTC, `YYYY-MM-DD` (days-from-civil, no date crate).
-pub fn today() -> String {
-    let days = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() / 86_400);
+/// `t` to the minute, UTC, `YYYY-MM-DDTHHMM`.
+pub fn minute(t: SystemTime) -> String {
+    let secs = t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let of_day = secs % 86_400;
+    format!(
+        "{}T{:02}{:02}",
+        date(secs / 86_400),
+        of_day / 3600,
+        of_day % 3600 / 60
+    )
+}
+
+/// The date of `days` since the Unix epoch, `YYYY-MM-DD` (days-from-civil, no date crate).
+fn date(days: u64) -> String {
     let z = i64::try_from(days).unwrap_or(0) + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -533,9 +609,82 @@ mod tests {
     use super::*;
 
     #[test]
-    fn today_is_a_date() {
-        let t = today();
-        assert_eq!(t.len(), 10);
-        assert!(t.starts_with("20"));
+    fn minute_is_utc() {
+        assert_eq!(minute(UNIX_EPOCH), "1970-01-01T0000");
+        // 2026-12-02T23:59:59Z, then the next second.
+        let t = UNIX_EPOCH + Duration::from_secs(1_796_255_999);
+        assert_eq!(minute(t), "2026-12-02T2359");
+        assert_eq!(minute(t + Duration::from_secs(1)), "2026-12-03T0000");
+        assert_eq!(minute(SystemTime::now()).len(), 15);
+    }
+
+    #[test]
+    fn the_base_id_is_the_start_minute_the_tier_and_the_commit() {
+        let t = UNIX_EPOCH + Duration::from_secs(1_796_255_999);
+        let sha = "21b952299686aaaabbbbccccddddeeeeffff0000";
+        assert_eq!(
+            base_run_id(t, "200k", sha),
+            "2026-12-02T2359-200k-21b952299686"
+        );
+        assert_eq!(
+            base_run_id(t, "200k", &format!("{sha}-dirty")),
+            "2026-12-02T2359-200k-21b952299686"
+        );
+        assert_eq!(
+            base_run_id(t, "1m", "unknown"),
+            "2026-12-02T2359-1m-unknown"
+        );
+    }
+
+    /// ROADMAP 15.2.36: two runs started the same minute at one commit leave two results files and two raw
+    /// directories, neither over the other.
+    #[test]
+    fn two_runs_in_one_minute_get_two_ids() {
+        let d = tempfile::tempdir().unwrap();
+        let base = "2026-12-02T2359-200k-21b952299686";
+        let (a, raw_a) = claim_run_id(d.path(), base).unwrap();
+        let (b, raw_b) = claim_run_id(d.path(), base).unwrap();
+        assert_eq!(a, base);
+        assert_eq!(b, format!("{base}-2"));
+        assert!(raw_a.is_dir() && raw_b.is_dir() && raw_a != raw_b);
+        let fa = write_results(d.path(), &a, b"first").unwrap();
+        let fb = write_results(d.path(), &b, b"second").unwrap();
+        assert_eq!(std::fs::read(fa).unwrap(), b"first");
+        assert_eq!(std::fs::read(fb).unwrap(), b"second");
+        // A third run that minute, whose earlier id lost its raw directory, still takes neither.
+        std::fs::remove_dir_all(&raw_a).unwrap();
+        let (c, _) = claim_run_id(d.path(), base).unwrap();
+        assert_eq!(c, format!("{base}-3"));
+    }
+
+    /// ROADMAP 15.2.36: an id whose results file or raw directory exists is refused before anything is written, and
+    /// a results file is never overwritten.
+    #[test]
+    fn an_existing_id_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("x.json"), b"kept").unwrap();
+        assert_eq!(claim(d.path(), "x").unwrap(), None);
+        assert!(!d.path().join("raw/x").exists());
+
+        std::fs::create_dir_all(d.path().join("raw/y")).unwrap();
+        std::fs::write(d.path().join("raw/y/rep1.json"), b"kept").unwrap();
+        assert_eq!(claim(d.path(), "y").unwrap(), None);
+        assert_eq!(
+            std::fs::read(d.path().join("raw/y/rep1.json")).unwrap(),
+            b"kept"
+        );
+
+        assert!(write_results(d.path(), "x", b"over").is_err());
+        assert_eq!(std::fs::read(d.path().join("x.json")).unwrap(), b"kept");
+
+        for n in 1..=MAX_RUN_IDS {
+            let id = if n == 1 {
+                "z".to_owned()
+            } else {
+                format!("z-{n}")
+            };
+            std::fs::create_dir_all(d.path().join("raw").join(id)).unwrap();
+        }
+        assert!(claim_run_id(d.path(), "z").is_err());
     }
 }
