@@ -1,0 +1,11 @@
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+test req_opt_does_not_skip_past_the_range_it_checked ... FAILED
+test block_max_and_skips_blocks_that_cannot_beat_the_threshold ... FAILED
+test block_max_wand_skips_through_the_first_block_to_end ... FAILED
+test a_word_bounds_through_the_first_block_to_end ... FAILED
+test pruning_skips_most_documents ... FAILED
+test tight_and_merged_block_bounds_both_occur ... FAILED
+test term_block_bounds_are_tight_under_any_statistics ... FAILED
+test pruning_matches_exhaustive ... FAILED
+test result: FAILED. 4 passed; 8 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.73s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.65s

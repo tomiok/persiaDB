@@ -1,0 +1,12 @@
+search_top10/and base-r1 405.08µs
+search_top10/phrase base-r1 630.52µs
+search_single_term_split/w3/next base-r1 197.80µs
+search_top10/and expA-r1 446.04µs
+search_top10/phrase expA-r1 697.01µs
+search_single_term_split/w3/next expA-r1 235.65µs
+search_top10/and base-r2 399.78µs
+search_top10/phrase base-r2 631.05µs
+search_single_term_split/w3/next base-r2 195.70µs
+search_top10/and expA-r2 445.48µs
+search_top10/phrase expA-r2 696.44µs
+search_single_term_split/w3/next expA-r2 238.27µs

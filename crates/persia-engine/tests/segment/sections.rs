@@ -196,14 +196,40 @@ mod ti {
     pub const MIN_NORM: usize = 48;
 }
 
-/// A `Skip` entry (SPEC §5.3.2): byte offsets of its fields.
+/// A `Skip` entry in the `skip_pairs` layout every segment this writer writes (SPEC §5.3.2, ADR-0071): byte offsets
+/// of its fields. The four pair slots follow the offsets, each `tf u32, norm u8`; the first pair's `tf` is the
+/// block's `max_tf`, the last used pair's `norm` its `min_norm`.
 mod sk {
-    pub const LEN: usize = 40;
+    pub const LEN: usize = 48;
     pub const LAST: usize = 0;
-    pub const MAX_TF: usize = 4;
-    pub const POSTINGS: usize = 8;
-    pub const FREQS: usize = 16;
-    pub const POSITIONS: usize = 24;
+    pub const POSTINGS: usize = 4;
+    pub const FREQS: usize = 12;
+    pub const POSITIONS: usize = 20;
+    pub const PAIRS: usize = 28;
+    pub const PAIR_LEN: usize = 5;
+    pub const PAIR_COUNT: usize = 4;
+    /// The first pair's `tf`.
+    pub const MAX_TF: usize = PAIRS;
+
+    /// Offset of pair `i`'s `tf` within an entry; its `norm` is 4 bytes later.
+    pub fn pair(i: usize) -> usize {
+        assert!(i < PAIR_COUNT);
+        PAIRS + i * PAIR_LEN
+    }
+
+    /// The used pairs of an entry (`entry` is its `LEN` bytes): the slots before the first with `tf` 0.
+    pub fn used(entry: &[u8]) -> usize {
+        (0..PAIR_COUNT)
+            .take_while(|&i| super::le_u32(entry, pair(i)) != 0)
+            .count()
+    }
+
+    /// Offset of the block's `min_norm` within an entry: the last used pair's `norm`.
+    pub fn min_norm_at(entry: &[u8]) -> usize {
+        let used = used(entry);
+        assert!(used >= 1, "an entry without a bounding pair");
+        pair(used - 1) + 4
+    }
 }
 
 /// The ordinal of `term` in a field's TermDict.
@@ -740,7 +766,7 @@ fn term_info_rules() {
             TermInfo,
             invalid("skip_off"),
             info_u64(tag, "half", ti::SKIP, |s, _| {
-                s.stream(Skip, id(&super::schema(), "tag").get()).len() as u64 - 40
+                s.stream(Skip, id(&super::schema(), "tag").get()).len() as u64 - sk::LEN as u64
             }),
         ),
         case(
@@ -826,6 +852,40 @@ fn skip_at(s: &Seg, field: u32, term: &str, k: usize, off: usize) -> usize {
     le_u64(&s.stream(SectionKind::TermInfo, field), at) as usize + k * sk::LEN + off
 }
 
+/// Stream position of the block's `min_norm` in Skip entry `k` of `term`: its last used pair's `norm`.
+fn skip_min_norm_at(s: &Seg, field: u32, term: &str, k: usize) -> usize {
+    let entry = skip_at(s, field, term, k, 0);
+    let stream = s.stream(SectionKind::Skip, field);
+    entry + sk::min_norm_at(&stream[entry..entry + sk::LEN])
+}
+
+/// An edit that replaces the `u32` at field `off` of Skip entry `k` of `term` with `f` of its value.
+fn skip_u32(
+    field: u32,
+    term: &'static str,
+    k: usize,
+    off: usize,
+    f: fn(u32) -> u32,
+) -> impl Fn(&mut Seg) {
+    move |s: &mut Seg| {
+        let at = skip_at(s, field, term, k, off);
+        s.edit_stream(SectionKind::Skip, field, |b| {
+            let v = f(le_u32(b, at));
+            put_u32(b, at, v);
+        });
+    }
+}
+
+/// The used bounding pairs `(tf, norm)` of Skip entry `k` of `term`.
+fn skip_pairs(s: &Seg, field: u32, term: &str, k: usize) -> Vec<(u32, u8)> {
+    let entry = skip_at(s, field, term, k, 0);
+    let stream = s.stream(SectionKind::Skip, field);
+    let entry = &stream[entry..entry + sk::LEN];
+    (0..sk::used(entry))
+        .map(|i| (le_u32(entry, sk::pair(i)), entry[sk::pair(i) + 4]))
+        .collect()
+}
+
 fn term_u64(s: &Seg, field: u32, term: &str, off: usize) -> u64 {
     le_u64(
         &s.stream(SectionKind::TermInfo, field),
@@ -839,15 +899,6 @@ fn postings_and_skip_rules() {
     let (schema, bytes) = fixture();
     let tag = id(&schema, "tag").get();
     let title = id(&schema, "title").get();
-    let skip_u32 = |field: u32, term: &'static str, k: usize, off: usize, f: fn(u32) -> u32| {
-        move |s: &mut Seg| {
-            let at = skip_at(s, field, term, k, off);
-            s.edit_stream(Skip, field, |b| {
-                let v = f(le_u32(b, at));
-                put_u32(b, at, v);
-            });
-        }
-    };
     let cases = vec![
         case(
             "tail count other than df mod 128 (df 9 -> 8)",
@@ -1008,28 +1059,164 @@ fn postings_and_skip_rules() {
             },
         ),
         case(
-            "skip max_tf above the TermInfo's",
+            "skip max_tf (the first pair's tf) above the TermInfo's",
             At::Read,
             Skip,
             invalid("bounds outside the term's"),
             skip_u32(tag, "all", 0, sk::MAX_TF, |v| v + 1),
         ),
         case(
-            "skip max_tf 0",
+            "a first pair tf above the TermInfo's, in a text field with four pairs",
             At::Read,
             Skip,
             invalid("bounds outside the term's"),
+            // alpha's pairs are (8, 12), (6, 9), (4, 6), (2, 3) in every block, the term's max_tf 8.
+            skip_u32(title, "alpha", 1, sk::MAX_TF, |v| {
+                assert_eq!(v, 8);
+                9
+            }),
+        ),
+        case(
+            "a last pair norm below the TermInfo's min_norm",
+            At::Read,
+            Skip,
+            invalid("bounds outside the term's"),
+            move |s: &mut Seg| {
+                assert_eq!(
+                    skip_pairs(s, title, "alpha", 2),
+                    [(8, 12), (6, 9), (4, 6), (2, 3)]
+                );
+                let at = skip_min_norm_at(s, title, "alpha", 2);
+                // 3 is the term's min_norm too: 2 is still a valid norm byte, below the term's.
+                s.edit_stream(Skip, title, |b| b[at] = 2);
+            },
+        ),
+        case(
+            "a skip entry without a bounding pair (the first pair's tf 0)",
+            At::Read,
+            Skip,
+            invalid("without a bounding pair"),
             skip_u32(tag, "all", 1, sk::MAX_TF, |_| 0),
+        ),
+        case(
+            "a skip entry whose four slots are all unused",
+            At::Read,
+            Skip,
+            invalid("without a bounding pair"),
+            move |s: &mut Seg| {
+                let at = skip_at(s, title, "alpha", 0, sk::PAIRS);
+                s.edit_stream(Skip, title, |b| {
+                    b[at..at + sk::PAIR_COUNT * sk::PAIR_LEN].fill(0);
+                });
+            },
+        ),
+        case(
+            "a used pair slot after an unused one",
+            At::Read,
+            Skip,
+            invalid("a used pair slot after an unused one"),
+            // `all` has one pair, (1, 0): a (1, 0) in the third slot leaves the second unused.
+            skip_u32(tag, "all", 0, sk::pair(2), |v| {
+                assert_eq!(v, 0);
+                1
+            }),
+        ),
+        case(
+            "a norm in an unused pair slot",
+            At::Read,
+            Skip,
+            invalid("a used pair slot after an unused one"),
+            move |s: &mut Seg| {
+                let at = skip_at(s, tag, "half", 1, sk::pair(1) + 4);
+                s.edit_stream(Skip, tag, |b| {
+                    assert_eq!(b[at], 0);
+                    b[at] = 1;
+                });
+            },
+        ),
+        case(
+            "bounding pairs out of order: a tf not below the previous pair's",
+            At::Read,
+            Skip,
+            invalid("bounding pairs out of order"),
+            // (8, 12), (8, 9), ...: the second pair's tf equals the first's.
+            skip_u32(title, "alpha", 0, sk::pair(1), |v| {
+                assert_eq!(v, 6);
+                8
+            }),
+        ),
+        case(
+            "bounding pairs out of order: a tf above the previous pair's, within the term's",
+            At::Read,
+            Skip,
+            invalid("bounding pairs out of order"),
+            // (8, 12), (6, 9), (7, 6), (2, 3): 7 is within the term's max_tf 8 but above the pair before.
+            skip_u32(title, "alpha", 1, sk::pair(2), |v| {
+                assert_eq!(v, 4);
+                7
+            }),
+        ),
+        case(
+            "bounding pairs out of order: a norm not below the previous pair's",
+            At::Read,
+            Skip,
+            invalid("bounding pairs out of order"),
+            move |s: &mut Seg| {
+                // (8, 12), (6, 12), ...: the second pair's norm equals the first's.
+                let at = skip_at(s, title, "alpha", 2, sk::pair(1) + 4);
+                s.edit_stream(Skip, title, |b| {
+                    assert_eq!(b[at], 9);
+                    b[at] = 12;
+                });
+            },
+        ),
+        case(
+            "bounding pairs out of order: a norm above the previous pair's",
+            At::Read,
+            Skip,
+            invalid("bounding pairs out of order"),
+            move |s: &mut Seg| {
+                // (8, 12), (6, 9), (4, 10), (2, 3).
+                let at = skip_at(s, title, "alpha", 0, sk::pair(2) + 4);
+                s.edit_stream(Skip, title, |b| {
+                    assert_eq!(b[at], 6);
+                    b[at] = 10;
+                });
+            },
+        ),
+        case(
+            "a keyword pair with a norm",
+            At::Read,
+            Skip,
+            invalid("a min_norm in a keyword field"),
+            move |s: &mut Seg| {
+                let at = skip_at(s, tag, "all", 2, sk::pair(0) + 4);
+                s.edit_stream(Skip, tag, |b| {
+                    assert_eq!(b[at], 0);
+                    b[at] = 3;
+                });
+            },
         ),
         case(
             "a frequency above its block's skip max_tf",
             At::Read,
             Freqs,
             invalid("frequency above its block's max_tf"),
+            // (7, 12), (6, 9), ...: still ordered and within the term's, below the block's tf 8.
             skip_u32(title, "alpha", 0, sk::MAX_TF, |v| {
-                assert!(v > 2);
-                2
+                assert_eq!(v, 8);
+                7
             }),
+        ),
+        case(
+            "the skip_pairs bit cleared: 48-byte entries read as 40-byte ones",
+            At::Read,
+            Skip,
+            any(),
+            move |s: &mut Seg| {
+                assert_eq!(le_u64(&s.body, 8), 1, "the writer sets skip_pairs");
+                put_u64(&mut s.body, 8, 0);
+            },
         ),
         case(
             "a frequency above the TermInfo max_tf of a list without Skip",
@@ -2156,14 +2343,57 @@ fn whole_list_rules() {
             },
         ),
         case(
-            "a Skip entry min_norm above its block's",
+            "a Skip entry min_norm (the last pair's norm) above its block's",
             At::Verify,
             Skip,
             invalid("skip entry bounds other than its block's"),
+            // alpha's pairs are (8, 12), (6, 9), (4, 6), (2, 3): (2, 4) keeps the order and the term's bounds
+            // (the term's min_norm is 3), but is not the block's smallest norm.
             move |s: &mut Seg| {
-                let off = term_u64(s, title, "alpha", ti::SKIP) as usize;
-                s.edit_stream(Skip, title, |b| b[off + 32] += 1);
+                assert_eq!(
+                    skip_pairs(s, title, "alpha", 0),
+                    [(8, 12), (6, 9), (4, 6), (2, 3)]
+                );
+                let at = skip_min_norm_at(s, title, "alpha", 0);
+                s.edit_stream(Skip, title, |b| b[at] += 1);
             },
+        ),
+        case(
+            "skip entry pairs that do not cover a document of the block: a middle pair's norm raised",
+            At::Verify,
+            Skip,
+            invalid("skip entry pairs that do not cover a document of the block"),
+            // (8, 12), (6, 10), (4, 6), (2, 3): the documents with tf 6 and norm 9 are covered by no pair, while
+            // the first and last pairs (max_tf, min_norm) are still the block's.
+            move |s: &mut Seg| {
+                let at = skip_at(s, title, "alpha", 1, sk::pair(1) + 4);
+                s.edit_stream(Skip, title, |b| {
+                    assert_eq!(b[at], 9);
+                    b[at] = 10;
+                });
+            },
+        ),
+        case(
+            "skip entry pairs that do not cover a document of the block: a middle pair's tf lowered",
+            At::Verify,
+            Skip,
+            invalid("skip entry pairs that do not cover a document of the block"),
+            // (8, 12), (5, 9), (4, 6), (2, 3): tf 6 at norm 9 is covered by no pair.
+            skip_u32(title, "alpha", 2, sk::pair(1), |v| {
+                assert_eq!(v, 6);
+                5
+            }),
+        ),
+        case(
+            "skip entry pairs that do not cover a document of the block: the last pair's tf lowered",
+            At::Verify,
+            Skip,
+            invalid("skip entry pairs that do not cover a document of the block"),
+            // (8, 12), (6, 9), (4, 6), (1, 3): tf 2 at norm 3 is covered by no pair; min_norm stays 3.
+            skip_u32(title, "alpha", 0, sk::pair(3), |v| {
+                assert_eq!(v, 2);
+                1
+            }),
         ),
         case(
             "a norm other than the field length",
@@ -2914,13 +3144,22 @@ fn skip_bounds_within_the_terms_are_still_their_blocks() {
         (term(&s, ti::MAX_TF), term(&s, ti::MIN_NORM) & 0xFF),
         (2, 1)
     );
+    // Each block's documents share one `(tf, norm)`: one pair per entry, `(max_tf, min_norm)`.
     assert_eq!(
         (0..3).map(|k| entry(&s, k, sk::MAX_TF)).collect::<Vec<_>>(),
         [1, 1, 2]
     );
     assert_eq!(
-        (0..3).map(|k| entry(&s, k, 32) & 0xFF).collect::<Vec<_>>(),
+        (0..3)
+            .map(|k| u32::from(s.stream(Skip, title)[skip_min_norm_at(&s, title, "alpha", k)]))
+            .collect::<Vec<_>>(),
         [1, 1, 2]
+    );
+    assert_eq!(
+        (0..3)
+            .map(|k| skip_pairs(&s, title, "alpha", k))
+            .collect::<Vec<_>>(),
+        [vec![(1, 1)], vec![(1, 1)], vec![(2, 2)]]
     );
     let raise_max_tf = |k: usize| {
         move |s: &mut Seg| {
@@ -2949,8 +3188,21 @@ fn skip_bounds_within_the_terms_are_still_their_blocks() {
             Skip,
             invalid("skip entry bounds other than its block's"),
             move |s: &mut Seg| {
-                let at = skip_at(s, title, "alpha", 2, 32);
+                let at = skip_min_norm_at(s, title, "alpha", 2);
                 s.edit_stream(Skip, title, |b| b[at] = 1);
+            },
+        ),
+        case(
+            "a second pair added, (1, 1) after (2, 2): within the term's, ordered, but the block's min_norm is 2",
+            At::Verify,
+            Skip,
+            invalid("skip entry bounds other than its block's"),
+            move |s: &mut Seg| {
+                let at = skip_at(s, title, "alpha", 2, sk::pair(1));
+                s.edit_stream(Skip, title, |b| {
+                    put_u32(b, at, 1);
+                    b[at + 4] = 1;
+                });
             },
         ),
     ];
@@ -4053,7 +4305,8 @@ fn a_norm_below_its_block_min_norm_fails_the_search() {
 }
 
 /// The block path of a single-term search (ROADMAP 15.2.19) scores the documents the per-document path scores and
-/// no other: with `k = 1`, once a document of a block scores the block's bound (its `max_tf` at its `min_norm`), the
+/// no other: with `k = 1`, once a document of a block scores the block's bound (here a list shorter than a block,
+/// whose one pair is the TermInfo's `(max_tf, min_norm)`, SPEC §5.3.2, and whose bound-scoring document has both), the
 /// threshold reaches the bound and the rest of the block is skipped on either path, so a corrupt norm later in the
 /// block fails neither; scored exhaustively, it fails both. Two layouts: the bound-scoring document first in the
 /// block (the threshold reaches the bound before the block pass starts) and second (it reaches it inside the pass).
@@ -4148,6 +4401,146 @@ fn the_block_path_skips_what_the_per_document_path_skips() {
     }
 }
 
+/// A document its postings block's bounding pairs do not cover scores above the block's bound, the one pruning skips
+/// the block by (SPEC §5.3.2, §7.3; ROADMAP 15.2.33): a search that scores it fails as a corruption of the Skip
+/// section at that document, under every strategy and on both the block path (`top_k_with`) and the per-document
+/// path (`matcher_with`), rather than ranking it above a bound another document was skipped by. `Segment::verify`
+/// reports the pairs that do not cover it.
+///
+/// A full block of 128 documents (so the list has a Skip entry; a shorter list's one pair is the TermInfo's, which
+/// the frequency and norm checks keep consistent): doc 0 holds `alpha` once among 4 tokens, docs 1..=127 four times
+/// among 8, so the block's frontier is `(4, 8), (1, 4)`: `(1, 4)` does not cover a tf-4 document and `(4, 8)` covers
+/// none with a norm below 8. Raising the first pair's norm to 9 leaves `max_tf` 4 and `min_norm` 4 right, the pairs
+/// ordered and within the term's, and every tf-4 document uncovered. The score of `(4, 8)` is above that of `(4, 9)`
+/// (shorter field, same frequency) and of `(1, 4)` (under the segment's average field length of about 8, a quarter
+/// of the frequency outweighs half the length), so doc 1 scores above the block's bound.
+#[test]
+fn a_document_above_its_blocks_bounding_pairs_fails_the_search() {
+    use std::sync::Arc;
+
+    use persia_analysis::AnalyzerRegistry;
+    use persia_engine::query::{Query, TermQuery};
+    use persia_engine::schema::{FieldKind, SchemaBuilder, TextOptions};
+    use persia_engine::search::{Pruning, SearchPlan};
+    use persia_engine::segment::{SegmentBuilder, SegmentMeta, SegmentWriter};
+    use persia_engine::stats::SegmentStatistics;
+    use persia_engine::view::SegmentView;
+
+    const N: u32 = 128;
+    const BAD: u32 = 1;
+    let schema = SchemaBuilder::new("c")
+        .field("title", FieldKind::Text(TextOptions::default()))
+        .build()
+        .unwrap();
+    let title = id(&schema, "title");
+    let mut b = SegmentBuilder::new(&schema, &AnalyzerRegistry::builtin()).unwrap();
+    for i in 0..N {
+        let text = if i == 0 {
+            "alpha beta gamma delta"
+        } else {
+            "alpha alpha alpha alpha beta gamma delta eps"
+        };
+        b.add(&Document::new(format!("d{i}")).with(title, Value::String(text.into())))
+            .unwrap();
+    }
+    let meta = SegmentMeta {
+        segment_id: 1,
+        created_at: 0,
+        merge_generation: 0,
+    };
+    let bytes = SegmentWriter::new(&b, meta).finish().unwrap();
+    let mut seg = Seg::parse(&bytes);
+    assert_eq!(skip_pairs(&seg, title.get(), "alpha", 0), [(4, 8), (1, 4)]);
+    let at = skip_at(&seg, title.get(), "alpha", 0, sk::pair(0) + 4);
+    seg.edit_stream(SectionKind::Skip, title.get(), |b| {
+        assert_eq!(b[at], 8);
+        b[at] = 9;
+    });
+    let edited = seg.to_bytes();
+    // Open and every lookup accept the entry (ordered, within the term's); only `verify` sees the coverage.
+    let segment = Arc::new(open(&schema, &edited).unwrap());
+    read_lookups(&schema, &edited).unwrap();
+    let err = segment.verify().unwrap_err();
+    assert!(err.is_corruption(), "{err:?}");
+    assert!(
+        matches!(
+            &err,
+            ReadError::Section { kind: SectionKind::Skip, field, reason, .. }
+                if *field == title.get()
+                    && invalid("skip entry pairs that do not cover a document of the block")(reason)
+        ),
+        "{err:?}"
+    );
+
+    let schema = Arc::new(schema);
+    let stats = SegmentStatistics::new(&schema, &[Arc::clone(&segment)]);
+    let view = SegmentView::new(&segment, None);
+    let query = Query::Term(TermQuery {
+        field: title,
+        term: "alpha".into(),
+    });
+    let plan = SearchPlan::new(&query, &schema, &stats).unwrap();
+    let above_pairs = |err: &ReadError, path: &str, pruning: Pruning| {
+        assert!(err.is_corruption(), "{path} {pruning:?}: {err}");
+        assert!(
+            matches!(
+                err,
+                ReadError::Section {
+                    kind: SectionKind::Skip,
+                    field,
+                    position,
+                    reason: SegmentCorruption::Invalid { what },
+                } if *field == title.get()
+                    && *position == u64::from(BAD)
+                    && *what == "a document above its postings block's bounding pairs"
+            ),
+            "{path} {pruning:?}: {err:?}"
+        );
+    };
+    for pruning in [
+        Pruning::Exhaustive,
+        Pruning::MaxScore,
+        Pruning::BlockMaxWand,
+    ] {
+        // The block path, with every document competitive (k = N: the threshold never reaches the bound).
+        for k in [1, N as usize] {
+            let err = plan.top_k_with(&view, k, pruning).unwrap_err();
+            above_pairs(&err, "top_k_with", pruning);
+        }
+        // The per-document path: doc 0 (covered by `(1, 4)`) scores; doc 1 fails when scored.
+        let mut m = plan.matcher_with(&view, pruning).unwrap();
+        assert_eq!(m.next().unwrap(), Some(0));
+        m.score().unwrap();
+        assert_eq!(m.next().unwrap(), Some(BAD));
+        let err = m.score().unwrap_err();
+        above_pairs(&err, "matcher_with", pruning);
+    }
+    // The unedited segment: every strategy ranks the tf-4 documents first and agrees with the others.
+    let sound = Arc::new(open(&schema, &bytes).unwrap());
+    sound.verify().unwrap();
+    let stats = SegmentStatistics::new(&schema, &[Arc::clone(&sound)]);
+    let view = SegmentView::new(&sound, None);
+    let plan = SearchPlan::new(&query, &schema, &stats).unwrap();
+    let exhaustive = plan.top_k_with(&view, 3, Pruning::Exhaustive).unwrap();
+    assert_eq!(
+        exhaustive.iter().map(|h| h.docid).collect::<Vec<_>>(),
+        [1, 2, 3]
+    );
+    for pruning in [Pruning::MaxScore, Pruning::BlockMaxWand] {
+        let hits = plan.top_k_with(&view, 3, pruning).unwrap();
+        assert_eq!(
+            hits.iter()
+                .map(|h| (h.docid, h.score.to_bits()))
+                .collect::<Vec<_>>(),
+            exhaustive
+                .iter()
+                .map(|h| (h.docid, h.score.to_bits()))
+                .collect::<Vec<_>>(),
+            "{pruning:?}"
+        );
+    }
+}
+
 /// A hit with the projection `none` is read from `IdList` and `BlobRefs`, never from its `DocStore` row (SPEC
 /// §7.5.1, ROADMAP 15.2.20): a damaged row fails `document` and leaves `identity` whole, with the id and the blob
 /// reference the row would have carried; a damaged id or blob reference fails `identity` as the corruption it is.
@@ -4214,4 +4607,197 @@ fn identity_reads_no_document_row() {
         ),
         "{err:?}"
     );
+}
+
+/// The block path stops where the per-document path stops for a document above its block's bounding pairs too
+/// (ROADMAP 15.2.33, 15.2.19's rule; the code review of the format change): a run holding such a document goes down the
+/// per-document path, so a search whose threshold reaches the block's bound before that document completes on both
+/// paths, and an exhaustive one fails at that document on both.
+///
+/// The block of `a_document_above_its_blocks_bounding_pairs_fails_the_search` (frontier `(4, 8), (1, 4)`), unedited
+/// pairs, and doc 3's norm byte lowered from 8 to 5: still at or above `min_norm` 4 (the norm check passes), but
+/// `(4, 5)` is covered by no pair. With `k = 1`, doc 1 (`(4, 8)`) scores the block's bound, which ends the block before
+/// doc 3.
+#[test]
+fn the_block_path_skips_what_the_per_document_path_skips_above_the_pairs() {
+    use std::sync::Arc;
+
+    use persia_analysis::AnalyzerRegistry;
+    use persia_engine::query::{Query, TermQuery};
+    use persia_engine::schema::{FieldKind, SchemaBuilder, TextOptions};
+    use persia_engine::search::{Pruning, SearchPlan};
+    use persia_engine::segment::{SegmentBuilder, SegmentMeta, SegmentWriter};
+    use persia_engine::stats::SegmentStatistics;
+    use persia_engine::view::SegmentView;
+
+    const N: u32 = 128;
+    const BAD: u32 = 3;
+    let schema = SchemaBuilder::new("c")
+        .field("title", FieldKind::Text(TextOptions::default()))
+        .build()
+        .unwrap();
+    let title = id(&schema, "title");
+    let mut b = SegmentBuilder::new(&schema, &AnalyzerRegistry::builtin()).unwrap();
+    for i in 0..N {
+        let text = if i == 0 {
+            "alpha beta gamma delta"
+        } else {
+            "alpha alpha alpha alpha beta gamma delta eps"
+        };
+        b.add(&Document::new(format!("d{i}")).with(title, Value::String(text.into())))
+            .unwrap();
+    }
+    let meta = SegmentMeta {
+        segment_id: 1,
+        created_at: 0,
+        merge_generation: 0,
+    };
+    let bytes = SegmentWriter::new(&b, meta).finish().unwrap();
+    let mut seg = Seg::parse(&bytes);
+    assert_eq!(skip_pairs(&seg, title.get(), "alpha", 0), [(4, 8), (1, 4)]);
+    seg.edit_stream(SectionKind::Norms, title.get(), |n| {
+        assert_eq!(n[BAD as usize], 8);
+        n[BAD as usize] = 5;
+    });
+    let segment = Arc::new(open(&schema, &seg.to_bytes()).unwrap());
+    assert!(segment.verify().is_err());
+    let schema = Arc::new(schema);
+    let stats = SegmentStatistics::new(&schema, &[Arc::clone(&segment)]);
+    let view = SegmentView::new(&segment, None);
+    let query = Query::Term(TermQuery {
+        field: title,
+        term: "alpha".into(),
+    });
+    let plan = SearchPlan::new(&query, &schema, &stats).unwrap();
+    // The block path (`top_k_with` collects block-wise) keeps doc 1 and never scores doc 3.
+    let hits = plan.top_k_with(&view, 1, Pruning::BlockMaxWand).unwrap();
+    assert_eq!(hits.iter().map(|h| h.docid).collect::<Vec<_>>(), [1]);
+    // The per-document path: the same hit and score, and doc 3 never reached.
+    let mut m = plan.matcher_with(&view, Pruning::BlockMaxWand).unwrap();
+    let mut best = None::<(u32, f64)>;
+    while let Some(d) = m.next().unwrap() {
+        assert_ne!(
+            d, BAD,
+            "doc 3 is skipped once the threshold reaches the bound"
+        );
+        let s = m.score().unwrap();
+        if best.is_none_or(|(_, b)| s > b) {
+            best = Some((d, s));
+            m.set_min_competitive(s);
+        }
+    }
+    assert_eq!(
+        best.map(|(d, s)| (d, s.to_bits())),
+        Some((1, hits[0].score.to_bits()))
+    );
+    // Exhaustive scoring reaches doc 3 and fails there, on either path.
+    let at_bad = |err: &ReadError| {
+        matches!(
+            err,
+            ReadError::Section { kind: SectionKind::Skip, position, reason: SegmentCorruption::Invalid { what }, .. }
+                if *position == u64::from(BAD)
+                    && *what == "a document above its postings block's bounding pairs"
+        )
+    };
+    let err = plan.top_k_with(&view, 1, Pruning::Exhaustive).unwrap_err();
+    assert!(at_bad(&err), "{err:?}");
+    let mut m = plan.matcher_with(&view, Pruning::Exhaustive).unwrap();
+    while let Some(d) = m.next().unwrap() {
+        if d == BAD {
+            let err = m.score().unwrap_err();
+            assert!(at_bad(&err), "{err:?}");
+            return;
+        }
+        m.score().unwrap();
+    }
+    panic!("the exhaustive walk never reached doc 3");
+}
+
+/// The pairs check on the multi-field path (`WordMatcher::field_hits`, which a `combined` word and an explanation
+/// read; ROADMAP 15.2.33): two `text` fields holding the same documents, the `title` block's first pair edited as in
+/// `a_document_above_its_blocks_bounding_pairs_fails_the_search`. A `combined` search over both fields fails at doc 1
+/// under every strategy, and so does explaining doc 1; doc 0, covered, explains.
+#[test]
+fn a_combined_word_and_an_explanation_fail_above_the_pairs() {
+    use std::sync::Arc;
+
+    use persia_analysis::AnalyzerRegistry;
+    use persia_engine::query::{CombinedQuery, Query, WeightedTerm};
+    use persia_engine::schema::{FieldKind, SchemaBuilder, TextOptions};
+    use persia_engine::search::{Pruning, SearchPlan};
+    use persia_engine::segment::{SegmentBuilder, SegmentMeta, SegmentWriter};
+    use persia_engine::stats::SegmentStatistics;
+    use persia_engine::view::SegmentView;
+
+    const N: u32 = 128;
+    const BAD: u32 = 1;
+    let schema = SchemaBuilder::new("c")
+        .field("title", FieldKind::Text(TextOptions::default()))
+        .field("body", FieldKind::Text(TextOptions::default()))
+        .build()
+        .unwrap();
+    let (title, body) = (id(&schema, "title"), id(&schema, "body"));
+    let mut b = SegmentBuilder::new(&schema, &AnalyzerRegistry::builtin()).unwrap();
+    for i in 0..N {
+        let text = if i == 0 {
+            "alpha beta gamma delta"
+        } else {
+            "alpha alpha alpha alpha beta gamma delta eps"
+        };
+        b.add(
+            &Document::new(format!("d{i}"))
+                .with(title, Value::String(text.into()))
+                .with(body, Value::String(text.into())),
+        )
+        .unwrap();
+    }
+    let meta = SegmentMeta {
+        segment_id: 1,
+        created_at: 0,
+        merge_generation: 0,
+    };
+    let bytes = SegmentWriter::new(&b, meta).finish().unwrap();
+    let mut seg = Seg::parse(&bytes);
+    assert_eq!(skip_pairs(&seg, title.get(), "alpha", 0), [(4, 8), (1, 4)]);
+    let at = skip_at(&seg, title.get(), "alpha", 0, sk::pair(0) + 4);
+    seg.edit_stream(SectionKind::Skip, title.get(), |b| b[at] = 9);
+    let segment = Arc::new(open(&schema, &seg.to_bytes()).unwrap());
+    let schema = Arc::new(schema);
+    let stats = SegmentStatistics::new(&schema, &[Arc::clone(&segment)]);
+    let view = SegmentView::new(&segment, None);
+    let query = Query::Combined(CombinedQuery {
+        fields: vec![
+            WeightedTerm {
+                field: title,
+                term: "alpha".into(),
+                weight: 1.0,
+            },
+            WeightedTerm {
+                field: body,
+                term: "alpha".into(),
+                weight: 1.0,
+            },
+        ],
+    });
+    let plan = SearchPlan::new(&query, &schema, &stats).unwrap();
+    let at_bad = |err: &ReadError| {
+        matches!(
+            err,
+            ReadError::Section { kind: SectionKind::Skip, field, position, reason: SegmentCorruption::Invalid { what } }
+                if *field == title.get()
+                    && *position == u64::from(BAD)
+                    && *what == "a document above its postings block's bounding pairs"
+        )
+    };
+    for pruning in [
+        Pruning::Exhaustive,
+        Pruning::MaxScore,
+        Pruning::BlockMaxWand,
+    ] {
+        let err = plan.top_k_with(&view, N as usize, pruning).unwrap_err();
+        assert!(at_bad(&err), "{pruning:?}: {err:?}");
+    }
+    assert!(plan.explain(&view, 0).unwrap().is_some());
+    let err = plan.explain(&view, BAD).unwrap_err();
+    assert!(at_bad(&err), "{err:?}");
 }

@@ -13,8 +13,9 @@ use persia_format::widen::usize_from_u32;
 use super::builder::inverted::Inverted;
 use super::builder::{FieldBuilder, SegmentBuilder};
 use super::kind::SectionKind;
+use super::pairs::Normalization;
 use super::{SegmentError, norms};
-use crate::schema::{FieldType, SchemaHash};
+use crate::schema::{FieldKind, FieldType, SchemaHash};
 
 /// The last 4 bytes of every segment (SPEC §5.1).
 pub const FOOTER_MAGIC: [u8; 4] = *b"PSEG";
@@ -24,6 +25,10 @@ pub const FORMAT_MAJOR: u16 = 1;
 pub const FORMAT_MINOR: u16 = 0;
 /// Largest footer, CRC included (SPEC §5.1): bounds what a reader fetches before it can check anything.
 pub const MAX_FOOTER_LEN: u32 = 1 << 20;
+/// `incompat_flags` bit 0, `skip_pairs` (SPEC §5.1, §5.3.2; ADR-0071): the segment's `Skip` entries are 48 bytes
+/// and carry the block's bounding pairs. Set on every segment this build writes; a segment without it has the
+/// 40-byte entries of the layout before ROADMAP 15.2.33, which this build still reads.
+pub const INCOMPAT_SKIP_PAIRS: u64 = 1;
 
 /// Sections and the footer start at multiples of this, relative to the segment start (SPEC §4.1, §5.1).
 const ALIGN: usize = 8;
@@ -109,7 +114,7 @@ impl<'a> SegmentWriter<'a> {
     /// (ROADMAP 5.1.6). Besides the builder ([`SegmentBuilder::size_in_bytes`]), a flush then needs at most: the
     /// segment bytes (a growing buffer: up to twice their length, three times while an allocator that copies on
     /// reallocation holds the old buffer too); for the `text` or `keyword` field with the most postings (`p` of them,
-    /// `t` terms, `n` documents) `4p + 12t` for its postings grouped by term, `n` for its norms and `40 / 128` bytes
+    /// `t` terms, `n` documents) `4p + 12t` for its postings grouped by term, `n` for its norms and `48 / 128` bytes
     /// per posting for its `Skip` entries; `8n` for the sorted ids; and about 4 MiB for a block in progress, a zstd
     /// context and an FST builder's node registry. The memory threshold of a flush (SPEC §8.2) can count on that bound
     /// (`tests/flush_memory.rs` checks it). The lists are encoded twice (once to learn where each starts), which
@@ -137,7 +142,25 @@ impl<'a> SegmentWriter<'a> {
                     }
                     let norms = dense_norms(inverted, doc_count);
                     let grouped = inverted.by_term()?;
-                    terms::write_terms(&mut out, id, inverted, &grouped, Some(&norms), options)?;
+                    // The blocks' bounding pairs are chosen under the field's `b` and the segment's own average
+                    // field length (SPEC §5.3.2, ADR-0071): what this segment's statistics will say.
+                    let b = match field.kind() {
+                        FieldKind::Text(o) => o.b,
+                        _ => 0.0,
+                    };
+                    let normalization = Normalization {
+                        b,
+                        avglen: avglen(inverted),
+                    };
+                    terms::write_terms(
+                        &mut out,
+                        id,
+                        inverted,
+                        &grouped,
+                        Some(&norms),
+                        normalization,
+                        options,
+                    )?;
                     out.framed(SectionKind::Norms, id, Compression::None, options, |s| {
                         s.put(&norms)
                     })?;
@@ -148,7 +171,20 @@ impl<'a> SegmentWriter<'a> {
                         continue;
                     }
                     let grouped = inverted.by_term()?;
-                    terms::write_terms(&mut out, id, inverted, &grouped, None, options)?;
+                    // A keyword field has no norms: `b = 0`, every pair's norm 0 (SPEC §5.3.2).
+                    let normalization = Normalization {
+                        b: 0.0,
+                        avglen: 1.0,
+                    };
+                    terms::write_terms(
+                        &mut out,
+                        id,
+                        inverted,
+                        &grouped,
+                        None,
+                        normalization,
+                        options,
+                    )?;
                     out.framed(SectionKind::Columns, id, Compression::None, options, |s| {
                         columns::keyword(inverted, &grouped, doc_count, s)
                     })?;
@@ -197,6 +233,20 @@ fn field_stats(field: u32, inverted: &Inverted) -> FieldStats {
         docs_with_field: inverted.docs_with_field(),
         sum_field_len: inverted.sum_len,
     }
+}
+
+/// The field's average length over the documents that have it, as the segment's statistics give it (SPEC §7.2:
+/// `sum_field_len / docs_with_field`, 1 when none has it).
+fn avglen(inverted: &Inverted) -> f64 {
+    let docs = inverted.docs_with_field();
+    if docs == 0 {
+        return 1.0;
+    }
+    // Int to float on purpose: counts far below 2^53 convert exactly, and this only orders the writer's choice of
+    // pairs (SPEC §5.3.2), never a reader's.
+    #[allow(clippy::cast_precision_loss, clippy::as_conversions)]
+    let avg = inverted.sum_len as f64 / f64::from(docs);
+    avg.max(1.0)
 }
 
 /// The `Norms` array: one byte per document, 0 for a document without the field (SPEC §5.3.4).
@@ -379,7 +429,7 @@ impl Footer<'_> {
         w.write_u16(FORMAT_MAJOR);
         w.write_u16(FORMAT_MINOR);
         w.write_u32(0);
-        w.write_u64(0); // incompat_flags
+        w.write_u64(INCOMPAT_SKIP_PAIRS); // incompat_flags (SPEC §5.1)
         w.write_u64(0); // rocompat_flags
         w.write_u128(self.meta.segment_id);
         w.write_u128(self.schema_hash.get());

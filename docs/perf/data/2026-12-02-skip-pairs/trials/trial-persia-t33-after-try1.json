@@ -1,0 +1,136 @@
+{
+  "engine": {
+    "name": "persia",
+    "version": "git see env.git_sha (path dependency, this checkout)",
+    "category": "embedded",
+    "knobs": [
+      {
+        "name": "OpenOptions::durability",
+        "value": "Fsync",
+        "note": "acknowledged write survives power loss (SPEC §8.2.1)"
+      },
+      {
+        "name": "write path",
+        "value": "put_batch(batch) then Db::commit() per batch",
+        "note": "put_batch syncs the WAL once per batch; commit flushes the memtable to a segment and syncs, the analogue of Tantivy's commit per batch"
+      },
+      {
+        "name": "body.analyzer",
+        "value": "en@1",
+        "note": "the shared analyzer (SPEC §6.3.3)"
+      },
+      {
+        "name": "body.positions",
+        "value": "true",
+        "note": "phrase rows (BENCHMARKS.md §3.1)"
+      },
+      {
+        "name": "body.k1 / body.b",
+        "value": "1.2 / 0.75",
+        "note": "SPEC §6.2 defaults, set explicitly"
+      },
+      {
+        "name": "body.boost",
+        "value": "1.0",
+        "note": "default"
+      },
+      {
+        "name": "category",
+        "value": "keyword, facet: true",
+        "note": "filter and facet rows"
+      },
+      {
+        "name": "year / popularity",
+        "value": "i64",
+        "note": "range filter / sort"
+      },
+      {
+        "name": "relax (exact rows)",
+        "value": "false",
+        "note": "typo tolerance off on exact rows (BENCHMARKS.md §7.4)"
+      },
+      {
+        "name": "relax (relaxed variant)",
+        "value": "collection defaults",
+        "note": "enabled, min_results 1, levels default, fallback static_rank (recency without a static rank), budget_ms 50, expansion cap 50 (SPEC §7.6)"
+      },
+      {
+        "name": "relax (relevance fill10)",
+        "value": "{min_results: 10, fill: true}",
+        "note": "DECISION.md rule 3"
+      },
+      {
+        "name": "proximity",
+        "value": "false",
+        "note": "default (ADR-0036)"
+      },
+      {
+        "name": "projection",
+        "value": "none",
+        "note": "`none`: id only, as on every engine; `all` only as a sweep knob of `profile` (ROADMAP 15.2.21)"
+      },
+      {
+        "name": "block cache",
+        "value": "default (SPEC §10.6)",
+        "note": "OpenOptions::block_cache_bytes"
+      },
+      {
+        "name": "memtable / merges",
+        "value": "defaults",
+        "note": "SPEC §8.2, §8.5"
+      }
+    ]
+  },
+  "correctness": {
+    "passed": true,
+    "expected_docs": 200000,
+    "doc_count": 200000,
+    "planted_total": 64,
+    "planted_found": 64,
+    "roundtrip_total": 100,
+    "roundtrip_ok": 100,
+    "failures": []
+  },
+  "indexing": {
+    "docs": 200000,
+    "batch_size": 10000,
+    "batches": 20,
+    "engine_seconds": 12.245576058,
+    "docs_per_s": 16332.428874943827,
+    "commit": {
+      "count": 20,
+      "p50_ms": 322.303,
+      "p95_ms": 351.487,
+      "p99_ms": 385.023,
+      "p999_ms": 385.023,
+      "max_ms": 385.023,
+      "mean_ms": 326.016
+    }
+  },
+  "segments": {
+    "after_load": 6,
+    "at_query": 6
+  },
+  "size_bytes": 84250720,
+  "open_cold": {
+    "cache_drop": {
+      "method": "",
+      "files": 0,
+      "failed": 0,
+      "verified": false
+    },
+    "open_ms": 0.0,
+    "first_query_ms": 0.0
+  },
+  "rows": {},
+  "cold_rows": {},
+  "relevance": {},
+  "relaxation": {},
+  "unsupported": {},
+  "rss": {
+    "peak_index_kb": 414444,
+    "after_open_kb": null,
+    "peak_query_kb": null
+  },
+  "cpu_seconds": 15.8
+}

@@ -1,0 +1,11 @@
+--- /tmp/persia-wave8/t33/out/mutations-head/no-verify-coverage.orig	2026-12-03 01:23:39.016866996 -0300
++++ crates/persia-engine/src/segment/read/verify.rs	2026-12-03 01:23:39.020801813 -0300
+@@ -491,7 +491,7 @@
+             // ... and together the pairs cover every document of the block.
+             if block_docs
+                 .iter()
+-                .any(|&(tf, norm)| !covered(b.pairs(), tf, norm))
++                .any(|&(tf, norm)| !covered(b.pairs(), tf, norm) && false)
+             {
+                 return Err(invalid(
+                     SectionKind::Skip,

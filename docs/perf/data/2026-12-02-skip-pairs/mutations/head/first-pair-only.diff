@@ -1,0 +1,10 @@
+--- /tmp/persia-wave8/t33/out/mutations-head/first-pair-only.orig	2026-12-03 01:24:25.379243740 -0300
++++ crates/persia-engine/src/score.rs	2026-12-03 01:24:25.382940705 -0300
+@@ -365,6 +365,7 @@
+         block
+             .pairs()
+             .iter()
++            .take(1)
+             .map(|p| self.product(slot, p.tf, p.norm))
+             .fold(0.0, f64::max)
+     }

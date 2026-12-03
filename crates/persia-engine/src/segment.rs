@@ -27,12 +27,14 @@ pub(crate) mod arena;
 pub(crate) mod builder;
 mod kind;
 pub(crate) mod norms;
+pub(crate) mod pairs;
 mod read;
 pub(crate) use read::prefix_successor;
 mod write;
 
 pub use builder::{MAX_DOCS, MAX_TERM_LEN, POSITION_GAP, SegmentBuilder};
 pub use kind::{SEGMENT_FIELD, SectionKind};
+pub use pairs::{BLOCK_PAIRS, BlockPair, covered};
 pub use read::{
     BlockCache, BlockMax, BoolColumn, CacheStats, FieldStats, KeyBlock, KeywordColumn,
     KeywordCursor, KeywordOrds, Norms, NormsCursor, NumericColumn, NumericCursor, NumericKeys,
@@ -40,8 +42,8 @@ pub use read::{
     TermInfo, TermStream, Tombstones, UnsupportedSegment,
 };
 pub use write::{
-    FOOTER_MAGIC, FORMAT_MAJOR, FORMAT_MINOR, MAX_FOOTER_LEN, SegmentMeta, SegmentWriter,
-    WriteOptions,
+    FOOTER_MAGIC, FORMAT_MAJOR, FORMAT_MINOR, INCOMPAT_SKIP_PAIRS, MAX_FOOTER_LEN, SegmentMeta,
+    SegmentWriter, WriteOptions,
 };
 
 use crate::document::DocumentError;

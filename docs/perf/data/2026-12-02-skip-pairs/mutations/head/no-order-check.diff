@@ -1,0 +1,11 @@
+--- /tmp/persia-wave8/t33/out/mutations-head/no-order-check.orig	2026-12-03 01:17:55.652030652 -0300
++++ crates/persia-engine/src/segment/read/postings.rs	2026-12-03 01:17:55.656060578 -0300
+@@ -747,7 +747,7 @@
+         let pairs = e.pairs.get(..used).unwrap_or_default();
+         for pair in pairs.windows(2) {
+             if let [a, b] = pair
+-                && (b.tf >= a.tf || b.norm >= a.norm)
++                && false
+             {
+                 return bad("bounding pairs out of order");
+             }

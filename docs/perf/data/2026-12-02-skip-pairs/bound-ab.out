@@ -1,0 +1,11 @@
+shape try 1 segments 6 size 84250720 2026-12-03T00:30:34-03:00
+counters after r1 exit 0 2026-12-03T00:30:34-03:00
+counters after r2 exit 0 2026-12-03T00:30:34-03:00
+row base r1 exit 0 2026-12-03T00:30:35-03:00
+from base r1 exit 0 2026-12-03T00:30:35-03:00
+row after r1 exit 0 2026-12-03T00:30:35-03:00
+from after r1 exit 0 2026-12-03T00:30:36-03:00
+row base r2 exit 0 2026-12-03T00:30:36-03:00
+from base r2 exit 0 2026-12-03T00:30:36-03:00
+row after r2 exit 0 2026-12-03T00:30:37-03:00
+from after r2 exit 0 2026-12-03T00:30:37-03:00

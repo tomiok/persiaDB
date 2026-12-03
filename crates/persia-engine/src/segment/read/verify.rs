@@ -7,8 +7,9 @@ use persia_format::bitpack::BLOCK_LEN;
 
 use super::super::kind::{SEGMENT_FIELD, SectionKind};
 use super::super::norms;
+use super::super::pairs::covered;
 use super::columns::{BoolColumn, KeywordColumn, Norms, NumericColumn};
-use super::terms::{SKIP_ENTRY_LEN, TERM_INFO_LEN, TermIndex, TermInfo};
+use super::terms::{TERM_INFO_LEN, TermIndex, TermInfo, skip_entry_len};
 use super::{ReadError, Segment, SegmentCorruption, raw_payload};
 use crate::document::{MAX_DATETIME, MIN_DATETIME, Value};
 use crate::schema::{Field, FieldType};
@@ -394,7 +395,7 @@ fn walk_terms(
                     "a skip_off other than where the previous term's entries end",
                 ));
             }
-            t.skip_end = entries_end(off, info.df());
+            t.skip_end = entries_end(off, info.df(), index.skip_pairs());
         }
         let list = verify_list(index, &info, norms, keyword, lens)?;
         if (list.df, list.ttf, list.max_tf, list.min_norm)
@@ -433,6 +434,8 @@ fn verify_list(
     };
     let (mut block_max_tf, mut block_min_norm) = (0, u8::MAX);
     let mut bounds = None;
+    // The block's documents as `(tf, norm)`, to check its bounding pairs cover them (SPEC §5.3.2).
+    let mut block_docs: Vec<(u32, u8)> = Vec::with_capacity(BLOCK_LEN);
     while let Some(d) = p.next()? {
         let tf = p.freq()?;
         if info.positions.is_some() {
@@ -445,9 +448,11 @@ fn verify_list(
         if list.df.is_multiple_of(block_len) {
             bounds = p.block_max();
             (block_max_tf, block_min_norm) = (0, u8::MAX);
+            block_docs.clear();
         }
         block_max_tf = block_max_tf.max(tf);
         block_min_norm = block_min_norm.min(norm);
+        block_docs.push((tf, norm));
         list.df = list.df.saturating_add(1);
         list.ttf = list.ttf.saturating_add(u64::from(tf));
         list.max_tf = list.max_tf.max(tf);
@@ -466,31 +471,45 @@ fn verify_list(
             ));
         }
         let block_done = list.df.is_multiple_of(block_len) || list.df == info.df();
-        if let (true, Some(off), Some(b)) = (block_done, info.skip, bounds)
-            && (b.max_tf, b.min_norm) != (block_max_tf, block_min_norm)
-        {
+        if let (true, Some(off), Some(b)) = (block_done, info.skip, bounds) {
             let k = list
                 .df
                 .saturating_sub(1)
                 .checked_div(block_len)
                 .unwrap_or(0);
-            let at = off.saturating_add(u64::from(k).saturating_mul(SKIP_ENTRY_LEN));
-            return Err(invalid(
-                SectionKind::Skip,
-                fid,
-                at,
-                "skip entry bounds other than its block's",
-            ));
+            let at =
+                off.saturating_add(u64::from(k).saturating_mul(skip_entry_len(index.skip_pairs())));
+            // The entry's first pair is the block's `max_tf`, its last the block's `min_norm` (SPEC §5.3.2) ...
+            if (b.max_tf(), b.min_norm()) != (block_max_tf, block_min_norm) {
+                return Err(invalid(
+                    SectionKind::Skip,
+                    fid,
+                    at,
+                    "skip entry bounds other than its block's",
+                ));
+            }
+            // ... and together the pairs cover every document of the block.
+            if block_docs
+                .iter()
+                .any(|&(tf, norm)| !covered(b.pairs(), tf, norm))
+            {
+                return Err(invalid(
+                    SectionKind::Skip,
+                    fid,
+                    at,
+                    "skip entry pairs that do not cover a document of the block",
+                ));
+            }
         }
     }
     Ok(list)
 }
 
 /// Where the Skip entries of a term with `df ≥ 128` starting at `skip_off` end (one per postings block).
-fn entries_end(skip_off: u64, df: u32) -> u64 {
+fn entries_end(skip_off: u64, df: u32, pairs: bool) -> u64 {
     let blocks = u64::from(df).div_ceil(u64::try_from(BLOCK_LEN).unwrap_or(128));
     // The reader checked that the entries fit in the section, so this cannot overflow.
-    skip_off.saturating_add(blocks.saturating_mul(SKIP_ENTRY_LEN))
+    skip_off.saturating_add(blocks.saturating_mul(skip_entry_len(pairs)))
 }
 
 /// Whether a stored value is what `column` holds for `docid` (a keyword column holds the distinct values, sorted).

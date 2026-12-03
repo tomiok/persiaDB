@@ -12,8 +12,8 @@ use persia_engine::schema::{
     CollectionSchema, FieldKind, FieldType, KeywordOptions, SchemaBuilder,
 };
 use persia_engine::segment::{
-    BlockCache, CacheStats, NumericColumn, ReadError, SectionKind, Segment, SegmentCorruption,
-    TermIndex, Tombstones, UnsupportedSegment, WriteOptions,
+    BlockCache, CacheStats, INCOMPAT_SKIP_PAIRS, NumericColumn, ReadError, SectionKind, Segment,
+    SegmentCorruption, TermIndex, Tombstones, UnsupportedSegment, WriteOptions,
 };
 use persia_format::checksum::crc32c;
 use persia_format::for_codec::{f64_to_key, i64_to_key};
@@ -386,8 +386,8 @@ proptest! {
                         (None, None) => {}
                         (Some(m), Some(&(d, tf))) => {
                             prop_assert!(m.last_docid >= d, "{m:?} for {target}");
-                            prop_assert!(tf <= m.max_tf);
-                            prop_assert_eq!(m.min_norm, 0);
+                            prop_assert!(tf <= m.max_tf());
+                            prop_assert_eq!(m.min_norm(), 0);
                         }
                         other => prop_assert!(false, "shallow_advance({}): {:?}", target, other),
                     }
@@ -402,7 +402,7 @@ proptest! {
                 prop_assert_eq!(p.doc(), Some(live[i].0));
                 prop_assert_eq!(p.freq().unwrap(), live[i].1);
                 let m = p.block_max().unwrap();
-                prop_assert!(m.last_docid >= live[i].0 && m.max_tf >= live[i].1);
+                prop_assert!(m.last_docid >= live[i].0 && m.max_tf() >= live[i].1);
             }
         }
     }
@@ -422,8 +422,8 @@ fn block_max_bounds_every_block() {
     while let Some(d) = p.next().unwrap() {
         let m = p.block_max().unwrap();
         let tf = p.freq().unwrap();
-        assert!(d <= m.last_docid && tf <= m.max_tf && norms.get(d).unwrap() >= m.min_norm);
-        assert!(info.max_tf() >= m.max_tf && info.min_norm() <= m.min_norm);
+        assert!(d <= m.last_docid && tf <= m.max_tf() && norms.get(d).unwrap() >= m.min_norm());
+        assert!(info.max_tf() >= m.max_tf() && info.min_norm() <= m.min_norm());
         // Positions: "alpha beta alpha" repeated, so alpha sits at 0, 2, 3, 5, ...
         let pos = p.positions().unwrap();
         assert_eq!(pos.len() as u32, tf);
@@ -637,7 +637,7 @@ fn schema_hash_is_checked_at_the_recorded_field_count() {
 }
 
 /// The footer of `bytes` without its CRC, handed to `edit`; CRC and locator are recomputed.
-fn with_footer(bytes: &[u8], edit: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+pub fn with_footer(bytes: &[u8], edit: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
     let n = bytes.len();
     let footer_len = u32::from_le_bytes(bytes[n - 8..n - 4].try_into().unwrap()) as usize;
     let start = n - 8 - footer_len;
@@ -882,10 +882,22 @@ fn footer_rules() {
             |b| b[0] = 2,
             UnsupportedSegment::FormatMajor { major: 2 },
         ),
+        // Bit 0 (`skip_pairs`) is known and set by the writer; bit 1 is not assigned (SPEC §5.1). The whole value is
+        // reported, known bits included.
         (
-            "incompat",
-            |b| b[8] = 1,
-            UnsupportedSegment::IncompatFlags { flags: 1 },
+            "incompat: an unknown bit beside the known one",
+            |b| b[8] = 3,
+            UnsupportedSegment::IncompatFlags { flags: 3 },
+        ),
+        (
+            "incompat: an unknown bit alone",
+            |b| b[8] = 2,
+            UnsupportedSegment::IncompatFlags { flags: 2 },
+        ),
+        (
+            "incompat: the highest bit",
+            |b| b[15] = 0x80,
+            UnsupportedSegment::IncompatFlags { flags: 1 | 1 << 63 },
         ),
         (
             "schema encoding",
@@ -899,6 +911,11 @@ fn footer_rules() {
             other => panic!("{name}: {other}"),
         }
     }
+    // The known incompat bit alone (what the writer wrote) opens and is reported (SPEC §5.1, ADR-0071).
+    let seg = open(&schema, &bytes).unwrap();
+    assert_eq!(seg.incompat_flags(), INCOMPAT_SKIP_PAIRS);
+    assert_eq!(seg.incompat_flags(), 1);
+    assert!(seg.skip_pairs());
     // Read-only compatible flags are readable, and reported.
     let seg = open(&schema, &with_footer(&bytes, |b| b[16] = 4)).unwrap();
     assert_eq!(seg.rocompat_flags(), 4);
@@ -1043,7 +1060,7 @@ fn shallow_advance_with_falling_targets() {
             ((target / 128) * 128 + 127).min(999),
             "target {target}"
         );
-        assert_eq!(m.max_tf, tf(target), "target {target}");
+        assert_eq!(m.max_tf(), tf(target), "target {target}");
     }
     assert_eq!(p.next().unwrap(), Some(0));
     assert_eq!(p.freq().unwrap(), 5);
@@ -1052,7 +1069,7 @@ fn shallow_advance_with_falling_targets() {
     for target in [10, 0, 127] {
         let m = p.shallow_advance(target).unwrap().unwrap();
         assert_eq!(
-            (m.last_docid, m.max_tf),
+            (m.last_docid, m.max_tf()),
             (127, 5),
             "target {target} after advance"
         );

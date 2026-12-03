@@ -617,7 +617,7 @@ footer (ADR-0027):
 0    2   format_major         u16 = 1    (§15; another major is unsupported)
 2    2   format_minor         u16 = 0    (readers never branch on it, only on flags)
 4    4   reserved             MUST be zero
-8    8   incompat_flags       u64        none defined: a set bit is unsupported
+8    8   incompat_flags       u64        bit 0 `skip_pairs` (§5.3.2, ADR-0071; set on every segment this writer writes); any other bit is unsupported
 16   8   rocompat_flags       u64        none defined: a reader may read a segment with unknown bits, a merge must not rewrite it
 24   16  segment_id           u128
 40   16  schema_hash          u128       §6.2.5
@@ -753,7 +753,7 @@ a list's first block), checked when the header is read, whether the block is ski
 equal the block's last decoded docid. A violation of either is corruption. So a list stays strictly increasing
 however skipping and decoding are mixed. A tail's `count` must equal the term's `df mod 128`. Docids must be
 below the segment's `doc_count` (SPEC §5.4). The section reader checks both; the block codec cannot.
-Block-max data (`max_tf`, `min_norm`) is not part of these blocks: it lives only in the Skip section. Term
+Block-max data (the bounding pairs, `max_tf` and `min_norm` among them) is not part of these blocks: it lives only in the Skip section. Term
 frequencies live in the Freqs section, in blocks aligned with these (§5.3.2).
 
 **Frame-of-reference (FOR) block (numeric columns).** A column is cut into FOR blocks of exactly 1024
@@ -789,7 +789,7 @@ the corruption of the column at the hit's docid, never a value of the response.
 | `TermInfo` | 2 | text/keyword field | block | `{postings_off, freqs_off, skip_off, positions_off, ttf, df}` | fixed-width records (§5.3.1) |
 | `Postings` | 3 | text/keyword field | block | doc ids | blocks of **128** delta-coded, bit-packed; tail block varint (§5.2.1) |
 | `Freqs` | 4 | text/keyword field | block | term frequencies | blocks of 128 bit-packed, aligned with Postings (§5.3.2) |
-| `Skip` | 5 | text/keyword field | block | per block: `last_docid`, offsets, `max_tf`, `min_norm` | fixed-width entries; enables skipping and block-max WAND (§5.3.2) |
+| `Skip` | 5 | text/keyword field | block | per block: `last_docid`, offsets, the bounding pairs (`max_tf`, `min_norm` among them) | fixed-width entries; enables skipping and block-max WAND (§5.3.2) |
 | `Positions` | 6 | text field (opt-in) | block | token positions | delta + bit-packed; only if field has `positions: true` (§5.3.3) |
 | `Norms` | 7 | text field | block | quantized field length per doc (1 byte, Lucene-style) | array (§5.3.4) |
 | `Columns` | 8 | keyword/i64/f64/datetime/bool field | block | doc values for filter/sort/facet | keyword = dictionary + ords; numerics = FOR; bool = roaring (§5.3.5) |
@@ -838,7 +838,10 @@ apply the length guard of §6.3.1, and the guard's limit is the analyzer's). In 
 49  7  reserved       MUST be zero
 ```
 `max_tf` and `min_norm` bound the term's score before its list is read (MaxScore and block-max WAND, §7.3), without
-scanning its Skip entries; they are the maxima and minima of those entries when it has them.
+scanning its Skip entries; they are the largest `max_tf` and the smallest `min_norm` of those entries when it has
+them (§5.3.2). The record keeps this one loose pair (ROADMAP 15.2.33 changed the block entries, not it): it is the whole-list
+bound, the one `MaxScore` prunes by, a phrase's bound and the bound of a list shorter than a block, and tightening
+it is ROADMAP 15.2.37.
 A `text` field's terms are the token texts of its analyzer (§6.3); a `keyword` field's are its values, as they are.
 Lists MUST be written in term order, back to back: the `postings_off`, `freqs_off` and (with Positions)
 `positions_off` of record `i + 1` are where term `i`'s data ends in those streams, and the last term's ends at the
@@ -852,7 +855,36 @@ field) are stored as `tf − 1`, in blocks aligned with the postings blocks: a f
 values bit-packed as in §5.2.1 (`16·width` bytes); the tail is `df mod 128` varints, without a count. In general, a
 **run** of `n` values is `n div 128` such packed groups followed by `n mod 128` varints.
 
-A term with `df ≥ 128` has one 40-byte `Skip` entry per postings block, tail included (`ceil(df / 128)` entries):
+A term with `df ≥ 128` has one `Skip` entry per postings block, tail included (`ceil(df / 128)` entries). With
+`incompat_flags` bit 0, `skip_pairs` (§5.1; ROADMAP 15.2.33, ADR-0071), an entry is 48 bytes:
+```
+0   4  last_docid      u32  the block's last docid
+4   8  postings_off    u64  the block's start in Postings
+12  8  freqs_off       u64  its start in Freqs
+20  8  positions_off   u64  its run's start in Positions; 0 without Positions
+28  20 pairs           4 × (tf u32, norm u8): the block's bounding pairs, below; unused ones zero, after the used ones
+```
+**Bounding pairs.** A pair `(tf, norm)` *covers* a document when the document's frequency is at most `tf` and its
+norm byte (§5.3.4) is at least `norm`. §7.2's score is monotonic in the frequency and antitone in the norm byte, so a
+pair's score, computed as a document's with any statistics, is at least the score of every document it covers. An
+entry's pairs MUST together cover every document of the block: the largest of their scores then bounds every score
+in the block (§7.3), exactly and under any later average field length, `k1` or `b`, as the single pair of the
+layout without the flag does. They are ordered by `tf` strictly decreasing and `norm` strictly decreasing too (so no
+pair covers another), at least one and at most four; the first's `tf` is the block's **`max_tf`**, its largest
+frequency (MUST equal it: the decoder of §5.2.1 checks the frequencies against it), and the last's `norm` its
+**`min_norm`**, its smallest norm byte (MUST equal it; 0 in a `keyword` field, where every pair's `norm` is 0).
+A writer stores the block's *frontier*: the documents' `(tf, norm)` pairs that no other document's pair covers, so
+the bound is the score a document of the block has (tight; the one loose pair was the score of a document that
+would have both the block's largest frequency and its shortest field, which a block of a common word almost never
+holds: `docs/perf/2026-12-02-term-p99.md` §5). A frontier longer than four is merged into at most four groups of
+neighbouring pairs, each stored as the pair covering its group (the largest `tf`, the smallest `norm`), the groups
+chosen as the ones whose bound is tightest under the segment's own statistics (ADR-0071; the choice is the writer's,
+deterministic in the documents, so §5.5's byte identity holds; a reader needs only the MUSTs above). A reader checks
+the order, the count, the consistency with the TermInfo record (every `tf` in `1..=max_tf` of the term, every `norm`
+at or above its `min_norm`), and the frequencies and norms it reads against the pairs (§7.3); `Segment::verify`
+checks that the pairs cover every document of the block.
+
+Without the flag (a segment written before ROADMAP 15.2.33) an entry is 40 bytes, with one pair:
 ```
 0   4  last_docid      u32  the block's last docid
 4   4  max_tf          u32  largest frequency in the block
@@ -862,7 +894,9 @@ A term with `df ≥ 128` has one 40-byte `Skip` entry per postings block, tail i
 32  1  min_norm        u8   smallest norm byte of the block's documents (§5.3.4); 0 for a keyword field
 33  7  reserved        MUST be zero
 ```
-The first entry's offsets equal the TermInfo's. A shorter list is one tail block and needs none.
+`(max_tf, min_norm)` covers every document of the block, so the rules above hold with it as the block's only pair;
+the writer of this version never writes this layout. In either layout the first entry's offsets equal the
+TermInfo's. A shorter list is one tail block and needs none: the TermInfo's `(max_tf, min_norm)` is its pair.
 
 #### 5.3.3 Positions
 A token's position is its position in its value (§6.3.1) plus the value's base. `base_0 = 0` and
@@ -1751,9 +1785,13 @@ statistics once; a search adds those of its memtable view.
 `len_f(d)` is the length the norm byte stores (§5.3.4), not the exact token count: up to 12.5 % lower from 40 tokens
 on. `tf~` is summed over the fields in a fixed order, a field without the term adding nothing, of correctly
 rounded non-negative products `tf · (w_f / denominator)`, the parenthesis one table entry per norm byte. The score is evaluated as `idf·(k1+1) − idf·(k1+1)·k1 / (k1 + tf~)`, equal to the formula above, because every
-floating-point step of that form is monotonic in `tf~`: so a term's (or a block's) `max_tf` and `min_norm` (§5.3.2),
-put in place of a document's frequency and norm byte, give an upper bound of every score in it, exactly, for
-MaxScore and block-max WAND (§7.3). A length-normalization denominator is at least `f64::EPSILON` (a damaged norm
+floating-point step of that form is monotonic in `tf~`, and each product `tf · (w_f / denominator)` is monotonic in
+`tf` and antitone in the norm byte (the denominator's table never decreases with it): so a term's `max_tf` and
+`min_norm` (§5.3.1), put in place of a document's frequency and norm byte, give an upper bound of every score in its
+list, exactly, and a block's bounding pairs (§5.3.2), each put in place the same way, give in the largest of their
+scores an upper bound of every score in the block (every document is covered by one of them), exactly, for MaxScore
+and block-max WAND (§7.3). For a `combined` word each field's bound is its block's largest pair product, and the
+bound sums them in field order as `tf~` does. A length-normalization denominator is at least `f64::EPSILON` (a damaged norm
 byte never divides by zero). The implementation MUST match the reference (`persia-engine/tests/reference`), which
 evaluates the formula above on the quantized lengths, within `1e-9 · idf·(k1+1)` (absolute, scaled by the word's
 largest score): the subtraction loses relative precision when `tf~` is far below `k1`, but never more than a few ulps
@@ -1765,8 +1803,8 @@ positive. The weight is not given a floor: any finite `w_f` in `(0, 1000]` is le
 ### 7.3 Execution
 - Per segment: build term iterators → boolean combination → collect top-k with **block-max WAND** (or `MaxScore`).
   Pruning never changes results: a document is skipped only when an upper bound of its score, summed in the same
-  (query) order as the score with each clause's bound in its place (a term's or a block's `max_tf` and `min_norm`,
-  §7.2), is at most the score of the `k`-th hit kept (strictly below it for a sort led by the score with further keys,
+  (query) order as the score with each clause's bound in its place (a term's `max_tf` and `min_norm`, or the largest
+  of a block's bounding pairs' scores, §7.2), is at most the score of the `k`-th hit kept (strictly below it for a sort led by the score with further keys,
   §7.4). Floating-point addition is monotonic, so such a bound holds exactly. Hits rank by score descending, then
   docid ascending, and a view is walked in docid order, so under the score alone a document scoring at most the
   `k`-th kept hit loses to every hit kept.
@@ -1799,7 +1837,10 @@ positive. The weight is not given a floor: any finite `w_f` in `(0, 1000]` is le
   When `m` is the number of clauses that can match in the view, it is their conjunction, summed in query order as
   the disjunction sums them. A bound stays the disjunction's: `m` only removes matches, so it lowers no score.
   A bound is only as good as the block it describes: scoring a document whose frequency is above its block's `max_tf`
-  (checked when the block decodes) or whose norm is below its block's `min_norm` (checked when it is scored) is
+  (checked when the block decodes), whose norm is below its block's `min_norm` (checked when it is scored), or whose
+  product `tf · (w_f / denominator)` in a field (§7.2) is above the largest of its block's pairs' products in that
+  field (checked when a word scores it: a pair that covers the document, §5.3.2, gives at least its product, so a
+  valid block never fails this; a phrase scores its own frequency, not a term's, and checks only the norm) is
   corruption: a search that scores such a document fails instead of ranking it above a bound another document was
   skipped by. Blocks pruning skips are not read, so their bounds are checked only by `Segment::verify`.
   With a static rank (§7.2, ROADMAP 10.1.45), the whole score is the query's plus the contribution, and the bound
@@ -4058,7 +4099,7 @@ Embedded only, with the cargo feature `async`: `async_threads`, the threads of a
   `manifest`, `tombstones`, `wal`, `segment` and `database` (`persia-engine`), `blob-manifest`, `blob-pack` and
   `blob-lease` (`persia-blob`), `local` (`persia-storage`). A test of another crate that needs a family reads a
   byte-equal copy under its own `tests/fixtures/<family>/` (`persia-storage`'s container tests read `format/v1.0`,
-  `persia-cli`'s segment tests two files of `segment/v1.0`); a repo check (`cargo test -p xtask`) requires each copy
+  `persia-cli`'s segment tests four files of `segment/v1.0`); a repo check (`cargo test -p xtask`) requires each copy
   to equal the owner's file byte for byte, and no golden family at the repository root. `.gitattributes` marks every
   `tests/fixtures/` tree binary.
 - Golden files for every released format version live in `crates/persia-format/tests/fixtures/format/v<major>.<minor>/`
@@ -4076,7 +4117,12 @@ Embedded only, with the cargo feature `async`: `async_threads`, the threads of a
   commits, whose third removes the segment it empties instead of writing its second sidecar. Since ROADMAP 15.2.26
   (`IdList` and `BlobRefs` blocks uncompressed, §5.3.6) the byte-stable files of the first and last are
   `blob-ref-raw-ids.persia` and `emptied-raw-ids.persia`; `blob-ref.persia` and `emptied.persia`, an older writer's,
-  are kept and only opened, as `tombstones.persia` is.
+  are kept and only opened, as `tombstones.persia` is. Since ROADMAP 15.2.33 (`skip_pairs`, the first `incompat_flags`
+  bit, §5.3.2) the byte-stable files are `blob-ref-skip-pairs.persia` and `emptied-skip-pairs.persia`, and the
+  `-raw-ids` files join the ones kept and only opened; likewise the golden segments `segment/v1.0/basic.pseg` and
+  `multiblock.pseg` (40-byte entries, flags 0) are kept and opened, and `basic-skip-pairs.pseg` and
+  `multiblock-skip-pairs.pseg` pin today's writer. A flag, not a version: SPEC §15 reserves `format_minor` for
+  additive changes, and a reader of the old layout cannot read the new one.
 - A format version is frozen once released (tagged). Until then its layout may be amended in place by an ADR
   (e.g. ADR-0008); every change after release bumps the version and updates fixtures. Until v1.0 there is no
   compatibility promise across released versions.

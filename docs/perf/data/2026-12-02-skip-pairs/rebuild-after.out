@@ -1,0 +1,5 @@
+2026-12-02T21:29:52-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 2.20 2.10 2.03 | Tctl: +70.8°C  Tccd1: +69.5°C   | before rebuilding the after index
+try 1 exit 0 segments 6 size 84250720 2026-12-02T21:30:06-03:00
+counters after r1 exit 0 2026-12-02T21:30:06-03:00
+counters after r2 exit 0 2026-12-02T21:30:06-03:00
+2026-12-02T21:30:06-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 2.09 2.08 2.02 | Tctl: +81.9°C  Tccd1: +72.5°C   | after rebuilding the after index and its counters

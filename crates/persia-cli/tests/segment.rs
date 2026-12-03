@@ -229,3 +229,46 @@ fn dump_lists_terms_and_postings() {
         assert!(err.contains(want), "{args:?}: {err}");
     }
 }
+
+/// The Skip layout (SPEC §5.1, §5.3.2; ROADMAP 15.2.33): `inspect` prints `incompat_flags`, `0x0` for the frozen
+/// `basic.pseg` (40-byte entries) and `0x1 (skip_pairs)` for `basic-skip-pairs.pseg`, today's writer's; `dump` prints each
+/// block's bounding pairs, the first pair's `tf` being the block's `max_tf` and the last pair's `norm` its `min_norm`
+/// (one pair for the frozen file's blocks, and for a `keyword` term's, every norm 0).
+#[test]
+fn inspect_and_dump_show_the_skip_layout() {
+    for (name, flags) in [("basic", "0x0"), ("basic-skip-pairs", "0x1 (skip_pairs)")] {
+        let seg = fixture(&format!("{name}.pseg"));
+        let schema = fixture(&format!("{name}.schema.json"));
+        let out = stdout(&persia(&[
+            "inspect",
+            "segment",
+            s(&seg),
+            "--schema",
+            s(&schema),
+            "--verify",
+        ]));
+        assert_eq!(value(&out, "incompat_flags"), flags, "{name}");
+        assert_eq!(value(&out, "verify"), "ok", "{name}");
+        let red = stdout(&persia(&[
+            "dump",
+            "segment",
+            s(&seg),
+            "--schema",
+            s(&schema),
+            "--field",
+            "tag",
+            "--term",
+            "red",
+        ]));
+        let blocks: Vec<&str> = red.lines().filter(|l| l.starts_with("block ")).collect();
+        assert_eq!(blocks.len(), 2, "{name}: {red}");
+        for line in blocks {
+            // `block  last_docid L  max_tf T  min_norm N  pairs (T, N)`: a keyword block's one pair.
+            let cells: Vec<&str> = line.split_whitespace().collect();
+            let (max_tf, min_norm) = (cells[4], cells[6]);
+            assert_eq!(min_norm, "0", "{name}: {line}");
+            let pairs = line.split_once("pairs ").unwrap().1;
+            assert_eq!(pairs, format!("({max_tf}, {min_norm})"), "{name}: {line}");
+        }
+    }
+}

@@ -1,0 +1,15 @@
+search_fixed_cost/term/current/execute     129.06µs   78.652µs   128.41µs   78.803µs  
+search_relaxed/facets/deep                 1.2821ms    1.2372ms    1.2831ms    1.2246ms   
+search_relaxed/l0                          421.27µs   401.87µs   426.47µs   404.97µs  
+search_relaxed/l2                          1.3259ms    1.3055ms    1.3253ms    1.3128ms   
+search_relaxed/plain                       426.84µs   401.99µs   421.26µs   399.37µs  
+search_single_term_split/w3/collect        108.01µs   109.41µs   108.62µs   109.53µs  
+search_single_term_split/w3/next           197.02µs   183.70µs   197.35µs   187.58µs  
+search_single_term_split/w3/next_score     354.62µs   360.06µs   367.00µs   360.45µs  
+search_single_term_split/w3/setup          7.7256µs   8.3918µs   7.7233µs   8.4930µs  
+search_top10/and                           399.49µs   374.71µs   396.49µs   380.47µs  
+search_top10/and_proximity                 480.97µs   462.98µs   483.65µs   460.07µs  
+search_top10/or                            1.1329ms    671.67µs   1.1238ms    676.48µs  
+search_top10/or50                          24.042ms    21.598ms    23.208ms    21.697ms   
+search_top10/phrase                        628.83µs   605.19µs   628.87µs   606.49µs  
+search_top10/term                          73.396µs   34.847µs   71.972µs   34.807µs  

@@ -73,6 +73,18 @@ fn write_report(
     let rows = [
         ("segment_id", format!("{:032x}", seg.segment_id())),
         ("format", format!("1.{}", seg.format_minor())),
+        (
+            "incompat_flags",
+            format!(
+                "{:#x}{}",
+                seg.incompat_flags(),
+                if seg.skip_pairs() {
+                    " (skip_pairs)"
+                } else {
+                    ""
+                }
+            ),
+        ),
         ("rocompat_flags", format!("{:#x}", seg.rocompat_flags())),
         ("doc_count", seg.doc_count().to_string()),
         ("merge_generation", seg.merge_generation().to_string()),
@@ -276,10 +288,19 @@ pub fn dump(
         if let Some(b) = postings.block_max()
             && block_last.is_none_or(|last| docid > last)
         {
+            // The block's bounding pairs (SPEC §5.3.2): the first's `tf` is `max_tf`, the last's `norm` `min_norm`.
+            let pairs: Vec<String> = b
+                .pairs()
+                .iter()
+                .map(|p| format!("({}, {})", p.tf, p.norm))
+                .collect();
             writeln!(
                 out,
-                "\nblock  last_docid {}  max_tf {}  min_norm {}",
-                b.last_docid, b.max_tf, b.min_norm
+                "\nblock  last_docid {}  max_tf {}  min_norm {}  pairs {}",
+                b.last_docid,
+                b.max_tf(),
+                b.min_norm(),
+                pairs.join(" ")
             )?;
             writeln!(
                 out,

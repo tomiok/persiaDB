@@ -1,0 +1,11 @@
+--- /tmp/persia-wave8/t33/out/mutations-head/min-norms-off.orig	2026-12-03 01:25:26.822298914 -0300
++++ crates/persia-engine/src/segment/read/postings.rs	2026-12-03 01:25:26.826310866 -0300
+@@ -388,7 +388,7 @@
+         }
+         if self.info.skip.is_some() {
+             let k = usize::try_from(self.block?).ok()?;
+-            return self.min_norms.get(k).copied();
++            return self.min_norms.get(k).map(|n| n.saturating_add(1));
+         }
+         Some(self.info.min_norm())
+     }

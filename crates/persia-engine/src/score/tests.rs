@@ -417,7 +417,8 @@ fn score_run_is_score_one_slot_for_slot() {
     for tf in [1_u32, 2, 3, 7, 100, u32::MAX] {
         let tfs = vec![tf; norms.len()];
         let mut out = vec![f64::NAN; norms.len()];
-        scorer.score_run(&tfs, &norms, &mut out);
+        // No bound to check here (`f64::INFINITY`): the pairs' check is `word.rs`'s and the segment tests'.
+        assert!(scorer.score_run(&tfs, &norms, f64::INFINITY, &mut out));
         for (i, (&score, &norm)) in out.iter().zip(&norms).enumerate() {
             assert_eq!(
                 score.to_bits(),
@@ -428,7 +429,7 @@ fn score_run_is_score_one_slot_for_slot() {
     }
     // The shortest slice bounds the pass: slots past it are left as they were.
     let mut out = [f64::NAN; 4];
-    scorer.score_run(&[1, 2], &[10, 20, 30], &mut out);
+    assert!(scorer.score_run(&[1, 2], &[10, 20, 30], f64::INFINITY, &mut out));
     let expected = [
         Some(scorer.score_one(1, 10)),
         Some(scorer.score_one(2, 20)),
@@ -440,5 +441,50 @@ fn score_run_is_score_one_slot_for_slot() {
             Some(want) => assert_eq!(got.to_bits(), want.to_bits()),
             None => assert!(got.is_nan(), "a slot past the shortest slice is left alone"),
         }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+    /// `bound_of_tfs` of each field's `block_tf` is `block_bound` of the same blocks, bit for bit (ROADMAP 15.2.33: the
+    /// word matcher caches the addends and sums them with it), with fields missing a block (`None`) anywhere.
+    #[test]
+    fn bound_of_tfs_is_block_bound(
+        // Small frequencies, where the score is sensitive to the sum's last bits (large ones saturate it).
+        blocks in prop::collection::vec(prop::option::of((1_u32..6, any::<u8>())), 3),
+        boosts in (0.1_f64..10.0, 0.1_f64..10.0),
+    ) {
+        // Three fields: with two, any order of the sum gives the same bits (IEEE addition commutes), so only a third
+        // field tells the field order from another.
+        let (s, title, body, tag) = schema();
+        let fields = [
+            FieldParams::of(&s, title, Some(boosts.0)).unwrap(),
+            FieldParams::of(&s, body, Some(boosts.1)).unwrap(),
+            FieldParams::of(&s, tag, None).unwrap(),
+        ];
+        let scorer = TermScorer::new(
+            &fields,
+            1_000,
+            &Stats {
+                n: 50_000,
+                fields: HashMap::from([
+                    (title, totals(50_000, 400_000)),
+                    (body, totals(40_000, 9_000_000)),
+                    (tag, totals(30_000, 30_000)),
+                ]),
+                ..Stats::default()
+            },
+        )
+        .unwrap();
+        let blocks: Vec<Option<BlockMax>> = blocks
+            .iter()
+            .map(|b| b.map(|(tf, norm)| BlockMax::one(127, tf, norm)))
+            .collect();
+        let tfs: Vec<Option<f64>> = blocks
+            .iter()
+            .enumerate()
+            .map(|(slot, b)| b.as_ref().map(|b| scorer.block_tf(slot, b)))
+            .collect();
+        prop_assert_eq!(scorer.bound_of_tfs(&tfs).to_bits(), scorer.block_bound(&blocks).to_bits());
     }
 }

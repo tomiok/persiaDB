@@ -1,0 +1,14 @@
+after start 2026-12-02T23:47:31-03:00 head 8d4cb32f1893d135637fe81cd7b19d22e5e5d4b0 dirty 0
+2026-12-02T23:47:31-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 2.18 2.51 2.00 | Tctl: +71.4°C  Tccd1: +74.2°C   | before builds (after head)
+bench build exit 0 2026-12-02T23:47:32-03:00
+cli build exit 0 2026-12-02T23:48:07-03:00
+adapter build exit 0 2026-12-02T23:48:41-03:00
+counters build exit 0 2026-12-02T23:49:06-03:00
+builds done 2026-12-02T23:49:06-03:00
+trial after try 1 exit 0 segments 6 2026-12-02T23:49:54-03:00
+counters after r1 exit 0 2026-12-02T23:49:54-03:00
+counters after r2 exit 0 2026-12-02T23:49:54-03:00
+2026-12-02T23:50:34-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.98 2.01 1.91 | Tctl: +64.4°C  Tccd1: +65.5°C   | before criterion after (baseline t33-before)
+criterion after exit 0 2026-12-02T23:58:01-03:00
+2026-12-02T23:58:01-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.45 1.72 1.80 | Tctl: +92.2°C  Tccd1: +72.8°C   | after criterion after
+after done 2026-12-02T23:58:01-03:00

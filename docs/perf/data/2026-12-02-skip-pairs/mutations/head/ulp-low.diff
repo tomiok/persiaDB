@@ -1,0 +1,10 @@
+--- /tmp/persia-wave8/t33/out/mutations-head/ulp-low.orig	2026-12-03 01:17:11.973242550 -0300
++++ crates/persia-engine/src/score.rs	2026-12-03 01:17:11.977528693 -0300
+@@ -367,6 +367,7 @@
+             .iter()
+             .map(|p| self.product(slot, p.tf, p.norm))
+             .fold(0.0, f64::max)
++            .next_down()
+     }
+ 
+     /// The bound of the word's score over the blocks `blocks[i]` of its fields (`None` where a field has no block

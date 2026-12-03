@@ -1,0 +1,33 @@
+# Raw data of `docs/perf/2026-12-02-skip-pairs.md` (ROADMAP 15.2.33)
+
+What backs the fix's tables, taken from the session's scratch directory on the 15.2.8 machine
+(`/tmp/persia-wave8/t33/out/`). Everything here is text; the document names the command line of each kind of file in
+its §1, and `scripts/` holds the scripts that ran them. Nothing in this directory is a product claim (BENCHMARKS.md
+§1, §12). Two runs of the counters at each head (`-r1`, `-r2`), two rounds of every A/B, two compare runs.
+
+| file | backs | content |
+|---|---|---|
+| `hull-probe-base.txt`, `scripts/hull_probe.rs.txt` | §2 | the design probe (a temporary test, never committed: its source is the `.txt`) over the base index: per `term` query, then the row's sums: blocks in views with a threshold, full blocks, the hull-size, distinct-frequency and frontier-size histograms (1..7, 8+), the blocks the views' final thresholds would skip under the stored bound, the tight-ideal bound, and K-pair entries of the hull scheme and of the frontier scheme for K = 1..6, the blocks where each K-pair bound equals the best document's score, the hull scheme's exact ties at K = 3 and its skips with a `2^-40` margin, the stored bound's ties, and the blocks whose best document differs between the collection's and the segment's average length |
+| `counters-before-r1.txt`, `-r2.txt` | §3 | `tests/search_counters.rs::counters_on_the_200k_index` (release, `test-hooks`) at `3bb1caf` on `profile-persia-t33-base`: one line per query of the `term` and `and` rows (id, words, analyzed terms, `df` per view, `df`, blocks, decoded, skipped actual, skipped ideal, docs scored, heap kept, threshold updates, bounds taken, norm misses, µs, the tight-ideal column), then each row's sums; the two runs agree on every count (the µs column is context) |
+| `counters-after-r1.txt`, `-r2.txt` | §4 | the same at the head `8d4cb32` on `profile-persia-t33-after` rebuilt to the base's shape (84 250 720 bytes) |
+| `counters-after-a5889d6-*`, `-99d681f-*`, `-ffb66c2-*` | §4 | the same at the intermediate heads, on indexes of the same shape: every count equal to the head's |
+| `counters-after-13seg-*`, `counters-after-8d4cb32-shapeB-*` | §4 (context) | the same on the two other shapes a fresh build can end in: 13 segments (`a5889d6`) and the 95 MB six-segment shape (`8d4cb32`) |
+| `criterion/criterion-before.log` | §5 | the bench binary built at `3bb1caf` (`binaries-before.sha256`) run with `--save-baseline t33-before` over `search_single_term_split`, `search_fixed_cost/term/current/execute`, `search_top10/` and `search_relaxed/`: criterion's console output, one `time:` line per bench |
+| `criterion/criterion-after.log` | §5 | the whole set at the head `8d4cb32` (`binaries-after.sha256`), `--baseline t33-before`; `criterion-after-a5889d6.log`, `-99d681f.log`, `-ffb66c2.log` the intermediate heads' (`binaries-after-<head>.sha256`) |
+| `ab/ab`, `ab/ab2`, `ab/ab3`, `ab/ab4` | §5 | the interleaved A/B: the base binary (rebuilt in a worktree at `3bb1caf`, SHA-256 equal to the before binary's, `binaries-ab.sha256`) and a head's, base, head, base, head, on the rows the first after run moved; `ab` the entry split (`head-split`), `ab2` the cached bounds (`head-cache`: a working tree on `a5889d6` holding what became `99d681f` except `last_of`'s cold path), `ab3` `ffb66c2` (`head-final`), `ab4` `8d4cb32` (`head-final2`); each `*-table.txt` the means per round |
+| `quick/quick-expA`, `-expE`, `-expF`, `-expG`, `-expG1` | §5 | shorter alternating runs (2 s warm-up, 4 s measurement) of one variant against the base: A (the entry read by copy, rejected), E (`last_of`'s cold path, kept), F (the OR-ed flag, kept), G (E's treatment for the error and `block_of`'s refill, rejected), G1 (the error alone, kept) |
+| `perf/` | §5 | `perf report` of `w3/next` on the base and the head binaries (`*-next.txt`, `*-walk-syms.txt`) and the hot instructions of the walk (`*-advance-annotate.txt`), the look that preceded the A/B experiments |
+| `bound-ab/` | §7 | `adapter-persia profile` at the head on the base index and on the head's, the whole `term` row (`row-*`, 200 queries × 20 passes) and `from` alone (`from-*`, 200 passes), two rounds: the `profile` JSON and its stderr (context numbers) |
+| `trials/` | §1 | the `adapter-persia trial --config` that built each profile index (`correctness_only: true`) and its report (correctness pass, segments, size), at the base and at each after head |
+| `binaries-*.sha256` | §1 | SHA-256 of the bench binary, the counters test binary, `adapter-persia` and the `persia` CLI at each head, of the A/B's binaries, and of the four binaries each compare pair used (`binaries-compare.sha256` at `8d4cb32`, `-ffb66c2` the intermediate pair's) |
+| `machine-state.log` | §1 | every read of the profiling state with its time: governor per CPU, `perf_event_paranoid`, `kptr_restrict`, load, temperatures, and what the read preceded or followed; the compare runs' reads are here too |
+| `compare-run-1.log`, `-2.log`, `compare-status.txt`, `sha256-8d4cb32f1893-run1.txt`, `-run2.txt` | the compare doc | the two compare runs at the head: console output, the `git status --porcelain` and commit read before the builds, the hash lists of the results and raw files (the same lists are in the compare doc); `compare-run-ffb66c2-*`, `compare-status-ffb66c2.txt` and `sha256-ffb66c2fbdec-*` the intermediate pair's |
+| `before.out`, `after.out`, `after2*.out`, `rebuild-after.out`, `bound-ab.out`, `final-chain*.out` | §1 | each chain's own log: builds, index tries (segments, size), counters, criterion, A/B and compare steps with their times |
+| `mutations/head/` | §6 | `mutate.out` (each mutant of `scripts/mutate-head.sh` at the head's code, its exit and the tests that failed) and each mutant's diff against the original file |
+| `mutations/pre-review/` | §6 (context) | the first mutation run, on the tree before the format change's review (`scripts/mutate.sh`), and the bound cache mutant's log |
+| `scripts/` | §1 | `before.sh`, `after.sh`, `after2.sh` (with the index retry), `rebuild-after.sh`, `ab.sh`, `quick.sh`, `bound-ab.sh`, `compare.sh` and `final-chain.sh` (the compare runs, one `--results` directory each), `mutate.sh`, `mutate-head.sh`, `machine-state.sh`; `hull_probe.rs.txt` |
+
+Left out: the test and build logs, the profile indexes (built by the trial configs above from the pinned corpus,
+`docs/perf/data/2026-12-02-term-p99/README.md` says where it is), criterion's baseline and A/B directories
+(`target/criterion/`, `CRITERION_HOME`), the `perf.data` records, and the compare runs' own raw files, git-ignored
+under `benches/compare/results/` in the perf-batch1 checkout and listed by the `sha256-*` files.

@@ -1,0 +1,28 @@
+    14.55%  [.] <persia_engine::segment::read::postings::Postings>::advance
+    10.20%  [.] <persia_engine::search::word::WordMatcher<persia_engine::view::SegmentView> as persia_engine::search::Matcher>::advance
+     5.12%  [.] <persia_engine::segment::read::postings::Postings>::entry
+     4.97%  [.] persia_format::postings::advance_to
+     3.62%  [.] __memmove_avx_unaligned_erms
+     2.21%  [.] <persia_engine::segment::arena::Arena>::intern
+     1.96%  [.] <criterion::bencher::Bencher>::iter::<u64, search::single_term_split::{closure#3}::{closure#0}>
+     1.93%  [.] persia_analysis::token::push_spans::<unicode_segmentation::word::UnicodeWordIndices>
+     1.75%  [.] ZSTD_compressBlock_doubleFast
+     1.63%  [.] <persia_format::reader::Reader>::read_postings_block
+     1.58%  [.] __memcmp_avx2_movbe
+     1.50%  [.] <persia_analysis::lowercase::LowercaseFilter as persia_analysis::token::TokenFilter>::apply
+     1.49%  [.] <persia_engine::search::word::WordMatcher<persia_engine::view::SegmentView> as persia_engine::search::Matcher>::next
+     1.49%  [.] <persia_engine::search::Pos>::of
+     1.29%  [.] _int_malloc
+     1.25%  [.] <persia_analysis::token_stream::TokenStream>::push
+     1.18%  [.] <persia_analysis::token_stream::TokenStream>::rewrite::<<persia_analysis::nfkc::NfkcFilter as persia_analysis::token::TokenFilter>::apply::{closure#0}>
+     1.15%  [.] persia_engine::document::codec::write
+     1.14%  [.] unicode_segmentation::word::ascii_word_ok
+     1.12%  [.] _int_free
+     1.10%  [.] core::slice::sort::shared::smallsort::small_sort_network::<(u32, u32), <(u32, u32) as core::cmp::PartialOrd>::lt>
+     1.08%  [.] realloc
+     0.93%  [.] <persia_format::reader::Reader>::read_packed_block
+     0.89%  [.] <persia_engine::segment::builder::inverted::Inverted>::add_doc
+     0.82%  [.] malloc
+     0.76%  [.] <alloc::vec::Vec<alloc::string::String> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<alloc::string::String, core::iter::adapters::map::Map<core::ops::range::Range<u64>, search::collection_expansions::{closure#0}>>>::from_iter
+     0.75%  [.] <usize as core::fmt::Display>::fmt
+     0.71%  [.] core::fmt::write

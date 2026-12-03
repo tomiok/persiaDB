@@ -1,0 +1,15 @@
+before start 2026-12-02T18:59:38-03:00 head 3bb1caf54a72be815150ae67da6060ab33e966f2
+2026-12-02T18:59:38-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.73 1.04 0.76 | Tctl: +67.4°C  Tccd1: +69.5°C   | before builds (base)
+bench build exit 0 2026-12-02T18:59:38-03:00
+cli build exit 0 2026-12-02T18:59:38-03:00
+adapter build exit 0 2026-12-02T18:59:38-03:00
+counters build exit 0 2026-12-02T18:59:41-03:00
+builds done 2026-12-02T18:59:41-03:00
+trial base exit 0 2026-12-02T18:59:55-03:00
+counters before r1 exit 0 2026-12-02T18:59:55-03:00
+counters before r2 exit 0 2026-12-02T18:59:56-03:00
+hull probe exit 101 2026-12-02T18:59:56-03:00
+2026-12-02T19:00:06-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.95 1.07 0.78 | Tctl: +83.9°C  Tccd1: +74.2°C   | before criterion t33-before baseline
+criterion before exit 0 2026-12-02T19:07:26-03:00
+2026-12-02T19:07:26-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 2.24 1.95 1.34 | Tctl: +87.5°C  Tccd1: +75.2°C   | after criterion t33-before baseline
+before done 2026-12-02T19:07:26-03:00

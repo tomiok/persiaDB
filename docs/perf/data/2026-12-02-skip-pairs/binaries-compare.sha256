@@ -1,0 +1,4 @@
+c40eac2aa0bfd9d396ad7303d36a9d768f967e9674a16caff70eac23ef1a81db  /home/tomasito/dev/persia/target/release/persia
+2716c4eee08ca388d2f54f3a9221a3ddb06467551d99d8385bece42fba5a2026  /home/tomasito/dev/persia/benches/compare/target/release/compare
+d90b2da42bab5231974242c2105955f8000a4fae271345d2bc80ab9c0f8d9833  /home/tomasito/dev/persia/benches/compare/target/release/adapter-persia
+4bce892095dcd16954647d4b723529fbacba5bfeb2a31b535dd965ccc693c972  /home/tomasito/dev/persia/benches/compare/target/release/adapter-tantivy

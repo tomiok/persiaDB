@@ -1,0 +1,21 @@
+2026-12-02T22:59:24-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.04 1.74 2.08 | Tctl: +73.0°C  Tccd1: +73.8°C   | before A/B base round 1
+base r1 exit 0 2026-12-02T23:02:18-03:00
+2026-12-02T23:02:38-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.49 1.63 1.97 | Tctl: +69.2°C  Tccd1: +67.5°C   | before A/B head-final round 1
+head-final r1 exit 0 2026-12-02T23:05:29-03:00
+2026-12-02T23:06:09-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.35 1.62 1.90 | Tctl: +72.6°C  Tccd1: +69.5°C   | before A/B base round 2
+base r2 exit 0 2026-12-02T23:09:07-03:00
+2026-12-02T23:09:07-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.45 1.65 1.86 | Tctl: +85.0°C  Tccd1: +76.5°C   | before A/B head-final round 2
+head-final r2 exit 0 2026-12-02T23:12:02-03:00
+2026-12-02T23:12:02-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.27 1.57 1.80 | Tctl: +88.2°C  Tccd1: +75.0°C   | after A/B
+compare start 2026-12-02T23:12:02-03:00 head ffb66c2fbdec76f44d3504a0f9c38c29f711e30f dirty 3
+cli build exit 0 2026-12-02T23:12:02-03:00
+compare build exit 0 2026-12-02T23:12:36-03:00
+2026-12-02T23:12:36-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.86 1.67 1.82 | Tctl: +80.4°C  Tccd1: +71.0°C   | before compare run 1 at head
+compare run 1 exit 0 2026-12-02T23:23:40-03:00
+2026-12-02T23:23:40-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.60 1.37 1.55 | Tctl: +79.5°C  Tccd1: +68.2°C   | after compare run 1 at head
+2026-12-03-200k-ffb66c2fbdec.json
+2026-12-02T23:23:40-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.60 1.37 1.55 | Tctl: +79.4°C  Tccd1: +69.0°C   | before compare run 2 at head
+compare run 2 exit 0 2026-12-02T23:32:55-03:00
+2026-12-02T23:32:55-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.35 1.31 1.43 | Tctl: +79.1°C  Tccd1: +68.5°C   | after compare run 2 at head
+2026-12-03-200k-ffb66c2fbdec.json
+compare done 2026-12-02T23:32:55-03:00

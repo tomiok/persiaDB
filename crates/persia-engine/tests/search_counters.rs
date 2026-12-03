@@ -139,7 +139,7 @@ fn ideal_skips(
         };
         let mut target = 0_u32;
         while let Some(block) = postings.shallow_advance(target).unwrap() {
-            if scorer.score(&[Some(FieldHit::from(block))]) <= threshold {
+            if scorer.block_bound(&[Some(block)]) <= threshold {
                 ideal += 1;
             }
             let Some(next) = block.last_docid.checked_add(1) else {
@@ -178,7 +178,7 @@ fn tight_ideal_skips(
         let mut norms = view.norms(field).unwrap();
         let mut target = 0_u32;
         while let Some(block) = blocks.shallow_advance(target).unwrap() {
-            if scorer.score(&[Some(FieldHit::from(block))]) <= threshold {
+            if scorer.block_bound(&[Some(block)]) <= threshold {
                 stored += 1;
             }
             let mut best = f64::MIN;
@@ -257,6 +257,12 @@ fn ideal_and_tight(
     let ideal = ideal_skips(coll, plan, &scorer, *field, term);
     let (stored, tight) = tight_ideal_skips(coll, plan, &scorer, *field, term);
     assert_eq!(stored, ideal, "the two ideal counts differ");
+    // The stored pairs cover every document (SPEC §5.3.2), so their bound is at least the block's best score: a
+    // block the stored bound lets the threshold skip, the tight one does too (ROADMAP 15.2.33).
+    assert!(
+        stored <= tight,
+        "stored bound skips {stored}, the tight ideal only {tight}"
+    );
     (ideal, tight)
 }
 

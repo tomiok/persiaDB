@@ -66,6 +66,13 @@ pub trait PostingsIterator {
     /// The score bounds of the current document's block; `None` when not on a document.
     fn block_max(&self) -> Option<BlockMax>;
 
+    /// The smallest norm byte of the current document's block (`block_max().min_norm()`), which a per-document norm
+    /// check reads (SPEC §7.3); `None` when not on a document. An iterator overrides it when it can answer without
+    /// building the bounds.
+    fn block_min_norm(&self) -> Option<u8> {
+        self.block_max().map(|b| b.min_norm())
+    }
+
     /// The score bounds of the block holding the first document at or after `target`, without moving; `None` if
     /// there is none. The bounds may cover deleted documents.
     ///
@@ -617,6 +624,10 @@ impl PostingsIterator for Postings<'_> {
 
     fn block_max(&self) -> Option<BlockMax> {
         Postings::block_max(self)
+    }
+
+    fn block_min_norm(&self) -> Option<u8> {
+        Postings::block_min_norm(self)
     }
 
     fn shallow_advance(&mut self, target: u32) -> Result<Option<BlockMax>, ReadError> {

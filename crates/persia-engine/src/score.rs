@@ -129,22 +129,14 @@ impl FieldParams {
 }
 
 /// A document's frequency of a field's term and its norm byte in the field (SPEC §5.3.4); or, as a bound, the
-/// largest frequency and the smallest norm byte of a block or a term.
+/// largest frequency and the smallest norm byte of a term (a block's bound is its pairs, [`BlockMax`], scored by
+/// [`TermScorer::block_bound`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FieldHit {
     /// The frequency.
     pub tf: u32,
     /// The norm byte; 0 for a `keyword` field.
     pub norm: u8,
-}
-
-impl From<BlockMax> for FieldHit {
-    fn from(b: BlockMax) -> Self {
-        Self {
-            tf: b.max_tf,
-            norm: b.min_norm,
-        }
-    }
 }
 
 impl From<&TermInfo> for FieldHit {
@@ -349,11 +341,57 @@ impl TermScorer {
     /// The document's score for the word (SPEC §7.2); 0 when it matches in no field, and also 0 for a match whose
     /// `tf~` underflows the monotonic form (see [`Self::matches`]).
     ///
-    /// Monotonic in every frequency and antitone in every norm byte, so given a block's or a term's bounds
-    /// ([`FieldHit`] from a [`BlockMax`] or a [`TermInfo`]) it is an upper bound of the score of each document in
-    /// it (ROADMAP 7.3.3).
+    /// Monotonic in every frequency and antitone in every norm byte, so given a term's bounds ([`FieldHit`] from a
+    /// [`TermInfo`]) it is an upper bound of the score of each document in its list (ROADMAP 7.3.3); a block's bound
+    /// is [`Self::block_bound`].
     pub fn score(&self, hits: &[Option<FieldHit>]) -> f64 {
         self.score_tf(self.tf(hits))
+    }
+
+    /// A field's addend of `tf~` (SPEC §7.2): `tf · (w_f / denominator)`, the product of the frequency and the factor
+    /// of the norm byte in field `slot`, as `0.0 + tf · factor`, the bits [`Self::tf`] gives one hit (see
+    /// [`Self::score_one`]). 0 past the fields. The block's bound of the field, [`Self::block_tf`], is at least this
+    /// for every document the block's pairs cover (SPEC §7.3).
+    #[inline]
+    pub fn product(&self, slot: usize, tf: u32, norm: u8) -> f64 {
+        0.0 + f64::from(tf) * self.factor(slot, norm).unwrap_or(0.0)
+    }
+
+    /// The bound of field `slot`'s addend over a block: the largest [`Self::product`] of the block's bounding pairs
+    /// (SPEC §5.3.2, §7.2). Every document of the block is covered by a pair, whose product is at least the
+    /// document's (each step monotonic in `tf`, antitone in the norm byte), so this is at least every document's
+    /// addend in the field, bit for bit. 0 for a block without pairs.
+    pub fn block_tf(&self, slot: usize, block: &BlockMax) -> f64 {
+        block
+            .pairs()
+            .iter()
+            .map(|p| self.product(slot, p.tf, p.norm))
+            .fold(0.0, f64::max)
+    }
+
+    /// The bound of the word's score over the blocks `blocks[i]` of its fields (`None` where a field has no block
+    /// there), for block-max WAND (SPEC §7.3): each field's [`Self::block_tf`] summed in field order, as [`Self::tf`]
+    /// sums a document's addends (so each partial sum is at least the document's, addition being monotonic), then
+    /// scored. An upper bound of [`Self::score`] of every document the blocks cover, under any statistics. The word
+    /// matcher computes it from cached addends with [`Self::bound_of_tfs`], which must equal this bit for bit.
+    pub fn block_bound(&self, blocks: &[Option<BlockMax>]) -> f64 {
+        debug_assert_eq!(self.fields.len(), self.factors.len());
+        let sum: f64 = blocks
+            .iter()
+            .take(self.fields.len())
+            .enumerate()
+            .filter_map(|(slot, b)| b.as_ref().map(|b| self.block_tf(slot, b)))
+            .sum();
+        self.score_tf(sum)
+    }
+
+    /// [`Self::block_bound`] from each field's [`Self::block_tf`] already computed (`None` where a field has no
+    /// block there), the same sum in field order and the same bits: a matcher keeps a block's `block_tf` while its
+    /// bound is taken again (ROADMAP 15.2.33).
+    #[inline]
+    pub fn bound_of_tfs(&self, tfs: &[Option<f64>]) -> f64 {
+        let sum: f64 = tfs.iter().take(self.fields.len()).filter_map(|t| *t).sum();
+        self.score_tf(sum)
     }
 
     /// [`Self::score`] of one hit in field 0 (`tf`, `norm`), for a word over one field (ROADMAP 15.2.19), bit for bit
@@ -364,7 +402,7 @@ impl TermScorer {
     #[inline]
     pub fn score_one(&self, tf: u32, norm: u8) -> f64 {
         let weighted = if tf > 0 {
-            0.0 + f64::from(tf) * self.factor(0, norm).unwrap_or(0.0)
+            self.product(0, tf, norm)
         } else {
             0.0
         };
@@ -373,12 +411,21 @@ impl TermScorer {
 
     /// [`Self::score_one`] of each `(tf, norm)` pair of `tfs` and `norms` into `out`, slot for slot, as far as the
     /// shortest of the three goes: a run of a postings block scored in one pass (ROADMAP 15.2.34), every score bit
-    /// for bit `score_one`'s.
+    /// for bit `score_one`'s. Returns `false` when some pair's [`Self::product`] in field 0 is above `bound`, the
+    /// block's [`Self::block_tf`]: a document its block's pairs do not cover (SPEC §7.3, corruption; the scores are
+    /// still written).
     #[inline]
-    pub fn score_run(&self, tfs: &[u32], norms: &[u8], out: &mut [f64]) {
+    pub fn score_run(&self, tfs: &[u32], norms: &[u8], bound: f64, out: &mut [f64]) -> bool {
+        // One flag OR-ed per document, not a running maximum: a maximum chains every document's `max` on the one
+        // before (a floating-point latency per document), the flag does not.
+        let mut over = false;
         for ((score, &tf), &norm) in out.iter_mut().zip(tfs).zip(norms) {
-            *score = self.score_one(tf, norm);
+            // Frequencies are at least 1 here (`score_one` with `tf > 0`).
+            let weighted = self.product(0, tf, norm);
+            over |= weighted > bound;
+            *score = self.score_tf(weighted);
         }
+        !over
     }
 
     /// The score of a document whose `tf~` is `tf`.

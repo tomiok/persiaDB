@@ -1,0 +1,29 @@
+--- /tmp/persia-wave8/t33/out/mutations-head/three-pairs.orig	2026-12-03 01:18:46.267282991 -0300
++++ crates/persia-engine/src/segment/pairs.rs	2026-12-03 01:18:46.271298308 -0300
+@@ -94,7 +94,7 @@
+             best_norm = Some(p.norm);
+         }
+     }
+-    if frontier.len() <= BLOCK_PAIRS {
++    if frontier.len() <= 3 {
+         for (slot, p) in out.iter_mut().zip(&frontier) {
+             *slot = *p;
+         }
+@@ -117,7 +117,7 @@
+             *b = value(0, j);
+         }
+     }
+-    for k in 1..BLOCK_PAIRS {
++    for k in 1..3 {
+         for j in (k + 1)..=m {
+             let mut acc = f64::NEG_INFINITY;
+             let mut at = k;
+@@ -144,7 +144,7 @@
+     // More groups never loosen the bound (a group's pair covers the pairs of any split of it), so exactly
+     // `BLOCK_PAIRS` groups; walk the cuts back from the end.
+     let mut j = m;
+-    for k in (0..BLOCK_PAIRS).rev() {
++    for k in (0..3).rev() {
+         let i = if k == 0 {
+             0
+         } else {

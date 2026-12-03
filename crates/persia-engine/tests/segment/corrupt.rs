@@ -6,21 +6,29 @@ use persia_engine::segment::WriteOptions;
 use proptest::prelude::*;
 
 use super::read::read_back;
-use super::{build, fixture_path, golden_docs, schema};
+use super::{build, fixture_path, fixture_path_skip_pairs, golden_docs, schema};
 
-/// Bit flips at every `stride`-th byte (every byte with the `slow` feature) of the golden segment.
+/// Bit flips at every `stride`-th byte (every byte with the `slow` feature) of the golden segments: the frozen one
+/// (40-byte `Skip` entries) and today's (48-byte entries with bounding pairs, whose every byte is under its block's
+/// CRC too, so a flip that would leave a looser but still covering pair is caught all the same).
 #[test]
 fn every_flipped_byte_is_detected() {
     let schema = schema();
-    let bytes = std::fs::read(fixture_path()).unwrap();
-    read_back(&schema, &bytes).unwrap();
-    let stride = if cfg!(feature = "slow") { 1 } else { 7 };
-    for i in (0..bytes.len()).step_by(stride) {
-        let mut b = bytes.clone();
-        b[i] ^= 1 << (i % 8);
-        match read_back(&schema, &b) {
-            Ok(_) => panic!("flip at byte {i} of {} went unnoticed", bytes.len()),
-            Err(e) => assert!(e.is_corruption(), "byte {i}: {e}"),
+    for path in [fixture_path(), fixture_path_skip_pairs()] {
+        let bytes = std::fs::read(&path).unwrap();
+        read_back(&schema, &bytes).unwrap();
+        let stride = if cfg!(feature = "slow") { 1 } else { 7 };
+        for i in (0..bytes.len()).step_by(stride) {
+            let mut b = bytes.clone();
+            b[i] ^= 1 << (i % 8);
+            match read_back(&schema, &b) {
+                Ok(_) => panic!(
+                    "{}: flip at byte {i} of {} went unnoticed",
+                    path.display(),
+                    bytes.len()
+                ),
+                Err(e) => assert!(e.is_corruption(), "{}: byte {i}: {e}", path.display()),
+            }
         }
     }
 }

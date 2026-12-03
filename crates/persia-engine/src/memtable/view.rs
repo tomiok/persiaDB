@@ -458,11 +458,9 @@ impl SearchView for MemtableView {
         let Some(last) = entries.last() else {
             return Ok(None);
         };
-        let block = BlockMax {
-            last_docid: last.doc,
-            max_tf,
-            min_norm,
-        };
+        // One pair covering every document: the memtable takes no threshold (SPEC §7.3), so a tight bound buys
+        // nothing here.
+        let block = BlockMax::one(last.doc, max_tf, min_norm);
         let has_positions = index.inverted.positions.is_some();
         drop(inner);
         Ok(Some(MemtablePostings {
@@ -1002,7 +1000,10 @@ impl PostingsIterator for MemtablePostings<'_> {
     }
 
     fn term_bound(&self) -> FieldHit {
-        FieldHit::from(self.block)
+        FieldHit {
+            tf: self.block.max_tf(),
+            norm: self.block.min_norm(),
+        }
     }
 }
 

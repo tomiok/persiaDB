@@ -131,6 +131,10 @@ impl<P: PostingsIterator> PostingsIterator for Watched<'_, P> {
         self.inner.block_max()
     }
 
+    fn block_min_norm(&self) -> Option<u8> {
+        self.inner.block_min_norm()
+    }
+
     fn shallow_advance(&mut self, target: u32) -> Result<Option<BlockMax>, ReadError> {
         self.step()?;
         self.inner.shallow_advance(target)

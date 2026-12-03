@@ -580,6 +580,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   written before read as they did, and a merge rewrites them the new way. No format version change; a segment grows
   by the difference between the uncompressed and compressed sizes of its ids and blob references (2.7 % for the 200k index measured there).
 - A hit with `projection: "none"` is read from its segment's `IdList` and `BlobRefs` records, not its `DocStore` row (SPEC §7.5.1, ROADMAP 15.2.20): the same ids, blob references, scores, sort values and cursors as before; a damaged row no longer fails such a search, and a damaged id or blob-reference record now does. With a block cache much smaller than the default, or none, such a search was slower than before this change, each id or blob-reference miss costing more than a row miss, until the entry above (ROADMAP 15.2.26) stored those records uncompressed. The block cache's default size is unchanged.
+- Block-max WAND bounds a postings block by its bounding pairs (the new `Skip` entry, **Format** below; ROADMAP
+  15.2.33): a block whose best document cannot beat the threshold is skipped where the old bound, a document with
+  both the block's largest frequency and its shortest field, let it through. On the comparison harness's 200k index a
+  single-term search scores 64 % fewer documents (the `term` row, 900 124 to 322 361) and its p99 falls 6 to 8 %
+  (`docs/benchmarks/compare-2026-12-03-200k-after-15.2.33.md`); hits and scores are unchanged, and a document its
+  block's pairs do not cover fails the search as corruption. Segments written before keep their one-pair bound until
+  a merge rewrites them.
 - A single-term search scores each decoded postings block in one pass over its docids, frequencies and norm bytes
   and offers the top-k heap every document of it (ROADMAP 15.2.19): a word over one field also scores without the
   per-field `Option`s and a block lookup per document. Only when the word is the root of the view's search under
@@ -1012,6 +1019,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   7.67 ms → 5.84 ms on the calling thread (ROADMAP 7.5.5). Results are unchanged.
 
 ### Format
+- Segment `Skip` entries carry the block's **bounding pairs** (SPEC §5.3.2, §7.2, §7.3; ADR-0071; ROADMAP 15.2.33):
+  a 48-byte entry with up to four `(tf, norm)` pairs that together cover every document of the block (the frontier,
+  merged when longer), in place of the 40-byte entry's one `max_tf`, `min_norm` pair taken from different documents.
+  The largest of the pairs' scores is the block's bound for block-max WAND, exact under any statistics and tight
+  (the score a document of the block has) where the old bound was not. The segment footer's `incompat_flags` gets
+  its first bit, 0 `skip_pairs` (SPEC §5.1), set on every segment this build writes; builds before this one refuse
+  such a segment as unsupported, and this build reads both layouts (the frozen `segment/v1.0/basic.pseg`,
+  `multiblock.pseg` and the `database/v1.0` files written before are kept and opened; `basic-skip-pairs.pseg`,
+  `multiblock-skip-pairs.pseg`, `blob-ref-skip-pairs.persia` and `emptied-skip-pairs.persia` pin today's writer).
+  SPEC §7.3's corruption rule gains a check: a scored document above its block's pairs fails the search. The
+  TermInfo record is unchanged. `persia segment inspect` prints `incompat_flags` and each block's pairs.
 - Reader lease record (SPEC §9.3, ADR-0054): a new file kind `<name>.persia.blobs.leases/<id>.lease`, magic `PRLS`,
   version 1, 64 bytes with a CRC32C. Golden files in `tests/fixtures/blob-lease/v1/` (ROADMAP 9.2.16).
 - Blob manifest (SPEC §9.1.1): `flags` bit 0, `INLINE`, is now set on an inline blob's manifest, which holds the

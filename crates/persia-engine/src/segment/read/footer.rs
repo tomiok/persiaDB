@@ -6,12 +6,14 @@ use persia_format::Reader;
 use persia_format::checksum::crc32c;
 
 use super::super::kind::{SEGMENT_FIELD, SectionKind};
-use super::super::write::{FOOTER_MAGIC, FORMAT_MAJOR, MAX_FOOTER_LEN};
+use super::super::write::{FOOTER_MAGIC, FORMAT_MAJOR, INCOMPAT_SKIP_PAIRS, MAX_FOOTER_LEN};
 use super::error::{ReadError, SegmentCorruption, UnsupportedSegment};
 use crate::schema::{CollectionSchema, FieldType, SchemaHash};
 
 /// Bytes of the locator: `footer_len u32` and the magic.
 const LOCATOR_LEN: u64 = 8;
+/// The `incompat_flags` bits this build reads (SPEC §5.1): any other set bit makes the segment unsupported.
+const KNOWN_INCOMPAT_FLAGS: u64 = INCOMPAT_SKIP_PAIRS;
 /// Smallest footer: the 88-byte fixed part, two 1-byte ids with their lengths, the CRC (SPEC §5.1).
 const MIN_FOOTER_LEN: u32 = 98;
 /// Sections and the footer start at multiples of this (SPEC §5.1).
@@ -48,6 +50,7 @@ pub(super) struct Section {
 #[derive(Debug, Clone)]
 pub(super) struct Footer {
     pub(super) segment_id: u128,
+    pub(super) incompat_flags: u64,
     pub(super) rocompat_flags: u64,
     pub(super) format_minor: u16,
     pub(super) schema_field_count: u32,
@@ -83,7 +86,7 @@ pub(super) fn parse(
     r.expect_zeros(4).map_err(fail)?;
     let flags_at = r.offset();
     let incompat = r.read_u64().map_err(fail)?;
-    if incompat != 0 {
+    if incompat & !KNOWN_INCOMPAT_FLAGS != 0 {
         return Err(ReadError::Unsupported {
             offset: flags_at,
             reason: UnsupportedSegment::IncompatFlags { flags: incompat },
@@ -117,6 +120,7 @@ pub(super) fn parse(
     let (min_id, max_id) = read_ids(&mut r)?;
     Ok(Footer {
         segment_id,
+        incompat_flags: incompat,
         rocompat_flags,
         format_minor,
         schema_field_count,

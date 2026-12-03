@@ -1,0 +1,16 @@
+search_top10/and base-r1 398.89µs
+search_top10/phrase base-r1 636.59µs
+search_single_term_split/w3/next_score base-r1 359.51µs
+search_single_term_split/w3/collect base-r1 108.87µs
+search_top10/and expG-r1 405.72µs
+search_top10/phrase expG-r1 612.52µs
+search_single_term_split/w3/next_score expG-r1 363.21µs
+search_single_term_split/w3/collect expG-r1 108.05µs
+search_top10/and base-r2 399.73µs
+search_top10/phrase base-r2 626.57µs
+search_single_term_split/w3/next_score base-r2 354.73µs
+search_single_term_split/w3/collect base-r2 108.12µs
+search_top10/and expG-r2 408.69µs
+search_top10/phrase expG-r2 615.64µs
+search_single_term_split/w3/next_score expG-r2 362.03µs
+search_single_term_split/w3/collect expG-r2 110.47µs

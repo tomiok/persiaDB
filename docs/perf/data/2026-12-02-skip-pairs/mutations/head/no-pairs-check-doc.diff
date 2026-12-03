@@ -1,0 +1,12 @@
+--- /tmp/persia-wave8/t33/out/mutations-head/no-pairs-check-doc.orig	2026-12-03 01:20:05.255139394 -0300
++++ crates/persia-engine/src/search/word.rs	2026-12-03 01:20:05.258913039 -0300
+@@ -307,9 +307,6 @@
+                 None => 0,
+             };
+             let weighted = scorer.product(0, tf, norm);
+-            if block.is_some_and(|b| weighted > b.bound_tf) {
+-                return Err(above_pairs(field.field, doc));
+-            }
+             return Ok(scorer.score_tf(weighted));
+         }
+         Ok(scorer.score(self.field_hits()?))

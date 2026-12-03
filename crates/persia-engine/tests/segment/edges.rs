@@ -97,7 +97,12 @@ fn footer_fixed_part_is_88_bytes_at_spec_offsets() {
 
     assert_eq!((le_u16(footer, 0), le_u16(footer, 2)), (1, 0));
     assert_eq!(le_u32(footer, 4), 0, "reserved");
-    assert_eq!(le_u64(footer, 8), 0, "incompat_flags");
+    // Bit 0, `skip_pairs`, on every segment this writer writes (SPEC §5.1, ADR-0071); no other bit.
+    assert_eq!(le_u64(footer, 8), 1, "incompat_flags");
+    assert_eq!(
+        le_u64(footer, 8),
+        persia_engine::segment::INCOMPAT_SKIP_PAIRS
+    );
     assert_eq!(le_u64(footer, 16), 0, "rocompat_flags");
     assert_eq!(
         u128::from_le_bytes(footer[24..40].try_into().unwrap()),

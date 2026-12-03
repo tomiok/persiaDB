@@ -1,0 +1,4 @@
+?? .zed/
+?? docs/perf/2026-12-02-skip-pairs.md
+?? docs/perf/data/2026-12-02-skip-pairs/
+git_sha 8d4cb32f1893d135637fe81cd7b19d22e5e5d4b0

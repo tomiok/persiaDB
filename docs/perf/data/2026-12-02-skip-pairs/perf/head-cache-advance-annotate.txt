@@ -1,0 +1,15 @@
+    2.39 :   416800:        pushq   %rbp
+    2.58 :   416811:        movl    %edx, %ebp
+    2.50 :   41682c:        je      0x416858 <<persia_engine::segment::read::postings::Postings>::advance+0x58>
+    2.69 :   416867:        xorl    %esi, %esi
+    2.51 :   41688d:        cmpl    %ecx, %r13d
+    2.38 :   4168b0:        cmpq    %r13, %rax
+    2.36 :   416920:        cmpb    $0x1, %al
+    2.24 :   416935:        je      0x41694d <<persia_engine::segment::read::postings::Postings>::advance+0x14d>
+    2.47 :   4169bb:        cmovbq  %rcx, %rdi
+    2.34 :   4169dc:        cmpl    %r13d, 0x514(%r14)
+    3.59 :   416a1e:        movq    0x930(%r14), %rcx
+    2.86 :   416c88:        movq    0x1(%rsp), %rcx
+   60.34 :   416c8d:        movl    0x9(%rsp), %edx
+    2.66 :   416cb2:        movaps  %xmm0, 0x10(%rbx)
+    2.70 :   416cd1:        popq    %rbx

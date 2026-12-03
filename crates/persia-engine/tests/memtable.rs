@@ -178,7 +178,7 @@ fn list<P: PostingsIterator>(mut p: P) -> (Listed, Option<(u32, u8)>) {
     while let Some(d) = p.next().unwrap() {
         assert_eq!(p.doc(), Some(d));
         let b = p.block_max().unwrap();
-        bounds.get_or_insert((b.max_tf, b.min_norm));
+        bounds.get_or_insert((b.max_tf(), b.min_norm()));
         out.push((d, p.freq().unwrap(), p.positions().unwrap().to_vec()));
     }
     assert_eq!(p.next().unwrap(), None, "stays exhausted");

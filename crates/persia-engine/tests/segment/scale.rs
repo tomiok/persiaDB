@@ -426,11 +426,7 @@ fn assert_single_postings(seg: &Segment, field: persia_engine::schema::FieldId) 
             (1, info.ttf()),
             "{at}"
         );
-        let bound = BlockMax {
-            last_docid: 0,
-            max_tf: info.max_tf(),
-            min_norm: info.min_norm(),
-        };
+        let bound = BlockMax::one(0, info.max_tf(), info.min_norm());
 
         let mut p = terms.postings(&info).unwrap();
         assert_eq!((p.doc(), p.freq().unwrap(), p.block_max()), (None, 0, None));
@@ -689,7 +685,7 @@ fn check_many(n: u32) {
             (target / 128 * 128 + 127).min(n - 1),
             "target {target}"
         );
-        assert_eq!(m.max_tf, 1);
+        assert_eq!(m.max_tf(), 1);
         assert_eq!(p.advance(target).unwrap(), Some(target));
         assert_eq!(p.freq().unwrap(), 1);
         target += stride;
