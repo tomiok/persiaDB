@@ -15,7 +15,7 @@ use super::super::norms;
 use super::super::write::columns::{TAG_BOOL, TAG_KEYWORD, TAG_NUMERIC};
 use super::cache::Item;
 use super::error::{ReadError, SegmentCorruption};
-use super::stream::{SharedRun, Stream};
+use super::stream::{HeldBlock, Stream};
 use crate::bitmap::Ascending;
 use crate::document::Value;
 use crate::schema::FieldType;
@@ -160,15 +160,21 @@ impl NormsCursor<'_> {
     }
 }
 
-/// Reads the parts of a `Columns` stream in order from a stream position, mapping errors to its section.
+/// Reads the parts of a `Columns` stream in order from a stream position, mapping errors to its section, through the
+/// block it read last (ROADMAP 15.2.40): an open reads its header, counts and block ends from one or two blocks.
 struct Parts<'s> {
     stream: Stream<'s>,
     at: u64,
+    held: HeldBlock,
 }
 
 impl<'s> Parts<'s> {
     fn new(stream: Stream<'s>) -> Self {
-        Self { stream, at: 0 }
+        Self {
+            stream,
+            at: 0,
+            held: None,
+        }
     }
 
     fn bad(&self, position: u64, what: &'static str) -> ReadError {
@@ -187,7 +193,7 @@ impl<'s> Parts<'s> {
 
     fn u64(&mut self) -> Result<u64, ReadError> {
         let at = self.skip(8)?;
-        self.stream.u64_at(at)
+        self.stream.u64_held(at, &mut self.held)
     }
 
     fn bytes(&mut self, len: u64) -> Result<Vec<u8>, ReadError> {
@@ -201,7 +207,7 @@ impl<'s> Parts<'s> {
     fn header(&mut self, tag: u8) -> Result<(), ReadError> {
         let at = self.skip(8)?;
         let stream = self.stream;
-        stream.with_reader(at, self.at, |r| {
+        stream.with_reader_held(at, self.at, &mut self.held, |r| {
             let got = r.read_u8().map_err(|e| stream.error(e))?;
             if got != tag {
                 return Err(bad(&stream, at, "a column tag other than the field type's"));
@@ -286,7 +292,10 @@ impl<'s> ForColumn<'s> {
         parts.skip(ends_len).map_err(|_| too_long(parts))?;
         let data_at = parts.at;
         let data_len = match ends_len.checked_sub(8) {
-            Some(last) => parts.stream.u64_at(ends_at.saturating_add(last))?,
+            Some(last) => {
+                let at = ends_at.saturating_add(last);
+                parts.stream.u64_held(at, &mut parts.held)?
+            }
             None => 0,
         };
         // Every block takes at least its 13 header bytes.
@@ -306,7 +315,7 @@ impl<'s> ForColumn<'s> {
         };
         // The last block's start too: a last end at or below the one before is the ends' fault, not trailing bytes.
         if let Some(last) = blocks.checked_sub(1) {
-            column.block_range(last)?;
+            column.block_range_held(last, &mut parts.held)?;
         }
         if strict {
             for b in 0..blocks {
@@ -328,14 +337,25 @@ impl<'s> ForColumn<'s> {
 
     /// Where block `b` lies in the stream.
     fn block_range(&self, b: u64) -> Result<Range<u64>, ReadError> {
+        self.block_range_held(b, &mut None)
+    }
+
+    /// As [`Self::block_range`], its two ends (block `b`'s end and the one before, its start) read together through
+    /// `held` (ROADMAP 15.2.40): from the block it holds when that block has them, without a lookup.
+    fn block_range_held(&self, b: u64, held: &mut HeldBlock) -> Result<Range<u64>, ReadError> {
         let end_at = b
             .checked_mul(8)
             .and_then(|o| o.checked_add(self.ends_at))
             .ok_or_else(|| self.bad(self.at, "a FOR block past its column"))?;
-        let end = self.stream.u64_at(end_at)?;
-        let start = match end_at.checked_sub(8).filter(|_| b > 0) {
-            Some(at) => self.stream.u64_at(at)?,
-            None => 0,
+        let (start, end) = match end_at.checked_sub(8).filter(|_| b > 0) {
+            Some(at) => {
+                let mut ends = [0_u8; 16];
+                self.stream.read_held(at, &mut ends, held)?;
+                let (start, end) = ends.split_at(8);
+                let word = |w: &[u8]| u64::from_le_bytes(w.try_into().unwrap_or_default());
+                (word(start), word(end))
+            }
+            None => (0, self.stream.u64_held(end_at, held)?),
         };
         if start >= end || end > self.data_len {
             return Err(self.bad(end_at, "FOR block ends that do not increase"));
@@ -385,28 +405,50 @@ impl<'s> ForColumn<'s> {
     }
 
     /// Block `b` read and checked as [`Self::with_block`] reads it, its bytes kept in `held` for later reads instead
-    /// of borrowed for one call (ROADMAP 15.2.15); its header.
-    fn hold_block(&self, b: u64, held: &mut HeldBytes) -> Result<ForHeader, ReadError> {
-        let range = self.block_range(b)?;
-        held.shared = None;
-        held.shared = self.stream.hold(range.start, range.end, &mut held.spill)?;
+    /// of borrowed for one call (ROADMAP 15.2.15); its header. Its ends are read through `ends`, and its bytes through
+    /// the block `held` holds already, each looked up only when it is another block (ROADMAP 15.2.40).
+    fn hold_block(
+        &self,
+        b: u64,
+        held: &mut HeldBytes,
+        ends: &mut HeldBlock,
+    ) -> Result<ForHeader, ReadError> {
+        let range = self.block_range_held(b, ends)?;
+        held.range = None;
+        held.range = self
+            .stream
+            .hold(range.start, range.end, &mut held.block, &mut held.spill)?;
         let mut r = persia_format::Reader::with_base_offset(held.bytes(), range.start);
         Ok(self.check_block(b, &mut r, range.start)?.header())
     }
 
-    /// Value `i` alone, which must be below the count: read from its block without decoding the others or keeping
-    /// the block (ROADMAP 15.2.15), for a reader of one value, as a column's open is.
-    fn value(&self, i: u64) -> Result<u64, ReadError> {
+    /// Value `i` alone, which must be below the count: read from its block without decoding the others (ROADMAP
+    /// 15.2.15), for a reader of one value, as a column's open is. The block's ends and bytes are read through `held`
+    /// (ROADMAP 15.2.40), which holds the block the bytes were read from afterwards.
+    fn value(&self, i: u64, held: &mut HeldBlock) -> Result<u64, ReadError> {
         if i >= self.count {
             return Err(self.bad(self.at, "a FOR value past its column"));
         }
         let within = usize::try_from(i % PER_BLOCK).unwrap_or(usize::MAX);
-        self.with_block(i / PER_BLOCK, |block, at| {
-            // `with_block` checked the block holds what its place in the column says.
-            block
-                .get(within)
-                .ok_or_else(|| self.bad(at, "a FOR block count"))
-        })
+        let b = i / PER_BLOCK;
+        let range = self.block_range_held(b, held)?;
+        // The bytes through the block the ends were read from, which often holds them too.
+        let mut bytes = HeldBytes {
+            block: held.clone(),
+            ..HeldBytes::default()
+        };
+        bytes.range =
+            self.stream
+                .hold(range.start, range.end, &mut bytes.block, &mut bytes.spill)?;
+        if bytes.range.is_some() {
+            held.clone_from(&bytes.block);
+        }
+        let mut r = persia_format::Reader::with_base_offset(bytes.bytes(), range.start);
+        let block = self.check_block(b, &mut r, range.start)?;
+        // `check_block` checked the block holds what its place in the column says.
+        block
+            .get(within)
+            .ok_or_else(|| self.bad(range.start, "a FOR block count"))
     }
 
     /// Decodes every value now, for a reader that jumps between blocks: [`super::Segment::verify`] checks a keyword
@@ -422,23 +464,6 @@ impl<'s> ForColumn<'s> {
         self.get_range(0..self.count, &mut all)?;
         self.all = Some(Arc::new(all));
         Ok(())
-    }
-
-    /// Bounds on block `b`'s keys, from its header (SPEC §5.2.1), the block read and checked but not decoded: each
-    /// key is its minimum plus at most
-    /// `2^width − 1`. The upper bound saturates at `u64::MAX`; reading the block checked that no value it holds goes
-    /// past it.
-    fn bound(&self, b: u64) -> Result<(u64, u64), ReadError> {
-        self.with_block(b, |block, _| {
-            // Width 0: every value is the minimum. Otherwise a shift of 0..=63.
-            let span = match block.width() {
-                0 => 0,
-                w => u64::MAX
-                    .checked_shr(64_u32.saturating_sub(u32::from(w)))
-                    .unwrap_or(u64::MAX),
-            };
-            Ok((block.min(), block.min().saturating_add(span)))
-        })
     }
 
     /// Block `b`'s values: the last block read stays decoded, so a scan decodes each block once.
@@ -523,18 +548,34 @@ impl Clone for LastBlock {
 /// and their range in it, or a copy of them when they span two framed blocks.
 #[derive(Debug, Clone, Default)]
 struct HeldBytes {
-    shared: Option<SharedRun>,
-    /// The copy, when `shared` is `None`; its allocation is kept for the next.
+    /// The framed block the bytes were last read from, kept for the next FOR block it holds (ROADMAP 15.2.40).
+    block: HeldBlock,
+    /// The bytes' range in `block`; `None` when they are in `spill`.
+    range: Option<Range<usize>>,
+    /// The copy, when `range` is `None`; its allocation is kept for the next.
     spill: Vec<u8>,
 }
 
 impl HeldBytes {
     fn bytes(&self) -> &[u8] {
-        match &self.shared {
-            Some((block, range)) => block.get(range.clone()).unwrap_or_default(),
-            None => &self.spill,
+        match (&self.block, &self.range) {
+            (Some((_, block)), Some(range)) => block.get(range.clone()).unwrap_or_default(),
+            _ => &self.spill,
         }
     }
+}
+
+/// Bounds on the keys of a FOR block with this header (SPEC §5.2.1): each is its minimum plus at most `2^width − 1`.
+/// The upper bound saturates at `u64::MAX`; reading the block checked that no value it holds goes past it.
+fn key_bounds(header: ForHeader) -> (u64, u64) {
+    // Width 0: every value is the minimum. Otherwise a shift of 0..=63.
+    let span = match header.width() {
+        0 => 0,
+        w => u64::MAX
+            .checked_shr(64_u32.saturating_sub(u32::from(w)))
+            .unwrap_or(u64::MAX),
+    };
+    (header.min(), header.min().saturating_add(span))
 }
 
 /// How [`ForBuf`] chooses between reading the values of the block it holds one at a time and decoding the block whole
@@ -551,15 +592,18 @@ const SAMPLE_READS: usize = 8;
 /// more values alone than a decode would cost; at 16 its blocks are decoded, and the sparse rows keep their gain.
 const SPARSE_GAP: usize = 16;
 
-/// The last FOR block a reader read, held by a buffer of its own (ROADMAP 5.3.16, 15.2.15): its bytes and its
-/// checked header, from which a value is read alone, and once its reads are dense or many ([`SAMPLE_READS`]), its values
-/// decoded. Unlike [`ForColumn::get`], no lock per value, and no allocation once the buffer has held a block. It takes
-/// its column on every call, so a reader can own the column beside it ([`NumericKeys`], [`KeywordOrds`]).
+/// The last FOR block a reader read, held by a buffer of its own (ROADMAP 5.3.16, 15.2.15): its bytes and its checked
+/// header, from which a value is read alone, and once its reads are dense ([`SAMPLE_READS`]), its values decoded; and
+/// the framed blocks its bytes and its ends came from, for the next block (ROADMAP 15.2.40). Unlike
+/// [`ForColumn::get`], no lock per value, and no allocation once the buffer has held a block. It takes its column on
+/// every call, so a reader can own the column beside it ([`NumericKeys`], [`KeywordOrds`]).
 #[derive(Debug, Clone, Default)]
 struct ForBuf {
     /// The block held, and its header.
     block: Option<(u64, ForHeader)>,
     held: HeldBytes,
+    /// The framed block that held the last block ends read, kept for the next (ROADMAP 15.2.40).
+    ends: HeldBlock,
     /// Values read from the held block one at a time, and the lowest and highest of their places in it.
     reads: usize,
     lowest: usize,
@@ -575,10 +619,19 @@ impl ForBuf {
             self.block = None;
             self.values.clear();
             (self.reads, self.lowest, self.highest) = (0, 0, 0);
-            let header = column.hold_block(b, &mut self.held)?;
+            let header = column.hold_block(b, &mut self.held, &mut self.ends)?;
             self.block = Some((b, header));
         }
         Ok(())
+    }
+
+    /// Bounds on the keys of block `b` ([`key_bounds`]), held for the reads of its values that follow (ROADMAP
+    /// 15.2.40: one fetch of the block for both).
+    fn bounds(&mut self, column: &ForColumn<'_>, b: u64) -> Result<(u64, u64), ReadError> {
+        self.hold(column, b)?;
+        self.block
+            .map(|(_, header)| key_bounds(header))
+            .ok_or_else(|| column.bad(column.at, "a FOR block count"))
     }
 
     /// The held block, read again from its bytes without checking them again.
@@ -927,7 +980,7 @@ impl<'s> NumericColumn<'s> {
             let end = start
                 .saturating_add(u32::try_from(PER_BLOCK).unwrap_or(u32::MAX))
                 .min(self.doc_count);
-            let (min, max) = keys.bound(b)?;
+            let (min, max) = buf.bounds(keys, b)?;
             match cover(min, max) {
                 Overlap::Disjoint => {}
                 Overlap::Within => {
@@ -1059,8 +1112,9 @@ impl NumericKeys<'_> {
     }
 
     /// Bounds on the keys of the FOR block that holds `docid` (ROADMAP 7.5.6), from its header; `None` past the
-    /// column or when no document has a value. The block is read and checked, not decoded. The last bounds read are
-    /// kept, so asking along a block reads it once.
+    /// column or when no document has a value. The block is read and checked, not decoded, and held for the reads of
+    /// its keys that follow (ROADMAP 15.2.40: one fetch of it for both). The last bounds read are kept, so asking
+    /// along a block reads it once.
     ///
     /// # Errors
     /// A corruption of the block's header or position.
@@ -1077,7 +1131,7 @@ impl NumericKeys<'_> {
             return Ok(None);
         }
         let b = u64::from(docid) / PER_BLOCK;
-        let (min, max) = keys.bound(b)?;
+        let (min, max) = self.buf.bounds(keys, b)?;
         let start = u32::try_from(b.saturating_mul(PER_BLOCK)).unwrap_or(u32::MAX);
         let block = KeyBlock {
             start,
@@ -1239,7 +1293,11 @@ impl<'s> KeywordColumn<'s> {
         // The dictionary spans the header to `starts_off`. A segment's bytes do not change, so one decoded and
         // checked before is the same for this open segment; `verify` (strict) reads it again.
         let at = p.at;
-        let mut dict = Parts { stream, at };
+        let mut dict = Parts {
+            stream,
+            at,
+            held: None,
+        };
         let dictionary = if strict {
             Arc::new(KeywordDictionary::read(&mut dict, starts_off)?.0)
         } else {
@@ -1257,8 +1315,8 @@ impl<'s> KeywordColumn<'s> {
             return Err(p.bad(at, "ords_off"));
         }
         // One value of each of two blocks: read alone, not decoded (ROADMAP 15.2.15).
-        let ord_count = starts.value(docs)?;
-        if starts.value(0)? != 0 {
+        let ord_count = starts.value(docs, &mut p.held)?;
+        if starts.value(0, &mut p.held)? != 0 {
             return Err(starts.bad(starts.at, "keyword starts that decrease"));
         }
         let mut ords = ForColumn::open(&mut p, ord_count, strict)?;
@@ -1840,6 +1898,104 @@ mod tests {
             );
         }
         assert_eq!(decodes(), blocks, "a dense read decodes each block once");
+    }
+
+    /// ROADMAP 15.2.40: a reader keeps the framed blocks it reads a column's block ends and FOR blocks from, so along a
+    /// column it looks each framed block up about once, not three times per FOR block it enters (twice more for the
+    /// bounds a sort reads first); an open reads its header, counts and ends from the blocks it holds. Every value
+    /// read equals the document's.
+    #[test]
+    fn a_reader_looks_each_framed_block_up_about_once_along_a_column() {
+        use crate::search::counters::{reset, snapshot};
+        const N: u32 = 24 * 1024 + 100;
+        let schema = SchemaBuilder::new("c")
+            .field("p", FieldKind::I64 { stored: false })
+            .field("c", FieldKind::Keyword(KeywordOptions::default()))
+            .build()
+            .unwrap();
+        let (p, c) = (
+            schema.field("p").unwrap().id(),
+            schema.field("c").unwrap().id(),
+        );
+        let mut state = 0x15_02_40;
+        // Keys of 20 bits: FOR blocks of 2.5 KiB, several to a framed block of 16 KiB, and some spanning two.
+        let docs: Vec<(i64, String)> = (0..N)
+            .map(|_| {
+                let key = i64::try_from(lcg(&mut state) % (1 << 20)).unwrap();
+                (key, format!("c{:02}", lcg(&mut state) % 12))
+            })
+            .collect();
+        let mut builder = SegmentBuilder::new(&schema, &AnalyzerRegistry::builtin()).unwrap();
+        for (i, (key, category)) in docs.iter().enumerate() {
+            let d = Document::new(format!("d{i:05}"))
+                .with(p, Value::I64(*key))
+                .with(c, Value::String(category.clone()));
+            builder.add(&d).unwrap();
+        }
+        let meta = SegmentMeta {
+            segment_id: 1,
+            created_at: 0,
+            merge_generation: 0,
+        };
+        let bytes = SegmentWriter::new(&builder, meta).finish().unwrap();
+        let seg = Segment::open(ByteSource::new(bytes.into()), &schema).unwrap();
+        let framed = |field: crate::schema::FieldId| {
+            u64::from(
+                seg.stream(SectionKind::Columns, field.get())
+                    .unwrap()
+                    .unwrap()
+                    .block_count(),
+            )
+        };
+        let lookups = || snapshot().block_cache_lookups;
+        let for_blocks = u64::from(N).div_ceil(PER_BLOCK);
+        assert!(framed(p) >= 3, "the keys span several framed blocks");
+
+        // A sort's reads: each block's bounds, then a key of every 50th document.
+        reset();
+        let mut keys = seg.numeric_column(p).unwrap().into_keys();
+        let open = lookups();
+        assert!(
+            open <= 2,
+            "the open reads one or two framed blocks, not {open}"
+        );
+        for d in (0..N).step_by(50) {
+            let block = keys.block(d).unwrap().unwrap();
+            let key = keys.key(d).unwrap().unwrap();
+            assert_eq!(key, i64_to_key(docs[d as usize].0), "doc {d}");
+            assert!((block.min..=block.max).contains(&key), "doc {d}");
+        }
+        let along = lookups() - open;
+        // At most: the framed block of the ends, each framed block of the data once, and two for each FOR block that
+        // spans two (copied through the cache); not 6 per FOR block.
+        assert!(
+            along <= 1 + 3 * framed(p),
+            "{along} lookups for {for_blocks} FOR blocks"
+        );
+        assert!(
+            along < for_blocks,
+            "{along} lookups for {for_blocks} FOR blocks"
+        );
+
+        // A facet's reads: the starts and the ords of every 50th document.
+        reset();
+        let column = seg.keyword_column(c).unwrap();
+        let open = lookups();
+        assert!(
+            open <= 6,
+            "the open reads a few framed blocks and the dictionary (17 lookups before), not {open}"
+        );
+        let mut ords = column.clone().into_ords();
+        for d in (0..N).step_by(50) {
+            let want = column.ord(docs[d as usize].1.as_bytes()).unwrap();
+            assert_eq!(ords.ords(d).unwrap(), [want], "doc {d}");
+        }
+        let along = lookups() - open;
+        assert!(
+            along <= 2 + 3 * framed(c),
+            "{along} lookups for {for_blocks} FOR blocks of starts and of ords"
+        );
+        assert!(along < 2 * for_blocks, "{along} lookups");
     }
 
     /// A segment with `k` a keyword field of many distinct values, opened with `cache`.

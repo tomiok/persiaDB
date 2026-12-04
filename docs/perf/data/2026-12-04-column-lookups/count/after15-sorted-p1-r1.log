@@ -1,0 +1,9 @@
+site=other,fetch=0,bound=0,decode_buf=0,decode_memo=0,values_read=0,lookups=12697,lookups_block_range=0,item_lookups=0,alone=0
+site=sort_key,fetch=34111,bound=0,decode_buf=3535,decode_memo=0,values_read=665218,lookups=103362,lookups_block_range=67188,item_lookups=0,alone=416378
+site=sort_bound,fetch=32050,bound=32050,decode_buf=0,decode_memo=0,values_read=0,lookups=97690,lookups_block_range=63591,item_lookups=0,alone=0
+site=kw_open,fetch=0,bound=0,decode_buf=0,decode_memo=0,values_read=0,lookups=0,lookups_block_range=0,item_lookups=0,alone=0
+site=kw_starts,fetch=0,bound=0,decode_buf=0,decode_memo=0,values_read=0,lookups=0,lookups_block_range=0,item_lookups=0,alone=0
+site=kw_ords,fetch=0,bound=0,decode_buf=0,decode_memo=0,values_read=0,lookups=0,lookups_block_range=0,item_lookups=0,alone=0
+site=num_open,fetch=0,bound=0,decode_buf=0,decode_memo=0,values_read=0,lookups=7200,lookups_block_range=2400,item_lookups=0,alone=0
+site=unused,fetch=0,bound=0,decode_buf=0,decode_memo=0,values_read=0,lookups=0,lookups_block_range=0,item_lookups=0,alone=0
+end

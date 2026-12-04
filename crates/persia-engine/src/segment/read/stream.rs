@@ -244,22 +244,62 @@ impl<'s> Stream<'s> {
         f(&mut Reader::with_base_offset(&bytes, start))
     }
 
+    /// Calls `f` as [`Self::with_reader`] does, reading the bytes through `held` when they lie in one block (ROADMAP
+    /// 15.2.40): from the block it holds when that is theirs, without a lookup, otherwise from the cache, and that
+    /// block is held then.
+    pub(super) fn with_reader_held<T>(
+        &self,
+        start: u64,
+        end: u64,
+        held: &mut HeldBlock,
+        f: impl FnOnce(&mut Reader<'_>) -> Result<T, ReadError>,
+    ) -> Result<T, ReadError> {
+        let Some((index, block_start)) = self.one_block(start, end) else {
+            return self.with_reader(start, end, f);
+        };
+        let block = self.block_held(index, held)?;
+        let bytes = slice_of(block, block_start, start, end).ok_or_else(|| short(self, start))?;
+        f(&mut Reader::with_base_offset(bytes, start))
+    }
+
+    /// Fills `out` with the stream bytes from `start` as [`Self::read_into`] does, through `held` as
+    /// [`Self::with_reader_held`] reads them.
+    pub(super) fn read_held(
+        &self,
+        start: u64,
+        out: &mut [u8],
+        held: &mut HeldBlock,
+    ) -> Result<(), ReadError> {
+        let end = start.saturating_add(u64::try_from(out.len()).unwrap_or(u64::MAX));
+        let Some((index, block_start)) = self.one_block(start, end) else {
+            return self.read_into(start, out);
+        };
+        let block = self.block_held(index, held)?;
+        let bytes = slice_of(block, block_start, start, end).ok_or_else(|| short(self, start))?;
+        out.copy_from_slice(bytes);
+        Ok(())
+    }
+
+    /// The `u64` at stream position `at`, through `held` as [`Self::read_held`] reads it.
+    pub(super) fn u64_held(&self, at: u64, held: &mut HeldBlock) -> Result<u64, ReadError> {
+        let mut bytes = [0_u8; 8];
+        self.read_held(at, &mut bytes, held)?;
+        Ok(u64::from_le_bytes(bytes))
+    }
+
     /// Stream bytes `start..end` kept for later reads, as [`Self::with_reader`] reads them (ROADMAP 15.2.15): when they
-    /// lie in one block, that decoded block from the cache and their range in it; otherwise `None`, and they are
-    /// copied into `spill` (cleared first) block by block through the cache.
+    /// lie in one block, that block in `held` (looked up only when it is not the block `held` holds already, ROADMAP
+    /// 15.2.40) and their range in it; otherwise `None`, and they are copied into `spill` (cleared first) block by
+    /// block through the cache, `held` left as it was.
     pub(super) fn hold(
         &self,
         start: u64,
         end: u64,
+        held: &mut HeldBlock,
         spill: &mut Vec<u8>,
-    ) -> Result<Option<SharedRun>, ReadError> {
-        let block_size = self.block_size();
-        let index = start.checked_div(block_size).unwrap_or(0);
-        let block_start = index.saturating_mul(block_size);
-        let in_one_block =
-            start < end && end <= self.len() && end.saturating_sub(block_start) <= block_size;
-        if in_one_block {
-            let block = self.block(u32::try_from(index).unwrap_or(u32::MAX))?;
+    ) -> Result<Option<Range<usize>>, ReadError> {
+        if let Some((index, block_start)) = self.one_block(start, end) {
+            let block = self.block_held(index, held)?;
             let from = usize::try_from(start.saturating_sub(block_start)).ok();
             let to = usize::try_from(end.saturating_sub(block_start)).ok();
             let range = from
@@ -267,7 +307,7 @@ impl<'s> Stream<'s> {
                 .map(|(from, to)| from..to)
                 .filter(|r| r.end <= block.len())
                 .ok_or_else(|| short(self, start))?;
-            return Ok(Some((block, range)));
+            return Ok(Some(range));
         }
         let len = end
             .checked_sub(start)
@@ -288,6 +328,26 @@ impl<'s> Stream<'s> {
         spill.resize(len_usize, 0);
         self.read_into(start, spill)?;
         Ok(None)
+    }
+
+    /// The block that holds all of stream bytes `start..end`, and where it starts: `None` when they are empty, pass the
+    /// stream, or span two blocks.
+    fn one_block(&self, start: u64, end: u64) -> Option<(u32, u64)> {
+        let block_size = self.block_size();
+        let index = start.checked_div(block_size).unwrap_or(0);
+        let block_start = index.saturating_mul(block_size);
+        let in_one_block =
+            start < end && end <= self.len() && end.saturating_sub(block_start) <= block_size;
+        in_one_block.then(|| (u32::try_from(index).unwrap_or(u32::MAX), block_start))
+    }
+
+    /// Block `index`, from `held` when it holds that block, otherwise from the cache, and then held.
+    fn block_held<'h>(&self, index: u32, held: &'h mut HeldBlock) -> Result<&'h [u8], ReadError> {
+        if held.as_ref().is_none_or(|(i, _)| *i != index) {
+            *held = None;
+            *held = Some((index, self.block(index)?));
+        }
+        Ok(held.as_ref().map_or(&[][..], |(_, block)| block.as_slice()))
     }
 
     /// The `u64` at stream position `at`.
@@ -326,6 +386,9 @@ fn short(stream: &Stream<'_>, position: u64) -> ReadError {
 
 /// A decoded block of a stream and a range of its bytes ([`Cursor::shared_run`]).
 pub(super) type SharedRun = (Arc<Vec<u8>>, Range<usize>);
+
+/// A decoded block of a stream a reader keeps, and its index, to read it again without a lookup (ROADMAP 15.2.40).
+pub(super) type HeldBlock = Option<(u32, Arc<Vec<u8>>)>;
 
 /// Reads ranges of one stream, keeping the last block it read.
 #[derive(Debug, Clone)]

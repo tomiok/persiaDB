@@ -46,6 +46,8 @@ pub struct Counters {
     pub column_blocks_decoded: u64,
     /// Column values a reader read alone from the FOR block it holds, without decoding the block (ROADMAP 15.2.15).
     pub column_values_read_alone: u64,
+    /// Block-cache lookups (`BlockCache::get_item`, hits and misses; ROADMAP 15.2.40).
+    pub block_cache_lookups: u64,
 }
 
 /// A counter of [`Counters`].
@@ -64,6 +66,7 @@ pub(crate) enum Counter {
     NormRunsHeld,
     ColumnBlocksDecoded,
     ColumnValuesReadAlone,
+    BlockCacheLookups,
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
@@ -89,6 +92,7 @@ impl Counters {
         norm_runs_held: 0,
         column_blocks_decoded: 0,
         column_values_read_alone: 0,
+        block_cache_lookups: 0,
     };
 
     #[cfg(any(test, feature = "test-hooks"))]
@@ -107,6 +111,7 @@ impl Counters {
             Counter::NormRunsHeld => &mut self.norm_runs_held,
             Counter::ColumnBlocksDecoded => &mut self.column_blocks_decoded,
             Counter::ColumnValuesReadAlone => &mut self.column_values_read_alone,
+            Counter::BlockCacheLookups => &mut self.block_cache_lookups,
         };
         *slot = slot.saturating_add(1);
         self
