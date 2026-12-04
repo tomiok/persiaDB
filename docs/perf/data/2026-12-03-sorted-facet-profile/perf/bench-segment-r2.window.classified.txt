@@ -1,0 +1,5 @@
+ 64.45%  column block read (frame, buffers)   (4 symbols)
+ 19.00%  column FOR decode                    (3 symbols)
+  9.78%  alloc + copy                         (2 symbols)
+  3.43%  other                                (1 symbols)
+  0.58%  block cache + lock                   (2 symbols)

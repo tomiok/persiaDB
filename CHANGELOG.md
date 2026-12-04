@@ -587,6 +587,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   harness's 200k index a single-term search's `term` p99 reads 1.02x and 0.98x Tantivy's on two runs, against 2.14x
   and 2.06x for the code before in the same session: the row's tail was the cache's periodic compaction rehashing
   every queued key on one query (`docs/benchmarks/compare-2026-12-03-200k-after-15.2.38.md`).
+- The block cache keeps its least-recently-used order as a list over its entries, so a read moves its block to the
+  newest end in constant time and nothing is ever compacted (ROADMAP 15.2.39, SPEC §10.6). The order of eviction,
+  the byte bound and the counters are unchanged. Before, a read about once in 1 500 to 1 900 rehashed every
+  queued use at once (40–60 µs on one `term` query in 27 on the comparison harness's 200k index). With the list
+  no read touches more than five entries of the order. That index's `term` p99 reads 0.89x and 0.91x Tantivy's on
+  two runs, against 1.01x and 1.03x for the code before in the same session; `sorted` and `facet` p50 fall 11–12 %
+  (`docs/benchmarks/compare-2026-12-03-200k-after-15.2.39.md`).
 - A full postings block's docids are decoded without a per-value overflow check when the block cannot overflow
   (`prev + 128 · 2^width ≤ 2^32`: every block of a segment under 2^24 documents), and a block's frequencies are
   checked against its `max_tf` and shifted in one pass (ROADMAP 15.2.35). The same bytes decode to the same values,

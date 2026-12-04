@@ -1,0 +1,274 @@
+2026-12-03T20:33:54-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.40 0.58 0.49 | Tctl: +63.1°C  Tccd1: +56.0°C   | session's first scripted read (t39 setup)
+2026-12-03T20:39:09-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.73 1.43 0.90 | Tctl: +61.1°C  Tccd1: +62.8°C   | before perf smoke-term-fp-r1
+2026-12-03T20:39:13-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 2.08 1.51 0.93 | Tctl: +66.2°C  Tccd1: +62.2°C   | after perf smoke-term-fp-r1 exit 0
+2026-12-03T20:39:28-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.83 1.48 0.93 | Tctl: +69.9°C  Tccd1: +60.2°C   | before chain start (origin/main e18bd82 binaries)
+2026-12-03T20:39:28-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.83 1.48 0.93 | Tctl: +69.9°C  Tccd1: +64.0°C   | before profile before-term-c64m-base-r1
+2026-12-03T20:39:28-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.83 1.48 0.93 | Tctl: +69.9°C  Tccd1: +61.5°C   | after profile before-term-c64m-base-r1 exit 0
+2026-12-03T20:39:28-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.83 1.48 0.93 | Tctl: +69.9°C  Tccd1: +63.2°C   | before profile before-term-c64m-instr-r1
+2026-12-03T20:39:29-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.83 1.48 0.93 | Tctl: +69.8°C  Tccd1: +63.2°C   | after profile before-term-c64m-instr-r1 exit 0
+2026-12-03T20:39:29-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.83 1.48 0.93 | Tctl: +69.8°C  Tccd1: +61.8°C   | before profile before-term-c64m-instr-nocompact-r1
+2026-12-03T20:39:29-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.83 1.48 0.93 | Tctl: +69.5°C  Tccd1: +62.5°C   | after profile before-term-c64m-instr-nocompact-r1 exit 0
+2026-12-03T20:39:29-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.83 1.48 0.93 | Tctl: +69.5°C  Tccd1: +61.0°C   | before profile before-term-embedded-base-r1
+2026-12-03T20:39:30-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.76 1.47 0.93 | Tctl: +69.8°C  Tccd1: +63.5°C   | after profile before-term-embedded-base-r1 exit 0
+2026-12-03T20:39:30-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.76 1.47 0.93 | Tctl: +69.8°C  Tccd1: +62.2°C   | before profile before-term-embedded-instr-r1
+2026-12-03T20:39:30-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.76 1.47 0.93 | Tctl: +69.8°C  Tccd1: +63.0°C   | after profile before-term-embedded-instr-r1 exit 0
+2026-12-03T20:39:30-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.76 1.47 0.93 | Tctl: +69.8°C  Tccd1: +62.0°C   | before profile before-term-embedded-instr-nocompact-r1
+2026-12-03T20:39:31-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.76 1.47 0.93 | Tctl: +69.6°C  Tccd1: +63.2°C   | after profile before-term-embedded-instr-nocompact-r1 exit 0
+2026-12-03T20:39:31-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.76 1.47 0.93 | Tctl: +69.6°C  Tccd1: +62.2°C   | before profile before-and-c64m-base-r1
+2026-12-03T20:39:31-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.76 1.47 0.93 | Tctl: +70.0°C  Tccd1: +62.8°C   | after profile before-and-c64m-base-r1 exit 0
+2026-12-03T20:39:31-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.76 1.47 0.93 | Tctl: +70.0°C  Tccd1: +63.2°C   | before profile before-and-c64m-instr-r1
+2026-12-03T20:39:32-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.76 1.47 0.93 | Tctl: +70.0°C  Tccd1: +62.2°C   | after profile before-and-c64m-instr-r1 exit 0
+2026-12-03T20:39:32-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.76 1.47 0.93 | Tctl: +70.0°C  Tccd1: +61.5°C   | before profile before-and-c64m-instr-nocompact-r1
+2026-12-03T20:39:33-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.76 1.47 0.93 | Tctl: +70.2°C  Tccd1: +61.5°C   | after profile before-and-c64m-instr-nocompact-r1 exit 0
+2026-12-03T20:39:33-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.76 1.47 0.93 | Tctl: +70.2°C  Tccd1: +62.0°C   | before profile before-and-embedded-base-r1
+2026-12-03T20:39:33-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.76 1.47 0.93 | Tctl: +70.2°C  Tccd1: +61.8°C   | after profile before-and-embedded-base-r1 exit 0
+2026-12-03T20:39:33-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.76 1.47 0.93 | Tctl: +70.2°C  Tccd1: +62.2°C   | before profile before-and-embedded-instr-r1
+2026-12-03T20:39:34-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.76 1.47 0.93 | Tctl: +70.2°C  Tccd1: +66.5°C   | after profile before-and-embedded-instr-r1 exit 0
+2026-12-03T20:39:34-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.76 1.47 0.93 | Tctl: +70.2°C  Tccd1: +66.2°C   | before profile before-and-embedded-instr-nocompact-r1
+2026-12-03T20:39:34-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.76 1.47 0.93 | Tctl: +70.6°C  Tccd1: +62.0°C   | after profile before-and-embedded-instr-nocompact-r1 exit 0
+2026-12-03T20:39:34-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.76 1.47 0.93 | Tctl: +70.6°C  Tccd1: +61.2°C   | before perf before-term-fp-r1
+2026-12-03T20:39:36-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.70 1.47 0.93 | Tctl: +70.8°C  Tccd1: +63.8°C   | after perf before-term-fp-r1 exit 0
+2026-12-03T20:39:47-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.59 1.45 0.93 | Tctl: +71.9°C  Tccd1: +62.8°C   | before perf before-and-fp-r1
+2026-12-03T20:39:50-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.79 1.49 0.95 | Tctl: +71.6°C  Tccd1: +63.2°C   | after perf before-and-fp-r1 exit 0
+2026-12-03T20:40:01-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.66 1.48 0.95 | Tctl: +72.2°C  Tccd1: +65.8°C   | before profile before-term-c64m-base-r2
+2026-12-03T20:40:01-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.66 1.48 0.95 | Tctl: +72.1°C  Tccd1: +62.2°C   | after profile before-term-c64m-base-r2 exit 0
+2026-12-03T20:40:01-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.66 1.48 0.95 | Tctl: +72.1°C  Tccd1: +63.2°C   | before profile before-term-c64m-instr-r2
+2026-12-03T20:40:02-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.66 1.48 0.95 | Tctl: +71.6°C  Tccd1: +64.8°C   | after profile before-term-c64m-instr-r2 exit 0
+2026-12-03T20:40:02-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.66 1.48 0.95 | Tctl: +71.6°C  Tccd1: +63.2°C   | before profile before-term-c64m-instr-nocompact-r2
+2026-12-03T20:40:02-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.66 1.48 0.95 | Tctl: +71.5°C  Tccd1: +62.5°C   | after profile before-term-c64m-instr-nocompact-r2 exit 0
+2026-12-03T20:40:02-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.66 1.48 0.95 | Tctl: +71.5°C  Tccd1: +64.8°C   | before profile before-term-embedded-base-r2
+2026-12-03T20:40:03-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.66 1.48 0.95 | Tctl: +71.5°C  Tccd1: +62.0°C   | after profile before-term-embedded-base-r2 exit 0
+2026-12-03T20:40:03-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.66 1.48 0.95 | Tctl: +71.4°C  Tccd1: +63.0°C   | before profile before-term-embedded-instr-r2
+2026-12-03T20:40:03-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.66 1.48 0.95 | Tctl: +71.0°C  Tccd1: +64.5°C   | after profile before-term-embedded-instr-r2 exit 0
+2026-12-03T20:40:03-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.66 1.48 0.95 | Tctl: +71.0°C  Tccd1: +62.8°C   | before profile before-term-embedded-instr-nocompact-r2
+2026-12-03T20:40:04-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.66 1.48 0.95 | Tctl: +71.2°C  Tccd1: +64.0°C   | after profile before-term-embedded-instr-nocompact-r2 exit 0
+2026-12-03T20:40:04-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.66 1.48 0.95 | Tctl: +71.2°C  Tccd1: +65.0°C   | before profile before-and-c64m-base-r2
+2026-12-03T20:40:04-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.66 1.48 0.95 | Tctl: +71.4°C  Tccd1: +62.2°C   | after profile before-and-c64m-base-r2 exit 0
+2026-12-03T20:40:04-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.66 1.48 0.95 | Tctl: +71.4°C  Tccd1: +63.2°C   | before profile before-and-c64m-instr-r2
+2026-12-03T20:40:05-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.61 1.47 0.95 | Tctl: +71.2°C  Tccd1: +63.0°C   | after profile before-and-c64m-instr-r2 exit 0
+2026-12-03T20:40:05-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.61 1.47 0.95 | Tctl: +71.2°C  Tccd1: +63.2°C   | before profile before-and-c64m-instr-nocompact-r2
+2026-12-03T20:40:05-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.61 1.47 0.95 | Tctl: +71.2°C  Tccd1: +61.8°C   | after profile before-and-c64m-instr-nocompact-r2 exit 0
+2026-12-03T20:40:05-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.61 1.47 0.95 | Tctl: +71.2°C  Tccd1: +62.8°C   | before profile before-and-embedded-base-r2
+2026-12-03T20:40:06-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.61 1.47 0.95 | Tctl: +71.2°C  Tccd1: +61.8°C   | after profile before-and-embedded-base-r2 exit 0
+2026-12-03T20:40:06-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.61 1.47 0.95 | Tctl: +71.2°C  Tccd1: +63.5°C   | before profile before-and-embedded-instr-r2
+2026-12-03T20:40:07-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.61 1.47 0.95 | Tctl: +71.4°C  Tccd1: +64.0°C   | after profile before-and-embedded-instr-r2 exit 0
+2026-12-03T20:40:07-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.61 1.47 0.95 | Tctl: +71.4°C  Tccd1: +62.0°C   | before profile before-and-embedded-instr-nocompact-r2
+2026-12-03T20:40:07-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.61 1.47 0.95 | Tctl: +71.6°C  Tccd1: +63.5°C   | after profile before-and-embedded-instr-nocompact-r2 exit 0
+2026-12-03T20:40:07-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.61 1.47 0.95 | Tctl: +71.6°C  Tccd1: +62.2°C   | before perf before-term-fp-r2
+2026-12-03T20:40:09-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.61 1.47 0.95 | Tctl: +71.0°C  Tccd1: +66.5°C   | after perf before-term-fp-r2 exit 0
+2026-12-03T20:40:20-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.62 1.48 0.96 | Tctl: +72.2°C  Tccd1: +63.0°C   | before perf before-and-fp-r2
+2026-12-03T20:40:22-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.62 1.48 0.96 | Tctl: +72.1°C  Tccd1: +64.2°C   | after perf before-and-fp-r2 exit 0
+2026-12-03T20:40:33-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.53 1.46 0.96 | Tctl: +72.9°C  Tccd1: +68.5°C   | before chain done
+2026-12-03T21:09:23-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.89 1.98 1.99 | Tctl: +73.2°C  Tccd1: +68.8°C   | after chain start
+2026-12-03T21:09:23-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.89 1.98 1.99 | Tctl: +73.2°C  Tccd1: +69.0°C   | before counters base r1
+2026-12-03T21:09:23-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.89 1.98 1.99 | Tctl: +73.4°C  Tccd1: +74.8°C   | before counters head r1
+2026-12-03T21:09:23-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.89 1.98 1.99 | Tctl: +73.8°C  Tccd1: +68.8°C   | before counters base r2
+2026-12-03T21:09:23-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.89 1.98 1.99 | Tctl: +74.0°C  Tccd1: +70.8°C   | before counters head r2
+2026-12-03T21:10:14-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.94 1.70 1.90 | Tctl: +63.0°C  Tccd1: +63.0°C   | before criterion base --save-baseline t39-before
+2026-12-03T21:15:49-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 2.06 1.79 1.86 | Tctl: +84.1°C  Tccd1: +74.5°C   | after criterion before
+2026-12-03T21:16:39-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.97 1.53 1.77 | Tctl: +65.2°C  Tccd1: +64.5°C   | before criterion head --save-baseline t39-after
+2026-12-03T21:22:13-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.17 1.44 1.66 | Tctl: +92.6°C  Tccd1: +74.5°C   | after criterion after
+2026-12-03T21:22:13-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.17 1.44 1.66 | Tctl: +92.6°C  Tccd1: +73.0°C   | before profile after-term-c64m-base-r1
+2026-12-03T21:22:13-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.17 1.44 1.66 | Tctl: +91.9°C  Tccd1: +70.5°C   | after profile after-term-c64m-base-r1 exit 0
+2026-12-03T21:22:14-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.17 1.44 1.66 | Tctl: +91.9°C  Tccd1: +72.0°C   | before profile after-term-c64m-head-r1
+2026-12-03T21:22:14-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.17 1.44 1.66 | Tctl: +91.1°C  Tccd1: +71.8°C   | after profile after-term-c64m-head-r1 exit 0
+2026-12-03T21:22:14-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.17 1.44 1.66 | Tctl: +91.1°C  Tccd1: +69.5°C   | before profile after-term-c64m-instr-r1
+2026-12-03T21:22:14-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.17 1.44 1.66 | Tctl: +90.5°C  Tccd1: +72.0°C   | after profile after-term-c64m-instr-r1 exit 0
+2026-12-03T21:22:14-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.17 1.44 1.66 | Tctl: +90.4°C  Tccd1: +70.8°C   | before profile after-term-c64m-instrhead-r1
+2026-12-03T21:22:15-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.47 1.50 1.68 | Tctl: +89.6°C  Tccd1: +70.5°C   | after profile after-term-c64m-instrhead-r1 exit 0
+2026-12-03T21:22:15-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.47 1.50 1.68 | Tctl: +89.6°C  Tccd1: +70.5°C   | before profile after-term-embedded-base-r1
+2026-12-03T21:22:15-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.47 1.50 1.68 | Tctl: +89.0°C  Tccd1: +70.8°C   | after profile after-term-embedded-base-r1 exit 0
+2026-12-03T21:22:15-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.47 1.50 1.68 | Tctl: +88.9°C  Tccd1: +70.0°C   | before profile after-term-embedded-head-r1
+2026-12-03T21:22:16-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.47 1.50 1.68 | Tctl: +88.2°C  Tccd1: +69.5°C   | after profile after-term-embedded-head-r1 exit 0
+2026-12-03T21:22:16-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.47 1.50 1.68 | Tctl: +88.2°C  Tccd1: +70.5°C   | before profile after-term-embedded-instr-r1
+2026-12-03T21:22:16-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.47 1.50 1.68 | Tctl: +87.5°C  Tccd1: +71.8°C   | after profile after-term-embedded-instr-r1 exit 0
+2026-12-03T21:22:16-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.47 1.50 1.68 | Tctl: +87.5°C  Tccd1: +70.0°C   | before profile after-term-embedded-instrhead-r1
+2026-12-03T21:22:17-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.47 1.50 1.68 | Tctl: +86.8°C  Tccd1: +70.8°C   | after profile after-term-embedded-instrhead-r1 exit 0
+2026-12-03T21:22:17-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.47 1.50 1.68 | Tctl: +86.8°C  Tccd1: +72.5°C   | before profile after-and-c64m-base-r1
+2026-12-03T21:22:17-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.47 1.50 1.68 | Tctl: +85.8°C  Tccd1: +69.5°C   | after profile after-and-c64m-base-r1 exit 0
+2026-12-03T21:22:17-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.47 1.50 1.68 | Tctl: +85.8°C  Tccd1: +69.8°C   | before profile after-and-c64m-head-r1
+2026-12-03T21:22:18-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.47 1.50 1.68 | Tctl: +84.9°C  Tccd1: +69.8°C   | after profile after-and-c64m-head-r1 exit 0
+2026-12-03T21:22:18-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.47 1.50 1.68 | Tctl: +84.9°C  Tccd1: +68.0°C   | before profile after-and-c64m-instr-r1
+2026-12-03T21:22:19-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.47 1.50 1.68 | Tctl: +83.9°C  Tccd1: +72.5°C   | after profile after-and-c64m-instr-r1 exit 0
+2026-12-03T21:22:19-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.47 1.50 1.68 | Tctl: +83.9°C  Tccd1: +71.5°C   | before profile after-and-c64m-instrhead-r1
+2026-12-03T21:22:19-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.47 1.50 1.68 | Tctl: +83.0°C  Tccd1: +69.8°C   | after profile after-and-c64m-instrhead-r1 exit 0
+2026-12-03T21:22:19-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.47 1.50 1.68 | Tctl: +82.9°C  Tccd1: +68.8°C   | before profile after-and-embedded-base-r1
+2026-12-03T21:22:20-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.47 1.50 1.68 | Tctl: +82.6°C  Tccd1: +70.5°C   | after profile after-and-embedded-base-r1 exit 0
+2026-12-03T21:22:20-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.47 1.50 1.68 | Tctl: +82.6°C  Tccd1: +71.8°C   | before profile after-and-embedded-head-r1
+2026-12-03T21:22:20-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.52 1.50 1.68 | Tctl: +81.8°C  Tccd1: +70.0°C   | after profile after-and-embedded-head-r1 exit 0
+2026-12-03T21:22:20-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.52 1.50 1.68 | Tctl: +81.8°C  Tccd1: +69.5°C   | before profile after-and-embedded-instr-r1
+2026-12-03T21:22:21-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.52 1.50 1.68 | Tctl: +81.0°C  Tccd1: +70.8°C   | after profile after-and-embedded-instr-r1 exit 0
+2026-12-03T21:22:21-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.52 1.50 1.68 | Tctl: +81.0°C  Tccd1: +69.2°C   | before profile after-and-embedded-instrhead-r1
+2026-12-03T21:22:22-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.52 1.50 1.68 | Tctl: +80.5°C  Tccd1: +69.5°C   | after profile after-and-embedded-instrhead-r1 exit 0
+2026-12-03T21:22:22-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.52 1.50 1.68 | Tctl: +80.5°C  Tccd1: +69.8°C   | before profile after-term-c64m-base-r2
+2026-12-03T21:22:22-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.52 1.50 1.68 | Tctl: +80.0°C  Tccd1: +68.5°C   | after profile after-term-c64m-base-r2 exit 0
+2026-12-03T21:22:22-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.52 1.50 1.68 | Tctl: +79.9°C  Tccd1: +69.5°C   | before profile after-term-c64m-head-r2
+2026-12-03T21:22:23-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.52 1.50 1.68 | Tctl: +79.5°C  Tccd1: +77.0°C   | after profile after-term-c64m-head-r2 exit 0
+2026-12-03T21:22:23-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.52 1.50 1.68 | Tctl: +79.5°C  Tccd1: +70.5°C   | before profile after-term-c64m-instr-r2
+2026-12-03T21:22:23-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.52 1.50 1.68 | Tctl: +79.4°C  Tccd1: +68.5°C   | after profile after-term-c64m-instr-r2 exit 0
+2026-12-03T21:22:23-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.52 1.50 1.68 | Tctl: +79.2°C  Tccd1: +70.2°C   | before profile after-term-c64m-instrhead-r2
+2026-12-03T21:22:24-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.52 1.50 1.68 | Tctl: +78.9°C  Tccd1: +74.2°C   | after profile after-term-c64m-instrhead-r2 exit 0
+2026-12-03T21:22:24-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.52 1.50 1.68 | Tctl: +78.9°C  Tccd1: +70.2°C   | before profile after-term-embedded-base-r2
+2026-12-03T21:22:24-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.52 1.50 1.68 | Tctl: +78.6°C  Tccd1: +68.2°C   | after profile after-term-embedded-base-r2 exit 0
+2026-12-03T21:22:24-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.52 1.50 1.68 | Tctl: +78.6°C  Tccd1: +69.8°C   | before profile after-term-embedded-head-r2
+2026-12-03T21:22:24-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.52 1.50 1.68 | Tctl: +78.6°C  Tccd1: +69.0°C   | after profile after-term-embedded-head-r2 exit 0
+2026-12-03T21:22:25-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.52 1.50 1.68 | Tctl: +78.6°C  Tccd1: +69.5°C   | before profile after-term-embedded-instr-r2
+2026-12-03T21:22:25-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.79 1.56 1.70 | Tctl: +78.1°C  Tccd1: +69.8°C   | after profile after-term-embedded-instr-r2 exit 0
+2026-12-03T21:22:25-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.79 1.56 1.70 | Tctl: +78.0°C  Tccd1: +69.0°C   | before profile after-term-embedded-instrhead-r2
+2026-12-03T21:22:25-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.79 1.56 1.70 | Tctl: +77.9°C  Tccd1: +70.5°C   | after profile after-term-embedded-instrhead-r2 exit 0
+2026-12-03T21:22:25-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.79 1.56 1.70 | Tctl: +77.9°C  Tccd1: +70.5°C   | before profile after-and-c64m-base-r2
+2026-12-03T21:22:26-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.79 1.56 1.70 | Tctl: +77.9°C  Tccd1: +69.8°C   | after profile after-and-c64m-base-r2 exit 0
+2026-12-03T21:22:26-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.79 1.56 1.70 | Tctl: +77.9°C  Tccd1: +69.8°C   | before profile after-and-c64m-head-r2
+2026-12-03T21:22:27-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.79 1.56 1.70 | Tctl: +78.0°C  Tccd1: +68.8°C   | after profile after-and-c64m-head-r2 exit 0
+2026-12-03T21:22:27-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.79 1.56 1.70 | Tctl: +78.0°C  Tccd1: +70.0°C   | before profile after-and-c64m-instr-r2
+2026-12-03T21:22:27-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.79 1.56 1.70 | Tctl: +78.0°C  Tccd1: +69.0°C   | after profile after-and-c64m-instr-r2 exit 0
+2026-12-03T21:22:27-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.79 1.56 1.70 | Tctl: +78.0°C  Tccd1: +69.8°C   | before profile after-and-c64m-instrhead-r2
+2026-12-03T21:22:28-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.79 1.56 1.70 | Tctl: +78.0°C  Tccd1: +69.8°C   | after profile after-and-c64m-instrhead-r2 exit 0
+2026-12-03T21:22:28-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.79 1.56 1.70 | Tctl: +78.0°C  Tccd1: +70.2°C   | before profile after-and-embedded-base-r2
+2026-12-03T21:22:28-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.79 1.56 1.70 | Tctl: +78.0°C  Tccd1: +70.2°C   | after profile after-and-embedded-base-r2 exit 0
+2026-12-03T21:22:29-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.79 1.56 1.70 | Tctl: +78.0°C  Tccd1: +69.5°C   | before profile after-and-embedded-head-r2
+2026-12-03T21:22:29-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.79 1.56 1.70 | Tctl: +78.1°C  Tccd1: +70.2°C   | after profile after-and-embedded-head-r2 exit 0
+2026-12-03T21:22:29-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.79 1.56 1.70 | Tctl: +78.1°C  Tccd1: +69.2°C   | before profile after-and-embedded-instr-r2
+2026-12-03T21:22:30-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.79 1.56 1.70 | Tctl: +78.1°C  Tccd1: +70.2°C   | after profile after-and-embedded-instr-r2 exit 0
+2026-12-03T21:22:30-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.79 1.56 1.70 | Tctl: +78.1°C  Tccd1: +70.5°C   | before profile after-and-embedded-instrhead-r2
+2026-12-03T21:22:30-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 2.05 1.62 1.71 | Tctl: +78.2°C  Tccd1: +69.8°C   | after profile after-and-embedded-instrhead-r2 exit 0
+2026-12-03T21:22:30-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 2.05 1.62 1.71 | Tctl: +78.2°C  Tccd1: +69.8°C   | before perf after-term-fp-r1
+2026-12-03T21:22:32-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 2.05 1.62 1.71 | Tctl: +78.2°C  Tccd1: +70.2°C   | after perf after-term-fp-r1 exit 0
+2026-12-03T21:22:43-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.89 1.60 1.71 | Tctl: +79.0°C  Tccd1: +72.8°C   | before perf after-term-fphead-r1
+2026-12-03T21:22:45-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.82 1.59 1.70 | Tctl: +77.8°C  Tccd1: +70.8°C   | after perf after-term-fphead-r1 exit 0
+2026-12-03T21:22:56-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.69 1.57 1.69 | Tctl: +80.1°C  Tccd1: +70.2°C   | before perf after-and-fp-r1
+2026-12-03T21:22:58-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.69 1.57 1.69 | Tctl: +79.5°C  Tccd1: +72.2°C   | after perf after-and-fp-r1 exit 0
+2026-12-03T21:23:09-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.58 1.55 1.69 | Tctl: +78.6°C  Tccd1: +72.0°C   | before perf after-and-fphead-r1
+2026-12-03T21:23:12-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.54 1.54 1.68 | Tctl: +78.6°C  Tccd1: +69.8°C   | after perf after-and-fphead-r1 exit 0
+2026-12-03T21:23:22-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.53 1.54 1.68 | Tctl: +79.4°C  Tccd1: +70.2°C   | before perf after-term-fp-r2
+2026-12-03T21:23:24-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.53 1.54 1.68 | Tctl: +79.1°C  Tccd1: +71.8°C   | after perf after-term-fp-r2 exit 0
+2026-12-03T21:23:35-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.42 1.51 1.67 | Tctl: +79.2°C  Tccd1: +71.0°C   | before perf after-term-fphead-r2
+2026-12-03T21:23:37-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.42 1.51 1.67 | Tctl: +78.5°C  Tccd1: +68.5°C   | after perf after-term-fphead-r2 exit 0
+2026-12-03T21:23:48-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.35 1.49 1.66 | Tctl: +79.9°C  Tccd1: +71.0°C   | before perf after-and-fp-r2
+2026-12-03T21:23:50-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.32 1.49 1.66 | Tctl: +79.8°C  Tccd1: +69.5°C   | after perf after-and-fp-r2 exit 0
+2026-12-03T21:24:01-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.27 1.47 1.65 | Tctl: +80.1°C  Tccd1: +75.8°C   | before perf after-and-fphead-r2
+2026-12-03T21:24:04-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.27 1.47 1.65 | Tctl: +79.4°C  Tccd1: +69.8°C   | after perf after-and-fphead-r2 exit 0
+2026-12-03T21:24:14-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.31 1.47 1.65 | Tctl: +79.8°C  Tccd1: +73.0°C   | after chain done
+2026-12-03T21:25:01-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.76 1.29 1.57 | Tctl: +71.2°C  Tccd1: +65.2°C   | before ab base r1
+2026-12-03T21:26:32-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.95 1.21 1.52 | Tctl: +87.6°C  Tccd1: +69.2°C   | after ab base r1
+2026-12-03T21:26:32-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.95 1.21 1.52 | Tctl: +87.6°C  Tccd1: +69.5°C   | before ab head r1
+2026-12-03T21:28:00-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.67 1.36 1.54 | Tctl: +88.0°C  Tccd1: +68.8°C   | after ab head r1
+2026-12-03T21:28:51-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.91 1.21 1.48 | Tctl: +75.6°C  Tccd1: +62.8°C   | before ab base r2
+2026-12-03T21:30:21-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.78 1.47 1.55 | Tctl: +82.5°C  Tccd1: +69.5°C   | after ab base r2
+2026-12-03T21:31:01-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.99 1.30 1.49 | Tctl: +69.5°C  Tccd1: +65.8°C   | before ab head r2
+2026-12-03T21:32:29-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.91 1.53 1.55 | Tctl: +87.2°C  Tccd1: +69.5°C   | after ab head r2
+2026-12-03T21:36:30-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.89 1.46 1.54 | Tctl: +69.6°C  Tccd1: +66.0°C   | before ab base r1
+2026-12-03T21:37:26-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 2.22 1.74 1.63 | Tctl: +88.0°C  Tccd1: +70.5°C   | after ab base r1
+2026-12-03T21:38:26-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.94 1.45 1.53 | Tctl: +74.8°C  Tccd1: +63.8°C   | before ab head r1
+2026-12-03T21:39:19-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.12 1.42 1.52 | Tctl: +87.2°C  Tccd1: +67.8°C   | after ab head r1
+2026-12-03T21:39:39-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.86 1.35 1.49 | Tctl: +66.8°C  Tccd1: +64.5°C   | before ab base r2
+2026-12-03T21:40:35-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.01 1.31 1.47 | Tctl: +87.0°C  Tccd1: +68.0°C   | after ab base r2
+2026-12-03T21:40:45-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.94 1.29 1.46 | Tctl: +71.4°C  Tccd1: +63.8°C   | before ab head r2
+2026-12-03T21:41:39-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.07 1.27 1.44 | Tctl: +87.8°C  Tccd1: +68.0°C   | after ab head r2
+2026-12-03T21:46:39-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 2.52 1.88 1.65 | Tctl: +86.2°C  Tccd1: +72.2°C   | before compare run 1 at head
+2026-12-03T21:55:33-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.70 1.48 1.52 | Tctl: +78.2°C  Tccd1: +68.8°C   | after compare run 1 at head
+2026-12-03T21:55:33-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.70 1.48 1.52 | Tctl: +78.2°C  Tccd1: +68.8°C   | before compare base run 1
+2026-12-03T22:03:52-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.13 1.22 1.37 | Tctl: +77.5°C  Tccd1: +69.8°C   | after compare base run 1
+2026-12-03T22:03:52-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.13 1.22 1.37 | Tctl: +77.5°C  Tccd1: +67.8°C   | before compare run 2 at head
+2026-12-03T22:12:20-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 2.38 1.58 1.45 | Tctl: +77.6°C  Tccd1: +67.2°C   | after compare run 2 at head
+2026-12-03T22:12:20-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 2.38 1.58 1.45 | Tctl: +77.5°C  Tccd1: +67.8°C   | before compare base run 2
+2026-12-03T22:21:27-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.36 1.34 1.35 | Tctl: +77.6°C  Tccd1: +66.0°C   | after compare base run 2
+2026-12-03T22:24:24-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.72 1.45 1.38 | Tctl: +69.8°C  Tccd1: +67.5°C   | p14 start (a7ed4c2 binaries)
+2026-12-03T22:24:25-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.72 1.45 1.38 | Tctl: +69.8°C  Tccd1: +68.0°C   | before profile sorted-cold-r1
+2026-12-03T22:24:25-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.72 1.45 1.38 | Tctl: +79.0°C  Tccd1: +65.0°C   | after profile sorted-cold-r1 exit 0
+2026-12-03T22:24:25-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.72 1.45 1.38 | Tctl: +79.0°C  Tccd1: +68.0°C   | before profile sorted-warm-r1
+2026-12-03T22:24:27-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.82 1.47 1.39 | Tctl: +78.4°C  Tccd1: +67.5°C   | after profile sorted-warm-r1 exit 0
+2026-12-03T22:24:27-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.82 1.47 1.39 | Tctl: +78.4°C  Tccd1: +66.8°C   | before profile facet-cold-r1
+2026-12-03T22:24:27-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.82 1.47 1.39 | Tctl: +78.2°C  Tccd1: +68.2°C   | after profile facet-cold-r1 exit 0
+2026-12-03T22:24:27-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.82 1.47 1.39 | Tctl: +78.2°C  Tccd1: +70.0°C   | before profile facet-warm-r1
+2026-12-03T22:24:30-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.82 1.47 1.39 | Tctl: +78.4°C  Tccd1: +67.0°C   | after profile facet-warm-r1 exit 0
+2026-12-03T22:24:30-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.82 1.47 1.39 | Tctl: +78.4°C  Tccd1: +67.8°C   | before profile sorted-cold-r2
+2026-12-03T22:24:30-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.82 1.47 1.39 | Tctl: +78.2°C  Tccd1: +69.5°C   | after profile sorted-cold-r2 exit 0
+2026-12-03T22:24:30-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.82 1.47 1.39 | Tctl: +78.2°C  Tccd1: +67.0°C   | before profile sorted-warm-r2
+2026-12-03T22:24:32-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.76 1.47 1.39 | Tctl: +78.0°C  Tccd1: +68.8°C   | after profile sorted-warm-r2 exit 0
+2026-12-03T22:24:32-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.76 1.47 1.39 | Tctl: +78.0°C  Tccd1: +67.0°C   | before profile facet-cold-r2
+2026-12-03T22:24:33-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.76 1.47 1.39 | Tctl: +78.0°C  Tccd1: +69.0°C   | after profile facet-cold-r2 exit 0
+2026-12-03T22:24:33-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.76 1.47 1.39 | Tctl: +78.0°C  Tccd1: +69.5°C   | before profile facet-warm-r2
+2026-12-03T22:24:36-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.70 1.46 1.39 | Tctl: +78.5°C  Tccd1: +70.0°C   | after profile facet-warm-r2 exit 0
+2026-12-03T22:24:36-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.70 1.46 1.39 | Tctl: +78.5°C  Tccd1: +68.5°C   | before perf sorted-self-r1
+2026-12-03T22:24:45-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.72 1.47 1.39 | Tctl: +78.5°C  Tccd1: +66.8°C   | after perf sorted-self-r1 exit 0
+2026-12-03T22:24:45-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.72 1.47 1.39 | Tctl: +78.4°C  Tccd1: +69.0°C   | before perf sorted-fp-r1
+2026-12-03T22:24:54-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.77 1.48 1.40 | Tctl: +82.2°C  Tccd1: +71.2°C   | after perf sorted-fp-r1 exit 0
+2026-12-03T22:24:54-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.77 1.48 1.40 | Tctl: +82.1°C  Tccd1: +70.8°C   | before perf facet-self-r1
+2026-12-03T22:25:08-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.67 1.48 1.39 | Tctl: +80.2°C  Tccd1: +68.5°C   | after perf facet-self-r1 exit 0
+2026-12-03T22:25:09-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.67 1.48 1.39 | Tctl: +80.1°C  Tccd1: +70.8°C   | before perf facet-fp-r1
+2026-12-03T22:25:23-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.81 1.52 1.41 | Tctl: +81.1°C  Tccd1: +68.8°C   | after perf facet-fp-r1 exit 0
+2026-12-03T22:25:23-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.81 1.52 1.41 | Tctl: +81.0°C  Tccd1: +70.5°C   | before perf sorted-self-r2
+2026-12-03T22:25:32-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.77 1.52 1.41 | Tctl: +80.1°C  Tccd1: +72.0°C   | after perf sorted-self-r2 exit 0
+2026-12-03T22:25:32-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.77 1.52 1.41 | Tctl: +80.1°C  Tccd1: +69.0°C   | before perf sorted-fp-r2
+2026-12-03T22:25:41-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.71 1.51 1.41 | Tctl: +81.8°C  Tccd1: +69.8°C   | after perf sorted-fp-r2 exit 0
+2026-12-03T22:25:41-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.73 1.52 1.41 | Tctl: +81.6°C  Tccd1: +71.0°C   | before perf facet-self-r2
+2026-12-03T22:25:55-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.62 1.50 1.41 | Tctl: +81.4°C  Tccd1: +69.0°C   | after perf facet-self-r2 exit 0
+2026-12-03T22:25:55-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.62 1.50 1.41 | Tctl: +81.2°C  Tccd1: +68.8°C   | before perf facet-fp-r2
+2026-12-03T22:26:09-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.68 1.52 1.42 | Tctl: +82.8°C  Tccd1: +71.5°C   | after perf facet-fp-r2 exit 0
+2026-12-03T22:26:50-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.98 1.36 1.36 | Tctl: +64.4°C  Tccd1: +64.2°C   | before bench 4 r1
+2026-12-03T22:27:36-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.03 1.32 1.35 | Tctl: +83.4°C  Tccd1: +71.0°C   | after bench 4 r1 exit 0
+2026-12-03T22:27:46-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.87 1.27 1.33 | Tctl: +67.9°C  Tccd1: +63.2°C   | before bench 1 r1
+2026-12-03T22:29:49-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 2.34 1.69 1.48 | Tctl: +92.2°C  Tccd1: +76.0°C   | after bench 1 r1 exit 0
+2026-12-03T22:30:59-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.87 1.38 1.38 | Tctl: +69.0°C  Tccd1: +64.5°C   | before bench 7 r1
+2026-12-03T22:32:12-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.66 1.59 1.46 | Tctl: +88.5°C  Tccd1: +69.5°C   | after bench 7 r1 exit 0
+2026-12-03T22:33:02-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.94 1.39 1.39 | Tctl: +68.8°C  Tccd1: +64.5°C   | before bench 5 r1
+2026-12-03T22:33:43-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 2.08 1.57 1.45 | Tctl: +87.2°C  Tccd1: +66.0°C   | after bench 5 r1 exit 0
+2026-12-03T22:34:53-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.95 1.33 1.37 | Tctl: +63.2°C  Tccd1: +62.8°C   | before bench 7 r2
+2026-12-03T22:35:41-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 2.10 1.52 1.43 | Tctl: +82.4°C  Tccd1: +70.5°C   | after bench 7 r2 exit 0
+2026-12-03T22:36:41-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.87 1.27 1.35 | Tctl: +58.5°C  Tccd1: +63.2°C   | before bench 6 r2
+2026-12-03T22:38:46-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 2.81 1.82 1.54 | Tctl: +90.2°C  Tccd1: +77.8°C   | after bench 6 r2 exit 0
+2026-12-03T22:40:16-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.89 1.43 1.42 | Tctl: +60.5°C  Tccd1: +62.0°C   | before bench 9 r2
+2026-12-03T22:41:27-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.69 1.63 1.50 | Tctl: +85.4°C  Tccd1: +71.5°C   | after bench 9 r2 exit 0
+2026-12-03T22:42:07-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.91 1.44 1.44 | Tctl: +72.1°C  Tccd1: +64.8°C   | before bench 4 r2
+2026-12-03T22:42:49-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.00 1.40 1.43 | Tctl: +87.2°C  Tccd1: +68.5°C   | after bench 4 r2 exit 0
+2026-12-03T22:42:49-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.00 1.40 1.43 | Tctl: +87.2°C  Tccd1: +68.5°C   | p14 done
+2026-12-03T23:30:19-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.49 0.32 0.37 | Tctl: +62.4°C  Tccd1: +67.2°C   | before count sorted-p1-r1
+2026-12-03T23:30:19-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.49 0.32 0.37 | Tctl: +72.0°C  Tccd1: +63.8°C   | after count sorted-p1-r1 exit 0
+2026-12-03T23:30:19-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.49 0.32 0.37 | Tctl: +72.0°C  Tccd1: +62.2°C   | before count sorted-p3-r1
+2026-12-03T23:30:19-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.49 0.32 0.37 | Tctl: +71.9°C  Tccd1: +59.2°C   | after count sorted-p3-r1 exit 0
+2026-12-03T23:30:19-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.49 0.32 0.37 | Tctl: +71.9°C  Tccd1: +60.0°C   | before count facet-p1-r1
+2026-12-03T23:30:20-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.49 0.32 0.37 | Tctl: +71.5°C  Tccd1: +61.5°C   | after count facet-p1-r1 exit 0
+2026-12-03T23:30:20-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.49 0.32 0.37 | Tctl: +71.5°C  Tccd1: +57.8°C   | before count facet-p3-r1
+2026-12-03T23:30:20-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.49 0.32 0.37 | Tctl: +71.4°C  Tccd1: +58.5°C   | after count facet-p3-r1 exit 0
+2026-12-03T23:30:20-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.49 0.32 0.37 | Tctl: +71.4°C  Tccd1: +59.8°C   | before count sorted-p1-r2
+2026-12-03T23:30:21-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.49 0.32 0.37 | Tctl: +71.2°C  Tccd1: +58.5°C   | after count sorted-p1-r2 exit 0
+2026-12-03T23:30:21-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.49 0.32 0.37 | Tctl: +71.2°C  Tccd1: +65.2°C   | before count sorted-p3-r2
+2026-12-03T23:30:21-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.49 0.32 0.37 | Tctl: +71.1°C  Tccd1: +60.8°C   | after count sorted-p3-r2 exit 0
+2026-12-03T23:30:21-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.49 0.32 0.37 | Tctl: +71.1°C  Tccd1: +59.2°C   | before count facet-p1-r2
+2026-12-03T23:30:21-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.49 0.32 0.37 | Tctl: +71.0°C  Tccd1: +63.8°C   | after count facet-p1-r2 exit 0
+2026-12-03T23:30:21-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.49 0.32 0.37 | Tctl: +71.0°C  Tccd1: +66.5°C   | before count facet-p3-r2
+2026-12-03T23:30:22-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.77 0.38 0.39 | Tctl: +70.9°C  Tccd1: +59.0°C   | after count facet-p3-r2 exit 0
+2026-12-03T23:31:02-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.70 0.41 0.40 | Tctl: +71.2°C  Tccd1: +69.8°C   | before perf bench-search-13seg-r1
+2026-12-03T23:31:19-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.84 0.46 0.42 | Tctl: +77.2°C  Tccd1: +65.5°C   | after perf bench-search-13seg-r1 exit 0
+2026-12-03T23:31:19-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.84 0.46 0.42 | Tctl: +77.0°C  Tccd1: +63.8°C   | before perf bench-segment-r1
+2026-12-03T23:31:30-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.01 0.51 0.43 | Tctl: +77.2°C  Tccd1: +65.0°C   | after perf bench-segment-r1 exit 0
+2026-12-03T23:31:30-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.01 0.51 0.43 | Tctl: +77.1°C  Tccd1: +63.8°C   | before perf bench-search-13seg-r2
+2026-12-03T23:31:47-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.46 0.64 0.48 | Tctl: +79.4°C  Tccd1: +67.0°C   | after perf bench-search-13seg-r2 exit 0
+2026-12-03T23:31:48-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.46 0.64 0.48 | Tctl: +79.1°C  Tccd1: +64.8°C   | before perf bench-segment-r2
+2026-12-03T23:31:58-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.39 0.65 0.48 | Tctl: +79.4°C  Tccd1: +64.8°C   | after perf bench-segment-r2 exit 0
+2026-12-03T23:36:36-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.24 0.88 0.61 | Tctl: +64.5°C  Tccd1: +68.5°C   | before collecting 15.2.14 data (measurements done)
+2026-12-03T23:44:01-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.79 0.77 0.66 | Tctl: +77.2°C  Tccd1: +68.5°C   | before perf facets-fill-base-r1
+2026-12-03T23:44:19-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.20 0.87 0.69 | Tctl: +80.6°C  Tccd1: +68.8°C   | after perf facets-fill-base-r1 exit 0
+2026-12-03T23:44:19-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.20 0.87 0.69 | Tctl: +80.2°C  Tccd1: +70.5°C   | before perf facets-fill-head-r1
+2026-12-03T23:44:37-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.49 0.96 0.73 | Tctl: +80.1°C  Tccd1: +68.5°C   | after perf facets-fill-head-r1 exit 0
+2026-12-03T23:44:37-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.49 0.96 0.73 | Tctl: +79.8°C  Tccd1: +67.5°C   | before perf l1-base-r1
+2026-12-03T23:44:55-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.68 1.03 0.75 | Tctl: +81.0°C  Tccd1: +72.5°C   | after perf l1-base-r1 exit 0
+2026-12-03T23:44:55-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.68 1.03 0.75 | Tctl: +80.9°C  Tccd1: +72.5°C   | before perf l1-head-r1
+2026-12-03T23:45:13-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.96 1.13 0.79 | Tctl: +81.0°C  Tccd1: +68.0°C   | after perf l1-head-r1 exit 0
+2026-12-03T23:45:13-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.96 1.13 0.79 | Tctl: +80.6°C  Tccd1: +68.8°C   | before perf facets-fill-base-r2
+2026-12-03T23:45:31-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 2.12 1.20 0.82 | Tctl: +82.5°C  Tccd1: +69.8°C   | after perf facets-fill-base-r2 exit 0
+2026-12-03T23:45:31-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 2.12 1.20 0.82 | Tctl: +82.2°C  Tccd1: +68.5°C   | before perf facets-fill-head-r2
+2026-12-03T23:45:49-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.96 1.22 0.84 | Tctl: +81.6°C  Tccd1: +71.0°C   | after perf facets-fill-head-r2 exit 0
+2026-12-03T23:45:49-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.96 1.22 0.84 | Tctl: +81.2°C  Tccd1: +68.2°C   | before perf l1-base-r2
+2026-12-03T23:46:07-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 2.16 1.31 0.87 | Tctl: +82.9°C  Tccd1: +69.2°C   | after perf l1-base-r2 exit 0
+2026-12-03T23:46:07-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 2.16 1.31 0.87 | Tctl: +82.5°C  Tccd1: +68.0°C   | before perf l1-head-r2
+2026-12-03T23:46:25-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 2.06 1.33 0.89 | Tctl: +81.8°C  Tccd1: +73.2°C   | after perf l1-head-r2 exit 0
+2026-12-03T23:50:22-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.91 1.16 0.93 | Tctl: +66.5°C  Tccd1: +62.5°C   | before ab base r1
+2026-12-03T23:50:53-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 2.05 1.42 1.02 | Tctl: +85.9°C  Tccd1: +66.5°C   | after ab base r1
+2026-12-03T23:51:53-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.95 1.23 0.98 | Tctl: +68.5°C  Tccd1: +66.0°C   | before ab head r1
+2026-12-03T23:52:25-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.91 1.40 1.04 | Tctl: +82.6°C  Tccd1: +66.5°C   | after ab head r1
+2026-12-03T23:53:15-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.89 1.20 0.99 | Tctl: +61.4°C  Tccd1: +61.0°C   | before ab base r2
+2026-12-03T23:53:47-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.17 1.24 1.01 | Tctl: +81.6°C  Tccd1: +63.2°C   | after ab base r2
+2026-12-03T23:54:27-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 0.95 1.18 1.00 | Tctl: +60.5°C  Tccd1: +63.0°C   | before ab head r2
+2026-12-03T23:54:59-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.11 1.19 1.01 | Tctl: +82.1°C  Tccd1: +65.8°C   | after ab head r2

@@ -1,0 +1,36 @@
+before start 2026-12-03T20:39:28-03:00
+2026-12-03T20:39:28-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.83 1.48 0.93 | Tctl: +69.9°C  Tccd1: +60.2°C   | before chain start (origin/main e18bd82 binaries)
+before-term-c64m-base-r1 exit 0 2026-12-03T20:39:28-03:00 p99 990.122
+before-term-c64m-instr-r1 exit 0 2026-12-03T20:39:29-03:00 p99 990.128
+before-term-c64m-instr-nocompact-r1 exit 0 2026-12-03T20:39:29-03:00 p99 990.117
+before-term-embedded-base-r1 exit 0 2026-12-03T20:39:30-03:00 p99 990.131
+before-term-embedded-instr-r1 exit 0 2026-12-03T20:39:30-03:00 p99 990.123
+before-term-embedded-instr-nocompact-r1 exit 0 2026-12-03T20:39:31-03:00 p99 990.131
+before-and-c64m-base-r1 exit 0 2026-12-03T20:39:31-03:00 p99 990.342
+before-and-c64m-instr-r1 exit 0 2026-12-03T20:39:32-03:00 p99 990.344
+before-and-c64m-instr-nocompact-r1 exit 0 2026-12-03T20:39:33-03:00 p99 990.333
+before-and-embedded-base-r1 exit 0 2026-12-03T20:39:33-03:00 p99 990.331
+before-and-embedded-instr-r1 exit 0 2026-12-03T20:39:34-03:00 p99 990.323
+before-and-embedded-instr-nocompact-r1 exit 0 2026-12-03T20:39:34-03:00 p99 990.34
+before-term-fp-r1 lookups 1141339 total_cycles 8440885308 compact 124006990 (1.469%) 108.7/lookup touch 418.4/lookup get_item 659.4/lookup
+before-term-fp-r1 exit 0 2026-12-03T20:39:47-03:00
+before-and-fp-r1 lookups 1190696 total_cycles 11029617586 compact 151194291 (1.371%) 127.0/lookup touch 426.7/lookup get_item 704.3/lookup
+before-and-fp-r1 exit 0 2026-12-03T20:40:01-03:00
+before-term-c64m-base-r2 exit 0 2026-12-03T20:40:01-03:00 p99 990.124
+before-term-c64m-instr-r2 exit 0 2026-12-03T20:40:02-03:00 p99 990.129
+before-term-c64m-instr-nocompact-r2 exit 0 2026-12-03T20:40:02-03:00 p99 990.114
+before-term-embedded-base-r2 exit 0 2026-12-03T20:40:03-03:00 p99 990.127
+before-term-embedded-instr-r2 exit 0 2026-12-03T20:40:03-03:00 p99 990.132
+before-term-embedded-instr-nocompact-r2 exit 0 2026-12-03T20:40:04-03:00 p99 990.126
+before-and-c64m-base-r2 exit 0 2026-12-03T20:40:04-03:00 p99 990.342
+before-and-c64m-instr-r2 exit 0 2026-12-03T20:40:05-03:00 p99 990.342
+before-and-c64m-instr-nocompact-r2 exit 0 2026-12-03T20:40:05-03:00 p99 990.346
+before-and-embedded-base-r2 exit 0 2026-12-03T20:40:06-03:00 p99 990.345
+before-and-embedded-instr-r2 exit 0 2026-12-03T20:40:07-03:00 p99 990.328
+before-and-embedded-instr-nocompact-r2 exit 0 2026-12-03T20:40:07-03:00 p99 990.347
+before-term-fp-r2 lookups 1142219 total_cycles 8260320133 compact 119360932 (1.445%) 104.5/lookup touch 387.7/lookup get_item 641.9/lookup
+before-term-fp-r2 exit 0 2026-12-03T20:40:20-03:00
+before-and-fp-r2 lookups 1190696 total_cycles 11066765953 compact 142183895 (1.285%) 119.4/lookup touch 417.5/lookup get_item 701.1/lookup
+before-and-fp-r2 exit 0 2026-12-03T20:40:33-03:00
+2026-12-03T20:40:33-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.53 1.46 0.96 | Tctl: +72.9°C  Tccd1: +68.5°C   | before chain done
+before done 2026-12-03T20:40:33-03:00

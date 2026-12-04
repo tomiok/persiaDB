@@ -1,0 +1,4 @@
+278c278
+<                 self.bytes = self.bytes.saturating_sub(old.cost);
+---
+>                 // old bytes kept

@@ -1,0 +1,16 @@
+diff --git a/crates/persia-engine/benches/search.rs b/crates/persia-engine/benches/search.rs
+index 366de57..5bcb532 100644
+--- a/crates/persia-engine/benches/search.rs
++++ b/crates/persia-engine/benches/search.rs
+@@ -1473,9 +1473,10 @@ fn compile_text(schema: &CollectionSchema, text: &str) -> Query {
+ /// cursor's again only to count them, with every match visited; since, it reads the counts the first page that
+ /// counted them kept, and searches its own steps pruned.
+ fn relaxed_facets(c: &mut Criterion) {
+-    let (db, [_, _, tag, _]) = collection(4, false);
++    let (db, [_, _, tag, _]) = collection_in(13);
+     let snapshot = db.snapshot();
+     let coll = snapshot.collection("bench").unwrap();
++    assert_eq!(coll.segments().len(), 13);
+     let memtable = coll.memtable();
+     let schema = coll.schema();
+     let views = coll.views(&memtable).unwrap();

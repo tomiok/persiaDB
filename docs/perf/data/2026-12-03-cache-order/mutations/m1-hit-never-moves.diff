@@ -1,0 +1,4 @@
+149c149
+<         if slot == self.newest {
+---
+>         if slot != NIL {

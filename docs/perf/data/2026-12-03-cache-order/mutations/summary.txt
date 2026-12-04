@@ -1,0 +1,8 @@
+m1-hit-never-moves: compiled, test exit 101, failed: evicts_the_least_recently_used_within_capacity matches_a_least_recently_used_model 
+m2-moved-without-detach: compiled, test exit 101, failed: evicts_the_least_recently_used_within_capacity a_lookup_does_bounded_work_however_many_entries_are_cached matches_a_least_recently_used_model 
+m3-evicts-the-newest: compiled, test exit 101, failed: evicts_the_least_recently_used_within_capacity matches_a_least_recently_used_model 
+m4-segment-evict-drops-all: compiled, test exit 101, failed: keeps_segments_apart_and_evicts_one matches_a_least_recently_used_model 
+m5-detach-breaks-a-link: compiled, test exit 101, failed: a_lookup_does_bounded_work_however_many_entries_are_cached matches_a_least_recently_used_model 
+m6-replace-keeps-old-bytes: compiled, test exit 101, failed: a_replaced_entry_gives_its_bytes_back matches_a_least_recently_used_model 
+m7-walks-every-slot: compiled, test exit 101, failed: a_lookup_does_bounded_work_however_many_entries_are_cached 
+restored: bytes identical

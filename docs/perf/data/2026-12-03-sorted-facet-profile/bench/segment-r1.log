@@ -1,0 +1,47 @@
+Gnuplot not found, using plotters backend
+Benchmarking segment_columns/numeric_key_scan
+Benchmarking segment_columns/numeric_key_scan: Warming up for 3.0000 s
+
+Warning: Unable to complete 100 samples in 5.0s. You may wish to increase target time to 8.0s, enable flat sampling, or reduce sample count to 50.
+Benchmarking segment_columns/numeric_key_scan: Collecting 100 samples in estimated 7.9679 s (5050 iterations)
+Benchmarking segment_columns/numeric_key_scan: Analyzing
+segment_columns/numeric_key_scan
+                        time:   [1.5238 ms 1.5470 ms 1.5664 ms]
+                        thrpt:  [31.921 Melem/s 32.321 Melem/s 32.812 Melem/s]
+Found 27 outliers among 100 measurements (27.00%)
+  19 (19.00%) low severe
+  7 (7.00%) high mild
+  1 (1.00%) high severe
+Benchmarking segment_columns/keyword_ords_scan
+Benchmarking segment_columns/keyword_ords_scan: Warming up for 3.0000 s
+Benchmarking segment_columns/keyword_ords_scan: Collecting 100 samples in estimated 5.2132 s (1100 iterations)
+Benchmarking segment_columns/keyword_ords_scan: Analyzing
+segment_columns/keyword_ords_scan
+                        time:   [4.5716 ms 4.6159 ms 4.6569 ms]
+                        thrpt:  [10.737 Melem/s 10.832 Melem/s 10.937 Melem/s]
+Found 19 outliers among 100 measurements (19.00%)
+  8 (8.00%) low severe
+  11 (11.00%) low mild
+Benchmarking segment_columns/numeric_key_cursor
+Benchmarking segment_columns/numeric_key_cursor: Warming up for 3.0000 s
+Benchmarking segment_columns/numeric_key_cursor: Collecting 100 samples in estimated 5.8187 s (25k iterations)
+Benchmarking segment_columns/numeric_key_cursor: Analyzing
+segment_columns/numeric_key_cursor
+                        time:   [229.37 µs 229.99 µs 230.68 µs]
+                        thrpt:  [216.75 Melem/s 217.41 Melem/s 217.99 Melem/s]
+Found 9 outliers among 100 measurements (9.00%)
+  4 (4.00%) low mild
+  2 (2.00%) high mild
+  3 (3.00%) high severe
+Benchmarking segment_columns/keyword_ords_cursor
+Benchmarking segment_columns/keyword_ords_cursor: Warming up for 3.0000 s
+Benchmarking segment_columns/keyword_ords_cursor: Collecting 100 samples in estimated 7.9258 s (10k iterations)
+Benchmarking segment_columns/keyword_ords_cursor: Analyzing
+segment_columns/keyword_ords_cursor
+                        time:   [791.11 µs 792.22 µs 793.54 µs]
+                        thrpt:  [63.009 Melem/s 63.114 Melem/s 63.202 Melem/s]
+Found 13 outliers among 100 measurements (13.00%)
+  1 (1.00%) low mild
+  4 (4.00%) high mild
+  8 (8.00%) high severe
+

@@ -1,0 +1,9 @@
+run,lookups,mean_ns,max_ns,max_slots,le100,le250,le1000,le10000,more
+after-and-c64m-instrhead-r1,247336,113.9,9158,5,158596,56190,32520,30,0
+after-and-c64m-instrhead-r2,247336,112.2,23756,5,146516,70222,30569,28,1
+after-and-embedded-instrhead-r1,247336,113.6,26633,5,160133,54750,32424,26,3
+after-and-embedded-instrhead-r2,247336,112.0,17554,5,147694,69014,30601,26,1
+after-term-c64m-instrhead-r1,238273,126.7,8747,5,140773,59187,38284,29,0
+after-term-c64m-instrhead-r2,238346,106.8,38896,5,148077,63989,26256,23,1
+after-term-embedded-instrhead-r1,238320,122.5,10019,5,127707,74873,35710,29,1
+after-term-embedded-instrhead-r2,238663,124.4,11202,5,128148,72719,37758,37,1

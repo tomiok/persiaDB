@@ -1,0 +1,38 @@
+Gnuplot not found, using plotters backend
+Benchmarking segment_columns/numeric_key_scan
+Benchmarking segment_columns/numeric_key_scan: Warming up for 3.0000 s
+
+Warning: Unable to complete 100 samples in 5.0s. You may wish to increase target time to 6.9s, enable flat sampling, or reduce sample count to 50.
+Benchmarking segment_columns/numeric_key_scan: Collecting 100 samples in estimated 6.9213 s (5050 iterations)
+Benchmarking segment_columns/numeric_key_scan: Analyzing
+segment_columns/numeric_key_scan
+                        time:   [1.4693 ms 1.4972 ms 1.5262 ms]
+                        thrpt:  [32.761 Melem/s 33.395 Melem/s 34.030 Melem/s]
+Benchmarking segment_columns/keyword_ords_scan
+Benchmarking segment_columns/keyword_ords_scan: Warming up for 3.0000 s
+Benchmarking segment_columns/keyword_ords_scan: Collecting 100 samples in estimated 5.2307 s (1300 iterations)
+Benchmarking segment_columns/keyword_ords_scan: Analyzing
+segment_columns/keyword_ords_scan
+                        time:   [4.4099 ms 4.4679 ms 4.5248 ms]
+                        thrpt:  [11.050 Melem/s 11.191 Melem/s 11.338 Melem/s]
+Benchmarking segment_columns/numeric_key_cursor
+Benchmarking segment_columns/numeric_key_cursor: Warming up for 3.0000 s
+Benchmarking segment_columns/numeric_key_cursor: Collecting 100 samples in estimated 5.7455 s (25k iterations)
+Benchmarking segment_columns/numeric_key_cursor: Analyzing
+segment_columns/numeric_key_cursor
+                        time:   [227.07 µs 227.52 µs 228.09 µs]
+                        thrpt:  [219.21 Melem/s 219.76 Melem/s 220.20 Melem/s]
+Found 7 outliers among 100 measurements (7.00%)
+  1 (1.00%) high mild
+  6 (6.00%) high severe
+Benchmarking segment_columns/keyword_ords_cursor
+Benchmarking segment_columns/keyword_ords_cursor: Warming up for 3.0000 s
+Benchmarking segment_columns/keyword_ords_cursor: Collecting 100 samples in estimated 7.8778 s (10k iterations)
+Benchmarking segment_columns/keyword_ords_cursor: Analyzing
+segment_columns/keyword_ords_cursor
+                        time:   [781.10 µs 782.38 µs 783.75 µs]
+                        thrpt:  [63.796 Melem/s 63.908 Melem/s 64.012 Melem/s]
+Found 6 outliers among 100 measurements (6.00%)
+  2 (2.00%) high mild
+  4 (4.00%) high severe
+

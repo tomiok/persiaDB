@@ -1,0 +1,216 @@
+    961769 
+	    5882dd00d005 eq<u64> (inlined)
+	    5882dd00d005 next<u64> (inlined)
+	    5882dd00d005 next<core::slice::iter::IterMut<u64>> (inlined)
+	    5882dd00d005 unpack (inlined)
+	    5882dd00ccf8 checked_sub (inlined)
+	    5882dd00ccf8 get_mut<u64> (inlined)
+	    5882dd00ccf8 get_mut<u64> (inlined)
+	    5882dd00ccf8 get_mut<u64, core::ops::range::RangeFrom<usize>> (inlined)
+	    5882dd00ccf8 decode_into (inlined)
+	    5882dcf98812 {closure#0} (inlined)
+	    5882dcf98812 {closure#0}<(), persia_engine::segment::read::columns::{impl#6}::load::{closure_env#0}> (inlined)
+	    5882dcf880bd as_ref<alloc::sync::ArcInner<alloc::vec::Vec<u8, alloc::alloc::Global>>> (inlined)
+	    5882dcf880bd inner<alloc::vec::Vec<u8, alloc::alloc::Global>, alloc::alloc::Global> (inlined)
+	    5882dcf880bd drop<alloc::vec::Vec<u8, alloc::alloc::Global>, alloc::alloc::Global> (inlined)
+	    5882dcf880bd drop_glue<alloc::sync::Arc<alloc::vec::Vec<u8, alloc::alloc::Global>, alloc::alloc::Global>> (inlined)
+	    5882dcf880bd with_reader<(), persia_engine::segment::read::columns::{impl#3}::with_block::{closure_env#0}<(), persia_engine::segment::read::columns::{impl#6}::load::{closure_env#0}>> (inlined)
+	    5882dcf21b0e branch<(), persia_engine::segment::read::error::ReadError> (inlined)
+	    5882dcf21b0e load (inlined)
+	    5882dcf2187e branch<&[u64], persia_engine::segment::read::error::ReadError> (inlined)
+	    5882dcf2187e get_range_slow (inlined)
+	    5882dcf269dc branch<(), persia_engine::segment::read::error::ReadError> (inlined)
+	    5882dcf269dc ords_into<persia_engine::segment::read::columns::{impl#15}::ords::{closure_env#0}, persia_engine::segment::read::columns::{impl#15}::ords::{closure_env#1}> (inlined)
+	    5882dcf269dc ords (inlined)
+	    5882dcf269dc ords (inlined)
+	    5882dce5721e branch<&[u64], persia_engine::segment::read::error::ReadError> (inlined)
+	    5882dce5721e add<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> (inlined)
+	    5882dced25b5 branch<(), persia_engine::segment::read::error::ReadError> (inlined)
+	    5882dced25b5 view<persia_engine::view::SegmentView, persia_engine::db::search::{impl#2}::collect::{closure#0}::{closure_env#0}> (inlined)
+	    5882dcf2e92d branch<persia_engine::db::search::Searched, persia_engine::search::request::RequestError> (inlined)
+	    5882dcf2e92d {closure#0}<core::iter::adapters::map::Map<core::iter::adapters::copied::Copied<core::slice::iter::Iter<usize>>, persia_engine::db::search::{impl#2}::collect::{closure_env#0}>, core::result::Result<core::convert::Infallibl
+	    5882dcf2e92d {closure#0}<usize, core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>, (), core::ops::control_flow::ControlFlow<core::ops::control_flow::ControlFlow<persia_engine::db::s
+	    5882dcf2e92d {closure#0}<usize, (), core::ops::control_flow::ControlFlow<core::ops::control_flow::ControlFlow<persia_engine::db::search::Searched, ()>, ()>, core::iter::adapters::map::map_try_fold::{closure_env#0}<usize, core::result::
+	    5882dcf2e92d try_fold<core::slice::iter::Iter<usize>, (), core::iter::adapters::copied::copy_try_fold::{closure_env#0}<usize, (), core::ops::control_flow::ControlFlow<core::ops::control_flow::ControlFlow<persia_engine::db::search::Sear
+	    5882dcf2e92d try_fold<core::slice::iter::Iter<usize>, usize, (), core::iter::adapters::map::map_try_fold::{closure_env#0}<usize, core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>, (
+	    5882dce2a1c1 into_try<core::ops::control_flow::ControlFlow<persia_engine::db::search::Searched, ()>> (inlined)
+	    5882dce2a1c1 try_fold<core::iter::adapters::map::Map<core::iter::adapters::copied::Copied<core::slice::iter::Iter<usize>>, persia_engine::db::search::{impl#2}::collect::{closure_env#0}>, core::result::Result<core::convert::Infallible, 
+	    5882dce2a1c1 try_for_each<core::iter::adapters::GenericShunt<core::iter::adapters::map::Map<core::iter::adapters::copied::Copied<core::slice::iter::Iter<usize>>, persia_engine::db::search::{impl#2}::collect::{closure_env#0}>, core::res
+	    5882dce2a1c1 next<core::iter::adapters::map::Map<core::iter::adapters::copied::Copied<core::slice::iter::Iter<usize>>, persia_engine::db::search::{impl#2}::collect::{closure_env#0}>, core::result::Result<core::convert::Infallible, pers
+	    5882dce2a1c1 extend_desugared<persia_engine::db::search::Searched, alloc::alloc::Global, core::iter::adapters::GenericShunt<core::iter::adapters::map::Map<core::iter::adapters::copied::Copied<core::slice::iter::Iter<usize>>, persia_eng
+	    5882dce2a1c1 spec_extend<persia_engine::db::search::Searched, core::iter::adapters::GenericShunt<core::iter::adapters::map::Map<core::iter::adapters::copied::Copied<core::slice::iter::Iter<usize>>, persia_engine::db::search::{impl#2}::
+	    5882dce2a1c1 from_iter<persia_engine::db::search::Searched, core::iter::adapters::GenericShunt<core::iter::adapters::map::Map<core::iter::adapters::copied::Copied<core::slice::iter::Iter<usize>>, persia_engine::db::search::{impl#2}::co
+	    5882dce2a1c1 from_iter<persia_engine::db::search::Searched, core::iter::adapters::GenericShunt<core::iter::adapters::map::Map<core::iter::adapters::copied::Copied<core::slice::iter::Iter<usize>>, persia_engine::db::search::{impl#2}::co
+	    5882dcedd289 try_process<core::iter::adapters::map::Map<core::iter::adapters::copied::Copied<core::slice::iter::Iter<usize>>, persia_engine::db::search::{impl#2}::collect::{closure_env#0}>, persia_engine::db::search::Searched, core::re
+	    5882dce90eb1 run<persia_engine::db::search::Searched, persia_engine::search::request::RequestError, persia_engine::db::search::{impl#2}::collect::{closure_env#0}> (inlined)
+	    5882dcee6b5e collect (inlined)
+	    5882dcee47b0 branch<persia_engine::db::search::Collected, persia_engine::search::request::RequestError> (inlined)
+	    5882dcee47b0 search_for (inlined)
+	    5882dcee4237 branch<persia_engine::db::search::SearchResults, persia_engine::search::request::RequestError> (inlined)
+	    5882dcee4237 run (inlined)
+	    5882dcd7b5a4 map_err<persia_engine::search::request::query::QueryResponse, persia_engine::search::request::query::QueryRequestError, persia::error::Error, fn(persia_engine::search::request::query::QueryRequestError) -> persia::error::E
+	    5882dcd7b5a4 {closure#0} (inlined)
+	    5882dcd7b5a4 read<persia::search::SearchResponse, persia::search::{impl#7}::search_json_with::{closure_env#0}> (inlined)
+	    5882dcd7b5a4 search_json_with (inlined)
+	    5882dcd7b5a4 search_json (inlined)
+	    5882dcd4f5bf branch<persia::search::SearchResponse, persia::error::Error> (inlined)
+	    5882dcd4f5bf search (inlined)
+	    5882dcd43877 timed_passes<adapter_persia::Persia> (inlined)
+	    5882dcd47e40 branch<alloc::collections::btree::map::BTreeMap<alloc::string::String, compare_core::results::Row, alloc::alloc::Global>, anyhow::Error> (inlined)
+	    5882dcd47e40 profile<adapter_persia::Persia> (inlined)
+	    5882dcd61051 dispatch<adapter_persia::Persia> (inlined)
+	    5882dcd61051 main<adapter_persia::Persia> (inlined)
+	    5882dcd7141e __rust_begin_short_backtrace<fn() -> std::process::ExitCode, std::process::ExitCode> (inlined)
+	    5882dcd6d2ac as_i32 (inlined)
+	    5882dcd6d2ac to_i32 (inlined)
+	    5882dcd6d2ac {closure#0}<std::process::ExitCode> (inlined)
+	    5882dd19f559 {closure#0} (inlined)
+	    5882dd19f559 do_call<std::rt::lang_start_internal::{closure_env#0}, isize> (inlined)
+	    5882dd19f559 catch_unwind<isize, std::rt::lang_start_internal::{closure_env#0}> (inlined)
+	    5882dd19f559 catch_unwind<std::rt::lang_start_internal::{closure_env#0}, isize> (inlined)
+	    5882dd19f559 lang_start_internal (inlined)
+	    5882dcd50714 main
+	    7609b182a1ca __libc_start_call_main
+	    7609b182a28b call_init (inlined)
+	    7609b182a28b __libc_start_main_impl (inlined)
+	    5882dcd31d25 _start
+
+    270208 
+	    7609b1988ef1 __memmove_avx_unaligned_erms
+	    5882dd00ccf8 checked_sub (inlined)
+	    5882dd00ccf8 get_mut<u64> (inlined)
+	    5882dd00ccf8 get_mut<u64> (inlined)
+	    5882dd00ccf8 get_mut<u64, core::ops::range::RangeFrom<usize>> (inlined)
+	    5882dd00ccf8 decode_into (inlined)
+	    5882dcf98812 {closure#0} (inlined)
+	    5882dcf98812 {closure#0}<(), persia_engine::segment::read::columns::{impl#6}::load::{closure_env#0}> (inlined)
+	    5882dcf880bd as_ref<alloc::sync::ArcInner<alloc::vec::Vec<u8, alloc::alloc::Global>>> (inlined)
+	    5882dcf880bd inner<alloc::vec::Vec<u8, alloc::alloc::Global>, alloc::alloc::Global> (inlined)
+	    5882dcf880bd drop<alloc::vec::Vec<u8, alloc::alloc::Global>, alloc::alloc::Global> (inlined)
+	    5882dcf880bd drop_glue<alloc::sync::Arc<alloc::vec::Vec<u8, alloc::alloc::Global>, alloc::alloc::Global>> (inlined)
+	    5882dcf880bd with_reader<(), persia_engine::segment::read::columns::{impl#3}::with_block::{closure_env#0}<(), persia_engine::segment::read::columns::{impl#6}::load::{closure_env#0}>> (inlined)
+	    5882dcf21b0e branch<(), persia_engine::segment::read::error::ReadError> (inlined)
+	    5882dcf21b0e load (inlined)
+	    5882dcf2187e branch<&[u64], persia_engine::segment::read::error::ReadError> (inlined)
+	    5882dcf2187e get_range_slow (inlined)
+	    5882dcf269dc branch<(), persia_engine::segment::read::error::ReadError> (inlined)
+	    5882dcf269dc ords_into<persia_engine::segment::read::columns::{impl#15}::ords::{closure_env#0}, persia_engine::segment::read::columns::{impl#15}::ords::{closure_env#1}> (inlined)
+	    5882dcf269dc ords (inlined)
+	    5882dcf269dc ords (inlined)
+	    5882dce5721e branch<&[u64], persia_engine::segment::read::error::ReadError> (inlined)
+	    5882dce5721e add<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> (inlined)
+	    5882dced25b5 branch<(), persia_engine::segment::read::error::ReadError> (inlined)
+	    5882dced25b5 view<persia_engine::view::SegmentView, persia_engine::db::search::{impl#2}::collect::{closure#0}::{closure_env#0}> (inlined)
+	    5882dce9c9cd {closure#0} (inlined)
+	    5882dce9c9cd call<(usize), persia_engine::db::search::{impl#2}::collect::{closure_env#0}> (inlined)
+	    5882dce9c9cd call_mut<(usize), &persia_engine::db::search::{impl#2}::collect::{closure_env#0}> (inlined)
+	    5882dce9c9cd call_once<(usize), &&persia_engine::db::search::{impl#2}::collect::{closure_env#0}> (inlined)
+	    5882dce9c9cd map<usize, core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>, &mut &&persia_engine::db::search::{impl#2}::collect::{closure_env#0}> (inlined)
+	    5882dce9c9cd next<core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>, core::iter::adapters::copied::Copied<core::slice::iter::Iter<usize>>, &&persia_engine::db::search::{impl#2}::col
+	    5882dce9c9cd consume_iter<rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>>, core::result::Result<persia_engine::db::search::Searched,
+	    5882dcf2c590 complete<usize, core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>, rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searche
+	    5882dcf2c590 complete<usize, rayon::iter::map::MapFolder<rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>>, &persia_engine::db::search
+	    5882dcf2c590 helper<rayon::slice::IterProducer<usize>, rayon::iter::copied::CopiedConsumer<rayon::iter::map::MapConsumer<rayon::iter::collect::consumer::CollectConsumer<core::result::Result<persia_engine::db::search::Searched, persia_e
+	    5882dce9d255 {closure#0}<rayon::slice::IterProducer<usize>, rayon::iter::copied::CopiedConsumer<rayon::iter::map::MapConsumer<rayon::iter::collect::consumer::CollectConsumer<core::result::Result<persia_engine::db::search::Searched, per
+	    5882dce9d255 {closure#0}<rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>>, rayon::iter::plumbing::bridge_producer_consumer::helper::{
+	    5882dce9d255 call_once<rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>>, rayon_core::join::join_context::call_a::{closure_env#0}<rayo
+	    5882dce9d255 do_call<core::panic::unwind_safe::AssertUnwindSafe<rayon_core::join::join_context::call_a::{closure_env#0}<rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searched, persia_engi
+	    5882dce9d255 catch_unwind<rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>>, core::panic::unwind_safe::AssertUnwindSafe<rayon_core::jo
+	    5882dce9d255 catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<rayon_core::join::join_context::call_a::{closure_env#0}<rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searched, persia
+	    5882dce9d255 halt_unwinding<rayon_core::join::join_context::call_a::{closure_env#0}<rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>>,
+	    5882dce9d255 {closure#0}<rayon::iter::plumbing::bridge_producer_consumer::helper::{closure_env#0}<rayon::slice::IterProducer<usize>, rayon::iter::copied::CopiedConsumer<rayon::iter::map::MapConsumer<rayon::iter::collect::consumer::Coll
+	    5882dcf2c6da helper<rayon::slice::IterProducer<usize>, rayon::iter::copied::CopiedConsumer<rayon::iter::map::MapConsumer<rayon::iter::collect::consumer::CollectConsumer<core::result::Result<persia_engine::db::search::Searched, persia_e
+	    5882dcead9e9 {closure#1}<rayon::slice::IterProducer<usize>, rayon::iter::copied::CopiedConsumer<rayon::iter::map::MapConsumer<rayon::iter::collect::consumer::CollectConsumer<core::result::Result<persia_engine::db::search::Searched, per
+	    5882dcead9e9 {closure#0}<rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>>, rayon::iter::plumbing::bridge_producer_consumer::helper::{
+	    5882dcead9e9 {closure#0}<rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>>, rayon_core::join::join_context::call_b::{closure_env#0}<ra
+	    5882dcead9e9 call_once<rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>>, rayon_core::job::{impl#9}::call::{closure_env#0}<rayon::iter
+	    5882dcead9e9 do_call<core::panic::unwind_safe::AssertUnwindSafe<rayon_core::job::{impl#9}::call::{closure_env#0}<rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searched, persia_engine::sea
+	    5882dcead9e9 catch_unwind<rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>>, core::panic::unwind_safe::AssertUnwindSafe<rayon_core::jo
+	    5882dcead9e9 catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<rayon_core::job::{impl#9}::call::{closure_env#0}<rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searched, persia_engine
+	    5882dcead9e9 halt_unwinding<rayon_core::job::{impl#9}::call::{closure_env#0}<rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>>, rayon_
+	    5882dcead9e9 call<rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>>, rayon_core::join::join_context::call_b::{closure_env#0}<rayon::it
+	    5882dcead9e9 execute<rayon_core::latch::SpinLatch, rayon_core::join::join_context::call_b::{closure_env#0}<rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searched, persia_engine::search::r
+	    5882dcfe638f atomic_load<usize> (inlined)
+	    5882dcfe638f load (inlined)
+	    5882dcfe638f probe (inlined)
+	    5882dcfe638f wait_until_cold (inlined)
+	    5882dcfe5dbb wait_until<rayon_core::latch::OnceLatch> (inlined)
+	    5882dcfe5dbb wait_until_out_of_work (inlined)
+	    5882dcfe5dbb main_loop (inlined)
+	    5882dcfe5dbb run (inlined)
+	    5882dcfe7589 __rust_begin_short_backtrace<rayon_core::registry::{impl#2}::spawn::{closure_env#0}, ()> (inlined)
+	    5882dcfe8d8f {closure#1}<rayon_core::registry::{impl#2}::spawn::{closure_env#0}, ()> (inlined)
+	    5882dcfe8d8f call_once<std::thread::lifecycle::spawn_unchecked::{closure_env#1}<rayon_core::registry::{impl#2}::spawn::{closure_env#0}, ()>, ()> (inlined)
+	    5882dd1a8ec9 size_of_val_raw<(dyn core::ops::function::FnOnce<(), Output=()> + core::marker::Send)> (inlined)
+	    5882dd1a8ec9 for_value_raw<(dyn core::ops::function::FnOnce<(), Output=()> + core::marker::Send)> (inlined)
+	    5882dd1a8ec9 drop<(dyn core::ops::function::FnOnce<(), Output=()> + core::marker::Send), alloc::alloc::Global> (inlined)
+	    5882dd1a8ec9 call_once<(), (dyn core::ops::function::FnOnce<(), Output=()> + core::marker::Send), alloc::alloc::Global> (inlined)
+	    5882dd1a8ec9 thread_start (inlined)
+	    7609b189cb64 start_thread
+	    7609b1929e8c __clone3 (inlined)
+
+    324900 
+	    5882dd00d02e unpack (inlined)
+	    5882dd00ccf8 checked_sub (inlined)
+	    5882dd00ccf8 get_mut<u64> (inlined)
+	    5882dd00ccf8 get_mut<u64> (inlined)
+	    5882dd00ccf8 get_mut<u64, core::ops::range::RangeFrom<usize>> (inlined)
+	    5882dd00ccf8 decode_into (inlined)
+	    5882dcf98812 {closure#0} (inlined)
+	    5882dcf98812 {closure#0}<(), persia_engine::segment::read::columns::{impl#6}::load::{closure_env#0}> (inlined)
+	    5882dcf880bd as_ref<alloc::sync::ArcInner<alloc::vec::Vec<u8, alloc::alloc::Global>>> (inlined)
+	    5882dcf880bd inner<alloc::vec::Vec<u8, alloc::alloc::Global>, alloc::alloc::Global> (inlined)
+	    5882dcf880bd drop<alloc::vec::Vec<u8, alloc::alloc::Global>, alloc::alloc::Global> (inlined)
+	    5882dcf880bd drop_glue<alloc::sync::Arc<alloc::vec::Vec<u8, alloc::alloc::Global>, alloc::alloc::Global>> (inlined)
+	    5882dcf880bd with_reader<(), persia_engine::segment::read::columns::{impl#3}::with_block::{closure_env#0}<(), persia_engine::segment::read::columns::{impl#6}::load::{closure_env#0}>> (inlined)
+	    5882dcf21b0e branch<(), persia_engine::segment::read::error::ReadError> (inlined)
+	    5882dcf21b0e load (inlined)
+	    5882dcf21bc1 branch<&[u64], persia_engine::segment::read::error::ReadError> (inlined)
+	    5882dcf21bc1 get_slow (inlined)
+	    5882dcf2686d branch<u64, persia_engine::segment::read::error::ReadError> (inlined)
+	    5882dcf2686d ords_into<persia_engine::segment::read::columns::{impl#15}::ords::{closure_env#0}, persia_engine::segment::read::columns::{impl#15}::ords::{closure_env#1}> (inlined)
+	    5882dcf2686d ords (inlined)
+	    5882dcf2686d ords (inlined)
+	    5882dce5721e branch<&[u64], persia_engine::segment::read::error::ReadError> (inlined)
+	    5882dce5721e add<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> (inlined)
+	    5882dced25b5 branch<(), persia_engine::segment::read::error::ReadError> (inlined)
+	    5882dced25b5 view<persia_engine::view::SegmentView, persia_engine::db::search::{impl#2}::collect::{closure#0}::{closure_env#0}> (inlined)
+	    5882dce9c9cd {closure#0} (inlined)
+	    5882dce9c9cd call<(usize), persia_engine::db::search::{impl#2}::collect::{closure_env#0}> (inlined)
+	    5882dce9c9cd call_mut<(usize), &persia_engine::db::search::{impl#2}::collect::{closure_env#0}> (inlined)
+	    5882dce9c9cd call_once<(usize), &&persia_engine::db::search::{impl#2}::collect::{closure_env#0}> (inlined)
+	    5882dce9c9cd map<usize, core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>, &mut &&persia_engine::db::search::{impl#2}::collect::{closure_env#0}> (inlined)
+	    5882dce9c9cd next<core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>, core::iter::adapters::copied::Copied<core::slice::iter::Iter<usize>>, &&persia_engine::db::search::{impl#2}::col
+	    5882dce9c9cd consume_iter<rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>>, core::result::Result<persia_engine::db::search::Searched,
+	    5882dcf2c590 complete<usize, core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>, rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searche
+	    5882dcf2c590 complete<usize, rayon::iter::map::MapFolder<rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>>, &persia_engine::db::search
+	    5882dcf2c590 helper<rayon::slice::IterProducer<usize>, rayon::iter::copied::CopiedConsumer<rayon::iter::map::MapConsumer<rayon::iter::collect::consumer::CollectConsumer<core::result::Result<persia_engine::db::search::Searched, persia_e
+	    5882dcead9e9 {closure#1}<rayon::slice::IterProducer<usize>, rayon::iter::copied::CopiedConsumer<rayon::iter::map::MapConsumer<rayon::iter::collect::consumer::CollectConsumer<core::result::Result<persia_engine::db::search::Searched, per
+	    5882dcead9e9 {closure#0}<rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>>, rayon::iter::plumbing::bridge_producer_consumer::helper::{
+	    5882dcead9e9 {closure#0}<rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>>, rayon_core::join::join_context::call_b::{closure_env#0}<ra
+	    5882dcead9e9 call_once<rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>>, rayon_core::job::{impl#9}::call::{closure_env#0}<rayon::iter
+	    5882dcead9e9 do_call<core::panic::unwind_safe::AssertUnwindSafe<rayon_core::job::{impl#9}::call::{closure_env#0}<rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searched, persia_engine::sea
+	    5882dcead9e9 catch_unwind<rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>>, core::panic::unwind_safe::AssertUnwindSafe<rayon_core::jo
+	    5882dcead9e9 catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<rayon_core::job::{impl#9}::call::{closure_env#0}<rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searched, persia_engine
+	    5882dcead9e9 halt_unwinding<rayon_core::job::{impl#9}::call::{closure_env#0}<rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>>, rayon_
+	    5882dcead9e9 call<rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>>, rayon_core::join::join_context::call_b::{closure_env#0}<rayon::it
+	    5882dcead9e9 execute<rayon_core::latch::SpinLatch, rayon_core::join::join_context::call_b::{closure_env#0}<rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searched, persia_engine::search::r
+	    5882dcfe638f atomic_load<usize> (inlined)
+	    5882dcfe638f load (inlined)
+	    5882dcfe638f probe (inlined)
+	    5882dcfe638f wait_until_cold (inlined)
+	    5882dcfe5dbb wait_until<rayon_core::latch::OnceLatch> (inlined)
+	    5882dcfe5dbb wait_until_out_of_work (inlined)
+	    5882dcfe5dbb main_loop (inlined)
+	    5882dcfe5dbb run (inlined)
+	    5882dcfe7589 __rust_begin_short_backtrace<rayon_core::registry::{impl#2}::spawn::{closure_env#0}, ()> (inlined)
+	    5882dcfe8d8f {closure#1}<rayon_core::registry::{impl#2}::spawn::{closure_env#0}, ()> (inlined)
+	    5882dcfe8d8f call_once<std::thread::lifecycle::spawn_unchecked::{closure_env#1}<rayon_core::registry::{impl#2}::spawn::{closure_env#0}, ()>, ()> (inlined)
+	    5882dd1a8ec9 size_of_val_raw<(dyn core::ops::function::FnOnce<(), Output=()> + core::marker::Send)> (inlined)
+	    5882dd1a8ec9 for_value_raw<(dyn core::ops::function::FnOnce<(), Output=()> + core::marker::Send)> (inlined)
+	    5882dd1a8ec9 drop<(dyn core::ops::function::FnOnce<(), Output=()> + core::marker::Send), alloc::alloc::Global> (inlined)
+	    5882dd1a8ec9 call_once<(), (dyn core::ops::function::FnOnce<(), Output=()> + core::marker::Send), alloc::alloc::Global> (inlined)
+	    5882dd1a8ec9 thread_start (inlined)
+	    7609b189cb64 start_thread
+	    7609b1929e8c __clone3 (inlined)
+

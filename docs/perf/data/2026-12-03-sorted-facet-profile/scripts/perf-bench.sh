@@ -1,0 +1,7 @@
+#!/bin/sh
+# 15.2.14 (run inline in the session, this file holds the same commands): perf record of the 13-segment `facets/fill`
+# and of `segment_columns/keyword_ords_cursor`, twice, alternating, each reported over its last 7.5 s (the profiled
+# iterations, not the fixture's build) and grouped by classify14.awk.
+T=/tmp/persia-wave8/t39; O=$T/out/p14/perf; cd $T
+for r in 1 2; do for x in "search-13seg:search_relaxed/facets/fill\$" "segment:segment_columns/keyword_ords_cursor"; do n=${x%%:*}; f=${x#*:}; name=bench-$n-r$r; $T/machine-state.sh "before perf $name" >/dev/null; CRITERION_HOME=$T/criterion-14-perf perf record -q -e cycles:u -F 4000 -o $O/$name.data -- $T/bin/bench-$n-head --bench "$f" --profile-time 8 > $O/$name.log 2>&1; s=$?; $T/machine-state.sh "after perf $name exit $s" >/dev/null; echo "$name exit $s"; perf report -i $O/$name.data --no-children --sort sym -g none --stdio --percent-limit 0.2 2>/dev/null | grep -v '^$' > $O/$name.self.txt; awk -f $T/classify14.awk $O/$name.self.txt > $O/$name.classified.txt; done; done
+for name in bench-search-13seg-r1 bench-search-13seg-r2 bench-segment-r1 bench-segment-r2; do e=$(perf script -i $O/$name.data -F time 2>/dev/null | tail -1 | tr -d ' :'); s=$(echo "$e - 7.5" | bc); perf report -i $O/$name.data --time $s,$e --no-children --sort sym -g none --stdio --percent-limit 0.2 2>/dev/null | grep -v '^$' > $O/$name.window.self.txt; echo "$s,$e" > $O/$name.window; awk -f $T/classify14.awk $O/$name.window.self.txt > $O/$name.window.classified.txt; done

@@ -1,0 +1,8 @@
+bench,base-1,head-1,base-2,head-2
+search_relaxed/facets/fill,11490.417,11938.052,11248.801,12040.289
+search_relaxed/l1,774.836,791.939,762.055,793.726
+search_relaxed/l3/tiers,73.135,73.861,73.352,72.717
+search_relaxed/l4/tiers,359.227,349.481,350.431,349.411
+search_top10/and,363.063,363.452,360.997,363.237
+search_top10/and_proximity,447.888,448.511,446.918,449.258
+search_top10/or50,20914.144,21357.180,21323.887,21153.065

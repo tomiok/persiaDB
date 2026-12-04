@@ -1,0 +1,60 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.05s
+     Running unittests src/lib.rs (target/debug/deps/persia_engine-09f92f46bba805e4)
+
+running 14 tests
+test segment::read::cache::tests::a_capacity_of_zero_keeps_nothing ... ok
+test segment::read::cache::tests::a_decode_error_is_not_cached ... ok
+test segment::read::cache::tests::a_capacity_of_zero_reads_without_the_lock ... ok
+test segment::read::cache::tests::evicts_the_least_recently_used_within_capacity ... ok
+test segment::read::cache::tests::does_not_keep_a_block_larger_than_capacity ... ok
+test segment::read::cache::tests::a_replaced_entry_gives_its_bytes_back ... FAILED
+test segment::read::cache::tests::hits_after_a_miss ... ok
+test segment::read::cache::tests::keeps_segments_apart_and_evicts_one ... ok
+test segment::read::cache::tests::the_largest_capacity_never_evicts ... ok
+test segment::read::cache::tests::two_readers_missing_one_block_keep_one_copy ... ok
+test segment::read::cache::tests::order_stays_bounded_under_repeated_hits ... ok
+test segment::read::cache::tests::matches_a_least_recently_used_model ... FAILED
+test segment::read::cache::tests::the_key_hash_spreads_consecutive_blocks ... ok
+test segment::read::cache::tests::a_lookup_does_bounded_work_however_many_entries_are_cached ... ok
+
+failures:
+
+---- segment::read::cache::tests::a_replaced_entry_gives_its_bytes_back stdout ----
+
+thread 'segment::read::cache::tests::a_replaced_entry_gives_its_bytes_back' (2021974) panicked at crates/persia-engine/src/segment/read/cache.rs:621:9:
+assertion `left == right` failed
+  left: (1, 160)
+ right: (1, 60)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- segment::read::cache::tests::matches_a_least_recently_used_model stdout ----
+
+thread 'segment::read::cache::tests::matches_a_least_recently_used_model' (2021979) panicked at crates/persia-engine/src/segment/read/cache.rs:871:9:
+Test failed: assertion failed: `(left == right)` 
+  left: `1`,
+ right: `0` at crates/persia-engine/src/segment/read/cache.rs:900.
+minimal failing input: capacity = 47, ops = [
+    Dictionary {
+        segment: 1,
+        wide: true,
+        cost: 1,
+    },
+    Dictionary {
+        segment: 1,
+        wide: false,
+        cost: 0,
+    },
+]
+	successes: 0
+	local rejects: 0
+	global rejects: 0
+
+
+
+failures:
+    segment::read::cache::tests::a_replaced_entry_gives_its_bytes_back
+    segment::read::cache::tests::matches_a_least_recently_used_model
+
+test result: FAILED. 12 passed; 2 failed; 0 ignored; 0 measured; 470 filtered out; finished in 0.71s
+
+error: test failed, to rerun pass `-p persia-engine --lib`

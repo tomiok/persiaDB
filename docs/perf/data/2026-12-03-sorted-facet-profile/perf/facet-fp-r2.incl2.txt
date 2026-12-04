@@ -1,0 +1,12 @@
+total 88929636365
+  56.56%  ords_into
+  39.76%  ForBlock::decode_into
+  32.75%  ForBlock::unpack
+  26.90%  get_slow (column or norms buffer)
+  22.63%  collect_where (facet walk)
+   7.00%  ForColumn::with_block
+   5.41%  keywords (view dictionary)
+   4.78%  State::touch
+   3.87%  roaring:: (any frame)
+   2.48%  scoring (WordMatcher::score, bounded_norm, load_freqs)
+   1.89%  Mutex::lock_contended

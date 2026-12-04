@@ -1,0 +1,134 @@
+  0.42   0.32 |   0.00   0.00 |  -0.37  <persia_engine::segment::read::cache::BlockCache>::get_item persia_engine::segment::read::error::ReadError, <p 
+  7.45   8.20 |   7.60   7.36 |  -0.34  <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view: 
+  0.22   0.27 |   0.00   0.00 |  -0.24  <hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, persia_engine::segment::read::cache::Entry, 
+  1.32   1.26 |   1.06   1.09 |  -0.21  persia_engine::search::collect_where persia_engine::search::Matcher>, <persia_engine::db::search::Search>::vie 
+  0.17   0.17 |   0.00   0.00 |  -0.17  <alloc::collections::vec_deque::VecDeque<(persia_engine::segment::read::cache::Key, u64)>>::retain 
+  0.17   0.12 |   0.00   0.00 |  -0.15  <alloc::collections::btree::map::BTreeMap<persia_engine::schema::FieldId, persia_engine::document::Value> as c 
+  0.12   0.13 |   0.00   0.00 |  -0.12  <std::sys::sync::mutex::futex::Mutex>::lock_contended 
+  0.12   0.10 |   0.00   0.00 |  -0.11  persia_engine::segment::pairs::bounding_pairs 
+  0.94   0.92 |   0.87   0.78 |  -0.11  <persia_format::reader::Reader>::read_packed_block 
+  3.79   3.88 |   3.68   3.77 |  -0.11  persia_format::postings::advance_to 
+  2.50   2.71 |   2.58   2.43 |  -0.10  <persia_engine::search::boolean::Disjunction<alloc::boxed::Box<dyn persia_engine::search::Matcher>> as persia_ 
+  0.95   0.90 |   0.88   0.82 |  -0.08  alloc::fmt::format::format_inner 
+  1.24   1.22 |   1.17   1.14 |  -0.08  <core::iter::adapters::map::Map<core::slice::iter::Iter<persia_engine::score::FieldParams>, <persia_engine::sc 
+  0.12   0.12 |   0.00   0.10 |  -0.07  <alloc::vec::Vec<core::option::Option<persia_engine::segment::builder::inverted::Mark>> as alloc::vec::spec_fr 
+  0.65   0.64 |   0.59   0.57 |  -0.07  _int_realloc 
+  0.00   0.12 |   0.00   0.00 |  -0.06  <persia_engine::stats::SegmentStatistics>::cached 
+  0.11   0.12 |   0.00   0.12 |  -0.06  persia_format::postings::block_len 
+  0.40   0.42 |   0.37   0.33 |  -0.06  core::str::converts::from_utf8 
+  0.61   0.65 |   0.59   0.56 |  -0.06  __rustc::__rust_realloc 
+  0.10   0.00 |   0.00   0.00 |  -0.05  crc32c::hw_x86_64::crc_u64_append 
+  0.10   0.00 |   0.00   0.00 |  -0.05  <persia_engine::segment::write::SegmentWriter>::finish 
+  0.31   0.34 |   0.29   0.26 |  -0.05  crc32c::hw_x86_64::crc32c 
+  0.95   0.94 |   0.88   0.90 |  -0.05  <persia_engine::document::cbor::Encoder>::head 
+  0.12   0.11 |   0.00   0.14 |  -0.04  persia_engine::search::plan::word_matcher 
+  0.24   0.24 |   0.20   0.20 |  -0.04  <persia_engine::segment::read::postings::Postings>::shallow_advance 
+  0.24   0.25 |   0.26   0.15 |  -0.04  <alloc::collections::btree::map::IntoIter<persia_engine::schema::FieldId, persia_engine::document::Value>>::dy 
+  0.56   0.55 |   0.53   0.51 |  -0.04  persia_engine::document::codec::decode 
+  0.70   0.61 |   0.63   0.59 |  -0.04  __rustc::__rust_alloc 
+  1.02   0.97 |   0.97   0.95 |  -0.04  persia_format::hash::xxh3_64 
+  0.13   0.16 |   0.13   0.11 |  -0.03  <persia_engine::segment::read::postings::Postings>::check_entry 
+  0.25   0.23 |   0.24   0.17 |  -0.03  unlink_chunk.isra.0 
+  0.25   0.28 |   0.23   0.24 |  -0.03  <persia_engine::segment::builder::SegmentBuilder>::add 
+  0.91   0.91 |   0.90   0.87 |  -0.03  core::slice::sort::shared::smallsort::small_sort_network <[persia_engine::segment::pairs::BlockPair]>::sort_un 
+  0.96   1.17 |   1.20   0.87 |  -0.03  <persia_engine::search::boolean::Conjunction<alloc::boxed::Box<dyn persia_engine::search::Matcher>> as persia_ 
+  0.97   0.88 |   0.89   0.89 |  -0.03  cfree@GLIBC_2.2.5 
+  1.69   1.55 |   1.53   1.66 |  -0.03  <persia_analysis::token_stream::TokenStream>::rewrite as persia_analysis::token::TokenFilter>::apply::{closure 
+  0.16   0.15 |   0.12   0.14 |  -0.02  <persia_engine::view::SegmentView as persia_engine::view::SearchView>::postings_known 
+  0.16   0.19 |   0.14   0.17 |  -0.02  <persia_engine::document::Document>::with 
+  0.19   0.18 |   0.15   0.19 |  -0.02  <persia_format::reader::Reader>::read_postings_tail 
+  0.29   0.22 |   0.23   0.23 |  -0.02  malloc_consolidate 
+  0.90   0.80 |   0.86   0.80 |  -0.02  __memmove_avx_unaligned 
+  1.12   1.29 |   1.20   1.17 |  -0.02  <persia_engine::search::boolean::Conjunction<alloc::boxed::Box<dyn persia_engine::search::Matcher>>>::align 
+  1.89   1.80 |   1.84   1.80 |  -0.02  <persia_analysis::lowercase::LowercaseFilter as persia_analysis::token::TokenFilter>::apply 
+  0.14   0.12 |   0.11   0.13 |  -0.01  <persia_engine::wal::writer::WalWriter<persia_storage::container::Container<persia_storage::container::sim::Si 
+  0.15   0.14 |   0.14   0.13 |  -0.01  <persia_engine::segment::read::stream::Cursor>::reader 
+  0.17   0.19 |   0.14   0.20 |  -0.01  <alloc::collections::btree::node::Handle<alloc::collections::btree::node::NodeRef<alloc::collections::btree::n 
+  0.17   0.20 |   0.20   0.15 |  -0.01  <persia_engine::db::views::CollectionViews>::collect 
+  0.18   0.17 |   0.17   0.16 |  -0.01  <fst::raw::StreamWithState>::next_with <fst::raw::Stream as fst::stream::Streamer>::next::{closure#0}> 
+  0.25   0.25 |   0.22   0.27 |  -0.01  <persia_engine::segment::read::postings::Postings>::load_entries 
+  0.28   0.29 |   0.29   0.25 |  -0.01  <fst::raw::node::Node>::new 
+  0.31   0.30 |   0.29   0.31 |  -0.01  <persia_analysis::standard::StandardTokenizer as persia_analysis::token::Tokenizer>::tokenize 
+  0.34   0.38 |   0.33   0.38 |  -0.01  <alloc::raw_vec::RawVecInner>::finish_grow 
+  0.49   0.47 |   0.46   0.48 |  -0.01  <persia_engine::document::cbor::Decoder>::next 
+  0.56   0.53 |   0.52   0.56 |  -0.01  <persia_format::reader::Reader>::read_postings_block 
+  0.73   0.81 |   0.71   0.81 |  -0.01  <alloc::string::String as core::fmt::Write>::write_str 
+  0.82   0.86 |   0.86   0.80 |  -0.01  ZSTD_encodeSequences_bmi2 
+  0.94   1.02 |   0.94   1.00 |  -0.01  <alloc::vec::Vec<alloc::string::String> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<alloc::string 
+  1.16   1.35 |   1.27   1.23 |  -0.01  <persia_engine::segment::builder::inverted::Inverted>::add_doc 
+  2.60   2.51 |   2.52   2.58 |  -0.01  persia_analysis::token::push_spans 
+  0.12   0.00 |   0.11   0.00 |  -0.00  <persia_engine::search::sort::Sort>::compare 
+  0.14   0.18 |   0.16   0.16 |  +0.00  <persia_engine::search::boolean::Conjunction<alloc::boxed::Box<dyn persia_engine::search::Matcher>>>::align_ab 
+  0.15   0.13 |   0.16   0.11 |  -0.00  <persia_engine::segment::arena::Arena>::get 
+  0.16   0.13 |   0.17   0.12 |  +0.00  <persia_engine::segment::read::postings::Postings>::load_block 
+  0.17   0.15 |   0.16   0.16 |  +0.00  FSE_buildCTable_wksp 
+  0.23   0.24 |   0.27   0.20 |  +0.00  <persia_format::writer::Writer>::write_for_block 
+  0.24   0.28 |   0.26   0.26 |  +0.00  <fst::raw::FstRef>::get 
+  0.24   0.28 |   0.27   0.25 |  +0.00  <core::fmt::Formatter>::pad_integral::write_prefix 
+  0.25   0.22 |   0.19   0.29 |  +0.00  <fst::raw::node::Node>::find_input 
+  0.25   0.27 |   0.22   0.30 |  +0.00  persia_engine::search::bounded_norm 
+  0.53   0.54 |   0.55   0.52 |  +0.00  <persia_engine::search::top_k::TopK>::push 
+  0.11   0.15 |   0.12   0.16 |  +0.01  <persia_engine::db::Database<persia_storage::container::sim::SimFile>>::put 
+  0.13   0.13 |   0.13   0.14 |  +0.01  HUF_buildCTable_wksp 
+  0.14   0.19 |   0.20   0.15 |  +0.01  __rustc::__rust_no_alloc_shim_is_unstable_v2 
+  0.17   0.17 |   0.20   0.16 |  +0.01  <alloc::collections::btree::map::BTreeMap<persia_engine::schema::FieldId, persia_engine::document::Value>>::in 
+  0.18   0.16 |   0.21   0.15 |  +0.01  _int_free_merge_chunk 
+  0.20   0.25 |   0.23   0.24 |  +0.01  ZSTD_seqToCodes 
+  0.23   0.16 |   0.17   0.23 |  +0.01  __memset_avx2_unaligned_erms 
+  0.27   0.24 |   0.25   0.27 |  +0.01  <persia_format::writer::Writer>::write_packed_block 
+  0.35   0.36 |   0.43   0.30 |  +0.01  <persia_engine::memtable::FieldIndex>::link 
+  0.35   0.48 |   0.40   0.44 |  +0.01  persia_engine::segment::builder::index_text 1]> 
+  0.38   0.43 |   0.43   0.41 |  +0.01  persia_engine::document::validate::validate 
+  0.45   0.50 |   0.46   0.51 |  +0.01  <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle 
+  0.00   0.10 |   0.15   0.00 |  +0.02  0xffffffff82f77dd2 
+  0.11   0.16 |   0.16   0.14 |  +0.02  <persia_engine::segment::read::postings::Postings>::extent 
+  0.17   0.13 |   0.14   0.20 |  +0.02  HIST_count_parallel_wksp 
+  0.23   0.18 |   0.27   0.18 |  +0.02  search::collection_with 
+  0.30   0.25 |   0.28   0.30 |  +0.02  <persia_engine::segment::builder::inverted::Inverted>::by_term 
+  0.31   0.34 |   0.34   0.34 |  +0.02  <persia_engine::segment::read::Segment>::stream 
+  0.39   0.39 |   0.41   0.42 |  +0.02  <core::fmt::Formatter>::pad_integral 
+  0.52   0.48 |   0.52   0.51 |  +0.02  <persia_engine::segment::write::terms::Encoder>::list 
+  0.60   0.59 |   0.64   0.59 |  +0.02  <persia_engine::segment::read::postings::Postings>::load_freqs 
+  0.60   0.63 |   0.61   0.66 |  +0.02  <persia_analysis::token_stream::TokenStream>::clear 
+  0.68   0.79 |   0.72   0.79 |  +0.02  <alloc::collections::binary_heap::BinaryHeap<persia_engine::search::top_k::Worst>>::sift_down_range 
+  0.91   0.83 |   0.89   0.89 |  +0.02  core::slice::sort::shared::smallsort::insertion_sort_shift_left u32), <(u32, u32) as core::cmp::PartialOrd>::l 
+  1.41   1.37 |   1.35   1.46 |  +0.02  persia_engine::document::codec::write 
+  1.85   2.11 |   2.02   1.97 |  +0.02  _int_malloc 
+  1.89   1.98 |   1.93   1.98 |  +0.02  __memcmp_avx2_movbe 
+  0.16   0.13 |   0.20   0.15 |  +0.03  <persia_engine::segment::read::Segment>::terms 
+  0.16   0.19 |   0.21   0.19 |  +0.03  <persia_analysis::token_stream::TokenStream>::size_in_bytes 
+  0.41   0.41 |   0.42   0.47 |  +0.03  core::ptr::drop_glue 
+  2.28   2.18 |   2.23   2.29 |  +0.03  ZSTD_compressBlock_doubleFast 
+  0.17   0.18 |   0.21   0.22 |  +0.04  persia_engine::segment::read::postings::read_run_into 
+  0.26   0.25 |   0.30   0.28 |  +0.04  <persia_engine::segment::read::cache::State>::touch 
+  0.26   0.29 |   0.30   0.33 |  +0.04  <persia_engine::memtable::Memtable>::stage_put 
+  0.27   0.29 |   0.30   0.33 |  +0.04  crc32c::hw_x86_64::crc_u64_parallel3 
+  0.62   0.59 |   0.62   0.67 |  +0.04  <persia_engine::search::boolean::Conjunction<alloc::boxed::Box<dyn persia_engine::search::Matcher>>>::walk 
+  0.77   0.76 |   0.77   0.83 |  +0.04  <persia_engine::search::word::Pass>::score_runs 
+  0.80   0.75 |   0.82   0.81 |  +0.04  <persia_analysis::token_stream::TokenStream>::retain_mut 
+  5.26   5.07 |   4.80   5.61 |  +0.04  __memmove_avx_unaligned_erms 
+  0.11   0.00 |   0.10   0.11 |  +0.05  <fst::raw::registry::Registry>::new 
+  0.11   0.00 |   0.11   0.10 |  +0.05  <persia_format::reader::Reader>::read_varint_u32 
+  0.16   0.12 |   0.21   0.17 |  +0.05  <persia_engine::memtable::Memtable>::put_logged <persia_engine::db::Database<persia_storage::container::sim::S 
+  0.24   0.23 |   0.25   0.31 |  +0.05  <persia_analysis::analyzer::Analyzer>::analyze 
+  0.45   0.41 |   0.50   0.46 |  +0.05  alloc::str::join_generic_copy u8, alloc::string::String> 
+  0.00   0.00 |   0.00   0.11 |  +0.06  <hashbrown::raw::RawTable<(persia_engine::segment::read::cache::Key, usize)>>::find persia_engine::segment::re 
+  0.00   0.00 |   0.12   0.00 |  +0.06  <alloc::vec::into_iter::IntoIter<persia_engine::db::search::Ranked> as core::ops::drop::Drop>::drop 
+  0.65   0.66 |   0.70   0.74 |  +0.06  <persia_engine::memtable::Inner>::link 
+  0.72   0.74 |   0.84   0.75 |  +0.06  <persia_analysis::token_stream::TokenStream>::retain as persia_analysis::token::TokenFilter>::apply::{closure# 
+  1.44   1.49 |   1.53   1.52 |  +0.06  realloc 
+  1.52   1.26 |   1.35   1.55 |  +0.06  core::slice::sort::shared::smallsort::small_sort_network u32), <(u32, u32) as core::cmp::PartialOrd>::lt> 
+  0.36   0.41 |   0.42   0.49 |  +0.07  core::slice::sort::unstable::quicksort::quicksort <[persia_engine::segment::pairs::BlockPair]>::sort_unstable_ 
+  0.86   0.82 |   0.92   0.89 |  +0.07  core::fmt::write 
+  1.02   0.84 |   1.04   0.95 |  +0.07  <usize as core::fmt::Display>::fmt 
+  0.11   0.00 |   0.13   0.13 |  +0.08  <roaring::bitmap::RoaringBitmap>::insert 
+  1.43   1.37 |   1.47   1.50 |  +0.08  unicode_segmentation::word::ascii_word_ok 
+  0.71   0.57 |   0.73   0.74 |  +0.10  persia_engine::segment::write::terms::write_terms 
+  2.80   2.74 |   2.92   2.81 |  +0.10  <persia_engine::segment::arena::Arena>::intern 
+  0.00   0.00 |   0.11   0.11 |  +0.11  core::slice::sort::unstable::ipnsort u32), <(u32, u32) as core::cmp::PartialOrd>::lt> 
+  1.31   1.33 |   1.45   1.41 |  +0.11  malloc 
+  1.74   1.58 |   1.74   1.85 |  +0.13  _int_free 
+  0.21   0.16 |   0.34   0.31 |  +0.14  <persia_engine::memtable::Memtable>::size_in_bytes 
+  1.56   1.45 |   1.75   1.58 |  +0.16  <persia_analysis::token_stream::TokenStream>::push 
+  0.00   0.00 |   0.21   0.21 |  +0.21  <persia_engine::segment::read::stream::Stream>::block 
+  4.04   4.19 |   4.43   4.56 |  +0.38  <persia_engine::segment::read::postings::Postings>::advance 

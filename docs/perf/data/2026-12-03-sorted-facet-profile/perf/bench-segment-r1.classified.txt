@@ -1,0 +1,6 @@
+ 51.33%  column block read (frame, buffers)   (4 symbols)
+ 15.20%  column FOR decode                    (3 symbols)
+ 14.89%  other                                (27 symbols)
+ 10.82%  alloc + copy                         (8 symbols)
+  0.54%  block cache + lock                   (2 symbols)
+  0.36%  sort / top-k heap                    (1 symbols)

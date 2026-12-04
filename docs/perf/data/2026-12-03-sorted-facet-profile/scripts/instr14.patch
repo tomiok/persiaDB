@@ -1,0 +1,70 @@
+diff --git a/crates/persia-engine/src/segment/read/cache.rs b/crates/persia-engine/src/segment/read/cache.rs
+index d6ebbb8..1525699 100644
+--- a/crates/persia-engine/src/segment/read/cache.rs
++++ b/crates/persia-engine/src/segment/read/cache.rs
+@@ -913,3 +913,9 @@ mod tests {
+         });
+     }
+ }
++
++impl Drop for BlockCache {
++    fn drop(&mut self) {
++        super::columns::t14::dump();
++    }
++}
+diff --git a/crates/persia-engine/src/segment/read/columns.rs b/crates/persia-engine/src/segment/read/columns.rs
+index cc6697f..033abf0 100644
+--- a/crates/persia-engine/src/segment/read/columns.rs
++++ b/crates/persia-engine/src/segment/read/columns.rs
+@@ -353,6 +353,7 @@ impl<'s> ForColumn<'s> {
+         b: u64,
+         f: impl FnOnce(&ForBlock<'_>, u64) -> Result<T, ReadError>,
+     ) -> Result<T, ReadError> {
++        t14::bump(0);
+         let range = self.block_range(b)?;
+         let expected = self
+             .count
+@@ -494,6 +495,7 @@ impl ForBuf {
+     /// Block `b`'s values.
+     fn load(&mut self, column: &ForColumn<'_>, b: u64) -> Result<&[u64], ReadError> {
+         if self.block != Some(b) {
++            t14::bump(1);
+             self.block = None;
+             let values = &mut self.values;
+             values.clear();
+@@ -509,6 +511,7 @@ impl ForBuf {
+     /// As [`ForColumn::get`].
+     #[inline]
+     fn get(&mut self, column: &ForColumn<'_>, i: u64) -> Result<u64, ReadError> {
++        t14::bump(2);
+         // The hot path of a scan: the value is in the block already decoded.
+         if self.block == Some(i / PER_BLOCK)
+             && let Some(&v) = usize::try_from(i % PER_BLOCK)
+@@ -541,6 +544,7 @@ impl ForBuf {
+         range: Range<u64>,
+         out: &mut Vec<u64>,
+     ) -> Result<(), ReadError> {
++        t14::bump(3);
+         // The hot path of a scan: the range is in the block already decoded.
+         let b = range.start / PER_BLOCK;
+         if self.block == Some(b)
+@@ -1789,3 +1793,19 @@ mod tests {
+         assert!(stopped.is_err());
+     }
+ }
++
++/// ROADMAP 15.2.14 measurement hooks (scratch build only): with_block calls, ForBuf decodes, ForBuf gets, get_ranges.
++pub(super) mod t14 {
++    use std::sync::atomic::{AtomicU64, Ordering};
++    static N: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
++    pub(crate) fn bump(i: usize) {
++        N[i].fetch_add(1, Ordering::Relaxed);
++    }
++    pub(crate) fn dump() {
++        use std::io::Write;
++        let Some(path) = std::env::var_os("PERSIA_T14_LOG") else { return };
++        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
++        let v: Vec<u64> = N.iter().map(|a| a.load(Ordering::Relaxed)).collect();
++        writeln!(f, "with_block,{},decodes,{},gets,{},get_ranges,{}", v[0], v[1], v[2], v[3]).unwrap();
++    }
++}

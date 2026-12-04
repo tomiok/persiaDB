@@ -1,0 +1,8 @@
+build start 2026-12-03T20:34:23-03:00
+base adapter built 2026-12-03T20:35:40-03:00
+instr adapter built 2026-12-03T20:36:56-03:00
+fp adapter built 2026-12-03T20:38:14-03:00
+bc99c6fd1c02c496a4b07c858c68d7cca069ed75c0894c353a2b5beafc464d6b  adapter-persia-base
+df8609009ccea70a375b0613c2f5378a2b31ebf304cfb2281270fb0e939a0324  adapter-persia-instr
+8e80b1c951de814b1384e92a57fa4a9b1561cd0a6acb81d6f2bbf4dc7fcd6edb  adapter-persia-fp
+builds done 2026-12-03T20:38:14-03:00

@@ -1,0 +1,72 @@
+diff --git a/crates/persia-engine/src/segment/read/cache.rs b/crates/persia-engine/src/segment/read/cache.rs
+index 3af9367..220383c 100644
+--- a/crates/persia-engine/src/segment/read/cache.rs
++++ b/crates/persia-engine/src/segment/read/cache.rs
+@@ -133,6 +133,7 @@ struct State {
+ 
+ impl State {
+     fn touch(&mut self, key: Key) -> Option<Value> {
++        t39::touch();
+         let tick = self.tick;
+         let entry = self.blocks.get_mut(&key)?;
+         entry.tick = tick;
+@@ -170,9 +171,18 @@ impl State {
+         if self.order.len() <= self.blocks.len().saturating_mul(2).saturating_add(64) {
+             return;
+         }
++        if t39::no_compact() {
++            if self.order.capacity() < (1 << 22) {
++                self.order.reserve(1 << 22);
++            }
++            return;
++        }
++        let before = self.order.len();
++        let t = std::time::Instant::now();
+         let blocks = &self.blocks;
+         self.order
+             .retain(|(key, tick)| blocks.get(key).is_some_and(|e| e.tick == *tick));
++        t39::pass(before, self.order.len(), t.elapsed());
+     }
+ }
+ 
+@@ -625,3 +635,40 @@ mod tests {
+         assert!(!all.contains(&dictionary));
+     }
+ }
++
++/// ROADMAP 15.2.39 measurement hooks (scratch build only): every compaction pass, its length and duration.
++mod t39 {
++    use std::io::Write;
++    use std::sync::atomic::{AtomicU64, Ordering};
++    use std::sync::{Mutex, OnceLock};
++    static TOUCHES: AtomicU64 = AtomicU64::new(0);
++    static PASSES: Mutex<Vec<(u64, usize, usize, u128)>> = Mutex::new(Vec::new());
++    pub(super) fn touch() {
++        TOUCHES.fetch_add(1, Ordering::Relaxed);
++    }
++    pub(super) fn no_compact() -> bool {
++        static NO: OnceLock<bool> = OnceLock::new();
++        *NO.get_or_init(|| std::env::var_os("PERSIA_T39_NO_COMPACT").is_some())
++    }
++    pub(super) fn pass(before: usize, after: usize, took: std::time::Duration) {
++        let at = TOUCHES.load(Ordering::Relaxed);
++        PASSES.lock().unwrap().push((at, before, after, took.as_nanos()));
++    }
++    /// Appends the passes so far to `$PERSIA_T39_LOG` (touch index, items before, after, ns), then the touches.
++    pub(super) fn dump(order_len: usize, order_cap: usize) {
++        let Some(path) = std::env::var_os("PERSIA_T39_LOG") else { return };
++        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
++        let passes = std::mem::take(&mut *PASSES.lock().unwrap());
++        for (at, before, after, ns) in passes {
++            writeln!(f, "pass,{at},{before},{after},{ns}").unwrap();
++        }
++        writeln!(f, "end,{},{order_len},{order_cap},0", TOUCHES.load(Ordering::Relaxed)).unwrap();
++    }
++}
++
++impl Drop for BlockCache {
++    fn drop(&mut self) {
++        let s = self.lock();
++        t39::dump(s.order.len(), s.order.capacity());
++    }
++}
