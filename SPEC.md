@@ -3874,7 +3874,9 @@ one budget. Its counters (hits, misses, entries, bytes)
 are read from the database (`Database::block_cache_stats`, `ReadOnlyDatabase::block_cache_stats`). That is the
 engine's side. A segment opened outside a database without a given cache reads through one per
 process (64 MiB, `BlockCache::shared`). The capacity bounds what the cache keeps: a reader keeps
-the block it is reading in each stream it reads, also after the cache evicts it.
+the block it is reading in each stream it reads, also after the cache evicts it; a column reader keeps the framed
+blocks that hold its column's block ends and the FOR block it reads (or a copy of one that spans two), and that FOR
+block decoded once its reads of it are dense (ROADMAP 15.2.15, 15.2.40).
 It holds no state of its own on disk.
 
 The embedded API (ROADMAP 10.2.5, ADR-0063 amended) gives every `Db` one such cache of its own, which it hands to the

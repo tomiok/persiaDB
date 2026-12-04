@@ -224,8 +224,9 @@ impl KeywordReader for KeywordOrds<'_> {
 }
 
 /// The keys of a segment's column, from [`SegmentView::keys`].
-// One per sort key, view and query, moved into the sort's readers once: the numeric reader's size is the FOR block it
-// holds (ROADMAP 15.2.15), which a box would only move behind an allocation per query.
+// One per sort key, view and query, moved into the sort's readers once: the numeric reader is large for its buffer's
+// inline fields (the held block's header, ranges and handles, counters; ROADMAP 15.2.15, 15.2.40), which a box would
+// only move behind an allocation per query.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone)]
 pub enum SegmentKeys<'s> {

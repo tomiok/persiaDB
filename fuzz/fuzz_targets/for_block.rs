@@ -1,7 +1,8 @@
 //! Fuzz FOR block decoding (ROADMAP 1.2.4): arbitrary bytes never panic, a failed read moves nothing, accepted
 //! blocks give the same values by `get`, `iter` and `decode_into`, and so does the block their header reads again
-//! over the same bytes (`ForHeader::block`, ROADMAP 15.2.15), which takes no bytes of another length; re-encoding them
-//! decodes to the same values (and to the same bytes when the block was canonical: true minimum, minimal width).
+//! over the same bytes (`ForHeader::block`, ROADMAP 15.2.15), which takes no bytes of another length or header;
+//! re-encoding them decodes to the same values (and to the same bytes when the block was canonical: true minimum,
+//! minimal width).
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
@@ -45,6 +46,21 @@ fuzz_target!(|data: &[u8]| {
         );
         assert!(header.block(&bytes[..bytes.len() - 1]).is_none());
         assert!(header.block(&data[start..]).is_none() || data.len() == r.position());
+        // Another minimum in front of the same packed bits: not this block. Any packed bits behind its own header:
+        // values, never a panic.
+        let mut moved = bytes.to_vec();
+        moved[0] ^= 1;
+        assert!(
+            header.block(&moved).is_none(),
+            "another header gave a block"
+        );
+        let mut flipped = bytes.to_vec();
+        for b in flipped.iter_mut().skip(13) {
+            *b = !*b;
+        }
+        if let Some(other) = header.block(&flipped) {
+            assert_eq!(other.iter().count(), values.len());
+        }
 
         let mut w = Writer::new();
         w.write_for_block(&values)

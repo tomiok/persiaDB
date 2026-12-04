@@ -598,7 +598,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   (`docs/perf/2026-12-04-column-decode.md`).
 - A column reader keeps the framed blocks it reads a column's block ends and its FOR blocks from, and reads a block's
   bounds from the block it then holds, so a sort fetches each block once for its bounds and its keys (ROADMAP
-  15.2.40, SPEC §10.6). The block cache is unchanged: its order, byte bound and counters. On the comparison
+  15.2.40, SPEC §10.6). The block cache is unchanged: its order, byte bound and counters. The same bytes give the same
+  values and corruption errors, but for one case: a block's two ends are read together, so when they lie across two
+  framed blocks that are both corrupt, the first one's error is reported (the second's was). On the comparison
   harness's 200k index a `sorted` query looks the cache up 108 times instead of 1 099 and a `facet` query 151
   instead of 1 165. With 15.2.15, `sorted` reads 1.71x / 2.48x and 1.73x / 2.50x Tantivy (p50 / p99) on two runs and
   `facet` 1.94x / 4.05x and 1.93x / 3.70x, against 4.84x / 2.54x, 4.81x / 2.70x and 5.09x / 3.76x, 5.02x / 4.02x for

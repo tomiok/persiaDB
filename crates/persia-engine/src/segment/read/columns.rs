@@ -560,7 +560,9 @@ impl HeldBytes {
     fn bytes(&self) -> &[u8] {
         match (&self.block, &self.range) {
             (Some((_, block)), Some(range)) => block.get(range.clone()).unwrap_or_default(),
-            _ => &self.spill,
+            (_, None) => &self.spill,
+            // A range without its block (never: `Stream::hold` sets the block first): no bytes, so no block reads.
+            (None, Some(_)) => &[],
         }
     }
 }
@@ -596,7 +598,8 @@ const SPARSE_GAP: usize = 16;
 /// header, from which a value is read alone, and once its reads are dense ([`SAMPLE_READS`]), its values decoded; and
 /// the framed blocks its bytes and its ends came from, for the next block (ROADMAP 15.2.40). Unlike
 /// [`ForColumn::get`], no lock per value, and no allocation once the buffer has held a block. It takes its column on
-/// every call, so a reader can own the column beside it ([`NumericKeys`], [`KeywordOrds`]).
+/// every call, so a reader can own the column beside it ([`NumericKeys`], [`KeywordOrds`]); what it holds is keyed by
+/// block index alone, so one buffer reads one column, always the same.
 #[derive(Debug, Clone, Default)]
 struct ForBuf {
     /// The block held, and its header.
@@ -1938,7 +1941,7 @@ mod tests {
             merge_generation: 0,
         };
         let bytes = SegmentWriter::new(&builder, meta).finish().unwrap();
-        let seg = Segment::open(ByteSource::new(bytes.into()), &schema).unwrap();
+        let seg = Segment::open(ByteSource::new(bytes.clone().into()), &schema).unwrap();
         let framed = |field: crate::schema::FieldId| {
             u64::from(
                 seg.stream(SectionKind::Columns, field.get())
@@ -1950,6 +1953,19 @@ mod tests {
         let lookups = || snapshot().block_cache_lookups;
         let for_blocks = u64::from(N).div_ceil(PER_BLOCK);
         assert!(framed(p) >= 3, "the keys span several framed blocks");
+        let numeric = seg.numeric_column(p).unwrap();
+        let column_keys = numeric.keys.as_ref().unwrap();
+        let block_size = column_keys.stream.block_size();
+        let spanning = (0..for_blocks)
+            .filter(|&b| {
+                let range = column_keys.block_range(b).unwrap();
+                range.start / block_size != (range.end - 1) / block_size
+            })
+            .count();
+        assert!(
+            spanning > 0,
+            "some FOR block spans two framed blocks: the copy is read too"
+        );
 
         // A sort's reads: each block's bounds, then a key of every 50th document.
         reset();
@@ -1996,6 +2012,24 @@ mod tests {
             "{along} lookups for {for_blocks} FOR blocks of starts and of ords"
         );
         assert!(along < 2 * for_blocks, "{along} lookups");
+
+        // A cache that keeps nothing (SPEC §10.6): every block a reader enters is decoded and checked again, and the
+        // values read through the blocks it holds are the documents'.
+        let cache = Arc::new(crate::segment::BlockCache::new(0));
+        let seg = Segment::open_with_cache(ByteSource::new(bytes.into()), &schema, cache).unwrap();
+        let mut keys = seg.numeric_column(p).unwrap().into_keys();
+        let column = seg.keyword_column(c).unwrap();
+        let mut ords = column.clone().into_ords();
+        for d in (0..N).step_by(50) {
+            keys.block(d).unwrap().unwrap();
+            assert_eq!(
+                keys.key(d).unwrap(),
+                Some(i64_to_key(docs[d as usize].0)),
+                "doc {d}"
+            );
+            let want = column.ord(docs[d as usize].1.as_bytes()).unwrap();
+            assert_eq!(ords.ords(d).unwrap(), [want], "doc {d}");
+        }
     }
 
     /// A segment with `k` a keyword field of many distinct values, opened with `cache`.

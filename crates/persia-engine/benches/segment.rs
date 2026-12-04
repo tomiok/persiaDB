@@ -441,9 +441,10 @@ fn bench_columns(c: &mut Criterion) {
     });
     group.finish();
 }
+
 /// Every 50th document of the column benchmark's count: a sort or a facet over a query's matches reads a few values
-/// of each FOR block, about 20 of 1 024 at the 200k tier (ROADMAP 15.2.14, `docs/perf/2026-12-03-sorted-facet-profile.md`
-/// §3.3), where the dense benchmarks above read all of them.
+/// of each FOR block, about 20 of 1 024 at the 200k tier (ROADMAP 15.2.14,
+/// `docs/perf/2026-12-03-sorted-facet-profile.md` §3.3), where the dense benchmarks above read all of them.
 const SPARSE_STRIDE: u32 = 50;
 
 /// A sort's keys and a facet's ords of every [`SPARSE_STRIDE`]th document, through the readers a view hands a search

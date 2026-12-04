@@ -361,15 +361,22 @@ impl ForHeader {
     }
 
     /// The block this header was read from, over `bytes`: the bytes [`Reader::read_for_block`] read it from (its
-    /// header, then its packed values). Nothing is checked again but the length, so this costs no pass over the
-    /// values: `None` when `bytes` is not as long as the block. Other bytes of that length give other values (whatever
-    /// their bits say, never a panic); a reader passes the bytes it read the header from.
+    /// header, then its packed values). Their length and their 13 header bytes are compared with this header, the
+    /// packed values are not checked again, so this costs no pass over them: `None` when `bytes` is not as long as the
+    /// block or starts with another header (another block of a column, whose length is often the same). Other packed
+    /// bits behind the same header give other values (whatever their bits say, never a panic); a reader passes the
+    /// bytes it read the header from.
     pub fn block(self, bytes: &[u8]) -> Option<ForBlock<'_>> {
         // count <= 1024 and width <= 64 (checked when the header was read): below 2^17 bits.
         let bits = u64::from(self.count).wrapping_mul(u64::from(self.width));
         let len = usize::try_from(bits.div_ceil(8)).ok()?;
-        let packed = bytes.get(HEADER_LEN..)?;
-        (packed.len() == len).then_some(ForBlock {
+        let (header, packed) = bytes.split_first_chunk::<HEADER_LEN>()?;
+        let (min, rest) = header.split_first_chunk::<8>()?;
+        let (count, width) = rest.split_first_chunk::<4>()?;
+        let same = u64::from_le_bytes(*min) == self.min
+            && u32::from_le_bytes(*count) == self.count
+            && width.first().map(|&w| u32::from(w)) == Some(self.width);
+        (same && packed.len() == len).then_some(ForBlock {
             min: self.min,
             count: self.count,
             width: self.width,
@@ -725,9 +732,17 @@ mod tests {
                 longer.push(0);
                 assert!(header.block(&longer).is_none(), "{ctx}");
                 assert!(header.block(&bytes[..HEADER_LEN - 1]).is_none(), "{ctx}");
-                // Other bytes of the same length: values whatever their bits are, never a panic.
-                let other = vec![0xff_u8; bytes.len()];
-                let reread = header.block(&other).expect("the block's length");
+                // Another block's bytes of the same length (another minimum, or another count): no block.
+                let mut moved = bytes.clone();
+                moved[0] ^= 1;
+                assert!(header.block(&moved).is_none(), "another minimum, {ctx}");
+                let mut recounted = bytes.clone();
+                recounted[8] ^= 1;
+                assert!(header.block(&recounted).is_none(), "another count, {ctx}");
+                // Other packed bits behind the same header: values whatever their bits are, never a panic.
+                let mut other = bytes[..HEADER_LEN].to_vec();
+                other.resize(bytes.len(), 0xff);
+                let reread = header.block(&other).expect("the same header and length");
                 for i in 0..count {
                     assert!(reread.get(i).is_some(), "other bytes, get({i}), {ctx}");
                 }
