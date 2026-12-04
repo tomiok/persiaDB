@@ -232,6 +232,10 @@ impl KeywordReader for KeywordOrds<'_> {
         KeywordOrds::ords(self, docid)
     }
 
+    fn count_ords(&mut self, docs: &[u32], count: impl FnMut(u64)) -> Result<(), ReadError> {
+        KeywordOrds::count_ords(self, docs, count)
+    }
+
     fn value(&self, ord: u64) -> Option<&[u8]> {
         self.column().value(ord)
     }
