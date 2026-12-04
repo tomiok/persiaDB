@@ -1,0 +1,26 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 30K of event 'cycles:u' (time slices: 4339771.869324,4339779.369324)
+# Event count (approx.): 29498044329
+#
+# Overhead  Symbol                                                                                                                                                                                                                                                      
+# ........  ............................................................................................................................................................................................................................................................
+#
+    36.23%  [.] <persia_engine::segment::read::columns::KeywordColumn>::ords_into::<<persia_engine::segment::read::columns::KeywordCursor>::ords::{closure#0}, <persia_engine::segment::read::columns::KeywordCursor>::ords::{closure#1}>
+    17.97%  [.] <persia_engine::segment::read::columns::KeywordCursor>::ords::{closure#1}
+    15.67%  [.] <persia_format::for_codec::ForBlock>::unpack
+     9.73%  [.] <criterion::bencher::Bencher>::iter::<(), segment::bench_columns::{closure#4}::{closure#0}>
+     5.01%  [.] __memmove_avx_unaligned
+     4.77%  [.] __memmove_avx_unaligned_erms
+     3.43%  [.] <alloc::raw_vec::RawVecInner>::try_reserve
+     1.71%  [.] <persia_format::for_codec::ForBlock>::decode_into
+     1.62%  [.] __memset_avx2_unaligned_erms
+     0.52%  [.] <persia_engine::segment::read::stream::Stream>::block
+     0.35%  [.] <persia_engine::segment::read::cache::State>::touch
+     0.23%  [.] <hashbrown::raw::RawTable<(persia_engine::segment::read::cache::Key, usize)>>::find::<hashbrown::map::equivalent_key<persia_engine::segment::read::cache::Key, persia_engine::segment::read::cache::Key, usize>::{closure#0}>
+#
+# (Cannot load tips.txt file, please install perf!)
+#

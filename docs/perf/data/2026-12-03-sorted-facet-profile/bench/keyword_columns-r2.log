@@ -1,0 +1,84 @@
+Gnuplot not found, using plotters backend
+Benchmarking search_keyword_columns/sort_sku
+Benchmarking search_keyword_columns/sort_sku: Warming up for 3.0000 s
+Benchmarking search_keyword_columns/sort_sku: Collecting 100 samples in estimated 9.6431 s (10k iterations)
+Benchmarking search_keyword_columns/sort_sku: Analyzing
+search_keyword_columns/sort_sku
+                        time:   [960.15 µs 963.69 µs 966.94 µs]
+Found 1 outliers among 100 measurements (1.00%)
+  1 (1.00%) high mild
+Benchmarking search_keyword_columns/score_facet_sku
+Benchmarking search_keyword_columns/score_facet_sku: Warming up for 3.0000 s
+Benchmarking search_keyword_columns/score_facet_sku: Collecting 100 samples in estimated 5.2982 s (1200 iterations)
+Benchmarking search_keyword_columns/score_facet_sku: Analyzing
+search_keyword_columns/score_facet_sku
+                        time:   [4.4117 ms 4.4194 ms 4.4281 ms]
+Found 12 outliers among 100 measurements (12.00%)
+  8 (8.00%) high mild
+  4 (4.00%) high severe
+Benchmarking search_keyword_columns/sort_sku_facet_sku
+Benchmarking search_keyword_columns/sort_sku_facet_sku: Warming up for 3.0000 s
+Benchmarking search_keyword_columns/sort_sku_facet_sku: Collecting 100 samples in estimated 5.2544 s (1100 iterations)
+Benchmarking search_keyword_columns/sort_sku_facet_sku: Analyzing
+search_keyword_columns/sort_sku_facet_sku
+                        time:   [4.7461 ms 4.7554 ms 4.7655 ms]
+Found 4 outliers among 100 measurements (4.00%)
+  1 (1.00%) low mild
+  2 (2.00%) high mild
+  1 (1.00%) high severe
+Benchmarking search_keyword_columns/sort_price
+Benchmarking search_keyword_columns/sort_price: Warming up for 3.0000 s
+Benchmarking search_keyword_columns/sort_price: Collecting 100 samples in estimated 7.7066 s (10k iterations)
+Benchmarking search_keyword_columns/sort_price: Analyzing
+search_keyword_columns/sort_price
+                        time:   [763.24 µs 764.68 µs 766.09 µs]
+Found 3 outliers among 100 measurements (3.00%)
+  1 (1.00%) low mild
+  1 (1.00%) high mild
+  1 (1.00%) high severe
+
+Benchmarking search_keyword_columns_pool/sort_sku
+Benchmarking search_keyword_columns_pool/sort_sku: Warming up for 3.0000 s
+Benchmarking search_keyword_columns_pool/sort_sku: Collecting 100 samples in estimated 6.2130 s (20k iterations)
+Benchmarking search_keyword_columns_pool/sort_sku: Analyzing
+search_keyword_columns_pool/sort_sku
+                        time:   [313.43 µs 319.44 µs 325.81 µs]
+Found 1 outliers among 100 measurements (1.00%)
+  1 (1.00%) high mild
+Benchmarking search_keyword_columns_pool/score_facet_sku
+Benchmarking search_keyword_columns_pool/score_facet_sku: Warming up for 3.0000 s
+Benchmarking search_keyword_columns_pool/score_facet_sku: Collecting 100 samples in estimated 5.1999 s (1900 iterations)
+Benchmarking search_keyword_columns_pool/score_facet_sku: Analyzing
+search_keyword_columns_pool/score_facet_sku
+                        time:   [2.7513 ms 2.7662 ms 2.7825 ms]
+Found 7 outliers among 100 measurements (7.00%)
+  6 (6.00%) high mild
+  1 (1.00%) high severe
+Benchmarking search_keyword_columns_pool/sort_sku_facet_sku
+Benchmarking search_keyword_columns_pool/sort_sku_facet_sku: Warming up for 3.0000 s
+Benchmarking search_keyword_columns_pool/sort_sku_facet_sku: Collecting 100 samples in estimated 5.1479 s (1800 iterations)
+Benchmarking search_keyword_columns_pool/sort_sku_facet_sku: Analyzing
+search_keyword_columns_pool/sort_sku_facet_sku
+                        time:   [2.8066 ms 2.8196 ms 2.8331 ms]
+Benchmarking search_keyword_columns_pool/sort_price
+Benchmarking search_keyword_columns_pool/sort_price: Warming up for 3.0000 s
+Benchmarking search_keyword_columns_pool/sort_price: Collecting 100 samples in estimated 5.9532 s (25k iterations)
+Benchmarking search_keyword_columns_pool/sort_price: Analyzing
+search_keyword_columns_pool/sort_price
+                        time:   [233.28 µs 239.96 µs 246.88 µs]
+
+Benchmarking search_keyword_columns_write/sort_sku
+Benchmarking search_keyword_columns_write/sort_sku: Warming up for 3.0000 s
+Benchmarking search_keyword_columns_write/sort_sku: Collecting 100 samples in estimated 5.1474 s (2400 iterations)
+Benchmarking search_keyword_columns_write/sort_sku: Analyzing
+search_keyword_columns_write/sort_sku
+                        time:   [2.5978 ms 2.6293 ms 2.6608 ms]
+Benchmarking search_keyword_columns_write/sort_sku_pool
+Benchmarking search_keyword_columns_write/sort_sku_pool: Warming up for 3.0000 s
+
+Warning: Unable to complete 100 samples in 5.0s. You may wish to increase target time to 8.3s, enable flat sampling, or reduce sample count to 50.
+Benchmarking search_keyword_columns_write/sort_sku_pool: Collecting 100 samples in estimated 8.2953 s (5050 iterations)
+Benchmarking search_keyword_columns_write/sort_sku_pool: Analyzing
+search_keyword_columns_write/sort_sku_pool
+                        time:   [2.7356 ms 2.8205 ms 2.8956 ms]
+

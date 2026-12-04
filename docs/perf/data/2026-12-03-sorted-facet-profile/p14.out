@@ -1,0 +1,28 @@
+p14 start 2026-12-03T22:24:24-03:00
+2026-12-03T22:24:24-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.72 1.45 1.38 | Tctl: +69.8°C  Tccd1: +67.5°C   | p14 start (a7ed4c2 binaries)
+profile sorted-cold-r1 exit 0 2026-12-03T22:24:25-03:00
+profile sorted-warm-r1 exit 0 2026-12-03T22:24:27-03:00
+profile facet-cold-r1 exit 0 2026-12-03T22:24:27-03:00
+profile facet-warm-r1 exit 0 2026-12-03T22:24:30-03:00
+profile sorted-cold-r2 exit 0 2026-12-03T22:24:30-03:00
+profile sorted-warm-r2 exit 0 2026-12-03T22:24:32-03:00
+profile facet-cold-r2 exit 0 2026-12-03T22:24:33-03:00
+profile facet-warm-r2 exit 0 2026-12-03T22:24:36-03:00
+perf sorted-self-r1 exit 0 2026-12-03T22:24:45-03:00
+perf sorted-fp-r1 exit 0 2026-12-03T22:24:54-03:00
+perf facet-self-r1 exit 0 2026-12-03T22:25:08-03:00
+perf facet-fp-r1 exit 0 2026-12-03T22:25:23-03:00
+perf sorted-self-r2 exit 0 2026-12-03T22:25:32-03:00
+perf sorted-fp-r2 exit 0 2026-12-03T22:25:41-03:00
+perf facet-self-r2 exit 0 2026-12-03T22:25:55-03:00
+perf facet-fp-r2 exit 0 2026-12-03T22:26:09-03:00
+bench 4 r1 exit 0 2026-12-03T22:27:36-03:00
+bench 1 r1 exit 0 2026-12-03T22:29:49-03:00
+bench 7 r1 exit 0 2026-12-03T22:32:12-03:00
+bench 5 r1 exit 0 2026-12-03T22:33:43-03:00
+bench 7 r2 exit 0 2026-12-03T22:35:41-03:00
+bench 6 r2 exit 0 2026-12-03T22:38:46-03:00
+bench 9 r2 exit 0 2026-12-03T22:41:27-03:00
+bench 4 r2 exit 0 2026-12-03T22:42:49-03:00
+2026-12-03T22:42:49-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.00 1.40 1.43 | Tctl: +87.2°C  Tccd1: +68.5°C   | p14 done
+p14 done 2026-12-03T22:42:49-03:00

@@ -1,0 +1,59 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 40K of event 'cycles:u'
+# Event count (approx.): 39667178812
+#
+# Overhead  Symbol                                                                                                                                                                                                                                                                                                                                                                                                                                                                     
+# ........  ...........................................................................................................................................................................................................................................................................................................................................................................................................................................................................
+#
+    28.65%  [.] <persia_engine::segment::read::columns::KeywordColumn>::ords_into::<<persia_engine::segment::read::columns::KeywordCursor>::ords::{closure#0}, <persia_engine::segment::read::columns::KeywordCursor>::ords::{closure#1}>
+    14.29%  [.] <persia_engine::segment::read::columns::KeywordCursor>::ords::{closure#1}
+    12.50%  [.] <persia_format::for_codec::ForBlock>::unpack
+     8.01%  [.] <criterion::bencher::Bencher>::iter::<(), segment::bench_columns::{closure#4}::{closure#0}>
+     4.63%  [.] __memmove_avx_unaligned_erms
+     4.32%  [.] __memmove_avx_unaligned
+     2.59%  [.] <alloc::raw_vec::RawVecInner>::try_reserve
+     1.44%  [.] __memset_avx2_unaligned_erms
+     1.26%  [.] <persia_format::for_codec::ForBlock>::decode_into
+     1.16%  [.] ZSTD_compressBlock_doubleFast
+     1.02%  [.] __memcmp_avx2_movbe
+     0.96%  [.] <persia_engine::segment::write::terms::Encoder>::list
+     0.78%  [.] <persia_engine::segment::arena::Arena>::intern
+     0.75%  [.] <fst::raw::registry::Registry>::entry
+     0.71%  [.] persia_engine::segment::write::terms::write_terms
+     0.66%  [.] <alloc::vec::Vec<alloc::string::String> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<alloc::string::String, core::iter::adapters::map::Map<core::ops::range::Range<i32>, segment::bench_record_reads::{closure#0}::{closure#0}>>>::from_iter
+     0.58%  [.] <fst::raw::StreamWithState>::next_with::<(), <fst::raw::Stream as fst::stream::Streamer>::next::{closure#0}>
+     0.50%  [.] persia_analysis::token::push_spans::<unicode_segmentation::word::UnicodeWordIndices>
+     0.46%  [.] <usize as core::fmt::Display>::fmt
+     0.44%  [.] _int_malloc
+     0.44%  [.] <persia_analysis::lowercase::LowercaseFilter as persia_analysis::token::TokenFilter>::apply
+     0.43%  [.] ZSTD_encodeSequences_bmi2
+     0.40%  [.] _int_free
+     0.38%  [.] <persia_engine::segment::read::stream::Stream>::block
+     0.36%  [.] core::slice::sort::shared::smallsort::small_sort_network::<(u32, u32), <(u32, u32) as core::cmp::PartialOrd>::lt>
+     0.35%  [.] unlink_chunk.isra.0
+     0.33%  [.] realloc
+     0.33%  [.] <persia_engine::segment::builder::inverted::Inverted>::by_term
+     0.33%  [.] <alloc::string::String as core::fmt::Write>::write_str
+     0.32%  [.] alloc::fmt::format::format_inner
+     0.32%  [.] <persia_engine::segment::read::cache::State>::touch
+     0.31%  [.] <persia_analysis::token_stream::TokenStream>::rewrite::<<persia_analysis::nfkc::NfkcFilter as persia_analysis::token::TokenFilter>::apply::{closure#0}>
+     0.29%  [.] core::fmt::write
+     0.28%  [.] persia_engine::document::validate::validate
+     0.27%  [.] <persia_engine::segment::read::fst_check::NodeSet>::sums
+     0.26%  [.] malloc
+     0.26%  [.] <persia_analysis::token_stream::TokenStream>::push
+     0.24%  [.] crc32c::hw_x86_64::crc32c
+     0.23%  [.] <fst::raw::build::UnfinishedNodes>::pop_freeze
+     0.22%  [.] unicode_segmentation::word::ascii_word_ok
+     0.22%  [.] <hashbrown::raw::RawTable<(persia_engine::segment::read::cache::Key, usize)>>::find::<hashbrown::map::equivalent_key<persia_engine::segment::read::cache::Key, persia_engine::segment::read::cache::Key, usize>::{closure#0}>
+     0.22%  [.] persia_engine::document::codec::write
+     0.22%  [.] <persia_engine::segment::arena::Arena>::get
+     0.21%  [.] crc32c::hw_x86_64::crc_u64_parallel3
+     0.21%  [.] cfree@GLIBC_2.2.5
+#
+# (Cannot load tips.txt file, please install perf!)
+#
