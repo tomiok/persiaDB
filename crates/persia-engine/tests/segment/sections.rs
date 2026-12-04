@@ -1778,6 +1778,19 @@ fn numeric_columns_read_one_for_block_at_a_time() {
     let err = col.key(1024).unwrap_err();
     assert!(err.is_corruption(), "{err:?}");
     assert!(seg.verify().unwrap_err().is_corruption());
+    // Every reader reports the same corruption, at the same position (ROADMAP 15.2.15, 15.2.40): a cursor's dense
+    // read, the sort's reader (a value read alone from the block it holds) and its bounds (from the held header).
+    let same = format!("{err:?}");
+    let mut cursor = col.cursor();
+    assert_eq!(format!("{:?}", cursor.key(1024).unwrap_err()), same);
+    let mut keys = col.clone().into_keys();
+    assert_eq!(
+        keys.key(1023).unwrap(),
+        Some(persia_format::for_codec::i64_to_key(1023 * 3))
+    );
+    assert_eq!(format!("{:?}", keys.key(1024).unwrap_err()), same);
+    let mut keys = col.clone().into_keys();
+    assert_eq!(format!("{:?}", keys.block(1024).unwrap_err()), same);
 
     // The column reads through the segment's block cache: its stream is one framed block, decoded once.
     let cache = std::sync::Arc::new(persia_engine::segment::BlockCache::new(1 << 20));

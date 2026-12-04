@@ -1,0 +1,21 @@
+    20.64%  [.] search::sort::top_sorted::<search::interrupt::Interruptible<view::SegmentView>, alloc::boxed::Box<dyn search::Matcher>, <db:
+     9.89%  [.] <segment::read::columns::KeywordOrds as view::KeywordReader>::ords
+     9.27%  [.] <search::word::WordMatcher<search::interrupt::Interruptible<view::SegmentView>> as search::Matcher>::advance
+     9.26%  [.] <segment::read::postings::Postings>::advance
+     6.71%  [.] <for_codec::ForBlock>::unpack
+     5.37%  [.] <segment::read::columns::KeywordOrds>::ords::{closure#1}
+     4.26%  [.] postings::advance_to
+     3.72%  [.] <search::interrupt::Watched<memtable::view::MemtablePostings> as view::PostingsIterator>::advance
+     3.20%  [.] __memmove_avx_unaligned_erms
+     2.49%  [.] __memmove_avx_unaligned
+     2.46%  [.] <search::sort::Sort>::compare_local
+     1.39%  [.] <search::word::WordMatcher<search::interrupt::Interruptible<view::SegmentView>> as search::Matcher>::next
+     1.32%  [.] search::sort::top_sorted::<search::interrupt::Interruptible<memtable::view::MemtableView>, alloc::boxed::Box<dyn search::Mat
+     1.06%  [.] <for_codec::ForBlock>::decode_into
+     1.06%  [.] __memset_avx2_unaligned_erms
+     1.02%  [.] <memtable::view::MemtableView as view::SearchView>::postings
+     0.69%  [.] <reader::Reader>::read_packed_block
+     0.61%  [.] <reader::Reader>::read_postings_block
+     0.58%  [.] <fst::raw::registry::Registry>::entry
+     0.58%  [.] <search::word::WordMatcher<search::interrupt::Interruptible<memtable::view::MemtableView>> as search::Matcher>::advance
+     0.54%  [.] <search::word::WordMatcher<search::interrupt::Interruptible<view::SegmentView>> as search::Matcher>::score

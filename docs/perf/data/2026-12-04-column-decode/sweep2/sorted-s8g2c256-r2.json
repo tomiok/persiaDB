@@ -1,0 +1,40 @@
+{
+  "options": {
+    "target_segments": null,
+    "persia_cli": null,
+    "meili_url": null,
+    "meili_data": null,
+    "block_cache_bytes": null,
+    "projection": null
+  },
+  "rows": {
+    "sorted": {
+      "latency": {
+        "count": 4000,
+        "p50_ms": 0.218,
+        "p95_ms": 0.524,
+        "p99_ms": 0.821,
+        "p999_ms": 0.968,
+        "max_ms": 1.102,
+        "mean_ms": 0.2683245000000003
+      },
+      "qps": 3720.0172676505517,
+      "queries": 200,
+      "zero_results": 0
+    }
+  },
+  "counters_after_warmup": {
+    "block_cache.bytes": 23587936,
+    "block_cache.capacity": 67108864,
+    "block_cache.entries": 1455,
+    "block_cache.hits": 219494,
+    "block_cache.misses": 1455
+  },
+  "counters_after_timed": {
+    "block_cache.bytes": 23587936,
+    "block_cache.capacity": 67108864,
+    "block_cache.entries": 1455,
+    "block_cache.hits": 4616074,
+    "block_cache.misses": 1455
+  }
+}

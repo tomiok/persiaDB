@@ -338,8 +338,10 @@ pub struct CacheStats {
 ///
 /// The capacity bounds what the cache keeps, not what readers hold. A reader keeps the framed block it is reading in
 /// each stream it reads (a posting list up to four: postings, frequencies, skip entries and positions; a norms cursor
-/// one), and that block stays alive after the cache evicts it. Column cursors keep decoded FOR blocks of their own (at
-/// most 8 KiB each) outside the cache.
+/// one), and that block stays alive after the cache evicts it. A column cursor keeps the framed block that holds its
+/// column's block ends and the one that held the last FOR block it read, and possibly a copy of a FOR block that spans
+/// two (at most 8 205 bytes), and once its reads of that FOR block are dense, its values decoded (8 KiB), outside the
+/// cache (ROADMAP 15.2.15, 15.2.40).
 ///
 /// ```
 /// use std::sync::Arc;
@@ -450,6 +452,7 @@ impl BlockCache {
         (kind, field, item): (SectionKind, u32, Item),
         decode: impl FnOnce() -> Result<(T, u64), E>,
     ) -> Result<Arc<T>, E> {
+        crate::search::counters::bump(crate::search::counters::Counter::BlockCacheLookups);
         // A capacity of 0 keeps nothing (SPEC §10.6): not an item that costs no byte either, which would fit. So
         // there is nothing to look up, and the read is a miss that does not take the lock.
         if self.capacity == 0 {

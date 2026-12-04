@@ -1,0 +1,212 @@
+diff --git a/crates/persia-engine/src/segment/read/cache.rs b/crates/persia-engine/src/segment/read/cache.rs
+index e2e2b0a..638e1c8 100644
+--- a/crates/persia-engine/src/segment/read/cache.rs
++++ b/crates/persia-engine/src/segment/read/cache.rs
+@@ -455,6 +455,7 @@ impl BlockCache {
+         crate::search::counters::bump(crate::search::counters::Counter::BlockCacheLookups);
+         // A capacity of 0 keeps nothing (SPEC §10.6): not an item that costs no byte either, which would fit. So
+         // there is nothing to look up, and the read is a miss that does not take the lock.
++        super::columns::t40::lookup(!matches!(item, Item::Block(_)));
+         if self.capacity == 0 {
+             self.misses.fetch_add(1, Ordering::Relaxed);
+             return decode().map(|(value, _)| Arc::new(value));
+@@ -945,3 +946,9 @@ mod tests {
+         });
+     }
+ }
++
++impl Drop for BlockCache {
++    fn drop(&mut self) {
++        super::columns::t40::dump();
++    }
++}
+diff --git a/crates/persia-engine/src/segment/read/columns.rs b/crates/persia-engine/src/segment/read/columns.rs
+index 1148ddb..22f6153 100644
+--- a/crates/persia-engine/src/segment/read/columns.rs
++++ b/crates/persia-engine/src/segment/read/columns.rs
+@@ -343,6 +343,7 @@ impl<'s> ForColumn<'s> {
+     /// As [`Self::block_range`], its two ends (block `b`'s end and the one before, its start) read together through
+     /// `held` (ROADMAP 15.2.40): from the block it holds when that block has them, without a lookup.
+     fn block_range_held(&self, b: u64, held: &mut HeldBlock) -> Result<Range<u64>, ReadError> {
++        let _r = t40::in_range();
+         let end_at = b
+             .checked_mul(8)
+             .and_then(|o| o.checked_add(self.ends_at))
+@@ -374,6 +375,7 @@ impl<'s> ForColumn<'s> {
+         b: u64,
+         f: impl FnOnce(&ForBlock<'_>, u64) -> Result<T, ReadError>,
+     ) -> Result<T, ReadError> {
++        t40::bump(0);
+         let range = self.block_range(b)?;
+         self.stream.with_reader(range.start, range.end, |r| {
+             let block = self.check_block(b, r, range.start)?;
+@@ -413,6 +415,7 @@ impl<'s> ForColumn<'s> {
+         held: &mut HeldBytes,
+         ends: &mut HeldBlock,
+     ) -> Result<ForHeader, ReadError> {
++        t40::bump(0);
+         let range = self.block_range_held(b, ends)?;
+         held.range = None;
+         held.range = self
+@@ -473,6 +476,7 @@ impl<'s> ForColumn<'s> {
+         {
+             return Ok(Arc::clone(values));
+         }
++        t40::bump(3);
+         crate::search::counters::bump(crate::search::counters::Counter::ColumnBlocksDecoded);
+         let values =
+             Arc::new(self.with_block(b, |block, _| Ok(block.iter().collect::<Vec<u64>>()))?);
+@@ -628,6 +632,7 @@ impl ForBuf {
+     /// Bounds on the keys of block `b` ([`key_bounds`]), held for the reads of its values that follow (ROADMAP
+     /// 15.2.40: one fetch of the block for both).
+     fn bounds(&mut self, column: &ForColumn<'_>, b: u64) -> Result<(u64, u64), ReadError> {
++        t40::bump(1);
+         self.hold(column, b)?;
+         self.block
+             .map(|(_, header)| key_bounds(header))
+@@ -658,6 +663,7 @@ impl ForBuf {
+         }
+         let v = self.held_block()?.get(within)?;
+         crate::search::counters::bump(crate::search::counters::Counter::ColumnValuesReadAlone);
++        t40::bump(8);
+         if self.reads == 0 {
+             (self.lowest, self.highest) = (within, within);
+         } else {
+@@ -681,6 +687,7 @@ impl ForBuf {
+                 crate::search::counters::bump(
+                     crate::search::counters::Counter::ColumnBlocksDecoded,
+                 );
++                t40::bump(2);
+                 block.decode_into(values);
+             }
+         }
+@@ -696,6 +703,7 @@ impl ForBuf {
+     /// As [`ForColumn::get`].
+     #[inline]
+     fn get(&mut self, column: &ForColumn<'_>, i: u64) -> Result<u64, ReadError> {
++        t40::add(4, 1);
+         // The hot path of a scan: the value is in the held block, decoded. A value read alone takes the slow path, so
+         // this one stays as small as a scan needs (ROADMAP 15.2.15).
+         if self.block.is_some_and(|(b, _)| b == i / PER_BLOCK)
+@@ -734,6 +742,7 @@ impl ForBuf {
+         out: &mut Vec<u64>,
+     ) -> Result<(), ReadError> {
+         // The hot path: the range is in the block already decoded.
++        t40::add(4, range.end.saturating_sub(range.start));
+         let b = range.start / PER_BLOCK;
+         if self.block.is_some_and(|(held, _)| held == b)
+             && range.start < range.end
+@@ -863,6 +872,7 @@ impl<'s> NumericColumn<'s> {
+         doc_count: u32,
+         strict: bool,
+     ) -> Result<Self, ReadError> {
++        let _site = t40::site(6);
+         let Some(stream) = stream else {
+             return Ok(Self {
+                 field_type,
+@@ -1103,6 +1113,7 @@ impl NumericKeys<'_> {
+     /// As [`NumericColumn::key`].
+     #[inline]
+     pub fn key(&mut self, docid: u32) -> Result<Option<u64>, ReadError> {
++        let _site = t40::site(1);
+         match &self.column.keys {
+             Some(keys) if self.column.has_value(docid) => {
+                 self.buf.get(keys, u64::from(docid)).map(Some)
+@@ -1119,6 +1130,7 @@ impl NumericKeys<'_> {
+     /// # Errors
+     /// A corruption of the block's header or position.
+     pub fn block(&mut self, docid: u32) -> Result<Option<KeyBlock>, ReadError> {
++        let _site = t40::site(2);
+         if let Some(block) = self.block
+             && (block.start..block.end).contains(&docid)
+         {
+@@ -1283,6 +1295,7 @@ impl<'s> KeywordColumn<'s> {
+         doc_count: u32,
+         strict: bool,
+     ) -> Result<Self, ReadError> {
++        let _site = t40::site(3);
+         let Some(stream) = stream else {
+             return Ok(Self::default());
+         };
+@@ -1555,8 +1568,8 @@ impl<'s> KeywordOrds<'s> {
+         if let Some((starts, ords)) = &column.lists {
+             column.ords_into(
+                 docid,
+-                (starts, |i| starts_buf.get(starts, i)),
+-                (ords, |r, o| ords_buf.get_range(ords, r, o)),
++                (starts, |i| { let _s = t40::site(4); starts_buf.get(starts, i) }),
++                (ords, |r, o| { let _s = t40::site(5); ords_buf.get_range(ords, r, o) }),
+                 out,
+             )?;
+         }
+@@ -2238,3 +2251,70 @@ mod tests {
+         assert!(stopped.is_err());
+     }
+ }
++
++/// ROADMAP 15.2.15 / 15.2.40 measurement hooks (scratch build only, never committed): per call site, FOR blocks
++/// fetched (`with_block` and `hold_block`), bounds, whole-block decodes, values read (alone or not), values read alone,
++/// block-cache lookups (all, inside `block_range`, items).
++pub(crate) mod t40 {
++    use std::cell::Cell;
++    use std::sync::atomic::{AtomicU64, Ordering};
++    pub(crate) const SITES: [&str; 8] =
++        ["other", "sort_key", "sort_bound", "kw_open", "kw_starts", "kw_ords", "num_open", "unused"];
++    pub(crate) const METRICS: [&str; 9] = [
++        "fetch", "bound", "decode_buf", "decode_memo", "values_read", "lookups", "lookups_block_range", "item_lookups",
++        "alone",
++    ];
++    static N: [[AtomicU64; 9]; 8] = [const { [const { AtomicU64::new(0) }; 9] }; 8];
++    thread_local! {
++        static SITE: Cell<usize> = const { Cell::new(0) };
++        static IN_RANGE: Cell<bool> = const { Cell::new(false) };
++    }
++    pub(crate) struct Guard(usize);
++    impl Drop for Guard {
++        fn drop(&mut self) {
++            SITE.with(|s| s.set(self.0));
++        }
++    }
++    pub(crate) fn site(s: usize) -> Guard {
++        Guard(SITE.with(|c| c.replace(s)))
++    }
++    pub(crate) struct RangeGuard(bool);
++    impl Drop for RangeGuard {
++        fn drop(&mut self) {
++            IN_RANGE.with(|s| s.set(self.0));
++        }
++    }
++    pub(crate) fn in_range() -> RangeGuard {
++        RangeGuard(IN_RANGE.with(|c| c.replace(true)))
++    }
++    pub(crate) fn bump(m: usize) {
++        add(m, 1);
++    }
++    pub(crate) fn add(m: usize, n: u64) {
++        let s = SITE.with(Cell::get);
++        N[s][m].fetch_add(n, Ordering::Relaxed);
++    }
++    pub(crate) fn lookup(item: bool) {
++        bump(5);
++        if IN_RANGE.with(Cell::get) {
++            bump(6);
++        }
++        if item {
++            bump(7);
++        }
++    }
++    pub(crate) fn dump() {
++        use std::io::Write;
++        let Some(path) = std::env::var_os("PERSIA_T40_LOG") else { return };
++        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
++        for (s, name) in SITES.iter().enumerate() {
++            let v: Vec<String> = METRICS
++                .iter()
++                .enumerate()
++                .map(|(m, mn)| format!("{mn}={}", N[s][m].load(Ordering::Relaxed)))
++                .collect();
++            writeln!(f, "site={name},{}", v.join(",")).unwrap();
++        }
++        writeln!(f, "end").unwrap();
++    }
++}

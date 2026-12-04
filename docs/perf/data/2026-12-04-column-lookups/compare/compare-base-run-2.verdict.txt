@@ -1,0 +1,12 @@
+Note: not the decision tier of DECISION.md; this verdict is provisional.
+  [go        ] query p99 `term`: persia 0.1190 (range 0.1090–0.1210, n=5) ms / tantivy 0.1280 (range 0.1220–0.1290, n=5) ms = 0.930x (go ≤ 2x, no-go ≥ 5x)
+  [go        ] query p99 `and`: persia 0.3280 (range 0.3240–0.3620, n=5) ms / tantivy 0.2290 (range 0.2240–0.2420, n=5) ms = 1.432x (go ≤ 2x, no-go ≥ 5x)
+  [go        ] query p99 `phrase`: persia 1.3060 (range 1.1940–1.3940, n=5) ms / tantivy 0.9320 (range 0.8970–0.9460, n=5) ms = 1.401x (go ≤ 2x, no-go ≥ 5x)
+  [go        ] query p99 `filtered`: persia 0.5160 (range 0.4950–0.5190, n=5) ms / tantivy 0.4100 (range 0.4030–0.4130, n=5) ms = 1.259x (go ≤ 2x, no-go ≥ 5x)
+  [in-between] query p99 `sorted`: persia 0.7990 (range 0.7680–0.8560, n=5) ms / tantivy 0.2960 (range 0.2720–0.3010, n=5) ms = 2.699x (go ≤ 2x, no-go ≥ 5x)
+  [in-between] query p99 `facet`: persia 1.6090 (range 1.5150–1.6740, n=5) ms / tantivy 0.4000 (range 0.3680–0.4140, n=5) ms = 4.022x (go ≤ 2x, no-go ≥ 5x)
+  [in-between] indexing throughput: tantivy 60486.7837 (range 59328.2964–61581.5192, n=5) docs/s / persia 17129.5918 (range 17102.9195–17411.9970, n=5) docs/s = 3.531x (go ≤ 2x)
+  [in-between] nDCG@10: persia/fill10 0.5843 (range 0.5843–0.5843, n=5) vs tantivy/or 0.6520 (range 0.6519–0.6521, n=5): relative drop 10.39% (go ≤ 3.0%)
+  [go        ] typo row `typo`: persia/relaxed: precision@10 0.1050 (range 0.1050–0.1050, n=5), zero-result rate 0.0000 (range 0.0000–0.0000, n=5); tantivy/fuzzy: precision@10 0.3700 (range 0.3500–0.3750, n=5), zero-result rate 0.1150 (range 0.1150–0.1150, n=5); tantivy/plain: precision@10 0.0100 (range 0.0100–0.0100, n=5), zero-result rate 0.9700 (range 0.9700–0.9700, n=5)
+  [info      ] `or`: missing (persia unsupported: no disjunction in the request API: user text is AND (SPEC §7.1.1), the query AST is internal; tantivy has no value)
+Verdict: IN-BETWEEN — performance batch (ROADMAP 15.2.7 first), then re-measure

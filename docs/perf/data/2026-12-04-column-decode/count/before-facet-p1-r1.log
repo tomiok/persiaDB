@@ -1,0 +1,9 @@
+site=other,with_block=0,bound=0,decode_buf=0,decode_memo=0,values_read=0,lookups=12675,lookups_block_range=0,item_lookups=0,served_hist=0/0/0/0/0/0/0/0
+site=sort_key,with_block=0,bound=0,decode_buf=0,decode_memo=0,values_read=0,lookups=0,lookups_block_range=0,item_lookups=0,served_hist=0/0/0/0/0/0/0/0
+site=sort_bound,with_block=0,bound=0,decode_buf=0,decode_memo=0,values_read=0,lookups=0,lookups_block_range=0,item_lookups=0,served_hist=0/0/0/0/0/0/0/0
+site=kw_open,with_block=2326,bound=0,decode_buf=0,decode_memo=2326,values_read=2326,lookups=19777,lookups_block_range=8141,item_lookups=1163,served_hist=0/0/0/0/0/0/0/0
+site=kw_starts,with_block=33360,bound=0,decode_buf=33360,decode_memo=0,values_read=1841394,lookups=101081,lookups_block_range=65710,item_lookups=0,served_hist=0/292/5541/7817/11551/7125/1034/0
+site=kw_ords,with_block=33355,bound=0,decode_buf=33355,decode_memo=0,values_read=920697,lookups=100414,lookups_block_range=65700,item_lookups=0,served_hist=281/3157/6089/9436/10354/4038/0/0
+site=num_open,with_block=0,bound=0,decode_buf=0,decode_memo=0,values_read=0,lookups=0,lookups_block_range=0,item_lookups=0,served_hist=0/0/0/0/0/0/0/0
+site=unused,with_block=0,bound=0,decode_buf=0,decode_memo=0,values_read=0,lookups=0,lookups_block_range=0,item_lookups=0,served_hist=0/0/0/0/0/0/0/0
+end
