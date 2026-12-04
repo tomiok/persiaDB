@@ -1,0 +1,6 @@
+segment_columns/keyword_ords_cursor 793 766 797 763
+segment_columns/keyword_ords_scan 4562 4583 4663 4552
+segment_columns/numeric_key_cursor 233 228 236 226
+segment_columns/numeric_key_scan 1532 1523 1547 1514
+segment_columns_sparse/keyword_ords 174 70 171 71
+segment_columns_sparse/numeric_keys 78 24 80 24

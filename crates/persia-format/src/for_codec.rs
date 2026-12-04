@@ -301,6 +301,81 @@ impl ForBlock<'_> {
             u64::MAX >> u64::BITS.wrapping_sub(self.width)
         }
     }
+
+    /// What reading this block checked, for a reader that keeps the block's bytes and reads its values again later
+    /// without checking them again ([`ForHeader::block`]).
+    pub fn header(&self) -> ForHeader {
+        ForHeader {
+            min: self.min,
+            count: self.count,
+            width: self.width,
+        }
+    }
+}
+
+/// Bytes of a FOR block's header: `min`, `count` and `width` (SPEC §5.2.1).
+const HEADER_LEN: usize = 13;
+
+/// The header of a FOR block [`Reader::read_for_block`] read and checked ([`ForBlock::header`]): a reader that keeps
+/// the block's bytes reads single values from them with [`ForHeader::block`] instead of decoding every value up front
+/// or checking the block again (ROADMAP 15.2.15).
+///
+/// ```
+/// use persia_format::{Reader, Writer};
+///
+/// let mut w = Writer::new();
+/// w.write_for_block(&[10, 12, 11])?;
+/// let bytes = w.into_inner();
+/// let header = Reader::new(&bytes).read_for_block()?.header();
+/// // Later, over the same bytes: no check again, one value read without the others.
+/// assert_eq!(header.block(&bytes).and_then(|b| b.get(2)), Some(11));
+/// assert!(header.block(&bytes[..4]).is_none()); // not the block's length
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ForHeader {
+    min: u64,
+    count: u32,
+    width: u32,
+}
+
+impl ForHeader {
+    /// Number of values.
+    pub fn len(&self) -> usize {
+        usize::try_from(self.count).unwrap_or(usize::MAX)
+    }
+
+    /// Always false: a block that was read holds at least one value; kept next to `len`.
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    /// The smallest key the block can hold, as [`ForBlock::min`].
+    pub fn min(&self) -> u64 {
+        self.min
+    }
+
+    /// Bits per value, as [`ForBlock::width`].
+    pub fn width(&self) -> u8 {
+        u8::try_from(self.width).unwrap_or(MAX_WIDTH)
+    }
+
+    /// The block this header was read from, over `bytes`: the bytes [`Reader::read_for_block`] read it from (its
+    /// header, then its packed values). Nothing is checked again but the length, so this costs no pass over the
+    /// values: `None` when `bytes` is not as long as the block. Other bytes of that length give other values (whatever
+    /// their bits say, never a panic); a reader passes the bytes it read the header from.
+    pub fn block(self, bytes: &[u8]) -> Option<ForBlock<'_>> {
+        // count <= 1024 and width <= 64 (checked when the header was read): below 2^17 bits.
+        let bits = u64::from(self.count).wrapping_mul(u64::from(self.width));
+        let len = usize::try_from(bits.div_ceil(8)).ok()?;
+        let packed = bytes.get(HEADER_LEN..)?;
+        (packed.len() == len).then_some(ForBlock {
+            min: self.min,
+            count: self.count,
+            width: self.width,
+            packed,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -603,6 +678,62 @@ mod tests {
                         assert_eq!(block.get(i), Some(k), "get({i}), {ctx}");
                     }
                 }
+            }
+        }
+    }
+
+    /// ROADMAP 15.2.15: a header kept from a checked block reads, over the same bytes, every value the block reads,
+    /// at every width and count; over bytes of another length it gives no block, and over other bytes of the block's
+    /// length it reads values without a panic (nothing is checked again).
+    #[test]
+    fn a_header_reads_the_values_of_the_bytes_it_was_read_from() {
+        for width in widths() {
+            let mask = mask_of(width);
+            for &count in counts() {
+                let raws = raws(width, count, 0x0b10c);
+                let min = if cfg!(miri) {
+                    u64::MAX - mask
+                } else {
+                    0x0123_4567_89ab_cdef & !mask
+                };
+                let bytes = pack(min, width, &raws);
+                let block = Reader::new(&bytes).read_for_block().unwrap();
+                let header = block.header();
+                let ctx = format!("width {width} count {count}");
+                assert_eq!(
+                    (
+                        header.len(),
+                        header.min(),
+                        header.width(),
+                        header.is_empty()
+                    ),
+                    (count, min, u8::try_from(width).unwrap(), false),
+                    "{ctx}"
+                );
+                let again = header.block(&bytes).expect("the bytes it was read from");
+                assert_eq!(again.header(), header, "{ctx}");
+                for i in 0..=count {
+                    assert_eq!(again.get(i), block.get(i), "get({i}), {ctx}");
+                }
+                let (mut a, mut b) = (Vec::new(), Vec::new());
+                again.decode_into(&mut a);
+                block.decode_into(&mut b);
+                assert_eq!(a, b, "decode_into, {ctx}");
+                // Another length: the block's bytes cut short or followed by one more, or not even a header.
+                assert!(header.block(&bytes[..bytes.len() - 1]).is_none(), "{ctx}");
+                let mut longer = bytes.clone();
+                longer.push(0);
+                assert!(header.block(&longer).is_none(), "{ctx}");
+                assert!(header.block(&bytes[..HEADER_LEN - 1]).is_none(), "{ctx}");
+                // Other bytes of the same length: values whatever their bits are, never a panic.
+                let other = vec![0xff_u8; bytes.len()];
+                let reread = header.block(&other).expect("the block's length");
+                for i in 0..count {
+                    assert!(reread.get(i).is_some(), "other bytes, get({i}), {ctx}");
+                }
+                let mut c = Vec::new();
+                reread.decode_into(&mut c);
+                assert_eq!(c.len(), count, "{ctx}");
             }
         }
     }

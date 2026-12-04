@@ -1,0 +1,80 @@
+diff --git a/crates/persia-engine/benches/segment.rs b/crates/persia-engine/benches/segment.rs
+index a00db2c..d2c15ed 100644
+--- a/crates/persia-engine/benches/segment.rs
++++ b/crates/persia-engine/benches/segment.rs
+@@ -1,7 +1,8 @@
+ //! Indexing throughput: [`SegmentBuilder::add`] over synthetic documents, and [`SegmentWriter::finish`] (ROADMAP 5.1,
+ //! 5.2); reading the segment they build: open, term lookup, postings, skipping, positions, documents (ROADMAP 5.3);
+ //! merging segments (ROADMAP 6.5.2); opening a segment with a large term dictionary; the memtable: `put` and postings
+-//! through a view (ROADMAP 6.1), and a rejected `put` (ROADMAP 6.1.6).
++//! through a view (ROADMAP 6.1), and a rejected `put` (ROADMAP 6.1.6); column reads, dense and sparse (ROADMAP 5.3.16,
++//! 15.2.15).
+ //! Deterministic input (a fixed-seed generator), so runs compare; baselines in `docs/benchmarks.md`.
+ //! Run: `cargo bench -p persia-engine --bench segment`.
+ 
+@@ -440,6 +441,57 @@ fn bench_columns(c: &mut Criterion) {
+     });
+     group.finish();
+ }
++/// Every 50th document of the column benchmark's count: a sort or a facet over a query's matches reads a few values
++/// of each FOR block, about 20 of 1 024 at the 200k tier (ROADMAP 15.2.14, `docs/perf/2026-12-03-sorted-facet-profile.md`
++/// §3.3), where the dense benchmarks above read all of them.
++const SPARSE_STRIDE: u32 = 50;
++
++/// A sort's keys and a facet's ords of every [`SPARSE_STRIDE`]th document, through the readers a view hands a search
++/// (`into_keys`, `into_ords`), each opened per iteration as a view opens it per query (ROADMAP 15.2.15): an `i64`
++/// column of narrow blocks (keys below 100 000: 17 bits) and a `keyword` column of 30 values.
++fn bench_columns_sparse(c: &mut Criterion) {
++    let schema = SchemaBuilder::new("sparse")
++        .field("popularity", FieldKind::I64 { stored: false })
++        .field("category", FieldKind::Keyword(KeywordOptions::default()))
++        .build()
++        .unwrap();
++    let popularity = schema.field("popularity").unwrap().id();
++    let category = schema.field("category").unwrap().id();
++    let registry = AnalyzerRegistry::builtin();
++    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
++    let docs: Vec<Document> = (0..COLUMN_DOCS)
++        .map(|i| {
++            let p = i64::try_from(rng.next() % 100_000).unwrap();
++            Document::new(format!("doc-{i:08}"))
++                .with(popularity, Value::I64(p))
++                .with(category, Value::String(format!("cat-{}", rng.next() % 30)))
++        })
++        .collect();
++    let built = build(&schema, &registry, &docs);
++    let bytes = SegmentWriter::new(&built, META).finish().unwrap();
++    let seg = Segment::open(ByteSource::new(bytes.into()), &schema).unwrap();
++
++    let mut group = c.benchmark_group("segment_columns_sparse");
++    group.throughput(Throughput::Elements(u64::from(COLUMN_DOCS / SPARSE_STRIDE)));
++    group.bench_function("numeric_keys", |b| {
++        b.iter(|| {
++            let mut keys = seg.numeric_column(popularity).unwrap().into_keys();
++            for d in (0..COLUMN_DOCS).step_by(SPARSE_STRIDE as usize) {
++                black_box(keys.key(d).unwrap());
++            }
++        });
++    });
++    group.bench_function("keyword_ords", |b| {
++        b.iter(|| {
++            let mut ords = seg.keyword_column(category).unwrap().into_ords();
++            for d in (0..COLUMN_DOCS).step_by(SPARSE_STRIDE as usize) {
++                black_box(ords.ords(d).unwrap());
++            }
++        });
++    });
++    group.finish();
++}
++
+ /// Every document's `body` norm, as scoring reads them (ROADMAP 5.3.14, 5.3.16).
+ fn bench_norms(c: &mut Criterion) {
+     let schema = schema();
+@@ -617,6 +669,7 @@ criterion_group!(
+     bench_records_over_many_blocks,
+     bench_record_reads,
+     bench_columns,
++    bench_columns_sparse,
+     bench_memtable,
+     bench_rejected_put
+ );

@@ -1,6 +1,7 @@
 //! Fuzz FOR block decoding (ROADMAP 1.2.4): arbitrary bytes never panic, a failed read moves nothing, accepted
-//! blocks give the same values by `get`, `iter` and `decode_into`, and re-encoding them decodes to the same values (and to
-//! the same bytes when the block was canonical: true minimum, minimal width).
+//! blocks give the same values by `get`, `iter` and `decode_into`, and so does the block their header reads again
+//! over the same bytes (`ForHeader::block`, ROADMAP 15.2.15), which takes no bytes of another length; re-encoding them
+//! decodes to the same values (and to the same bytes when the block was canonical: true minimum, minimal width).
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
@@ -32,6 +33,18 @@ fuzz_target!(|data: &[u8]| {
             Some(values.as_slice()),
             "decode_into disagrees with iter"
         );
+        // The header read again over the bytes it was read from gives the same block; bytes of another length none.
+        let bytes = &data[start..r.position()];
+        let header = block.header();
+        let reread = header.block(bytes).expect("the bytes it was read from");
+        assert_eq!(reread.header(), header);
+        assert_eq!(
+            reread.iter().collect::<Vec<_>>(),
+            values,
+            "the header's block disagrees"
+        );
+        assert!(header.block(&bytes[..bytes.len() - 1]).is_none());
+        assert!(header.block(&data[start..]).is_none() || data.len() == r.position());
 
         let mut w = Writer::new();
         w.write_for_block(&values)

@@ -338,8 +338,9 @@ pub struct CacheStats {
 ///
 /// The capacity bounds what the cache keeps, not what readers hold. A reader keeps the framed block it is reading in
 /// each stream it reads (a posting list up to four: postings, frequencies, skip entries and positions; a norms cursor
-/// one), and that block stays alive after the cache evicts it. Column cursors keep decoded FOR blocks of their own (at
-/// most 8 KiB each) outside the cache.
+/// one), and that block stays alive after the cache evicts it. A column cursor keeps the framed block that holds the FOR
+/// block it reads (or a copy of one that spans two, at most 8 KiB), and once it has read enough of that block, its values
+/// decoded (at most 8 KiB more), outside the cache (ROADMAP 15.2.15).
 ///
 /// ```
 /// use std::sync::Arc;

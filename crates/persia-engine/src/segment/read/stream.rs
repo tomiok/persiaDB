@@ -244,6 +244,52 @@ impl<'s> Stream<'s> {
         f(&mut Reader::with_base_offset(&bytes, start))
     }
 
+    /// Stream bytes `start..end` kept for later reads, as [`Self::with_reader`] reads them (ROADMAP 15.2.15): when they
+    /// lie in one block, that decoded block from the cache and their range in it; otherwise `None`, and they are
+    /// copied into `spill` (cleared first) block by block through the cache.
+    pub(super) fn hold(
+        &self,
+        start: u64,
+        end: u64,
+        spill: &mut Vec<u8>,
+    ) -> Result<Option<SharedRun>, ReadError> {
+        let block_size = self.block_size();
+        let index = start.checked_div(block_size).unwrap_or(0);
+        let block_start = index.saturating_mul(block_size);
+        let in_one_block =
+            start < end && end <= self.len() && end.saturating_sub(block_start) <= block_size;
+        if in_one_block {
+            let block = self.block(u32::try_from(index).unwrap_or(u32::MAX))?;
+            let from = usize::try_from(start.saturating_sub(block_start)).ok();
+            let to = usize::try_from(end.saturating_sub(block_start)).ok();
+            let range = from
+                .zip(to)
+                .map(|(from, to)| from..to)
+                .filter(|r| r.end <= block.len())
+                .ok_or_else(|| short(self, start))?;
+            return Ok(Some((block, range)));
+        }
+        let len = end
+            .checked_sub(start)
+            .filter(|_| end <= self.len())
+            .ok_or_else(|| {
+                self.corrupt(
+                    start,
+                    SegmentCorruption::Invalid {
+                        what: "a range past the end of its stream",
+                    },
+                )
+            })?;
+        let len_usize = usize::try_from(len).unwrap_or(usize::MAX);
+        spill.clear();
+        spill
+            .try_reserve_exact(len_usize)
+            .map_err(|_| self.error(persia_format::Error::OutOfMemory { bytes: Some(len) }))?;
+        spill.resize(len_usize, 0);
+        self.read_into(start, spill)?;
+        Ok(None)
+    }
+
     /// The `u64` at stream position `at`.
     pub(super) fn u64_at(&self, at: u64) -> Result<u64, ReadError> {
         let mut bytes = [0_u8; 8];

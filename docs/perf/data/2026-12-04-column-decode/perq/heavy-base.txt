@@ -1,0 +1,14 @@
+f096 from base 1.646 control 1.706 rule 1.913
+f096 from base 1.646 control 1.692 rule 1.859
+f068 your base 1.399 control 1.434 rule 1.622
+f068 your base 1.443 control 1.49 rule 1.59
+f067 which base 1.114 control 1.154 rule 1.25
+f067 which base 1.048 control 1.139 rule 1.224
+f151 more base 1.152 control 1.111 rule 1.189
+f151 more base 1.088 control 1.044 rule 1.133
+f063 other base 1.031 control 1.068 rule 1.122
+f063 other base 1.037 control 1.064 rule 1.113
+f000 charley base 0.117 control 0.098 rule 0.044
+f000 charley base 0.117 control 0.095 rule 0.045
+f001 list base 0.63 control 0.555 rule 0.488
+f001 list base 0.631 control 0.624 rule 0.452
