@@ -1,0 +1,8 @@
+facets-fill-base-r1 exit 0 # Event count (approx.): 31121533840 iters: 
+facets-fill-head-r1 exit 0 # Event count (approx.): 31475007009 iters: 
+l1-base-r1 exit 0 # Event count (approx.): 30909616992 iters: 
+l1-head-r1 exit 0 # Event count (approx.): 30492225804 iters: 
+facets-fill-base-r2 exit 0 # Event count (approx.): 31275888747 iters: 
+facets-fill-head-r2 exit 0 # Event count (approx.): 31525058862 iters: 
+l1-base-r2 exit 0 # Event count (approx.): 30909613251 iters: 
+l1-head-r2 exit 0 # Event count (approx.): 31002661786 iters: 

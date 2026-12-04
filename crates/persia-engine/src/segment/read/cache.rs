@@ -107,10 +107,14 @@ impl Order {
     fn push(&mut self, mut entry: Entry) -> usize {
         entry.older = self.newest;
         entry.newer = NIL;
-        let slot = if let Some(slot) = self.free.pop() {
-            if let Some(empty) = self.slots.get_mut(slot) {
-                *empty = Some(entry);
-            }
+        // A free slot is always an empty slot of the slab; one that is not is dropped from the free list, so the
+        // entry is never linked into a slot that does not hold it.
+        let free = self
+            .free
+            .pop()
+            .and_then(|slot| self.slots.get_mut(slot).map(|empty| (slot, empty)));
+        let slot = if let Some((slot, empty)) = free {
+            *empty = Some(entry);
             slot
         } else {
             self.slots.push(Some(entry));
@@ -175,8 +179,7 @@ impl Order {
 
 /// The hasher of the cache's [`Key`]s (ROADMAP 15.2.38): a multiplicative hash of the key's integers, instead of
 /// the standard library's keyed `SipHash`, which cost 1.9–2.2 % of the 200k `term` row's p99 query on its own (about
-/// 66 lookups per query, each hashing its key at least once, and the stale-entry compaction more;
-/// `docs/perf/2026-12-03-skip-entries-cache.md` §2).
+/// 66 lookups per query, each hashing its key at least once; `docs/perf/2026-12-03-skip-entries-cache.md` §2).
 ///
 /// Resistance to chosen collisions (what a random `SipHash` key buys a map of user strings) is not needed here: the
 /// engine makes every key, a segment instance number from a process counter, a section kind, a field id of the
@@ -247,6 +250,8 @@ impl Hasher for KeyHasher {
     /// arithmetic progression in the bits a bucket reads.
     #[inline]
     fn finish(&self) -> u64 {
+        #[cfg(test)]
+        HASHES.with(|n| n.set(n.get().wrapping_add(1)));
         let x = self.0 ^ (self.0 >> 32);
         let x = x.wrapping_mul(Self::K);
         x ^ (x >> 29)
@@ -272,13 +277,15 @@ impl State {
 
     fn insert(&mut self, key: Key, value: Value, cost: u64, capacity: u64) {
         self.bytes = self.bytes.saturating_add(cost);
-        // A key holds one entry: one replaced (an item decoded again) gives its bytes back.
-        if let Some(&slot) = self.blocks.get(&key) {
-            if let Some(old) = self.order.get_mut(slot) {
-                self.bytes = self.bytes.saturating_sub(old.cost);
-                old.value = value;
-                old.cost = cost;
-            }
+        // A key holds one entry: one replaced (an item decoded again) gives its bytes back. A key whose slot holds
+        // no entry (never: the map and the order change together) takes a new one, as a key not cached does.
+        let cached = self.blocks.get(&key).copied();
+        if let Some(slot) = cached
+            && let Some(old) = self.order.get_mut(slot)
+        {
+            self.bytes = self.bytes.saturating_sub(old.cost);
+            old.value = value;
+            old.cost = cost;
             self.order.use_again(slot);
         } else {
             let slot = self.order.push(Entry {
@@ -415,7 +422,9 @@ impl BlockCache {
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         #[cfg(test)]
         LOCKS.with(|n| n.set(n.get().wrapping_add(1)));
-        // The state stays consistent whatever panicked while holding the lock: every update is a few plain writes.
+        // The state stays usable whatever panicked while holding the lock: links are plain writes, and the only steps
+        // that can panic (the slab, its free list or the map growing past `isize::MAX` bytes) leave at worst a slot or
+        // some bytes unaccounted for, never a broken link.
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -502,6 +511,13 @@ thread_local! {
     /// How many slots of an [`Order`] this thread read or wrote (tests: the work of one lookup is bounded,
     /// ROADMAP 15.2.39).
     static STEPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many keys this thread hashed with [`KeyHasher`] (tests: a lookup hashes its key once, however many
+    /// entries are cached, ROADMAP 15.2.39).
+    static HASHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -761,11 +777,17 @@ mod tests {
         STEPS.with(std::cell::Cell::get)
     }
 
+    /// How many keys this thread hashed so far.
+    fn hashes() -> u64 {
+        HASHES.with(std::cell::Cell::get)
+    }
+
     /// A lookup's work is bounded however many entries are cached (ROADMAP 15.2.39): a hit reads or writes at most
-    /// six slots of the order (its own, its two neighbours and the newest), with 64 entries cached and with 4 096,
-    /// under the access pattern that cost the queue it replaces most (every hit on the least recently used entry,
-    /// leaving a stale item each time, which a compaction pass then walked all at once), and the order holds exactly
-    /// the cached entries.
+    /// six slots of the order (its own, its two neighbours and the newest) and hashes one key (its own), with 64
+    /// entries cached and with 4 096, under the access pattern that cost the queue it replaces most (every hit on the
+    /// least recently used entry, leaving a stale item each time, which a compaction pass then looked up again, key
+    /// by key, all at once), and the order holds exactly the cached entries. What it counts is the order's slots
+    /// and the keys hashed: a pass over the map that hashed nothing would not show here.
     #[test]
     fn a_lookup_does_bounded_work_however_many_entries_are_cached() {
         let mut most = Vec::new();
@@ -774,13 +796,14 @@ mod tests {
             for index in 0..n {
                 get(&cache, 0, index, 1);
             }
-            let mut worst = 0;
+            let mut worst = (0, 0);
             // Three rounds oldest first, then one in a stride that is neither the oldest nor the newest.
             let indices = (0..3 * n).map(|i| i % n).chain((0..n).map(|i| i * 7 % n));
             for index in indices {
-                let before = steps();
+                let (slots, keys) = (steps(), hashes());
                 get(&cache, 0, index, 1);
-                worst = worst.max(steps() - before);
+                worst.0 = worst.0.max(steps() - slots);
+                worst.1 = worst.1.max(hashes() - keys);
                 let state = cache.lock();
                 assert_eq!(state.order.len(), state.blocks.len());
             }
@@ -789,7 +812,10 @@ mod tests {
             assert_eq!(cache.lock().order.len(), usize::try_from(n).unwrap());
             most.push(worst);
         }
-        assert!(most.iter().all(|&w| w <= 6), "slots per lookup: {most:?}");
+        assert!(
+            most.iter().all(|&(slots, keys)| slots <= 6 && keys == 1),
+            "slots and keys hashed per lookup: {most:?}"
+        );
         assert_eq!(most[0], most[1], "the work grew with the entries cached");
     }
 
@@ -900,14 +926,17 @@ mod tests {
                 prop_assert_eq!(s.bytes, model.bytes());
                 prop_assert_eq!(cache.lock().order.len(), model.order.len());
             }
-            // The order, oldest first, is the model's.
+            // The order, oldest first, is the model's, and each entry's back link names the one before it, the
+            // oldest's none, and the walk ends at the newest.
             let state = cache.lock();
             let mut keys = Vec::new();
-            let mut slot = state.order.oldest;
+            let (mut slot, mut before) = (state.order.oldest, NIL);
             while let Some(e) = state.order.slots.get(slot).and_then(Option::as_ref) {
+                prop_assert_eq!(e.older, before);
                 keys.push((e.key.segment, e.key.item));
-                slot = e.newer;
+                (before, slot) = (slot, e.newer);
             }
+            prop_assert_eq!(before, state.order.newest);
             let expected: Vec<_> = model.order.iter().map(|e| (e.0, e.1)).collect();
             prop_assert_eq!(keys, expected);
         });

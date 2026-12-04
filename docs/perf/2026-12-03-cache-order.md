@@ -14,7 +14,7 @@ stall is still there: over the `term` row's 200 queries a pass runs on one query
 is 15–25 µs higher in all four pairs; `and`'s p99 is its own heavy queries'. The fix (§3, `a7ed4c2`): the
 least-recently-used order is a doubly linked list threaded through a slab of the cached entries, so a use moves its
 entry to the newest end in constant time and the order holds no stale item: there is no pass. After (§4): no lookup
-touches more than 5 slots of the order, 99.99 % of lookups do their order work in under 1 µs, the cycles under
+touches more than 5 slots of the order, at least 99.98 % of lookups do their order work in under 1 µs, the cycles under
 `compact` go from 103–108 per lookup on `term` to none, the counters are identical, and two eligible `benches/compare`
 rows at the head read `term` p99 at **0.89x and 0.91x** Tantivy (0.116 and 0.115 ms) against 1.01x and 1.03x for the
 same-session base (`docs/benchmarks/compare-2026-12-03-200k-after-15.2.39.md`); `sorted` and `facet` p50 fall 11–12 %.
@@ -80,12 +80,12 @@ Timed passes of the instrumented base (4 000 queries per run; the plain base's l
 - **How often, how long.** The pass runs once the order passes `2 · entries + 64` items and leaves the live ones, so
   its length is fixed by the entries cached and its period by the lookups between triggers (about 1 553 on `term`,
   1 865 on `and`); at about 57 lookups a query that is one query in 27–32, 3.2–3.7 % of the row's queries, more than
-  the 1 % a p99 looks past. A pass is 39–55 µs on average, against a `term` p50 of 0.064–0.070 ms: the query that
-  carries it costs 60–80 % more.
+  the 1 % a p99 looks past. A pass is 39–41 µs on average on `term`, against its p50 of 0.064–0.067 ms, and 50–55 µs
+  on `and`, against 0.076–0.079 ms: the query that carries it costs 58–63 % and 63–72 % more.
 - **The tail it adds.** Against the same binary with compaction off, `term`'s p99.9 is higher by 22, 19, 17 and 25 µs
   in the four pairs, its p99 by 11 and 15 µs at c64m and −8 and +6 µs at embedded (the p99 query is at the edge of the
   3.6 % that carry a pass, so it moves by run). `and`'s p99 (0.32–0.35 ms) is set by its own heavy queries, and a pass
-  does not move it (−17 to +11 µs, both signs).
+  does not move it (−19 to +11 µs, both signs).
 - **Cycles.** In the frame-pointer records (101 passes, every lookup): `compact` inclusive 1.47 / 1.45 % of `term`'s
   cycles, **108.7 / 104.5 cycles per lookup** (`before-term-fp-r1`, `-r2`), 1.37 / 1.29 % of `and`'s, 127.0 / 119.4
   (`before-and-fp-r1`, `-r2`); `touch` with it 418 / 388 and 427 / 418 per lookup.
@@ -102,19 +102,25 @@ So the stall shows. The fix went ahead.
 slot. A hit (`State::touch`) unlinks its entry and links it at the newest end; an insert pushes at the newest end and
 evicts from the oldest while the bytes are over the capacity; a replaced item keeps its slot, gives its old bytes back
 and becomes the newest; dropping a segment unlinks each of its entries. No `unsafe`, no new dependency, no format
-change. What it keeps:
+change. The range review's fix-up hardens two paths that cannot happen (a free slot that is not in the slab is
+dropped from the free list rather than linked; a key whose slot holds no entry takes a new one) and adds the key count
+and the back-link checks to the tests below; the hit path the measurements timed does not change. What it keeps:
 
 - **The order of eviction is the queue's.** The queue evicted the oldest live use; the list evicts its oldest entry,
   which is the same entry. `matches_a_least_recently_used_model` (proptest) checks hits, entries, bytes and the order
-  itself op for op against a naive least-recently-used list, over blocks of two segments, an item replaced by one of
+  itself op for op against a naive least-recently-used list (and, since the range review, each entry's back link and
+  the newest end), over blocks of two segments, an item replaced by one of
   another type, a segment dropped, and capacities 0, 0–2 000 and `u64::MAX`.
 - **The byte bound** (SPEC §10.6): the same loop, the same saturating arithmetic.
 - **The cache's existing tests are unchanged** (their bytes; `order_stays_bounded_under_repeated_hits` reads
   `order.len()`, which the list counts by walking itself from the oldest, test-only, so a broken link shows).
 - **The bound on per-lookup work**: `a_lookup_does_bounded_work_however_many_entries_are_cached` counts the slots a
-  lookup reads or writes (test-only counter) with 64 and with 4 096 entries cached, under three rounds of hits on the
-  oldest entry (the queue's worst case: every hit leaves a stale item) and one in a stride, and asserts at most 6 and
-  the same count at both sizes; the order holds exactly the cached entries after every hit.
+  lookup reads or writes and the keys it hashes (test-only counters in `Order::get` / `get_mut` and in
+  `KeyHasher::finish`) with 64 and with 4 096 entries cached, under three rounds of hits on the oldest entry (the
+  queue's worst case: every hit leaves a stale item) and one in a stride, and asserts at most 6 slots and one key
+  per lookup, the same at both sizes; the order holds exactly the cached entries after every hit. The key count was
+  added after the range review: the old pass looked every queued key up again, which hashes them. A pass over the
+  map or the slab that hashed nothing would still not show.
 
 The leaf names the list, a clock, a compaction spread over lookups or a lower trigger as candidates. A clock does not
 keep the least-recently-used order; a spread compaction or a lower trigger still looks every queued key up again, two
@@ -137,8 +143,8 @@ probes per lookup on average, where the list does none.
 | `and`, embedded, r2 | 247 336 | 5 | 112.0 | 147 694 | 69 014 | 30 601 | 26 | 1 (17.6 µs) |
 
 (Head instrumented build, whole process, warm-up included.) **No lookup touches more than 5 slots**, in any run;
-99.99 % do their order work in under 1 µs, timer and counters included. The 0–3 lookups per run over 10 µs, of about
-240 000, are not the work, five slot writes, but the thread being interrupted while timing them: the queue's pass,
+at least 99.98 % (238 625 of 238 663 in the least) do their order work in under 1 µs, timer and counters included. The 0–3 lookups per run over 10 µs, of about
+240 000, are not the work, five slot writes, but most likely the thread interrupted while timing them (inferred, not traced): the queue's pass,
 by comparison, ran 146 times per run and never under 39 µs. **The longest single pass on the 200k `term` row: 54–61 µs
 before, none after.**
 
@@ -167,27 +173,45 @@ moves is about what the pass cost amortized. What changes is where it falls: eve
 | `and`, embedded | 0.341 / 0.346 | 0.325 / 0.344 | 0.376 / 0.401 | 0.367 / 0.380 |
 
 `term`'s p99.9 falls by 15, 21, 26 and 13 µs in the four pairs, about what a pass added (§2); its p99 by 1, 10, 12
-and 1 µs. `and` is its own heavy queries' as before (−10 to +10 µs, both signs). The eligible rows are in §4.4.
+and 1 µs. `and` is its own heavy queries' as before (−16 to +10 µs, both signs). The eligible rows are in §4.4.
 
 ### 4.3 Criterion (`criterion-compare.csv`; means, base `t39-before` → head `t39-after`)
 
 `search_top10/term` −4.0 %, `search_fixed_cost/term/current/execute` −3.7 %, `search_single_term_split/w3/collect`
 −3.5 %, `w3/next` −1.1 %, `search_top10/or` −1.8 %, `search_relaxed/plain` −3.0 %, `l0` −1.7 %, `l5/recency` −4.6 %;
-most `search_relaxed/` rows −0.4 to −3.1 %. Seven read slower with intervals apart: `search_relaxed/l3/tiers` +7.0 %,
-`l1` +2.0 %, `l4/tiers` +1.8 %, `facets/fill` +1.4 %, `search_top10/and` +1.3 %, `or50` +1.3 %, `and_proximity`
-+1.1 %, and `l3/two_letters` (+1.0 %), `filters/last_resort` (+0.7 %) and `phrase` (+0.3 %) by less.
+most `search_relaxed/` rows −0.4 to −3.1 %. Nine read slower with their intervals apart: `search_relaxed/l3/tiers`
++7.0 %, `l1` +2.0 %, `l4/tiers` +1.8 %, `facets/fill` +1.4 %, `search_top10/and` +1.3 %, `or50` +1.3 %,
+`and_proximity` +1.1 %, `l3/two_letters` +1.0 % and `filters/last_resort` +0.7 % (`phrase` +0.3 % with its intervals
+overlapping).
 
-- **Alternating A/B** (base, head, base, head; `ab/table.csv`): `l3/tiers` +1.0 / −0.9 %, `l4/tiers` −2.7 / −0.3 %,
-  `and` +0.1 / +0.6 %, `and_proximity` +0.1 / +0.5 %, `or50` +2.1 / −0.8 %: both signs, no regression. Two still
-  differ: `facets/fill` +3.9 / +7.0 % and `l1` +2.2 / +4.2 %.
-- **Code placement** (`ab/nm-base.txt`, `nm-head.txt`): the functions those two rows spend their time in that this
-  change does not touch (`FacetCounter::add` and the relaxation's) are the same size in both binaries; the cache's own
-  changed (`State::touch` 0x11f → 0x16b bytes, `State::insert` out of line at 0xa8c), which moves what follows them.
-- **The same A/B with every function 64-byte aligned in both binaries** (context, `ab-align/table.csv`): head faster
-  on both, `facets/fill` −3.0 / −2.9 %, `l1` −3.8 / −1.9 % (and `facets/fill/plain` −3.0 / −2.9 %, `l0` −2.6 /
-  −1.0 %). The unaligned difference is where code landed, not the change.
+- **Alternating A/B** (base, head, base, head; `ab/table.csv`, and `ab2/table.csv` for the last two, run after the
+  range review): `l3/tiers` +1.0 / −0.9 %, `l4/tiers` −2.7 / −0.3 %, `and` +0.1 / +0.6 %, `and_proximity` +0.1 /
+  +0.5 %, `or50` +2.1 / −0.8 %, `l3/two_letters` +0.8 / −1.1 %, `filters/last_resort` −1.4 / −0.9 %: both signs or
+  faster, no regression. Two still differ: `facets/fill` +3.9 / +7.0 % and `l1` +2.2 / +4.2 %.
+- **Where the head's extra time is** (`regress/`, after the range review: `perf record` of both bench binaries on
+  each row with `--profile-time 8`, base, head, base, head, each read over its last 7.5 s; `regress/*.diff.txt` the
+  self shares side by side). Not in the cache: its symbols together are 1.39 / 1.50 % of `facets/fill` at the base
+  (`get_item`, the map, `VecDeque::retain`, `touch`, the lock) and 1.27 / 1.35 % at the head (`touch`, the map,
+  `Stream::block`, the lock), and `FacetCounter::add` 1.05 / 1.21 % against 1.20 / 1.16 %. The shares that grow are
+  of code this change does not touch: `WordMatcher`'s methods 14.5–14.7 → 15.3 % (+0.7 points), `Postings::advance`
+  7.7–7.8 → 8.3–8.4 % (+0.6), `Disjunction`'s 14.6–14.9 → 15.1 % (+0.4), `advance_to` 5.0–5.2 → 5.2–5.4 % (+0.2); on
+  `l1`, `Postings::advance` 4.0–4.2 → 4.4–4.6 % (+0.4). Those functions are **the same size in both binaries**
+  (`Postings::advance` 0x427 bytes, `Disjunction::advance` 0xc5a, `WordMatcher`'s `advance` and `next` 0x414 and
+  0x71c, `advance_to` 0xb6; `regress/nm-hot.txt`) at other addresses: the same code, placed elsewhere.
+- **What moved them** (`ab/nm-base.txt`, `nm-head.txt`): the cache's code changed size and where it is inlined
+  (`State::touch` 0x11f → 0x16b bytes, `State::insert` 0x46a → 0xa8c, and the two `BlockCache::get_item` instances
+  that were functions of their own at the base are inlined at the head), and with it the functions around it,
+  `FacetCounter::add` among them (0xc48 → 0xbad, and its three other instances), which the cache's lookups are
+  inlined into. The earlier text of this note said `FacetCounter::add` kept its size; it did not (corrected after the
+  range review).
+- **The same A/B with every function 64-byte aligned in both binaries** (context, `ab-align/table.csv`; it moves both
+  binaries' code, so it is another placement, not the same one): head faster on both, `facets/fill` −3.0 / −2.9 %,
+  `l1` −3.8 / −1.9 % (and `facets/fill/plain` −3.0 / −2.9 %, `l0` −2.6 / −1.0 %).
 
-No `search_top10`, `search_relaxed` or `search_single_term_split` row regresses once placement is held equal.
+So `facets/fill` and `l1` are slower in the default build (+3.9 / +7.0 % and +2.2 / +4.2 %), and the time they lose
+is in unchanged code of unchanged size that the change moved, not in the cache's work, which costs those rows no more
+than before; with the functions aligned the head is the faster on both. No other `search_top10`, `search_relaxed` or
+`search_single_term_split` row reads slower in an A/B.
 
 ### 4.4 The `benches/compare` rows
 
@@ -206,7 +230,8 @@ The cache's twelve existing tests unchanged; two added (§3). The engine's whole
 binaries, `tests/search_counters.rs` included). `tests/search_counters.rs::counters_on_the_200k_index` twice at each
 head (`counters-base-r1.txt`, `-r2`, `counters-head-r1.txt`, `-r2`): every count equal, the µs columns masked.
 
-Mutants (`mutations/summary.txt`, each checked to change the file and to compile, the bytes restored after each). The
+Mutants (`mutations/summary.txt`, and `mutations2/summary.txt` for the two run after the range review; each checked to
+change the file and to compile, the bytes restored after each). The
 leaf asks that a compaction that never runs and one that drops a live entry fail a test; the list has no compaction,
 so the first is mapped to what plays its part, removing an entry's old place in the order:
 
@@ -219,6 +244,8 @@ so the first is mapped to what plays its part, removing an entry's old place in 
 | `m5-detach-breaks-a-link` | an unlink points a neighbour at the wrong entry | `a_lookup_does_bounded_work_…`, `matches_…` |
 | `m6-replace-keeps-old-bytes` | a replaced item keeps its old bytes counted | `a_replaced_entry_gives_its_bytes_back`, `matches_…` |
 | `m7-walks-every-slot` | each lookup walks every slot (a stall per lookup) | `a_lookup_does_bounded_work_…` |
+| `m8-hashes-every-key-per-lookup` (after the range review) | each lookup looks every cached key up again (the old pass's work, per lookup) | `a_lookup_does_bounded_work_…` |
+| `m5b-detach-breaks-a-link` (after the range review, m5 again) | as m5, with the model test now checking each back link and the newest end | `a_lookup_does_bounded_work_…`, `matches_…` |
 
 
 ## 6. What the leaf's [T] asked

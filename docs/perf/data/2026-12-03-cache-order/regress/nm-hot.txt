@@ -1,0 +1,44 @@
+base 000000000032c400 0000000000000803 <persia_engine::segment::read::cache::BlockCache>::get_item::<alloc::vec::Vec<u8>, persia_engine::segment::read::error::ReadError, <persia_engine::segment::read::cache::BlockCache>::get<persia_engine::segment::read::error::ReadError, <persia_engine::segment::read::stream::Stream>::block::{closure#0}>::{closure#0}> 
+base 000000000032cc10 0000000000000698 <persia_engine::segment::read::cache::BlockCache>::get_item::<persia_engine::segment::read::columns::KeywordDictionary, persia_engine::segment::read::error::ReadError, <persia_engine::segment::read::columns::KeywordColumn>::read::{closure#0}> 
+base 000000000032d2b0 0000000000000d77 <persia_engine::search::facet::FacetCounter>::add::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> 
+base 000000000032e030 0000000000000e4f <persia_engine::search::facet::FacetCounter>::add::<persia_engine::search::interrupt::Interruptible<persia_engine::memtable::view::MemtableView>> 
+base 000000000032ee80 0000000000000c48 <persia_engine::search::facet::FacetCounter>::add::<persia_engine::view::SegmentView> 
+base 000000000032fad0 0000000000000d7d <persia_engine::search::facet::FacetCounter>::add::<persia_engine::memtable::view::MemtableView> 
+base 0000000000331ed0 0000000000000049 core::ptr::drop_glue::<core::iter::adapters::chain::Chain<core::iter::adapters::filter::Filter<core::iter::adapters::zip::Zip<core::ops::range::RangeFrom<u64>, alloc::vec::into_iter::IntoIter<u64>>, <persia_engine::search::facet::FacetCounter>::add<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>>::{closure#0}>, std::collections::hash::map::IntoIter<u64, u64>>> 
+base 0000000000338eb0 000000000000011f <persia_engine::segment::read::cache::State>::touch 
+base 0000000000338fd0 000000000000046a <persia_engine::segment::read::cache::State>::insert 
+base 00000000002ec990 0000000000000427 <persia_engine::segment::read::postings::Postings>::advance 
+base 0000000000460df0 00000000000000b6 persia_format::postings::advance_to 
+base 00000000003725c0 0000000000000027 <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::block_bound 
+base 00000000003725f0 000000000000046f <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score_block 
+base 0000000000372a60 0000000000000086 <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::field_positions 
+base 0000000000329ab0 000000000000002d <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::set_min_competitive 
+base 0000000000329ae0 000000000000000d <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::doc 
+base 0000000000372af0 0000000000000088 <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::cost 
+base 0000000000372b80 0000000000000039 <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::next 
+base 0000000000372bc0 0000000000000414 <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score 
+base 0000000000372fe0 000000000000071c <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance 
+base 0000000000329af0 0000000000000009 <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::max_score 
+base 0000000000375490 0000000000000039 <persia_engine::search::boolean::Disjunction<alloc::boxed::Box<dyn persia_engine::search::Matcher>> as persia_engine::search::Matcher>::next 
+base 00000000003755d0 0000000000000c5a <persia_engine::search::boolean::Disjunction<alloc::boxed::Box<dyn persia_engine::search::Matcher>> as persia_engine::search::Matcher>::advance 
+head 0000000000315b20 0000000000000c95 <persia_engine::search::facet::FacetCounter>::add::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> 
+head 00000000003167c0 0000000000000ce8 <persia_engine::search::facet::FacetCounter>::add::<persia_engine::search::interrupt::Interruptible<persia_engine::memtable::view::MemtableView>> 
+head 00000000003174b0 0000000000000bad <persia_engine::search::facet::FacetCounter>::add::<persia_engine::view::SegmentView> 
+head 0000000000318060 0000000000000c3c <persia_engine::search::facet::FacetCounter>::add::<persia_engine::memtable::view::MemtableView> 
+head 000000000031a240 0000000000000049 core::ptr::drop_glue::<core::iter::adapters::chain::Chain<core::iter::adapters::filter::Filter<core::iter::adapters::zip::Zip<core::ops::range::RangeFrom<u64>, alloc::vec::into_iter::IntoIter<u64>>, <persia_engine::search::facet::FacetCounter>::add<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>>::{closure#0}>, std::collections::hash::map::IntoIter<u64, u64>>> 
+head 00000000003cae10 0000000000000427 <persia_engine::segment::read::postings::Postings>::advance 
+head 00000000003e53a0 000000000000016b <persia_engine::segment::read::cache::State>::touch 
+head 00000000003e5510 0000000000000a8c <persia_engine::segment::read::cache::State>::insert 
+head 000000000045fc00 00000000000000b6 persia_format::postings::advance_to 
+head 000000000030ce30 0000000000000027 <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::block_bound 
+head 000000000030ce60 000000000000046f <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score_block 
+head 000000000030d2d0 0000000000000086 <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::field_positions 
+head 0000000000415170 000000000000002d <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::set_min_competitive 
+head 00000000004151a0 000000000000000d <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::doc 
+head 000000000030d360 0000000000000088 <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::cost 
+head 000000000030d3f0 0000000000000039 <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::next 
+head 000000000030d430 0000000000000414 <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score 
+head 000000000030d850 000000000000071c <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance 
+head 00000000004151b0 0000000000000009 <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::max_score 
+head 000000000030fd00 0000000000000039 <persia_engine::search::boolean::Disjunction<alloc::boxed::Box<dyn persia_engine::search::Matcher>> as persia_engine::search::Matcher>::next 
+head 000000000030fe40 0000000000000c5a <persia_engine::search::boolean::Disjunction<alloc::boxed::Box<dyn persia_engine::search::Matcher>> as persia_engine::search::Matcher>::advance 

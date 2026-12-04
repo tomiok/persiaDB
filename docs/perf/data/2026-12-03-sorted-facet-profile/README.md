@@ -10,7 +10,9 @@ session). Measured at `a7ed4c2`. Nothing in this directory is a product claim (B
 | `machine-state.log` | §1 | every read of the profiling state with its time and what it preceded or followed, the whole session (15.2.39's measurements first; 15.2.14's from `p14 start`, 22:24:24) |
 | `prof/<row>-cold-r<run>.json`, `prof/<row>-warm-r<run>.json` | §2 | `adapter-persia profile` of `sorted` and `facet`: one cold pass from a fresh open (the counters after the open, then after the row) and 20 warm passes after one warm-up |
 | `perf/<row>-self-r<run>.self.txt`, `.classified.txt` | §3.1 | `perf report --no-children --sort sym --percent-limit 0.2` of each plain-build record (100 passes), and its symbols grouped by `scripts/classify14.awk` |
-| `perf/<row>-fp-r<run>.incl.txt`, `.self.txt` | §3.2 | the frame-pointer records: period-weighted inclusive shares of frame patterns (`scripts/incl14.sh`), and their self time |
+| `perf/<row>-fp-r<run>.incl2.txt` | §3.2 | the frame-pointer records' period-weighted inclusive shares of groups of function names, each frame's own name taken alone (`scripts/incl14b.sh`, after the range review) |
+| `perf/<row>-fp-r<run>.incl.txt`, `.self.txt` | §1 | the first fold (`scripts/incl14.sh`), which matched substrings of whole frames, generic parameters included, so some shares are wrong (kept for the record, not cited); and the frame-pointer records' self time |
+| `perf/merge.txt` | §3.2, §4 | the per-view merge and the page: their inclusive share in the first frame-pointer record of each row, and their symbols' self shares in the four plain records (`scripts/merge14.sh`, after the range review) |
 | `perf/<row>-fp-r1.unpack-stacks.txt` | §3.2 | three raw call chains through `decode_into` from each row's first frame-pointer record |
 | `perf/*.json` | §3 | each record's profile JSON |
 | `perf/bench-*-r<run>.*` | §5 | the records of the 13-segment `facets/fill` and of `segment_columns/keyword_ords_cursor`: the whole record (`.self.txt`, `.classified.txt`) and its last 7.5 s, the profiled iterations (`.window`, the times; `.window.self.txt`, `.window.classified.txt`) |

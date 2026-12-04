@@ -1,0 +1,3 @@
+m8-hashes-every-key-per-lookup: compiled, test exit 101, failed: a_lookup_does_bounded_work_however_many_entries_are_cached 
+m5b-detach-breaks-a-link: compiled, test exit 101, failed: a_lookup_does_bounded_work_however_many_entries_are_cached matches_a_least_recently_used_model 
+restored: bytes identical

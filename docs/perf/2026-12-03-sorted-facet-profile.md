@@ -11,16 +11,17 @@ blocks decoded for a few of their values, again on every query**. A `sorted` que
 170.6 column blocks of 1 024 values to do it (19.5 keys per decoded block); a `facet` query reads the ords of about
 4 600 documents and decodes 334 blocks of its keyword column's two FOR columns (about 28 values per decoded block of each
 column). `ForBlock::unpack` alone is 34 % of `sorted`'s cycles and 38 % of `facet`'s; with `decode_into`, `raw` and
-the buffer's `memset`, the decode is 41–42 % and 50 %; with the framed block's fetch around it
-(`ForColumn::with_block`, inclusive) 57–58 % of both. A block decoded by one query is decoded again by the next: the
-block cache keeps the framed bytes, and each reader keeps its one decoded block to itself (SPEC §10.6). Warm, the
-cache misses nothing (0 misses over 4 000 queries of each row); it is looked up 1 099 times per `sorted` query and
-1 165 per `facet` query, and its `touch` and lock take 6–11 % (the lock contended by the rayon views 2–4 %). Scoring
-that the sort does not need is 4.9 % of `sorted` (the BM25F matcher; frequencies and norms read for it another 0.4 %).
-The per-view merge is under 0.5 %. `facet` collects every match into a bitmap before counting (7.7 % for the bitmap,
-the walk that fills it and the per-document count). Four causes, one leaf each: the decode (15.2.15, existing), the
-cache's lookups and lock on the column path (15.2.40), the scoring a column sort does not need (15.2.41), and the
-facet's match set and per-document count (15.2.42).
+the buffer's `memset`, the decode is 41–42 % and 50 % (self time); with the column block's read around it (the framed
+block from the cache, the readers and buffers) 49 % and 59 %. A block decoded by one query is decoded again by the
+next: the block cache keeps the framed bytes, and each reader keeps its one decoded block to itself (SPEC §10.6).
+Warm, the cache misses nothing (0 misses over 4 000 queries of each row); it is looked up 1 099 times per `sorted`
+query and 1 165 per `facet` query, and its `touch` and lock take 6–11 % (the lock contended by the rayon views 2–4 %).
+Scoring that the sort does not need is small: 1.1–1.2 % of `sorted` (`WordMatcher::score`, `bounded_norm`,
+`load_freqs`); the matcher's other 4.2–4.3 % finds the matches, which the sort needs. The per-view merge and the page
+are 1.4–1.6 % inclusive. `facet` collects every match into a bitmap before counting (7.7 % for the bitmap, the walk
+that fills it and the per-document count). Three causes, one leaf each: the decode (15.2.15, existing), the cache's
+lookups and lock on the column path (15.2.40), and the facet's match set and per-document count (15.2.41); the scoring
+is not opened on its own, and 15.2.15 already names skipping it as a candidate.
 
 
 ## 1. Method
@@ -44,8 +45,13 @@ facet's match set and per-document count (15.2.42).
 - **Records**: `perf record -e cycles:u -F 4000` over 100 passes of each row, plain build (self time, `--sort sym`)
   and frame-pointer build (`--call-graph fp`), each row twice, alternating (`sorted-self-r1`, `sorted-fp-r1`,
   `facet-self-r1`, `facet-fp-r1`, then r2). Self time grouped into cost categories by symbol name
-  (`scripts/classify14.awk`, first match wins); call graphs folded into period-weighted inclusive shares of frame
-  patterns, inlined frames included (`scripts/incl14.sh`).
+  (`scripts/classify14.awk`, first match wins); call graphs folded into period-weighted inclusive shares of groups of
+  function names, each frame's own name taken alone (`scripts/incl14b.sh`, `perf/*-fp-r*.incl2.txt`). The first fold
+  (`scripts/incl14.sh`, `perf/*.incl.txt`, kept for the record) matched substrings of whole frames, generic
+  parameters included, so some of its shares were wrong (corrected after the range review). Inlined functions leave
+  no frame of their own, so an inclusive share is reliable only for a function the compiler kept out of line
+  (`ForBuf::get_slow` is `#[inline(never)]`; `ForColumn::with_block` is inlined and reads low). The per-view merge
+  and the page, and their self shares: `scripts/merge14.sh`, `perf/merge.txt`.
 - **Counts** (`count/`): the counting adapter over 1 and 3 passes of each row from a cold open; per query = (3 passes −
   1 pass) / 400, so the warm-up's misses fall out. Twice: equal to the count.
 - **Benches** (`bench/`, criterion, each in its own `CRITERION_HOME`, `--save-baseline p14-r1` then `p14-r2`): the
@@ -91,25 +97,31 @@ p50 0.694 / 0.686, p99 1.628 / 1.500. Cold pass (200 queries): `sorted` p50 0.50
 `ForBlock::unpack` 33.7 / 34.4 % and 38.4 / 38.3 %; `top_sorted` 9.4 / 8.6 %; `Stream::block` 5.5 / 5.6 % and 3.2 /
 3.2 %; `State::touch` 5.4 / 5.6 % and 3.8 / 4.0 %; `Mutex::lock_contended` 4.4 / 4.4 % and 1.8 / 2.0 %;
 `decode_into` 3.7 / 3.7 % and 4.1 / 4.1 %; the `memset` 3.5 / 3.6 % and 4.1 / 4.1 %; `WordMatcher` (its three
-symbols) 5.0 / 4.9 % and 9.0 / 9.2 % (`perf/*-self-r*.self.txt`).
+symbols) 5.0 / 4.9 % and 9.0 / 9.2 % (`perf/*-self-r*.self.txt`). Of `WordMatcher`'s share in `sorted`,
+`advance` and `next` are 4.3 / 4.2 % (stepping the postings to the next match, which a sort needs) and `score` 0.7 /
+0.7 %; with `bounded_norm` (0.20 / 0.21 %) and `load_freqs` (0.22 / 0.25 %) the scoring a `popularity` sort does not
+need is 1.1 / 1.2 %.
 
-### 3.2 Who decodes, inclusive (`perf/*-fp-r*.incl.txt`)
+### 3.2 Who decodes, inclusive (`perf/*-fp-r*.incl2.txt`)
 
-| frame pattern (inclusive, once per sample) | `sorted` r1 / r2 | `facet` r1 / r2 |
+| function (inclusive, once per sample; out of line unless noted) | `sorted` r1 / r2 | `facet` r1 / r2 |
 |---|---|---|
-| `ForColumn::with_block` (the framed block's fetch and its decode) | 58.0 / 57.9 % | 57.1 / 56.5 % |
-| `decode_into` | 35.9 / 36.9 % | 39.7 / 39.8 % |
-| `get_slow` (a key or a start in another block than the one buffered) | 47.0 / 47.6 % | 27.2 / 26.9 % |
-| `SegmentKeys` (the sort's key reader) / `ords_into` (the facet's ords) | 60.6 / 61.3 % | 57.1 / 56.6 % |
-| `consider<` (the sort's per-match step) / `collect_where` (the facet's walk) | 57.6 / 58.3 % | 22.4 / 22.6 % |
-| `touch` / `lock_contended` | 7.3 / 6.1 %, 4.8 / 4.5 % | 5.0 / 4.8 %, 2.0 / 1.9 % |
-| `keywords<` (the view's dictionary, per query) | — | 5.4 / 5.4 % |
-| `roaring::` (the match set) | 0.3 / 0.2 % | 3.8 / 3.9 % |
-| `load_freqs` / `bounded_norm` | 0.9 / 1.0 %, 0.7 / 0.6 % | 1.4 / 1.4 %, 1.1 / 1.1 % |
+| `top_sorted` (the sort's walk) / `ords_into` (the facet's ords) | 87.1 / 87.4 % | 57.1 / 56.6 % |
+| `consider` (the sort's per-match step) / `collect_where` (the facet's walk) | 57.6 / 58.3 % | 22.4 / 22.6 % |
+| `get_slow` (a key, a start or a norm in another block than the one buffered) | 47.0 / 47.6 % | 27.2 / 26.9 % |
+| `ForBlock::decode_into` | 35.9 / 36.9 % | 39.7 / 39.8 % |
+| `ForBlock::unpack` | 29.4 / 30.1 % | 32.6 / 32.8 % |
+| `ForColumn::with_block` (inlined into its callers in this build; reads low) | 12.9 / 12.5 % | 7.6 / 7.0 % |
+| `State::touch` / `Mutex::lock_contended` | 7.3 / 6.1 %, 4.8 / 4.5 % | 5.0 / 4.8 %, 2.0 / 1.9 % |
+| `keywords` (the view's dictionary, per query) | — | 5.4 / 5.4 % |
+| `roaring::` (the match set; any frame) | 0.3 / 0.2 % | 3.8 / 3.9 % |
+| scoring (`WordMatcher::score`, `bounded_norm`, `load_freqs`) | 1.6 / 1.7 % | 2.5 / 2.5 % |
+| the per-view merge and the page (`page_hits`, `merge`, `FacetCounter::merge` / `finish`; `perf/merge.txt`, r1) | 1.6 % | 1.4 % |
 
 A sample's stack under `unpack` reads `top_sorted` → `consider` → `local` → `SegmentKeys::key` → `ForBuf::get_slow` →
-`ForBuf::load` → `ForColumn::with_block` → `ForBlock::decode_into` (`perf/sorted-fp-r1.unpack-stacks.txt`, three raw call chains from the record);
-for `facet`, `FacetCounter::add` → `KeywordOrds::ords` → `ords_into` → the starts' and ords' `ForBuf`s (`perf/facet-fp-r1.unpack-stacks.txt`).
+`ForBuf::load` → `ForColumn::with_block` → `ForBlock::decode_into` (`perf/sorted-fp-r1.unpack-stacks.txt`, three raw
+call chains from the record); for `facet`, `FacetCounter::add` → `KeywordOrds::ords` → `ords_into` → the starts' and
+ords' `ForBuf`s (`perf/facet-fp-r1.unpack-stacks.txt`).
 
 ### 3.3 How many decodes (`count/summary.txt`)
 
@@ -132,16 +144,18 @@ about once. The format already reads one value from a packed block without decod
 
 | what the leaf asked | found | share | leaf |
 |---|---|---|---|
-| decode per document | no: whole 1 024-value blocks decoded per view per query for 20–28 reads each, again every query | decode 41–50 % self, 57–58 % with the block's fetch | **15.2.15** (existing) |
+| decode per document | no: whole 1 024-value blocks decoded per view per query for 20–28 reads each, again every query | decode 41–50 % self, 49–59 % with the column block's read | **15.2.15** (existing) |
 | cache misses | no: 0 warm misses; but 1 099–1 165 lookups per query, `touch` and the lock 6–11 %, the lock contended by the parallel views 2–4 %, each `sorted` block fetched twice | 6–11 % | **15.2.40** (new) |
-| scoring that the sort does not need | yes, in `sorted`: the BM25F matcher scores every match a `popularity` sort ranks without its score | 4.9–5.0 % (+0.4 % freqs and norms) | **15.2.41** (new) |
-| the per-view merge | no: `sort_values`, `keyword_bytes`, `FacetCounter::merge` and `finish` together under 0.5 % | < 0.5 % | none |
-| (not named) the facet's match set | `facet` collects every match into a `RoaringBitmap`, then counts its documents one by one | 7.7–7.8 % self | **15.2.42** (new) |
+| scoring that the sort does not need | yes, in `sorted`, but small: `WordMatcher::score`, `bounded_norm`, `load_freqs` | 1.1–1.2 % self, 1.6–1.7 % inclusive | none of its own (a candidate of 15.2.15) |
+| the per-view merge | no: `FacetCounter::merge` 0.06–0.08 % and `page_hits` 0.02–0.05 % self; with the page, inclusive | 1.4–1.6 % | none |
+| (not named) the facet's match set | `facet` collects every match into a `RoaringBitmap`, then counts its documents one by one | 7.7–7.8 % self | **15.2.41** (new) |
 
 The sort's own per-match step (`top_sorted`'s self time, `compare_local`: 11.5–12.4 % of `sorted`) is every match's
 key compared to the heap's worst; it shrinks with the key read and is not opened as a cause of its own. `facet`'s
-`keywords<` (5.4 %) is the view's dictionary handed out per query from the cache (ROADMAP 7.5.5); it is part of
-15.2.40's lookups.
+`keywords` (5.4 %) is the view's dictionary handed out per query from the cache (ROADMAP 7.5.5); it is part of
+15.2.40's lookups. The first version of this note named the scoring at 4.9–5.0 % (the whole of `WordMatcher`) and
+opened a leaf for it; the range review showed most of that share is the walk to the next match, and the leaf was
+dropped before the branch merged (its number given to the facet's).
 
 
 ## 5. The benches, run twice (`bench/bench-table.txt`; means, `p14-r1` → `p14-r2`)
@@ -179,7 +193,7 @@ What they say about the causes:
   `ords_into` and its closure 54 %, `unpack` 16 %: dense, the per-document work of `ords_into` (the starts read, the
   increasing check, the reservation) outweighs the decode.
 - `facets/fill`: 12.0 ms against 1.24–1.29 ms without facets (4 segments), 13.7 against 1.36 ms with 13: the
-  per-view cost of going from 4 to 13 segments is 14 %. Its record (13 segments, the last 7.5 s,
+  whole bench is 14 % slower with 13 segments than with 4. Its record (13 segments, the last 7.5 s,
   `perf/bench-search-13seg-r*.window.classified.txt`) is the relaxation's walks (`Disjunction` 12.6 %, `WordMatcher`,
   `Postings::advance`: matcher, scoring and postings 30 %), with the column decode at 4.4–4.6 %: the bench counts
   facets over L2's steps (ROADMAP 8.1.9), which the harness's `facet` row (`relax: false`) does not, and over a
