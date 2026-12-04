@@ -587,6 +587,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   harness's 200k index a single-term search's `term` p99 reads 1.02x and 0.98x Tantivy's on two runs, against 2.14x
   and 2.06x for the code before in the same session: the row's tail was the cache's periodic compaction rehashing
   every queued key on one query (`docs/benchmarks/compare-2026-12-03-200k-after-15.2.38.md`).
+- A column reader keeps the FOR block it reads (the framed block from the cache, or a copy of one that spans two) and
+  its checked header, reads a value alone from it, and decodes the block whole only once its reads are dense (past 8
+  of them, closer than 16 positions apart on average); a keyword column's open reads its two starts alone (ROADMAP
+  15.2.15). A sort or a facet over a query's matches reads about 20 of a block's 1 024 values, and every reader
+  decoded each block whole for them: on the comparison harness's 200k index a `sorted` query decoded 170.6 blocks
+  and a `facet` query 345.2, now 17.7 and 94.8. `persia-format` gains `ForHeader` (`ForBlock::header`,
+  `ForHeader::block`), a checked block read again over its bytes without checking it again; the on-disk format is
+  unchanged. The same bytes give the same values and the same corruption errors
+  (`docs/perf/2026-12-04-column-decode.md`).
+- A column reader keeps the framed blocks it reads a column's block ends and its FOR blocks from, and reads a block's
+  bounds from the block it then holds, so a sort fetches each block once for its bounds and its keys (ROADMAP
+  15.2.40, SPEC §10.6). The block cache is unchanged: its order, byte bound and counters. On the comparison
+  harness's 200k index a `sorted` query looks the cache up 108 times instead of 1 099 and a `facet` query 151
+  instead of 1 165. With 15.2.15, `sorted` reads 1.71x / 2.48x and 1.73x / 2.50x Tantivy (p50 / p99) on two runs and
+  `facet` 1.94x / 4.05x and 1.93x / 3.70x, against 4.84x / 2.54x, 4.81x / 2.70x and 5.09x / 3.76x, 5.02x / 4.02x for
+  the code before in the same session; `facet` p99 is unchanged (ROADMAP 15.2.42), and so is `term`
+  (`docs/benchmarks/compare-2026-12-04-200k-after-15.2.40.md`).
 - The block cache keeps its least-recently-used order as a list over its entries, so a read moves its block to the
   newest end in constant time and nothing is ever compacted (ROADMAP 15.2.39, SPEC §10.6). The order of eviction,
   the byte bound and the counters are unchanged. Before, a read about once in 1 500 to 1 900 rehashed every

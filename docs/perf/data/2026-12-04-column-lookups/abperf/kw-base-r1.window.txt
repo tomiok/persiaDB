@@ -1,0 +1,34 @@
+    13.75%  [.] <core::hash::sip::Hasher<core::hash::sip::Sip13Rounds> as core::hash::Hasher>::write
+    13.54%  [.] <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&alloc::vec::Vec<u8>>
+     6.25%  [.] <hashbrown::raw::RawTable<(alloc::vec::Vec<u8>, u64)>>::reserve_rehash::<hashbrown::map::make_hasher<alloc::vec::Vec<u8>, u64, std::ha
+     5.42%  [.] <search::facet::FacetCounter>::add::<search::interrupt::Interruptible<view::SegmentView>>
+     3.79%  [.] search::sort::top_sorted::<search::interrupt::Interruptible<view::SegmentView>, alloc::boxed::Box<dyn search::Matcher>, <db::search::S
+     3.72%  [.] __memcmp_avx2_movbe
+     3.41%  [.] <search::facet::FacetCounter>::merge
+     3.24%  [.] <segment::read::columns::KeywordOrds as view::KeywordReader>::ords
+     3.15%  [.] <for_codec::ForBlock>::unpack
+     3.02%  [.] <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&[u8]>
+     2.92%  [.] <hashbrown::map::HashMap<alloc::vec::Vec<u8>, u64, std::hash::random::RandomState>>::insert
+     2.69%  [.] _int_malloc
+     2.44%  [.] <hashbrown::map::HashMap<alloc::vec::Vec<u8>, u64, std::hash::random::RandomState>>::rustc_entry
+     2.01%  [.] malloc_consolidate
+     1.87%  [.] <search::word::WordMatcher<search::interrupt::Interruptible<view::SegmentView>> as search::Matcher>::advance
+     1.76%  [.] <segment::read::postings::Postings>::advance
+     1.54%  [.] __memmove_avx_unaligned_erms
+     1.45%  [.] <segment::read::columns::KeywordOrds>::ords::{closure#1}
+     1.38%  [.] _int_free
+     1.27%  [.] unlink_chunk.isra.0
+     1.07%  [.] cfree@GLIBC_2.2.5
+     0.91%  [.] postings::advance_to
+     0.90%  [.] <search::interrupt::Watched<memtable::view::MemtablePostings> as view::PostingsIterator>::advance
+     0.86%  [.] <for_codec::ForBlock>::raw
+     0.83%  [.] __memmove_avx_unaligned
+     0.83%  [.] malloc
+     0.78%  [.] core::slice::sort::unstable::quicksort::partition::<search::facet::FacetValue, <[search::facet::FacetValue]>::select_nth_unstable_by<<
+     0.67%  [.] <fst::raw::registry::Registry>::entry
+     0.65%  [.] __memset_avx2_unaligned_erms
+     0.63%  [.] <alloc::vec::Vec<search::facet::FacetValue> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<search::facet::FacetValue, core::
+     0.57%  [.] <search::facet::FacetCounter>::add::<search::interrupt::Interruptible<memtable::view::MemtableView>>
+     0.56%  [.] <search::sort::Sort>::compare_local
+     0.51%  [.] <roaring::bitmap::store::Store>::push_unchecked
+     0.43%  [.] <roaring::bitmap::container::Container>::push_unchecked

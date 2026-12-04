@@ -1,0 +1,15 @@
+total 50572281735
+  87.45%  top_sorted
+  57.87%  consider (sort, per match)
+  47.43%  get_slow (column or norms buffer)
+  45.34%  Stream::with_reader
+  35.57%  ForBlock::decode_into
+  29.32%  ForBlock::unpack
+  19.80%  BlockCache::get_item
+  14.12%  Stream::u64_at
+  13.48%  ForColumn::block_range
+  13.36%  ForColumn::with_block
+   7.57%  State::touch
+   4.86%  Mutex::lock_contended
+   1.73%  scoring (WordMatcher::score, bounded_norm, load_freqs)
+   0.22%  roaring:: (any frame)

@@ -1,0 +1,34 @@
+diff --git a/crates/persia-engine/src/segment/read/columns.rs b/crates/persia-engine/src/segment/read/columns.rs
+index 1148ddb..85655d70 100644
+--- a/crates/persia-engine/src/segment/read/columns.rs
++++ b/crates/persia-engine/src/segment/read/columns.rs
+@@ -592,6 +592,15 @@ const SAMPLE_READS: usize = 8;
+ /// more values alone than a decode would cost; at 16 its blocks are decoded, and the sparse rows keep their gain.
+ const SPARSE_GAP: usize = 16;
+ 
++/// t40 sweep (scratch, never committed): the rule's numbers from the environment, read once.
++fn knobs() -> (usize, usize) {
++    static V: std::sync::OnceLock<(usize, usize)> = std::sync::OnceLock::new();
++    *V.get_or_init(|| {
++        let k = |n: &str, d: usize| std::env::var(n).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
++        (k("PERSIA_T40_SAMPLE", SAMPLE_READS), k("PERSIA_T40_GAP", SPARSE_GAP))
++    })
++}
++
+ /// The last FOR block a reader read, held by a buffer of its own (ROADMAP 5.3.16, 15.2.15): its bytes and its checked
+ /// header, from which a value is read alone, and once its reads are dense ([`SAMPLE_READS`]), its values decoded; and
+ /// the framed blocks its bytes and its ends came from, for the next block (ROADMAP 15.2.40). Unlike
+@@ -644,10 +653,11 @@ impl ForBuf {
+     /// are fewer than the sample, or sparse.
+     #[inline]
+     fn alone(&self) -> bool {
++        let (sample, gap) = knobs();
+         self.values.is_empty()
+-            && (self.reads < SAMPLE_READS
++            && (self.reads < sample
+                 || self.highest.saturating_sub(self.lowest)
+-                    >= self.reads.saturating_sub(1).saturating_mul(SPARSE_GAP))
++                    >= self.reads.saturating_sub(1).saturating_mul(gap))
+     }
+ 
+     /// Value `within` of the held block alone, while [`Self::alone`]; `None` otherwise.

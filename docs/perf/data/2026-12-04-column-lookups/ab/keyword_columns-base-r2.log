@@ -1,0 +1,29 @@
+Gnuplot not found, using plotters backend
+Benchmarking search_keyword_columns/sort_sku
+Benchmarking search_keyword_columns/sort_sku: Warming up for 3.0000 s
+Benchmarking search_keyword_columns/sort_sku: Collecting 100 samples in estimated 9.8809 s (10k iterations)
+Benchmarking search_keyword_columns/sort_sku: Analyzing
+search_keyword_columns/sort_sku
+                        time:   [972.37 µs 974.05 µs 975.98 µs]
+Found 2 outliers among 100 measurements (2.00%)
+  1 (1.00%) high mild
+  1 (1.00%) high severe
+Benchmarking search_keyword_columns/score_facet_sku
+Benchmarking search_keyword_columns/score_facet_sku: Warming up for 3.0000 s
+Benchmarking search_keyword_columns/score_facet_sku: Collecting 100 samples in estimated 5.3860 s (1200 iterations)
+Benchmarking search_keyword_columns/score_facet_sku: Analyzing
+search_keyword_columns/score_facet_sku
+                        time:   [4.4889 ms 4.4988 ms 4.5119 ms]
+Found 11 outliers among 100 measurements (11.00%)
+  1 (1.00%) high mild
+  10 (10.00%) high severe
+Benchmarking search_keyword_columns/sort_sku_facet_sku
+Benchmarking search_keyword_columns/sort_sku_facet_sku: Warming up for 3.0000 s
+Benchmarking search_keyword_columns/sort_sku_facet_sku: Collecting 100 samples in estimated 5.2874 s (1100 iterations)
+Benchmarking search_keyword_columns/sort_sku_facet_sku: Analyzing
+search_keyword_columns/sort_sku_facet_sku
+                        time:   [4.7951 ms 4.8108 ms 4.8285 ms]
+Found 7 outliers among 100 measurements (7.00%)
+  3 (3.00%) high mild
+  4 (4.00%) high severe
+

@@ -1,0 +1,59 @@
+Gnuplot not found, using plotters backend
+Benchmarking segment_columns/numeric_key_scan
+Benchmarking segment_columns/numeric_key_scan: Warming up for 3.0000 s
+
+Warning: Unable to complete 100 samples in 5.0s. You may wish to increase target time to 8.1s, enable flat sampling, or reduce sample count to 50.
+Benchmarking segment_columns/numeric_key_scan: Collecting 100 samples in estimated 8.0908 s (5050 iterations)
+Benchmarking segment_columns/numeric_key_scan: Analyzing
+segment_columns/numeric_key_scan
+                        time:   [1.5208 ms 1.5456 ms 1.5686 ms]
+                        thrpt:  [31.876 Melem/s 32.350 Melem/s 32.878 Melem/s]
+Benchmarking segment_columns/keyword_ords_scan
+Benchmarking segment_columns/keyword_ords_scan: Warming up for 3.0000 s
+Benchmarking segment_columns/keyword_ords_scan: Collecting 100 samples in estimated 5.1271 s (1100 iterations)
+Benchmarking segment_columns/keyword_ords_scan: Analyzing
+segment_columns/keyword_ords_scan
+                        time:   [4.5112 ms 4.5584 ms 4.6043 ms]
+                        thrpt:  [10.860 Melem/s 10.969 Melem/s 11.083 Melem/s]
+Benchmarking segment_columns/numeric_key_cursor
+Benchmarking segment_columns/numeric_key_cursor: Warming up for 3.0000 s
+Benchmarking segment_columns/numeric_key_cursor: Collecting 100 samples in estimated 5.8907 s (25k iterations)
+Benchmarking segment_columns/numeric_key_cursor: Analyzing
+segment_columns/numeric_key_cursor
+                        time:   [232.73 µs 233.00 µs 233.29 µs]
+                        thrpt:  [214.32 Melem/s 214.60 Melem/s 214.84 Melem/s]
+Found 11 outliers among 100 measurements (11.00%)
+  1 (1.00%) low severe
+  5 (5.00%) high mild
+  5 (5.00%) high severe
+Benchmarking segment_columns/keyword_ords_cursor
+Benchmarking segment_columns/keyword_ords_cursor: Warming up for 3.0000 s
+Benchmarking segment_columns/keyword_ords_cursor: Collecting 100 samples in estimated 7.9958 s (10k iterations)
+Benchmarking segment_columns/keyword_ords_cursor: Analyzing
+segment_columns/keyword_ords_cursor
+                        time:   [789.71 µs 791.46 µs 793.66 µs]
+                        thrpt:  [62.999 Melem/s 63.174 Melem/s 63.315 Melem/s]
+Found 8 outliers among 100 measurements (8.00%)
+  8 (8.00%) high severe
+
+Benchmarking segment_columns_sparse/numeric_keys
+Benchmarking segment_columns_sparse/numeric_keys: Warming up for 3.0000 s
+Benchmarking segment_columns_sparse/numeric_keys: Collecting 100 samples in estimated 5.2168 s (66k iterations)
+Benchmarking segment_columns_sparse/numeric_keys: Analyzing
+segment_columns_sparse/numeric_keys
+                        time:   [78.496 µs 78.795 µs 79.162 µs]
+                        thrpt:  [12.632 Melem/s 12.691 Melem/s 12.740 Melem/s]
+Found 6 outliers among 100 measurements (6.00%)
+  2 (2.00%) high mild
+  4 (4.00%) high severe
+Benchmarking segment_columns_sparse/keyword_ords
+Benchmarking segment_columns_sparse/keyword_ords: Warming up for 3.0000 s
+Benchmarking segment_columns_sparse/keyword_ords: Collecting 100 samples in estimated 5.1873 s (30k iterations)
+Benchmarking segment_columns_sparse/keyword_ords: Analyzing
+segment_columns_sparse/keyword_ords
+                        time:   [169.58 µs 170.00 µs 170.55 µs]
+                        thrpt:  [5.8634 Melem/s 5.8824 Melem/s 5.8969 Melem/s]
+Found 5 outliers among 100 measurements (5.00%)
+  3 (3.00%) high mild
+  2 (2.00%) high severe
+

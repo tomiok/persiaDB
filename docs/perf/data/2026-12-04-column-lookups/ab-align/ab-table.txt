@@ -1,0 +1,12 @@
+search_keyword_columns/score_facet_sku,4463.861,4600.142,4490.210,4557.452
+search_keyword_columns/sort_sku,909.723,1101.382,939.486,1090.082
+search_keyword_columns/sort_sku_facet_sku,4658.446,4982.432,4934.101,5038.146
+search_relaxed/facets/deep,1257.917,1283.939,1266.250,1266.639
+search_relaxed/facets/fill/plain,1317.166,1364.346,1328.138,1358.604
+search_relaxed/l0/compiled_synonyms,405.631,397.428,408.213,388.217
+search_relaxed/l2,1301.434,1344.148,1348.551,1340.166
+search_relaxed/l5/recency,14.832,15.359,14.900,15.107
+search_relaxed/off,386.534,385.326,394.758,375.072
+search_single_term_split/w3/next,172.871,179.990,177.224,180.117
+search_suite/term,47.039,49.318,51.140,48.372
+search_top10/phrase,562.603,578.150,579.753,572.744

@@ -15,7 +15,8 @@ adjacent `u64`s, read one at a time), the ends of consecutive blocks (one table,
 block), consecutive FOR blocks of one framed block (12 to 30 to a block of 16 KiB), and a column open's header, counts
 and ends (in one or two framed blocks). The change keeps the framed blocks a reader reads the ends and the bytes from,
 and reads the bounds from the block it holds. The cache itself is unchanged: its order, byte bound and counters (SPEC
-§10.6), and every test of it. Whether a cache sharded by key is still needed is §3's measurement.
+§10.6), and every test of it. A cache sharded by key is not needed: the lock is contended in 0.06–0.31 % of the rows'
+cycles after it (§3).
 
 ## 1. Which lookups a column read makes, after 15.2.15 (`count/after15-*`)
 
@@ -55,6 +56,10 @@ once when the reader enters it, not again for each FOR block in it, as the posti
 
 ## 3. Contention
 
-Before the change the lock was contended in 1.8–4.4 % of the rows' cycles (15.2.14). The lookups per query and the
-lock's share after it are measured with the rows' before/after records (`compare-2026-12-04-200k-after-15.2.40.md`);
-a cache sharded by key is opened only if the lock still shows there.
+After the change (`count/after40-*`, r1 and r2 identical): **107.75 lookups per `sorted` query and 151.40 per `facet`
+query**, against 1 099.1 and 1 164.5; `sorted` fetches each FOR block once (14.64 by the key reads, 155.91 by the
+bounds, 170.55 together against 330.8), the opens 6.00 (`sorted`, 36.00 before) and 17.57 (`facet`, 98.86 before). In
+the records of the quiet session (`compare-2026-12-04-200k-after-15.2.40.md`, last table): the block cache and its
+lock 2.36 / 2.90 % of `sorted`'s cycles (self; 8.49 / 10.86 % at the base, 12.55 / 16.17 % after 15.2.15) and 1.27 /
+1.80 % of `facet`'s; the lock contended in 0.06 / 0.31 % and 0.12 / 0.15 % (inclusive; 1.1–4.9 % at the base). The
+lock no longer shows: a cache sharded by key is not opened.

@@ -1,0 +1,3 @@
+search_keyword_columns/score_facet_sku,4782.258,4796.261,4885.548,4735.769,4847.365,4837.505
+search_keyword_columns/sort_sku,986.124,1013.173,984.507,982.086,1015.060,984.778
+search_keyword_columns/sort_sku_facet_sku,5239.426,5116.469,5140.253,5219.476,5110.446,5231.474
