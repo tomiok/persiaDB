@@ -198,27 +198,28 @@ impl FacetCounter {
             return Ok(());
         }
         let mut words = view.keywords(self.request.field)?;
-        // By ordinal: a dense array when the dictionary is small beside the matches, else a map.
-        let len = words.len();
-        let dense = len <= docs.len().saturating_mul(4).max(1024);
-        let mut by_ord = vec![
-            0_u64;
-            if dense {
-                usize::try_from(len).unwrap_or(0)
-            } else {
-                0
+        let mut counts = OrdCounts::default();
+        counts.expect(words.len(), docs.len());
+        // A run of the matches at a time, so a reader reads a block's documents together (ROADMAP 15.2.42).
+        let mut run = Vec::with_capacity(usize::try_from(docs.len()).unwrap_or(CHUNK).min(CHUNK));
+        let mut docids = docs.iter();
+        loop {
+            run.clear();
+            run.extend(docids.by_ref().take(CHUNK));
+            if run.is_empty() {
+                break;
             }
-        ];
-        let mut sparse: HashMap<u64, u64> = HashMap::new();
-        for docid in docs {
-            for &ord in words.ords(docid)? {
-                let n = match by_ord.get_mut(usize::try_from(ord).unwrap_or(usize::MAX)) {
-                    Some(n) => n,
-                    None => sparse.entry(ord).or_default(),
-                };
-                *n = n.saturating_add(1);
-            }
+            words.count_ords(&run, |ord| counts.add(ord))?;
         }
+        self.absorb(&words, counts)
+    }
+
+    /// Adds the values of the ords `counts` counted, read from `words`.
+    ///
+    /// # Errors
+    /// An ord past the dictionary of `words`.
+    fn absorb(&mut self, words: &impl KeywordReader, counts: OrdCounts) -> Result<(), ReadError> {
+        let OrdCounts { by_ord, sparse, .. } = counts;
         let counted = (0_u64..).zip(by_ord).filter(|&(_, n)| n > 0).chain(sparse);
         for (ord, n) in counted {
             let Some(value) = words.value(ord) else {
@@ -268,5 +269,266 @@ impl FacetCounter {
             field: self.request.field,
             values,
         }
+    }
+}
+
+/// Matches counted at a time: a run of a view's matches in docid order, which a reader reads by block of its column
+/// (ROADMAP 15.2.42).
+const CHUNK: usize = 4096;
+
+/// One facet's counts by ordinal over one view: a dense array when the dictionary is small beside the matches, else
+/// a map (and the ords the array does not hold, past the dictionary, which [`FacetCounter::absorb`] refuses).
+#[derive(Debug, Default)]
+struct OrdCounts {
+    by_ord: Vec<u64>,
+    sparse: HashMap<u64, u64>,
+    /// The documents counted and to be counted, as [`Self::expect`] was told.
+    matches: u64,
+}
+
+impl OrdCounts {
+    /// Before `more` documents more of a dictionary of `len` values: the dense array once the dictionary is at most 4
+    /// values per match (or 1 024), the counts so far moved into it. The counts do not depend on it.
+    fn expect(&mut self, len: u64, more: u64) {
+        self.matches = self.matches.saturating_add(more);
+        if !self.by_ord.is_empty() || len == 0 || len > self.matches.saturating_mul(4).max(1024) {
+            return;
+        }
+        self.by_ord = vec![0; usize::try_from(len).unwrap_or(0)];
+        let mut past = HashMap::new();
+        for (ord, n) in self.sparse.drain() {
+            match self
+                .by_ord
+                .get_mut(usize::try_from(ord).unwrap_or(usize::MAX))
+            {
+                Some(slot) => *slot = slot.saturating_add(n),
+                None => {
+                    past.insert(ord, n);
+                }
+            }
+        }
+        self.sparse = past;
+    }
+
+    /// One document holds `ord`.
+    #[inline]
+    fn add(&mut self, ord: u64) {
+        let n = match self
+            .by_ord
+            .get_mut(usize::try_from(ord).unwrap_or(usize::MAX))
+        {
+            Some(n) => n,
+            None => self.sparse.entry(ord).or_default(),
+        };
+        *n = n.saturating_add(1);
+    }
+}
+
+/// A view's facets counted while its matches are walked (ROADMAP 15.2.41, 15.2.42): each match is kept in a run,
+/// and a full run is counted for every facet, so no set of the view's matches is built and walked again. What
+/// [`FacetCounter::add`] counts over the same matches.
+pub(crate) struct FacetWalk<'v, V: SearchView> {
+    view: &'v V,
+    facets: Vec<WalkedFacet<V::Keywords<'v>>>,
+    run: Vec<u32>,
+    /// The first error counting a run met: the walk cannot stop on it, so [`Self::finish`] returns it.
+    failed: Option<ReadError>,
+}
+
+/// One facet of a [`FacetWalk`]: its counter, and its reader and counts once a match is counted.
+struct WalkedFacet<K> {
+    counter: FacetCounter,
+    words: Option<K>,
+    counts: OrdCounts,
+}
+
+impl<'v, V: SearchView> FacetWalk<'v, V> {
+    /// Counts `requests` over the matches of `view` given to [`Self::push`].
+    pub(crate) fn new(view: &'v V, requests: &[FacetRequest]) -> Self {
+        Self {
+            view,
+            facets: requests
+                .iter()
+                .map(|&request| WalkedFacet {
+                    counter: FacetCounter::new(request),
+                    words: None,
+                    counts: OrdCounts::default(),
+                })
+                .collect(),
+            run: Vec::new(),
+            failed: None,
+        }
+    }
+
+    /// Counts `docid`, a live match of the view above every one given before.
+    #[inline]
+    pub(crate) fn push(&mut self, docid: u32) {
+        self.run.push(docid);
+        if self.run.len() >= CHUNK {
+            self.count_run();
+        }
+    }
+
+    /// The facets' counts over every match pushed.
+    ///
+    /// # Errors
+    /// The first error counting met: a corruption of the view, or a field it does not have as a `keyword` field.
+    pub(crate) fn finish(mut self) -> Result<Vec<FacetCounter>, ReadError> {
+        self.count_run();
+        if let Some(e) = self.failed {
+            return Err(e);
+        }
+        self.facets
+            .into_iter()
+            .map(|f| {
+                let mut counter = f.counter;
+                if let Some(words) = f.words {
+                    counter.absorb(&words, f.counts)?;
+                }
+                Ok(counter)
+            })
+            .collect()
+    }
+
+    /// Counts the run for every facet, then empties it; nothing more once counting failed.
+    fn count_run(&mut self) {
+        if !self.run.is_empty() && self.failed.is_none() {
+            let Self {
+                view, facets, run, ..
+            } = self;
+            let counted = facets.iter_mut().try_for_each(|f| {
+                let words = match &mut f.words {
+                    Some(words) => words,
+                    None => f.words.insert(view.keywords(f.counter.request.field)?),
+                };
+                f.counts
+                    .expect(words.len(), u64::try_from(run.len()).unwrap_or(u64::MAX));
+                let counts = &mut f.counts;
+                words.count_ords(run, |ord| counts.add(ord))
+            });
+            if let Err(e) = counted {
+                self.failed = Some(e);
+            }
+        }
+        self.run.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! The two ways a view's matches are counted (ROADMAP 15.2.41, 15.2.42): after the walk from their bitmap
+    //! ([`FacetCounter::add`], the relaxation's fallback) and during it ([`FacetWalk`]), against the documents.
+    #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use persia_analysis::AnalyzerRegistry;
+    use persia_format::ByteSource;
+
+    use super::*;
+    use crate::document::{Document, Value};
+    use crate::schema::{KeywordOptions, SchemaBuilder};
+    use crate::segment::{Segment, SegmentBuilder, SegmentMeta, SegmentWriter};
+    use crate::view::SegmentView;
+
+    const DOCS: u32 = 5_000;
+
+    /// Document `i`'s values: none for one in 9, else one to three (a repeat among them), from a range that moves with
+    /// its block of 1 024, so a block's ords read for another's change the counts.
+    fn values(i: u32) -> Vec<String> {
+        if i.is_multiple_of(9) {
+            return Vec::new();
+        }
+        let base = i / 1024 * 5;
+        let mut v = vec![format!("v{:02}", base + i % 4)];
+        if i.is_multiple_of(3) {
+            v.push(format!("v{:02}", base + (i / 3) % 7));
+        }
+        if i.is_multiple_of(5) {
+            v.push(v[0].clone());
+        }
+        v
+    }
+
+    #[test]
+    fn counted_from_the_bitmap_or_during_the_walk_the_counts_are_the_documents() {
+        let schema = SchemaBuilder::new("c")
+            .field(
+                "tag",
+                FieldKind::Keyword(KeywordOptions::default().facet(true)),
+            )
+            .build()
+            .unwrap();
+        let tag = schema.field("tag").unwrap().id();
+        let mut b = SegmentBuilder::new(&schema, &AnalyzerRegistry::builtin()).unwrap();
+        for i in 0..DOCS {
+            let mut doc = Document::new(format!("d{i}"));
+            if !values(i).is_empty() {
+                doc = doc.with(tag, Value::Strings(values(i)));
+            }
+            b.add(&doc).unwrap();
+        }
+        let meta = SegmentMeta {
+            segment_id: 1,
+            created_at: 0,
+            merge_generation: 0,
+        };
+        let bytes = SegmentWriter::new(&b, meta).finish().unwrap();
+        let segment = Segment::open(ByteSource::new(bytes.into()), &schema).unwrap();
+        let view = SegmentView::new(&segment, None);
+        let request = FacetRequest::new(tag, MAX_FACET_SIZE, &schema).unwrap();
+        let mut state = 5_u64;
+        let mut lcg = move || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            state >> 33
+        };
+        let sets: Vec<(&str, Vec<u32>)> = vec![
+            ("every document", (0..DOCS).collect()),
+            ("every other", (0..DOCS).step_by(2).collect()),
+            ("one in 40", (0..DOCS).step_by(40).collect()),
+            (
+                "two in three",
+                (0..DOCS).filter(|_| lcg() % 3 < 2).collect(),
+            ),
+            ("each block's last", (1023..DOCS).step_by(1024).collect()),
+            (
+                "a run longer than a chunk",
+                (0..DOCS).filter(|d| d % 1024 != 7).collect(),
+            ),
+        ];
+        for (name, docs) in sets {
+            let mut model = BTreeMap::<Vec<u8>, u64>::new();
+            for &d in &docs {
+                let distinct: BTreeSet<String> = values(d).into_iter().collect();
+                for v in distinct {
+                    *model.entry(v.into_bytes()).or_default() += 1;
+                }
+            }
+            let mut model: Vec<FacetValue> = model
+                .into_iter()
+                .map(|(value, count)| FacetValue { value, count })
+                .collect();
+            model.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.value.cmp(&b.value)));
+
+            let bitmap: RoaringBitmap = docs.iter().copied().collect();
+            let mut added = FacetCounter::new(request);
+            added.add(&view, &bitmap).unwrap();
+            assert_eq!(added.finish().values, model, "{name}: from the bitmap");
+
+            let mut walk = FacetWalk::new(&view, &[request, request]);
+            for &d in &docs {
+                walk.push(d);
+            }
+            let walked = walk.finish().unwrap();
+            assert_eq!(walked.len(), 2);
+            for counter in walked {
+                assert_eq!(counter.finish().values, model, "{name}: during the walk");
+            }
+        }
+        // No match: nothing read, nothing counted.
+        let walked = FacetWalk::new(&view, &[request]).finish().unwrap();
+        assert_eq!(walked[0].clone().finish().values, []);
     }
 }

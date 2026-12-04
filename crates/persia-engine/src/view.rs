@@ -187,6 +187,24 @@ pub trait KeywordReader {
     /// column returns an empty slice for a docid past the segment (its `starts` column defines the range).
     fn ords(&mut self, docid: u32) -> Result<&[u64], ReadError>;
 
+    /// Calls `count` with each ord of each document of `docs`, which ascend: what [`Self::ords`] gives for each, in
+    /// turn, with the same errors. A facet counts a run of its matches at a time through it (SPEC §7.5, ROADMAP
+    /// 15.2.42): a reader that takes a step per document, as an interruptible view's does, takes the run's at once.
+    ///
+    /// # Errors
+    /// As [`Self::ords`]; `count` may have been called for the documents before the one that failed.
+    fn count_ords(&mut self, docs: &[u32], mut count: impl FnMut(u64)) -> Result<(), ReadError>
+    where
+        Self: Sized,
+    {
+        for &docid in docs {
+            for &ord in self.ords(docid)? {
+                count(ord);
+            }
+        }
+        Ok(())
+    }
+
     /// The value of `ord`; `None` past the dictionary.
     fn value(&self, ord: u64) -> Option<&[u8]>;
 

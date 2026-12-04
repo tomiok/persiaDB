@@ -2036,7 +2036,7 @@ schema option, so a new manifest `version` (§8.7); it is not part of v1 (ROADMA
 `facets` lists at most 16 `keyword` fields with `facet: true` (§6.2.2; a field may repeat), each with `size` (top-N
 values, 1 to 1 000, default 10).
 A facet counts, per value, the live documents the query matches that hold it (a document counts once per distinct value),
-over every match, whatever the page: per segment from its keyword column (§5.3.5) for the matching bitmap, in the
+over every match, whatever the page: per segment from its keyword column (§5.3.5) for its matches, in the
 memtable from its postings, then merged by value bytes, so counts are exact. The values returned are the `size` with the
 highest count, then ascending bytes; a value no match holds is not returned. When the
 relaxation cascade runs (§7.6), a facet counts the matches of every step up to and including the hit step that a page

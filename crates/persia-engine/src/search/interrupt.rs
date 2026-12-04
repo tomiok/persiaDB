@@ -180,6 +180,20 @@ impl<K: KeywordReader> KeywordReader for Watched<'_, K> {
         self.inner.ords(docid)
     }
 
+    /// A step per document, as [`Self::ords`] takes, credited a run at a time: at most one look per run, as `n`
+    /// single steps would take.
+    fn count_ords(&mut self, docs: &[u32], mut count: impl FnMut(u64)) -> Result<(), ReadError> {
+        let most = usize::try_from(READ_EVERY.saturating_sub(1))
+            .unwrap_or(1)
+            .max(1);
+        for run in docs.chunks(most) {
+            self.steps
+                .credit(u32::try_from(run.len()).unwrap_or(READ_EVERY - 1))?;
+            self.inner.count_ords(run, &mut count)?;
+        }
+        Ok(())
+    }
+
     fn value(&self, ord: u64) -> Option<&[u8]> {
         self.inner.value(ord)
     }

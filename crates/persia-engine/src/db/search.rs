@@ -3,22 +3,19 @@
 //!
 //! Each view keeps its best `offset + limit` hits by the sort, after the cursor when there is one; they merge into
 //! the collection's by the sort, then location (segment order, the memtable last, docid). With facets every match is
-//! visited, and each view's matching bitmap is counted. The page's hits then get their documents, projected.
+//! visited, and counted for them as its view's walk meets it. The page's hits then get their documents, projected.
 
 use std::sync::Arc;
-
-use roaring::RoaringBitmap;
 
 use super::exec::{Execution, Thresholds, ViewWatch};
 use super::snapshot::Located;
 use super::views::CollectionViews;
-use crate::bitmap::Ascending;
 use crate::document::Document;
 use crate::relax::{RelaxLevel, RelaxSettings};
 use crate::search::{
-    Explanation, FacetCounter, FacetCounts, FacetRequest, Interruptible, MAX_FACETS, MAX_WINDOW,
-    Projection, Pruning, RequestError, SearchPlan, Selections, Sort, SortKey, SortValue, Steps,
-    Ties, Watch, collect_where, top_sorted,
+    Explanation, FacetCounter, FacetCounts, FacetRequest, FacetWalk, Interruptible, MAX_FACETS,
+    MAX_WINDOW, Projection, Pruning, RequestError, SearchPlan, Selections, Sort, SortKey,
+    SortValue, Steps, Ties, Watch, collect_where, top_sorted,
 };
 use crate::view::{SearchView, SegmentView};
 
@@ -692,10 +689,11 @@ impl Search<'_> {
             .part
             .after
             .map(|c| (c.values.as_slice(), ties(rank, c.location)));
-        let mut docs = Ascending::default();
+        // Each match counted for the facets as the walk meets it, a run at a time (ROADMAP 15.2.41, 15.2.42).
+        let mut facets = FacetWalk::new(view, self.part.facets);
         let mut seen = |docid| {
             if counting {
-                docs.push(docid);
+                facets.push(docid);
             }
         };
         let hits: Vec<Ranked> = if sort.is_score() {
@@ -754,16 +752,12 @@ impl Search<'_> {
         } else {
             kept
         };
-        let mut facets = Vec::with_capacity(self.part.facets.len());
-        if counting {
-            let docs: RoaringBitmap = docs.finish();
-            for &request in self.part.facets {
-                watch.check()?;
-                let mut facet = FacetCounter::new(request);
-                facet.add(view, &docs)?;
-                facets.push(facet);
-            }
-        }
+        let facets = if counting {
+            watch.check()?;
+            facets.finish()?
+        } else {
+            Vec::new()
+        };
         Ok(Searched {
             hits,
             facets,
