@@ -1,0 +1,90 @@
+Gnuplot not found, using plotters backend
+Benchmarking search_relaxed/l0
+Benchmarking search_relaxed/l0: Warming up for 3.0000 s
+Benchmarking search_relaxed/l0: Collecting 100 samples in estimated 5.5940 s (15k iterations)
+Benchmarking search_relaxed/l0: Analyzing
+search_relaxed/l0       time:   [369.47 µs 370.51 µs 371.44 µs]
+Found 2 outliers among 100 measurements (2.00%)
+  1 (1.00%) high mild
+  1 (1.00%) high severe
+Benchmarking search_relaxed/l1
+Benchmarking search_relaxed/l1: Warming up for 3.0000 s
+Benchmarking search_relaxed/l1: Collecting 100 samples in estimated 7.8915 s (10k iterations)
+Benchmarking search_relaxed/l1: Analyzing
+search_relaxed/l1       time:   [778.43 µs 779.36 µs 780.52 µs]
+Found 2 outliers among 100 measurements (2.00%)
+  2 (2.00%) high severe
+
+Benchmarking search_relaxed/facets/fill
+Benchmarking search_relaxed/facets/fill: Warming up for 3.0000 s
+Benchmarking search_relaxed/facets/fill: Collecting 100 samples in estimated 5.5738 s (500 iterations)
+Benchmarking search_relaxed/facets/fill: Analyzing
+search_relaxed/facets/fill
+                        time:   [11.106 ms 11.139 ms 11.178 ms]
+Found 3 outliers among 100 measurements (3.00%)
+  3 (3.00%) high severe
+Benchmarking search_relaxed/facets/fill/plain
+Benchmarking search_relaxed/facets/fill/plain: Warming up for 3.0000 s
+
+Warning: Unable to complete 100 samples in 5.0s. You may wish to increase target time to 6.6s, enable flat sampling, or reduce sample count to 60.
+Benchmarking search_relaxed/facets/fill/plain: Collecting 100 samples in estimated 6.5524 s (5050 iterations)
+Benchmarking search_relaxed/facets/fill/plain: Analyzing
+search_relaxed/facets/fill/plain
+                        time:   [1.2916 ms 1.2927 ms 1.2942 ms]
+Found 6 outliers among 100 measurements (6.00%)
+  1 (1.00%) low mild
+  4 (4.00%) high mild
+  1 (1.00%) high severe
+
+allocations/call search_fixed_cost/term/current/plain: 281
+allocations/call search_fixed_cost/term/current/execute: 275
+allocations/call search_fixed_cost/term/current/relaxed: 287
+allocations/call search_fixed_cost/term/current/off: 287
+allocations/call search_fixed_cost/term/global/plain: 319
+allocations/call search_fixed_cost/term/global/execute: 313
+allocations/call search_fixed_cost/term/global/relaxed: 327
+allocations/call search_fixed_cost/term/global/off: 326
+allocations/call search_fixed_cost/and/current/plain: 496
+allocations/call search_fixed_cost/and/current/execute: 483
+allocations/call search_fixed_cost/and/current/relaxed: 502
+allocations/call search_fixed_cost/and/current/off: 502
+allocations/call search_fixed_cost/and/global/plain: 500
+allocations/call search_fixed_cost/and/global/execute: 487
+allocations/call search_fixed_cost/and/global/relaxed: 506
+allocations/call search_fixed_cost/and/global/off: 506
+allocations/call search_fixed_cost/term_mid/current/plain: 293
+allocations/call search_fixed_cost/term_mid/current/execute: 287
+allocations/call search_fixed_cost/term_mid/current/relaxed: 299
+allocations/call search_fixed_cost/term_mid/current/off: 299
+allocations/call search_fixed_cost/term_mid/global/plain: 309
+allocations/call search_fixed_cost/term_mid/global/execute: 303
+allocations/call search_fixed_cost/term_mid/global/relaxed: 315
+allocations/call search_fixed_cost/term_mid/global/off: 315
+allocations/call search_fixed_cost/term_rare/current/plain: 159
+allocations/call search_fixed_cost/term_rare/current/execute: 153
+allocations/call search_fixed_cost/term_rare/current/relaxed: 165
+allocations/call search_fixed_cost/term_rare/current/off: 165
+allocations/call search_fixed_cost/term_rare/global/plain: 159
+allocations/call search_fixed_cost/term_rare/global/execute: 153
+allocations/call search_fixed_cost/term_rare/global/relaxed: 165
+allocations/call search_fixed_cost/term_rare/global/off: 165
+allocations/call search_fixed_cost/and_rare/current/plain: 292
+allocations/call search_fixed_cost/and_rare/current/execute: 279
+allocations/call search_fixed_cost/and_rare/current/relaxed: 298
+allocations/call search_fixed_cost/and_rare/current/off: 298
+allocations/call search_fixed_cost/and_rare/global/plain: 292
+allocations/call search_fixed_cost/and_rare/global/execute: 279
+allocations/call search_fixed_cost/and_rare/global/relaxed: 298
+allocations/call search_fixed_cost/and_rare/global/off: 298
+df search_fixed_cost_fit/w199: 27 (estimated work Some(40))
+df search_fixed_cost_fit/w195: 225 (estimated work Some(225))
+df search_fixed_cost_fit/w190: 415 (estimated work Some(415))
+df search_fixed_cost_fit/w185: 731 (estimated work Some(731))
+df search_fixed_cost_fit/w180: 974 (estimated work Some(974))
+df search_fixed_cost_fit/w170: 1417 (estimated work Some(1417))
+df search_fixed_cost_fit/w150: 2391 (estimated work Some(2391))
+df search_fixed_cost_fit/w100: 4603 (estimated work Some(4603))
+df search_fixed_cost_fit/or10_rare: 0 (estimated work Some(2450))
+df search_single_term_split/w3: 8571
+df search_single_term_split/w100: 4603
+df search_single_term_split/w199: 27

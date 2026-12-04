@@ -1,0 +1,75 @@
+diff --git a/crates/persia-engine/src/segment/read/cache.rs b/crates/persia-engine/src/segment/read/cache.rs
+index d6ebbb8..eb31690 100644
+--- a/crates/persia-engine/src/segment/read/cache.rs
++++ b/crates/persia-engine/src/segment/read/cache.rs
+@@ -92,12 +92,14 @@ impl Order {
+     }
+ 
+     fn get(&self, slot: usize) -> Option<&Entry> {
++        t39::step();
+         #[cfg(test)]
+         STEPS.with(|n| n.set(n.get().wrapping_add(1)));
+         self.slots.get(slot)?.as_ref()
+     }
+ 
+     fn get_mut(&mut self, slot: usize) -> Option<&mut Entry> {
++        t39::step();
+         #[cfg(test)]
+         STEPS.with(|n| n.set(n.get().wrapping_add(1)));
+         self.slots.get_mut(slot)?.as_mut()
+@@ -146,6 +148,13 @@ impl Order {
+ 
+     /// Makes the entry in `slot` the most recently used.
+     fn use_again(&mut self, slot: usize) {
++        let s0 = t39::steps();
++        let t = std::time::Instant::now();
++        self.use_again_inner(slot);
++        t39::lookup(t.elapsed(), t39::steps().wrapping_sub(s0));
++    }
++
++    fn use_again_inner(&mut self, slot: usize) {
+         if slot == self.newest {
+             return;
+         }
+@@ -913,3 +922,41 @@ mod tests {
+         });
+     }
+ }
++
++/// ROADMAP 15.2.39 head measurement hooks (scratch build only).
++mod t39 {
++    use std::io::Write;
++    use std::sync::Mutex;
++    use std::sync::atomic::{AtomicU64, Ordering};
++    static STEPS: AtomicU64 = AtomicU64::new(0);
++    /// count, sum ns, max ns, max steps, then ns buckets <=100, <=250, <=1000, <=10000, more
++    static LOOKUPS: Mutex<[u64; 9]> = Mutex::new([0; 9]);
++    pub(super) fn step() {
++        STEPS.fetch_add(1, Ordering::Relaxed);
++    }
++    pub(super) fn steps() -> u64 {
++        STEPS.load(Ordering::Relaxed)
++    }
++    pub(super) fn lookup(took: std::time::Duration, steps: u64) {
++        let ns = u64::try_from(took.as_nanos()).unwrap_or(u64::MAX);
++        let mut l = LOOKUPS.lock().unwrap();
++        l[0] += 1;
++        l[1] += ns;
++        l[2] = l[2].max(ns);
++        l[3] = l[3].max(steps);
++        let b = if ns <= 100 { 4 } else if ns <= 250 { 5 } else if ns <= 1000 { 6 } else if ns <= 10_000 { 7 } else { 8 };
++        l[b] += 1;
++    }
++    pub(super) fn dump() {
++        let Some(path) = std::env::var_os("PERSIA_T39_LOG") else { return };
++        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
++        let l = *LOOKUPS.lock().unwrap();
++        writeln!(f, "lookups,{},{},{},{},{},{},{},{},{}", l[0], l[1], l[2], l[3], l[4], l[5], l[6], l[7], l[8]).unwrap();
++    }
++}
++
++impl Drop for BlockCache {
++    fn drop(&mut self) {
++        t39::dump();
++    }
++}

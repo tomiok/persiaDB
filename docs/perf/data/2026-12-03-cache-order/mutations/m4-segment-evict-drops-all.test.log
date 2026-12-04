@@ -1,0 +1,73 @@
+warning: unused variable: `key`
+   --> crates/persia-engine/src/segment/read/cache.rs:482:30
+    |
+482 |         state.blocks.retain(|key, slot| {
+    |                              ^^^ help: if this is intentional, prefix it with an underscore: `_key`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `segment`
+   --> crates/persia-engine/src/segment/read/cache.rs:478:40
+    |
+478 |     pub(super) fn evict_segment(&self, segment: u64) {
+    |                                        ^^^^^^^ help: if this is intentional, prefix it with an underscore: `_segment`
+
+warning: `persia-engine` (lib test) generated 2 warnings (run `cargo fix --lib -p persia-engine --tests` to apply 2 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.05s
+     Running unittests src/lib.rs (target/debug/deps/persia_engine-09f92f46bba805e4)
+
+running 14 tests
+test segment::read::cache::tests::a_capacity_of_zero_keeps_nothing ... ok
+test segment::read::cache::tests::a_decode_error_is_not_cached ... ok
+test segment::read::cache::tests::a_capacity_of_zero_reads_without_the_lock ... ok
+test segment::read::cache::tests::a_replaced_entry_gives_its_bytes_back ... ok
+test segment::read::cache::tests::does_not_keep_a_block_larger_than_capacity ... ok
+test segment::read::cache::tests::evicts_the_least_recently_used_within_capacity ... ok
+test segment::read::cache::tests::hits_after_a_miss ... ok
+test segment::read::cache::tests::keeps_segments_apart_and_evicts_one ... FAILED
+test segment::read::cache::tests::the_largest_capacity_never_evicts ... ok
+test segment::read::cache::tests::two_readers_missing_one_block_keep_one_copy ... ok
+test segment::read::cache::tests::order_stays_bounded_under_repeated_hits ... ok
+test segment::read::cache::tests::matches_a_least_recently_used_model ... FAILED
+test segment::read::cache::tests::the_key_hash_spreads_consecutive_blocks ... ok
+test segment::read::cache::tests::a_lookup_does_bounded_work_however_many_entries_are_cached ... ok
+
+failures:
+
+---- segment::read::cache::tests::keeps_segments_apart_and_evicts_one stdout ----
+
+thread 'segment::read::cache::tests::keeps_segments_apart_and_evicts_one' (2021233) panicked at crates/persia-engine/src/segment/read/cache.rs:565:9:
+assertion `left == right` failed
+  left: 0
+ right: 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- segment::read::cache::tests::matches_a_least_recently_used_model stdout ----
+
+thread 'segment::read::cache::tests::matches_a_least_recently_used_model' (2021234) panicked at crates/persia-engine/src/segment/read/cache.rs:871:9:
+Test failed: assertion failed: `(left == right)` 
+  left: `0`,
+ right: `1` at crates/persia-engine/src/segment/read/cache.rs:899.
+minimal failing input: capacity = 1, ops = [
+    Dictionary {
+        segment: 0,
+        wide: false,
+        cost: 0,
+    },
+    Evict {
+        segment: 1,
+    },
+]
+	successes: 0
+	local rejects: 0
+	global rejects: 0
+
+
+
+failures:
+    segment::read::cache::tests::keeps_segments_apart_and_evicts_one
+    segment::read::cache::tests::matches_a_least_recently_used_model
+
+test result: FAILED. 12 passed; 2 failed; 0 ignored; 0 measured; 470 filtered out; finished in 0.69s
+
+error: test failed, to rerun pass `-p persia-engine --lib`

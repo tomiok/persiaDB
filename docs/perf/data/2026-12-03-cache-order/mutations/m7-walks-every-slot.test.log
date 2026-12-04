@@ -1,0 +1,34 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.06s
+     Running unittests src/lib.rs (target/debug/deps/persia_engine-09f92f46bba805e4)
+
+running 14 tests
+test segment::read::cache::tests::a_decode_error_is_not_cached ... ok
+test segment::read::cache::tests::a_capacity_of_zero_keeps_nothing ... ok
+test segment::read::cache::tests::a_capacity_of_zero_reads_without_the_lock ... ok
+test segment::read::cache::tests::does_not_keep_a_block_larger_than_capacity ... ok
+test segment::read::cache::tests::a_replaced_entry_gives_its_bytes_back ... ok
+test segment::read::cache::tests::evicts_the_least_recently_used_within_capacity ... ok
+test segment::read::cache::tests::hits_after_a_miss ... ok
+test segment::read::cache::tests::keeps_segments_apart_and_evicts_one ... ok
+test segment::read::cache::tests::the_largest_capacity_never_evicts ... ok
+test segment::read::cache::tests::two_readers_missing_one_block_keep_one_copy ... ok
+test segment::read::cache::tests::order_stays_bounded_under_repeated_hits ... ok
+test segment::read::cache::tests::the_key_hash_spreads_consecutive_blocks ... ok
+test segment::read::cache::tests::matches_a_least_recently_used_model ... ok
+test segment::read::cache::tests::a_lookup_does_bounded_work_however_many_entries_are_cached ... FAILED
+
+failures:
+
+---- segment::read::cache::tests::a_lookup_does_bounded_work_however_many_entries_are_cached stdout ----
+
+thread 'segment::read::cache::tests::a_lookup_does_bounded_work_however_many_entries_are_cached' (2022351) panicked at crates/persia-engine/src/segment/read/cache.rs:792:9:
+slots per lookup: [70, 4102]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    segment::read::cache::tests::a_lookup_does_bounded_work_however_many_entries_are_cached
+
+test result: FAILED. 13 passed; 1 failed; 0 ignored; 0 measured; 470 filtered out; finished in 2.56s
+
+error: test failed, to rerun pass `-p persia-engine --lib`

@@ -1,0 +1,4 @@
+152c152
+<         self.detach(slot);
+---
+>         // detach skipped

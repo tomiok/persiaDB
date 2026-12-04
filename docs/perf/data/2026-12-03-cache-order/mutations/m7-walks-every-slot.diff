@@ -1,0 +1,4 @@
+269c269
+<         self.order.use_again(slot);
+---
+>         self.order.use_again(slot); for s in 0..self.order.slots.len() { self.order.get(s); }

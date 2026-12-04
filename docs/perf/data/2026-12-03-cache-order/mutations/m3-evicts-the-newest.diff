@@ -1,0 +1,4 @@
+172c172
+<         self.remove(self.oldest)
+---
+>         self.remove(self.newest)
