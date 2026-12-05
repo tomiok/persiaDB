@@ -2951,7 +2951,8 @@ The open sequence (ROADMAP 6.6.1, ADR-0033), the same for a writer and a read-on
    values are checked at its first use, not here (§5.3, ROADMAP 15.2.13, ADR-0072), and a block's CRC when it is
    decoded (§5.2). A segment the database publishes or takes in after the open (a flush's, a merge's, the new
    segments of an incremental refresh; a full reload is an open) has its FSTs checked when it does, and a merge
-   checks every FST of its inputs.
+   checks every FST of its inputs. A schema evolution's reopen of a segment (§6.2.4) keeps the checks the segment
+   ran.
 4. The `WalChunk` frames from `wal_start` on (those after `log_end` included), in log order, each record applied to
    its collection's memtable (§8.2.1). A read-only open stops at a Manifest frame after the loaded `log_end` whose
    `seq` is greater than the loaded manifest's only when a fresh read of the superblock names that frame as the

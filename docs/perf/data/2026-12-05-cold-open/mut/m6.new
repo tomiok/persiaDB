@@ -1,0 +1,1 @@
+            let segment = open_source(source, &p.collection, entry, &c.schema, cache)?;

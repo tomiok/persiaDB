@@ -1,0 +1,1 @@
+                new.checked.get_or_init(|| checked.clone());

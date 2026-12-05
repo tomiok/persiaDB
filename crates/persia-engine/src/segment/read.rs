@@ -220,12 +220,28 @@ impl Segment {
     /// ROADMAP 6.3.10), through the same cache. Fields added since read as empty instead of unknown, and documents
     /// decode with `schema`. `self` is unchanged: readers holding it keep the schema it was opened with.
     /// The two instances cache their blocks separately while both are alive.
+    /// The FSTs keep the checks `self` ran (SPEC §5.3, ADR-0072): a check depends on the bytes alone, never on the
+    /// schema (an evolution never changes a field's type), so an FST `self` checked is not checked again, and one
+    /// it found damaged stays a corruption. An FST `self` has not used yet is checked at its first use.
     ///
     /// # Errors
     /// As [`Self::open`]: a corruption if `schema` is not an evolution of the schema the segment was indexed with
     /// (its hash over the segment's field count differs).
     pub fn reopen(&self, schema: &CollectionSchema) -> Result<Self, ReadError> {
-        Self::open_with_cache(self.source.clone(), schema, Arc::clone(&self.cache))
+        let reopened = Self::open_with_cache(self.source.clone(), schema, Arc::clone(&self.cache))?;
+        let pairs = reopened
+            .term_dicts
+            .iter()
+            .zip(&self.term_dicts)
+            .chain(reopened.id_map.iter().zip(&self.id_map));
+        for (new, old) in pairs {
+            if let Some(checked) = old.checked.get()
+                && (new.kind, new.field, &new.range) == (old.kind, old.field, &old.range)
+            {
+                new.checked.get_or_init(|| checked.clone());
+            }
+        }
+        Ok(reopened)
     }
 
     /// The cache the segment reads its blocks through.
@@ -859,6 +875,7 @@ impl Segment {
 
     /// The structure and values of the FST `lazy` holds, whose CRC the open checked (SPEC §5.3, §5.3.1, §5.3.6).
     fn check_fst(&self, lazy: &LazyFst) -> Result<fst::Map<ByteSource>, ReadError> {
+        crate::search::counters::bump(crate::search::counters::Counter::FstChecks);
         let (kind, field) = (lazy.kind, lazy.field);
         let fst_error = |what| ReadError::Section {
             kind,

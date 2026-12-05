@@ -125,8 +125,8 @@ cache lookup, the cursor one per framed block.
 `Segment::open` of a segment with one `keyword` field holding a distinct value per document (200 000 documents): a
 `TermDict` of 200 000 terms and an `IdMap` of as many ids, both checked node by node (`fst_check`) and walked once. Since
 ROADMAP 15.2.13 (ADR-0072) the open leaves those walks to each FST's first use: `segment_open/large_dict` is the open
-alone from then on (its series breaks there), and `segment_open/large_dict_first_use`, the open with a term and an id
-lookup, is the old row's work.
+alone from then on (its series breaks there, and it reports time per open, no longer terms per second), and
+`segment_open/large_dict_first_use`, the open with a term and an id lookup, is the old row's work (terms per second).
 `segment_records/id_of_1000` is 1 000 `Segment::id_of` lookups spread over a 50 000-document segment of 1 KiB blocks
 (ROADMAP 5.3.10: a lookup's cost must not grow with the section's block count). Terms per second, lookups per second:
 

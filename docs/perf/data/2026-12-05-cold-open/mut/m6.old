@@ -1,0 +1,1 @@
+            let segment = open_checked(source, &p.collection, entry, &c.schema, cache)?;

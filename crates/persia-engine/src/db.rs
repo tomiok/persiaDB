@@ -1802,8 +1802,6 @@ fn new_segment_id(
     }
 }
 
-/// Opens the bytes of the segment `entry` describes, reading its blocks through `cache` (the database's, SPEC §10.6),
-/// and checks its footer against the entry.
 /// [`open_source`] for a segment this handle publishes (a flush's, a merge's) or a refresh takes in after its open: its
 /// FSTs are checked now, so the first query after a publish does not pay for the walk (ADR-0072). Only the open
 /// sequence leaves them to their first use.
@@ -1834,6 +1832,8 @@ fn check_now(
         })
 }
 
+/// Opens the bytes of the segment `entry` describes, reading its blocks through `cache` (the database's, SPEC §10.6),
+/// and checks its footer against the entry. Its FSTs are left to their first use (ADR-0072): the open sequence's.
 fn open_source(
     source: ByteSource,
     collection: &str,

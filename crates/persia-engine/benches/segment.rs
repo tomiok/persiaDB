@@ -276,10 +276,11 @@ fn bench_open_large_dict(c: &mut Criterion) {
     assert_eq!(seg.terms(sku).unwrap().len(), LARGE_TERMS);
 
     let mut group = c.benchmark_group("segment_open");
-    group.throughput(Throughput::Elements(LARGE_TERMS));
+    // Time per open: since ADR-0072 the open no longer walks the terms, so a rate per term would not compare.
     group.bench_function("large_dict", |b| {
         b.iter(|| black_box(Segment::open(source.clone(), &schema).unwrap()));
     });
+    group.throughput(Throughput::Elements(LARGE_TERMS));
     group.bench_function("large_dict_first_use", |b| {
         b.iter(|| {
             let seg = Segment::open(source.clone(), &schema).unwrap();

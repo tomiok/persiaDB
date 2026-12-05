@@ -1,0 +1,1 @@
+                let segment = super::open_source(source, &job.collection, entry, &c.schema, &job.cache)?;

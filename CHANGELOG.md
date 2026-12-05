@@ -560,7 +560,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 - Opening a database no longer walks each segment's FSTs (its `TermDict`s and `IdMap`; ROADMAP 15.2.13, ADR-0072,
   SPEC §5.3, §8.6): the open checks their CRCs, and their structure and values are checked at each FST's first use:
-  the first search that reads a field's dictionary, or the first id lookup, `get` or commit that reads the `IdMap`.
+  the first search that reads a field's dictionary, and for the `IdMap` the first `get`, commit, or search once the
+  memtable holds an id written after the last commit.
   On the 200k comparison index this was 71.7 ms of a 244 ms cold open (`docs/perf/2026-12-05-cold-open.md`). That
   cost moves to those first uses. Segments a database publishes after its open (a flush's, a merge's, an
   incremental refresh's) are still checked when published, and a merge checks every FST of its inputs. A segment

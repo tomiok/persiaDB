@@ -26,3 +26,12 @@ test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; 
 == m5
     a_merge_of_an_input_with_a_damaged_id_map_fails_and_commits_nothing
 test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+== m6
+    a_published_segment_is_checked_when_it_is_published
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+== m7
+    a_published_segment_is_checked_when_it_is_published
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+== m8
+    an_evolution_keeps_the_checks_its_segments_ran
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s

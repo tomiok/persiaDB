@@ -52,7 +52,9 @@ The open paid for checks that a session may need much later, or never.
    - a merge's segment;
    - the new segments of an incremental refresh.
 
-   Only the open sequence, whose cost 15.2.12 measured, is lazy.
+   Only the open sequence, whose cost 15.2.12 measured, is lazy. A schema evolution's reopen of a segment
+   (`Segment::reopen`, SPEC §6.2.4) keeps each FST's kept result: a check depends on the bytes alone, never on the
+   schema, so an FST checked before the evolution is not checked again, and one found damaged stays a corruption.
 4. **A merge checks every FST of its inputs** before it reads them. A merge reads its inputs' `TermDict`s through
    `terms`, but never their `IdMap`s (the output's is rebuilt from the `IdList`). Without this, damage in an input's
    `IdMap` that the open used to report would disappear unreported with the input.
@@ -92,12 +94,18 @@ Every number is in `docs/perf/2026-12-05-cold-open.md` and in the after-15.2.13 
     every search of the collection and every commit. A failed commit leaves the database as it was; writes still
     reach the WAL.
   - `verify` reports both, as before.
+  - A read-only handle whose incremental refresh meets a newly committed segment with a damaged FST fails that
+    refresh, and every refresh after it the same way (decision 3). A fresh open of the same file succeeds, being an
+    open.
 - The corruption tests (`tests/segment/sections.rs`, `fst_damage.rs`) find the same damage, now at the first read
   (`At::Read`, and a check that every later use fails too). `tests/database_replay.rs` invariant 5 checks this through
   a real container: the open succeeds, the first query (or `get`) is corruption, and so is every one after.
 - `persia compact` copies segment frames as they are, and a compaction-only open (ADR-0068) is an open. So it no
   longer reports damage behind valid CRCs in an FST it never reads. It copies those bytes unchanged, and `verify` on
   the copy reports them.
+- A merge's output is checked twice: by the worker's `Segment::verify` before the commit (ADR-0032), and by the writer
+  when it publishes the segment (decision 3). The second check repeats what the open did before this change, on the
+  writer's commit path. Handing the verified instance to the publish would remove it.
 - The `segment` fuzz target edits FSTs behind a recomputed CRC and runs a full read, `verify`, a merge and a search,
   so it exercises the first-use check. `database_open` fixes frame CRCs only, so its edits inside an FST still fail
   the raw CRC at open, as before.

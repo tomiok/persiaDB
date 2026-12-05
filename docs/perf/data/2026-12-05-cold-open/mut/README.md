@@ -10,5 +10,8 @@ tested, then the file restored from that copy and its SHA-256 checked. `results.
 | m3 | `segment/read.rs` `fst` | marks the FST verified before its check passes: the unchecked map is cached, the check runs on the first call only |
 | m4 | `db/read_only.rs` refresh | an incremental refresh takes a new segment in without checking its FSTs |
 | m5 | `merge/merger.rs` `merge` | a merge reads its inputs without checking their FSTs |
+| m6 | `db.rs` flush publish | a flush's segment is published without checking its FSTs |
+| m7 | `db/merging.rs` merge publish | a merge's segment is published without checking its FSTs |
+| m8 | `segment/read.rs` `reopen` | an evolution's reopen drops the checks the segment ran |
 
 Every mutant compiled, and each failed at least one test.
