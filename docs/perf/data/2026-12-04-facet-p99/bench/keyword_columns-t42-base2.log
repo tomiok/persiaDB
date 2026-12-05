@@ -1,0 +1,39 @@
+Gnuplot not found, using plotters backend
+Benchmarking search_keyword_columns/sort_sku
+Benchmarking search_keyword_columns/sort_sku: Warming up for 3.0000 s
+Benchmarking search_keyword_columns/sort_sku: Collecting 100 samples in estimated 9.9897 s (10k iterations)
+Benchmarking search_keyword_columns/sort_sku: Analyzing
+search_keyword_columns/sort_sku
+                        time:   [988.19 µs 990.11 µs 992.41 µs]
+Found 11 outliers among 100 measurements (11.00%)
+  6 (6.00%) high mild
+  5 (5.00%) high severe
+Benchmarking search_keyword_columns/score_facet_sku
+Benchmarking search_keyword_columns/score_facet_sku: Warming up for 3.0000 s
+Benchmarking search_keyword_columns/score_facet_sku: Collecting 100 samples in estimated 5.1169 s (1100 iterations)
+Benchmarking search_keyword_columns/score_facet_sku: Analyzing
+search_keyword_columns/score_facet_sku
+                        time:   [4.6317 ms 4.6407 ms 4.6524 ms]
+Found 6 outliers among 100 measurements (6.00%)
+  2 (2.00%) high mild
+  4 (4.00%) high severe
+Benchmarking search_keyword_columns/sort_sku_facet_sku
+Benchmarking search_keyword_columns/sort_sku_facet_sku: Warming up for 3.0000 s
+Benchmarking search_keyword_columns/sort_sku_facet_sku: Collecting 100 samples in estimated 5.0369 s (1000 iterations)
+Benchmarking search_keyword_columns/sort_sku_facet_sku: Analyzing
+search_keyword_columns/sort_sku_facet_sku
+                        time:   [5.0603 ms 5.0773 ms 5.0970 ms]
+Found 17 outliers among 100 measurements (17.00%)
+  1 (1.00%) low mild
+  4 (4.00%) high mild
+  12 (12.00%) high severe
+Benchmarking search_keyword_columns/sort_price
+Benchmarking search_keyword_columns/sort_price: Warming up for 3.0000 s
+Benchmarking search_keyword_columns/sort_price: Collecting 100 samples in estimated 6.9645 s (10k iterations)
+Benchmarking search_keyword_columns/sort_price: Analyzing
+search_keyword_columns/sort_price
+                        time:   [695.88 µs 698.31 µs 700.95 µs]
+Found 3 outliers among 100 measurements (3.00%)
+  1 (1.00%) high mild
+  2 (2.00%) high severe
+

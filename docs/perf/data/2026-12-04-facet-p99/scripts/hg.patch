@@ -1,0 +1,14 @@
+diff --git a/crates/persia-engine/src/search/facet.rs b/crates/persia-engine/src/search/facet.rs
+index 9b78a30..08e1828 100644
+--- a/crates/persia-engine/src/search/facet.rs
++++ b/crates/persia-engine/src/search/facet.rs
+@@ -391,6 +391,9 @@ impl<'v, V: SearchView> FacetWalk<'v, V> {
+     }
+ 
+     /// Counts the run for every facet, then empties it; nothing more once counting failed.
++    // Out of line: `push` is inlined into every match walk, a column sort's too even without a facet, and a run is
++    // counted once per 4 096 matches (ROADMAP 15.2.42: inlined, it kept `top_sorted` from inlining its key reads).
++    #[inline(never)]
+     fn count_run(&mut self) {
+         if !self.run.is_empty() && self.failed.is_none() {
+             let Self {

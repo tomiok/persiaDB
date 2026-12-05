@@ -1,0 +1,28 @@
+== bench-segment-base (address, size, symbol)
+0000000000212880 929 <persia_engine::segment::read::columns::ForBuf>::get_range_slow
+0000000000212f80 529 <persia_engine::segment::read::columns::ForBuf>::get_slow
+0000000000212c30 839 <persia_engine::segment::read::columns::ForBuf>::hold
+00000000002131a0 415 <persia_engine::segment::read::columns::ForBuf>::read_one
+0000000000210bf0 527 <persia_engine::segment::read::columns::ForColumn>::block_range_held
+0000000000210a70 384 <persia_engine::segment::read::columns::ForColumn>::check_block
+0000000000211900 1173 <persia_engine::segment::read::columns::ForColumn>::decoded
+0000000000211fc0 765 <persia_engine::segment::read::columns::ForColumn>::get_range
+0000000000210e00 1538 <persia_engine::segment::read::columns::ForColumn>::open
+0000000000211da0 533 <persia_engine::segment::read::columns::ForColumn>::preload
+0000000000211410 1256 <persia_engine::segment::read::columns::ForColumn>::value
+000000000023b860 1207 <persia_engine::segment::read::stream::Stream>::with_reader::<alloc::vec::Vec<u64>, <persia_engine::segment::read::columns::ForColumn>::with_block<alloc::vec::Vec<u64>, <persia_engine::segment::read::columns::ForColumn>::decoded::{closure#0}>::{closure#0}>
+000000000023bd20 1267 <persia_engine::segment::read::stream::Stream>::with_reader::<(), <persia_engine::segment::read::columns::ForColumn>::with_block<(), <persia_engine::segment::read::columns::ForColumn>::open::{closure#4}>::{closure#0}>
+== bench-segment-h2 (address, size, symbol)
+00000000002348b0 929 <persia_engine::segment::read::columns::ForBuf>::get_range_slow
+0000000000234fb0 529 <persia_engine::segment::read::columns::ForBuf>::get_slow
+0000000000234c60 839 <persia_engine::segment::read::columns::ForBuf>::hold
+00000000002351d0 415 <persia_engine::segment::read::columns::ForBuf>::read_one
+0000000000232c20 527 <persia_engine::segment::read::columns::ForColumn>::block_range_held
+0000000000232aa0 384 <persia_engine::segment::read::columns::ForColumn>::check_block
+0000000000233930 1173 <persia_engine::segment::read::columns::ForColumn>::decoded
+0000000000233ff0 765 <persia_engine::segment::read::columns::ForColumn>::get_range
+0000000000232e30 1538 <persia_engine::segment::read::columns::ForColumn>::open
+0000000000233dd0 533 <persia_engine::segment::read::columns::ForColumn>::preload
+0000000000233440 1256 <persia_engine::segment::read::columns::ForColumn>::value
+000000000026e870 1207 <persia_engine::segment::read::stream::Stream>::with_reader::<alloc::vec::Vec<u64>, <persia_engine::segment::read::columns::ForColumn>::with_block<alloc::vec::Vec<u64>, <persia_engine::segment::read::columns::ForColumn>::decoded::{closure#0}>::{closure#0}>
+000000000026ed30 1267 <persia_engine::segment::read::stream::Stream>::with_reader::<(), <persia_engine::segment::read::columns::ForColumn>::with_block<(), <persia_engine::segment::read::columns::ForColumn>::open::{closure#4}>::{closure#0}>

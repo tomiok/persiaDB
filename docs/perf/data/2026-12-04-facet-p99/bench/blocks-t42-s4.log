@@ -1,0 +1,56 @@
+Gnuplot not found, using plotters backend
+Benchmarking for_block/decode_into/4
+Benchmarking for_block/decode_into/4: Warming up for 3.0000 s
+Benchmarking for_block/decode_into/4: Collecting 100 samples in estimated 5.0010 s (12M iterations)
+Benchmarking for_block/decode_into/4: Analyzing
+for_block/decode_into/4 time:   [433.41 ns 435.73 ns 438.29 ns]
+                        thrpt:  [2.3363 Gelem/s 2.3501 Gelem/s 2.3627 Gelem/s]
+Benchmarking for_block/decode_into/7
+Benchmarking for_block/decode_into/7: Warming up for 3.0000 s
+Benchmarking for_block/decode_into/7: Collecting 100 samples in estimated 5.0018 s (11M iterations)
+Benchmarking for_block/decode_into/7: Analyzing
+for_block/decode_into/7 time:   [465.96 ns 467.08 ns 468.63 ns]
+                        thrpt:  [2.1851 Gelem/s 2.1923 Gelem/s 2.1976 Gelem/s]
+Found 3 outliers among 100 measurements (3.00%)
+  1 (1.00%) high mild
+  2 (2.00%) high severe
+Benchmarking for_block/decode_into/10
+Benchmarking for_block/decode_into/10: Warming up for 3.0000 s
+Benchmarking for_block/decode_into/10: Collecting 100 samples in estimated 5.0023 s (10M iterations)
+Benchmarking for_block/decode_into/10: Analyzing
+for_block/decode_into/10
+                        time:   [492.21 ns 493.50 ns 494.98 ns]
+                        thrpt:  [2.0688 Gelem/s 2.0750 Gelem/s 2.0804 Gelem/s]
+Found 1 outliers among 100 measurements (1.00%)
+  1 (1.00%) high severe
+Benchmarking for_block/decode_into/20
+Benchmarking for_block/decode_into/20: Warming up for 3.0000 s
+Benchmarking for_block/decode_into/20: Collecting 100 samples in estimated 5.0027 s (8.5M iterations)
+Benchmarking for_block/decode_into/20: Analyzing
+for_block/decode_into/20
+                        time:   [591.33 ns 592.07 ns 592.83 ns]
+                        thrpt:  [1.7273 Gelem/s 1.7295 Gelem/s 1.7317 Gelem/s]
+Found 4 outliers among 100 measurements (4.00%)
+  3 (3.00%) high mild
+  1 (1.00%) high severe
+Benchmarking for_block/decode_into/63
+Benchmarking for_block/decode_into/63: Warming up for 3.0000 s
+Benchmarking for_block/decode_into/63: Collecting 100 samples in estimated 5.0043 s (5.4M iterations)
+Benchmarking for_block/decode_into/63: Analyzing
+for_block/decode_into/63
+                        time:   [918.23 ns 919.92 ns 921.76 ns]
+                        thrpt:  [1.1109 Gelem/s 1.1131 Gelem/s 1.1152 Gelem/s]
+Found 4 outliers among 100 measurements (4.00%)
+  3 (3.00%) high mild
+  1 (1.00%) high severe
+Benchmarking for_block/decode_into/64
+Benchmarking for_block/decode_into/64: Warming up for 3.0000 s
+Benchmarking for_block/decode_into/64: Collecting 100 samples in estimated 5.0010 s (13M iterations)
+Benchmarking for_block/decode_into/64: Analyzing
+for_block/decode_into/64
+                        time:   [368.45 ns 369.31 ns 370.41 ns]
+                        thrpt:  [2.7645 Gelem/s 2.7727 Gelem/s 2.7792 Gelem/s]
+Found 5 outliers among 100 measurements (5.00%)
+  2 (2.00%) high mild
+  3 (3.00%) high severe
+

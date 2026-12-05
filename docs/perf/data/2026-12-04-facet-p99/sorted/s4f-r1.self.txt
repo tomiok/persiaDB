@@ -1,0 +1,26 @@
+# s4f-r1: # Event count (approx.): 26904491272 latency [p50,p99,mean] [0.179,0.759,0.1961584499999999]
+    18.62%  [.] persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+     7.65%  [.] <persia_engine::segment::read::postings::Postings>::advance
+     6.74%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+     6.68%  [.] <persia_engine::segment::read::columns::ForBuf>::read_one
+     5.61%  [.] __memmove_avx_unaligned_erms
+     3.76%  [.] persia_format::postings::advance_to
+     3.51%  [.] <persia_engine::view::SegmentKeys as persia_engine::view::KeyReader>::key
+     3.50%  [.] <persia_engine::search::sort::Sort>::compare_local
+     3.18%  [.] <persia_format::for_codec::ForBlock>::get
+     2.58%  [.] <persia_engine::segment::read::columns::ForBuf>::get_slow
+     2.58%  [.] persia_format::for_codec::unpack_groups::<10>
+     2.28%  [.] <persia_engine::segment::read::columns::ForBuf>::hold
+     1.85%  [.] <persia_engine::segment::read::cache::State>::touch
+     1.51%  [.] <persia_format::for_codec::ForHeader>::block
+     1.37%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::next
+     1.20%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score
+     1.13%  [.] __memmove_avx_unaligned
+     0.97%  [.] _int_malloc
+     0.85%  [.] persia_engine::search::request::base64url::encode
+     0.80%  [.] <persia_format::reader::Reader>::read_packed_block
+     0.78%  [.] <persia_engine::segment::read::stream::Stream>::block
+     0.67%  [.] malloc
+     0.66%  [.] _int_free
+     0.56%  [.] <persia_format::reader::Reader>::read_postings_block
+     0.53%  [.] <fst::raw::StreamWithState>::next_with::<(), <fst::raw::Stream as fst::stream::Streamer>::next::{closure#0}>

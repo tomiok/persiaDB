@@ -1,0 +1,27 @@
+t42 mutation checks (scripts/mut42.sh: the sed applied to one line, the mutant's build checked, the tests run, the
+file restored from git and compared byte for byte). Head d56316e's tree. Tests: lib = `cargo test -p persia-engine
+--lib --test facet_blocks` (stops at the lib's failures), fb = `--test facet_blocks` alone, fmt = `cargo test -p
+persia-format --lib`.
+m1-drop-ord (count_ords' dense loop skips the ords of docid % 1000 == 5), lib: caught (facet::tests, columns::tests)
+m1b-drop-ord, fb: caught (facets_over_blocks_of_every_density_equal_the_model)
+m2-double-ord (counts them twice), lib: caught (facet::tests, columns::tests)
+m3-wrong-block (the ords' block index one lower in the same-block test), lib: caught by columns::tests; fb: survived —
+   the mutated index fails the same-block test too, so the document reads through `get_range`, the right path: not a
+   wrong block's ords (see m3c-m3e)
+m3c-wrong-block-fetched (the previous block of the ords decoded and sliced), fb: caught
+m3d-wrong-block-fetched-lib (the same), lib: caught (facet::tests, columns::tests)
+m3e-wrong-starts-block (the previous block of the starts), fb: caught
+m4-skip-block-last (a block's last document, read on the per-document path, skipped), lib: caught (facet::tests,
+   columns::tests); m4b, fb: caught
+m5-last-run-uncounted (FacetWalk::finish does not count the last run), lib: caught (facet::tests and 12 relaxed tests)
+m6-counter-drops (OrdCounts::add drops ord 3), lib: caught (facet::tests)
+m7-unpack-off (unpack_groups adds 1 to each group's last value), fmt: caught (decode_into_appends_what_iter_yields_at_every_width_and_count,
+   overflow_check_finds_the_largest_raw_anywhere)
+Every mutant compiled (no "error" in its build log, a test result printed). A stray proptest-regressions file
+(crates/persia-engine/proptest-regressions/db/relaxed/tests/facets.txt, from m5) was removed.
+After 822064b / 3800161 / cb8390e (format fixes and the fixed run), restored from the copy taken before the sed:
+m8-maxraw-first-value (max_raw of a full block folds one value per group), fmt: caught
+m9-width64-skips-min (decode_into's width 64 drops the minimum), fmt: caught
+m10-maxraw64-misses-last (max_raw's width 64 misses the last word), fmt: caught
+m11-run-not-emptied (count_run leaves the run full), lib: caught (facet::tests)
+m12-full-run-not-counted (push never counts a full run), lib: caught (facet::tests)

@@ -1,0 +1,29 @@
+diff --git a/crates/persia-format/src/for_codec.rs b/crates/persia-format/src/for_codec.rs
+index 251de05..2dae7d5 100644
+--- a/crates/persia-format/src/for_codec.rs
++++ b/crates/persia-format/src/for_codec.rs
+@@ -249,10 +249,22 @@ impl ForBlock<'_> {
+ 
+     /// The largest raw value.
+     fn max_raw(&self) -> u64 {
+-        // A full block group by group, without the values kept (ROADMAP 15.2.42): a reader checks every block it reads
+-        // of a column whose minimum is near the top of the range (f64 keys).
++        // Widths 0 and 64 directly, a full block group by group, without the values kept (ROADMAP 15.2.42): a reader
++        // checks every block it reads of a column whose minimum is near the top of the range (f64 keys).
+         let mut most = 0;
+         let mut fold = |values: &[u64; 64]| most = values.iter().copied().fold(most, u64::max);
++        match self.width {
++            0 => return 0,
++            64 => {
++                let (whole, _) = self.packed.as_chunks::<8>();
++                return whole
++                    .iter()
++                    .take(self.len())
++                    .map(|c| u64::from_le_bytes(*c))
++                    .fold(0, u64::max);
++            }
++            _ => {}
++        }
+         if self.len() == VALUES_PER_BLOCK && unpack_full(self.width, self.packed, 0, &mut fold) {
+             return most;
+         }

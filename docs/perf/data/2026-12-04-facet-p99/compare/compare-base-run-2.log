@@ -1,0 +1,29 @@
+run id 2026-12-05T0228-200k-76f61462838b
+correctness pass: persia
+correctness pass: tantivy
+repetition 0/5: persia
+repetition 0/5: tantivy
+repetition 1/5: tantivy
+repetition 1/5: persia
+repetition 2/5: persia
+repetition 2/5: tantivy
+repetition 3/5: tantivy
+repetition 3/5: persia
+repetition 4/5: persia
+repetition 4/5: tantivy
+repetition 5/5: tantivy
+repetition 5/5: persia
+Run 2026-12-05T0228-200k-76f61462838b (tier 200k) — internal, single desktop, not publishable
+Note: not the decision tier of DECISION.md; this verdict is provisional.
+  [go        ] query p99 `term`: persia 0.1250 (range 0.1210–0.1340, n=5) ms / tantivy 0.1270 (range 0.1250–0.1540, n=5) ms = 0.984x (go ≤ 2x, no-go ≥ 5x)
+  [go        ] query p99 `and`: persia 0.3890 (range 0.3780–0.3920, n=5) ms / tantivy 0.2350 (range 0.2330–0.2610, n=5) ms = 1.655x (go ≤ 2x, no-go ≥ 5x)
+  [go        ] query p99 `phrase`: persia 1.3160 (range 1.1590–1.3740, n=5) ms / tantivy 0.9310 (range 0.8940–0.9750, n=5) ms = 1.414x (go ≤ 2x, no-go ≥ 5x)
+  [go        ] query p99 `filtered`: persia 0.5460 (range 0.5290–0.5580, n=5) ms / tantivy 0.4070 (range 0.4020–0.4170, n=5) ms = 1.342x (go ≤ 2x, no-go ≥ 5x)
+  [in-between] query p99 `sorted`: persia 0.7610 (range 0.7440–0.8940, n=5) ms / tantivy 0.2780 (range 0.2760–0.2940, n=5) ms = 2.737x (go ≤ 2x, no-go ≥ 5x)
+  [in-between] query p99 `facet`: persia 1.6860 (range 1.5820–1.8160, n=5) ms / tantivy 0.4030 (range 0.3960–0.4080, n=5) ms = 4.184x (go ≤ 2x, no-go ≥ 5x)
+  [in-between] indexing throughput: tantivy 58651.1902 (range 54719.3793–61669.9947, n=5) docs/s / persia 16926.3198 (range 16720.3757–17405.7505, n=5) docs/s = 3.465x (go ≤ 2x)
+  [in-between] nDCG@10: persia/fill10 0.5843 (range 0.5843–0.5843, n=5) vs tantivy/or 0.6520 (range 0.6520–0.6521, n=5): relative drop 10.38% (go ≤ 3.0%)
+  [go        ] typo row `typo`: persia/relaxed: precision@10 0.1050 (range 0.1050–0.1050, n=5), zero-result rate 0.0000 (range 0.0000–0.0000, n=5); tantivy/fuzzy: precision@10 0.3650 (range 0.3450–0.3900, n=5), zero-result rate 0.1150 (range 0.1150–0.1150, n=5); tantivy/plain: precision@10 0.0100 (range 0.0100–0.0100, n=5), zero-result rate 0.9700 (range 0.9700–0.9700, n=5)
+  [info      ] `or`: missing (persia unsupported: no disjunction in the request API: user text is AND (SPEC §7.1.1), the query AST is internal; tantivy has no value)
+Verdict: IN-BETWEEN — performance batch (ROADMAP 15.2.7 first), then re-measure
+results: /home/tomasito/dev/persia-wt/perf-batch1/benches/compare/results-15.2.42-base-run2/2026-12-05T0228-200k-76f61462838b.json  sha256 1fdf83c48d41c286e61a8fb4763f4f9c6af8b30259b593041790ce4c564f3114

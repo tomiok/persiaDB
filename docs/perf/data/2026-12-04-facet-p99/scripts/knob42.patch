@@ -1,0 +1,563 @@
+diff --git a/crates/persia-engine/src/db/search.rs b/crates/persia-engine/src/db/search.rs
+index 37d653a..99f162c 100644
+--- a/crates/persia-engine/src/db/search.rs
++++ b/crates/persia-engine/src/db/search.rs
+@@ -3,22 +3,19 @@
+ //!
+ //! Each view keeps its best `offset + limit` hits by the sort, after the cursor when there is one; they merge into
+ //! the collection's by the sort, then location (segment order, the memtable last, docid). With facets every match is
+-//! visited, and each view's matching bitmap is counted. The page's hits then get their documents, projected.
++//! visited, and counted for them as its view's walk meets it. The page's hits then get their documents, projected.
+ 
+ use std::sync::Arc;
+ 
+-use roaring::RoaringBitmap;
+-
+ use super::exec::{Execution, Thresholds, ViewWatch};
+ use super::snapshot::Located;
+ use super::views::CollectionViews;
+-use crate::bitmap::Ascending;
+ use crate::document::Document;
+ use crate::relax::{RelaxLevel, RelaxSettings};
+ use crate::search::{
+-    Explanation, FacetCounter, FacetCounts, FacetRequest, Interruptible, MAX_FACETS, MAX_WINDOW,
+-    Projection, Pruning, RequestError, SearchPlan, Selections, Sort, SortKey, SortValue, Steps,
+-    Ties, Watch, collect_where, top_sorted,
++    Explanation, FacetCounter, FacetCounts, FacetRequest, FacetWalk, Interruptible, MAX_FACETS,
++    MAX_WINDOW, Projection, Pruning, RequestError, SearchPlan, Selections, Sort, SortKey,
++    SortValue, Steps, Ties, Watch, collect_where, top_sorted,
+ };
+ use crate::view::{SearchView, SegmentView};
+ 
+@@ -692,10 +689,13 @@ impl Search<'_> {
+             .part
+             .after
+             .map(|c| (c.values.as_slice(), ties(rank, c.location)));
+-        let mut docs = Ascending::default();
++        // Each match counted for the facets as the walk meets it, a run at a time (ROADMAP 15.2.41, 15.2.42).
++        let mut facets = FacetWalk::new(view, self.part.facets);
++        let t42_walk = crate::t42_knob("PERSIA_T42_WALK");
++        let mut t42_docs = crate::bitmap::Ascending::default();
+         let mut seen = |docid| {
+             if counting {
+-                docs.push(docid);
++                if t42_walk { facets.push(docid); } else { t42_docs.push(docid); }
+             }
+         };
+         let hits: Vec<Ranked> = if sort.is_score() {
+@@ -754,16 +754,22 @@ impl Search<'_> {
+         } else {
+             kept
+         };
+-        let mut facets = Vec::with_capacity(self.part.facets.len());
+-        if counting {
+-            let docs: RoaringBitmap = docs.finish();
++        let facets = if counting && !t42_walk {
++            let docs = t42_docs.finish();
++            let mut out = Vec::new();
+             for &request in self.part.facets {
+                 watch.check()?;
+                 let mut facet = FacetCounter::new(request);
+                 facet.add(view, &docs)?;
+-                facets.push(facet);
++                out.push(facet);
+             }
+-        }
++            out
++        } else if counting {
++            watch.check()?;
++            facets.finish()?
++        } else {
++            Vec::new()
++        };
+         Ok(Searched {
+             hits,
+             facets,
+diff --git a/crates/persia-engine/src/lib.rs b/crates/persia-engine/src/lib.rs
+index d661550..afeed09 100644
+--- a/crates/persia-engine/src/lib.rs
++++ b/crates/persia-engine/src/lib.rs
+@@ -39,3 +39,13 @@ pub mod error_kinds {
+     pub use persia_storage::ErrorKind as StorageErrorKind;
+     pub use persia_storage::container::ErrorKind as ContainerErrorKind;
+ }
++
++/// t42 scratch knob (never committed): `name` unset or not "0" is on.
++#[doc(hidden)]
++pub fn t42_knob(name: &'static str) -> bool {
++    use std::sync::OnceLock;
++    static WALK: OnceLock<bool> = OnceLock::new();
++    static BLOCK: OnceLock<bool> = OnceLock::new();
++    let cell = if name == "PERSIA_T42_WALK" { &WALK } else { &BLOCK };
++    *cell.get_or_init(|| std::env::var(name).map_or(true, |v| v != "0"))
++}
+diff --git a/crates/persia-engine/src/search.rs b/crates/persia-engine/src/search.rs
+index 118dfea..efe32e5 100644
+--- a/crates/persia-engine/src/search.rs
++++ b/crates/persia-engine/src/search.rs
+@@ -72,10 +72,10 @@ pub use explain::{
+     Explanation, FieldExplanation, PairExplanation, PhraseExplanation, ProximityExplanation,
+     RelaxedExplanation, WordExplanation,
+ };
+-pub(crate) use facet::FacetCounter;
+ pub use facet::{
+     DEFAULT_FACET_SIZE, FacetCounts, FacetRequest, FacetValue, MAX_FACET_SIZE, MAX_FACETS,
+ };
++pub(crate) use facet::{FacetCounter, FacetWalk};
+ pub(crate) use filter::Selections;
+ pub(crate) use interrupt::{Interruptible, Interrupts, Steps};
+ pub use plan::SearchPlan;
+diff --git a/crates/persia-engine/src/search/facet.rs b/crates/persia-engine/src/search/facet.rs
+index e06ffc1..3e5791f 100644
+--- a/crates/persia-engine/src/search/facet.rs
++++ b/crates/persia-engine/src/search/facet.rs
+@@ -198,27 +198,28 @@ impl FacetCounter {
+             return Ok(());
+         }
+         let mut words = view.keywords(self.request.field)?;
+-        // By ordinal: a dense array when the dictionary is small beside the matches, else a map.
+-        let len = words.len();
+-        let dense = len <= docs.len().saturating_mul(4).max(1024);
+-        let mut by_ord = vec![
+-            0_u64;
+-            if dense {
+-                usize::try_from(len).unwrap_or(0)
+-            } else {
+-                0
+-            }
+-        ];
+-        let mut sparse: HashMap<u64, u64> = HashMap::new();
+-        for docid in docs {
+-            for &ord in words.ords(docid)? {
+-                let n = match by_ord.get_mut(usize::try_from(ord).unwrap_or(usize::MAX)) {
+-                    Some(n) => n,
+-                    None => sparse.entry(ord).or_default(),
+-                };
+-                *n = n.saturating_add(1);
++        let mut counts = OrdCounts::default();
++        counts.expect(words.len(), docs.len());
++        // A run of the matches at a time, so a reader reads a block's documents together (ROADMAP 15.2.42).
++        let mut run = Vec::with_capacity(usize::try_from(docs.len()).unwrap_or(CHUNK).min(CHUNK));
++        let mut docids = docs.iter();
++        loop {
++            run.clear();
++            run.extend(docids.by_ref().take(CHUNK));
++            if run.is_empty() {
++                break;
+             }
++            words.count_ords(&run, |ord| counts.add(ord))?;
+         }
++        self.absorb(&words, counts)
++    }
++
++    /// Adds the values of the ords `counts` counted, read from `words`.
++    ///
++    /// # Errors
++    /// An ord past the dictionary of `words`.
++    fn absorb(&mut self, words: &impl KeywordReader, counts: OrdCounts) -> Result<(), ReadError> {
++        let OrdCounts { by_ord, sparse, .. } = counts;
+         let counted = (0_u64..).zip(by_ord).filter(|&(_, n)| n > 0).chain(sparse);
+         for (ord, n) in counted {
+             let Some(value) = words.value(ord) else {
+@@ -270,3 +271,145 @@ impl FacetCounter {
+         }
+     }
+ }
++
++/// Matches counted at a time: a run of a view's matches in docid order, which a reader reads by block of its column
++/// (ROADMAP 15.2.42).
++const CHUNK: usize = 4096;
++
++/// One facet's counts by ordinal over one view: a dense array when the dictionary is small beside the matches, else
++/// a map (and the ords the array does not hold, past the dictionary, which [`FacetCounter::absorb`] refuses).
++#[derive(Debug, Default)]
++struct OrdCounts {
++    by_ord: Vec<u64>,
++    sparse: HashMap<u64, u64>,
++    /// The documents counted and to be counted, as [`Self::expect`] was told.
++    matches: u64,
++}
++
++impl OrdCounts {
++    /// Before `more` documents more of a dictionary of `len` values: the dense array once the dictionary is at most 4
++    /// values per match (or 1 024), the counts so far moved into it. The counts do not depend on it.
++    fn expect(&mut self, len: u64, more: u64) {
++        self.matches = self.matches.saturating_add(more);
++        if !self.by_ord.is_empty() || len == 0 || len > self.matches.saturating_mul(4).max(1024) {
++            return;
++        }
++        self.by_ord = vec![0; usize::try_from(len).unwrap_or(0)];
++        let mut past = HashMap::new();
++        for (ord, n) in self.sparse.drain() {
++            match self
++                .by_ord
++                .get_mut(usize::try_from(ord).unwrap_or(usize::MAX))
++            {
++                Some(slot) => *slot = slot.saturating_add(n),
++                None => {
++                    past.insert(ord, n);
++                }
++            }
++        }
++        self.sparse = past;
++    }
++
++    /// One document holds `ord`.
++    #[inline]
++    fn add(&mut self, ord: u64) {
++        let n = match self
++            .by_ord
++            .get_mut(usize::try_from(ord).unwrap_or(usize::MAX))
++        {
++            Some(n) => n,
++            None => self.sparse.entry(ord).or_default(),
++        };
++        *n = n.saturating_add(1);
++    }
++}
++
++/// A view's facets counted while its matches are walked (ROADMAP 15.2.41, 15.2.42): each match is kept in a run,
++/// and a full run is counted for every facet, so no set of the view's matches is built and walked again. What
++/// [`FacetCounter::add`] counts over the same matches.
++pub(crate) struct FacetWalk<'v, V: SearchView> {
++    view: &'v V,
++    facets: Vec<WalkedFacet<V::Keywords<'v>>>,
++    run: Vec<u32>,
++    /// The first error counting a run met: the walk cannot stop on it, so [`Self::finish`] returns it.
++    failed: Option<ReadError>,
++}
++
++/// One facet of a [`FacetWalk`]: its counter, and its reader and counts once a match is counted.
++struct WalkedFacet<K> {
++    counter: FacetCounter,
++    words: Option<K>,
++    counts: OrdCounts,
++}
++
++impl<'v, V: SearchView> FacetWalk<'v, V> {
++    /// Counts `requests` over the matches of `view` given to [`Self::push`].
++    pub(crate) fn new(view: &'v V, requests: &[FacetRequest]) -> Self {
++        Self {
++            view,
++            facets: requests
++                .iter()
++                .map(|&request| WalkedFacet {
++                    counter: FacetCounter::new(request),
++                    words: None,
++                    counts: OrdCounts::default(),
++                })
++                .collect(),
++            run: Vec::new(),
++            failed: None,
++        }
++    }
++
++    /// Counts `docid`, a live match of the view above every one given before.
++    #[inline]
++    pub(crate) fn push(&mut self, docid: u32) {
++        self.run.push(docid);
++        if self.run.len() >= CHUNK {
++            self.count_run();
++        }
++    }
++
++    /// The facets' counts over every match pushed.
++    ///
++    /// # Errors
++    /// The first error counting met: a corruption of the view, or a field it does not have as a `keyword` field.
++    pub(crate) fn finish(mut self) -> Result<Vec<FacetCounter>, ReadError> {
++        self.count_run();
++        if let Some(e) = self.failed {
++            return Err(e);
++        }
++        self.facets
++            .into_iter()
++            .map(|f| {
++                let mut counter = f.counter;
++                if let Some(words) = f.words {
++                    counter.absorb(&words, f.counts)?;
++                }
++                Ok(counter)
++            })
++            .collect()
++    }
++
++    /// Counts the run for every facet, then empties it; nothing more once counting failed.
++    fn count_run(&mut self) {
++        if !self.run.is_empty() && self.failed.is_none() {
++            let Self {
++                view, facets, run, ..
++            } = self;
++            let counted = facets.iter_mut().try_for_each(|f| {
++                let words = match &mut f.words {
++                    Some(words) => words,
++                    None => f.words.insert(view.keywords(f.counter.request.field)?),
++                };
++                f.counts
++                    .expect(words.len(), u64::try_from(run.len()).unwrap_or(u64::MAX));
++                let counts = &mut f.counts;
++                words.count_ords(run, |ord| counts.add(ord))
++            });
++            if let Err(e) = counted {
++                self.failed = Some(e);
++            }
++        }
++        self.run.clear();
++    }
++}
+diff --git a/crates/persia-engine/src/search/interrupt.rs b/crates/persia-engine/src/search/interrupt.rs
+index 1be6bbe..f5ba739 100644
+--- a/crates/persia-engine/src/search/interrupt.rs
++++ b/crates/persia-engine/src/search/interrupt.rs
+@@ -180,6 +180,18 @@ impl<K: KeywordReader> KeywordReader for Watched<'_, K> {
+         self.inner.ords(docid)
+     }
+ 
++    /// A step per document, as [`Self::ords`] takes, credited a run at a time: at most one look per run, as `n`
++    /// single steps would take.
++    fn count_ords(&mut self, docs: &[u32], mut count: impl FnMut(u64)) -> Result<(), ReadError> {
++        const RUN: usize = READ_EVERY as usize - 1;
++        for run in docs.chunks(RUN) {
++            self.steps
++                .credit(u32::try_from(run.len()).unwrap_or(READ_EVERY - 1))?;
++            self.inner.count_ords(run, &mut count)?;
++        }
++        Ok(())
++    }
++
+     fn value(&self, ord: u64) -> Option<&[u8]> {
+         self.inner.value(ord)
+     }
+diff --git a/crates/persia-engine/src/segment/read/columns.rs b/crates/persia-engine/src/segment/read/columns.rs
+index ba22530..94bb74d 100644
+--- a/crates/persia-engine/src/segment/read/columns.rs
++++ b/crates/persia-engine/src/segment/read/columns.rs
+@@ -1461,8 +1461,7 @@ impl<'s> KeywordColumn<'s> {
+         let end = start_at(doc.saturating_add(1))?;
+         // A document's ords are distinct values of the dictionary: at most `len` of them.
+         if first > end || end > ords.count || end.saturating_sub(first) > self.len() {
+-            return Err(starts.bad(starts.at, "keyword starts that decrease, pass the ords, or span more ords than the dictionary holds",
+-            ));
++            return Err(bad_starts(starts));
+         }
+         // At most `len` values (checked above), but the dictionary may be large: fail cleanly rather than abort.
+         let n = usize::try_from(end.saturating_sub(first)).unwrap_or(usize::MAX);
+@@ -1474,10 +1473,7 @@ impl<'s> KeywordColumn<'s> {
+         ords_in(first..end, out)?;
+         let increasing = out.windows(2).all(|o| matches!(o, [x, y] if x < y));
+         if !increasing || out.last().is_some_and(|&o| o >= self.len()) {
+-            return Err(ords.bad(
+-                ords.at,
+-                "a document's ords not increasing or past the dictionary",
+-            ));
++            return Err(bad_ords(ords));
+         }
+         Ok(())
+     }
+@@ -1566,12 +1562,166 @@ impl<'s> KeywordOrds<'s> {
+         Ok(out)
+     }
+ 
++    /// Calls `count` with each ord of each document of `docs`, which ascend: what [`Self::ords`] gives for each, in
++    /// turn (ROADMAP 15.2.42). The documents of one block of the `starts` column read it decoded, and their ords the
++    /// decoded blocks of the ords, as slices, when they are at least [`DENSE_RUN`] of the block's 1 024; fewer read
++    /// each document's as [`Self::ords`] does. Each document's starts and ords are checked as [`Self::ords`] checks
++    /// them.
++    ///
++    /// # Errors
++    /// As [`Self::ords`]; `count` may have been called for the documents before the one that failed.
++    pub fn count_ords(
++        &mut self,
++        docs: &[u32],
++        mut count: impl FnMut(u64),
++    ) -> Result<(), ReadError> {
++        let Self {
++            column,
++            starts: starts_buf,
++            ords: ords_buf,
++            out,
++        } = self;
++        let Some((starts, ords)) = &column.lists else {
++            return Ok(());
++        };
++        // Documents at or past `docs_in` have no value (as `ords_into` reads them).
++        let docs_in = starts.count.saturating_sub(1);
++        let mut rest = docs;
++        while let Some(&first) = rest.first() {
++            let b = u64::from(first) / PER_BLOCK;
++            let next_block = b.saturating_add(1).saturating_mul(PER_BLOCK);
++            let n = rest.partition_point(|&d| u64::from(d) < next_block);
++            let (run, tail) = rest.split_at(n);
++            rest = tail;
++            if !crate::t42_knob("PERSIA_T42_BLOCK") || run.len() < DENSE_RUN || u64::from(first) >= docs_in {
++                for &docid in run {
++                    column.ords_into(
++                        docid,
++                        (starts, |i| starts_buf.get(starts, i)),
++                        (ords, |r, o| ords_buf.get_range(ords, r, o)),
++                        out,
++                    )?;
++                    for &ord in out.iter() {
++                        count(ord);
++                    }
++                }
++                continue;
++            }
++            let base = b.saturating_mul(PER_BLOCK);
++            // The run's last document whose end is in this block too; the one after it, if any, reads its end from
++            // the next block, once this block's are counted.
++            let mut tail_doc = None;
++            {
++                let block = starts_buf.decoded(starts, b)?;
++                for &docid in run {
++                    let doc = u64::from(docid);
++                    if doc >= docs_in {
++                        break;
++                    }
++                    let i = usize::try_from(doc.saturating_sub(base)).unwrap_or(usize::MAX);
++                    let (Some(&first), Some(&end)) = (block.get(i), block.get(i.saturating_add(1)))
++                    else {
++                        tail_doc = Some((docid, block.get(i).copied()));
++                        break;
++                    };
++                    count_doc(
++                        column,
++                        (starts, ords),
++                        ords_buf,
++                        out,
++                        first..end,
++                        &mut count,
++                    )?;
++                }
++            }
++            if let Some((docid, first)) = tail_doc {
++                let doc = u64::from(docid);
++                let first = match first {
++                    Some(first) => first,
++                    None => starts_buf.get(starts, doc)?,
++                };
++                let end = starts_buf.get(starts, doc.saturating_add(1))?;
++                count_doc(
++                    column,
++                    (starts, ords),
++                    ords_buf,
++                    out,
++                    first..end,
++                    &mut count,
++                )?;
++            }
++        }
++        Ok(())
++    }
++
+     /// The column it reads, for [`KeywordColumn::value`].
+     pub fn column(&self) -> &KeywordColumn<'s> {
+         &self.column
+     }
+ }
+ 
++/// A document's `starts` that decrease, pass its column's ords, or span more ords than its dictionary holds.
++fn bad_starts(starts: &ForColumn<'_>) -> ReadError {
++    starts.bad(
++        starts.at,
++        "keyword starts that decrease, pass the ords, or span more ords than the dictionary holds",
++    )
++}
++
++/// A document's ords that do not increase or pass its dictionary.
++fn bad_ords(ords: &ForColumn<'_>) -> ReadError {
++    ords.bad(
++        ords.at,
++        "a document's ords not increasing or past the dictionary",
++    )
++}
++
++/// Documents of one block of a keyword column's `starts` that [`KeywordOrds::count_ords`] reads from the block
++/// decoded, at and above which [`ForBuf`] would decode it too: one in [`SPARSE_GAP`] of the block's 1 024.
++const DENSE_RUN: usize = 1024 / SPARSE_GAP;
++
++/// Counts the ords `first..end` of one document ([`KeywordOrds::count_ords`]), checked as
++/// [`KeywordColumn::ords_into`] checks them: from the ords' block decoded when it holds them all, else read into
++/// `out`.
++fn count_doc(
++    column: &KeywordColumn<'_>,
++    (starts, ords): (&ForColumn<'_>, &ForColumn<'_>),
++    ords_buf: &mut ForBuf,
++    out: &mut Vec<u64>,
++    Range { start: first, end }: Range<u64>,
++    count: &mut impl FnMut(u64),
++) -> Result<(), ReadError> {
++    let len = column.len();
++    if first > end || end > ords.count || end.saturating_sub(first) > len {
++        return Err(bad_starts(starts));
++    }
++    if first == end {
++        return Ok(());
++    }
++    let b = first / PER_BLOCK;
++    let values = if end.saturating_sub(1) / PER_BLOCK == b {
++        let from = usize::try_from(first % PER_BLOCK).unwrap_or(usize::MAX);
++        let to = usize::try_from(end.saturating_sub(1) % PER_BLOCK).unwrap_or(usize::MAX);
++        ords_buf
++            .decoded(ords, b)?
++            .get(from..=to)
++            .ok_or_else(|| ords.bad(ords.at, "a FOR block count"))?
++    } else {
++        out.clear();
++        ords_buf.get_range(ords, first..end, out)?;
++        out.as_slice()
++    };
++    let mut last = None;
++    for &ord in values {
++        if ord >= len || last.is_some_and(|l| ord <= l) {
++            return Err(bad_ords(ords));
++        }
++        last = Some(ord);
++        count(ord);
++    }
++    Ok(())
++}
++
+ /// Whether `block` holds its true minimum and the bit length of its largest offset (SPEC §5.2.1: what writers do).
+ fn minimal(block: &ForBlock<'_>) -> bool {
+     let (min, max) = block
+diff --git a/crates/persia-engine/src/view.rs b/crates/persia-engine/src/view.rs
+index 6d3aa37..357d309 100644
+--- a/crates/persia-engine/src/view.rs
++++ b/crates/persia-engine/src/view.rs
+@@ -187,6 +187,24 @@ pub trait KeywordReader {
+     /// column returns an empty slice for a docid past the segment (its `starts` column defines the range).
+     fn ords(&mut self, docid: u32) -> Result<&[u64], ReadError>;
+ 
++    /// Calls `count` with each ord of each document of `docs`, which ascend: what [`Self::ords`] gives for each, in
++    /// turn, with the same errors. A facet counts its matches through it (SPEC §7.5); a reader may take a run of the
++    /// documents a block of its column holds at once (ROADMAP 15.2.42).
++    ///
++    /// # Errors
++    /// As [`Self::ords`]; `count` may have been called for the documents before the one that failed.
++    fn count_ords(&mut self, docs: &[u32], mut count: impl FnMut(u64)) -> Result<(), ReadError>
++    where
++        Self: Sized,
++    {
++        for &docid in docs {
++            for &ord in self.ords(docid)? {
++                count(ord);
++            }
++        }
++        Ok(())
++    }
++
+     /// The value of `ord`; `None` past the dictionary.
+     fn value(&self, ord: u64) -> Option<&[u8]>;
+ 
+@@ -214,6 +232,10 @@ impl KeywordReader for KeywordOrds<'_> {
+         KeywordOrds::ords(self, docid)
+     }
+ 
++    fn count_ords(&mut self, docs: &[u32], count: impl FnMut(u64)) -> Result<(), ReadError> {
++        KeywordOrds::count_ords(self, docs, count)
++    }
++
+     fn value(&self, ord: u64) -> Option<&[u8]> {
+         self.column().value(ord)
+     }

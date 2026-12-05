@@ -1,0 +1,32 @@
+== 2026-12-05T0201-200k-cb8390e82c94 eligible true sha cb8390e82c94e22020f858a3b5da3d30514c4eed dirty []
+term persia 0.07 (0.064-0.072) / 0.122 (0.109-0.129) tantivy 0.087 / 0.129 ratio 0.8x / 0.95x
+and persia 0.08 (0.08-0.082) / 0.342 (0.316-0.347) tantivy 0.082 / 0.241 ratio 0.98x / 1.42x
+phrase persia 0.122 (0.12-0.125) / 1.372 (1.178-1.385) tantivy 0.098 / 0.925 ratio 1.24x / 1.48x
+filtered persia 0.219 (0.213-0.224) / 0.516 (0.512-0.523) tantivy 0.123 / 0.411 ratio 1.78x / 1.26x
+sorted persia 0.174 (0.172-0.176) / 0.567 (0.563-0.624) tantivy 0.095 / 0.3 ratio 1.83x / 1.89x
+facet persia 0.254 (0.238-0.256) / 1.0 (0.942-1.073) tantivy 0.136 / 0.404 ratio 1.87x / 2.48x
+indexing docs/s persia 16698.327856816977 tantivy 55546.58027739591
+== 2026-12-05T0211-200k-76f61462838b eligible true sha 76f61462838bc5a53e35e740f6a41b5e56eaee7b dirty []
+term persia 0.069 (0.067-0.069) / 0.12 (0.113-0.126) tantivy 0.087 / 0.13 ratio 0.79x / 0.92x
+and persia 0.086 (0.083-0.087) / 0.362 (0.342-0.382) tantivy 0.082 / 0.237 ratio 1.05x / 1.53x
+phrase persia 0.122 (0.12-0.128) / 1.227 (1.167-1.362) tantivy 0.098 / 0.932 ratio 1.24x / 1.32x
+filtered persia 0.222 (0.216-0.227) / 0.555 (0.524-0.56) tantivy 0.121 / 0.413 ratio 1.83x / 1.34x
+sorted persia 0.176 (0.171-0.178) / 0.789 (0.704-0.821) tantivy 0.093 / 0.286 ratio 1.89x / 2.76x
+facet persia 0.292 (0.275-0.296) / 1.647 (1.589-1.869) tantivy 0.138 / 0.391 ratio 2.12x / 4.21x
+indexing docs/s persia 16745.09016424275 tantivy 54914.069183670734
+== 2026-12-05T0220-200k-cb8390e82c94 eligible true sha cb8390e82c94e22020f858a3b5da3d30514c4eed dirty []
+term persia 0.069 (0.068-0.095) / 0.122 (0.113-0.142) tantivy 0.086 / 0.126 ratio 0.8x / 0.97x
+and persia 0.08 (0.079-0.112) / 0.325 (0.308-0.331) tantivy 0.082 / 0.236 ratio 0.98x / 1.38x
+phrase persia 0.123 (0.121-0.158) / 1.235 (1.098-1.399) tantivy 0.095 / 0.902 ratio 1.29x / 1.37x
+filtered persia 0.219 (0.196-0.224) / 0.52 (0.472-0.531) tantivy 0.12 / 0.409 ratio 1.83x / 1.27x
+sorted persia 0.176 (0.173-0.188) / 0.574 (0.561-0.699) tantivy 0.093 / 0.289 ratio 1.89x / 1.99x
+facet persia 0.251 (0.251-0.276) / 0.964 (0.949-1.005) tantivy 0.139 / 0.411 ratio 1.81x / 2.35x
+indexing docs/s persia 16735.653549312796 tantivy 57918.53838314853
+== 2026-12-05T0228-200k-76f61462838b eligible true sha 76f61462838bc5a53e35e740f6a41b5e56eaee7b dirty []
+term persia 0.068 (0.068-0.072) / 0.125 (0.121-0.134) tantivy 0.086 / 0.127 ratio 0.79x / 0.98x
+and persia 0.086 (0.083-0.089) / 0.389 (0.378-0.392) tantivy 0.082 / 0.235 ratio 1.05x / 1.66x
+phrase persia 0.123 (0.121-0.127) / 1.316 (1.159-1.374) tantivy 0.097 / 0.931 ratio 1.27x / 1.41x
+filtered persia 0.223 (0.218-0.23) / 0.546 (0.529-0.558) tantivy 0.121 / 0.407 ratio 1.84x / 1.34x
+sorted persia 0.177 (0.174-0.179) / 0.761 (0.744-0.894) tantivy 0.091 / 0.278 ratio 1.95x / 2.74x
+facet persia 0.292 (0.286-0.296) / 1.686 (1.582-1.816) tantivy 0.138 / 0.403 ratio 2.12x / 4.18x
+indexing docs/s persia 16926.319784733696 tantivy 58651.190203500155

@@ -1,0 +1,12 @@
+total 12379596749
+  0.55%  A block cache + lock
+  1.07%  A block hold + header check
+  4.27%  A count: FacetCounter::add's own
+ 26.67%  A decode (whole block)
+  0.44%  A keyword column open
+  0.54%  A match set: bitmap iteration
+ 13.04%  A starts+ords read and checked (ords_into)
+ 43.07%  C matching and scoring
+  0.55%  C match set: build (Ascending + RoaringBitmap::append at the base; the run buffer after)
+  6.28%  rest (open, pool, merge, page)
+  3.52%  V view: other

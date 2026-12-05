@@ -606,6 +606,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   `facet` 1.94x / 4.05x and 1.93x / 3.70x, against 4.84x / 2.54x, 4.81x / 2.70x and 5.09x / 3.76x, 5.02x / 4.02x for
   the code before in the same session; `facet` p99 is unchanged (ROADMAP 15.2.42), and so is `term`
   (`docs/benchmarks/compare-2026-12-04-200k-after-15.2.40.md`).
+- A facet counts each view's matches as the search walks them, a run of up to 4 096 at a time, instead of collecting
+  them into a bitmap and reading it again; the documents of a block of a keyword column that a run holds densely read
+  their values from the decoded blocks, each document checked as before; and a full FOR block of a column (1 024
+  values) is decoded 64 values at a time with its bit width fixed for the compiler (ROADMAP 15.2.42, 15.2.41). The
+  same counts, values and corruption errors; the on-disk format is unchanged. A whole-block decode takes about a third
+  of its time at the widths a keyword column's ords and starts use (`for_block/decode_into` −63 % at width 10). On
+  the comparison harness's 200k index the heaviest `facet` queries take 38–44 % less time alone, and `facet` p99 reads
+  2.48x and 2.35x Tantivy on two runs against 4.21x and 4.18x for the code before in the same session; `sorted` p99
+  reads 1.89x and 1.99x against 2.76x and 2.74x (`docs/benchmarks/compare-2026-12-04-200k-after-15.2.42.md`).
 - The block cache keeps its least-recently-used order as a list over its entries, so a read moves its block to the
   newest end in constant time and nothing is ever compacted (ROADMAP 15.2.39, SPEC §10.6). The order of eviction,
   the byte bound and the counters are unchanged. Before, a read about once in 1 500 to 1 900 rehashed every

@@ -1,0 +1,65 @@
+== m1b-drop-ord
+1663c1663
+<                     count(ord);
+---
+>                     if docid % 1000 != 5 { count(ord); }
+== m1-drop-ord
+1663c1663
+<                     count(ord);
+---
+>                     if docid % 1000 != 5 { count(ord); }
+== m2-double-ord
+1663c1663
+<                     count(ord);
+---
+>                     count(ord); if docid % 1000 == 5 { count(ord); }
+== m3b-wrong-block
+1634c1634
+<                 let ob = first / PER_BLOCK;
+---
+>                 let ob = (first / PER_BLOCK).saturating_sub(1);
+== m3c-wrong-block-fetched
+1639c1639
+<                             let values = ords_buf.decoded(ords, ob)?;
+---
+>                             let values = ords_buf.decoded(ords, ob.saturating_sub(1))?;
+== m3d-wrong-block-fetched-lib
+1639c1639
+<                             let values = ords_buf.decoded(ords, ob)?;
+---
+>                             let values = ords_buf.decoded(ords, ob.saturating_sub(1))?;
+== m3e-wrong-starts-block
+1618c1618
+<             let block = starts_buf.decoded(starts, b)?;
+---
+>             let block = starts_buf.decoded(starts, b.saturating_sub(1))?;
+== m3-wrong-block
+1634c1634
+<                 let ob = first / PER_BLOCK;
+---
+>                 let ob = (first / PER_BLOCK).saturating_sub(1);
+== m4b-skip-block-last
+1603c1603
+<                 for &docid in run {
+---
+>                 for &docid in run.iter().filter(|d| **d % 1024 != 1023) {
+== m4-skip-block-last
+1603c1603
+<                 for &docid in run {
+---
+>                 for &docid in run.iter().filter(|d| **d % 1024 != 1023) {
+== m5-last-run-uncounted
+377c377
+<         self.count_run();
+---
+>         let _ = 0;
+== m6-counter-drops
+323c323
+<         *n = n.saturating_add(1);
+---
+>         if ord != 3 { *n = n.saturating_add(1); }
+== m7-unpack-off
+388c388
+<                     *out = min.wrapping_add(v & mask);
+---
+>                     *out = min.wrapping_add(v & mask).wrapping_add(u64::from($j == 63));

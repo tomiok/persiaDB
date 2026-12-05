@@ -1,0 +1,35 @@
+diff --git a/crates/persia-format/src/for_codec.rs b/crates/persia-format/src/for_codec.rs
+index c422d9f..dbd7717 100644
+--- a/crates/persia-format/src/for_codec.rs
++++ b/crates/persia-format/src/for_codec.rs
+@@ -208,8 +208,28 @@ impl ForBlock<'_> {
+     /// Appends every key to `out`, in order: what [`Self::iter`] yields, unpacked in one pass (for a reader that
+     /// keeps a decoded block, ROADMAP 5.3.16).
+     pub fn decode_into(&self, out: &mut Vec<u64>) {
+-        // A full block straight into `out`, its minimum added as it is unpacked (ROADMAP 15.2.42).
+-        if self.len() == VALUES_PER_BLOCK && (1..64).contains(&self.width) {
++        // Widths 0 and 64 in one pass each, and a full block straight into `out`, the minimum added as each value is
++        // read (ROADMAP 15.2.42).
++        match self.width {
++            0 => {
++                out.resize(out.len().saturating_add(self.len()), self.min);
++                return;
++            }
++            64 => {
++                let (whole, _) = self.packed.as_chunks::<8>();
++                // Validated when the block was read: min + raw does not overflow.
++                let min = self.min;
++                out.extend(
++                    whole
++                        .iter()
++                        .take(self.len())
++                        .map(|c| min.wrapping_add(u64::from_le_bytes(*c))),
++                );
++                return;
++            }
++            _ => {}
++        }
++        if self.len() == VALUES_PER_BLOCK {
+             out.reserve(VALUES_PER_BLOCK);
+             let mut append = |values: &[u64; 64]| out.extend_from_slice(values);
+             if unpack_full(self.width, self.packed, self.min, &mut append) {

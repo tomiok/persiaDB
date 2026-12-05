@@ -1,0 +1,3 @@
+   Compiling persia-format v0.0.0 (/home/tomasito/dev/persia/crates/persia-format)
+    Finished `bench` profile [optimized] target(s) in 3.49s
+  Executable benches/blocks.rs (target/release/deps/blocks-710d9c6b8745ad6c)
