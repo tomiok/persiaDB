@@ -1564,7 +1564,7 @@ impl<'s> KeywordOrds<'s> {
 
     /// Calls `count` with each ord of each document of `docs`, which ascend: what [`Self::ords`] gives for each, in
     /// turn, each document's starts and ords checked as [`Self::ords`] checks them (ROADMAP 15.2.42). A run of at
-    /// least [`DENSE_RUN`] documents of one block of the `starts` reads that block decoded and its ords from the
+    /// least 64 documents (one in 16) of one block of the `starts` reads that block decoded and its ords from the
     /// decoded block that holds them, as slices; a shorter run reads each document as [`Self::ords`] does.
     ///
     /// # Errors
