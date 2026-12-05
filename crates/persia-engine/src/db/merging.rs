@@ -13,7 +13,6 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use persia_format::ByteSource;
 use persia_format::block::Compression;
 use persia_format::frame::FrameKind;
 use persia_storage::container::ContainerFile;
@@ -22,7 +21,7 @@ use roaring::RoaringBitmap;
 use super::obsolete::{Obsolete, ObsoleteObject};
 use super::{
     CollectionChange, CollectionDiff, Database, DatabaseError, LiveSegment, Location, ManifestDiff,
-    SegmentEntry, SegmentId, new_segment_id, open_checked, snapshot_of,
+    SegmentEntry, SegmentId, new_segment_id, publish_verified, snapshot_of,
 };
 use crate::manifest::Tombstones;
 use crate::merge::scheduler::{Finished, MergeJob, Merged, Workers};
@@ -499,7 +498,10 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
         let mut added = None;
         let merged = merged.filter(|m| deleted.len() < u64::from(m.doc_count));
         if let Some(Merged {
-            bytes, doc_count, ..
+            bytes,
+            doc_count,
+            segment,
+            ..
         }) = merged
         {
             // Checked before the frame is appended. Swallowing a missing change would commit the
@@ -512,7 +514,7 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
             change
                 .added
                 .push(self.append_merged(job, &bytes, doc_count, &deleted)?);
-            added = Some(bytes);
+            added = Some(segment);
         }
         let next = self.commit_diff(diff)?;
 
@@ -543,13 +545,14 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
         c.segments
             .retain(|l| !removed.contains(&SegmentId::new(l.segment.segment_id())));
         let output = match added {
-            Some(bytes) => {
+            Some(segment) => {
                 let entry = next
                     .collection(&job.collection)
                     .and_then(|e| e.segment(job.segment_id))
                     .ok_or(internal("a committed segment is not in its manifest"))?;
-                let source = ByteSource::new(bytes);
-                let segment = open_checked(source, &job.collection, entry, &c.schema, &job.cache)?;
+                // The worker's verified instance, opened with the job's schema: a merge only commits while the
+                // collection's schema is still that one (`catch_up`).
+                let segment = publish_verified(segment, &job.collection, entry)?;
                 let tombstones = if deleted.is_empty() {
                     None
                 } else {

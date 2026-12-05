@@ -12,6 +12,7 @@
 //!    referenced while a snapshot holds it, and reclaimable once none does (6.5.4).
 //! 6. Searches see the same hits, with the same term frequencies, positions and norms, and the same BM25 scores over
 //!    collection-level statistics (SPEC §7.2), before and after merging (6.5.5).
+//! 7. and 8. A merge's publish (ROADMAP 15.2.47): see the section at the end.
 
 #![allow(
     clippy::unwrap_used,
@@ -28,23 +29,29 @@ use std::sync::Arc;
 
 use persia_analysis::AnalyzerRegistry;
 use persia_engine::db::{
-    Database, DatabaseOptions, Located, ManualClock, MergeOutcome, MergeStats, ObsoleteKind,
-    ReadOnlyDatabase, SegmentIds, Snapshot,
+    CompactionOptions, Database, DatabaseOptions, Execution, Located, ManualClock, MergeOutcome,
+    MergeStats, ObsoleteKind, ReadOnlyDatabase, SearchRequest, SegmentIds, Snapshot, Threads,
 };
 use persia_engine::document::{Document, Value};
 use persia_engine::manifest::{
     CollectionDiff, Location, Manifest, ManifestDiff, SegmentEntry, SegmentId,
 };
 use persia_engine::merge::{MergeError, MergeOptions, MergePolicy, MergeSource, merge};
+use persia_engine::query::{DefaultFields, QueryLimits};
 use persia_engine::schema::{CollectionSchema, FieldId, FieldKind, SchemaBuilder, TextOptions};
-use persia_engine::segment::{Segment, SegmentBuilder, SegmentMeta, SegmentWriter, WriteOptions};
+use persia_engine::search::{Pruning, SearchPlan};
+use persia_engine::segment::{
+    FieldStats, Segment, SegmentBuilder, SegmentMeta, SegmentWriter, WriteOptions,
+};
 use persia_engine::view::SearchView;
 use persia_engine::wal::Durability;
 use persia_format::ByteSource;
 use persia_format::block::Compression;
 use persia_format::frame::FrameKind;
 use persia_storage::container::sim::{CrashLoss, SimFile};
-use persia_storage::container::{Commit, Container};
+use persia_storage::container::{Commit, Container, ContainerFile, Mode};
+use persia_storage::vfs::Vfs;
+use persia_storage::vfs::sim::{SimFs, SimFsFile};
 use proptest::prelude::*;
 
 #[path = "support/split.rs"]
@@ -1134,4 +1141,359 @@ fn an_upsert_during_a_merge_stays_visible_after_the_merge_catches_up() {
     let ro = ReadOnlyDatabase::open_on(crashed, &AnalyzerRegistry::builtin()).unwrap();
     ro.verify().unwrap();
     check(&ro.snapshot(), "read-only");
+}
+
+// ---- A merge's publish (ROADMAP 15.2.47) ----
+//
+// 7. The segment a merge commit publishes (the worker's verified instance) reads as the same bytes freshly opened
+//    from the file would: its id and doc count are its manifest entry's, its footer statistics and every document and
+//    hit are a fresh open's, deletions committed while the merge ran are applied, and a reopen (also after a
+//    compaction moved its frame) reads the same.
+// 8. A snapshot taken before the merge commit keeps reading the inputs, one after it reads the merged segment, and
+//    both give the same documents and hits.
+
+/// Writes `docs` (id, body) and commits them into one segment.
+fn commit_texts<F: ContainerFile + Sync + 'static>(db: &mut Database<F>, docs: &[(&str, &str)]) {
+    for (id, text) in docs {
+        db.put("a", &doc(id, text), Durability::Fsync).unwrap();
+    }
+    db.commit().unwrap();
+}
+
+const PUBLISH_A: &[(&str, &str)] = &[
+    ("a0", "alpha beta"),
+    ("a1", "beta gamma"),
+    ("a2", "alpha alpha delta"),
+];
+const PUBLISH_B: &[(&str, &str)] = &[("b0", "gamma omega alpha"), ("b1", "alpha zeta zeta")];
+
+/// The queries compared: every word, a disjunction, and a phrase (`body` keeps positions).
+fn queries() -> Vec<String> {
+    let mut q: Vec<String> = WORDS.iter().map(|w| (*w).to_owned()).collect();
+    q.extend(["alpha zeta".to_owned(), "\"alpha delta\"".to_owned()]);
+    q
+}
+
+/// The hits of `text` in `a` by id, with their scores, as the engine's search ranks them (on the calling thread).
+fn ranked(snapshot: &Snapshot, text: &str) -> BTreeMap<String, f64> {
+    let c = snapshot.collection("a").unwrap();
+    let query = c
+        .compiler()
+        .compile(
+            text,
+            &DefaultFields::all(c.schema()),
+            &QueryLimits::default(),
+        )
+        .into_query();
+    let memtable = c.memtable();
+    let plan = SearchPlan::new(&query, c.schema(), &c.search_statistics(&memtable)).unwrap();
+    let exec = Execution::new(Pruning::default()).threads(Threads::Current);
+    let request = SearchRequest {
+        limit: 1000,
+        ..SearchRequest::default()
+    };
+    let mut out = BTreeMap::new();
+    for hit in c
+        .views(&memtable)
+        .unwrap()
+        .search_with(&plan, &request, &exec)
+        .unwrap()
+        .hits
+    {
+        assert!(
+            out.insert(hit.document.id().to_owned(), hit.score)
+                .is_none()
+        );
+    }
+    out
+}
+
+/// Every query's hits in `snapshot`.
+fn all_ranked(snapshot: &Snapshot) -> Vec<(String, BTreeMap<String, f64>)> {
+    queries()
+        .into_iter()
+        .map(|q| {
+            let hits = ranked(snapshot, &q);
+            (q, hits)
+        })
+        .collect()
+}
+
+/// The same hits, and scores within `1e-9` (relative): the statistics a scorer sums are the same, summed in another
+/// order of segments.
+fn assert_same_ranked(
+    a: &[(String, BTreeMap<String, f64>)],
+    b: &[(String, BTreeMap<String, f64>)],
+    ctx: &str,
+) {
+    assert_eq!(a.len(), b.len(), "{ctx}");
+    for ((q, x), (_, y)) in a.iter().zip(b) {
+        assert_eq!(
+            x.keys().collect::<Vec<_>>(),
+            y.keys().collect::<Vec<_>>(),
+            "{ctx}: {q}"
+        );
+        for (id, s) in x {
+            let t = y[id];
+            assert!(
+                (s - t).abs() <= 1e-9 * s.abs().max(1.0),
+                "{ctx}: {q} {id}: {s} vs {t}"
+            );
+        }
+    }
+}
+
+/// What the footer of `segment` says, and its id.
+fn footer(segment: &Segment) -> (u128, u32, u32, i64, Option<FieldStats>) {
+    (
+        segment.segment_id(),
+        segment.doc_count(),
+        segment.merge_generation(),
+        segment.created_at(),
+        segment.field_stats(field("body")),
+    )
+}
+
+fn segment_ids(snapshot: &Snapshot) -> Vec<SegmentId> {
+    snapshot
+        .collection("a")
+        .unwrap()
+        .segments()
+        .iter()
+        .map(|s| SegmentId::new(s.segment_id()))
+        .collect()
+}
+
+/// Two segments, one deletion before the plan (`a1`, left out of the output) and one while the held merge runs
+/// (`b0`, deleted from the output by its first sidecar); returns the merged segment's id.
+fn publish_with_catch_up<F: ContainerFile + Sync + 'static>(db: &mut Database<F>) -> SegmentId {
+    db.hold_merges(true);
+    commit_texts(db, PUBLISH_A);
+    commit_texts(db, PUBLISH_B);
+    db.delete("a", "a1", Durability::Fsync).unwrap();
+    db.commit().unwrap();
+    assert!(db.merge_step().unwrap().is_empty(), "held");
+    assert_eq!(db.merges_running(), 1);
+    db.delete("a", "b0", Durability::Fsync).unwrap();
+    db.commit().unwrap();
+    let outcome = db.release_merge().unwrap();
+    let Some(MergeOutcome::Committed {
+        output: Some(output),
+        reapplied: 1,
+        ..
+    }) = outcome
+    else {
+        panic!("{outcome:?}");
+    };
+    output
+}
+
+const PUBLISHED_LIVE: [&str; 3] = ["a0", "a2", "b1"];
+
+/// Invariant 7 on what the manifest says of the merged segment, and what reads of it give.
+fn assert_published(manifest: &Manifest, snapshot: &Snapshot, output: SegmentId, ctx: &str) {
+    let entries = manifest.collection("a").unwrap().segments();
+    assert_eq!(entries.len(), 1, "{ctx}: {entries:?}");
+    let a = snapshot.collection("a").unwrap();
+    let published = &a.segments()[0];
+    // `a0`, `a2`, `b0`, `b1`: the documents live when the plan read the inputs.
+    assert_eq!((entries[0].id, entries[0].doc_count), (output, 4), "{ctx}");
+    assert_eq!(
+        SegmentId::new(published.segment_id()),
+        entries[0].id,
+        "{ctx}"
+    );
+    assert_eq!(published.doc_count(), entries[0].doc_count, "{ctx}");
+    assert_eq!(
+        entries[0].tombstones.map(|t| (t.version, t.deleted)),
+        Some((1, 1)),
+        "{ctx}"
+    );
+    assert!(a.tombstones()[0].is_some(), "{ctx}");
+    assert_eq!(
+        documents(snapshot)
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        PUBLISHED_LIVE,
+        "{ctx}"
+    );
+    for gone in ["a1", "b0"] {
+        assert_eq!(a.get(gone).unwrap(), None, "{ctx}: {gone}");
+    }
+    let alpha = ranked(snapshot, "alpha");
+    assert_eq!(
+        alpha.keys().map(String::as_str).collect::<Vec<_>>(),
+        PUBLISHED_LIVE,
+        "{ctx}"
+    );
+}
+
+#[test]
+fn a_published_merge_reads_as_a_freshly_opened_segment() {
+    let (file, mut db) = database(0);
+    let output = publish_with_catch_up(&mut db);
+    let published = db.snapshot();
+    assert_published(db.manifest(), &published, output, "published");
+
+    // The same file opened afresh: the segment read from its frame, the sidecar from its own.
+    let fresh = Database::open_on(file.crash(CrashLoss::Nothing), options(0)).unwrap();
+    let opened = fresh.snapshot();
+    assert_eq!(
+        fresh.manifest().collection("a"),
+        db.manifest().collection("a")
+    );
+    assert_published(fresh.manifest(), &opened, output, "fresh");
+    assert_eq!(
+        footer(&published.collection("a").unwrap().segments()[0]),
+        footer(&opened.collection("a").unwrap().segments()[0])
+    );
+    assert_eq!(documents(&published), documents(&opened));
+    // Bit for bit: the same bytes, the same statistics.
+    assert_eq!(all_ranked(&published), all_ranked(&opened));
+    assert_same_results(&published, &opened).unwrap();
+    drop(fresh);
+
+    let entries = db.manifest().collection("a").unwrap().segments().to_vec();
+    let want = all_ranked(&published);
+    drop(published);
+    drop(db);
+    let crashed = file.crash(CrashLoss::All);
+    let db = Database::open_on(crashed.clone(), options(0)).unwrap();
+    assert_eq!(
+        db.manifest().collection("a").unwrap().segments(),
+        &entries[..]
+    );
+    assert_published(db.manifest(), &db.snapshot(), output, "reopened");
+    assert_eq!(all_ranked(&db.snapshot()), want);
+    drop(db);
+    let ro = ReadOnlyDatabase::open_on(crashed, &AnalyzerRegistry::builtin()).unwrap();
+    ro.verify().unwrap();
+}
+
+#[test]
+fn a_published_merge_reads_the_same_after_a_compaction_and_a_reopen() {
+    const PATH: &str = "/publish.persia";
+    let options = || DatabaseOptions {
+        compaction: CompactionOptions {
+            automatic: false,
+            ..CompactionOptions::default()
+        },
+        ..options(0)
+    };
+    let fs = SimFs::new();
+    let vfs: Arc<dyn Vfs<File = SimFsFile>> = Arc::new(fs.clone());
+    let mut db =
+        Database::create_container(Container::create_in(vfs, PATH).unwrap(), options()).unwrap();
+    db.create_collection(schema()).unwrap();
+    let output = publish_with_catch_up(&mut db);
+    let published = db.snapshot();
+    assert_published(db.manifest(), &published, output, "published");
+    let want_docs = documents(&published);
+    let want_hits = all_ranked(&published);
+    let want_footer = footer(&published.collection("a").unwrap().segments()[0]);
+    drop(published);
+    // The inputs and their sidecars are dead now; the compaction moves the merged segment's frame.
+    let compacted = db.compact().unwrap();
+    assert_eq!(compacted.seq, db.seq());
+    let after = db.snapshot();
+    assert_published(db.manifest(), &after, output, "compacted");
+    assert_eq!(documents(&after), want_docs);
+    assert_eq!(all_ranked(&after), want_hits);
+    let entries = db.manifest().collection("a").unwrap().segments().to_vec();
+    drop(after);
+    drop(db);
+
+    let fs = fs.crash(CrashLoss::All);
+    let vfs: Arc<dyn Vfs<File = SimFsFile>> = Arc::new(fs);
+    let db = Database::open_container(
+        Container::open_in(vfs, PATH, Mode::ReadWrite).unwrap(),
+        options(),
+    )
+    .unwrap();
+    assert_eq!(
+        db.manifest().collection("a").unwrap().segments(),
+        &entries[..]
+    );
+    let reopened = db.snapshot();
+    assert_published(
+        db.manifest(),
+        &reopened,
+        output,
+        "reopened after the compaction",
+    );
+    assert_eq!(documents(&reopened), want_docs);
+    assert_eq!(all_ranked(&reopened), want_hits);
+    assert_eq!(
+        footer(&reopened.collection("a").unwrap().segments()[0]),
+        want_footer
+    );
+}
+
+#[test]
+fn snapshots_on_either_side_of_a_merge_commit_read_the_same() {
+    for threads in [0, 1] {
+        let ctx = format!("threads {threads}");
+        let (_, mut db) = database(threads);
+        db.hold_merges(true);
+        commit_texts(&mut db, PUBLISH_A);
+        commit_texts(&mut db, PUBLISH_B);
+        let inputs: Vec<SegmentId> = db
+            .manifest()
+            .collection("a")
+            .unwrap()
+            .segments()
+            .iter()
+            .map(|s| s.id)
+            .collect();
+        assert!(db.merge_step().unwrap().is_empty(), "{ctx}: held");
+        // One snapshot before the deletion, one after it; both before the merge commit. (Only the segments of the
+        // first are compared: an earlier snapshot shares the memtable up to its flush, so its `get` sees the delete
+        // while its segments do not.)
+        let planned = db.snapshot();
+        db.delete("a", "b1", Durability::Fsync).unwrap();
+        db.commit().unwrap();
+        let before = db.snapshot();
+        assert_eq!(segment_ids(&before), inputs, "{ctx}");
+        let before_docs = documents(&before);
+        let before_hits = all_ranked(&before);
+        assert_eq!(before_docs.len(), 4, "{ctx}");
+        let outcome = db.release_merge().unwrap();
+        let Some(MergeOutcome::Committed {
+            output: Some(output),
+            reapplied: 1,
+            ..
+        }) = outcome
+        else {
+            panic!("{ctx}: {outcome:?}");
+        };
+        let after = db.snapshot();
+        assert_eq!(after.seq(), before.seq() + 1, "{ctx}");
+        assert_eq!(segment_ids(&after), [output], "{ctx}");
+        // The snapshots from before the commit still read the inputs, as they did before it.
+        assert_eq!(segment_ids(&planned), inputs, "{ctx}");
+        assert_eq!(segment_ids(&before), inputs, "{ctx}");
+        assert_eq!(documents(&before), before_docs, "{ctx}");
+        assert_eq!(all_ranked(&before), before_hits, "{ctx}");
+        assert!(
+            db.obsolete().all(|(_, referenced)| referenced),
+            "{ctx}: the inputs are held"
+        );
+        // Either side of the commit: the same documents and hits. No deletion predates the plan, so the statistics a
+        // scorer sums are the same, and so are the scores.
+        assert_eq!(documents(&after), before_docs, "{ctx}");
+        assert!(!documents(&after).contains_key("b1"), "{ctx}");
+        assert_same_ranked(&before_hits, &all_ranked(&after), &ctx);
+        assert_same_results(&before, &after).unwrap();
+        drop((planned, before));
+        assert!(
+            db.obsolete().all(|(_, referenced)| !referenced),
+            "{ctx}: no reader holds the inputs"
+        );
+        assert_eq!(
+            db.obsolete().count(),
+            3,
+            "{ctx}: two inputs and b1's sidecar"
+        );
+    }
 }

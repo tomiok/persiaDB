@@ -1802,9 +1802,9 @@ fn new_segment_id(
     }
 }
 
-/// [`open_source`] for a segment this handle publishes (a flush's, a merge's) or a refresh takes in after its open: its
-/// FSTs are checked now, so the first query after a publish does not pay for the walk (ADR-0072). Only the open
-/// sequence leaves them to their first use.
+/// [`open_source`] for a segment this handle publishes (a flush's; a merge's goes through [`publish_verified`]) or a
+/// refresh takes in after its open: its FSTs are checked now, so the first query after a publish does not pay for the
+/// walk (ADR-0072). Only the open sequence leaves them to their first use.
 fn open_checked(
     source: ByteSource,
     collection: &str,
@@ -1815,6 +1815,21 @@ fn open_checked(
     let segment = open_source(source, collection, entry, schema, cache)?;
     check_now(&segment, collection, entry)?;
     Ok(segment)
+}
+
+/// The merged `segment`, which a merge worker opened through the database's cache and verified in full (ADR-0032),
+/// published as `entry`: its footer checked against the entry, as [`open_source`] does, and its FSTs, as
+/// [`open_checked`] does. That check costs nothing here: the worker's verify ran it on this instance, which keeps each
+/// FST's result (ADR-0072), so the writer's commit path no longer walks the output's FSTs a second time (ROADMAP
+/// 15.2.47). The checks a merged segment passes before it becomes visible are the ones it passed before.
+fn publish_verified(
+    segment: Segment,
+    collection: &str,
+    entry: &SegmentEntry,
+) -> Result<Arc<Segment>, DatabaseError> {
+    check_entry(&segment, collection, entry)?;
+    check_now(&segment, collection, entry)?;
+    Ok(Arc::new(segment))
 }
 
 /// Checks every FST of `segment`, the segment of `entry` in `collection`, now ([`Segment::check_fsts`]).
@@ -1849,6 +1864,16 @@ fn open_source(
                 source,
             }
         })?;
+    check_entry(&segment, collection, entry)?;
+    Ok(Arc::new(segment))
+}
+
+/// Checks the footer of `segment` against `entry`, the manifest's entry for it in `collection` (SPEC §8.7.1).
+fn check_entry(
+    segment: &Segment,
+    collection: &str,
+    entry: &SegmentEntry,
+) -> Result<(), DatabaseError> {
     let mismatch = |field| DatabaseError::SegmentMismatch {
         collection: collection.to_owned(),
         id: entry.id,
@@ -1860,7 +1885,7 @@ fn open_source(
     if segment.doc_count() != entry.doc_count {
         return Err(mismatch("doc_count"));
     }
-    Ok(Arc::new(segment))
+    Ok(())
 }
 
 fn snapshot_of(manifest: &Arc<Manifest>, collections: &BTreeMap<String, Collection>) -> Snapshot {

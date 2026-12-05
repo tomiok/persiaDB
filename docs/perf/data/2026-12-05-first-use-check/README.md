@@ -40,3 +40,10 @@ Internal, single desktop (the 15.2.8 machine: AMD Ryzen 5 3600, Linux 7.0.0-31-g
 - `fuzz/`: `just fuzz segment 180` and `just fuzz database_open 180` on the 15.2.44 tree (`tree.txt`), libFuzzer's
   progress lines dropped.
 - `mut44/`: the mutation check (`scripts/mut44.sh`).
+
+## 15.2.47: a merge's output checked once (`mut47/`)
+
+- `mut47/`: the mutation check (`scripts/mut47.sh`): `m1.pl` hands the commit a fresh, unchecked open of the merged
+  bytes, as before 15.2.47; the merge step then counts 4 FST checks where the tests expect 2, and 5 tests fail.
+  Skipping `check_now` or `check_entry` in `publish_verified` is an equivalent mutant: the worker's verify already ran
+  both kinds of check on the same instance and bytes, so no test can tell (the test-writer's report says the same).

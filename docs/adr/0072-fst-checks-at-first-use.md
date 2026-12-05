@@ -146,3 +146,15 @@ map (SPEC §5.3 "Framing").
   walks for nothing, which a few hundred bytes can make endless.
 - A rejection is `SegmentCorruption::Fst` at the FST's first use, like the rest of the check (decision 1).
 - **Format**: no.
+
+## Amendment (2026-12-05, ROADMAP 15.2.47): a merge's output is checked once
+
+The Consequences above noted that a merge's output was checked twice. The commit now publishes the instance the merge
+worker opened through the database's cache and verified (ADR-0032), instead of opening the same bytes again.
+- Before the segment becomes visible the writer still checks its footer against the manifest entry, and still runs
+  the FST check of decision 3.
+- That check returns at once: the worker's `verify` ran it on this instance, which keeps each FST's result
+  (decision 2).
+- The checks a merged segment passes before it is visible are the ones it passed before, on the same bytes.
+- The writer's commit path no longer walks the output's FSTs a second time.
+- `tests/fst_checks_counted.rs` counts one check per FST of the merged segment.
