@@ -30,8 +30,10 @@
 //! Out-of-range index values (`>= len()`) mean "no transition" in `fst` too, and `Transitions` only calls
 //! `transition(i)` for `i < len()`.
 //!
-//! A stream's cost is the total length of the keys it yields, which a small graph can make huge (many keys sharing a
-//! long suffix): [`check`] bounds the longest path by the caller's `max_path` (SPEC §5.3.1, §5.3.6).
+//! A stream walks every path from the root, so [`check`] requires every node but an empty map's root to hold a key
+//! (ROADMAP 15.2.48): then every path ends at a key, and a stream's cost is the total length of the keys it yields. A
+//! small graph can still make that huge (many keys sharing a long suffix): [`check`] bounds the longest path by the
+//! caller's `max_path` (SPEC §5.3.1, §5.3.6).
 //!
 //! # Bumping `fst`
 //!
@@ -92,8 +94,8 @@ fn damage<T>(what: &'static str, at: usize) -> Result<T> {
 }
 
 /// Checks that `data`, an FST payload, is one `fst` 0.4.7 can open and read without panicking or looping, that its
-/// footer's key count is right, and that no path from the root is longer than `max_path`. Linear in the payload
-/// size: one pass down the nodes, one back up.
+/// footer's key count is right, that every node but an empty map's root holds a key, and that no path from the root
+/// is longer than `max_path`. Linear in the payload size: one pass down the nodes, one back up.
 ///
 /// # Errors
 /// An [`FstDamage`] naming the first broken rule.
@@ -198,7 +200,14 @@ impl NodeSet {
                 let addr = add(mul(w, 64, 0)?, usize_from_u32(rest.trailing_zeros()), 0)?;
                 rest &= rest.wrapping_sub(1);
                 let node = Node::parse(data, addr)?;
-                sums.push(self.node_sums(&node, addr, &sums, &rank_base, max_path)?);
+                let s = self.node_sums(&node, addr, &sums, &rank_base, max_path)?;
+                // Only an empty map's root holds no keys (it is the last node, and the FST's only one). Anywhere else a
+                // keyless node adds paths that end in no key, which a stream walks all the same: a few hundred bytes
+                // of them can hold 2^60 paths (ROADMAP 15.2.48).
+                if s.keys == 0 && sums.len().saturating_add(1) < self.count {
+                    return damage("an FST node that holds no keys", addr);
+                }
+                sums.push(s);
             }
         }
         match sums.last() {
@@ -935,6 +944,45 @@ mod tests {
             super::check(&d, 5001).map_err(|e| e.what),
             Err("an FST path longer than its keys can be")
         );
+    }
+
+    /// `depth` layers of two transitions each to the layer below, over a non-final node with no transitions; the root
+    /// is final with output 0. One key, the empty one, and `2^depth` paths that end in no key.
+    fn keyless_paths(depth: usize) -> Vec<u8> {
+        let mut body = vec![0_u8, 0, 0]; // sizes, a transition count of 0, the state of a non-final node
+        for layer in 1..=depth {
+            let state = if layer == depth { 0x42 } else { 0x02 };
+            body.extend_from_slice(&[1, 1, b'b', b'a', 0x10, state]);
+        }
+        wrap(&body, 1)
+    }
+
+    #[test]
+    fn a_node_that_holds_no_keys_is_rejected() {
+        // ROADMAP 15.2.48: 171 bytes with 2^22 keyless paths took `fst`'s stream 233 ms, twice as long per layer
+        // (fst::Map::stream visits every path); 60 layers would never end.
+        for depth in [1, 2, 22, 60] {
+            let d = keyless_paths(depth);
+            assert!(fst::Map::new(&d[..]).is_ok(), "fst opens depth {depth}");
+            assert_eq!(
+                check(&d).map_err(|e| (e.what, e.at)),
+                Err(("an FST node that holds no keys", HEADER_LEN + 2)),
+                "depth {depth}"
+            );
+        }
+        // A keyless node no transition reaches: the leaf below a one-key map whose root is final and has none.
+        let unreachable = wrap(&[0, 0, 0, 0, 0, 0b0100_0000], 1);
+        assert!(fst::Map::new(&unreachable[..]).is_ok());
+        assert_eq!(
+            check(&unreachable).map_err(|e| e.what),
+            Err("an FST node that holds no keys")
+        );
+        // An empty map's root holds none, and is its only node.
+        let empty = build(Vec::<(&[u8], u64)>::new());
+        assert_eq!(check(&empty).map(|s| s.keys), Ok(0));
+        // Below another node, an empty one is rejected even in a map of no keys.
+        let two_empty = wrap(&[0, 0, 0, 0, 0, 0], 0);
+        assert!(check(&two_empty).is_err());
     }
 
     #[test]

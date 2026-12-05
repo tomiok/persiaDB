@@ -123,3 +123,26 @@ desktop, not publishable (BENCHMARKS.md §1, §12).
   left for a later leaf, by decision.
 - **Check the FSTs in the background after the open**: this reports the damage at no defined point, and it needs a
   thread the engine does not have (ADR-0064). Rejected.
+
+## Amendment (2026-12-05, ROADMAP 15.2.48): a node that holds no keys is corruption
+
+15.2.44's profile of the first-use check found that `fst`'s stream walks every path from the root, the ones that end
+in no key too, and that `fst_check` did not bound them. A 171-byte FST of one key (22 layers of two transitions each,
+over a non-final node with no transitions) passed the structure check, and its value walk took 233 ms, twice as long
+per layer (`docs/perf/data/2026-12-05-first-use-check/keyless/stream-times.txt`, context only). At 60 layers, behind
+a valid CRC, these would never end:
+- the first query of the field (a `TermDict`) or the first `get` (the `IdMap`);
+- `verify`;
+- a prefix, fuzzy or range query over the dictionary.
+
+This held at open too, before this ADR.
+
+**Decision.** The structure check rejects a node that holds no keys, except an empty map's root, which is then its only
+node (SPEC §5.3 "Framing").
+- `fst`'s writer never writes one.
+- Every path then ends at a key, so a stream costs at most the total length of the keys it yields: the bound the path
+  check (§5.3.1, §5.3.6) assumed.
+- The rule rejects only what the check accepted (a keyless node that no transition reaches) or what a use then hung on
+  (one a stream reaches).
+- A rejection is `SegmentCorruption::Fst` at the FST's first use, like the rest of the check (decision 1).
+- **Format**: no.

@@ -14,8 +14,9 @@ use std::ops::Bound;
 use std::sync::Barrier;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use persia_engine::document::{Document, Value};
 use persia_engine::schema::{CollectionSchema, FieldId, FieldKind, KeywordOptions, SchemaBuilder};
-use persia_engine::segment::{ReadError, SectionKind, Segment, SegmentCorruption};
+use persia_engine::segment::{ReadError, SectionKind, Segment, SegmentCorruption, WriteOptions};
 use persia_format::ByteSource;
 use persia_format::checksum::crc32c;
 use proptest::prelude::*;
@@ -662,4 +663,73 @@ fn random_damage_inside_an_fst_is_found_at_first_use_or_reads_consistently() {
     );
     // The edits reach both sides of the check, not only the rejections.
     assert!(counts[0] > 0 && counts[1] + counts[2] > 0, "{counts:?}");
+}
+
+/// A `TermDict` payload of one key, the empty term (rank 0, as its one `TermInfo` record says): `header` (the 16 bytes
+/// of a real one), then a non-final node with no transitions, then `depth` layers of two transitions each to the
+/// layer below, the last one the final root. It holds `2^depth` paths that end in no key, in `3 + 6 * depth` bytes of
+/// nodes.
+fn keyless_dict(header: &[u8], depth: usize) -> Vec<u8> {
+    let mut p = header.to_vec();
+    p.extend_from_slice(&[0, 0, 0]); // sizes, a transition count of 0, the state of a non-final node
+    for layer in 1..=depth {
+        // Address deltas 1 (the node below), inputs `b` and `a`, sizes (1-byte deltas, no outputs), the state: two
+        // transitions, final on the root.
+        let state = if layer == depth { 0x42 } else { 0x02 };
+        p.extend_from_slice(&[1, 1, b'b', b'a', 0x10, state]);
+    }
+    let root = p.len() - 1;
+    p.extend_from_slice(&1_u64.to_le_bytes());
+    p.extend_from_slice(&(root as u64).to_le_bytes());
+    p.extend_from_slice(&0_u32.to_le_bytes());
+    p
+}
+
+/// ROADMAP 15.2.48: an FST's nodes all hold a key, but an empty map's root. A `TermDict` of one key over 2^60 paths
+/// that end in none, behind a valid CRC, used to pass the structure check, and its first use streamed every path (a
+/// stream walks keyless paths too): a hang. Its first use, and every one after, is now an FST corruption.
+#[test]
+fn a_dictionary_with_paths_that_end_in_no_key_is_corrupt_at_its_first_use() {
+    let schema = SchemaBuilder::new("keyless")
+        .field("sku", FieldKind::Keyword(KeywordOptions::default()))
+        .build()
+        .unwrap();
+    let sku = schema.field("sku").unwrap().id();
+    // One term, of a length whose `TermDict` the layers fill exactly (the check wants nodes back to back).
+    for len in 380..400 {
+        let doc = Document::new("d0").with(sku, Value::String("x".repeat(len)));
+        let bytes = super::build(&schema, &[doc], WriteOptions::default());
+        let segment = Segment::open(ByteSource::new(bytes.clone().into()), &schema).unwrap();
+        let section = segment
+            .sections()
+            .unwrap()
+            .into_iter()
+            .find(|s| s.kind == SectionKind::TermDict)
+            .unwrap();
+        let start = usize::try_from(section.offset).unwrap();
+        let range = start..start + usize::try_from(section.len).unwrap() - 4;
+        let Some(nodes) = range.len().checked_sub(16 + 20 + 3) else {
+            continue;
+        };
+        if nodes % 6 != 0 || nodes / 6 < 60 {
+            continue;
+        }
+        let payload = keyless_dict(&bytes[range.clone()][..16], nodes / 6);
+        assert_eq!(payload.len(), range.len());
+        let bytes = damaged(&bytes, &range, |p| p.copy_from_slice(&payload));
+        let segment = Segment::open(ByteSource::new(bytes.into()), &schema).unwrap();
+        for attempt in ["first", "second"] {
+            match segment.terms(sku).map(drop) {
+                Err(ReadError::Section {
+                    kind: SectionKind::TermDict,
+                    reason: SegmentCorruption::Fst,
+                    ..
+                }) => {}
+                other => panic!("the {attempt} use: expected an FST corruption, got {other:?}"),
+            }
+        }
+        assert!(segment.verify().unwrap_err().is_corruption());
+        return;
+    }
+    panic!("no term length gives a TermDict the layers fill");
 }
