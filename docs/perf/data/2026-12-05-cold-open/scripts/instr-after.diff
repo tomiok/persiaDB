@@ -1,0 +1,512 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index a215b922..44227612 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -601,6 +601,7 @@ dependencies = [
+  "persia",
+  "persia-blob",
+  "persia-engine",
++ "persia-format",
+  "persia-storage",
+  "proptest",
+  "serde",
+diff --git a/crates/persia-engine/src/db.rs b/crates/persia-engine/src/db.rs
+index 51dde41f..0d587a70 100644
+--- a/crates/persia-engine/src/db.rs
++++ b/crates/persia-engine/src/db.rs
+@@ -674,7 +674,11 @@ impl Database<File> {
+     /// # Errors
+     /// As [`Container::open`] and [`Database::open_on`].
+     pub fn open(path: impl AsRef<Path>, options: DatabaseOptions) -> Result<Self, DatabaseError> {
+-        Self::recover(Container::open(path, Mode::ReadWrite)?, options)
++        let t = persia_format::steptime::span("E1 Container::open (rw)");
++        let c = Container::open(path, Mode::ReadWrite)?;
++        drop(t);
++        let _t = persia_format::steptime::span("E2 recover");
++        Self::recover(c, options)
+     }
+ }
+ 
+@@ -1841,6 +1845,7 @@ fn open_source(
+     schema: &CollectionSchema,
+     cache: &Arc<BlockCache>,
+ ) -> Result<Arc<Segment>, DatabaseError> {
++    let _t = persia_format::steptime::span("S2 open_source (Segment::open_with_cache + id checks)");
+     let segment =
+         Segment::open_with_cache(source, schema, Arc::clone(cache)).map_err(|source| {
+             DatabaseError::OpenSegment {
+diff --git a/crates/persia-engine/src/db/read_only.rs b/crates/persia-engine/src/db/read_only.rs
+index d3583da8..c8b0cb6c 100644
+--- a/crates/persia-engine/src/db/read_only.rs
++++ b/crates/persia-engine/src/db/read_only.rs
+@@ -360,7 +360,10 @@ impl ReadOnlyDatabase<File> {
+             MappedReads::IfLocal => Some(mapped::map_read_only_if_local),
+             MappedReads::Never => None,
+         };
++        let t = persia_format::steptime::span("ER1 Container::open (ro)");
+         let container = Container::open(path, Mode::ReadOnly)?;
++        drop(t);
++        let _t = persia_format::steptime::span("ER2 open_as");
+         Self::open_as(
+             container,
+             &options.registry,
+@@ -482,9 +485,15 @@ impl<F: ContainerFile + Sync> ReadOnlyDatabase<F> {
+         block_cache: Arc<BlockCache>,
+         map: Option<MapReads<F>>,
+     ) -> Result<Self, DatabaseError> {
++        let t = persia_format::steptime::span("ER2a map_reads");
+         map_reads(map, &mut container);
++        drop(t);
++        let t = persia_format::steptime::span("ER2b registry with_builtins");
+         let registry = registry.clone().with_builtins();
++        drop(t);
++        let t = persia_format::steptime::span("ER2c opened");
+         let (state, live) = opened(container, &registry, analysis, &block_cache)?;
++        drop(t);
+         Ok(Self {
+             state: ArcSwap::from_pointee(state),
+             registry,
+@@ -853,6 +862,7 @@ fn opened<F: ContainerFile + Sync>(
+ ) -> Result<(State<F>, Live), DatabaseError> {
+     let mut registry = registry.clone();
+     let mut skipped = Vec::new();
++    let t = persia_format::steptime::span("ER2c.1 load");
+     let (manifest, mut collections) = load(&container, cache, |name, schema| {
+         if analysis == Analysis::SkipUnregistered {
+             skip_unregistered(name, schema, &mut registry, &mut skipped)?;
+@@ -860,10 +870,14 @@ fn opened<F: ContainerFile + Sync>(
+         check_analyzers(name, schema, &registry)?;
+         Ok(Memtable::new(schema, &registry)?)
+     })?;
++    drop(t);
++    let t = persia_format::steptime::span("ER2c.2 wal_chunks+replay");
+     // Stop at a Manifest a fresh superblock read shows committed during this scan (SPEC §8.6).
+     let chunks = wal_chunks(&container, manifest.seq(), false)?;
+     let wal_start = container.superblock().wal_start;
+     let applied = replay(&container, &chunks, &mut collections, wal_start)?;
++    drop(t);
++    let _t = persia_format::steptime::span("ER2c.3 snapshot_of+state");
+     let manifest = Arc::new(manifest);
+     let state = State {
+         snapshot: Arc::new(snapshot_of(&manifest, &collections)),
+diff --git a/crates/persia-engine/src/db/recovery.rs b/crates/persia-engine/src/db/recovery.rs
+index f77235f4..b3823a2c 100644
+--- a/crates/persia-engine/src/db/recovery.rs
++++ b/crates/persia-engine/src/db/recovery.rs
+@@ -88,8 +88,11 @@ impl<F: ContainerFile + Sync> Database<F> {
+         options: DatabaseOptions,
+         analysis: Analysis,
+     ) -> Result<Self, DatabaseError> {
++        let t = persia_format::steptime::span("R0 with_builtins+cache");
+         let mut options = options.with_builtins();
+         let block_cache = options.cache();
++        drop(t);
++        let t = persia_format::steptime::span("R1 load");
+         let mut skipped = Vec::new();
+         let (manifest, collections) = load(&container, &block_cache, |name, schema| {
+             if analysis == Analysis::SkipUnregistered {
+@@ -98,9 +101,15 @@ impl<F: ContainerFile + Sync> Database<F> {
+             check_analyzers(name, schema, &options.registry)?;
+             Ok(super::new_memtable(schema, &options)?)
+         })?;
++        drop(t);
++        let t = persia_format::steptime::span("R2 WalWriter::resume");
+         let wal = WalWriter::resume(container, BTreeMap::new())
+             .with_chunk_target(options.wal_chunk_target);
++        drop(t);
++        let t = persia_format::steptime::span("R3 assemble");
+         let mut db = Self::assemble(wal, manifest, collections, options, block_cache);
++        drop(t);
++        let t = persia_format::steptime::span("R4 refuse_pending_skipped+replay+retire+rest");
+         db.skipped = skipped;
+         // Before the replay: a refused open takes no segment id, flushes nothing and retires no cut commit (ROADMAP
+         // 10.4.8). Without a skipped field there is nothing to look for, and the open is the writer's, unchanged.
+@@ -110,8 +119,12 @@ impl<F: ContainerFile + Sync> Database<F> {
+             &db.collections,
+             &db.skipped,
+         )?;
++        let t5 = persia_format::steptime::span("R4b replay");
+         db.replay()?;
++        drop(t5);
++        let t6 = persia_format::steptime::span("R4c retire_uncommitted_manifest");
+         db.retire_uncommitted_manifest()?;
++        drop(t6);
+         // Replayed operations count as written at the open: their age is not logged (SPEC §8.2).
+         let now = db.options.clock.now();
+         for c in db.collections.values_mut() {
+@@ -120,6 +133,7 @@ impl<F: ContainerFile + Sync> Database<F> {
+                 c.last_write = Some(now);
+             }
+         }
++        drop(t);
+         Ok(db)
+     }
+ 
+@@ -309,24 +323,34 @@ pub(super) fn load<F: ContainerFile + Sync>(
+     cache: &Arc<BlockCache>,
+     mut memtable: impl FnMut(&str, &CollectionSchema) -> Result<Memtable, DatabaseError>,
+ ) -> Result<(Manifest, BTreeMap<String, Collection>), DatabaseError> {
++    let t = persia_format::steptime::span("L1 read_manifest");
+     let manifest = read_manifest(container)?;
++    drop(t);
++    let t = persia_format::steptime::span("L2 schema clone+check_analyzers+memtable");
+     let mut memtables = Vec::with_capacity(manifest.collections().len());
+     for entry in manifest.collections() {
+         let schema = Arc::new(entry.schema().clone());
+         memtables.push((memtable(entry.name(), &schema)?, schema));
+     }
++    drop(t);
+     let mut collections = BTreeMap::new();
+     {
++        let t = persia_format::steptime::span("L3 ContainerObjects::new");
+         let objects = ContainerObjects::new(container, &manifest);
++        drop(t);
+         for (entry, (memtable, schema)) in manifest.collections().zip(memtables) {
+             let name = entry.name();
+             let mut segments = Vec::with_capacity(entry.segments().len());
+             for segment in entry.segments() {
++                let t = persia_format::steptime::span("L4 open_segment (all)");
+                 segments.push(open_segment(&objects, name, segment, &schema, cache)?);
++                drop(t);
+             }
+             // Fresh counters: an open starts them at zero, and so does a read-only handle's full reload, which runs
+             // this too and keeps no count of the state it replaces (ROADMAP 11.4.8).
++            let t = persia_format::steptime::span("L5 Collection::new");
+             let collection = Collection::new(schema, segments, memtable);
++            drop(t);
+             collections.insert(name.to_owned(), collection);
+         }
+     }
+@@ -343,7 +367,10 @@ pub(super) fn read_manifest<F: ContainerFile>(
+         // Created, but the first commit did not complete.
+         Manifest::empty()
+     } else {
++        let t = persia_format::steptime::span("L1a manifest read_frame_source");
+         let frame = container.read_frame_source(sb.manifest_off, MAX_MANIFEST_LEN)?;
++        drop(t);
++        let _t = persia_format::steptime::span("L1b Manifest::decode+check_slot");
+         let manifest = Manifest::decode(&frame.payload)?;
+         check_slot(&manifest, &sb)?;
+         manifest
+@@ -456,7 +483,9 @@ pub(super) fn open_segment<F: ContainerFile + Sync>(
+ ) -> Result<LiveSegment, DatabaseError> {
+     let key = persia_storage::Key::new(objects::segment_key(collection, entry))
+         .map_err(persia_storage::Error::from)?;
++    let t = persia_format::steptime::span("S1 objects.get_range (frame read+CRC)");
+     let source = objects.get_range(&key, 0..entry.size)?;
++    drop(t);
+     let segment = open_source(source, collection, entry, schema, cache)?;
+     let deleted = match entry.tombstones {
+         None => None,
+diff --git a/crates/persia-engine/src/segment/read.rs b/crates/persia-engine/src/segment/read.rs
+index 1d286bf6..d6498447 100644
+--- a/crates/persia-engine/src/segment/read.rs
++++ b/crates/persia-engine/src/segment/read.rs
+@@ -189,7 +189,10 @@ impl Segment {
+         schema: &CollectionSchema,
+         cache: Arc<BlockCache>,
+     ) -> Result<Self, ReadError> {
++        let t = persia_format::steptime::span("S2a footer::parse");
+         let footer = footer::parse(source.as_slice(), source.base_offset(), schema)?;
++        drop(t);
++        let t = persia_format::steptime::span("S2b Segment struct (schema clone)");
+         let mut segment = Self {
+             id_map: None,
+             source,
+@@ -210,9 +213,16 @@ impl Segment {
+                 .map(|f| (f.id(), OnceLock::new()))
+                 .collect(),
+         };
++        drop(t);
++        let t = persia_format::steptime::span("S2c check_presence");
+         segment.check_presence()?;
++        drop(t);
++        let t = persia_format::steptime::span("S2d validate_tables (block table CRCs)");
+         segment.validate_tables()?;
++        drop(t);
++        let t = persia_format::steptime::span("S2e check_sections");
+         segment.check_sections()?;
++        drop(t);
+         Ok(segment)
+     }
+ 
+@@ -809,13 +819,16 @@ impl Segment {
+                         }
+                     }
+                     SectionKind::DocStore | SectionKind::IdList | SectionKind::BlobRefs => {
++                        let _t = persia_format::steptime::span("S2e1 check_records (1 block CRC+decode)");
+                         store::check_records(&stream, doc_count)?;
+                     }
+                     _ => {}
+                 }
+                 continue;
+             }
++            let t = persia_format::steptime::span("S2e2 raw CRC");
+             raw_payload(self.source.as_slice(), section)?;
++            drop(t);
+             let fst = LazyFst {
+                 kind,
+                 field,
+@@ -859,6 +872,7 @@ impl Segment {
+ 
+     /// The structure and values of the FST `lazy` holds, whose CRC the open checked (SPEC §5.3, §5.3.1, §5.3.6).
+     fn check_fst(&self, lazy: &LazyFst) -> Result<fst::Map<ByteSource>, ReadError> {
++        let _t = persia_format::steptime::span(if lazy.kind == SectionKind::IdMap { "Q1 first-use check IdMap" } else { "Q1 first-use check TermDict" });
+         let (kind, field) = (lazy.kind, lazy.field);
+         let fst_error = |what| ReadError::Section {
+             kind,
+diff --git a/crates/persia-format/src/frame.rs b/crates/persia-format/src/frame.rs
+index cf4d75ac..8ae38537 100644
+--- a/crates/persia-format/src/frame.rs
++++ b/crates/persia-format/src/frame.rs
+@@ -566,11 +566,13 @@ impl<'a> Frame<'a> {
+             Reader::with_base_offset(trailer, offset.saturating_add(to_u64(body.len())));
+         let crc_offset = trailer.offset();
+         // Checked before the fields: the CRC covers kind..padding, so a torn frame is a checksum mismatch.
++        let t = crate::steptime::span("X Frame::decode crc32c");
+         verify_crc32c(
+             body.get(KIND_OFFSET..).unwrap_or_default(),
+             trailer.read_u32()?,
+             crc_offset,
+         )?;
++        drop(t);
+         f.skip(FRAME_MAGIC.len())?;
+         let kind = FrameKind::from_u8(f.read_u8()?);
+         let flags_offset = f.offset();
+diff --git a/crates/persia-format/src/lib.rs b/crates/persia-format/src/lib.rs
+index 3ecb633d..79a6caba 100644
+--- a/crates/persia-format/src/lib.rs
++++ b/crates/persia-format/src/lib.rs
+@@ -29,6 +29,7 @@ pub mod offset;
+ pub mod postings;
+ pub mod reader;
+ pub mod source;
++pub mod steptime;
+ pub mod superblock;
+ pub mod varint;
+ pub mod widen;
+diff --git a/crates/persia-storage/src/container.rs b/crates/persia-storage/src/container.rs
+index f45b881c..2fa1d0d0 100644
+--- a/crates/persia-storage/src/container.rs
++++ b/crates/persia-storage/src/container.rs
+@@ -458,11 +458,14 @@ impl<F: ContainerFile> Container<F> {
+             file: &file,
+             armed: file_locked,
+         };
++        let t = persia_format::steptime::span("C3a prefix stat+read_at 12 KiB");
+         let prefix_len = file
+             .file_len()
+             .map_err(Error::io("stat"))?
+             .min(FIRST_FRAME_OFFSET);
+         let prefix = read_at(&file, 0, prefix_len)?;
++        drop(t);
++        let t = persia_format::steptime::span("C3b header+slots+bounds");
+         let mut r = Reader::new(&prefix);
+         let header = Header::decode(&mut r)?;
+         if mode == Mode::ReadWrite && header.access() == Access::ReadOnly {
+@@ -480,10 +483,15 @@ impl<F: ContainerFile> Container<F> {
+         let file_len = file.file_len().map_err(Error::io("stat"))?;
+         active.check_bounds(file_len)?;
+         let sb = active.superblock;
++        drop(t);
++        let t = persia_format::steptime::span("C3c check_manifest");
+         if sb.seq != 0 {
+             check_manifest(&file, &sb)?;
+         }
++        drop(t);
++        let t = persia_format::steptime::span("C3d committed_frames");
+         let mut frames = committed_frames(&file, &sb)?;
++        drop(t);
+         // The container owns the lock from here, including when `recover_tail` fails and drops it.
+         guard.armed = false;
+         drop(guard);
+@@ -509,7 +517,9 @@ impl<F: ContainerFile> Container<F> {
+             unlock_file: release_writer_lock,
+             kept_handle: std::sync::Mutex::new(None),
+         };
++        let t = persia_format::steptime::span("C3e recover_tail (incl. sync)");
+         container.recover_tail(file_len, &mut frames, &policy)?;
++        drop(t);
+         container.frames = frames;
+         Ok(container)
+     }
+@@ -590,6 +600,7 @@ impl<F: ContainerFile> Container<F> {
+             // What the scan read may still be only in the page cache of a writer that died before syncing (frames,
+             // a truncation, even the slot it chose). Make it durable before this handle builds on it: a commit
+             // that covers those frames must never reach the disk before them (SPEC §4.5 step 2).
++            let _t = persia_format::steptime::span("C3e.1 sync_data (fdatasync)");
+             self.file.sync_data().map_err(Error::io("sync"))?;
+         }
+         self.recovery.scan_end = end;
+@@ -1261,10 +1272,14 @@ fn read_at<F: ContainerFile>(file: &F, offset: u64, len: u64) -> Result<Vec<u8>>
+     let oom = || Error::OutOfMemory { bytes: len };
+     let len = usize::try_from(len).map_err(|_| oom())?;
+     let mut buf = Vec::new();
++    let t = persia_format::steptime::span("X read_at alloc+zero");
+     buf.try_reserve_exact(len).map_err(|_| oom())?;
+     buf.resize(len, 0);
++    drop(t);
++    let t = persia_format::steptime::span("X read_at pread");
+     file.read_exact_at(&mut buf, offset)
+         .map_err(Error::io("read"))?;
++    drop(t);
+     Ok(buf)
+ }
+ 
+diff --git a/crates/persia-storage/src/container/path.rs b/crates/persia-storage/src/container/path.rs
+index d2889f95..e4a21f59 100644
+--- a/crates/persia-storage/src/container/path.rs
++++ b/crates/persia-storage/src/container/path.rs
+@@ -190,12 +190,15 @@ impl<F: ContainerFile + 'static> Container<F> {
+         own_file: bool,
+     ) -> Result<Self> {
+         // Canonical, so compaction renames over the real file, not over a symbolic link to it.
++        let t = persia_format::steptime::span("C1 canonicalize+lock_beside");
+         let path = vfs.canonicalize(path).map_err(Error::io("open"))?;
+         let mut beside = super::UnlockOnDrop::new(match mode {
+             Mode::ReadWrite => lock_beside(&*vfs, &path)?,
+             Mode::ReadOnly => None,
+         });
++        drop(t);
+         for _ in 0..OPEN_ATTEMPTS {
++            let t = persia_format::steptime::span("C2 vfs.open+take_lock+same_file");
+             let file = vfs
+                 .open(&path, mode == Mode::ReadWrite)
+                 .map_err(Error::io("open"))?;
+@@ -215,11 +218,14 @@ impl<F: ContainerFile + 'static> Container<F> {
+             }
+             guard.armed = false;
+             drop(guard);
++            drop(t);
+             let policy = TailPolicy {
+                 quarantine: Some((&*vfs, &path)),
+                 repair,
+             };
++            let t = persia_format::steptime::span("C3 Container::recover");
+             let mut container = Self::recover(file, mode, policy, locks_file)?;
++            drop(t);
+             container.location = Some(Location {
+                 vfs,
+                 path,
+diff --git a/crates/persia/Cargo.toml b/crates/persia/Cargo.toml
+index 7a0c5ffc..ac0b8112 100644
+--- a/crates/persia/Cargo.toml
++++ b/crates/persia/Cargo.toml
+@@ -8,6 +8,7 @@ publish.workspace = true
+ 
+ [dependencies]
+ persia-engine.workspace = true
++persia-format.workspace = true
+ persia-blob.workspace = true
+ serde.workspace = true
+ serde_json.workspace = true
+diff --git a/crates/persia/src/db.rs b/crates/persia/src/db.rs
+index 1d0283ef..4ea35562 100644
+--- a/crates/persia/src/db.rs
++++ b/crates/persia/src/db.rs
+@@ -162,12 +162,18 @@ impl Db {
+     /// Opens the database at the filesystem path `path` as `options` say, and starts its maintenance thread when it
+     /// is read-write.
+     pub(crate) fn open_at(path: PathBuf, options: &OpenOptions) -> Result<Self> {
++        let _t = persia_format::steptime::span("F0 open_at total");
++        let t = persia_format::steptime::span("F1 stat+new_block_cache");
+         let block_cache = options.new_block_cache(container_len_of(&path));
++        drop(t);
++        let t = persia_format::steptime::span("F2 open_read_write|open_read_only");
+         let mode = if options.read_only {
+             open_read_only(&path, options, &block_cache)?
+         } else {
+             open_read_write(&path, options, &block_cache)?
+         };
++        drop(t);
++        let t = persia_format::steptime::span("F3 quarantined_by+Inner");
+         let quarantined = quarantined_by(&mode);
+         let db = Self {
+             inner: Arc::new(Inner {
+@@ -181,6 +187,8 @@ impl Db {
+                 mode,
+             }),
+         };
++        drop(t);
++        let t = persia_format::steptime::span("F4 Thread::start");
+         if let Mode::ReadWrite { thread, .. } = &db.inner.mode {
+             // On an error `db` drops here: with no thread to stop, the drop closes the database itself.
+             let started = Thread::start(&db.inner)?;
+@@ -776,10 +784,13 @@ fn container_len_of(path: &Path) -> u64 {
+ }
+ 
+ fn open_read_only(path: &Path, options: &OpenOptions, cache: &Arc<BlockCache>) -> Result<Mode> {
++    let t = persia_format::steptime::span("F2r.a check_parents+exists");
+     check_parents(path)?;
+     if !exists(path)? {
+         return Err(not_found(path));
+     }
++    drop(t);
++    let _t = persia_format::steptime::span("F2r.b ReadOnlyBlobDatabase::open_with_options");
+     let db = ReadOnlyBlobDatabase::open_with_options(path, &options.read_only_options(cache))
+         .map_err(|e| opening(path, e))?;
+     Ok(Mode::ReadOnly(RwLock::new(Some(Box::new(db)))))
+@@ -859,15 +870,24 @@ fn create_parents_with(path: &Path, create: impl FnOnce(&Path) -> io::Result<()>
+ }
+ 
+ fn open_read_write(path: &Path, options: &OpenOptions, cache: &Arc<BlockCache>) -> Result<Mode> {
++    let t = persia_format::steptime::span("F2w.a check_parents");
+     check_parents(path)?;
++    drop(t);
+     let mut backoff = FIRST_OPEN_BACKOFF;
+     for attempt in 0..OPEN_ATTEMPTS {
+         if attempt > 0 {
+             std::thread::sleep(backoff);
+             backoff = backoff.saturating_mul(2).min(MAX_OPEN_BACKOFF);
+         }
+-        let db = if exists(path)? {
+-            match BlobDatabase::open(path, options.database_options(cache)) {
++        let t = persia_format::steptime::span("F2w.b exists");
++        let ex = exists(path)?;
++        drop(t);
++        let db = if ex {
++            let t = persia_format::steptime::span("F2w.c database_options");
++            let o = options.database_options(cache);
++            drop(t);
++            let _t = persia_format::steptime::span("F2w.d BlobDatabase::open");
++            match BlobDatabase::open(path, o) {
+                 Ok(db) => db,
+                 // The file vanished between the look and the open: decide again.
+                 Err(_) if !exists(path)? => continue,
+@@ -899,6 +919,7 @@ fn open_read_write(path: &Path, options: &OpenOptions, cache: &Arc<BlockCache>)
+         } else {
+             return Err(not_found(path));
+         };
++        let _t = persia_format::steptime::span("F2w.e read_write");
+         return Ok(read_write(db, options));
+     }
+     Err(Error::new(
+diff --git a/crates/persia/src/internal/documents.rs b/crates/persia/src/internal/documents.rs
+index cb617dcb..e57f7c3a 100644
+--- a/crates/persia/src/internal/documents.rs
++++ b/crates/persia/src/internal/documents.rs
+@@ -634,7 +634,10 @@ impl BlobDatabase<PackStore> {
+     /// ROADMAP 9.2.7); [`Error::Blob`] as [`PackStore::open_writer`].
+     pub fn open(path: impl AsRef<Path>, options: DatabaseOptions) -> Result<Self, Error> {
+         let path = path.as_ref();
++        let t = persia_format::steptime::span("D1 engine Database::open");
+         let db = Database::open(path, options)?;
++        drop(t);
++        let _t = persia_format::steptime::span("D2 pack_beside+with_pack (PackStore::open_writer)");
+         let pack = pack_beside(db.container().path(), path);
+         Self::with_pack(db, pack)
+     }
+@@ -868,8 +871,13 @@ impl ReadOnlyBlobDatabase<File> {
+         options: &ReadOnlyOptions,
+     ) -> Result<Self, Error> {
+         let path = path.as_ref();
++        let t = persia_format::steptime::span("DR1 ReaderLease::take_beside");
+         let lease = ReaderLease::take_beside(path).map_err(lease_error)?;
++        drop(t);
++        let t = persia_format::steptime::span("DR2 engine ReadOnlyDatabase::open_with_options");
+         let db = ReadOnlyDatabase::open_with_options(path, options)?;
++        drop(t);
++        let _t = persia_format::steptime::span("DR3 pack_beside+leased (pack open, lease set_open)");
+         let pack = pack_beside(db.container().path(), path);
+         let mapped = matches!(options.mapped_reads_choice(), MappedReads::IfLocal);
+         Self::leased(lease, db, &pack, |pack, db_uuid| {

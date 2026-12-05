@@ -141,7 +141,9 @@ pub fn read_lookups(schema: &CollectionSchema, bytes: &[u8]) -> Result<ReadBack,
     for d in 0..n {
         out.docs.push(seg.document(d)?);
         let doc_id = seg.id_of(d)?;
-        // `Segment::verify` (in `read_back`) checks that the IdMap maps the id back to `d`.
+        // `Segment::verify` (in `read_back`) checks that the IdMap maps the id back to `d`. The lookup here is the
+        // IdMap's first use, which checks its structure and values (ADR-0072): a damaged one fails it, at a lookup.
+        seg.docid_of(&doc_id)?;
         out.ids.push(doc_id);
         out.blobs.push(seg.blob_ref(d)?);
     }

@@ -16,6 +16,9 @@
 //! 4. `verify` fails as corruption (6.6.3): on a segment whose damage `Segment::open` misses but `Segment::verify`
 //!    finds, behind a valid frame CRC (`OpenSegment`), and on an id live in two committed segments (`LiveTwice`);
 //!    the same container with the second copy gone passes.
+//! 5. An FST damaged behind valid CRCs (its own and the frame's) opens, read-write and read-only, and is a corruption
+//!    at the first query that reads it and every one after (ROADMAP 15.2.13, ADR-0072): a term search for a
+//!    `TermDict`, an id lookup for the `IdMap`; what does not read it still works, and `verify` reports it.
 //!
 //! Seeds: `PROPTEST_RNG_SEED` (default fixed below) and `PROPTEST_CASES`; a failure prints the seed it ran with.
 
@@ -37,17 +40,20 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use persia_analysis::AnalyzerRegistry;
 use persia_engine::db::{
     CommitPolicy, Database, DatabaseError, DatabaseOptions, ManualClock, ReadOnlyDatabase,
-    SegmentIds, Snapshot, Tail,
+    SearchRequest, SegmentIds, Snapshot, Tail,
 };
 use persia_engine::document::{Document, Value};
 use persia_engine::manifest::{CollectionDiff, Location, Manifest, ManifestDiff, SegmentEntry};
 use persia_engine::memtable::FlushPolicy;
+use persia_engine::query::{DefaultFields, QueryCompiler, QueryLimits};
 use persia_engine::schema::{CollectionSchema, FieldKind, SchemaBuilder, TextOptions};
-use persia_engine::segment::Segment;
+use persia_engine::search::{Pruning, RequestError, SearchError, SearchPlan};
+use persia_engine::segment::{ReadError, SectionKind, Segment, SegmentCorruption};
 use persia_engine::view::SearchView;
 use persia_engine::wal::Durability;
 use persia_format::ByteSource;
 use persia_format::block::Compression;
+use persia_format::checksum::crc32c;
 use persia_format::frame::FrameKind;
 use persia_storage::container::sim::{CrashLoss, SimFile};
 use persia_storage::container::{Commit, Container};
@@ -927,4 +933,155 @@ fn verify_fails_on_an_id_live_in_two_segments() {
         (2, 4, 0)
     );
     assert_eq!(report.tail, Tail::Clean);
+}
+
+// ---- Invariant 5: FST damage found at first use ----
+
+/// `bytes`, a segment of [`one_segment`], with its first raw section of `kind` damaged behind a valid CRC: the FST's
+/// version set to 99 (SPEC §5.3: "header version 3"), its CRC recomputed.
+fn fst_damaged(bytes: &[u8], kind: SectionKind) -> Vec<u8> {
+    let segment = Segment::open(ByteSource::new(bytes.to_vec().into()), &schema("a")).unwrap();
+    let section = segment
+        .sections()
+        .unwrap()
+        .into_iter()
+        .find(|s| s.kind == kind)
+        .unwrap();
+    let start = usize::try_from(section.offset).unwrap();
+    let end = start + usize::try_from(section.len).unwrap() - 4;
+    let mut edited = bytes.to_vec();
+    edited[start..start + 8].copy_from_slice(&99_u64.to_le_bytes());
+    let crc = crc32c(&edited[start..end]);
+    edited[end..end + 4].copy_from_slice(&crc.to_le_bytes());
+    edited
+}
+
+/// The ids the text `text` finds in collection `a` of `snapshot`, sorted: a query as a search runs it, planned (which
+/// reads each term's document frequency), then run. The read error of whichever step failed.
+fn query(snapshot: &Snapshot, text: &str) -> Result<Vec<String>, ReadError> {
+    let c = snapshot.collection("a").unwrap();
+    let query = QueryCompiler::new(c.schema(), &registry())
+        .unwrap()
+        .compile(
+            text,
+            &DefaultFields::all(c.schema()),
+            &QueryLimits::default(),
+        )
+        .into_query();
+    let memtable = c.memtable();
+    let plan = SearchPlan::new(&query, c.schema(), &c.search_statistics(&memtable)).map_err(
+        |e| match e {
+            SearchError::Read(e) => e,
+            other => panic!("plan: not a read error: {other:?}"),
+        },
+    )?;
+    let page = c
+        .views(&memtable)?
+        .search(
+            &plan,
+            &SearchRequest {
+                limit: 100,
+                ..SearchRequest::default()
+            },
+            Pruning::default(),
+        )
+        .map_err(|e| match e {
+            RequestError::Read(e) => e,
+            other => panic!("search: not a read error: {other:?}"),
+        })?;
+    let mut ids: Vec<_> = page
+        .hits
+        .iter()
+        .map(|h| h.document.id().to_owned())
+        .collect();
+    ids.sort();
+    Ok(ids)
+}
+
+/// `result` failed as an FST corruption of a section of `kind` (SPEC §5.3), with `what` naming the read.
+fn assert_corrupt_section<T: Debug>(result: Result<T, ReadError>, kind: SectionKind, what: &str) {
+    match result {
+        Err(
+            e @ ReadError::Section {
+                kind: k,
+                reason: SegmentCorruption::Fst,
+                ..
+            },
+        ) if k == kind => {
+            assert!(e.is_corruption(), "{what}: {e}");
+        }
+        other => panic!("{what}: expected a corrupt {kind:?} section, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_damaged_fst_opens_and_is_corrupt_at_the_first_query_that_reads_it() {
+    let docs = [
+        ("x01", "alpha beta"),
+        ("x02", "gamma alpha"),
+        ("x03", "delta omega"),
+    ];
+    let (entry, bytes) = one_segment(31, &docs);
+    let sound = crafted(&[(entry, bytes.clone())]);
+    let db = Database::open_on(sound, options(BIG, 1 << 20)).unwrap();
+    assert_eq!(query(&db.snapshot(), "alpha").unwrap(), ["x01", "x02"]);
+    assert!(
+        db.snapshot()
+            .collection("a")
+            .unwrap()
+            .get("x03")
+            .unwrap()
+            .is_some()
+    );
+    drop(db);
+
+    // A damaged `TermDict`: the opens succeed (an open checks its CRC only); the first query that reads it fails, and
+    // so does every query after, on the writer and on a reader; an id lookup, which does not read it, works.
+    let file = crafted(&[(entry, fst_damaged(&bytes, SectionKind::TermDict))]);
+    let db = Database::open_on(file.clone(), options(BIG, 1 << 20)).unwrap();
+    for attempt in ["first", "second"] {
+        assert_corrupt_section(
+            query(&db.snapshot(), "alpha"),
+            SectionKind::TermDict,
+            attempt,
+        );
+    }
+    assert!(
+        db.snapshot()
+            .collection("a")
+            .unwrap()
+            .get("x01")
+            .unwrap()
+            .is_some()
+    );
+    drop(db);
+    let reader = ReadOnlyDatabase::open_on(file.clone(), &registry()).unwrap();
+    assert_corrupt_section(
+        query(&reader.snapshot(), "omega"),
+        SectionKind::TermDict,
+        "reader",
+    );
+    let error = reader.verify().unwrap_err();
+    assert!(
+        matches!(&error, DatabaseError::OpenSegment { id, .. } if *id == entry.id),
+        "{error}"
+    );
+    assert!(error.is_corruption(), "{error}");
+
+    // A damaged `IdMap`: the opens succeed; an id lookup is a corruption, every time. A query reads its hits' ids from
+    // the `IdList`, so with an empty memtable it works; once the memtable holds an id written after the commit, the
+    // views look that id up in every segment and the query fails too (`database_fst_damage.rs`).
+    let file = crafted(&[(entry, fst_damaged(&bytes, SectionKind::IdMap))]);
+    let db = Database::open_on(file.clone(), options(BIG, 1 << 20)).unwrap();
+    for (attempt, id) in [("first", "x01"), ("second", "x02"), ("third", "absent")] {
+        assert_corrupt_section(
+            db.snapshot().collection("a").unwrap().get(id),
+            SectionKind::IdMap,
+            attempt,
+        );
+    }
+    assert_eq!(query(&db.snapshot(), "alpha").unwrap(), ["x01", "x02"]);
+    drop(db);
+    let reader = ReadOnlyDatabase::open_on(file, &registry()).unwrap();
+    assert!(reader.verify().unwrap_err().is_corruption());
 }

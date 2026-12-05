@@ -103,10 +103,10 @@ pub struct Segment {
     source: ByteSource,
     schema: CollectionSchema,
     footer: Footer,
-    /// `(field id, dictionary)` of each `TermDict`, ascending.
-    term_dicts: Vec<(u32, fst::Map<ByteSource>)>,
+    /// Each `TermDict`, by ascending field id.
+    term_dicts: Vec<LazyFst>,
     /// Always `Some` once opened (SPEC §5.3 "Presence").
-    id_map: Option<fst::Map<ByteSource>>,
+    id_map: Option<LazyFst>,
     /// Decoded blocks of every block-framed section (ROADMAP 5.3.11).
     cache: Arc<BlockCache>,
     /// Unique per [`Segment::open`] in this process: tells this segment's [`TermInfo`]s from any other's, even
@@ -117,14 +117,30 @@ pub struct Segment {
     largest_keys: Box<[(FieldId, OnceLock<u64>)]>,
 }
 
+/// A raw FST section, a `TermDict` or the `IdMap`. Its CRC is checked when the segment is opened; its structure and
+/// values are checked at its first use, once, by whichever reader comes first (SPEC §5.3, ROADMAP 15.2.13,
+/// ADR-0072).
+#[derive(Debug)]
+struct LazyFst {
+    kind: SectionKind,
+    field: u32,
+    /// The payload, without its CRC, relative to the segment start.
+    range: std::ops::Range<u64>,
+    /// The FST once checked, or the corruption its check found: a damaged one is never used, and every use reports
+    /// it.
+    checked: OnceLock<Result<fst::Map<ByteSource>, ReadError>>,
+}
+
 impl Segment {
     /// Opens the segment `source` (its whole bytes, at the offset they have in their file or object) of a
     /// collection whose current schema is `schema` (SPEC §5.1).
     ///
     /// Checks the locator, the footer (its CRC first), the schema hash against `schema` at the field count the
     /// segment records (SPEC §6.2.5), the section table, padding, which sections are present (SPEC §5.3), the
-    /// block table of every block-framed section, the CRC of the raw ones, and the shape of the FSTs and record
-    /// arrays. Blocks are checked when they are decoded.
+    /// block table of every block-framed section, the CRC of the raw ones, and the shape of the record arrays.
+    /// Blocks are checked when they are decoded, and an FST's structure and values at its first use (SPEC §5.3,
+    /// ADR-0072): [`Self::terms`] for a `TermDict`, [`Self::docid_of`] for the `IdMap`, and [`Self::verify`] for
+    /// all of them.
     ///
     /// The segment reads its blocks through the process-wide [`BlockCache::shared`] (64 MiB for all the segments opened
     /// this way, ROADMAP 5.3.15); [`Self::open_with_cache`] takes another, as a database does for every segment it
@@ -204,12 +220,28 @@ impl Segment {
     /// ROADMAP 6.3.10), through the same cache. Fields added since read as empty instead of unknown, and documents
     /// decode with `schema`. `self` is unchanged: readers holding it keep the schema it was opened with.
     /// The two instances cache their blocks separately while both are alive.
+    /// The FSTs keep the checks `self` ran (SPEC §5.3, ADR-0072): a check depends on the bytes alone, never on the
+    /// schema (an evolution never changes a field's type), so an FST `self` checked is not checked again, and one
+    /// it found damaged stays a corruption. An FST `self` has not used yet is checked at its first use.
     ///
     /// # Errors
     /// As [`Self::open`]: a corruption if `schema` is not an evolution of the schema the segment was indexed with
     /// (its hash over the segment's field count differs).
     pub fn reopen(&self, schema: &CollectionSchema) -> Result<Self, ReadError> {
-        Self::open_with_cache(self.source.clone(), schema, Arc::clone(&self.cache))
+        let reopened = Self::open_with_cache(self.source.clone(), schema, Arc::clone(&self.cache))?;
+        let pairs = reopened
+            .term_dicts
+            .iter()
+            .zip(&self.term_dicts)
+            .chain(reopened.id_map.iter().zip(&self.id_map));
+        for (new, old) in pairs {
+            if let Some(checked) = old.checked.get()
+                && (new.kind, new.field, &new.range) == (old.kind, old.field, &old.range)
+            {
+                new.checked.get_or_init(|| checked.clone());
+            }
+        }
+        Ok(reopened)
     }
 
     /// The cache the segment reads its blocks through.
@@ -353,7 +385,8 @@ impl Segment {
     ///
     /// # Errors
     /// [`ReadError::UnknownField`] or [`ReadError::FieldType`] for a field that is not a `text` or `keyword`
-    /// field of the schema.
+    /// field of the schema; a corruption if the field's `TermDict` breaks SPEC §5.3 or §5.3.1 (its structure and
+    /// values are checked on the first call, ADR-0072) or its `TermInfo` does not hold one record per term.
     pub fn terms(&self, field: FieldId) -> Result<TermIndex<'_>, ReadError> {
         let f = self.field(field)?;
         let keyword = match f.field_type() {
@@ -362,15 +395,15 @@ impl Segment {
             other => return Err(type_error(field, other, "terms")),
         };
         let id = field.get();
-        let Some(dict) = self
+        let Some(lazy) = self
             .term_dicts
-            .binary_search_by_key(&id, |(f, _)| *f)
+            .binary_search_by_key(&id, |d| d.field)
             .ok()
             .and_then(|i| self.term_dicts.get(i))
-            .map(|(_, d)| d)
         else {
             return Ok(TermIndex::empty());
         };
+        let dict = self.fst(lazy)?;
         let need = |kind| {
             self.stream(kind, id)?
                 .ok_or_else(|| self.presence_error(kind, id, false))
@@ -515,9 +548,13 @@ impl Segment {
     /// The docid of the document with id `id`, if the segment has it (SPEC §5.3.6).
     ///
     /// # Errors
-    /// A corruption if the `IdMap` maps `id` to a docid at or above [`Self::doc_count`].
+    /// A corruption if the `IdMap` maps `id` to a docid at or above [`Self::doc_count`], or breaks SPEC §5.3 (its
+    /// structure and values are checked on the first call, ADR-0072).
     pub fn docid_of(&self, id: &str) -> Result<Option<u32>, ReadError> {
-        let Some(value) = self.id_map.as_ref().and_then(|m| m.get(id)) else {
+        let Some(lazy) = self.id_map.as_ref() else {
+            return Ok(None);
+        };
+        let Some(value) = self.fst(lazy)?.get(id) else {
             return Ok(None);
         };
         u32::try_from(value)
@@ -763,30 +800,28 @@ impl Segment {
         u64::try_from(len).unwrap_or(u64::MAX)
     }
 
-    /// Every block table and raw CRC; the FSTs and the record arrays' shape.
+    /// Every block table and raw CRC; the record arrays' shape. Each FST is kept unchecked beyond its CRC: its
+    /// structure and values are checked at its first use ([`Self::fst`], ADR-0072).
     fn check_sections(&mut self) -> Result<(), ReadError> {
         let doc_count = self.doc_count();
         for section in &self.footer.sections {
             let (kind, field) = (section.kind, section.field);
-            let fst_error = |what| ReadError::Section {
-                kind,
-                field,
-                position: 0,
-                reason: what,
-            };
             if kind.is_block_framed() {
                 let stream = self
                     .stream(kind, field)?
                     .ok_or_else(|| self.presence_error(kind, field, false))?;
                 match kind {
+                    // One record per term: the count against the FST's keys is checked with the FST
+                    // ([`Self::check_fst`]); here, that the field has a `TermDict` and whole records.
                     SectionKind::TermInfo => {
-                        let terms = self
-                            .term_dicts
-                            .last()
-                            .filter(|(f, _)| *f == field)
-                            .map(|(_, d)| u64::try_from(d.len()).unwrap_or(u64::MAX));
-                        if terms.and_then(|n| n.checked_mul(TERM_INFO_LEN)) != Some(stream.len()) {
-                            return Err(fst_error(SegmentCorruption::Fst));
+                        let has_dict = self.term_dicts.last().is_some_and(|d| d.field == field);
+                        if !has_dict || stream.len().checked_rem(TERM_INFO_LEN) != Some(0) {
+                            return Err(ReadError::Section {
+                                kind,
+                                field,
+                                position: 0,
+                                reason: SegmentCorruption::Fst,
+                            });
                         }
                     }
                     SectionKind::DocStore | SectionKind::IdList | SectionKind::BlobRefs => {
@@ -796,49 +831,96 @@ impl Segment {
                 }
                 continue;
             }
-            let raw = raw_payload(self.source.as_slice(), section)?;
-            // `fst` does not validate what it reads: check the structure first (SPEC §5.3 "Framing", `fst_check`),
-            // and bound the key length, which bounds what a stream over the keys costs (SPEC §5.3.1, §5.3.6).
-            let shape =
-                fst_check::check(raw, Self::max_key_len(kind)).map_err(|d| ReadError::Section {
-                    kind,
-                    field,
-                    position: u64::try_from(d.at).unwrap_or(u64::MAX),
-                    reason: SegmentCorruption::Fst,
-                })?;
-            // Bound the key count too: a small DAG can hold astronomically many keys. An `IdMap` stream stops by
-            // itself after `doc_count + 1` keys (its values are distinct and below `doc_count`); a `TermDict` must
-            // have one `TermInfo` record per key, checked now with the error the `TermInfo` check would give.
-            if kind != SectionKind::IdMap {
-                let infos = self.stream(SectionKind::TermInfo, field)?.map(|s| s.len());
-                if shape.keys.checked_mul(TERM_INFO_LEN) != infos {
-                    return Err(ReadError::Section {
-                        kind: SectionKind::TermInfo,
-                        field,
-                        position: 0,
-                        reason: SegmentCorruption::Fst,
-                    });
-                }
-            }
-            let range = section.range.start..section.range.end.saturating_sub(4);
-            let payload = self.bytes(&Section {
+            raw_payload(self.source.as_slice(), section)?;
+            let fst = LazyFst {
                 kind,
                 field,
-                range,
-                table: None,
-            })?;
-            let map = fst::Map::new(payload).map_err(|_| fst_error(SegmentCorruption::Fst))?;
-            check_fst_values(&map, kind, doc_count).map_err(fst_error)?;
+                range: section.range.start..section.range.end.saturating_sub(4),
+                checked: OnceLock::new(),
+            };
             if kind == SectionKind::IdMap {
-                if shape.keys != u64::from(doc_count) {
-                    return Err(fst_error(SegmentCorruption::Fst));
-                }
-                self.id_map = Some(map);
+                self.id_map = Some(fst);
             } else {
-                self.term_dicts.push((field, map));
+                self.term_dicts.push(fst);
             }
         }
         Ok(())
+    }
+
+    /// The FST `lazy` holds, its structure and values checked on the first call (SPEC §5.3: "a reader checks an
+    /// FST's structure before using it"; ADR-0072). A damaged one is never used: every call returns the corruption
+    /// its check found.
+    ///
+    /// [`Self::check_fst`] must never call this (a re-entrant `OnceLock` initialisation would deadlock), and must fail
+    /// only for what the bytes are: its result is kept for the segment's lifetime, so a transient error (a remote read,
+    /// M12) must not be cached here. Today its reads are of bytes the segment already holds.
+    fn fst<'a>(&self, lazy: &'a LazyFst) -> Result<&'a fst::Map<ByteSource>, ReadError> {
+        lazy.checked
+            .get_or_init(|| self.check_fst(lazy))
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    /// Checks every FST of the segment now, as [`Self::fst`] does at its first use: [`Self::verify`], a merge's inputs,
+    /// and the segments a database publishes or takes in after its open (ADR-0072).
+    ///
+    /// # Errors
+    /// The corruption of the first FST whose check fails, as [`Self::terms`] and [`Self::docid_of`] report it.
+    pub(crate) fn check_fsts(&self) -> Result<(), ReadError> {
+        for lazy in self.term_dicts.iter().chain(&self.id_map) {
+            self.fst(lazy)?;
+        }
+        Ok(())
+    }
+
+    /// The structure and values of the FST `lazy` holds, whose CRC the open checked (SPEC §5.3, §5.3.1, §5.3.6).
+    fn check_fst(&self, lazy: &LazyFst) -> Result<fst::Map<ByteSource>, ReadError> {
+        crate::search::counters::bump(crate::search::counters::Counter::FstChecks);
+        let (kind, field) = (lazy.kind, lazy.field);
+        let fst_error = |what| ReadError::Section {
+            kind,
+            field,
+            position: 0,
+            reason: what,
+        };
+        let section = Section {
+            kind,
+            field,
+            range: lazy.range.clone(),
+            table: None,
+        };
+        let doc_count = self.doc_count();
+        let raw = section_slice(self.source.as_slice(), &section);
+        // `fst` does not validate what it reads: check the structure first (SPEC §5.3 "Framing", `fst_check`),
+        // and bound the key length, which bounds what a stream over the keys costs (SPEC §5.3.1, §5.3.6).
+        let shape =
+            fst_check::check(raw, Self::max_key_len(kind)).map_err(|d| ReadError::Section {
+                kind,
+                field,
+                position: u64::try_from(d.at).unwrap_or(u64::MAX),
+                reason: SegmentCorruption::Fst,
+            })?;
+        // Bound the key count too: a small DAG can hold astronomically many keys. An `IdMap` stream stops by
+        // itself after `doc_count + 1` keys (its values are distinct and below `doc_count`); a `TermDict` must
+        // have one `TermInfo` record per key, checked now with the error the `TermInfo` check would give.
+        if kind != SectionKind::IdMap {
+            let infos = self.stream(SectionKind::TermInfo, field)?.map(|s| s.len());
+            if shape.keys.checked_mul(TERM_INFO_LEN) != infos {
+                return Err(ReadError::Section {
+                    kind: SectionKind::TermInfo,
+                    field,
+                    position: 0,
+                    reason: SegmentCorruption::Fst,
+                });
+            }
+        }
+        let map =
+            fst::Map::new(self.bytes(&section)?).map_err(|_| fst_error(SegmentCorruption::Fst))?;
+        check_fst_values(&map, kind, doc_count).map_err(fst_error)?;
+        if kind == SectionKind::IdMap && shape.keys != u64::from(doc_count) {
+            return Err(fst_error(SegmentCorruption::Fst));
+        }
+        Ok(map)
     }
 }
 

@@ -48,6 +48,9 @@ pub struct Counters {
     pub column_values_read_alone: u64,
     /// Block-cache lookups (`BlockCache::get_item`, hits and misses; ROADMAP 15.2.40).
     pub block_cache_lookups: u64,
+    /// FST checks run (`Segment::check_fst`, the structure and value walk of one `TermDict` or `IdMap`; ROADMAP
+    /// 15.2.13, ADR-0072): once per FST of an opened segment, at its first use or when the segment is published.
+    pub fst_checks: u64,
 }
 
 /// A counter of [`Counters`].
@@ -67,6 +70,7 @@ pub(crate) enum Counter {
     ColumnBlocksDecoded,
     ColumnValuesReadAlone,
     BlockCacheLookups,
+    FstChecks,
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
@@ -93,6 +97,7 @@ impl Counters {
         column_blocks_decoded: 0,
         column_values_read_alone: 0,
         block_cache_lookups: 0,
+        fst_checks: 0,
     };
 
     #[cfg(any(test, feature = "test-hooks"))]
@@ -112,6 +117,7 @@ impl Counters {
             Counter::ColumnBlocksDecoded => &mut self.column_blocks_decoded,
             Counter::ColumnValuesReadAlone => &mut self.column_values_read_alone,
             Counter::BlockCacheLookups => &mut self.block_cache_lookups,
+            Counter::FstChecks => &mut self.fst_checks,
         };
         *slot = slot.saturating_add(1);
         self

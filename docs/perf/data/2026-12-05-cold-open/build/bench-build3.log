@@ -1,0 +1,4 @@
+   Compiling persia-engine v0.0.0 (/home/tomasito/dev/persia/crates/persia-engine)
+    Finished `bench` profile [optimized] target(s) in 7.96s
+  Executable benches/database.rs (target/release/deps/database-d0896b3e90d40dca)
+  Executable benches/read_only.rs (target/release/deps/read_only-eac9ddef931a88de)

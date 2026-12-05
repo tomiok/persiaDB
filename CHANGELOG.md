@@ -558,6 +558,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   a filter.
 
 ### Changed
+- Opening a database no longer walks each segment's FSTs (its `TermDict`s and `IdMap`; ROADMAP 15.2.13, ADR-0072,
+  SPEC §5.3, §8.6): the open checks their CRCs, and their structure and values are checked at each FST's first use:
+  the first search that reads a field's dictionary, and for the `IdMap` the first `get`, commit, or search once the
+  memtable holds an id written after the last commit.
+  On the 200k comparison index this was 71.6 ms of a 244 ms cold open (`docs/perf/2026-12-05-cold-open.md`). That
+  cost moves to those first uses. Segments a database publishes after its open (a flush's, a merge's, an
+  incremental refresh's) are still checked when published, and a merge checks every FST of its inputs. A segment
+  whose FST is damaged behind valid checksums now opens, and every read that uses that FST fails as `Corrupt`
+  where before the open did; `persia verify` reports it as before.
 - The views of a search under the default threads (`Threads::Global`, the only choice of the embedded API) run on
   a pool the engine owns, of four threads (fewer on a machine with less parallelism; `persia-search-N`), started on
   first use, instead of rayon's global pool of one thread per logical CPU (ROADMAP 15.2.23, ADR-0064 amended,

@@ -1,0 +1,117 @@
+Gnuplot not found, using plotters backend
+Benchmarking search_suite/term
+Benchmarking search_suite/term: Warming up for 1.0000 s
+Benchmarking search_suite/term: Collecting 100 samples in estimated 3.0621 s (61k iterations)
+Benchmarking search_suite/term: Analyzing
+search_suite/term       time:   [52.811 µs 54.007 µs 55.205 µs]
+Found 1 outliers among 100 measurements (1.00%)
+  1 (1.00%) high mild
+Benchmarking search_suite/and
+Benchmarking search_suite/and: Warming up for 1.0000 s
+Benchmarking search_suite/and: Collecting 100 samples in estimated 3.4353 s (20k iterations)
+Benchmarking search_suite/and: Analyzing
+search_suite/and        time:   [166.06 µs 168.82 µs 171.39 µs]
+Found 1 outliers among 100 measurements (1.00%)
+  1 (1.00%) high mild
+Benchmarking search_suite/or
+Benchmarking search_suite/or: Warming up for 1.0000 s
+Benchmarking search_suite/or: Collecting 100 samples in estimated 3.6460 s (10k iterations)
+Benchmarking search_suite/or: Analyzing
+search_suite/or         time:   [356.65 µs 363.04 µs 370.60 µs]
+Found 5 outliers among 100 measurements (5.00%)
+  1 (1.00%) low mild
+  2 (2.00%) high mild
+  2 (2.00%) high severe
+Benchmarking search_suite/phrase
+Benchmarking search_suite/phrase: Warming up for 1.0000 s
+Benchmarking search_suite/phrase: Collecting 100 samples in estimated 3.4679 s (15k iterations)
+Benchmarking search_suite/phrase: Analyzing
+search_suite/phrase     time:   [229.15 µs 232.21 µs 234.97 µs]
+Found 5 outliers among 100 measurements (5.00%)
+  4 (4.00%) low mild
+  1 (1.00%) high mild
+Benchmarking search_suite/filtered
+Benchmarking search_suite/filtered: Warming up for 1.0000 s
+Benchmarking search_suite/filtered: Collecting 100 samples in estimated 3.0530 s (15k iterations)
+Benchmarking search_suite/filtered: Analyzing
+search_suite/filtered   time:   [204.16 µs 207.91 µs 211.80 µs]
+Found 3 outliers among 100 measurements (3.00%)
+  3 (3.00%) low mild
+Benchmarking search_suite/sorted
+Benchmarking search_suite/sorted: Warming up for 1.0000 s
+Benchmarking search_suite/sorted: Collecting 100 samples in estimated 3.7426 s (20k iterations)
+Benchmarking search_suite/sorted: Analyzing
+search_suite/sorted     time:   [179.03 µs 183.75 µs 188.54 µs]
+Found 3 outliers among 100 measurements (3.00%)
+  3 (3.00%) low mild
+Benchmarking search_suite/facets
+Benchmarking search_suite/facets: Warming up for 1.0000 s
+Benchmarking search_suite/facets: Collecting 100 samples in estimated 3.7398 s (20k iterations)
+Benchmarking search_suite/facets: Analyzing
+search_suite/facets     time:   [205.52 µs 211.42 µs 216.64 µs]
+Benchmarking search_suite/explain
+Benchmarking search_suite/explain: Warming up for 1.0000 s
+Benchmarking search_suite/explain: Collecting 100 samples in estimated 3.5526 s (25k iterations)
+Benchmarking search_suite/explain: Analyzing
+search_suite/explain    time:   [137.36 µs 140.18 µs 143.03 µs]
+Benchmarking search_suite/explain_filtered
+Benchmarking search_suite/explain_filtered: Warming up for 1.0000 s
+Benchmarking search_suite/explain_filtered: Collecting 100 samples in estimated 3.7241 s (15k iterations)
+Benchmarking search_suite/explain_filtered: Analyzing
+search_suite/explain_filtered
+                        time:   [228.12 µs 232.34 µs 236.71 µs]
+Found 1 outliers among 100 measurements (1.00%)
+  1 (1.00%) high mild
+
+allocations/call search_fixed_cost/term/current/plain: 281
+allocations/call search_fixed_cost/term/current/execute: 275
+allocations/call search_fixed_cost/term/current/relaxed: 287
+allocations/call search_fixed_cost/term/current/off: 287
+allocations/call search_fixed_cost/term/global/plain: 320
+allocations/call search_fixed_cost/term/global/execute: 313
+allocations/call search_fixed_cost/term/global/relaxed: 325
+allocations/call search_fixed_cost/term/global/off: 325
+allocations/call search_fixed_cost/and/current/plain: 496
+allocations/call search_fixed_cost/and/current/execute: 483
+allocations/call search_fixed_cost/and/current/relaxed: 502
+allocations/call search_fixed_cost/and/current/off: 502
+allocations/call search_fixed_cost/and/global/plain: 501
+allocations/call search_fixed_cost/and/global/execute: 488
+allocations/call search_fixed_cost/and/global/relaxed: 507
+allocations/call search_fixed_cost/and/global/off: 506
+allocations/call search_fixed_cost/term_mid/current/plain: 293
+allocations/call search_fixed_cost/term_mid/current/execute: 287
+allocations/call search_fixed_cost/term_mid/current/relaxed: 299
+allocations/call search_fixed_cost/term_mid/current/off: 299
+allocations/call search_fixed_cost/term_mid/global/plain: 309
+allocations/call search_fixed_cost/term_mid/global/execute: 303
+allocations/call search_fixed_cost/term_mid/global/relaxed: 316
+allocations/call search_fixed_cost/term_mid/global/off: 316
+allocations/call search_fixed_cost/term_rare/current/plain: 159
+allocations/call search_fixed_cost/term_rare/current/execute: 153
+allocations/call search_fixed_cost/term_rare/current/relaxed: 165
+allocations/call search_fixed_cost/term_rare/current/off: 165
+allocations/call search_fixed_cost/term_rare/global/plain: 159
+allocations/call search_fixed_cost/term_rare/global/execute: 153
+allocations/call search_fixed_cost/term_rare/global/relaxed: 165
+allocations/call search_fixed_cost/term_rare/global/off: 165
+allocations/call search_fixed_cost/and_rare/current/plain: 292
+allocations/call search_fixed_cost/and_rare/current/execute: 279
+allocations/call search_fixed_cost/and_rare/current/relaxed: 298
+allocations/call search_fixed_cost/and_rare/current/off: 298
+allocations/call search_fixed_cost/and_rare/global/plain: 292
+allocations/call search_fixed_cost/and_rare/global/execute: 279
+allocations/call search_fixed_cost/and_rare/global/relaxed: 298
+allocations/call search_fixed_cost/and_rare/global/off: 298
+df search_fixed_cost_fit/w199: 27 (estimated work Some(40))
+df search_fixed_cost_fit/w195: 225 (estimated work Some(225))
+df search_fixed_cost_fit/w190: 415 (estimated work Some(415))
+df search_fixed_cost_fit/w185: 731 (estimated work Some(731))
+df search_fixed_cost_fit/w180: 974 (estimated work Some(974))
+df search_fixed_cost_fit/w170: 1417 (estimated work Some(1417))
+df search_fixed_cost_fit/w150: 2391 (estimated work Some(2391))
+df search_fixed_cost_fit/w100: 4603 (estimated work Some(4603))
+df search_fixed_cost_fit/or10_rare: 0 (estimated work Some(2450))
+df search_single_term_split/w3: 8571
+df search_single_term_split/w100: 4603
+df search_single_term_split/w199: 27

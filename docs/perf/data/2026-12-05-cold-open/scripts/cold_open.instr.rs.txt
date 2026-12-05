@@ -1,0 +1,45 @@
+//! SCRATCH driver for ROADMAP 15.2.12 (never committed): one facade `Db::open` of an existing database, timed as
+//! benches/compare's `open_cold` times it (`OpenOptions::new().durability(Fsync).open` + `collection("docs")` +
+//! `schema()`), then optionally the first query, as the harness's (`{"q":..,"limit":10,"projection":"none",
+//! "relax":false}`). Prints one JSON line. The caller evicts the file and checks residency before each run.
+//!
+//! Usage: cold_open <path> [--read-only] [--query WORD] [--close]
+use persia::{Durability, OpenOptions};
+use std::time::Instant;
+
+fn main() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    let path = args.get(1).ok_or_else(|| anyhow::anyhow!("usage: cold_open <path> [--read-only] [--query WORD]"))?;
+    let read_only = args.iter().any(|a| a == "--read-only");
+    let query = args.iter().position(|a| a == "--query").and_then(|i| args.get(i + 1)).cloned();
+    let t = Instant::now();
+    let db = OpenOptions::new().durability(Durability::Fsync).read_only(read_only).open(path)?;
+    let docs = db.collection("docs")?;
+    let _schema = docs.schema()?;
+    let open_ns = t.elapsed().as_nanos();
+    let mut first_ns = 0u128;
+    let mut hits = 0usize;
+    if let Some(q) = &query {
+        let req = serde_json::json!({"q": q, "limit": 10, "projection": "none", "relax": false}).to_string();
+        let t = Instant::now();
+        let resp = docs.search_json(&req)?;
+        first_ns = t.elapsed().as_nanos();
+        hits = resp.hits.len();
+    }
+    // STEPS
+    print!("{{\"read_only\":{read_only},\"open_ms\":{:.3},\"first_query_ms\":{:.3},\"hits\":{hits}", open_ns as f64 / 1e6, first_ns as f64 / 1e6);
+    print_steps();
+    println!("}}");
+    drop(docs);
+    db.close()?;
+    Ok(())
+}
+
+fn print_steps() {
+    print!(",\"steps\":[");
+    for (i, (name, ns, n)) in persia_format::steptime::take().into_iter().enumerate() {
+        if i > 0 { print!(","); }
+        print!("[\"{name}\",{:.3},{n}]", ns as f64 / 1e6);
+    }
+    print!("]");
+}

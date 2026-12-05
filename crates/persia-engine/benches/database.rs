@@ -1,13 +1,14 @@
 //! The write path of a database (ROADMAP 6.3): `put` of 2 000 documents with `Buffered` durability through the stage,
 //! log and publish steps, the `commit` that flushes them into one segment and publishes it, `commit_upserts`, the same
 //! commit when every document replaces one in older segments, and `commit_inserts_*`, when every document is new but
-//! 4 or 64 older segments are searched for it (ROADMAP 6.4.3). The container is a simulated file, so these measure
-//! the engine's work, not the disk's sync latency. Deterministic input, so runs
-//! compare. Run: `cargo bench -p persia-engine --bench database`.
+//! 4 or 64 older segments are searched for it (ROADMAP 6.4.3). `open_13_segments` is the writer's open (SPEC §8.6) of
+//! the 13-segment, about 80 MB image of `support/open_fixture.rs` (ROADMAP 15.2.12). The container is a simulated
+//! file, so these measure the engine's work, not the disk's sync latency. Deterministic input, so runs compare. Run:
+//! `cargo bench -p persia-engine --bench database`.
 
 #![allow(missing_docs, clippy::unwrap_used, clippy::indexing_slicing)] // Fixed input.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use criterion::{BatchSize, Criterion, Throughput, criterion_group, criterion_main};
 use persia_engine::db::{Database, DatabaseOptions, ManualClock, SegmentIds};
@@ -17,6 +18,9 @@ use persia_engine::schema::{
 };
 use persia_engine::wal::Durability;
 use persia_storage::container::sim::SimFile;
+
+#[path = "support/open_fixture.rs"]
+mod open_fixture;
 
 const DOCS: usize = 2_000;
 const WORDS: [&str; 8] = [
@@ -140,5 +144,22 @@ fn bench(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench);
+/// The image of `open_13_segments`, built on first use so a run that filters it out does not pay for it.
+static IMAGE: OnceLock<Vec<u8>> = OnceLock::new();
+
+fn open(c: &mut Criterion) {
+    let mut group = c.benchmark_group("database");
+    group.sample_size(10);
+    group.bench_function("open_13_segments", |b| {
+        let image = IMAGE.get_or_init(open_fixture::image);
+        b.iter_batched(
+            || SimFile::from_bytes(image.clone()),
+            |file| Database::open_on(file, open_fixture::options()).unwrap(),
+            BatchSize::LargeInput,
+        );
+    });
+    group.finish();
+}
+
+criterion_group!(benches, bench, open);
 criterion_main!(benches);

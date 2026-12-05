@@ -1,0 +1,4 @@
+        lazy.checked
+            .get_or_init(|| self.check_fst(lazy))
+            .as_ref()
+            .map_err(Clone::clone)

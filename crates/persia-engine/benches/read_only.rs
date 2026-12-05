@@ -6,13 +6,14 @@
 //! `reopen` the new open the reader needed before; `refresh_one_put` a refresh (incremental) after a synced put by
 //! the writer, which is not timed, from that last state. Every [`RESET_EVERY`] iterations the writer and the reader
 //! start again from that state, outside the timing, so at most that many one-document chunks lie past `log_end` and
-//! the cost per iteration does not grow with the iteration count. The container is a simulated file, so these
-//! measure the engine's work, not the disk's. Deterministic input, so runs compare. Run:
+//! the cost per iteration does not grow with the iteration count. `reopen_13_segments` is `reopen` of the
+//! 13-segment, about 80 MB image of `support/open_fixture.rs`, with no WAL (ROADMAP 15.2.12). The container is a
+//! simulated file, so these measure the engine's work, not the disk's. Deterministic input, so runs compare. Run:
 //! `cargo bench -p persia-engine --bench read_only`.
 
 #![allow(missing_docs, clippy::unwrap_used, clippy::indexing_slicing)] // Fixed input.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use criterion::{Criterion, criterion_group, criterion_main};
@@ -24,6 +25,12 @@ use persia_engine::document::{Document, Value};
 use persia_engine::schema::{CollectionSchema, FieldKind, SchemaBuilder, TextOptions};
 use persia_engine::wal::Durability;
 use persia_storage::container::sim::SimFile;
+
+#[path = "support/open_fixture.rs"]
+mod open_fixture;
+
+/// The image of `reopen_13_segments`, built on first use so a run that filters it out does not pay for it.
+static IMAGE: OnceLock<SimFile> = OnceLock::new();
 
 const DOCS: usize = 2_000;
 /// `refresh_one_put` starts again from the same state every this many puts, so its cost per iteration does not grow.
@@ -106,6 +113,10 @@ fn bench(c: &mut Criterion) {
     });
     group.bench_function("reopen", |b| {
         b.iter(|| ReadOnlyDatabase::open_on(file.clone(), &registry).unwrap());
+    });
+    group.bench_function("reopen_13_segments", |b| {
+        let image = IMAGE.get_or_init(|| SimFile::from_bytes(open_fixture::image()));
+        b.iter(|| ReadOnlyDatabase::open_on(image.clone(), &registry).unwrap());
     });
     let image = file.bytes();
     drop((reader, db));

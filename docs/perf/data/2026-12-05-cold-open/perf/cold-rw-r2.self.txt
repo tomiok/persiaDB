@@ -1,0 +1,80 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 36K of event 'cycles'
+# Event count (approx.): 7264070101
+#
+# Overhead  Symbol                                                                                                                                                                                                                                                                                                                                                                                                                                                           
+# ........  .................................................................................................................................................................................................................................................................................................................................................................................................................................................................
+#
+    20.84%  [.] <fst::raw::StreamWithState>::next_with::<(), <fst::raw::Stream as fst::stream::Streamer>::next::{closure#0}>
+            |          
+             --20.79%--<persia_engine::segment::read::Segment>::open_with_cache
+                       persia_engine::db::open_source
+                       persia_engine::db::recovery::open_segment::<std::fs::File>
+                       persia_engine::db::recovery::load::<std::fs::File, <persia_engine::db::Database>::recover_as::{closure#0}>
+                       <persia_engine::db::Database>::open::<&std::path::Path>
+                       <persia::internal::documents::BlobDatabase<persia_blob::pack::store::PackStore>>::open::<&std::path::Path>
+                       <persia::db::Db>::open_at
+                       cold_open::main
+                       std::sys::backtrace::__rust_begin_short_backtrace::<fn() -> core::result::Result<(), anyhow::Error>, core::result::Result<(), anyhow::Error>>
+                       std::rt::lang_start::<core::result::Result<(), anyhow::Error>>::{closure#0}
+                       std::rt::lang_start_internal
+                       main
+                       __libc_start_call_main
+                       call_init (inlined)
+                       __libc_start_main_impl (inlined)
+                       _start
+
+     9.33%  [.] <persia_engine::segment::read::fst_check::NodeSet>::sums
+            |
+            ---persia_engine::segment::read::fst_check::check
+               <persia_engine::segment::read::Segment>::open_with_cache
+               persia_engine::db::open_source
+               persia_engine::db::recovery::open_segment::<std::fs::File>
+               persia_engine::db::recovery::load::<std::fs::File, <persia_engine::db::Database>::recover_as::{closure#0}>
+               <persia_engine::db::Database>::open::<&std::path::Path>
+               <persia::internal::documents::BlobDatabase<persia_blob::pack::store::PackStore>>::open::<&std::path::Path>
+               <persia::db::Db>::open_at
+               cold_open::main
+               std::sys::backtrace::__rust_begin_short_backtrace::<fn() -> core::result::Result<(), anyhow::Error>, core::result::Result<(), anyhow::Error>>
+               std::rt::lang_start::<core::result::Result<(), anyhow::Error>>::{closure#0}
+               std::rt::lang_start_internal
+               main
+               __libc_start_call_main
+               call_init (inlined)
+               __libc_start_main_impl (inlined)
+               _start
+
+     8.27%  [k] 0xffffffff82f77dd2
+            |
+            ---0xffffffff82f7e11f
+               0xffffffff82f83f01
+               |          
+                --8.26%--0xffffffff82f853a0
+                          0xffffffff82fc749e
+                          |          
+                          |--5.10%--0xffffffff82fca75d
+                          |          |          
+                          |           --5.08%--0xffffffff82f47b3d
+                          |                     0xffffffff82f47f34
+                          |                     0xffffffff82f492df
+                          |                     0xffffffff82f4987a
+                          |                     0xffffffff82f49bbd
+                          |                     0xffffffff82b60022
+                          |                     0xffffffff83e83dc1
+                          |                     0xffffffff82800bb7
+                          |                     |          
+                          |                      --4.82%--__memset_avx2_unaligned_erms
+                          |                                |          
+                          |                                 --4.81%--<persia_storage::container::Container>::read_frame_source
+                          |                                           <persia_engine::db::objects::ContainerObjects<std::fs::File>>::payload
+                          |                                           <persia_engine::db::objects::ContainerObjects<std::fs::File> as persia_storage::storage::Storage>::get_range
+                          |                                           persia_engine::db::recovery::open_segment::<std::fs::File>
+                          |                                           persia_engine::db::recovery::load::<std::fs::File, <persia_engine::db::Database>::recover_as::{closure#0}>
+                          |                                           <persia_engine::db::Database>::open::<&std::path::Path>
+                          |                                           <persia::internal::documents::BlobDatabase<persia_blob::pack::store::PackStore>>::open::<&std::path::Path>
+                          |                                           <persia::db::Db>::open_at
+                          |                                           cold_open::main

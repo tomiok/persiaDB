@@ -819,14 +819,14 @@ fn term_info_rules() {
         ),
         case(
             "one record more than the FST has",
-            At::Open,
+            At::Read,
             TermInfo,
             fst_err(),
             move |s: &mut Seg| s.edit_stream(TermInfo, tag, |b| b.extend_from_slice(&[0; ti::LEN])),
         ),
         case(
             "one record less than the FST has",
-            At::Open,
+            At::Read,
             TermInfo,
             fst_err(),
             move |s: &mut Seg| s.edit_stream(TermInfo, title, |b| b.truncate(b.len() - ti::LEN)),
@@ -2065,7 +2065,7 @@ fn raw_section_rules() {
     let cases = vec![
         case(
             "a TermDict that is not an FST (version 99)",
-            At::Open,
+            At::Read,
             TermDict,
             fst_err(),
             move |s: &mut Seg| {
@@ -2076,14 +2076,14 @@ fn raw_section_rules() {
         ),
         case(
             "a TermDict cut short",
-            At::Open,
+            At::Read,
             TermDict,
             fst_err(),
             move |s: &mut Seg| s.edit_raw(TermDict, title, |p| p.truncate(p.len() / 2)),
         ),
         case(
             "a TermDict with fewer terms than TermInfo records",
-            At::Open,
+            At::Read,
             TermInfo,
             fst_err(),
             move |s: &mut Seg| {
@@ -2096,7 +2096,7 @@ fn raw_section_rules() {
         ),
         case(
             "a TermDict ordinal at the record count",
-            At::Open,
+            At::Read,
             TermDict,
             invalid("rank"),
             move |s: &mut Seg| {
@@ -2109,21 +2109,21 @@ fn raw_section_rules() {
         ),
         case(
             "a text TermDict key one byte longer than MAX_TERM_LEN",
-            At::Open,
+            At::Read,
             TermDict,
             fst_err(),
             long_last(title, MAX_TERM_LEN + 1),
         ),
         case(
             "a keyword TermDict key one byte longer than MAX_TERM_LEN",
-            At::Open,
+            At::Read,
             TermDict,
             fst_err(),
             long_last(tag, MAX_TERM_LEN + 1),
         ),
         case(
             "an IdMap that is not an FST",
-            At::Open,
+            At::Read,
             IdMap,
             fst_err(),
             move |s: &mut Seg| {
@@ -2134,7 +2134,7 @@ fn raw_section_rules() {
         ),
         case(
             "an IdMap with one id less than doc_count",
-            At::Open,
+            At::Read,
             IdMap,
             fst_err(),
             id_map(|e| {
@@ -2143,7 +2143,7 @@ fn raw_section_rules() {
         ),
         case(
             "an IdMap with one id more than doc_count",
-            At::Open,
+            At::Read,
             IdMap,
             invalid("distinct docid"),
             id_map(|e| {
@@ -2152,7 +2152,7 @@ fn raw_section_rules() {
         ),
         case(
             "an IdMap value at doc_count",
-            At::Open,
+            At::Read,
             IdMap,
             invalid("distinct docid"),
             id_map(|e| {
@@ -2161,7 +2161,7 @@ fn raw_section_rules() {
         ),
         case(
             "an IdMap value above u32::MAX",
-            At::Open,
+            At::Read,
             IdMap,
             invalid("distinct docid"),
             id_map(|e| {
@@ -2171,25 +2171,29 @@ fn raw_section_rules() {
     ];
     run_all(&schema, &bytes, &cases);
 
-    // Open walks the IdMap, so a docid at doc_count never reaches `Segment::docid_of`.
+    // The open checks the IdMap's CRC only (ADR-0072). Its first use walks it whole, so a docid at doc_count is found
+    // whichever id is looked up, and every lookup after reports it again: the damaged map is never used.
     let mut s = Seg::parse(&bytes);
     id_map(|e| {
         e.insert(b"d0007".to_vec(), u64::from(DOCS));
     })(&mut s);
     let edited = s.to_bytes();
-    let err = open(&schema, &edited).unwrap_err();
-    assert!(err.is_corruption());
-    assert!(
-        matches!(
-            err,
-            ReadError::Section {
-                kind: IdMap,
-                field: SEGMENT_FIELD,
-                ..
-            }
-        ),
-        "{err:?}"
-    );
+    let damaged = open(&schema, &edited).unwrap();
+    for id in ["d0008", "d0007", "absent"] {
+        let err = damaged.docid_of(id).unwrap_err();
+        assert!(err.is_corruption());
+        assert!(
+            matches!(
+                err,
+                ReadError::Section {
+                    kind: IdMap,
+                    field: SEGMENT_FIELD,
+                    ..
+                }
+            ),
+            "{id}: {err:?}"
+        );
+    }
     let seg = open(&schema, &bytes).unwrap();
     assert_eq!(seg.docid_of("d0008").unwrap(), Some(8));
 }
@@ -4020,14 +4024,14 @@ fn a_term_longer_than_max_term_len_in_the_middle_of_a_term_dict() {
     let cases = vec![
         case(
             "a text TermDict whose middle key is one byte longer than MAX_TERM_LEN",
-            At::Open,
+            At::Read,
             TermDict,
             fst_err(),
             middle(id(&schema, "title").get()),
         ),
         case(
             "a keyword TermDict whose middle key is one byte longer than MAX_TERM_LEN",
-            At::Open,
+            At::Read,
             TermDict,
             fst_err(),
             middle(id(&schema, "tag").get()),

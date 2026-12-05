@@ -1,0 +1,40 @@
+== ab1 (CRITERION_HOME crit-ab-ab1): median µs, base-1 head-1 base-2 head-2
+term                  49.00    48.22    49.06    49.59
+and                  158.62   167.75   160.52   176.01
+or                   336.79   344.56   351.00   342.48
+phrase               239.84   233.43   230.67   244.81
+filtered             187.72   200.03   192.72   188.61
+sorted               163.56   185.12   170.42   167.85
+facets               228.14   222.44   205.26   210.11
+explain              141.91   138.78   148.51   143.73
+explain_filtered     197.80   198.60   189.70   215.94
+== ab2 (CRITERION_HOME crit-ab-ab2): median µs, base-1 head-1 base-2 head-2
+term                  47.19    50.25    49.93    50.34
+and                  174.02   166.93   156.75   166.60
+or                   341.56   322.36   352.29   359.65
+phrase               196.67   223.37   218.28   230.20
+filtered             155.60   204.70   185.21   209.10
+sorted               152.40   176.41   168.62   194.72
+facets               194.53   186.99   214.62   197.01
+explain              138.57   127.19   145.73   139.85
+explain_filtered     195.13   232.36   188.76   236.48
+== aligned (crit-ab-align): median µs, base-r1 head-r1 head-r2 base-r2
+term                  50.15    47.68    50.31    46.67
+and                  155.43   161.64   167.57   147.87
+or                   318.82   383.75   371.53   305.45
+phrase               225.62   236.55   256.00   218.00
+filtered             179.82   182.32   199.56   167.67
+sorted               178.38   151.77   181.08   152.24
+facets               216.35   207.15   209.42   167.36
+explain              148.51   139.27   141.30   133.80
+explain_filtered     187.30   210.44   222.00   165.33
+== before/after (target/criterion t12-before 13:13, t13-after 16:13): median µs
+term                  44.21    50.44
+and                  132.43   170.54
+or                   296.89   313.58
+phrase               194.14   247.01
+filtered             158.38   202.39
+sorted               148.11   182.22
+facets               167.01   212.37
+explain              130.22   140.79
+explain_filtered     174.42   209.93

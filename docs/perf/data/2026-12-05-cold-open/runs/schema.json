@@ -1,0 +1,1 @@
+{"name":"docs","fields":{"body":{"type":"text","analyzer":"en","positions":true,"k1":1.2,"b":0.75},"category":{"type":"keyword","facet":true},"year":{"type":"i64"},"popularity":{"type":"i64"}}}

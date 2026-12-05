@@ -1,0 +1,5 @@
+        let doc_count = self.doc_count();
+        if doc_count < u32::MAX {
+            return fst::Map::new(self.bytes(&section)?).map_err(|_| fst_error(SegmentCorruption::Fst));
+        }
+        let raw = section_slice(self.source.as_slice(), &section);

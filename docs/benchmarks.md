@@ -123,7 +123,10 @@ cache lookup, the cursor one per framed block.
 
 `cargo bench -p persia-engine --bench segment -- "segment_open|segment_records"`. `segment_open/large_dict` is
 `Segment::open` of a segment with one `keyword` field holding a distinct value per document (200 000 documents): a
-`TermDict` of 200 000 terms and an `IdMap` of as many ids, both checked node by node (`fst_check`) and walked once.
+`TermDict` of 200 000 terms and an `IdMap` of as many ids, both checked node by node (`fst_check`) and walked once. Since
+ROADMAP 15.2.13 (ADR-0072) the open leaves those walks to each FST's first use: `segment_open/large_dict` is the open
+alone from then on (its series breaks there, and it reports time per open, no longer terms per second), and
+`segment_open/large_dict_first_use`, the open with a term and an id lookup, is the old row's work (terms per second).
 `segment_records/id_of_1000` is 1 000 `Segment::id_of` lookups spread over a 50 000-document segment of 1 KiB blocks
 (ROADMAP 5.3.10: a lookup's cost must not grow with the section's block count). Terms per second, lookups per second:
 
@@ -132,6 +135,14 @@ cache lookup, the cursor one per framed block.
 | 2026-10-27, rustc 1.99.0, AMD Ryzen 5 3600, Linux | 2.26 M | 407 K |
 | 2026-10-27, rustc 1.99.0, AMD Ryzen 5 3600, Linux; parent commit of ROADMAP 5.3.11 (609e833), measured with the next row | (not run) | 399 K |
 | 2026-10-27, rustc 1.99.0, AMD Ryzen 5 3600, Linux; per-segment block cache (ROADMAP 5.3.11) | (not run) | 2.30 M |
+
+Across ROADMAP 15.2.13 (time per open for `large_dict`, terms per second for `large_dict_first_use`; criterion
+medians; the base `548f132` in its own worktree and target directory, `docs/perf/2026-12-05-cold-open.md` §9.3):
+
+| Recorded | `segment_open/large_dict` | `segment_open/large_dict_first_use` |
+|---|--:|--:|
+| 2026-12-05, rustc 1.99.0, AMD Ryzen 5 3600, Linux; base `548f132` (the open walks both FSTs) | 90.5 ms (2.21 M terms/s) | — |
+| 2026-12-05, rustc 1.99.0, AMD Ryzen 5 3600, Linux; ROADMAP 15.2.13, `5785790` | 0.643 ms | 2.23 M (89.9 ms) |
 
 ## `persia-engine` column scans
 
@@ -240,6 +251,25 @@ The container is a `SimFile`. Time per call.
 |---|--:|--:|--:|--:|
 | 2026-11-22, rustc 1.99.0, AMD Ryzen 5 3600, Linux (ROADMAP 6.6.6, fbea85d, before 07c2fe8: the put timed, the WAL past `log_end` growing by a chunk each iteration, `refresh_unchanged` and `reopen` measured after those puts; not comparable with the row below) | 1.96 ms | 2.07 ms | — | 56.0 ms |
 | 2026-11-23, rustc 1.99.0, AMD Ryzen 5 3600, Linux (ROADMAP 6.6.6, the batch review fix-up) | 133 µs | 110 µs | 232 µs | 7.93 ms |
+
+## `persia-engine` open of 13 segments
+
+`cargo bench -p persia-engine --bench database -- open_13_segments` and `--bench read_only -- reopen`: the open of
+the image of `crates/persia-engine/benches/support/open_fixture.rs`. The image holds 200 000 documents in 13
+segments, 76 662 432 bytes, with the compare harness's schema (`body` text with positions, `category` keyword with
+facets, `year` and `popularity` i64) and 4 to 15 words per document from a skewed 60 000-word vocabulary. Nothing is
+in the WAL. `database/open_13_segments` is the writer's `Database::open_on`; `read_only/reopen_13_segments` is
+`ReadOnlyDatabase::open_on`. The container is a `SimFile`, so these time the engine's work at an open (frame copies
+and CRCs, the block tables; the FST walks until ROADMAP 15.2.13, ADR-0072), not the disk's (the cold open:
+`docs/perf/2026-12-05-cold-open.md`). Time per open.
+
+| Recorded | `database/open_13_segments` | `read_only/reopen_13_segments` | `read_only/reopen` |
+|---|--:|--:|--:|
+| 2026-12-05, rustc 1.99.0, AMD Ryzen 5 3600, Linux (ROADMAP 15.2.12, `548f132` + the benches; criterion medians) | 69.6 ms | 61.8 ms | 7.83 ms |
+| 2026-12-05, rustc 1.99.0, AMD Ryzen 5 3600, Linux (ROADMAP 15.2.13, `5785790`: the FSTs checked at first use, ADR-0072; criterion medians) | 41.3 ms | 30.0 ms | 7.32 ms |
+
+`database/open_13_segments` builds each copy outside the timing and drops the database outside it (`iter_batched`);
+`read_only/reopen_13_segments` (`iter`, as `reopen`) times the drop of the previous handle's segments too.
 
 ## `persia-engine` query execution
 

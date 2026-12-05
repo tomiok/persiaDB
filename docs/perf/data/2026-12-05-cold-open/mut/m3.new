@@ -1,0 +1,20 @@
+        let mut fresh = false;
+        let cached = lazy.checked.get_or_init(|| {
+            fresh = true;
+            let section = Section {
+                kind: lazy.kind,
+                field: lazy.field,
+                range: lazy.range.clone(),
+                table: None,
+            };
+            fst::Map::new(self.bytes(&section)?).map_err(|_| ReadError::Section {
+                kind: lazy.kind,
+                field: lazy.field,
+                position: 0,
+                reason: SegmentCorruption::Fst,
+            })
+        });
+        if fresh {
+            self.check_fst(lazy)?;
+        }
+        cached.as_ref().map_err(Clone::clone)

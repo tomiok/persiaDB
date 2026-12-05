@@ -270,6 +270,17 @@ pub fn merge_until(
     let mut generation = 0_u32;
     let mut scratch = Scratch::default();
     let mut docid_map = Vec::with_capacity(sources.len());
+    // Every FST of every input first, before anything is copied, as the open did before ADR-0072: the merge reads its
+    // inputs' `TermDict`s through `terms`, but never their `IdMap` (the output's is rebuilt from the `IdList`), so
+    // damage there would otherwise go unreported (SPEC §5.5).
+    for source in sources {
+        stop()?;
+        let segment = source.segment;
+        segment.check_fsts().map_err(|source| MergeError::Read {
+            segment: segment.segment_id(),
+            source,
+        })?;
+    }
     for source in sources {
         stop()?;
         let segment = source.segment;

@@ -1,0 +1,7 @@
+   Compiling persia-format v0.0.0 (/home/tomasito/dev/persia/crates/persia-format)
+   Compiling persia-storage v0.0.0 (/home/tomasito/dev/persia/crates/persia-storage)
+   Compiling persia-engine v0.0.0 (/home/tomasito/dev/persia/crates/persia-engine)
+    Finished `bench` profile [optimized] target(s) in 38.23s
+  Executable benches/database.rs (target/release/deps/database-d0896b3e90d40dca)
+  Executable benches/read_only.rs (target/release/deps/read_only-eac9ddef931a88de)
+  Executable benches/search.rs (target/release/deps/search-6c7330087a9c11c8)

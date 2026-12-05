@@ -1,0 +1,57 @@
+{
+  "mode": "rw",
+  "temp": "cold",
+  "runs": 15,
+  "rows": [
+    {
+      "step": "facade before the engine (stat, cache, parents, exists, options)",
+      "median_ms": 0.07300000000000001
+    },
+    {
+      "step": "container open: path, file, lock",
+      "median_ms": 0.018
+    },
+    {
+      "step": "superblock: 12 KiB prefix, header and slot CRCs, bounds",
+      "median_ms": 0.39
+    },
+    {
+      "step": "manifest: container check, committed frames, engine read + decode",
+      "median_ms": 0.643
+    },
+    {
+      "step": "tail scan from log_end + fdatasync",
+      "median_ms": 0.110
+    },
+    {
+      "step": "collections: registry, schema, memtables, objects, Collection::new",
+      "median_ms": 0.020000000000000004
+    },
+    {
+      "step": "segment frames: read whole + frame CRC (x6)",
+      "median_ms": 169.890
+    },
+    {
+      "step": "segment open: footer, tables, sections, FSTs (x6)",
+      "median_ms": 72.759
+    },
+    {
+      "step": "WAL resume, pre-scan, replay, retire, assemble",
+      "median_ms": 0.008
+    },
+    {
+      "step": "blob pack open (lock, sweep)",
+      "median_ms": 0.066
+    },
+    {
+      "step": "facade after the engine (handle, maintenance thread)",
+      "median_ms": 0.078
+    }
+  ],
+  "sum_of_step_medians_ms": 244.05499999999998,
+  "median_of_per_run_sums_ms": 244.415,
+  "instr_open_ms_median": 244.470,
+  "head_open_ms_median": 244.381,
+  "head_runs": 15,
+  "sum_vs_head_pct": -0.13339825927548452
+}

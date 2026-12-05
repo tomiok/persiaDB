@@ -1,0 +1,3 @@
+        segment
+            .check_fsts()
+            .map_err(|source| MergeError::Read { segment: id, source })?;

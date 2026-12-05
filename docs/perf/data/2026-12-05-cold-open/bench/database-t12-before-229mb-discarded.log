@@ -1,0 +1,13 @@
+    Finished `bench` profile [optimized] target(s) in 0.05s
+     Running benches/database.rs (target/release/deps/database-d0896b3e90d40dca)
+Gnuplot not found, using plotters backend
+Benchmarking database/open_13_segments
+Benchmarking database/open_13_segments: Warming up for 3.0000 s
+open_fixture: 13 segments, 200000 documents, 229165664 bytes
+Benchmarking database/open_13_segments: Collecting 10 samples in estimated 7.4425 s (20 iterations)
+Benchmarking database/open_13_segments: Analyzing
+database/open_13_segments
+                        time:   [96.336 ms 96.533 ms 96.754 ms]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high mild
+

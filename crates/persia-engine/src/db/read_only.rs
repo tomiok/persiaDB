@@ -813,10 +813,16 @@ fn take_manifest<F: ContainerFile + Sync>(
             let reused = old_entries
                 .and_then(|entries| entries.iter().position(|e| e == segment))
                 .and_then(|i| old?.segments.get(i).cloned());
-            opened.push(match reused {
-                Some(s) => s,
-                None => open_segment(&objects, name, segment, &schema, &reader.block_cache)?,
-            });
+            let live = if let Some(s) = reused {
+                s
+            } else {
+                // Taken in after the open: checked now, so a query after the refresh does not pay for its FSTs
+                // (ADR-0072).
+                let live = open_segment(&objects, name, segment, &schema, &reader.block_cache)?;
+                super::check_now(&live.segment, name, segment)?;
+                live
+            };
+            opened.push(live);
         }
         if old.is_none() {
             // Fresh counters for a collection new to this handle; a kept one keeps its own, a reload resets every

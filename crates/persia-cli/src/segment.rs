@@ -178,7 +178,11 @@ fn write_field(
     let (docs, sum, avg, terms) = match ty {
         FieldType::Text | FieldType::Keyword => {
             let stats = seg.field_stats(id).context("missing field statistics")?;
-            let terms = seg.terms(id)?.len();
+            // The open leaves each FST to its first use (ADR-0072): a damaged one is reported here.
+            let terms = seg
+                .terms(id)
+                .with_context(|| format!("the term dictionary of field {}", f.name()))?
+                .len();
             let avg = if stats.docs_with_field == 0 {
                 "-".to_owned()
             } else {

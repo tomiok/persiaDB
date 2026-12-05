@@ -1,0 +1,12 @@
+   Compiling persia-analysis v0.0.0 (/home/tomasito/dev/persia-wt/t12-head/crates/persia-analysis)
+   Compiling persia-format v0.0.0 (/home/tomasito/dev/persia-wt/t12-head/crates/persia-format)
+   Compiling compare-core v0.0.0 (/home/tomasito/dev/persia-wt/t12-head/benches/compare/crates/compare-core)
+   Compiling persia-storage v0.0.0 (/home/tomasito/dev/persia-wt/t12-head/crates/persia-storage)
+   Compiling persia-engine v0.0.0 (/home/tomasito/dev/persia-wt/t12-head/crates/persia-engine)
+   Compiling persia-blob v0.0.0 (/home/tomasito/dev/persia-wt/t12-head/crates/persia-blob)
+   Compiling persia v0.0.0 (/home/tomasito/dev/persia-wt/t12-head/crates/persia)
+   Compiling adapter-meilisearch v0.0.0 (/home/tomasito/dev/persia-wt/t12-head/benches/compare/crates/adapter-meilisearch)
+   Compiling adapter-tantivy v0.0.0 (/home/tomasito/dev/persia-wt/t12-head/benches/compare/crates/adapter-tantivy)
+   Compiling compare v0.0.0 (/home/tomasito/dev/persia-wt/t12-head/benches/compare/crates/compare)
+   Compiling adapter-persia v0.0.0 (/home/tomasito/dev/persia-wt/t12-head/benches/compare/crates/adapter-persia)
+    Finished `release` profile [optimized + debuginfo] target(s) in 54.88s
