@@ -123,7 +123,10 @@ cache lookup, the cursor one per framed block.
 
 `cargo bench -p persia-engine --bench segment -- "segment_open|segment_records"`. `segment_open/large_dict` is
 `Segment::open` of a segment with one `keyword` field holding a distinct value per document (200 000 documents): a
-`TermDict` of 200 000 terms and an `IdMap` of as many ids, both checked node by node (`fst_check`) and walked once.
+`TermDict` of 200 000 terms and an `IdMap` of as many ids, both checked node by node (`fst_check`) and walked once. Since
+ROADMAP 15.2.13 (ADR-0072) the open leaves those walks to each FST's first use: `segment_open/large_dict` is the open
+alone from then on (its series breaks there), and `segment_open/large_dict_first_use`, the open with a term and an id
+lookup, is the old row's work.
 `segment_records/id_of_1000` is 1 000 `Segment::id_of` lookups spread over a 50 000-document segment of 1 KiB blocks
 (ROADMAP 5.3.10: a lookup's cost must not grow with the section's block count). Terms per second, lookups per second:
 
@@ -249,8 +252,8 @@ segments, 76 662 432 bytes, with the compare harness's schema (`body` text with 
 facets, `year` and `popularity` i64) and 4 to 15 words per document from a skewed 60 000-word vocabulary. Nothing is
 in the WAL. `database/open_13_segments` is the writer's `Database::open_on`; `read_only/reopen_13_segments` is
 `ReadOnlyDatabase::open_on`. The container is a `SimFile`, so these time the engine's work at an open (frame copies
-and CRCs, the block tables, the FST walks), not the disk's (the cold open: `docs/perf/2026-12-05-cold-open.md`).
-Time per open.
+and CRCs, the block tables; the FST walks until ROADMAP 15.2.13, ADR-0072), not the disk's (the cold open:
+`docs/perf/2026-12-05-cold-open.md`). Time per open.
 
 | Recorded | `database/open_13_segments` | `read_only/reopen_13_segments` | `read_only/reopen` |
 |---|--:|--:|--:|

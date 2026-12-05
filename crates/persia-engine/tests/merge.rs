@@ -22,8 +22,8 @@ use persia_engine::schema::{
     AnalyzerRef, CollectionSchema, FieldId, FieldKind, KeywordOptions, SchemaBuilder, TextOptions,
 };
 use persia_engine::segment::{
-    POSITION_GAP, Segment, SegmentBuilder, SegmentError, SegmentMeta, SegmentWriter, Tombstones,
-    WriteOptions,
+    POSITION_GAP, ReadError, SectionKind, Segment, SegmentBuilder, SegmentCorruption, SegmentError,
+    SegmentMeta, SegmentWriter, Tombstones, WriteOptions,
 };
 use persia_format::checksum::crc32c;
 use persia_format::{BlobId, BlobRef, ByteSource};
@@ -1137,4 +1137,172 @@ fn an_input_opened_with_another_schema_is_refused() {
         .unwrap_err(),
         MergeError::SchemaMismatch { segment: 100 }
     );
+}
+
+// --- FSTs checked at first use (ROADMAP 15.2.13, ADR-0072) -----------------------------------------------------------
+
+/// `bytes` with its raw section `(kind, field)` damaged behind a valid CRC: the FST's version set to 99 (SPEC §5.3:
+/// "header version 3"), its CRC recomputed. Such a segment opens; the FST's first use is a corruption.
+fn fst_damaged(bytes: &[u8], kind: SectionKind, field: u32) -> Vec<u8> {
+    let seg = Segment::open(ByteSource::new(bytes.to_vec().into()), &schema()).unwrap();
+    let section = seg
+        .sections()
+        .unwrap()
+        .into_iter()
+        .find(|s| (s.kind, s.field) == (kind, field))
+        .unwrap();
+    let start = usize::try_from(section.offset).unwrap();
+    let end = start + usize::try_from(section.len).unwrap() - 4;
+    let mut edited = bytes.to_vec();
+    edited[start..start + 8].copy_from_slice(&99_u64.to_le_bytes());
+    let crc = crc32c(&edited[start..end]);
+    edited[end..end + 4].copy_from_slice(&crc.to_le_bytes());
+    edited
+}
+
+/// The two inputs of the tests below: a sound one (id 100) and the bytes of a second (id 101), ids distinct.
+fn two_inputs() -> (Segment, Vec<u8>) {
+    let s = schema();
+    let first = segment(0, &full_docs("a", 9));
+    let second = write(
+        &s,
+        &full_docs("b", 11),
+        input_meta(1, 0),
+        WriteOptions::default(),
+    );
+    (first, second)
+}
+
+/// A merge reads its inputs "as any reader does" (SPEC §5.5), through `Segment::terms`, which checks a `TermDict`
+/// at its first use (ADR-0072): an input whose `TermDict` is damaged behind valid CRCs opens, and every merge of it
+/// fails as that corruption, never panics and never yields a segment, wherever it is in the plan and whatever is
+/// deleted. The input keeps failing after the merge; the other input still reads.
+#[test]
+fn an_input_with_a_damaged_term_dict_fails_the_merge_as_corruption() {
+    let s = schema();
+    let registry = registry();
+    let (first, second) = two_inputs();
+    for name in ["title", "body", "tag"] {
+        let f = field(&s, name);
+        let bad = open(&s, fst_damaged(&second, SectionKind::TermDict, f.get()));
+        let odd = bad
+            .tombstones((1..bad.doc_count()).step_by(2).collect())
+            .unwrap();
+        for tombstones in [None, Some(&odd)] {
+            let damaged = MergeSource {
+                segment: &bad,
+                tombstones,
+            };
+            let sound = MergeSource {
+                segment: &first,
+                tombstones: None,
+            };
+            for sources in [[sound, damaged], [damaged, sound]] {
+                let what = format!("{name}, deleted {}", tombstones.is_some());
+                match merge(&s, &registry, &sources) {
+                    Err(MergeError::Read {
+                        segment: 101,
+                        source:
+                            source @ ReadError::Section {
+                                kind: SectionKind::TermDict,
+                                reason: SegmentCorruption::Fst,
+                                ..
+                            },
+                    }) => {
+                        assert!(source.is_corruption(), "{what}: {source}");
+                        assert!(
+                            matches!(source, ReadError::Section { field, .. } if field == f.get()),
+                            "{what}: {source}"
+                        );
+                    }
+                    Err(other) => {
+                        panic!("{what}: expected the TermDict's corruption, got {other:?}")
+                    }
+                    Ok(merged) => panic!(
+                        "{what}: merged {:?} documents",
+                        merged.map(|m| m.doc_count())
+                    ),
+                }
+            }
+        }
+        // The failed check is kept: the input stays damaged for every reader; the sound input is unaffected.
+        assert!(bad.terms(f).is_err_and(|e| e.is_corruption()), "{name}");
+        assert!(bad.verify().is_err_and(|e| e.is_corruption()), "{name}");
+        first.verify().unwrap();
+    }
+}
+
+/// An input's damaged `IdMap` behind valid CRCs: a merge never looks ids up, but it checks every FST of its inputs
+/// before it copies them, as the open did before ADR-0072, so the damage is reported rather than dropped with the
+/// rebuilt `IdMap`. Every merge of it fails as that corruption, wherever it is in the plan and whatever is deleted;
+/// the input keeps failing after it.
+#[test]
+fn an_input_with_a_damaged_id_map_fails_the_merge_as_corruption() {
+    let s = schema();
+    let registry = registry();
+    let (first, second) = two_inputs();
+    // The harness: the sound inputs merge.
+    let sound = open(&s, second.clone());
+    let both = [
+        MergeSource {
+            segment: &first,
+            tombstones: None,
+        },
+        MergeSource {
+            segment: &sound,
+            tombstones: None,
+        },
+    ];
+    assert_eq!(
+        merge(&s, &registry, &both).unwrap().unwrap().doc_count(),
+        20
+    );
+
+    let bad = open(&s, fst_damaged(&second, SectionKind::IdMap, u32::MAX));
+    let odd = bad
+        .tombstones((1..bad.doc_count()).step_by(2).collect())
+        .unwrap();
+    for tombstones in [None, Some(&odd)] {
+        let damaged = MergeSource {
+            segment: &bad,
+            tombstones,
+        };
+        let sound = MergeSource {
+            segment: &first,
+            tombstones: None,
+        };
+        for sources in [[sound, damaged], [damaged, sound]] {
+            let what = format!("deleted {}", tombstones.is_some());
+            match merge(&s, &registry, &sources) {
+                Err(MergeError::Read {
+                    segment: 101,
+                    source:
+                        source @ ReadError::Section {
+                            kind: SectionKind::IdMap,
+                            reason: SegmentCorruption::Fst,
+                            ..
+                        },
+                }) => assert!(source.is_corruption(), "{what}: {source}"),
+                Err(other) => panic!("{what}: expected the IdMap's corruption, got {other:?}"),
+                Ok(merged) => panic!(
+                    "{what}: merged {:?} documents",
+                    merged.map(|m| m.doc_count())
+                ),
+            }
+        }
+    }
+    for id in ["b3", "a0", "absent"] {
+        let err = bad.docid_of(id).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                ReadError::Section {
+                    kind: SectionKind::IdMap,
+                    reason: SegmentCorruption::Fst,
+                    ..
+                }
+            ),
+            "{id}: {err:?}"
+        );
+    }
 }

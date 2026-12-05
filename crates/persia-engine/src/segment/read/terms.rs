@@ -112,7 +112,8 @@ impl InfoReader<'_> {
                 reason: SegmentCorruption::Fst,
             });
         }
-        // ordinal < count, and count · 56 is the stream length (checked at open).
+        // ordinal < count, and count · 56 is the stream length (checked with the FST, before this index exists:
+        // `Segment::terms` checks the `TermDict` at its first use, ADR-0072).
         let at = ordinal.saturating_mul(TERM_INFO_LEN);
         let last = ordinal.saturating_add(1) == self.count;
         let end = at.saturating_add(TERM_INFO_LEN.saturating_mul(if last { 1 } else { 2 }));

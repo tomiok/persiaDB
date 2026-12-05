@@ -49,7 +49,7 @@ SPEC.md says *what* the system does; ADRs say *why* it is that way and what was 
 | [0024](./0024-manifest-encoding-and-commit-diffs.md) | Manifest encoding and commits as diffs | proposed |
 | [0025](./0025-unicode-version-bumps-of-builtin-analyzers.md) | Unicode version bumps give changed built-in analyzers new versions; superseded ones keep working | proposed |
 | [0026](./0026-counting-allocator-in-tests.md) | A counting global allocator in allocation tests | proposed |
-| [0027](./0027-segment-footer-and-sections.md) | Segment footer, section kinds and section encodings | proposed (amended 2026-12-01: `IdList` and `BlobRefs` blocks uncompressed, ROADMAP 15.2.26) |
+| [0027](./0027-segment-footer-and-sections.md) | Segment footer, section kinds and section encodings | proposed (amended 2026-12-01: `IdList` and `BlobRefs` blocks uncompressed, ROADMAP 15.2.26; 2026-12-05: FSTs checked at first use, ROADMAP 15.2.13, ADR-0072) |
 | [0028](./0028-wal-chunks-and-replay.md) | WAL chunks, durability levels and replay | proposed |
 | [0029](./0029-local-flush-commit-and-snapshots.md) | Local flush, commit and snapshot publication | proposed |
 | [0030](./0030-tombstone-sidecars.md) | Tombstone sidecars, and upserts and deletes through the commit | proposed |
@@ -94,3 +94,4 @@ SPEC.md says *what* the system does; ADRs say *why* it is that way and what was 
 | [0069](./0069-mark-only-open.md) | A mark-only open (`MarkOnlyDatabase`): the compaction-only open's recovery, offering GC's mark and the pack's writer proof; what `persia gc` opens, so it collects a database whose schema names a registered analyzer | proposed (amended 2026-11-27: a WAL record of a skipped collection refuses the open before its replay, ROADMAP 10.4.8) |
 | [0070](./0070-block-cache-default-size.md) | The block cache default, measured on the 200k and 500k tiers: half the container's length at the open, at least 64 MiB (every projection cached, memory in proportion to the index the cost); a set size taken as it is | proposed (amended 2026-11-30: a fixed 64 MiB became the rule after the 500k grid, ROADMAP 15.2.25) |
 | [0071](./0071-skip-entries-carry-bounding-pairs.md) | Skip entries carry the block's bounding pairs (up to four `(tf, norm)` pairs covering every document, the frontier merged by a max-min DP), behind `incompat_flags` bit 0 `skip_pairs`; old 40-byte entries still read | proposed |
+| [0072](./0072-fst-checks-at-first-use.md) | A database's open leaves each FST's structure and values to its first use (a term lookup, an id lookup, `verify`); segments published after the open, and a merge's inputs, are checked at once; the open keeps every CRC and the structural checks of the footer, sections and tables | proposed |

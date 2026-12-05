@@ -251,8 +251,11 @@ fn bench_read(c: &mut Criterion) {
 const LARGE_TERMS: u64 = 200_000;
 
 /// `Segment::open` of a segment whose cost is its two FSTs: one `keyword` field with a distinct value per document, so a
-/// `TermDict` of 200 000 terms and an `IdMap` of as many ids (every segment has one, SPEC §5.3.6). Open
-/// checks each node by node before using it (`fst_check`, SPEC §5.3 "Framing"), then walks it once for its values.
+/// `TermDict` of 200 000 terms and an `IdMap` of as many ids (every segment has one, SPEC §5.3.6). A reader checks
+/// each FST node by node before using it (`fst_check`, SPEC §5.3 "Framing"), then walks it once for its values: since
+/// ROADMAP 15.2.13 (ADR-0072) at its first use, not at the open. `large_dict` is the open alone (the CRCs, footer and
+/// tables; before 15.2.13 it included both walks, so its recorded series breaks there); `large_dict_first_use` is the
+/// open, then one term lookup and one id lookup, which check both FSTs: the old `large_dict`'s work.
 fn bench_open_large_dict(c: &mut Criterion) {
     let schema = SchemaBuilder::new("dict")
         .field("sku", FieldKind::Keyword(KeywordOptions::default()))
@@ -276,6 +279,14 @@ fn bench_open_large_dict(c: &mut Criterion) {
     group.throughput(Throughput::Elements(LARGE_TERMS));
     group.bench_function("large_dict", |b| {
         b.iter(|| black_box(Segment::open(source.clone(), &schema).unwrap()));
+    });
+    group.bench_function("large_dict_first_use", |b| {
+        b.iter(|| {
+            let seg = Segment::open(source.clone(), &schema).unwrap();
+            black_box(seg.terms(sku).unwrap().get(b"absent").unwrap());
+            black_box(seg.docid_of("d7").unwrap());
+            seg
+        });
     });
     group.finish();
 }

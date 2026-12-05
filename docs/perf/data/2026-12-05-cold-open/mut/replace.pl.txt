@@ -1,0 +1,9 @@
+# Literal (non-regex) replacement: replace.pl <file> <old-file> <new-file>; fails unless <old> occurs exactly once.
+my ($file, $oldf, $newf) = @ARGV;
+local $/; open my $fh, '<', $file or die; my $s = <$fh>; close $fh;
+open my $o, '<', $oldf or die; my $old = <$o>; close $o;
+open my $n, '<', $newf or die; my $new = <$n>; close $n;
+my $i = index($s, $old); die "old text not found\n" if $i < 0;
+die "old text found twice\n" if index($s, $old, $i + 1) >= 0;
+substr($s, $i, length $old) = $new;
+open my $w, '>', $file or die; print $w $s; close $w;

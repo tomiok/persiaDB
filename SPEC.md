@@ -808,7 +808,12 @@ it: header version 3; nodes laid out back to back from the end of the 16-byte he
 the one before the footer; packed sizes of at most 8 bytes; every transition pointing to the last byte of a node below
 its own, or to the empty node (so no cycles); transitions in strictly increasing byte order, with an index (when
 present) that agrees with them; output sums that fit a `u64` along every path; and a key count equal to the keys the
-nodes hold. Anything else is corruption, as is a path longer than the longest key of §5.3.1 and §5.3.6. Any other `section_kind` is corruption (a new kind needs an `incompat_flags` bit), and so is a kind under a
+nodes hold. Anything else is corruption, as is a path longer than the longest key of §5.3.1 and §5.3.6. A reader
+checks a raw section's CRC when it opens the segment, and an FST's structure and values (§5.3.1, §5.3.6) at the
+FST's first use, once (ROADMAP 15.2.13, ADR-0072): a segment whose FST is damaged behind a valid CRC opens, every
+read that uses that FST is corruption, and `Segment::verify` checks every FST (a database's open leaves them to their
+first use; what it publishes after the open is checked when it does, §8.6). Any other `section_kind` is corruption (a
+new kind needs an `incompat_flags` bit), and so is a kind under a
 field of the wrong type, two sections with the same `(section_kind, field_id)`, or a `field_id` at or above
 `schema_field_count` (other than `0xFFFF_FFFF` for the segment-level kinds 9–12, which use nothing else).
 
@@ -969,7 +974,8 @@ every input must be read with that schema. A merge refuses an input with unknown
 live in two inputs (a commit leaves at most one, §8.3). A merge reads its inputs as any reader does, without
 `verify`: damage only `verify` finds is copied (and found by verifying the merged segment, which happens before a
 commit adds it, ROADMAP 6.5.3), except an `IdList`, `IdMap` or `BlobRefs` that disagrees with the rows, which the
-rows override (ADR-0031, ROADMAP 6.5.2).
+rows override (ADR-0031, ROADMAP 6.5.2). It first checks every FST of its inputs (§5.3), the `IdMap` it does not
+read included, so an FST that breaks §5.3 fails the merge as corruption (ROADMAP 15.2.13, ADR-0072).
 
 ---
 
@@ -1924,7 +1930,9 @@ positive. The weight is not given a floor: any finite `w_f` in `(0, 1000]` is le
   nothing is interrupted: a step of a reader (one block decoded, one term of an automaton's walk over the
   dictionary), set operations on bitmaps, one chunk of the memtable's copies for a view (a fixed number of items under one read lock, 1024 today, a tuning
   value: its terms, column keys, deletions, a `bool` column's trues, which documents have a value, a field's keys or
-  keyword values, and norms; ROADMAP 7.6.5, 7.6.6), and reading the page's documents run to their end first. Those
+  keyword values, and norms; ROADMAP 7.6.5, 7.6.6), reading the page's documents, and the check of an FST at its
+  first use (§5.3, ADR-0072: one walk of a segment's `TermDict` or `IdMap`, the first time a search reads it after the
+  database's open) run to their end first. Those
   copies step between their chunks, never under the lock: one step per term tried and one additional step per matched term after its `df` is counted, column key, kill version, length,
   keyword posting and keyword value, so an expansion that matches nothing in a large memtable or a filter, sort or
   facet over one stops too; norms one step per chunk, since copying a norm costs less than a step. When another view
@@ -2938,7 +2946,12 @@ The open sequence (ROADMAP 6.6.1, ADR-0033), the same for a writer and a read-on
 2. The committed manifest (none for `seq` 0): its frame, decoded and checked against the slot and the local layout
    (§8.7.1).
 3. Each collection's segments and tombstone sidecars, opened through the container and checked against their
-   manifest entries (§8.3, §8.7.1), and an empty memtable per collection.
+   manifest entries (§8.3, §8.7.1), and an empty memtable per collection. Opening a segment checks its frame (§4.4),
+   its footer, section table, block tables, raw section CRCs and record arrays (§5.1–§5.3); an FST's structure and
+   values are checked at its first use, not here (§5.3, ROADMAP 15.2.13, ADR-0072), and a block's CRC when it is
+   decoded (§5.2). A segment the database publishes or takes in after the open (a flush's, a merge's, the new
+   segments of an incremental refresh; a full reload is an open) has its FSTs checked when it does, and a merge
+   checks every FST of its inputs.
 4. The `WalChunk` frames from `wal_start` on (those after `log_end` included), in log order, each record applied to
    its collection's memtable (§8.2.1). A read-only open stops at a Manifest frame after the loaded `log_end` whose
    `seq` is greater than the loaded manifest's only when a fresh read of the superblock names that frame as the
@@ -3856,7 +3869,8 @@ Remote readers can open the replica read-only (eventually consistent, lag expose
 ### 10.6 Read path and cache
 Remote reads go through a **block cache** (RAM + local NVMe, LRU/ARC, keyed by `(object, block)`), with:
 range-request coalescing, readahead for sequential sections, request hedging (optional), and singleflight to
-dedup concurrent identical fetches. Segment footers and FSTs are pinned on open.
+dedup concurrent identical fetches. Segment footers and FSTs are pinned on open (held, not
+checked: an FST's structure and values are checked at its first use, §5.3, ADR-0072).
 Above it, an open segment reads its block-framed sections (SPEC §5.2) through a cache of **decoded** blocks keyed by
 `(open segment, section, block)`, LRU and bounded in bytes, which any number of segments may share (each opening of a
 segment has its own entries, dropped with it): once a block is in it, term lookups, posting lists, norms, columns and

@@ -22,7 +22,7 @@ use roaring::RoaringBitmap;
 use super::obsolete::{Obsolete, ObsoleteObject};
 use super::{
     CollectionChange, CollectionDiff, Database, DatabaseError, LiveSegment, Location, ManifestDiff,
-    SegmentEntry, SegmentId, new_segment_id, open_source, snapshot_of,
+    SegmentEntry, SegmentId, new_segment_id, open_checked, snapshot_of,
 };
 use crate::manifest::Tombstones;
 use crate::merge::scheduler::{Finished, MergeJob, Merged, Workers};
@@ -549,7 +549,7 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
                     .and_then(|e| e.segment(job.segment_id))
                     .ok_or(internal("a committed segment is not in its manifest"))?;
                 let source = ByteSource::new(bytes);
-                let segment = open_source(source, &job.collection, entry, &c.schema, &job.cache)?;
+                let segment = open_checked(source, &job.collection, entry, &c.schema, &job.cache)?;
                 let tombstones = if deleted.is_empty() {
                     None
                 } else {

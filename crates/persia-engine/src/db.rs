@@ -1542,7 +1542,7 @@ impl<F: ContainerFile + Sync> Database<F> {
                 })?;
             let source = ByteSource::new(flushed.bytes.into());
             let cache = &self.block_cache;
-            let segment = open_source(source, &p.collection, entry, &c.schema, cache)?;
+            let segment = open_checked(source, &p.collection, entry, &c.schema, cache)?;
             c.segments.push(LiveSegment::new(segment, None));
         }
         c.memtable = p.memtable;
@@ -1804,6 +1804,36 @@ fn new_segment_id(
 
 /// Opens the bytes of the segment `entry` describes, reading its blocks through `cache` (the database's, SPEC §10.6),
 /// and checks its footer against the entry.
+/// [`open_source`] for a segment this handle publishes (a flush's, a merge's) or a refresh takes in after its open: its
+/// FSTs are checked now, so the first query after a publish does not pay for the walk (ADR-0072). Only the open
+/// sequence leaves them to their first use.
+fn open_checked(
+    source: ByteSource,
+    collection: &str,
+    entry: &SegmentEntry,
+    schema: &CollectionSchema,
+    cache: &Arc<BlockCache>,
+) -> Result<Arc<Segment>, DatabaseError> {
+    let segment = open_source(source, collection, entry, schema, cache)?;
+    check_now(&segment, collection, entry)?;
+    Ok(segment)
+}
+
+/// Checks every FST of `segment`, the segment of `entry` in `collection`, now ([`Segment::check_fsts`]).
+fn check_now(
+    segment: &Segment,
+    collection: &str,
+    entry: &SegmentEntry,
+) -> Result<(), DatabaseError> {
+    segment
+        .check_fsts()
+        .map_err(|source| DatabaseError::OpenSegment {
+            collection: collection.to_owned(),
+            id: entry.id,
+            source,
+        })
+}
+
 fn open_source(
     source: ByteSource,
     collection: &str,

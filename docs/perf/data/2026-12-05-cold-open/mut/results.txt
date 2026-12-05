@@ -1,0 +1,28 @@
+== m1
+    fst_damage::damaged_fst_bytes_never_panic
+    fst_damage::structural_damage_is_an_fst_corruption
+    sections::a_term_longer_than_max_term_len_in_the_middle_of_a_term_dict
+    sections::raw_section_rules
+    sections::term_info_rules
+test result: FAILED. 102 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.58s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.06s
+== m2
+    a_damaged_fst_opens_and_is_corrupt_at_the_first_query_that_reads_it
+    a_flush_in_the_middle_of_a_chunk_keeps_wal_start_at_it
+    every_cut_after_log_end_opens_alike
+    flushes_during_replay_match_the_model
+    read_only_replay_equals_read_write_replay
+test result: FAILED. 0 passed; 7 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.37s
+    verify_fails_on_an_id_live_in_two_segments
+    verify_fails_on_damage_that_open_misses
+== m3
+    fst_damage::structural_damage_is_an_fst_corruption
+    sections::raw_section_rules
+test result: FAILED. 105 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 40.52s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.69s
+== m4
+    a_refresh_checks_the_fsts_of_the_segments_it_takes_in
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+== m5
+    a_merge_of_an_input_with_a_damaged_id_map_fails_and_commits_nothing
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s

@@ -1,6 +1,6 @@
 # ADR-0027: Segment footer, section kinds and section encodings
 
-- Status: proposed (decision 12 added 2026-10-27, ROADMAP 5.4.5; decision 10 amended 2026-12-01, ROADMAP 15.2.26)
+- Status: proposed (decision 12 added 2026-10-27, ROADMAP 5.4.5; decision 10 amended 2026-12-01, ROADMAP 15.2.26; decision 12's walk moved to first use 2026-12-05, ROADMAP 15.2.13, ADR-0072)
 - Date: 2026-10-26
 - Related: SPEC §5.1, §5.2, §5.3 (§5.3.1–§5.3.6), §6.2.5, §15; ROADMAP 5.1, 5.2 (5.2.1–5.2.9)
 
@@ -113,3 +113,11 @@ segments get the new codec (SPEC §5.5's byte-identity with a flush still holds)
 between the uncompressed and compressed sizes of the ids and blob references on disk: 2.7 % on the comparison
 harness's 200k index. The golden databases written before (whose `BlobRefs` blocks are zstd, which their tests
 assert) are kept and opened by tests, and new ones pin the new bytes (SPEC §15).
+
+## Amendment (2026-12-05): FSTs are checked at their first use (ROADMAP 15.2.13, ADR-0072)
+
+Decision 12 assumed that a reader walks each FST when it opens the segment ("walking it at open costs keys × path
+length"). Since ADR-0072, the open checks the FST's raw CRC (decision 3), and the structure check, the key length
+bound and the value walk run at the FST's first use: a term lookup for a `TermDict`, an id lookup for the `IdMap`,
+and `Segment::verify` for all of them. The bound itself, and what it protects against, are unchanged. Only when the
+walk is paid changes.

@@ -1,0 +1,7 @@
+        let other = Section {
+            kind,
+            field,
+            range: self.id_map.as_ref().map_or(lazy.range.clone(), |m| m.range.clone()),
+            table: None,
+        };
+        let raw = section_slice(self.source.as_slice(), &other);

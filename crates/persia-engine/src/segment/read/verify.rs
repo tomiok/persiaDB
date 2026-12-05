@@ -34,6 +34,8 @@ impl Segment {
     /// because they span more than what a lookup reads:
     ///
     /// - the CRC of every block and raw section (an open segment's bytes may have changed since, e.g. when mapped);
+    /// - every FST's structure and values (SPEC §5.3, §5.3.1, §5.3.6), which an open leaves to their first use
+    ///   (ADR-0072);
     /// - per term: `df`, `ttf`, `max_tf` and `min_norm` equal to what its list holds, each `Skip` entry's bounds
     ///   equal to its block's, and the `skip_off` chain: each term's entries start where the previous term's end,
     ///   and the last ones end the section, which exists only when some term has `df ≥ 128`;
@@ -76,6 +78,10 @@ impl Segment {
     /// not one when memory runs out.
     pub fn verify(&self) -> Result<(), ReadError> {
         self.verify_checksums()?;
+        // Every FST, whether or not a lookup below would reach it (ADR-0072: an open leaves them to their first use). A
+        // check that already ran returns its kept result: the raw CRCs above were recomputed, and the bytes it walked are
+        // those.
+        self.check_fsts()?;
         let count = usize::try_from(self.footer.schema_field_count).unwrap_or(usize::MAX);
         let fields = self.schema.fields().get(..count).unwrap_or_default();
         let mut columns = Vec::new();
