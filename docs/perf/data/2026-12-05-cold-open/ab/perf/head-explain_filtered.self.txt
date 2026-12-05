@@ -1,0 +1,25 @@
+    11.85%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+     8.95%  [.] <persia_engine::search::check::Test<persia_engine::search::interrupt::Watched<persia_engine::view::SegmentKeys>>>::passes
+     7.86%  [.] <persia_engine::segment::read::postings::Postings>::advance
+     4.10%  [.] persia_format::postings::advance_to
+     4.00%  [.] <persia_engine::search::check::Checked<alloc::boxed::Box<dyn persia_engine::search::Matcher>, persia_engine::search::interrupt::Watched<persia_engine::view::SegmentKeys>> as persia_engine::search::Matcher>::next
+     3.41%  [.] <persia_engine::view::SegmentKeys as persia_engine::view::KeyReader>::key
+     3.23%  [.] __memmove_avx_unaligned_erms
+     2.48%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score
+     2.27%  [.] <persia_engine::search::check::Accept>::accepts
+     1.98%  [.] persia_format::for_codec::unpack_groups::<10>
+     1.57%  [.] <persia_engine::segment::read::columns::NumericKeys>::block
+     1.54%  [.] persia_engine::search::collect_where::<alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#3}, persia_engine::db::exec::ViewWatch>
+     1.21%  [.] <persia_engine::segment::arena::Arena>::intern
+     1.15%  [.] <persia_format::reader::Reader>::read_packed_block
+     1.03%  [.] persia_analysis::token::push_spans::<unicode_segmentation::word::UnicodeWordIndices>
+     1.00%  [.] _int_malloc
+     0.95%  [.] ZSTD_compressBlock_doubleFast
+     0.93%  [.] <persia_engine::segment::read::cache::State>::touch
+     0.90%  [.] <persia_engine::segment::read::postings::Postings>::load_freqs
+     0.82%  [.] <persia_analysis::lowercase::LowercaseFilter as persia_analysis::token::TokenFilter>::apply
+     0.81%  [.] _int_free
+     0.80%  [.] malloc
+     0.78%  [.] <persia_format::reader::Reader>::read_postings_block
+     0.78%  [.] __memcmp_avx2_movbe
+     0.77%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::next

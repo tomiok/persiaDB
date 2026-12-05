@@ -20,3 +20,11 @@ gov=performance paranoid=1 kptr=1
 2026-12-05T13:13:37-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.71 1.19 0.86 | Tctl: +82.8°C  Tccd1: +64.8°C   | after bench read_only t12-before
 2026-12-05T13:13:37-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.71 1.19 0.86 | Tctl: +82.6°C  Tccd1: +65.8°C   | before bench search_suite t12-before
 2026-12-05T13:14:36-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 4.16 1.94 1.14 | Tctl: +80.5°C  Tccd1: +65.2°C   | after bench search_suite t12-before
+2026-12-05T16:45:56-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 2.21 2.11 2.43 | Tctl: +82.9°C  Tccd1: +73.0°C   | before compare run 1 at head
+2026-12-05T16:56:22-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.71 1.50 1.88 | Tctl: +78.0°C  Tccd1: +67.0°C   | after compare run 1 at head
+2026-12-05T16:56:22-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.71 1.50 1.88 | Tctl: +78.0°C  Tccd1: +67.0°C   | before compare base run 1
+2026-12-05T17:05:02-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.74 1.44 1.65 | Tctl: +77.9°C  Tccd1: +67.2°C   | after compare base run 1
+2026-12-05T17:05:02-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.74 1.44 1.65 | Tctl: +77.9°C  Tccd1: +68.2°C   | before compare run 2 at head
+2026-12-05T17:13:55-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.27 1.27 1.45 | Tctl: +85.1°C  Tccd1: +69.2°C   | after compare run 2 at head
+2026-12-05T17:13:55-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.27 1.27 1.45 | Tctl: +85.0°C  Tccd1: +70.0°C   | before compare base run 2
+2026-12-05T17:23:12-03:00 | governor:  12 performance; | perf_event_paranoid 1 | kptr_restrict 1 | load 1.47 1.34 1.39 | Tctl: +79.0°C  Tccd1: +73.0°C   | after compare base run 2

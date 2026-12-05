@@ -1,0 +1,14 @@
+    Finished `bench` profile [optimized] target(s) in 0.09s
+     Running benches/segment.rs (/tmp/persia-wave8/t12/target-basebench/release/deps/segment-5751c1ac4118ff62)
+Gnuplot not found, using plotters backend
+Benchmarking segment_open/large_dict
+Benchmarking segment_open/large_dict: Warming up for 3.0000 s
+
+Warning: Unable to complete 100 samples in 5.0s. You may wish to increase target time to 9.2s, or reduce sample count to 50.
+Benchmarking segment_open/large_dict: Collecting 100 samples in estimated 9.1817 s (100 iterations)
+Benchmarking segment_open/large_dict: Analyzing
+segment_open/large_dict time:   [90.555 ms 90.841 ms 91.201 ms]
+                        thrpt:  [2.1930 Melem/s 2.2017 Melem/s 2.2086 Melem/s]
+Found 2 outliers among 100 measurements (2.00%)
+  2 (2.00%) high severe
+

@@ -1,0 +1,23 @@
+    Finished `bench` profile [optimized] target(s) in 0.11s
+     Running benches/segment.rs (target/release/deps/segment-5751c1ac4118ff62)
+Gnuplot not found, using plotters backend
+Benchmarking segment_open/large_dict
+Benchmarking segment_open/large_dict: Warming up for 3.0000 s
+Benchmarking segment_open/large_dict: Collecting 100 samples in estimated 5.9443 s (10k iterations)
+Benchmarking segment_open/large_dict: Analyzing
+segment_open/large_dict time:   [626.80 µs 634.28 µs 641.10 µs]
+Found 14 outliers among 100 measurements (14.00%)
+  5 (5.00%) low severe
+  9 (9.00%) high mild
+Benchmarking segment_open/large_dict_first_use
+Benchmarking segment_open/large_dict_first_use: Warming up for 3.0000 s
+
+Warning: Unable to complete 100 samples in 5.0s. You may wish to increase target time to 9.0s, or reduce sample count to 50.
+Benchmarking segment_open/large_dict_first_use: Collecting 100 samples in estimated 9.0110 s (100 iterations)
+Benchmarking segment_open/large_dict_first_use: Analyzing
+segment_open/large_dict_first_use
+                        time:   [89.973 ms 90.123 ms 90.282 ms]
+                        thrpt:  [2.2153 Melem/s 2.2192 Melem/s 2.2229 Melem/s]
+Found 3 outliers among 100 measurements (3.00%)
+  3 (3.00%) high mild
+

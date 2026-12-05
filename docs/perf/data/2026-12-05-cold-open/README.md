@@ -31,3 +31,18 @@ Rust sources are stored as `.rs.txt`, so no repository tool treats them as code.
 Two slips in the session, kept visible:
 - The fixture was sized by trial: 229 MB, then 111 MB, then 76.7 MB, the size kept.
 - The fifth cold `dd` read (286.3 ms) is an outlier left in `t1.jsonl`. The finding gives the median of the five.
+
+## 15.2.13 (the finding's §9)
+
+| file | backs | content |
+|---|---|---|
+| `runs/t2.jsonl` | §9.1 | run `t2`: the base, after and after-instr binaries, cold and warm, read-write and read-only, with the first query |
+| `runs/step-medians-t2.txt` | §9.1, §9.2 | every span's median of the after-instr binary (`9087ed3` + `scripts/instr-after.diff`), the first-use check included ("Q1") |
+| `binaries-cold-open-after.sha256` | §9.1 | the after (`5785790`) and after-instr (`9087ed3`) drivers |
+| `bench/*-t13-after.log`, `bench/segment_open-t13-base.log` | §9.3 | criterion, baselines `t13-after` (head) and `t13-base` (the base's `segment_open`, its own worktree and target dir) |
+| `ab/tables.txt`, `ab/*.log`, `ab/binaries*.sha256` | §9.4 | the `search_suite` A/B (`ab1`, `ab2`) and the aligned A/B, medians per run |
+| `ab/perf/*.self.txt`, `ab/nm-hot.txt` | §9.4 | the records of `or` and `explain_filtered` on both aligned binaries, and the hot functions' addresses |
+| `compare/` | compare write-up | the four runs' reports, ids, SHA-256, binaries, `git status` before and after, the driver's output |
+| `mut/` | §9.5 | the eight mutants and what each failed |
+| `fuzz-segment.log`, `fuzz-database_open.log` | §9.5 | 180 s of each target on `9087ed3` |
+| `pruning-base.log` | ROADMAP 15.2.46 | the unseeded `pruning.rs` proptest case failing on the base `548f132` too |

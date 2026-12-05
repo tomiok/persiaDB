@@ -1,0 +1,196 @@
+== after-instr (9087ed3) rw cold: median per step over t2.jsonl (ms, calls, step)
+0.004	1	F1 stat+new_block_cache
+0.003	1	F2w.a check_parents
+0.002	1	F2w.b exists
+0.081	1	F2w.c database_options
+0.012	1	C1 canonicalize+lock_beside
+0.009	1	C2 vfs.open+take_lock+same_file
+41.387	15	X read_at alloc+zero
+127.373	15	X read_at pread
+0.392	1	C3a prefix stat+read_at 12 KiB
+0.023	1	C3b header+slots+bounds
+0.303	1	C3c check_manifest
+0.004	1	C3d committed_frames
+0.251	1	C3e.1 sync_data (fdatasync)
+0.252	1	C3e recover_tail (incl. sync)
+0.971	1	C3 Container::recover
+0.998	1	E1 Container::open (rw)
+0.011	1	R0 with_builtins+cache
+14.043	7	X Frame::decode crc32c
+0.004	1	L1a manifest read_frame_source
+0.104	1	L1b Manifest::decode+check_slot
+0.110	1	L1 read_manifest
+0.018	1	L2 schema clone+check_analyzers+memtable
+0.011	1	L3 ContainerObjects::new
+182.667	6	S1 objects.get_range (frame read+CRC)
+0.060	6	S2a footer::parse
+0.034	6	S2b Segment struct (schema clone)
+0.007	6	S2c check_presence
+0.042	6	S2d validate_tables (block table CRCs)
+0.594	18	S2e2 raw CRC
+0.383	12	S2e1 check_records (1 block CRC+decode)
+0.987	6	S2e check_sections
+1.150	6	S2 open_source (Segment::open_with_cache + id checks)
+183.812	6	L4 open_segment (all)
+0.004	1	L5 Collection::new
+183.961	1	R1 load
+0.002	1	R2 WalWriter::resume
+0.006	1	R3 assemble
+0.000	1	R4b replay
+0.000	1	R4c retire_uncommitted_manifest
+0.001	1	R4 refuse_pending_skipped+replay+retire+rest
+183.982	1	E2 recover
+184.992	1	D1 engine Database::open
+0.072	1	D2 pack_beside+with_pack (PackStore::open_writer)
+185.075	1	F2w.d BlobDatabase::open
+0.000	1	F2w.e read_write
+185.154	1	F2 open_read_write|open_read_only
+0.000	1	F3 quarantined_by+Inner
+0.094	1	F4 Thread::start
+185.253	1	F0 open_at total
+52.198	6	Q1 first-use check TermDict
+== after-instr (9087ed3) rw warm: median per step over t2.jsonl (ms, calls, step)
+0.004	1	F1 stat+new_block_cache
+0.003	1	F2w.a check_parents
+0.002	1	F2w.b exists
+0.081	1	F2w.c database_options
+0.012	1	C1 canonicalize+lock_beside
+0.009	1	C2 vfs.open+take_lock+same_file
+40.248	15	X read_at alloc+zero
+13.074	15	X read_at pread
+0.012	1	C3a prefix stat+read_at 12 KiB
+0.018	1	C3b header+slots+bounds
+0.008	1	C3c check_manifest
+0.004	1	C3d committed_frames
+0.061	1	C3e.1 sync_data (fdatasync)
+0.061	1	C3e recover_tail (incl. sync)
+0.103	1	C3 Container::recover
+0.129	1	E1 Container::open (rw)
+0.007	1	R0 with_builtins+cache
+14.050	7	X Frame::decode crc32c
+0.005	1	L1a manifest read_frame_source
+0.107	1	L1b Manifest::decode+check_slot
+0.117	1	L1 read_manifest
+0.013	1	L2 schema clone+check_analyzers+memtable
+0.015	1	L3 ContainerObjects::new
+67.357	6	S1 objects.get_range (frame read+CRC)
+0.053	6	S2a footer::parse
+0.025	6	S2b Segment struct (schema clone)
+0.006	6	S2c check_presence
+0.039	6	S2d validate_tables (block table CRCs)
+0.609	18	S2e2 raw CRC
+0.376	12	S2e1 check_records (1 block CRC+decode)
+0.985	6	S2e check_sections
+1.125	6	S2 open_source (Segment::open_with_cache + id checks)
+68.488	6	L4 open_segment (all)
+0.004	1	L5 Collection::new
+68.649	1	R1 load
+0.002	1	R2 WalWriter::resume
+0.013	1	R3 assemble
+0.000	1	R4b replay
+0.000	1	R4c retire_uncommitted_manifest
+0.001	1	R4 refuse_pending_skipped+replay+retire+rest
+68.677	1	E2 recover
+68.813	1	D1 engine Database::open
+0.072	1	D2 pack_beside+with_pack (PackStore::open_writer)
+68.888	1	F2w.d BlobDatabase::open
+0.000	1	F2w.e read_write
+68.971	1	F2 open_read_write|open_read_only
+0.000	1	F3 quarantined_by+Inner
+0.093	1	F4 Thread::start
+69.069	1	F0 open_at total
+51.525	6	Q1 first-use check TermDict
+== after-instr (9087ed3) ro cold: median per step over t2.jsonl (ms, calls, step)
+0.004	1	F1 stat+new_block_cache
+0.005	1	F2r.a check_parents+exists
+0.021	3	C1 canonicalize+lock_beside
+0.010	3	C2 vfs.open+take_lock+same_file
+0.012	3	X read_at alloc+zero
+0.384	3	X read_at pread
+0.401	3	C3a prefix stat+read_at 12 KiB
+0.041	3	C3b header+slots+bounds
+0.304	3	C3c check_manifest
+0.011	3	C3d committed_frames
+0.001	3	C3e recover_tail (incl. sync)
+0.754	3	C3 Container::recover
+0.852	1	DR1 ReaderLease::take_beside
+0.024	1	ER1 Container::open (ro)
+0.013	1	ER2a map_reads
+0.006	1	ER2b registry with_builtins
+221.934	7	X Frame::decode crc32c
+0.005	1	L1a manifest read_frame_source
+0.109	1	L1b Manifest::decode+check_slot
+0.114	1	L1 read_manifest
+0.013	1	L2 schema clone+check_analyzers+memtable
+0.011	1	L3 ContainerObjects::new
+221.986	6	S1 objects.get_range (frame read+CRC)
+0.055	6	S2a footer::parse
+0.016	6	S2b Segment struct (schema clone)
+0.006	6	S2c check_presence
+0.041	6	S2d validate_tables (block table CRCs)
+0.597	18	S2e2 raw CRC
+0.379	12	S2e1 check_records (1 block CRC+decode)
+0.988	6	S2e check_sections
+1.118	6	S2 open_source (Segment::open_with_cache + id checks)
+223.116	6	L4 open_segment (all)
+0.002	1	L5 Collection::new
+223.260	1	ER2c.1 load
+0.000	1	ER2c.2 wal_chunks+replay
+0.003	1	ER2c.3 snapshot_of+state
+223.266	1	ER2c opened
+223.286	1	ER2 open_as
+223.315	1	DR2 engine ReadOnlyDatabase::open_with_options
+0.040	1	DR3 pack_beside+leased (pack open, lease set_open)
+224.285	1	F2r.b ReadOnlyBlobDatabase::open_with_options
+224.291	1	F2 open_read_write|open_read_only
+0.000	1	F3 quarantined_by+Inner
+0.000	1	F4 Thread::start
+224.300	1	F0 open_at total
+52.118	6	Q1 first-use check TermDict
+== after-instr (9087ed3) ro warm: median per step over t2.jsonl (ms, calls, step)
+0.005	1	F1 stat+new_block_cache
+0.004	1	F2r.a check_parents+exists
+0.021	3	C1 canonicalize+lock_beside
+0.010	3	C2 vfs.open+take_lock+same_file
+0.012	3	X read_at alloc+zero
+0.009	3	X read_at pread
+0.026	3	C3a prefix stat+read_at 12 KiB
+0.036	3	C3b header+slots+bounds
+0.012	3	C3c check_manifest
+0.010	3	C3d committed_frames
+0.001	3	C3e recover_tail (incl. sync)
+0.089	3	C3 Container::recover
+0.181	1	DR1 ReaderLease::take_beside
+0.024	1	ER1 Container::open (ro)
+0.012	1	ER2a map_reads
+0.002	1	ER2b registry with_builtins
+18.141	7	X Frame::decode crc32c
+0.005	1	L1a manifest read_frame_source
+0.105	1	L1b Manifest::decode+check_slot
+0.111	1	L1 read_manifest
+0.013	1	L2 schema clone+check_analyzers+memtable
+0.007	1	L3 ContainerObjects::new
+18.159	6	S1 objects.get_range (frame read+CRC)
+0.041	6	S2a footer::parse
+0.013	6	S2b Segment struct (schema clone)
+0.005	6	S2c check_presence
+0.037	6	S2d validate_tables (block table CRCs)
+0.613	18	S2e2 raw CRC
+0.379	12	S2e1 check_records (1 block CRC+decode)
+1.008	6	S2e check_sections
+1.123	6	S2 open_source (Segment::open_with_cache + id checks)
+19.311	6	L4 open_segment (all)
+0.002	1	L5 Collection::new
+19.448	1	ER2c.1 load
+0.000	1	ER2c.2 wal_chunks+replay
+0.003	1	ER2c.3 snapshot_of+state
+19.454	1	ER2c opened
+19.473	1	ER2 open_as
+19.503	1	DR2 engine ReadOnlyDatabase::open_with_options
+0.038	1	DR3 pack_beside+leased (pack open, lease set_open)
+19.815	1	F2r.b ReadOnlyBlobDatabase::open_with_options
+19.820	1	F2 open_read_write|open_read_only
+0.000	1	F3 quarantined_by+Inner
+0.000	1	F4 Thread::start
+19.826	1	F0 open_at total
+52.581	6	Q1 first-use check TermDict

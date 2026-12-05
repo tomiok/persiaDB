@@ -1,0 +1,12 @@
+base 000000000032c5e0 mod64=32 persia_engine::search::collect_where::<alloc::boxed::Box<dyn persia_engine::search::Matche
+base 000000000032d3b0 mod64=48 persia_engine::search::collect_where::<alloc::boxed::Box<dyn persia_engine::search::Matche
+base 000000000033bba0 mod64=32 persia_engine::search::collect_where::<alloc::boxed::Box<dyn persia_engine::search::Matche
+base 000000000033bd00 mod64=0 persia_engine::search::collect_where::<alloc::boxed::Box<dyn persia_engine::search::Matche
+base 000000000033be60 mod64=32 <persia_engine::search::collect_where<alloc::boxed::Box<dyn persia_engine::search::Matcher
+base 000000000033be68 mod64=40 <persia_engine::search::collect_where<alloc::boxed::Box<dyn persia_engine::search::Matcher
+head 00000000003817d0 mod64=16 persia_engine::search::collect_where::<alloc::boxed::Box<dyn persia_engine::search::Matche
+head 00000000003825a0 mod64=32 persia_engine::search::collect_where::<alloc::boxed::Box<dyn persia_engine::search::Matche
+head 0000000000390d70 mod64=48 persia_engine::search::collect_where::<alloc::boxed::Box<dyn persia_engine::search::Matche
+head 0000000000390ed0 mod64=16 persia_engine::search::collect_where::<alloc::boxed::Box<dyn persia_engine::search::Matche
+head 0000000000391030 mod64=48 <persia_engine::search::collect_where<alloc::boxed::Box<dyn persia_engine::search::Matcher
+head 0000000000391038 mod64=56 <persia_engine::search::collect_where<alloc::boxed::Box<dyn persia_engine::search::Matcher

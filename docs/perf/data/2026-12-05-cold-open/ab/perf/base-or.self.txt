@@ -1,0 +1,25 @@
+    15.45%  [.] <persia_engine::search::block_max_wand::BlockMaxWand<alloc::boxed::Box<dyn persia_engine::search::Matcher>> as persia_engine::search::Matcher>::advance
+    14.49%  [.] <persia_engine::search::block_max_wand::BlockMaxWand<alloc::boxed::Box<dyn persia_engine::search::Matcher>>>::catch_up
+     6.99%  [.] <persia_engine::segment::read::postings::Postings>::advance
+     5.65%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+     5.07%  [.] __memmove_avx_unaligned
+     4.99%  [.] persia_format::postings::advance_to
+     3.99%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score
+     2.50%  [.] __memmove_avx_unaligned_erms
+     1.95%  [.] persia_engine::search::collect_where::<alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#3}, persia_engine::db::exec::ViewWatch>
+     1.23%  [.] <persia_format::reader::Reader>::read_packed_block
+     1.12%  [.] <persia_engine::segment::arena::Arena>::intern
+     0.98%  [.] persia_analysis::token::push_spans::<unicode_segmentation::word::UnicodeWordIndices>
+     0.97%  [.] <persia_engine::segment::read::postings::Postings>::load_freqs
+     0.89%  [.] ZSTD_compressBlock_doubleFast
+     0.84%  [.] persia_engine::search::bounded_norm::<persia_engine::segment::read::columns::NormsCursor>
+     0.80%  [.] <persia_engine::search::top_k::TopK>::push
+     0.78%  [.] __memset_avx2_unaligned
+     0.77%  [.] <persia_format::reader::Reader>::read_postings_block
+     0.74%  [.] __memcmp_avx2_movbe
+     0.68%  [.] _int_free
+     0.68%  [.] _int_malloc
+     0.68%  [.] <persia_analysis::lowercase::LowercaseFilter as persia_analysis::token::TokenFilter>::apply
+     0.68%  [.] <persia_engine::segment::read::cache::State>::touch
+     0.67%  [.] <alloc::collections::binary_heap::BinaryHeap<persia_engine::search::top_k::Worst>>::sift_down_range
+     0.64%  [.] unicode_segmentation::word::ascii_word_ok

@@ -1,0 +1,22 @@
+    Finished `bench` profile [optimized] target(s) in 0.06s
+     Running benches/read_only.rs (target/release/deps/read_only-eac9ddef931a88de)
+Gnuplot not found, using plotters backend
+Benchmarking read_only/reopen
+Benchmarking read_only/reopen: Warming up for 3.0000 s
+Benchmarking read_only/reopen: Collecting 20 samples in estimated 6.1348 s (840 iterations)
+Benchmarking read_only/reopen: Analyzing
+read_only/reopen        time:   [7.2762 ms 7.3299 ms 7.3801 ms]
+Found 1 outliers among 20 measurements (5.00%)
+  1 (5.00%) high mild
+Benchmarking read_only/reopen_13_segments
+Benchmarking read_only/reopen_13_segments: Warming up for 3.0000 s
+open_fixture: 13 segments, 200000 documents, 76662432 bytes
+
+Warning: Unable to complete 20 samples in 5.0s. You may wish to increase target time to 6.3s, enable flat sampling, or reduce sample count to 10.
+Benchmarking read_only/reopen_13_segments: Collecting 20 samples in estimated 6.3009 s (210 iterations)
+Benchmarking read_only/reopen_13_segments: Analyzing
+read_only/reopen_13_segments
+                        time:   [29.895 ms 29.997 ms 30.089 ms]
+Found 1 outliers among 20 measurements (5.00%)
+  1 (5.00%) high mild
+
