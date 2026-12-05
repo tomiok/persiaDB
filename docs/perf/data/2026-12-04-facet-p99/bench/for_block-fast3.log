@@ -1,0 +1,171 @@
+    Finished `bench` profile [optimized] target(s) in 0.05s
+     Running benches/blocks.rs (target/release/deps/blocks-710d9c6b8745ad6c)
+Gnuplot not found, using plotters backend
+Benchmarking for_block/iter/4
+Benchmarking for_block/iter/4: Warming up for 3.0000 s
+Benchmarking for_block/iter/4: Collecting 100 samples in estimated 5.0056 s (1.6M iterations)
+Benchmarking for_block/iter/4: Analyzing
+for_block/iter/4        time:   [3.0728 µs 3.0826 µs 3.0939 µs]
+                        thrpt:  [330.98 Melem/s 332.18 Melem/s 333.25 Melem/s]
+Found 15 outliers among 100 measurements (15.00%)
+  5 (5.00%) high mild
+  10 (10.00%) high severe
+Benchmarking for_block/decode_into/4
+Benchmarking for_block/decode_into/4: Warming up for 3.0000 s
+Benchmarking for_block/decode_into/4: Collecting 100 samples in estimated 5.0008 s (12M iterations)
+Benchmarking for_block/decode_into/4: Analyzing
+for_block/decode_into/4 time:   [423.67 ns 424.35 ns 425.19 ns]
+                        thrpt:  [2.4084 Gelem/s 2.4131 Gelem/s 2.4170 Gelem/s]
+Found 2 outliers among 100 measurements (2.00%)
+  1 (1.00%) high mild
+  1 (1.00%) high severe
+Benchmarking for_block/get_random/4
+Benchmarking for_block/get_random/4: Warming up for 3.0000 s
+Benchmarking for_block/get_random/4: Collecting 100 samples in estimated 5.0055 s (1.1M iterations)
+Benchmarking for_block/get_random/4: Analyzing
+for_block/get_random/4  time:   [4.3862 µs 4.3908 µs 4.3959 µs]
+                        thrpt:  [232.95 Melem/s 233.22 Melem/s 233.46 Melem/s]
+Found 7 outliers among 100 measurements (7.00%)
+  3 (3.00%) high mild
+  4 (4.00%) high severe
+Benchmarking for_block/iter/7
+Benchmarking for_block/iter/7: Warming up for 3.0000 s
+Benchmarking for_block/iter/7: Collecting 100 samples in estimated 5.0079 s (1.7M iterations)
+Benchmarking for_block/iter/7: Analyzing
+for_block/iter/7        time:   [3.0018 µs 3.0098 µs 3.0229 µs]
+                        thrpt:  [338.74 Melem/s 340.23 Melem/s 341.13 Melem/s]
+Found 3 outliers among 100 measurements (3.00%)
+  2 (2.00%) high mild
+  1 (1.00%) high severe
+Benchmarking for_block/decode_into/7
+Benchmarking for_block/decode_into/7: Warming up for 3.0000 s
+Benchmarking for_block/decode_into/7: Collecting 100 samples in estimated 5.0018 s (11M iterations)
+Benchmarking for_block/decode_into/7: Analyzing
+for_block/decode_into/7 time:   [475.03 ns 476.46 ns 477.96 ns]
+                        thrpt:  [2.1424 Gelem/s 2.1492 Gelem/s 2.1556 Gelem/s]
+Found 2 outliers among 100 measurements (2.00%)
+  2 (2.00%) high mild
+Benchmarking for_block/get_random/7
+Benchmarking for_block/get_random/7: Warming up for 3.0000 s
+Benchmarking for_block/get_random/7: Collecting 100 samples in estimated 5.0003 s (1.2M iterations)
+Benchmarking for_block/get_random/7: Analyzing
+for_block/get_random/7  time:   [4.1717 µs 4.1764 µs 4.1825 µs]
+                        thrpt:  [244.83 Melem/s 245.19 Melem/s 245.46 Melem/s]
+Found 5 outliers among 100 measurements (5.00%)
+  3 (3.00%) high mild
+  2 (2.00%) high severe
+Benchmarking for_block/iter/10
+Benchmarking for_block/iter/10: Warming up for 3.0000 s
+Benchmarking for_block/iter/10: Collecting 100 samples in estimated 5.0010 s (1.7M iterations)
+Benchmarking for_block/iter/10: Analyzing
+for_block/iter/10       time:   [3.0121 µs 3.0151 µs 3.0187 µs]
+                        thrpt:  [339.22 Melem/s 339.63 Melem/s 339.96 Melem/s]
+Found 11 outliers among 100 measurements (11.00%)
+  7 (7.00%) high mild
+  4 (4.00%) high severe
+Benchmarking for_block/decode_into/10
+Benchmarking for_block/decode_into/10: Warming up for 3.0000 s
+Benchmarking for_block/decode_into/10: Collecting 100 samples in estimated 5.0006 s (10M iterations)
+Benchmarking for_block/decode_into/10: Analyzing
+for_block/decode_into/10
+                        time:   [491.07 ns 491.63 ns 492.33 ns]
+                        thrpt:  [2.0799 Gelem/s 2.0829 Gelem/s 2.0853 Gelem/s]
+Found 1 outliers among 100 measurements (1.00%)
+  1 (1.00%) high severe
+Benchmarking for_block/get_random/10
+Benchmarking for_block/get_random/10: Warming up for 3.0000 s
+Benchmarking for_block/get_random/10: Collecting 100 samples in estimated 5.0166 s (1.2M iterations)
+Benchmarking for_block/get_random/10: Analyzing
+for_block/get_random/10 time:   [4.1410 µs 4.1459 µs 4.1519 µs]
+                        thrpt:  [246.64 Melem/s 246.99 Melem/s 247.29 Melem/s]
+Found 8 outliers among 100 measurements (8.00%)
+  1 (1.00%) low mild
+  2 (2.00%) high mild
+  5 (5.00%) high severe
+Benchmarking for_block/iter/20
+Benchmarking for_block/iter/20: Warming up for 3.0000 s
+Benchmarking for_block/iter/20: Collecting 100 samples in estimated 5.0039 s (1.7M iterations)
+Benchmarking for_block/iter/20: Analyzing
+for_block/iter/20       time:   [3.0061 µs 3.0096 µs 3.0137 µs]
+                        thrpt:  [339.78 Melem/s 340.24 Melem/s 340.64 Melem/s]
+Found 9 outliers among 100 measurements (9.00%)
+  5 (5.00%) high mild
+  4 (4.00%) high severe
+Benchmarking for_block/decode_into/20
+Benchmarking for_block/decode_into/20: Warming up for 3.0000 s
+Benchmarking for_block/decode_into/20: Collecting 100 samples in estimated 5.0022 s (8.5M iterations)
+Benchmarking for_block/decode_into/20: Analyzing
+for_block/decode_into/20
+                        time:   [583.07 ns 583.74 ns 584.48 ns]
+                        thrpt:  [1.7520 Gelem/s 1.7542 Gelem/s 1.7562 Gelem/s]
+Found 6 outliers among 100 measurements (6.00%)
+  4 (4.00%) high mild
+  2 (2.00%) high severe
+Benchmarking for_block/get_random/20
+Benchmarking for_block/get_random/20: Warming up for 3.0000 s
+Benchmarking for_block/get_random/20: Collecting 100 samples in estimated 5.0067 s (1.2M iterations)
+Benchmarking for_block/get_random/20: Analyzing
+for_block/get_random/20 time:   [4.0152 µs 4.0244 µs 4.0358 µs]
+                        thrpt:  [253.73 Melem/s 254.45 Melem/s 255.03 Melem/s]
+Found 6 outliers among 100 measurements (6.00%)
+  5 (5.00%) high mild
+  1 (1.00%) high severe
+Benchmarking for_block/iter/63
+Benchmarking for_block/iter/63: Warming up for 3.0000 s
+Benchmarking for_block/iter/63: Collecting 100 samples in estimated 5.0065 s (1.7M iterations)
+Benchmarking for_block/iter/63: Analyzing
+for_block/iter/63       time:   [2.9884 µs 2.9946 µs 3.0022 µs]
+                        thrpt:  [341.09 Melem/s 341.95 Melem/s 342.66 Melem/s]
+Found 6 outliers among 100 measurements (6.00%)
+  1 (1.00%) high mild
+  5 (5.00%) high severe
+Benchmarking for_block/decode_into/63
+Benchmarking for_block/decode_into/63: Warming up for 3.0000 s
+Benchmarking for_block/decode_into/63: Collecting 100 samples in estimated 5.0036 s (5.5M iterations)
+Benchmarking for_block/decode_into/63: Analyzing
+for_block/decode_into/63
+                        time:   [903.72 ns 906.27 ns 910.23 ns]
+                        thrpt:  [1.1250 Gelem/s 1.1299 Gelem/s 1.1331 Gelem/s]
+Found 11 outliers among 100 measurements (11.00%)
+  4 (4.00%) high mild
+  7 (7.00%) high severe
+Benchmarking for_block/get_random/63
+Benchmarking for_block/get_random/63: Warming up for 3.0000 s
+Benchmarking for_block/get_random/63: Collecting 100 samples in estimated 5.0184 s (1.3M iterations)
+Benchmarking for_block/get_random/63: Analyzing
+for_block/get_random/63 time:   [3.9531 µs 3.9547 µs 3.9567 µs]
+                        thrpt:  [258.80 Melem/s 258.93 Melem/s 259.04 Melem/s]
+Found 4 outliers among 100 measurements (4.00%)
+  1 (1.00%) low mild
+  2 (2.00%) high mild
+  1 (1.00%) high severe
+Benchmarking for_block/iter/64
+Benchmarking for_block/iter/64: Warming up for 3.0000 s
+Benchmarking for_block/iter/64: Collecting 100 samples in estimated 5.0122 s (1.7M iterations)
+Benchmarking for_block/iter/64: Analyzing
+for_block/iter/64       time:   [2.9865 µs 2.9878 µs 2.9895 µs]
+                        thrpt:  [342.53 Melem/s 342.72 Melem/s 342.88 Melem/s]
+Found 16 outliers among 100 measurements (16.00%)
+  12 (12.00%) low mild
+  4 (4.00%) high mild
+Benchmarking for_block/decode_into/64
+Benchmarking for_block/decode_into/64: Warming up for 3.0000 s
+Benchmarking for_block/decode_into/64: Collecting 100 samples in estimated 5.0016 s (13M iterations)
+Benchmarking for_block/decode_into/64: Analyzing
+for_block/decode_into/64
+                        time:   [371.07 ns 371.58 ns 372.21 ns]
+                        thrpt:  [2.7511 Gelem/s 2.7558 Gelem/s 2.7596 Gelem/s]
+Found 11 outliers among 100 measurements (11.00%)
+  4 (4.00%) high mild
+  7 (7.00%) high severe
+Benchmarking for_block/get_random/64
+Benchmarking for_block/get_random/64: Warming up for 3.0000 s
+Benchmarking for_block/get_random/64: Collecting 100 samples in estimated 5.0010 s (1.3M iterations)
+Benchmarking for_block/get_random/64: Analyzing
+for_block/get_random/64 time:   [3.9534 µs 3.9545 µs 3.9559 µs]
+                        thrpt:  [258.86 Melem/s 258.94 Melem/s 259.02 Melem/s]
+Found 10 outliers among 100 measurements (10.00%)
+  2 (2.00%) low mild
+  5 (5.00%) high mild
+  3 (3.00%) high severe
+

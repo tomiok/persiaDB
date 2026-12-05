@@ -5058,3 +5058,79 @@ fn a_skip_entry_of_a_text_list_fails_only_the_reads_that_reach_it() {
     )];
     assert_eq!(check_runs("title", "alpha", &first, &[0]), 1);
 }
+
+/// ROADMAP 15.2.42: a facet's `KeywordOrds::count_ords` reads a dense run of a block's documents from the decoded
+/// blocks, checking each document there instead of in `ords`; it refuses, as corruption, each corruption of the
+/// starts and the ords that `ords` refuses for the documents that hold it (both blocks' runs are dense here: 1 023 and
+/// 76 documents), with the error `ords` gives for the first document that holds it, at once and in runs; one case
+/// breaks the last document of a dense run, so no later document's check can catch it instead.
+#[test]
+fn count_ords_refuses_what_ords_refuses_in_a_dense_run() {
+    type Edit = Box<dyn Fn(&mut Seg)>;
+    let (schema, bytes) = keyword_over_two_for_blocks();
+    let tag = id(&schema, "tag");
+    let t = tag.get();
+    let every: Vec<u32> = (0..1100).collect();
+    let to_500: Vec<u32> = (0..500).collect();
+    let edits: Vec<(&str, u32, &[u32], Edit)> = vec![
+        (
+            "a start below the one before, the last document of a dense run",
+            499,
+            &to_500,
+            Box::new(move |s: &mut Seg| {
+                edit_keyword(s, t, |c| c.starts[500] = c.starts[499] - 1);
+            }),
+        ),
+        (
+            "a start below the one before, in the second block",
+            1049,
+            &every,
+            Box::new(move |s: &mut Seg| {
+                edit_keyword(s, t, |c| c.starts[1050] = c.starts[1049] - 1);
+            }),
+        ),
+        (
+            "an ord at the dictionary count",
+            0,
+            &every,
+            Box::new(move |s: &mut Seg| edit_keyword(s, t, |c| c.ords[2] = 3)),
+        ),
+        (
+            "ords not increasing within a document",
+            0,
+            &every,
+            Box::new(move |s: &mut Seg| edit_keyword(s, t, |c| c.ords.swap(0, 1))),
+        ),
+        (
+            "an ord repeated within a document",
+            0,
+            &every,
+            Box::new(move |s: &mut Seg| edit_keyword(s, t, |c| c.ords[1] = c.ords[0])),
+        ),
+    ];
+    for (name, broken, docs, edit) in edits {
+        let mut s = Seg::parse(&bytes);
+        edit(&mut s);
+        let edited = s.to_bytes();
+        let seg = open(&schema, &edited).unwrap();
+        let col = seg.keyword_column(tag).unwrap();
+        // The first document that holds it fails, with the error `ords` gives for it.
+        let expected = col.ords(broken).unwrap_err();
+        assert!(expected.is_corruption(), "{name}: ords");
+        let err = col
+            .clone()
+            .into_ords()
+            .count_ords(docs, |_| {})
+            .unwrap_err();
+        assert_eq!(err.to_string(), expected.to_string(), "{name}");
+        let mut reader = col.clone().into_ords();
+        let in_runs = docs
+            .chunks(300)
+            .try_for_each(|run| reader.count_ords(run, |_| {}));
+        assert_eq!(
+            in_runs.unwrap_err().to_string(),
+            expected.to_string(),
+            "{name}: in runs"
+        );
+    }
+}

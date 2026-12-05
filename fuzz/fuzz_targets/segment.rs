@@ -550,6 +550,27 @@ fn read_all(seg: &Segment, schema: &CollectionSchema) {
                 let _ = cursor.ords(n - d).map(<[u64]>::len);
                 let _ = col.values(d).map(|v| v.len());
             }
+            // A facet's runs of documents (ROADMAP 15.2.42): every ord each document's read gives, in order, and an
+            // error where one of them fails; every document, then every third.
+            for step in [1, 3] {
+                let docs: Vec<u32> = (0..=n).step_by(step).collect();
+                let each: Result<Vec<u64>, _> = docs.iter().try_fold(Vec::new(), |mut all, &d| {
+                    all.extend(col.ords(d)?);
+                    Ok::<_, persia_engine::segment::ReadError>(all)
+                });
+                let mut counted = Vec::new();
+                let run = col
+                    .clone()
+                    .into_ords()
+                    .count_ords(&docs, |o| counted.push(o));
+                match each {
+                    Ok(each) => {
+                        assert!(run.is_ok(), "count_ords failed where ords did not: {run:?}");
+                        assert_eq!(counted, each, "count_ords disagrees with ords");
+                    }
+                    Err(_) => assert!(run.is_err(), "count_ords read what ords refused"),
+                }
+            }
             // The owning reader a sort or facet gets (ROADMAP 7.5.1, 7.5.3).
             let mut ords = col.into_ords();
             for d in 0..=n {

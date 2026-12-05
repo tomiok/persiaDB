@@ -1,0 +1,27 @@
+# base-r2: # Event count (approx.): 27192146017 latency [p50,p99,mean] [0.18,0.769,0.20165585000000014]
+    18.19%  [.] persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+     8.66%  [.] <persia_engine::segment::read::postings::Postings>::advance
+     6.56%  [.] <persia_engine::segment::read::columns::ForBuf>::read_one
+     6.26%  [.] <persia_format::for_codec::ForBlock>::unpack
+     6.26%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+     4.11%  [.] __memmove_avx_unaligned_erms
+     3.76%  [.] <persia_format::for_codec::ForBlock>::get
+     3.74%  [.] persia_format::postings::advance_to
+     2.95%  [.] <persia_engine::search::sort::Sort>::compare_local
+     2.52%  [.] <persia_engine::segment::read::columns::ForBuf>::hold
+     2.21%  [.] <persia_engine::segment::read::cache::State>::touch
+     1.99%  [.] <persia_engine::segment::read::columns::ForBuf>::get_slow
+     1.60%  [.] <persia_format::for_codec::ForHeader>::block
+     1.32%  [.] __memmove_avx_unaligned
+     1.23%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score
+     1.22%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::next
+     1.11%  [.] _int_malloc
+     0.93%  [.] __memset_avx2_unaligned_erms
+     0.84%  [.] <persia_format::for_codec::ForBlock>::decode_into
+     0.83%  [.] <persia_engine::segment::read::stream::Stream>::block
+     0.75%  [.] persia_engine::search::request::base64url::encode
+     0.68%  [.] malloc_consolidate
+     0.66%  [.] <persia_format::reader::Reader>::read_packed_block
+     0.65%  [.] malloc
+     0.62%  [.] _int_free
+     0.54%  [.] <persia_format::reader::Reader>::read_postings_block

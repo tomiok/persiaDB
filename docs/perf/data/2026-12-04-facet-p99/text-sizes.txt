@@ -1,0 +1,5 @@
+   text	   data	    bss	    dec	    hex	filename
+6192446	 125064	   1584	6319094	 606bf6	/tmp/persia-wave8/t42/bin/adapter-persia-base
+6217538	 124848	   1288	6343674	 60cbfa	/tmp/persia-wave8/t42/bin/adapter-persia-w1
+6327342	 124848	   2120	6454310	 627c26	/tmp/persia-wave8/t42/bin/adapter-persia-w3
+6329930	 125024	   3416	6458370	 628c02	/tmp/persia-wave8/t42/bin/adapter-persia-hf2

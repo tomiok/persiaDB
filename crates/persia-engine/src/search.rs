@@ -72,10 +72,10 @@ pub use explain::{
     Explanation, FieldExplanation, PairExplanation, PhraseExplanation, ProximityExplanation,
     RelaxedExplanation, WordExplanation,
 };
-pub(crate) use facet::FacetCounter;
 pub use facet::{
     DEFAULT_FACET_SIZE, FacetCounts, FacetRequest, FacetValue, MAX_FACET_SIZE, MAX_FACETS,
 };
+pub(crate) use facet::{FacetCounter, FacetWalk};
 pub(crate) use filter::Selections;
 pub(crate) use interrupt::{Interruptible, Interrupts, Steps};
 pub use plan::SearchPlan;

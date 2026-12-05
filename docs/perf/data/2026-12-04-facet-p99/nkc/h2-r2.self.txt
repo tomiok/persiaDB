@@ -1,0 +1,22 @@
+# h2-r2: # Event count (approx.): 31931073982
+    37.11%  [.] <criterion::bencher::Bencher>::iter::<(), segment::bench_columns::{closure#3}::{closure#0}>
+    12.49%  [.] <persia_engine::segment::read::columns::NumericColumn>::has_value
+     9.83%  [.] <persia_format::for_codec::ForBlock>::max_raw
+     3.37%  [.] <persia_format::for_codec::ForBlock>::unpack
+     2.96%  [.] <persia_format::for_codec::ForBlock>::decode_into
+     1.86%  [.] __memmove_avx_unaligned_erms
+     1.65%  [.] __memset_avx2_unaligned_erms
+     1.48%  [.] ZSTD_compressBlock_doubleFast
+     1.29%  [.] <persia_engine::segment::read::columns::ForBuf>::read_one
+     1.27%  [.] __memcmp_avx2_movbe
+     1.07%  [.] <persia_engine::segment::write::terms::Encoder>::list
+     1.03%  [.] <fst::raw::registry::Registry>::entry
+     0.94%  [.] <persia_engine::segment::write::terms::Encoder>::term_infos
+     0.79%  [.] <alloc::vec::Vec<alloc::string::String> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<alloc::string::String, core::iter::adapters::map::Map<core::ops::range::Range<i32>, segment::bench_record_reads::{closure#0}::{closure#0}>>>::from_iter
+     0.77%  [.] <persia_format::for_codec::ForBlock>::get
+     0.76%  [.] <persia_engine::segment::arena::Arena>::intern
+     0.74%  [.] <fst::raw::StreamWithState>::next_with::<(), <fst::raw::Stream as fst::stream::Streamer>::next::{closure#0}>
+     0.73%  [.] persia_analysis::token::push_spans::<unicode_segmentation::word::UnicodeWordIndices>
+     0.64%  [.] _int_malloc
+     0.57%  [.] <usize as core::fmt::Display>::fmt
+     0.53%  [.] <persia_analysis::lowercase::LowercaseFilter as persia_analysis::token::TokenFilter>::apply

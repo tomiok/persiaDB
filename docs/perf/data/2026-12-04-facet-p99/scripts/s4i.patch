@@ -1,0 +1,89 @@
+diff --git a/crates/persia-engine/src/search/facet.rs b/crates/persia-engine/src/search/facet.rs
+index 9b78a30..deaee3e 100644
+--- a/crates/persia-engine/src/search/facet.rs
++++ b/crates/persia-engine/src/search/facet.rs
+@@ -330,7 +330,9 @@ impl OrdCounts {
+ pub(crate) struct FacetWalk<'v, V: SearchView> {
+     view: &'v V,
+     facets: Vec<WalkedFacet<V::Keywords<'v>>>,
++    /// The run: [`CHUNK`] places, allocated once when there is a facet, its first `len` filled.
+     run: Vec<u32>,
++    len: usize,
+     /// The first error counting a run met: the walk cannot stop on it, so [`Self::finish`] returns it.
+     failed: Option<ReadError>,
+ }
+@@ -355,17 +357,27 @@ impl<'v, V: SearchView> FacetWalk<'v, V> {
+                     counts: OrdCounts::default(),
+                 })
+                 .collect(),
+-            run: Vec::new(),
++            run: if requests.is_empty() {
++                Vec::new()
++            } else {
++                vec![0; CHUNK]
++            },
++            len: 0,
+             failed: None,
+         }
+     }
+ 
+     /// Counts `docid`, a live match of the view above every one given before.
++    // A store into the run's places: no growth path in every match walk this is inlined into, a column sort's too
++    // even without a facet (ROADMAP 15.2.42: with one, `top_sorted` no longer inlined its key reads).
+     #[inline]
+     pub(crate) fn push(&mut self, docid: u32) {
+-        self.run.push(docid);
+-        if self.run.len() >= CHUNK {
+-            self.count_run();
++        if let Some(place) = self.run.get_mut(self.len) {
++            *place = docid;
++            self.len = self.len.saturating_add(1);
++            if self.len == CHUNK {
++                self.count_run();
++            }
+         }
+     }
+ 
+@@ -391,11 +403,18 @@ impl<'v, V: SearchView> FacetWalk<'v, V> {
+     }
+ 
+     /// Counts the run for every facet, then empties it; nothing more once counting failed.
++    // Out of line, as `push` is kept small: a run is counted once per 4 096 matches.
++    #[inline(never)]
+     fn count_run(&mut self) {
+-        if !self.run.is_empty() && self.failed.is_none() {
++        if self.len > 0 && self.failed.is_none() {
+             let Self {
+-                view, facets, run, ..
++                view,
++                facets,
++                run,
++                len,
++                ..
+             } = self;
++            let run = run.get(..*len).unwrap_or_default();
+             let counted = facets.iter_mut().try_for_each(|f| {
+                 let words = match &mut f.words {
+                     Some(words) => words,
+@@ -410,7 +429,7 @@ impl<'v, V: SearchView> FacetWalk<'v, V> {
+                 self.failed = Some(e);
+             }
+         }
+-        self.run.clear();
++        self.len = 0;
+     }
+ }
+ 
+diff --git a/crates/persia-engine/src/segment/read/columns.rs b/crates/persia-engine/src/segment/read/columns.rs
+index e76c8ed..7b2e696 100644
+--- a/crates/persia-engine/src/segment/read/columns.rs
++++ b/crates/persia-engine/src/segment/read/columns.rs
+@@ -586,7 +586,7 @@ fn key_bounds(header: ForHeader) -> (u64, u64) {
+ /// matching many documents, reads most of them, which the decode serves cheapest. So the first [`SAMPLE_READS`] values
+ /// of a block are read alone; past them, reads closer together than [`SPARSE_GAP`] positions on average are dense and
+ /// the block is decoded, and sparse ones go on alone, at most `1 023 / SPARSE_GAP + 2` (65) of a block.
+-const SAMPLE_READS: usize = 8;
++const SAMPLE_READS: usize = 4;
+ 
+ /// Positions per read, on average between the lowest and the highest place read, at and above which a reader's reads
+ /// of a block are sparse ([`SAMPLE_READS`]). Measured on the 200k tier's `sorted` and `facet` rows and the dense column

@@ -1,0 +1,27 @@
+diff --git a/crates/persia-engine/src/search/facet.rs b/crates/persia-engine/src/search/facet.rs
+index 9b78a30..08e1828 100644
+--- a/crates/persia-engine/src/search/facet.rs
++++ b/crates/persia-engine/src/search/facet.rs
+@@ -391,6 +391,9 @@ impl<'v, V: SearchView> FacetWalk<'v, V> {
+     }
+ 
+     /// Counts the run for every facet, then empties it; nothing more once counting failed.
++    // Out of line: `push` is inlined into every match walk, a column sort's too even without a facet, and a run is
++    // counted once per 4 096 matches (ROADMAP 15.2.42: inlined, it kept `top_sorted` from inlining its key reads).
++    #[inline(never)]
+     fn count_run(&mut self) {
+         if !self.run.is_empty() && self.failed.is_none() {
+             let Self {
+diff --git a/crates/persia-engine/src/segment/read/columns.rs b/crates/persia-engine/src/segment/read/columns.rs
+index e76c8ed..7b2e696 100644
+--- a/crates/persia-engine/src/segment/read/columns.rs
++++ b/crates/persia-engine/src/segment/read/columns.rs
+@@ -586,7 +586,7 @@ fn key_bounds(header: ForHeader) -> (u64, u64) {
+ /// matching many documents, reads most of them, which the decode serves cheapest. So the first [`SAMPLE_READS`] values
+ /// of a block are read alone; past them, reads closer together than [`SPARSE_GAP`] positions on average are dense and
+ /// the block is decoded, and sparse ones go on alone, at most `1 023 / SPARSE_GAP + 2` (65) of a block.
+-const SAMPLE_READS: usize = 8;
++const SAMPLE_READS: usize = 4;
+ 
+ /// Positions per read, on average between the lowest and the highest place read, at and above which a reader's reads
+ /// of a block are sparse ([`SAMPLE_READS`]). Measured on the 200k tier's `sorted` and `facet` rows and the dense column

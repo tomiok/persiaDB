@@ -1461,8 +1461,7 @@ impl<'s> KeywordColumn<'s> {
         let end = start_at(doc.saturating_add(1))?;
         // A document's ords are distinct values of the dictionary: at most `len` of them.
         if first > end || end > ords.count || end.saturating_sub(first) > self.len() {
-            return Err(starts.bad(starts.at, "keyword starts that decrease, pass the ords, or span more ords than the dictionary holds",
-            ));
+            return Err(bad_starts(starts));
         }
         // At most `len` values (checked above), but the dictionary may be large: fail cleanly rather than abort.
         let n = usize::try_from(end.saturating_sub(first)).unwrap_or(usize::MAX);
@@ -1474,10 +1473,7 @@ impl<'s> KeywordColumn<'s> {
         ords_in(first..end, out)?;
         let increasing = out.windows(2).all(|o| matches!(o, [x, y] if x < y));
         if !increasing || out.last().is_some_and(|&o| o >= self.len()) {
-            return Err(ords.bad(
-                ords.at,
-                "a document's ords not increasing or past the dictionary",
-            ));
+            return Err(bad_ords(ords));
         }
         Ok(())
     }
@@ -1566,11 +1562,145 @@ impl<'s> KeywordOrds<'s> {
         Ok(out)
     }
 
+    /// Calls `count` with each ord of each document of `docs`, which ascend: what [`Self::ords`] gives for each, in
+    /// turn, each document's starts and ords checked as [`Self::ords`] checks them (ROADMAP 15.2.42). A run of at
+    /// least 64 documents (one in 16) of one block of the `starts` reads that block decoded and its ords from the
+    /// decoded block that holds them, as slices; a shorter run reads each document as [`Self::ords`] does.
+    ///
+    /// # Errors
+    /// As [`Self::ords`]; `count` may have been called for some ords before the error (of the documents before the one
+    /// that failed, and of that one), which a caller throws away with the counts.
+    pub fn count_ords(
+        &mut self,
+        docs: &[u32],
+        mut count: impl FnMut(u64),
+    ) -> Result<(), ReadError> {
+        let Self {
+            column,
+            starts: starts_buf,
+            ords: ords_buf,
+            out,
+        } = self;
+        let column: &KeywordColumn<'s> = column;
+        let Some((starts, ords)) = &column.lists else {
+            return Ok(());
+        };
+        let len = column.len();
+        // Documents at or past `docs_in` have no value (as `ords_into` reads them).
+        let docs_in = starts.count.saturating_sub(1);
+        let mut rest = docs;
+        while let Some(&lead) = rest.first() {
+            let b = u64::from(lead) / PER_BLOCK;
+            let base = b.saturating_mul(PER_BLOCK);
+            // The documents whose start and end are both in block `b`: not its last, whose end is the next block's
+            // first value, nor any at or past `docs_in`.
+            let limit = base.saturating_add(PER_BLOCK - 1).min(docs_in);
+            let n = rest.partition_point(|&d| u64::from(d) < limit);
+            if n < DENSE_RUN {
+                // Short, or at or past `docs_in` (which have no value), or the block's last document.
+                let take = n.max(1);
+                let (run, tail) = rest.split_at(take.min(rest.len()));
+                rest = tail;
+                for &docid in run {
+                    column.ords_into(
+                        docid,
+                        (starts, |i| starts_buf.get(starts, i)),
+                        (ords, |r, o| ords_buf.get_range(ords, r, o)),
+                        out,
+                    )?;
+                    for &ord in out.iter() {
+                        count(ord);
+                    }
+                }
+                continue;
+            }
+            let (run, tail) = rest.split_at(n);
+            rest = tail;
+            let block = starts_buf.decoded(starts, b)?;
+            // The ords' block held, and its values.
+            let mut held: Option<(u64, &[u64])> = None;
+            for &docid in run {
+                let i =
+                    usize::try_from(u64::from(docid).saturating_sub(base)).unwrap_or(usize::MAX);
+                let (Some(&first), Some(&end)) = (block.get(i), block.get(i.wrapping_add(1)))
+                else {
+                    return Err(bad_starts(starts));
+                };
+                if first > end || end > ords.count || end.saturating_sub(first) > len {
+                    return Err(bad_starts(starts));
+                }
+                if first == end {
+                    continue;
+                }
+                let ob = first / PER_BLOCK;
+                let values = if end.saturating_sub(1) / PER_BLOCK == ob {
+                    let values = match held {
+                        Some((h, values)) if h == ob => values,
+                        _ => {
+                            let values = ords_buf.decoded(ords, ob)?;
+                            held = Some((ob, values));
+                            values
+                        }
+                    };
+                    let from = usize::try_from(first % PER_BLOCK).unwrap_or(usize::MAX);
+                    let to = from.saturating_add(
+                        usize::try_from(end.saturating_sub(first)).unwrap_or(usize::MAX),
+                    );
+                    values
+                        .get(from..to)
+                        .ok_or_else(|| ords.bad(ords.at, "a FOR block count"))?
+                } else {
+                    held = None;
+                    out.clear();
+                    // At most `len` values (checked above), but the dictionary may be large: fail cleanly rather than
+                    // abort, as `ords_into` does.
+                    let n = usize::try_from(end.saturating_sub(first)).unwrap_or(usize::MAX);
+                    out.try_reserve(n).map_err(|_| {
+                        ords.stream.error(persia_format::Error::OutOfMemory {
+                            bytes: end.saturating_sub(first).checked_mul(8),
+                        })
+                    })?;
+                    ords_buf.get_range(ords, first..end, out)?;
+                    out.as_slice()
+                };
+                let mut last = None;
+                for &ord in values {
+                    if ord >= len || last.is_some_and(|l| ord <= l) {
+                        return Err(bad_ords(ords));
+                    }
+                    last = Some(ord);
+                    count(ord);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The column it reads, for [`KeywordColumn::value`].
     pub fn column(&self) -> &KeywordColumn<'s> {
         &self.column
     }
 }
+
+/// A document's `starts` that decrease, pass its column's ords, or span more ords than its dictionary holds.
+fn bad_starts(starts: &ForColumn<'_>) -> ReadError {
+    starts.bad(
+        starts.at,
+        "keyword starts that decrease, pass the ords, or span more ords than the dictionary holds",
+    )
+}
+
+/// A document's ords that do not increase or pass its dictionary.
+fn bad_ords(ords: &ForColumn<'_>) -> ReadError {
+    ords.bad(
+        ords.at,
+        "a document's ords not increasing or past the dictionary",
+    )
+}
+
+/// Documents of one block of a keyword column's `starts` that [`KeywordOrds::count_ords`] reads from the block
+/// decoded, at and above which [`ForBuf`] would decode it too: one in [`SPARSE_GAP`] of the block's 1 024.
+const DENSE_RUN: usize = 1024 / SPARSE_GAP;
 
 /// Whether `block` holds its true minimum and the bit length of its largest offset (SPEC §5.2.1: what writers do).
 fn minimal(block: &ForBlock<'_>) -> bool {
@@ -2270,5 +2400,151 @@ mod tests {
             },
         );
         assert!(stopped.is_err());
+    }
+    /// ROADMAP 15.2.42: `count_ords` gives every ord `ords` gives, document by document, in order, over any ascending
+    /// set of documents (every one, dense runs, sparse ones, the blocks' edges, docids past the segment), so a facet
+    /// counts the same; over every document it decodes each block of the starts and of the ords once, and reads alone
+    /// only the few values at the blocks' edges.
+    #[test]
+    fn count_ords_gives_what_ords_gives_and_decodes_each_block_once() {
+        use crate::search::counters::{reset, snapshot};
+        let schema = SchemaBuilder::new("c")
+            .field("k", FieldKind::Keyword(KeywordOptions::default()))
+            .build()
+            .unwrap();
+        let k = schema.field("k").unwrap().id();
+        let docs = documents();
+        let mut builder = SegmentBuilder::new(&schema, &AnalyzerRegistry::builtin()).unwrap();
+        for (i, (_, _, kv)) in docs.iter().enumerate() {
+            let mut d = Document::new(format!("d{i:05}"));
+            if !kv.is_empty() {
+                d = d.with(k, Value::Strings(kv.clone()));
+            }
+            builder.add(&d).unwrap();
+        }
+        let meta = SegmentMeta {
+            segment_id: 1,
+            created_at: 0,
+            merge_generation: 0,
+        };
+        let bytes = SegmentWriter::new(&builder, meta).finish().unwrap();
+        let seg = Segment::open(ByteSource::new(bytes.into()), &schema).unwrap();
+        let column = seg.keyword_column(k).unwrap();
+        let mut state = 7;
+        let sets: Vec<(&str, Vec<u32>)> = vec![
+            ("every document", (0..DOCS).collect()),
+            ("every other", (0..DOCS).step_by(2).collect()),
+            ("one in 50", (0..DOCS).step_by(50).collect()),
+            (
+                "three in ten",
+                (0..DOCS).filter(|_| lcg(&mut state) % 10 < 3).collect(),
+            ),
+            (
+                "the blocks' edges",
+                vec![0, 1, 1022, 1023, 1024, 1025, 2046, 2047, 2048, DOCS - 1],
+            ),
+            (
+                "a block's last documents",
+                (960..1024).chain(1984..2048).collect(),
+            ),
+            ("past the segment", (DOCS - 70..DOCS + 3).collect()),
+        ];
+        for (name, set) in &sets {
+            let mut expected = Vec::new();
+            let mut each = column.clone().into_ords();
+            for &d in set {
+                expected.extend_from_slice(each.ords(d).unwrap());
+            }
+            let mut got = Vec::new();
+            let mut reader = column.clone().into_ords();
+            reader.count_ords(set, |o| got.push(o)).unwrap();
+            assert_eq!(got, expected, "{name}");
+            // In runs, as a facet gives them: the reader keeps its blocks between runs.
+            let mut got = Vec::new();
+            let mut reader = column.clone().into_ords();
+            for run in set.chunks(100) {
+                reader.count_ords(run, |o| got.push(o)).unwrap();
+            }
+            assert_eq!(got, expected, "{name}, in runs of 100");
+        }
+        let (starts, ords) = column.lists.as_ref().unwrap();
+        let blocks = starts.count.div_ceil(PER_BLOCK) + ords.count.div_ceil(PER_BLOCK);
+        reset();
+        let mut reader = column.clone().into_ords();
+        reader
+            .count_ords(&(0..DOCS).collect::<Vec<_>>(), |_| {})
+            .unwrap();
+        assert_eq!(
+            snapshot().column_blocks_decoded,
+            blocks,
+            "each block of the starts and the ords decoded once"
+        );
+        // Alone only at the blocks' edges: a block's last document reads its end from the next block of the starts,
+        // and its ords (or a document's that cross into the next block of the ords) from the next block of the ords.
+        assert!(
+            snapshot().column_values_read_alone <= 2 * blocks,
+            "at most two values alone per block: {}",
+            snapshot().column_values_read_alone
+        );
+    }
+    /// ROADMAP 15.2.42: documents of three values each, so the ords of every 341st or 342nd document cross from one
+    /// block of the ords into the next (1 024 is not a multiple of 3): `count_ords` reads those through the next block
+    /// and still gives what `ords` gives, in a dense run and a sparse one.
+    #[test]
+    fn count_ords_reads_ords_that_cross_into_the_next_block() {
+        let schema = SchemaBuilder::new("c")
+            .field("k", FieldKind::Keyword(KeywordOptions::default()))
+            .build()
+            .unwrap();
+        let k = schema.field("k").unwrap().id();
+        let mut builder = SegmentBuilder::new(&schema, &AnalyzerRegistry::builtin()).unwrap();
+        for i in 0..DOCS {
+            let values = (0..3)
+                .map(|j| format!("v{:02}", (i / 1024) * 5 + (i + j) % 9))
+                .collect();
+            builder
+                .add(&Document::new(format!("d{i:05}")).with(k, Value::Strings(values)))
+                .unwrap();
+        }
+        let meta = SegmentMeta {
+            segment_id: 1,
+            created_at: 0,
+            merge_generation: 0,
+        };
+        let bytes = SegmentWriter::new(&builder, meta).finish().unwrap();
+        let seg = Segment::open(ByteSource::new(bytes.into()), &schema).unwrap();
+        let column = seg.keyword_column(k).unwrap();
+        let mut crossing = 0;
+        for d in 0..DOCS {
+            let (first, end) = (u64::from(d) * 3, u64::from(d) * 3 + 3);
+            crossing += u32::from(first / PER_BLOCK != (end - 1) / PER_BLOCK);
+            assert_eq!(
+                column.ords(d).unwrap().len(),
+                3,
+                "doc {d}: three distinct values"
+            );
+        }
+        assert!(
+            crossing >= 5,
+            "documents whose ords cross a block: {crossing}"
+        );
+        for set in [
+            (0..DOCS).collect::<Vec<_>>(),
+            (0..DOCS).step_by(3).collect(),
+            (300..400).chain(680..700).collect(),
+        ] {
+            let mut expected = Vec::new();
+            let mut each = column.clone().into_ords();
+            for &d in &set {
+                expected.extend_from_slice(each.ords(d).unwrap());
+            }
+            let mut got = Vec::new();
+            column
+                .clone()
+                .into_ords()
+                .count_ords(&set, |o| got.push(o))
+                .unwrap();
+            assert_eq!(got, expected);
+        }
     }
 }

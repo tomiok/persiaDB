@@ -1,0 +1,193 @@
+diff --git a/crates/persia-engine/src/segment/read/columns.rs b/crates/persia-engine/src/segment/read/columns.rs
+index ba22530..cc2a8fe 100644
+--- a/crates/persia-engine/src/segment/read/columns.rs
++++ b/crates/persia-engine/src/segment/read/columns.rs
+@@ -1461,8 +1461,7 @@ impl<'s> KeywordColumn<'s> {
+         let end = start_at(doc.saturating_add(1))?;
+         // A document's ords are distinct values of the dictionary: at most `len` of them.
+         if first > end || end > ords.count || end.saturating_sub(first) > self.len() {
+-            return Err(starts.bad(starts.at, "keyword starts that decrease, pass the ords, or span more ords than the dictionary holds",
+-            ));
++            return Err(bad_starts(starts));
+         }
+         // At most `len` values (checked above), but the dictionary may be large: fail cleanly rather than abort.
+         let n = usize::try_from(end.saturating_sub(first)).unwrap_or(usize::MAX);
+@@ -1474,10 +1473,7 @@ impl<'s> KeywordColumn<'s> {
+         ords_in(first..end, out)?;
+         let increasing = out.windows(2).all(|o| matches!(o, [x, y] if x < y));
+         if !increasing || out.last().is_some_and(|&o| o >= self.len()) {
+-            return Err(ords.bad(
+-                ords.at,
+-                "a document's ords not increasing or past the dictionary",
+-            ));
++            return Err(bad_ords(ords));
+         }
+         Ok(())
+     }
+@@ -1566,12 +1562,166 @@ impl<'s> KeywordOrds<'s> {
+         Ok(out)
+     }
+ 
++    /// Calls `count` with each ord of each document of `docs`, which ascend: what [`Self::ords`] gives for each, in
++    /// turn (ROADMAP 15.2.42). The documents of one block of the `starts` column read it decoded, and their ords the
++    /// decoded blocks of the ords, as slices, when they are at least [`DENSE_RUN`] of the block's 1 024; fewer read
++    /// each document's as [`Self::ords`] does. Each document's starts and ords are checked as [`Self::ords`] checks
++    /// them.
++    ///
++    /// # Errors
++    /// As [`Self::ords`]; `count` may have been called for the documents before the one that failed.
++    pub fn count_ords(
++        &mut self,
++        docs: &[u32],
++        mut count: impl FnMut(u64),
++    ) -> Result<(), ReadError> {
++        let Self {
++            column,
++            starts: starts_buf,
++            ords: ords_buf,
++            out,
++        } = self;
++        let Some((starts, ords)) = &column.lists else {
++            return Ok(());
++        };
++        // Documents at or past `docs_in` have no value (as `ords_into` reads them).
++        let docs_in = starts.count.saturating_sub(1);
++        let mut rest = docs;
++        while let Some(&first) = rest.first() {
++            let b = u64::from(first) / PER_BLOCK;
++            let next_block = b.saturating_add(1).saturating_mul(PER_BLOCK);
++            let n = rest.partition_point(|&d| u64::from(d) < next_block);
++            let (run, tail) = rest.split_at(n);
++            rest = tail;
++            if run.len() < DENSE_RUN || u64::from(first) >= docs_in {
++                for &docid in run {
++                    column.ords_into(
++                        docid,
++                        (starts, |i| starts_buf.get(starts, i)),
++                        (ords, |r, o| ords_buf.get_range(ords, r, o)),
++                        out,
++                    )?;
++                    for &ord in out.iter() {
++                        count(ord);
++                    }
++                }
++                continue;
++            }
++            let base = b.saturating_mul(PER_BLOCK);
++            // The run's last document whose end is in this block too; the one after it, if any, reads its end from
++            // the next block, once this block's are counted.
++            let mut tail_doc = None;
++            {
++                let block = starts_buf.decoded(starts, b)?;
++                for &docid in run {
++                    let doc = u64::from(docid);
++                    if doc >= docs_in {
++                        break;
++                    }
++                    let i = usize::try_from(doc.saturating_sub(base)).unwrap_or(usize::MAX);
++                    let (Some(&first), Some(&end)) = (block.get(i), block.get(i.saturating_add(1)))
++                    else {
++                        tail_doc = Some((docid, block.get(i).copied()));
++                        break;
++                    };
++                    count_doc(
++                        column,
++                        (starts, ords),
++                        ords_buf,
++                        out,
++                        first..end,
++                        &mut count,
++                    )?;
++                }
++            }
++            if let Some((docid, first)) = tail_doc {
++                let doc = u64::from(docid);
++                let first = match first {
++                    Some(first) => first,
++                    None => starts_buf.get(starts, doc)?,
++                };
++                let end = starts_buf.get(starts, doc.saturating_add(1))?;
++                count_doc(
++                    column,
++                    (starts, ords),
++                    ords_buf,
++                    out,
++                    first..end,
++                    &mut count,
++                )?;
++            }
++        }
++        Ok(())
++    }
++
+     /// The column it reads, for [`KeywordColumn::value`].
+     pub fn column(&self) -> &KeywordColumn<'s> {
+         &self.column
+     }
+ }
+ 
++/// A document's `starts` that decrease, pass its column's ords, or span more ords than its dictionary holds.
++fn bad_starts(starts: &ForColumn<'_>) -> ReadError {
++    starts.bad(
++        starts.at,
++        "keyword starts that decrease, pass the ords, or span more ords than the dictionary holds",
++    )
++}
++
++/// A document's ords that do not increase or pass its dictionary.
++fn bad_ords(ords: &ForColumn<'_>) -> ReadError {
++    ords.bad(
++        ords.at,
++        "a document's ords not increasing or past the dictionary",
++    )
++}
++
++/// Documents of one block of a keyword column's `starts` that [`KeywordOrds::count_ords`] reads from the block
++/// decoded, at and above which [`ForBuf`] would decode it too: one in [`SPARSE_GAP`] of the block's 1 024.
++const DENSE_RUN: usize = 1024 / SPARSE_GAP;
++
++/// Counts the ords `first..end` of one document ([`KeywordOrds::count_ords`]), checked as
++/// [`KeywordColumn::ords_into`] checks them: from the ords' block decoded when it holds them all, else read into
++/// `out`.
++fn count_doc(
++    column: &KeywordColumn<'_>,
++    (starts, ords): (&ForColumn<'_>, &ForColumn<'_>),
++    ords_buf: &mut ForBuf,
++    out: &mut Vec<u64>,
++    Range { start: first, end }: Range<u64>,
++    count: &mut impl FnMut(u64),
++) -> Result<(), ReadError> {
++    let len = column.len();
++    if first > end || end > ords.count || end.saturating_sub(first) > len {
++        return Err(bad_starts(starts));
++    }
++    if first == end {
++        return Ok(());
++    }
++    let b = first / PER_BLOCK;
++    let values = if end.saturating_sub(1) / PER_BLOCK == b {
++        let from = usize::try_from(first % PER_BLOCK).unwrap_or(usize::MAX);
++        let to = usize::try_from(end.saturating_sub(1) % PER_BLOCK).unwrap_or(usize::MAX);
++        ords_buf
++            .decoded(ords, b)?
++            .get(from..=to)
++            .ok_or_else(|| ords.bad(ords.at, "a FOR block count"))?
++    } else {
++        out.clear();
++        ords_buf.get_range(ords, first..end, out)?;
++        out.as_slice()
++    };
++    let mut last = None;
++    for &ord in values {
++        if ord >= len || last.is_some_and(|l| ord <= l) {
++            return Err(bad_ords(ords));
++        }
++        last = Some(ord);
++        count(ord);
++    }
++    Ok(())
++}
++
+ /// Whether `block` holds its true minimum and the bit length of its largest offset (SPEC §5.2.1: what writers do).
+ fn minimal(block: &ForBlock<'_>) -> bool {
+     let (min, max) = block

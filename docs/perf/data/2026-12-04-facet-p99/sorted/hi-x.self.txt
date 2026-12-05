@@ -1,0 +1,27 @@
+# hi-x: # Event count (approx.): 16443100786 latency [p50,p99,mean] [0.18,0.802,0.1991965000000001]
+    17.05%  [.] persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+     8.12%  [.] <persia_engine::segment::read::postings::Postings>::advance
+     7.21%  [.] <persia_engine::segment::read::columns::ForBuf>::read_one
+     6.77%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+     4.62%  [.] __memmove_avx_unaligned_erms
+     3.77%  [.] persia_format::postings::advance_to
+     3.72%  [.] <persia_format::for_codec::ForBlock>::get
+     3.54%  [.] <persia_engine::view::SegmentKeys as persia_engine::view::KeyReader>::key
+     3.03%  [.] <persia_engine::search::sort::Sort>::compare_local
+     2.85%  [.] <persia_engine::segment::read::columns::ForBuf>::hold
+     2.40%  [.] <persia_engine::segment::read::columns::ForBuf>::get_slow
+     2.26%  [.] <persia_engine::segment::read::cache::State>::touch
+     1.73%  [.] persia_format::for_codec::unpack_groups::<10>
+     1.70%  [.] <persia_format::for_codec::ForHeader>::block
+     1.34%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score
+     1.19%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::next
+     1.17%  [.] __memmove_avx_unaligned
+     0.99%  [.] _int_malloc
+     0.98%  [.] <persia_engine::segment::read::cache::BlockCache>::get_item::<alloc::vec::Vec<u8>, persia_engine::segment::read::error::ReadError, <persia_engine::segment::read::cache::BlockCache>::get<persia_engine::segment::read::error::ReadError, <persia_engine::segment::read::stream::Stream>::block::{closure#0}>::{closure#0}>
+     0.82%  [.] <fst::raw::StreamWithState>::next_with::<(), <fst::raw::Stream as fst::stream::Streamer>::next::{closure#0}>
+     0.79%  [.] persia_engine::search::request::base64url::encode
+     0.71%  [.] <persia_format::reader::Reader>::read_packed_block
+     0.71%  [.] _int_free
+     0.67%  [.] malloc
+     0.59%  [.] <std::sys::sync::mutex::futex::Mutex>::lock_contended
+     0.55%  [.] <persia_format::reader::Reader>::read_postings_block

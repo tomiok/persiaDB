@@ -208,6 +208,34 @@ impl ForBlock<'_> {
     /// Appends every key to `out`, in order: what [`Self::iter`] yields, unpacked in one pass (for a reader that
     /// keeps a decoded block, ROADMAP 5.3.16).
     pub fn decode_into(&self, out: &mut Vec<u64>) {
+        // Widths 0 and 64 in one pass each, and a full block straight into `out`, the minimum added as each value is
+        // read (ROADMAP 15.2.42).
+        match self.width {
+            0 => {
+                out.resize(out.len().saturating_add(self.len()), self.min);
+                return;
+            }
+            64 => {
+                let (whole, _) = self.packed.as_chunks::<8>();
+                // Validated when the block was read: min + raw does not overflow.
+                let min = self.min;
+                out.extend(
+                    whole
+                        .iter()
+                        .take(self.len())
+                        .map(|c| min.wrapping_add(u64::from_le_bytes(*c))),
+                );
+                return;
+            }
+            _ => {}
+        }
+        if self.len() == VALUES_PER_BLOCK {
+            out.reserve(VALUES_PER_BLOCK);
+            let mut append = |values: &[u64; 64]| out.extend_from_slice(values);
+            if unpack_full(self.width, self.packed, self.min, &mut append) {
+                return;
+            }
+        }
         let start = out.len();
         out.resize(start.saturating_add(self.len()), 0);
         let keys = out.get_mut(start..).unwrap_or_default();
@@ -221,13 +249,33 @@ impl ForBlock<'_> {
 
     /// The largest raw value.
     fn max_raw(&self) -> u64 {
+        // Widths 0 and 64 directly, a full block group by group, without the values kept (ROADMAP 15.2.42): a reader
+        // checks every block it reads of a column whose minimum is near the top of the range (f64 keys).
+        let mut most = 0;
+        let mut fold = |values: &[u64; 64]| most = values.iter().copied().fold(most, u64::max);
+        match self.width {
+            0 => return 0,
+            64 => {
+                let (whole, _) = self.packed.as_chunks::<8>();
+                return whole
+                    .iter()
+                    .take(self.len())
+                    .map(|c| u64::from_le_bytes(*c))
+                    .fold(0, u64::max);
+            }
+            _ => {}
+        }
+        if self.len() == VALUES_PER_BLOCK && unpack_full(self.width, self.packed, 0, &mut fold) {
+            return most;
+        }
         let mut raws = [0_u64; VALUES_PER_BLOCK];
         let raws = raws.get_mut(..self.len()).unwrap_or_default();
         self.unpack(raws);
         raws.iter().copied().max().unwrap_or(0)
     }
 
-    /// Writes the raw values into `out`, which holds `len` of them.
+    /// Writes the raw values into `out`, which holds `len` of them: blocks shorter than 1 024 values (a full block
+    /// takes [`unpack_full`] in its callers, ROADMAP 15.2.42).
     fn unpack(&self, out: &mut [u64]) {
         let width = u64::from(self.width);
         if width == 0 {
@@ -311,6 +359,69 @@ impl ForBlock<'_> {
             width: self.width,
         }
     }
+}
+
+/// Unpacks the 1 024 values of a full block of `width` bits (1..=63) from `packed`, each plus `min`, and gives them to
+/// `emit` 64 at a time, in order, with the width a constant of the code (ROADMAP 15.2.42): 64 values of `width` bits
+/// are exactly `width` little-endian words, so each group reads its words once and takes each value from one word or
+/// two at offsets the compiler knows. The values the general loop of [`ForBlock::unpack`] gives. False, and nothing
+/// given, for another width or length; `min` must not overflow with any value (as a block read checks).
+fn unpack_full(width: u32, packed: &[u8], min: u64, emit: &mut dyn FnMut(&[u64; 64])) -> bool {
+    macro_rules! by_width {
+        ($($w:literal)*) => {
+            match width {
+                $($w => unpack_groups::<$w>(packed, min, emit),)*
+                _ => false,
+            }
+        };
+    }
+    by_width!(
+        1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32
+        33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63
+    )
+}
+
+/// [`unpack_full`] for one width `W`.
+#[inline]
+fn unpack_groups<const W: usize>(
+    packed: &[u8],
+    min: u64,
+    emit: &mut dyn FnMut(&[u64; 64]),
+) -> bool {
+    // 1 024 values of W bits: 128·W bytes, 16 groups of 8·W.
+    if packed.len() != W.wrapping_mul(VALUES_PER_BLOCK >> 3) {
+        return false;
+    }
+    let mask = u64::MAX >> 64_usize.wrapping_sub(W);
+    let mut values = [0_u64; 64];
+    for group in packed.chunks_exact(W.wrapping_mul(8)) {
+        let (chunks, _) = group.as_chunks::<8>();
+        let words: [u64; W] =
+            core::array::from_fn(|k| chunks.get(k).map_or(0, |c| u64::from_le_bytes(*c)));
+        // Value j: bits j·W.. of the group, in word j·W / 64 and, when it crosses, the next. Written out per j so that
+        // every offset and shift is a constant of the instance.
+        macro_rules! values {
+            ($($j:literal)*) => {$({
+                // j < 64 and W < 64: the bit is below 2^12, its word below W.
+                let bit = W.wrapping_mul($j);
+                let (at, shift) = (bit >> 6, bit & 63);
+                let mut v = words.get(at).copied().unwrap_or(0) >> shift;
+                if shift.wrapping_add(W) > 64 {
+                    v |= words.get(at.wrapping_add(1)).copied().unwrap_or(0) << 64_usize.wrapping_sub(shift);
+                }
+                if let Some(out) = values.get_mut($j) {
+                    // The block's read checked that `min` plus any value does not overflow.
+                    *out = min.wrapping_add(v & mask);
+                }
+            })*};
+        }
+        values!(
+            0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31
+            32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63
+        );
+        emit(&values);
+    }
+    true
 }
 
 /// Bytes of a FOR block's header: `min`, `count` and `width` (SPEC §5.2.1).
@@ -595,7 +706,7 @@ mod tests {
     /// Counts around the 64-value boundary (where `count·width` fills whole words) and the block size.
     fn counts() -> &'static [usize] {
         if cfg!(miri) {
-            &[1, 8, 63, 65]
+            &[1, 8, 63, 65, 1024]
         } else {
             &[1, 2, 7, 8, 9, 63, 64, 65, 127, 128, 129, 1023, 1024]
         }

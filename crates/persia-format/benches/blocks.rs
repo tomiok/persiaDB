@@ -56,7 +56,7 @@ fn postings(c: &mut Criterion) {
 fn for_blocks(c: &mut Criterion) {
     let mut group = c.benchmark_group("for_block");
     group.throughput(Throughput::Elements(for_codec::VALUES_PER_BLOCK as u64));
-    for width in [7_u32, 20, 63, 64] {
+    for width in [4_u32, 7, 10, 20, 63, 64] {
         let mut next = lcg(u64::from(width));
         let mask = u64::MAX >> (64 - width);
         // `lcg` yields 48 bits: two draws fill 64. The first two keys span the whole mask, so the block encodes at

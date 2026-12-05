@@ -1,0 +1,22 @@
+rec42 before start 2026-12-04T19:36:35-03:00 plain 9dee8a2760d60ac4 fp 796b18e604bc7656
+alone before-f096-alone-r1 [1.787,2.409,1.8513500000000003]
+alone before-f068-alone-r1 [1.536,1.59,1.5261999999999998]
+alone before-f067-alone-r1 [1.169,1.315,1.1776000000000002]
+alone before-f151-alone-r1 [1.126,1.239,1.1328]
+alone before-f063-alone-r1 [1.095,1.137,1.0703999999999996]
+alone before-f096-alone-r2 [1.831,1.941,1.8488499999999999]
+alone before-f068-alone-r2 [1.543,2.141,1.578]
+alone before-f067-alone-r2 [1.147,1.233,1.1471000000000002]
+alone before-f151-alone-r2 [1.119,1.167,1.1219]
+alone before-f063-alone-r2 [1.083,1.188,1.0817]
+perf before-f096-fp-r1 exit 0 2026-12-04T19:36:41-03:00
+perf before-f068-fp-r1 exit 0 2026-12-04T19:36:43-03:00
+perf before-f067-fp-r1 exit 0 2026-12-04T19:36:45-03:00
+perf before-f151-fp-r1 exit 0 2026-12-04T19:36:47-03:00
+perf before-f063-fp-r1 exit 0 2026-12-04T19:36:49-03:00
+perf before-f096-fp-r2 exit 0 2026-12-04T19:36:52-03:00
+perf before-f068-fp-r2 exit 0 2026-12-04T19:36:55-03:00
+perf before-f067-fp-r2 exit 0 2026-12-04T19:36:57-03:00
+perf before-f151-fp-r2 exit 0 2026-12-04T19:36:59-03:00
+perf before-f063-fp-r2 exit 0 2026-12-04T19:37:01-03:00
+rec42 before records done 2026-12-04T19:37:01-03:00

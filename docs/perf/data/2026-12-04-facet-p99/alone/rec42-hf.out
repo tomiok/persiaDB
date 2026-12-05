@@ -1,0 +1,22 @@
+rec42 hf start 2026-12-04T22:04:45-03:00 plain 941d6771ebc72377 fp da08f7e786199f41
+alone hf-f096-alone-r1 [1.086,1.287,1.0917]
+alone hf-f068-alone-r1 [0.929,0.972,0.9301500000000001]
+alone hf-f067-alone-r1 [0.693,0.729,0.6912]
+alone hf-f151-alone-r1 [0.668,0.707,0.6698999999999999]
+alone hf-f063-alone-r1 [0.613,0.659,0.6113]
+alone hf-f096-alone-r2 [1.094,1.134,1.07365]
+alone hf-f068-alone-r2 [0.895,0.962,0.8977]
+alone hf-f067-alone-r2 [0.666,0.722,0.6686]
+alone hf-f151-alone-r2 [0.663,0.713,0.66635]
+alone hf-f063-alone-r2 [0.605,0.671,0.60645]
+perf hf-f096-fp-r1 exit 0 2026-12-04T22:04:49-03:00
+perf hf-f068-fp-r1 exit 0 2026-12-04T22:04:51-03:00
+perf hf-f067-fp-r1 exit 0 2026-12-04T22:04:52-03:00
+perf hf-f151-fp-r1 exit 0 2026-12-04T22:04:54-03:00
+perf hf-f063-fp-r1 exit 0 2026-12-04T22:04:55-03:00
+perf hf-f096-fp-r2 exit 0 2026-12-04T22:04:57-03:00
+perf hf-f068-fp-r2 exit 0 2026-12-04T22:04:59-03:00
+perf hf-f067-fp-r2 exit 0 2026-12-04T22:05:00-03:00
+perf hf-f151-fp-r2 exit 0 2026-12-04T22:05:01-03:00
+perf hf-f063-fp-r2 exit 0 2026-12-04T22:05:03-03:00
+rec42 hf records done 2026-12-04T22:05:03-03:00
