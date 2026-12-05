@@ -1,0 +1,41 @@
+//! SCRATCH instrumentation for ROADMAP 15.2.12 (never committed): wall time per named open step, summed by name.
+#![allow(clippy::unwrap_used, clippy::arithmetic_side_effects, clippy::as_conversions, missing_docs)]
+use std::sync::Mutex;
+use std::time::Instant;
+
+static STEPS: Mutex<Vec<(&'static str, u64, u64)>> = Mutex::new(Vec::new());
+
+/// A running step: adds its wall time under its name when dropped.
+pub struct Span {
+    name: &'static str,
+    start: Instant,
+}
+
+/// Starts the step `name`.
+#[must_use]
+pub fn span(name: &'static str) -> Span {
+    Span { name, start: Instant::now() }
+}
+
+impl Drop for Span {
+    fn drop(&mut self) {
+        let ns = u64::try_from(self.start.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        add(self.name, ns);
+    }
+}
+
+/// Adds `ns` under `name`.
+pub fn add(name: &'static str, ns: u64) {
+    let mut s = STEPS.lock().unwrap();
+    if let Some(e) = s.iter_mut().find(|e| e.0 == name) {
+        e.1 += ns;
+        e.2 += 1;
+    } else {
+        s.push((name, ns, 1));
+    }
+}
+
+/// Takes every step recorded so far: (name, total ns, count).
+pub fn take() -> Vec<(&'static str, u64, u64)> {
+    std::mem::take(&mut *STEPS.lock().unwrap())
+}

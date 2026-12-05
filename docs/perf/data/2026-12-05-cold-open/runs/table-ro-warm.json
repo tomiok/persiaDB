@@ -1,0 +1,57 @@
+{
+  "mode": "ro",
+  "temp": "warm",
+  "runs": 5,
+  "rows": [
+    {
+      "step": "facade before the engine (stat, cache, parents, exists)",
+      "median_ms": 0.009000000000000001
+    },
+    {
+      "step": "reader lease (2 container opens: superblock + manifest checks)",
+      "median_ms": 0.153
+    },
+    {
+      "step": "container open: superblock, manifest check, committed frames",
+      "median_ms": 0.021
+    },
+    {
+      "step": "map + registry",
+      "median_ms": 0.014
+    },
+    {
+      "step": "manifest: engine read + decode",
+      "median_ms": 0.063
+    },
+    {
+      "step": "collections: schema, memtables, objects, Collection::new",
+      "median_ms": 0.011000000000000001
+    },
+    {
+      "step": "segment frames: mapped slice + frame CRC (page faults) (x6)",
+      "median_ms": 16.259
+    },
+    {
+      "step": "segment open: footer, tables, sections, FSTs (x6)",
+      "median_ms": 73.329
+    },
+    {
+      "step": "WAL chunks + replay, snapshot",
+      "median_ms": 0.003
+    },
+    {
+      "step": "blob pack open + lease set_open",
+      "median_ms": 0.037
+    },
+    {
+      "step": "facade after the engine (handle)",
+      "median_ms": 0
+    }
+  ],
+  "sum_of_step_medians_ms": 89.899,
+  "median_of_per_run_sums_ms": 89.95200000000001,
+  "instr_open_ms_median": 90.052,
+  "head_open_ms_median": 89.253,
+  "head_runs": 5,
+  "sum_vs_head_pct": 0.7237851948954106
+}

@@ -1,0 +1,14 @@
+c  Container::open (recovery, fdatasync)                              6287615   0.10% of all   0.10% of open
+f1 frame CRC (Frame::decode)                                        716734958  10.84% of all  10.93% of open
+f2 frame buffer alloc+zero (incl. its page faults)                 1777897694  26.88% of all  27.10% of open
+f3 frame pread (kernel copy, readahead)                             857668420  12.97% of all  13.07% of open
+f4 frame read, other                                                   202545   0.00% of all   0.00% of open
+o  open, other                                                       27875353   0.42% of all   0.42% of open
+OPEN (within Db::open_at)                                          6560236753
+q  first query                                                       17701095   0.27% of all   0.00% of open
+s1 FST structure check (fst_check)                                 1173768766  17.74% of all  17.89% of open
+s2 FST value walk (check_fst_values, IdMap roaring)                1923424974  29.08% of all  29.32% of open
+s3 section/table/block CRCs in Segment::open                         34047280   0.51% of all   0.52% of open
+s4 Segment::open, other (records block decode, footer, tables)       42329148   0.64% of all   0.65% of open
+TOTAL (all cycles of cold_open-fp-he)                              6614905784
+z  outside the open (loader, close, exit)                            36967936   0.56% of all   0.00% of open

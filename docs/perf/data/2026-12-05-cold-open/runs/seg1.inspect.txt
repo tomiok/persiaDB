@@ -1,0 +1,38 @@
+segment_id        4ce1252e2ff940b522737a76a655502e
+format            1.0
+incompat_flags    0x1 (skip_pairs)
+rocompat_flags    0x0
+doc_count         10000
+merge_generation  0
+created_at        1796268631387695 (µs since the Unix epoch)
+schema            docs (4 of 4 fields)
+id_range          7236191 .. planted-0054
+size              4975627 bytes
+
+sections (18)
+  kind       field                offset        len   stream_len  blocks    block
+  TermDict   body                      0     195157          raw       -        -
+  TermInfo   body                 195160    1673928      1671432     103    16384
+  Postings   body                1869088     433593       432921      27    16384
+  Freqs      body                2302688     223272       222912      14    16384
+  Skip       body                2525960      62232        62112       4    16384
+  Positions  body                2588192     376106       375530      23    16384
+  Norms      body                2964304      10048        10000       1    16384
+  TermDict   category            2974352        154          raw       -        -
+  TermInfo   category            2974512        720          672       1    16384
+  Postings   category            2975232       8472         8424       1    16384
+  Freqs      category            2983704        777          729       1    16384
+  Skip       category            2984488       4080         4032       1    16384
+  Columns    category            2988568      18204        18132       2    16384
+  Columns    popularity          3006776      12782        12734       1    16384
+  Columns    year                3019560       7782         7734       1    16384
+  DocStore   -                   3027344    1742916      3682575     225    16384
+  IdMap      -                   4770264      54491          raw       -        -
+  IdList     -                   4824760     150279       150015      10    16384
+
+fields (4)
+  field            type           docs   sum_field_len   avg_len     terms      bytes
+  body             text          10000          390298     39.03     29847    2974336
+  category         keyword       10000           10000      1.00        12      32407
+  popularity       i64           10000               -         -         -      12782
+  year             i64           10000               -         -         -       7782

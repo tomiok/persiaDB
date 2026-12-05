@@ -241,6 +241,21 @@ The container is a `SimFile`. Time per call.
 | 2026-11-22, rustc 1.99.0, AMD Ryzen 5 3600, Linux (ROADMAP 6.6.6, fbea85d, before 07c2fe8: the put timed, the WAL past `log_end` growing by a chunk each iteration, `refresh_unchanged` and `reopen` measured after those puts; not comparable with the row below) | 1.96 ms | 2.07 ms | — | 56.0 ms |
 | 2026-11-23, rustc 1.99.0, AMD Ryzen 5 3600, Linux (ROADMAP 6.6.6, the batch review fix-up) | 133 µs | 110 µs | 232 µs | 7.93 ms |
 
+## `persia-engine` open of 13 segments
+
+`cargo bench -p persia-engine --bench database -- open_13_segments` and `--bench read_only -- reopen`: the open of
+the image of `crates/persia-engine/benches/support/open_fixture.rs`. The image holds 200 000 documents in 13
+segments, 76 662 432 bytes, with the compare harness's schema (`body` text with positions, `category` keyword with
+facets, `year` and `popularity` i64) and 4 to 15 words per document from a skewed 60 000-word vocabulary. Nothing is
+in the WAL. `database/open_13_segments` is the writer's `Database::open_on`; `read_only/reopen_13_segments` is
+`ReadOnlyDatabase::open_on`. The container is a `SimFile`, so these time the engine's work at an open (frame copies
+and CRCs, the block tables, the FST walks), not the disk's (the cold open: `docs/perf/2026-12-05-cold-open.md`).
+Time per open.
+
+| Recorded | `database/open_13_segments` | `read_only/reopen_13_segments` | `read_only/reopen` |
+|---|--:|--:|--:|
+| 2026-12-05, rustc 1.99.0, AMD Ryzen 5 3600, Linux (ROADMAP 15.2.12, `548f132` + the benches) | 69.7 ms | 62.0 ms | 7.82 ms |
+
 ## `persia-engine` query execution
 
 `cargo bench -p persia-engine --bench search`: one segment of 50 000 documents of 5 to 34 words drawn from 200

@@ -1,0 +1,7 @@
+   Compiling persia-format v0.0.0 (/home/tomasito/dev/persia-wt/t12-head/crates/persia-format)
+   Compiling persia-analysis v0.0.0 (/home/tomasito/dev/persia-wt/t12-head/crates/persia-analysis)
+   Compiling persia-storage v0.0.0 (/home/tomasito/dev/persia-wt/t12-head/crates/persia-storage)
+   Compiling persia-engine v0.0.0 (/home/tomasito/dev/persia-wt/t12-head/crates/persia-engine)
+   Compiling persia-blob v0.0.0 (/home/tomasito/dev/persia-wt/t12-head/crates/persia-blob)
+   Compiling persia v0.0.0 (/home/tomasito/dev/persia-wt/t12-head/crates/persia)
+    Finished `release` profile [optimized] target(s) in 52.14s

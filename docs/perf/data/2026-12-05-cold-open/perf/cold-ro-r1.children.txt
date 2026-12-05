@@ -1,0 +1,120 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 34K of event 'cycles'
+# Event count (approx.): 5562277707
+#
+# Children      Self  Symbol                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         
+# ........  ........  ..............................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................
+#
+    92.91%     0.00%  [.] _start
+    92.88%     0.00%  [.] main
+    92.88%     0.00%  [.] std::rt::lang_start_internal
+    92.78%     0.00%  [.] std::rt::lang_start::<core::result::Result<(), anyhow::Error>>::{closure#0}
+    92.78%     0.00%  [.] std::sys::backtrace::__rust_begin_short_backtrace::<fn() -> core::result::Result<(), anyhow::Error>, core::result::Result<(), anyhow::Error>>
+    92.78%     0.00%  [.] cold_open::main
+    90.91%     0.00%  [.] <persia::db::Db>::open_at
+    90.85%     0.01%  [.] <persia::internal::documents::ReadOnlyBlobDatabase>::open_with_options::<&std::path::Path>
+    90.63%     0.00%  [.] <persia_engine::db::read_only::ReadOnlyDatabase>::open_with_options::<&std::path::Path>
+    90.61%     0.00%  [.] <persia_engine::db::read_only::ReadOnlyDatabase>::open_as
+    90.49%     0.00%  [.] persia_engine::db::recovery::open_segment::<std::fs::File>
+    82.18%     0.00%  [.] __libc_start_call_main
+    57.29%     0.00%  [.] persia_engine::db::open_source
+    57.13%     0.43%  [.] <persia_engine::segment::read::Segment>::open_with_cache
+    33.50%     0.02%  [.] crc32c::hw_x86_64::crc32c
+    33.20%     0.00%  [.] <persia_storage::container::Container>::read_frame_source
+    33.20%     0.00%  [.] <persia_engine::db::objects::ContainerObjects<std::fs::File> as persia_storage::storage::Storage>::get_range
+    33.20%     0.00%  [.] <persia_engine::db::objects::ContainerObjects<std::fs::File>>::payload
+    33.16%     0.01%  [.] <persia_format::frame::Frame>::decode
+    32.90%     0.00%  [.] persia_format::checksum::verify_crc32c
+    32.54%    26.74%  [.] <fst::raw::StreamWithState>::next_with::<(), <fst::raw::Stream as fst::stream::Streamer>::next::{closure#0}>
+    29.43%     6.46%  [.] crc32c::hw_x86_64::crc_u64_parallel3
+    23.59%     0.00%  [.] 0xffffffff82800bb7
+    23.35%     0.00%  [.] 0xffffffff83e83dc1
+    22.78%     0.00%  [.] 0xffffffff82f49bbd
+    22.51%     0.00%  [.] 0xffffffff82f4987a
+    21.40%     0.00%  [.] 0xffffffff82b60022
+    21.25%     0.00%  [.] persia_engine::segment::read::fst_check::check
+    20.88%     0.00%  [.] 0xffffffff82f4925e
+    20.81%     0.00%  [.] 0xffffffff82f43fae
+    18.32%     0.00%  [.] 0xffffffff82f43b8e
+    18.31%     0.00%  [.] 0xffffffff82f42e3d
+    16.30%    12.31%  [.] <persia_engine::segment::read::fst_check::NodeSet>::sums
+    10.25%     0.00%  [.] 0xffffffff82ed1c7e
+    10.13%     0.00%  [.] 0xffffffff82ee0e10
+     9.61%     0.00%  [.] __libc_start_main@@GLIBC_2.34
+     9.61%     0.00%  [.] __libc_start_main@@GLIBC_2.34
+     9.30%     0.00%  [.] __libc_start_main@@GLIBC_2.34
+     9.30%     0.00%  [.] __libc_start_main@@GLIBC_2.34
+     9.28%     0.00%  [.] __libc_start_main@@GLIBC_2.34
+     9.27%     0.00%  [.] __libc_start_main@@GLIBC_2.34
+     9.27%     0.00%  [.] __libc_start_main@@GLIBC_2.34
+     9.27%     0.00%  [.] __libc_start_call_main
+     9.26%     0.00%  [.] __libc_start_main@@GLIBC_2.34
+     9.26%     0.00%  [.] __libc_start_main@@GLIBC_2.34
+     9.26%     0.00%  [.] __libc_start_main@@GLIBC_2.34
+     9.26%     0.00%  [.] __libc_start_main@@GLIBC_2.34
+     9.25%     0.00%  [.] __libc_start_main@@GLIBC_2.34
+     9.24%     0.00%  [.] __libc_start_main@@GLIBC_2.34
+     9.24%     0.00%  [.] __libc_start_main@@GLIBC_2.34
+     9.24%     0.00%  [.] __libc_start_main@@GLIBC_2.34
+     9.23%     0.00%  [.] __libc_start_main@@GLIBC_2.34
+     9.22%     0.00%  [.] __libc_start_main@@GLIBC_2.34
+     9.22%     0.00%  [.] __libc_start_main@@GLIBC_2.34
+     9.21%     0.00%  [.] __libc_start_main_impl (inlined)
+     9.21%     0.00%  [.] call_init (inlined)
+     6.56%     6.53%  [.] <fst::raw::node::Node>::new
+     6.26%     0.00%  [.] 0xffffffff82fc749e
+     6.05%     0.00%  [.] 0xffffffff82f853a0
+     5.77%     0.00%  [.] 0xffffffff82ecb021
+     5.71%     5.68%  [.] crc32c::hw_x86_64::crc_u64_append
+     5.69%     0.00%  [.] 0xffffffff82fc7975
+     5.65%     0.00%  [.] 0xffffffff82ed1e1a
+     5.64%     0.00%  [.] 0xffffffff82ecfe03
+     5.27%     0.00%  [.] 0xffffffff82ee0988
+     5.27%     0.00%  [.] 0xffffffff82ee01a2
+     4.77%     0.00%  [.] 0xffffffff82f83f01
+     4.73%     0.00%  [.] 0xffffffff82f7e11f
+     4.68%     4.66%  [k] 0xffffffff82f77dd2
+     4.23%     0.00%  [.] 0xffffffff82ee0740
+     3.85%     3.81%  [.] <persia_engine::segment::read::fst_check::Node>::parse
+     3.82%     1.52%  [.] <persia_engine::segment::read::fst_check::NodeSet>::down_from
+     3.80%     0.00%  [.] 0xffffffff82ee0809
+     3.56%     0.00%  [.] 0xffffffff82edfdde
+     3.56%     0.00%  [.] 0xffffffff83369530
+     3.54%     0.00%  [.] 0xffffffff833692a1
+     3.53%     0.00%  [.] 0xffffffff8337cf12
+     3.17%     0.00%  [.] 0xffffffff8337c10f
+     3.07%     0.00%  [.] 0xffffffff833779c0
+     3.06%     0.00%  [.] 0xffffffff83384e2d
+     3.02%     0.00%  [.] 0xffffffff83384d69
+     2.56%     0.00%  [.] 0xffffffff833846fa
+     2.52%     0.00%  [.] 0xffffffff8337ca96
+     2.35%     0.00%  [.] 0xffffffff82ee07ac
+     2.33%     0.00%  [.] 0xffffffff82f43b65
+     2.31%     0.00%  [.] 0xffffffff8280012b
+     2.29%     0.00%  [.] 0xffffffff83e7bb29
+     2.24%     0.00%  [.] 0xffffffff82ed1ebf
+     2.23%     0.00%  [.] 0xffffffff82edfcc4
+     2.22%     0.00%  [.] 0xffffffff82ecc2cd
+     2.22%     0.00%  [.] 0xffffffff831881ec
+     2.21%     0.00%  [.] 0xffffffff83e8b53c
+     2.20%     0.00%  [.] 0xffffffff83e8b417
+     1.87%     0.00%  [.] 0xffffffff83867f8f
+     1.85%     0.00%  [.] 0xffffffff82ee003c
+     1.83%     0.00%  [.] 0xffffffff83866b13
+     1.80%     0.00%  [.] 0xffffffff82f73243
+     1.80%     0.00%  [.] 0xffffffff82f75244
+     1.79%     0.00%  [.] 0xffffffff82a8f921
+     1.79%     0.00%  [.] 0xffffffff82f4ecdb
+     1.78%     0.00%  [.] 0xffffffff82f7312f
+     1.77%     0.00%  [.] 0xffffffff82f72293
+     1.72%     0.00%  [.] 0xffffffff8389edd4
+     1.71%     0.00%  [.] 0xffffffff8389eb75
+     1.63%     0.00%  [.] 0xffffffff82b6011e
+     1.61%     0.00%  [.] __munmap
+     1.57%     0.01%  [.] 0xffffffff82edffa7
+     1.52%     0.00%  [.] <persia::db::Db>::close
+     1.52%     0.00%  [.] <persia::db::Inner>::finish
