@@ -1,0 +1,7 @@
+   Compiling persia-format v0.0.0 (/home/tomasito/dev/persia/crates/persia-format)
+   Compiling persia-storage v0.0.0 (/home/tomasito/dev/persia/crates/persia-storage)
+   Compiling persia-engine v0.0.0 (/home/tomasito/dev/persia/crates/persia-engine)
+   Compiling persia-blob v0.0.0 (/home/tomasito/dev/persia/crates/persia-blob)
+   Compiling persia v0.0.0 (/home/tomasito/dev/persia/crates/persia)
+   Compiling persia-cli v0.0.0 (/home/tomasito/dev/persia/crates/persia-cli)
+    Finished `release` profile [optimized] target(s) in 37.60s

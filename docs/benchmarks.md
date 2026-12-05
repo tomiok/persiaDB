@@ -136,6 +136,14 @@ alone from then on (its series breaks there, and it reports time per open, no lo
 | 2026-10-27, rustc 1.99.0, AMD Ryzen 5 3600, Linux; parent commit of ROADMAP 5.3.11 (609e833), measured with the next row | (not run) | 399 K |
 | 2026-10-27, rustc 1.99.0, AMD Ryzen 5 3600, Linux; per-segment block cache (ROADMAP 5.3.11) | (not run) | 2.30 M |
 
+Across ROADMAP 15.2.13 (time per open for `large_dict`, terms per second for `large_dict_first_use`; criterion
+medians; the base `548f132` in its own worktree and target directory, `docs/perf/2026-12-05-cold-open.md` §9.3):
+
+| Recorded | `segment_open/large_dict` | `segment_open/large_dict_first_use` |
+|---|--:|--:|
+| 2026-12-05, rustc 1.99.0, AMD Ryzen 5 3600, Linux; base `548f132` (the open walks both FSTs) | 90.5 ms (2.21 M terms/s) | — |
+| 2026-12-05, rustc 1.99.0, AMD Ryzen 5 3600, Linux; ROADMAP 15.2.13, `5785790` | 0.643 ms | 2.23 M (89.9 ms) |
+
 ## `persia-engine` column scans
 
 `cargo bench -p persia-engine --bench segment -- segment_columns`: a 50 000-document segment (default `WriteOptions`)
@@ -257,7 +265,11 @@ and CRCs, the block tables; the FST walks until ROADMAP 15.2.13, ADR-0072), not 
 
 | Recorded | `database/open_13_segments` | `read_only/reopen_13_segments` | `read_only/reopen` |
 |---|--:|--:|--:|
-| 2026-12-05, rustc 1.99.0, AMD Ryzen 5 3600, Linux (ROADMAP 15.2.12, `548f132` + the benches) | 69.7 ms | 62.0 ms | 7.82 ms |
+| 2026-12-05, rustc 1.99.0, AMD Ryzen 5 3600, Linux (ROADMAP 15.2.12, `548f132` + the benches; criterion medians) | 69.6 ms | 61.8 ms | 7.83 ms |
+| 2026-12-05, rustc 1.99.0, AMD Ryzen 5 3600, Linux (ROADMAP 15.2.13, `5785790`: the FSTs checked at first use, ADR-0072; criterion medians) | 41.3 ms | 30.0 ms | 7.32 ms |
+
+`database/open_13_segments` builds each copy outside the timing and drops the database outside it (`iter_batched`);
+`read_only/reopen_13_segments` (`iter`, as `reopen`) times the drop of the previous handle's segments too.
 
 ## `persia-engine` query execution
 

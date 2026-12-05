@@ -46,3 +46,9 @@ Two slips in the session, kept visible:
 | `mut/` | §9.5 | the eight mutants and what each failed |
 | `fuzz-segment.log`, `fuzz-database_open.log` | §9.5 | 180 s of each target on `9087ed3` |
 | `pruning-base.log` | ROADMAP 15.2.46 | the unseeded `pruning.rs` proptest case failing on the base `548f132` too |
+| `bench/estimates/<group>/<bench>/<baseline>.json`, `ab/estimates/<ab>/<row>/<run>.json` | §5, §9.3, §9.4 | criterion's `estimates.json` of every bench row the finding quotes: the numbers are their medians (the logs print criterion's other estimate) |
+| `perf/fst-leaves.txt` | §3.2 | the FST value walk's and `fst_check`'s cycles by leaf frame, from the folded stacks of `perf/cold-rw-r{1,2}` |
+| `compare/compare-*run-*.log`, `compare/build-*.log` | compare write-up | each run's driver log (the discarded set of head run 1 is in `compare-run-1.log`) and the builds |
+
+In `runs/t1.jsonl` and `runs/t2.jsonl`, `side: "head"` is the base `548f132` (the session's first build), and `after` is
+`5785790`. `machine-state.log` holds every read of the session, 12:39:05 to 17:23:12.

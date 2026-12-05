@@ -1,8 +1,9 @@
-//! The database of the 13-segment open benches (ROADMAP 15.2.12): the shape of the compare harness's 200k index
-//! when its merges land at 13 segments, about 80 MB, with the harness's schema (`body` text, `category` keyword,
-//! `year` and `popularity` i64). Shared by `database.rs` (`database/open_13_segments`) and `read_only.rs`
-//! (`read_only/reopen_13_segments`). A simulated file, so the benches measure the engine's work at an open (copies,
-//! checksums, FST walks), not the disk's: the cold open's disk reads are in `docs/perf/2026-12-05-cold-open.md`.
+//! The database of the 13-segment open benches (ROADMAP 15.2.12): a synthetic image of 200 000 documents in 13
+//! segments, about 77 MB, with the compare harness's schema (`body` text, `category` keyword, `year` and
+//! `popularity` i64); the harness's own 13-segment shape is larger (135 MB), its text being real. Shared by
+//! `database.rs` (`database/open_13_segments`) and `read_only.rs` (`read_only/reopen_13_segments`). A simulated
+//! file, so the benches measure the engine's work at an open (copies, checksums; the FST walks until ROADMAP 15.2.13,
+//! ADR-0072), not the disk's: the cold open's disk reads are in `docs/perf/2026-12-05-cold-open.md`.
 
 use std::sync::Arc;
 

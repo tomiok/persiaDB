@@ -15,7 +15,7 @@
   a distinct docid below `doc_count` (§5.3, §5.3.6).
 
 15.2.12 measured the cold read-write open of the 200k index at 244.4 ms (`docs/perf/2026-12-05-cold-open.md` §2):
-- the structure check and the value walk of its 18 FSTs: **71.7 ms of CPU**, the same warm or cold (§3.2);
+- the structure check and the value walk of its 18 FSTs: **71.6 ms of CPU**, the same warm or cold (§3.2);
 - the frame read and its CRC: 169.9 ms;
 - everything else together: under 3 ms.
 
@@ -79,14 +79,15 @@ The open paid for checks that a session may need much later, or never.
 
 ## Evidence
 
-Every number is in `docs/perf/2026-12-05-cold-open.md` and in the after-15.2.13 compare write-up (ROADMAP
-15.2.13), none here: internal, single desktop, not publishable (BENCHMARKS.md §1, §12).
+The numbers quoted in this ADR come from `docs/perf/2026-12-05-cold-open.md` (§2, §3.2, §9) and
+`docs/benchmarks/compare-2026-12-05-200k-after-15.2.13.md`, where each names its run and file: internal, single
+desktop, not publishable (BENCHMARKS.md §1, §12).
 
 ## Consequences
 
-- The open no longer walks the FSTs: the 15.2.12 finding puts them at 71.7 ms of the 200k index's 244 ms cold open.
+- The open no longer walks the FSTs: the 15.2.12 finding puts them at 71.6 ms of the 200k index's 244 ms cold open.
   The first query of each searched field pays for that field's `TermDict` in every segment (the body field's are
-  most of the 71.7 ms on the 200k index). The first `get`, commit or search with memtable ids pays for the `IdMap`.
+  most of the 71.6 ms on the 200k index). The first `get`, commit or search with memtable ids pays for the `IdMap`.
   That is a cost moved to the first query, not removed.
 - A segment whose FST is damaged behind valid CRCs now opens:
   - A damaged `TermDict` fails every query of its field and nothing else.
@@ -113,7 +114,7 @@ Every number is in `docs/perf/2026-12-05-cold-open.md` and in the after-15.2.13 
 ## Alternatives considered
 
 - **Keep the checks at open and make them cheaper**: fuse `fst_check` with the value walk, or use a plain bitmap for
-  the `IdMap`'s docids. That saves part of the 71.7 ms and keeps every report at open. It was not chosen for 15.2.13,
+  the `IdMap`'s docids. That saves part of the 71.6 ms and keeps every report at open. It was not chosen for 15.2.13,
   whose options the user decided after 15.2.12. A cheaper check would also lower the cost now paid at first use.
 - **Leave published segments lazy too**: a query after every flush or merge publish would then pay the walk of the
   new segment, a steady-state tail cost the open's measurement does not justify. Rejected (decision 3).

@@ -1,0 +1,28 @@
+== cold-rw-r1: the FST value walk's cycles by leaf frame (stacks through open_with_cache with fst:: or roaring frames, outside fst_check::check), share of that bucket
+ 76.60% fst: <fst::raw::StreamWithState>::next_with::<(), <fst::raw::Stream as fst::stream::Streamer>::next::{closure#0}>
+ 18.28% fst: <fst::raw::node::Node>::new
+  3.62% roaring: <roaring::bitmap::RoaringBitmap>::insert
+  0.92% roaring: <roaring::bitmap::container::Container>::ensure_correct_store
+  0.47% fst: [unknown]
+  0.03% fst: _int_malloc
+== cold-rw-r1: fst_check::check's cycles by leaf frame, share of that bucket
+ 58.07% <persia_engine::segment::read::fst_check::NodeSet>::sums
+ 17.51% <persia_engine::segment::read::fst_check::Node>::parse
+ 11.34% [unknown]
+  7.12% <persia_engine::segment::read::fst_check::NodeSet>::down_from
+  3.46% __memmove_avx_unaligned
+  2.29% __memmove_avx_unaligned_erms
+== cold-rw-r2: the FST value walk's cycles by leaf frame (stacks through open_with_cache with fst:: or roaring frames, outside fst_check::check), share of that bucket
+ 78.50% fst: <fst::raw::StreamWithState>::next_with::<(), <fst::raw::Stream as fst::stream::Streamer>::next::{closure#0}>
+ 17.00% fst: <fst::raw::node::Node>::new
+  3.40% roaring: <roaring::bitmap::RoaringBitmap>::insert
+  0.89% roaring: <roaring::bitmap::container::Container>::ensure_correct_store
+  0.20% fst: [unknown]
+  0.01% fst: _int_malloc
+== cold-rw-r2: fst_check::check's cycles by leaf frame, share of that bucket
+ 57.75% <persia_engine::segment::read::fst_check::NodeSet>::sums
+ 18.87% <persia_engine::segment::read::fst_check::Node>::parse
+ 10.87% [unknown]
+  6.69% <persia_engine::segment::read::fst_check::NodeSet>::down_from
+  3.41% __memmove_avx_unaligned
+  2.32% __memmove_avx_unaligned_erms
