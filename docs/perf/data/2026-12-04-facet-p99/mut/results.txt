@@ -25,3 +25,10 @@ m9-width64-skips-min (decode_into's width 64 drops the minimum), fmt: caught
 m10-maxraw64-misses-last (max_raw's width 64 misses the last word), fmt: caught
 m11-run-not-emptied (count_run leaves the run full), lib: caught (facet::tests)
 m12-full-run-not-counted (push never counts a full run), lib: caught (facet::tests)
+Review fix-up (tests added for the reviewer's gaps), restored from the copy taken before the sed:
+m13-crossing-reads-nothing (the branch for ords crossing into the next block reads none), lib: caught (columns::tests, both count_ords tests)
+m14/m14b/m14c-dense-starts-unchecked (the dense path's `first > end` check removed): survived the first forms of
+   `count_ords_refuses_what_ords_refuses_in_a_dense_run` — the next document's range caught the same corruption, with
+   the same column-level error; m14d, after the test gained a case breaking the last document of a dense run: caught
+m15-dense-ords-unchecked (the dense path's ord checks loosened), m15b (no `ord >= len`), m15c (no increase check):
+   caught (sections::count_ords_refuses_what_ords_refuses_in_a_dense_run)

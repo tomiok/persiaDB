@@ -1,3 +1,58 @@
+== m10-maxraw64-misses-last
+264c264
+<                     .fold(0, u64::max);
+---
+>                     .take(self.len() - 1).fold(0, u64::max);
+== m11-run-not-emptied
+432c432
+<         self.len = 0;
+---
+>         let _ = 0;
+== m12-full-run-not-counted
+378c378
+<             if self.len == CHUNK {
+---
+>             if self.len == CHUNK + 1 {
+== m13-crossing-reads-nothing
+1663c1663
+<                     ords_buf.get_range(ords, first..end, out)?;
+---
+>                     let _ = (first, end);
+== m14b-dense-starts-unchecked
+1629c1629
+<                 if first > end || end > ords.count || end.saturating_sub(first) > len {
+---
+>                 if end > ords.count || end.saturating_sub(first) > len {
+== m14c-dense-starts-unchecked
+1629c1629
+<                 if first > end || end > ords.count || end.saturating_sub(first) > len {
+---
+>                 if end > ords.count || end.saturating_sub(first) > len {
+== m14d-dense-starts-unchecked
+1629c1629
+<                 if first > end || end > ords.count || end.saturating_sub(first) > len {
+---
+>                 if end > ords.count || end.saturating_sub(first) > len {
+== m14-dense-starts-unchecked
+1629c1629
+<                 if first > end || end > ords.count || end.saturating_sub(first) > len {
+---
+>                 if end > ords.count || end.saturating_sub(first) > len {
+== m15b-dense-past-dictionary
+1668c1668
+<                     if ord >= len || last.is_some_and(|l| ord <= l) {
+---
+>                     if last.is_some_and(|l| ord <= l) {
+== m15c-dense-ords-unchecked
+1668c1668
+<                     if ord >= len || last.is_some_and(|l| ord <= l) {
+---
+>                     if ord >= len {
+== m15-dense-ords-unchecked
+1668c1668
+<                     if ord >= len || last.is_some_and(|l| ord <= l) {
+---
+>                     if last.is_some_and(|l| ord < l) {
 == m1b-drop-ord
 1663c1663
 <                     count(ord);
@@ -63,3 +118,13 @@
 <                     *out = min.wrapping_add(v & mask);
 ---
 >                     *out = min.wrapping_add(v & mask).wrapping_add(u64::from($j == 63));
+== m8-maxraw-first-value
+255c255
+<         let mut fold = |values: &[u64; 64]| most = values.iter().copied().fold(most, u64::max);
+---
+>         let mut fold = |values: &[u64; 64]| most = values.iter().copied().take(1).fold(most, u64::max);
+== m9-width64-skips-min
+226c226
+<                         .map(|c| min.wrapping_add(u64::from_le_bytes(*c))),
+---
+>                         .map(|c| u64::from_le_bytes(*c)),

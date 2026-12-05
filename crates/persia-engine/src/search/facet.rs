@@ -326,7 +326,9 @@ impl OrdCounts {
 
 /// A view's facets counted while its matches are walked (ROADMAP 15.2.41, 15.2.42): each match is kept in a run,
 /// and a full run is counted for every facet, so no set of the view's matches is built and walked again. What
-/// [`FacetCounter::add`] counts over the same matches.
+/// [`FacetCounter::add`] counts over the same matches. Each facet keeps its reader and counts until [`Self::finish`]
+/// (up to 16 at once, SPEC §7.5, where `add` holds one at a time): its two decoded blocks and, for a dictionary small
+/// beside the matches, a count per value.
 pub(crate) struct FacetWalk<'v, V: SearchView> {
     view: &'v V,
     facets: Vec<WalkedFacet<V::Keywords<'v>>>,
@@ -372,6 +374,14 @@ impl<'v, V: SearchView> FacetWalk<'v, V> {
     // even without a facet (ROADMAP 15.2.42: with one, `top_sorted` no longer inlined its key reads).
     #[inline]
     pub(crate) fn push(&mut self, docid: u32) {
+        // A reader reads a run block by block, in docid order: a match out of order would count another document.
+        debug_assert!(
+            self.len
+                .checked_sub(1)
+                .and_then(|l| self.run.get(l))
+                .is_none_or(|&last| last < docid),
+            "matches pushed out of docid order"
+        );
         if let Some(place) = self.run.get_mut(self.len) {
             *place = docid;
             self.len = self.len.saturating_add(1);
@@ -471,6 +481,13 @@ mod tests {
 
     #[test]
     fn counted_from_the_bitmap_or_during_the_walk_the_counts_are_the_documents() {
+        // An interrupt always in force: a deadline passed.
+        struct Passed;
+        impl crate::search::Interrupts for Passed {
+            fn check(&self) -> Result<(), crate::search::Interrupt> {
+                Err(crate::search::Interrupt::DeadlineExceeded)
+            }
+        }
         let schema = SchemaBuilder::new("c")
             .field(
                 "tag",
@@ -549,5 +566,23 @@ mod tests {
         // No match: nothing read, nothing counted.
         let walked = FacetWalk::new(&view, &[request]).finish().unwrap();
         assert_eq!(walked[0].clone().finish().values, []);
+
+        // A deadline passed while a run is counted: the walk cannot stop on it, so `finish` returns it; with no
+        // match, nothing is read, so nothing looks at the deadline.
+        let steps = crate::search::Steps::new(&Passed);
+        let stopped = crate::search::Interruptible::new(&view, &steps);
+        let mut walk = FacetWalk::new(&stopped, &[request]);
+        for d in 0..DOCS {
+            walk.push(d);
+        }
+        assert!(matches!(
+            walk.finish(),
+            Err(ReadError::Interrupted(
+                crate::search::Interrupt::DeadlineExceeded
+            ))
+        ));
+        let steps = crate::search::Steps::new(&Passed);
+        let stopped = crate::search::Interruptible::new(&view, &steps);
+        assert!(FacetWalk::new(&stopped, &[request]).finish().is_ok());
     }
 }

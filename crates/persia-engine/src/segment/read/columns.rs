@@ -1568,7 +1568,8 @@ impl<'s> KeywordOrds<'s> {
     /// decoded block that holds them, as slices; a shorter run reads each document as [`Self::ords`] does.
     ///
     /// # Errors
-    /// As [`Self::ords`]; `count` may have been called for the documents before the one that failed.
+    /// As [`Self::ords`]; `count` may have been called for some ords before the error (of the documents before the one
+    /// that failed, and of that one), which a caller throws away with the counts.
     pub fn count_ords(
         &mut self,
         docs: &[u32],
@@ -1651,6 +1652,14 @@ impl<'s> KeywordOrds<'s> {
                 } else {
                     held = None;
                     out.clear();
+                    // At most `len` values (checked above), but the dictionary may be large: fail cleanly rather than
+                    // abort, as `ords_into` does.
+                    let n = usize::try_from(end.saturating_sub(first)).unwrap_or(usize::MAX);
+                    out.try_reserve(n).map_err(|_| {
+                        ords.stream.error(persia_format::Error::OutOfMemory {
+                            bytes: end.saturating_sub(first).checked_mul(8),
+                        })
+                    })?;
                     ords_buf.get_range(ords, first..end, out)?;
                     out.as_slice()
                 };
@@ -2477,5 +2486,65 @@ mod tests {
             "at most two values alone per block: {}",
             snapshot().column_values_read_alone
         );
+    }
+    /// ROADMAP 15.2.42: documents of three values each, so the ords of every 341st or 342nd document cross from one
+    /// block of the ords into the next (1 024 is not a multiple of 3): `count_ords` reads those through the next block
+    /// and still gives what `ords` gives, in a dense run and a sparse one.
+    #[test]
+    fn count_ords_reads_ords_that_cross_into_the_next_block() {
+        let schema = SchemaBuilder::new("c")
+            .field("k", FieldKind::Keyword(KeywordOptions::default()))
+            .build()
+            .unwrap();
+        let k = schema.field("k").unwrap().id();
+        let mut builder = SegmentBuilder::new(&schema, &AnalyzerRegistry::builtin()).unwrap();
+        for i in 0..DOCS {
+            let values = (0..3)
+                .map(|j| format!("v{:02}", (i / 1024) * 5 + (i + j) % 9))
+                .collect();
+            builder
+                .add(&Document::new(format!("d{i:05}")).with(k, Value::Strings(values)))
+                .unwrap();
+        }
+        let meta = SegmentMeta {
+            segment_id: 1,
+            created_at: 0,
+            merge_generation: 0,
+        };
+        let bytes = SegmentWriter::new(&builder, meta).finish().unwrap();
+        let seg = Segment::open(ByteSource::new(bytes.into()), &schema).unwrap();
+        let column = seg.keyword_column(k).unwrap();
+        let mut crossing = 0;
+        for d in 0..DOCS {
+            let (first, end) = (u64::from(d) * 3, u64::from(d) * 3 + 3);
+            crossing += u32::from(first / PER_BLOCK != (end - 1) / PER_BLOCK);
+            assert_eq!(
+                column.ords(d).unwrap().len(),
+                3,
+                "doc {d}: three distinct values"
+            );
+        }
+        assert!(
+            crossing >= 5,
+            "documents whose ords cross a block: {crossing}"
+        );
+        for set in [
+            (0..DOCS).collect::<Vec<_>>(),
+            (0..DOCS).step_by(3).collect(),
+            (300..400).chain(680..700).collect(),
+        ] {
+            let mut expected = Vec::new();
+            let mut each = column.clone().into_ords();
+            for &d in &set {
+                expected.extend_from_slice(each.ords(d).unwrap());
+            }
+            let mut got = Vec::new();
+            column
+                .clone()
+                .into_ords()
+                .count_ords(&set, |o| got.push(o))
+                .unwrap();
+            assert_eq!(got, expected);
+        }
     }
 }

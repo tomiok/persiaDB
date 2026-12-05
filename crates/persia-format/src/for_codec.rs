@@ -274,7 +274,8 @@ impl ForBlock<'_> {
         raws.iter().copied().max().unwrap_or(0)
     }
 
-    /// Writes the raw values into `out`, which holds `len` of them.
+    /// Writes the raw values into `out`, which holds `len` of them: blocks shorter than 1 024 values (a full block
+    /// takes [`unpack_full`] in its callers, ROADMAP 15.2.42).
     fn unpack(&self, out: &mut [u64]) {
         let width = u64::from(self.width);
         if width == 0 {
@@ -287,20 +288,6 @@ impl ForBlock<'_> {
                 *o = u64::from_le_bytes(*c);
             }
             return;
-        }
-        // A full block: 16 groups of 64 values, each exactly `width` words, unpacked with the width a constant
-        // (ROADMAP 15.2.42).
-        if out.len() == VALUES_PER_BLOCK {
-            // Width 1..=63 here (0 and 64 returned above).
-            let mut groups = out.as_chunks_mut::<64>().0.iter_mut();
-            let mut write = |values: &[u64; 64]| {
-                if let Some(group) = groups.next() {
-                    *group = *values;
-                }
-            };
-            if unpack_full(self.width, self.packed, 0, &mut write) {
-                return;
-            }
         }
         // The packed bits as little-endian words, zero-padded by one: a value spans at most two of them.
         let mut words = [0_u64; VALUES_PER_BLOCK + 1];

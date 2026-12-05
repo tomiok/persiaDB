@@ -192,7 +192,8 @@ pub trait KeywordReader {
     /// 15.2.42): a reader that takes a step per document, as an interruptible view's does, takes the run's at once.
     ///
     /// # Errors
-    /// As [`Self::ords`]; `count` may have been called for the documents before the one that failed.
+    /// As [`Self::ords`]; `count` may have been called for some ords before the error (of the documents before the one
+    /// that failed, and of that one), which a caller throws away with the counts.
     fn count_ords(&mut self, docs: &[u32], mut count: impl FnMut(u64)) -> Result<(), ReadError>
     where
         Self: Sized,
