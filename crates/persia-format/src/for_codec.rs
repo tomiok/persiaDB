@@ -208,8 +208,28 @@ impl ForBlock<'_> {
     /// Appends every key to `out`, in order: what [`Self::iter`] yields, unpacked in one pass (for a reader that
     /// keeps a decoded block, ROADMAP 5.3.16).
     pub fn decode_into(&self, out: &mut Vec<u64>) {
-        // A full block straight into `out`, its minimum added as it is unpacked (ROADMAP 15.2.42).
-        if self.len() == VALUES_PER_BLOCK && (1..64).contains(&self.width) {
+        // Widths 0 and 64 in one pass each, and a full block straight into `out`, the minimum added as each value is
+        // read (ROADMAP 15.2.42).
+        match self.width {
+            0 => {
+                out.resize(out.len().saturating_add(self.len()), self.min);
+                return;
+            }
+            64 => {
+                let (whole, _) = self.packed.as_chunks::<8>();
+                // Validated when the block was read: min + raw does not overflow.
+                let min = self.min;
+                out.extend(
+                    whole
+                        .iter()
+                        .take(self.len())
+                        .map(|c| min.wrapping_add(u64::from_le_bytes(*c))),
+                );
+                return;
+            }
+            _ => {}
+        }
+        if self.len() == VALUES_PER_BLOCK {
             out.reserve(VALUES_PER_BLOCK);
             let mut append = |values: &[u64; 64]| out.extend_from_slice(values);
             if unpack_full(self.width, self.packed, self.min, &mut append) {
@@ -229,6 +249,13 @@ impl ForBlock<'_> {
 
     /// The largest raw value.
     fn max_raw(&self) -> u64 {
+        // A full block group by group, without the values kept (ROADMAP 15.2.42): a reader checks every block it reads
+        // of a column whose minimum is near the top of the range (f64 keys).
+        let mut most = 0;
+        let mut fold = |values: &[u64; 64]| most = values.iter().copied().fold(most, u64::max);
+        if self.len() == VALUES_PER_BLOCK && unpack_full(self.width, self.packed, 0, &mut fold) {
+            return most;
+        }
         let mut raws = [0_u64; VALUES_PER_BLOCK];
         let raws = raws.get_mut(..self.len()).unwrap_or_default();
         self.unpack(raws);
