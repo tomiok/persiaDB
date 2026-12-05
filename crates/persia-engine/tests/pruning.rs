@@ -48,6 +48,7 @@ use persia_engine::stats::{FieldTotals, SearchStatistics, SegmentStatistics, Sta
 use persia_engine::view::{SearchView, SegmentView};
 use persia_format::ByteSource;
 use proptest::prelude::*;
+use proptest::test_runner::{RngSeed, TestRunner};
 use roaring::RoaringBitmap;
 
 const WORDS: u64 = 40;
@@ -678,18 +679,69 @@ proptest! {
         let case = build(seed, n, deleted);
         check(&case, &shapes, k, &quantiles, every);
     }
+}
 
-    /// Invariants 6 and 7 over every word (ROADMAP 15.2.33).
-    #[test]
-    fn term_block_bounds_are_tight_under_any_statistics(
-        seed in any::<u64>(),
-        n in 400..1200_usize,
-        deleted in prop_oneof![Just(0_u64), 0..300_u64],
-    ) {
+/// The seed of [`term_block_bounds_are_tight_under_any_statistics`]'s runner, so every run draws the same corpora
+/// (ROADMAP 15.2.46). `PROPTEST_RNG_SEED` and `PROPTEST_CASES` override the seed and the case count; a failure prints
+/// the seed it ran with.
+const TIGHT_SEED: u64 = 0x1521_5246;
+
+/// The smallest corpus the tight-bounds property draws. A stretch of one style is at most 449 documents
+/// ([`documents`]), so from 600 documents every corpus holds at least 151 of the long styles (0 and 2), whose common
+/// words reach a `Skip`-entried list (`df >= 128`); `docs/perf/data/2026-12-05-first-use-check/pruning/styles-bound.txt`
+/// computes the 151. Below that a corpus can be a single stretch of style 1, two distinct words per body, where no
+/// word reaches `df` 128 and the property checks nothing: seed 12971315939054162089 with 408 documents has a largest
+/// body `df` of 116 and 0 tight of 0 blocks. Over 13 000 corpora from 600 documents, none had fewer than 4 tight
+/// blocks; from 400, 25 of 5 000 had none, all below 483 documents (`sweep-*.txt` beside it).
+const TIGHT_MIN_DOCS: usize = 600;
+
+/// Invariants 6 and 7 over every word (ROADMAP 15.2.33), on corpora that always hold blocks of both kinds to check
+/// ([`TIGHT_MIN_DOCS`]), drawn from a fixed seed ([`TIGHT_SEED`]).
+#[test]
+fn term_block_bounds_are_tight_under_any_statistics() {
+    let seed = std::env::var("PROPTEST_RNG_SEED")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(TIGHT_SEED);
+    let cases = std::env::var("PROPTEST_CASES")
+        .ok()
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(if cfg!(feature = "slow") { 256 } else { 16 });
+    let name = "term_block_bounds_are_tight_under_any_statistics";
+    let config = ProptestConfig {
+        cases,
+        rng_seed: RngSeed::Fixed(seed),
+        source_file: Some(file!()),
+        test_name: Some(name),
+        ..ProptestConfig::default()
+    };
+    let strategy = (
+        any::<u64>(),
+        TIGHT_MIN_DOCS..1200_usize,
+        prop_oneof![Just(0_u64), 0..300_u64],
+    );
+    let mut runner = TestRunner::new(config);
+    let result = runner.run(&strategy, |(seed, n, deleted)| {
         let case = build(seed, n, deleted);
         let (tight, blocks) = check_tight_bounds(&case);
         prop_assert!(tight > 0 && blocks >= tight, "{tight} tight of {blocks} blocks");
+        Ok(())
+    });
+    if let Err(e) = result {
+        panic!("{name} failed with PROPTEST_RNG_SEED={seed}: {e}\n{runner}");
     }
+}
+
+/// The case 15.2.46 shrank to (seed 12971315939054162089, 408 documents, no deletes: one stretch of style 1, 0 tight
+/// of 0 blocks) cannot be drawn any more; its seed at the smallest corpus the property draws has tight blocks.
+#[test]
+fn the_seed_of_the_vacuous_case_has_tight_blocks_at_the_smallest_corpus() {
+    let case = build(12_971_315_939_054_162_089, TIGHT_MIN_DOCS, 0);
+    let (tight, blocks) = check_tight_bounds(&case);
+    assert!(
+        tight > 0 && blocks >= tight,
+        "{tight} tight of {blocks} blocks"
+    );
 }
 
 /// Both branches of invariant 6 on one corpus: over 6000 documents of the three styles, the common words have blocks

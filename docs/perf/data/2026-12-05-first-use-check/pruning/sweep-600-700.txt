@@ -1,0 +1,1 @@
+n 600..700, 5000 corpora: 0 with no block, 0 with no tight block, min tight 4

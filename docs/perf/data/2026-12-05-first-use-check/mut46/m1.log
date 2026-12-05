@@ -1,0 +1,372 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.98s
+     Running tests/pruning.rs (target/debug/deps/pruning-e0d757de32b0e000)
+
+running 2 tests
+test the_seed_of_the_vacuous_case_has_tight_blocks_at_the_smallest_corpus ... FAILED
+test term_block_bounds_are_tight_under_any_statistics ... FAILED
+
+failures:
+
+---- the_seed_of_the_vacuous_case_has_tight_blocks_at_the_smallest_corpus stdout ----
+
+thread 'the_seed_of_the_vacuous_case_has_tight_blocks_at_the_smallest_corpus' (3638328) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 599, score: 1.5899833538883756 } from 479 of w1 under statistics x1 docs, x1 lengths is not the best score 1.5899817639066118 (frontier [(12, 50), (10, 44), (6, 41), (5, 40)])
+  left: 4609839467612743892
+ right: 4609839460452102613
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- term_block_bounds_are_tight_under_any_statistics stdout ----
+proptest: FileFailurePersistence::SourceParallel set, but failed to find lib.rs or main.rs
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 1179, score: 1.5057787789820203 } from 1003 of w2 under statistics x1 docs, x1 lengths is not the best score 1.5057772732047472 (frontier [(6, 41), (4, 5), (3, 3), (1, 1)])
+  left: 4609460243920572739
+ right: 4609460237139154773
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 1186, score: 0.7334502145319749 } from 1169 of w0 under statistics x1 docs, x1 lengths is not the best score 0.7334494810824939 (frontier [(7, 45), (2, 6), (1, 1)])
+  left: 4604781551770998441
+ right: 4604781545164672822
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 1186, score: 1.0023446894684958 } from 1126 of w0 under statistics x1 docs, x1 lengths is not the best score 1.0023436871248088 (frontier [(18, 50), (13, 47), (11, 44), (8, 40)])
+  left: 4607192978342634025
+ right: 4607192973828479370
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 256, score: 0.7615845293723674 } from 129 of w0 under statistics x1 docs, x1 lengths is not the best score 0.7615837677885997 (frontier [(20, 51), (14, 44), (10, 43), (9, 40)])
+  left: 4605034963150661473
+ right: 4605034956290924728
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 127, score: 0.8474221256428801 } from 0 of w0 under statistics x1 docs, x1 lengths is not the best score 0.847421278221602 (frontier [(17, 52), (15, 49), (13, 42), (10, 40)])
+  left: 4605808119483817993
+ right: 4605808111850925688
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 1184, score: 1.0733616621521491 } from 1142 of w2 under statistics x1 docs, x1 lengths is not the best score 1.0733605887915605 (frontier [(3, 12), (2, 11), (1, 4)])
+  left: 4607512810354349107
+ right: 4607512805520362760
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 461, score: 1.2595626488543383 } from 287 of w2 under statistics x1 docs, x1 lengths is not the best score 1.2595613892929491 (frontier [(11, 41), (8, 40), (3, 5), (1, 1)])
+  left: 4608351385048677105
+ right: 4608351379376116902
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 1082, score: 0.6372229475866814 } from 955 of w0 under statistics x1 docs, x1 lengths is not the best score 0.637222310364371 (frontier [(16, 52), (15, 50), (14, 41), (13, 40)])
+  left: 4603914813603883031
+ right: 4603914807864294712
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 1186, score: 0.992238195959392 } from 1127 of w0 under statistics x1 docs, x1 lengths is not the best score 0.9922372037221884 (frontier [(14, 48), (10, 41), (7, 40)])
+  left: 4607112506684447398
+ right: 4607112497747169197
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 1029, score: 1.1375846128699667 } from 902 of w1 under statistics x1 docs, x1 lengths is not the best score 1.1375834752864915 (frontier [(12, 42), (7, 40)])
+  left: 4607802044811270504
+ right: 4607802039688049989
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 1186, score: 1.0501426995494232 } from 1164 of w0 under statistics x1 docs, x1 lengths is not the best score 1.0501416494077738 (frontier [(12, 51), (11, 48), (10, 47), (9, 40)])
+  left: 4607408241443023541
+ right: 4607408236713606000
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 1179, score: 0.5546179125528784 } from 1052 of w0 under statistics x1 docs, x1 lengths is not the best score 0.5546173579355205 (frontier [(20, 53), (17, 51), (14, 40)])
+  left: 4603170773593888707
+ right: 4603170768598339654
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 474, score: 1.1911629949786449 } from 346 of w1 under statistics x1 docs, x1 lengths is not the best score 1.1911618038168412 (frontier [(12, 52), (11, 51), (9, 49), (8, 40)])
+  left: 4608043340392970261
+ right: 4608043335028454406
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 127, score: 0.7141535919718834 } from 0 of w0 under statistics x1 docs, x1 lengths is not the best score 0.7141528778190057 (frontier [(17, 48), (13, 47), (10, 46), (9, 40)])
+  left: 4604607743246656167
+ right: 4604607736814138899
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 1186, score: 0.9815387687480075 } from 1129 of w1 under statistics x1 docs, x1 lengths is not the best score 0.9815377872102203 (frontier [(12, 50), (7, 46), (6, 44), (5, 40)])
+  left: 4607016134811642860
+ right: 4607016125970736435
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 713, score: 0.8167469468025554 } from 586 of w0 under statistics x1 docs, x1 lengths is not the best score 0.8167461300564255 (frontier [(22, 53), (15, 40)])
+  left: 4605531822035828374
+ right: 4605531814679233241
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 478, score: 1.238641046648989 } from 349 of w1 under statistics x1 docs, x1 lengths is not the best score 1.2386398080091812 (frontier [(14, 51), (10, 43), (6, 42), (5, 40)])
+  left: 4608257162528781100
+ right: 4608257156950443323
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 127, score: 0.8551555502017264 } from 0 of w0 under statistics x1 docs, x1 lengths is not the best score 0.8551546950470315 (frontier [(17, 50), (15, 47), (12, 41), (10, 40)])
+  left: 4605877775979741029
+ right: 4605877768277192298
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 774, score: 1.4842446158665026 } from 520 of w5 under statistics x1 docs, x1 lengths is not the best score 1.484243131623371 (frontier [(8, 45), (5, 42), (3, 3), (1, 2)])
+  left: 4609363262671589958
+ right: 4609363255987153144
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 816, score: 0.8173785126410874 } from 689 of w0 under statistics x1 docs, x1 lengths is not the best score 0.8173776952633922 (frontier [(16, 49), (13, 45), (10, 42), (8, 40)])
+  left: 4605537510675178519
+ right: 4605537503312894752
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 762, score: 1.2627140994015749 } from 634 of w1 under statistics x1 docs, x1 lengths is not the best score 1.2627128366887383 (frontier [(11, 49), (9, 43), (6, 41), (5, 40)])
+  left: 4608365577920187316
+ right: 4608365572233434256
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 1186, score: 1.3105559451347049 } from 1138 of w3 under statistics x1 docs, x1 lengths is not the best score 1.3105546345800705 (frontier [(9, 48), (6, 44), (5, 40)])
+  left: 4608581038438803757
+ right: 4608581032536590394
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 755, score: 1.1326512264608366 } from 628 of w1 under statistics x1 docs, x1 lengths is not the best score 1.1326500938107429 (frontier [(11, 50), (10, 49), (7, 43), (6, 40)])
+  left: 4607779826814076671
+ right: 4607779821713074131
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 1185, score: 1.123674619737642 } from 1070 of w0 under statistics x1 docs, x1 lengths is not the best score 1.123673496064146 (frontier [(4, 5), (3, 4), (2, 2)])
+  left: 4607739399771383040
+ right: 4607739394710807502
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 1186, score: 0.9566087447575741 } from 1118 of w1 under statistics x1 docs, x1 lengths is not the best score 0.956607788149786 (frontier [(10, 49), (7, 40), (1, 3)])
+  left: 4606791585118135553
+ right: 4606791576501778597
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 1172, score: 1.3727160816606352 } from 978 of w2 under statistics x1 docs, x1 lengths is not the best score 1.3727147089459264 (frontier [(8, 42), (4, 5), (3, 4), (1, 3)])
+  left: 4608860982806499236
+ right: 4608860976624341785
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 1186, score: 0.8147928999440892 } from 1177 of w0 under statistics x1 docs, x1 lengths is not the best score 0.8147920851520041 (frontier [(11, 52), (4, 10), (1, 2)])
+  left: 4605514221546421068
+ right: 4605514214207426406
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 127, score: 0.6812684710342899 } from 0 of w0 under statistics x1 docs, x1 lengths is not the best score 0.6812677897665002 (frontier [(20, 53), (16, 49), (13, 41), (7, 40)])
+  left: 4604311540409855007
+ right: 4604311534273540279
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 555, score: 1.190971618523163 } from 428 of w1 under statistics x1 docs, x1 lengths is not the best score 1.1909704275527355 (frontier [(12, 53), (10, 47), (8, 45), (6, 40)])
+  left: 4608042478510036665
+ right: 4608042473146382692
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 807, score: 0.876548833471063 } from 680 of w0 under statistics x1 docs, x1 lengths is not the best score 0.8765479569231062 (frontier [(16, 49), (14, 48), (10, 40)])
+  left: 4606070469544861061
+ right: 4606070461649618957
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 900, score: 0.7947592709917569 } from 773 of w0 under statistics x1 docs, x1 lengths is not the best score 0.7947584762332808 (frontier [(16, 49), (13, 44), (12, 43), (9, 40)])
+  left: 4605333774658651863
+ right: 4605333767500103909
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 550, score: 1.2137265169615132 } from 423 of w1 under statistics x1 docs, x1 lengths is not the best score 1.21372530323621 (frontier [(10, 41), (6, 40)])
+  left: 4608144957462164473
+ right: 4608144951996031650
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 255, score: 0.8323094940361716 } from 128 of w0 under statistics x1 docs, x1 lengths is not the best score 0.83230866172751 (frontier [(21, 53), (18, 50), (14, 44), (11, 40)])
+  left: 4605671996999672873
+ right: 4605671989502902916
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 1186, score: 1.002634760428901 } from 1154 of w1 under statistics x1 docs, x1 lengths is not the best score 1.0026337577951432 (frontier [(11, 52), (7, 46), (6, 40)])
+  left: 4607194284706103217
+ right: 4607194280190642199
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 1186, score: 1.0648510691141582 } from 1168 of w1 under statistics x1 docs, x1 lengths is not the best score 1.064850004264154 (frontier [(6, 46), (4, 40), (2, 6), (1, 4)])
+  left: 4607474482050714509
+ right: 4607474477255056427
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 128, score: 0.92310467152389 } from 0 of w1 under statistics x1 docs, x1 lengths is not the best score 0.9231037484201416 (frontier [(11, 52), (9, 42), (6, 41), (2, 40)])
+  left: 4606489807254674326
+ right: 4606489798940094932
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 1149, score: 1.532920928401439 } from 1001 of w3 under statistics x1 docs, x1 lengths is not the best score 1.5329193954820435 (frontier [(5, 51), (4, 5), (3, 4), (2, 2)])
+  left: 4609582481294584067
+ right: 4609582474390928849
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 1186, score: 1.2906705009619948 } from 1042 of w3 under statistics x1 docs, x1 lengths is not the best score 1.2906692102927846 (frontier [(7, 40), (3, 26), (2, 4), (1, 2)])
+  left: 4608491482359837443
+ right: 4608491476547180069
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 1064, score: 0.8650090180975808 } from 937 of w0 under statistics x1 docs, x1 lengths is not the best score 0.8650081530894278 (frontier [(19, 53), (16, 51), (14, 41), (11, 40)])
+  left: 4605966528128429183
+ right: 4605966520337128392
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 925, score: 1.1495665999567402 } from 692 of w1 under statistics x1 docs, x1 lengths is not the best score 1.1495654503912898 (frontier [(9, 40), (4, 28), (3, 4), (2, 2)])
+  left: 4607856006883849655
+ right: 4607856001706667121
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 1186, score: 0.7649831402171354 } from 1186 of w0 under statistics x1 docs, x1 lengths is not the best score 0.7649823752347602 (frontier [(11, 52)])
+  left: 4605065575115729622
+ right: 4605065568225380942
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 1108, score: 0.9670623380556566 } from 981 of w0 under statistics x1 docs, x1 lengths is not the best score 0.9670613709942857 (frontier [(19, 49), (13, 43), (9, 40)])
+  left: 4606885742715899407
+ right: 4606885734005384948
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 494, score: 1.3704095674607153 } from 367 of w1 under statistics x1 docs, x1 lengths is not the best score 1.3704081970525184 (frontier [(12, 53), (11, 48), (8, 45), (6, 40)])
+  left: 4608850595190007952
+ right: 4608850589018238107
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 1186, score: 1.1313565440682478 } from 1105 of w0 under statistics x1 docs, x1 lengths is not the best score 1.1313554127128351 (frontier [(14, 45), (10, 41), (4, 4), (2, 2)])
+  left: 4607773996082935845
+ right: 4607773990987764030
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 1186, score: 0.8058961318458158 } from 1170 of w0 under statistics x1 docs, x1 lengths is not the best score 0.8058953259504898 (frontier [(10, 48), (4, 23), (3, 4), (1, 2)])
+  left: 4605434086583436696
+ right: 4605434079324576917
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 633, score: 1.072228133189937 } from 506 of w0 under statistics x1 docs, x1 lengths is not the best score 1.0722270609628761 (frontier [(17, 47), (11, 43), (9, 41), (8, 40)])
+  left: 4607507705393737275
+ right: 4607507700564855883
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 513, score: 1.0454881347462206 } from 385 of w0 under statistics x1 docs, x1 lengths is not the best score 1.0454870892591315 (frontier [(18, 53), (17, 50), (15, 48), (12, 40)])
+  left: 4607387279146710266
+ right: 4607387274438255001
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 587, score: 1.4790542911182032 } from 297 of w4 under statistics x1 docs, x1 lengths is not the best score 1.4790528120653912 (frontier [(10, 48), (6, 33), (4, 4), (1, 2)])
+  left: 4609339887526987585
+ right: 4609339880865925892
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 741, score: 1.244335562721579 } from 608 of w3 under statistics x1 docs, x1 lengths is not the best score 1.2443343183872608 (frontier [(9, 51), (8, 50), (6, 41), (4, 40)])
+  left: 4608282808349243672
+ right: 4608282802745260100
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 1185, score: 0.8506967837325524 } from 1169 of w0 under statistics x1 docs, x1 lengths is not the best score 0.8506959330366195 (frontier [(4, 4), (2, 3), (1, 2)])
+  left: 4605837614981722821
+ right: 4605837607319335048
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 1106, score: 1.2637902422568241 } from 979 of w1 under statistics x1 docs, x1 lengths is not the best score 1.2637889784678458 (frontier [(11, 53), (10, 50), (9, 40)])
+  left: 4608370424436749214
+ right: 4608370418745149642
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 430, score: 0.862463003292462 } from 303 of w0 under statistics x1 docs, x1 lengths is not the best score 0.8624621408303212 (frontier [(16, 49), (13, 48), (11, 40)])
+  left: 4605943595665773957
+ right: 4605943587897405606
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 1186, score: 0.7748890133431966 } from 1157 of w0 under statistics x1 docs, x1 lengths is not the best score 0.7748882384549582 (frontier [(14, 44), (7, 35), (4, 10), (2, 4)])
+  left: 4605154799288768239
+ right: 4605154792309195476
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 675, score: 1.2681257362736127 } from 547 of w1 under statistics x1 docs, x1 lengths is not the best score 1.2681244681491446 (frontier [(11, 46), (7, 44), (6, 41), (3, 40)])
+  left: 4608389949765987690
+ right: 4608389944054862808
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 1186, score: 1.3330419810471204 } from 1164 of w2 under statistics x1 docs, x1 lengths is not the best score 1.3330406480064725 (frontier [(8, 48), (5, 40)])
+  left: 4608682306541759951
+ right: 4608682300538278586
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 692, score: 0.7413418454373174 } from 565 of w0 under statistics x1 docs, x1 lengths is not the best score 0.7413411040962133 (frontier [(16, 51), (15, 49), (12, 41), (7, 40)])
+  left: 4604852633263007733
+ right: 4604852626585600693
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 990, score: 0.8085313350840556 } from 863 of w1 under statistics x1 docs, x1 lengths is not the best score 0.8085305265535291 (frontier [(12, 50), (9, 45), (8, 43), (6, 40)])
+  left: 4605457822384080261
+ right: 4605457815101484705
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 822, score: 1.358295048450672 } from 486 of w3 under statistics x1 docs, x1 lengths is not the best score 1.358293690156982 (frontier [(8, 51), (7, 40), (2, 3), (1, 2)])
+  left: 4608796036246708548
+ right: 4608796030129497592
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 793, score: 1.147353177157768 } from 664 of w2 under statistics x1 docs, x1 lengths is not the best score 1.1473520298057385 (frontier [(10, 49), (7, 48), (6, 46), (5, 40)])
+  left: 4607846038513756991
+ right: 4607846033346542818
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 975, score: 0.8110972793728399 } from 848 of w0 under statistics x1 docs, x1 lengths is not the best score 0.8110964682763717 (frontier [(17, 52), (16, 50), (13, 41), (9, 40)])
+  left: 4605480934355565906
+ right: 4605480927049858402
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 737, score: 1.2460162627227396 } from 610 of w1 under statistics x1 docs, x1 lengths is not the best score 1.246015016707723 (frontier [(12, 49), (8, 42), (6, 41), (5, 40)])
+  left: 4608290377549142620
+ right: 4608290371937589856
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 1168, score: 1.5314692499316993 } from 1062 of w4 under statistics x1 docs, x1 lengths is not the best score 1.5314677184639809 (frontier [(7, 48), (3, 4), (1, 2)])
+  left: 4609575943515968686
+ right: 4609575936618851240
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 1186, score: 0.7402772147631334 } from 1156 of w0 under statistics x1 docs, x1 lengths is not the best score 0.7402764744866589 (frontier [(13, 51), (2, 8), (1, 3)])
+  left: 4604843043922392648
+ right: 4604843037254574939
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 735, score: 1.023416575367912 } from 606 of w1 under statistics x1 docs, x1 lengths is not the best score 1.0234155519523602 (frontier [(12, 53), (10, 49), (7, 45), (6, 40)])
+  left: 4607287877680118630
+ right: 4607287873071064732
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:510:13:
+assertion `left == right` failed: block bound ScoreBound { up_to: 1079, score: 1.1942522331274084 } from 952 of w1 under statistics x1 docs, x1 lengths is not the best score 1.1942510388763696 (frontier [(12, 48), (8, 47), (7, 45), (6, 40)])
+  left: 4608057253084745891
+ right: 4608057247706317358
+proptest: Aborting shrinking after the PROPTEST_MAX_SHRINK_ITERS environment variable or ProptestConfig.max_shrink_iters iterations (set 64 to a large(r) value to shrink more; current configuration: 64 iterations)
+proptest: FileFailurePersistence::SourceParallel set, but failed to find lib.rs or main.rs
+proptest: Saving this and future failures in /home/tomasito/dev/persia/crates/persia-engine/tests/pruning.proptest-regressions
+proptest: If this test was run on a CI system, you may wish to add the following line to your copy of the file. (You may need to create it.)
+cc 77c10983a16fc85883353a37f30ba5409b0fc912a0efe17e31cd312150917dd3
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3638327) panicked at crates/persia-engine/tests/pruning.rs:731:9:
+term_block_bounds_are_tight_under_any_statistics failed with PROPTEST_RNG_SEED=354505286: Test failed: assertion `left == right` failed: block bound ScoreBound { up_to: 1079, score: 1.1942522331274084 } from 952 of w1 under statistics x1 docs, x1 lengths is not the best score 1.1942510388763696 (frontier [(12, 48), (8, 47), (7, 45), (6, 40)])
+  left: 4608057253084745891
+ right: 4608057247706317358.
+minimal failing input: (
+    0,
+    1187,
+    179,
+)
+	successes: 0
+	local rejects: 0
+	global rejects: 0
+
+
+
+failures:
+    term_block_bounds_are_tight_under_any_statistics
+    the_seed_of_the_vacuous_case_has_tight_blocks_at_the_smallest_corpus
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 11 filtered out; finished in 6.92s
+
+error: test failed, to rerun pass `-p persia-engine --test pruning`

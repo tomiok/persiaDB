@@ -1,0 +1,26 @@
+case 265: seed 8030793002169754932 n 426 stretch 209 style 0 max_df 216: 0 of 7
+case 362: seed 12579468053994106996 n 440 stretch 437 style 1 max_df 119: 0 of 0
+case 605: seed 11395283356237061593 n 414 stretch 368 style 1 max_df 155: 0 of 2
+case 730: seed 3114767266672221580 n 418 stretch 380 style 1 max_df 139: 0 of 2
+case 825: seed 13088730859104697279 n 407 stretch 449 style 1 max_df 103: 0 of 0
+case 881: seed 15855273256859716750 n 450 stretch 429 style 1 max_df 127: 0 of 0
+case 1017: seed 16670772277167678085 n 443 stretch 443 style 1 max_df 117: 0 of 0
+case 1066: seed 2227614014517892876 n 410 stretch 444 style 1 max_df 101: 0 of 0
+case 1629: seed 6084913255360273633 n 408 stretch 418 style 1 max_df 119: 0 of 0
+case 1714: seed 6543606471613897417 n 404 stretch 340 style 1 max_df 147: 0 of 2
+case 1821: seed 13300428532037510878 n 448 stretch 434 style 1 max_df 120: 0 of 0
+case 2239: seed 120583738848812569 n 442 stretch 446 style 1 max_df 113: 0 of 0
+case 2300: seed 6884463546051860530 n 482 stretch 438 style 1 max_df 163: 0 of 2
+case 2351: seed 4812733813774377085 n 441 stretch 383 style 1 max_df 175: 0 of 2
+case 2834: seed 12388834010694972688 n 400 stretch 414 style 1 max_df 112: 0 of 0
+case 2856: seed 3689690474055762334 n 426 stretch 373 style 1 max_df 160: 0 of 2
+case 2946: seed 296058509378765304 n 433 stretch 216 style 0 max_df 206: 0 of 4
+case 3084: seed 990888950162760226 n 403 stretch 376 style 1 max_df 125: 0 of 0
+case 3614: seed 16169738560432847361 n 402 stretch 208 style 0 max_df 183: 0 of 2
+case 4003: seed 12072690048008147530 n 424 stretch 408 style 1 max_df 118: 0 of 0
+case 4166: seed 15971591720480293 n 435 stretch 447 style 1 max_df 125: 0 of 0
+case 4182: seed 4965607441458693490 n 433 stretch 439 style 1 max_df 117: 0 of 0
+case 4248: seed 15181660497744138274 n 429 stretch 436 style 1 max_df 94: 0 of 0
+case 4709: seed 17502610660145327455 n 433 stretch 357 style 1 max_df 178: 0 of 2
+case 4869: seed 2285079083559039085 n 428 stretch 383 style 1 max_df 166: 0 of 2
+n 400..1200, 5000 corpora: 14 with no block, 25 with no tight block, min tight 0
