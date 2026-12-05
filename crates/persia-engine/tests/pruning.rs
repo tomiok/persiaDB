@@ -724,7 +724,10 @@ fn term_block_bounds_are_tight_under_any_statistics() {
     let result = runner.run(&strategy, |(seed, n, deleted)| {
         let case = build(seed, n, deleted);
         let (tight, blocks) = check_tight_bounds(&case);
-        prop_assert!(tight > 0 && blocks >= tight, "{tight} tight of {blocks} blocks");
+        prop_assert!(
+            tight > 0 && blocks >= tight,
+            "{tight} tight of {blocks} blocks"
+        );
         Ok(())
     });
     if let Err(e) = result {

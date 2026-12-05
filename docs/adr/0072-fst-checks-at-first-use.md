@@ -137,12 +137,12 @@ a valid CRC, these would never end:
 
 This held at open too, before this ADR.
 
-**Decision.** The structure check rejects a node that holds no keys, except an empty map's root, which is then its only
-node (SPEC §5.3 "Framing").
+**Decision.** The structure check rejects a node that holds no keys, except the root of an FST of one node, an empty
+map (SPEC §5.3 "Framing").
 - `fst`'s writer never writes one.
-- Every path then ends at a key, so a stream costs at most the total length of the keys it yields: the bound the path
-  check (§5.3.1, §5.3.6) assumed.
-- The rule rejects only what the check accepted (a keyless node that no transition reaches) or what a use then hung on
-  (one a stream reaches).
+- Every prefix a stream visits then leads to a key, so a stream costs at most the total length of the FST's keys (of
+  the keys it yields, without an automaton or bounds): the bound the path check (§5.3.1, §5.3.6) assumed.
+- The rule rejects only what the check accepted: a keyless node no transition reaches, or one a stream reaches and
+  walks for nothing, which a few hundred bytes can make endless.
 - A rejection is `SegmentCorruption::Fst` at the FST's first use, like the rest of the check (decision 1).
 - **Format**: no.

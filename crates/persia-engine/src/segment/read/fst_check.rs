@@ -30,9 +30,10 @@
 //! Out-of-range index values (`>= len()`) mean "no transition" in `fst` too, and `Transitions` only calls
 //! `transition(i)` for `i < len()`.
 //!
-//! A stream walks every path from the root, so [`check`] requires every node but an empty map's root to hold a key
-//! (ROADMAP 15.2.48): then every path ends at a key, and a stream's cost is the total length of the keys it yields. A
-//! small graph can still make that huge (many keys sharing a long suffix): [`check`] bounds the longest path by the
+//! A stream walks every path from the root its automaton can still match, so [`check`] requires every node but an
+//! empty map's root to hold a key (ROADMAP 15.2.48): then every prefix a stream visits leads to a key, and a stream
+//! costs at most the total length of the FST's keys (of the keys it yields, without an automaton or bounds). A small
+//! graph can still make that huge (many keys sharing a long suffix): [`check`] bounds the longest path by the
 //! caller's `max_path` (SPEC §5.3.1, §5.3.6).
 //!
 //! # Bumping `fst`
@@ -201,10 +202,10 @@ impl NodeSet {
                 rest &= rest.wrapping_sub(1);
                 let node = Node::parse(data, addr)?;
                 let s = self.node_sums(&node, addr, &sums, &rank_base, max_path)?;
-                // Only an empty map's root holds no keys (it is the last node, and the FST's only one). Anywhere else a
-                // keyless node adds paths that end in no key, which a stream walks all the same: a few hundred bytes
-                // of them can hold 2^60 paths (ROADMAP 15.2.48).
-                if s.keys == 0 && sums.len().saturating_add(1) < self.count {
+                // Only an empty map's root holds no keys, and it is then the FST's only node. Anywhere else a keyless node
+                // adds paths that end in no key, which a stream walks all the same: a few hundred bytes of them can hold
+                // 2^60 paths (ROADMAP 15.2.48).
+                if s.keys == 0 && self.count != 1 {
                     return damage("an FST node that holds no keys", addr);
                 }
                 sums.push(s);
@@ -980,9 +981,45 @@ mod tests {
         // An empty map's root holds none, and is its only node.
         let empty = build(Vec::<(&[u8], u64)>::new());
         assert_eq!(check(&empty).map(|s| s.keys), Ok(0));
-        // Below another node, an empty one is rejected even in a map of no keys.
+        // Below another node, an empty one is rejected even in a map of no keys; so is an empty root above a node.
         let two_empty = wrap(&[0, 0, 0, 0, 0, 0], 0);
-        assert!(check(&two_empty).is_err());
+        assert_eq!(
+            check(&two_empty).map_err(|e| (e.what, e.at)),
+            Err(("an FST node that holds no keys", HEADER_LEN + 2))
+        );
+        let empty_root = wrap(&[0, 0, 0b0100_0000, 0, 0, 0], 0);
+        assert_eq!(
+            check(&empty_root).map_err(|e| (e.what, e.at)),
+            Err(("an FST node that holds no keys", HEADER_LEN + 5))
+        );
+    }
+
+    proptest::proptest! {
+        // A fixed seed, so every run draws the same maps (a failure prints its minimal map).
+        #![proptest_config(proptest::test_runner::Config {
+            rng_seed: proptest::test_runner::RngSeed::Fixed(0x1521_5248),
+            ..proptest::test_runner::Config::default()
+        })]
+
+        /// Every map `fst`'s writer builds passes, keyless rule included (ROADMAP 15.2.48): keys over a small alphabet
+        /// (so they share prefixes and suffixes) or any bytes, the empty key among them, any outputs.
+        #[test]
+        fn every_map_the_writer_builds_passes(
+            keys in proptest::collection::btree_map(
+                proptest::prop_oneof![
+                    proptest::collection::vec(0_u8..3, 0..10),
+                    proptest::collection::vec(proptest::prelude::any::<u8>(), 0..6),
+                ],
+                proptest::prelude::any::<u64>(),
+                0..80,
+            )
+        ) {
+            let data = build(keys.iter().map(|(k, v)| (k, *v)));
+            let shape = check(&data);
+            proptest::prop_assert!(shape.is_ok(), "{shape:?} for {keys:?}");
+            let longest = keys.keys().map(Vec::len).max().unwrap_or(0);
+            proptest::prop_assert_eq!(shape.map(|s| (s.keys, s.longest_path)), Ok((keys.len() as u64, longest as u64)));
+        }
     }
 
     #[test]
