@@ -1,0 +1,21 @@
+     Running tests/database_fst_damage.rs (target/debug/deps/database_fst_damage-cfbe6d90c3a2d0f9)
+test fst_values_that_break_the_rule_are_the_value_error_at_every_use ... FAILED
+thread 'fst_values_that_break_the_rule_are_the_value_error_at_every_use' (3710489) panicked at crates/persia-engine/tests/database_fst_damage.rs:805:9:
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+error: test failed, to rerun pass `-p persia-engine --test database_fst_damage`
+     Running tests/database_replay.rs (target/debug/deps/database_replay-78d1d115248a5207)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.77s
+     Running tests/fst_checks_counted.rs (target/debug/deps/fst_checks_counted-1102b43ab63468d7)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/segment/main.rs (target/debug/deps/segment-4ca89a52771e668c)
+test fst_values::id_map_values_are_checked_whatever_its_key_count ... FAILED
+test fst_values::id_map_first_use_matches_the_old_walk ... FAILED
+test fst_values::a_large_dictionary_and_id_map_read_back_and_one_bad_value_is_found ... FAILED
+test sections::raw_section_rules ... FAILED
+thread 'fst_values::id_map_values_are_checked_whatever_its_key_count' (3710734) panicked at crates/persia-engine/tests/segment/fst_values.rs:485:9:
+thread 'fst_values::id_map_first_use_matches_the_old_walk' (3710725) panicked at crates/persia-engine/tests/segment/fst_values.rs:654:9:
+thread 'fst_values::a_large_dictionary_and_id_map_read_back_and_one_bad_value_is_found' (3710711) panicked at crates/persia-engine/tests/segment/fst_values.rs:485:9:
+thread 'sections::raw_section_rules' (3710838) panicked at crates/persia-engine/tests/segment/sections.rs:637:5:
+test result: FAILED. 116 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 39.89s
+error: test failed, to rerun pass `-p persia-engine --test segment`
+error: 2 targets failed:

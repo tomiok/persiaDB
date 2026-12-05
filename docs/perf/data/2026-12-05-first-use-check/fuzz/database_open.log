@@ -1,0 +1,34 @@
+mkdir -p fuzz/corpus-local/database_open fuzz/corpus/database_open
+cd fuzz && cargo +nightly-2026-10-08 fuzz run database_open corpus-local/database_open corpus/database_open -- -max_total_time=180
+    Finished `release` profile [optimized + debuginfo] target(s) in 9.83s
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.08s
+     Running `target/x86_64-unknown-linux-gnu/release/database_open -artifact_prefix=/home/tomasito/dev/persia/fuzz/artifacts/database_open/ -max_total_time=180 corpus-local/database_open corpus/database_open`
+INFO: Running with entropic power schedule (0xFF, 100).
+INFO: Seed: 2326625072
+INFO: Loaded 1 modules   (95675 inline 8-bit counters): 95675 [0x5948ba4bfac0, 0x5948ba4d707b), 
+INFO: Loaded 1 PC tables (95675 PCs): 95675 [0x5948ba4d7080,0x5948ba64cc30), 
+INFO:      355 files found in corpus-local/database_open
+INFO:        3 files found in corpus/database_open
+INFO: -max_len is not provided; libFuzzer will not generate inputs larger than 21048 bytes
+INFO: seed corpus: files: 358 min: 1b max: 21048b total: 1422992b rss: 38Mb
+#360	INITED cov: 7418 ft: 14865 corp: 141/662Kb exec/s: 360 rss: 370Mb
+#56501	DONE   cov: 7457 ft: 14957 corp: 181/778Kb lim: 15856 exec/s: 312 rss: 413Mb
+###### Recommended dictionary. ######
+"\376\377\377\360" # Uses: 874
+"\000\000\000\000\000\000\000\016" # Uses: 666
+"in" # Uses: 769
+"\221$I\222$I\222\004" # Uses: 333
+"UUUUUUU\001" # Uses: 274
+"PFR1" # Uses: 245
+"es" # Uses: 251
+"las" # Uses: 238
+"\377\377\377\000" # Uses: 147
+"k1" # Uses: 132
+"\001 " # Uses: 128
+"\000\000\000\000" # Uses: 82
+"\012\000\000\000\000\000\000\000" # Uses: 65
+"\001\000\016T\216=>)" # Uses: 53
+"strict" # Uses: 52
+"\001\000" # Uses: 24
+###### End of recommended dictionary. ######
+Done 56501 runs in 181 second(s)

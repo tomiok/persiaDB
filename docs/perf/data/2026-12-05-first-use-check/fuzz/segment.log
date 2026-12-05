@@ -1,0 +1,37 @@
+mkdir -p fuzz/corpus-local/segment fuzz/corpus/segment
+cd fuzz && cargo +nightly-2026-10-08 fuzz run segment corpus-local/segment corpus/segment -- -max_total_time=180
+    Finished `release` profile [optimized + debuginfo] target(s) in 1m 14s
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.08s
+     Running `target/x86_64-unknown-linux-gnu/release/segment -artifact_prefix=/home/tomasito/dev/persia/fuzz/artifacts/segment/ -max_total_time=180 corpus-local/segment corpus/segment`
+INFO: Running with entropic power schedule (0xFF, 100).
+INFO: Seed: 2864389392
+INFO: Loaded 1 modules   (110163 inline 8-bit counters): 110163 [0x5f385d57c480, 0x5f385d5972d3), 
+INFO: Loaded 1 PC tables (110163 PCs): 110163 [0x5f385d5972d8,0x5f385d745808), 
+INFO:     3928 files found in corpus-local/segment
+INFO:        0 files found in corpus/segment
+INFO: -max_len is not provided; libFuzzer will not generate inputs larger than 4096 bytes
+INFO: seed corpus: files: 3928 min: 1b max: 129b total: 120806b rss: 41Mb
+#3931	INITED cov: 15645 ft: 53706 corp: 2088/64Kb exec/s: 30 rss: 508Mb
+#6018	DONE   cov: 15648 ft: 53997 corp: 2162/68Kb lim: 136 exec/s: 33 rss: 551Mb
+###### Recommended dictionary. ######
+"doc-138" # Uses: 29
+"doc-153" # Uses: 24
+"doc-125" # Uses: 19
+"titl" # Uses: 15
+"tag" # Uses: 17
+"doc-159" # Uses: 11
+"standar" # Uses: 16
+"\000\000\000\000" # Uses: 9
+"\000\201" # Uses: 8
+"\377\377\377\231" # Uses: 5
+"de" # Uses: 5
+"\000\000\000\000\000\000\000\000" # Uses: 7
+"c\023{\355Y\003\000\000" # Uses: 6
+"\000\000\000\000\000\000\000\004" # Uses: 3
+"f\000" # Uses: 1
+"\377\276\204@Rz\000\000" # Uses: 0
+"\201\000\000\000\000\000\000\000" # Uses: 4
+"\377\377\377\377\377\377\377\377" # Uses: 0
+"tit" # Uses: 0
+###### End of recommended dictionary. ######
+Done 6018 runs in 181 second(s)

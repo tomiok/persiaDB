@@ -1,0 +1,2 @@
+e08398a43950e56dbf60ab7e6a2fa17d07d2ae0d68b47edae4401490057d2a78  main-v3.patch
+Both runs: just fuzz <target> 180 through the serialized wrapper, 2026-12-05 ~20:03-20:16 -03:00, on HEAD 1dc6470f plus the uncommitted 15.2.44 diff whose SHA-256 is above (committed as the 15.2.44 commit, tests aside).

@@ -1,0 +1,10 @@
+     Running unittests src/lib.rs (target/debug/deps/persia_engine-f1eeb64a837bb6f8)
+test segment::read::fst_check::tests::an_index_that_disagrees_with_the_inputs_is_rejected ... FAILED
+test segment::read::fst_check::tests::transitions_out_of_order_are_rejected_even_with_a_consistent_index ... FAILED
+test segment::read::fst_check::tests::every_single_byte_flip_never_panics ... FAILED
+thread 'segment::read::fst_check::tests::an_index_that_disagrees_with_the_inputs_is_rejected' (3696227) panicked at crates/persia-engine/src/segment/read/fst_check.rs:1147:13:
+thread 'segment::read::fst_check::tests::transitions_out_of_order_are_rejected_even_with_a_consistent_index' (3696238) panicked at crates/persia-engine/src/segment/read/fst_check.rs:1113:13:
+thread 'segment::read::fst_check::tests::every_single_byte_flip_never_panics' (3696229) panicked at crates/persia-engine/src/segment/read/fst_check.rs:804:13:
+thread 'segment::read::fst_check::tests::every_single_byte_flip_never_panics' (3696229) panicked at crates/persia-engine/src/segment/read/fst_check.rs:866:13:
+test result: FAILED. 16 passed; 3 failed; 0 ignored; 0 measured; 475 filtered out; finished in 0.79s
+error: test failed, to rerun pass `-p persia-engine --lib`

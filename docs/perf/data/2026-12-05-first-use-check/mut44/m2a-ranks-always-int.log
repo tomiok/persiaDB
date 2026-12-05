@@ -1,0 +1,25 @@
+     Running tests/database_fst_damage.rs (target/debug/deps/database_fst_damage-cfbe6d90c3a2d0f9)
+test fst_values_that_break_the_rule_are_the_value_error_at_every_use ... FAILED
+thread 'fst_values_that_break_the_rule_are_the_value_error_at_every_use' (3702075) panicked at crates/persia-engine/tests/database_fst_damage.rs:771:9:
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+error: test failed, to rerun pass `-p persia-engine --test database_fst_damage`
+     Running tests/database_replay.rs (target/debug/deps/database_replay-78d1d115248a5207)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.43s
+     Running tests/fst_checks_counted.rs (target/debug/deps/fst_checks_counted-1102b43ab63468d7)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/segment/main.rs (target/debug/deps/segment-4ca89a52771e668c)
+test fst_values::consecutive_runs_joined_in_the_wrong_order_are_invalid ... FAILED
+test fst_values::dictionary_values_that_are_not_ranks_are_invalid_at_every_use ... FAILED
+test fst_values::dictionary_first_use_matches_the_stream_check ... FAILED
+test fst_values::a_large_dictionary_and_id_map_read_back_and_one_bad_value_is_found ... FAILED
+test fst_damage::damaged_fst_bytes_never_panic ... FAILED
+test sections::raw_section_rules ... FAILED
+thread 'fst_values::consecutive_runs_joined_in_the_wrong_order_are_invalid' (3702315) panicked at crates/persia-engine/tests/segment/fst_values.rs:176:9:
+thread 'fst_values::dictionary_values_that_are_not_ranks_are_invalid_at_every_use' (3702317) panicked at crates/persia-engine/tests/segment/fst_values.rs:176:9:
+thread 'fst_values::dictionary_first_use_matches_the_stream_check' (3702316) panicked at crates/persia-engine/tests/segment/fst_values.rs:654:9:
+thread 'fst_values::a_large_dictionary_and_id_map_read_back_and_one_bad_value_is_found' (3702312) panicked at crates/persia-engine/tests/segment/fst_values.rs:176:9:
+thread 'fst_damage::damaged_fst_bytes_never_panic' (3702188) panicked at crates/persia-engine/tests/segment/read.rs:51:9:
+thread 'sections::raw_section_rules' (3702430) panicked at crates/persia-engine/tests/segment/sections.rs:637:5:
+test result: FAILED. 114 passed; 6 failed; 0 ignored; 0 measured; 0 filtered out; finished in 23.42s
+error: test failed, to rerun pass `-p persia-engine --test segment`
+error: 2 targets failed:

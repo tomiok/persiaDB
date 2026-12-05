@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use persia_format::checksum::crc32c;
+use persia_format::widen::usize_from_u32;
 use persia_format::{BlobRef, ByteSource, Reader};
 use roaring::RoaringBitmap;
 
@@ -916,9 +917,14 @@ impl Segment {
         }
         let map =
             fst::Map::new(self.bytes(&section)?).map_err(|_| fst_error(SegmentCorruption::Fst))?;
-        check_fst_values(&map, kind, doc_count).map_err(fst_error)?;
-        if kind == SectionKind::IdMap && shape.keys != u64::from(doc_count) {
-            return Err(fst_error(SegmentCorruption::Fst));
+        if kind == SectionKind::IdMap {
+            check_id_values(&map, doc_count, shape.keys).map_err(fst_error)?;
+            if shape.keys != u64::from(doc_count) {
+                return Err(fst_error(SegmentCorruption::Fst));
+            }
+        } else if !shape.ranks {
+            // A `TermDict`'s values are checked by `fst_check` itself, without a walk (ROADMAP 15.2.44).
+            return Err(fst_error(BAD_VALUE));
         }
         Ok(map)
     }
@@ -973,29 +979,68 @@ fn type_error(field: FieldId, field_type: FieldType, what: &'static str) -> Read
     }
 }
 
-/// Walks an FST once (SPEC §5.3.1, §5.3.6): a `TermDict` maps each term to its rank, an `IdMap` each id to a distinct
-/// docid below `doc_count`. `fst_check` has validated its structure and
-/// key count, so the walk ends and cannot panic.
-fn check_fst_values(
+/// What a value check finds wrong, in a `TermDict` (a value other than its key's rank) or an `IdMap` (a docid
+/// repeated or not below `doc_count`).
+const BAD_VALUE: SegmentCorruption = SegmentCorruption::Invalid {
+    what: "an FST value other than the term's rank or a distinct docid",
+};
+
+/// Walks an `IdMap` of `keys` keys once (SPEC §5.3, §5.3.6): it maps each id to a distinct docid below `doc_count`.
+/// `fst_check` has validated its structure (every node holds a key, ROADMAP 15.2.48), so the walk cannot panic and
+/// ends, after at most `doc_count + 1` keys: its values are distinct and below `doc_count`.
+fn check_id_values(
     map: &fst::Map<ByteSource>,
-    kind: SectionKind,
     doc_count: u32,
+    keys: u64,
 ) -> Result<(), SegmentCorruption> {
+    let mut seen = Docids::new(doc_count, keys);
     let mut stream = map.stream();
-    let mut rank = 0_u64;
-    let mut docids = RoaringBitmap::new();
     while let Some((_, value)) = fst::Streamer::next(&mut stream) {
-        let ok = if kind == SectionKind::IdMap {
-            u32::try_from(value).is_ok_and(|d| d < doc_count && docids.insert(d))
-        } else {
-            value == rank
-        };
-        if !ok {
-            return Err(SegmentCorruption::Invalid {
-                what: "an FST value other than the term's rank or a distinct docid",
-            });
+        if !u32::try_from(value).is_ok_and(|d| d < doc_count && seen.insert(d)) {
+            return Err(BAD_VALUE);
         }
-        rank = rank.saturating_add(1);
     }
     Ok(())
+}
+
+/// The docids an `IdMap` walk has met.
+enum Docids {
+    /// A bit per docid below `doc_count`: a set and a test per key, cheaper than a `RoaringBitmap` (ROADMAP 15.2.44).
+    Plain(Vec<u64>),
+    /// For a map holding fewer keys than `doc_count`, which is damaged (its check fails either way): the walk then
+    /// meets fewer docids than a plain bitmap would hold, and a damaged footer's `doc_count` could ask for 512 MiB.
+    Roaring(RoaringBitmap),
+}
+
+impl Docids {
+    /// The set for a walk over `keys` keys whose docids are below `doc_count`: plain when the walk meets at least
+    /// `doc_count` keys (unless it fails first), so its memory, `doc_count / 8` bytes, follows the walk's work.
+    // `vec![0; words]` would abort the process when the allocation fails; a reservation that fails falls back instead.
+    #[allow(clippy::slow_vector_initialization)]
+    fn new(doc_count: u32, keys: u64) -> Self {
+        let words = usize_from_u32(doc_count.div_ceil(64));
+        let mut plain = Vec::new();
+        if u64::from(doc_count) <= keys && plain.try_reserve_exact(words).is_ok() {
+            plain.resize(words, 0_u64);
+            Self::Plain(plain)
+        } else {
+            Self::Roaring(RoaringBitmap::new())
+        }
+    }
+
+    /// Adds `docid`, below `doc_count`; whether it was new.
+    fn insert(&mut self, docid: u32) -> bool {
+        match self {
+            Self::Plain(words) => {
+                let Some(word) = words.get_mut(usize_from_u32(docid / 64)) else {
+                    return false;
+                };
+                let bit = 1_u64.wrapping_shl(docid % 64);
+                let new = *word & bit == 0;
+                *word |= bit;
+                new
+            }
+            Self::Roaring(set) => set.insert(docid),
+        }
+    }
 }

@@ -21,3 +21,22 @@ Internal, single desktop (the 15.2.8 machine: AMD Ryzen 5 3600, Linux 7.0.0-31-g
 - `keyless/stream-times.txt`: fst's stream over FSTs of one key and `2^depth` keyless paths, which the structure check
   passed before 15.2.48 (context: one run).
 - `mut48/`: the mutation check (`scripts/mut48.sh`).
+
+## 15.2.44: the first-use FST check (`perf/`, `proto/`, `fuzz/`, `mut44/`)
+
+- `perf/<tag>.incl.txt`: inclusive and self shares by function of frame-pointer call-graph records of
+  `segment_open/large_dict_first_use` (`scripts/rec44.sh`, criterion `--profile-time 15`, `perf record -F 4000
+  --call-graph fp`; `scripts/incl.sh` folds `perf script`). Context, not timings. The `.data` files (15–17 MB each)
+  are not committed.
+  - `base-r1`: `origin/main` `8ae11ee` (the code before 15.2.44), 19:19.
+  - `v1b-r1`: the first prototype, the `TermDict` values checked bottom-up in 40-byte records, 19:27.
+  - `v2-r1`: 12-byte narrow records first, 19:53.
+  - `v2d-r1`: the same with line tables (`CARGO_PROFILE_BENCH_DEBUG=line-tables-only`), so inlined frames show.
+- `proto/*.txt`: short criterion runs of `large_dict_first_use` (warm-up 1 s, measurement 4 s), alternating the
+  base binary and a prototype, each line criterion's `[low mid high]`. Context only: `v1` and `v1b` were built in the
+  main checkout's target directory like the base, `v2` and `v2bm` in a scratch worktree's. `v1`: the run computed
+  but the walk still on (its cost alone); `v1b`: the walk off; `v2`: narrow records; `v2bm`: `v2` against `v2` with a
+  plain bitmap for the `IdMap`.
+- `fuzz/`: `just fuzz segment 180` and `just fuzz database_open 180` on the 15.2.44 tree (`tree.txt`), libFuzzer's
+  progress lines dropped.
+- `mut44/`: the mutation check (`scripts/mut44.sh`).
