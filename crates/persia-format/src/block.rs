@@ -495,6 +495,53 @@ impl<'a> BlockTable<'a> {
         })
     }
 
+    /// What [`BlockTable::open`] validated for a section of `section_len` bytes, for [`BlockTable::reopen`].
+    pub const fn validated(&self, section_len: u64) -> ValidatedTable {
+        ValidatedTable {
+            section_len,
+            total_len: self.total_len,
+            block_size: self.block_size,
+            block_count: self.block_count,
+        }
+    }
+
+    /// The table of a section whose last bytes are `tail` (as given to [`BlockTable::open`], which validated it as
+    /// `table`, and unchanged since): O(1), no table CRC or block-end check, for a reader that keeps a section's table
+    /// but not its blocks (ADR-0073). Given other bytes, reading stays in bounds and never panics: a block is still
+    /// checked when it is decoded.
+    ///
+    /// # Errors
+    /// [`Error::InvalidInputLen`] if `tail` is shorter than the table or longer than the section.
+    pub fn reopen(tail: &'a [u8], base: u64, table: ValidatedTable) -> Result<Self> {
+        let invalid = Error::InvalidInputLen {
+            len: to_u64(tail.len()),
+            min: u64::from(table.block_count)
+                .saturating_mul(to_u64(END_LEN))
+                .saturating_add(to_u64(TABLE_TRAILER_LEN)),
+            max: table.section_len,
+        };
+        if to_u64(tail.len()) > table.section_len {
+            return Err(invalid);
+        }
+        let ends_len = usize::try_from(table.block_count)
+            .ok()
+            .and_then(|n| n.checked_mul(END_LEN));
+        let start = ends_len
+            .and_then(|n| n.checked_add(TABLE_TRAILER_LEN))
+            .and_then(|len| tail.len().checked_sub(len));
+        let ends = start
+            .zip(ends_len)
+            .and_then(|(s, n)| tail.get(s..s.checked_add(n)?))
+            .ok_or(invalid)?;
+        Ok(Self {
+            ends,
+            base,
+            total_len: table.total_len,
+            block_size: table.block_size,
+            block_count: table.block_count,
+        })
+    }
+
     /// Number of blocks.
     pub const fn block_count(&self) -> u32 {
         self.block_count
@@ -1126,6 +1173,70 @@ mod tests {
             ));
         }
     }
+
+    /// `BlockTable::reopen` over a kept tail (ADR-0073) gives the ranges and blocks `open` gives, whether the tail is
+    /// the table alone or more; a tail shorter than the table, or longer than the section, is a caller error; an
+    /// edited tail of the right length never panics, and a block it misplaces fails as corruption.
+    #[test]
+    fn table_reopen_over_a_kept_tail() {
+        let data: Vec<u8> = (0..=255).cycle().take(1000).collect();
+        let bytes = section(64, Compression::None, &data);
+        let len = bytes.len() as u64;
+        let trailer = bytes[bytes.len() - TABLE_TRAILER_LEN..].try_into().unwrap();
+        let needed = usize::try_from(BlockTable::required_len(trailer)).unwrap();
+        for tail_len in [needed, needed + 1, bytes.len()] {
+            let tail = &bytes[bytes.len() - tail_len..];
+            let opened = BlockTable::open(tail, len, 3).unwrap();
+            let again = BlockTable::reopen(tail, 3, opened.validated(len)).unwrap();
+            assert_eq!(
+                (again.len(), again.block_count(), again.block_size()),
+                (opened.len(), opened.block_count(), opened.block_size())
+            );
+            let mut out = Vec::new();
+            for i in 0..again.block_count() {
+                let range = again.block_range(i).unwrap();
+                assert_eq!(range, opened.block_range(i).unwrap());
+                let (s, e) = (
+                    usize::try_from(range.start).unwrap(),
+                    usize::try_from(range.end).unwrap(),
+                );
+                again.decode_block(i, &bytes[s..e], &mut out).unwrap();
+            }
+            assert_eq!(out, data);
+        }
+        let v = BlockTable::open(&bytes, len, 0).unwrap().validated(len);
+        assert!(matches!(
+            BlockTable::reopen(&bytes[bytes.len() - needed + 1..], 0, v),
+            Err(Error::InvalidInputLen { .. })
+        ));
+        let mut longer = bytes.clone();
+        longer.push(0);
+        assert!(matches!(
+            BlockTable::reopen(&longer, 0, v),
+            Err(Error::InvalidInputLen { .. })
+        ));
+        for at in bytes.len() - needed..bytes.len() {
+            let mut edited = bytes.clone();
+            edited[at] ^= 0x5a;
+            let t = BlockTable::reopen(&edited[edited.len() - needed..], 0, v).unwrap();
+            for i in 0..t.block_count() {
+                let Ok(range) = t.block_range(i) else { continue };
+                let block = usize::try_from(range.start)
+                    .ok()
+                    .zip(usize::try_from(range.end).ok())
+                    .and_then(|(s, e)| bytes.get(s..e));
+                if let Some(block) = block
+                    && let Err(e) = t.decode_block(i, block, &mut Vec::new())
+                {
+                    assert!(
+                        e.is_corruption() || matches!(e, Error::InvalidInputLen { .. }),
+                        "byte {at}: {e:?}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn read_range_spans_blocks() {
         let data: Vec<u8> = (0..100).collect();
