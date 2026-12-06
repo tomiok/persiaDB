@@ -1,0 +1,113 @@
+samples 68960
+--- inclusive
+  99.95%  std::rt::lang_start::<()>::{closure#0}
+  99.95%  _start
+  99.95%  segment::main
+  99.95%  __rust_begin_short_backtrace<fn(), ()>
+  99.95%  main
+  99.95%  __libc_start_main_impl
+  99.95%  __libc_start_call_main
+  99.95%  lang_start_internal
+  99.95%  do_call<std::rt::lang_start_internal::{closure_env#0}, isize>
+  99.95%  {closure#0}
+  99.95%  catch_unwind<std::rt::lang_start_internal::{closure_env#0}, isize>
+  99.95%  catch_unwind<isize, std::rt::lang_start_internal::{closure_env#0}>
+  99.95%  call_init
+  99.95%  benches
+  90.99%  bench_open_large_dict
+  86.62%  run_bench<criterion::measurement::WallTime, criterion::benchmark_group::{impl#0}::bench_function::{closure_env#0}<criterion::measurement::WallTime, &str, segment::bench_open_large_dict::{closure_env#2}>, ()>
+  86.62%  profile<criterion::routine::Function<criterion::measurement::WallTime, criterion::benchmark_group::{impl#0}::bench_function::{closure_env#0}<criterion::measurement::WallTime, &str, segment::bench_open_large_dict::{closure_env#2}>, ()>, criterion::measurement::WallTime, ()>
+  86.62%  iter<criterion::measurement::WallTime, persia_engine::segment::read::Segment, segment::bench_open_large_dict::{closure#2}::{closure_env#0}>
+  86.62%  bench_function<criterion::measurement::WallTime, &str, segment::bench_open_large_dict::{closure_env#2}>
+  86.62%  assert_iterated<criterion::measurement::WallTime>
+  85.92%  get<u32>
+  85.89%  initialize<core::result::Result<fst::inner_map::Map<persia_format::source::ByteSource>, persia_engine::segment::read::error::ReadError>, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<core::result::Result<fst::inner_map::Map<persia_format::source::ByteSource>, persia_engine::segment::read::error::ReadError>, persia_engine::segment::read::{impl#0}::fst::{closure_env#0}>, !>
+  85.89%  get_or_try_init<core::result::Result<fst::inner_map::Map<persia_format::source::ByteSource>, persia_engine::segment::read::error::ReadError>, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<core::result::Result<fst::inner_map::Map<persia_format::source::ByteSource>, persia_engine::segment::read::error::ReadError>, persia_engine::segment::read::{impl#0}::fst::{closure_env#0}>, !>
+  85.89%  get_or_init<core::result::Result<fst::inner_map::Map<persia_format::source::ByteSource>, persia_engine::segment::read::error::ReadError>, persia_engine::segment::read::{impl#0}::fst::{closure_env#0}>
+  85.89%  fst
+  85.89%  call_once_force<std::sync::once_lock::{impl#0}::initialize::{closure_env#0}<core::result::Result<fst::inner_map::Map<persia_format::source::ByteSource>, persia_engine::segment::read::error::ReadError>, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<core::result::Result<fst::inner_map::Map<persia_format::source::ByteSource>, persia_engine::segment::read::error::ReadError>, persia_engine::segment::read::{impl#0}::fst::{closure_env#0}>, !>>
+  85.89%  call
+  85.79%  {closure#0}<std::sync::once_lock::{impl#0}::initialize::{closure_env#0}<core::result::Result<fst::inner_map::Map<persia_format::source::ByteSource>, persia_engine::segment::read::error::ReadError>, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<core::result::Result<fst::inner_map::Map<persia_format::source::ByteSource>, persia_engine::segment::read::error::ReadError>, persia_engine::segment::read::{impl#0}::fst::{closure_env#0}>, !>>
+  85.79%  {closure#0}<core::result::Result<fst::inner_map::Map<persia_format::source::ByteSource>, persia_engine::segment::read::error::ReadError>, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<core::result::Result<fst::inner_map::Map<persia_format::source::ByteSource>, persia_engine::segment::read::error::ReadError>, persia_engine::segment::read::{impl#0}::fst::{closure_env#0}>, !>
+  85.79%  {closure#0}<core::result::Result<fst::inner_map::Map<persia_format::source::ByteSource>, persia_engine::segment::read::error::ReadError>, persia_engine::segment::read::{impl#0}::fst::{closure_env#0}>
+  85.79%  check_fst
+  76.51%  trampoline<alloca::with_alloca::{closure_env#0}<(), criterion::routine::{impl#1}::bench::{closure_env#0}<criterion::measurement::WallTime, criterion::benchmark_group::{impl#0}::bench_function::{closure_env#0}<criterion::measurement::WallTime, &str, segment::bench_open_large_dict::{closure_env#2}>, ()>>>
+  76.51%  drop_glue<alloc::vec::Vec<f64, alloc::alloc::Global>>
+  76.51%  drop_glue<alloc::raw_vec::RawVec<f64, alloc::alloc::Global>>
+  76.51%  drop<f64, alloc::alloc::Global>
+  76.51%  c_with_alloca
+  76.51%  {closure#0}<(), criterion::routine::{impl#1}::bench::{closure_env#0}<criterion::measurement::WallTime, criterion::benchmark_group::{impl#0}::bench_function::{closure_env#0}<criterion::measurement::WallTime, &str, segment::bench_open_large_dict::{closure_env#2}>, ()>>
+  76.51%  {closure#0}<criterion::measurement::WallTime, criterion::benchmark_group::{impl#0}::bench_function::{closure_env#0}<criterion::measurement::WallTime, &str, segment::bench_open_large_dict::{closure_env#2}>, ()>
+  76.51%  bench<criterion::measurement::WallTime, criterion::benchmark_group::{impl#0}::bench_function::{closure_env#0}<criterion::measurement::WallTime, &str, segment::bench_open_large_dict::{closure_env#2}>, ()>
+  73.56%  check
+  73.55%  map_err<persia_engine::segment::read::fst_check::FstShape, persia_engine::segment::read::fst_check::FstDamage, persia_engine::segment::read::error::ReadError, persia_engine::segment::read::{impl#0}::check_fst::{closure_env#1}>
+  66.45%  unwrap<persia_engine::segment::read::terms::TermIndex, persia_engine::segment::read::error::ReadError>
+  66.45%  terms
+  61.99%  branch<persia_engine::segment::read::fst_check::Total, persia_engine::segment::read::fst_check::FstDamage>
+  61.49%  root_total
+  61.48%  sums<persia_engine::segment::read::fst_check::Narrow>
+  34.72%  node_sums<persia_engine::segment::read::fst_check::Narrow>
+  24.74%  branch<persia_engine::segment::read::fst_check::Node, persia_engine::segment::read::fst_check::FstDamage>
+  19.44%  unwrap<core::option::Option<u32>, persia_engine::segment::read::error::ReadError>
+  19.44%  docid_of
+  17.20%  branch<persia_engine::segment::read::fst_check::Trans, persia_engine::segment::read::fst_check::FstDamage>
+  16.33%  transition
+  12.24%  check_fst_values
+  11.56%  branch<persia_engine::segment::read::fst_check::NodeSet, persia_engine::segment::read::fst_check::FstDamage>
+  11.29%  down_from
+  11.02%  parse
+  10.11%  warm_up<criterion::measurement::WallTime, criterion::benchmark_group::{impl#0}::bench_function::{closure_env#0}<criterion::measurement::WallTime, &str, segment::bench_open_large_dict::{closure_env#2}>, ()>
+   7.86%  next<fst::inner_automaton::AlwaysMatch>
+   7.85%  output_at
+   7.85%  map<(&[u8], fst::raw::Output, ()), (&[u8], fst::raw::Output), fst::raw::{impl#11}::next::{closure_env#1}<fst::inner_automaton::AlwaysMatch>>
+   7.47%  next_with<fst::inner_automaton::AlwaysMatch, (), fst::raw::{impl#11}::next::{closure_env#0}<fst::inner_automaton::AlwaysMatch>>
+   6.43%  rank
+   5.39%  bench_record_reads
+   5.21%  uint
+   5.16%  unwrap<alloc::vec::Vec<u8, alloc::alloc::Global>, persia_engine::segment::SegmentError>
+   5.16%  finish
+   4.91%  add
+   4.12%  insert
+   4.10%  new
+   4.06%  count_ones
+--- self
+  14.04%  branch<persia_engine::segment::read::fst_check::Node, persia_engine::segment::read::fst_check::FstDamage>
+   9.33%  sums<persia_engine::segment::read::fst_check::Narrow>
+   7.09%  parse
+   4.77%  transition
+   4.31%  uint
+   4.00%  count_ones
+   3.84%  output_at
+   3.57%  copied<persia_engine::segment::read::fst_check::Narrow>
+   2.44%  [unknown]
+   2.07%  write<fst::raw::StreamState<()>>
+   2.06%  checked_add
+   1.69%  branch<persia_engine::segment::read::fst_check::Trans, persia_engine::segment::read::fst_check::FstDamage>
+   1.66%  node_sums<persia_engine::segment::read::fst_check::Narrow>
+   1.59%  unchecked_shl
+   1.51%  own
+   1.44%  __memmove_avx_unaligned
+   1.41%  then
+   1.23%  sizes
+   1.18%  checked_sub
+   1.13%  insert
+   1.09%  unlikely
+   1.06%  __memmove_avx_unaligned_erms
+   0.96%  input
+   0.95%  check_inputs
+   0.93%  select_unpredictable<usize>
+   0.93%  binary_search_by<roaring::bitmap::container::Container, core::slice::{impl#0}::binary_search_by_key::{closure_env#0}<roaring::bitmap::container::Container, u16, roaring::bitmap::inherent::{impl#0}::insert::{closure_env#0}>>
+   0.91%  run
+   0.67%  next_with<fst::inner_automaton::AlwaysMatch, (), fst::raw::{impl#11}::next::{closure_env#0}<fst::inner_automaton::AlwaysMatch>>
+   0.65%  and_then<usize, &persia_engine::segment::read::fst_check::Narrow, persia_engine::segment::read::fst_check::{impl#4}::node_sums::{closure_env#0}<persia_engine::segment::read::fst_check::Narrow>>
+   0.64%  down_from
+   0.64%  branch<persia_engine::segment::read::fst_check::Narrow, persia_engine::segment::read::fst_check::FstDamage>
+   0.61%  ensure_correct_store
+   0.60%  clone
+   0.59%  __memcmp_avx2_movbe
+   0.57%  read<fst::raw::StreamState<()>>
+   0.56%  new
+   0.52%  {closure#0}
+   0.49%  get<u8>
+   0.46%  ZSTD_compressBlock_doubleFast_noDict_generic
+   0.43%  crc_u64_append

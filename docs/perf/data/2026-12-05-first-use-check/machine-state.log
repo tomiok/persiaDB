@@ -1,0 +1,74 @@
+2026-12-05T19:04:08-03:00 start gov=performance  paranoid=1 kptr=1
+2026-12-05T19:19:07-03:00 before rec base-r1 gov=performance paranoid=1 kptr=1
+2026-12-05T19:19:24-03:00 after rec base-r1 gov=performance paranoid=1 kptr=1
+2026-12-05T19:24:33-03:00 before proto v1 gov=performance paranoid=1 kptr=1
+2026-12-05T19:25:29-03:00 after proto v1 gov=performance paranoid=1 kptr=1
+2026-12-05T19:26:17-03:00 before proto v1b gov=performance paranoid=1 kptr=1
+2026-12-05T19:27:05-03:00 after proto v1b gov=performance paranoid=1 kptr=1
+2026-12-05T19:27:38-03:00 before rec v1b-r1 gov=performance paranoid=1 kptr=1
+2026-12-05T19:27:56-03:00 after rec v1b-r1 gov=performance paranoid=1 kptr=1
+2026-12-05T19:49:04-03:00 before proto v2 gov=performance paranoid=1 kptr=1
+2026-12-05T19:49:48-03:00 after proto v2 gov=performance paranoid=1 kptr=1
+2026-12-05T19:53:08-03:00 before rec v2-r1 gov=performance paranoid=1 kptr=1
+2026-12-05T19:53:25-03:00 after rec v2-r1 gov=performance paranoid=1 kptr=1
+2026-12-05T19:54:54-03:00 before proto v2bm gov=performance paranoid=1 kptr=1
+2026-12-05T19:55:30-03:00 after proto v2bm gov=performance paranoid=1 kptr=1
+2026-12-05T19:57:41-03:00 before rec v2d-r1 gov=performance paranoid=1 kptr=1
+2026-12-05T19:57:59-03:00 after rec v2d-r1 gov=performance paranoid=1 kptr=1
+2026-12-05T20:49:22-03:00 before cold t45 gov=performance paranoid=1 kptr=1
+2026-12-05T20:50:00-03:00 after cold t45 gov=performance paranoid=1 kptr=1
+2026-12-05T21:46:34-03:00 before cold t45b gov=performance paranoid=1 kptr=1
+2026-12-05T21:47:01-03:00 after cold t45b gov=performance paranoid=1 kptr=1
+2026-12-05T21:47:08-03:00 before bench after44 segment base gov=performance paranoid=1 kptr=1
+2026-12-05T21:47:55-03:00 after bench after44 segment base gov=performance paranoid=1 kptr=1
+2026-12-05T21:47:55-03:00 before bench after44 segment head gov=performance paranoid=1 kptr=1
+2026-12-05T21:48:40-03:00 after bench after44 segment head gov=performance paranoid=1 kptr=1
+2026-12-05T21:48:40-03:00 before bench after44 database base gov=performance paranoid=1 kptr=1
+2026-12-05T21:48:53-03:00 after bench after44 database base gov=performance paranoid=1 kptr=1
+2026-12-05T21:48:53-03:00 before bench after44 database head gov=performance paranoid=1 kptr=1
+2026-12-05T21:49:08-03:00 after bench after44 database head gov=performance paranoid=1 kptr=1
+2026-12-05T21:49:08-03:00 before bench after44 read_only base gov=performance paranoid=1 kptr=1
+2026-12-05T21:49:23-03:00 after bench after44 read_only base gov=performance paranoid=1 kptr=1
+2026-12-05T21:49:23-03:00 before bench after44 read_only head gov=performance paranoid=1 kptr=1
+2026-12-05T21:49:34-03:00 after bench after44 read_only head gov=performance paranoid=1 kptr=1
+2026-12-05T21:49:35-03:00 before bench after44 search base gov=performance paranoid=1 kptr=1
+2026-12-05T21:51:12-03:00 after bench after44 search base gov=performance paranoid=1 kptr=1
+2026-12-05T21:51:12-03:00 before bench after44 search head gov=performance paranoid=1 kptr=1
+2026-12-05T21:52:47-03:00 after bench after44 search head gov=performance paranoid=1 kptr=1
+2026-12-05T21:53:07-03:00 before ab-open base 1 gov=performance paranoid=1 kptr=1
+2026-12-05T21:53:20-03:00 before ab-open head 1 gov=performance paranoid=1 kptr=1
+2026-12-05T21:53:33-03:00 before ab-open base 2 gov=performance paranoid=1 kptr=1
+2026-12-05T21:53:47-03:00 before ab-open head 2 gov=performance paranoid=1 kptr=1
+2026-12-05T21:54:00-03:00 after ab-open gov=performance paranoid=1 kptr=1
+2026-12-05T21:54:11-03:00 before ab-search base 1 gov=performance paranoid=1 kptr=1
+2026-12-05T21:55:05-03:00 before ab-search head 1 gov=performance paranoid=1 kptr=1
+2026-12-05T21:55:58-03:00 before ab-search base 2 gov=performance paranoid=1 kptr=1
+2026-12-05T21:56:51-03:00 before ab-search head 2 gov=performance paranoid=1 kptr=1
+2026-12-05T21:57:45-03:00 after ab-search gov=performance paranoid=1 kptr=1
+2026-12-05T22:01:56-03:00 before ab-align base r1 gov=performance paranoid=1 kptr=1
+2026-12-05T22:03:04-03:00 after ab-align base r1 gov=performance paranoid=1 kptr=1
+2026-12-05T22:04:04-03:00 before ab-align head r1 gov=performance paranoid=1 kptr=1
+2026-12-05T22:05:12-03:00 after ab-align head r1 gov=performance paranoid=1 kptr=1
+2026-12-05T22:06:22-03:00 before ab-align head r2 gov=performance paranoid=1 kptr=1
+2026-12-05T22:07:29-03:00 after ab-align head r2 gov=performance paranoid=1 kptr=1
+2026-12-05T22:08:19-03:00 before ab-align base r2 gov=performance paranoid=1 kptr=1
+2026-12-05T22:09:27-03:00 after ab-align base r2 gov=performance paranoid=1 kptr=1
+2026-12-05T22:09:48-03:00 before rec sorted-base-align gov=performance paranoid=1 kptr=1
+2026-12-05T22:10:08-03:00 before rec sorted-head-align gov=performance paranoid=1 kptr=1
+2026-12-05T22:10:27-03:00 after rec sorted gov=performance paranoid=1 kptr=1
+2026-12-05T22:10:55-03:00 before compare44 builds gov=performance paranoid=1 kptr=1
+2026-12-05T22:13:44-03:00 before compare run 1 at head gov=performance paranoid=1 kptr=1
+2026-12-05T22:23:20-03:00 after compare run 1 at head gov=performance paranoid=1 kptr=1
+2026-12-05T22:23:20-03:00 before compare base run 1 gov=performance paranoid=1 kptr=1
+2026-12-05T22:32:27-03:00 after compare base run 1 gov=performance paranoid=1 kptr=1
+2026-12-05T22:32:27-03:00 before compare run 2 at head gov=performance paranoid=1 kptr=1
+2026-12-05T22:41:42-03:00 after compare run 2 at head gov=performance paranoid=1 kptr=1
+2026-12-05T22:41:42-03:00 before compare base run 2 gov=performance paranoid=1 kptr=1
+2026-12-05T22:50:16-03:00 after compare base run 2 gov=performance paranoid=1 kptr=1
+2026-12-05T22:51:40-03:00 before ab-reopen base 1 gov=performance paranoid=1 kptr=1
+2026-12-05T22:51:54-03:00 before ab-reopen head 1 gov=performance paranoid=1 kptr=1
+2026-12-05T22:52:06-03:00 before ab-reopen base 2 gov=performance paranoid=1 kptr=1
+2026-12-05T22:52:20-03:00 before ab-reopen head 2 gov=performance paranoid=1 kptr=1
+2026-12-05T22:52:32-03:00 after ab-reopen gov=performance paranoid=1 kptr=1
+2026-12-05T22:53:08-03:00 after rec reopen gov=performance paranoid=1 kptr=1
+2026-12-05T22:55:59-03:00 end of timing (docs) gov=performance paranoid=1 kptr=1

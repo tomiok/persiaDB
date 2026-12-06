@@ -1256,14 +1256,15 @@ fn assemble_compacted<G: ContainerFile>(
     (container, Relocation { moved, wal_start })
 }
 
-/// Reads `len` bytes at `offset`, which the caller has bounded by the file length.
+/// Reads `len` bytes at `offset`, which the caller has bounded by the file length. The buffer is reserved fallibly, so
+/// a frame too large to hold is [`Error::OutOfMemory`], then filled by [`ContainerFile::append_exact_at`], which
+/// need not zero it first (ROADMAP 15.2.45).
 fn read_at<F: ContainerFile>(file: &F, offset: u64, len: u64) -> Result<Vec<u8>> {
     let oom = || Error::OutOfMemory { bytes: len };
     let len = usize::try_from(len).map_err(|_| oom())?;
     let mut buf = Vec::new();
     buf.try_reserve_exact(len).map_err(|_| oom())?;
-    buf.resize(len, 0);
-    file.read_exact_at(&mut buf, offset)
+    file.append_exact_at(&mut buf, len, offset)
         .map_err(Error::io("read"))?;
     Ok(buf)
 }

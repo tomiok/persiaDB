@@ -80,3 +80,22 @@ in the build graph (`libc` through `memmap2`, `windows-sys` through `clap`).
 - **`rustix`**: safe wrappers for `fstatfs`, but not in the graph, and no help on Windows.
 - **Waiting for std's `windows_by_handle`**: unstable since 2019; 2.4.18 would stay open indefinitely.
 - **Deferring both leaves**: closes M2 sooner, but leaves the Windows identity check reduced to a path existence test.
+
+## Amendment (2026-12-05, ROADMAP 15.2.45): a positional read into uninitialized memory
+
+A read-write open reads every segment frame whole into a buffer it keeps (SPEC §4.7). The buffer was zero-filled
+before the read: on the 200k comparison index, 84 MB per open. Without the fill the page faults of the fresh memory
+fall in the kernel's copy instead, overlapping the disk reads: with this `pread`, the cold read-write open went from
+193.6 to 172.1 ms, and the read-only open did not change (`docs/perf/2026-12-05-first-use-check.md` §6, run `t45b`).
+The standard library cannot read at an offset into uninitialized memory (`FileExt::read_buf_at` is unstable in Rust
+1.99), and a seek followed by a read moves the descriptor's cursor, which a caller's clone of the file or a forked
+process may share (`Container::create_on`/`open_on` take a caller's `File`). The user chose the foreign call.
+
+**Decision.** `sys::pread_append(&File, &mut Vec<u8>, len, offset)` (Unix): `pread` straight into the vector's spare
+capacity, after a fallible reservation, until `len` bytes are read; `EINTR` retried, a read of 0 bytes is
+`UnexpectedEof`, a count above the request is rejected, and the vector keeps its length on any error. Its two
+`unsafe` blocks state their invariants (the spare capacity valid for the bytes requested; `set_len` only over bytes
+`pread` reported written). `ContainerFile::append_exact_at` uses it for a `File` on Unix; other platforms keep the
+zero-filling default. No cursor moves and no lock is taken. Where `off_t` is 32 bits (32-bit Linux and Android, on
+which `libc::pread` is the 32-bit-offset call), a range that ends past it is read the zero-filling way, through std,
+whose positioned read uses `pread64` there.

@@ -1,0 +1,63 @@
+
+#[test]
+#[ignore = "scratch 15.2.46"]
+fn scratch_repro_15_2_46() {
+    let seed = 12_971_315_939_054_162_089_u64;
+    let mut rng = Rng(seed | 1);
+    let stretch = 50 + rng.below(400) as usize;
+    let style0 = (seed as usize) % 3;
+    let case = build(seed, 408, 0);
+    let view = SegmentView::new(&case.segment, None);
+    let max_df = (0..WORDS)
+        .filter_map(|w| view.postings(case.fields.body, format!("w{w}").as_bytes()).unwrap())
+        .map(|p| p.df())
+        .max();
+    let (tight, blocks) = check_tight_bounds(&case);
+    println!("stretch {stretch} first style {style0} max body df {max_df:?}: {tight} tight of {blocks} blocks");
+}
+
+/// One skew is enough: blocks and frontiers do not depend on the statistics.
+fn scratch_tight(case: &Case) -> (usize, usize, u32) {
+    let arcs = [Arc::clone(&case.segment)];
+    let segment_stats = SegmentStatistics::new(&Arc::new(case.schema.clone()), &arcs);
+    let view = SegmentView::new(&case.segment, None);
+    let (mut tight, mut blocks, mut max_df) = (0, 0, 0);
+    for w in 0..WORDS as u8 {
+        let term = format!("w{w}");
+        if let Some(p) = view.postings(case.fields.body, term.as_bytes()).unwrap() {
+            max_df = max_df.max(p.df());
+        }
+        let query = Shape::Term(w).query(&case.fields);
+        let plan = SearchPlan::new(&query, &case.schema, &segment_stats).unwrap();
+        let (t, n) = term_bounds_are_tight(&plan, &case.segment, case.fields.body, &term, &term);
+        tight += t;
+        blocks += n;
+    }
+    (tight, blocks, max_df)
+}
+
+#[test]
+#[ignore = "scratch 15.2.46"]
+fn scratch_sweep_15_2_46() {
+    let lo: usize = std::env::var("LO").unwrap().parse().unwrap();
+    let hi: usize = std::env::var("HI").unwrap().parse().unwrap();
+    let count: u64 = std::env::var("COUNT").unwrap().parse().unwrap();
+    let mut r = Rng(0x1521_5246);
+    let (mut vacuous, mut untight, mut min_tight) = (0, 0, usize::MAX);
+    for i in 0..count {
+        let seed = r.next();
+        let n = lo + (r.next() % (hi - lo) as u64) as usize;
+        let case = build(seed, n, 0);
+        let (tight, blocks, max_df) = scratch_tight(&case);
+        min_tight = min_tight.min(tight);
+        if blocks == 0 {
+            vacuous += 1;
+        }
+        if tight == 0 {
+            untight += 1;
+            let stretch = 50 + Rng(seed | 1).below(400);
+            println!("case {i}: seed {seed} n {n} stretch {stretch} style {} max_df {max_df}: {tight} of {blocks}", seed as usize % 3);
+        }
+    }
+    println!("n {lo}..{hi}, {count} corpora: {vacuous} with no block, {untight} with no tight block, min tight {min_tight}");
+}

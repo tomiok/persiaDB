@@ -1,0 +1,37 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.27s
+     Running unittests src/lib.rs (target/debug/deps/persia_engine-f1eeb64a837bb6f8)
+
+running 15 tests
+test segment::read::fst_check::tests::a_node_reaching_into_the_header_is_rejected ... ok
+test segment::read::fst_check::tests::a_self_loop_through_one_trans_next_is_rejected ... ok
+test segment::read::fst_check::tests::a_transition_to_itself_or_above_is_rejected ... ok
+test segment::read::fst_check::tests::an_index_that_disagrees_with_the_inputs_is_rejected ... ok
+test segment::read::fst_check::tests::a_node_that_holds_no_keys_is_rejected ... FAILED
+test segment::read::fst_check::tests::nodes_must_fill_the_payload ... ok
+test segment::read::fst_check::tests::transitions_out_of_order_are_rejected_even_with_a_consistent_index ... ok
+test segment::read::fst_check::tests::transition_addresses_are_checked ... ok
+test segment::read::fst_check::tests::hand_built_any_trans_nodes_pass ... ok
+test segment::read::fst_check::tests::header_and_footer_damage_is_rejected ... ok
+test segment::read::fst_check::tests::output_overflow_is_rejected ... ok
+test segment::read::fst_check::tests::truncations_are_rejected ... ok
+test segment::read::fst_check::tests::every_written_fst_passes ... ok
+test segment::read::fst_check::tests::paths_longer_than_the_bound_are_rejected ... ok
+test segment::read::fst_check::tests::every_single_byte_flip_never_panics ... ok
+
+failures:
+
+---- segment::read::fst_check::tests::a_node_that_holds_no_keys_is_rejected stdout ----
+
+thread 'segment::read::fst_check::tests::a_node_that_holds_no_keys_is_rejected' (3654157) panicked at crates/persia-engine/src/segment/read/fst_check.rs:967:13:
+assertion `left == right` failed: depth 1
+  left: Ok(FstShape { keys: 1, longest_path: 1 })
+ right: Err(("an FST node that holds no keys", 18))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    segment::read::fst_check::tests::a_node_that_holds_no_keys_is_rejected
+
+test result: FAILED. 14 passed; 1 failed; 0 ignored; 0 measured; 475 filtered out; finished in 1.29s
+
+error: test failed, to rerun pass `-p persia-engine --lib`

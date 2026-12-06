@@ -1,0 +1,12 @@
+base	ro	cold	n=15	res_before_max=0	open=243.796 (242.863-245.971)	q1=51.777	minflt=1317	majflt=239	q_minflt=1330
+base	ro	warm	n=5	res_before_max=20570	open=18.079 (17.758-18.232)	q1=51.771	minflt=1295	majflt=0	q_minflt=1332
+base	rw	cold	n=15	res_before_max=0	open=192.807 (191.767-208.009)	q1=51.875	minflt=20695	majflt=0	q_minflt=1332
+base	rw	warm	n=5	res_before_max=20570	open=66.856 (64.923-67.654)	q1=51.792	minflt=20696	majflt=0	q_minflt=1332
+head	ro	cold	n=15	res_before_max=0	open=243.856 (242.840-245.183)	q1=22.482	minflt=1323	majflt=239	q_minflt=777
+head	ro	warm	n=5	res_before_max=20570	open=18.088 (18.016-18.169)	q1=22.934	minflt=1300	majflt=0	q_minflt=776
+head	rw	cold	n=15	res_before_max=0	open=193.563 (191.653-214.200)	q1=22.670	minflt=20702	majflt=0	q_minflt=777
+head	rw	warm	n=5	res_before_max=20570	open=66.465 (64.928-67.714)	q1=23.035	minflt=20702	majflt=0	q_minflt=777
+impl	ro	cold	n=15	res_before_max=0	open=243.879 (242.535-245.688)	q1=22.807	minflt=1314	majflt=239	q_minflt=774
+impl	ro	warm	n=5	res_before_max=20570	open=18.027 (17.923-18.217)	q1=22.590	minflt=1291	majflt=0	q_minflt=773
+impl	rw	cold	n=15	res_before_max=0	open=172.147 (172.048-183.702)	q1=22.839	minflt=20694	majflt=0	q_minflt=773
+impl	rw	warm	n=5	res_before_max=20570	open=62.950 (61.427-64.503)	q1=22.493	minflt=20694	majflt=0	q_minflt=774

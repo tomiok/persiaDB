@@ -1,0 +1,28 @@
+compare start 2026-12-05T22:10:55-03:00 head 677ceed6837e0bec66debee66d4830ed94f04c33
+head builds done 2026-12-05T22:12:10-03:00
+base builds done 2026-12-05T22:13:44-03:00
+4283cccf025fdbd1cec929f9a03facd9d762bc68d57f91654bfcce7ed73d6a4a  /home/tomasito/dev/persia/target/release/persia
+b1b67cb0a940c5349c8a8ae0710cf673ccda478d9114d9eeb70dd1bbe0e207bf  /home/tomasito/dev/persia/benches/compare/target/release/compare
+b23453162a1d58a5ecafab6630cb93b4330f6554ccb237162fe3f68970514abe  /home/tomasito/dev/persia/benches/compare/target/release/adapter-persia
+9a8aa82e2f8ade46eac425215df498fbc667144d838032fcaadc1e10cc6d7b7b  /home/tomasito/dev/persia/benches/compare/target/release/adapter-tantivy
+eeb0b739a0ddd879d880fe686a789fbf6c15003f17edcd7a360008199ff38ad8  /tmp/persia-wave8/w10/target-base/release/persia
+8ac968a052a939f2aecccb431ec61ab10127df6fb86ffca5ccd0f12dfb6dea01  /tmp/persia-wave8/w10/target-base/release/compare
+8534c76f660e4225453578d5e90c0dff8a1ac343d4e8332e33f9905418285ef8  /tmp/persia-wave8/w10/target-base/release/adapter-persia
+dd9db210aab78f993225f0c78b762b39442e85e0943d9d2e69f9999dea13391d  /tmp/persia-wave8/w10/target-base/release/adapter-tantivy
+2026-12-05T22:13:44-03:00 before compare run 1 at head gov=performance paranoid=1 kptr=1
+compare run 1 exit 0 2026-12-05T22:23:20-03:00
+2026-12-05T22:23:20-03:00 after compare run 1 at head gov=performance paranoid=1 kptr=1
+2026-12-06T0114-200k-677ceed6837e.json
+2026-12-05T22:23:20-03:00 before compare base run 1 gov=performance paranoid=1 kptr=1
+compare base run 1 exit 0 2026-12-05T22:32:27-03:00
+2026-12-05T22:32:27-03:00 after compare base run 1 gov=performance paranoid=1 kptr=1
+2026-12-06T0124-200k-8ae11eefa425.json
+2026-12-05T22:32:27-03:00 before compare run 2 at head gov=performance paranoid=1 kptr=1
+compare run 2 exit 0 2026-12-05T22:41:42-03:00
+2026-12-05T22:41:42-03:00 after compare run 2 at head gov=performance paranoid=1 kptr=1
+2026-12-06T0132-200k-677ceed6837e.json
+2026-12-05T22:41:42-03:00 before compare base run 2 gov=performance paranoid=1 kptr=1
+compare base run 2 exit 0 2026-12-05T22:50:16-03:00
+2026-12-05T22:50:16-03:00 after compare base run 2 gov=performance paranoid=1 kptr=1
+2026-12-06T0142-200k-8ae11eefa425.json
+compare done 2026-12-05T22:50:16-03:00

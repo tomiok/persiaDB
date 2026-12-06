@@ -1,0 +1,9 @@
+     Running unittests src/lib.rs (target/debug/deps/persia_engine-f1eeb64a837bb6f8)
+test segment::read::fst_check::tests::a_narrow_pass_gives_up_where_a_count_does_not_fit_and_the_wide_one_decides ... FAILED
+test segment::read::fst_check::tests::values_are_ranks_exactly_when_a_stream_says_so ... FAILED
+test segment::read::fst_check::tests::narrow_and_wide_passes_agree_and_ranks_match_a_stream ... FAILED
+thread 'segment::read::fst_check::tests::a_narrow_pass_gives_up_where_a_count_does_not_fit_and_the_wide_one_decides' (3705434) panicked at crates/persia-engine/src/segment/read/fst_check.rs:1324:13:
+thread 'segment::read::fst_check::tests::values_are_ranks_exactly_when_a_stream_says_so' (3705452) panicked at crates/persia-engine/src/segment/read/fst_check.rs:1308:13:
+thread 'segment::read::fst_check::tests::narrow_and_wide_passes_agree_and_ranks_match_a_stream' (3705445) panicked at crates/persia-engine/src/segment/read/fst_check.rs:1346:5:
+test result: FAILED. 16 passed; 3 failed; 0 ignored; 0 measured; 475 filtered out; finished in 1.39s
+error: test failed, to rerun pass `-p persia-engine --lib`

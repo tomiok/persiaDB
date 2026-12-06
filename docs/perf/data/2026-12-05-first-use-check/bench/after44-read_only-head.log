@@ -1,0 +1,3 @@
+Benchmarking read_only/reopen_13_segments: Analyzing
+read_only/reopen_13_segments
+                        time:   [25.215 ms 25.341 ms 25.490 ms]

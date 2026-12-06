@@ -1,0 +1,29 @@
+     Running tests/database_merge.rs (target/debug/deps/database_merge-9c9031266a8d49ce)
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.55s
+     Running tests/fst_checks_counted.rs (target/debug/deps/fst_checks_counted-1102b43ab63468d7)
+test a_published_segment_is_checked_when_it_is_published ... FAILED
+test a_merge_checks_each_output_fst_once_and_its_publish_checks_none ... FAILED
+test a_threaded_merge_is_published_without_a_check_on_the_writer ... FAILED
+test deletions_while_a_merge_is_held_are_caught_up_by_a_publish_that_checks_nothing ... FAILED
+test a_merge_held_across_an_evolution_is_discarded_and_the_next_one_checks_once ... FAILED
+thread 'a_published_segment_is_checked_when_it_is_published' (3731207) panicked at crates/persia-engine/tests/fst_checks_counted.rs:172:5:
+assertion `left == right` failed: the merged segment's FSTs, each checked once
+  left: 4
+ right: 2
+thread 'a_merge_checks_each_output_fst_once_and_its_publish_checks_none' (3731204) panicked at crates/persia-engine/tests/fst_checks_counted.rs:506:21:
+assertion `left == right` failed: two segments, every field (reopen false, held true): the publish checks nothing
+  left: 4
+ right: 0
+thread 'a_threaded_merge_is_published_without_a_check_on_the_writer' (3731208) panicked at crates/persia-engine/tests/fst_checks_counted.rs:622:13:
+assertion `left == right` failed: two segments, every field (reopen false): the publish
+  left: 4
+ right: 0
+thread 'deletions_while_a_merge_is_held_are_caught_up_by_a_publish_that_checks_nothing' (3731211) panicked at crates/persia-engine/tests/fst_checks_counted.rs:567:5:
+assertion `left == right` failed: the publish
+  left: 4
+ right: 0
+thread 'a_merge_held_across_an_evolution_is_discarded_and_the_next_one_checks_once' (3731205) panicked at crates/persia-engine/tests/fst_checks_counted.rs:728:5:
+assertion `left == right` failed: the replanned merge: its output, once; the evolution kept its inputs' checks
+  left: 8
+ right: 4
+test result: FAILED. 3 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s

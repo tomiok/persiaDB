@@ -1,0 +1,11 @@
+# 15.2.44 session, 2026-12-05 ~19:21 -03:00: a scratch test in crates/persia-engine/src/segment/read/fst_check.rs
+# (`scratch_keyless_paths`, release, `cargo test --release -p persia-engine --lib -- --ignored --nocapture`), with
+# keyless_paths(depth) as in the committed test `a_node_that_holds_no_keys_is_rejected`: `check` is the structure check
+# before the 15.2.48 rule (it printed the 15.2.44 prototype's FstShape, whose `ranks` field is extra), `stream` is
+# fst 0.4.7's Map::stream over every key, the walk check_fst_values ran. Context only: a single run, no repetition.
+depth 12: 111 bytes, check Ok(FstShape { keys: 1, longest_path: 12, ranks: true }), stream 1 keys in 230.467µs
+depth 14: 123 bytes, check Ok(FstShape { keys: 1, longest_path: 14, ranks: true }), stream 1 keys in 903.935µs
+depth 16: 135 bytes, check Ok(FstShape { keys: 1, longest_path: 16, ranks: true }), stream 1 keys in 3.578239ms
+depth 18: 147 bytes, check Ok(FstShape { keys: 1, longest_path: 18, ranks: true }), stream 1 keys in 14.601705ms
+depth 20: 159 bytes, check Ok(FstShape { keys: 1, longest_path: 20, ranks: true }), stream 1 keys in 57.892024ms
+depth 22: 171 bytes, check Ok(FstShape { keys: 1, longest_path: 22, ranks: true }), stream 1 keys in 232.801666ms

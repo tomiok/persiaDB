@@ -1,0 +1,56 @@
+//! SCRATCH driver for ROADMAP 15.2.45 (never committed; kept as `scripts/cold_open45.rs.txt`): #165's `cold_open`
+//! (`docs/perf/data/2026-12-05-cold-open/scripts/cold_open.head.rs.txt`) plus the process's minor and major page faults
+//! (`/proc/self/stat` fields 10 and 12) before the open, after it, and after the first query. One facade `Db::open`
+//! of an existing database, timed as benches/compare's `open_cold` times it, then optionally the first query, as the
+//! harness's. Prints one JSON line. The caller evicts the file and checks residency before each run.
+//!
+//! Usage: cold_open <path> [--read-only] [--query WORD]
+use persia::{Durability, OpenOptions};
+use std::time::Instant;
+
+/// (minor, major) page faults of this process so far.
+fn faults() -> (u64, u64) {
+    let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+    // Fields after the command, which is in parentheses and may hold spaces.
+    let rest = stat.rsplit_once(')').map(|(_, r)| r).unwrap_or("");
+    let f: Vec<&str> = rest.split_whitespace().collect();
+    // `rest` starts at field 3 (state): minflt is field 10, majflt field 12.
+    let n = |i: usize| f.get(i - 3).and_then(|s| s.parse().ok()).unwrap_or(0);
+    (n(10), n(12))
+}
+
+fn main() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    let path = args.get(1).ok_or_else(|| anyhow::anyhow!("usage: cold_open <path> [--read-only] [--query WORD]"))?;
+    let read_only = args.iter().any(|a| a == "--read-only");
+    let query = args.iter().position(|a| a == "--query").and_then(|i| args.get(i + 1)).cloned();
+    let f0 = faults();
+    let t = Instant::now();
+    let db = OpenOptions::new().durability(Durability::Fsync).read_only(read_only).open(path)?;
+    let docs = db.collection("docs")?;
+    let _schema = docs.schema()?;
+    let open_ns = t.elapsed().as_nanos();
+    let f1 = faults();
+    let mut first_ns = 0u128;
+    let mut hits = 0usize;
+    if let Some(q) = &query {
+        let req = serde_json::json!({"q": q, "limit": 10, "projection": "none", "relax": false}).to_string();
+        let t = Instant::now();
+        let resp = docs.search_json(&req)?;
+        first_ns = t.elapsed().as_nanos();
+        hits = resp.hits.len();
+    }
+    let f2 = faults();
+    println!(
+        "{{\"read_only\":{read_only},\"open_ms\":{:.3},\"first_query_ms\":{:.3},\"hits\":{hits},\"open_minflt\":{},\"open_majflt\":{},\"query_minflt\":{},\"query_majflt\":{}}}",
+        open_ns as f64 / 1e6,
+        first_ns as f64 / 1e6,
+        f1.0 - f0.0,
+        f1.1 - f0.1,
+        f2.0 - f1.0,
+        f2.1 - f1.1
+    );
+    drop(docs);
+    db.close()?;
+    Ok(())
+}

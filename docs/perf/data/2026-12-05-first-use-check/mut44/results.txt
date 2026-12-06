@@ -1,0 +1,9 @@
+m1a-no-input-order lib exit 101, integration exit 0, failed: 3
+m1b-no-target-check lib exit 101, integration exit 101, failed: 3
+m2a-ranks-always lib exit 101, integration exit 101, failed: 9
+m2b-no-id-walk lib exit 0, integration exit 101, failed: 5
+m3a-run-off-by-one lib exit 101, integration exit 101, failed: 90
+m3b-empty-final-keys lib exit 101, integration exit 101, failed: 110
+m4a-plain-dup lib exit 0, integration exit 101, failed: 5
+m4b-roaring-dup lib exit 0, integration exit 101, failed: 3
+restored

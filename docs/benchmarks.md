@@ -143,6 +143,7 @@ medians; the base `548f132` in its own worktree and target directory, `docs/perf
 |---|--:|--:|
 | 2026-12-05, rustc 1.99.0, AMD Ryzen 5 3600, Linux; base `548f132` (the open walks both FSTs) | 90.5 ms (2.21 M terms/s) | — |
 | 2026-12-05, rustc 1.99.0, AMD Ryzen 5 3600, Linux; ROADMAP 15.2.13, `5785790` | 0.643 ms | 2.23 M (89.9 ms) |
+| 2026-12-05, rustc 1.99.0, AMD Ryzen 5 3600, Linux; ROADMAP 15.2.44 (a `TermDict`'s ranks checked without a walk, 12-byte records, a plain `IdMap` bitmap), `677ceed6`; its base `8ae11ee` read 0.570 ms and 2.30 M (86.85 ms) the same session | 0.570 ms | 3.92 M (51.03 ms) |
 
 ## `persia-engine` column scans
 
@@ -267,6 +268,7 @@ and CRCs, the block tables; the FST walks until ROADMAP 15.2.13, ADR-0072), not 
 |---|--:|--:|--:|
 | 2026-12-05, rustc 1.99.0, AMD Ryzen 5 3600, Linux (ROADMAP 15.2.12, `548f132` + the benches; criterion medians) | 69.6 ms | 61.8 ms | 7.83 ms |
 | 2026-12-05, rustc 1.99.0, AMD Ryzen 5 3600, Linux (ROADMAP 15.2.13, `5785790`: the FSTs checked at first use, ADR-0072; criterion medians) | 41.3 ms | 30.0 ms | 7.32 ms |
+| 2026-12-05, rustc 1.99.0, AMD Ryzen 5 3600, Linux (`677ceed6`, after ROADMAP 15.2.44–15.2.47; criterion medians, `docs/perf/2026-12-05-first-use-check.md` §7). `open_13_segments` is bimodal (about 20 or 30–40 ms on either side in alternating runs); `reopen_13_segments` read 33.9 / 34.6 ms at the base `8ae11ee` against 24.6 / 24.8 at the head, alternating, not attributed | 20.4–39.4 ms | 25.3 ms | — |
 
 `database/open_13_segments` builds each copy outside the timing and drops the database outside it (`iter_batched`);
 `read_only/reopen_13_segments` (`iter`, as `reopen`) times the drop of the previous handle's segments too.

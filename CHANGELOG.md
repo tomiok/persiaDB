@@ -558,6 +558,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   a filter.
 
 ### Changed
+- The first-use check of a segment's FSTs (ROADMAP 15.2.44, ADR-0072) no longer streams a `TermDict`: whether its
+  values are its terms' ranks is decided in the same bottom-up pass as its structure, which keeps 12 bytes per node
+  instead of 24 when its counts fit. An `IdMap`'s walk tracks docids in a plain bitmap when the map holds at least
+  `doc_count` keys and the bitmap is no larger than the segment. It accepts and rejects what it did before, with the
+  same errors. `segment_open/large_dict_first_use` 86.85 → 51.03 ms; the first query after a cold open of the 200k
+  comparison index 48.5 → 21.0 ms (`docs/benchmarks/compare-2026-12-05-200k-after-15.2.44.md`).
+- A merge's commit publishes the segment instance its worker opened and verified (ROADMAP 15.2.47): the writer no
+  longer opens the merged bytes a second time and walks their FSTs again on its commit path. The checks a merged
+  segment passes before it becomes visible are unchanged.
+- On Unix, a read-write open reads each segment frame with a `pread` straight into its reserved buffer instead of
+  zero-filling the buffer first (ROADMAP 15.2.45, ADR-0021 amended): the cold read-write open of the 200k index
+  193.6 → 172.1 ms in the finding's driver, the read-only open unchanged (`docs/perf/2026-12-05-first-use-check.md`).
+  No file cursor moves. Other platforms keep the zero-fill.
 - Opening a database no longer walks each segment's FSTs (its `TermDict`s and `IdMap`; ROADMAP 15.2.13, ADR-0072,
   SPEC §5.3, §8.6): the open checks their CRCs, and their structure and values are checked at each FST's first use:
   the first search that reads a field's dictionary, and for the `IdMap` the first `get`, commit, or search once the
@@ -1097,6 +1110,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   skip like unknown kinds. Golden files in `tests/fixtures/blob-pack/v1/`.
 
 ### Fixed
+- An FST node that holds no keys (other than an empty map's root) is corruption (ROADMAP 15.2.48, SPEC §5.3,
+  ADR-0072 amended). `fst`'s stream walks every path, keyless ones too, and the structure check did not bound them: a
+  few hundred bytes of such nodes behind valid checksums made the first query of a field (or the first `get`),
+  `persia verify`, and prefix, fuzzy or range queries over that dictionary run for 2^60 steps. They now report the
+  corruption at the FST's first use. `fst`'s writer never writes such a node.
 - `persia-storage`: a read-write open no longer refuses a container whose last commit was cut at its first sync
   with one of its frames torn and a later one whole (ROADMAP 15.2.27, ADR-0014 amended, SPEC §4.4 and §4.5): a
   Segment or TombstoneSidecar frame after the stop belongs to step 1 of a commit whose superblock slot was never

@@ -30,8 +30,11 @@
 //! Out-of-range index values (`>= len()`) mean "no transition" in `fst` too, and `Transitions` only calls
 //! `transition(i)` for `i < len()`.
 //!
-//! A stream's cost is the total length of the keys it yields, which a small graph can make huge (many keys sharing a
-//! long suffix): [`check`] bounds the longest path by the caller's `max_path` (SPEC §5.3.1, §5.3.6).
+//! A stream walks every path from the root its automaton can still match, so [`check`] requires every node but an
+//! empty map's root to hold a key (ROADMAP 15.2.48): then every prefix a stream visits leads to a key, and a stream
+//! costs at most the total length of the FST's keys (of the keys it yields, without an automaton or bounds). A small
+//! graph can still make that huge (many keys sharing a long suffix): [`check`] bounds the longest path by the
+//! caller's `max_path` (SPEC §5.3.1, §5.3.6).
 //!
 //! # Bumping `fst`
 //!
@@ -76,6 +79,9 @@ pub(super) struct FstShape {
     pub(super) keys: u64,
     /// The length of the longest path from the root: no key is longer, and no stream goes deeper.
     pub(super) longest_path: u64,
+    /// Whether every key's value is its rank in key order, what a `TermDict` must hold (SPEC §5.3.1): what a stream
+    /// over the keys comparing each value with a counter finds, without the stream ([`Run`]).
+    pub(super) ranks: bool,
 }
 
 /// Why [`check`] rejected an FST: the rule broken, and the byte offset in the payload where it was found.
@@ -92,8 +98,9 @@ fn damage<T>(what: &'static str, at: usize) -> Result<T> {
 }
 
 /// Checks that `data`, an FST payload, is one `fst` 0.4.7 can open and read without panicking or looping, that its
-/// footer's key count is right, and that no path from the root is longer than `max_path`. Linear in the payload
-/// size: one pass down the nodes, one back up.
+/// footer's key count is right, that every node but an empty map's root holds a key, and that no path from the root
+/// is longer than `max_path`; and whether its values are its keys' ranks. Linear in the payload size: one pass down
+/// the nodes, one back up (two on a payload whose counts do not fit [`Narrow`] records, or which is damaged).
 ///
 /// # Errors
 /// An [`FstDamage`] naming the first broken rule.
@@ -115,9 +122,11 @@ pub(super) fn check(data: &[u8], max_path: u64) -> Result<FstShape> {
     if root == EMPTY_ADDRESS {
         // Only the map holding just the empty key with output 0 has no node bytes.
         return if footer == HEADER_LEN && keys == 1 {
+            // `fst` reads the empty node as final with output 0: one key, of rank 0.
             Ok(FstShape {
                 keys,
                 longest_path: 0,
+                ranks: true,
             })
         } else {
             damage(
@@ -131,31 +140,256 @@ pub(super) fn check(data: &[u8], max_path: u64) -> Result<FstShape> {
         return damage("an FST root address other than the last node byte", root_at);
     }
     let nodes = NodeSet::down_from(data, root)?;
-    let total = nodes.sums(data, max_path)?;
+    let total = nodes.root_total(data, max_path)?;
     if total.keys != keys {
         return damage("an FST key count other than the keys it holds", footer);
     }
     Ok(FstShape {
         keys,
         longest_path: total.longest_path,
+        ranks: matches!(total.run, Run::Empty | Run::From(0)),
     })
 }
 
+/// The values of the keys below a node, relative to it (the outputs summed from the node down, a final output
+/// included), in the order a stream yields the keys: the node's own key first if it is final, then each transition's
+/// keys by transition number (`fst`'s `StreamWithState::next_with`).
+///
+/// An FST's values are its keys' ranks if and only if the root's run is [`Run::Empty`] or [`Run::From`]`(0)`:
+/// - The keys below a node, reached by any path to it, are a contiguous range of the stream (they share that path as
+///   a prefix), and their values are the path's output sum plus their values relative to the node. So if the root's
+///   values are `0, 1, 2, …`, every node a path reaches has consecutive values too.
+/// - Conversely, a node's values are consecutive when its own key (if final) and each child's values, each shifted by
+///   its transition's output, are consecutive and each part starts where the one before ends: what [`Run::then`]
+///   checks, bottom-up.
+///
+/// A node no path reaches changes no stream, and does not change the root's run either.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Run {
+    /// No keys.
+    Empty,
+    /// One value per key: `first, first + 1, …`.
+    From(u64),
+    /// Anything else.
+    Broken,
+}
+
+impl Run {
+    /// This run, of `keys` values, followed by the run `child` shifted by `output`.
+    fn then(self, keys: u64, output: u64, child: Self) -> Self {
+        let Self::From(child_first) = child else {
+            // An empty child adds nothing; a broken one breaks every run above it.
+            return if child == Self::Empty { self } else { child };
+        };
+        let Some(start) = output.checked_add(child_first) else {
+            return Self::Broken;
+        };
+        match self {
+            Self::Empty => Self::From(start),
+            Self::From(first) if first.checked_add(keys) == Some(start) => self,
+            Self::From(_) | Self::Broken => Self::Broken,
+        }
+    }
+}
+
+/// What [`check`] needs of the root: its keys, its longest path, and the run of its values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Total {
+    keys: u64,
+    longest_path: u64,
+    run: Run,
+}
+
+/// What [`NodeSet::sums`] keeps of each node for the nodes above it, which read it through their transitions.
+///
+/// One is kept per node, written once and read by the node's parents: 899 000 of them for a dictionary of 200 000
+/// terms, so their size is what the pass's memory traffic and its page faults follow (40-byte records, past glibc's
+/// largest mmap threshold, were faulted in fresh at every check; ROADMAP 15.2.44). [`NodeSet::root_total`] tries
+/// [`Narrow`] records first, 12 bytes against 40; a [`Narrow`] pass gives up wherever it cannot decide, and then
+/// [`Sums`] decide alone.
+trait Record: Copy {
+    /// The empty final node's: one key, the empty one, of value 0.
+    const EMPTY_FINAL: Self;
+    /// `node`'s record before its transitions: its own key, if it is final. `outputs` adds up the FST's outputs.
+    fn own(node: &Node<'_>, outputs: &mut u64) -> Result<Self>;
+    /// Adds the keys of the transition `t` (of the node at `at`), whose target's record is `child`.
+    fn then(
+        &mut self,
+        t: Trans,
+        child: Self,
+        max_path: u64,
+        outputs: &mut u64,
+        at: usize,
+    ) -> Result<()>;
+    fn keys(&self) -> u64;
+    fn total(self) -> Total;
+}
+
 /// Per node: the keys below it (itself included if final), the largest output sum of any path from it (a final
-/// output included), and its longest path.
+/// output included), its longest path, and the run its keys' values form.
 #[derive(Debug, Clone, Copy)]
 struct Sums {
     keys: u64,
     max_output: u64,
     longest_path: u64,
+    run: Run,
 }
 
-impl Sums {
+impl Record for Sums {
     const EMPTY_FINAL: Self = Self {
         keys: 1,
         max_output: 0,
         longest_path: 0,
+        run: Run::From(0),
     };
+
+    fn own(node: &Node<'_>, _: &mut u64) -> Result<Self> {
+        Ok(Self {
+            keys: u64::from(node.is_final),
+            max_output: node.final_output,
+            longest_path: 0,
+            run: if node.is_final {
+                Run::From(node.final_output)
+            } else {
+                Run::Empty
+            },
+        })
+    }
+
+    fn then(&mut self, t: Trans, child: Self, max_path: u64, _: &mut u64, at: usize) -> Result<()> {
+        let overflow = |what| FstDamage { what, at };
+        // Before the keys are added: the run so far holds `self.keys` values.
+        self.run = self.run.then(self.keys, t.output, child.run);
+        self.keys = self
+            .keys
+            .checked_add(child.keys)
+            .ok_or(overflow("an FST with more than 2^64 keys"))?;
+        let output = t
+            .output
+            .checked_add(child.max_output)
+            .ok_or(overflow("an FST output sum that overflows"))?;
+        self.max_output = max(self.max_output, output);
+        let path = child.longest_path.saturating_add(1);
+        if path > max_path {
+            return damage("an FST path longer than its keys can be", at);
+        }
+        self.longest_path = max(self.longest_path, path);
+        Ok(())
+    }
+
+    fn keys(&self) -> u64 {
+        self.keys
+    }
+
+    fn total(self) -> Total {
+        Total {
+            keys: self.keys,
+            longest_path: self.longest_path,
+            run: self.run,
+        }
+    }
+}
+
+/// [`Sums`] in 12 bytes, for an FST whose key counts, path lengths and run starts each fit a `u32` (every FST a
+/// segment writes: its values are ranks or docids). Instead of each node's largest output sum, it adds up every output
+/// of the FST: when that total fits a `u64`, so does every sum along a path, which visits a node at most once and
+/// takes one of its transitions' outputs and its final output.
+///
+/// A [`Narrow`] pass fails where [`Sums`] would, and also where a count does not fit or the total overflows; any
+/// failure is decided again with [`Sums`]. When it succeeds, [`Sums`] would have succeeded with the same [`Total`]: the
+/// same keys (no `u32` overflowed, so no `u64` did), the same paths against the same bound, the same runs (no start
+/// was cut), and no output sum that overflows (the total did not).
+#[derive(Debug, Clone, Copy)]
+struct Narrow {
+    keys: u32,
+    longest_path: u32,
+    /// The run's first value: [`Narrow::BROKEN`] for [`Run::Broken`], anything for [`Run::Empty`] (no keys).
+    first: u32,
+}
+
+impl Narrow {
+    const BROKEN: u32 = u32::MAX;
+
+    /// Why a pass gave up. [`NodeSet::root_total`] never reports it: [`Sums`] decide then.
+    const TOO_WIDE: FstDamage = FstDamage {
+        what: "an FST count that does not fit a narrow record",
+        at: 0,
+    };
+
+    fn run(self) -> Run {
+        match (self.keys, self.first) {
+            (0, _) => Run::Empty,
+            (_, Self::BROKEN) => Run::Broken,
+            (_, first) => Run::From(u64::from(first)),
+        }
+    }
+
+    fn first(run: Run) -> Result<u32> {
+        match run {
+            Run::Empty => Ok(0),
+            Run::Broken => Ok(Self::BROKEN),
+            Run::From(first) => u32::try_from(first)
+                .ok()
+                .filter(|&f| f != Self::BROKEN)
+                .ok_or(Self::TOO_WIDE),
+        }
+    }
+}
+
+impl Record for Narrow {
+    const EMPTY_FINAL: Self = Self {
+        keys: 1,
+        longest_path: 0,
+        first: 0,
+    };
+
+    fn own(node: &Node<'_>, outputs: &mut u64) -> Result<Self> {
+        *outputs = outputs
+            .checked_add(node.final_output)
+            .ok_or(Self::TOO_WIDE)?;
+        let run = if node.is_final {
+            Run::From(node.final_output)
+        } else {
+            Run::Empty
+        };
+        Ok(Self {
+            keys: u32::from(node.is_final),
+            longest_path: 0,
+            first: Self::first(run)?,
+        })
+    }
+
+    fn then(
+        &mut self,
+        t: Trans,
+        child: Self,
+        max_path: u64,
+        outputs: &mut u64,
+        _: usize,
+    ) -> Result<()> {
+        *outputs = outputs.checked_add(t.output).ok_or(Self::TOO_WIDE)?;
+        let run = self.run().then(u64::from(self.keys), t.output, child.run());
+        self.keys = self.keys.checked_add(child.keys).ok_or(Self::TOO_WIDE)?;
+        self.first = Self::first(run)?;
+        let path = child.longest_path.checked_add(1).ok_or(Self::TOO_WIDE)?;
+        if u64::from(path) > max_path {
+            return Err(Self::TOO_WIDE);
+        }
+        self.longest_path = max(self.longest_path, path);
+        Ok(())
+    }
+
+    fn keys(&self) -> u64 {
+        u64::from(self.keys)
+    }
+
+    fn total(self) -> Total {
+        Total {
+            keys: u64::from(self.keys),
+            longest_path: u64::from(self.longest_path),
+            run: self.run(),
+        }
+    }
 }
 
 /// The addresses of the nodes' state bytes, one bit per payload byte.
@@ -186,11 +420,25 @@ impl NodeSet {
         }
     }
 
-    /// The root's sums, going up the nodes: every transition points lower, so its target's are already known.
-    fn sums(&self, data: &[u8], max_path: u64) -> Result<Sums> {
+    /// The root's [`Total`], in [`Narrow`] records when the payload's offsets fit a `u32` (so does every path, which
+    /// is shorter than the nodes it crosses), else, or when that pass gives up, in [`Sums`]: what [`Sums`] alone
+    /// return, the same error included.
+    fn root_total(&self, data: &[u8], max_path: u64) -> Result<Total> {
+        if u32::try_from(data.len()).is_ok()
+            && let Ok(total) = self.sums::<Narrow>(data, max_path)
+        {
+            return Ok(total);
+        }
+        self.sums::<Sums>(data, max_path)
+    }
+
+    /// The root's [`Total`], going up the nodes: every transition points lower, so its target's record is already
+    /// known.
+    fn sums<R: Record>(&self, data: &[u8], max_path: u64) -> Result<Total> {
         // `sums[r]` is the node of rank `r` (by address); `rank_base[w]` the rank of the first node in word `w`.
-        let mut sums: Vec<Sums> = Vec::with_capacity(self.count);
+        let mut sums: Vec<R> = Vec::with_capacity(self.count);
         let mut rank_base: Vec<usize> = Vec::with_capacity(self.bits.len());
+        let mut outputs = 0_u64;
         for (w, &word) in self.bits.iter().enumerate() {
             rank_base.push(sums.len());
             let mut rest = word;
@@ -198,32 +446,36 @@ impl NodeSet {
                 let addr = add(mul(w, 64, 0)?, usize_from_u32(rest.trailing_zeros()), 0)?;
                 rest &= rest.wrapping_sub(1);
                 let node = Node::parse(data, addr)?;
-                sums.push(self.node_sums(&node, addr, &sums, &rank_base, max_path)?);
+                let s = self.node_sums(&node, addr, &sums, &rank_base, max_path, &mut outputs)?;
+                // Only an empty map's root holds no keys, and it is then the FST's only node. Anywhere else a keyless node
+                // adds paths that end in no key, which a stream walks all the same: a few hundred bytes of them can hold
+                // 2^60 paths (ROADMAP 15.2.48).
+                if s.keys() == 0 && self.count != 1 {
+                    return damage("an FST node that holds no keys", addr);
+                }
+                sums.push(s);
             }
         }
         match sums.last() {
-            Some(&s) => Ok(s),
+            Some(&s) => Ok(s.total()),
             None => damage("an FST without a root node", 0),
         }
     }
 
-    fn node_sums(
+    fn node_sums<R: Record>(
         &self,
         node: &Node<'_>,
         addr: usize,
-        sums: &[Sums],
+        sums: &[R],
         rank_base: &[usize],
         max_path: u64,
-    ) -> Result<Sums> {
-        let mut s = Sums {
-            keys: u64::from(node.is_final),
-            max_output: node.final_output,
-            longest_path: 0,
-        };
+        outputs: &mut u64,
+    ) -> Result<R> {
+        let mut s = R::own(node, outputs)?;
         for i in 0..node.ntrans {
             let t = node.transition(i)?;
             let child = if t.target == EMPTY_ADDRESS {
-                Sums::EMPTY_FINAL
+                R::EMPTY_FINAL
             } else {
                 self.rank(t.target, rank_base)
                     .and_then(|r| sums.get(r))
@@ -233,21 +485,7 @@ impl NodeSet {
                         at: addr,
                     })?
             };
-            let overflow = |what| FstDamage { what, at: addr };
-            s.keys = s
-                .keys
-                .checked_add(child.keys)
-                .ok_or(overflow("an FST with more than 2^64 keys"))?;
-            let output = t
-                .output
-                .checked_add(child.max_output)
-                .ok_or(overflow("an FST output sum that overflows"))?;
-            s.max_output = max(s.max_output, output);
-            let path = child.longest_path.saturating_add(1);
-            if path > max_path {
-                return damage("an FST path longer than its keys can be", addr);
-            }
-            s.longest_path = max(s.longest_path, path);
+            s.then(t, child, max_path, outputs, addr)?;
         }
         Ok(s)
     }
@@ -935,6 +1173,216 @@ mod tests {
             super::check(&d, 5001).map_err(|e| e.what),
             Err("an FST path longer than its keys can be")
         );
+    }
+
+    /// `depth` layers of two transitions each to the layer below, over a non-final node with no transitions; the root
+    /// is final with output 0. One key, the empty one, and `2^depth` paths that end in no key.
+    fn keyless_paths(depth: usize) -> Vec<u8> {
+        let mut body = vec![0_u8, 0, 0]; // sizes, a transition count of 0, the state of a non-final node
+        for layer in 1..=depth {
+            let state = if layer == depth { 0x42 } else { 0x02 };
+            body.extend_from_slice(&[1, 1, b'b', b'a', 0x10, state]);
+        }
+        wrap(&body, 1)
+    }
+
+    #[test]
+    fn a_node_that_holds_no_keys_is_rejected() {
+        // ROADMAP 15.2.48: 171 bytes with 2^22 keyless paths took `fst`'s stream 233 ms, twice as long per layer
+        // (fst::Map::stream visits every path); 60 layers would never end.
+        for depth in [1, 2, 22, 60] {
+            let d = keyless_paths(depth);
+            assert!(fst::Map::new(&d[..]).is_ok(), "fst opens depth {depth}");
+            assert_eq!(
+                check(&d).map_err(|e| (e.what, e.at)),
+                Err(("an FST node that holds no keys", HEADER_LEN + 2)),
+                "depth {depth}"
+            );
+        }
+        // A keyless node no transition reaches: the leaf below a one-key map whose root is final and has none.
+        let unreachable = wrap(&[0, 0, 0, 0, 0, 0b0100_0000], 1);
+        assert!(fst::Map::new(&unreachable[..]).is_ok());
+        assert_eq!(
+            check(&unreachable).map_err(|e| e.what),
+            Err("an FST node that holds no keys")
+        );
+        // An empty map's root holds none, and is its only node.
+        let empty = build(Vec::<(&[u8], u64)>::new());
+        assert_eq!(check(&empty).map(|s| s.keys), Ok(0));
+        // Below another node, an empty one is rejected even in a map of no keys; so is an empty root above a node.
+        let two_empty = wrap(&[0, 0, 0, 0, 0, 0], 0);
+        assert_eq!(
+            check(&two_empty).map_err(|e| (e.what, e.at)),
+            Err(("an FST node that holds no keys", HEADER_LEN + 2))
+        );
+        let empty_root = wrap(&[0, 0, 0b0100_0000, 0, 0, 0], 0);
+        assert_eq!(
+            check(&empty_root).map_err(|e| (e.what, e.at)),
+            Err(("an FST node that holds no keys", HEADER_LEN + 5))
+        );
+    }
+
+    proptest::proptest! {
+        // A fixed seed, so every run draws the same maps (a failure prints its minimal map).
+        #![proptest_config(proptest::test_runner::Config {
+            rng_seed: proptest::test_runner::RngSeed::Fixed(0x1521_5248),
+            ..proptest::test_runner::Config::default()
+        })]
+
+        /// Every map `fst`'s writer builds passes, keyless rule included (ROADMAP 15.2.48): keys over a small alphabet
+        /// (so they share prefixes and suffixes) or any bytes, the empty key among them, any outputs.
+        #[test]
+        fn every_map_the_writer_builds_passes(
+            keys in proptest::collection::btree_map(
+                proptest::prop_oneof![
+                    proptest::collection::vec(0_u8..3, 0..10),
+                    proptest::collection::vec(proptest::prelude::any::<u8>(), 0..6),
+                ],
+                proptest::prelude::any::<u64>(),
+                0..80,
+            )
+        ) {
+            let data = build(keys.iter().map(|(k, v)| (k, *v)));
+            let shape = check(&data);
+            proptest::prop_assert!(shape.is_ok(), "{shape:?} for {keys:?}");
+            let longest = keys.keys().map(Vec::len).max().unwrap_or(0);
+            proptest::prop_assert_eq!(shape.map(|s| (s.keys, s.longest_path)), Ok((keys.len() as u64, longest as u64)));
+        }
+    }
+
+    /// The root's [`Total`] from [`Sums`] alone, and what [`NodeSet::root_total`] (narrow first) returns, for an FST
+    /// whose nodes `down_from` accepts.
+    fn both_totals(data: &[u8], max_path: u64) -> Option<(Result<Total>, Result<Total>)> {
+        let root = data.len().checked_sub(FOOTER_LEN + 1)?;
+        let nodes = NodeSet::down_from(data, root).ok()?;
+        Some((
+            nodes.sums::<Sums>(data, max_path),
+            nodes.root_total(data, max_path),
+        ))
+    }
+
+    /// What a stream over the keys finds: every value its key's rank.
+    fn stream_ranks(data: &[u8]) -> bool {
+        let map = fst::Map::new(data).unwrap();
+        let mut stream = map.stream();
+        let mut rank = 0;
+        while let Some((_, v)) = stream.next() {
+            if v != rank {
+                return false;
+            }
+            rank += 1;
+        }
+        true
+    }
+
+    #[test]
+    fn values_are_ranks_exactly_when_a_stream_says_so() {
+        let keys = ["a", "ab", "abc", "b", "bcd", "c", "zebra"];
+        let cases: Vec<(&str, Vec<u8>, bool)> = vec![
+            ("ranks", ranks(&keys), true),
+            ("empty map", build(Vec::<(&[u8], u64)>::new()), true),
+            ("the empty key, 0", build([(&b""[..], 0)]), true),
+            ("the empty key, 7", build([(&b""[..], 7)]), false),
+            ("from 1", build(keys.iter().zip(1..)), false),
+            (
+                "a gap",
+                build(keys.iter().zip([0, 1, 2, 4, 5, 6, 7])),
+                false,
+            ),
+            (
+                "a repeat",
+                build(keys.iter().zip([0, 1, 2, 2, 3, 4, 5])),
+                false,
+            ),
+            ("descending", build(keys.iter().zip((0..7).rev())), false),
+            ("one key, 0", build([(&b"x"[..], 0)]), true),
+            ("one key, 1", build([(&b"x"[..], 1)]), false),
+            (
+                "shared suffixes",
+                ranks(&(0..2000).map(|i| format!("p/{i:05}/s")).collect::<Vec<_>>()),
+                true,
+            ),
+        ];
+        for (name, data, want) in cases {
+            assert_eq!(stream_ranks(&data), want, "{name}: the stream");
+            assert_eq!(check(&data).map(|s| s.ranks), Ok(want), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_narrow_pass_gives_up_where_a_count_does_not_fit_and_the_wide_one_decides() {
+        // Values past `u32`: a run start that does not fit, then an output total past `u64` (two keys near the top).
+        for data in [
+            build([(&b"a"[..], 1_u64 << 33), (&b"b"[..], (1 << 33) + 1)]),
+            build([(&b"a"[..], u64::MAX - 1), (&b"b"[..], u64::MAX)]),
+        ] {
+            let root = data.len() - FOOTER_LEN - 1;
+            let nodes = NodeSet::down_from(&data, root).unwrap();
+            assert_eq!(nodes.sums::<Narrow>(&data, u64::MAX), Err(Narrow::TOO_WIDE));
+            let (wide, total) = both_totals(&data, u64::MAX).unwrap();
+            assert_eq!(total, wide);
+            assert_eq!(
+                total.map(|t| (t.keys, t.run)),
+                Ok((2, Run::From(data_first(&data))))
+            );
+        }
+        // A path past the bound: the narrow pass gives up, the wide one names the rule.
+        let data = ranks(&["abcdef"]);
+        assert_eq!(
+            check_bounded(&data, 3).map_err(|e| e.what),
+            Err("an FST path longer than its keys can be")
+        );
+    }
+
+    /// The value of `data`'s first key.
+    fn data_first(data: &[u8]) -> u64 {
+        fst::Map::new(data).unwrap().stream().next().unwrap().1
+    }
+
+    fn check_bounded(data: &[u8], max_path: u64) -> Result<FstShape> {
+        super::check(data, max_path)
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::test_runner::Config {
+            rng_seed: proptest::test_runner::RngSeed::Fixed(0x1521_5244),
+            ..proptest::test_runner::Config::default()
+        })]
+
+        /// On maps the writer builds (ranks, small values, values past `u32`) and on those with a byte changed, the
+        /// narrow pass returns what the wide one does, or gives up and lets it decide (ROADMAP 15.2.44); and when
+        /// the map is accepted, `ranks` is what a stream comparing values with ranks finds.
+        #[test]
+        fn narrow_and_wide_passes_agree_and_ranks_match_a_stream(
+            keys in proptest::collection::btree_set(proptest::collection::vec(0_u8..4, 0..8), 0..60),
+            values in proptest::prop_oneof![
+                proptest::strategy::Just(0_u64),
+                proptest::strategy::Just(1_u64),
+                0_u64..4,
+                proptest::prelude::any::<u64>(),
+            ],
+            flip in proptest::option::of((proptest::prelude::any::<proptest::sample::Index>(), proptest::prelude::any::<u8>())),
+            max_path in proptest::prop_oneof![proptest::strategy::Just(u64::MAX), 0_u64..10],
+        ) {
+            // `values` picks the shape: ranks (0), ranks plus one (1), a few small values, or anything.
+            let mut x = values;
+            let entries: Vec<(Vec<u8>, u64)> = keys.iter().enumerate().map(|(i, k)| {
+                x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                let v = match values { 0 => i as u64, 1 => i as u64 + 1, 2 | 3 => x % 4, _ => x };
+                (k.clone(), v)
+            }).collect();
+            let mut data = build(entries.iter().map(|(k, v)| (k, *v)));
+            if let Some((at, byte)) = flip {
+                let at = at.index(data.len());
+                data[at] = byte;
+            }
+            if let Some((wide, total)) = both_totals(&data, max_path) {
+                proptest::prop_assert_eq!(total, wide);
+            }
+            if let Ok(shape) = check_bounded(&data, max_path) {
+                proptest::prop_assert_eq!(shape.ranks, stream_ranks(&data));
+            }
+        }
     }
 
     #[test]

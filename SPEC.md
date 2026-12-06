@@ -807,14 +807,15 @@ in place. A CRC proves only that the bytes are the ones written, so a reader che
 it: header version 3; nodes laid out back to back from the end of the 16-byte header to the root, whose last byte is
 the one before the footer; packed sizes of at most 8 bytes; every transition pointing to the last byte of a node below
 its own, or to the empty node (so no cycles); transitions in strictly increasing byte order, with an index (when
-present) that agrees with them; output sums that fit a `u64` along every path; and a key count equal to the keys the
-nodes hold. Anything else is corruption, as is a path longer than the longest key of §5.3.1 and §5.3.6. A reader
-checks a raw section's CRC when it opens the segment, and an FST's structure and values (§5.3.1, §5.3.6) at the
-FST's first use, once (ROADMAP 15.2.13, ADR-0072): a segment whose FST is damaged behind a valid CRC opens, every
-read that uses that FST is corruption, and `Segment::verify` checks every FST (a database's open leaves them to their
-first use; what it publishes after the open is checked when it does, §8.6). Any other `section_kind` is corruption (a
-new kind needs an `incompat_flags` bit), and so is a kind under a
-field of the wrong type, two sections with the same `(section_kind, field_id)`, or a `field_id` at or above
+present) that agrees with them; output sums that fit a `u64` along every path; every node but an empty map's root
+holding at least one key (a stream walks every path, and a few hundred bytes of keyless nodes can hold 2^60 paths;
+ROADMAP 15.2.48); and a key count equal to the keys the nodes hold. Anything else is corruption, as is a path longer
+than the longest key of §5.3.1 and §5.3.6. A reader checks a raw section's CRC when it opens the segment, and an
+FST's structure and values (§5.3.1, §5.3.6) at the FST's first use, once (ROADMAP 15.2.13, ADR-0072): a segment
+whose FST is damaged behind a valid CRC opens, every read that uses that FST is corruption, and `Segment::verify`
+checks every FST (a database's open leaves them to their first use; what it publishes after the open is checked when
+it does, §8.6). Any other `section_kind` is corruption (a new kind needs an `incompat_flags` bit), and so is a
+kind under a field of the wrong type, two sections with the same `(section_kind, field_id)`, or a `field_id` at or above
 `schema_field_count` (other than `0xFFFF_FFFF` for the segment-level kinds 9–12, which use nothing else).
 
 **Presence.** A section that would hold nothing is left out, and readers treat a missing one as empty:

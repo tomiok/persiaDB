@@ -9,15 +9,23 @@
 //!    checks nothing: a flush's (`commit`), a merge's (`merge_step`).
 //! 3. A schema evolution's reopen keeps the checks the segments ran: a search after it checks nothing more than one
 //!    before it would have.
+//! 4. to 6. A merge's publish (ROADMAP 15.2.47): see the section at the end.
 
 #![cfg(feature = "test-hooks")]
-#![allow(clippy::unwrap_used, missing_docs)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    clippy::too_many_lines,
+    missing_docs
+)]
 
 use std::sync::Arc;
 
 use persia_analysis::AnalyzerRegistry;
 use persia_engine::db::{
-    Database, DatabaseOptions, Execution, ManualClock, SearchRequest, SegmentIds, Snapshot, Threads,
+    Database, DatabaseOptions, Execution, ManualClock, MergeOutcome, SearchRequest, SegmentIds,
+    Snapshot, Threads,
 };
 use persia_engine::document::{Document, Value};
 use persia_engine::merge::{MergeOptions, MergePolicy};
@@ -39,6 +47,11 @@ fn schema() -> CollectionSchema {
 
 /// Merges of `merge` segments, inline (no merge thread), so a merge's publish runs on the calling thread.
 fn options(merge: usize) -> DatabaseOptions {
+    options_with(merge, 0)
+}
+
+/// Merges of `merge` segments on `threads` merge threads (0: inline).
+fn options_with(merge: usize, threads: usize) -> DatabaseOptions {
     DatabaseOptions {
         clock: Arc::new(ManualClock::new(1_700_000_000_000_000)) as _,
         segment_ids: SegmentIds::seeded(7),
@@ -47,7 +60,7 @@ fn options(merge: usize) -> DatabaseOptions {
                 segments_per_merge: merge,
                 ..MergePolicy::default()
             },
-            threads: 0,
+            threads,
         },
         ..DatabaseOptions::default()
     }
@@ -152,13 +165,11 @@ fn a_published_segment_is_checked_when_it_is_published() {
     );
     commit_batch(&mut db, "b-", 20);
     assert_eq!(db.snapshot().collection("a").unwrap().segments().len(), 2);
-    // A merge's segment: its inputs' FSTs (already checked, at their commits) and the output's, checked by the
-    // merge's verifying open and again at its publish (ADR-0072 Consequences: the output is checked twice).
+    // A merge's segment: its inputs' FSTs were checked at their commits, and the output's two (its `TermDict` and its
+    // `IdMap`) by the merge's verifying open, once: the publish takes that instance, whose checks it keeps (ROADMAP
+    // 15.2.47).
     let merged = checks(|| assert!(!db.merge_step().unwrap().is_empty()));
-    assert!(
-        merged >= 2,
-        "the merged segment's FSTs were checked: {merged}"
-    );
+    assert_eq!(merged, 2, "the merged segment's FSTs, each checked once");
     assert_eq!(db.snapshot().collection("a").unwrap().segments().len(), 1);
     assert_eq!(
         checks(|| assert_eq!(search(&db.snapshot(), "alpha"), 40)),
@@ -203,4 +214,569 @@ fn an_evolution_keeps_the_checks_its_segments_ran() {
         );
     };
     assert_eq!(checks(get), 2);
+}
+
+// ---- A merge's publish (ROADMAP 15.2.47) ----
+//
+// 4. A merge checks each FST of its output exactly once, in the worker's verifying open; the publish (`release_merge`
+//    here, which commits a held merge) checks none: it takes that verified instance. The output's FSTs are one
+//    `TermDict` per indexed field its documents give terms to, plus its `IdMap`. Inputs a reopen left unchecked are
+//    checked by the merge too (each of their FSTs once), and nothing else.
+// 5. That holds whatever the deletions: committed before the plan (the output leaves those documents, and a field
+//    only they filled, out), or while the merge ran (caught up with a sidecar on the output, whose FSTs still hold
+//    those documents' terms). The first search and `get` after the publish check nothing.
+// 6. A merge whose documents were all deleted while it ran publishes no segment, and checks nothing beyond what its
+//    worker's verify did.
+
+/// `m`: two text fields, a keyword, a text field no document fills (no `TermDict`) and a numeric column (no FST).
+fn multi_schema() -> CollectionSchema {
+    SchemaBuilder::new("m")
+        .field("title", FieldKind::Text(TextOptions::default()))
+        .field("body", FieldKind::Text(TextOptions::default()))
+        .field("tag", FieldKind::Keyword(KeywordOptions::default()))
+        .field("notes", FieldKind::Text(TextOptions::default()))
+        .field("price", FieldKind::F64 { stored: true })
+        .build()
+        .unwrap()
+}
+
+/// One document of `m`; `title` only when given.
+#[derive(Debug, Clone, Copy)]
+struct Row {
+    id: &'static str,
+    title: Option<&'static str>,
+    body: &'static str,
+    tag: &'static str,
+}
+
+const fn row(
+    id: &'static str,
+    title: Option<&'static str>,
+    body: &'static str,
+    tag: &'static str,
+) -> Row {
+    Row {
+        id,
+        title,
+        body,
+        tag,
+    }
+}
+
+impl Row {
+    fn document(&self) -> Document {
+        let schema = multi_schema();
+        let field = |name| schema.field(name).unwrap().id();
+        let price = f64::from(u32::try_from(self.body.len()).unwrap());
+        let doc = Document::new(self.id)
+            .with(field("body"), Value::String(self.body.into()))
+            .with(field("tag"), Value::String(self.tag.into()))
+            .with(field("price"), Value::F64(price));
+        match self.title {
+            Some(title) => doc.with(field("title"), Value::String(title.into())),
+            None => doc,
+        }
+    }
+}
+
+const SEGMENT_A: &[Row] = &[
+    row("a0", Some("red fox"), "alpha one", "x"),
+    row("a1", None, "alpha two", "y"),
+];
+const SEGMENT_B: &[Row] = &[
+    row("b0", Some("blue fox"), "beta three", "x"),
+    row("b1", None, "alpha beta", "z"),
+];
+const SEGMENT_C: &[Row] = &[row("c0", None, "gamma alpha", "y")];
+
+/// What a merge of `segments` is given, and the FSTs it must check.
+#[derive(Debug)]
+struct Shape {
+    name: &'static str,
+    /// One committed segment each, oldest first.
+    segments: &'static [&'static [Row]],
+    /// Deleted (and committed) before the merge is planned.
+    deleted_first: &'static [&'static str],
+    /// `segments_per_merge`: every case merges all its segments in one plan.
+    merge: usize,
+    /// The output's FSTs: a `TermDict` per field its live documents fill, and the `IdMap`.
+    output: u64,
+    /// The FSTs of all the inputs together, which a merge of inputs no search has reached checks too.
+    inputs: u64,
+}
+
+const SHAPES: &[Shape] = &[
+    Shape {
+        name: "two segments, every field",
+        segments: &[SEGMENT_A, SEGMENT_B],
+        deleted_first: &[],
+        merge: 2,
+        // `title`, `body`, `tag`, `IdMap`; `notes` has no terms, `price` is a column.
+        output: 4,
+        inputs: 4 + 4,
+    },
+    Shape {
+        name: "three segments",
+        segments: &[SEGMENT_A, SEGMENT_B, SEGMENT_C],
+        deleted_first: &[],
+        merge: 3,
+        output: 4,
+        // `SEGMENT_C` has no `title`.
+        inputs: 4 + 4 + 3,
+    },
+    Shape {
+        name: "inputs with deletions, the only titled documents deleted",
+        segments: &[SEGMENT_A, SEGMENT_B],
+        deleted_first: &["a0", "b0"],
+        merge: 2,
+        // No live document has a `title`: the output has no `TermDict` for it.
+        output: 3,
+        // The inputs still hold the deleted documents' terms.
+        inputs: 4 + 4,
+    },
+    Shape {
+        name: "inputs with deletions, every field still filled",
+        segments: &[SEGMENT_A, SEGMENT_B, SEGMENT_C],
+        deleted_first: &["a1", "b1"],
+        merge: 3,
+        output: 4,
+        inputs: 4 + 4 + 3,
+    },
+];
+
+impl Shape {
+    fn rows(&self) -> impl Iterator<Item = &'static Row> + '_ {
+        self.segments.iter().flat_map(|s| s.iter())
+    }
+
+    fn live(&self) -> Vec<&'static str> {
+        self.rows()
+            .map(|r| r.id)
+            .filter(|id| !self.deleted_first.contains(id))
+            .collect()
+    }
+
+    /// A database on `file` with `shape`'s segments and deletions committed.
+    fn build(&self, file: &SimFile, threads: usize) -> Database<SimFile> {
+        let mut db =
+            Database::create_on(file.clone(), [1; 16], options_with(self.merge, threads)).unwrap();
+        db.create_collection(multi_schema()).unwrap();
+        for segment in self.segments {
+            for r in *segment {
+                db.put("m", &r.document(), Durability::Buffered).unwrap();
+            }
+            db.commit().unwrap();
+        }
+        if !self.deleted_first.is_empty() {
+            for id in self.deleted_first {
+                db.delete("m", id, Durability::Buffered).unwrap();
+            }
+            db.commit().unwrap();
+        }
+        db
+    }
+}
+
+/// The hits of `text` in collection `m`, by id, searched on the calling thread.
+fn hits_in(snapshot: &Snapshot, text: &str) -> Vec<String> {
+    let c = snapshot.collection("m").unwrap();
+    let query = c
+        .compiler()
+        .compile(
+            text,
+            &DefaultFields::all(c.schema()),
+            &QueryLimits::default(),
+        )
+        .into_query();
+    let memtable = c.memtable();
+    let plan = SearchPlan::new(&query, c.schema(), &c.search_statistics(&memtable)).unwrap();
+    let exec = Execution::new(Pruning::default()).threads(Threads::Current);
+    let request = SearchRequest {
+        limit: 1000,
+        ..SearchRequest::default()
+    };
+    let mut ids: Vec<String> = c
+        .views(&memtable)
+        .unwrap()
+        .search_with(&plan, &request, &exec)
+        .unwrap()
+        .hits
+        .into_iter()
+        .map(|h| h.document.id().to_owned())
+        .collect();
+    ids.sort();
+    ids
+}
+
+/// The queries a reader of `m` runs after a publish: each text field, and the keyword.
+const PROBES: [&str; 6] = ["alpha", "beta", "title:fox", "tag:x", "tag:y", "tag:z"];
+
+/// What a reader sees of `m`: the hits of each probe, and which of `ids` `get` finds.
+#[derive(Debug, PartialEq, Eq)]
+struct Seen {
+    hits: Vec<(&'static str, Vec<String>)>,
+    found: Vec<String>,
+}
+
+fn seen(snapshot: &Snapshot, ids: &[&str]) -> Seen {
+    let c = snapshot.collection("m").unwrap();
+    Seen {
+        hits: PROBES.iter().map(|q| (*q, hits_in(snapshot, q))).collect(),
+        found: ids
+            .iter()
+            .filter(|id| c.get(id).unwrap().is_some())
+            .map(|id| (*id).to_owned())
+            .collect(),
+    }
+}
+
+/// [`seen`] as the documents `rows` would give it: the probes' hits among the `live` ids.
+fn expected_seen(rows: &[&Row], live: &[&str], ids: &[&str]) -> Seen {
+    let live: Vec<&Row> = rows
+        .iter()
+        .copied()
+        .filter(|r| live.contains(&r.id))
+        .collect();
+    let matching = |pred: &dyn Fn(&Row) -> bool| {
+        let mut ids: Vec<String> = live
+            .iter()
+            .filter(|r| pred(r))
+            .map(|r| r.id.to_owned())
+            .collect();
+        ids.sort();
+        ids
+    };
+    let word = |w: &'static str| move |r: &Row| r.body.split(' ').any(|t| t == w);
+    let tag = |t: &'static str| move |r: &Row| r.tag == t;
+    Seen {
+        hits: vec![
+            ("alpha", matching(&word("alpha"))),
+            ("beta", matching(&word("beta"))),
+            (
+                "title:fox",
+                matching(&|r: &Row| r.title.is_some_and(|t| t.contains("fox"))),
+            ),
+            ("tag:x", matching(&tag("x"))),
+            ("tag:y", matching(&tag("y"))),
+            ("tag:z", matching(&tag("z"))),
+        ],
+        found: ids
+            .iter()
+            .filter(|id| live.iter().any(|r| r.id == **id))
+            .map(|id| (*id).to_owned())
+            .collect(),
+    }
+}
+
+fn segments_of(db: &Database<SimFile>, collection: &str) -> usize {
+    db.manifest()
+        .collection(collection)
+        .map_or(0, |c| c.segments().len())
+}
+
+/// Invariants 4 and 5 (deletions before the plan), for every shape, on a fresh database (inputs checked at their
+/// commits) and on a reopened one (inputs unchecked), held (the worker's checks and the publish's counted apart) and
+/// not (a step that merges and publishes).
+#[test]
+fn a_merge_checks_each_output_fst_once_and_its_publish_checks_none() {
+    for shape in SHAPES {
+        let rows: Vec<&Row> = shape.rows().collect();
+        let all: Vec<&str> = rows.iter().map(|r| r.id).collect();
+        let live = shape.live();
+        for reopen in [false, true] {
+            for held in [true, false] {
+                let ctx = format!("{} (reopen {reopen}, held {held})", shape.name);
+                let file = SimFile::new();
+                let mut db = shape.build(&file, 0);
+                if reopen {
+                    drop(db);
+                    db = Database::open_on(file.clone(), options(shape.merge)).unwrap();
+                }
+                assert_eq!(segments_of(&db, "m"), shape.segments.len(), "{ctx}");
+                db.hold_merges(held);
+                let verified = shape.output + if reopen { shape.inputs } else { 0 };
+                let mut outcomes = Vec::new();
+                let step = checks(|| outcomes = db.merge_step().unwrap());
+                let outcome = if held {
+                    assert!(outcomes.is_empty(), "{ctx}: held, {outcomes:?}");
+                    assert_eq!(step, verified, "{ctx}: the worker's verify");
+                    assert_eq!(db.merges_running(), 1, "{ctx}");
+                    let mut released = None;
+                    let published = checks(|| released = db.release_merge().unwrap());
+                    assert_eq!(published, 0, "{ctx}: the publish checks nothing");
+                    released.unwrap()
+                } else {
+                    assert_eq!(step, verified, "{ctx}: the merge and its publish");
+                    assert_eq!(outcomes.len(), 1, "{ctx}: {outcomes:?}");
+                    outcomes.pop().unwrap()
+                };
+                let MergeOutcome::Committed {
+                    output: Some(output),
+                    inputs,
+                    reapplied: 0,
+                    ..
+                } = outcome
+                else {
+                    panic!("{ctx}: {outcome:?}");
+                };
+                assert_eq!(inputs.len(), shape.segments.len(), "{ctx}");
+                assert_eq!(db.merges_running(), 0, "{ctx}");
+                let entries = db.manifest().collection("m").unwrap().segments().to_vec();
+                assert_eq!(entries.len(), 1, "{ctx}: {entries:?}");
+                assert_eq!(entries[0].id, output, "{ctx}");
+                assert_eq!(entries[0].doc_count as usize, live.len(), "{ctx}");
+                assert_eq!(entries[0].tombstones, None, "{ctx}");
+                // The first reads after the publish: every field's `TermDict` and the `IdMap` were checked.
+                let snapshot = db.snapshot();
+                let mut got = None;
+                assert_eq!(
+                    checks(|| got = Some(seen(&snapshot, &all))),
+                    0,
+                    "{ctx}: the first searches and gets after the publish"
+                );
+                assert_eq!(got.unwrap(), expected_seen(&rows, &live, &all), "{ctx}");
+            }
+        }
+    }
+}
+
+/// Invariant 5, deletions committed while the merge is held: the commit of the deletions checks nothing, the merge
+/// commit catches up with them (a sidecar on the output) and checks nothing, and the output's FSTs were checked once,
+/// by the worker, including the terms of the documents deleted meanwhile (here every `title`). Each input keeps a live document, so neither is removed.
+#[test]
+fn deletions_while_a_merge_is_held_are_caught_up_by_a_publish_that_checks_nothing() {
+    let shape = &SHAPES[0];
+    let rows: Vec<&Row> = shape.rows().collect();
+    let all: Vec<&str> = rows.iter().map(|r| r.id).collect();
+    let mut db = shape.build(&SimFile::new(), 0);
+    db.hold_merges(true);
+    assert_eq!(
+        checks(|| assert!(db.merge_step().unwrap().is_empty())),
+        shape.output,
+        "the worker's verify"
+    );
+    let gone = ["a0", "b0"];
+    let deleting = checks(|| {
+        for id in gone {
+            db.delete("m", id, Durability::Fsync).unwrap();
+        }
+        db.commit().unwrap();
+    });
+    assert_eq!(deleting, 0, "a commit of deletions opens no segment");
+    let mut outcome = None;
+    assert_eq!(
+        checks(|| outcome = db.release_merge().unwrap()),
+        0,
+        "the publish"
+    );
+    let Some(MergeOutcome::Committed {
+        output: Some(output),
+        reapplied: 2,
+        ..
+    }) = outcome
+    else {
+        panic!("{outcome:?}");
+    };
+    let entries = db.manifest().collection("m").unwrap().segments().to_vec();
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!((entries[0].id, entries[0].doc_count), (output, 4));
+    assert_eq!(
+        entries[0].tombstones.map(|t| (t.version, t.deleted)),
+        Some((1, 2))
+    );
+    let live: Vec<&str> = all
+        .iter()
+        .copied()
+        .filter(|id| !gone.contains(id))
+        .collect();
+    let snapshot = db.snapshot();
+    let mut got = None;
+    assert_eq!(checks(|| got = Some(seen(&snapshot, &all))), 0);
+    assert_eq!(got.unwrap(), expected_seen(&rows, &live, &all));
+    assert_eq!(db.merge_stats().caught_up, 1);
+}
+
+/// Invariant 4 off the calling thread: a threaded merge's checks run on its worker, so the writer's thread counts only
+/// what the publish checks: nothing, held or not, fresh or reopened.
+#[test]
+fn a_threaded_merge_is_published_without_a_check_on_the_writer() {
+    for shape in SHAPES {
+        let rows: Vec<&Row> = shape.rows().collect();
+        let all: Vec<&str> = rows.iter().map(|r| r.id).collect();
+        let live = shape.live();
+        for reopen in [false, true] {
+            let ctx = format!("{} (reopen {reopen})", shape.name);
+            let file = SimFile::new();
+            let mut db = shape.build(&file, 1);
+            if reopen {
+                drop(db);
+                db = Database::open_on(file.clone(), options_with(shape.merge, 1)).unwrap();
+            }
+            db.hold_merges(true);
+            assert_eq!(
+                checks(|| assert!(db.merge_step().unwrap().is_empty())),
+                0,
+                "{ctx}: the step only starts the merge"
+            );
+            let mut outcome = None;
+            assert_eq!(
+                checks(|| outcome = db.release_merge().unwrap()),
+                0,
+                "{ctx}: the publish"
+            );
+            assert!(
+                matches!(
+                    outcome,
+                    Some(MergeOutcome::Committed {
+                        output: Some(_),
+                        ..
+                    })
+                ),
+                "{ctx}: {outcome:?}"
+            );
+            let snapshot = db.snapshot();
+            let mut got = None;
+            assert_eq!(checks(|| got = Some(seen(&snapshot, &all))), 0, "{ctx}");
+            assert_eq!(got.unwrap(), expected_seen(&rows, &live, &all), "{ctx}");
+        }
+    }
+}
+
+/// Invariant 6. Deleting every document a held merge read empties (and so removes, ROADMAP 6.4.6) each of its inputs,
+/// so the merge commits nothing: it is discarded (`Conflict`, the inputs are gone) rather than committed without an
+/// output. Either way no segment is published, and only the worker's verify checked anything.
+#[test]
+fn a_merge_whose_documents_were_all_deleted_meanwhile_publishes_nothing() {
+    let shape = &SHAPES[0];
+    let all: Vec<&str> = shape.rows().map(|r| r.id).collect();
+    let mut db = shape.build(&SimFile::new(), 0);
+    db.hold_merges(true);
+    assert_eq!(
+        checks(|| assert!(db.merge_step().unwrap().is_empty())),
+        shape.output,
+        "the worker's verify"
+    );
+    let deleting = checks(|| {
+        for id in &all {
+            db.delete("m", id, Durability::Fsync).unwrap();
+        }
+        db.commit().unwrap();
+    });
+    assert_eq!(deleting, 0);
+    assert_eq!(segments_of(&db, "m"), 0, "the commit removed both inputs");
+    let seq = db.seq();
+    let mut outcome = None;
+    assert_eq!(
+        checks(|| outcome = db.release_merge().unwrap()),
+        0,
+        "nothing published, nothing checked"
+    );
+    assert!(
+        matches!(outcome, Some(MergeOutcome::Conflict { ref inputs, .. }) if inputs.len() == 2),
+        "{outcome:?}"
+    );
+    assert_eq!(db.seq(), seq, "no merge commit");
+    assert_eq!(segments_of(&db, "m"), 0);
+    assert!(db.snapshot().collection("m").unwrap().segments().is_empty());
+    let snapshot = db.snapshot();
+    let mut got = None;
+    assert_eq!(checks(|| got = Some(seen(&snapshot, &all))), 0);
+    assert_eq!(got.unwrap(), expected_seen(&[], &[], &all));
+    // Nothing is left to plan.
+    assert_eq!(checks(|| assert!(db.merge_step().unwrap().is_empty())), 0);
+    assert_eq!(db.merges_running(), 0);
+}
+
+/// Invariant 4 across a schema evolution: the worker's instance is opened with the job's schema, so a merge held
+/// across an evolution is discarded, not published (`catch_up`), and checks nothing at its release. The next merge
+/// runs with the evolved schema (the evolution kept the inputs' checks) and checks only its output's FSTs, once; a
+/// later merge whose output has the new field's `TermDict` checks that too, and searches of it find its documents
+/// without a check.
+#[test]
+fn a_merge_held_across_an_evolution_is_discarded_and_the_next_one_checks_once() {
+    let shape = &SHAPES[0];
+    let mut db = shape.build(&SimFile::new(), 0);
+    db.hold_merges(true);
+    assert_eq!(
+        checks(|| assert!(db.merge_step().unwrap().is_empty())),
+        shape.output
+    );
+    let evolved = SchemaBuilder::new("m")
+        .field("title", FieldKind::Text(TextOptions::default()))
+        .field("body", FieldKind::Text(TextOptions::default()))
+        .field("tag", FieldKind::Keyword(KeywordOptions::default()))
+        .field("notes", FieldKind::Text(TextOptions::default()))
+        .field("price", FieldKind::F64 { stored: true })
+        .field("extra", FieldKind::Keyword(KeywordOptions::default()))
+        .build()
+        .unwrap();
+    db.evolve_collection(&evolved).unwrap();
+    let mut outcome = None;
+    assert_eq!(
+        checks(|| outcome = db.release_merge().unwrap()),
+        0,
+        "a discarded merge publishes nothing"
+    );
+    assert!(
+        matches!(outcome, Some(MergeOutcome::Conflict { .. })),
+        "{outcome:?}"
+    );
+    assert_eq!(segments_of(&db, "m"), 2);
+
+    db.hold_merges(false);
+    let mut outcomes = Vec::new();
+    assert_eq!(
+        checks(|| outcomes = db.merge_step().unwrap()),
+        shape.output,
+        "the replanned merge: its output, once; the evolution kept its inputs' checks"
+    );
+    assert!(
+        matches!(
+            outcomes.as_slice(),
+            [MergeOutcome::Committed {
+                output: Some(_),
+                ..
+            }]
+        ),
+        "{outcomes:?}"
+    );
+    // A document with the new field, in its own segment; the next merge takes both.
+    // The committed schema keeps the old ids and appends `extra`; a builder numbers its fields by name.
+    let extra = db
+        .snapshot()
+        .collection("m")
+        .unwrap()
+        .schema()
+        .field("extra")
+        .unwrap()
+        .id();
+    let e0 = row("e0", Some("green"), "alpha omega", "y")
+        .document()
+        .with(extra, Value::String("k".into()));
+    db.put("m", &e0, Durability::Buffered).unwrap();
+    db.commit().unwrap();
+    assert_eq!(segments_of(&db, "m"), 2);
+    assert_eq!(
+        checks(|| outcomes = db.merge_step().unwrap()),
+        shape.output + 1,
+        "`title`, `body`, `tag`, `extra` and the `IdMap` of the output, once each"
+    );
+    assert_eq!(outcomes.len(), 1, "{outcomes:?}");
+    assert_eq!(segments_of(&db, "m"), 1);
+    let snapshot = db.snapshot();
+    let mut hits = Vec::new();
+    assert_eq!(
+        checks(|| {
+            hits = hits_in(&snapshot, "extra:k");
+            let got = snapshot
+                .collection("m")
+                .unwrap()
+                .get("e0")
+                .unwrap()
+                .unwrap();
+            assert_eq!(got.get(extra), Some(&Value::String("k".into())));
+        }),
+        0
+    );
+    assert_eq!(hits, ["e0"]);
 }

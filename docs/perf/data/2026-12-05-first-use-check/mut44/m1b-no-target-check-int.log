@@ -1,0 +1,12 @@
+     Running tests/database_fst_damage.rs (target/debug/deps/database_fst_damage-cfbe6d90c3a2d0f9)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/database_replay.rs (target/debug/deps/database_replay-78d1d115248a5207)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.35s
+     Running tests/fst_checks_counted.rs (target/debug/deps/fst_checks_counted-1102b43ab63468d7)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/segment/main.rs (target/debug/deps/segment-4ca89a52771e668c)
+test fst_damage::damaged_fst_bytes_never_panic ... FAILED
+thread 'fst_damage::damaged_fst_bytes_never_panic' (3700073) panicked at /home/tomasito/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fst-0.4.7/src/bytes.rs:100:5:
+test result: FAILED. 119 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.52s
+error: test failed, to rerun pass `-p persia-engine --test segment`
+error: 1 target failed:

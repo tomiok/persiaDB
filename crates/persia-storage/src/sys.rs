@@ -1,7 +1,8 @@
 //! Operating-system calls the standard library does not expose (ADR-0021): whether an open file lives on a local disk
 //! file system (ROADMAP 2.3.10, for the automatic choice of mapped reads, ADR-0017), and on Windows a file's identity
-//! (2.4.18, for "the path still names this file", SPEC §4.5.1). Besides `container::mapped`, the only module of this
-//! crate with `unsafe` code; every call states why it is sound.
+//! (2.4.18, for "the path still names this file", SPEC §4.5.1); and on Unix a positioned read into a vector's spare
+//! capacity (ROADMAP 15.2.45, for a segment frame read without zero-filling its buffer first). Besides
+//! `container::mapped`, the only module of this crate with `unsafe` code; every call states why it is sound.
 #![allow(unsafe_code)]
 
 use std::fs::File;
@@ -21,6 +22,100 @@ pub(crate) fn is_local_disk(file: &File) -> io::Result<bool> {
 #[cfg(windows)]
 pub(crate) fn file_id(file: &File) -> io::Result<(u64, [u8; 16])> {
     imp::file_id(file)
+}
+
+/// Appends the `len` bytes of `file` at `offset` to `buf` with `pread`, straight into its spare capacity (ROADMAP
+/// 15.2.45, ADR-0021 amended). A whole segment frame is tens of MB, and zero-filling its buffer before reading into it
+/// cost a cold open of the 200k index 19 ms. The standard library has no positional read into uninitialized memory
+/// (`FileExt::read_buf_at` is unstable), and a seek followed by a read would move the descriptor's cursor, which a
+/// caller's clone of the file or a forked process may share.
+///
+/// # Errors
+/// [`io::ErrorKind::UnexpectedEof`] if the file ends first, [`io::ErrorKind::OutOfMemory`] if `buf` cannot grow by
+/// `len`, or the OS error; `buf` keeps its length then.
+#[cfg(unix)]
+pub(crate) fn pread_append(
+    file: &File,
+    buf: &mut Vec<u8>,
+    len: usize,
+    offset: u64,
+) -> io::Result<()> {
+    let start = buf.len();
+    let read = pread_into_spare(file, buf, len, offset);
+    if read.is_err() {
+        buf.truncate(start);
+    }
+    read
+}
+
+#[cfg(unix)]
+fn pread_into_spare(file: &File, buf: &mut Vec<u8>, len: usize, offset: u64) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    // Linux reads at most this much per call; asking for more is fine, but the count must fit an `isize`.
+    const MAX_READ: usize = 0x7fff_f000;
+    let invalid = || io::Error::from(io::ErrorKind::InvalidInput);
+    // 32-bit Linux and Android have a 32-bit `off_t` (`libc::pread` is the 32-bit-offset call there): a range that
+    // ends past it is read the zero-filling way, through std, whose positioned read uses `pread64`.
+    let end = u64::try_from(len)
+        .ok()
+        .and_then(|l| offset.checked_add(l))
+        .ok_or_else(invalid)?;
+    if libc::off_t::try_from(end).is_err() {
+        return zero_filled(file, buf, len, offset);
+    }
+    buf.try_reserve_exact(len)
+        .map_err(|_| io::Error::from(io::ErrorKind::OutOfMemory))?;
+    let mut done = 0_usize;
+    while done < len {
+        let at = u64::try_from(done)
+            .ok()
+            .and_then(|d| offset.checked_add(d))
+            .and_then(|at| libc::off_t::try_from(at).ok())
+            .ok_or_else(invalid)?;
+        let spare = buf.spare_capacity_mut();
+        let want = len.saturating_sub(done).min(spare.len()).min(MAX_READ);
+        // SAFETY: `spare` is `buf`'s spare capacity, valid for writes of `spare.len()` bytes for as long as `buf` is
+        // borrowed here, and `want <= spare.len()`: `pread` writes at most `want` bytes there and returns how many,
+        // or -1. Uninitialized bytes are fine to write into, and nothing reads them.
+        let n = unsafe { libc::pread(file.as_raw_fd(), spare.as_mut_ptr().cast(), want, at) };
+        if n < 0 {
+            let err = io::Error::last_os_error();
+            if err.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(err);
+        }
+        let n = usize::try_from(n)
+            .ok()
+            .filter(|&n| n <= want)
+            .ok_or_else(invalid)?;
+        if n == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        let new_len = buf.len().checked_add(n).ok_or_else(invalid)?;
+        // SAFETY: `pread` initialized the first `n` bytes of the spare capacity (`n <= want <= spare.len()`), so the
+        // bytes up to `new_len` are initialized and within the capacity.
+        unsafe { buf.set_len(new_len) };
+        done = done.checked_add(n).ok_or_else(invalid)?;
+    }
+    Ok(())
+}
+
+/// Appends the `len` bytes at `offset` to `buf` by zero-filling them, then reading into them with std's positioned
+/// read: [`pread_into_spare`] for a range past the platform's `off_t`.
+#[cfg(unix)]
+fn zero_filled(file: &File, buf: &mut Vec<u8>, len: usize, offset: u64) -> io::Result<()> {
+    let start = buf.len();
+    let end = start
+        .checked_add(len)
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    buf.try_reserve_exact(len)
+        .map_err(|_| io::Error::from(io::ErrorKind::OutOfMemory))?;
+    buf.resize(end, 0);
+    match buf.get_mut(start..) {
+        Some(tail) => std::os::unix::fs::FileExt::read_exact_at(file, tail, offset),
+        None => Err(io::ErrorKind::InvalidInput.into()),
+    }
 }
 
 /// Removes the `\\?\` prefix of a path when a drive letter follows (`\\?\C:\x` → `C:\x`), as `GetDriveTypeW` wants a
@@ -279,6 +374,30 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::is_local_disk;
+
+    /// ROADMAP 15.2.45: the `pread` into spare capacity and the zero-filling fallback (for ranges past a 32-bit
+    /// `off_t`) append the same bytes after what the vector holds, and both report a range past the end as
+    /// `UnexpectedEof` without changing the vector.
+    #[cfg(unix)]
+    #[test]
+    fn both_reads_append_the_same_bytes() {
+        let bytes: Vec<u8> = (0..70_000_u32)
+            .map(|i| u8::try_from(i % 253).unwrap())
+            .collect();
+        let mut file = tempfile::tempfile().unwrap();
+        std::io::Write::write_all(&mut file, &bytes).unwrap();
+        for (offset, len) in [(0, 0), (0, 70_000), (12_345, 4_321), (69_999, 1)] {
+            let (mut a, mut b) = (b"ab".to_vec(), b"ab".to_vec());
+            super::pread_append(&file, &mut a, len, offset as u64).unwrap();
+            super::zero_filled(&file, &mut b, len, offset as u64).unwrap();
+            assert_eq!(a, b, "{offset} {len}");
+            assert_eq!(&a[2..], &bytes[offset..offset + len], "{offset} {len}");
+        }
+        let mut a = b"ab".to_vec();
+        let err = super::pread_append(&file, &mut a, 10, 69_995).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
+        assert_eq!(a, b"ab");
+    }
 
     /// The temporary directory is on a local disk on every CI platform (ext4 on Linux, APFS on macOS, NTFS on Windows).
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]

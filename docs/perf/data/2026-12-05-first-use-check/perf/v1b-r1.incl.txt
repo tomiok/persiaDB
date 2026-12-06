@@ -1,0 +1,94 @@
+samples 70291
+--- inclusive
+  99.96%  std::sys::backtrace::__rust_begin_short_backtrace::<fn(), ()>
+  99.96%  std::rt::lang_start_internal
+  99.96%  std::rt::lang_start::<()>::{closure#0}
+  99.96%  _start
+  99.96%  segment::main
+  99.96%  segment::benches
+  99.96%  main
+  99.96%  __libc_start_main_impl
+  99.96%  __libc_start_call_main
+  99.96%  call_init
+  86.23%  <criterion::routine::Function<criterion::measurement::WallTime, <criterion::benchmark_group::BenchmarkGroup<criterion::measurement::WallTime>>::bench_function<&str, segment::bench_open_large_dict::{closure#2}>::{closure#0}, ()> as criterion::routine::Routine<criterion::measurement::WallTime, ()>>::profile
+  86.23%  <criterion::benchmark_group::BenchmarkGroup<criterion::measurement::WallTime>>::bench_function::<&str, segment::bench_open_large_dict::{closure#2}>
+  86.23%  <criterion::bencher::Bencher>::iter::<persia_engine::segment::read::Segment, segment::bench_open_large_dict::{closure#2}::{closure#0}>
+  85.71%  <std::sys::sync::once::futex::Once>::call
+  85.71%  <std::sync::once_lock::OnceLock<core::result::Result<fst::inner_map::Map<persia_format::source::ByteSource>, persia_engine::segment::read::error::ReadError>>>::initialize::<<std::sync::once_lock::OnceLock<core::result::Result<fst::inner_map::Map<persia_format::source::ByteSource>, persia_engine::segment::read::error::ReadError>>>::get_or_init<<persia_engine::segment::read::Segment>::fst::{closure#0}>::{closure#0}, !>
+  85.62%  <std::sync::once::Once>::call_once_force::<<std::sync::once_lock::OnceLock<core::result::Result<fst::inner_map::Map<persia_format::source::ByteSource>, persia_engine::segment::read::error::ReadError>>>::initialize<<std::sync::once_lock::OnceLock<core::result::Result<fst::inner_map::Map<persia_format::source::ByteSource>, persia_engine::segment::read::error::ReadError>>>::get_or_init<<persia_engine::segment::read::Segment>::fst::{closure#0}>::{closure#0}, !>::{closure#0}>::{closure#0}
+  80.46%  c_with_alloca
+  80.46%  <criterion::routine::Function<criterion::measurement::WallTime, <criterion::benchmark_group::BenchmarkGroup<criterion::measurement::WallTime>>::bench_function<&str, segment::bench_open_large_dict::{closure#2}>::{closure#0}, ()> as criterion::routine::Routine<criterion::measurement::WallTime, ()>>::bench
+  80.46%  alloca::trampoline::<alloca::with_alloca<(), <criterion::routine::Function<criterion::measurement::WallTime, <criterion::benchmark_group::BenchmarkGroup<criterion::measurement::WallTime>>::bench_function<&str, segment::bench_open_large_dict::{closure#2}>::{closure#0}, ()> as criterion::routine::Routine<criterion::measurement::WallTime, ()>>::bench::{closure#0}>::{closure#0}>
+  75.50%  persia_engine::segment::read::fst_check::check
+  70.17%  <persia_engine::segment::read::Segment>::terms
+  63.86%  <persia_engine::segment::read::fst_check::NodeSet>::sums
+  27.58%  [unknown]
+  15.55%  <persia_engine::segment::read::Segment>::docid_of
+  10.96%  <persia_engine::segment::read::fst_check::Node>::parse
+   9.41%  <persia_engine::segment::read::fst_check::NodeSet>::down_from
+   6.27%  <fst::raw::StreamWithState>::next_with::<(), <fst::raw::Stream as fst::stream::Streamer>::next::{closure#0}>
+   5.77%  <criterion::routine::Function<criterion::measurement::WallTime, <criterion::benchmark_group::BenchmarkGroup<criterion::measurement::WallTime>>::bench_function<&str, segment::bench_open_large_dict::{closure#2}>::{closure#0}, ()> as criterion::routine::Routine<criterion::measurement::WallTime, ()>>::warm_up
+   5.37%  <persia_engine::segment::write::SegmentWriter>::finish
+   4.24%  __munmap
+   3.65%  segment::build
+   3.56%  <persia_engine::segment::builder::SegmentBuilder>::add
+   3.31%  <roaring::bitmap::RoaringBitmap>::insert
+   2.86%  persia_engine::segment::write::terms::write_terms
+   2.09%  persia_engine::segment::builder::index_text::<[&str; 1]>
+   2.02%  <alloc::vec::Vec<alloc::string::String> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<alloc::string::String, core::iter::adapters::map::Map<core::ops::range::Range<i32>, segment::documents::{closure#1}::{closure#1}>>>::from_iter
+   1.94%  alloc::fmt::format::format_inner
+   1.69%  __memmove_avx_unaligned_erms
+   1.56%  <alloc::vec::Vec<persia_engine::document::Document> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<persia_engine::document::Document, core::iter::adapters::map::Map<core::ops::range::Range<u32>, segment::bench_record_reads::{closure#0}>>>::from_iter
+   1.53%  <core::iter::adapters::map::Map<core::ops::range::Range<u32>, segment::bench_record_reads::{closure#0}> as core::iter::traits::iterator::Iterator>::fold::<(), core::iter::traits::iterator::Iterator::for_each::call<persia_engine::document::Document, <alloc::vec::Vec<persia_engine::document::Document>>::extend_trusted<core::iter::adapters::map::Map<core::ops::range::Range<u32>, segment::bench_record_reads::{closure#0}>>::{closure#0}>::{closure#0}>
+   1.47%  <persia_analysis::analyzer::Analyzer>::analyze
+   1.44%  core::fmt::write
+   1.37%  <fst::raw::build::Builder<&mut persia_engine::segment::write::Raw>>::insert::<&[u8]>
+   1.33%  <persia_format::block::BlockWriter>::write
+   1.31%  <persia_format::block::BlockWriter>::emit
+   1.31%  <persia_engine::segment::write::Sections>::framed::<(), persia_engine::segment::write::store::record_array<core::iter::adapters::copied::Copied<core::slice::iter::Iter<usize>>>::{closure#0}>
+   1.30%  <persia_engine::segment::write::Sections>::section::<(), <persia_engine::segment::write::Sections>::fst<persia_engine::segment::write::terms::write_terms::{closure#0}>::{closure#1}>
+   1.24%  persia_format::compress::compress_block
+   1.24%  <fst::raw::build::Builder<&mut persia_engine::segment::write::Raw>>::compile_from
+   1.24%  <core::io::cursor::Cursor<&mut alloc::vec::Vec<u8>> as zstd_safe::WriteBuf>::write_from::<<zstd_safe::CCtx>::compress<core::io::cursor::Cursor<&mut alloc::vec::Vec<u8>>>::{closure#0}>
+   1.23%  ZSTD_compress_frameChunk
+   1.23%  ZSTD_compressEnd_public
+   1.23%  ZSTD_compressBlock_internal
+   1.14%  __memmove_avx_unaligned
+   1.07%  <usize as core::fmt::Display>::fmt
+   1.04%  crc32c::hw_x86_64::crc32c
+   0.95%  <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>
+   0.91%  <alloc::raw_vec::RawVecInner>::finish_grow
+   0.86%  segment::documents
+   0.86%  <alloc::vec::Vec<persia_engine::document::Document> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<persia_engine::document::Document, core::iter::adapters::map::Map<core::ops::range::Range<u64>, segment::documents::{closure#1}>>>::from_iter
+   0.85%  <core::iter::adapters::map::Map<core::ops::range::Range<u64>, segment::documents::{closure#1}> as core::iter::traits::iterator::Iterator>::fold::<(), core::iter::traits::iterator::Iterator::for_each::call<persia_engine::document::Document, <alloc::vec::Vec<persia_engine::document::Document>>::extend_trusted<core::iter::adapters::map::Map<core::ops::range::Range<u64>, segment::documents::{closure#1}>>::{closure#0}>::{closure#0}>
+   0.84%  <persia_engine::segment::write::Sections>::framed::<(persia_format::writer::Writer, persia_engine::segment::write::terms::Ends), persia_engine::segment::write::terms::write_terms::{closure#1}>
+   0.84%  <persia_engine::segment::read::Segment>::open_with_cache
+   0.84%  <persia_engine::segment::read::Segment>::open
+   0.82%  <persia_engine::segment::write::terms::Encoder>::term_infos
+   0.82%  <alloc::vec::Vec<persia_engine::document::Document> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<persia_engine::document::Document, core::iter::adapters::map::Map<core::ops::range::Range<u64>, segment::bench_open_large_dict::{closure#0}>>>::from_iter
+   0.81%  <persia_analysis::standard::StandardTokenizer as persia_analysis::token::Tokenizer>::tokenize
+   0.78%  <alloc::string::String as core::fmt::Write>::write_str
+   0.77%  persia_analysis::token::push_spans::<unicode_segmentation::word::UnicodeWordIndices>
+   0.74%  ZSTD_compressBlock_doubleFast
+--- self
+  33.85%  <persia_engine::segment::read::fst_check::NodeSet>::sums
+  27.58%  [unknown]
+  10.56%  <persia_engine::segment::read::fst_check::Node>::parse
+   5.71%  <fst::raw::StreamWithState>::next_with::<(), <fst::raw::Stream as fst::stream::Streamer>::next::{closure#0}>
+   3.14%  <persia_engine::segment::read::fst_check::NodeSet>::down_from
+   2.83%  <roaring::bitmap::RoaringBitmap>::insert
+   1.24%  __memmove_avx_unaligned_erms
+   1.10%  __memmove_avx_unaligned
+   0.74%  ZSTD_compressBlock_doubleFast
+   0.59%  __memcmp_avx2_movbe
+   0.56%  <persia_engine::segment::write::terms::Encoder>::list
+   0.52%  <fst::raw::node::Node>::new
+   0.51%  <roaring::bitmap::container::Container>::ensure_correct_store
+   0.51%  crc32c::hw_x86_64::crc_u64_parallel3
+   0.50%  <persia_engine::segment::write::terms::Encoder>::term_infos
+   0.45%  <persia_engine::segment::arena::Arena>::intern
+   0.45%  <fst::raw::registry::Registry>::entry
+   0.38%  crc32c::hw_x86_64::crc_u64_append
+   0.36%  <alloc::vec::Vec<alloc::string::String> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<alloc::string::String, core::iter::adapters::map::Map<core::ops::range::Range<i32>, segment::documents::{closure#1}::{closure#1}>>>::from_iter
+   0.35%  persia_analysis::token::push_spans::<unicode_segmentation::word::UnicodeWordIndices>
+   0.30%  <std::sync::once::Once>::call_once_force::<<std::sync::once_lock::OnceLock<core::result::Result<fst::inner_map::Map<persia_format::source::ByteSource>, persia_engine::segment::read::error::ReadError>>>::initialize<<std::sync::once_lock::OnceLock<core::result::Result<fst::inner_map::Map<persia_format::source::ByteSource>, persia_engine::segment::read::error::ReadError>>>::get_or_init<<persia_engine::segment::read::Segment>::fst::{closure#0}>::{closure#0}, !>::{closure#0}>::{closure#0}

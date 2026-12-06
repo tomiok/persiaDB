@@ -1,0 +1,60 @@
+     Running tests/container.rs (target/debug/deps/container-7015d1e5087c45eb)
+test a_read_only_open_survives_a_commit_before_it_reads_the_slots ... FAILED
+test a_read_only_open_survives_a_corrupt_tail_truncated_before_classify ... FAILED
+test a_read_only_open_fails_on_a_persistent_short_read_after_its_rescans ... FAILED
+test a_read_only_open_fails_when_the_file_shrinks_below_log_end ... FAILED
+test a_read_only_open_survives_a_torn_tail_truncated_under_its_scan ... FAILED
+test appends_are_numbered_and_visible_before_sync ... FAILED
+test a_read_only_open_survives_a_truncate_then_append_under_its_scan ... FAILED
+test commit_writes_the_inactive_slot_and_alternates ... FAILED
+test corrupt_tail_is_never_truncated ... FAILED
+test a_read_write_open_does_not_rescan ... FAILED
+test committed_run_must_end_at_next_frame_seq ... FAILED
+test golden_fixtures_open ... FAILED
+test a_read_only_open_survives_a_truncate_then_append_back_to_the_same_length ... FAILED
+test opening_a_missing_or_short_file_fails ... FAILED
+test read_frame_checks_its_offset ... FAILED
+test read_only_handles_refuse_writes ... FAILED
+test reopen_read_only_on_a_handle_sees_later_commits_and_leaves_this_one ... FAILED
+test superblock_must_fit_the_file ... FAILED
+test stale_frame_after_log_end_is_corruption ... FAILED
+test synced_frames_after_log_end_survive_and_get_committed ... FAILED
+test the_header_page_is_never_written_in_place ... FAILED
+test superblock_must_point_at_a_manifest ... FAILED
+test torn_slot_keeps_the_previous_commit ... FAILED
+test torn_tail_is_truncated_by_writers_only ... FAILED
+test unknown_incompat_flags_do_not_open ... FAILED
+test unknown_rocompat_flags_open_only_read_only ... FAILED
+test wal_start_advances_and_drops_older_frames ... FAILED
+test zero_filled_tail_is_torn ... FAILED
+test recovery_memory_does_not_grow_with_frame_size ... FAILED
+thread 'a_read_only_open_survives_a_commit_before_it_reads_the_slots' (3751296) panicked at crates/persia-storage/tests/container.rs:1274:29:
+thread 'a_read_only_open_survives_a_corrupt_tail_truncated_before_classify' (3751297) panicked at crates/persia-storage/tests/container.rs:1201:9:
+thread 'a_read_only_open_fails_on_a_persistent_short_read_after_its_rescans' (3751294) panicked at crates/persia-storage/tests/container.rs:1468:5:
+thread 'a_read_only_open_fails_when_the_file_shrinks_below_log_end' (3751295) panicked at crates/persia-storage/tests/container.rs:1344:66:
+thread 'a_read_only_open_survives_a_torn_tail_truncated_under_its_scan' (3751298) panicked at crates/persia-storage/tests/container.rs:1249:29:
+thread 'appends_are_numbered_and_visible_before_sync' (3751302) panicked at crates/persia-storage/tests/container.rs:308:44:
+thread 'a_read_only_open_survives_a_truncate_then_append_under_its_scan' (3751300) panicked at crates/persia-storage/tests/container.rs:1330:29:
+thread 'commit_writes_the_inactive_slot_and_alternates' (3751305) panicked at crates/persia-storage/tests/container.rs:358:51:
+thread 'corrupt_tail_is_never_truncated' (3751307) panicked at crates/persia-storage/tests/container.rs:600:5:
+thread 'a_read_write_open_does_not_rescan' (3751301) panicked at crates/persia-storage/tests/container.rs:1373:5:
+thread 'committed_run_must_end_at_next_frame_seq' (3751306) panicked at crates/persia-storage/tests/container.rs:714:5:
+thread 'golden_fixtures_open' (3751313) panicked at crates/persia-storage/tests/container.rs:843:89:
+thread 'a_read_only_open_survives_a_truncate_then_append_back_to_the_same_length' (3751299) panicked at crates/persia-storage/tests/container.rs:1412:29:
+thread 'opening_a_missing_or_short_file_fails' (3751315) panicked at crates/persia-storage/tests/container.rs:202:9:
+thread 'read_frame_checks_its_offset' (3751316) panicked at crates/persia-storage/tests/container.rs:501:43:
+thread 'read_only_handles_refuse_writes' (3751317) panicked at crates/persia-storage/tests/container.rs:214:51:
+thread 'reopen_read_only_on_a_handle_sees_later_commits_and_leaves_this_one' (3751320) panicked at crates/persia-storage/tests/container.rs:1494:59:
+thread 'superblock_must_fit_the_file' (3751322) panicked at crates/persia-storage/tests/container.rs:731:5:
+thread 'stale_frame_after_log_end_is_corruption' (3751321) panicked at crates/persia-storage/tests/container.rs:629:89:
+thread 'synced_frames_after_log_end_survive_and_get_committed' (3751324) panicked at crates/persia-storage/tests/container.rs:534:51:
+thread 'the_header_page_is_never_written_in_place' (3751325) panicked at crates/persia-storage/tests/container.rs:1003:67:
+thread 'superblock_must_point_at_a_manifest' (3751323) panicked at crates/persia-storage/tests/container.rs:757:9:
+thread 'torn_slot_keeps_the_previous_commit' (3751326) panicked at crates/persia-storage/tests/container.rs:778:77:
+thread 'torn_tail_is_truncated_by_writers_only' (3751327) panicked at crates/persia-storage/tests/container.rs:555:85:
+thread 'unknown_incompat_flags_do_not_open' (3751328) panicked at crates/persia-storage/tests/container.rs:275:9:
+thread 'unknown_rocompat_flags_open_only_read_only' (3751329) panicked at crates/persia-storage/tests/container.rs:250:5:
+thread 'wal_start_advances_and_drops_older_frames' (3751330) panicked at crates/persia-storage/tests/container.rs:379:46:
+thread 'zero_filled_tail_is_torn' (3751332) panicked at crates/persia-storage/tests/container.rs:583:78:
+thread 'recovery_memory_does_not_grow_with_frame_size' (3751318) panicked at crates/persia-storage/tests/container.rs:975:57:
+test result: FAILED. 12 passed; 29 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s

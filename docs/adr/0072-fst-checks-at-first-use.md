@@ -123,3 +123,38 @@ desktop, not publishable (BENCHMARKS.md §1, §12).
   left for a later leaf, by decision.
 - **Check the FSTs in the background after the open**: this reports the damage at no defined point, and it needs a
   thread the engine does not have (ADR-0064). Rejected.
+
+## Amendment (2026-12-05, ROADMAP 15.2.48): a node that holds no keys is corruption
+
+15.2.44's profile of the first-use check found that `fst`'s stream walks every path from the root, the ones that end
+in no key too, and that `fst_check` did not bound them. A 171-byte FST of one key (22 layers of two transitions each,
+over a non-final node with no transitions) passed the structure check, and its value walk took 233 ms, twice as long
+per layer (`docs/perf/data/2026-12-05-first-use-check/keyless/stream-times.txt`, context only). At 60 layers, behind
+a valid CRC, these would never end:
+- the first query of the field (a `TermDict`) or the first `get` (the `IdMap`);
+- `verify`;
+- a prefix, fuzzy or range query over the dictionary.
+
+This held at open too, before this ADR.
+
+**Decision.** The structure check rejects a node that holds no keys, except the root of an FST of one node, an empty
+map (SPEC §5.3 "Framing").
+- `fst`'s writer never writes one.
+- Every prefix a stream visits then leads to a key, so a stream costs at most the total length of the FST's keys (of
+  the keys it yields, without an automaton or bounds): the bound the path check (§5.3.1, §5.3.6) assumed.
+- The rule rejects only what the check accepted: a keyless node no transition reaches, or one a stream reaches and
+  walks for nothing, which a few hundred bytes can make endless.
+- A rejection is `SegmentCorruption::Fst` at the FST's first use, like the rest of the check (decision 1).
+- **Format**: no.
+
+## Amendment (2026-12-05, ROADMAP 15.2.47): a merge's output is checked once
+
+The Consequences above noted that a merge's output was checked twice. The commit now publishes the instance the merge
+worker opened through the database's cache and verified (ADR-0032), instead of opening the same bytes again.
+- Before the segment becomes visible the writer still checks its footer against the manifest entry, and still runs
+  the FST check of decision 3.
+- That check returns at once: the worker's `verify` ran it on this instance, which keeps each FST's result
+  (decision 2).
+- The checks a merged segment passes before it is visible are the ones it passed before, on the same bytes.
+- The writer's commit path no longer walks the output's FSTs a second time.
+- `tests/fst_checks_counted.rs` counts one check per FST of the merged segment.

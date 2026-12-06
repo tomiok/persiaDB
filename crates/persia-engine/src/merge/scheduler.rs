@@ -79,6 +79,10 @@ pub(crate) struct Merged {
     pub doc_count: u32,
     /// Where each input document went, to re-apply deletions committed while the merge ran (ROADMAP 6.5.9).
     pub docids: DocidMap,
+    /// `bytes` as the worker opened and verified them, through the database's cache with the job's schema: its FSTs
+    /// are checked, and it keeps each check's result (ADR-0072). The commit publishes this instance, so the writer
+    /// does not walk them again (ROADMAP 15.2.47).
+    pub segment: Segment,
 }
 
 /// A job and what it came to: the merged segment, `None` when nothing is live (a drop, SPEC §8.5 step 1).
@@ -123,11 +127,12 @@ impl MergeJob {
         if self.cancelled() {
             return Err(MergeError::Cancelled);
         }
-        self.open_output(&bytes)?;
+        let segment = self.open_output(&bytes)?;
         Ok(Some(Merged {
             bytes,
             doc_count: merged.doc_count(),
             docids: merged.into_docid_map(),
+            segment,
         }))
     }
 

@@ -1,0 +1,1 @@
+fewest documents of styles 0 and 2 over n 600..1199, stretch 50..449, offset 0..2: 151 (n 600, stretch 449, offset 1)

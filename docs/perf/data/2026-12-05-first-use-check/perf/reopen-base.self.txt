@@ -1,0 +1,14 @@
+    30.32%  [.] crc32c::hw_x86_64::crc_u64_parallel3
+    18.64%  [.] __memmove_avx_unaligned_erms
+    15.75%  [.] __memset_avx2_unaligned_erms
+     6.77%  [.] crc32c::hw_x86_64::crc_u64_append
+     3.38%  [.] <persia_analysis::stem::word::Word>::longest_suffix
+     1.25%  [.] ZSTD_decompressSequences_bmi2.constprop.0
+     1.21%  [.] core::str::count::char_count_general_case
+     1.07%  [.] __memcmp_avx2_movbe
+     1.00%  [.] <persia_engine::segment::arena::Arena>::intern
+     0.96%  [.] <persia_analysis::stem::english::EnglishStemmer as persia_analysis::stem::CharStemmer>::stem_chars
+     0.69%  [.] ZSTD_compressBlock_doubleFast
+     0.63%  [.] persia_analysis::token::push_spans::<unicode_segmentation::word::UnicodeWordIndices>
+     0.51%  [.] _int_malloc
+     0.42%  [.] persia_engine::document::codec::write

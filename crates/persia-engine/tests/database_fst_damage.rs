@@ -18,6 +18,9 @@
 //! 5. A read-only handle's incremental refresh checks the FSTs of the segments it takes in at once (ADR-0072 decision
 //!    3): a newly committed segment with a damaged `TermDict` or `IdMap` fails the refresh as that segment's
 //!    corruption, while a fresh open of the same bytes, which leaves FSTs to their first use, succeeds.
+//! 6. An FST whose structure is valid but whose values break the rule (a `TermDict` value other than its term's rank,
+//!    an `IdMap` docid repeated) is exactly the value error (`Invalid`) at every use that reads it: queries, id
+//!    lookups, a commit's id lookups (ROADMAP 15.2.44 decides a `TermDict`'s values without a stream).
 
 #![allow(
     clippy::unwrap_used,
@@ -683,4 +686,140 @@ fn a_refresh_checks_the_fsts_of_the_segments_it_takes_in() {
         // A fresh open of the same bytes is an open: it leaves the FSTs to their first use, and succeeds.
         ReadOnlyDatabase::open_on(file, &registry()).unwrap();
     }
+}
+
+// ---- Invariant 6: values that are not ranks or distinct docids (ROADMAP 15.2.44) ----
+
+/// `bytes` with the FST of `kind` rebuilt with its values edited by `edit` (same keys, so a valid structure), spliced
+/// in place (the rebuild must keep the payload's length) behind a recomputed CRC.
+fn values_damaged(
+    bytes: &[u8],
+    kind: SectionKind,
+    edit: impl FnOnce(&mut std::collections::BTreeMap<Vec<u8>, u64>),
+) -> Vec<u8> {
+    let segment = Segment::open(ByteSource::new(bytes.to_vec().into()), &schema()).unwrap();
+    let section = segment
+        .sections()
+        .unwrap()
+        .into_iter()
+        .find(|s| s.kind == kind)
+        .unwrap();
+    let start = usize::try_from(section.offset).unwrap();
+    let end = start + usize::try_from(section.len).unwrap() - 4;
+    let map = fst::Map::new(bytes[start..end].to_vec()).unwrap();
+    let mut entries = std::collections::BTreeMap::new();
+    let mut stream = map.stream();
+    while let Some((k, v)) = fst::Streamer::next(&mut stream) {
+        entries.insert(k.to_vec(), v);
+    }
+    let before = entries.clone();
+    edit(&mut entries);
+    assert_ne!(entries, before, "{kind:?}: the edit changed nothing");
+    let payload = fst::Map::from_iter(entries)
+        .unwrap()
+        .into_fst()
+        .into_inner();
+    assert_eq!(
+        payload.len(),
+        end - start,
+        "{kind:?}: the rebuild changed the length"
+    );
+    let mut edited = bytes.to_vec();
+    edited[start..end].copy_from_slice(&payload);
+    let crc = crc32c(&edited[start..end]);
+    edited[end..end + 4].copy_from_slice(&crc.to_le_bytes());
+    edited
+}
+
+/// The value check's error (SPEC §5.3.1, §5.3.6): the same before and after ROADMAP 15.2.44.
+fn bad_value(kind: SectionKind, field: u32) -> ReadError {
+    ReadError::Section {
+        kind,
+        field,
+        position: 0,
+        reason: SegmentCorruption::Invalid {
+            what: "an FST value other than the term's rank or a distinct docid",
+        },
+    }
+}
+
+/// Through a database, an FST whose structure is valid but whose values break the rule: a `TermDict` with two ranks
+/// swapped (decided by the structure pass since ROADMAP 15.2.44, without a stream) makes every query that reads it
+/// exactly the value error, at every use, while ids still read; an `IdMap` with a docid repeated makes every id
+/// lookup, and a commit that looks ids up, exactly that error, while queries without memtable writes still run.
+#[test]
+fn fst_values_that_break_the_rule_are_the_value_error_at_every_use() {
+    let (entry, bytes) = one_segment(44, &DOCS);
+    let body = schema().field("body").unwrap().id();
+    let prefix = Query::Prefix(PrefixQuery {
+        field: body,
+        prefix: "alph".into(),
+        max_expansions: 50,
+    });
+
+    let dict = values_damaged(&bytes, SectionKind::TermDict, |e| {
+        let keys: Vec<Vec<u8>> = e.keys().cloned().collect();
+        let (a, b) = (e[&keys[1]], e[&keys[2]]);
+        e.insert(keys[1].clone(), b);
+        e.insert(keys[2].clone(), a);
+    });
+    let want = bad_value(SectionKind::TermDict, body.get());
+    let file = crafted(&[(entry, dict)]);
+    let db = Database::open_on(file.clone(), options(44)).unwrap();
+    for attempt in ["first", "second"] {
+        let snapshot = db.snapshot();
+        assert_eq!(
+            text(&snapshot, "alpha"),
+            Err(want.clone()),
+            "text, {attempt}"
+        );
+        assert_eq!(
+            search(&snapshot, &prefix),
+            Err(want.clone()),
+            "prefix, {attempt}"
+        );
+        assert_eq!(
+            relaxed(&snapshot, "alpah"),
+            Err(want.clone()),
+            "relaxed, {attempt}"
+        );
+        assert_eq!(
+            get(&snapshot, "x04").unwrap().as_deref(),
+            Some("alphabet soup")
+        );
+    }
+    drop(db);
+    let reader = ReadOnlyDatabase::open_on(file, &registry()).unwrap();
+    assert_eq!(text(&reader.snapshot(), "omega"), Err(want.clone()));
+    assert!(reader.verify().unwrap_err().is_corruption());
+
+    // `x02` takes `x01`'s docid: four ids, four documents, a repeat (and docid 1 never met).
+    let ids = values_damaged(&bytes, SectionKind::IdMap, |e| {
+        let first = e[&b"x01"[..]];
+        e.insert(b"x02".to_vec(), first);
+    });
+    let want = bad_value(SectionKind::IdMap, persia_engine::segment::SEGMENT_FIELD);
+    let file = crafted(&[(entry, ids)]);
+    let mut db = Database::open_on(file.clone(), options(44)).unwrap();
+    for id in ["x03", "x02", "absent"] {
+        assert_eq!(get(&db.snapshot(), id), Err(want.clone()), "get {id}");
+    }
+    assert_eq!(text(&db.snapshot(), "omega").unwrap(), ["x03"]);
+    let seq = db.manifest().seq();
+    db.put("a", &doc("x09", "fresh"), Durability::Fsync)
+        .unwrap();
+    for attempt in ["first", "second"] {
+        let before = file.mutations();
+        match db.commit() {
+            Err(DatabaseError::ReadSegment { id, source, .. })
+                if id == entry.id && source == want => {}
+            other => panic!("commit, {attempt}: expected the IdMap's value error, got {other:?}"),
+        }
+        assert_eq!(file.mutations(), before, "commit, {attempt}: wrote nothing");
+        assert_eq!(db.manifest().seq(), seq);
+    }
+    assert_eq!(
+        get(&db.snapshot(), "x09").unwrap().as_deref(),
+        Some("fresh")
+    );
 }

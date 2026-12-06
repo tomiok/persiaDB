@@ -1,0 +1,778 @@
+     Running tests/database_fst_damage.rs (target/debug/deps/database_fst_damage-cfbe6d90c3a2d0f9)
+test a_refresh_checks_the_fsts_of_the_segments_it_takes_in ... FAILED
+test a_merge_of_an_input_with_a_damaged_id_map_fails_and_commits_nothing ... FAILED
+test fst_values_that_break_the_rule_are_the_value_error_at_every_use ... FAILED
+test evolving_a_collection_keeps_a_damaged_fst_a_corruption_at_its_first_use ... FAILED
+test a_commit_that_looks_up_ids_in_a_damaged_id_map_fails_and_writes_nothing ... FAILED
+test a_merge_of_an_input_with_a_damaged_term_dict_fails_and_commits_nothing ... FAILED
+test queries_that_stream_a_damaged_term_dict_are_a_corruption ... FAILED
+thread 'a_refresh_checks_the_fsts_of_the_segments_it_takes_in' (3708636) panicked at crates/persia-engine/tests/database_fst_damage.rs:111:17:
+thread 'a_merge_of_an_input_with_a_damaged_id_map_fails_and_commits_nothing' (3708634) panicked at crates/persia-engine/tests/database_fst_damage.rs:111:17:
+thread 'fst_values_that_break_the_rule_are_the_value_error_at_every_use' (3708638) panicked at crates/persia-engine/tests/database_fst_damage.rs:111:17:
+thread 'evolving_a_collection_keeps_a_damaged_fst_a_corruption_at_its_first_use' (3708637) panicked at crates/persia-engine/tests/database_fst_damage.rs:111:17:
+thread 'a_commit_that_looks_up_ids_in_a_damaged_id_map_fails_and_writes_nothing' (3708633) panicked at crates/persia-engine/tests/database_fst_damage.rs:111:17:
+thread 'a_merge_of_an_input_with_a_damaged_term_dict_fails_and_commits_nothing' (3708635) panicked at crates/persia-engine/tests/database_fst_damage.rs:111:17:
+thread 'queries_that_stream_a_damaged_term_dict_are_a_corruption' (3708639) panicked at crates/persia-engine/tests/database_fst_damage.rs:111:17:
+test result: FAILED. 0 passed; 7 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+error: test failed, to rerun pass `-p persia-engine --test database_fst_damage`
+     Running tests/database_replay.rs (target/debug/deps/database_replay-78d1d115248a5207)
+test verify_fails_on_an_id_live_in_two_segments ... FAILED
+test a_damaged_fst_opens_and_is_corrupt_at_the_first_query_that_reads_it ... FAILED
+test every_cut_after_log_end_opens_alike ... FAILED
+test verify_fails_on_damage_that_open_misses ... FAILED
+test a_flush_in_the_middle_of_a_chunk_keeps_wal_start_at_it ... FAILED
+test flushes_during_replay_match_the_model ... FAILED
+test read_only_replay_equals_read_write_replay ... FAILED
+thread 'verify_fails_on_an_id_live_in_two_segments' (3708646) panicked at crates/persia-engine/tests/database_replay.rs:794:17:
+thread 'a_damaged_fst_opens_and_is_corrupt_at_the_first_query_that_reads_it' (3708641) panicked at crates/persia-engine/tests/database_replay.rs:794:17:
+thread 'every_cut_after_log_end_opens_alike' (3708643) panicked at crates/persia-engine/tests/database_replay.rs:732:17:
+thread 'verify_fails_on_damage_that_open_misses' (3708647) panicked at crates/persia-engine/tests/database_replay.rs:794:17:
+thread 'a_flush_in_the_middle_of_a_chunk_keeps_wal_start_at_it' (3708642) panicked at crates/persia-engine/tests/database_replay.rs:558:73:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'flushes_during_replay_match_the_model' (3708644) panicked at crates/persia-engine/tests/database_replay.rs:102:9:
+thread 'read_only_replay_equals_read_write_replay' (3708645) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'read_only_replay_equals_read_write_replay' (3708645) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'read_only_replay_equals_read_write_replay' (3708645) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'read_only_replay_equals_read_write_replay' (3708645) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'read_only_replay_equals_read_write_replay' (3708645) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'read_only_replay_equals_read_write_replay' (3708645) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'read_only_replay_equals_read_write_replay' (3708645) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'read_only_replay_equals_read_write_replay' (3708645) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'read_only_replay_equals_read_write_replay' (3708645) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'read_only_replay_equals_read_write_replay' (3708645) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'read_only_replay_equals_read_write_replay' (3708645) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'read_only_replay_equals_read_write_replay' (3708645) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'read_only_replay_equals_read_write_replay' (3708645) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'read_only_replay_equals_read_write_replay' (3708645) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'read_only_replay_equals_read_write_replay' (3708645) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'read_only_replay_equals_read_write_replay' (3708645) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'read_only_replay_equals_read_write_replay' (3708645) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'read_only_replay_equals_read_write_replay' (3708645) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'read_only_replay_equals_read_write_replay' (3708645) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'read_only_replay_equals_read_write_replay' (3708645) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'read_only_replay_equals_read_write_replay' (3708645) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'read_only_replay_equals_read_write_replay' (3708645) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'read_only_replay_equals_read_write_replay' (3708645) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'read_only_replay_equals_read_write_replay' (3708645) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'read_only_replay_equals_read_write_replay' (3708645) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'read_only_replay_equals_read_write_replay' (3708645) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'read_only_replay_equals_read_write_replay' (3708645) panicked at crates/persia-engine/tests/database_replay.rs:370:29:
+thread 'read_only_replay_equals_read_write_replay' (3708645) panicked at crates/persia-engine/tests/database_replay.rs:102:9:
+test result: FAILED. 0 passed; 7 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.74s
+error: test failed, to rerun pass `-p persia-engine --test database_replay`
+     Running tests/fst_checks_counted.rs (target/debug/deps/fst_checks_counted-1102b43ab63468d7)
+test a_published_segment_is_checked_when_it_is_published ... FAILED
+test an_open_checks_no_fst_and_a_field_is_checked_once_at_its_first_search ... FAILED
+test an_evolution_keeps_the_checks_its_segments_ran ... FAILED
+thread 'a_published_segment_is_checked_when_it_is_published' (3708669) panicked at crates/persia-engine/tests/fst_checks_counted.rs:64:17:
+thread 'an_open_checks_no_fst_and_a_field_is_checked_once_at_its_first_search' (3708671) panicked at crates/persia-engine/tests/fst_checks_counted.rs:64:17:
+thread 'an_evolution_keeps_the_checks_its_segments_ran' (3708670) panicked at crates/persia-engine/tests/fst_checks_counted.rs:64:17:
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+error: test failed, to rerun pass `-p persia-engine --test fst_checks_counted`
+     Running tests/segment/main.rs (target/debug/deps/segment-4ca89a52771e668c)
+test corrupt::every_flipped_byte_is_detected ... FAILED
+test edges::blob_refs_present_iff_some_document_has_a_blob ... FAILED
+test edges::bool_column_shapes ... FAILED
+test builder_rejects_bad_documents_without_changing ... FAILED
+test block_boundaries ... FAILED
+test edges::leading_empty_value_shifts_positions ... FAILED
+test edges::keyword_duplicates_empty_string_and_empty_list ... FAILED
+test edges::min_and_max_id_are_byte_order ... FAILED
+test edges::position_gap_counts_values_without_tokens ... FAILED
+test edges::presence_rules_give_exactly_these_sections ... FAILED
+test fst_damage::a_reopened_segment_checks_a_damaged_fst_at_its_own_first_use ... FAILED
+test fst_damage::concurrent_first_uses_of_a_damaged_fst_all_get_the_same_corruption ... FAILED
+test fst_damage::concurrent_first_uses_of_sound_fsts_all_read_what_one_reader_reads ... FAILED
+test edges::writer_edges_of_lists_and_columns_round_trip ... FAILED
+test fst_damage::random_damage_inside_an_fst_is_found_at_first_use_or_reads_consistently ... FAILED
+test edges::sparse_numeric_columns_over_several_for_blocks ... FAILED
+test fst_values::a_rebuilt_dictionary_of_ranks_is_the_writers_and_reads_back ... FAILED
+test fst_values::a_wrong_term_info_count_comes_before_bad_values_and_a_broken_structure_before_both ... FAILED
+test fst_values::consecutive_runs_joined_in_the_wrong_order_are_invalid ... FAILED
+test fst_values::dictionary_values_that_are_not_ranks_are_invalid_at_every_use ... FAILED
+test fst_values::id_map_values_are_checked_whatever_its_key_count ... FAILED
+test golden::block_min_norm_is_the_blocks_min_norm_in_both_layouts ... FAILED
+test edges::dense_numeric_columns_at_extremes_over_several_for_blocks ... FAILED
+test edges::zstd_level_changes_only_compressed_sections ... FAILED
+test golden_segment ... FAILED
+test golden::the_other_skip_layout_is_corruption ... FAILED
+test read::advance_across_block_boundaries ... FAILED
+test identical_input_gives_identical_bytes ... FAILED
+test read::a_small_cache_stays_within_capacity_and_reads_the_same ... FAILED
+test read::block_max_bounds_every_block ... FAILED
+test golden::golden_multiblock_segment ... FAILED
+test read::caller_errors ... FAILED
+test read::advance_matches_model ... FAILED
+test read::golden_segment_reads_as_its_documents ... FAILED
+test read::decoded_blocks_are_shared_across_lookups_and_iterators ... FAILED
+test read::ordinals_and_term_infos_are_checked ... FAILED
+test read::positions_are_read_per_document ... FAILED
+test read::schema_hash_is_checked_at_the_recorded_field_count ... FAILED
+test read::shallow_advance_with_falling_targets ... FAILED
+test read::term_enumeration ... FAILED
+test read::tombstones_out_of_range_are_rejected ... FAILED
+test scale::documents_without_values ... FAILED
+test scale::schema_without_indexed_fields_has_only_segment_sections ... FAILED
+test fst_values::id_map_first_use_matches_the_old_walk ... FAILED
+test scale::single_document_per_field_type ... FAILED
+test scale::single_document_with_every_field_type ... FAILED
+test edges::footer_of_a_schema_with_the_most_fields ... FAILED
+test sections::a_combined_word_and_an_explanation_fail_above_the_pairs ... FAILED
+test sections::a_document_above_its_blocks_bounding_pairs_fails_the_search ... FAILED
+test scale::largest_document_spans_many_blocks_and_reads_back ... FAILED
+test sections::a_norm_below_its_block_min_norm_fails_the_search ... FAILED
+test sections::a_for_block_no_present_document_reads_fails_verify ... FAILED
+test sections::a_term_longer_than_max_term_len_in_the_middle_of_a_term_dict ... FAILED
+test sections::bytes_before_the_first_list_are_corruption ... FAILED
+test fst_values::a_large_dictionary_and_id_map_read_back_and_one_bad_value_is_found ... FAILED
+test sections::column_values_no_document_can_hold ... FAILED
+test sections::a_skip_entry_of_a_text_list_fails_only_the_reads_that_reach_it ... FAILED
+test fst_values::dictionary_first_use_matches_the_stream_check ... FAILED
+test sections::a_skip_entry_fails_only_the_reads_that_reach_it ... FAILED
+test sections::keyword_column_matches_postings ... FAILED
+test sections::column_rules ... FAILED
+test sections::keyword_dictionary_matches_terms ... FAILED
+test sections::editor_round_trips ... FAILED
+test sections::keyword_starts_decreasing_in_a_later_for_block_only ... FAILED
+test sections::positions_run_truncated_in_a_middle_group ... FAILED
+test sections::positions_and_norms_rules ... FAILED
+test sections::postings_and_skip_rules ... FAILED
+test sections::sections_that_hold_nothing_are_corruption ... FAILED
+test sections::record_array_rules ... FAILED
+test sections::skip_bounds_within_the_terms_are_still_their_blocks ... FAILED
+test sections::skip_entries_not_back_to_back_are_corruption ... FAILED
+test sections::the_block_path_skips_what_the_per_document_path_skips ... FAILED
+test sections::the_block_path_skips_what_the_per_document_path_skips_above_the_pairs ... FAILED
+test sections::term_info_rules ... FAILED
+test sections::undecodable_doc_store_rows ... FAILED
+test sections::verify_accepts_written_segments ... FAILED
+test sections::raw_section_rules ... FAILED
+test sections::verify_only_rules ... FAILED
+test sections::whole_segment_footer_rules ... FAILED
+test sections::whole_list_rules ... FAILED
+test sections::whole_segment_id_rules ... FAILED
+test read::reader_matches_model ... FAILED
+test segment_matches_model ... FAILED
+test read::cache_capacity_holds_across_two_segments ... FAILED
+test sections::verify_accepts_random_segments_over_several_for_blocks ... FAILED
+test scale::seventy_thousand_documents ... FAILED
+test read::positions_with_skipped_documents_equal_a_full_read ... FAILED
+thread 'corrupt::every_flipped_byte_is_detected' (3708675) panicked at crates/persia-engine/tests/segment/corrupt.rs:19:36:
+thread 'edges::blob_refs_present_iff_some_document_has_a_blob' (3708678) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'edges::bool_column_shapes' (3708679) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'builder_rejects_bad_documents_without_changing' (3708674) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'block_boundaries' (3708673) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'edges::leading_empty_value_shifts_positions' (3708685) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'edges::keyword_duplicates_empty_string_and_empty_list' (3708684) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'edges::min_and_max_id_are_byte_order' (3708686) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'edges::position_gap_counts_values_without_tokens' (3708688) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'edges::presence_rules_give_exactly_these_sections' (3708689) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'fst_damage::a_reopened_segment_checks_a_damaged_fst_at_its_own_first_use' (3708698) panicked at crates/persia-engine/tests/segment/fst_damage.rs:201:53:
+thread 'fst_damage::concurrent_first_uses_of_a_damaged_fst_all_get_the_same_corruption' (3708699) panicked at crates/persia-engine/tests/segment/fst_damage.rs:201:53:
+thread 'fst_damage::concurrent_first_uses_of_sound_fsts_all_read_what_one_reader_reads' (3708700) panicked at crates/persia-engine/tests/segment/fst_damage.rs:201:53:
+thread 'edges::writer_edges_of_lists_and_columns_round_trip' (3708695) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'fst_damage::random_damage_inside_an_fst_is_found_at_first_use_or_reads_consistently' (3708702) panicked at crates/persia-engine/tests/segment/fst_damage.rs:201:53:
+thread 'edges::sparse_numeric_columns_over_several_for_blocks' (3708692) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'fst_values::a_rebuilt_dictionary_of_ranks_is_the_writers_and_reads_back' (3708705) panicked at crates/persia-engine/tests/segment/fst_values.rs:276:60:
+thread 'fst_values::a_wrong_term_info_count_comes_before_bad_values_and_a_broken_structure_before_both' (3708706) panicked at crates/persia-engine/tests/segment/fst_values.rs:176:9:
+thread 'fst_values::consecutive_runs_joined_in_the_wrong_order_are_invalid' (3708707) panicked at crates/persia-engine/tests/segment/fst_values.rs:176:9:
+thread 'fst_values::dictionary_values_that_are_not_ranks_are_invalid_at_every_use' (3708709) panicked at crates/persia-engine/tests/segment/fst_values.rs:176:9:
+thread 'fst_values::id_map_values_are_checked_whatever_its_key_count' (3708711) panicked at crates/persia-engine/tests/segment/fst_values.rs:485:9:
+thread 'golden::block_min_norm_is_the_blocks_min_norm_in_both_layouts' (3708712) panicked at crates/persia-engine/tests/segment/golden.rs:224:51:
+thread 'edges::dense_numeric_columns_at_extremes_over_several_for_blocks' (3708680) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'edges::zstd_level_changes_only_compressed_sections' (3708696) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'golden_segment' (3708716) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'golden::the_other_skip_layout_is_corruption' (3708715) panicked at crates/persia-engine/tests/segment/golden.rs:139:9:
+thread 'read::advance_across_block_boundaries' (3708720) panicked at crates/persia-engine/tests/segment/read.rs:1094:40:
+thread 'identical_input_gives_identical_bytes' (3708717) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'read::a_small_cache_stays_within_capacity_and_reads_the_same' (3708719) panicked at crates/persia-engine/tests/segment/read.rs:1162:32:
+thread 'read::block_max_bounds_every_block' (3708722) panicked at crates/persia-engine/tests/segment/read.rs:419:38:
+thread 'golden::golden_multiblock_segment' (3708713) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'read::caller_errors' (3708724) panicked at crates/persia-engine/tests/segment/read.rs:581:43:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:361:54:
+thread 'read::advance_matches_model' (3708721) panicked at crates/persia-engine/tests/segment/read.rs:347:1:
+thread 'read::golden_segment_reads_as_its_documents' (3708728) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::decoded_blocks_are_shared_across_lookups_and_iterators' (3708726) panicked at crates/persia-engine/tests/segment/read.rs:1162:32:
+thread 'read::ordinals_and_term_infos_are_checked' (3708734) panicked at crates/persia-engine/tests/segment/read.rs:1119:50:
+thread 'read::positions_are_read_per_document' (3708735) panicked at crates/persia-engine/tests/segment/read.rs:1301:48:
+thread 'read::schema_hash_is_checked_at_the_recorded_field_count' (3708739) panicked at crates/persia-engine/tests/segment/read.rs:610:18:
+thread 'read::shallow_advance_with_falling_targets' (3708742) panicked at crates/persia-engine/tests/segment/read.rs:1048:38:
+thread 'read::term_enumeration' (3708743) panicked at crates/persia-engine/tests/segment/read.rs:476:34:
+thread 'read::tombstones_out_of_range_are_rejected' (3708749) panicked at crates/persia-engine/tests/segment/read.rs:461:51:
+thread 'scale::documents_without_values' (3708750) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'scale::schema_without_indexed_fields_has_only_segment_sections' (3708754) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'fst_values::id_map_first_use_matches_the_old_walk' (3708710) panicked at crates/persia-engine/tests/segment/fst_values.rs:654:9:
+thread 'scale::single_document_per_field_type' (3708757) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'scale::single_document_with_every_field_type' (3708758) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'edges::footer_of_a_schema_with_the_most_fields' (3708683) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'sections::a_combined_word_and_an_explanation_fail_above_the_pairs' (3708759) panicked at crates/persia-engine/tests/segment/sections.rs:4799:57:
+thread 'sections::a_document_above_its_blocks_bounding_pairs_fails_the_search' (3708761) panicked at crates/persia-engine/tests/segment/sections.rs:4479:36:
+thread 'scale::largest_document_spans_many_blocks_and_reads_back' (3708751) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'sections::a_norm_below_its_block_min_norm_fails_the_search' (3708763) panicked at crates/persia-engine/tests/segment/sections.rs:4304:60:
+thread 'sections::a_for_block_no_present_document_reads_fails_verify' (3708762) panicked at crates/persia-engine/tests/segment/sections.rs:637:5:
+thread 'sections::a_term_longer_than_max_term_len_in_the_middle_of_a_term_dict' (3708767) panicked at crates/persia-engine/tests/segment/sections.rs:4016:42:
+thread 'sections::bytes_before_the_first_list_are_corruption' (3708769) panicked at crates/persia-engine/tests/segment/sections.rs:637:5:
+thread 'fst_values::a_large_dictionary_and_id_map_read_back_and_one_bad_value_is_found' (3708704) panicked at crates/persia-engine/tests/segment/fst_values.rs:924:46:
+thread 'sections::column_values_no_document_can_hold' (3708771) panicked at crates/persia-engine/tests/segment/sections.rs:637:5:
+thread 'sections::a_skip_entry_of_a_text_list_fails_only_the_reads_that_reach_it' (3708765) panicked at crates/persia-engine/tests/segment/sections.rs:4871:53:
+thread 'fst_values::dictionary_first_use_matches_the_stream_check' (3708708) panicked at crates/persia-engine/tests/segment/fst_values.rs:654:9:
+thread 'sections::a_skip_entry_fails_only_the_reads_that_reach_it' (3708764) panicked at crates/persia-engine/tests/segment/sections.rs:4871:53:
+thread 'sections::keyword_column_matches_postings' (3708775) panicked at crates/persia-engine/tests/segment/sections.rs:2734:5:
+thread 'sections::column_rules' (3708770) panicked at crates/persia-engine/tests/segment/sections.rs:637:5:
+thread 'sections::keyword_dictionary_matches_terms' (3708777) panicked at crates/persia-engine/tests/segment/sections.rs:637:5:
+thread 'sections::editor_round_trips' (3708773) panicked at crates/persia-engine/tests/segment/sections.rs:667:39:
+thread 'sections::keyword_starts_decreasing_in_a_later_for_block_only' (3708778) panicked at crates/persia-engine/tests/segment/sections.rs:637:5:
+thread 'sections::positions_run_truncated_in_a_middle_group' (3708783) panicked at crates/persia-engine/tests/segment/sections.rs:637:5:
+thread 'sections::positions_and_norms_rules' (3708782) panicked at crates/persia-engine/tests/segment/sections.rs:637:5:
+thread 'sections::postings_and_skip_rules' (3708784) panicked at crates/persia-engine/tests/segment/sections.rs:637:5:
+thread 'sections::sections_that_hold_nothing_are_corruption' (3708787) panicked at crates/persia-engine/tests/segment/sections.rs:2842:9:
+thread 'sections::record_array_rules' (3708786) panicked at crates/persia-engine/tests/segment/sections.rs:637:5:
+thread 'sections::skip_bounds_within_the_terms_are_still_their_blocks' (3708788) panicked at crates/persia-engine/tests/segment/sections.rs:637:5:
+thread 'sections::skip_entries_not_back_to_back_are_corruption' (3708789) panicked at crates/persia-engine/tests/segment/sections.rs:637:5:
+thread 'sections::the_block_path_skips_what_the_per_document_path_skips' (3708791) panicked at crates/persia-engine/tests/segment/sections.rs:4380:61:
+thread 'sections::the_block_path_skips_what_the_per_document_path_skips_above_the_pairs' (3708792) panicked at crates/persia-engine/tests/segment/sections.rs:4688:57:
+thread 'sections::term_info_rules' (3708790) panicked at crates/persia-engine/tests/segment/sections.rs:637:5:
+thread 'sections::undecodable_doc_store_rows' (3708794) panicked at crates/persia-engine/tests/segment/sections.rs:2028:5:
+thread 'sections::verify_accepts_written_segments' (3708797) panicked at crates/persia-engine/tests/segment/sections.rs:3354:17:
+thread 'sections::raw_section_rules' (3708785) panicked at crates/persia-engine/tests/segment/sections.rs:637:5:
+thread 'sections::verify_only_rules' (3708799) panicked at crates/persia-engine/tests/segment/sections.rs:637:5:
+thread 'sections::whole_segment_footer_rules' (3708801) panicked at crates/persia-engine/tests/segment/sections.rs:2676:9:
+thread 'sections::whole_list_rules' (3708800) panicked at crates/persia-engine/tests/segment/sections.rs:637:5:
+thread 'sections::whole_segment_id_rules' (3708802) panicked at crates/persia-engine/tests/segment/sections.rs:637:5:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:213:40:
+thread 'read::reader_matches_model' (3708737) panicked at crates/persia-engine/tests/segment/read.rs:253:1:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'segment_matches_model' (3708803) panicked at crates/persia-engine/tests/segment/main.rs:350:1:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1631:42:
+thread 'read::cache_capacity_holds_across_two_segments' (3708723) panicked at crates/persia-engine/tests/segment/read.rs:1661:1:
+thread 'sections::verify_accepts_random_segments_over_several_for_blocks' (3708796) panicked at crates/persia-engine/tests/segment/sections.rs:3360:1:
+thread 'scale::seventy_thousand_documents' (3708755) panicked at crates/persia-engine/tests/segment/main.rs:274:49:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1392:48:
+thread 'read::positions_with_skipped_documents_equal_a_full_read' (3708736) panicked at crates/persia-engine/tests/segment/read.rs:1424:1:
+test result: FAILED. 33 passed; 87 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.79s
+error: test failed, to rerun pass `-p persia-engine --test segment`
+error: 4 targets failed:

@@ -55,13 +55,13 @@ struct Sec {
 
 /// A segment split into its footer (without CRC) and its sections, in table order.
 #[derive(Debug, Clone)]
-struct Seg {
+pub(super) struct Seg {
     body: Vec<u8>,
     sections: Vec<Sec>,
 }
 
 impl Seg {
-    fn parse(bytes: &[u8]) -> Self {
+    pub(super) fn parse(bytes: &[u8]) -> Self {
         let n = bytes.len();
         assert_eq!(&bytes[n - 4..], b"PSEG");
         let footer_len = le_u32(bytes, n - 8) as usize;
@@ -91,7 +91,7 @@ impl Seg {
 
     /// Lays the sections out again (8-aligned, zero padding) and writes a footer with their new offsets and
     /// lengths, its CRC and the locator (SPEC §5.1).
-    fn to_bytes(&self) -> Vec<u8> {
+    pub(super) fn to_bytes(&self) -> Vec<u8> {
         let pad = |out: &mut Vec<u8>| out.resize(out.len().next_multiple_of(8), 0);
         let mut body = self.body.clone();
         let mut out = Vec::new();
@@ -157,7 +157,7 @@ impl Seg {
     }
 
     /// The payload of a raw section (its CRC checked).
-    fn raw(&self, kind: SectionKind, field: u32) -> Vec<u8> {
+    pub(super) fn raw(&self, kind: SectionKind, field: u32) -> Vec<u8> {
         let b = &self.section(kind, field).bytes;
         let (payload, crc) = b.split_at(b.len() - 4);
         assert_eq!(crc32c(payload), le_u32(crc, 0));
@@ -165,7 +165,7 @@ impl Seg {
     }
 
     /// Hands a raw section's payload to `f`, then recomputes its CRC (SPEC §5.3 "Framing").
-    fn edit_raw(&mut self, kind: SectionKind, field: u32, f: impl FnOnce(&mut Vec<u8>)) {
+    pub(super) fn edit_raw(&mut self, kind: SectionKind, field: u32, f: impl FnOnce(&mut Vec<u8>)) {
         let mut payload = self.raw(kind, field);
         let before = payload.clone();
         f(&mut payload);
@@ -419,14 +419,14 @@ fn edit_records(seg: &mut Seg, kind: SectionKind, f: impl FnOnce(&mut Vec<Vec<u8
 }
 
 /// An FST map of `entries` (sorted by key).
-fn fst_bytes(entries: &BTreeMap<Vec<u8>, u64>) -> Vec<u8> {
+pub(super) fn fst_bytes(entries: &BTreeMap<Vec<u8>, u64>) -> Vec<u8> {
     fst::Map::from_iter(entries.iter().map(|(k, &v)| (k.clone(), v)))
         .unwrap()
         .into_fst()
         .into_inner()
 }
 
-fn fst_entries(bytes: Vec<u8>) -> BTreeMap<Vec<u8>, u64> {
+pub(super) fn fst_entries(bytes: Vec<u8>) -> BTreeMap<Vec<u8>, u64> {
     let map = fst::Map::new(bytes).unwrap();
     let mut s = fst::IntoStreamer::into_stream(&map);
     let mut out = BTreeMap::new();

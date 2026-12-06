@@ -1,0 +1,32 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.06s
+     Running tests/pruning.rs (target/debug/deps/pruning-e0d757de32b0e000)
+
+running 1 test
+test term_block_bounds_are_tight_under_any_statistics ... FAILED
+
+failures:
+
+---- term_block_bounds_are_tight_under_any_statistics stdout ----
+proptest: FileFailurePersistence::SourceParallel set, but failed to find lib.rs or main.rs
+proptest: Aborting shrinking after the PROPTEST_MAX_SHRINK_ITERS environment variable or ProptestConfig.max_shrink_iters iterations (set 64 to a large(r) value to shrink more; current configuration: 64 iterations)
+
+thread 'term_block_bounds_are_tight_under_any_statistics' (3639120) panicked at crates/persia-engine/tests/pruning.rs:731:9:
+term_block_bounds_are_tight_under_any_statistics failed with PROPTEST_RNG_SEED=354505286: Test failed: 213 tight of 324 blocks at crates/persia-engine/tests/pruning.rs:727.
+minimal failing input: (
+    0,
+    1187,
+    179,
+)
+	successes: 0
+	local rejects: 0
+	global rejects: 0
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    term_block_bounds_are_tight_under_any_statistics
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 12 filtered out; finished in 29.42s
+
+error: test failed, to rerun pass `-p persia-engine --test pruning`

@@ -1,0 +1,10 @@
+and                base-r1     143.1 head-r1     164.6 head-r2     146.5 base-r2     152.0
+explain            base-r1     130.4 head-r1     137.3 head-r2     135.6 base-r2     134.4
+explain_filtered   base-r1     173.2 head-r1     176.1 head-r2     174.4 base-r2     175.3
+facets             base-r1     185.6 head-r1     193.8 head-r2     172.5 base-r2     201.6
+filtered           base-r1     165.1 head-r1     166.8 head-r2     160.6 base-r2     156.6
+or                 base-r1     390.0 head-r1     374.1 head-r2     410.9 base-r2     318.1
+phrase             base-r1     212.1 head-r1     202.6 head-r2     226.3 base-r2     218.2
+sorted             base-r1     148.9 head-r1     170.0 head-r2     162.8 base-r2     158.8
+term               base-r1      47.9 head-r1      47.2 head-r2      49.8 base-r2      47.8
+open_13_segments   base-r1   29776.9 head-r1   29662.8 head-r2   20546.7 base-r2   39929.4

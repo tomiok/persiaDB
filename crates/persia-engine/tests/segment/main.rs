@@ -29,6 +29,7 @@ mod corrupt;
 mod decode;
 mod edges;
 mod fst_damage;
+mod fst_values;
 mod golden;
 mod model;
 mod read;
