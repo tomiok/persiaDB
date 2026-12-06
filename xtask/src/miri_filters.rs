@@ -10,7 +10,12 @@
 //! - a line selects no test at all,
 //! - a filter selects no test (a renamed module would drop it from Miri without an error), or
 //! - a `--skip` does not match exactly one of the tests the line selects: none means it is stale, more than one means
-//!   it also skips a test it does not name, maybe one added later that Miri should run.
+//!   it also skips a test it does not name, maybe one added later that Miri should run;
+//! - a test the line runs (selected, not skipped) needs the file system, which Miri's isolation rejects
+//!   (ROADMAP 0.6.13): a `proptest!` test or a `TestRunner` with proptest's default failure persistence (it calls
+//!   `getcwd` before the first case and aborts the whole test binary under Miri), or a direct use of `std::fs`, `File`
+//!   or `tempfile`. Found by reading the sources of the line's `--lib` and `--test` targets ([`fs_tests`]), matched to
+//!   test names by module path and function name; a test that reaches the file system through a helper is not found.
 
 use std::path::Path;
 use std::process::Command;
@@ -39,6 +44,13 @@ pub fn run(root: &Path) -> Result<bool> {
     for run in &runs {
         let tests = list_tests(root, &run.targets)?;
         let mut problems = check(run, &tests);
+        let mut needs_fs = Vec::new();
+        for (dir, file) in target_sources(root, &run.targets)? {
+            let text = std::fs::read_to_string(&file)
+                .with_context(|| format!("reading {}", file.display()))?;
+            needs_fs.extend(fs_tests(&text, &module_of(&dir, &file)));
+        }
+        problems.extend(fs_problems(run, &tests, &needs_fs));
         if !run.filters.is_empty() || !run.skips.is_empty() {
             for package in packages(&run.targets) {
                 if let Some(file) = miri_cfg_in(&root.join("crates").join(package))? {
@@ -252,6 +264,295 @@ pub fn check(run: &MiriRun, tests: &[String]) -> Vec<String> {
                     .collect::<Vec<_>>()
                     .join(", ")
             )),
+        }
+    }
+    problems
+}
+
+/// A test function whose code needs the file system, which Miri's isolation rejects: a `proptest!` test or a
+/// `TestRunner` with proptest's default failure persistence (it calls `getcwd` before the first case), or a direct use
+/// of `std::fs`, `File` or `tempfile`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct FsTest {
+    /// The module path of the file it is in (`segment::read::fst_check`; empty for a crate or test root).
+    pub module: String,
+    /// The function's name.
+    pub name: String,
+    /// Why it needs the file system.
+    pub reason: &'static str,
+}
+
+/// The functions of Rust source `text` (in module `module`) that need the file system (see [`FsTest`]). Found in the
+/// code alone (comments and literals stripped). A `proptest!` block or a function that sets `failure_persistence:
+/// None` is fine. Known limit: a test that reaches the file system through a helper it calls is not found.
+pub fn fs_tests(text: &str, module: &str) -> Vec<FsTest> {
+    let code: Vec<char> = code_only(text).chars().collect();
+    let mut found = Vec::new();
+    let mut push = |name: String, reason| {
+        if !found.iter().any(|f: &FsTest| f.name == name) {
+            found.push(FsTest {
+                module: module.to_owned(),
+                name,
+                reason,
+            });
+        }
+    };
+    // `proptest!` blocks: every function declared in one.
+    for start in macro_calls(&code, "proptest!") {
+        let Some((open, close)) = delimited(&code, start) else {
+            continue;
+        };
+        let inside = code.get(open..close).unwrap_or_default();
+        let block: String = inside.iter().collect();
+        if squeezed(&block).contains("failure_persistence:None") {
+            continue;
+        }
+        for (name, _) in fns(inside) {
+            push(
+                name,
+                "is a `proptest!` test, whose failure persistence calls `getcwd`",
+            );
+        }
+    }
+    // Functions whose own body builds a `TestRunner` or touches the file system.
+    for (name, at) in fns(&code) {
+        let Some((open, close)) = body(&code, at) else {
+            continue;
+        };
+        let body = squeezed(
+            &code
+                .get(open..close)
+                .unwrap_or_default()
+                .iter()
+                .collect::<String>(),
+        );
+        let runner = [
+            "TestRunner::new(",
+            "TestRunner::default(",
+            "TestRunner::new_with_rng(",
+        ]
+        .iter()
+        .any(|p| body.contains(p));
+        if runner && !body.contains("failure_persistence:None") {
+            push(
+                name,
+                "builds a proptest `TestRunner`, whose failure persistence calls `getcwd`",
+            );
+        } else if [
+            "std::fs::",
+            "tempfile::",
+            "File::open(",
+            "File::create(",
+            "fs::read",
+            "fs::write",
+        ]
+        .iter()
+        .any(|p| body.contains(p))
+        {
+            push(name, "uses the file system");
+        }
+    }
+    found
+}
+
+/// `text` without whitespace, so patterns match however the code is formatted.
+fn squeezed(text: &str) -> String {
+    text.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+fn is_ident(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// Where each call of macro `name` (`proptest!`, also as `proptest::proptest!`) ends: just after its `!`.
+fn macro_calls(code: &[char], name: &str) -> Vec<usize> {
+    let pat: Vec<char> = name.chars().collect();
+    (0..code.len())
+        .filter(|&i| {
+            code.get(i..i + pat.len()) == Some(&pat[..])
+                && !i
+                    .checked_sub(1)
+                    .and_then(|j| code.get(j))
+                    .is_some_and(|&c| is_ident(c))
+        })
+        .map(|i| i + pat.len())
+        .collect()
+}
+
+/// The first `{…}`, `(…)` or `[…]` group at or after `from`: the positions just inside it, or `None` if it is not
+/// closed. Literals and comments are already gone, so brackets are code.
+fn delimited(code: &[char], from: usize) -> Option<(usize, usize)> {
+    let open = (from..code.len()).find(|&i| matches!(code.get(i), Some('{' | '(' | '[')))?;
+    let mut depth = 0usize;
+    for (i, &c) in code.iter().enumerate().skip(open) {
+        match c {
+            '{' | '(' | '[' => depth += 1,
+            '}' | ')' | ']' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((open + 1, i));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The body of the function whose `fn` keyword is at `at`: inside the first `{…}` after its signature, or `None` for a
+/// declaration without one (`fn f();` in a trait).
+fn body(code: &[char], at: usize) -> Option<(usize, usize)> {
+    let brace = (at..code.len()).find(|&i| matches!(code.get(i), Some('{' | ';')))?;
+    if code.get(brace) == Some(&';') {
+        return None;
+    }
+    delimited(code, brace)
+}
+
+/// Each `fn <name>` in `code`, with where its `fn` keyword is.
+fn fns(code: &[char]) -> Vec<(String, usize)> {
+    let mut out = Vec::new();
+    for i in 0..code.len() {
+        let boundary = |j: Option<usize>| j.and_then(|j| code.get(j)).is_none_or(|&c| !is_ident(c));
+        let keyword = code.get(i..i + 2) == Some(&['f', 'n'][..])
+            && boundary(i.checked_sub(1))
+            && code.get(i + 2).is_some_and(|c| c.is_whitespace());
+        if keyword {
+            let name: String = code
+                .get(i + 2..)
+                .unwrap_or_default()
+                .iter()
+                .skip_while(|c| c.is_whitespace())
+                .take_while(|&&c| is_ident(c))
+                .collect();
+            if !name.is_empty() {
+                out.push((name, i));
+            }
+        }
+    }
+    out
+}
+
+/// The module path of `file` under `root` (a crate's `src/` or a test target's directory): `a/b.rs` and `a/b/mod.rs`
+/// are `a::b`; `lib.rs`, `main.rs` and a test target's own file are the root (empty).
+fn module_of(root: &Path, file: &Path) -> String {
+    let rel = file.strip_prefix(root).unwrap_or(file).with_extension("");
+    let mut parts: Vec<String> = rel
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    if parts
+        .last()
+        .is_some_and(|p| p == "mod" || p == "lib" || p == "main")
+    {
+        parts.pop();
+    }
+    parts.join("::")
+}
+
+/// The source files of a line's targets, each with its root: `--lib` is the crate's `src/`, `--test <t>` is
+/// `tests/<t>.rs` and `tests/<t>/`, no target selector is all of them; `--doc` alone has none (doctests are not
+/// matched here).
+fn target_sources(
+    root: &Path,
+    targets: &[String],
+) -> Result<Vec<(std::path::PathBuf, std::path::PathBuf)>> {
+    let mut out = Vec::new();
+    let lib = targets.iter().any(|t| t == "--lib");
+    let tests: Vec<&str> = targets
+        .windows(2)
+        .filter_map(|w| match w {
+            [flag, name] if flag == "--test" => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    let any = !lib && tests.is_empty() && !targets.iter().any(|t| t == "--doc");
+    for package in packages(targets) {
+        let crate_dir = root.join("crates").join(package);
+        if lib || any {
+            let src = crate_dir.join("src");
+            for f in rs_files(&src)? {
+                out.push((src.clone(), f));
+            }
+        }
+        let test_dir = crate_dir.join("tests");
+        let names: Vec<String> = if any {
+            rs_files_shallow(&test_dir)?
+        } else {
+            tests.iter().map(|t| (*t).to_owned()).collect()
+        };
+        for t in names {
+            let file = test_dir.join(format!("{t}.rs"));
+            if file.is_file() {
+                // Its own root: the target's root module, an empty path.
+                out.push((file.clone(), file.clone()));
+            }
+            let dir = test_dir.join(&t);
+            if dir.is_dir() {
+                for f in rs_files(&dir)? {
+                    out.push((dir.clone(), f));
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Every `.rs` file under `dir` (none if it does not exist), sorted.
+fn rs_files(dir: &Path) -> Result<Vec<std::path::PathBuf>> {
+    let mut out = Vec::new();
+    if !dir.is_dir() {
+        return Ok(out);
+    }
+    let mut entries: Vec<_> = std::fs::read_dir(dir)
+        .with_context(|| format!("reading {}", dir.display()))?
+        .collect::<Result<_, _>>()?;
+    entries.sort_by_key(std::fs::DirEntry::path);
+    for entry in entries {
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            out.extend(rs_files(&path)?);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            out.push(path);
+        }
+    }
+    Ok(out)
+}
+
+/// The test target names of `dir` (`tests/<name>.rs` and `tests/<name>/main.rs`).
+fn rs_files_shallow(dir: &Path) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    if !dir.is_dir() {
+        return Ok(out);
+    }
+    for entry in std::fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
+        let path = entry?.path();
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+        if path.extension().is_some_and(|e| e == "rs") || path.join("main.rs").is_file() {
+            out.extend(stem);
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// The tests `run` would execute (selected, not skipped) that are in `fs_tests`: by name, under the function's
+/// module.
+pub fn fs_problems(run: &MiriRun, tests: &[String], fs_tests: &[FsTest]) -> Vec<String> {
+    let mut problems = Vec::new();
+    for t in selected(run, tests) {
+        if run.skips.iter().any(|s| t.contains(s.as_str())) {
+            continue;
+        }
+        let hit = fs_tests.iter().find(|f| {
+            let in_module = f.module.is_empty() || t.starts_with(&format!("{}::", f.module));
+            in_module && (t.as_str() == f.name || t.ends_with(&format!("::{}", f.name)))
+        });
+        if let Some(f) = hit {
+            problems.push(format!(
+                "`{t}` {} and Miri's isolation has no file system: `--skip {}` it",
+                f.reason, f.name
+            ));
         }
     }
     problems
@@ -495,6 +796,122 @@ after:
     }
 
     /// The recipe as committed: if a line stopped parsing, its filters would go unchecked.
+    /// ROADMAP 0.6.13: the functions that need the file system, found in source.
+    #[test]
+    fn finds_tests_that_need_the_file_system() {
+        let source = r#"
+            mod tests {
+                proptest::proptest! {
+                    #![proptest_config(proptest::test_runner::Config { cases: 8, ..Default::default() })]
+                    #[test]
+                    fn a_prop(x in 0u8..4) { assert!(x < 4); }
+                    /// Also one.
+                    #[test]
+                    fn b_prop(y in 0u8..4) { let _ = y; }
+                }
+                proptest! {
+                    #![proptest_config(Config { failure_persistence: None, ..Config::default() })]
+                    #[test]
+                    fn quiet_prop(x in 0u8..4) { let _ = x; }
+                }
+                #[test]
+                fn runner() { let mut r = TestRunner::new(Config::default()); r.run(&any::<u8>(), |_| Ok(())).unwrap(); }
+                #[test]
+                fn quiet_runner() {
+                    let mut r = TestRunner::new(Config { failure_persistence: None, ..Config::default() });
+                    let _ = r;
+                }
+                #[test]
+                fn reads_a_fixture() { let b = std::fs::read("x").unwrap(); let _ = b; }
+                #[test]
+                fn in_a_temp_dir() { let d = tempfile::tempdir().unwrap(); let _ = d; }
+                #[test]
+                fn pure() { assert_eq!(1 + 1, 2); }
+                // proptest! { fn commented_out() {} } and "std::fs::read" in a string are not code.
+                #[test]
+                fn mentions_in_literals() { let s = "std::fs::read proptest! TestRunner::new("; let _ = s; }
+            }
+        "#;
+        let found: Vec<(String, &str)> = fs_tests(source, "a::b")
+            .into_iter()
+            .map(|f| {
+                assert_eq!(f.module, "a::b");
+                let kind = if f.reason.contains("proptest!") {
+                    "prop"
+                } else if f.reason.contains("TestRunner") {
+                    "runner"
+                } else {
+                    "fs"
+                };
+                (f.name, kind)
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("a_prop".to_owned(), "prop"),
+                ("b_prop".to_owned(), "prop"),
+                ("runner".to_owned(), "runner"),
+                ("reads_a_fixture".to_owned(), "fs"),
+                ("in_a_temp_dir".to_owned(), "fs"),
+            ]
+        );
+    }
+
+    #[test]
+    fn module_paths_follow_the_files() {
+        let src = Path::new("/c/src");
+        assert_eq!(module_of(src, Path::new("/c/src/lib.rs")), "");
+        assert_eq!(
+            module_of(src, Path::new("/c/src/segment/read/fst_check.rs")),
+            "segment::read::fst_check"
+        );
+        assert_eq!(module_of(src, Path::new("/c/src/db/mod.rs")), "db");
+        let t = Path::new("/c/tests/wal.rs");
+        assert_eq!(module_of(t, t), "");
+        assert_eq!(
+            module_of(
+                Path::new("/c/tests/segment"),
+                Path::new("/c/tests/segment/ranged.rs")
+            ),
+            "ranged"
+        );
+    }
+
+    #[test]
+    fn a_test_that_needs_the_file_system_must_be_skipped() {
+        let tests = names(&[
+            "a::b::tests::a_prop",
+            "a::b::tests::pure",
+            "a::c::tests::a_prop",
+            "x::y",
+        ]);
+        let fs = vec![FsTest {
+            module: "a::b".into(),
+            name: "a_prop".into(),
+            reason: "is a `proptest!` test, whose failure persistence calls `getcwd`",
+        }];
+        // Selected and not skipped: reported, by its full name, with the skip to add.
+        let problems = fs_problems(&run(&["a::b"], &[]), &tests, &fs);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(
+            problems[0].contains("`a::b::tests::a_prop`") && problems[0].contains("--skip a_prop")
+        );
+        // Skipped, or not selected: nothing. A same-named test in another module is not that function.
+        assert_eq!(
+            fs_problems(&run(&["a::b"], &["a_prop"]), &tests, &fs),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            fs_problems(&run(&["x::"], &[]), &tests, &fs),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            fs_problems(&run(&["a::c"], &[]), &tests, &fs),
+            Vec::<String>::new()
+        );
+    }
+
     #[test]
     fn the_repository_recipe_parses() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
