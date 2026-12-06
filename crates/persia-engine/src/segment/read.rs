@@ -918,7 +918,8 @@ impl Segment {
         let map =
             fst::Map::new(self.bytes(&section)?).map_err(|_| fst_error(SegmentCorruption::Fst))?;
         if kind == SectionKind::IdMap {
-            check_id_values(&map, doc_count, shape.keys).map_err(fst_error)?;
+            check_id_values(&map, doc_count, shape.keys, self.source.as_slice().len())
+                .map_err(fst_error)?;
             if shape.keys != u64::from(doc_count) {
                 return Err(fst_error(SegmentCorruption::Fst));
             }
@@ -985,15 +986,17 @@ const BAD_VALUE: SegmentCorruption = SegmentCorruption::Invalid {
     what: "an FST value other than the term's rank or a distinct docid",
 };
 
-/// Walks an `IdMap` of `keys` keys once (SPEC §5.3, §5.3.6): it maps each id to a distinct docid below `doc_count`.
+/// Walks an `IdMap` of `keys` keys, in a segment of `segment_len` bytes, once (SPEC §5.3, §5.3.6): it maps each id to
+/// a distinct docid below `doc_count`.
 /// `fst_check` has validated its structure (every node holds a key, ROADMAP 15.2.48), so the walk cannot panic and
 /// ends, after at most `doc_count + 1` keys: its values are distinct and below `doc_count`.
 fn check_id_values(
     map: &fst::Map<ByteSource>,
     doc_count: u32,
     keys: u64,
+    segment_len: usize,
 ) -> Result<(), SegmentCorruption> {
-    let mut seen = Docids::new(doc_count, keys);
+    let mut seen = Docids::new(doc_count, keys, segment_len);
     let mut stream = map.stream();
     while let Some((_, value)) = fst::Streamer::next(&mut stream) {
         if !u32::try_from(value).is_ok_and(|d| d < doc_count && seen.insert(d)) {
@@ -1007,20 +1010,24 @@ fn check_id_values(
 enum Docids {
     /// A bit per docid below `doc_count`: a set and a test per key, cheaper than a `RoaringBitmap` (ROADMAP 15.2.44).
     Plain(Vec<u64>),
-    /// For a map holding fewer keys than `doc_count`, which is damaged (its check fails either way): the walk then
-    /// meets fewer docids than a plain bitmap would hold, and a damaged footer's `doc_count` could ask for 512 MiB.
+    /// Otherwise: a damaged footer's `doc_count` could ask a plain bitmap for 512 MiB, and a small graph can hold more
+    /// keys than that while the walk stops at its second (a repeated docid).
     Roaring(RoaringBitmap),
 }
 
 impl Docids {
-    /// The set for a walk over `keys` keys whose docids are below `doc_count`: plain when the walk meets at least
-    /// `doc_count` keys (unless it fails first), so its memory, `doc_count / 8` bytes, follows the walk's work.
+    /// The set for a walk over `keys` keys whose docids are below `doc_count`, in a segment of `segment_len` bytes:
+    /// plain when the map holds at least `doc_count` keys (else it is damaged, and its check fails either way) and
+    /// the bitmap, `doc_count / 8` bytes, is no larger than the segment, whose bytes the process already holds.
     // `vec![0; words]` would abort the process when the allocation fails; a reservation that fails falls back instead.
     #[allow(clippy::slow_vector_initialization)]
-    fn new(doc_count: u32, keys: u64) -> Self {
+    fn new(doc_count: u32, keys: u64, segment_len: usize) -> Self {
         let words = usize_from_u32(doc_count.div_ceil(64));
+        let fits = words
+            .checked_mul(8)
+            .is_some_and(|bytes| bytes <= segment_len);
         let mut plain = Vec::new();
-        if u64::from(doc_count) <= keys && plain.try_reserve_exact(words).is_ok() {
+        if u64::from(doc_count) <= keys && fits && plain.try_reserve_exact(words).is_ok() {
             plain.resize(words, 0_u64);
             Self::Plain(plain)
         } else {
@@ -1041,6 +1048,37 @@ impl Docids {
                 new
             }
             Self::Roaring(set) => set.insert(docid),
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod docids_tests {
+    use super::Docids;
+
+    /// ROADMAP 15.2.44: a plain bitmap only when the map holds at least `doc_count` keys and the bitmap is no larger
+    /// than the segment; a footer claiming `u32::MAX` documents over a map of astronomically many keys (a small graph
+    /// can hold them) in a 4 KiB segment gets the `RoaringBitmap`, which allocates as docids arrive.
+    #[test]
+    fn a_plain_bitmap_only_when_the_map_and_the_segment_can_back_it() {
+        let plain = |d: &Docids| matches!(d, Docids::Plain(_));
+        assert!(plain(&Docids::new(1000, 1000, 1 << 20)));
+        assert!(plain(&Docids::new(1000, 5000, 128)));
+        assert!(!plain(&Docids::new(1000, 999, 1 << 20)), "fewer keys");
+        assert!(
+            !plain(&Docids::new(1000, 1000, 127)),
+            "a bitmap larger than the segment"
+        );
+        assert!(
+            !plain(&Docids::new(u32::MAX, u64::MAX, 4096)),
+            "a damaged footer's doc_count"
+        );
+        assert!(plain(&Docids::new(0, 0, 0)));
+        for mut set in [Docids::new(130, 130, 1 << 20), Docids::new(130, 0, 0)] {
+            assert!(set.insert(0) && set.insert(64) && set.insert(129));
+            assert!(!set.insert(64) && !set.insert(0) && !set.insert(129));
+            assert!(set.insert(63));
         }
     }
 }

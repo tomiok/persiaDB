@@ -1,0 +1,3 @@
+test local::fs::tests::appending_reads_what_a_positioned_read_reads ... FAILED
+thread 'local::fs::tests::appending_reads_what_a_positioned_read_reads' (3768152) panicked at crates/persia-storage/src/local/fs.rs:205:13:
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 79 filtered out; finished in 0.02s

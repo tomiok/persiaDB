@@ -699,14 +699,17 @@ const TIGHT_MIN_DOCS: usize = 600;
 /// ([`TIGHT_MIN_DOCS`]), drawn from a fixed seed ([`TIGHT_SEED`]).
 #[test]
 fn term_block_bounds_are_tight_under_any_statistics() {
-    let seed = std::env::var("PROPTEST_RNG_SEED")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(TIGHT_SEED);
-    let cases = std::env::var("PROPTEST_CASES")
-        .ok()
-        .and_then(|c| c.parse().ok())
-        .unwrap_or(if cfg!(feature = "slow") { 256 } else { 16 });
+    // Set but unreadable is an error, not the default: a mistyped seed must not quietly rerun other cases.
+    let env = |name: &str| {
+        std::env::var(name).ok().map(|v| {
+            v.parse::<u64>()
+                .unwrap_or_else(|_| panic!("{name}={v} is not a number"))
+        })
+    };
+    let seed = env("PROPTEST_RNG_SEED").unwrap_or(TIGHT_SEED);
+    let cases = env("PROPTEST_CASES").map_or(if cfg!(feature = "slow") { 256 } else { 16 }, |c| {
+        u32::try_from(c).unwrap_or_else(|_| panic!("PROPTEST_CASES={c} is too large"))
+    });
     let name = "term_block_bounds_are_tight_under_any_statistics";
     let config = ProptestConfig {
         cases,

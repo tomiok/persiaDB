@@ -130,8 +130,8 @@ impl ContainerFile for File {
         fs::read_exact_at(self, buf, offset)
     }
 
-    /// Unix: without zero-filling first ([`fs::append_exact_at`]). Windows keeps the zero-filling default: its
-    /// positioned reads move the cursor too, so a seek there would race them.
+    /// Unix: `pread` straight into the spare capacity, without zero-filling it first ([`fs::append_exact_at`]). Other
+    /// platforms keep the zero-filling default.
     #[cfg(unix)]
     fn append_exact_at(&self, buf: &mut Vec<u8>, len: usize, offset: u64) -> io::Result<()> {
         fs::append_exact_at(self, buf, len, offset)

@@ -69,18 +69,12 @@ pub(crate) fn read_exact_at(file: &File, mut buf: &mut [u8], mut offset: u64) ->
     Ok(())
 }
 
-/// Appends the `len` bytes of `file` at `offset` to `buf`, without zero-filling them first: a seek, then `read_to_end`
-/// over a [`Read::take`], which `File` fills straight into `buf`'s spare capacity (it reads into uninitialized memory
-/// itself). A whole segment frame is tens of MB, and zero-filling its buffer first cost a cold open of the 200k index
-/// 19 ms (ROADMAP 15.2.45); `pread` needs an initialized buffer, and stable Rust has no positional read into spare
-/// capacity.
-///
-/// It moves the descriptor's cursor, which nothing else here uses on Unix: every other read and write passes its own
-/// offset. A handle and its `try_clone`s share one cursor, so a process-wide lock serializes the seek and the reads
-/// after it. These reads are few (whole frames: a database's open, a read-only refresh).
+/// Appends the `len` bytes of `file` at `offset` to `buf` without zero-filling them first (`pread` into its spare
+/// capacity, [`crate::sys::pread_append`]; ROADMAP 15.2.45), and like [`read_exact_at`] without moving a shared
+/// cursor.
 ///
 /// # Errors
-/// [`io::ErrorKind::UnexpectedEof`] if the file ends first (`buf` keeps its length then), or the OS error.
+/// [`io::ErrorKind::UnexpectedEof`] if the file ends first, or the OS error; `buf` keeps its length then.
 #[cfg(unix)]
 pub(crate) fn append_exact_at(
     file: &File,
@@ -88,22 +82,7 @@ pub(crate) fn append_exact_at(
     len: usize,
     offset: u64,
 ) -> io::Result<()> {
-    use std::io::{Read, Seek, SeekFrom};
-    use std::sync::{Mutex, PoisonError};
-    static CURSOR: Mutex<()> = Mutex::new(());
-    let _cursor = CURSOR.lock().unwrap_or_else(PoisonError::into_inner);
-    let start = buf.len();
-    let limit = u64::try_from(len).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
-    let mut f = file;
-    f.seek(SeekFrom::Start(offset))?;
-    let read = f.take(limit).read_to_end(buf);
-    if read.is_err() || buf.len().checked_sub(start) != Some(len) {
-        buf.truncate(start);
-        return Err(read
-            .err()
-            .unwrap_or_else(|| io::ErrorKind::UnexpectedEof.into()));
-    }
-    Ok(())
+    crate::sys::pread_append(file, buf, len, offset)
 }
 
 /// Writes all of `buf` to `file` at `offset` (`pwrite`), without moving a shared cursor.
@@ -227,8 +206,26 @@ mod tests {
         }
     }
 
-    /// ROADMAP 15.2.45: threads reading through one handle and through its clones (which share its cursor), each
-    /// get the range they asked for: the seek and the reads after it never interleave with another thread's.
+    /// ROADMAP 15.2.45: `append_exact_at` leaves the cursor of the file, and of a clone sharing it, where it was: a
+    /// caller's own clone of a container's file, or a forked process holding it, never sees it move.
+    #[cfg(unix)]
+    #[test]
+    fn appending_moves_no_cursor() {
+        use std::io::{Seek, SeekFrom};
+        let (_dir, file, bytes) = pattern_file(1 << 16);
+        let mut clone = file.try_clone().unwrap();
+        clone.seek(SeekFrom::Start(123)).unwrap();
+        let mut buf = Vec::new();
+        append_exact_at(&file, &mut buf, 4096, 40_000).unwrap();
+        append_exact_at(&clone, &mut buf, 10, 7).unwrap();
+        assert_eq!(&buf[..4096], &bytes[40_000..44_096]);
+        assert_eq!(&buf[4096..], &bytes[7..17]);
+        assert_eq!(clone.stream_position().unwrap(), 123);
+        assert_eq!((&file).stream_position().unwrap(), 123);
+    }
+
+    /// ROADMAP 15.2.45: threads reading through one handle and through its clones each get the range they asked for
+    /// (`pread` passes its own offset: no cursor, no lock).
     #[cfg(unix)]
     #[test]
     fn concurrent_appends_each_read_their_own_range() {

@@ -1,0 +1,4 @@
+m1-no-truncate exit 101 (124 = timed out at 120 s), failed: 1
+m2-no-eof-check exit 124 (124 = timed out at 120 s), failed: 0
+m3-eof-as-invalid exit 101 (124 = timed out at 120 s), failed: 1
+restored

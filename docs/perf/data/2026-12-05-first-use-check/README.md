@@ -58,6 +58,10 @@ Internal, single desktop (the 15.2.8 machine: AMD Ryzen 5 3600, Linux 7.0.0-31-g
   iterations rotating three binaries, each a cold read-write and a cold read-only open after an eviction
   (`posix_fadvise` DONTNEED, no sudo, #165's `pcache`) that `mincore` verified (`resident_before` 0, else the script
   stops), then 5 warm opens each. `head` reads `read_at` as before; `calloc` takes its buffer from `vec![0; len]`
-  (`scripts/edit-calloc.pl`); `readbuf` seeks and `read_to_end`s a `Take` (`scripts/edit-readbuf-*.pl`), the shape
-  15.2.45 committed. `cold/t45-table.txt`: medians by `scripts/table45.jq`.
-- `mut45/`: the mutation check (`scripts/mut45.sh`).
+  (`scripts/edit-calloc.pl`); `readbuf` seeks and `read_to_end`s a `Take` (`scripts/edit-readbuf-*.pl`): the read
+  path of `ef52e898` without its lock. The range review replaced that path by a `pread` into the spare capacity
+  (`sys::pread_append`), measured in `cold/t45b.jsonl`. `cold/t45-table.txt`: medians by `scripts/table45.jq`.
+- `mut45/`: the mutation check of `ef52e898`'s seek (`scripts/mut45.sh`); `mut45b/`: of the review fix-up's `pread`
+  (`scripts/mut45b.sh`: no truncation on error, no end-of-file check (it loops until the 120 s timeout), end of file
+  reported as `InvalidInput`; mutants that would make `set_len` cover unwritten bytes are undefined behaviour, not
+  run).

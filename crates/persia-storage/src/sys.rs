@@ -23,6 +23,74 @@ pub(crate) fn file_id(file: &File) -> io::Result<(u64, [u8; 16])> {
     imp::file_id(file)
 }
 
+/// Appends the `len` bytes of `file` at `offset` to `buf` with `pread`, straight into its spare capacity (ROADMAP
+/// 15.2.45, ADR-0021 amended). A whole segment frame is tens of MB, and zero-filling its buffer before reading into it
+/// cost a cold open of the 200k index 19 ms. The standard library has no positional read into uninitialized memory
+/// (`FileExt::read_buf_at` is unstable), and a seek followed by a read would move the descriptor's cursor, which a
+/// caller's clone of the file or a forked process may share.
+///
+/// # Errors
+/// [`io::ErrorKind::UnexpectedEof`] if the file ends first, [`io::ErrorKind::OutOfMemory`] if `buf` cannot grow by
+/// `len`, or the OS error; `buf` keeps its length then.
+#[cfg(unix)]
+pub(crate) fn pread_append(
+    file: &File,
+    buf: &mut Vec<u8>,
+    len: usize,
+    offset: u64,
+) -> io::Result<()> {
+    let start = buf.len();
+    let read = pread_into_spare(file, buf, len, offset);
+    if read.is_err() {
+        buf.truncate(start);
+    }
+    read
+}
+
+#[cfg(unix)]
+fn pread_into_spare(file: &File, buf: &mut Vec<u8>, len: usize, offset: u64) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    // Linux reads at most this much per call; asking for more is fine, but the count must fit an `isize`.
+    const MAX_READ: usize = 0x7fff_f000;
+    let invalid = || io::Error::from(io::ErrorKind::InvalidInput);
+    buf.try_reserve_exact(len)
+        .map_err(|_| io::Error::from(io::ErrorKind::OutOfMemory))?;
+    let mut done = 0_usize;
+    while done < len {
+        let at = u64::try_from(done)
+            .ok()
+            .and_then(|d| offset.checked_add(d))
+            .and_then(|at| libc::off_t::try_from(at).ok())
+            .ok_or_else(invalid)?;
+        let spare = buf.spare_capacity_mut();
+        let want = len.saturating_sub(done).min(spare.len()).min(MAX_READ);
+        // SAFETY: `spare` is `buf`'s spare capacity, valid for writes of `spare.len()` bytes for as long as `buf` is
+        // borrowed here, and `want <= spare.len()`: `pread` writes at most `want` bytes there and returns how many,
+        // or -1. Uninitialized bytes are fine to write into, and nothing reads them.
+        let n = unsafe { libc::pread(file.as_raw_fd(), spare.as_mut_ptr().cast(), want, at) };
+        if n < 0 {
+            let err = io::Error::last_os_error();
+            if err.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(err);
+        }
+        let n = usize::try_from(n)
+            .ok()
+            .filter(|&n| n <= want)
+            .ok_or_else(invalid)?;
+        if n == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        let new_len = buf.len().checked_add(n).ok_or_else(invalid)?;
+        // SAFETY: `pread` initialized the first `n` bytes of the spare capacity (`n <= want <= spare.len()`), so the
+        // bytes up to `new_len` are initialized and within the capacity.
+        unsafe { buf.set_len(new_len) };
+        done = done.checked_add(n).ok_or_else(invalid)?;
+    }
+    Ok(())
+}
+
 /// Removes the `\\?\` prefix of a path when a drive letter follows (`\\?\C:\x` → `C:\x`), as `GetDriveTypeW` wants a
 /// plain root; any other form (`\\?\UNC\…`, a volume GUID path) is left as is.
 #[cfg(any(windows, test))]
