@@ -269,7 +269,10 @@ SPEC requires the whole-frame check at open: §8.7.1 ("each frame location names
 exactly that length"), §4.4's validation (the CRC is part of valid; "nothing else in the header is trusted until the
 whole frame passes"), §4.7 ("the frame is validated on every read"), §10.1 ("Every read checks that the frame is of
 the kind and length the location gives"), ADR-0017 decision 4 and ADR-0029 decisions 7 and 8. The questions, the
-options and a recommendation go to the user with this finding; nothing past it is written until they are answered.
+options and a recommendation went to the user with this finding. **The user decided (2026-12-06)**, each time the
+recommended option: the frame CRC of a committed Segment frame moves to verification only; at the open, §8.7.1 becomes
+the frame header against the manifest entry (magic, kind, `flags` 0, `payload_len` equal to the entry's `size`) and
+the inner checks of §5; crash recovery (§4.5.1, §8.6) is unchanged. SPEC amendment and ADR-0073.
 
 ## 8. What phase 1 asked
 

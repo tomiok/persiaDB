@@ -84,3 +84,11 @@ reads I/O through the `Storage` trait, while a container stores frames without n
 - **A background flush thread in the engine**: the engine is synchronous by design; the facade owns threads. (ADR-0032 adds merge workers, which never write; commits stay on the caller's thread.)
 - **Replay without re-validation** to survive `strict` changes: a second code path that skips the schema's rules, for
   a rare operation that can afford a flush.
+
+## Amendment (2026-12-06, ROADMAP 15.2.43): a segment frame is checked by its header and inner checksums
+
+Decisions 7 and 8 checked "every frame against its location" by reading it whole. For a `Segment` frame the view now
+checks its header against the location and the entry (magic, kind, `flags` 0, `payload_len` equal to the entry's
+`size`) and hands the segment a reader of the frame's payload by ranges; the payload's inner checksums and the footer
+against the entry are checked as before, and the frame CRC by verification (ADR-0073, SPEC §8.7.1). A
+`TombstoneSidecar`, the Manifest and `WalChunk` frames are read whole and validated as before.

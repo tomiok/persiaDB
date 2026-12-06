@@ -39,7 +39,7 @@ SPEC.md says *what* the system does; ADRs say *why* it is that way and what was 
 | [0014](./0014-corrupt-tail-quarantine.md) | A read-write open quarantines a corrupt tail unless it may hold acknowledged writes | accepted (amended 2026-11-30: a cut commit's Segment or TombstoneSidecar frame after the stop is never acknowledged, a Manifest frame still refuses, ROADMAP 15.2.27) |
 | [0015](./0015-header-never-rewritten-in-place.md) | The header page is never rewritten in place; `format_minor` is recorded by rewrites | accepted |
 | [0016](./0016-windows-behavior-and-platform-durability.md) | Windows behavior and platform durability | accepted (amended by 0021) |
-| [0017](./0017-mapped-container-reads.md) | Mapped container reads: an opt-in window over the committed frames | proposed (amended by 0021) |
+| [0017](./0017-mapped-container-reads.md) | Mapped container reads: an opt-in window over the committed frames | proposed (amended by 0021; decision 4 by 0073: a committed segment frame is read by ranges) |
 | [0018](./0018-embedded-sdk-bindings.md) | Embedded Go and TypeScript bindings share one C ABI | proposed (amended 2026-11-13: optional `persia_purego` tag; amended 2026-11-16: in-process core is v1.0, ROADMAP 14.6) |
 | [0019](./0019-sweeping-temporary-files.md) | Stale temporary files are swept under their lock, on request only | proposed |
 | [0020](./0020-cli-depends-on-storage.md) | The `persia` CLI may depend on `persia-storage` directly | proposed |
@@ -51,7 +51,7 @@ SPEC.md says *what* the system does; ADRs say *why* it is that way and what was 
 | [0026](./0026-counting-allocator-in-tests.md) | A counting global allocator in allocation tests | proposed |
 | [0027](./0027-segment-footer-and-sections.md) | Segment footer, section kinds and section encodings | proposed (amended 2026-12-01: `IdList` and `BlobRefs` blocks uncompressed, ROADMAP 15.2.26; 2026-12-05: FSTs checked at first use, ROADMAP 15.2.13, ADR-0072) |
 | [0028](./0028-wal-chunks-and-replay.md) | WAL chunks, durability levels and replay | proposed |
-| [0029](./0029-local-flush-commit-and-snapshots.md) | Local flush, commit and snapshot publication | proposed |
+| [0029](./0029-local-flush-commit-and-snapshots.md) | Local flush, commit and snapshot publication | proposed (decisions 7 and 8 amended by 0073: a segment frame checked by its header and inner checksums) |
 | [0030](./0030-tombstone-sidecars.md) | Tombstone sidecars, and upserts and deletes through the commit | proposed |
 | [0031](./0031-tiered-merge-policy-and-merger.md) | Tiered merge policy, and a merger that fills a segment builder | proposed |
 | [0032](./0032-background-merges-and-obsolete-objects.md) | Background merges, and obsolete objects freed by reference counting | proposed |
@@ -95,3 +95,4 @@ SPEC.md says *what* the system does; ADRs say *why* it is that way and what was 
 | [0070](./0070-block-cache-default-size.md) | The block cache default, measured on the 200k and 500k tiers: half the container's length at the open, at least 64 MiB (every projection cached, memory in proportion to the index the cost); a set size taken as it is | proposed (amended 2026-11-30: a fixed 64 MiB became the rule after the 500k grid, ROADMAP 15.2.25) |
 | [0071](./0071-skip-entries-carry-bounding-pairs.md) | Skip entries carry the block's bounding pairs (up to four `(tf, norm)` pairs covering every document, the frontier merged by a max-min DP), behind `incompat_flags` bit 0 `skip_pairs`; old 40-byte entries still read | proposed |
 | [0072](./0072-fst-checks-at-first-use.md) | A database's open leaves each FST's structure and values to its first use (a term lookup, an id lookup, `verify`); segments published after the open, and a merge's inputs, are checked at once; the open keeps every CRC and the structural checks of the footer, sections and tables | proposed (amended 2026-12-05: a node that holds no keys is corruption, ROADMAP 15.2.48; a merge's output checked once, 15.2.47) |
+| [0073](./0073-segment-frames-read-by-ranges.md) | A committed segment frame is read by ranges: the open checks its header against the manifest entry (magic, kind, `flags` 0, `payload_len`) and the inner checksums (footer, block tables, raw sections, first record blocks), blocks at their first read; the frame CRC and the segment padding are checked by verification; crash recovery unchanged | proposed |

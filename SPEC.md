@@ -212,7 +212,10 @@ header before the payload follows, and stores it uncompressed (a compressed leng
 ends); the frame must then hold exactly that many payload bytes. A range reader fetches the 24-byte header first and
 sizes the read of the whole frame from its magic and `payload_len`. Before fetching or allocating, it MUST bound the
 total length by the end `E` of the container or object (validation rule 2 above); nothing else in the header is
-trusted until the whole frame passes the validation checks above (ADR-0009).
+trusted until the whole frame passes the validation checks above (ADR-0009). The one exception is a committed
+`Segment` frame that a manifest locates (§8.7.1, ADR-0073): its header is trusted on equalities with the manifest
+entry, and its payload is read by ranges, each covered by an inner checksum (§5); its frame CRC is checked by
+verification (§8.6).
 
 **Kinds.** Unknown `kind` values (including 0) with a valid frame are skipped (forward compatibility); a reader
 MUST NOT interpret them. Padding frames carry no meaning: their payload exists to align what follows. Kinds 6 and 7 belong
@@ -513,7 +516,8 @@ there can end the process (ADR-0021, ROADMAP 2.3.10). A container with mapped re
 `12288..log_end`, made again after each commit and on the new file after a compaction. If making it again fails, the
 previous mapping stays (after a compaction: none), so the mapping covers `12288..` the `log_end` of the last mapping
 that succeeded. A frame the mapping covers is read from it; any other (after that end) is read with ordinary reads.
-Either way the frame is validated on every read (§4.4). On Windows a live mapping keeps the file from being shrunk,
+Either way a frame read whole is validated on every read (§4.4); a committed `Segment` frame is read by ranges, its
+header checked against the manifest (§8.7.1), each range through the mapping when it covers it. On Windows a live mapping keeps the file from being shrunk,
 so a read-write open that must truncate a torn or corrupt tail (§4.4, §8.6) fails with an I/O error and leaves the
 container unchanged until the mapping is gone; a corrupt tail's quarantine copy (§4.4) may be left behind by each
 such attempt. A reader of a container on a Windows fixed or RAM disk opened with `MappedReads::IfLocal` holds a
@@ -652,7 +656,8 @@ corruption:
   out of field order, of another field type, or with `docs_with_field > doc_count`;
 - a section table not in strictly ascending `(field_id, section_kind)`; a section whose offset is not a multiple of
   8, that starts before the previous one ends or 8 or more bytes after it, or that ends after the footer start (or
-  more than 7 bytes before it); non-zero padding;
+  more than 7 bytes before it); non-zero padding (no read uses the padding bytes, so a reader that fetches ranges
+  leaves them to verification, §8.6, and `Segment::verify` checks them; ADR-0073);
 - `min_id` or `max_id` outside 1..=512 bytes, or `min_id > max_id`.
 
 ### 5.2 Blocks
@@ -2947,7 +2952,7 @@ The open sequence (ROADMAP 6.6.1, ADR-0033), the same for a writer and a read-on
 2. The committed manifest (none for `seq` 0): its frame, decoded and checked against the slot and the local layout
    (§8.7.1).
 3. Each collection's segments and tombstone sidecars, opened through the container and checked against their
-   manifest entries (§8.3, §8.7.1), and an empty memtable per collection. Opening a segment checks its frame (§4.4),
+   manifest entries (§8.3, §8.7.1), and an empty memtable per collection. Opening a segment checks its frame's header against its entry (§8.7.1),
    its footer, section table, block tables, raw section CRCs and record arrays (§5.1–§5.3); an FST's structure and
    values are checked at its first use, not here (§5.3, ROADMAP 15.2.13, ADR-0072), and a block's CRC when it is
    decoded (§5.2). A segment the database publishes or takes in after the open (a flush's, a merge's, the new
@@ -3065,7 +3070,8 @@ A read-only open replays those puts while the slot still leaves the Manifest aft
 retiring commit makes that unnecessary: after it, no open consults the Manifest again (ROADMAP 6.6.9).
 
 **Verification** (ROADMAP 6.6.3, `persia verify`) is a read-only open plus what no open or lookup checks: every live
-segment's whole bytes (`Segment::verify`, §5.5), that no document id is live in two segments of a collection (§8.3),
+segment's whole bytes (`Segment::verify`, §5.5), each live `Segment` frame read whole and valid (§4.4: its CRC,
+padding and `reserved` word, which the open does not read, §8.7.1) with the segment's zero padding (§5.1), that no document id is live in two segments of a collection (§8.3),
 and that the bytes after `log_end` are clean, a torn tail, or only zeros and stale frames (a lower `frame_seq`,
 which a read-write open truncates too; a read-only open classifies them by reading, §4.4); any other corruption there,
 which a read-write open refuses or quarantines, fails it. It writes nothing. `persia verify` (like every `persia` command) exits
@@ -3173,9 +3179,17 @@ The encoding allows both kinds of location in one manifest, but no layout uses t
 manifest holds only frame locations and a remote one only object locations, and their readers treat any other
 location as corruption (ROADMAP 6.3.7). Opening a local database therefore checks, as corruption, that the
 committed manifest's `seq`, `fence_token` and `wal_start` equal the active slot's, that it holds no object location,
-and that each frame location names a valid frame of the right kind (`Segment`, `TombstoneSidecar`) and exactly that
-length, ending at or below `log_end`; it also checks each segment's footer `segment_id` and `doc_count` against its
-entry. A remote reader (M12) applies the same layout check with object locations only.
+that each frame location ends at or below `log_end`, and that each location names a frame of the right kind and exactly
+that length. A `TombstoneSidecar` frame is read whole and must be valid (§4.4). A `Segment` frame is read by ranges
+(ROADMAP 15.2.43, ADR-0073): its 24-byte header must hold the frame magic, kind `Segment`, `flags` 0 and a `payload_len`
+equal to the entry's `size` (so its total length is the location's `len`); these are equalities with the checksummed
+manifest, so the header is trusted without the frame CRC. Then the payload's inner checksums are checked as §5 says:
+the footer (its CRC first), every block table's CRC and every raw section's CRC at the open, the first block of
+`DocStore` and `IdList` with the record arrays, each other block when it is read (§5.2), each FST's structure and
+values at its first use (§5.3). Every byte a read interprets is under one of them. What only the frame CRC covers (the
+frame's `frame_seq`, padding, CRC and `reserved` word) and the segment's zero padding (§5.1) are interpreted by no read
+and are checked by verification (§8.6), which reads every live segment frame whole. The open also checks each
+segment's footer `segment_id` and `doc_count` against its entry. A remote reader (M12) applies the same layout check with object locations only.
 
 **Segment ids.** Writers draw each new `segment_id` at random: 128 bits from a keyed pseudo-random function whose key comes from the
 operating system's randomness (ADR-0029). What matters is uniqueness, not unpredictability; an id already in the
@@ -3713,7 +3727,9 @@ manifest and superblock (ROADMAP 6.3.6, ADR-0029), with the keys of the remote l
 digits), `wal/<frame_seq:020>.wal` the `WalChunk` frames of `wal_start..log_end`. The view is read-only: a commit
 appends frames and writes a slot (§4.5), which no `put` or `put_if_absent` of one object expresses, so writes are
 `Unsupported` and it claims no capability. Every read checks that the frame is of the kind and length the location
-gives and lies below `log_end` (§8.7.1); anything else is `Corrupt`.
+gives and lies below `log_end` (§8.7.1); anything else is `Corrupt`. A segment's frame is read by ranges: its header is
+checked against the manifest entry, and each range read is covered by an inner checksum of the segment (§8.7.1,
+ADR-0073); the whole frame is read and validated by verification.
 
 **Keys.** A `Key` is UTF-8, 1–1024 bytes (the S3/GCS limit), made of `/`-separated segments. Every segment is
 non-empty (so no leading, trailing or doubled `/`) and is not `.` or `..`; no character is a control character
@@ -3872,7 +3888,10 @@ Remote readers can open the replica read-only (eventually consistent, lag expose
 Remote reads go through a **block cache** (RAM + local NVMe, LRU/ARC, keyed by `(object, block)`), with:
 range-request coalescing, readahead for sequential sections, request hedging (optional), and singleflight to
 dedup concurrent identical fetches. Segment footers and FSTs are pinned on open (held, not
-checked: an FST's structure and values are checked at its first use, §5.3, ADR-0072).
+checked: an FST's structure and values are checked at its first use, §5.3, ADR-0072). A local container's segment is
+read the same way (ROADMAP 15.2.43, ADR-0073): its open reads the frame header, the footer, the block tables and the
+raw sections (the FSTs) and keeps them, with the first `DocStore` and `IdList` blocks in the cache; every other block
+is read from the file (or its mapping) when it is first decoded.
 Above it, an open segment reads its block-framed sections (SPEC §5.2) through a cache of **decoded** blocks keyed by
 `(open segment, section, block)`, LRU and bounded in bytes, which any number of segments may share (each opening of a
 segment has its own entries, dropped with it): once a block is in it, term lookups, posting lists, norms, columns and
