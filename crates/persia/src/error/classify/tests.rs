@@ -601,6 +601,16 @@ fn read_rows() -> Vec<(ErrorCode, ReadError)> {
     format_error!(unsupported, unsupported);
     format_error!(corrupt, corrupt_block);
     vec![
+        // A failed read of a segment's bytes from its file (a segment read by ranges, ADR-0073).
+        (
+            Io,
+            ReadError::Io {
+                offset: 12_312,
+                len: 4096,
+                kind: io::ErrorKind::Other,
+                message: "EIO".into(),
+            },
+        ),
         (
             Corrupt,
             ReadError::Corrupt {

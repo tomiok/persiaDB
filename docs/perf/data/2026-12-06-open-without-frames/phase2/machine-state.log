@@ -1,0 +1,44 @@
+2026-12-06T15:04:16-03:00 after reboot, restore gov= 12 schedutil paranoid=4 kptr=1 load1=2.83
+2026-12-06T16:24:45-03:00 before t43d gov= 12 schedutil paranoid=4 kptr=1 load1=0.96
+2026-12-06T16:24:57-03:00 after t43d gov= 12 schedutil paranoid=4 kptr=1 load1=0.97
+2026-12-06T16:30:56-03:00 before compare run 1 at head gov= 12 schedutil paranoid=4 kptr=1 load1=2.15
+2026-12-06T16:38:33-03:00 after compare run 1 at head gov= 12 schedutil paranoid=4 kptr=1 load1=1.03
+2026-12-06T16:38:33-03:00 before compare base run 1 gov= 12 schedutil paranoid=4 kptr=1 load1=1.03
+2026-12-06T16:46:11-03:00 after compare base run 1 gov= 12 schedutil paranoid=4 kptr=1 load1=1.65
+2026-12-06T16:46:11-03:00 before compare run 2 at head gov= 12 schedutil paranoid=4 kptr=1 load1=1.65
+2026-12-06T16:55:27-03:00 after compare run 2 at head gov= 12 schedutil paranoid=4 kptr=1 load1=1.69
+2026-12-06T16:55:27-03:00 before compare base run 2 gov= 12 schedutil paranoid=4 kptr=1 load1=1.69
+2026-12-06T17:04:12-03:00 after compare base run 2 gov= 12 schedutil paranoid=4 kptr=1 load1=1.67
+2026-12-06T17:06:59-03:00 before bench after43 segment base gov= 12 schedutil paranoid=4 kptr=1 load1=1.30
+2026-12-06T17:07:39-03:00 after bench after43 segment base gov= 12 schedutil paranoid=4 kptr=1 load1=1.26
+2026-12-06T17:07:39-03:00 before bench after43 segment head gov= 12 schedutil paranoid=4 kptr=1 load1=1.26
+2026-12-06T17:08:19-03:00 after bench after43 segment head gov= 12 schedutil paranoid=4 kptr=1 load1=1.34
+2026-12-06T17:08:19-03:00 before bench after43 database base gov= 12 schedutil paranoid=4 kptr=1 load1=1.34
+2026-12-06T17:08:32-03:00 after bench after43 database base gov= 12 schedutil paranoid=4 kptr=1 load1=1.34
+2026-12-06T17:08:32-03:00 before bench after43 database head gov= 12 schedutil paranoid=4 kptr=1 load1=1.34
+2026-12-06T17:08:46-03:00 after bench after43 database head gov= 12 schedutil paranoid=4 kptr=1 load1=1.26
+2026-12-06T17:08:46-03:00 before bench after43 read_only base gov= 12 schedutil paranoid=4 kptr=1 load1=1.26
+2026-12-06T17:09:34-03:00 after bench after43 read_only base gov= 12 schedutil paranoid=4 kptr=1 load1=1.12
+2026-12-06T17:09:34-03:00 before bench after43 read_only head gov= 12 schedutil paranoid=4 kptr=1 load1=1.12
+2026-12-06T17:10:21-03:00 after bench after43 read_only head gov= 12 schedutil paranoid=4 kptr=1 load1=1.11
+2026-12-06T17:10:21-03:00 before bench after43 search base gov= 12 schedutil paranoid=4 kptr=1 load1=1.11
+2026-12-06T17:11:58-03:00 after bench after43 search base gov= 12 schedutil paranoid=4 kptr=1 load1=3.04
+2026-12-06T17:11:58-03:00 before bench after43 search head gov= 12 schedutil paranoid=4 kptr=1 load1=3.04
+2026-12-06T17:13:37-03:00 after bench after43 search head gov= 12 schedutil paranoid=4 kptr=1 load1=3.82
+2026-12-06T17:14:39-03:00 before ab ab1 base 1 gov= 12 schedutil paranoid=4 kptr=1 load1=1.40
+2026-12-06T17:15:35-03:00 after ab ab1 base 1 gov= 12 schedutil paranoid=4 kptr=1 load1=2.23
+2026-12-06T17:15:36-03:00 before ab ab1 head 1 gov= 12 schedutil paranoid=4 kptr=1 load1=2.23
+2026-12-06T17:16:33-03:00 after ab ab1 head 1 gov= 12 schedutil paranoid=4 kptr=1 load1=2.48
+2026-12-06T17:16:33-03:00 before ab ab1 base 2 gov= 12 schedutil paranoid=4 kptr=1 load1=2.48
+2026-12-06T17:17:32-03:00 after ab ab1 base 2 gov= 12 schedutil paranoid=4 kptr=1 load1=2.55
+2026-12-06T17:17:32-03:00 before ab ab1 head 2 gov= 12 schedutil paranoid=4 kptr=1 load1=2.55
+2026-12-06T17:18:33-03:00 after ab ab1 head 2 gov= 12 schedutil paranoid=4 kptr=1 load1=3.17
+2026-12-06T17:21:58-03:00 before align base 1 gov= 12 schedutil paranoid=4 kptr=1 load1=1.48
+2026-12-06T17:22:38-03:00 after align base 1 gov= 12 schedutil paranoid=4 kptr=1 load1=2.19
+2026-12-06T17:22:38-03:00 before align head 2 gov= 12 schedutil paranoid=4 kptr=1 load1=2.19
+2026-12-06T17:23:18-03:00 after align head 2 gov= 12 schedutil paranoid=4 kptr=1 load1=2.45
+2026-12-06T17:23:18-03:00 before align head 3 gov= 12 schedutil paranoid=4 kptr=1 load1=2.45
+2026-12-06T17:23:58-03:00 after align head 3 gov= 12 schedutil paranoid=4 kptr=1 load1=2.76
+2026-12-06T17:23:58-03:00 before align base 4 gov= 12 schedutil paranoid=4 kptr=1 load1=2.76
+2026-12-06T17:24:37-03:00 after align base 4 gov= 12 schedutil paranoid=4 kptr=1 load1=2.89
+2026-12-06T17:24:51-03:00 before fuzz segment gov= 12 schedutil paranoid=4 kptr=1 load1=2.25

@@ -1,0 +1,15 @@
+2026-12-06T02:10:29-03:00 smoke gov= 12 performance paranoid=1 kptr=1 load1=3.04
+2026-12-06T02:20:22-03:00 before t43a gov= 12 performance paranoid=1 kptr=1 load1=0.66
+2026-12-06T02:20:53-03:00 after t43a gov= 12 performance paranoid=1 kptr=1 load1=1.30
+2026-12-06T02:21:32-03:00 before rec rw r1 gov= 12 performance paranoid=1 kptr=1 load1=0.97
+2026-12-06T02:21:42-03:00 after rec rw r1 gov= 12 performance paranoid=1 kptr=1 load1=0.97
+2026-12-06T02:21:42-03:00 before rec rw r2 gov= 12 performance paranoid=1 kptr=1 load1=0.97
+2026-12-06T02:21:52-03:00 after rec rw r2 gov= 12 performance paranoid=1 kptr=1 load1=1.13
+2026-12-06T02:21:52-03:00 before rec ro r1 gov= 12 performance paranoid=1 kptr=1 load1=1.13
+2026-12-06T02:22:02-03:00 after rec ro r1 gov= 12 performance paranoid=1 kptr=1 load1=1.26
+2026-12-06T02:22:02-03:00 before rec ro r2 gov= 12 performance paranoid=1 kptr=1 load1=1.26
+2026-12-06T02:22:13-03:00 after rec ro r2 gov= 12 performance paranoid=1 kptr=1 load1=1.29
+2026-12-06T02:23:17-03:00 before t43b gov= 12 performance paranoid=1 kptr=1 load1=0.92
+2026-12-06T02:23:35-03:00 after t43b gov= 12 performance paranoid=1 kptr=1 load1=0.94
+2026-12-06T02:23:54-03:00 before t43c-stats gov= 12 performance paranoid=1 kptr=1 load1=0.73
+2026-12-06T02:23:56-03:00 after t43c-stats gov= 12 performance paranoid=1 kptr=1 load1=0.76

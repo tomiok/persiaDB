@@ -1,0 +1,1 @@
+m5 killed: test crash_during_recovery_recovers_the_same_state ... FAILED test crash_at_every_write_of_a_commit_recovers_old_or_new ... FAILED test a_flipped_bit_in_the_wal_fails_as_corruption_or_ends_before_the_damaged_chunk ... FAILED 

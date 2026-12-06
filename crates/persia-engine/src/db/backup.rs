@@ -13,7 +13,7 @@ use persia_storage::vfs::{RealFs, Vfs};
 
 use super::{Database, DatabaseError, ReadOnlyDatabase};
 
-impl<F: ContainerFile> Database<F> {
+impl<F: ContainerFile + 'static> Database<F> {
     /// The container's last commit as a [`CommittedImage`] (SPEC §4.8): the state an open of a copy finds, without
     /// what was logged after it. Take it right after a [`Database::commit`] to copy every write that returned, and
     /// hold [`Database::hold_compaction`] until the copy ends.
@@ -40,7 +40,7 @@ impl<F: ContainerFile> Database<F> {
     }
 }
 
-impl<F: ContainerFile> ReadOnlyDatabase<F> {
+impl<F: ContainerFile + 'static> ReadOnlyDatabase<F> {
     /// The last commit of the container this reader's state was read from (its open's, or the last refresh's), as a
     /// [`CommittedImage`] (SPEC §4.8). The WAL records the reader replayed after that commit are not in it.
     ///

@@ -10,6 +10,9 @@
 //!    every acknowledged write.
 //! 6. It is due at the configured ratio and floor, runs on its own from `merge_step`, and is skipped for a
 //!    container without a path.
+//! 7. Segments read by ranges (ROADMAP 15.2.43, ADR-0073): after a compaction they read with nothing cached, and an
+//!    older snapshot reads the obsolete ones it holds; where locks belong to the process, a snapshot that outlives
+//!    its writer does not drop the lock of the writer opened after it.
 
 #![allow(
     clippy::unwrap_used,
@@ -104,7 +107,7 @@ fn text(d: &Document) -> String {
 }
 
 /// The documents `ids` read, by id; `None` for one that is not live.
-fn read<F: persia_storage::container::ContainerFile + Sync>(
+fn read<F: persia_storage::container::ContainerFile + Sync + 'static>(
     db: &Database<F>,
     ids: impl IntoIterator<Item = String>,
 ) -> BTreeMap<String, Option<String>> {
@@ -118,7 +121,7 @@ fn read<F: persia_storage::container::ContainerFile + Sync>(
         .collect()
 }
 
-fn assert_docs<F: persia_storage::container::ContainerFile + Sync>(
+fn assert_docs<F: persia_storage::container::ContainerFile + Sync + 'static>(
     db: &Database<F>,
     expected: &Docs,
     gone: &[String],
@@ -704,4 +707,225 @@ fn a_compaction_hold_keeps_merge_step_from_compacting() {
     let _hold = db.hold_compaction();
     db.compact().unwrap();
     assert_eq!(db.compaction_stats().compacted, 2);
+}
+
+/// A writer's segments read by ranges (ADR-0073) follow a compaction to the new file: afterwards no descriptor of this
+/// process still names the old, replaced file (so its blocks and dead space leave the disk), and reads with nothing
+/// cached are served from the new file.
+#[test]
+#[cfg(target_os = "linux")]
+fn segments_read_by_ranges_follow_a_compaction_and_release_the_old_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let mut db = Database::create(&path, options(false)).unwrap();
+    db.create_collection(schema()).unwrap();
+    let mut docs = Docs::new();
+    for i in 0..40 {
+        let (id, text) = (format!("d{i:02}"), format!("text {i}"));
+        db.put("a", &doc(&id, &text), Durability::Fsync).unwrap();
+        docs.insert(id, text);
+        if i % 10 == 9 {
+            db.commit().unwrap();
+        }
+    }
+    drop(db);
+    // Reopened, its four segments are read by ranges. A cache that keeps nothing makes every read go to the file.
+    let mut opts = options(false);
+    opts.block_cache = Some(Arc::new(persia_engine::segment::BlockCache::new(0)));
+    let mut db = Database::open(&path, opts).unwrap();
+    for i in 0..10 {
+        let id = format!("d{i:02}");
+        db.delete("a", &id, Durability::Fsync).unwrap();
+        docs.remove(&id);
+        db.commit().unwrap();
+    }
+    let done = db.compact().unwrap();
+    assert_eq!(done.after.dead(), 0);
+    let deleted: Vec<String> = std::fs::read_dir("/proc/self/fd")
+        .unwrap()
+        .filter_map(|e| std::fs::read_link(e.unwrap().path()).ok())
+        .map(|p| p.to_string_lossy().into_owned())
+        .filter(|p| p.starts_with(&*dir.path().to_string_lossy()) && p.ends_with("(deleted)"))
+        .collect();
+    assert_eq!(
+        deleted,
+        Vec::<String>::new(),
+        "the replaced file is still open"
+    );
+    assert_docs(&db, &docs, &[], "after the compaction");
+}
+
+// ROADMAP 15.2.43 (ADR-0073 decision 4), on the simulated file system.
+
+/// [`options`] with a block cache that keeps nothing, so every block read goes to a file.
+fn cold(automatic: bool) -> DatabaseOptions {
+    DatabaseOptions {
+        block_cache: Some(Arc::new(persia_engine::segment::BlockCache::new(0))),
+        ..options(automatic)
+    }
+}
+
+fn open_cold(fs: &SimFs) -> Database<SimFsFile> {
+    let container = Container::open_in(vfs(fs), PATH, Mode::ReadWrite).unwrap();
+    Database::open_container(container, cold(false)).unwrap()
+}
+
+/// Four committed segments of ten documents each, not merged; returns what they hold.
+fn four_segments(fs: &SimFs) -> Docs {
+    let mut db = create(fs, false);
+    let mut docs = Docs::new();
+    for i in 0..40 {
+        let (id, text) = (format!("d{i:02}"), format!("text {i} alpha"));
+        db.put("a", &doc(&id, &text), Durability::Buffered).unwrap();
+        docs.insert(id, text);
+        if i % 10 == 9 {
+            db.commit().unwrap();
+        }
+    }
+    assert_eq!(db.snapshot().collection("a").unwrap().segments().len(), 4);
+    docs
+}
+
+/// After a compaction, the writer's segments read by ranges read with nothing cached from the new file, and a snapshot
+/// taken before it reads its segments, the obsolete ones (which only it holds, in the old file, which no name points
+/// at any more) included; after the snapshot is dropped, a second compaction and a reopen still read everything.
+#[test]
+fn after_a_compaction_cold_reads_of_ranged_segments_and_of_an_old_snapshot_are_correct() {
+    let fs = SimFs::new();
+    let before = four_segments(&fs);
+    let mut db = open_cold(&fs);
+    let held = db.snapshot();
+    let mut docs = before.clone();
+    for i in [3, 17, 25] {
+        let id = format!("d{i:02}");
+        db.delete("a", &id, Durability::Buffered).unwrap();
+        docs.remove(&id);
+    }
+    db.commit().unwrap();
+    // One merge: two segments become one (opened from memory), two stay read by ranges, and both inputs are obsolete,
+    // held by `held`.
+    db.merge_step().unwrap();
+    assert_eq!(db.snapshot().collection("a").unwrap().segments().len(), 3);
+    assert!(
+        db.obsolete().count() > 0,
+        "the merges left no obsolete segment"
+    );
+    let done = db.compact().unwrap();
+    assert!(done.after.total < done.before.total, "{done:?}");
+    assert_eq!(
+        fs.files().into_iter().map(|(p, _)| p).collect::<Vec<_>>(),
+        vec![Path::new(PATH).to_path_buf()]
+    );
+    let gone: Vec<String> = ["d03", "d17", "d25"].map(String::from).to_vec();
+    for round in 0..2 {
+        assert_docs(
+            &db,
+            &docs,
+            &gone,
+            &format!("after the compaction, round {round}"),
+        );
+        let c = held.collection("a").unwrap();
+        // It reads the deletes through the memtable it shares (read-your-writes), every other id from its segments.
+        for id in before.keys() {
+            let found = c.get(id).unwrap().map(|d| text(&d));
+            assert_eq!(
+                found.as_ref(),
+                docs.get(id),
+                "the old snapshot, round {round}: {id}"
+            );
+        }
+        assert_eq!(
+            c.segments().len(),
+            4,
+            "the old snapshot holds the merge's inputs"
+        );
+    }
+    let stats = db.block_cache_stats();
+    assert_eq!((stats.blocks, stats.hits), (0, 0), "{stats:?}");
+    drop(held);
+    db.compact().unwrap();
+    assert_docs(&db, &docs, &gone, "after a second compaction");
+    drop(db);
+    let db = open_cold(&fs);
+    assert_docs(&db, &docs, &gone, "reopened");
+    drop(db);
+    let container = Container::open_in(vfs(&fs), PATH, Mode::ReadOnly).unwrap();
+    ReadOnlyDatabase::open_container(container, &AnalyzerRegistry::builtin())
+        .unwrap()
+        .verify()
+        .unwrap();
+}
+
+/// Where locks belong to the process (NFS-style, ADR-0019, ADR-0067), closing any descriptor of the file drops every
+/// lock this process holds on it. A snapshot of writer A outlives A, writer B opens the file, then the snapshot is
+/// dropped: B's lock must still hold, so a third read-write open is refused. (A's segments are read whole there: a
+/// handle of the snapshot closing after B locked would drop B's lock, ADR-0073 decision 4.)
+#[test]
+fn with_per_process_locks_a_snapshot_outliving_its_writer_keeps_the_next_writers_lock() {
+    let fs = SimFs::new();
+    let docs = four_segments(&fs);
+    fs.set_per_process_locks(true);
+    let a = open_cold(&fs);
+    let snapshot = a.snapshot();
+    drop(a);
+    let b = open_cold(&fs);
+    // The snapshot still reads, with nothing cached.
+    let c = snapshot.collection("a").unwrap();
+    for (id, body) in &docs {
+        assert_eq!(
+            c.get(id).unwrap().map(|d| text(&d)).as_ref(),
+            Some(body),
+            "{id}"
+        );
+    }
+    drop(snapshot);
+    fs.set_per_process_locks(false);
+    let err = open(&fs).unwrap_err();
+    assert!(
+        matches!(err, DatabaseError::Container(ContainerError::Locked)),
+        "{err:?}"
+    );
+    assert_docs(&b, &docs, &[], "writer B");
+    drop(b);
+    drop(open(&fs).unwrap());
+}
+
+/// The same on a real local file, where `flock` belongs to the open file description: writer A's segments read by
+/// ranges through a duplicate of its descriptor, which its snapshot keeps after A is dropped (A's drop unlocks the
+/// description explicitly). Writer B then locks the file; dropping the snapshot leaves B's lock held.
+#[test]
+#[cfg(target_os = "linux")]
+fn on_a_real_file_a_snapshot_outliving_its_writer_keeps_the_next_writers_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let mut db = Database::create(&path, options(false)).unwrap();
+    db.create_collection(schema()).unwrap();
+    for i in 0..20 {
+        db.put("a", &doc(&format!("d{i:02}"), "text"), Durability::Buffered)
+            .unwrap();
+        if i % 10 == 9 {
+            db.commit().unwrap();
+        }
+    }
+    drop(db);
+    let a = Database::open(&path, cold(false)).unwrap();
+    let snapshot = a.snapshot();
+    drop(a);
+    let b = Database::open(&path, cold(false)).unwrap();
+    assert!(
+        snapshot
+            .collection("a")
+            .unwrap()
+            .get("d07")
+            .unwrap()
+            .is_some()
+    );
+    drop(snapshot);
+    let err = Database::open(&path, options(false)).unwrap_err();
+    assert!(
+        matches!(err, DatabaseError::Container(ContainerError::Locked)),
+        "{err:?}"
+    );
+    drop(b);
+    drop(Database::open(&path, options(false)).unwrap());
 }

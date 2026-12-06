@@ -44,6 +44,9 @@ pub(super) struct Section {
     /// For a block-framed section, its block table as [`Segment::open`](super::Segment::open) validated it
     /// (ROADMAP 5.3.10): later readers reopen it in O(1).
     pub(super) table: Option<persia_format::block::ValidatedTable>,
+    /// For a block-framed section of a segment read by ranges, the bytes holding its block table, which the open read
+    /// and keeps (ADR-0073); `None` when the whole segment is at hand.
+    pub(super) tail: Option<persia_format::ByteSource>,
 }
 
 /// A parsed, validated footer.
@@ -65,14 +68,18 @@ pub(super) struct Footer {
     pub(super) max_id: Vec<u8>,
 }
 
-/// Parses the footer of `segment` (the whole segment, starting at absolute offset `base`) and checks every rule of
-/// SPEC §5.1 against `schema`, padding included.
+/// Parses the footer from `tail`, the last bytes of a segment of `segment_len` bytes that starts at absolute offset
+/// `base` ([`tail_len`] says how many it needs; the whole segment will do), and checks every rule of SPEC §5.1 against
+/// `schema`. The zero padding between sections and before the footer is checked only when `tail` is the whole
+/// segment: a reader of ranges leaves it to verification (ADR-0073), which reads the whole segment.
 pub(super) fn parse(
-    segment: &[u8],
+    tail: &[u8],
+    segment_len: u64,
     base: u64,
     schema: &CollectionSchema,
 ) -> Result<Footer, ReadError> {
-    let (start, body) = locate(segment, base)?;
+    let (start, body) = locate(tail, segment_len, base)?;
+    let segment = (u64::try_from(tail.len()).ok() == Some(segment_len)).then_some(tail);
     let mut r = Reader::with_base_offset(body, base.saturating_add(start));
     let major_at = r.offset();
     let major = r.read_u16().map_err(fail)?;
@@ -147,14 +154,14 @@ fn fail(e: persia_format::Error) -> ReadError {
 
 /// Checks the locator and the footer CRC; returns where the footer starts (relative to the segment) and its
 /// bytes before the CRC.
-fn locate(segment: &[u8], base: u64) -> Result<(u64, &[u8]), ReadError> {
-    let len = u64::try_from(segment.len()).unwrap_or(u64::MAX);
+fn locate(tail: &[u8], len: u64, base: u64) -> Result<(u64, &[u8]), ReadError> {
     let corrupt = |pos: u64, reason| ReadError::Corrupt {
         offset: base.saturating_add(pos),
         reason,
     };
-    let (Some(locator_at), Some(locator)) =
-        (len.checked_sub(LOCATOR_LEN), segment.last_chunk::<8>())
+    // Where `tail` starts in the segment: positions below are relative to the segment.
+    let tail_start = len.saturating_sub(u64::try_from(tail.len()).unwrap_or(u64::MAX));
+    let (Some(locator_at), Some(locator)) = (len.checked_sub(LOCATOR_LEN), tail.last_chunk::<8>())
     else {
         return Err(corrupt(0, SegmentCorruption::BadMagic));
     };
@@ -172,10 +179,11 @@ fn locate(segment: &[u8], base: u64) -> Result<(u64, &[u8]), ReadError> {
         .and_then(|n| locator_at.checked_sub(u64::from(n)))
         .filter(|s| s.is_multiple_of(ALIGN))
         .ok_or_else(bad_len)?;
-    let (body, stored) = usize::try_from(start)
-        .ok()
-        .zip(usize::try_from(locator_at).ok())
-        .and_then(|(s, e)| segment.get(s..e))
+    let (body, stored) = start
+        .checked_sub(tail_start)
+        .and_then(|s| usize::try_from(s).ok())
+        .zip(usize::try_from(locator_at.saturating_sub(tail_start)).ok())
+        .and_then(|(s, e)| tail.get(s..e))
         .and_then(<[u8]>::split_last_chunk::<4>)
         .ok_or_else(bad_len)?;
     let stored = u32::from_le_bytes(*stored);
@@ -187,6 +195,16 @@ fn locate(segment: &[u8], base: u64) -> Result<(u64, &[u8]), ReadError> {
         ));
     }
     Ok((start, body))
+}
+
+/// How many of a segment's last bytes [`parse`] needs, from the locator at the end of `tail` (the segment's last bytes,
+/// at least 8): the footer and the locator. `None` when the locator's magic is wrong or `footer_len` is out of range,
+/// which [`parse`] reports.
+pub(super) fn tail_len(tail: &[u8]) -> Option<u64> {
+    let [l0, l1, l2, l3, m0, m1, m2, m3] = *tail.last_chunk::<8>()?;
+    let footer_len = u32::from_le_bytes([l0, l1, l2, l3]);
+    ([m0, m1, m2, m3] == FOOTER_MAGIC && (MIN_FOOTER_LEN..=MAX_FOOTER_LEN).contains(&footer_len))
+        .then(|| u64::from(footer_len).saturating_add(LOCATOR_LEN))
 }
 
 /// The schema hash, its encoding version and field count, checked against `schema` (SPEC §6.2.5).
@@ -296,7 +314,8 @@ fn read_ids(r: &mut Reader<'_>) -> Result<(Vec<u8>, Vec<u8>), ReadError> {
 
 /// What the section table is checked against.
 struct Layout<'a> {
-    segment: &'a [u8],
+    /// The whole segment when the parser has it, so the padding is checked; `None` for a reader of ranges.
+    segment: Option<&'a [u8]>,
     base: u64,
     footer_start: u64,
     schema: &'a CollectionSchema,
@@ -348,6 +367,7 @@ impl Layout<'_> {
                 field,
                 range: offset..section_end,
                 table: None,
+                tail: None,
             });
             end = section_end;
         }
@@ -396,13 +416,24 @@ fn kind_fits(kind: SectionKind, field: u32, schema: &CollectionSchema, field_cou
     }
 }
 
-/// Zero padding between sections and before the footer (SPEC §4.1, §5.1).
-fn check_padding(segment: &[u8], range: Range<u64>, base: u64) -> Result<(), ReadError> {
+/// Zero padding between sections and before the footer (SPEC §4.1, §5.1), in `segment` when the caller has it (a reader
+/// of ranges does not, and leaves the padding to verification). A range `segment` does not hold is a section past its
+/// end, which is corruption, never a pass.
+fn check_padding(segment: Option<&[u8]>, range: Range<u64>, base: u64) -> Result<(), ReadError> {
+    let Some(segment) = segment else {
+        return Ok(());
+    };
     let bytes = usize::try_from(range.start)
         .ok()
         .zip(usize::try_from(range.end).ok())
         .and_then(|(s, e)| segment.get(s..e))
-        .unwrap_or_default();
+        .ok_or(ReadError::Corrupt {
+            offset: base.saturating_add(range.start),
+            reason: SegmentCorruption::SectionBounds {
+                offset: range.start,
+                len: range.end.saturating_sub(range.start),
+            },
+        })?;
     match bytes.iter().position(|&b| b != 0) {
         None => Ok(()),
         Some(i) => Err(ReadError::Corrupt {

@@ -7,20 +7,66 @@ use std::any::Any;
 use std::sync::Arc;
 
 use persia_format::Reader;
-use persia_format::block::{BlockReader, ValidatedTable};
+use persia_format::block::{BlockReader, BlockTable, ValidatedTable};
 
 use super::super::SectionKind;
 use super::cache::{BlockCache, Item};
 use super::error::{ReadError, SegmentCorruption};
+use super::source::Source;
 
 /// A block-framed section whose block table was validated when the segment was opened.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Stream<'s> {
     pub(super) kind: SectionKind,
     pub(super) field: u32,
-    blocks: BlockReader<'s>,
+    blocks: Blocks<'s>,
     /// The cache its blocks go through, and the segment instance they are keyed by; `None` decodes every read.
     cache: Option<(&'s BlockCache, u64)>,
+}
+
+/// Where a stream's blocks are.
+#[derive(Debug, Clone, Copy)]
+enum Blocks<'s> {
+    /// The whole section, in memory or mapped.
+    Mem(BlockReader<'s>),
+    /// The section's table, kept; each block read from `source` when it is decoded (ADR-0073).
+    Ranged {
+        table: BlockTable<'s>,
+        source: &'s Source,
+        /// Where the section starts and how long it is, relative to the segment.
+        start: u64,
+        len: u64,
+    },
+}
+
+impl Blocks<'_> {
+    fn validated(&self) -> ValidatedTable {
+        match self {
+            Self::Mem(r) => r.validated(),
+            Self::Ranged { table, len, .. } => table.validated(*len),
+        }
+    }
+
+    fn len(&self) -> u64 {
+        match self {
+            Self::Mem(r) => r.len(),
+            Self::Ranged { table, .. } => table.len(),
+        }
+    }
+
+    fn block_count(&self) -> u32 {
+        match self {
+            Self::Mem(r) => r.block_count(),
+            Self::Ranged { table, .. } => table.block_count(),
+        }
+    }
+
+    fn block_size(&self) -> u32 {
+        match self {
+            Self::Mem(r) => r.block_size(),
+            Self::Ranged { table, .. } => table.block_size(),
+        }
+    }
 }
 
 impl<'s> Stream<'s> {
@@ -39,7 +85,43 @@ impl<'s> Stream<'s> {
         Ok(Self {
             kind,
             field,
-            blocks,
+            blocks: Blocks::Mem(blocks),
+            cache: None,
+        })
+    }
+
+    /// The section at `section` (relative to the segment start) of a segment read by ranges, whose last bytes `tail`
+    /// hold its block table, starting at absolute offset `base`: the table validated in full when `table` is `None`,
+    /// else rebuilt from what an earlier call validated, in O(1) (ROADMAP 5.3.10). Blocks are read from `source` when
+    /// decoded (ADR-0073).
+    pub(super) fn ranged(
+        kind: SectionKind,
+        field: u32,
+        tail: &'s [u8],
+        base: u64,
+        source: &'s Source,
+        section: Range<u64>,
+        table: Option<ValidatedTable>,
+    ) -> Result<Self, ReadError> {
+        let len = section.end.saturating_sub(section.start);
+        let table = match table {
+            Some(v) => BlockTable::reopen(tail, base, v),
+            None => BlockTable::open(tail, len, base),
+        }
+        .map_err(|source| ReadError::Block {
+            kind,
+            field,
+            source,
+        })?;
+        Ok(Self {
+            kind,
+            field,
+            blocks: Blocks::Ranged {
+                table,
+                source,
+                start: section.start,
+                len,
+            },
             cache: None,
         })
     }
@@ -61,7 +143,7 @@ impl<'s> Stream<'s> {
         Ok(Self {
             kind,
             field,
-            blocks,
+            blocks: Blocks::Mem(blocks),
             cache: None,
         })
     }
@@ -144,17 +226,60 @@ impl<'s> Stream<'s> {
         let reserve = usize::try_from(len).unwrap_or(usize::MAX);
         out.try_reserve_exact(reserve)
             .map_err(|_| self.error(persia_format::Error::OutOfMemory { bytes: Some(len) }))?;
-        self.blocks
-            .read_range(start, len, out)
-            .map_err(|e| self.error(e))
+        match self.blocks {
+            Blocks::Mem(r) => r.read_range(start, len, out).map_err(|e| self.error(e)),
+            Blocks::Ranged { .. } => self.read_range_ranged(start, len, out),
+        }
     }
 
-    /// Block `index`, decoded into `out` (cleared first), bypassing the cache.
+    /// [`Stream::read_range`] of a ranged stream, block by block as [`BlockReader::read_range`] reads one in memory, but
+    /// through the cache, so a block read from the file is decoded once; `out` keeps its length on error.
+    fn read_range_ranged(&self, start: u64, len: u64, out: &mut Vec<u8>) -> Result<(), ReadError> {
+        if len == 0 {
+            return Ok(());
+        }
+        let end = start.saturating_add(len);
+        let block_size = self.block_size();
+        let first = start.checked_div(block_size).unwrap_or(0);
+        let last = end.saturating_sub(1).checked_div(block_size).unwrap_or(0);
+        let rollback = out.len();
+        for index in first..=last {
+            let index = u32::try_from(index).unwrap_or(u32::MAX);
+            let scratch = match self.block(index) {
+                Ok(block) => block,
+                Err(e) => {
+                    out.truncate(rollback);
+                    return Err(e);
+                }
+            };
+            let block_start = u64::from(index).saturating_mul(block_size);
+            let lo = usize::try_from(start.saturating_sub(block_start)).unwrap_or(usize::MAX);
+            let hi = usize::try_from(end.saturating_sub(block_start)).unwrap_or(usize::MAX);
+            out.extend_from_slice(scratch.get(lo..hi.min(scratch.len())).unwrap_or_default());
+        }
+        Ok(())
+    }
+
+    /// Block `index`, decoded into `out` (cleared first), bypassing the cache. A ranged stream reads the block's bytes
+    /// from its source first (ADR-0073).
     pub(super) fn read_block(&self, index: u32, out: &mut Vec<u8>) -> Result<(), ReadError> {
         out.clear();
-        self.blocks
-            .read_block(index, out)
-            .map_err(|e| self.error(e))
+        match self.blocks {
+            Blocks::Mem(r) => r.read_block(index, out).map_err(|e| self.error(e)),
+            Blocks::Ranged {
+                table,
+                source,
+                start,
+                ..
+            } => {
+                let range = table.block_range(index).map_err(|e| self.error(e))?;
+                let bytes = source
+                    .read(start.saturating_add(range.start)..start.saturating_add(range.end))?;
+                table
+                    .decode_block(index, &bytes, out)
+                    .map_err(|e| self.error(e))
+            }
+        }
     }
 
     /// Block `index`, from the cache when it holds it.

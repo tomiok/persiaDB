@@ -178,6 +178,8 @@ impl Classified for ReadError {
             Self::Unsupported { .. } => ErrorCode::Unsupported,
             Self::Document { source, .. } => source.code(),
             Self::Interrupted(interrupt) => interrupt.code(),
+            // Reading a segment's bytes from its file failed (a segment read by ranges, ADR-0073).
+            Self::Io { .. } => ErrorCode::Io,
             // The engine asked a segment for something it does not have: a bug.
             Self::DocOutOfRange { .. }
             | Self::FieldType { .. }

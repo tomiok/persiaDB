@@ -12,11 +12,13 @@ mod footer;
 mod fst_check;
 mod postings;
 mod scan;
+mod source;
 mod store;
 mod stream;
 mod terms;
 mod verify;
 
+use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -33,6 +35,7 @@ pub use columns::{
 pub use error::{ReadError, SegmentCorruption, UnsupportedSegment};
 pub use footer::FieldStats;
 pub use postings::{BlockMax, Postings, Tombstones};
+pub use source::SegmentRanges;
 pub(crate) use terms::prefix_successor;
 pub use terms::{TermIndex, TermInfo, TermStream};
 
@@ -41,6 +44,7 @@ use super::kind::{SEGMENT_FIELD, SectionKind};
 use crate::document::{Document, MAX_DOCUMENT_LEN, MAX_ID_LEN};
 use crate::schema::{CollectionSchema, Field, FieldId, FieldKind, FieldType};
 use footer::{Footer, Section};
+use source::Source;
 use stream::Stream;
 use terms::{Lists, TERM_INFO_LEN};
 
@@ -101,7 +105,8 @@ static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(0);
 /// ```
 #[derive(Debug)]
 pub struct Segment {
-    source: ByteSource,
+    /// Its bytes: all of them, or read by ranges (ADR-0073).
+    source: Source,
     schema: CollectionSchema,
     footer: Footer,
     /// Each `TermDict`, by ascending field id.
@@ -126,7 +131,9 @@ struct LazyFst {
     kind: SectionKind,
     field: u32,
     /// The payload, without its CRC, relative to the segment start.
-    range: std::ops::Range<u64>,
+    range: Range<u64>,
+    /// Those bytes, whose CRC the open checked: kept for the FST (SPEC §10.6), read once by a segment read by ranges.
+    payload: ByteSource,
     /// The FST once checked, or the corruption its check found: a damaged one is never used, and every use reports
     /// it.
     checked: OnceLock<Result<fst::Map<ByteSource>, ReadError>>,
@@ -190,7 +197,52 @@ impl Segment {
         schema: &CollectionSchema,
         cache: Arc<BlockCache>,
     ) -> Result<Self, ReadError> {
-        let footer = footer::parse(source.as_slice(), source.base_offset(), schema)?;
+        Self::open_source(Source::Whole(source), schema, cache)
+    }
+
+    /// As [`Self::open_with_cache`], for a segment read by ranges (SPEC §8.7.1, §10.6, ROADMAP 15.2.43, ADR-0073):
+    /// the open reads the footer (the segment's last 4 096 bytes, more when the footer is longer), each block-framed
+    /// section's table (its last 4 096 bytes, more when the table is longer), each raw section whole, and the blocks
+    /// the record-array check reads, and runs every check [`Self::open`] runs but the zero padding between sections,
+    /// which no read uses and which [`Self::verify`] checks (a segment of at most 4 096 bytes is read whole for its
+    /// footer, so its padding is checked at the open too). The footer, the tables and the raw sections are kept for
+    /// the segment's lifetime; every other block is read from `ranges` when it is first decoded, then kept by `cache`.
+    /// [`Self::verify`] reads the whole segment through [`SegmentRanges::read_whole`].
+    ///
+    /// # Errors
+    /// As [`Self::open`]; [`ReadError::Io`] if a range cannot be read.
+    pub fn open_ranged(
+        ranges: Arc<dyn SegmentRanges>,
+        schema: &CollectionSchema,
+        cache: Arc<BlockCache>,
+    ) -> Result<Self, ReadError> {
+        Self::open_source(Source::ranged(ranges), schema, cache)
+    }
+
+    /// The footer's bytes: the segment's last 4 096 (all of a short segment's), then the rest of the footer if the
+    /// locator says it is longer (SPEC §5.1). The whole segment when it is at hand, so the padding is checked.
+    fn footer_tail(source: &Source) -> Result<ByteSource, ReadError> {
+        let len = source.len();
+        if source.is_whole() {
+            return source.kept(0..len);
+        }
+        let probe = len.min(source.first_read_len());
+        let tail = source.kept(len.saturating_sub(probe)..len)?;
+        match footer::tail_len(tail.as_slice()) {
+            Some(needed) if needed > probe && needed <= len => {
+                source.kept(len.saturating_sub(needed)..len)
+            }
+            _ => Ok(tail),
+        }
+    }
+
+    fn open_source(
+        source: Source,
+        schema: &CollectionSchema,
+        cache: Arc<BlockCache>,
+    ) -> Result<Self, ReadError> {
+        let tail = Self::footer_tail(&source)?;
+        let footer = footer::parse(tail.as_slice(), source.len(), source.base_offset(), schema)?;
         let mut segment = Self {
             id_map: None,
             source,
@@ -229,7 +281,7 @@ impl Segment {
     /// As [`Self::open`]: a corruption if `schema` is not an evolution of the schema the segment was indexed with
     /// (its hash over the segment's field count differs).
     pub fn reopen(&self, schema: &CollectionSchema) -> Result<Self, ReadError> {
-        let reopened = Self::open_with_cache(self.source.clone(), schema, Arc::clone(&self.cache))?;
+        let reopened = Self::open_source(self.source.clone(), schema, Arc::clone(&self.cache))?;
         let pairs = reopened
             .term_dicts
             .iter()
@@ -243,6 +295,21 @@ impl Segment {
             }
         }
         Ok(reopened)
+    }
+
+    /// Whether the segment reads its bytes by ranges ([`Self::open_ranged`]).
+    pub(crate) fn is_ranged(&self) -> bool {
+        !self.source.is_whole()
+    }
+
+    /// Reads the same bytes through `ranges` from now on: a compaction copied the segment's frame, unchanged, to a new
+    /// file (SPEC §4.6, ADR-0073), and this lets the old file go. Instances reopened from this one move too (they share
+    /// the source). A segment held whole is unchanged.
+    ///
+    /// # Errors
+    /// A corruption if `ranges` is not as long as the segment.
+    pub(crate) fn relocate(&self, ranges: Arc<dyn SegmentRanges>) -> Result<(), ReadError> {
+        self.source.relocate(ranges)
     }
 
     /// The cache the segment reads its blocks through.
@@ -684,44 +751,98 @@ impl Segment {
             .and_then(|i| sections.get(i))
     }
 
-    /// The bytes of `section`, at their absolute offsets.
-    fn bytes(&self, section: &Section) -> Result<ByteSource, ReadError> {
-        let base = self.source.base_offset();
-        self.source
-            .slice(base.saturating_add(section.range.start)..base.saturating_add(section.range.end))
-            .map_err(ReadError::Format)
-    }
-
     /// The block-framed section `(kind, field)`, if present.
     fn stream(&self, kind: SectionKind, field: u32) -> Result<Option<Stream<'_>>, ReadError> {
         let Some(section) = self.section(kind, field) else {
             return Ok(None);
         };
-        let bytes = section_slice(self.source.as_slice(), section);
-        let base = self
-            .source
-            .base_offset()
-            .saturating_add(section.range.start);
-        let stream = match section.table {
-            Some(table) => Stream::reopen(kind, field, bytes, base, table)?,
-            None => Stream::open(kind, field, bytes, base)?,
-        };
+        let stream = self.section_stream(section, section.table)?;
         Ok(Some(stream.cached(&self.cache, self.instance)))
     }
 
     /// The block-framed `section`, its block table validated in full (whatever [`Section::table`] holds).
-    fn open_stream(&self, section: &Section) -> Result<Stream<'_>, ReadError> {
-        let bytes = section_slice(self.source.as_slice(), section);
+    fn open_stream<'s>(&'s self, section: &'s Section) -> Result<Stream<'s>, ReadError> {
+        self.section_stream(section, None)
+    }
+
+    /// The block-framed `section`: its table rebuilt from `table` in O(1), or validated in full when `None`. A segment
+    /// read by ranges reads it from the table's bytes the open kept ([`Section::tail`]), its blocks from the source.
+    fn section_stream<'s>(
+        &'s self,
+        section: &'s Section,
+        table: Option<persia_format::block::ValidatedTable>,
+    ) -> Result<Stream<'s>, ReadError> {
+        let (kind, field) = (section.kind, section.field);
         let base = self
             .source
             .base_offset()
             .saturating_add(section.range.start);
-        Stream::open(section.kind, section.field, bytes, base)
+        match (&self.source, &section.tail) {
+            (Source::Whole(bytes), _) => {
+                let bytes = section_slice(bytes.as_slice(), section);
+                match table {
+                    Some(table) => Stream::reopen(kind, field, bytes, base, table),
+                    None => Stream::open(kind, field, bytes, base),
+                }
+            }
+            (Source::Ranged(_), Some(tail)) => Stream::ranged(
+                kind,
+                field,
+                tail.as_slice(),
+                base,
+                &self.source,
+                section.range.clone(),
+                table,
+            ),
+            // `validate_tables` keeps every block-framed section's table before any stream is made.
+            (Source::Ranged(_), None) => Err(ReadError::Section {
+                kind,
+                field,
+                position: 0,
+                reason: SegmentCorruption::Invalid {
+                    what: "a block table the open did not read",
+                },
+            }),
+        }
+    }
+
+    /// The bytes holding the block table of `section` for a segment read by ranges: its last 4 096 bytes (all of a
+    /// shorter section's), more when its trailer says the table is longer (SPEC §5.2), kept for the segment's lifetime
+    /// (ADR-0073). `None` when the whole segment is at hand.
+    fn table_tail(source: &Source, section: &Section) -> Result<Option<ByteSource>, ReadError> {
+        if source.is_whole() {
+            return Ok(None);
+        }
+        let Range { start, end } = section.range;
+        let len = end.saturating_sub(start);
+        let probe = len.min(source.first_read_len());
+        let tail = source.kept(end.saturating_sub(probe)..end)?;
+        let needed = tail
+            .as_slice()
+            .last_chunk::<{ persia_format::block::TABLE_TRAILER_LEN }>()
+            .map(persia_format::block::BlockTable::required_len);
+        Ok(Some(match needed {
+            Some(needed) if needed > probe && needed <= len => {
+                source.kept(end.saturating_sub(needed)..end)?
+            }
+            _ => tail,
+        }))
     }
 
     /// Validates every block table once (ROADMAP 5.3.10) and keeps what it found, so every later [`Self::stream`]
-    /// costs O(1) instead of a CRC over the whole table.
+    /// costs O(1) instead of a CRC over the whole table. A segment read by ranges reads and keeps each table first.
     fn validate_tables(&mut self) -> Result<(), ReadError> {
+        for i in 0..self.footer.sections.len() {
+            let tail = match self.footer.sections.get(i) {
+                Some(section) if section.kind.is_block_framed() => {
+                    Self::table_tail(&self.source, section)?
+                }
+                _ => None,
+            };
+            if let Some(section) = self.footer.sections.get_mut(i) {
+                section.tail = tail;
+            }
+        }
         let mut tables = Vec::with_capacity(self.footer.sections.len());
         for section in &self.footer.sections {
             tables.push(if section.kind.is_block_framed() {
@@ -832,11 +953,23 @@ impl Segment {
                 }
                 continue;
             }
-            raw_payload(self.source.as_slice(), section)?;
+            // The whole section, kept for the FST (read once by a segment read by ranges), its CRC checked.
+            let bytes = self.source.kept(section.range.clone())?;
+            let payload_len = raw_payload(bytes.as_slice(), section)?.len();
+            let range = section.range.start..section.range.end.saturating_sub(4);
+            let payload = bytes
+                .slice(
+                    bytes.base_offset()
+                        ..bytes
+                            .base_offset()
+                            .saturating_add(u64::try_from(payload_len).unwrap_or(u64::MAX)),
+                )
+                .map_err(ReadError::Format)?;
             let fst = LazyFst {
                 kind,
                 field,
-                range: section.range.start..section.range.end.saturating_sub(4),
+                range,
+                payload,
                 checked: OnceLock::new(),
             };
             if kind == SectionKind::IdMap {
@@ -884,14 +1017,8 @@ impl Segment {
             position: 0,
             reason: what,
         };
-        let section = Section {
-            kind,
-            field,
-            range: lazy.range.clone(),
-            table: None,
-        };
         let doc_count = self.doc_count();
-        let raw = section_slice(self.source.as_slice(), &section);
+        let raw = lazy.payload.as_slice();
         // `fst` does not validate what it reads: check the structure first (SPEC §5.3 "Framing", `fst_check`),
         // and bound the key length, which bounds what a stream over the keys costs (SPEC §5.3.1, §5.3.6).
         let shape =
@@ -916,10 +1043,15 @@ impl Segment {
             }
         }
         let map =
-            fst::Map::new(self.bytes(&section)?).map_err(|_| fst_error(SegmentCorruption::Fst))?;
+            fst::Map::new(lazy.payload.clone()).map_err(|_| fst_error(SegmentCorruption::Fst))?;
         if kind == SectionKind::IdMap {
-            check_id_values(&map, doc_count, shape.keys, self.source.as_slice().len())
-                .map_err(fst_error)?;
+            check_id_values(
+                &map,
+                doc_count,
+                shape.keys,
+                usize::try_from(self.source.len()).unwrap_or(usize::MAX),
+            )
+            .map_err(fst_error)?;
             if shape.keys != u64::from(doc_count) {
                 return Err(fst_error(SegmentCorruption::Fst));
             }
@@ -946,10 +1078,10 @@ fn section_slice<'a>(segment: &'a [u8], section: &Section) -> &'a [u8] {
         .unwrap_or_default()
 }
 
-/// The payload of a raw section, after checking its CRC (SPEC §5.3 "Framing").
-fn raw_payload<'a>(segment: &'a [u8], section: &Section) -> Result<&'a [u8], ReadError> {
+/// The payload of the raw `section`, whose bytes are `bytes`, after checking its CRC (SPEC §5.3 "Framing").
+fn raw_payload<'a>(bytes: &'a [u8], section: &Section) -> Result<&'a [u8], ReadError> {
     let (kind, field) = (section.kind, section.field);
-    let Some((payload, stored)) = section_slice(segment, section).split_last_chunk::<4>() else {
+    let Some((payload, stored)) = bytes.split_last_chunk::<4>() else {
         return Err(ReadError::Section {
             kind,
             field,

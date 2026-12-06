@@ -118,7 +118,8 @@ use crate::merge::MergeOptions;
 use crate::query::QueryCompiler;
 use crate::schema::{CollectionSchema, EvolutionError, FieldKind};
 use crate::segment::{
-    BlockCache, CacheStats, ReadError, Segment, SegmentError, SegmentMeta, Tombstones, WriteOptions,
+    BlockCache, CacheStats, ReadError, Segment, SegmentError, SegmentMeta, SegmentRanges,
+    Tombstones, WriteOptions,
 };
 use crate::tombstone::{SidecarError, TombstoneSidecar};
 use crate::view::{SearchView, SegmentView};
@@ -678,7 +679,7 @@ impl Database<File> {
     }
 }
 
-impl<F: ContainerFile + Sync> Database<F> {
+impl<F: ContainerFile + Sync + 'static> Database<F> {
     /// Creates a database in `file`, which must be empty, with id `db_uuid`, and commits its first, empty manifest
     /// (`seq` 1).
     ///
@@ -1864,6 +1865,26 @@ fn open_source(
                 source,
             }
         })?;
+    check_entry(&segment, collection, entry)?;
+    Ok(Arc::new(segment))
+}
+
+/// [`open_source`] for a segment read by ranges (SPEC §8.7.1, §10.6, ADR-0073): its footer, tables and raw sections
+/// are read and checked now, its blocks when they are decoded.
+fn open_ranged(
+    ranges: Arc<dyn SegmentRanges>,
+    collection: &str,
+    entry: &SegmentEntry,
+    schema: &CollectionSchema,
+    cache: &Arc<BlockCache>,
+) -> Result<Arc<Segment>, DatabaseError> {
+    let segment = Segment::open_ranged(ranges, schema, Arc::clone(cache)).map_err(|source| {
+        DatabaseError::OpenSegment {
+            collection: collection.to_owned(),
+            id: entry.id,
+            source,
+        }
+    })?;
     check_entry(&segment, collection, entry)?;
     Ok(Arc::new(segment))
 }

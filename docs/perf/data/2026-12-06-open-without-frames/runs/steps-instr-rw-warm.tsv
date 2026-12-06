@@ -1,0 +1,50 @@
+C1 canonicalize+lock_beside	0.010	1	5
+C2 vfs.open+take_lock+same_file	0.008	1	5
+C3 Container::recover	0.095	1	5
+C3a prefix stat+read_at 12 KiB	0.012	1	5
+C3b header+slots+bounds	0.012	1	5
+C3c check_manifest	0.004	1	5
+C3d committed_frames	0.006	1	5
+C3e recover_tail (incl. sync)	0.061	1	5
+C3e.1 sync_data (fdatasync)	0.060	1	5
+D1 engine Database::open	61.924	1	5
+D2 pack_beside+with_pack (PackStore::open_writer)	0.070	1	5
+E1 Container::open (rw)	0.118	1	5
+E2 recover	61.794	1	5
+F0 open_at total	62.170	1	5
+F1 stat+new_block_cache	0.003	1	5
+F2 open_read_write|open_read_only	62.069	1	5
+F2w.a check_parents	0.002	1	5
+F2w.b exists	0.002	1	5
+F2w.c database_options	0.064	1	5
+F2w.d BlobDatabase::open	61.996	1	5
+F2w.e read_write	0.002	1	5
+F3 quarantined_by+Inner	0.000	1	5
+F4 Thread::start	0.093	1	5
+L1 read_manifest	0.056	1	5
+L1a manifest read_frame_source	0.004	1	5
+L1b Manifest::decode+check_slot	0.051	1	5
+L2 schema clone+check_analyzers+memtable	0.009	1	5
+L3 ContainerObjects::new	0.006	1	5
+L4 open_segment (all)	61.696	6	5
+L5 Collection::new	0.008	1	5
+Q1 first-use check TermDict	22.075	6	5
+R0 with_builtins+cache	0.004	1	5
+R1 load	61.780	1	5
+R2 WalWriter::resume	0.002	1	5
+R3 assemble	0.007	1	5
+R4 refuse_pending_skipped+replay+retire+rest	0.002	1	5
+R4b replay	0.000	1	5
+R4c retire_uncommitted_manifest	0.000	1	5
+S1 objects.get_range (frame read+CRC)	60.636	6	5
+S2 open_source (Segment::open_with_cache + id checks)	1.031	6	5
+S2a footer::parse	0.042	6	5
+S2b Segment struct (schema clone)	0.020	6	5
+S2c check_presence	0.005	6	5
+S2d validate_tables (block table CRCs)	0.032	6	5
+S2e check_sections	0.918	6	5
+S2e1 check_records (1 block CRC+decode)	0.342	12	5
+S2e2 raw CRC	0.562	18	5
+X Frame::decode crc32c	13.237	7	5
+X read_at pread	47.349	15	5
+X read_at reserve	0.051	15	5

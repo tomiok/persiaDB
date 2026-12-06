@@ -207,3 +207,10 @@ The residual is the container's, for the pack file: another program, or a handle
 its own, writing or truncating the pack while it is mapped, and a slot damaged later. It is stated in SPEC §4.7, in
 `PackStore::open_mapped_if_local`'s documentation and in the `SAFETY` comment of `read_only_mapped.rs`, and
 `mapped_reads(false)` is the way out.
+
+## Amendment (2026-12-06, ROADMAP 15.2.43): a committed segment frame is read by ranges
+
+Decision 4's "every read still validates the frame (header, CRC, bomb limit)" no longer holds for a committed
+`Segment` frame (ADR-0073). Its header is checked against the manifest entry, and its payload is read by ranges, each a
+slice of the window when the window covers it (or a `pread`), each covered by an inner checksum of the segment. The
+frame CRC is checked by verification. Every other frame is still read whole and validated, mapped or not.

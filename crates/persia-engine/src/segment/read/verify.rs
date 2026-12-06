@@ -9,10 +9,12 @@ use super::super::kind::{SEGMENT_FIELD, SectionKind};
 use super::super::norms;
 use super::super::pairs::covered;
 use super::columns::{BoolColumn, KeywordColumn, Norms, NumericColumn};
+use super::source::Source;
 use super::terms::{TERM_INFO_LEN, TermIndex, TermInfo, skip_entry_len};
 use super::{ReadError, Segment, SegmentCorruption, raw_payload};
 use crate::document::{MAX_DATETIME, MIN_DATETIME, Value};
 use crate::schema::{Field, FieldType};
+use std::sync::Arc;
 
 /// A column field's doc values, decoded with the writers' rules checked too.
 enum Column<'s> {
@@ -33,6 +35,10 @@ impl Segment {
     /// Reads the whole segment and checks every rule of SPEC §5.1 and §5.3, including those lookups leave out
     /// because they span more than what a lookup reads:
     ///
+    /// - for a segment read by ranges ([`Segment::open_ranged`]), what covers its bytes beyond its own checksums (a
+    ///   container frame's CRC, SPEC §4.4, read through [`SegmentRanges::read_whole`](super::SegmentRanges::read_whole))
+    ///   and the zero padding between sections, which its open does not read (SPEC §5.1, §8.6, ADR-0073): the whole
+    ///   segment is read, then verified as a segment in memory;
     /// - the CRC of every block and raw section (an open segment's bytes may have changed since, e.g. when mapped);
     /// - every FST's structure and values (SPEC §5.3, §5.3.1, §5.3.6), which an open leaves to their first use
     ///   (ADR-0072);
@@ -77,6 +83,13 @@ impl Segment {
     /// A corruption ([`ReadError::is_corruption`]) for the first rule found broken; a [`ReadError::Block`] that is
     /// not one when memory runs out.
     pub fn verify(&self) -> Result<(), ReadError> {
+        if let Source::Ranged(_) = self.source {
+            // Every byte, validated by what covers the segment (its frame), then opened in memory: every check of an
+            // open, the padding included, before the same verification (SPEC §8.6, ADR-0073).
+            let whole = self.source.whole()?;
+            return Self::open_source(Source::Whole(whole), &self.schema, Arc::clone(&self.cache))?
+                .verify();
+        }
         self.verify_checksums()?;
         // Every FST, whether or not a lookup below would reach it (ADR-0072: an open leaves them to their first use). A
         // check that already ran returns its kept result: the raw CRCs above were recomputed, and the bytes it walked are
@@ -126,7 +139,7 @@ impl Segment {
                     stream.read_block(i, &mut buf)?;
                 }
             } else {
-                raw_payload(self.source.as_slice(), section)?;
+                raw_payload(self.source.kept(section.range.clone())?.as_slice(), section)?;
             }
         }
         Ok(())

@@ -17,6 +17,7 @@ pub mod file;
 mod image;
 mod mapped;
 mod path;
+mod ranges;
 mod side;
 pub mod sim;
 mod stream;
@@ -46,6 +47,7 @@ pub use error::{Error, ErrorKind, ReadOnlyReason, Result};
 pub use file::ContainerFile;
 pub use image::{CommittedImage, write_backup_in};
 pub use mapped::MapPermit;
+pub use ranges::FrameRanges;
 pub use stream::FrameWriter;
 pub use tail::Repair;
 use tail::TailContents;
@@ -195,6 +197,10 @@ pub struct Container<F = File> {
     /// (`!locks_per_handle`, NFS-style): closing any descriptor of the file there drops the writer lock, so that one
     /// is opened once and closed only with this container, after the lock is released.
     kept_handle: std::sync::Mutex<Option<std::sync::Arc<F>>>,
+    /// The second handle on `file` every [`FrameRanges`] of this container reads through ([`Container::frame_ranges`],
+    /// ADR-0073): made at the first call, kept until the container drops, so no descriptor of the file closes before
+    /// the container's own (ADR-0067).
+    ranges_handle: std::sync::Mutex<Option<std::sync::Arc<F>>>,
 }
 
 /// Proof that a [`Container`] handle holds the container's writer lock ([`Container::writer_proof`]; SPEC §9.3,
@@ -425,6 +431,7 @@ impl<F: ContainerFile> Container<F> {
             file_locked,
             unlock_file: release_writer_lock,
             kept_handle: std::sync::Mutex::new(None),
+            ranges_handle: std::sync::Mutex::new(None),
         })
     }
 
@@ -508,6 +515,7 @@ impl<F: ContainerFile> Container<F> {
             file_locked,
             unlock_file: release_writer_lock,
             kept_handle: std::sync::Mutex::new(None),
+            ranges_handle: std::sync::Mutex::new(None),
         };
         container.recover_tail(file_len, &mut frames, &policy)?;
         container.frames = frames;
@@ -1252,6 +1260,7 @@ fn assemble_compacted<G: ContainerFile>(
         file_locked,
         unlock_file: release_writer_lock,
         kept_handle: std::sync::Mutex::new(None),
+        ranges_handle: std::sync::Mutex::new(None),
     };
     (container, Relocation { moved, wal_start })
 }

@@ -9,7 +9,8 @@
 //!    checks nothing: a flush's (`commit`), a merge's (`merge_step`).
 //! 3. A schema evolution's reopen keeps the checks the segments ran: a search after it checks nothing more than one
 //!    before it would have.
-//! 4. to 6. A merge's publish (ROADMAP 15.2.47): see the section at the end.
+//! 4. to 6. A merge's publish (ROADMAP 15.2.47): see its section.
+//! 7. A segment read by ranges (ROADMAP 15.2.43): an evolution's reopen reads no kept range and keeps the checks.
 
 #![cfg(feature = "test-hooks")]
 #![allow(
@@ -779,4 +780,115 @@ fn a_merge_held_across_an_evolution_is_discarded_and_the_next_one_checks_once() 
         0
     );
     assert_eq!(hits, ["e0"]);
+}
+
+// ---- A segment read by ranges (ROADMAP 15.2.43, ADR-0073) ----
+//
+// 7. A schema evolution's reopen of a segment read by ranges reads none of the ranges the first open kept (the footer,
+//    the block tables, the raw sections, the FSTs among them) and keeps the checks the first instance ran: an FST it
+//    checked is not checked again, one it did not use is checked at its first use.
+
+/// A segment's bytes in memory, read by ranges, every range recorded.
+#[derive(Debug)]
+struct Recorded {
+    bytes: persia_format::ByteSource,
+    reads: std::sync::Mutex<Vec<std::ops::Range<u64>>>,
+}
+
+impl persia_engine::segment::SegmentRanges for Recorded {
+    fn len(&self) -> u64 {
+        self.bytes.len() as u64
+    }
+
+    fn base_offset(&self) -> u64 {
+        0
+    }
+
+    fn first_read_len(&self) -> u64 {
+        32
+    }
+
+    fn read(
+        &self,
+        range: std::ops::Range<u64>,
+    ) -> Result<persia_format::ByteSource, persia_engine::segment::ReadError> {
+        self.reads.lock().unwrap().push(range.clone());
+        self.bytes
+            .slice(range)
+            .map_err(persia_engine::segment::ReadError::Format)
+    }
+
+    fn read_whole(&self) -> Result<persia_format::ByteSource, persia_engine::segment::ReadError> {
+        self.reads.lock().unwrap().push(0..self.len());
+        Ok(self.bytes.clone())
+    }
+}
+
+#[test]
+fn an_evolutions_reopen_of_a_ranged_segment_reads_no_kept_range_and_keeps_the_checks() {
+    use persia_engine::segment::{BlockCache, Segment, SegmentBuilder, SegmentMeta, SegmentWriter};
+    let schema = schema();
+    let body = schema.field("body").unwrap().id();
+    let mut builder = SegmentBuilder::new(&schema, &AnalyzerRegistry::builtin()).unwrap();
+    for i in 0..300 {
+        let text = format!("alpha word{} common {i}", i % 7);
+        builder
+            .add(&Document::new(format!("d{i:03}")).with(body, Value::String(text)))
+            .unwrap();
+    }
+    let meta = SegmentMeta {
+        segment_id: 9,
+        created_at: 0,
+        merge_generation: 0,
+    };
+    let bytes = SegmentWriter::new(&builder, meta).finish().unwrap();
+    let ranges = Arc::new(Recorded {
+        bytes: persia_format::ByteSource::new(bytes.clone().into()),
+        reads: std::sync::Mutex::default(),
+    });
+    let segment = Segment::open_ranged(
+        Arc::clone(&ranges) as _,
+        &schema,
+        Arc::new(BlockCache::new(1 << 20)),
+    )
+    .unwrap();
+    // The `TermDict`'s check, at its first use; the `IdMap` stays unchecked.
+    let df = |s: &Segment| s.terms(body).unwrap().get(b"alpha").unwrap().unwrap().df();
+    assert_eq!(checks(|| assert_eq!(df(&segment), 300)), 1);
+    let read = ranges.reads.lock().unwrap().len();
+    let proposed = SchemaBuilder::new("a")
+        .field("body", FieldKind::Text(TextOptions::default()))
+        .field("extra", FieldKind::Keyword(KeywordOptions::default()))
+        .build()
+        .unwrap();
+    let evolved = schema.evolve(&proposed).unwrap();
+    let mut reopened = None;
+    assert_eq!(
+        checks(|| reopened = Some(segment.reopen(&evolved).unwrap())),
+        0,
+        "the reopen"
+    );
+    let reopened = reopened.unwrap();
+    // Only blocks (the record arrays' its own checks decode, cached apart for a new instance): none ends where the
+    // segment or a section ends, as the footer, a table and a raw section do.
+    let len = bytes.len() as u64;
+    let sections = segment.sections().unwrap();
+    let again = ranges.reads.lock().unwrap()[read..].to_vec();
+    for r in &again {
+        assert!(
+            r.end != len && sections.iter().all(|s| r.end != s.offset + s.len),
+            "the reopen read a kept range again: {r:?} of {again:?}"
+        );
+    }
+    assert_eq!(checks(|| assert_eq!(df(&reopened), 300)), 0, "the TermDict");
+    assert_eq!(
+        checks(|| assert_eq!(reopened.docid_of("d123").unwrap(), Some(123))),
+        1,
+        "the IdMap, at its first use"
+    );
+    assert_eq!(
+        checks(|| assert_eq!(reopened.docid_of("d124").unwrap(), Some(124))),
+        0
+    );
+    reopened.verify().unwrap();
 }

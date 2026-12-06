@@ -36,7 +36,7 @@ use persia_storage::container::{self, Container, ContainerFile, FrameRef, Mode};
 use super::read_only::{Analysis, SkippedAnalysis, skip_unregistered};
 use super::{
     Collection, ContainerObjects, Database, DatabaseError, DatabaseOptions, LiveSegment,
-    Structural, check_analyzers, objects, open_source,
+    Structural, check_analyzers, objects, open_ranged, open_source,
 };
 use crate::manifest::{Layout, MAX_MANIFEST_LEN, Manifest, ManifestDiff, SegmentEntry};
 use crate::memtable::{Memtable, MemtableError};
@@ -45,7 +45,7 @@ use crate::segment::{BlockCache, SegmentError};
 use crate::tombstone::TombstoneSidecar;
 use crate::wal::{MAX_CHUNK_LEN, ReplayError, WalRecord, WalWriter, apply, decode, decode_chunk};
 
-impl<F: ContainerFile + Sync> Database<F> {
+impl<F: ContainerFile + Sync + 'static> Database<F> {
     /// Steps 2 to 5 of the open sequence (module docs) on a container opened read-write.
     pub(super) fn recover(
         container: Container<F>,
@@ -304,7 +304,7 @@ fn is_capacity(error: &MemtableError) -> bool {
 /// open, reading through `cache` (SPEC §10.6), and an empty memtable from `memtable`, which gets the collection's name
 /// and schema. It runs for every collection before any segment is opened, so an analyzer the registry lacks fails the
 /// open before any segment is read (SPEC §6.2.2, ADR-0059 item 5), whichever collection names it.
-pub(super) fn load<F: ContainerFile + Sync>(
+pub(super) fn load<F: ContainerFile + Sync + 'static>(
     container: &Container<F>,
     cache: &Arc<BlockCache>,
     mut memtable: impl FnMut(&str, &CollectionSchema) -> Result<Memtable, DatabaseError>,
@@ -445,9 +445,11 @@ fn check_slot(manifest: &Manifest, sb: &Superblock) -> Result<(), DatabaseError>
     Ok(())
 }
 
-/// Opens a committed segment and its tombstone sidecar through the container's objects, which check their frames
-/// (ROADMAP 6.3.6, 6.3.7), and checks both against the manifest entry. The segment reads its blocks through `cache`.
-pub(super) fn open_segment<F: ContainerFile + Sync>(
+/// Opens a committed segment and its tombstone sidecar through the container's objects (ROADMAP 6.3.6, 6.3.7), and
+/// checks both against the manifest entry. The segment reads its blocks through `cache`. Its frame is read by ranges,
+/// its header checked against the entry (SPEC §8.7.1, ADR-0073); a file without a second handle reads it whole, its
+/// frame CRC included. The sidecar is read whole, its frame validated.
+pub(super) fn open_segment<F: ContainerFile + Sync + 'static>(
     objects: &ContainerObjects<'_, F>,
     collection: &str,
     entry: &SegmentEntry,
@@ -456,8 +458,16 @@ pub(super) fn open_segment<F: ContainerFile + Sync>(
 ) -> Result<LiveSegment, DatabaseError> {
     let key = persia_storage::Key::new(objects::segment_key(collection, entry))
         .map_err(persia_storage::Error::from)?;
-    let source = objects.get_range(&key, 0..entry.size)?;
-    let segment = open_source(source, collection, entry, schema, cache)?;
+    let segment = match objects.segment_ranges(&key)? {
+        Some(ranges) => open_ranged(ranges, collection, entry, schema, cache)?,
+        None => open_source(
+            objects.get_range(&key, 0..entry.size)?,
+            collection,
+            entry,
+            schema,
+            cache,
+        )?,
+    };
     let deleted = match entry.tombstones {
         None => None,
         Some(t) => {

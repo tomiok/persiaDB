@@ -66,7 +66,7 @@ impl CompactOnlyDatabase<File> {
     }
 }
 
-impl<F: ContainerFile + Sync> CompactOnlyDatabase<F> {
+impl<F: ContainerFile + Sync + 'static> CompactOnlyDatabase<F> {
     /// [`CompactOnlyDatabase::open`] on a container the caller opened read-write and recovered (on a simulated file
     /// system in crash tests). `options.registry` names the analyzers it has; a `text` field whose analyzer it lacks is
     /// skipped (module docs).

@@ -115,6 +115,19 @@ pub enum ReadError {
     /// bytes at all; a search returns it as its own interrupt error.
     #[error(transparent)]
     Interrupted(Interrupt),
+    /// Reading the segment's bytes failed (a segment read by ranges, ADR-0073): not about the bytes, and not kept, so
+    /// a later read tries again. `offset` and `len` are absolute, of the range asked for.
+    #[error("reading {len} bytes of the segment at offset {offset} failed ({kind:?}): {message}")]
+    Io {
+        /// Where the range starts.
+        offset: u64,
+        /// Its length.
+        len: u64,
+        /// The OS error's kind.
+        kind: std::io::ErrorKind,
+        /// The error as the storage layer reported it.
+        message: String,
+    },
 }
 
 impl ReadError {
@@ -132,7 +145,8 @@ impl ReadError {
             | Self::OrdinalOutOfRange { .. }
             | Self::ForeignTermInfo
             | Self::Tombstone { .. }
-            | Self::Interrupted(_) => false,
+            | Self::Interrupted(_)
+            | Self::Io { .. } => false,
         }
     }
 }

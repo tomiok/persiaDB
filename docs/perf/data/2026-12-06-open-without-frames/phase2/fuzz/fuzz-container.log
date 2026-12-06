@@ -1,0 +1,15 @@
+mkdir -p fuzz/corpus-local/container fuzz/corpus/container
+cd fuzz && cargo +nightly-2026-10-08 fuzz run container corpus-local/container corpus/container -- -max_total_time=180
+INFO: Running with entropic power schedule (0xFF, 100).
+INFO: Seed: 1418174320
+INFO: Loaded 1 modules   (9754 inline 8-bit counters): 9754 [0x56b710954040, 0x56b71095665a), 
+INFO: Loaded 1 PC tables (9754 PCs): 9754 [0x56b710956660,0x56b71097c800), 
+INFO:      325 files found in corpus-local/container
+INFO:       13 files found in corpus/container
+INFO: -max_len is not provided; libFuzzer will not generate inputs larger than 4096 bytes
+INFO: seed corpus: files: 338 min: 1b max: 1075b total: 14449b rss: 33Mb
+#274855	DONE   cov: 1498 ft: 3354 corp: 175/4033b lim: 3586 exec/s: 1518 rss: 507Mb
+###### Recommended dictionary. ######
+"\376\377\377]" # Uses: 17728
+###### End of recommended dictionary. ######
+Done 274855 runs in 181 second(s)

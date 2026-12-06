@@ -563,7 +563,7 @@ fn cut_retirements(ctx: &str, crashed: &SimFile) -> usize {
 }
 
 /// Flushes what the reopen replayed, which must keep the documents.
-fn recommit<F: ContainerFile + Sync>(mut db: Database<F>, ctx: &str, state: &State) {
+fn recommit<F: ContainerFile + Sync + 'static>(mut db: Database<F>, ctx: &str, state: &State) {
     db.commit()
         .unwrap_or_else(|e| panic!("{ctx}: commit after reopen: {e}"));
     assert_eq!(&observed(&db.snapshot()), state, "{ctx}: after the commit");

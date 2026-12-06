@@ -645,7 +645,7 @@ fn wal_end_moves_with_the_replayed_records_only() {
 }
 
 /// The `WalChunk` frames `reader`'s container holds, from `wal_start` on.
-fn wal_frames<F: ContainerFile + Sync>(reader: &ReadOnlyDatabase<F>) -> Vec<FrameRef> {
+fn wal_frames<F: ContainerFile + Sync + 'static>(reader: &ReadOnlyDatabase<F>) -> Vec<FrameRef> {
     reader
         .container()
         .frames()

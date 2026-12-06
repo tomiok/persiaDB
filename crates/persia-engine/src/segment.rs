@@ -38,8 +38,8 @@ pub use pairs::{BLOCK_PAIRS, BlockPair, covered};
 pub use read::{
     BlockCache, BlockMax, BoolColumn, CacheStats, FieldStats, KeyBlock, KeywordColumn,
     KeywordCursor, KeywordOrds, Norms, NormsCursor, NumericColumn, NumericCursor, NumericKeys,
-    Overlap, Postings, ReadError, SectionInfo, Segment, SegmentCorruption, StreamInfo, TermIndex,
-    TermInfo, TermStream, Tombstones, UnsupportedSegment,
+    Overlap, Postings, ReadError, SectionInfo, Segment, SegmentCorruption, SegmentRanges,
+    StreamInfo, TermIndex, TermInfo, TermStream, Tombstones, UnsupportedSegment,
 };
 pub use write::{
     FOOTER_MAGIC, FORMAT_MAJOR, FORMAT_MINOR, INCOMPAT_SKIP_PAIRS, MAX_FOOTER_LEN, SegmentMeta,

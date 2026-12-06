@@ -1,0 +1,28 @@
+compare start 2026-12-06T16:25:41-03:00 head f3b3e04d9b84c14be14ea813c1976efc43f6cf42
+head builds done 2026-12-06T16:26:59-03:00
+base builds done 2026-12-06T16:30:56-03:00
+6b13e92e572525e13df0f2b2287bc5ada93e951072595472fac74bbb9813532a  /home/tomasito/dev/persia/target/release/persia
+b1b67cb0a940c5349c8a8ae0710cf673ccda478d9114d9eeb70dd1bbe0e207bf  /home/tomasito/dev/persia/benches/compare/target/release/compare
+32126e83bb881ca331c81a5b83823c246e71d59dce90d54ae9083d5b2be7deba  /home/tomasito/dev/persia/benches/compare/target/release/adapter-persia
+9a8aa82e2f8ade46eac425215df498fbc667144d838032fcaadc1e10cc6d7b7b  /home/tomasito/dev/persia/benches/compare/target/release/adapter-tantivy
+4283cccf025fdbd1cec929f9a03facd9d762bc68d57f91654bfcce7ed73d6a4a  /tmp/persia-wave8/t43/target-base/release/persia
+5b76207c16426e3895a4f0f03cd3a7e85db80baa755bb982702e4c0b08aba9a9  /tmp/persia-wave8/t43/target-base/release/compare
+e84e9385b0621ae914f0bc8c2758f5e307067d76826f2d3c7016f05f6cba96e0  /tmp/persia-wave8/t43/target-base/release/adapter-persia
+c76bce756a664a0cfd5460f2ce85203d124c97ca26c805029aba60d67a88ea1c  /tmp/persia-wave8/t43/target-base/release/adapter-tantivy
+2026-12-06T16:30:56-03:00 before compare run 1 at head gov= 12 schedutil paranoid=4 kptr=1 load1=2.15
+compare run 1 exit 0 2026-12-06T16:38:33-03:00
+2026-12-06T16:38:33-03:00 after compare run 1 at head gov= 12 schedutil paranoid=4 kptr=1 load1=1.03
+2026-12-06T1931-200k-f3b3e04d9b84.json
+2026-12-06T16:38:33-03:00 before compare base run 1 gov= 12 schedutil paranoid=4 kptr=1 load1=1.03
+compare base run 1 exit 0 2026-12-06T16:46:11-03:00
+2026-12-06T16:46:11-03:00 after compare base run 1 gov= 12 schedutil paranoid=4 kptr=1 load1=1.65
+2026-12-06T1938-200k-9c0dfa1f7722.json
+2026-12-06T16:46:11-03:00 before compare run 2 at head gov= 12 schedutil paranoid=4 kptr=1 load1=1.65
+compare run 2 exit 0 2026-12-06T16:55:27-03:00
+2026-12-06T16:55:27-03:00 after compare run 2 at head gov= 12 schedutil paranoid=4 kptr=1 load1=1.69
+2026-12-06T1946-200k-f3b3e04d9b84.json
+2026-12-06T16:55:27-03:00 before compare base run 2 gov= 12 schedutil paranoid=4 kptr=1 load1=1.69
+compare base run 2 exit 0 2026-12-06T17:04:12-03:00
+2026-12-06T17:04:12-03:00 after compare base run 2 gov= 12 schedutil paranoid=4 kptr=1 load1=1.67
+2026-12-06T1956-200k-9c0dfa1f7722.json
+compare done 2026-12-06T17:04:12-03:00

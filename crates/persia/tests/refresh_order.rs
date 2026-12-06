@@ -187,12 +187,12 @@ fn open_at(bytes: &[u8]) -> (SimFs, ReadOnlyDatabase<SimFsFile>) {
 /// What a refresh compares: `(seq, replayed WAL records, WAL end)`.
 type State = (u64, u64, u64);
 
-fn state<F: ContainerFile + Sync>(db: &ReadOnlyDatabase<F>) -> State {
+fn state<F: ContainerFile + Sync + 'static>(db: &ReadOnlyDatabase<F>) -> State {
     (db.seq(), db.replayed(), db.wal_end())
 }
 
 /// Every live document of every collection, by collection and id.
-fn live<F: ContainerFile + Sync>(db: &ReadOnlyDatabase<F>) -> BTreeSet<(String, String)> {
+fn live<F: ContainerFile + Sync + 'static>(db: &ReadOnlyDatabase<F>) -> BTreeSet<(String, String)> {
     let snapshot = db.snapshot();
     let mut all = BTreeSet::new();
     for (name, c) in snapshot.collections() {

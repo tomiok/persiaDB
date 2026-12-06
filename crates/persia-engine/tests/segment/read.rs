@@ -81,7 +81,11 @@ pub fn read_back(schema: &CollectionSchema, bytes: &[u8]) -> Result<ReadBack, Re
 
 /// Reads everything through the lookups alone (no `verify`): what a query path checks.
 pub fn read_lookups(schema: &CollectionSchema, bytes: &[u8]) -> Result<ReadBack, ReadError> {
-    let seg = open(schema, bytes)?;
+    read_segment(schema, &open(schema, bytes)?)
+}
+
+/// Everything `seg` holds, read through the lookups alone (no `verify`), however it was opened (whole or by ranges).
+pub fn read_segment(schema: &CollectionSchema, seg: &Segment) -> Result<ReadBack, ReadError> {
     let n = seg.doc_count();
     let mut out = ReadBack::default();
     for field in schema.fields() {

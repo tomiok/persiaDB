@@ -1,0 +1,222 @@
+//! SCRATCH prototype for ROADMAP 15.2.43 (never committed as code; kept as `scripts/lazy_open.rs.txt`): what an open
+//! that reads only each segment's frame header, footer, block tables, raw (FST) sections and the first block of
+//! `DocStore` and `IdList` would cost, every inner checksum checked (footer CRC, block table CRCs, raw section CRCs,
+//! the two record-array blocks' CRCs), the frame CRC not. The container's own recovery is the real one
+//! (`Container::open`: header, slots, manifest frame, `wal_start..log_end`, tail scan, and for a writer the lock and
+//! `fdatasync`); the manifest is read and decoded as the engine does. Segment bytes are then read through a second
+//! handle, either with `pread` (`FileExt::read_exact_at`) or as slices of one read-only mapping of
+//! `12288..log_end` (`--mmap`), so each read is a range of the frame. FST bytes are kept (copied for `pread`), as a
+//! lazy segment would keep them for their first use. No query, no schema check, no record-array shape check beyond
+//! the block CRC: those are CPU on bytes already read (the 15.2.13 step table: 1.2 ms for all of the segment open
+//! without the FSTs). Prints one JSON line.
+//!
+//! Usage: lazy_open <path> [--read-only] [--mmap] [--trailer]
+//!   --trailer  also read each frame's 8-byte trailer (CRC and reserved) with its footer, as a check of the frame's
+//!              end would.
+#![allow(unsafe_code, missing_docs, clippy::unwrap_used, clippy::expect_used, clippy::arithmetic_side_effects)]
+#![allow(clippy::as_conversions, clippy::cast_possible_truncation, clippy::indexing_slicing)]
+
+use persia_engine::manifest::{Location, MAX_MANIFEST_LEN, Manifest};
+use persia_format::checksum::crc32c;
+use persia_format::mmap::MmapFile;
+use persia_storage::container::{Container, Mode};
+use std::fs::File;
+use std::os::unix::fs::FileExt;
+use std::time::Instant;
+
+fn faults() -> (u64, u64) {
+    let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+    let rest = stat.rsplit_once(')').map(|(_, r)| r).unwrap_or("");
+    let f: Vec<&str> = rest.split_whitespace().collect();
+    let n = |i: usize| f.get(i - 3).and_then(|s| s.parse().ok()).unwrap_or(0);
+    (n(10), n(12))
+}
+
+fn disk() -> [u64; 4] {
+    let s = std::fs::read_to_string("/sys/block/sda/sda2/stat").unwrap_or_default();
+    let f: Vec<u64> = s.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+    [0, 1, 2, 3].map(|i| f.get(i).copied().unwrap_or(0))
+}
+
+enum Src {
+    Pread(File),
+    Map(MmapFile),
+}
+
+struct Reader {
+    src: Src,
+    reads: u64,
+    bytes: u64,
+    ns: u128,
+}
+
+impl Reader {
+    /// `len` bytes at absolute offset `off`: a fresh buffer (pread) or a copy of the mapped slice's bytes is not
+    /// made for a map: the closure sees the slice in place.
+    fn with<R>(&mut self, off: u64, len: usize, f: impl FnOnce(&[u8]) -> R) -> R {
+        self.reads += 1;
+        self.bytes += len as u64;
+        let t = Instant::now();
+        let r = match &self.src {
+            Src::Pread(file) => {
+                let mut buf = vec![0u8; len];
+                file.read_exact_at(&mut buf, off).expect("pread");
+                f(&buf)
+            }
+            Src::Map(m) => {
+                let s = (off - m.offset()) as usize;
+                f(&m.as_slice()[s..s + len])
+            }
+        };
+        self.ns += t.elapsed().as_nanos();
+        r
+    }
+}
+
+fn u16_at(b: &[u8], o: usize) -> u16 {
+    u16::from_le_bytes(b[o..o + 2].try_into().unwrap())
+}
+fn u32_at(b: &[u8], o: usize) -> u32 {
+    u32::from_le_bytes(b[o..o + 4].try_into().unwrap())
+}
+fn u64_at(b: &[u8], o: usize) -> u64 {
+    u64::from_le_bytes(b[o..o + 8].try_into().unwrap())
+}
+
+#[derive(Default)]
+struct Steps {
+    header: u128,
+    footer: u128,
+    tables: u128,
+    raw: u128,
+    records: u128,
+    kept_fst_bytes: u64,
+    sections: u64,
+    tables_reread: u64,
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<String> = std::env::args().collect();
+    let path = args.get(1).ok_or("usage: lazy_open <path> [--read-only] [--mmap] [--trailer]")?;
+    let read_only = args.iter().any(|a| a == "--read-only");
+    let mmap = args.iter().any(|a| a == "--mmap");
+    let trailer = args.iter().any(|a| a == "--trailer");
+    let f0 = faults();
+    let d0 = disk();
+    let t0 = Instant::now();
+    let mode = if read_only { Mode::ReadOnly } else { Mode::ReadWrite };
+    let container = Container::open(path, mode)?;
+    let t_container = t0.elapsed().as_nanos();
+    let sb = container.superblock().clone();
+    let t = Instant::now();
+    let manifest = container.read_frame_source(sb.manifest_off, MAX_MANIFEST_LEN)?;
+    let manifest = Manifest::decode(manifest.payload.as_slice())?;
+    let t_manifest = t.elapsed().as_nanos();
+    let t = Instant::now();
+    let file = File::open(path)?;
+    let src = if mmap {
+        // SAFETY: scratch prototype; nothing writes the file below `log_end` while it runs (SPEC §4.7).
+        Src::Map(unsafe { MmapFile::map(&file, 12288..sb.log_end)? })
+    } else {
+        Src::Pread(file)
+    };
+    let mut r = Reader { src, reads: 0, bytes: 0, ns: 0 };
+    let t_handle = t.elapsed().as_nanos();
+    let mut s = Steps::default();
+    let mut kept: Vec<Vec<u8>> = Vec::new();
+    let mut segments = 0u64;
+    let t_segs = Instant::now();
+    for c in manifest.collections() {
+        for e in c.segments() {
+            segments += 1;
+            let Location::Frame { offset, len } = e.location else { return Err("object location".into()) };
+            let size = e.size;
+            // Frame header: magic, kind, flags, payload_len against the location (no CRC: the claim under test).
+            let t = Instant::now();
+            r.with(offset, 24, |h| {
+                assert_eq!(&h[0..4], b"PFR1");
+                assert_eq!(h[4], 2, "kind");
+                assert_eq!(&h[5..8], &[0, 0, 0], "flags");
+                assert_eq!(u64_at(h, 8), size, "payload_len");
+                assert_eq!(24 + size.next_multiple_of(8) + 8, len, "frame len");
+            });
+            s.header += t.elapsed().as_nanos();
+            // Footer: the payload's last 4096 bytes (and the frame's trailer with --trailer), then the rest if longer.
+            let t = Instant::now();
+            let pstart = offset + 24;
+            let tail = size.min(4096);
+            let end = if trailer { offset + len } else { pstart + size };
+            let (footer, sections) = r.with(pstart + size - tail, (end - (pstart + size - tail)) as usize, |b| {
+                let b = &b[..tail as usize];
+                assert_eq!(&b[b.len() - 4..], b"PSEG");
+                let footer_len = u32_at(b, b.len() - 8) as usize;
+                assert!(footer_len + 8 <= b.len(), "footer longer than 4096: not handled by the prototype");
+                let f = &b[b.len() - 8 - footer_len..b.len() - 8];
+                assert_eq!(crc32c(&f[..f.len() - 4]), u32_at(f, f.len() - 4), "footer crc");
+                let fsc = u32_at(f, 80) as usize;
+                let sc = u32_at(f, 84) as usize;
+                let mut secs = Vec::new();
+                for i in 0..sc {
+                    let o = 88 + 16 * fsc + 24 * i;
+                    secs.push((u16_at(f, o), u32_at(f, o + 4), u64_at(f, o + 8), u64_at(f, o + 16)));
+                }
+                (footer_len, secs)
+            });
+            let _ = footer;
+            s.footer += t.elapsed().as_nanos();
+            for (kind, _field, soff, slen) in sections {
+                s.sections += 1;
+                let abs = pstart + soff;
+                if kind == 1 || kind == 10 {
+                    // Raw: the whole section, its CRC; the payload kept for the FST's first use.
+                    let t = Instant::now();
+                    let payload = r.with(abs, slen as usize, |b| {
+                        let (p, c) = b.split_at(b.len() - 4);
+                        assert_eq!(crc32c(p), u32::from_le_bytes(c.try_into().unwrap()), "raw crc");
+                        p.to_vec()
+                    });
+                    s.kept_fst_bytes += payload.len() as u64;
+                    kept.push(payload);
+                    s.raw += t.elapsed().as_nanos();
+                    continue;
+                }
+                // Block-framed: the table from the section's last 4096 bytes (again if longer), its CRC.
+                let t = Instant::now();
+                let probe = slen.min(4096);
+                let mut table = r.with(abs + slen - probe, probe as usize, |b| b.to_vec());
+                let n = u32_at(&table, table.len() - 12) as u64;
+                let tlen = 8 * n + 24;
+                if tlen > probe {
+                    s.tables_reread += 1;
+                    table = r.with(abs + slen - tlen, tlen as usize, |b| b.to_vec());
+                }
+                let tb = &table[table.len() - tlen as usize..];
+                assert_eq!(crc32c(&tb[..tb.len() - 4]), u32_at(tb, tb.len() - 4), "table crc");
+                s.tables += t.elapsed().as_nanos();
+                // DocStore (9) and IdList (11): the first block's CRC, as `check_records` reads it.
+                if (kind == 9 || kind == 11) && n > 0 {
+                    let t = Instant::now();
+                    let b0 = u64_at(tb, 0);
+                    r.with(abs, b0 as usize, |b| {
+                        assert_eq!(crc32c(&b[4..]), u32_at(b, 0), "block crc");
+                    });
+                    s.records += t.elapsed().as_nanos();
+                }
+            }
+        }
+    }
+    let t_segs = t_segs.elapsed().as_nanos();
+    let total = t0.elapsed().as_nanos();
+    let d1 = disk();
+    let f1 = faults();
+    let ms = |ns: u128| ns as f64 / 1e6;
+    println!(
+        "{{\"read_only\":{read_only},\"mmap\":{mmap},\"trailer\":{trailer},\"open_ms\":{:.3},\"container_ms\":{:.3},\"manifest_ms\":{:.3},\"handle_ms\":{:.3},\"segments_ms\":{:.3},\"header_ms\":{:.3},\"footer_ms\":{:.3},\"tables_ms\":{:.3},\"raw_ms\":{:.3},\"records_ms\":{:.3},\"read_ms\":{:.3},\"segments\":{segments},\"sections\":{},\"tables_reread\":{},\"reads\":{},\"bytes\":{},\"kept_fst_bytes\":{},\"minflt\":{},\"majflt\":{},\"disk\":[{},{},{},{}]}}",
+        ms(total), ms(t_container), ms(t_manifest), ms(t_handle), ms(t_segs), ms(s.header), ms(s.footer), ms(s.tables),
+        ms(s.raw), ms(s.records), ms(r.ns), s.sections, s.tables_reread, r.reads, r.bytes, s.kept_fst_bytes,
+        f1.0 - f0.0, f1.1 - f0.1, d1[0] - d0[0], d1[1] - d0[1], d1[2] - d0[2], d1[3] - d0[3]
+    );
+    drop(kept);
+    drop(container);
+    Ok(())
+}

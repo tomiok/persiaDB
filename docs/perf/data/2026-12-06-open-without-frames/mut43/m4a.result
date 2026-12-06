@@ -1,0 +1,1 @@
+m4a: line 231 is not the original:         if offset.checked_add(len).is_none_or(|end| end > log_end) {

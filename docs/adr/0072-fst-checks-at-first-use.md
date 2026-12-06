@@ -158,3 +158,8 @@ worker opened through the database's cache and verified (ADR-0032), instead of o
 - The checks a merged segment passes before it is visible are the ones it passed before, on the same bytes.
 - The writer's commit path no longer walks the output's FSTs a second time.
 - `tests/fst_checks_counted.rs` counts one check per FST of the merged segment.
+
+## Amendment (2026-12-06, ROADMAP 15.2.43): the frame is checked by its header
+
+Decision 5's first item, "the frame (SPEC §4.4, §8.7.1)", is now the frame's header against the manifest entry; the
+frame CRC moved to verification (ADR-0073). Every other check decision 5 lists stays at the open.

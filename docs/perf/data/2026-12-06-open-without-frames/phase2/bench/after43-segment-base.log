@@ -1,0 +1,6 @@
+segment_merge/copy_8    time:   [31.738 ms 31.770 ms 31.803 ms]
+segment_merge/copy_and_write_8
+                        time:   [53.293 ms 53.396 ms 53.524 ms]
+segment_open/large_dict time:   [573.40 µs 578.71 µs 585.48 µs]
+segment_open/large_dict_first_use
+                        time:   [49.543 ms 49.911 ms 50.275 ms]

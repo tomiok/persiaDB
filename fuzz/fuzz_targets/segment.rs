@@ -12,6 +12,11 @@
 //! - 3: edits to the footer body (bytes, small deltas to `u64` fields, insertions, truncation) after the layout,
 //!   with its CRC and length recomputed: the footer rules of SPEC §5.1 alone stand between them and the reader.
 //!
+//! Every input is also opened by ranges (`Segment::open_ranged`, ADR-0073) through an in-memory `SegmentRanges` whose
+//! first read is 32 to 543 bytes, so footers and block tables longer than it take a second read: the ranged open must
+//! accept every input the whole open accepts, and more only where the whole open rejected the zero padding between
+//! sections (left to `verify` by ranged readers); a segment the ranged open accepts is read completely too.
+//!
 //! In every mode an opened segment is read completely: every term with its postings, frequencies and positions,
 //! `advance` and `shallow_advance` to a few targets, norms, columns (directly, through cursors, and by FOR block
 //! bounds, ROADMAP 7.4.13, 7.5.6), every document, id and blob reference, then `Segment::verify`; then it is merged
@@ -40,14 +45,14 @@ use persia_engine::schema::{
 };
 use persia_engine::search::{Pruning, SearchPlan};
 use persia_engine::segment::{
-    BlockCache, Overlap, ReadError, SectionKind, Segment, SegmentBuilder, SegmentMeta,
-    SegmentWriter, TermIndex, WriteOptions,
+    BlockCache, Overlap, ReadError, SectionKind, Segment, SegmentBuilder, SegmentCorruption,
+    SegmentMeta, SegmentRanges, SegmentWriter, TermIndex, WriteOptions,
 };
 use persia_engine::stats::SegmentStatistics;
 use persia_engine::view::SegmentView;
 use persia_format::block::{BlockReader, BlockWriter, Compression};
 use persia_format::checksum::crc32c;
-use persia_format::{BlobId, BlobRef, ByteSource};
+use persia_format::{BlobId, BlobRef, ByteSource, Corruption};
 
 /// One edit record of modes 1–3 (see the module docs): mode 1 reads section selector, stream offset (`u24` LE),
 /// operation, byte; mode 2 section selector, entry index (`u16` LE), operation, two bytes; mode 3 ignores the first
@@ -833,6 +838,15 @@ fuzz_target!(|data: &[u8]| {
         },
         _ => fixed.layout(&fixed.sections, rest),
     };
+    // The same bytes read by ranges (ADR-0073), with a first read of 32 to 543 bytes so footers and tables longer than
+    // it take the second read: the open must accept what the whole open accepts, and may accept more only when the
+    // whole open rejected the zero padding between sections, which a ranged open leaves to `verify`.
+    let probe = 32 + (data.len() as u64 % 512);
+    let ranges = Arc::new(InMemory {
+        bytes: ByteSource::new(bytes.clone().into()),
+        probe,
+    });
+    let ranged = Segment::open_ranged(ranges, &fixed.schema, Arc::new(BlockCache::new(4096)));
     // Half the inputs read through a tiny cache, so blocks are evicted and decoded again (ROADMAP 5.3.11).
     let opened = if bytes.len() % 2 == 0 {
         Segment::open(ByteSource::new(bytes.into()), &fixed.schema)
@@ -840,9 +854,55 @@ fuzz_target!(|data: &[u8]| {
         let cache = Arc::new(BlockCache::new(4096));
         Segment::open_with_cache(ByteSource::new(bytes.into()), &fixed.schema, cache)
     };
+    match (&opened, &ranged) {
+        (Ok(_), Err(e)) => panic!("the whole open accepts what the ranged open rejects: {e:?}"),
+        (Err(e), Ok(_)) => assert!(
+            matches!(
+                e,
+                ReadError::Corrupt {
+                    reason: SegmentCorruption::Format(Corruption::NonZeroReserved { .. }),
+                    ..
+                }
+            ),
+            "the ranged open accepts what the whole open rejects: {e:?}"
+        ),
+        _ => {}
+    }
+    if let Ok(seg) = ranged {
+        read_all(&seg, &fixed.schema);
+    }
     if let Ok(seg) = opened {
         read_all(&seg, &fixed.schema);
         merge_all(&seg, &fixed.schema);
         search_all(seg, &fixed.schema);
     }
 });
+
+/// A segment's bytes in memory, handed out a range at a time (`SegmentRanges`), with a chosen first read.
+#[derive(Debug)]
+struct InMemory {
+    bytes: ByteSource,
+    probe: u64,
+}
+
+impl SegmentRanges for InMemory {
+    fn len(&self) -> u64 {
+        self.bytes.len() as u64
+    }
+
+    fn base_offset(&self) -> u64 {
+        self.bytes.base_offset()
+    }
+
+    fn first_read_len(&self) -> u64 {
+        self.probe
+    }
+
+    fn read(&self, range: std::ops::Range<u64>) -> Result<ByteSource, ReadError> {
+        self.bytes.slice(range).map_err(ReadError::Format)
+    }
+
+    fn read_whole(&self) -> Result<ByteSource, ReadError> {
+        Ok(self.bytes.clone())
+    }
+}

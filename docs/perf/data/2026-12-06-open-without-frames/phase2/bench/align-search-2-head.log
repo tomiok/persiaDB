@@ -1,0 +1,2 @@
+search_suite/or         time:   [286.17 µs 290.33 µs 294.62 µs]
+search_suite/sorted     time:   [137.10 µs 139.88 µs 142.82 µs]

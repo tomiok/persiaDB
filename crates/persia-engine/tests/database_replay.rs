@@ -19,6 +19,7 @@
 //! 5. An FST damaged behind valid CRCs (its own and the frame's) opens, read-write and read-only, and is a corruption
 //!    at the first query that reads it and every one after (ROADMAP 15.2.13, ADR-0072): a term search for a
 //!    `TermDict`, an id lookup for the `IdMap`; what does not read it still works, and `verify` reports it.
+//! 6. to 8. Segment frames read by ranges (ROADMAP 15.2.43, ADR-0073): see the sections at the end.
 //!
 //! Seeds: `PROPTEST_RNG_SEED` (default fixed below) and `PROPTEST_CASES`; a failure prints the seed it ran with.
 
@@ -1084,4 +1085,648 @@ fn a_damaged_fst_opens_and_is_corrupt_at_the_first_query_that_reads_it() {
     drop(db);
     let reader = ReadOnlyDatabase::open_on(file, &registry()).unwrap();
     assert!(reader.verify().unwrap_err().is_corruption());
+}
+
+// ROADMAP 15.2.43, ADR-0073: a committed segment frame is read by ranges. Its header is checked against the manifest
+// entry at the open; what only the frame CRC covers is verification's; every byte a read uses is under an inner
+// checksum that the open or the first read checks.
+
+/// Where `crafted` puts the first segment frame, and its payload.
+const FRAME: u64 = 12_288;
+const PAYLOAD: u64 = FRAME + 24;
+
+/// `file` with `bytes` written at `offset`.
+fn patched(file: &SimFile, offset: u64, bytes: &[u8]) -> SimFile {
+    use persia_storage::container::ContainerFile;
+    let copy = SimFile::from_bytes(file.bytes());
+    copy.write_all_at(bytes, offset).unwrap();
+    copy
+}
+
+/// The three documents of the frame tests, in one segment.
+fn three_docs() -> (SegmentEntry, Vec<u8>) {
+    one_segment(
+        43,
+        &[
+            ("x01", "alpha beta"),
+            ("x02", "gamma alpha"),
+            ("x03", "delta omega"),
+        ],
+    )
+}
+
+#[test]
+fn bytes_only_the_frame_crc_covers_are_found_by_verify_not_the_open() {
+    let (entry, bytes) = three_docs();
+    let sound = crafted(&[(entry, bytes.clone())]);
+    let len = bytes.len() as u64;
+    let padded = len.div_ceil(8) * 8;
+    let mut damages = vec![
+        ("frame_seq", FRAME + 16, vec![0x7f]),
+        ("frame CRC", PAYLOAD + padded, vec![0x5a]),
+        ("reserved", PAYLOAD + padded + 4, vec![1]),
+    ];
+    if padded > len {
+        damages.push(("frame padding", PAYLOAD + len, vec![1]));
+    }
+    for (what, at, value) in damages {
+        let file = patched(&sound, at, &value);
+        let db = Database::open_on(file.clone(), options(BIG, 1 << 20)).unwrap();
+        assert_eq!(
+            query(&db.snapshot(), "alpha").unwrap(),
+            ["x01", "x02"],
+            "{what}"
+        );
+        assert!(
+            db.snapshot()
+                .collection("a")
+                .unwrap()
+                .get("x03")
+                .unwrap()
+                .is_some(),
+            "{what}"
+        );
+        drop(db);
+        let reader = ReadOnlyDatabase::open_on(file, &registry()).unwrap();
+        assert_eq!(
+            query(&reader.snapshot(), "omega").unwrap(),
+            ["x03"],
+            "{what}"
+        );
+        let error = reader.verify().unwrap_err();
+        assert!(
+            matches!(&error, DatabaseError::OpenSegment { id, .. } if *id == entry.id),
+            "{what}: {error}"
+        );
+        assert!(error.is_corruption(), "{what}: {error}");
+    }
+    // The sound file verifies.
+    ReadOnlyDatabase::open_on(sound, &registry())
+        .unwrap()
+        .verify()
+        .unwrap();
+}
+
+#[test]
+fn a_damaged_block_opens_and_is_corrupt_at_its_first_read_and_in_verify() {
+    let (entry, bytes) = three_docs();
+    let segment = Segment::open(ByteSource::new(bytes.clone().into()), &schema("a")).unwrap();
+    let postings = segment
+        .sections()
+        .unwrap()
+        .into_iter()
+        .find(|s| s.kind == SectionKind::Postings)
+        .unwrap();
+    // A payload byte of the Postings section's first block (past its 16-byte header): no open reads it.
+    let file = patched(
+        &crafted(&[(entry, bytes)]),
+        PAYLOAD + postings.offset + 17,
+        &[0xa5],
+    );
+    let db = Database::open_on(file.clone(), options(BIG, 1 << 20)).unwrap();
+    for attempt in ["first", "second"] {
+        let error = query(&db.snapshot(), "alpha").unwrap_err();
+        assert!(error.is_corruption(), "{attempt}: {error}");
+    }
+    // An id lookup does not read the Postings section.
+    assert!(
+        db.snapshot()
+            .collection("a")
+            .unwrap()
+            .get("x01")
+            .unwrap()
+            .is_some()
+    );
+    drop(db);
+    let reader = ReadOnlyDatabase::open_on(file, &registry()).unwrap();
+    assert!(
+        query(&reader.snapshot(), "alpha")
+            .unwrap_err()
+            .is_corruption()
+    );
+    assert!(reader.verify().unwrap_err().is_corruption());
+}
+
+#[test]
+fn a_segment_frame_that_sets_flags_is_corrupt_at_the_open() {
+    let (entry, bytes) = three_docs();
+    let file = patched(&crafted(&[(entry, bytes)]), FRAME + 5, &[1]);
+    let error = Database::open_on(file.clone(), options(BIG, 1 << 20)).unwrap_err();
+    assert!(error.is_corruption(), "{error}");
+    let error = ReadOnlyDatabase::open_on(file, &registry()).unwrap_err();
+    assert!(error.is_corruption(), "{error}");
+}
+
+#[test]
+fn a_read_write_open_reads_no_block_but_the_record_arrays() {
+    let docs: Vec<(String, String)> = (0..2000)
+        .map(|i| {
+            (
+                format!("d{i:05}"),
+                format!("alpha word{} more text {i}", i % 97),
+            )
+        })
+        .collect();
+    let refs: Vec<(&str, &str)> = docs.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let (entry, bytes) = one_segment(44, &refs);
+    let db = Database::open_on(crafted(&[(entry, bytes)]), options(BIG, 1 << 20)).unwrap();
+    // The open decodes the blocks `check_records` reads (the last record end of `DocStore` and `IdList`), and no other.
+    let opened = db.block_cache_stats();
+    assert!(opened.misses <= 4, "{opened:?}");
+    assert_ne!(
+        query(&db.snapshot(), "word5").unwrap(),
+        Vec::<String>::new()
+    );
+    assert!(db.block_cache_stats().misses > opened.misses);
+}
+
+// ROADMAP 15.2.43 (code review): what no read uses, I/O errors, and files without a second handle.
+//
+// 6. The zero padding between a committed segment's sections has no checksum and no reader: damaged, every open
+//    and query works, and `ReadOnlyDatabase::verify` reports it (SPEC §5.1, §8.6, ADR-0073).
+// 7. An I/O error while a segment frame is read by ranges is not a corruption and is not kept (ADR-0073 decision 6):
+//    a query, an id lookup or an open that meets it fails with it, at every read where it can happen, and the same
+//    call succeeds once the reads do; a merge that meets it leaves its inputs to a later merge step.
+// 8. A file with no second handle (`try_clone_handle` unsupported) opens its segments whole, frame CRC included, as
+//    before 15.2.43: a damaged frame CRC fails that open.
+
+/// A [`SimFile`] whose reads fail on demand, and which may refuse a second handle. Clones share the control.
+#[derive(Debug, Clone)]
+struct FaultyReads {
+    file: SimFile,
+    ctl: Arc<ReadControl>,
+}
+
+#[derive(Debug, Default)]
+struct ReadControl {
+    /// The read overlapping the range that comes after `skip` such reads fails with an I/O error; then it disarms.
+    armed: std::sync::Mutex<Option<(std::ops::Range<u64>, usize)>>,
+    /// `try_clone_handle` reports `Unsupported`.
+    no_second_handle: bool,
+}
+
+impl FaultyReads {
+    fn new(file: SimFile) -> Self {
+        Self {
+            file,
+            ctl: Arc::default(),
+        }
+    }
+
+    fn without_second_handle(file: SimFile) -> Self {
+        Self {
+            file,
+            ctl: Arc::new(ReadControl {
+                no_second_handle: true,
+                ..ReadControl::default()
+            }),
+        }
+    }
+
+    /// Fails the read overlapping `range` that comes after `skip` such reads.
+    fn arm(&self, range: std::ops::Range<u64>, skip: usize) {
+        *self.ctl.armed.lock().unwrap() = Some((range, skip));
+    }
+
+    /// Whether the armed failure has not happened yet (and disarms it).
+    fn disarm(&self) -> bool {
+        self.ctl.armed.lock().unwrap().take().is_some()
+    }
+}
+
+impl persia_storage::container::ContainerFile for FaultyReads {
+    fn file_len(&self) -> std::io::Result<u64> {
+        self.file.file_len()
+    }
+
+    fn read_exact_at(&self, buf: &mut [u8], offset: u64) -> std::io::Result<()> {
+        {
+            let mut armed = self.ctl.armed.lock().unwrap();
+            if let Some((range, skip)) = armed.as_mut() {
+                let end = offset + buf.len() as u64;
+                if offset < range.end && range.start < end {
+                    if *skip == 0 {
+                        *armed = None;
+                        return Err(std::io::Error::other("injected read failure"));
+                    }
+                    *skip -= 1;
+                }
+            }
+        }
+        self.file.read_exact_at(buf, offset)
+    }
+
+    fn write_all_at(&self, buf: &[u8], offset: u64) -> std::io::Result<()> {
+        self.file.write_all_at(buf, offset)
+    }
+
+    fn sync_data(&self) -> std::io::Result<()> {
+        self.file.sync_data()
+    }
+
+    fn sync_all(&self) -> std::io::Result<()> {
+        self.file.sync_all()
+    }
+
+    fn set_len(&self, len: u64) -> std::io::Result<()> {
+        self.file.set_len(len)
+    }
+
+    fn try_lock(&self) -> std::io::Result<bool> {
+        self.file.try_lock()
+    }
+
+    fn try_clone_handle(&self) -> std::io::Result<Self> {
+        if self.ctl.no_second_handle {
+            return Err(std::io::ErrorKind::Unsupported.into());
+        }
+        Ok(self.clone())
+    }
+}
+
+/// 2 000 documents in one segment, far longer than a first read (4 096 bytes): its entry, bytes, and the ids each
+/// word finds.
+fn large() -> (SegmentEntry, Vec<u8>, Vec<(String, String)>) {
+    let docs: Vec<(String, String)> = (0..2000)
+        .map(|i| {
+            (
+                format!("d{i:05}"),
+                format!("alpha word{} more text {i}", i % 97),
+            )
+        })
+        .collect();
+    let refs: Vec<(&str, &str)> = docs.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let (entry, bytes) = one_segment(45, &refs);
+    assert!(bytes.len() > 4096 * 4, "{}", bytes.len());
+    (entry, bytes, docs)
+}
+
+/// The ids `word` finds among `docs`, sorted.
+fn finds(docs: &[(String, String)], word: &str) -> Vec<String> {
+    let mut ids: Vec<String> = docs
+        .iter()
+        .filter(|(_, t)| t.split(' ').any(|w| w == word))
+        .map(|(i, _)| i.clone())
+        .collect();
+    ids.sort();
+    ids
+}
+
+/// Read-only options whose block cache keeps nothing.
+fn cold_reader() -> persia_engine::db::ReadOnlyOptions {
+    persia_engine::db::ReadOnlyOptions::new()
+        .registry(registry())
+        .block_cache(Arc::new(persia_engine::segment::BlockCache::new(0)))
+}
+
+/// Options whose block cache keeps nothing: every block read goes to the file.
+fn cold() -> DatabaseOptions {
+    let mut o = options(BIG, 1 << 20);
+    o.block_cache = Some(Arc::new(persia_engine::segment::BlockCache::new(0)));
+    o
+}
+
+/// The positions of `bytes` (a sound segment of [`schema`] `a`) that are zero padding: in no section, before the footer.
+fn padding(bytes: &[u8]) -> Vec<usize> {
+    let seg = Segment::open(ByteSource::new(bytes.to_vec().into()), &schema("a")).unwrap();
+    let len = bytes.len();
+    let footer_len = u32::from_le_bytes(bytes[len - 8..len - 4].try_into().unwrap()) as usize;
+    let sections = seg.sections().unwrap();
+    (0..len - 8 - footer_len)
+        .filter(|&i| {
+            let i = i as u64;
+            !sections
+                .iter()
+                .any(|s| s.offset <= i && i < s.offset + s.len)
+        })
+        .collect()
+}
+
+#[test]
+fn damaged_padding_between_sections_opens_and_queries_and_is_found_by_verify() {
+    let (entry, bytes, docs) = large();
+    let pad = padding(&bytes);
+    // Padding between sections, not the padding before the footer (which the footer's first read may hold).
+    let first_section = Segment::open(ByteSource::new(bytes.clone().into()), &schema("a"))
+        .unwrap()
+        .sections()
+        .unwrap()[0];
+    let at = *pad
+        .iter()
+        .find(|&&i| i as u64 > first_section.offset && (i as u64) < bytes.len() as u64 - 4096)
+        .expect("padding between sections, outside the footer's first read");
+    let mut damaged = bytes.clone();
+    damaged[at] = 0x5a;
+    // A whole open checks the padding: the damage is real.
+    let whole = Segment::open(ByteSource::new(damaged.clone().into()), &schema("a")).unwrap_err();
+    assert!(whole.is_corruption(), "{whole}");
+    // Behind a valid frame CRC, so only the padding check can find it.
+    let file = crafted(&[(entry, damaged)]);
+    let want = finds(&docs, "word5");
+    let db = Database::open_on(file.clone(), cold()).unwrap();
+    assert_eq!(query(&db.snapshot(), "word5").unwrap(), want);
+    let c = db.snapshot();
+    assert!(c.collection("a").unwrap().get("d01234").unwrap().is_some());
+    drop((c, db));
+    let reader = ReadOnlyDatabase::open_on(file, &registry()).unwrap();
+    assert_eq!(query(&reader.snapshot(), "word5").unwrap(), want);
+    let error = reader.verify().unwrap_err();
+    assert!(
+        matches!(&error, DatabaseError::OpenSegment { id, .. } if *id == entry.id),
+        "{error}"
+    );
+    assert!(error.is_corruption(), "{error}");
+    // The sound file verifies.
+    ReadOnlyDatabase::open_on(crafted(&[(entry, bytes)]), &registry())
+        .unwrap()
+        .verify()
+        .unwrap();
+}
+
+/// Where `crafted` put the frame of a segment of `len` bytes: its whole extent.
+fn frame_range(len: usize) -> std::ops::Range<u64> {
+    FRAME..PAYLOAD + (len as u64).div_ceil(8) * 8 + 8
+}
+
+fn is_io(e: &ReadError) -> bool {
+    matches!(e, ReadError::Io { .. }) && !e.is_corruption()
+}
+
+#[test]
+fn an_io_error_at_any_read_of_a_query_or_lookup_fails_it_and_the_retry_succeeds() {
+    let (entry, bytes, docs) = large();
+    let frame = frame_range(bytes.len());
+    let want = finds(&docs, "word5");
+    let file = FaultyReads::new(crafted(&[(entry, bytes)]));
+    let db = Database::open_on(file.clone(), cold()).unwrap();
+    let reader = ReadOnlyDatabase::open_on_with_options(file.clone(), &cold_reader()).unwrap();
+    for (who, snapshot) in [
+        ("read-write", db.snapshot()),
+        ("read-only", reader.snapshot()),
+    ] {
+        let mut failed = 0;
+        for k in 0.. {
+            file.arm(frame.clone(), k);
+            let result = query(&snapshot, "word5");
+            if file.disarm() {
+                assert_eq!(result.unwrap(), want, "{who}");
+                break;
+            }
+            let e = result.unwrap_err();
+            assert!(is_io(&e), "{who}, read {k}: {e:?}");
+            failed += 1;
+            assert_eq!(query(&snapshot, "word5").unwrap(), want, "{who}, read {k}");
+        }
+        assert!(failed > 0, "{who}: the query read nothing");
+        // An id lookup: its document's block.
+        let c = snapshot.collection("a").unwrap();
+        file.arm(frame.clone(), 0);
+        let e = c.get("d01234").unwrap_err();
+        assert!(is_io(&e), "{who}: {e:?}");
+        let got = c.get("d01234").unwrap().unwrap();
+        assert_eq!(got, doc("d01234", "alpha word70 more text 1234"), "{who}");
+    }
+}
+
+#[test]
+fn an_io_error_at_any_read_of_an_open_fails_it_and_the_retry_opens() {
+    let (entry, bytes, docs) = large();
+    let frame = frame_range(bytes.len());
+    let want = finds(&docs, "word5");
+    let sound = crafted(&[(entry, bytes)]);
+    for read_only in [false, true] {
+        let mut failed = 0;
+        let mut segment_reads = 0;
+        for k in 0.. {
+            let file = FaultyReads::new(SimFile::from_bytes(sound.bytes()));
+            file.arm(frame.clone(), k);
+            let opened: Result<Arc<Snapshot>, DatabaseError> = if read_only {
+                ReadOnlyDatabase::open_on(file.clone(), &registry()).map(|r| r.snapshot())
+            } else {
+                Database::open_on(file.clone(), cold()).map(|d| d.snapshot())
+            };
+            if file.disarm() {
+                assert_eq!(query(&opened.unwrap(), "word5").unwrap(), want);
+                break;
+            }
+            let e = opened.unwrap_err();
+            assert!(!e.is_corruption(), "read-only {read_only}, read {k}: {e}");
+            if let DatabaseError::OpenSegment { source, id, .. } = &e {
+                assert_eq!(*id, entry.id);
+                assert!(is_io(source), "read-only {read_only}, read {k}: {source:?}");
+                segment_reads += 1;
+            }
+            failed += 1;
+            let snapshot = if read_only {
+                ReadOnlyDatabase::open_on(file, &registry())
+                    .unwrap()
+                    .snapshot()
+            } else {
+                Database::open_on(file, cold()).unwrap().snapshot()
+            };
+            assert_eq!(query(&snapshot, "word5").unwrap(), want, "read {k}");
+        }
+        // The frame's header, then the segment's own reads: footer, tables, raw sections, record blocks.
+        assert!(failed > 3, "read-only {read_only}: {failed}");
+        assert!(segment_reads > 2, "read-only {read_only}: {segment_reads}");
+    }
+}
+
+/// Merges two at a time, inline, on a cache that keeps nothing.
+fn merging() -> DatabaseOptions {
+    let mut o = cold();
+    o.merge = persia_engine::merge::MergeOptions {
+        policy: persia_engine::merge::MergePolicy {
+            segments_per_merge: 2,
+            ..persia_engine::merge::MergePolicy::default()
+        },
+        threads: 0,
+    };
+    o
+}
+
+#[test]
+fn a_merge_that_meets_an_io_error_leaves_its_inputs_to_a_later_step() {
+    use persia_engine::db::MergeOutcome;
+    use persia_engine::merge::MergeError;
+    let file = FaultyReads::new(SimFile::new());
+    let mut db = Database::create_on(file.clone(), [1; 16], merging()).unwrap();
+    db.create_collection(schema("a")).unwrap();
+    for batch in 0..2 {
+        for i in 0..300 {
+            let id = format!("b{batch}-{i:03}");
+            db.put(
+                "a",
+                &doc(&id, &format!("alpha word{} {i}", i % 13)),
+                Durability::Buffered,
+            )
+            .unwrap();
+        }
+        db.commit().unwrap();
+    }
+    drop(db);
+    // Reopened, both segments are read by ranges.
+    let mut db = Database::open_on(file.clone(), merging()).unwrap();
+    let inputs: BTreeSet<_> = db
+        .manifest()
+        .collection("a")
+        .unwrap()
+        .segments()
+        .iter()
+        .map(|s| s.id)
+        .collect();
+    assert_eq!(inputs.len(), 2);
+    let log_end = db.container().superblock().log_end;
+    file.arm(12_288..log_end, 0);
+    let outcomes = db.merge_step().unwrap();
+    assert!(!file.disarm(), "the merge read nothing");
+    match outcomes.as_slice() {
+        [
+            MergeOutcome::Failed {
+                inputs: failed,
+                error: MergeError::Read { source, .. },
+                ..
+            },
+        ] => {
+            assert!(is_io(source), "{source:?}");
+            assert_eq!(failed.iter().copied().collect::<BTreeSet<_>>(), inputs);
+        }
+        other => panic!("expected one failed merge, got {other:?}"),
+    }
+    // The inputs are not marked failed: the next step merges them.
+    let outcomes = db.merge_step().unwrap();
+    assert!(
+        matches!(
+            outcomes.as_slice(),
+            [MergeOutcome::Committed { inputs: merged, output: Some(_), .. }]
+                if merged.iter().copied().collect::<BTreeSet<_>>() == inputs
+        ),
+        "{outcomes:?}"
+    );
+    assert_eq!(db.manifest().collection("a").unwrap().segments().len(), 1);
+    assert_eq!(query(&db.snapshot(), "word3").unwrap().len(), 2 * 23);
+}
+
+#[test]
+fn a_file_without_a_second_handle_opens_segments_whole_and_checks_the_frame_crc() {
+    let (entry, bytes) = three_docs();
+    let sound = crafted(&[(entry, bytes.clone())]);
+    let file = FaultyReads::without_second_handle(SimFile::from_bytes(sound.bytes()));
+    let db = Database::open_on(file.clone(), cold()).unwrap();
+    assert_eq!(query(&db.snapshot(), "alpha").unwrap(), ["x01", "x02"]);
+    drop(db);
+    let reader = ReadOnlyDatabase::open_on(file, &registry()).unwrap();
+    assert_eq!(query(&reader.snapshot(), "omega").unwrap(), ["x03"]);
+    reader.verify().unwrap();
+    // A damaged frame CRC: the whole-frame path checks it at the open, read-write and read-only.
+    let padded = (bytes.len() as u64).div_ceil(8) * 8;
+    let damaged = patched(&sound, PAYLOAD + padded, &[0x5a]);
+    let file = FaultyReads::without_second_handle(damaged.clone());
+    let error = Database::open_on(file.clone(), cold()).unwrap_err();
+    assert!(error.is_corruption(), "{error}");
+    let error = ReadOnlyDatabase::open_on(file, &registry()).unwrap_err();
+    assert!(error.is_corruption(), "{error}");
+    // With a second handle, the same file opens (the frame CRC is verification's).
+    Database::open_on(FaultyReads::new(damaged), cold()).unwrap();
+}
+
+/// A manifest whose segment location names a valid Segment frame after the committed `log_end` (written after the
+/// commit, never committed) is corruption at the open (SPEC §8.7.1: a location ends at or below `log_end`), though
+/// the frame is valid and below the container's end.
+#[test]
+fn a_segment_location_past_log_end_is_corrupt_even_on_a_valid_frame() {
+    let (entry, bytes) = three_docs();
+    let file = SimFile::new();
+    let mut c = Container::create_on(file.clone(), [8; 16]).unwrap();
+    c.sync().unwrap();
+    let wal_start = c.end();
+    let frame_len = 24 + (bytes.len() as u64).div_ceil(8) * 8 + 8;
+    // The location of the frame appended after the manifest: found by building the manifest until it is stable.
+    let mut offset = wal_start;
+    let encoded = loop {
+        let mut diff = ManifestDiff {
+            wal_start: Some(wal_start),
+            ..ManifestDiff::default()
+        };
+        diff.collections.insert(
+            "a".into(),
+            CollectionDiff::Create {
+                schema: schema("a"),
+                segments: vec![SegmentEntry {
+                    size: bytes.len() as u64,
+                    location: Location::Frame {
+                        offset,
+                        len: frame_len,
+                    },
+                    tombstones: None,
+                    ..entry
+                }],
+            },
+        );
+        let next = Manifest::empty().apply(&diff).unwrap();
+        let encoded = next.encode().unwrap();
+        let after = wal_start + 24 + (encoded.len() as u64).div_ceil(8) * 8 + 8;
+        if after == offset {
+            break (next, encoded);
+        }
+        offset = after;
+    };
+    let manifest = c
+        .append(FrameKind::Manifest, &encoded.1, Compression::None)
+        .unwrap();
+    c.commit(Commit {
+        manifest,
+        wal_start,
+        fence_token: encoded.0.fence_token(),
+    })
+    .unwrap();
+    let late = c
+        .append(FrameKind::Segment, &bytes, Compression::None)
+        .unwrap();
+    assert_eq!((late.offset, late.len), (offset, frame_len));
+    c.sync().unwrap();
+    drop(c);
+    let error = ReadOnlyDatabase::open_on(file.clone(), &registry()).unwrap_err();
+    assert!(error.is_corruption(), "{error}");
+    let error = Database::open_on(file, options(BIG, 1 << 20)).unwrap_err();
+    assert!(error.is_corruption(), "{error}");
+}
+
+/// An I/O error that does not go away (a bad sector in an input) does not replan the same merge forever: after three
+/// merges of the same inputs fail on it, they are left out of planning like inputs a merge failed on otherwise.
+#[test]
+fn a_merge_that_keeps_meeting_an_io_error_gives_up_after_three_attempts() {
+    use persia_engine::db::MergeOutcome;
+    let file = FaultyReads::new(SimFile::new());
+    let mut db = Database::create_on(file.clone(), [1; 16], merging()).unwrap();
+    db.create_collection(schema("a")).unwrap();
+    for batch in 0..2 {
+        for i in 0..300 {
+            let id = format!("b{batch}-{i:03}");
+            db.put(
+                "a",
+                &doc(&id, &format!("alpha word{} {i}", i % 13)),
+                Durability::Buffered,
+            )
+            .unwrap();
+        }
+        db.commit().unwrap();
+    }
+    drop(db);
+    let mut db = Database::open_on(file.clone(), merging()).unwrap();
+    let log_end = db.container().superblock().log_end;
+    for attempt in 1..=3 {
+        file.arm(12_288..log_end, 0);
+        let outcomes = db.merge_step().unwrap();
+        assert!(
+            matches!(outcomes.as_slice(), [MergeOutcome::Failed { .. }]),
+            "attempt {attempt}: {outcomes:?}"
+        );
+    }
+    // Unarmed now, but the inputs are left out: nothing is planned.
+    let outcomes = db.merge_step().unwrap();
+    assert!(outcomes.is_empty(), "{outcomes:?}");
+    assert_eq!(db.manifest().collection("a").unwrap().segments().len(), 2);
+    // Reads still work: the bytes are fine.
+    assert_eq!(query(&db.snapshot(), "word3").unwrap().len(), 2 * 23);
 }

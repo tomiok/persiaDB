@@ -1,0 +1,10 @@
+search_suite/term       time:   [46.141 µs 46.697 µs 47.286 µs]
+search_suite/and        time:   [136.29 µs 138.88 µs 141.72 µs]
+search_suite/or         time:   [365.78 µs 376.91 µs 388.23 µs]
+search_suite/phrase     time:   [198.75 µs 202.80 µs 207.17 µs]
+search_suite/filtered   time:   [148.21 µs 150.71 µs 153.46 µs]
+search_suite/sorted     time:   [148.69 µs 151.87 µs 155.35 µs]
+search_suite/facets     time:   [165.77 µs 168.91 µs 172.53 µs]
+search_suite/explain    time:   [127.95 µs 129.00 µs 130.22 µs]
+search_suite/explain_filtered
+                        time:   [190.55 µs 195.52 µs 200.66 µs]

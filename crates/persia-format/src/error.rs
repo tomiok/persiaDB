@@ -361,6 +361,15 @@ pub enum Corruption {
         /// The total length of the frame found.
         found_len: u64,
     },
+    /// A committed frame read by ranges whose header sets `flags` (SPEC §8.7.1; ADR-0073): its payload must be stored
+    /// as it is, and no writer sets a flag on such a frame.
+    #[error("frame of kind {kind} read by ranges sets flags {flags:#x}; it must set none")]
+    RangedFrameFlags {
+        /// The frame's kind byte.
+        kind: u8,
+        /// The frame's `flags`.
+        flags: u32,
+    },
     /// A valid frame whose `frame_seq` breaks its container's run (SPEC §4.4; ADR-0013): a leftover or misplaced
     /// frame, or a frame missing before it.
     #[error("frame_seq {found}, expected {expected}")]
