@@ -1,0 +1,46 @@
+C1 canonicalize+lock_beside	0.018	3	5
+C2 vfs.open+take_lock+same_file	0.009	3	5
+C3 Container::recover	0.070	3	5
+C3a prefix stat+read_at 12 KiB	0.024	3	5
+C3b header+slots+bounds	0.022	3	5
+C3c check_manifest	0.008	3	5
+C3d committed_frames	0.013	3	5
+C3e recover_tail (incl. sync)	0.000	3	5
+DR1 ReaderLease::take_beside	0.148	1	5
+DR2 engine ReadOnlyDatabase::open_with_options	16.182	1	5
+DR3 pack_beside+leased (pack open, lease set_open)	0.039	1	5
+ER1 Container::open (ro)	0.021	1	5
+ER2 open_as	16.158	1	5
+ER2a map_reads	0.011	1	5
+ER2b registry with_builtins	0.004	1	5
+ER2c opened	16.143	1	5
+ER2c.1 load	16.134	1	5
+ER2c.2 wal_chunks+replay	0.000	1	5
+ER2c.3 snapshot_of+state	0.006	1	5
+F0 open_at total	16.446	1	5
+F1 stat+new_block_cache	0.003	1	5
+F2 open_read_write|open_read_only	16.442	1	5
+F2r.a check_parents+exists	0.004	1	5
+F2r.b ReadOnlyBlobDatabase::open_with_options	16.429	1	5
+F3 quarantined_by+Inner	0.000	1	5
+F4 Thread::start	0.000	1	5
+L1 read_manifest	0.061	1	5
+L1a manifest read_frame_source	0.006	1	5
+L1b Manifest::decode+check_slot	0.054	1	5
+L2 schema clone+check_analyzers+memtable	0.008	1	5
+L3 ContainerObjects::new	0.004	1	5
+L4 open_segment (all)	16.050	6	5
+L5 Collection::new	0.008	1	5
+Q1 first-use check TermDict	22.288	6	5
+S1 objects.get_range (frame read+CRC)	15.057	6	5
+S2 open_source (Segment::open_with_cache + id checks)	1.006	6	5
+S2a footer::parse	0.030	6	5
+S2b Segment struct (schema clone)	0.017	6	5
+S2c check_presence	0.005	6	5
+S2d validate_tables (block table CRCs)	0.031	6	5
+S2e check_sections	0.909	6	5
+S2e1 check_records (1 block CRC+decode)	0.334	12	5
+S2e2 raw CRC	0.562	18	5
+X Frame::decode crc32c	15.041	7	5
+X read_at pread	0.017	3	5
+X read_at reserve	0.005	3	5

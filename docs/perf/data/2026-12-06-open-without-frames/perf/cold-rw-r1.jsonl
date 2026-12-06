@@ -1,0 +1,10 @@
+{"read_only":false,"open_ms":166.607,"first_query_ms":25.832,"hits":10,"open_minflt":20698,"open_majflt":0,"query_minflt":772,"query_majflt":0,"open_disk":[32,0,164560,279],"query_disk":[0,0,0,0]}
+{"read_only":false,"open_ms":166.118,"first_query_ms":25.789,"hits":10,"open_minflt":20697,"open_majflt":0,"query_minflt":774,"query_majflt":0,"open_disk":[32,0,164560,280],"query_disk":[0,0,0,0]}
+{"read_only":false,"open_ms":167.295,"first_query_ms":26.280,"hits":10,"open_minflt":20698,"open_majflt":0,"query_minflt":774,"query_majflt":0,"open_disk":[32,0,164560,281],"query_disk":[0,0,0,0]}
+{"read_only":false,"open_ms":166.130,"first_query_ms":25.332,"hits":10,"open_minflt":20698,"open_majflt":0,"query_minflt":773,"query_majflt":0,"open_disk":[32,0,164560,280],"query_disk":[0,0,0,0]}
+{"read_only":false,"open_ms":166.321,"first_query_ms":26.004,"hits":10,"open_minflt":20695,"open_majflt":0,"query_minflt":774,"query_majflt":0,"open_disk":[32,0,164560,279],"query_disk":[0,0,0,0]}
+{"read_only":false,"open_ms":162.980,"first_query_ms":25.620,"hits":10,"open_minflt":20696,"open_majflt":0,"query_minflt":774,"query_majflt":0,"open_disk":[32,0,164560,279],"query_disk":[0,0,0,0]}
+{"read_only":false,"open_ms":164.703,"first_query_ms":25.701,"hits":10,"open_minflt":20696,"open_majflt":0,"query_minflt":774,"query_majflt":0,"open_disk":[32,0,164560,279],"query_disk":[0,0,0,0]}
+{"read_only":false,"open_ms":166.269,"first_query_ms":25.239,"hits":10,"open_minflt":20698,"open_majflt":0,"query_minflt":771,"query_majflt":0,"open_disk":[32,0,164560,279],"query_disk":[0,0,0,0]}
+{"read_only":false,"open_ms":165.023,"first_query_ms":26.105,"hits":10,"open_minflt":20699,"open_majflt":0,"query_minflt":772,"query_majflt":0,"open_disk":[32,0,164560,279],"query_disk":[0,0,0,0]}
+{"read_only":false,"open_ms":165.089,"first_query_ms":25.446,"hits":10,"open_minflt":20694,"open_majflt":0,"query_minflt":772,"query_majflt":0,"open_disk":[32,0,164560,279],"query_disk":[0,0,0,0]}

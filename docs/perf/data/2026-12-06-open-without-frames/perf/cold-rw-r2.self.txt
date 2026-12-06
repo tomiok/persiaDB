@@ -1,0 +1,80 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 25K of event 'cycles'
+# Event count (approx.): 4896108490
+#
+# Overhead  Symbol                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         
+# ........  ..........................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................
+#
+    12.96%  [.] crc32c::hw_x86_64::crc_u64_parallel3
+            |          
+             --12.39%--{closure#0} (inlined)
+                       fold<core::slice::iter::Chunks<crc32c::util::U64Le>, u64, crc32c::hw_x86_64::crc_u64_parallel3::{closure_env#0}> (inlined)
+                       crc_u64_parallel3 (inlined)
+                       crc32c (inlined)
+                       |          
+                       |--11.82%--crc32c_append (inlined)
+                       |          crc32c (inlined)
+                       |          crc32c (inlined)
+                       |          |          
+                       |           --11.76%--verify_crc32c (inlined)
+                       |                     branch<(), persia_format::error::Error> (inlined)
+                       |                     decode (inlined)
+                       |                     branch<persia_format::frame::Frame, persia_format::error::Error> (inlined)
+                       |                     read_frame_source<std::fs::File> (inlined)
+                       |                     map_err<persia_storage::container::FrameSource, persia_storage::container::error::Error, persia_storage::error::Error, persia_engine::db::objects::{impl#1}::payload::{closure_env#1}<std::fs::File>> (inlined)
+                       |                     payload<std::fs::File> (inlined)
+                       |                     branch<persia_format::source::ByteSource, persia_storage::error::Error> (inlined)
+                       |                     get_range<std::fs::File> (inlined)
+                       |                     branch<persia_format::source::ByteSource, persia_storage::error::Error> (inlined)
+                       |                     open_segment<std::fs::File> (inlined)
+                       |                     branch<persia_engine::db::LiveSegment, persia_engine::db::DatabaseError> (inlined)
+                       |                     load<std::fs::File, persia_engine::db::recovery::{impl#0}::recover_as::{closure_env#0}<std::fs::File>> (inlined)
+                       |                     branch<(persia_engine::manifest::Manifest, alloc::collections::btree::map::BTreeMap<alloc::string::String, persia_engine::db::Collection, alloc::alloc::Global>), persia_engine::db::DatabaseError> (inlined)
+                       |                     recover_as<std::fs::File> (inlined)
+                       |                     recover<std::fs::File> (inlined)
+                       |                     open<&std::path::Path> (inlined)
+                       |                     branch<persia_engine::db::Database<std::fs::File>, persia_engine::db::DatabaseError> (inlined)
+                       |                     open<&std::path::Path> (inlined)
+                       |                     open_read_write (inlined)
+                       |                     open_at (inlined)
+                       |                     open<&alloc::string::String> (inlined)
+                       |                     main (inlined)
+                       |                     __rust_begin_short_backtrace<fn() -> core::result::Result<(), anyhow::Error>, core::result::Result<(), anyhow::Error>> (inlined)
+                       |                     report<(), anyhow::Error> (inlined)
+                       |                     {closure#0}<core::result::Result<(), anyhow::Error>> (inlined)
+                       |                     {closure#0} (inlined)
+                       |                     do_call<std::rt::lang_start_internal::{closure_env#0}, isize> (inlined)
+                       |                     catch_unwind<isize, std::rt::lang_start_internal::{closure_env#0}> (inlined)
+                       |                     catch_unwind<std::rt::lang_start_internal::{closure_env#0}, isize> (inlined)
+                       |                     lang_start_internal (inlined)
+                       |                     main
+                       |                     __libc_start_call_main
+                       |                     call_init (inlined)
+                       |                     __libc_start_main_impl (inlined)
+                       |                     _start
+                       |          
+                        --0.56%--raw_payload (inlined)
+                                  check_sections (inlined)
+                                  open_with_cache (inlined)
+                                  map_err<persia_engine::segment::read::Segment, persia_engine::segment::read::error::ReadError, persia_engine::db::DatabaseError, persia_engine::db::open_source::{closure_env#0}> (inlined)
+                                  open_source (inlined)
+                                  branch<alloc::sync::Arc<persia_engine::segment::read::Segment, alloc::alloc::Global>, persia_engine::db::DatabaseError> (inlined)
+                                  open_segment<std::fs::File> (inlined)
+                                  branch<persia_engine::db::LiveSegment, persia_engine::db::DatabaseError> (inlined)
+                                  load<std::fs::File, persia_engine::db::recovery::{impl#0}::recover_as::{closure_env#0}<std::fs::File>> (inlined)
+                                  branch<(persia_engine::manifest::Manifest, alloc::collections::btree::map::BTreeMap<alloc::string::String, persia_engine::db::Collection, alloc::alloc::Global>), persia_engine::db::DatabaseError> (inlined)
+                                  recover_as<std::fs::File> (inlined)
+                                  recover<std::fs::File> (inlined)
+                                  open<&std::path::Path> (inlined)
+                                  branch<persia_engine::db::Database<std::fs::File>, persia_engine::db::DatabaseError> (inlined)
+                                  open<&std::path::Path> (inlined)
+                                  open_read_write (inlined)
+                                  open_at (inlined)
+                                  open<&alloc::string::String> (inlined)
+                                  main (inlined)
+                                  __rust_begin_short_backtrace<fn() -> core::result::Result<(), anyhow::Error>, core::result::Result<(), anyhow::Error>> (inlined)
+                                  report<(), anyhow::Error> (inlined)
