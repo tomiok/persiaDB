@@ -26,6 +26,7 @@ use super::{
 use crate::manifest::Tombstones;
 use crate::merge::scheduler::{Finished, MergeJob, Merged, Workers};
 use crate::merge::{MergeError, MergePlan, MergeReason};
+use crate::segment::ReadError;
 use crate::tombstone::TombstoneSidecar;
 
 /// What became of one merge.
@@ -381,7 +382,12 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
                 });
             }
             Err(error) => {
-                self.merges.failed.extend(inputs.iter().copied());
+                // A failed read of an input's bytes (a segment read by ranges, ADR-0073) is not about the inputs: a
+                // later plan may pick them again. Anything else would fail the same way at every step.
+                let transient = matches!(&error, MergeError::Read { source, .. } if matches!(source, ReadError::Io { .. }));
+                if !transient {
+                    self.merges.failed.extend(inputs.iter().copied());
+                }
                 return Ok(MergeOutcome::Failed {
                     collection: job.collection,
                     inputs,

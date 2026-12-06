@@ -28,7 +28,7 @@ use super::{
 };
 
 /// The payload of one committed frame, read by ranges (see the module docs).
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct FrameRanges<F> {
     /// A second handle on the file the frame is in.
     file: Arc<F>,
@@ -38,6 +38,18 @@ pub struct FrameRanges<F> {
     frame: FrameRef,
     /// The payload's length, as the header gave it and the caller checked.
     payload_len: u64,
+}
+
+// By hand: a derive would ask `F: Clone`, and the handle is shared, not cloned.
+impl<F> Clone for FrameRanges<F> {
+    fn clone(&self) -> Self {
+        Self {
+            file: Arc::clone(&self.file),
+            window: self.window.clone(),
+            frame: self.frame,
+            payload_len: self.payload_len,
+        }
+    }
 }
 
 impl<F: ContainerFile> Container<F> {
@@ -134,7 +146,18 @@ impl<F: ContainerFile> Container<F> {
     }
 
     /// The second handle [`FrameRanges`] read through: made once, kept until the container drops.
+    ///
+    /// Where this handle holds the writer lock and locks belong to the process (`!locks_per_handle`, NFS-style), there
+    /// is none: a reader may outlive the container (a snapshot), and closing its descriptor after the container's own
+    /// would drop a lock another handle of this process took on the file since (a writer opened again, ADR-0067). The
+    /// caller then reads the frame whole ([`io::ErrorKind::Unsupported`]).
     fn ranges_handle(&self) -> Result<Arc<F>> {
+        if self.file_locked && !self.file.locks_per_handle() {
+            return Err(Error::Io {
+                op: "open a second handle",
+                source: io::ErrorKind::Unsupported.into(),
+            });
+        }
         let mut kept = self
             .ranges_handle
             .lock()
@@ -202,11 +225,15 @@ impl<F: ContainerFile> FrameRanges<F> {
         }
         let bytes = read_at(&*self.file, from, to.saturating_sub(from)).map_err(|e| match e {
             Error::Io { source, .. } if source.kind() == io::ErrorKind::UnexpectedEof => {
+                // What the file still holds of the range (best effort: its length now, which may have moved again).
+                let available = self.file.file_len().map_or(0, |len| {
+                    len.saturating_sub(from).min(to.saturating_sub(from))
+                });
                 FormatError::Corrupt {
                     offset: from,
                     reason: Corruption::UnexpectedEof {
                         needed: to.saturating_sub(from),
-                        available: 0,
+                        available,
                     },
                 }
                 .into()
@@ -237,7 +264,10 @@ impl<F: ContainerFile> FrameRanges<F> {
         };
         let frame = Frame::decode(&mut bytes.reader())?;
         let found = FrameRef::of(&frame);
-        if (found.kind, found.len) != (self.frame.kind, self.frame.len) {
+        let payload_len = FrameHeader::decode(&mut bytes.reader())?.payload_len();
+        if (found.kind, found.len, payload_len)
+            != (self.frame.kind, self.frame.len, self.payload_len)
+        {
             return Err(FormatError::Corrupt {
                 offset,
                 reason: Corruption::WrongFrame {

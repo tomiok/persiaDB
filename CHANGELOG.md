@@ -560,7 +560,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 - A database's open reads each segment by ranges instead of reading its frame whole (ROADMAP 15.2.43, ADR-0073; SPEC
   §8.7.1 amended): the frame's 24-byte header, checked against the manifest entry (kind, length, `flags` 0), the
-  footer, the block tables and the FSTs, each under its own checksum, and the first `DocStore` and `IdList` blocks;
+  footer, the block tables and the FSTs, each under its own checksum, and the record-array blocks the open checks;
   every other block is read from the file (or its mapping) when it is first decoded. A read-write open no longer keeps
   every segment's bytes in memory. The frame CRC, the frame's padding and `reserved` word, and the segment's padding
   between sections, which no read uses, are checked by `persia verify` (`Segment::verify` reads the whole frame); damage

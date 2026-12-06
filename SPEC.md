@@ -3184,8 +3184,9 @@ that length. A `TombstoneSidecar` frame is read whole and must be valid (§4.4).
 (ROADMAP 15.2.43, ADR-0073): its 24-byte header must hold the frame magic, kind `Segment`, `flags` 0 and a `payload_len`
 equal to the entry's `size` (so its total length is the location's `len`); these are equalities with the checksummed
 manifest, so the header is trusted without the frame CRC. Then the payload's inner checksums are checked as §5 says:
-the footer (its CRC first), every block table's CRC and every raw section's CRC at the open, the first block of
-`DocStore` and `IdList` with the record arrays, each other block when it is read (§5.2), each FST's structure and
+the footer (its CRC first), every block table's CRC and every raw section's CRC at the open, the block of `DocStore`,
+`IdList` and `BlobRefs` that holds the last record end with the record arrays (§5.3.6), each other block when it is
+read (§5.2), each FST's structure and
 values at its first use (§5.3). Every byte a read interprets is under one of them. What only the frame CRC covers (the
 frame's `frame_seq`, padding, CRC and `reserved` word) and the segment's zero padding (§5.1) are interpreted by no read
 and are checked by verification (§8.6), which reads every live segment frame whole. The open also checks each
@@ -3890,7 +3891,7 @@ range-request coalescing, readahead for sequential sections, request hedging (op
 dedup concurrent identical fetches. Segment footers and FSTs are pinned on open (held, not
 checked: an FST's structure and values are checked at its first use, §5.3, ADR-0072). A local container's segment is
 read the same way (ROADMAP 15.2.43, ADR-0073): its open reads the frame header, the footer, the block tables and the
-raw sections (the FSTs) and keeps them, with the first `DocStore` and `IdList` blocks in the cache; every other block
+raw sections (the FSTs) and keeps them, with the record arrays' blocks it checks (§8.7.1) in the cache; every other block
 is read from the file (or its mapping) when it is first decoded.
 Above it, an open segment reads its block-framed sections (SPEC §5.2) through a cache of **decoded** blocks keyed by
 `(open segment, section, block)`, LRU and bounded in bytes, which any number of segments may share (each opening of a

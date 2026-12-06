@@ -734,3 +734,41 @@ fn a_header_page_damaged_or_changed_after_the_open_is_refused() {
         assert!(fs.read(Path::new(DEST)).is_none());
     }
 }
+
+/// Where locks belong to the process, a writer hands out no reader of a frame by ranges (ADR-0073): the reader could
+/// outlive the container and close a descriptor after a later writer of this process locked the file. The caller then
+/// reads the frame whole. A read-only container holds no lock, and hands one out.
+#[test]
+fn with_per_process_locks_a_writer_reads_frames_whole() {
+    let fs = SimFs::new();
+    fs.create_dir(Path::new("/d")).unwrap();
+    fs.sync_dir(Path::new("/")).unwrap();
+    let mut c = Container::create_in(vfs(&fs), "/d/app.persia").unwrap();
+    let segment = c.append(FrameKind::Segment, b"segment!", NONE).unwrap();
+    let manifest = c.append(FrameKind::Manifest, b"m", NONE).unwrap();
+    let wal_start = c.end();
+    c.commit(Commit {
+        manifest,
+        wal_start,
+        fence_token: 0,
+    })
+    .unwrap();
+    fs.set_per_process_locks(true);
+    let err = c
+        .frame_ranges(segment.offset, FrameKind::Segment, segment.len, 8)
+        .unwrap_err();
+    assert!(
+        matches!(&err, Error::Io { source, .. } if source.kind() == std::io::ErrorKind::Unsupported),
+        "{err:?}"
+    );
+    let reader = Container::open_in(vfs(&fs), "/d/app.persia", Mode::ReadOnly).unwrap();
+    let ranges = reader
+        .frame_ranges(segment.offset, FrameKind::Segment, segment.len, 8)
+        .unwrap();
+    assert_eq!(&*ranges.read(0..8).unwrap(), b"segment!");
+    fs.set_per_process_locks(false);
+    let ranges = c
+        .frame_ranges(segment.offset, FrameKind::Segment, segment.len, 8)
+        .unwrap();
+    assert_eq!(&*ranges.read(0..8).unwrap(), b"segment!");
+}

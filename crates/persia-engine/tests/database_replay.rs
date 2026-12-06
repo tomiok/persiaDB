@@ -1229,9 +1229,12 @@ fn a_read_write_open_reads_no_block_but_the_record_arrays() {
     let refs: Vec<(&str, &str)> = docs.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
     let (entry, bytes) = one_segment(44, &refs);
     let db = Database::open_on(crafted(&[(entry, bytes)]), options(BIG, 1 << 20)).unwrap();
-    // The open decodes the blocks `check_records` reads (`DocStore` and `IdList`), and no other.
+    // The open decodes the blocks `check_records` reads (the last record end of `DocStore` and `IdList`), and no other.
     let opened = db.block_cache_stats();
     assert!(opened.misses <= 4, "{opened:?}");
-    assert_ne!(query(&db.snapshot(), "word5").unwrap(), Vec::<String>::new());
+    assert_ne!(
+        query(&db.snapshot(), "word5").unwrap(),
+        Vec::<String>::new()
+    );
     assert!(db.block_cache_stats().misses > opened.misses);
 }

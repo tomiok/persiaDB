@@ -705,3 +705,49 @@ fn a_compaction_hold_keeps_merge_step_from_compacting() {
     db.compact().unwrap();
     assert_eq!(db.compaction_stats().compacted, 2);
 }
+
+/// A writer's segments read by ranges (ADR-0073) follow a compaction to the new file: afterwards no descriptor of this
+/// process still names the old, replaced file (so its blocks and dead space leave the disk), and reads with nothing
+/// cached are served from the new file.
+#[test]
+#[cfg(target_os = "linux")]
+fn segments_read_by_ranges_follow_a_compaction_and_release_the_old_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let mut db = Database::create(&path, options(false)).unwrap();
+    db.create_collection(schema()).unwrap();
+    let mut docs = Docs::new();
+    for i in 0..40 {
+        let (id, text) = (format!("d{i:02}"), format!("text {i}"));
+        db.put("a", &doc(&id, &text), Durability::Fsync).unwrap();
+        docs.insert(id, text);
+        if i % 10 == 9 {
+            db.commit().unwrap();
+        }
+    }
+    drop(db);
+    // Reopened, its four segments are read by ranges. A cache that keeps nothing makes every read go to the file.
+    let mut opts = options(false);
+    opts.block_cache = Some(Arc::new(persia_engine::segment::BlockCache::new(0)));
+    let mut db = Database::open(&path, opts).unwrap();
+    for i in 0..10 {
+        let id = format!("d{i:02}");
+        db.delete("a", &id, Durability::Fsync).unwrap();
+        docs.remove(&id);
+        db.commit().unwrap();
+    }
+    let done = db.compact().unwrap();
+    assert_eq!(done.after.dead(), 0);
+    let deleted: Vec<String> = std::fs::read_dir("/proc/self/fd")
+        .unwrap()
+        .filter_map(|e| std::fs::read_link(e.unwrap().path()).ok())
+        .map(|p| p.to_string_lossy().into_owned())
+        .filter(|p| p.starts_with(&*dir.path().to_string_lossy()) && p.ends_with("(deleted)"))
+        .collect();
+    assert_eq!(
+        deleted,
+        Vec::<String>::new(),
+        "the replaced file is still open"
+    );
+    assert_docs(&db, &docs, &[], "after the compaction");
+}

@@ -8,7 +8,7 @@
 
 use core::fmt::Debug;
 use core::ops::Range;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use persia_format::ByteSource;
 
@@ -72,6 +72,13 @@ pub trait SegmentRanges: Send + Sync + Debug {
     /// The absolute offset of the segment's first byte in its file or object, for error reports (SPEC §4.1).
     fn base_offset(&self) -> u64;
 
+    /// How many bytes the open reads first at the end of the segment for its footer, and at the end of each
+    /// block-framed section for its table, before reading more when the locator or the table trailer says it needs
+    /// more: 4 096 by default (SPEC §5.1). At least 32 (the locator and a table trailer); a smaller value counts as 32.
+    fn first_read_len(&self) -> u64 {
+        4096
+    }
+
     /// The segment's bytes `range` (relative to its first byte, within `0..len`), whose [`ByteSource::base_offset`] is
     /// `base_offset() + range.start`.
     ///
@@ -102,14 +109,23 @@ pub(super) enum Source {
 /// ([`Segment::reopen`](super::Segment::reopen)), so an evolution's reopen reads nothing it already holds.
 #[derive(Debug)]
 pub(super) struct Ranged {
-    ranges: Arc<dyn SegmentRanges>,
-    kept: Mutex<Vec<ByteSource>>,
+    /// Where the bytes are read from: replaced when a compaction moves the frame to a new file ([`Source::relocate`]).
+    ranges: RwLock<Arc<dyn SegmentRanges>>,
+    /// The kept ranges, by their range relative to the segment start. Each keeps the absolute offsets it was read at.
+    kept: Mutex<Vec<(Range<u64>, ByteSource)>>,
+}
+
+impl Ranged {
+    /// The current reader; reads go through a clone, so a relocation never waits for one.
+    fn ranges(&self) -> Arc<dyn SegmentRanges> {
+        Arc::clone(&self.ranges.read().unwrap_or_else(PoisonError::into_inner))
+    }
 }
 
 impl Source {
     pub(super) fn ranged(ranges: Arc<dyn SegmentRanges>) -> Self {
         Self::Ranged(Arc::new(Ranged {
-            ranges,
+            ranges: RwLock::new(ranges),
             kept: Mutex::new(Vec::new()),
         }))
     }
@@ -118,7 +134,7 @@ impl Source {
     pub(super) fn len(&self) -> u64 {
         match self {
             Self::Whole(bytes) => u64::try_from(bytes.len()).unwrap_or(u64::MAX),
-            Self::Ranged(r) => r.ranges.len(),
+            Self::Ranged(r) => r.ranges().len(),
         }
     }
 
@@ -126,7 +142,38 @@ impl Source {
     pub(super) fn base_offset(&self) -> u64 {
         match self {
             Self::Whole(bytes) => bytes.base_offset(),
-            Self::Ranged(r) => r.ranges.base_offset(),
+            Self::Ranged(r) => r.ranges().base_offset(),
+        }
+    }
+
+    /// Reads the same bytes from `ranges` from now on: a compaction copied the segment's frame, unchanged, to a new
+    /// file (SPEC §4.6), so the old one can be released. The kept ranges stay (the bytes are the same). A segment held
+    /// whole ignores it.
+    ///
+    /// # Errors
+    /// A corruption if `ranges` is not as long as the segment (not the same frame).
+    pub(super) fn relocate(&self, ranges: Arc<dyn SegmentRanges>) -> Result<(), ReadError> {
+        let Self::Ranged(r) = self else {
+            return Ok(());
+        };
+        let mut current = r.ranges.write().unwrap_or_else(PoisonError::into_inner);
+        if ranges.len() != current.len() {
+            return Err(ReadError::Corrupt {
+                offset: ranges.base_offset(),
+                reason: super::SegmentCorruption::Invalid {
+                    what: "a relocated segment frame of another length",
+                },
+            });
+        }
+        *current = ranges;
+        Ok(())
+    }
+
+    /// How many bytes a ranged open reads first for a footer or a table ([`SegmentRanges::first_read_len`]).
+    pub(super) fn first_read_len(&self) -> u64 {
+        match self {
+            Self::Whole(_) => u64::MAX,
+            Self::Ranged(r) => r.ranges().first_read_len().max(32),
         }
     }
 
@@ -137,35 +184,43 @@ impl Source {
 
     /// The bytes `range` (relative to the segment start, which the caller checked against its length), kept for the
     /// segment's lifetime: the footer, the block tables and the raw sections (SPEC §10.6). A range inside one kept
-    /// before is a slice of it.
+    /// before is a slice of it; a range read replaces the kept ranges it contains, so no byte is kept twice. A failed
+    /// read keeps nothing.
     pub(super) fn kept(&self, range: Range<u64>) -> Result<ByteSource, ReadError> {
-        match self {
-            Self::Whole(bytes) => slice(bytes, range),
-            Self::Ranged(r) => {
-                let base = r.ranges.base_offset();
-                let (from, to) = (
-                    base.saturating_add(range.start),
-                    base.saturating_add(range.end),
-                );
-                let mut kept = r.kept.lock().unwrap_or_else(PoisonError::into_inner);
-                if let Some(held) = kept
-                    .iter()
-                    .find(|b| b.base_offset() <= from && to <= b.end_offset())
-                {
-                    return held.slice(from..to).map_err(ReadError::Format);
-                }
-                let bytes = r.ranges.read(range)?;
-                kept.push(bytes.clone());
-                Ok(bytes)
-            }
+        let r = match self {
+            Self::Whole(bytes) => return slice(bytes, range),
+            Self::Ranged(r) => r,
+        };
+        let held = |kept: &[(Range<u64>, ByteSource)]| {
+            kept.iter()
+                .find(|(k, _)| k.start <= range.start && range.end <= k.end)
+                .map(|(k, b)| {
+                    let at = b
+                        .base_offset()
+                        .saturating_add(range.start.saturating_sub(k.start));
+                    b.slice(at..at.saturating_add(range.end.saturating_sub(range.start)))
+                        .map_err(ReadError::Format)
+                })
+        };
+        if let Some(bytes) = held(&r.kept.lock().unwrap_or_else(PoisonError::into_inner)) {
+            return bytes;
         }
+        // Read without the lock: an evolution's reopen of another instance does not wait on this I/O.
+        let bytes = r.ranges().read(range.clone())?;
+        let mut kept = r.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(raced) = held(&kept) {
+            return raced;
+        }
+        kept.retain(|(k, _)| !(range.start <= k.start && k.end <= range.end));
+        kept.push((range, bytes.clone()));
+        Ok(bytes)
     }
 
     /// The bytes `range`, read for a block and not kept here (the block cache keeps what it decodes).
     pub(super) fn read(&self, range: Range<u64>) -> Result<ByteSource, ReadError> {
         match self {
             Self::Whole(bytes) => slice(bytes, range),
-            Self::Ranged(r) => r.ranges.read(range),
+            Self::Ranged(r) => r.ranges().read(range),
         }
     }
 
@@ -173,7 +228,7 @@ impl Source {
     pub(super) fn whole(&self) -> Result<ByteSource, ReadError> {
         match self {
             Self::Whole(bytes) => Ok(bytes.clone()),
-            Self::Ranged(r) => r.ranges.read_whole(),
+            Self::Ranged(r) => r.ranges().read_whole(),
         }
     }
 }

@@ -74,10 +74,6 @@ pub struct StreamInfo {
     pub block_size: u32,
 }
 
-/// How many of a segment's last bytes a ranged open reads first for the footer, and of a section's for its block table
-/// (SPEC §5.1: "A reader fetches the segment's last 4096 bytes").
-const FOOTER_PROBE: u64 = 4096;
-
 /// The next [`Segment::open`]'s instance token.
 static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(0);
 
@@ -208,7 +204,8 @@ impl Segment {
     /// the open reads the footer (the segment's last 4 096 bytes, more when the footer is longer), each block-framed
     /// section's table (its last 4 096 bytes, more when the table is longer), each raw section whole, and the blocks
     /// the record-array check reads, and runs every check [`Self::open`] runs but the zero padding between sections,
-    /// which no read uses and which [`Self::verify`] checks. The footer, the tables and the raw sections are kept for
+    /// which no read uses and which [`Self::verify`] checks (a segment of at most 4 096 bytes is read whole for its
+    /// footer, so its padding is checked at the open too). The footer, the tables and the raw sections are kept for
     /// the segment's lifetime; every other block is read from `ranges` when it is first decoded, then kept by `cache`.
     /// [`Self::verify`] reads the whole segment through [`SegmentRanges::read_whole`].
     ///
@@ -229,7 +226,7 @@ impl Segment {
         if source.is_whole() {
             return source.kept(0..len);
         }
-        let probe = len.min(FOOTER_PROBE);
+        let probe = len.min(source.first_read_len());
         let tail = source.kept(len.saturating_sub(probe)..len)?;
         match footer::tail_len(tail.as_slice()) {
             Some(needed) if needed > probe && needed <= len => {
@@ -298,6 +295,21 @@ impl Segment {
             }
         }
         Ok(reopened)
+    }
+
+    /// Whether the segment reads its bytes by ranges ([`Self::open_ranged`]).
+    pub(crate) fn is_ranged(&self) -> bool {
+        !self.source.is_whole()
+    }
+
+    /// Reads the same bytes through `ranges` from now on: a compaction copied the segment's frame, unchanged, to a new
+    /// file (SPEC §4.6, ADR-0073), and this lets the old file go. Instances reopened from this one move too (they share
+    /// the source). A segment held whole is unchanged.
+    ///
+    /// # Errors
+    /// A corruption if `ranges` is not as long as the segment.
+    pub(crate) fn relocate(&self, ranges: Arc<dyn SegmentRanges>) -> Result<(), ReadError> {
+        self.source.relocate(ranges)
     }
 
     /// The cache the segment reads its blocks through.
@@ -803,7 +815,7 @@ impl Segment {
         }
         let Range { start, end } = section.range;
         let len = end.saturating_sub(start);
-        let probe = len.min(FOOTER_PROBE);
+        let probe = len.min(source.first_read_len());
         let tail = source.kept(end.saturating_sub(probe)..end)?;
         let needed = tail
             .as_slice()

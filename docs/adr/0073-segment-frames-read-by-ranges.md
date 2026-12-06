@@ -37,7 +37,7 @@ The user's decision of 2026-12-06 (three questions, the recommended option each 
      header needs no frame CRC. `flags` other than 0 is corruption (no writer ever compressed a Segment frame; a
      compressed payload cannot be read by ranges);
    - then the inner checks it ran before: the footer, its CRC first; every block table's CRC; every raw section's CRC;
-     the record arrays with the first `DocStore` and `IdList` blocks; the footer's `segment_id` and `doc_count`
+     the record arrays with the block of `DocStore`, `IdList` and `BlobRefs` holding the last record end; the footer's `segment_id` and `doc_count`
      against the entry. Each other block is checked when it is decoded (§5.2), each FST at its first use (ADR-0072).
    - A `TombstoneSidecar` frame is still read whole and validated: it is small and carries its own CRC.
 3. **Crash recovery is unchanged** (SPEC §4.5.1, §8.6): header, slot against the file length, the Manifest frame,
@@ -45,20 +45,30 @@ The user's decision of 2026-12-06 (three questions, the recommended option each 
    before step 3 writes the slot that commits it, so a crash cannot tear a committed Segment frame; only damage after
    the fact can, and the inner checksums report it where a read meets it.
 4. **How the bytes are read** (`persia_storage::container::FrameRanges`). A segment opened from a container holds a
-   handle on the frame: a second handle on the file (`ContainerFile::try_clone_handle`, kept by the container for its
-   lifetime where locks belong to the process, as `committed_image` does, ADR-0067) and, when the container maps,
-   the mapping's window. A range inside the window is a slice of it; any other range is a `pread`. The writer never
-   changes bytes below a committed `log_end` (§4.7) and a compaction renames a new file over the path without
+   handle on the frame: a second handle on the file (`ContainerFile::try_clone_handle`, made once and kept by the
+   container for its lifetime, so no descriptor of the file closes before the container's own) and, when the container
+   maps, the mapping's window. A range inside the window is a slice of it; any other range is a `pread`. The writer
+   never changes bytes below a committed `log_end` (§4.7) and a compaction renames a new file over the path without
    touching the old one, so a segment's handle stays valid for as long as the segment lives. A file without a second
    handle (`io::ErrorKind::Unsupported`) is read whole, as before, frame CRC included.
+   - **Locks that belong to the process** (`!locks_per_handle`: NFS-style emulated `flock`, ADR-0019, ADR-0067): a
+     writer's container hands out no second handle, and its segments are read whole. A snapshot can outlive the
+     database (the code review of this change): its segments' handle would then close after the container's, and
+     closing any descriptor of the file drops every lock this process holds on it, including one a writer opened since
+     on the same file took. A read-only container holds no lock, and reads by ranges.
+   - **After a compaction** the writer points every live segment read by ranges at its frame in the new file
+     (`Segment::relocate`, the header checked against the entry as at an open): the bytes are the same, and a segment
+     still reading the old file would keep its blocks, the dead space included, on disk after the rename. Segments only
+     an older snapshot holds keep the old file until they are dropped.
 5. **What the segment keeps.** Its open reads the footer (the payload's last 4 096 bytes, more when `footer_len` says
    so), each block-framed section's table (its last 4 096 bytes, more when the table is longer), and each raw section
    whole, and keeps them for the segment's lifetime (SPEC §10.6). Blocks are read when they are decoded and kept in
    the block cache like any decoded block. A segment opened from bytes in memory (`Segment::open`, a flush's or a
    merge's output) reads them as before.
 6. **Errors.** An I/O error while a block is read is an error of that read, not a corruption, and is not kept: the next
-   read tries again. A short read of a range the footer or table vouches for is corruption, as a short `get_range` is
-   (SPEC §10.1).
+   read tries again (the block cache, the kept ranges and an FST's first-use result keep only successes). A merge that
+   fails on such an error does not mark its inputs failed, so a later plan picks them again. A short read of a range
+   the footer or table vouches for is corruption, as a short `get_range` is (SPEC §10.1).
 
 ## Consequences
 

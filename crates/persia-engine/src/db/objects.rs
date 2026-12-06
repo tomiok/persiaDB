@@ -299,6 +299,16 @@ fn read_error(offset: u64, len: u64, e: container::Error) -> ReadError {
             kind: source.kind(),
             message: source.to_string(),
         },
+        container::Error::OutOfMemory { bytes } => {
+            ReadError::Format(persia_format::Error::OutOfMemory { bytes: Some(bytes) })
+        }
+        // A range outside the frame: the segment asked for what its checked footer and tables do not name (a bug).
+        container::Error::InvalidInput(message) => ReadError::Io {
+            offset,
+            len,
+            kind: io::ErrorKind::InvalidInput,
+            message,
+        },
         other => ReadError::Io {
             offset,
             len,

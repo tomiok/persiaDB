@@ -232,8 +232,8 @@ impl<'s> Stream<'s> {
         }
     }
 
-    /// [`Stream::read_range`] of a ranged stream, block by block as [`BlockReader::read_range`] reads one in memory;
-    /// `out` keeps its length on error.
+    /// [`Stream::read_range`] of a ranged stream, block by block as [`BlockReader::read_range`] reads one in memory, but
+    /// through the cache, so a block read from the file is decoded once; `out` keeps its length on error.
     fn read_range_ranged(&self, start: u64, len: u64, out: &mut Vec<u8>) -> Result<(), ReadError> {
         if len == 0 {
             return Ok(());
@@ -243,13 +243,15 @@ impl<'s> Stream<'s> {
         let first = start.checked_div(block_size).unwrap_or(0);
         let last = end.saturating_sub(1).checked_div(block_size).unwrap_or(0);
         let rollback = out.len();
-        let mut scratch = Vec::new();
         for index in first..=last {
             let index = u32::try_from(index).unwrap_or(u32::MAX);
-            if let Err(e) = self.read_block(index, &mut scratch) {
-                out.truncate(rollback);
-                return Err(e);
-            }
+            let scratch = match self.block(index) {
+                Ok(block) => block,
+                Err(e) => {
+                    out.truncate(rollback);
+                    return Err(e);
+                }
+            };
             let block_start = u64::from(index).saturating_mul(block_size);
             let lo = usize::try_from(start.saturating_sub(block_start)).unwrap_or(usize::MAX);
             let hi = usize::try_from(end.saturating_sub(block_start)).unwrap_or(usize::MAX);

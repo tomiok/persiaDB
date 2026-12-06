@@ -4,8 +4,10 @@
 //! frames its manifest lists, and the obsolete ones a reader may still read, SPEC §8.5) and builds the manifest of the
 //! new file from where they moved (`Manifest::relocate`, SPEC §8.7.2). Once the new file is in place, everything the
 //! writer holds that names a container offset follows it: the manifest, the WAL positions that hold `wal_start` back,
-//! and the obsolete objects. Open segments hold their bytes (read into memory, or mapped from the old file, which
-//! stays valid, SPEC §4.7), so readers and merges in flight are not disturbed.
+//! and the obsolete objects. An open segment held whole (in memory, or mapped from the old file, which stays valid,
+//! SPEC §4.7) is unchanged; a live segment read by ranges (ADR-0073) is pointed at its frame in the new file, which
+//! holds the same bytes, so the old file is released once nothing else reads it. Readers and merges in flight are not
+//! disturbed: they hold the same segments.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -16,6 +18,7 @@ use persia_format::block::Compression;
 use persia_storage::container::{self, ContainerFile, Relocation, SpaceUsage};
 
 use super::{Database, DatabaseError, Location, Manifest, snapshot_of};
+use crate::manifest::SegmentId;
 
 /// When a [`Database`] compacts its container on its own (SPEC §4.6, §14).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -267,7 +270,42 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
             })?;
         self.merges.obsolete.relocate(moved);
         self.manifest = Arc::new(next);
+        self.relocate_segments()?;
         self.publish(snapshot_of(&self.manifest, &self.collections));
+        Ok(())
+    }
+
+    /// Points every live segment read by ranges at its frame in the new file (ADR-0073): the compaction copied it
+    /// unchanged, and a segment still reading the old file would keep it on disk after the rename. The new location's
+    /// header is checked against the entry, as at an open. Segments only an older snapshot holds (obsolete ones, SPEC
+    /// §8.5) keep reading the old file until they are dropped.
+    fn relocate_segments(&self) -> Result<(), DatabaseError> {
+        let objects = self.objects();
+        for (name, collection) in &self.collections {
+            let Some(entries) = self.manifest.collection(name) else {
+                continue;
+            };
+            for live in &collection.segments {
+                let segment = &live.segment;
+                if !segment.is_ranged() {
+                    continue;
+                }
+                let Some(entry) = entries.segment(SegmentId::new(segment.segment_id())) else {
+                    continue;
+                };
+                let key = persia_storage::Key::new(super::objects::segment_key(name, entry))
+                    .map_err(persia_storage::Error::from)?;
+                if let Some(ranges) = objects.segment_ranges(&key)? {
+                    segment
+                        .relocate(ranges)
+                        .map_err(|source| DatabaseError::OpenSegment {
+                            collection: name.clone(),
+                            id: entry.id,
+                            source,
+                        })?;
+                }
+            }
+        }
         Ok(())
     }
 }
