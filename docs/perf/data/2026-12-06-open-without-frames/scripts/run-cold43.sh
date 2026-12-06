@@ -3,6 +3,7 @@
 # after an eviction (fdatasync + posix_fadvise DONTNEED, no sudo, #165's pcache) that mincore verifies (0 resident
 # pages, else stop); then 5 warm opens of each. Derived from 15.2.45's run-cold45.sh.
 # Sides (one process per open):
+#   base-rw / base-ro    phase 2: the driver at the base 9c0dfa1; impl-rw / impl-ro: at the 15.2.43 head (build-ab.sh)
 #   head-rw / head-ro    the driver at 9c0dfa1 (Db::open read-write / read-only, then the first query)
 #   instr-rw / instr-ro  the same with step spans (#165's instrumentation, resolved for 15.2.45)
 #   lazy-rw              the prototype: real container recovery, then footers, tables, FSTs by pread (no frame CRC)
@@ -28,6 +29,10 @@ done
 $T/scripts/state.sh "before $LABEL"
 cmd() {
   case $1 in
+    base-rw) echo "$T/bin/cold_open-base $F --query dimensions";;
+    base-ro) echo "$T/bin/cold_open-base $F --read-only --query dimensions";;
+    impl-rw) echo "$T/bin/cold_open-impl $F --query dimensions";;
+    impl-ro) echo "$T/bin/cold_open-impl $F --read-only --query dimensions";;
     head-rw) echo "$T/bin/cold_open-head $F --query dimensions";;
     head-ro) echo "$T/bin/cold_open-head $F --read-only --query dimensions";;
     instr-rw) echo "$T/bin/cold_open-instr $F --query dimensions";;

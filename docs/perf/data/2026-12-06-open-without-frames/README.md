@@ -35,3 +35,26 @@ Internal, single desktop (the 15.2.8 machine: AMD Ryzen 5 3600, Linux 7.0.0-31-g
 - `audit/coverage-workflow.json`: the byte-coverage audit of §4 as the readers returned it: per region, its rows
   (bytes, checksum, check site, when, used by reads), its gaps and each independent check's verdict; then the
   completeness pass (`critic`).
+
+## Phase 2 (§9 of the finding), after the 2026-12-06 power loss
+
+- `phase2/machine-state.log`: the state read back before and after every phase-2 run (governor `schedutil`,
+  `perf_event_paranoid` 4, `kptr_restrict` 1 throughout; measured as the user chose), from 15:04 on. Phase 1's reads
+  are in `machine-state.log` (the session's log was in `/tmp`, which the power loss wiped; phase 2 started a new one).
+- `phase2/build/`: `binaries-ab.sha256` (the driver at the base `9c0dfa1` and at the head, `scripts/build-ab.sh`),
+  `impl.head` (the head commit built).
+- `phase2/runs/t43d.jsonl` (`scripts/run-cold43.sh t43d 15 base-rw base-ro impl-rw impl-ro`, 16:24:45 to 16:24:57) and
+  `t43d-table.json` (`scripts/table43.jq`).
+- `phase2/compare/`: `compare43.out` (`scripts/compare43.sh f3b3e04`, builds and the four runs, 16:30:56 to 17:04:12),
+  the binaries' SHA-256, the results files' SHA-256 (the files stay in the pinned worktree,
+  `perf-batch1/benches/compare/results-15.2.43-*`), and each run's `compare report` (`report-*.md`).
+- `phase2/bench/`: `before-after.txt` (`scripts/medians.sh` over run `after43`, `scripts/bench43.sh`, 16:59 to 17:13),
+  criterion's estimates under `estimates/` (`before` = base, `after` = head), the logs trimmed to their result lines
+  (`after43-*.log`), `binaries-after43.sha256`; the A/B run `ab1` (`scripts/ab43.sh`, `ab1-table.txt`, columns base 1,
+  head 1, base 2, head 2) and the aligned rebuilds (`scripts/ab-align43.sh`, `align-table.txt`, columns base, head,
+  head, base; `binaries-align.sha256`).
+- `mut43/`: the mutation check (`scripts/mut43.sh`): `mutants.txt` (file, line, original, mutant, tests), one
+  `<id>.result` each (`killed` with the failing tests, or why it did not run: m4a's original line holds a `|`, the
+  script's separator, so it ran by hand), `reruns.txt` (m4a and m4b after their new tests).
+- `phase2/fuzz/`: the four fuzz targets that touch the open, 180 s each, on the tree in `tree.txt`, libFuzzer's
+  progress lines dropped.

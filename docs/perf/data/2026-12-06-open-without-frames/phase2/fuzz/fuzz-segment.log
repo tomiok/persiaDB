@@ -1,0 +1,21 @@
+mkdir -p fuzz/corpus-local/segment fuzz/corpus/segment
+cd fuzz && cargo +nightly-2026-10-08 fuzz run segment corpus-local/segment corpus/segment -- -max_total_time=180
+INFO: Running with entropic power schedule (0xFF, 100).
+INFO: Seed: 208885866
+INFO: Loaded 1 modules   (112504 inline 8-bit counters): 112504 [0x5ba8486c77a0, 0x5ba8486e2f18), 
+INFO: Loaded 1 PC tables (112504 PCs): 112504 [0x5ba8486e2f18,0x5ba84889a698), 
+INFO:     4010 files found in corpus-local/segment
+INFO:        0 files found in corpus/segment
+INFO: -max_len is not provided; libFuzzer will not generate inputs larger than 4096 bytes
+INFO: seed corpus: files: 4010 min: 1b max: 135b total: 124822b rss: 40Mb
+#4886	DONE   cov: 16090 ft: 53498 corp: 2091/66Kb lim: 139 exec/s: 26 rss: 546Mb
+###### Recommended dictionary. ######
+"bo" # Uses: 17
+"doc-158" # Uses: 15
+"red" # Uses: 21
+"doc\377104" # Uses: 8
+"blu" # Uses: 6
+"\377\377\377\377\377\377\002\330" # Uses: 2
+"tag" # Uses: 0
+###### End of recommended dictionary. ######
+Done 4886 runs in 181 second(s)

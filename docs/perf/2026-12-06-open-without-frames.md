@@ -282,3 +282,109 @@ the inner checks of §5; crash recovery (§4.5.1, §8.6) is unchanged. SPEC amen
 | Why the read-only open is slower | §3: 840 page-fault reads of 98 KiB against 32 reads of 2.5 MiB |
 | The inner checksums against every byte a read uses, as a table; what only the frame CRC covers | §4.1–§4.3: `flags` (used; closed by a header check), `frame_seq`, frame padding and trailer, segment padding (unused) |
 | The cost of an open that reads footers, tables and FSTs by range | §5 (prototype), §6 (estimate: 50 ms reachable read-write and read-only; the first query reads about 51 blocks from the disk) |
+
+## 9. Phase 2: the open by ranges, measured (ADR-0073)
+
+The implementation follows §7's decision: commits `8e7b914` (format), `845dced` (storage), `37e5c8c` (engine), the
+review fix-up `393412b`, the test-writer's tests `b2f4f69` and `f3b3e04`. Code measured: `f3b3e04`; base `9c0dfa1`.
+
+**The machine changed.** A power loss on 2026-12-06 wiped `/tmp` (the session's binaries and index copy, rebuilt from
+the committed scripts; the index copied again from the pinned `profile-persia-t33-after`, SHA-256 checked) and came
+back on kernel 7.0.0-44 with governor `schedutil` and `perf_event_paranoid` 4. The user chose to measure as it is, the
+state read back (never changed) before and after every run (`phase2/machine-state.log`). So phase 2's numbers compare
+only with each other: the base is measured again in every run, never taken from phase 1.
+
+### 9.1 Cold open, the driver (`phase2/runs/t43d.jsonl`, run `t43d`, 16:24:45 to 16:24:57)
+
+15 iterations rotating four sides, the driver of §1 at the base and at the head (`scripts/build-ab.sh`, SHA-256 in
+`phase2/build/binaries-ab.sha256`), every cold open after an eviction `mincore` verified at 0 of 20 570 pages; then 5
+warm opens each. Medians (min–max), `phase2/runs/t43d-table.json`:
+
+| | base `9c0dfa1` | head `f3b3e04` | change |
+|---|--:|--:|--:|
+| read-write cold open, ms | 170.7 (158.6–175.9) | **33.0** (32.6–54.5) | −81 % |
+| read-only cold open, ms | 223.2 (222.4–224.9) | **44.9** (44.7–45.8) | −80 % |
+| read-write warm open, ms | 59.8 | 3.6 | |
+| read-only warm open, ms | 17.8 | 1.7 | |
+| first query after the read-write cold open, ms | 26.4 | **46.0** | +19.6 |
+| first query after the read-only cold open, ms | 22.3 | **47.3** | +25.0 |
+| disk requests of the read-write / read-only cold open | 32 / 840 | 105 / 111 | |
+| KiB read by the read-write / read-only cold open | 82 280 / 82 280 | 5 488 / 10 360 | |
+| disk requests of the first query, read-write / read-only | 0 / 0 | 57 / 28 | |
+
+The opens land where §6 estimated (34.7 read-write; 45.9 read-only through the mapping). The read-only open reads
+through the mapping, so each range faults in 128 KiB around it (10 MB for about 4 MB used), as the prototype's
+`lazy-rom` did; §5 showed that reading those ranges by `pread` would take about 11 ms off. The first query pays for
+its blocks: 57 positioned reads after the read-write open where the base read none.
+
+### 9.2 Cold open, the compare harness (`docs/benchmarks/compare-2026-12-06-200k-after-15.2.43.md`)
+
+Two runs at the head alternating with two at the base, 16:30:56 to 17:04:12, **all ineligible for the governor alone**:
+cold open **27.24 and 27.51 ms** against 155.6 and 156.0 at the base (#166: 168.3 / 165.2); first query 46.15 and 44.57
+against 33.65 and 32.66 (#166: 21.10 / 20.89). The first pass of each query kind after the open is slower (`term` p50
+0.95 against 0.13 ms, p99 6.3 against 0.30): ROADMAP 15.2.49. The warm rows overlap.
+
+### 9.3 Engine benches (`phase2/bench/`)
+
+Criterion medians (95 % CI), run `after43` (16:59 to 17:13; `scripts/bench43.sh`, base binaries from the base
+worktree, head binaries from the main checkout, SHA-256 in `phase2/bench/binaries-after43.sha256`; base then head for
+each binary; `phase2/bench/before-after.txt`, estimates under `phase2/bench/estimates/`):
+
+| Bench | before | after | change |
+|---|--:|--:|--:|
+| `database/open_13_segments` | 20.09 ms | **6.21 ms** | −69.1 % |
+| `read_only/reopen_13_segments` | 15.08 ms | **0.74 ms** | −95.1 % |
+| `read_only/reopen` | 7.07 ms | 7.27 ms | +2.9 % |
+| `read_only/refresh_one_put` | 124.2 µs | 137.2 µs | +10.5 % |
+| `read_only/refresh_unchanged`, `refresh_unchanged_backlog` | 100.0, 215.4 µs | 99.8, 216.8 µs | −0.2, +0.7 % |
+| `segment_open/large_dict` | 635.8 µs | 587.5 µs | −7.6 % |
+| `segment_open/large_dict_first_use` | 51.51 ms | 50.80 ms | −1.4 % |
+| `segment_merge/copy_8`, `copy_and_write_8` | 31.78, 53.32 ms | 31.75, 52.83 ms | −0.1, −0.9 % |
+| `search_suite` rows | | | −2.5 % to +7.2 % (`term` +7.2, `or` +4.8, `sorted` +2.9) |
+
+`segment_open` and `segment_merge` open segments from bytes in memory, which read as before. `open_13_segments` and
+`reopen_13_segments` open a `SimFile` container, so they take the ranged path: their −69 % and −95 % are the open no
+longer copying and checking every frame.
+
+**Regressions, A/B and placement.**
+- A/B, base, head, base, head on the same binaries (`scripts/ab43.sh`, run `ab1`, 17:14 to 17:18,
+  `phase2/bench/ab1-table.txt`): `refresh_one_put` 123.0, 123.5, 124.3, 124.5 µs and `term` 44.9, 44.3, 45.2, 45.3 µs
+  are level; `reopen` 7.02, 7.10, 7.15, 7.26 ms, `sorted` 135.6, 141.9, 136.1, 140.4 µs and `or` 273.5, 355.7, 309.8,
+  382.1 µs read higher at the head.
+- Aligned rebuilds of both (`-C llvm-args=-align-all-functions=6`, own target directories), base, head, head, base
+  (`scripts/ab-align43.sh`, 17:21:58 to 17:24:37, `phase2/bench/align-table.txt`): `reopen` 7.14, 7.10, 7.19, 7.20 ms;
+  `or` 294.0, 278.4, 281.8, 291.9 µs; `sorted` 140.6, 134.0, 138.2, 144.8 µs: level or faster at the head.
+- No read of a segment held in memory changed but one `match` per block access (`Stream`'s two kinds of blocks), and
+  the search benches open their segments from memory. **Reading**: placement and session noise, as #165 and #166 found
+  for the same rows. The 1-minute load read 2.2–3.8 through these benches (`phase2/machine-state.log`): the quiet wait
+  passed at their start, the load rose during them.
+
+### 9.4 Corruption handling (what the leaf's [T] asked)
+
+- **The corruption suites detect the same damage.** `segment`, `database_fst_damage`, `database_replay`,
+  `database_crash`, `database_merge_crash`, `database_process` and `fst_checks_counted` pass unchanged at every commit
+  of the range (`cargo test -p persia-engine --features test-hooks`, 81 binaries). The test-writer's tests run every
+  structured corruption case of `tests/segment/sections.rs`, every golden-fixture byte flip and every truncation also
+  through `open_ranged` (first reads of 1, 32 and 4 096 bytes) and require the same section, reason and step, at the
+  open or at the first read; the zero padding between sections is the one damage the ranged open accepts, and its
+  `verify` reports it (`tests/segment/ranged.rs`).
+- **A frame damaged behind its inner checksums is found by `verify`**: `frame_seq`, the frame CRC, `reserved` and the
+  frame padding each open and query fine, and `ReadOnlyDatabase::verify` reports the segment corrupt
+  (`database_replay.rs::bytes_only_the_frame_crc_covers_are_found_by_verify_not_the_open`); the segment padding
+  likewise (`damaged_padding_between_sections_opens_and_queries_and_is_found_by_verify`). A frame with `flags` set is
+  corrupt at the open; a location past `log_end`, on a valid uncommitted frame, too.
+- **Mutation check** (`scripts/mut43.sh`, `mut43/`): skipping the footer CRC (m1), the block-table CRC (m2), a block's
+  CRC (m3), the location's `log_end` check (m4a) or the frame's end check (m4b), treating a torn tail as clean (m5),
+  dropping the per-process-lock guard (m6), marking merge inputs failed on an I/O error (m7), checking padding on a
+  partial tail (m8): each makes tests fail. m4a and m4b first survived; each got a test that fails without it
+  (`f3b3e04`, `mut43/reruns.txt`).
+- **Fuzz**: `segment` (which now also opens every input by ranges, with first reads of 32 to 543 bytes, and checks it
+  agrees with the whole open) 4 886 runs, `database_open` 59 268, `container` 274 855, `container_header` 3 429 105,
+  180 s each, clean, on `f3b3e04` (`phase2/fuzz/`).
+
+### 9.5 Area 2's exit
+
+A cold open of the 200k index under 50 ms: **33.0 ms read-write and 44.9 ms read-only in the driver, 27.2 and 27.5 ms
+in the compare harness** (read-write). Met, with two caveats stated where the numbers are: the harness runs are
+ineligible for the governor (the user's choice after the power loss), and the cost moved to the first query (+12 to
++25 ms) and to the first pass of each query kind (ROADMAP 15.2.49). 15.2.13 is ticked with 15.2.43.

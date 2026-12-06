@@ -1,0 +1,5 @@
+read_only/refresh_one_put               122.981    123.504    124.337    124.540
+read_only/reopen                          7.016      7.097      7.146      7.263
+search_suite/or                         273.515    355.667    309.798    382.147
+search_suite/sorted                     135.590    141.880    136.061    140.388
+search_suite/term                        44.929     44.270     45.195     45.270

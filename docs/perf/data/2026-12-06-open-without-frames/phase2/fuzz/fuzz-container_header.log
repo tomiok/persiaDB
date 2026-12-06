@@ -1,0 +1,16 @@
+mkdir -p fuzz/corpus-local/container_header fuzz/corpus/container_header
+cd fuzz && cargo +nightly-2026-10-08 fuzz run container_header corpus-local/container_header corpus/container_header -- -max_total_time=180
+INFO: Running with entropic power schedule (0xFF, 100).
+INFO: Seed: 2710962676
+INFO: Loaded 1 modules   (2137 inline 8-bit counters): 2137 [0x5812c22c81f0, 0x5812c22c8a49), 
+INFO: Loaded 1 PC tables (2137 PCs): 2137 [0x5812c22c8a50,0x5812c22d0fe0), 
+INFO:      120 files found in corpus-local/container_header
+INFO:        7 files found in corpus/container_header
+INFO: -max_len is not provided; libFuzzer will not generate inputs larger than 12289 bytes
+INFO: seed corpus: files: 127 min: 1b max: 12289b total: 751435b rss: 32Mb
+#3429105	DONE   cov: 383 ft: 599 corp: 49/332Kb lim: 12289 exec/s: 18945 rss: 410Mb
+###### Recommended dictionary. ######
+"\342\364\241\246" # Uses: 75291
+"\372\"\214(" # Uses: 75079
+###### End of recommended dictionary. ######
+Done 3429105 runs in 181 second(s)

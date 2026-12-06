@@ -1,0 +1,3 @@
+read_only/reopen                  7.139      7.103      7.185      7.204
+search_suite/or                 294.031    278.377    281.785    291.940
+search_suite/sorted             140.571    134.009    138.165    144.806
