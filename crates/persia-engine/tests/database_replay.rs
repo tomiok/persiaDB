@@ -1629,3 +1629,65 @@ fn a_file_without_a_second_handle_opens_segments_whole_and_checks_the_frame_crc(
     // With a second handle, the same file opens (the frame CRC is verification's).
     Database::open_on(FaultyReads::new(damaged), cold()).unwrap();
 }
+
+/// A manifest whose segment location names a valid Segment frame after the committed `log_end` (written after the
+/// commit, never committed) is corruption at the open (SPEC §8.7.1: a location ends at or below `log_end`), though
+/// the frame is valid and below the container's end.
+#[test]
+fn a_segment_location_past_log_end_is_corrupt_even_on_a_valid_frame() {
+    let (entry, bytes) = three_docs();
+    let file = SimFile::new();
+    let mut c = Container::create_on(file.clone(), [8; 16]).unwrap();
+    c.sync().unwrap();
+    let wal_start = c.end();
+    let frame_len = 24 + (bytes.len() as u64).div_ceil(8) * 8 + 8;
+    // The location of the frame appended after the manifest: found by building the manifest until it is stable.
+    let mut offset = wal_start;
+    let encoded = loop {
+        let mut diff = ManifestDiff {
+            wal_start: Some(wal_start),
+            ..ManifestDiff::default()
+        };
+        diff.collections.insert(
+            "a".into(),
+            CollectionDiff::Create {
+                schema: schema("a"),
+                segments: vec![SegmentEntry {
+                    size: bytes.len() as u64,
+                    location: Location::Frame {
+                        offset,
+                        len: frame_len,
+                    },
+                    tombstones: None,
+                    ..entry
+                }],
+            },
+        );
+        let next = Manifest::empty().apply(&diff).unwrap();
+        let encoded = next.encode().unwrap();
+        let after = wal_start + 24 + (encoded.len() as u64).div_ceil(8) * 8 + 8;
+        if after == offset {
+            break (next, encoded);
+        }
+        offset = after;
+    };
+    let manifest = c
+        .append(FrameKind::Manifest, &encoded.1, Compression::None)
+        .unwrap();
+    c.commit(Commit {
+        manifest,
+        wal_start,
+        fence_token: encoded.0.fence_token(),
+    })
+    .unwrap();
+    let late = c
+        .append(FrameKind::Segment, &bytes, Compression::None)
+        .unwrap();
+    assert_eq!((late.offset, late.len), (offset, frame_len));
+    c.sync().unwrap();
+    drop(c);
+    let error = ReadOnlyDatabase::open_on(file.clone(), &registry()).unwrap_err();
+    assert!(error.is_corruption(), "{error}");
+    let error = Database::open_on(file, options(BIG, 1 << 20)).unwrap_err();
+    assert!(error.is_corruption(), "{error}");
+}

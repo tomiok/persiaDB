@@ -1,0 +1,2 @@
+m4a (rerun, after a_segment_location_past_log_end_is_corrupt_even_on_a_valid_frame): killed: test a_segment_location_past_log_end_is_corrupt_even_on_a_valid_frame ... FAILED
+m4b (rerun, after a_header_running_past_the_end_is_corrupt): killed

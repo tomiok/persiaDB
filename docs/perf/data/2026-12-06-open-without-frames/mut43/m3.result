@@ -1,0 +1,1 @@
+m3 killed: test block::tests::corrupt_block_names_its_index_and_leaves_out_untouched ... FAILED test corrupt::every_flipped_byte_is_detected ... FAILED test corrupt::random_damage_never_panics ... FAILED test ranged::random_damage_through_ranges_is_corruption_as_through_whole_bytes ... FAILED test read::norms_read_a_block_at_a_time_through_the_cache ... FAILED 

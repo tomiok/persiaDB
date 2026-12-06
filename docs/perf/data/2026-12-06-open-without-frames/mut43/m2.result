@@ -1,0 +1,1 @@
+m2 killed: test block::tests::table_rules ... FAILED test corrupt::every_flipped_byte_is_detected ... FAILED test ranged::random_damage_through_ranges_is_corruption_as_through_whole_bytes ... FAILED test ranged::every_flipped_byte_is_detected_by_a_ranged_reader_as_by_a_whole_one ... FAILED 

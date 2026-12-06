@@ -377,6 +377,28 @@ mod tests {
         }
     }
 
+    /// A header whose length runs past the container's end is corruption, even when the caller asks for exactly that
+    /// length: the frame must end at or below `end` (SPEC §4.4 rule 2, §8.7.1).
+    #[test]
+    fn a_header_running_past_the_end_is_corrupt() {
+        let (_dir, path, f) = fixture(Compression::None);
+        let huge = 1_u64 << 40;
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        file.seek(SeekFrom::Start(f.offset + 8)).unwrap();
+        file.write_all(&huge.to_le_bytes()).unwrap();
+        drop(file);
+        let c = Container::open(&path, Mode::ReadOnly).unwrap();
+        let total = 24 + huge + 8;
+        let e = c
+            .frame_ranges(f.offset, FrameKind::Segment, total, huge)
+            .unwrap_err();
+        assert!(e.is_corruption(), "{e:?}");
+    }
+
     #[test]
     fn the_header_must_be_the_one_the_location_names() {
         let (_dir, path, f) = fixture(Compression::None);
