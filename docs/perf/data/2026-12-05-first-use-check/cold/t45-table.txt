@@ -1,0 +1,12 @@
+calloc	ro	cold	n=15	res_before_max=0	open=242.410 (241.790-12299.948)	q1=22.623	minflt=1319	majflt=239	q_minflt=775
+calloc	ro	warm	n=5	res_before_max=20570	open=18.793 (18.604-18.894)	q1=23.041	minflt=1302	majflt=0	q_minflt=776
+calloc	rw	cold	n=15	res_before_max=0	open=172.913 (171.587-238.025)	q1=22.679	minflt=20696	majflt=0	q_minflt=774
+calloc	rw	warm	n=5	res_before_max=20570	open=62.709 (60.593-63.628)	q1=22.525	minflt=20702	majflt=0	q_minflt=776
+head	ro	cold	n=15	res_before_max=0	open=242.375 (241.675-247.020)	q1=22.611	minflt=1315	majflt=239	q_minflt=776
+head	ro	warm	n=5	res_before_max=20570	open=17.774 (17.733-17.968)	q1=22.920	minflt=1298	majflt=0	q_minflt=777
+head	rw	cold	n=15	res_before_max=0	open=191.641 (190.498-229.518)	q1=22.674	minflt=20692	majflt=0	q_minflt=776
+head	rw	warm	n=5	res_before_max=20570	open=65.321 (63.879-66.896)	q1=21.974	minflt=20703	majflt=0	q_minflt=777
+readbuf	ro	cold	n=15	res_before_max=0	open=248.627 (247.558-278.250)	q1=22.559	minflt=1317	majflt=240	q_minflt=774
+readbuf	ro	warm	n=5	res_before_max=20570	open=17.895 (17.724-18.020)	q1=22.715	minflt=1289	majflt=0	q_minflt=774
+readbuf	rw	cold	n=15	res_before_max=0	open=172.849 (172.657-174.944)	q1=22.898	minflt=20690	majflt=0	q_minflt=774
+readbuf	rw	warm	n=5	res_before_max=20570	open=61.300 (60.060-62.724)	q1=22.446	minflt=20692	majflt=0	q_minflt=774

@@ -1,0 +1,5 @@
+m1-no-lock: 5 of 5 runs failed
+m2-no-truncate: 1 of 1 runs failed
+m3-short-limit: 1 of 1 runs failed
+m4-default-off-by-one: 1 of 1 runs failed
+restored

@@ -47,3 +47,17 @@ Internal, single desktop (the 15.2.8 machine: AMD Ryzen 5 3600, Linux 7.0.0-31-g
   bytes, as before 15.2.47; the merge step then counts 4 FST checks where the tests expect 2, and 5 tests fail.
   Skipping `check_now` or `check_entry` in `publish_verified` is an equivalent mutant: the worker's verify already ran
   both kinds of check on the same instance and bytes, so no test can tell (the test-writer's report says the same).
+
+## 15.2.45: the frame buffer's zero-fill (`cold/`, `mut45/`)
+
+- `scripts/cold_open45.rs.txt`: the driver, #165's `cold_open` plus the process's minor and major page faults
+  (`/proc/self/stat`) around the open and the first query; built as an untracked example (`scripts/build45.sh`, in a
+  worktree at `ec4cada5` plus the 15.2.47 change, one target directory for all three binaries, SHA-256 in
+  `cold/binaries-t45.sha256`).
+- `cold/t45.jsonl`: run `t45` (`scripts/run-cold45.sh t45 15 head calloc readbuf`, 20:49:22 to 20:50:00), 15
+  iterations rotating three binaries, each a cold read-write and a cold read-only open after an eviction
+  (`posix_fadvise` DONTNEED, no sudo, #165's `pcache`) that `mincore` verified (`resident_before` 0, else the script
+  stops), then 5 warm opens each. `head` reads `read_at` as before; `calloc` takes its buffer from `vec![0; len]`
+  (`scripts/edit-calloc.pl`); `readbuf` seeks and `read_to_end`s a `Take` (`scripts/edit-readbuf-*.pl`), the shape
+  15.2.45 committed. `cold/t45-table.txt`: medians by `scripts/table45.jq`.
+- `mut45/`: the mutation check (`scripts/mut45.sh`).

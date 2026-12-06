@@ -22,6 +22,28 @@ pub trait ContainerFile: Send + Sync + std::fmt::Debug {
     /// [`io::ErrorKind::UnexpectedEof`] if the file ends first, or the OS error.
     fn read_exact_at(&self, buf: &mut [u8], offset: u64) -> io::Result<()>;
 
+    /// Appends the `len` bytes at `offset` to `buf`, whose capacity the caller reserved for them. This default
+    /// zero-fills them, then reads into them; a [`File`] on Unix reads into the spare capacity directly (ROADMAP
+    /// 15.2.45).
+    ///
+    /// # Errors
+    /// [`io::ErrorKind::UnexpectedEof`] if the file ends first, or the OS error; `buf` keeps its length then.
+    fn append_exact_at(&self, buf: &mut Vec<u8>, len: usize, offset: u64) -> io::Result<()> {
+        let start = buf.len();
+        let end = start
+            .checked_add(len)
+            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+        buf.resize(end, 0);
+        let read = match buf.get_mut(start..) {
+            Some(tail) => self.read_exact_at(tail, offset),
+            None => Err(io::ErrorKind::InvalidInput.into()),
+        };
+        if read.is_err() {
+            buf.truncate(start);
+        }
+        read
+    }
+
     /// Writes all of `buf` at `offset`, growing the file if needed. Not durable until [`sync_data`](Self::sync_data).
     ///
     /// # Errors
@@ -106,6 +128,13 @@ impl ContainerFile for File {
 
     fn read_exact_at(&self, buf: &mut [u8], offset: u64) -> io::Result<()> {
         fs::read_exact_at(self, buf, offset)
+    }
+
+    /// Unix: without zero-filling first ([`fs::append_exact_at`]). Windows keeps the zero-filling default: its
+    /// positioned reads move the cursor too, so a seek there would race them.
+    #[cfg(unix)]
+    fn append_exact_at(&self, buf: &mut Vec<u8>, len: usize, offset: u64) -> io::Result<()> {
+        fs::append_exact_at(self, buf, len, offset)
     }
 
     fn write_all_at(&self, buf: &[u8], offset: u64) -> io::Result<()> {

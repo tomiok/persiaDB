@@ -1,0 +1,4 @@
+     Running unittests src/lib.rs (target/debug/deps/persia_storage-d430da09bae26012)
+test local::fs::tests::appending_reads_what_a_positioned_read_reads ... FAILED
+thread 'local::fs::tests::appending_reads_what_a_positioned_read_reads' (3750265) panicked at crates/persia-storage/src/local/fs.rs:226:13:
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 79 filtered out; finished in 0.41s

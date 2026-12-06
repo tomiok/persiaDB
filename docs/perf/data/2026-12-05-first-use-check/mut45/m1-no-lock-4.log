@@ -1,0 +1,13 @@
+     Running unittests src/lib.rs (target/debug/deps/persia_storage-d430da09bae26012)
+test local::fs::tests::concurrent_appends_each_read_their_own_range ... FAILED
+thread '<unnamed>' (3749898) panicked at crates/persia-storage/src/local/fs.rs:261:25:
+thread '<unnamed>' (3749895) panicked at crates/persia-storage/src/local/fs.rs:261:25:
+thread '<unnamed>' (3749894) panicked at crates/persia-storage/src/local/fs.rs:261:25:
+thread '<unnamed>' (3749896) panicked at crates/persia-storage/src/local/fs.rs:261:25:
+thread '<unnamed>' (3749899) panicked at crates/persia-storage/src/local/fs.rs:261:25:
+thread '<unnamed>' (3749901) panicked at crates/persia-storage/src/local/fs.rs:261:25:
+thread '<unnamed>' (3749900) panicked at crates/persia-storage/src/local/fs.rs:261:25:
+thread '<unnamed>' (3749897) panicked at crates/persia-storage/src/local/fs.rs:261:25:
+thread 'local::fs::tests::concurrent_appends_each_read_their_own_range' (3749893) panicked at crates/persia-storage/src/local/fs.rs:238:9:
+a scoped thread panicked
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 82 filtered out; finished in 0.02s
