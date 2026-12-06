@@ -1,0 +1,14 @@
+?? .zed/
+?? docs/perf/2026-12-05-first-use-check.md
+?? docs/perf/data/2026-12-05-first-use-check/bench/
+?? docs/perf/data/2026-12-05-first-use-check/cold/binaries-t45b.sha256
+?? docs/perf/data/2026-12-05-first-use-check/cold/t45b-table.txt
+?? docs/perf/data/2026-12-05-first-use-check/cold/t45b.jsonl
+?? docs/perf/data/2026-12-05-first-use-check/machine-state.log
+?? docs/perf/data/2026-12-05-first-use-check/perf/sorted-base-align.self.txt
+?? docs/perf/data/2026-12-05-first-use-check/perf/sorted-head-align.self.txt
+?? docs/perf/data/2026-12-05-first-use-check/scripts/ab-align.sh
+?? docs/perf/data/2026-12-05-first-use-check/scripts/bench44.sh
+?? docs/perf/data/2026-12-05-first-use-check/scripts/build45b.sh
+?? docs/perf/data/2026-12-05-first-use-check/scripts/medians.sh
+git_sha 677ceed6837e0bec66debee66d4830ed94f04c33

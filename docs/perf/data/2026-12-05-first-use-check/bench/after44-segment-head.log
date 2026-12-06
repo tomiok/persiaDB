@@ -1,0 +1,10 @@
+Benchmarking segment_merge/copy_8: Analyzing
+segment_merge/copy_8    time:   [32.826 ms 32.894 ms 32.963 ms]
+Benchmarking segment_merge/copy_and_write_8: Analyzing
+segment_merge/copy_and_write_8
+                        time:   [48.497 ms 48.548 ms 48.603 ms]
+Benchmarking segment_open/large_dict: Analyzing
+segment_open/large_dict time:   [570.10 µs 570.39 µs 570.71 µs]
+Benchmarking segment_open/large_dict_first_use: Analyzing
+segment_open/large_dict_first_use
+                        time:   [50.392 ms 50.731 ms 51.070 ms]

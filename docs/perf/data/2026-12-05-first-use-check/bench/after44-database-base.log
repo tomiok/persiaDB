@@ -1,0 +1,3 @@
+Benchmarking database/open_13_segments: Analyzing
+database/open_13_segments
+                        time:   [21.179 ms 21.232 ms 21.336 ms]

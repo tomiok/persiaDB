@@ -1,0 +1,9 @@
+and                base-1    155.2 head-1    158.6 base-2    160.3 head-2    146.0
+explain            base-1    133.7 head-1    130.6 base-2    136.0 head-2    132.7
+explain_filtered   base-1    191.0 head-1    197.5 base-2    194.4 head-2    173.1
+facets             base-1    176.9 head-1    187.3 base-2    188.1 head-2    177.2
+filtered           base-1    176.3 head-1    171.6 base-2    182.5 head-2    153.5
+or                 base-1    369.5 head-1    352.0 base-2    319.4 head-2    403.6
+phrase             base-1    221.0 head-1    205.6 base-2    203.1 head-2    208.3
+sorted             base-1    150.9 head-1    149.1 base-2    141.7 head-2    155.6
+term               base-1     46.6 head-1     46.4 base-2     46.8 head-2     48.2

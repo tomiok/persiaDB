@@ -65,3 +65,33 @@ Internal, single desktop (the 15.2.8 machine: AMD Ryzen 5 3600, Linux 7.0.0-31-g
   (`scripts/mut45b.sh`: no truncation on error, no end-of-file check (it loops until the 120 s timeout), end of file
   reported as `InvalidInput`; mutants that would make `set_len` cover unwritten bytes are undefined behaviour, not
   run).
+- `cold/t45b.jsonl`: run `t45b` (`scripts/run-cold45.sh t45b 15 base head impl`, 21:46:34 to 21:47:01), the same
+  protocol: `base` is `8ae11ee` (built in the base worktree's target directory), `head` the batch before 15.2.45
+  (`43680ac0`'s code, `t45`'s `head`), `impl` the final `677ceed6` (`scripts/build45b.sh`; SHA-256 in
+  `cold/binaries-t45b.sha256`). `cold/t45b-table.txt`: its medians.
+
+## Engine benches (`bench/`, `perf/sorted-*`, `perf/reopen-*`)
+
+- `bench/before-after.txt`: criterion medians (95 % CI) of run `after44` (`scripts/bench44.sh`, 21:47 to 21:53): the
+  base binaries (`a8981e15`, `bench/binaries-base.sha256`) save `before`, the head's (`677ceed6`,
+  `bench/binaries-head.sha256`), built in the same target directory, save `after`, base then head for each binary;
+  `scripts/medians.sh` reads `bench/estimates/` (the `estimates.json` files). `bench/after44-*.log`: criterion's
+  output, trimmed to its result lines.
+- `bench/ab-open.txt`, `ab-reopen.txt`, `ab-search.txt`: alternating base, head, base, head on the same binaries
+  (`search_suite` with warm-up 1 s, measurement 3 s), criterion medians.
+- `bench/ab-align-table.txt`: `search_suite` and `open_13_segments` rebuilt with every function 64-byte aligned
+  (`-C llvm-args=-align-all-functions=6`), base and head each in its own target directory
+  (`bench/binaries-align.sha256`), run base, head, head, base (`scripts/ab-align.sh`, to 22:09); µs.
+- `perf/sorted-{base,head}-align.self.txt`: self-time records (`perf record -g`, `--profile-time 10`) of
+  `search_suite/sorted` on the two aligned binaries, top 16 symbols. `perf/reopen-{base,head}.self.txt`: of
+  `read_only/reopen_13_segments` on the plain binaries (no call graphs, the fixture's build included).
+
+## Compare harness (`compare/`)
+
+- `scripts/compare44.sh` (derived from #165's `compare13.sh`), its output `compare/compare44.out`, the runs' driver
+  logs `compare-*run-*.log`, run ids `compare-*run-*.id`, the builds' SHA-256 (`binaries-compare*.sha256`), `git
+  status` before and after (`compare-status*.txt`), each run's `compare report` (`report-*.md`), the results files'
+  SHA-256 (`results.sha256`; the files stay git-ignored under the pinned worktree), and each persia repetition's index
+  shape, cold open and first query (`shapes.txt`, from the raw `rep*-try0-persia.json`; repetition 0 is the warm-up).
+- `machine-state.log`: every read of the governor, `perf_event_paranoid` and `kptr_restrict` this session
+  (`scripts/state.sh`), before and after each run.

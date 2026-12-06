@@ -84,8 +84,9 @@ in the build graph (`libc` through `memmap2`, `windows-sys` through `clap`).
 ## Amendment (2026-12-05, ROADMAP 15.2.45): a positional read into uninitialized memory
 
 A read-write open reads every segment frame whole into a buffer it keeps (SPEC §4.7). The buffer was zero-filled
-before the read: on the 200k comparison index, 84 MB per open and 19 ms of a cold read-write open (the page faults
-of the fresh memory then fall in the kernel's copy instead of the fill; `docs/perf/2026-12-05-first-use-check.md`).
+before the read: on the 200k comparison index, 84 MB per open. Without the fill the page faults of the fresh memory
+fall in the kernel's copy instead, overlapping the disk reads: with this `pread`, the cold read-write open went from
+193.6 to 172.1 ms, and the read-only open did not change (`docs/perf/2026-12-05-first-use-check.md` §6, run `t45b`).
 The standard library cannot read at an offset into uninitialized memory (`FileExt::read_buf_at` is unstable in Rust
 1.99), and a seek followed by a read moves the descriptor's cursor, which a caller's clone of the file or a forked
 process may share (`Container::create_on`/`open_on` take a caller's `File`). The user chose the foreign call.

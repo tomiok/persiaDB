@@ -1,0 +1,16 @@
+    17.08%  [.] persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+     8.66%  [.] <persia_engine::segment::read::postings::Postings>::advance
+     7.95%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+     4.39%  [.] persia_format::postings::advance_to
+     4.02%  [.] __memmove_avx_unaligned_erms
+     3.61%  [.] <persia_engine::view::SegmentKeys as persia_engine::view::KeyReader>::key
+     3.01%  [.] <persia_engine::search::sort::Sort>::compare_local
+     1.97%  [.] persia_format::for_codec::unpack_groups::<10>
+     1.10%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::next
+     0.89%  [.] <persia_format::reader::Reader>::read_packed_block
+     0.87%  [.] <persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score
+     0.83%  [.] <persia_engine::segment::arena::Arena>::intern
+     0.75%  [.] persia_analysis::token::push_spans::<unicode_segmentation::word::UnicodeWordIndices>
+     0.72%  [.] __memmove_avx_unaligned
+     0.64%  [.] ZSTD_compressBlock_doubleFast
+     0.63%  [.] _int_malloc

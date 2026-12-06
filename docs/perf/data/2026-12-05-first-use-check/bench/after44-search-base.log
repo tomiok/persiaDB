@@ -1,0 +1,59 @@
+Benchmarking search_suite/term: Analyzing
+search_suite/term       time:   [46.677 µs 47.407 µs 48.207 µs]
+Benchmarking search_suite/and: Analyzing
+search_suite/and        time:   [149.36 µs 151.70 µs 154.12 µs]
+Benchmarking search_suite/or: Analyzing
+search_suite/or         time:   [392.57 µs 402.15 µs 410.74 µs]
+Benchmarking search_suite/phrase: Analyzing
+search_suite/phrase     time:   [221.72 µs 225.07 µs 228.53 µs]
+Benchmarking search_suite/filtered: Analyzing
+search_suite/filtered   time:   [179.12 µs 182.20 µs 185.41 µs]
+Benchmarking search_suite/sorted: Analyzing
+search_suite/sorted     time:   [160.86 µs 164.79 µs 168.81 µs]
+Benchmarking search_suite/facets: Analyzing
+search_suite/facets     time:   [184.26 µs 188.60 µs 192.84 µs]
+Benchmarking search_suite/explain: Analyzing
+search_suite/explain    time:   [133.68 µs 135.34 µs 137.26 µs]
+Benchmarking search_suite/explain_filtered: Analyzing
+search_suite/explain_filtered
+                        time:   [199.28 µs 202.79 µs 206.68 µs]
+allocations/call search_fixed_cost/term/current/plain: 281
+allocations/call search_fixed_cost/term/current/execute: 275
+allocations/call search_fixed_cost/term/current/relaxed: 287
+allocations/call search_fixed_cost/term/current/off: 287
+allocations/call search_fixed_cost/term/global/plain: 320
+allocations/call search_fixed_cost/term/global/execute: 314
+allocations/call search_fixed_cost/term/global/relaxed: 324
+allocations/call search_fixed_cost/term/global/off: 324
+allocations/call search_fixed_cost/and/current/plain: 496
+allocations/call search_fixed_cost/and/current/execute: 483
+allocations/call search_fixed_cost/and/current/relaxed: 502
+allocations/call search_fixed_cost/and/current/off: 502
+allocations/call search_fixed_cost/and/global/plain: 501
+allocations/call search_fixed_cost/and/global/execute: 488
+allocations/call search_fixed_cost/and/global/relaxed: 506
+allocations/call search_fixed_cost/and/global/off: 507
+allocations/call search_fixed_cost/term_mid/current/plain: 293
+allocations/call search_fixed_cost/term_mid/current/execute: 287
+allocations/call search_fixed_cost/term_mid/current/relaxed: 299
+allocations/call search_fixed_cost/term_mid/current/off: 299
+allocations/call search_fixed_cost/term_mid/global/plain: 309
+allocations/call search_fixed_cost/term_mid/global/execute: 303
+allocations/call search_fixed_cost/term_mid/global/relaxed: 315
+allocations/call search_fixed_cost/term_mid/global/off: 316
+allocations/call search_fixed_cost/term_rare/current/plain: 159
+allocations/call search_fixed_cost/term_rare/current/execute: 153
+allocations/call search_fixed_cost/term_rare/current/relaxed: 165
+allocations/call search_fixed_cost/term_rare/current/off: 165
+allocations/call search_fixed_cost/term_rare/global/plain: 159
+allocations/call search_fixed_cost/term_rare/global/execute: 153
+allocations/call search_fixed_cost/term_rare/global/relaxed: 165
+allocations/call search_fixed_cost/term_rare/global/off: 165
+allocations/call search_fixed_cost/and_rare/current/plain: 292
+allocations/call search_fixed_cost/and_rare/current/execute: 279
+allocations/call search_fixed_cost/and_rare/current/relaxed: 298
+allocations/call search_fixed_cost/and_rare/current/off: 298
+allocations/call search_fixed_cost/and_rare/global/plain: 292
+allocations/call search_fixed_cost/and_rare/global/execute: 279
+allocations/call search_fixed_cost/and_rare/global/relaxed: 298
+allocations/call search_fixed_cost/and_rare/global/off: 298
