@@ -1085,3 +1085,153 @@ fn a_damaged_fst_opens_and_is_corrupt_at_the_first_query_that_reads_it() {
     let reader = ReadOnlyDatabase::open_on(file, &registry()).unwrap();
     assert!(reader.verify().unwrap_err().is_corruption());
 }
+
+// ROADMAP 15.2.43, ADR-0073: a committed segment frame is read by ranges. Its header is checked against the manifest
+// entry at the open; what only the frame CRC covers is verification's; every byte a read uses is under an inner
+// checksum that the open or the first read checks.
+
+/// Where `crafted` puts the first segment frame, and its payload.
+const FRAME: u64 = 12_288;
+const PAYLOAD: u64 = FRAME + 24;
+
+/// `file` with `bytes` written at `offset`.
+fn patched(file: &SimFile, offset: u64, bytes: &[u8]) -> SimFile {
+    use persia_storage::container::ContainerFile;
+    let copy = SimFile::from_bytes(file.bytes());
+    copy.write_all_at(bytes, offset).unwrap();
+    copy
+}
+
+/// The three documents of the frame tests, in one segment.
+fn three_docs() -> (SegmentEntry, Vec<u8>) {
+    one_segment(
+        43,
+        &[
+            ("x01", "alpha beta"),
+            ("x02", "gamma alpha"),
+            ("x03", "delta omega"),
+        ],
+    )
+}
+
+#[test]
+fn bytes_only_the_frame_crc_covers_are_found_by_verify_not_the_open() {
+    let (entry, bytes) = three_docs();
+    let sound = crafted(&[(entry, bytes.clone())]);
+    let len = bytes.len() as u64;
+    let padded = len.div_ceil(8) * 8;
+    let mut damages = vec![
+        ("frame_seq", FRAME + 16, vec![0x7f]),
+        ("frame CRC", PAYLOAD + padded, vec![0x5a]),
+        ("reserved", PAYLOAD + padded + 4, vec![1]),
+    ];
+    if padded > len {
+        damages.push(("frame padding", PAYLOAD + len, vec![1]));
+    }
+    for (what, at, value) in damages {
+        let file = patched(&sound, at, &value);
+        let db = Database::open_on(file.clone(), options(BIG, 1 << 20)).unwrap();
+        assert_eq!(
+            query(&db.snapshot(), "alpha").unwrap(),
+            ["x01", "x02"],
+            "{what}"
+        );
+        assert!(
+            db.snapshot()
+                .collection("a")
+                .unwrap()
+                .get("x03")
+                .unwrap()
+                .is_some(),
+            "{what}"
+        );
+        drop(db);
+        let reader = ReadOnlyDatabase::open_on(file, &registry()).unwrap();
+        assert_eq!(
+            query(&reader.snapshot(), "omega").unwrap(),
+            ["x03"],
+            "{what}"
+        );
+        let error = reader.verify().unwrap_err();
+        assert!(
+            matches!(&error, DatabaseError::OpenSegment { id, .. } if *id == entry.id),
+            "{what}: {error}"
+        );
+        assert!(error.is_corruption(), "{what}: {error}");
+    }
+    // The sound file verifies.
+    ReadOnlyDatabase::open_on(sound, &registry())
+        .unwrap()
+        .verify()
+        .unwrap();
+}
+
+#[test]
+fn a_damaged_block_opens_and_is_corrupt_at_its_first_read_and_in_verify() {
+    let (entry, bytes) = three_docs();
+    let segment = Segment::open(ByteSource::new(bytes.clone().into()), &schema("a")).unwrap();
+    let postings = segment
+        .sections()
+        .unwrap()
+        .into_iter()
+        .find(|s| s.kind == SectionKind::Postings)
+        .unwrap();
+    // A payload byte of the Postings section's first block (past its 16-byte header): no open reads it.
+    let file = patched(
+        &crafted(&[(entry, bytes)]),
+        PAYLOAD + postings.offset + 17,
+        &[0xa5],
+    );
+    let db = Database::open_on(file.clone(), options(BIG, 1 << 20)).unwrap();
+    for attempt in ["first", "second"] {
+        let error = query(&db.snapshot(), "alpha").unwrap_err();
+        assert!(error.is_corruption(), "{attempt}: {error}");
+    }
+    // An id lookup does not read the Postings section.
+    assert!(
+        db.snapshot()
+            .collection("a")
+            .unwrap()
+            .get("x01")
+            .unwrap()
+            .is_some()
+    );
+    drop(db);
+    let reader = ReadOnlyDatabase::open_on(file, &registry()).unwrap();
+    assert!(
+        query(&reader.snapshot(), "alpha")
+            .unwrap_err()
+            .is_corruption()
+    );
+    assert!(reader.verify().unwrap_err().is_corruption());
+}
+
+#[test]
+fn a_segment_frame_that_sets_flags_is_corrupt_at_the_open() {
+    let (entry, bytes) = three_docs();
+    let file = patched(&crafted(&[(entry, bytes)]), FRAME + 5, &[1]);
+    let error = Database::open_on(file.clone(), options(BIG, 1 << 20)).unwrap_err();
+    assert!(error.is_corruption(), "{error}");
+    let error = ReadOnlyDatabase::open_on(file, &registry()).unwrap_err();
+    assert!(error.is_corruption(), "{error}");
+}
+
+#[test]
+fn a_read_write_open_reads_no_block_but_the_record_arrays() {
+    let docs: Vec<(String, String)> = (0..2000)
+        .map(|i| {
+            (
+                format!("d{i:05}"),
+                format!("alpha word{} more text {i}", i % 97),
+            )
+        })
+        .collect();
+    let refs: Vec<(&str, &str)> = docs.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let (entry, bytes) = one_segment(44, &refs);
+    let db = Database::open_on(crafted(&[(entry, bytes)]), options(BIG, 1 << 20)).unwrap();
+    // The open decodes the blocks `check_records` reads (`DocStore` and `IdList`), and no other.
+    let opened = db.block_cache_stats();
+    assert!(opened.misses <= 4, "{opened:?}");
+    assert_ne!(query(&db.snapshot(), "word5").unwrap(), Vec::<String>::new());
+    assert!(db.block_cache_stats().misses > opened.misses);
+}

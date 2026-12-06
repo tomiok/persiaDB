@@ -296,7 +296,7 @@ fn reopen(crashed: &SimFile, ctx: &str, quarantined: &mut usize) -> Found {
     }
 }
 
-fn found<F: ContainerFile + Sync>(db: &Database<F>, ctx: &str) -> Found {
+fn found<F: ContainerFile + Sync + 'static>(db: &Database<F>, ctx: &str) -> Found {
     assert_unique_ids(db.manifest(), ctx);
     Found {
         docs: observed(&db.snapshot()),

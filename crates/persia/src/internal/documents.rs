@@ -250,7 +250,7 @@ pub trait DocumentLog {
     fn commit(&mut self) -> Result<u64, DatabaseError>;
 }
 
-impl<F: ContainerFile + Sync> DocumentLog for Database<F> {
+impl<F: ContainerFile + Sync + 'static> DocumentLog for Database<F> {
     #[allow(clippy::result_large_err)] // As the trait.
     fn put(
         &mut self,
@@ -1224,7 +1224,7 @@ impl<S: BlobStore + ?Sized, L: DocumentLog> BlobDatabase<S, L> {
     }
 }
 
-impl<S: BlobStore + ?Sized, F: ContainerFile + Sync> BlobDatabase<S, Database<F>> {
+impl<S: BlobStore + ?Sized, F: ContainerFile + Sync + 'static> BlobDatabase<S, Database<F>> {
     /// [`Database::put_batch`] of `docs`, after pinning every blob reference they carry and checking the store holds
     /// it (SPEC §9.6): a reference the store lacks, or one it holds with another size or chunk size, rejects the whole
     /// batch before anything is logged. The pins are held until the batch is durable, as [`BlobDatabase::put`] holds

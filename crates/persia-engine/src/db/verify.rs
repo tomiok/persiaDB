@@ -62,7 +62,7 @@ pub struct VerifyReport {
     pub tail: Tail,
 }
 
-impl<F: ContainerFile + Sync> ReadOnlyDatabase<F> {
+impl<F: ContainerFile + Sync + 'static> ReadOnlyDatabase<F> {
     /// Checks the whole database (see the module docs). Reads every segment once and keeps every live id of the
     /// collection being checked in memory.
     ///
@@ -168,7 +168,7 @@ pub struct BlobReference {
     pub site: BlobRefSite,
 }
 
-impl<F: ContainerFile + Sync> ReadOnlyDatabase<F> {
+impl<F: ContainerFile + Sync + 'static> ReadOnlyDatabase<F> {
     /// Calls `f` with every blob reference a document of this database holds where `verify` checks them (SPEC §9.5,
     /// ROADMAP 9.5.3): each document of a committed segment that its committed tombstones leave live, then every put
     /// of the WAL chunks the current state replayed (from `wal_start` on, those after `log_end` included), whatever

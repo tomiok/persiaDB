@@ -62,7 +62,7 @@ impl MarkOnlyDatabase<File> {
     }
 }
 
-impl<F: ContainerFile + Sync> MarkOnlyDatabase<F> {
+impl<F: ContainerFile + Sync + 'static> MarkOnlyDatabase<F> {
     /// [`MarkOnlyDatabase::open`] on a container the caller opened read-write (on a simulated file system in crash
     /// tests). `options.registry` names the analyzers it has; a `text` field whose analyzer it lacks is skipped
     /// (module docs).

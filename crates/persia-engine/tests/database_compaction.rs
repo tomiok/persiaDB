@@ -104,7 +104,7 @@ fn text(d: &Document) -> String {
 }
 
 /// The documents `ids` read, by id; `None` for one that is not live.
-fn read<F: persia_storage::container::ContainerFile + Sync>(
+fn read<F: persia_storage::container::ContainerFile + Sync + 'static>(
     db: &Database<F>,
     ids: impl IntoIterator<Item = String>,
 ) -> BTreeMap<String, Option<String>> {
@@ -118,7 +118,7 @@ fn read<F: persia_storage::container::ContainerFile + Sync>(
         .collect()
 }
 
-fn assert_docs<F: persia_storage::container::ContainerFile + Sync>(
+fn assert_docs<F: persia_storage::container::ContainerFile + Sync + 'static>(
     db: &Database<F>,
     expected: &Docs,
     gone: &[String],

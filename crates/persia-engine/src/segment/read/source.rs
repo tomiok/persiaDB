@@ -1,0 +1,186 @@
+//! Where an open segment's bytes come from: all of them in memory, or read by ranges (ROADMAP 15.2.43, ADR-0073).
+//!
+//! A segment of a local container is read by ranges ([`SegmentRanges`]): its open reads the footer (the last 4 096
+//! bytes, more when the footer is longer), each block-framed section's table and each raw section, which it keeps;
+//! every other block is read when it is first decoded, then kept by the block cache like any decoded block. Each range
+//! a read interprets is covered by an inner checksum (SPEC §8.7.1): the frame CRC, which needs the whole frame, is
+//! checked by [`Segment::verify`](super::Segment::verify) through [`SegmentRanges::read_whole`].
+
+use core::fmt::Debug;
+use core::ops::Range;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use persia_format::ByteSource;
+
+use super::error::ReadError;
+
+/// The bytes of one segment, read by ranges: what [`Segment::open_ranged`](super::Segment::open_ranged) reads through.
+///
+/// Implemented by the database for a committed segment frame of its container
+/// ([`persia_storage::container::FrameRanges`]); a test or a remote reader may implement it too.
+///
+/// ```
+/// use std::ops::Range;
+/// use std::sync::Arc;
+/// # use persia_analysis::AnalyzerRegistry;
+/// # use persia_engine::document::{Document, Value};
+/// # use persia_engine::schema::{FieldKind, SchemaBuilder, TextOptions};
+/// use persia_engine::segment::{BlockCache, ReadError, Segment, SegmentRanges};
+/// # use persia_engine::segment::{SegmentBuilder, SegmentMeta, SegmentWriter};
+/// use persia_format::ByteSource;
+///
+/// /// Bytes in memory, handed out a range at a time.
+/// #[derive(Debug)]
+/// struct InMemory(ByteSource);
+///
+/// impl SegmentRanges for InMemory {
+///     fn len(&self) -> u64 {
+///         self.0.len() as u64
+///     }
+///     fn base_offset(&self) -> u64 {
+///         self.0.base_offset()
+///     }
+///     fn read(&self, range: Range<u64>) -> Result<ByteSource, ReadError> {
+///         self.0.slice(range.start..range.end).map_err(ReadError::Format)
+///     }
+///     fn read_whole(&self) -> Result<ByteSource, ReadError> {
+///         Ok(self.0.clone())
+///     }
+/// }
+///
+/// # let schema = SchemaBuilder::new("notes").field("body", FieldKind::Text(TextOptions::default())).build()?;
+/// # let body = schema.field("body").map(|f| f.id()).ok_or("no field")?;
+/// # let mut builder = SegmentBuilder::new(&schema, &AnalyzerRegistry::builtin())?;
+/// # builder.add(&Document::new("n1").with(body, Value::String("Hello, world".into())))?;
+/// # let meta = SegmentMeta { segment_id: 7, created_at: 0, merge_generation: 0 };
+/// let bytes = SegmentWriter::new(&builder, meta).finish()?;
+/// let ranges = Arc::new(InMemory(ByteSource::new(bytes.into())));
+/// let segment = Segment::open_ranged(ranges, &schema, Arc::new(BlockCache::new(1 << 20)))?;
+/// assert_eq!(segment.docid_of("n1")?, Some(0));
+/// segment.verify()?;
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub trait SegmentRanges: Send + Sync + Debug {
+    /// The segment's length in bytes.
+    fn len(&self) -> u64;
+
+    /// Whether the segment is empty (never, for a valid one).
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The absolute offset of the segment's first byte in its file or object, for error reports (SPEC §4.1).
+    fn base_offset(&self) -> u64;
+
+    /// The segment's bytes `range` (relative to its first byte, within `0..len`), whose [`ByteSource::base_offset`] is
+    /// `base_offset() + range.start`.
+    ///
+    /// # Errors
+    /// A corruption ([`ReadError::is_corruption`]) if the bytes cannot be there (the file was cut below them);
+    /// [`ReadError::Io`] if reading failed, which is not kept: a later read tries again.
+    fn read(&self, range: Range<u64>) -> Result<ByteSource, ReadError>;
+
+    /// All of the segment's bytes, after checking whatever covers them beyond the segment's own checksums (for a
+    /// container frame: the frame CRC, its padding and `reserved` word, SPEC §4.4): what verification reads
+    /// (SPEC §8.6, ADR-0073).
+    ///
+    /// # Errors
+    /// As [`SegmentRanges::read`], and a corruption for a frame that fails its validation.
+    fn read_whole(&self) -> Result<ByteSource, ReadError>;
+}
+
+/// An open segment's bytes.
+#[derive(Debug, Clone)]
+pub(super) enum Source {
+    /// All of them, in memory or mapped.
+    Whole(ByteSource),
+    /// Read by ranges.
+    Ranged(Arc<Ranged>),
+}
+
+/// A [`SegmentRanges`] and the ranges the segment keeps: shared by every instance opened on these bytes
+/// ([`Segment::reopen`](super::Segment::reopen)), so an evolution's reopen reads nothing it already holds.
+#[derive(Debug)]
+pub(super) struct Ranged {
+    ranges: Arc<dyn SegmentRanges>,
+    kept: Mutex<Vec<ByteSource>>,
+}
+
+impl Source {
+    pub(super) fn ranged(ranges: Arc<dyn SegmentRanges>) -> Self {
+        Self::Ranged(Arc::new(Ranged {
+            ranges,
+            kept: Mutex::new(Vec::new()),
+        }))
+    }
+
+    /// The segment's length.
+    pub(super) fn len(&self) -> u64 {
+        match self {
+            Self::Whole(bytes) => u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+            Self::Ranged(r) => r.ranges.len(),
+        }
+    }
+
+    /// The absolute offset of the segment's first byte.
+    pub(super) fn base_offset(&self) -> u64 {
+        match self {
+            Self::Whole(bytes) => bytes.base_offset(),
+            Self::Ranged(r) => r.ranges.base_offset(),
+        }
+    }
+
+    /// Whether every byte is at hand, so checks of bytes no read uses (padding) can run at the open.
+    pub(super) fn is_whole(&self) -> bool {
+        matches!(self, Self::Whole(_))
+    }
+
+    /// The bytes `range` (relative to the segment start, which the caller checked against its length), kept for the
+    /// segment's lifetime: the footer, the block tables and the raw sections (SPEC §10.6). A range inside one kept
+    /// before is a slice of it.
+    pub(super) fn kept(&self, range: Range<u64>) -> Result<ByteSource, ReadError> {
+        match self {
+            Self::Whole(bytes) => slice(bytes, range),
+            Self::Ranged(r) => {
+                let base = r.ranges.base_offset();
+                let (from, to) = (
+                    base.saturating_add(range.start),
+                    base.saturating_add(range.end),
+                );
+                let mut kept = r.kept.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(held) = kept
+                    .iter()
+                    .find(|b| b.base_offset() <= from && to <= b.end_offset())
+                {
+                    return held.slice(from..to).map_err(ReadError::Format);
+                }
+                let bytes = r.ranges.read(range)?;
+                kept.push(bytes.clone());
+                Ok(bytes)
+            }
+        }
+    }
+
+    /// The bytes `range`, read for a block and not kept here (the block cache keeps what it decodes).
+    pub(super) fn read(&self, range: Range<u64>) -> Result<ByteSource, ReadError> {
+        match self {
+            Self::Whole(bytes) => slice(bytes, range),
+            Self::Ranged(r) => r.ranges.read(range),
+        }
+    }
+
+    /// Every byte, validated as [`SegmentRanges::read_whole`] says (verification).
+    pub(super) fn whole(&self) -> Result<ByteSource, ReadError> {
+        match self {
+            Self::Whole(bytes) => Ok(bytes.clone()),
+            Self::Ranged(r) => r.ranges.read_whole(),
+        }
+    }
+}
+
+fn slice(bytes: &ByteSource, range: Range<u64>) -> Result<ByteSource, ReadError> {
+    let base = bytes.base_offset();
+    bytes
+        .slice(base.saturating_add(range.start)..base.saturating_add(range.end))
+        .map_err(ReadError::Format)
+}

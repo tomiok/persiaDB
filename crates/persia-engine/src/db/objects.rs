@@ -31,12 +31,13 @@ use bytes::Bytes;
 use persia_format::frame::FrameKind;
 use persia_format::source::ByteSource;
 use persia_format::{Corruption, Error as FormatError};
-use persia_storage::container::{self, Container, ContainerFile, FrameRef};
+use persia_storage::container::{self, Container, ContainerFile, FrameRanges, FrameRef};
 use persia_storage::{
     Capabilities, Error, Key, KeyPrefix, ObjectMeta, Op, PutOutcome, Result, Storage,
 };
 
 use crate::manifest::{Location, MAX_MANIFEST_LEN, Manifest, SegmentEntry, SegmentId};
+use crate::segment::{ReadError, SegmentRanges};
 use crate::tombstone::MAX_SIDECAR_LEN;
 use crate::wal::MAX_CHUNK_LEN;
 
@@ -204,6 +205,106 @@ impl<'a, F: ContainerFile> ContainerObjects<'a, F> {
             });
         }
         Ok(read.payload)
+    }
+}
+
+impl<F: ContainerFile + 'static> ContainerObjects<'_, F> {
+    /// The segment `key` names, to read by ranges (SPEC §8.7.1, ROADMAP 15.2.43, ADR-0073): its frame must lie below
+    /// the committed `log_end`, and its header must be a `Segment` frame with `flags` 0, of the location's length and
+    /// the entry's payload length. Nothing else is read and the frame CRC is not checked: the segment checks what it
+    /// reads ([`Segment::open_ranged`](crate::segment::Segment::open_ranged)), and verification the whole frame.
+    ///
+    /// `Ok(None)` when the container's file has no second handle to read through
+    /// ([`ContainerFile::try_clone_handle`] reports `Unsupported`): read it whole with [`Storage::get_range`].
+    ///
+    /// # Errors
+    /// [`Error::NotFound`] for a key that names no segment; [`Error::Corrupt`] for a location past `log_end` or a frame
+    /// header other than the one the location and entry name; [`Error::Io`] if the header cannot be read.
+    pub fn segment_ranges(&self, key: &Key) -> Result<Option<Arc<dyn SegmentRanges>>> {
+        let Target::Segment(entry) = self.target(key)? else {
+            return Err(Error::NotFound { key: key.clone() });
+        };
+        let Location::Frame { offset, len } = entry.location else {
+            return Err(wrong_frame(key, FrameKind::Segment, 0, 0, None));
+        };
+        let log_end = self.container.superblock().log_end;
+        if offset.checked_add(len).is_none_or(|end| end > log_end) {
+            return Err(wrong_frame(key, FrameKind::Segment, offset, len, None));
+        }
+        match self
+            .container
+            .frame_ranges(offset, FrameKind::Segment, len, entry.size)
+        {
+            Ok(ranges) => Ok(Some(Arc::new(FrameSegment {
+                ranges,
+                max_payload: usize::try_from(entry.size).unwrap_or(usize::MAX),
+            }))),
+            Err(container::Error::Io { source, .. })
+                if source.kind() == io::ErrorKind::Unsupported =>
+            {
+                Ok(None)
+            }
+            Err(e) => Err(container_error(key, Op::GetRange, e)),
+        }
+    }
+}
+
+/// A committed segment frame read by ranges: the [`SegmentRanges`] a database opens its segments through (ADR-0073).
+#[derive(Debug)]
+struct FrameSegment<F> {
+    ranges: FrameRanges<F>,
+    /// The payload's length, the bomb limit of [`FrameRanges::read_whole`].
+    max_payload: usize,
+}
+
+impl<F: ContainerFile> SegmentRanges for FrameSegment<F> {
+    fn len(&self) -> u64 {
+        self.ranges.payload_len()
+    }
+
+    fn base_offset(&self) -> u64 {
+        self.ranges
+            .frame()
+            .offset
+            .saturating_add(u64::try_from(persia_format::frame::FRAME_HEADER_LEN).unwrap_or(0))
+    }
+
+    fn read(&self, range: Range<u64>) -> std::result::Result<ByteSource, ReadError> {
+        let (offset, len) = (
+            self.base_offset().saturating_add(range.start),
+            range.end.saturating_sub(range.start),
+        );
+        self.ranges
+            .read(range)
+            .map_err(|e| read_error(offset, len, e))
+    }
+
+    fn read_whole(&self) -> std::result::Result<ByteSource, ReadError> {
+        let frame = self.ranges.frame();
+        self.ranges
+            .read_whole(self.max_payload)
+            .map(|read| read.payload)
+            .map_err(|e| read_error(frame.offset, frame.len, e))
+    }
+}
+
+/// A container error while a segment reads `len` bytes at `offset`: a format error as it is (a corruption, or memory),
+/// anything else a [`ReadError::Io`], which is not about the bytes.
+fn read_error(offset: u64, len: u64, e: container::Error) -> ReadError {
+    match e {
+        container::Error::Format(e) => ReadError::Format(e),
+        container::Error::Io { source, .. } => ReadError::Io {
+            offset,
+            len,
+            kind: source.kind(),
+            message: source.to_string(),
+        },
+        other => ReadError::Io {
+            offset,
+            len,
+            kind: io::ErrorKind::Other,
+            message: other.to_string(),
+        },
     }
 }
 

@@ -558,6 +558,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   a filter.
 
 ### Changed
+- A database's open reads each segment by ranges instead of reading its frame whole (ROADMAP 15.2.43, ADR-0073; SPEC
+  §8.7.1 amended): the frame's 24-byte header, checked against the manifest entry (kind, length, `flags` 0), the
+  footer, the block tables and the FSTs, each under its own checksum, and the first `DocStore` and `IdList` blocks;
+  every other block is read from the file (or its mapping) when it is first decoded. A read-write open no longer keeps
+  every segment's bytes in memory. The frame CRC, the frame's padding and `reserved` word, and the segment's padding
+  between sections, which no read uses, are checked by `persia verify` (`Segment::verify` reads the whole frame); damage
+  a read uses is found as before, at the open or at the first read of the damaged block or FST. A segment frame that
+  sets `flags` is corrupt (`Corruption::RangedFrameFlags`); no writer sets one. `persia-engine`: `Segment::open_ranged`
+  and the `SegmentRanges` trait, `ReadError::Io` (a failed read of a segment's bytes, not kept); the generic database
+  types now require `F: 'static`. `persia-storage`: `Container::frame_ranges` and `FrameRanges`. `persia-format`:
+  `BlockTable::reopen` and `BlockTable::validated`. **Format**: no.
 - The first-use check of a segment's FSTs (ROADMAP 15.2.44, ADR-0072) no longer streams a `TermDict`: whether its
   values are its terms' ranks is decided in the same bottom-up pass as its structure, which keeps 12 bytes per node
   instead of 24 when its counts fit. An `IdMap`'s walk tracks docids in a plain bitmap when the map holds at least

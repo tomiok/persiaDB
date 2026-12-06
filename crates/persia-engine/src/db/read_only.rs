@@ -395,7 +395,7 @@ impl ReadOnlyDatabase<File> {
     }
 }
 
-impl<F: ContainerFile + Sync> ReadOnlyDatabase<F> {
+impl<F: ContainerFile + Sync + 'static> ReadOnlyDatabase<F> {
     /// [`ReadOnlyDatabase::open`] for a container in `file`.
     ///
     /// # Errors
@@ -775,7 +775,7 @@ fn plan<F: ContainerFile + Sync>(
 /// them, sharing those whose entry is unchanged and opening the others, and an empty memtable for each new collection,
 /// analyzed with `reader`'s registry as an open would, the opened segments reading through its block cache. Returns
 /// the fields whose analysis is skipped. `live` changes only once every segment opened.
-fn take_manifest<F: ContainerFile + Sync>(
+fn take_manifest<F: ContainerFile + Sync + 'static>(
     live: &mut Live,
     container: &Container<F>,
     next: Manifest,
@@ -845,7 +845,7 @@ fn take_manifest<F: ContainerFile + Sync>(
 
 /// The open sequence (SPEC §8.6) on `container`, with `registry` and `analysis`, its segments reading through `cache`:
 /// the state readers see, and the memtables behind it.
-fn opened<F: ContainerFile + Sync>(
+fn opened<F: ContainerFile + Sync + 'static>(
     container: Container<F>,
     registry: &AnalyzerRegistry,
     analysis: Analysis,
