@@ -1,6 +1,7 @@
 //! Segments (SPEC §5, ROADMAP 5.1–5.5). Writer: every segment written is decoded by a strict, independent decoder
 //! (`decode`) and compared with a naive model of its documents (`model`); determinism; the golden segment.
 //! Reader (`read`, `corrupt`): everything reads back as the model; iteration, enumeration, footer rules, damage.
+//! Read by ranges (`ranged`, ROADMAP 15.2.43): the same answers and the same damage found as read whole.
 //!
 //! The golden files `tests/fixtures/segment/v1.0/basic.pseg` (every section in one block) and `multiblock.pseg`
 //! (`golden`: sections over many blocks, two FOR blocks) pin the bytes of format 1.0 as written before ROADMAP
@@ -32,6 +33,7 @@ mod fst_damage;
 mod fst_values;
 mod golden;
 mod model;
+mod ranged;
 mod read;
 mod scale;
 mod sections;
@@ -272,6 +274,16 @@ fn check(schema: &CollectionSchema, docs: &[Document], bytes: &[u8]) {
     // No false positives: every segment the writer produces passes `verify` (ROADMAP 5.4.1), so every shape the
     // tests here build (edges included) is checked against the whole-segment rules too.
     read::open(schema, bytes).unwrap().verify().unwrap();
+    // Read by ranges (ROADMAP 15.2.43, ADR-0073), every shape reads back as it reads whole, and verifies; the first read
+    // size varies with the segment, so the shapes cover footers and tables longer and shorter than it.
+    let first = [32, 97, 4096][bytes.len() % 3];
+    let ranged = ranged::open_ranged(schema, bytes, first).unwrap();
+    assert_eq!(
+        read::read_segment(schema, &ranged),
+        Ok(read::expected(schema, docs)),
+        "first {first}"
+    );
+    ranged.verify().unwrap();
 }
 
 const WORDS: &[&str] = &[

@@ -9,6 +9,8 @@
 //! 4. Mapped or not, a reader shows the same documents.
 //! 5. The default is `MappedReads::Never` on Windows and `MappedReads::IfLocal` elsewhere; the tests that need a
 //!    mapping ask for `IfLocal`.
+//! 6. Segments read by ranges through a mapping (ROADMAP 15.2.43) read correctly with nothing cached, across commits
+//!    made after the reader opened and refreshes, and a snapshot from before a refresh reads on.
 //!
 //! The files live in temporary directories, which are on a local disk on the platforms the mapped tests run on (the
 //! storage crate's `a_container_on_a_local_disk_is_mapped_automatically` asserts it), so the mapped path really runs.
@@ -285,4 +287,59 @@ fn a_refresh_after_a_compaction_maps_the_new_file() {
     assert_eq!(fresh.seq(), reader.seq());
     assert_eq!(*fresh.manifest(), *reader.manifest());
     holds(&fresh.snapshot(), &["b", "c"], &["a"]);
+}
+
+/// Segments read by ranges from a mapped reader (ROADMAP 15.2.43, ADR-0073 decision 4: a range the mapping covers is a
+/// slice of it, any other a positioned read). With a cache that keeps nothing, every read goes to the mapping or the
+/// file: documents committed after the reader opened (frames past its first mapping) read correctly after a refresh,
+/// a snapshot from before the refresh reads on through the mapping it was opened with, and an unmapped reader shows
+/// the same.
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[test]
+fn a_mapped_reader_reads_ranged_segments_cold_across_commits_and_refreshes() {
+    use persia_engine::segment::BlockCache;
+    let dir = tempfile::tempdir().unwrap();
+    let path = path(&dir);
+    let mut db = writer(&path);
+    let cold = || ReadOnlyOptions::new().block_cache(Arc::new(BlockCache::new(0)));
+    let reader =
+        ReadOnlyDatabase::open_with_options(&path, &cold().mapped_reads(MappedReads::IfLocal))
+            .unwrap();
+    assert!(reader.container().is_mapped());
+    let opened_end = committed(&reader).end;
+    let first = reader.snapshot();
+    holds(&first, &["a", "b"], &["c"]);
+
+    // Commits after the reader opened: their segments' frames are past the mapping it opened with.
+    commit(&mut db, &["c", "d"]);
+    commit(&mut db, &["e"]);
+    holds(&first, &["a", "b"], &["c", "e"]);
+    // Incremental (only the new segments opened, on a container mapped anew) or reloaded: either way a refresh.
+    assert_ne!(reader.refresh().unwrap(), Refreshed::Unchanged);
+    assert!(committed(&reader).end > opened_end);
+    assert!(reader.container().is_mapped());
+    let all = ["a", "b", "c", "d", "e"];
+    for round in 0..2 {
+        holds(&reader.snapshot(), &all, &["z"]);
+        holds(&first, &["a", "b"], &["c", "d", "e"]);
+        assert_eq!(reader.block_cache_stats().blocks, 0, "round {round}");
+    }
+    assert_eq!(
+        reader.snapshot().collection("c").unwrap().segments().len(),
+        3
+    );
+    // Another commit, then a refresh: the earlier segments are kept, the new one is opened on the new mapping.
+    let before = reader.snapshot();
+    commit(&mut db, &["f"]);
+    reader.refresh().unwrap();
+    holds(&reader.snapshot(), &["a", "b", "c", "d", "e", "f"], &[]);
+    holds(&before, &all, &["f"]);
+    reader.verify().unwrap();
+    // An unmapped reader shows the same.
+    let unmapped =
+        ReadOnlyDatabase::open_with_options(&path, &cold().mapped_reads(MappedReads::Never))
+            .unwrap();
+    assert!(!unmapped.container().is_mapped());
+    holds(&unmapped.snapshot(), &["a", "b", "c", "d", "e", "f"], &[]);
+    unmapped.verify().unwrap();
 }

@@ -7,7 +7,8 @@
 //! (its first sidecar), mapping their docids with the merge's [`DocidMap`](crate::merge::DocidMap), so no deleted
 //! document comes back and steady deletes do not keep merges from committing. A result is discarded, and the segments
 //! planned again, only when an input is gone or the schema changed. A merge that fails (its inputs are damaged, or the
-//! merged segment fails `verify`) is reported, and its inputs are not merged again until the database is reopened.
+//! merged segment fails `verify`) is reported, and its inputs are not merged again until the database is reopened; one that
+//! failed on an I/O error reading an input (a segment read by ranges, ADR-0073) leaves them to a later plan.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -56,7 +57,8 @@ pub enum MergeOutcome {
         /// The segments the plan read.
         inputs: Vec<SegmentId>,
     },
-    /// Failed: nothing was committed, and `inputs` are not merged again until the database is reopened.
+    /// Failed: nothing was committed, and `inputs` are not merged again until the database is reopened, unless the
+    /// error is an I/O error reading an input ([`crate::segment::ReadError::Io`]), after which a later plan may pick them.
     Failed {
         /// The collection.
         collection: String,

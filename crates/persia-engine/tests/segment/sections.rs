@@ -23,7 +23,8 @@ use persia_format::checksum::crc32c;
 use persia_format::{Corruption, Reader, Writer};
 use roaring::RoaringBitmap;
 
-use super::read::{open, read_back, read_lookups};
+use super::ranged::open_ranged;
+use super::read::{open, read_back, read_lookups, read_segment};
 use super::{blob, build, id, schema};
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -616,6 +617,53 @@ fn run(schema: &CollectionSchema, bytes: &[u8], c: &Case) -> Result<(), String> 
     if !err.is_corruption() {
         return Err(format!("not a corruption: {err:?}"));
     }
+    match &err {
+        ReadError::Section { kind, reason, .. } if *kind == c.kind && (c.want)(reason) => {}
+        other => {
+            return Err(format!(
+                "expected a corrupt {:?} section, got {other:?}",
+                c.kind
+            ));
+        }
+    }
+    for first in [32, 4096] {
+        run_ranged(schema, &edited, c, first)
+            .map_err(|e| format!("by ranges, first {first}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// The same case through `Segment::open_ranged` (ROADMAP 15.2.43, ADR-0073): the same damage, found at the same step,
+/// or at the first read where the ranged open defers what the whole open checked (it reads no block but the record
+/// arrays' last ones; the whole open checks no block either, so in practice the step is the same).
+fn run_ranged(
+    schema: &CollectionSchema,
+    edited: &[u8],
+    c: &Case,
+    first: u64,
+) -> Result<(), String> {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let seg = match open_ranged(schema, edited, first) {
+            Ok(seg) => seg,
+            Err(e) => return (Err(e), Ok(()), Ok(())),
+        };
+        let lookups = read_segment(schema, &seg).map(drop);
+        let verify = seg.verify();
+        (Ok(()), lookups, verify)
+    }))
+    .map_err(|_| "panicked".to_owned())?;
+    let err = match (c.at, outcome) {
+        (At::Open, (Err(e), _, _) | (Ok(()), Err(e), _))
+        | (At::Read, (Ok(()), Err(e), _))
+        | (At::Verify, (Ok(()), Ok(()), Err(e))) => e,
+        (At::Read | At::Verify, (Err(e), _, _)) => {
+            return Err(format!("expected the ranged open to succeed, got {e}"));
+        }
+        (At::Verify, (Ok(()), Err(e), _)) => {
+            return Err(format!("expected the ranged lookups to succeed, got {e}"));
+        }
+        (_, (Ok(()), Ok(()), _)) => return Err("read back without an error".into()),
+    };
     match &err {
         ReadError::Section { kind, reason, .. } if *kind == c.kind && (c.want)(reason) => Ok(()),
         other => Err(format!(
