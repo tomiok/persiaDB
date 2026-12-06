@@ -95,4 +95,6 @@ capacity, after a fallible reservation, until `len` bytes are read; `EINTR` retr
 `UnexpectedEof`, a count above the request is rejected, and the vector keeps its length on any error. Its two
 `unsafe` blocks state their invariants (the spare capacity valid for the bytes requested; `set_len` only over bytes
 `pread` reported written). `ContainerFile::append_exact_at` uses it for a `File` on Unix; other platforms keep the
-zero-filling default. No cursor moves and no lock is taken.
+zero-filling default. No cursor moves and no lock is taken. Where `off_t` is 32 bits (32-bit Linux and Android, on
+which `libc::pread` is the 32-bit-offset call), a range that ends past it is read the zero-filling way, through std,
+whose positioned read uses `pread64` there.

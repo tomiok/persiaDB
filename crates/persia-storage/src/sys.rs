@@ -1,7 +1,8 @@
 //! Operating-system calls the standard library does not expose (ADR-0021): whether an open file lives on a local disk
 //! file system (ROADMAP 2.3.10, for the automatic choice of mapped reads, ADR-0017), and on Windows a file's identity
-//! (2.4.18, for "the path still names this file", SPEC §4.5.1). Besides `container::mapped`, the only module of this
-//! crate with `unsafe` code; every call states why it is sound.
+//! (2.4.18, for "the path still names this file", SPEC §4.5.1); and on Unix a positioned read into a vector's spare
+//! capacity (ROADMAP 15.2.45, for a segment frame read without zero-filling its buffer first). Besides
+//! `container::mapped`, the only module of this crate with `unsafe` code; every call states why it is sound.
 #![allow(unsafe_code)]
 
 use std::fs::File;
@@ -53,6 +54,15 @@ fn pread_into_spare(file: &File, buf: &mut Vec<u8>, len: usize, offset: u64) -> 
     // Linux reads at most this much per call; asking for more is fine, but the count must fit an `isize`.
     const MAX_READ: usize = 0x7fff_f000;
     let invalid = || io::Error::from(io::ErrorKind::InvalidInput);
+    // 32-bit Linux and Android have a 32-bit `off_t` (`libc::pread` is the 32-bit-offset call there): a range that
+    // ends past it is read the zero-filling way, through std, whose positioned read uses `pread64`.
+    let end = u64::try_from(len)
+        .ok()
+        .and_then(|l| offset.checked_add(l))
+        .ok_or_else(invalid)?;
+    if libc::off_t::try_from(end).is_err() {
+        return zero_filled(file, buf, len, offset);
+    }
     buf.try_reserve_exact(len)
         .map_err(|_| io::Error::from(io::ErrorKind::OutOfMemory))?;
     let mut done = 0_usize;
@@ -89,6 +99,23 @@ fn pread_into_spare(file: &File, buf: &mut Vec<u8>, len: usize, offset: u64) -> 
         done = done.checked_add(n).ok_or_else(invalid)?;
     }
     Ok(())
+}
+
+/// Appends the `len` bytes at `offset` to `buf` by zero-filling them, then reading into them with std's positioned
+/// read: [`pread_into_spare`] for a range past the platform's `off_t`.
+#[cfg(unix)]
+fn zero_filled(file: &File, buf: &mut Vec<u8>, len: usize, offset: u64) -> io::Result<()> {
+    let start = buf.len();
+    let end = start
+        .checked_add(len)
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    buf.try_reserve_exact(len)
+        .map_err(|_| io::Error::from(io::ErrorKind::OutOfMemory))?;
+    buf.resize(end, 0);
+    match buf.get_mut(start..) {
+        Some(tail) => std::os::unix::fs::FileExt::read_exact_at(file, tail, offset),
+        None => Err(io::ErrorKind::InvalidInput.into()),
+    }
 }
 
 /// Removes the `\\?\` prefix of a path when a drive letter follows (`\\?\C:\x` → `C:\x`), as `GetDriveTypeW` wants a
@@ -347,6 +374,30 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::is_local_disk;
+
+    /// ROADMAP 15.2.45: the `pread` into spare capacity and the zero-filling fallback (for ranges past a 32-bit
+    /// `off_t`) append the same bytes after what the vector holds, and both report a range past the end as
+    /// `UnexpectedEof` without changing the vector.
+    #[cfg(unix)]
+    #[test]
+    fn both_reads_append_the_same_bytes() {
+        let bytes: Vec<u8> = (0..70_000_u32)
+            .map(|i| u8::try_from(i % 253).unwrap())
+            .collect();
+        let mut file = tempfile::tempfile().unwrap();
+        std::io::Write::write_all(&mut file, &bytes).unwrap();
+        for (offset, len) in [(0, 0), (0, 70_000), (12_345, 4_321), (69_999, 1)] {
+            let (mut a, mut b) = (b"ab".to_vec(), b"ab".to_vec());
+            super::pread_append(&file, &mut a, len, offset as u64).unwrap();
+            super::zero_filled(&file, &mut b, len, offset as u64).unwrap();
+            assert_eq!(a, b, "{offset} {len}");
+            assert_eq!(&a[2..], &bytes[offset..offset + len], "{offset} {len}");
+        }
+        let mut a = b"ab".to_vec();
+        let err = super::pread_append(&file, &mut a, 10, 69_995).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
+        assert_eq!(a, b"ab");
+    }
 
     /// The temporary directory is on a local disk on every CI platform (ext4 on Linux, APFS on macOS, NTFS on Windows).
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
