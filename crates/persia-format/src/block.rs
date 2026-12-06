@@ -1220,7 +1220,9 @@ mod tests {
             edited[at] ^= 0x5a;
             let t = BlockTable::reopen(&edited[edited.len() - needed..], 0, v).unwrap();
             for i in 0..t.block_count() {
-                let Ok(range) = t.block_range(i) else { continue };
+                let Ok(range) = t.block_range(i) else {
+                    continue;
+                };
                 let block = usize::try_from(range.start)
                     .ok()
                     .zip(usize::try_from(range.end).ok())

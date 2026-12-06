@@ -1,0 +1,500 @@
+//! A committed frame's payload read by ranges instead of whole (SPEC §8.7.1, ROADMAP 15.2.43, ADR-0073).
+//!
+//! A database opens a committed `Segment` frame without reading it whole: [`Container::frame_ranges`] reads the
+//! frame's 24-byte header and checks it against what the manifest says the frame is (the frame magic, the kind,
+//! `flags` 0, and the payload length, so the total length too). Each of these is an equality with checksummed manifest
+//! data, so the header is trusted without the frame CRC, which covers the whole frame. The segment then reads the
+//! ranges of the payload it needs through the returned [`FrameRanges`], and each range it interprets is covered by an
+//! inner checksum of the segment (SPEC §5). The frame CRC is checked by verification ([`FrameRanges::read_whole`]).
+//!
+//! A [`FrameRanges`] outlives the container that made it: it holds a second handle on the file, made once per
+//! container and kept by it (so where locks belong to the process, no descriptor of the file is closed before the
+//! container's own, ADR-0067), and the container's mapping when it has one. The bytes below a committed `log_end`
+//! never change (SPEC §4.7), and a compaction writes a new file and renames it over the path, leaving the old one to
+//! the handles that hold it, so every range stays readable for as long as the reader lives.
+
+use std::borrow::Cow;
+use std::io;
+use std::ops::Range;
+use std::sync::{Arc, PoisonError};
+
+use persia_format::frame::{FRAME_HEADER_LEN, Frame, FrameHeader, FrameKind};
+use persia_format::source::ByteSource;
+use persia_format::{Corruption, Error as FormatError};
+
+use super::{
+    Container, ContainerFile, Error, FIRST_FRAME_OFFSET, FrameRef, FrameSource, Result, read_at,
+    u64_from_usize,
+};
+
+/// The payload of one committed frame, read by ranges (see the module docs).
+#[derive(Debug, Clone)]
+pub struct FrameRanges<F> {
+    /// A second handle on the file the frame is in.
+    file: Arc<F>,
+    /// The container's mapping of `12288..log_end` when the frame was located, if it had one.
+    window: Option<ByteSource>,
+    /// The frame, as its header describes it.
+    frame: FrameRef,
+    /// The payload's length, as the header gave it and the caller checked.
+    payload_len: u64,
+}
+
+impl<F: ContainerFile> Container<F> {
+    /// The frame at `offset`, read by ranges (SPEC §8.7.1, ADR-0073): its header is read (from the mapping if it
+    /// covers it) and must be a frame of `kind`, `flags` 0, `len` bytes in all and `payload_len` bytes of payload,
+    /// ending at or below [`Container::end`]. Nothing else of the frame is read, and its CRC is not checked: the
+    /// caller reads the payload's ranges through [`FrameRanges::read`] and checks what it interprets, and
+    /// verification reads it whole ([`FrameRanges::read_whole`]).
+    ///
+    /// The second handle on the file is made at the first call ([`ContainerFile::try_clone_handle`]) and kept by the
+    /// container: every reader it hands out shares it.
+    ///
+    /// ```
+    /// use persia_format::block::Compression;
+    /// use persia_format::frame::FrameKind;
+    /// use persia_storage::container::{Commit, Container, Mode};
+    ///
+    /// # let dir = tempfile::tempdir()?;
+    /// # let path = dir.path().join("app.persia");
+    /// let mut c = Container::create(&path)?;
+    /// let segment = c.append(FrameKind::Segment, b"segment bytes", Compression::None)?;
+    /// let manifest = c.append(FrameKind::Manifest, b"manifest", Compression::None)?;
+    /// c.commit(Commit { manifest, wal_start: c.end(), fence_token: 0 })?;
+    /// drop(c);
+    ///
+    /// let c = Container::open(&path, Mode::ReadOnly)?;
+    /// let ranges = c.frame_ranges(segment.offset, FrameKind::Segment, segment.len, 13)?;
+    /// assert_eq!(&*ranges.read(8..13)?, b"bytes");
+    /// assert_eq!(ranges.read(8..13)?.base_offset(), segment.offset + 24 + 8);
+    /// // The kind, the lengths and the flags must be the ones the caller expects.
+    /// assert!(c.frame_ranges(segment.offset, FrameKind::Segment, segment.len, 12).is_err());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    /// [`Error::InvalidInput`] if `offset` is outside the frames; [`Error::Format`] (corruption) for a bad magic, a
+    /// frame past [`Container::end`], another kind or length ([`Corruption::WrongFrame`]), or `flags` other than 0
+    /// ([`Corruption::RangedFrameFlags`]); [`Error::Io`] if the header cannot be read or the file has no second
+    /// handle (then [`io::ErrorKind::Unsupported`]: read the frame whole instead).
+    pub fn frame_ranges(
+        &self,
+        offset: u64,
+        kind: FrameKind,
+        len: u64,
+        payload_len: u64,
+    ) -> Result<FrameRanges<F>> {
+        let header_len = u64_from_usize(FRAME_HEADER_LEN);
+        let head_end = offset.checked_add(header_len);
+        if offset < FIRST_FRAME_OFFSET || head_end.is_none_or(|e| e > self.end) {
+            return Err(Error::InvalidInput(format!(
+                "no frame at {offset}: frames are in {FIRST_FRAME_OFFSET}..{}",
+                self.end
+            )));
+        }
+        let window = self.mapped.as_ref().and_then(|m| m.window.clone());
+        let head_end = offset.saturating_add(header_len);
+        let head = match &window {
+            Some(w) if head_end <= w.end_offset() && offset >= w.base_offset() => {
+                w.slice(offset..head_end)?
+            }
+            _ => self.read(offset, header_len)?,
+        };
+        let header = FrameHeader::decode(&mut head.reader())?;
+        header.check_fits(self.end)?;
+        if header.kind() != kind || header.total_len() != len || header.payload_len() != payload_len
+        {
+            return Err(FormatError::Corrupt {
+                offset,
+                reason: Corruption::WrongFrame {
+                    expected_kind: kind.to_u8(),
+                    expected_len: len,
+                    found_kind: header.kind().to_u8(),
+                    found_len: header.total_len(),
+                },
+            }
+            .into());
+        }
+        if header.flags() != 0 {
+            return Err(FormatError::Corrupt {
+                offset: offset.saturating_add(5),
+                reason: Corruption::RangedFrameFlags {
+                    kind: kind.to_u8(),
+                    flags: header.flags(),
+                },
+            }
+            .into());
+        }
+        Ok(FrameRanges {
+            file: self.ranges_handle()?,
+            window,
+            frame: FrameRef::of_header(&header),
+            payload_len,
+        })
+    }
+
+    /// The second handle [`FrameRanges`] read through: made once, kept until the container drops.
+    fn ranges_handle(&self) -> Result<Arc<F>> {
+        let mut kept = self
+            .ranges_handle
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(file) = kept.as_ref() {
+            return Ok(Arc::clone(file));
+        }
+        let file = Arc::new(
+            self.file
+                .try_clone_handle()
+                .map_err(Error::io("open a second handle"))?,
+        );
+        *kept = Some(Arc::clone(&file));
+        Ok(file)
+    }
+}
+
+impl<F: ContainerFile> FrameRanges<F> {
+    /// The frame, as its header describes it (and as the caller's location gave it).
+    pub fn frame(&self) -> FrameRef {
+        self.frame
+    }
+
+    /// The payload's length: what the header says, which the caller checked.
+    pub fn payload_len(&self) -> u64 {
+        self.payload_len
+    }
+
+    fn payload_start(&self) -> u64 {
+        self.frame
+            .offset
+            .saturating_add(u64_from_usize(FRAME_HEADER_LEN))
+    }
+
+    /// End of the stored payload, before its padding and the frame's trailer.
+    fn payload_end(&self) -> u64 {
+        self.payload_start().saturating_add(self.payload_len)
+    }
+
+    /// The payload bytes `range` (relative to the payload's first byte), at their absolute offset in the file: a slice
+    /// of the mapping when it covers them, else read with a positioned read.
+    ///
+    /// # Errors
+    /// [`Error::InvalidInput`] for an inverted range or one past the payload (a caller error: ranges come from the
+    /// segment's checked footer and tables); [`Error::Format`] (corruption) if the file ends before the range (it
+    /// was cut below a committed `log_end`, which no Persia writer does, SPEC §4.7); [`Error::Io`] otherwise.
+    pub fn read(&self, range: Range<u64>) -> Result<ByteSource> {
+        let start = self.payload_start();
+        let (from, to) = range
+            .start
+            .checked_add(start)
+            .zip(range.end.checked_add(start))
+            .filter(|&(from, to)| from <= to && to <= self.payload_end())
+            .ok_or_else(|| {
+                Error::InvalidInput(format!(
+                    "range {}..{} outside the payload of the frame at {}",
+                    range.start, range.end, self.frame.offset
+                ))
+            })?;
+        if let Some(w) = &self.window
+            && from >= w.base_offset()
+            && to <= w.end_offset()
+        {
+            return Ok(w.slice(from..to)?);
+        }
+        let bytes = read_at(&*self.file, from, to.saturating_sub(from)).map_err(|e| match e {
+            Error::Io { source, .. } if source.kind() == io::ErrorKind::UnexpectedEof => {
+                FormatError::Corrupt {
+                    offset: from,
+                    reason: Corruption::UnexpectedEof {
+                        needed: to.saturating_sub(from),
+                        available: 0,
+                    },
+                }
+                .into()
+            }
+            e => e,
+        })?;
+        Ok(ByteSource::with_base_offset(bytes.into(), from))
+    }
+
+    /// The whole frame, read and validated (SPEC §4.4: CRC, padding, `reserved`), with its payload: what verification
+    /// checks of a frame the open read by ranges (SPEC §8.6, ADR-0073). `max_payload` is the bomb limit, as for
+    /// [`Container::read_frame_source`].
+    ///
+    /// # Errors
+    /// [`Error::Format`] if the frame is invalid, is no longer the frame [`Container::frame_ranges`] checked, or its
+    /// payload exceeds `max_payload`; [`Error::Io`].
+    pub fn read_whole(&self, max_payload: usize) -> Result<FrameSource> {
+        let FrameRef { offset, len, .. } = self.frame;
+        let end = offset.saturating_add(len);
+        let bytes = match &self.window {
+            Some(w) if offset >= w.base_offset() && end <= w.end_offset() => {
+                w.slice(offset..end)?
+            }
+            _ => {
+                let bytes = read_at(&*self.file, offset, len)?;
+                ByteSource::with_base_offset(bytes.into(), offset)
+            }
+        };
+        let frame = Frame::decode(&mut bytes.reader())?;
+        let found = FrameRef::of(&frame);
+        if (found.kind, found.len) != (self.frame.kind, self.frame.len) {
+            return Err(FormatError::Corrupt {
+                offset,
+                reason: Corruption::WrongFrame {
+                    expected_kind: self.frame.kind.to_u8(),
+                    expected_len: self.frame.len,
+                    found_kind: found.kind.to_u8(),
+                    found_len: found.len,
+                },
+            }
+            .into());
+        }
+        let payload = match frame.payload(max_payload)? {
+            Cow::Borrowed(stored) => {
+                let start = self.payload_start();
+                bytes.slice(start..start.saturating_add(u64_from_usize(stored.len())))?
+            }
+            Cow::Owned(decompressed) => ByteSource::new(decompressed.into()),
+        };
+        Ok(FrameSource {
+            frame: found,
+            payload,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+    use std::fs::{File, OpenOptions};
+    use std::io::{Seek, SeekFrom, Write};
+
+    use persia_format::block::Compression;
+    use persia_format::frame::FrameKind;
+
+    use super::*;
+    use crate::container::{Commit, Mode};
+
+    const PAYLOAD: &[u8] = b"0123456789abcdefghij";
+
+    /// A committed container with one Segment frame (`PAYLOAD`, stored with `compression`), and that frame.
+    fn fixture(compression: Compression) -> (tempfile::TempDir, std::path::PathBuf, FrameRef) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.persia");
+        let mut c = Container::create(&path).unwrap();
+        let segment = c.append(FrameKind::Segment, PAYLOAD, compression).unwrap();
+        let manifest = c
+            .append(FrameKind::Manifest, b"m", Compression::None)
+            .unwrap();
+        let wal_start = c.end();
+        c.commit(Commit {
+            manifest,
+            wal_start,
+            fence_token: 0,
+        })
+        .unwrap();
+        (dir, path, segment)
+    }
+
+    fn payload_len() -> u64 {
+        u64_from_usize(PAYLOAD.len())
+    }
+
+    #[test]
+    fn reads_ranges_at_their_offsets_and_outlives_the_container() {
+        let (_dir, path, f) = fixture(Compression::None);
+        for mode in [Mode::ReadOnly, Mode::ReadWrite] {
+            let c = Container::open(&path, mode).unwrap();
+            let r = c
+                .frame_ranges(f.offset, FrameKind::Segment, f.len, payload_len())
+                .unwrap();
+            assert_eq!(r.frame(), f);
+            assert_eq!(r.payload_len(), payload_len());
+            let start = f.offset + 24;
+            for (a, b) in [(0, 20), (0, 0), (3, 7), (19, 20), (20, 20)] {
+                let got = r.read(a..b).unwrap();
+                assert_eq!(
+                    &*got,
+                    &PAYLOAD[usize::try_from(a).unwrap()..usize::try_from(b).unwrap()]
+                );
+                assert_eq!(got.base_offset(), start + a);
+            }
+            // A second reader shares the container's handle; both keep reading after the container is gone.
+            let r2 = c
+                .frame_ranges(f.offset, FrameKind::Segment, f.len, payload_len())
+                .unwrap();
+            assert!(Arc::ptr_eq(&r.file, &r2.file));
+            drop(c);
+            assert_eq!(&*r.read(10..20).unwrap(), b"abcdefghij");
+            assert_eq!(&*r2.read_whole(1 << 20).unwrap().payload, PAYLOAD);
+        }
+    }
+
+    #[test]
+    fn a_range_outside_the_payload_is_a_caller_error() {
+        let (_dir, path, f) = fixture(Compression::None);
+        let c = Container::open(&path, Mode::ReadOnly).unwrap();
+        let r = c
+            .frame_ranges(f.offset, FrameKind::Segment, f.len, payload_len())
+            .unwrap();
+        #[allow(clippy::reversed_empty_ranges)]
+        for range in [0..21, 21..22, 5..4, u64::MAX - 1..u64::MAX] {
+            assert!(
+                matches!(r.read(range.clone()), Err(Error::InvalidInput(_))),
+                "{range:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_header_must_be_the_one_the_location_names() {
+        let (_dir, path, f) = fixture(Compression::None);
+        let c = Container::open(&path, Mode::ReadOnly).unwrap();
+        let corrupt = |r: Result<FrameRanges<File>>| {
+            let e = r.unwrap_err();
+            assert!(e.is_corruption(), "{e:?}");
+            e
+        };
+        let wrong = |e: Error| {
+            matches!(
+                e,
+                Error::Format(FormatError::Corrupt {
+                    reason: Corruption::WrongFrame { .. },
+                    ..
+                })
+            )
+        };
+        assert!(wrong(corrupt(c.frame_ranges(
+            f.offset,
+            FrameKind::TombstoneSidecar,
+            f.len,
+            payload_len()
+        ))));
+        assert!(wrong(corrupt(c.frame_ranges(
+            f.offset,
+            FrameKind::Segment,
+            f.len + 8,
+            payload_len()
+        ))));
+        assert!(wrong(corrupt(c.frame_ranges(
+            f.offset,
+            FrameKind::Segment,
+            f.len,
+            payload_len() - 1
+        ))));
+        // Not a frame start: the magic is not there.
+        let e = corrupt(c.frame_ranges(f.offset + 8, FrameKind::Segment, f.len, payload_len()));
+        assert!(
+            matches!(
+                e,
+                Error::Format(FormatError::Corrupt {
+                    reason: Corruption::BadFrameMagic,
+                    ..
+                })
+            ),
+            "{e:?}"
+        );
+        assert!(matches!(
+            c.frame_ranges(8, FrameKind::Segment, f.len, payload_len()),
+            Err(Error::InvalidInput(_))
+        ));
+        assert!(matches!(
+            c.frame_ranges(c.end(), FrameKind::Segment, f.len, payload_len()),
+            Err(Error::InvalidInput(_))
+        ));
+    }
+
+    #[test]
+    fn a_frame_with_flags_is_corrupt_when_read_by_ranges() {
+        // A payload zstd shrinks, so the frame is stored compressed (flags bit0).
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("z.persia");
+        let mut c = Container::create(&path).unwrap();
+        let f = c
+            .append(
+                FrameKind::Segment,
+                &[b'a'; 4096],
+                Compression::Zstd { level: 3 },
+            )
+            .unwrap();
+        assert!(f.len < 4096, "stored compressed");
+        let manifest = c
+            .append(FrameKind::Manifest, b"m", Compression::None)
+            .unwrap();
+        let wal_start = c.end();
+        c.commit(Commit {
+            manifest,
+            wal_start,
+            fence_token: 0,
+        })
+        .unwrap();
+        drop(c);
+        let c = Container::open(&path, Mode::ReadOnly).unwrap();
+        // Its stored length is the compressed one; ask for whatever the header says, so only the flags differ.
+        let stored = f.len - 32;
+        let mut payload_len = None;
+        for len in stored.saturating_sub(7)..=stored {
+            if let Err(Error::Format(FormatError::Corrupt {
+                reason: Corruption::RangedFrameFlags { kind, flags },
+                ..
+            })) = c.frame_ranges(f.offset, FrameKind::Segment, f.len, len)
+            {
+                assert_eq!((kind, flags), (FrameKind::Segment.to_u8(), 1));
+                payload_len = Some(len);
+            }
+        }
+        assert!(
+            payload_len.is_some(),
+            "no payload length gave RangedFrameFlags"
+        );
+    }
+
+    /// Damage only the frame CRC covers is not seen by a range read and is by `read_whole`; damage inside the payload
+    /// reads back as it is (the segment's inner checksums are the reader's to check).
+    #[test]
+    fn read_whole_finds_what_ranges_do_not_check() {
+        let (_dir, path, f) = fixture(Compression::None);
+        // The padding after the 20-byte payload (4 bytes), then a payload byte.
+        for (at, what) in [
+            (f.offset + 24 + 20, "padding"),
+            (f.offset + 24 + 3, "payload"),
+        ] {
+            let mut file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&path)
+                .unwrap();
+            file.seek(SeekFrom::Start(at)).unwrap();
+            file.write_all(&[0x5a]).unwrap();
+            drop(file);
+            let c = Container::open(&path, Mode::ReadOnly).unwrap();
+            let r = c
+                .frame_ranges(f.offset, FrameKind::Segment, f.len, payload_len())
+                .unwrap();
+            assert_eq!(r.read(0..20).unwrap().len(), 20, "{what}");
+            let e = r.read_whole(1 << 20).unwrap_err();
+            assert!(e.is_corruption(), "{what}: {e:?}");
+        }
+    }
+
+    /// A file cut below a range the reader was handed (no Persia writer does that, SPEC §4.7) reads as corruption.
+    #[test]
+    fn a_file_cut_below_a_range_is_corrupt() {
+        let (_dir, path, f) = fixture(Compression::None);
+        let c = Container::open(&path, Mode::ReadOnly).unwrap();
+        let r = c
+            .frame_ranges(f.offset, FrameKind::Segment, f.len, payload_len())
+            .unwrap();
+        drop(c);
+        OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(f.offset + 24 + 10)
+            .unwrap();
+        let e = r.read(5..20).unwrap_err();
+        assert!(e.is_corruption(), "{e:?}");
+        assert_eq!(&*r.read(0..10).unwrap(), b"0123456789");
+    }
+}
