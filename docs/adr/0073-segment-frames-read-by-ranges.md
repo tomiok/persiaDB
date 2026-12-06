@@ -59,7 +59,10 @@ The user's decision of 2026-12-06 (three questions, the recommended option each 
    - **After a compaction** the writer points every live segment read by ranges at its frame in the new file
      (`Segment::relocate`, the header checked against the entry as at an open): the bytes are the same, and a segment
      still reading the old file would keep its blocks, the dead space included, on disk after the rename. Segments only
-     an older snapshot holds keep the old file until they are dropped.
+     an older snapshot holds keep the old file until they are dropped. The re-pointing is best effort: a segment
+     whose new header cannot be read (an I/O error, no second handle) keeps reading the old file, which stays valid,
+     and a warning is logged; only a new frame that disagrees with the manifest is an error (the database is then
+     poisoned, as for any failure after a compaction's rename).
 5. **What the segment keeps.** Its open reads the footer (the payload's last 4 096 bytes, more when `footer_len` says
    so), each block-framed section's table (its last 4 096 bytes, more when the table is longer), and each raw section
    whole, and keeps them for the segment's lifetime (SPEC §10.6). Blocks are read when they are decoded and kept in
@@ -67,7 +70,8 @@ The user's decision of 2026-12-06 (three questions, the recommended option each 
    merge's output) reads them as before.
 6. **Errors.** An I/O error while a block is read is an error of that read, not a corruption, and is not kept: the next
    read tries again (the block cache, the kept ranges and an FST's first-use result keep only successes). A merge that
-   fails on such an error does not mark its inputs failed, so a later plan picks them again. A short read of a range
+   fails on such an error does not mark its inputs failed, so a later plan picks them again, up to three times
+   (an error that persists, such as a bad sector, then leaves them out like any failed merge's). A short read of a range
    the footer or table vouches for is corruption, as a short `get_range` is (SPEC §10.1).
 
 ## Consequences
@@ -86,6 +90,8 @@ The user's decision of 2026-12-06 (three questions, the recommended option each 
 - A segment holds a file handle. On Unix the old file of a compaction stays readable through it after the rename; on
   Windows the standard library opens files with `FILE_SHARE_DELETE`, so the rename over it succeeds (SPEC §4.6, §4.7).
 - The `database_open` fuzz target fixed frame CRCs; its edits now reach the inner checks without needing that.
+- Where locks belong to the process (`!locks_per_handle`: Linux NFS, some FUSE and CIFS mounts, ADR-0019), a writer
+  reads whole frames (decision 4) and keeps the old open's cost; its read-only handles read by ranges.
 
 ## Alternatives considered
 

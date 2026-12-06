@@ -1691,3 +1691,42 @@ fn a_segment_location_past_log_end_is_corrupt_even_on_a_valid_frame() {
     let error = Database::open_on(file, options(BIG, 1 << 20)).unwrap_err();
     assert!(error.is_corruption(), "{error}");
 }
+
+/// An I/O error that does not go away (a bad sector in an input) does not replan the same merge forever: after three
+/// merges of the same inputs fail on it, they are left out of planning like inputs a merge failed on otherwise.
+#[test]
+fn a_merge_that_keeps_meeting_an_io_error_gives_up_after_three_attempts() {
+    use persia_engine::db::MergeOutcome;
+    let file = FaultyReads::new(SimFile::new());
+    let mut db = Database::create_on(file.clone(), [1; 16], merging()).unwrap();
+    db.create_collection(schema("a")).unwrap();
+    for batch in 0..2 {
+        for i in 0..300 {
+            let id = format!("b{batch}-{i:03}");
+            db.put(
+                "a",
+                &doc(&id, &format!("alpha word{} {i}", i % 13)),
+                Durability::Buffered,
+            )
+            .unwrap();
+        }
+        db.commit().unwrap();
+    }
+    drop(db);
+    let mut db = Database::open_on(file.clone(), merging()).unwrap();
+    let log_end = db.container().superblock().log_end;
+    for attempt in 1..=3 {
+        file.arm(12_288..log_end, 0);
+        let outcomes = db.merge_step().unwrap();
+        assert!(
+            matches!(outcomes.as_slice(), [MergeOutcome::Failed { .. }]),
+            "attempt {attempt}: {outcomes:?}"
+        );
+    }
+    // Unarmed now, but the inputs are left out: nothing is planned.
+    let outcomes = db.merge_step().unwrap();
+    assert!(outcomes.is_empty(), "{outcomes:?}");
+    assert_eq!(db.manifest().collection("a").unwrap().segments().len(), 2);
+    // Reads still work: the bytes are fine.
+    assert_eq!(query(&db.snapshot(), "word3").unwrap().len(), 2 * 23);
+}

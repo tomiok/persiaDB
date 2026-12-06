@@ -8,9 +8,9 @@
 //! document comes back and steady deletes do not keep merges from committing. A result is discarded, and the segments
 //! planned again, only when an input is gone or the schema changed. A merge that fails (its inputs are damaged, or the
 //! merged segment fails `verify`) is reported, and its inputs are not merged again until the database is reopened; one that
-//! failed on an I/O error reading an input (a segment read by ranges, ADR-0073) leaves them to a later plan.
+//! failed on an I/O error reading an input (a segment read by ranges, ADR-0073) leaves them to a later plan, up to three times.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -58,7 +58,7 @@ pub enum MergeOutcome {
         inputs: Vec<SegmentId>,
     },
     /// Failed: nothing was committed, and `inputs` are not merged again until the database is reopened, unless the
-    /// error is an I/O error reading an input ([`crate::segment::ReadError::Io`]), after which a later plan may pick them.
+    /// error is an I/O error reading an input ([`crate::segment::ReadError::Io`]), after which a later plan may pick them, up to three times.
     Failed {
         /// The collection.
         collection: String,
@@ -109,6 +109,10 @@ impl MergeStats {
     }
 }
 
+/// How many merges of one input may fail on an I/O error reading it before it is left out of planning like an input
+/// a merge failed on otherwise (ADR-0073).
+const MAX_IO_FAILURES: u32 = 3;
+
 /// The writer's merge state.
 #[derive(Debug)]
 pub(super) struct Merges {
@@ -117,6 +121,9 @@ pub(super) struct Merges {
     running: Vec<(HashSet<SegmentId>, SegmentId)>,
     /// Inputs of failed merges, left out of planning.
     failed: HashSet<SegmentId>,
+    /// Merges of each input that failed on an I/O error reading it (ADR-0073), counted until it reaches
+    /// [`MAX_IO_FAILURES`]: an error that does not go away (a bad sector) must not replan the same merge forever.
+    io_failures: HashMap<SegmentId, u32>,
     pub obsolete: Obsolete,
     stats: MergeStats,
     /// Whether finished merges wait for [`Database::release_merge`] (tests, ROADMAP 6.5.14).
@@ -129,6 +136,7 @@ impl Merges {
             workers: Workers::new(threads),
             running: Vec::new(),
             failed: HashSet::new(),
+            io_failures: HashMap::new(),
             obsolete: Obsolete::default(),
             stats: MergeStats::default(),
             held: false,
@@ -384,10 +392,23 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
                 });
             }
             Err(error) => {
-                // A failed read of an input's bytes (a segment read by ranges, ADR-0073) is not about the inputs: a
-                // later plan may pick them again. Anything else would fail the same way at every step.
-                let transient = matches!(&error, MergeError::Read { source, .. } if matches!(source, ReadError::Io { .. }));
-                if !transient {
+                // A failed read of an input's bytes (a segment read by ranges, ADR-0073) need not be about the inputs:
+                // a later plan may pick them again, up to MAX_IO_FAILURES times each. Anything else (a caller error
+                // reported as I/O included) would fail the same way at every step.
+                let transient = matches!(
+                    &error,
+                    MergeError::Read { source: ReadError::Io { kind, .. }, .. }
+                        if *kind != std::io::ErrorKind::InvalidInput
+                );
+                let mut give_up = !transient;
+                for id in &inputs {
+                    if transient {
+                        let n = self.merges.io_failures.entry(*id).or_insert(0);
+                        *n = n.saturating_add(1);
+                        give_up |= *n >= MAX_IO_FAILURES;
+                    }
+                }
+                if give_up {
                     self.merges.failed.extend(inputs.iter().copied());
                 }
                 return Ok(MergeOutcome::Failed {

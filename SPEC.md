@@ -3889,8 +3889,8 @@ Remote readers can open the replica read-only (eventually consistent, lag expose
 Remote reads go through a **block cache** (RAM + local NVMe, LRU/ARC, keyed by `(object, block)`), with:
 range-request coalescing, readahead for sequential sections, request hedging (optional), and singleflight to
 dedup concurrent identical fetches. Segment footers and FSTs are pinned on open (held, not
-checked: an FST's structure and values are checked at its first use, §5.3, ADR-0072). A local container's segment is
-read the same way (ROADMAP 15.2.43, ADR-0073): its open reads the frame header, the footer, the block tables and the
+checked: an FST's structure and values are checked at its first use, §5.3, ADR-0072). A segment a local database's open reads (a flush's or a merge's, written by the
+handle, stays in its memory) is read the same way (ROADMAP 15.2.43, ADR-0073): its open reads the frame header, the footer, the block tables and the
 raw sections (the FSTs) and keeps them, with the record arrays' blocks it checks (§8.7.1) in the cache; every other block
 is read from the file (or its mapping) when it is first decoded.
 Above it, an open segment reads its block-framed sections (SPEC §5.2) through a cache of **decoded** blocks keyed by

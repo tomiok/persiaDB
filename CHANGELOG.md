@@ -565,7 +565,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   every segment's bytes in memory. The frame CRC, the frame's padding and `reserved` word, and the segment's padding
   between sections, which no read uses, are checked by `persia verify` (`Segment::verify` reads the whole frame); damage
   a read uses is found as before, at the open or at the first read of the damaged block or FST. A segment frame that
-  sets `flags` is corrupt (`Corruption::RangedFrameFlags`); no writer sets one. `persia-engine`: `Segment::open_ranged`
+  sets `flags` is corrupt (`Corruption::RangedFrameFlags`); no writer sets one. After a compaction a writer's segments read the new file, so the old one leaves the disk. A writer whose locks belong to the process (NFS-style) reads frames whole. A merge that fails on an I/O error reading an input is planned again, up to three times. `persia-engine`: `Segment::open_ranged`
   and the `SegmentRanges` trait, `ReadError::Io` (a failed read of a segment's bytes, not kept); the generic database
   types now require `F: 'static`. `persia-storage`: `Container::frame_ranges` and `FrameRanges`. `persia-format`:
   `BlockTable::reopen` and `BlockTable::validated`. **Format**: no.

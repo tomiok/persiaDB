@@ -48,7 +48,7 @@ Internal, single desktop (the 15.2.8 machine: AMD Ryzen 5 3600, Linux 7.0.0-31-g
 - `phase2/compare/`: `compare43.out` (`scripts/compare43.sh f3b3e04`, builds and the four runs, 16:30:56 to 17:04:12),
   the binaries' SHA-256, the results files' SHA-256 (the files stay in the pinned worktree,
   `perf-batch1/benches/compare/results-15.2.43-*`), and each run's `compare report` (`report-*.md`).
-- `phase2/bench/`: `before-after.txt` (`scripts/medians.sh` over run `after43`, `scripts/bench43.sh`, 16:59 to 17:13),
+- `phase2/bench/`: `before-after.txt` (`scripts/medians.sh` over run `after43`, `scripts/bench43.sh`: builds done by 17:06:58, after the compare runs; runs 17:06:59 to 17:13:37),
   criterion's estimates under `estimates/` (`before` = base, `after` = head), the logs trimmed to their result lines
   (`after43-*.log`), `binaries-after43.sha256`; the A/B run `ab1` (`scripts/ab43.sh`, `ab1-table.txt`, columns base 1,
   head 1, base 2, head 2) and the aligned rebuilds (`scripts/ab-align43.sh`, `align-table.txt`, columns base, head,

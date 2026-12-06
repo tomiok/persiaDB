@@ -184,7 +184,7 @@ impl Source {
 
     /// The bytes `range` (relative to the segment start, which the caller checked against its length), kept for the
     /// segment's lifetime: the footer, the block tables and the raw sections (SPEC §10.6). A range inside one kept
-    /// before is a slice of it; a range read replaces the kept ranges it contains, so no byte is kept twice. A failed
+    /// before is a slice of it; a range read replaces the kept ranges it contains (bytes shared with a range it only overlaps are kept twice). A failed
     /// read keeps nothing.
     pub(super) fn kept(&self, range: Range<u64>) -> Result<ByteSource, ReadError> {
         let r = match self {

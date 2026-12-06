@@ -92,7 +92,7 @@ The perf records agree (`perf/cold-*-r*.split.txt`, shares of the cycles inside 
 
 About 320 M cycles per read-write open is roughly 76 ms of CPU of its 162 ms; a read-only open's 194 M cycles are
 about 46 ms of its 230. The rest is waiting for the disk. The first query, which now pays the body `TermDict` check
-(ADR-0072, 15.2.44), is 22.9 ms after either open (`t43a`), the same warm.
+(ADR-0072, 15.2.44), is 23.4 ms after the read-write open and 22.9 after the read-only one (`t43a`), the same warm.
 
 `t45b` (#166) read 172.1 ms read-write and 243.9 ms read-only for the same code (`677ceed6` and `9c0dfa1` have the
 same tree). This session's index copy and binaries read 10–14 ms less in both modes; the comparisons below are within
@@ -326,7 +326,7 @@ against 33.65 and 32.66 (#166: 21.10 / 20.89). The first pass of each query kind
 
 ### 9.3 Engine benches (`phase2/bench/`)
 
-Criterion medians (95 % CI), run `after43` (16:59 to 17:13; `scripts/bench43.sh`, base binaries from the base
+Criterion medians (95 % CI), run `after43` (its builds after the compare runs ended at 17:04:12, done by 17:06:58; the runs 17:06:59 to 17:13:37; `scripts/bench43.sh`, base binaries from the base
 worktree, head binaries from the main checkout, SHA-256 in `phase2/bench/binaries-after43.sha256`; base then head for
 each binary; `phase2/bench/before-after.txt`, estimates under `phase2/bench/estimates/`):
 
@@ -376,7 +376,8 @@ longer copying and checking every frame.
 - **Mutation check** (`scripts/mut43.sh`, `mut43/`): skipping the footer CRC (m1), the block-table CRC (m2), a block's
   CRC (m3), the location's `log_end` check (m4a) or the frame's end check (m4b), treating a torn tail as clean (m5),
   dropping the per-process-lock guard (m6), marking merge inputs failed on an I/O error (m7), checking padding on a
-  partial tail (m8): each makes tests fail. m4a and m4b first survived; each got a test that fails without it
+  partial tail (m8): each makes tests fail. m4b first survived and m4a did not run (its line holds the script's separator; run by hand, it
+  survived too); each got a test that fails without it
   (`f3b3e04`, `mut43/reruns.txt`).
 - **Fuzz**: `segment` (which now also opens every input by ranges, with first reads of 32 to 543 bytes, and checks it
   agrees with the whole open) 4 886 runs, `database_open` 59 268, `container` 274 855, `container_header` 3 429 105,

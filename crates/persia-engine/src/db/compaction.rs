@@ -270,8 +270,8 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
             })?;
         self.merges.obsolete.relocate(moved);
         self.manifest = Arc::new(next);
-        self.relocate_segments()?;
         self.publish(snapshot_of(&self.manifest, &self.collections));
+        self.relocate_segments()?;
         Ok(())
     }
 
@@ -295,14 +295,28 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
                 };
                 let key = persia_storage::Key::new(super::objects::segment_key(name, entry))
                     .map_err(persia_storage::Error::from)?;
-                if let Some(ranges) = objects.segment_ranges(&key)? {
-                    segment
-                        .relocate(ranges)
-                        .map_err(|source| DatabaseError::OpenSegment {
-                            collection: name.clone(),
-                            id: entry.id,
-                            source,
-                        })?;
+                // Best effort: a segment that cannot be pointed at the new file for a reason other than corruption
+                // (an I/O error reading the header, no second handle) keeps reading the old one, which stays valid
+                // (SPEC §4.7) and is released when the segment is. Only a new frame that disagrees with the manifest
+                // is an error.
+                match objects.segment_ranges(&key) {
+                    Ok(Some(ranges)) => {
+                        segment
+                            .relocate(ranges)
+                            .map_err(|source| DatabaseError::OpenSegment {
+                                collection: name.clone(),
+                                id: entry.id,
+                                source,
+                            })?;
+                    }
+                    Ok(None) => {}
+                    Err(e) if e.is_corruption() => return Err(e.into()),
+                    Err(e) => tracing::warn!(
+                        collection = %name,
+                        segment = %entry.id,
+                        error = %e,
+                        "a segment keeps reading the file a compaction replaced"
+                    ),
                 }
             }
         }
