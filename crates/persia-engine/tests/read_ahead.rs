@@ -338,3 +338,38 @@ fn a_view_that_reads_from_the_file_asks_for_the_pages_ids() {
         asked.len()
     );
 }
+
+/// ROADMAP 15.2.56: a commit's new segment is held in memory until the database is reopened, so a read of it that
+/// misses the block cache reads no source. Alone, it opens no gate: its own search asks for nothing, and the plan
+/// after it was told of no read from the file, so its lookup reads the first segment's record before it asks for
+/// the other's (a plan that had been told would ask for both before reading either).
+#[test]
+fn a_miss_on_a_segment_in_memory_alone_asks_for_nothing() {
+    let file = built(2, 3_000);
+    let mut db = Database::open_on(file.clone(), options()).unwrap();
+    let body = schema().field("body").unwrap().id();
+    for i in 0..3_000 {
+        let text = format!("common fresh w{} u{i}", i % 150);
+        let doc = Document::new(format!("new-{i:04}")).with(body, Value::String(text));
+        db.put("a", &doc, Durability::Buffered).unwrap();
+    }
+    db.commit().unwrap();
+    let snapshot = db.snapshot();
+    let c = snapshot.collection("a").unwrap();
+    assert_eq!(c.segments().len(), 3, "two read by ranges and the new one");
+
+    // Only the new segment has `fresh`: the two on the file are asked whether they do (their FSTs are checked, no
+    // block is read), and every block this search reads is decoded from memory.
+    file.record_advice();
+    let found = hits(&snapshot, &term("fresh"), Projection::None, &current()).unwrap();
+    assert_eq!(found.len(), 10);
+    assert!(found.iter().all(|id| id.starts_with("new-")), "{found:?}");
+    assert_eq!(file.take_advised(), [], "a miss in memory asked the file");
+
+    // The next plan looks `common` up in all three. It was told nothing, so it reads the first segment's record,
+    // which misses, and only then asks for the second's: one range, not the two a told plan asks for at once.
+    let memtable = c.memtable();
+    drop(SearchPlan::new(&term("common"), c.schema(), &c.search_statistics(&memtable)).unwrap());
+    let asked = file.take_advised();
+    assert_eq!(asked.len(), 1, "asked for {asked:?}");
+}

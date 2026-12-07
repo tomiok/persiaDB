@@ -134,7 +134,8 @@ impl Ranged {
 
     /// The bytes `range`, read for a block ([`Source::read`]). `counted` says that the read's cache keeps what it
     /// decodes, so that the read went to the source because the block was not there: the calling thread counts
-    /// it ([`thread_source_reads`]).
+    /// it once it has the bytes ([`thread_source_reads`]). A read that fails fetched no block and counts nothing:
+    /// the read that tries again counts, if it succeeds.
     ///
     /// Never inlined: the count stays out of the block cache's lookup, whose callers the compiler lays out around
     /// it. Counted in the lookup's miss path, the warm `sorted` row, which looks the cache up about 1 100 times
@@ -142,10 +143,11 @@ impl Ranged {
     /// `docs/perf/2026-12-06-first-pass-reads.md` §9.2, §9.7, §9.8).
     #[inline(never)]
     fn read_block(&self, range: Range<u64>, counted: bool) -> Result<ByteSource, ReadError> {
+        let bytes = self.ranges().read(range)?;
         if counted {
             THREAD_SOURCE_READS.with(|n| n.set(n.get().wrapping_add(1)));
         }
-        self.ranges().read(range)
+        Ok(bytes)
     }
 }
 
