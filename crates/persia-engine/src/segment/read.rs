@@ -5,6 +5,7 @@
 // Offsets and lengths come from disk: arithmetic must be checked or explicitly wrapping (ROADMAP 5.3.9).
 #![deny(clippy::arithmetic_side_effects)]
 
+mod advise;
 mod cache;
 mod columns;
 mod error;
@@ -27,6 +28,9 @@ use persia_format::widen::usize_from_u32;
 use persia_format::{BlobRef, ByteSource, Reader};
 use roaring::RoaringBitmap;
 
+pub(crate) use advise::ListsAhead;
+#[cfg(test)]
+pub(crate) use advise::testing as ahead_testing;
 pub use cache::{BlockCache, CacheStats};
 pub use columns::{
     BoolColumn, KeyBlock, KeywordColumn, KeywordCursor, KeywordOrds, Norms, NormsCursor,

@@ -1276,7 +1276,7 @@ impl CollectionViews<'_> {
                 explanations,
                 &request.sort,
                 &request.projection,
-                plan.proximity(),
+                (plan.proximity(), collected.read_ahead),
             )?;
             // Step 0 of a cascade that stopped at L0 is what a cursor without a step means.
             let (last, found, relax) = (at.last, at.hit, at.relax);

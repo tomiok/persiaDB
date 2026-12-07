@@ -87,6 +87,13 @@ pub trait SegmentRanges: Send + Sync + Debug {
     /// [`ReadError::Io`] if reading failed, which is not kept: a later read tries again.
     fn read(&self, range: Range<u64>) -> Result<ByteSource, ReadError>;
 
+    /// Asks for the segment's bytes `range` to be read ahead of the [`SegmentRanges::read`]s that will want them,
+    /// without waiting for them (SPEC §10.6, ROADMAP 15.2.49, ADR-0073 amended): a search and an open ask for the
+    /// blocks they are about to read, so the device works on them together. A hint: it reads nothing into the
+    /// process, changes no read's result and never fails. The default gives none, which suits bytes already in
+    /// memory; the database's implementation asks the operating system where the platform can.
+    fn advise(&self, _range: Range<u64>) {}
+
     /// All of the segment's bytes, after checking whatever covers them beyond the segment's own checksums (for a
     /// container frame: the frame CRC, its padding and `reserved` word, SPEC §4.4): what verification reads
     /// (SPEC §8.6, ADR-0073).
@@ -221,6 +228,14 @@ impl Source {
         match self {
             Self::Whole(bytes) => slice(bytes, range),
             Self::Ranged(r) => r.ranges().read(range),
+        }
+    }
+
+    /// Asks for the bytes `range` (relative to the segment start) to be read ahead ([`SegmentRanges::advise`]):
+    /// nothing for a segment held whole.
+    pub(super) fn advise(&self, range: Range<u64>) {
+        if let Self::Ranged(r) = self {
+            r.ranges().advise(range);
         }
     }
 

@@ -52,6 +52,12 @@ impl TermInfo {
         self.ordinal
     }
 
+    /// Whether the info is of field `field` of the open segment with instance token `instance`: its offsets mean
+    /// nothing in another's streams.
+    pub(super) fn is_of(&self, instance: u64, field: u32) -> bool {
+        self.owner == (instance, field)
+    }
+
     /// Documents with the term (at least 1).
     pub fn df(&self) -> u32 {
         self.df

@@ -169,6 +169,14 @@ pub trait StatisticsProvider {
     ) -> Result<(u64, Option<TermInfos>), ReadError> {
         Ok((self.df(field, term)?, self.term_infos(field, term)?))
     }
+
+    /// How many block reads of this provider's sources missed their block cache so far (ROADMAP 15.2.49): a plan
+    /// compares the count before and after planning to tell whether its lookups read blocks from the sources, which
+    /// is when its search asks for its next blocks ahead (SPEC §10.6, ADR-0073 amended). 0, the default, from a
+    /// provider that reads through no block cache: its plans never ask.
+    fn read_misses(&self) -> u64 {
+        0
+    }
 }
 
 /// A memtable view's live `df` of a term, as its [`SearchView::terms`] counted it while an expansion walked it
@@ -371,8 +379,19 @@ impl SegmentStatistics {
     fn lookup(&self, field: FieldId, term: &[u8]) -> Result<Cached, ReadError> {
         let mut df = 0_u64;
         let mut slots = Vec::with_capacity(self.segments.len());
-        for segment in &self.segments {
+        // The first segment whose read of the term's record misses the block cache has waited for its source: the
+        // later segments' records are then asked for ahead, all at once, where they would have been read one after
+        // another (ROADMAP 15.2.49, ADR-0073 amended). A hint only: this loop reads and reports as it did.
+        let mut ahead = false;
+        for (i, segment) in self.segments.iter().enumerate() {
+            let misses = segment.cache().misses();
             let info = segment.terms(field)?.get(term)?;
+            if !ahead && segment.cache().misses() != misses {
+                ahead = true;
+                for later in self.segments.iter().skip(i.saturating_add(1)) {
+                    later.advise_term_info(field, term);
+                }
+            }
             if let Some(info) = &info {
                 df = df.saturating_add(u64::from(info.df()));
             }
@@ -469,6 +488,11 @@ impl StatisticsProvider for SegmentStatistics {
     fn expansion_kept(&self, field: FieldId, term: &[u8]) -> Result<(), ReadError> {
         self.df(field, term).map(drop)
     }
+
+    /// The misses of the segments' block cache: a database's segments read through one. Without a segment, 0.
+    fn read_misses(&self) -> u64 {
+        self.segments.first().map_or(0, |s| s.cache().misses())
+    }
 }
 
 /// A snapshot's [`SegmentStatistics`] plus a view of its memtable: what a search over both scores with (SPEC §7.2,
@@ -542,6 +566,11 @@ impl StatisticsProvider for SearchStatistics<'_> {
         let (segments, infos) = self.segments.term_entry(field, term)?;
         let memtable = u64::from(self.memtable.df(field, term)?);
         Ok((segments.saturating_add(memtable), infos))
+    }
+
+    /// The segments': the memtable reads no block.
+    fn read_misses(&self) -> u64 {
+        self.segments.read_misses()
     }
 }
 

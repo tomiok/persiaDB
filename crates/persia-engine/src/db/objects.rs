@@ -279,6 +279,10 @@ impl<F: ContainerFile> SegmentRanges for FrameSegment<F> {
             .map_err(|e| read_error(offset, len, e))
     }
 
+    fn advise(&self, range: Range<u64>) {
+        self.ranges.advise(range);
+    }
+
     fn read_whole(&self) -> std::result::Result<ByteSource, ReadError> {
         let frame = self.ranges.frame();
         self.ranges

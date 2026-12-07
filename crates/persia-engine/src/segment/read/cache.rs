@@ -421,6 +421,33 @@ impl BlockCache {
         }
     }
 
+    /// The misses so far, read without the lock: a search compares two readings to tell whether a read of its own
+    /// missed, which is when it asks for its next blocks ahead (ROADMAP 15.2.49, ADR-0073 amended). Another
+    /// search's miss in between reads the same: the hint it leads to is then given for nothing, and changes nothing.
+    pub(crate) fn misses(&self) -> u64 {
+        self.misses.load(Ordering::Relaxed)
+    }
+
+    /// Whether block `index` of section `(kind, field)` of segment instance `segment` is cached, without moving it
+    /// in the order and without counting a hit or a miss: a read-ahead hint skips the blocks the cache holds
+    /// (ROADMAP 15.2.49). Always false at capacity 0, which keeps nothing.
+    pub(super) fn contains(
+        &self,
+        segment: u64,
+        (kind, field, index): (SectionKind, u32, u32),
+    ) -> bool {
+        if self.capacity == 0 {
+            return false;
+        }
+        let key = Key {
+            segment,
+            kind,
+            field,
+            item: Item::Block(index),
+        };
+        self.lock().blocks.contains_key(&key)
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         #[cfg(test)]
         LOCKS.with(|n| n.set(n.get().wrapping_add(1)));

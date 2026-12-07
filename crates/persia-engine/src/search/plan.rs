@@ -3,6 +3,7 @@
 
 use core::cell::Cell;
 use core::ops::Bound;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use roaring::RoaringBitmap;
 
@@ -43,6 +44,25 @@ pub struct SearchPlan {
     /// The collection's static rank, which every hit's score adds after its query's (SPEC §6.2.3, §7.2, ROADMAP
     /// 10.1.45); `None` without one or with `weight` 0.
     static_rank: Option<RankPlan>,
+    /// Whether planning read a block its statistics' block cache did not hold, until the plan's first search takes
+    /// it ([`Self::take_read_ahead`]): that search asks for its views' lists ahead (ROADMAP 15.2.49).
+    read_ahead: ReadAhead,
+}
+
+/// A flag a shared plan gives up once: set by planning, taken by the first search that runs the plan.
+#[derive(Debug, Default)]
+struct ReadAhead(AtomicBool);
+
+impl ReadAhead {
+    fn new(set: bool) -> Self {
+        Self(AtomicBool::new(set))
+    }
+}
+
+impl Clone for ReadAhead {
+    fn clone(&self) -> Self {
+        Self::new(self.0.load(Ordering::Relaxed))
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -63,6 +83,9 @@ pub(super) enum Node {
     Phrase {
         field: FieldId,
         terms: Vec<(Vec<u8>, u32)>,
+        /// Per entry of `terms`, the term's info per segment as the statistics read it at planning, as a word's:
+        /// what a read-ahead hint finds the term's lists by (ROADMAP 15.2.49). The matcher looks its terms up itself.
+        known: Vec<Option<TermInfos>>,
         scorer: TermScorer,
         /// Its cheapest term's `df`: the terms are walked as a conjunction, which leads with its cheapest list.
         postings: u64,
@@ -199,20 +222,49 @@ impl SearchPlan {
         schema: &CollectionSchema,
         stats: &(impl StatisticsProvider + ?Sized),
     ) -> Result<Self, SearchError> {
+        Self::planned(query, schema, stats, None)
+    }
+
+    /// The plan of `query`, its `prefix` and `fuzzy` expanded over `terms` when given, and whether planning read
+    /// blocks the statistics' block cache did not hold (ROADMAP 15.2.49).
+    fn planned(
+        query: &Query,
+        schema: &CollectionSchema,
+        stats: &(impl StatisticsProvider + ?Sized),
+        terms: Option<&dyn TermSource>,
+    ) -> Result<Self, SearchError> {
+        let misses = stats.read_misses();
+        let root = plan(
+            query,
+            schema,
+            &Planner {
+                stats,
+                terms,
+                slots: Cell::new(0),
+            },
+        )?;
         Ok(Self {
             check_share: None,
             proximity: false,
             static_rank: RankPlan::of(schema),
-            root: plan(
-                query,
-                schema,
-                &Planner {
-                    stats,
-                    terms: None,
-                    slots: Cell::new(0),
-                },
-            )?,
+            read_ahead: ReadAhead::new(stats.read_misses() != misses),
+            root,
         })
+    }
+
+    /// Whether planning read a block from its source (its statistics' block cache missed), told once: the first
+    /// search that runs the plan takes it, and asks for the first blocks of the lists its views are about to read
+    /// (SPEC §10.6, ROADMAP 15.2.49, ADR-0073 amended). A plan whose lookups were all cached, and a plan run again,
+    /// say no, so a search whose blocks are cached asks for nothing.
+    pub(crate) fn take_read_ahead(&self) -> bool {
+        // A load first: a plan run again does not write to a line its searches share.
+        self.read_ahead.0.load(Ordering::Relaxed)
+            && self.read_ahead.0.swap(false, Ordering::Relaxed)
+    }
+
+    /// The plan's tree, for the hint's walk ([`super::ahead`]).
+    pub(super) fn root(&self) -> &Node {
+        &self.root
     }
 
     /// As [`Self::new`], and expands each `prefix` and `fuzzy` over the terms of `terms`, the views the plan will
@@ -264,20 +316,7 @@ impl SearchPlan {
         stats: &(impl StatisticsProvider + ?Sized),
         terms: &dyn TermSource,
     ) -> Result<Self, SearchError> {
-        Ok(Self {
-            check_share: None,
-            proximity: false,
-            static_rank: RankPlan::of(schema),
-            root: plan(
-                query,
-                schema,
-                &Planner {
-                    stats,
-                    terms: Some(terms),
-                    slots: Cell::new(0),
-                },
-            )?,
-        })
+        Self::planned(query, schema, stats, Some(terms))
     }
 
     /// Benchmark hook (ROADMAP 7.4.16): this plan with its `bool`s checking their column filters per candidate when
@@ -640,14 +679,16 @@ fn plan<S: StatisticsProvider + ?Sized>(
         }
         Query::Phrase(q) => {
             phrase_runs(q, schema)?;
-            let dfs = q
+            // The `df` and the per-segment infos from one lookup, as a term's: the infos are for the hint alone.
+            let entries = q
                 .terms
                 .iter()
-                .map(|t| stats.df(q.field, t.term.as_bytes()))
-                .collect::<Result<Vec<u64>, ReadError>>()?;
+                .map(|t| stats.term_entry(q.field, t.term.as_bytes()))
+                .collect::<Result<Vec<_>, ReadError>>()?;
             Node::Phrase {
                 scorer: TermScorer::for_phrase(q, schema, stats)?,
-                postings: dfs.into_iter().min().unwrap_or(0),
+                postings: entries.iter().map(|(df, _)| *df).min().unwrap_or(0),
+                known: entries.into_iter().map(|(_, known)| known).collect(),
                 field: q.field,
                 // Positions are relative to the first term, which need not be at 0.
                 terms: q
