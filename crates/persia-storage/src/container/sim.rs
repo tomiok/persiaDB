@@ -134,6 +134,9 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct SimFile {
     inner: Arc<Mutex<Inner>>,
     faults: Arc<Mutex<Faults>>,
+    /// The ranges [`ContainerFile::advise_willneed`] was asked for, in call order, once [`Self::record_advice`]
+    /// turned the recording on; `None` (the default) keeps nothing.
+    advised: Arc<Mutex<Option<Vec<(u64, u64)>>>>,
 }
 
 impl std::fmt::Debug for SimFile {
@@ -171,6 +174,7 @@ impl SimFile {
         Self {
             inner: Arc::new(Mutex::new(inner)),
             faults,
+            advised: Arc::default(),
         }
     }
 
@@ -202,6 +206,22 @@ impl SimFile {
     /// The bytes as of the last successful sync.
     pub fn durable_bytes(&self) -> Vec<u8> {
         self.lock().durable.clone()
+    }
+
+    /// Starts recording the ranges this file (and its clones) is asked to read ahead
+    /// ([`ContainerFile::advise_willneed`], ROADMAP 15.2.49), dropping any recorded before: for tests of what a
+    /// reader asks for. A simulated file reads nothing ahead.
+    pub fn record_advice(&self) {
+        *lock(&self.advised) = Some(Vec::new());
+    }
+
+    /// The `(offset, len)` ranges asked for since [`Self::record_advice`], in call order, and empties the record;
+    /// empty when nothing records.
+    pub fn take_advised(&self) -> Vec<(u64, u64)> {
+        lock(&self.advised)
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
     }
 
     /// The file a restart finds after a crash now: a new, independent, fully synced file with no fault armed.
@@ -294,6 +314,14 @@ impl ContainerFile for SimFile {
             .ok_or(io::ErrorKind::UnexpectedEof)?;
         buf.copy_from_slice(src);
         Ok(())
+    }
+
+    /// Reads nothing ahead; records the range when [`SimFile::record_advice`] asked for that. It counts as no
+    /// mutating call and meets no fault: a hint is not I/O a crash can cut.
+    fn advise_willneed(&self, offset: u64, len: u64) {
+        if let Some(advised) = lock(&self.advised).as_mut() {
+            advised.push((offset, len));
+        }
     }
 
     fn write_all_at(&self, buf: &[u8], offset: u64) -> io::Result<()> {

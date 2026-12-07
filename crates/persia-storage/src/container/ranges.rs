@@ -145,6 +145,36 @@ impl<F: ContainerFile> Container<F> {
         })
     }
 
+    /// Asks for the bytes `offset..offset + len` of the frames to be read ahead of the reads that will want them
+    /// (SPEC §10.6, ROADMAP 15.2.49): an open asks for every live segment frame's header and footer before it reads
+    /// the first (ADR-0073 amended). A hint: the range is cut to the frames (`12288..end`), a range outside them asks
+    /// for nothing, nothing is read and nothing fails. A no-op where the file or the platform gives no hint
+    /// ([`ContainerFile::advise_willneed`]).
+    ///
+    /// ```
+    /// use persia_format::block::Compression;
+    /// use persia_format::frame::FrameKind;
+    /// use persia_storage::container::{Commit, Container, Mode};
+    ///
+    /// # let dir = tempfile::tempdir()?;
+    /// # let path = dir.path().join("app.persia");
+    /// let mut c = Container::create(&path)?;
+    /// let segment = c.append(FrameKind::Segment, b"segment bytes", Compression::None)?;
+    /// let manifest = c.append(FrameKind::Manifest, b"manifest", Compression::None)?;
+    /// c.commit(Commit { manifest, wal_start: c.end(), fence_token: 0 })?;
+    /// c.advise_read(segment.offset, 24);
+    /// // The frame reads as it did.
+    /// assert_eq!(c.read_frame(segment.offset, 64)?.payload, b"segment bytes");
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn advise_read(&self, offset: u64, len: u64) {
+        let from = offset.max(FIRST_FRAME_OFFSET);
+        let to = offset.saturating_add(len).min(self.end);
+        if from < to {
+            self.file.advise_willneed(from, to.saturating_sub(from));
+        }
+    }
+
     /// The second handle [`FrameRanges`] read through: made once, kept until the container drops.
     ///
     /// Where this handle holds the writer lock and locks belong to the process (`!locks_per_handle`, NFS-style), there
@@ -195,6 +225,41 @@ impl<F: ContainerFile> FrameRanges<F> {
     /// End of the stored payload, before its padding and the frame's trailer.
     fn payload_end(&self) -> u64 {
         self.payload_start().saturating_add(self.payload_len)
+    }
+
+    /// Asks for the payload bytes `range` (relative to the payload's first byte) to be read ahead of the
+    /// [`Self::read`]s that will want them (SPEC §10.6, ROADMAP 15.2.49, ADR-0073 amended), through the handle the
+    /// ranges are read with; the mapping reads the same page cache. A hint: the part of `range` past the payload is
+    /// not asked for, an empty or inverted range asks for nothing, nothing is read and nothing fails. A no-op where
+    /// the file or the platform gives no hint ([`ContainerFile::advise_willneed`]).
+    ///
+    /// ```
+    /// use persia_format::block::Compression;
+    /// use persia_format::frame::FrameKind;
+    /// use persia_storage::container::{Commit, Container, Mode};
+    ///
+    /// # let dir = tempfile::tempdir()?;
+    /// # let path = dir.path().join("app.persia");
+    /// let mut c = Container::create(&path)?;
+    /// let segment = c.append(FrameKind::Segment, b"segment bytes", Compression::None)?;
+    /// let manifest = c.append(FrameKind::Manifest, b"manifest", Compression::None)?;
+    /// c.commit(Commit { manifest, wal_start: c.end(), fence_token: 0 })?;
+    /// drop(c);
+    ///
+    /// let c = Container::open(&path, Mode::ReadOnly)?;
+    /// let ranges = c.frame_ranges(segment.offset, FrameKind::Segment, segment.len, 13)?;
+    /// ranges.advise(8..13);
+    /// ranges.advise(8..1 << 40); // cut to the payload
+    /// assert_eq!(&*ranges.read(8..13)?, b"bytes");
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn advise(&self, range: Range<u64>) {
+        let start = self.payload_start();
+        let from = start.saturating_add(range.start.min(self.payload_len));
+        let to = start.saturating_add(range.end.min(self.payload_len));
+        if from < to {
+            self.file.advise_willneed(from, to.saturating_sub(from));
+        }
     }
 
     /// The payload bytes `range` (relative to the payload's first byte), at their absolute offset in the file: a slice
@@ -548,5 +613,100 @@ mod tests {
         let e = r.read(5..20).unwrap_err();
         assert!(e.is_corruption(), "{e:?}");
         assert_eq!(&*r.read(0..10).unwrap(), b"0123456789");
+    }
+
+    /// A committed container on a simulated file that records what it is asked to read ahead, with one Segment frame.
+    fn recording() -> (Container<crate::container::sim::SimFile>, FrameRef) {
+        let mut c = Container::create_on(crate::container::sim::SimFile::new(), [7; 16]).unwrap();
+        let segment = c
+            .append(FrameKind::Segment, PAYLOAD, Compression::None)
+            .unwrap();
+        let manifest = c
+            .append(FrameKind::Manifest, b"m", Compression::None)
+            .unwrap();
+        let wal_start = c.end();
+        c.commit(Commit {
+            manifest,
+            wal_start,
+            fence_token: 0,
+        })
+        .unwrap();
+        c.file().record_advice();
+        (c, segment)
+    }
+
+    /// ROADMAP 15.2.49: a hint names the payload range at its offset in the file, cut to the payload; an empty, an
+    /// inverted or an outside range asks for nothing; and the hint reads nothing and fails nothing.
+    #[test]
+    fn advise_asks_for_the_payload_range_at_its_file_offset() {
+        let (c, f) = recording();
+        let r = c
+            .frame_ranges(f.offset, FrameKind::Segment, f.len, payload_len())
+            .unwrap();
+        let start = f.offset + 24;
+        r.advise(0..20);
+        r.advise(3..7);
+        r.advise(15..1 << 40);
+        r.advise(u64::MAX - 1..u64::MAX);
+        r.advise(20..25);
+        r.advise(5..5);
+        #[allow(clippy::reversed_empty_ranges)]
+        r.advise(7..3);
+        assert_eq!(
+            c.file().take_advised(),
+            [(start, 20), (start + 3, 4), (start + 15, 5)]
+        );
+        // Taken: the record starts again, and a read asks for nothing.
+        assert_eq!(&*r.read(3..7).unwrap(), b"3456");
+        assert!(c.file().take_advised().is_empty());
+        // The reader outlives the container, and so does its hint (the handle is shared).
+        let file = c.file().clone();
+        drop(c);
+        r.advise(1..2);
+        assert_eq!(file.take_advised(), [(start + 1, 1)]);
+    }
+
+    /// ROADMAP 15.2.49: the container's own hint is cut to the frames, `12288..end`.
+    #[test]
+    fn advise_read_is_cut_to_the_frames() {
+        let (c, f) = recording();
+        let end = c.end();
+        c.advise_read(f.offset, 24);
+        c.advise_read(0, FIRST_FRAME_OFFSET + 10);
+        c.advise_read(end - 4, 100);
+        c.advise_read(0, 100);
+        c.advise_read(end, 100);
+        c.advise_read(u64::MAX, 100);
+        c.advise_read(f.offset, 0);
+        assert_eq!(
+            c.file().take_advised(),
+            [(f.offset, 24), (FIRST_FRAME_OFFSET, 10), (end - 4, 4)]
+        );
+    }
+
+    /// ROADMAP 15.2.49: a file that does not record keeps nothing, and a hint on a real file changes no read.
+    #[test]
+    fn a_hint_changes_no_read() {
+        let (c, f) = recording();
+        assert!(
+            crate::container::sim::SimFile::new()
+                .take_advised()
+                .is_empty()
+        );
+        let plain = crate::container::sim::SimFile::new();
+        ContainerFile::advise_willneed(&plain, 0, 10);
+        assert!(plain.take_advised().is_empty());
+        drop((c, f));
+        let (_dir, path, f) = fixture(Compression::None);
+        for mode in [Mode::ReadOnly, Mode::ReadWrite] {
+            let c = Container::open(&path, mode).unwrap();
+            c.advise_read(f.offset, f.len);
+            let r = c
+                .frame_ranges(f.offset, FrameKind::Segment, f.len, payload_len())
+                .unwrap();
+            r.advise(0..20);
+            assert_eq!(&*r.read(0..20).unwrap(), PAYLOAD);
+            assert_eq!(&*r.read_whole(1 << 20).unwrap().payload, PAYLOAD);
+        }
     }
 }

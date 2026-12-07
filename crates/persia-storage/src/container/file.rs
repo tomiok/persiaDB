@@ -44,6 +44,11 @@ pub trait ContainerFile: Send + Sync + std::fmt::Debug {
         read
     }
 
+    /// Asks for the `len` bytes at `offset` to be read ahead of the reads that will want them, without waiting for
+    /// them (SPEC §10.6, ROADMAP 15.2.49): a hint, which changes no read's result and is never an error. The default
+    /// gives none; a [`File`] asks the kernel where the platform can (Linux and Android, ADR-0021 amended).
+    fn advise_willneed(&self, _offset: u64, _len: u64) {}
+
     /// Writes all of `buf` at `offset`, growing the file if needed. Not durable until [`sync_data`](Self::sync_data).
     ///
     /// # Errors
@@ -135,6 +140,12 @@ impl ContainerFile for File {
     #[cfg(unix)]
     fn append_exact_at(&self, buf: &mut Vec<u8>, len: usize, offset: u64) -> io::Result<()> {
         fs::append_exact_at(self, buf, len, offset)
+    }
+
+    /// `posix_fadvise(WILLNEED)` on Linux and Android, nothing elsewhere ([`crate::sys::advise_willneed`]). Whether
+    /// the kernel took the hint is not reported: the read that follows reads the bytes either way.
+    fn advise_willneed(&self, offset: u64, len: u64) {
+        crate::sys::advise_willneed(self, offset, len);
     }
 
     fn write_all_at(&self, buf: &[u8], offset: u64) -> io::Result<()> {
