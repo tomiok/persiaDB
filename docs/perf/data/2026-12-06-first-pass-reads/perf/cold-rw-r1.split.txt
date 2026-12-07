@@ -1,0 +1,10 @@
+b1 search: block read from the source (pread: syscall, kernel copy, page cache; buffer)             1821127130  17.51% of all  23.50% of search
+b2 search: block CRC (read-only: with the mapping's page faults)                                     258353056   2.48% of all   3.33% of search
+b3 search: block decode other (zstd, copy; read-only: with page faults)                              861961418   8.29% of all  11.12% of search
+b4 search: block read, other                                                                          13909652   0.13% of all   0.18% of search
+o  Db::open                                                                                          307691206   2.96% of all   0.00% of search
+q1 search: FST check at first use                                                                   1000614668   9.62% of all  12.91% of search
+q2 search: everything else (matching, scoring, cache lookups, the page)                             3794228151  36.48% of all  48.96% of search
+SEARCH (within search_json)                                                                         7750194075
+TOTAL (all cycles of first_pass-fp-base)                                                           10400775767
+z  outside the open and the searches (loader, the driver's probes, close, exit)                     2342890486  22.53% of all   0.00% of search

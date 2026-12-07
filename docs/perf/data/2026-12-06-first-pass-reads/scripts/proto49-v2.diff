@@ -1,0 +1,605 @@
+diff --git a/crates/persia-engine/src/db/objects.rs b/crates/persia-engine/src/db/objects.rs
+index 40bdadec..58c674cc 100644
+--- a/crates/persia-engine/src/db/objects.rs
++++ b/crates/persia-engine/src/db/objects.rs
+@@ -279,6 +279,23 @@ impl<F: ContainerFile> SegmentRanges for FrameSegment<F> {
+             .map_err(|e| read_error(offset, len, e))
+     }
+ 
++    fn advise(&self, range: Range<u64>) {
++        self.ranges.advise(range);
++    }
++
++    fn read_kept(&self, range: Range<u64>) -> std::result::Result<ByteSource, ReadError> {
++        if persia_format::p49::knob("kept-pread").is_none() {
++            return self.read(range);
++        }
++        let (offset, len) = (
++            self.base_offset().saturating_add(range.start),
++            range.end.saturating_sub(range.start),
++        );
++        self.ranges
++            .read_copy(range)
++            .map_err(|e| read_error(offset, len, e))
++    }
++
+     fn read_whole(&self) -> std::result::Result<ByteSource, ReadError> {
+         let frame = self.ranges.frame();
+         self.ranges
+diff --git a/crates/persia-engine/src/db/recovery.rs b/crates/persia-engine/src/db/recovery.rs
+index 51e33e04..a89e2f97 100644
+--- a/crates/persia-engine/src/db/recovery.rs
++++ b/crates/persia-engine/src/db/recovery.rs
+@@ -318,6 +318,18 @@ pub(super) fn load<F: ContainerFile + Sync + 'static>(
+     let mut collections = BTreeMap::new();
+     {
+         let objects = ContainerObjects::new(container, &manifest);
++        // SCRATCH (15.2.49 prototype) `open`: ask for every segment frame's header and footer tail before the first.
++        if persia_format::p49::knob("open").is_some() {
++            for entry in manifest.collections() {
++                for segment in entry.segments() {
++                    if let crate::manifest::Location::Frame { offset, .. } = segment.location {
++                        container.advise(offset, 24);
++                        let tail = segment.size.min(4096);
++                        container.advise(offset.saturating_add(24).saturating_add(segment.size.saturating_sub(tail)), tail);
++                    }
++                }
++            }
++        }
+         for (entry, (memtable, schema)) in manifest.collections().zip(memtables) {
+             let name = entry.name();
+             let mut segments = Vec::with_capacity(entry.segments().len());
+diff --git a/crates/persia-engine/src/db/search.rs b/crates/persia-engine/src/db/search.rs
+index 412a4f6e..e57b7291 100644
+--- a/crates/persia-engine/src/db/search.rs
++++ b/crates/persia-engine/src/db/search.rs
+@@ -503,6 +503,26 @@ impl CollectionViews<'_> {
+         let sort_keys: Arc<[SortKey]> = sort.keys().collect();
+         let origin = self.cursor_origin();
+         let mut hits = Vec::with_capacity(page.len());
++        // SCRATCH (15.2.49 prototype) `ids`: ask for every hit's `IdList` blocks before reading the first: the blocks
++        // holding the record ends of all of them, then (the ends read) the blocks holding the ids.
++        if matches!(projection, Projection::None) && persia_format::p49::knob("ids").is_some() {
++            let mut by_segment: Vec<(usize, Vec<u32>)> = Vec::new();
++            for hit in &page {
++                if let Located::Segment { index, docid } = hit.location {
++                    match by_segment.iter_mut().find(|(i, _)| *i == index) {
++                        Some((_, d)) => d.push(docid),
++                        None => by_segment.push((index, vec![docid])),
++                    }
++                }
++            }
++            for step in [1_u8, 2] {
++                for (index, docids) in &by_segment {
++                    if let Some(segment) = segments.get(*index).and_then(|v| v.as_segment()) {
++                        segment.advise_ids(docids, step);
++                    }
++                }
++            }
++        }
+         for hit in page {
+             // `none` reads the id and the blob reference alone (`SearchView::identity`): a segment then never
+             // decodes the hit's `DocStore` row, the largest cost of the harness's `term` and `and` rows
+diff --git a/crates/persia-engine/src/lib.rs b/crates/persia-engine/src/lib.rs
+index d6615502..da0af5e4 100644
+--- a/crates/persia-engine/src/lib.rs
++++ b/crates/persia-engine/src/lib.rs
+@@ -15,6 +15,7 @@ pub mod manifest;
+ pub mod memtable;
+ pub mod merge;
+ pub mod query;
++pub mod readlog;
+ pub mod relax;
+ pub mod schema;
+ pub mod score;
+diff --git a/crates/persia-engine/src/readlog.rs b/crates/persia-engine/src/readlog.rs
+new file mode 100644
+index 00000000..9d75775a
+--- /dev/null
++++ b/crates/persia-engine/src/readlog.rs
+@@ -0,0 +1,49 @@
++//! SCRATCH instrumentation for ROADMAP 15.2.49 phase 1 (never merged): every range a segment read by ranges reads,
++//! with what it was for and how long the read and the decode took.
++use std::sync::Mutex;
++use std::time::Instant;
++
++/// One range read.
++#[derive(Debug, Clone)]
++pub struct Rec {
++    /// `block` (a block decoded) or `kept` (a footer, table or raw section kept by the open).
++    pub tag: &'static str,
++    /// The section's kind, as `Debug` prints it (`?` for a kept range).
++    pub kind: String,
++    /// The section's field.
++    pub field: u32,
++    /// The block's index (0 for a kept range).
++    pub index: u32,
++    /// Offset relative to the segment start.
++    pub start: u64,
++    /// Length in bytes.
++    pub len: u64,
++    /// Nanoseconds in the source's read (pread, or the slice of a mapping).
++    pub read_ns: u64,
++    /// Nanoseconds decoding the block (CRC, codec): page faults of a mapped read land here.
++    pub decode_ns: u64,
++    /// Nanoseconds since the first record of the process.
++    pub at_ns: u64,
++    /// The segment's base offset in the file, to tell segments apart.
++    pub segment: u64,
++}
++
++static LOG: Mutex<Vec<Rec>> = Mutex::new(Vec::new());
++static EPOCH: Mutex<Option<Instant>> = Mutex::new(None);
++
++/// Nanoseconds since the log's epoch.
++pub fn now_ns() -> u64 {
++    let mut e = EPOCH.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
++    let start = *e.get_or_insert_with(Instant::now);
++    u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX)
++}
++
++/// Appends a record.
++pub fn push(rec: Rec) {
++    LOG.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(rec);
++}
++
++/// Takes every record so far.
++pub fn take() -> Vec<Rec> {
++    std::mem::take(&mut *LOG.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
++}
+diff --git a/crates/persia-engine/src/segment/read.rs b/crates/persia-engine/src/segment/read.rs
+index ac2cd17c..3787ef6b 100644
+--- a/crates/persia-engine/src/segment/read.rs
++++ b/crates/persia-engine/src/segment/read.rs
+@@ -263,6 +263,14 @@ impl Segment {
+                 .map(|f| (f.id(), OnceLock::new()))
+                 .collect(),
+         };
++        // SCRATCH (15.2.49 prototype) `open`: ask for every block table's tail and every raw section at once.
++        if segment.is_ranged() && persia_format::p49::knob("open").is_some() {
++            let probe = segment.source.first_read_len();
++            for s in &segment.footer.sections {
++                let from = if s.kind.is_block_framed() { s.range.end.saturating_sub(probe).max(s.range.start) } else { s.range.start };
++                segment.source.advise(from..s.range.end);
++            }
++        }
+         segment.check_presence()?;
+         segment.validate_tables()?;
+         segment.check_sections()?;
+@@ -664,6 +672,29 @@ impl Segment {
+         String::from_utf8(bytes).map_err(|_| bad())
+     }
+ 
++    /// SCRATCH (15.2.49 prototype): asks for the `IdList` blocks holding the record ends of `docids` to be read
++    /// ahead, then reads those ends and asks for the blocks holding the ids themselves.
++    pub fn advise_ids(&self, docids: &[u32], step: u8) {
++        let Ok(Some(stream)) = self.stream(SectionKind::IdList, SEGMENT_FIELD) else {
++            return;
++        };
++        let header = u64::from(self.doc_count()).saturating_mul(8);
++        let ends = |d: u32| (u64::from(d).saturating_mul(8).saturating_sub(8), u64::from(d).saturating_mul(8).saturating_add(8));
++        if step == 1 {
++            for &d in docids {
++                let (from, to) = ends(d);
++                stream.advise_bytes(from, to);
++            }
++            return;
++        }
++        for &d in docids {
++            let at = u64::from(d).saturating_mul(8);
++            let Ok(end) = stream.u64_at(at) else { continue };
++            let start = if d == 0 { 0 } else { stream.u64_at(at.saturating_sub(8)).unwrap_or(end) };
++            stream.advise_bytes(header.saturating_add(start), header.saturating_add(end).max(header.saturating_add(start).saturating_add(1)));
++        }
++    }
++
+     /// The blob reference of document `docid`, if it has one (from `BlobRefs`, SPEC §9.1).
+     ///
+     /// # Errors
+diff --git a/crates/persia-engine/src/segment/read/cache.rs b/crates/persia-engine/src/segment/read/cache.rs
+index 25f9d668..7cf94645 100644
+--- a/crates/persia-engine/src/segment/read/cache.rs
++++ b/crates/persia-engine/src/segment/read/cache.rs
+@@ -486,6 +486,17 @@ impl BlockCache {
+         Ok(value)
+     }
+ 
++    /// SCRATCH (15.2.49 prototype): whether block `index` is cached, without touching its place in the order.
++    pub(super) fn contains(&self, segment: u64, (kind, field, index): (SectionKind, u32, u32)) -> bool {
++        let key = Key { segment, kind, field, item: Item::Block(index) };
++        self.lock().blocks.contains_key(&key)
++    }
++
++    /// SCRATCH (15.2.49 prototype): the misses so far, without the lock.
++    pub(crate) fn misses_now(&self) -> u64 {
++        self.misses.load(Ordering::Relaxed)
++    }
++
+     /// Drops the blocks of segment instance `segment` (when it is dropped: nothing can read them again).
+     pub(super) fn evict_segment(&self, segment: u64) {
+         let mut guard = self.lock();
+diff --git a/crates/persia-engine/src/segment/read/source.rs b/crates/persia-engine/src/segment/read/source.rs
+index ee4b5d3e..9fd072d0 100644
+--- a/crates/persia-engine/src/segment/read/source.rs
++++ b/crates/persia-engine/src/segment/read/source.rs
+@@ -87,6 +87,17 @@ pub trait SegmentRanges: Send + Sync + Debug {
+     /// [`ReadError::Io`] if reading failed, which is not kept: a later read tries again.
+     fn read(&self, range: Range<u64>) -> Result<ByteSource, ReadError>;
+ 
++    /// SCRATCH (15.2.49 prototype): asks for the bytes `range` to be read ahead; nothing by default.
++    fn advise(&self, _range: Range<u64>) {}
++
++    /// SCRATCH (15.2.49 prototype): [`SegmentRanges::read`] of a range the segment keeps.
++    ///
++    /// # Errors
++    /// As [`SegmentRanges::read`].
++    fn read_kept(&self, range: Range<u64>) -> Result<ByteSource, ReadError> {
++        self.read(range)
++    }
++
+     /// All of the segment's bytes, after checking whatever covers them beyond the segment's own checksums (for a
+     /// container frame: the frame CRC, its padding and `reserved` word, SPEC §4.4): what verification reads
+     /// (SPEC §8.6, ADR-0073).
+@@ -206,7 +217,7 @@ impl Source {
+             return bytes;
+         }
+         // Read without the lock: an evolution's reopen of another instance does not wait on this I/O.
+-        let bytes = r.ranges().read(range.clone())?;
++        let bytes = r.ranges().read_kept(range.clone())?;
+         let mut kept = r.kept.lock().unwrap_or_else(PoisonError::into_inner);
+         if let Some(raced) = held(&kept) {
+             return raced;
+@@ -224,6 +235,13 @@ impl Source {
+         }
+     }
+ 
++    /// SCRATCH (15.2.49 prototype): asks for the bytes `range` to be read ahead (a ranged source only).
++    pub(super) fn advise(&self, range: Range<u64>) {
++        if let Self::Ranged(r) = self {
++            r.ranges().advise(range);
++        }
++    }
++
+     /// Every byte, validated as [`SegmentRanges::read_whole`] says (verification).
+     pub(super) fn whole(&self) -> Result<ByteSource, ReadError> {
+         match self {
+diff --git a/crates/persia-engine/src/segment/read/stream.rs b/crates/persia-engine/src/segment/read/stream.rs
+index 4962eba9..cb126cc4 100644
+--- a/crates/persia-engine/src/segment/read/stream.rs
++++ b/crates/persia-engine/src/segment/read/stream.rs
+@@ -243,6 +243,10 @@ impl<'s> Stream<'s> {
+         let first = start.checked_div(block_size).unwrap_or(0);
+         let last = end.saturating_sub(1).checked_div(block_size).unwrap_or(0);
+         let rollback = out.len();
++        // SCRATCH (15.2.49 prototype) `span`: a read of several blocks asks for all of them at once.
++        if first != last && persia_format::p49::knob("span").is_some() {
++            self.advise_blocks(u32::try_from(first).unwrap_or(u32::MAX), u32::try_from(last).unwrap_or(u32::MAX));
++        }
+         for index in first..=last {
+             let index = u32::try_from(index).unwrap_or(u32::MAX);
+             let scratch = match self.block(index) {
+@@ -273,13 +277,95 @@ impl<'s> Stream<'s> {
+                 ..
+             } => {
+                 let range = table.block_range(index).map_err(|e| self.error(e))?;
++                // SCRATCH (15.2.49 prototype) `ra=G`: a miss asks for its aligned group of G blocks.
++                if let Some(g) = persia_format::p49::knob("ra")
++                    .and_then(|g| u32::try_from(g).ok())
++                    .filter(|g| *g > 1)
++                {
++                    let lo = index / g * g;
++                    self.advise_blocks(lo, lo.saturating_add(g - 1));
++                }
++                let log = persia_format::p49::knob("log").is_some();
++                let t0 = if log { crate::readlog::now_ns() } else { 0 };
+                 let bytes = source
+                     .read(start.saturating_add(range.start)..start.saturating_add(range.end))?;
+-                table
++                let t1 = if log { crate::readlog::now_ns() } else { 0 };
++                let r = table
+                     .decode_block(index, &bytes, out)
+-                    .map_err(|e| self.error(e))
++                    .map_err(|e| self.error(e));
++                if log {
++                    let t2 = crate::readlog::now_ns();
++                    crate::readlog::push(crate::readlog::Rec {
++                        tag: "block",
++                        kind: format!("{:?}", self.kind),
++                        field: self.field,
++                        index,
++                        start: start.saturating_add(range.start),
++                        len: range.end.saturating_sub(range.start),
++                        read_ns: t1.saturating_sub(t0),
++                        decode_ns: t2.saturating_sub(t1),
++                        at_ns: t0,
++                        segment: source.base_offset(),
++                    });
++                }
++                r
++            }
++        }
++    }
++
++    /// SCRATCH (15.2.49 prototype): asks for blocks `first..=last` to be read ahead in one request, without those at
++    /// either end the cache already holds. A ranged stream only.
++    pub(super) fn advise_blocks(&self, mut first: u32, mut last: u32) {
++        let Blocks::Ranged { table, source, start, .. } = self.blocks else {
++            return;
++        };
++        // `pg=G`: an advice covers the aligned groups of G blocks its blocks are in.
++        if let Some(g) = persia_format::p49::knob("pg")
++            .and_then(|g| u32::try_from(g).ok())
++            .filter(|g| *g > 1)
++        {
++            first = first / g * g;
++            last = (last / g * g).saturating_add(g - 1);
++        }
++        last = last.min(self.block_count().saturating_sub(1));
++        if persia_format::p49::knob("log").is_some() {
++            crate::readlog::push(crate::readlog::Rec {
++                tag: "advise",
++                kind: format!("{:?}", self.kind),
++                field: self.field,
++                index: first,
++                start: u64::from(last),
++                len: 0,
++                read_ns: 0,
++                decode_ns: 0,
++                at_ns: crate::readlog::now_ns(),
++                segment: source.base_offset(),
++            });
++        }
++        if let Some((cache, segment)) = self.cache {
++            while first <= last && cache.contains(segment, (self.kind, self.field, first)) {
++                first = first.saturating_add(1);
++            }
++            while first < last && cache.contains(segment, (self.kind, self.field, last)) {
++                last = last.saturating_sub(1);
+             }
+         }
++        if first > last {
++            return;
++        }
++        if let (Ok(a), Ok(b)) = (table.block_range(first), table.block_range(last)) {
++            source.advise(start.saturating_add(a.start)..start.saturating_add(b.end));
++        }
++    }
++
++    /// SCRATCH (15.2.49 prototype): [`Self::advise_blocks`] for the blocks holding stream bytes `from..to`.
++    pub(super) fn advise_bytes(&self, from: u64, to: u64) {
++        let size = self.block_size();
++        if to <= from || size == 0 {
++            return;
++        }
++        let block = |p: u64| u32::try_from(p / size).unwrap_or(u32::MAX);
++        self.advise_blocks(block(from), block(to.saturating_sub(1).min(self.len().saturating_sub(1))));
+     }
+ 
+     /// Block `index`, from the cache when it holds it.
+@@ -309,6 +395,9 @@ impl<'s> Stream<'s> {
+                 )
+             })?;
+         let block_size = self.block_size();
++        if persia_format::p49::knob("span").is_some() {
++            self.advise_bytes(start, end);
++        }
+         let mut pos = start;
+         let mut written = 0_usize;
+         while pos < end {
+diff --git a/crates/persia-engine/src/segment/read/terms.rs b/crates/persia-engine/src/segment/read/terms.rs
+index b464211f..c56f4f27 100644
+--- a/crates/persia-engine/src/segment/read/terms.rs
++++ b/crates/persia-engine/src/segment/read/terms.rs
+@@ -282,6 +282,40 @@ impl<'s> TermIndex<'s> {
+             .transpose()
+     }
+ 
++    /// SCRATCH (15.2.49 prototype): asks for the `TermInfo` block(s) of `term` to be read ahead, if the field has it.
++    pub fn advise_info(&self, term: &[u8]) {
++        let (Some(dict), Some(infos)) = (self.dict, self.infos.as_ref()) else {
++            return;
++        };
++        if let Some(ordinal) = dict.get(term) {
++            let at = ordinal.saturating_mul(TERM_INFO_LEN);
++            infos.info.stream.advise_bytes(at, at.saturating_add(TERM_INFO_LEN.saturating_mul(2)));
++        }
++    }
++
++    /// SCRATCH (15.2.49 prototype): asks for the first block of each list of `info` (postings, freqs, its skip
++    /// entries, and with `positions` its positions) to be read ahead.
++    pub fn advise_lists(&self, info: &TermInfo, mode: u64) {
++        // 1: skip, postings, freqs; 2: and positions; 3: skip and postings alone.
++        let (positions, freqs) = (mode == 2, mode != 3);
++        let Some(i) = &self.infos else { return };
++        if i.owner != info.owner {
++            return;
++        }
++        let first = |s: &Stream<'s>, at: u64| s.advise_bytes(at, at.saturating_add(1));
++        if let (Some(skip), Some(at)) = (i.lists.skip, info.skip) {
++            let blocks = u64::from(info.df()).div_ceil(128);
++            skip.advise_bytes(at, at.saturating_add(blocks.saturating_mul(skip_entry_len(i.pairs)).min(16384)));
++        }
++        first(&i.lists.postings, info.postings.start);
++        if freqs {
++            first(&i.lists.freqs, info.freqs.start);
++        }
++        if let (true, Some(p), Some(range)) = (positions, i.lists.positions, info.positions.as_ref()) {
++            first(&p, range.start);
++        }
++    }
++
+     /// The term info of the term with rank `ordinal`.
+     ///
+     /// # Errors
+diff --git a/crates/persia-engine/src/stats.rs b/crates/persia-engine/src/stats.rs
+index ad7cc49d..73418c6d 100644
+--- a/crates/persia-engine/src/stats.rs
++++ b/crates/persia-engine/src/stats.rs
+@@ -371,8 +371,21 @@ impl SegmentStatistics {
+     fn lookup(&self, field: FieldId, term: &[u8]) -> Result<Cached, ReadError> {
+         let mut df = 0_u64;
+         let mut slots = Vec::with_capacity(self.segments.len());
++        // SCRATCH (15.2.49 prototype) `terminfo`: ask for the term's TermInfo block in every segment before reading
++        // the first; `lists`: once a segment's info is read, ask for the first block of each of its lists.
++        let advise_infos = persia_format::p49::knob("terminfo").is_some();
++        let advise_lists = persia_format::p49::knob("lists");
++        if advise_infos {
++            for segment in &self.segments {
++                segment.terms(field)?.advise_info(term);
++            }
++        }
+         for segment in &self.segments {
+-            let info = segment.terms(field)?.get(term)?;
++            let mut terms = segment.terms(field)?;
++            let info = terms.get(term)?;
++            if let (Some(mode), Some(info)) = (advise_lists, &info) {
++                terms.advise_lists(info, mode);
++            }
+             if let Some(info) = &info {
+                 df = df.saturating_add(u64::from(info.df()));
+             }
+diff --git a/crates/persia-format/src/lib.rs b/crates/persia-format/src/lib.rs
+index 3ecb633d..7db41aa9 100644
+--- a/crates/persia-format/src/lib.rs
++++ b/crates/persia-format/src/lib.rs
+@@ -12,6 +12,8 @@
+ #![cfg_attr(not(test), deny(clippy::as_conversions))]
+ 
+ pub mod align;
++#[allow(missing_docs)]
++pub mod p49;
+ pub mod bitpack;
+ pub mod blob;
+ pub mod block;
+diff --git a/crates/persia-format/src/p49.rs b/crates/persia-format/src/p49.rs
+new file mode 100644
+index 00000000..00cc68eb
+--- /dev/null
++++ b/crates/persia-format/src/p49.rs
+@@ -0,0 +1,24 @@
++//! SCRATCH prototype switches for ROADMAP 15.2.49 phase 1 (never merged): the environment variable `P49` holds a
++//! comma-separated list of `name` or `name=value` (read once per process).
++use std::sync::OnceLock;
++
++static KNOBS: OnceLock<Vec<(String, u64)>> = OnceLock::new();
++
++/// The value of switch `name` (1 when it is given without a value), `None` when it is not set.
++pub fn knob(name: &str) -> Option<u64> {
++    KNOBS
++        .get_or_init(|| {
++            std::env::var("P49")
++                .unwrap_or_default()
++                .split(',')
++                .filter(|s| !s.is_empty())
++                .map(|s| match s.split_once('=') {
++                    Some((k, v)) => (k.to_owned(), v.parse().unwrap_or(1)),
++                    None => (s.to_owned(), 1),
++                })
++                .collect()
++        })
++        .iter()
++        .find(|(k, _)| k == name)
++        .map(|(_, v)| *v)
++}
+diff --git a/crates/persia-storage/src/container/file.rs b/crates/persia-storage/src/container/file.rs
+index 2ca79118..b947550d 100644
+--- a/crates/persia-storage/src/container/file.rs
++++ b/crates/persia-storage/src/container/file.rs
+@@ -10,6 +10,9 @@ use crate::local::fs;
+ /// Implemented for [`File`] and for [`SimFile`](super::sim::SimFile). Every method takes `&self`, like the
+ /// positioned I/O of [`File`]; the container serializes its writes.
+ pub trait ContainerFile: Send + Sync + std::fmt::Debug {
++    /// SCRATCH (15.2.49 prototype): asks for `len` bytes at `offset` to be read ahead; nothing by default.
++    fn advise_willneed(&self, _offset: u64, _len: u64) {}
++
+     /// The file's current length.
+     ///
+     /// # Errors
+@@ -115,6 +118,11 @@ pub trait ContainerFile: Send + Sync + std::fmt::Debug {
+ }
+ 
+ impl ContainerFile for File {
++    #[cfg(unix)]
++    fn advise_willneed(&self, offset: u64, len: u64) {
++        crate::sys::fadvise_willneed(self, offset, len);
++    }
++
+     /// [`File::try_clone`]: a duplicated descriptor, which shares this one's open file description. A `flock` belongs
+     /// to the description, so a clone of a [`Mode::ReadWrite`](super::Mode::ReadWrite) container's file shares the
+     /// writer's lock: it is released only once the clone (and the old state holding it) drops too.
+diff --git a/crates/persia-storage/src/container/ranges.rs b/crates/persia-storage/src/container/ranges.rs
+index e1ac3ce9..04b3308a 100644
+--- a/crates/persia-storage/src/container/ranges.rs
++++ b/crates/persia-storage/src/container/ranges.rs
+@@ -106,8 +106,9 @@ impl<F: ContainerFile> Container<F> {
+         }
+         let window = self.mapped.as_ref().and_then(|m| m.window.clone());
+         let head_end = offset.saturating_add(header_len);
++        let by_pread = persia_format::p49::knob("kept-pread").is_some();
+         let head = match &window {
+-            Some(w) if head_end <= w.end_offset() && offset >= w.base_offset() => {
++            Some(w) if !by_pread && head_end <= w.end_offset() && offset >= w.base_offset() => {
+                 w.slice(offset..head_end)?
+             }
+             _ => self.read(offset, header_len)?,
+@@ -145,6 +146,11 @@ impl<F: ContainerFile> Container<F> {
+         })
+     }
+ 
++    /// SCRATCH (15.2.49 prototype): asks the kernel to read `len` bytes of the file at `offset` ahead.
++    pub fn advise(&self, offset: u64, len: u64) {
++        self.file.advise_willneed(offset, len);
++    }
++
+     /// The second handle [`FrameRanges`] read through: made once, kept until the container drops.
+     ///
+     /// Where this handle holds the writer lock and locks belong to the process (`!locks_per_handle`, NFS-style), there
+@@ -205,6 +211,21 @@ impl<F: ContainerFile> FrameRanges<F> {
+     /// segment's checked footer and tables); [`Error::Format`] (corruption) if the file ends before the range (it
+     /// was cut below a committed `log_end`, which no Persia writer does, SPEC §4.7); [`Error::Io`] otherwise.
+     pub fn read(&self, range: Range<u64>) -> Result<ByteSource> {
++        self.read_with(range, true)
++    }
++
++    /// SCRATCH (15.2.49 prototype): asks the kernel to read the payload bytes `range` ahead.
++    pub fn advise(&self, range: Range<u64>) {
++        let start = self.payload_start();
++        self.file.advise_willneed(start.saturating_add(range.start), range.end.saturating_sub(range.start));
++    }
++
++    /// SCRATCH (15.2.49 prototype): [`Self::read`] by a positioned read, also when the mapping covers the range.
++    pub fn read_copy(&self, range: Range<u64>) -> Result<ByteSource> {
++        self.read_with(range, false)
++    }
++
++    fn read_with(&self, range: Range<u64>, mapped: bool) -> Result<ByteSource> {
+         let start = self.payload_start();
+         let (from, to) = range
+             .start
+@@ -218,6 +239,7 @@ impl<F: ContainerFile> FrameRanges<F> {
+                 ))
+             })?;
+         if let Some(w) = &self.window
++            && mapped
+             && from >= w.base_offset()
+             && to <= w.end_offset()
+         {
+diff --git a/crates/persia-storage/src/sys.rs b/crates/persia-storage/src/sys.rs
+index f1cfd3c6..1cf6db26 100644
+--- a/crates/persia-storage/src/sys.rs
++++ b/crates/persia-storage/src/sys.rs
+@@ -446,3 +446,14 @@ mod prefix_tests {
+         }
+     }
+ }
++
++/// SCRATCH (15.2.49 prototype): asks the kernel to read `len` bytes of `file` at `offset` ahead, without waiting.
++#[cfg(unix)]
++pub(crate) fn fadvise_willneed(file: &File, offset: u64, len: u64) {
++    use std::os::fd::AsRawFd;
++    let (Ok(at), Ok(n)) = (libc::off_t::try_from(offset), libc::off_t::try_from(len)) else {
++        return;
++    };
++    // SAFETY: a plain system call on a descriptor this `File` owns; it reads and writes no memory of the process.
++    let _ = unsafe { libc::posix_fadvise(file.as_raw_fd(), at, n, libc::POSIX_FADV_WILLNEED) };
++}

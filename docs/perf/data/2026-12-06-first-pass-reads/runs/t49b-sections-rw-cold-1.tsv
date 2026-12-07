@@ -1,0 +1,29 @@
+row	queries	section	queries_reading	blocks	KiB	read_ms	decode_ms
+and/exact	200	Freqs	8	8	128.13	0.26	0.09
+and/exact	200	Postings	63	109	1745.7	7.91	1.32
+and/exact	200	TermInfo	112	297	4756.64	47.48	3.35
+facet/exact	200	Columns	2	26	351.5	0.29	0.26
+facet/exact	200	Postings	1	1	16.02	0.01	0.02
+facet/exact	200	TermInfo	7	9	144.14	0.45	0.06
+filtered/exact	200	Postings	6	15	180.16	0.14	0.12
+filtered/exact	200	Skip	2	8	74.94	0.11	0.06
+filtered/exact	200	TermInfo	14	26	324.34	0.44	0.13
+first query	1	Freqs	1	6	96.09	1.4	0.04
+first query	1	IdList	1	17	272.27	5	0.21
+first query	1	Norms	1	14	195.53	1.5	0.09
+first query	1	Postings	1	6	96.09	2.33	0.02
+first query	1	Skip	1	2	32.03	0.51	0.01
+first query	1	TermInfo	1	6	96.09	1.69	0.02
+overconstrained/exact	165	TermInfo	7	13	208.2	0.49	0.15
+phrase/exact	200	Positions	124	397	6326.87	80.79	4.99
+phrase/exact	200	Postings	7	8	118.3	0.79	0.09
+phrase/exact	200	TermInfo	47	67	1061.49	8.37	0.66
+sorted/exact	200	Columns	1	18	248.62	1.07	0.17
+sorted/exact	200	Postings	1	1	16.02	0.01	0.02
+sorted/exact	200	TermInfo	10	12	192.19	0.37	0.16
+term/exact	200	Freqs	79	184	2910.77	41.58	2.21
+term/exact	200	IdList	30	163	2540.62	26.02	1.72
+term/exact	200	Postings	142	368	5855.59	90.93	4.72
+term/exact	200	Skip	55	107	1671.31	21.99	1.36
+term/exact	200	TermInfo	158	603	9653.91	144.48	6.94
+typo/exact	200	TermInfo	3	4	64.06	0.17	0.05

@@ -1,0 +1,34 @@
+time,governor,perf_event_paranoid,kptr_restrict,note
+2026-12-06T20:28:16-03:00,performance,1,1,session start
+2026-12-06T20:38:01-03:00,performance,1,1,before t49a load1=0.98
+2026-12-06T20:38:07-03:00,performance,1,1,after t49a load1=0.99
+2026-12-06T20:38:07-03:00,performance,1,1,before t49b load1=0.99
+2026-12-06T20:38:38-03:00,performance,1,1,after t49b load1=1.24
+2026-12-06T20:47:00-03:00,performance,1,1,before t49c load1=0.97
+2026-12-06T20:47:00-03:00,performance,1,1,before t49d load1=0.97
+2026-12-06T20:47:00-03:00,performance,1,1,before t49e load1=0.97
+2026-12-06T20:47:18-03:00,performance,1,1,aborted t49c at its first side (a script error; nothing ran)
+2026-12-06T20:47:18-03:00,performance,1,1,aborted t49d at its first side (a script error; nothing ran)
+2026-12-06T20:47:18-03:00,performance,1,1,aborted t49e at its first side (a script error; nothing ran)
+2026-12-06T20:47:27-03:00,performance,1,1,before t49c load1=0.58
+2026-12-06T20:48:09-03:00,performance,1,1,after t49c load1=1.03
+2026-12-06T20:48:19-03:00,performance,1,1,before t49d load1=0.95
+2026-12-06T20:51:15-03:00,performance,1,1,after t49d load1=1.77
+2026-12-06T20:52:06-03:00,performance,1,1,before t49e load1=0.92
+2026-12-06T20:53:26-03:00,performance,1,1,after t49e load1=1.47
+2026-12-06T20:56:57-03:00,performance,1,1,before t49f load1=0.69
+2026-12-06T20:59:14-03:00,performance,1,1,after t49f load1=1.29
+2026-12-06T20:59:59-03:00,performance,1,1,before t49g load1=0.95
+2026-12-06T21:01:53-03:00,performance,1,1,after t49g load1=1.86
+2026-12-06T21:03:25-03:00,performance,1,1,before rec rw r0 load1=0.50
+2026-12-06T21:04:14-03:00,performance,1,1,after rec rw r0 load1=1.07
+2026-12-06T21:04:53-03:00,performance,1,1,before rec rw r1 load1=0.67
+2026-12-06T21:05:51-03:00,performance,1,1,after rec rw r1 load1=1.11
+2026-12-06T21:06:06-03:00,performance,1,1,before rec ro r1 load1=0.93
+2026-12-06T21:07:01-03:00,performance,1,1,after rec ro r1 load1=1.25
+2026-12-06T21:07:26-03:00,performance,1,1,before rec rw r2 load1=0.95
+2026-12-06T21:08:16-03:00,performance,1,1,after rec rw r2 load1=0.98
+2026-12-06T21:08:16-03:00,performance,1,1,before rec ro r2 load1=0.98
+2026-12-06T21:08:58-03:00,performance,1,1,after rec ro r2 load1=1.14
+2026-12-06T21:09:18-03:00,performance,1,1,before t49h load1=0.95
+2026-12-06T21:10:00-03:00,performance,1,1,after t49h load1=1.24

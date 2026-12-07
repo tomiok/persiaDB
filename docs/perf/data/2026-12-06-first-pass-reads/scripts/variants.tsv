@@ -1,0 +1,26 @@
+all	terminfo,lists,ids
+all2	terminfo,lists=2,ids
+all3	terminfo,lists=3,ids
+alllog	terminfo,lists,ids,log
+allpg4	terminfo,lists,ids,pg=4
+allpg8	terminfo,lists,ids,pg=8
+allra8	terminfo,lists,ids,ra=8
+full	open,kept-pread,terminfo,lists=2,ids,span
+fullb	open,span,terminfo,lists,ids
+fullkp	open,kept-pread,span,terminfo,lists,ids
+ids	ids
+keptpread	kept-pread
+none	
+nonelog	log
+open	open
+openkp	open,kept-pread
+openspan	open,span
+plan	terminfo,lists
+plan2	terminfo,lists=2
+ra16	ra=16
+ra2	ra=2
+ra32	ra=32
+ra4	ra=4
+ra8	ra=8
+span	span
+terminfo	terminfo

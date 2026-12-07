@@ -1,0 +1,165 @@
+//! SCRATCH driver for ROADMAP 15.2.49 (never committed as code; kept as `scripts/first_pass.rs.txt`): 15.2.43's
+//! `cold_open` driver (`docs/perf/data/2026-12-06-open-without-frames/scripts/cold_open43.rs.txt`) extended to the
+//! compare harness's cold pass. One facade `Db::open` of an existing database, timed as benches/compare's `open_cold`
+//! times it; the harness's first query (the first `term` query, `exact`); then, with `--pass`, one pass over the
+//! harness's plan in its order (every timed kind but `or`, which the persia adapter does not run, with `exact`; then
+//! the relaxing kinds with `relaxed`), each request built as `adapter-persia` builds it (`limit` 10, projection
+//! `none`). Around the open, the first query and every query of the pass: the partition's read counters
+//! (`/sys/block/sda/sda2/stat`: reads completed, merged, sectors, ms reading), this process's page faults and the
+//! block cache's hits and misses. Prints one JSON line for the open and first query, then one per query of the pass.
+//! The caller evicts the file and checks residency before each cold run.
+//!
+//! Usage: first_pass <path> [--read-only] [--queries FILE] [--pass] [--kinds term,and,phrase]
+use persia::{Durability, OpenOptions};
+use serde_json::{Value, json};
+use std::time::Instant;
+
+/// (minor, major) page faults of this process so far.
+fn faults() -> (u64, u64) {
+    let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+    let rest = stat.rsplit_once(')').map(|(_, r)| r).unwrap_or("");
+    let f: Vec<&str> = rest.split_whitespace().collect();
+    let n = |i: usize| f.get(i - 3).and_then(|s| s.parse().ok()).unwrap_or(0);
+    (n(10), n(12))
+}
+
+/// (reads completed, reads merged, sectors read, ms reading) of the partition holding the index.
+fn disk() -> [u64; 4] {
+    let s = std::fs::read_to_string("/sys/block/sda/sda2/stat").unwrap_or_default();
+    let f: Vec<u64> = s.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+    [0, 1, 2, 3].map(|i| f.get(i).copied().unwrap_or(0))
+}
+
+struct Probe {
+    d: [u64; 4],
+    f: (u64, u64),
+    c: (u64, u64),
+}
+
+fn probe(db: &persia::Db) -> Probe {
+    let s = db.block_cache_stats().ok();
+    Probe {
+        d: disk(),
+        f: faults(),
+        c: s.map_or((0, 0), |s| (s.hits, s.misses)),
+    }
+}
+
+fn delta(a: &Probe, b: &Probe) -> String {
+    format!(
+        "\"disk\":[{},{},{},{}],\"minflt\":{},\"majflt\":{},\"hits\":{},\"misses\":{}",
+        b.d[0] - a.d[0],
+        b.d[1] - a.d[1],
+        b.d[2] - a.d[2],
+        b.d[3] - a.d[3],
+        b.f.0 - a.f.0,
+        b.f.1 - a.f.1,
+        b.c.0 - a.c.0,
+        b.c.1 - a.c.1
+    )
+}
+
+/// The request `adapter-persia` sends for `q` under `variant` (`exact` or `relaxed`).
+fn request(q: &Value, variant: &str) -> Value {
+    let kind = q["kind"].as_str().unwrap_or("");
+    let words: Vec<&str> = q["words"].as_array().map(|w| w.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    let text = if kind == "phrase" { format!("\"{}\"", words.join(" ")) } else { words.join(" ") };
+    let mut r = json!({"q": text, "limit": 10, "projection": "none"});
+    if variant == "exact" {
+        r["relax"] = json!(false);
+    }
+    if let Some(c) = q.get("filter").and_then(|f| f.get("category")) {
+        r["filter"] = json!({"term": ["category", c]});
+    }
+    if q.get("sort").and_then(Value::as_str) == Some("popularity_desc") {
+        r["sort"] = json!([{"field": "popularity", "order": "desc"}]);
+    }
+    if let Some(f) = q.get("facet").and_then(Value::as_str) {
+        r["facets"] = json!([{"field": f, "size": 10}]);
+    }
+    r
+}
+
+fn main() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    let path = args.get(1).ok_or_else(|| anyhow::anyhow!("usage: first_pass <path> [--read-only] [--queries FILE] [--pass] [--kinds a,b]"))?;
+    let read_only = args.iter().any(|a| a == "--read-only");
+    let pass = args.iter().any(|a| a == "--pass");
+    let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    let queries_path = arg("--queries").unwrap_or_else(|| {
+        "/home/tomasito/dev/persia-wt/perf-batch1/benches/compare/data/msmarco/200k/queries-1.jsonl".to_owned()
+    });
+    let kinds: Option<Vec<String>> = arg("--kinds").map(|k| k.split(',').map(str::to_owned).collect());
+    let queries: Vec<Value> = std::fs::read_to_string(&queries_path)?
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(serde_json::from_str)
+        .collect::<Result<_, _>>()?;
+    // PREFETCH-SETUP
+
+    let f0 = faults();
+    let d0 = disk();
+    let t = Instant::now();
+    let db = OpenOptions::new().durability(Durability::Fsync).read_only(read_only).open(path)?;
+    let docs = db.collection("docs")?;
+    let _schema = docs.schema()?;
+    let open_ns = t.elapsed().as_nanos();
+    let d1 = disk();
+    let f1 = faults();
+    // READLOG-OPEN
+    let first = queries.iter().find(|q| q["kind"] == "term").ok_or_else(|| anyhow::anyhow!("no term query"))?;
+    let req = request(first, "exact").to_string();
+    let p0 = probe(&db);
+    let t = Instant::now();
+    let resp = docs.search_json(&req)?;
+    let first_ns = t.elapsed().as_nanos();
+    let p1 = probe(&db);
+    print!(
+        "{{\"read_only\":{read_only},\"open_ms\":{:.3},\"open_minflt\":{},\"open_majflt\":{},\"open_disk\":[{},{},{},{}],\"first_query_ms\":{:.3},\"hits\":{},\"first\":{{{}}}",
+        open_ns as f64 / 1e6,
+        f1.0 - f0.0,
+        f1.1 - f0.1,
+        d1[0] - d0[0], d1[1] - d0[1], d1[2] - d0[2], d1[3] - d0[3],
+        first_ns as f64 / 1e6,
+        resp.hits.len(),
+        delta(&p0, &p1),
+    );
+    // READLOG-FIRST
+    println!("}}");
+
+    if pass {
+        let runnable: Vec<&Value> = queries
+            .iter()
+            .filter(|q| {
+                let k = q["kind"].as_str().unwrap_or("");
+                k != "relevance" && k != "or" && kinds.as_ref().is_none_or(|ks| ks.iter().any(|x| x == k))
+            })
+            .collect();
+        let relaxing = |q: &Value| matches!(q["kind"].as_str(), Some("typo" | "overconstrained"));
+        let mut plan: Vec<(&Value, &str)> = runnable.iter().map(|q| (*q, "exact")).collect();
+        plan.extend(runnable.iter().filter(|q| relaxing(q)).map(|q| (*q, "relaxed")));
+        let mut seq = 0usize;
+        for (q, variant) in plan {
+            let req = request(q, variant).to_string();
+            // PREFETCH-QUERY
+            let p0 = probe(&db);
+            let t = Instant::now();
+            let resp = docs.search_json(&req)?;
+            let ns = t.elapsed().as_nanos();
+            let p1 = probe(&db);
+            print!(
+                "{{\"seq\":{seq},\"id\":{},\"variant\":\"{variant}\",\"ms\":{:.4},\"n\":{},{}",
+                q["id"],
+                ns as f64 / 1e6,
+                resp.hits.len(),
+                delta(&p0, &p1)
+            );
+            // READLOG-QUERY
+            println!("}}");
+            seq += 1;
+        }
+    }
+    drop(docs);
+    db.close()?;
+    Ok(())
+}
