@@ -520,8 +520,9 @@ impl StatisticsProvider for SegmentStatistics {
         self.df(field, term).map(drop)
     }
 
-    /// Whether a search of these segments read from its source since the last call ([`Self::note_missed`]). Loads
-    /// only when nothing was told and nothing changes: a search whose blocks are cached writes to no shared line.
+    /// Whether a search of these segments read from its source since the last call
+    /// (`SegmentStatistics::note_missed`). Loads only when nothing was told and nothing changes: a search whose
+    /// blocks are cached writes to no shared line.
     fn take_missed(&self) -> bool {
         let missed = self.missed.load(Ordering::Relaxed);
         if missed {
