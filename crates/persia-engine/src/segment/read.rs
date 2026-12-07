@@ -39,6 +39,7 @@ pub use columns::{
 pub use error::{ReadError, SegmentCorruption, UnsupportedSegment};
 pub use footer::FieldStats;
 pub use postings::{BlockMax, Postings, Tombstones};
+pub(crate) use source::FIRST_READ_LEN;
 pub use source::SegmentRanges;
 pub(crate) use terms::prefix_successor;
 pub use terms::{TermIndex, TermInfo, TermStream};
@@ -245,6 +246,10 @@ impl Segment {
         schema: &CollectionSchema,
         cache: Arc<BlockCache>,
     ) -> Result<Self, ReadError> {
+        // A segment read by ranges that keeps nothing yet reads everything below from its source: it asks for it
+        // ahead (ROADMAP 15.2.49). An evolution's reopen holds its footer, tables and raw sections, and asks for
+        // nothing.
+        let read_ahead = source.keeps_nothing();
         let tail = Self::footer_tail(&source)?;
         let footer = footer::parse(tail.as_slice(), source.len(), source.base_offset(), schema)?;
         let mut segment = Self {
@@ -268,7 +273,14 @@ impl Segment {
                 .collect(),
         };
         segment.check_presence()?;
+        // Hints (SPEC §10.6, ADR-0073 amended): the checks below read what they read, in their order.
+        if read_ahead {
+            segment.advise_tables_and_raw_sections();
+        }
         segment.validate_tables()?;
+        if read_ahead {
+            segment.advise_checked_records();
+        }
         segment.check_sections()?;
         Ok(segment)
     }

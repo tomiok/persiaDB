@@ -18,9 +18,10 @@
 
 use std::sync::Arc;
 
+use persia_analysis::AnalyzerRegistry;
 use persia_engine::db::{
-    CancelToken, Database, DatabaseOptions, Execution, ManualClock, SearchRequest, SegmentIds,
-    Snapshot, Threads,
+    CancelToken, Database, DatabaseOptions, Execution, ManualClock, ReadOnlyDatabase,
+    SearchRequest, SegmentIds, Snapshot, Threads,
 };
 use persia_engine::document::{Document, Value};
 use persia_engine::merge::{MergeOptions, MergePolicy};
@@ -230,4 +231,64 @@ fn a_cancelled_search_asks_for_no_lists() {
         .unwrap();
     assert!(!found.hits.is_empty());
     assert!(!file.take_advised().is_empty());
+}
+
+/// The ranges an open of `file` asks for, by `open` (which opens it and may drop the handle).
+fn asked_by_open(file: &SimFile, open: impl FnOnce(SimFile)) -> Vec<(u64, u64)> {
+    file.record_advice();
+    open(file.clone());
+    file.take_advised()
+}
+
+/// An open asks for every segment frame's header (24 bytes) and footer tail (the payload's last 4 096 bytes) before it
+/// reads the first segment, then, segment by segment, for what each open reads; read-write and read-only alike.
+#[test]
+fn an_open_asks_for_every_segments_header_and_footer_first() {
+    let segments = 3;
+    let file = built(segments, 400);
+    let end = u64::try_from(file.bytes().len()).unwrap();
+    let read_write = asked_by_open(&file, |f| drop(Database::open_on(f, options()).unwrap()));
+    let read_only = asked_by_open(&file, |f| {
+        drop(ReadOnlyDatabase::open_on(f, &AnalyzerRegistry::builtin()).unwrap());
+    });
+    assert_eq!(read_write, read_only, "both opens read the same ranges");
+    let asked = read_write;
+    // Header and tail of each segment, in the manifest's order (the order they were committed in, so by offset).
+    let (first, rest) = asked.split_at(2 * segments);
+    let mut frames = Vec::new();
+    for pair in first.chunks(2) {
+        let [(header, 24), (tail, 4096)] = pair else {
+            panic!("not a header and a footer tail: {pair:?}");
+        };
+        assert!(*header >= 12_288 && header % 8 == 0, "{header}");
+        // The payload starts after the 24-byte header and ends with the tail.
+        frames.push(header + 24..tail + 4096);
+    }
+    assert!(
+        frames.windows(2).all(|w| w[0].end <= w[1].start),
+        "{frames:?}"
+    );
+    // Then each segment's own hints, a segment at a time, each inside its frame's payload.
+    assert!(rest.len() >= segments * 10, "{} ranges", rest.len());
+    let mut at = 0;
+    for (offset, len) in rest {
+        assert!(*len > 0 && offset + len <= end);
+        while !(frames[at].start <= *offset && offset + len <= frames[at].end) {
+            at += 1;
+            assert!(at < segments, "{offset}+{len} is in no later segment");
+        }
+    }
+    assert_eq!(at, segments - 1, "every segment asked");
+}
+
+/// A database created on an empty file, and one reopened with nothing committed, have no segment to ask for.
+#[test]
+fn an_open_without_segments_asks_for_nothing() {
+    let file = SimFile::new();
+    file.record_advice();
+    let mut db = Database::create_on(file.clone(), [1; 16], options()).unwrap();
+    db.create_collection(schema()).unwrap();
+    drop(db);
+    drop(Database::open_on(file.clone(), options()).unwrap());
+    assert_eq!(file.take_advised(), []);
 }

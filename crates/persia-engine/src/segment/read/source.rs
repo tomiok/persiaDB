@@ -14,6 +14,10 @@ use persia_format::ByteSource;
 
 use super::error::ReadError;
 
+/// The default of [`SegmentRanges::first_read_len`]: the bytes an open reads first for a footer or a block table,
+/// and so the tail of a segment frame a database asks for before it opens the segment (ROADMAP 15.2.49).
+pub(crate) const FIRST_READ_LEN: u64 = 4096;
+
 /// The bytes of one segment, read by ranges: what [`Segment::open_ranged`](super::Segment::open_ranged) reads through.
 ///
 /// Implemented by the database for a committed segment frame of its container
@@ -76,7 +80,7 @@ pub trait SegmentRanges: Send + Sync + Debug {
     /// block-framed section for its table, before reading more when the locator or the table trailer says it needs
     /// more: 4 096 by default (SPEC §5.1). At least 32 (the locator and a table trailer); a smaller value counts as 32.
     fn first_read_len(&self) -> u64 {
-        4096
+        FIRST_READ_LEN
     }
 
     /// The segment's bytes `range` (relative to its first byte, within `0..len`), whose [`ByteSource::base_offset`] is
@@ -187,6 +191,19 @@ impl Source {
     /// Whether every byte is at hand, so checks of bytes no read uses (padding) can run at the open.
     pub(super) fn is_whole(&self) -> bool {
         matches!(self, Self::Whole(_))
+    }
+
+    /// Whether the source is read by ranges and keeps no range yet: a segment's first open, whose footer, tables and
+    /// raw sections are all to be read (an evolution's reopen holds them, and reads none).
+    pub(super) fn keeps_nothing(&self) -> bool {
+        match self {
+            Self::Whole(_) => false,
+            Self::Ranged(r) => r
+                .kept
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_empty(),
+        }
     }
 
     /// The bytes `range` (relative to the segment start, which the caller checked against its length), kept for the

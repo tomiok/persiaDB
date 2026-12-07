@@ -181,6 +181,40 @@ impl Segment {
         advise_runs(&ids, blocks);
     }
 
+    /// Asks for what the open of this segment reads once its footer is parsed (ADR-0073 amended, an open's hints):
+    /// the tail of every block-framed section, where its block table is (as many bytes as the open reads of it
+    /// first, [`SegmentRanges::first_read_len`](super::SegmentRanges::first_read_len)), and every raw section whole
+    /// (the FSTs, which the open keeps). The open then reads them one after another, as it did.
+    pub(super) fn advise_tables_and_raw_sections(&self) {
+        let probe = self.source.first_read_len();
+        for section in &self.footer.sections {
+            let (start, end) = (section.range.start, section.range.end);
+            let from = if section.kind.is_block_framed() {
+                end.saturating_sub(probe).max(start)
+            } else {
+                start
+            };
+            self.source.advise(from..end);
+        }
+    }
+
+    /// Asks for the blocks the open's record-array check reads once the block tables are read (SPEC §8.7.1): the
+    /// block holding the last record end of `DocStore`, `IdList` and `BlobRefs`.
+    pub(super) fn advise_checked_records(&self) {
+        let last_at = u64::from(self.doc_count())
+            .saturating_mul(8)
+            .saturating_sub(8);
+        for kind in [
+            SectionKind::DocStore,
+            SectionKind::IdList,
+            SectionKind::BlobRefs,
+        ] {
+            if let Some(records) = self.hint_stream(kind, SEGMENT_FIELD) {
+                records.advise_bytes(last_at, last_at.saturating_add(8));
+            }
+        }
+    }
+
     /// The block-framed section `(kind, field)` for a hint: `None` when it is absent or cannot be opened, which the
     /// read that follows reports.
     fn hint_stream(&self, kind: SectionKind, field: u32) -> Option<Stream<'_>> {
@@ -323,14 +357,23 @@ pub(crate) mod testing {
             })
             .finish()
             .unwrap();
+        let (segment, recording) = open(schema, ByteSource::new(bytes.into()));
+        recording.take();
+        (segment, recording)
+    }
+
+    /// The segment `bytes` opened by ranges through a new `Recording`, which holds the open's calls.
+    pub(crate) fn open(
+        schema: &CollectionSchema,
+        bytes: ByteSource,
+    ) -> (Arc<Segment>, Arc<Recording>) {
         let recording = Arc::new(Recording {
-            bytes: ByteSource::new(bytes.into()),
+            bytes,
             log: Mutex::default(),
         });
         let ranges: Arc<dyn SegmentRanges> = recording.clone();
         let segment =
             Segment::open_ranged(ranges, schema, Arc::new(BlockCache::new(64 << 20))).unwrap();
-        recording.take();
         (Arc::new(segment), recording)
     }
 
@@ -385,7 +428,9 @@ pub(crate) mod testing {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
-    use super::testing::{Event, body, covered, kinds, schema, segment, set, split};
+    use super::testing::{
+        Event, Recording, body, covered, kinds, open, schema, segment, set, split,
+    };
     use super::*;
     use crate::segment::SegmentRanges;
 
@@ -628,6 +673,113 @@ mod tests {
         seg.advise_id_ends(&[]);
         seg.advise_ids(&[600]);
         assert_eq!(rec.take(), []);
+    }
+
+    /// An open by ranges reads its footer, then asks for every block table's tail and every raw section before it
+    /// reads the first, then for the record blocks its check reads: everything it reads after the footer was asked
+    /// for first, and it reads what it read without the hints.
+    #[test]
+    fn an_open_asks_for_its_tables_raw_sections_and_record_blocks() {
+        let schema = schema();
+        let (first, rec) = segment(&schema, 1, "d", 600, "");
+        let (seg, rec) = open(&schema, rec.read_whole().unwrap());
+        let events = rec.take();
+        let sections = seg.sections().unwrap();
+        // The footer first, with no hint of the segment's own: where it is, only the caller knew before.
+        assert!(matches!(events[0], Event::Read(_)), "{:?}", events[0]);
+        let footer_reads = events
+            .iter()
+            .take_while(|e| matches!(e, Event::Read(_)))
+            .count();
+        // One hint per section, in table order: a block-framed section's last 4 096 bytes (all of a shorter one), a
+        // raw section whole.
+        let tails: Vec<_> = sections
+            .iter()
+            .map(|s| {
+                let end = s.offset + s.len;
+                let from = if s.stream.is_some() {
+                    end.saturating_sub(4096).max(s.offset)
+                } else {
+                    s.offset
+                };
+                Event::Advise(from..end)
+            })
+            .collect();
+        assert_eq!(events[footer_reads..footer_reads + tails.len()], tails[..]);
+        // Then the tables are read, then the record blocks asked for (`DocStore` and `IdList`; no `BlobRefs` here).
+        let rest = &events[footer_reads + tails.len()..];
+        let records: Vec<_> = rest
+            .iter()
+            .filter(|e| matches!(e, Event::Advise(_)))
+            .cloned()
+            .collect();
+        let (_, record_hints) = split(&records);
+        assert_eq!(
+            kinds(&seg, u32::MAX, &record_hints),
+            set(&[SectionKind::DocStore, SectionKind::IdList])
+        );
+        assert_eq!(record_hints.len(), 2);
+        // Every read after the footer's lies in a range asked for before it.
+        let mut asked = Vec::new();
+        for event in &events[footer_reads..] {
+            match event {
+                Event::Advise(r) => asked.push(r.clone()),
+                Event::Read(r) => assert!(
+                    covered(std::slice::from_ref(r), &asked),
+                    "{r:?} was not asked for"
+                ),
+            }
+        }
+        // The hints change no read: the same reads, in the same order, as an open that gets none through its source.
+        #[derive(Debug)]
+        struct Deaf(std::sync::Arc<Recording>);
+        impl SegmentRanges for Deaf {
+            fn len(&self) -> u64 {
+                self.0.len()
+            }
+            fn base_offset(&self) -> u64 {
+                self.0.base_offset()
+            }
+            fn read(
+                &self,
+                range: std::ops::Range<u64>,
+            ) -> Result<persia_format::ByteSource, crate::segment::ReadError> {
+                self.0.read(range)
+            }
+            fn read_whole(&self) -> Result<persia_format::ByteSource, crate::segment::ReadError> {
+                self.0.read_whole()
+            }
+        }
+        rec.take();
+        let deaf: std::sync::Arc<dyn SegmentRanges> =
+            std::sync::Arc::new(Deaf(std::sync::Arc::clone(&rec)));
+        Segment::open_ranged(
+            deaf,
+            &schema,
+            std::sync::Arc::new(crate::segment::BlockCache::new(64 << 20)),
+        )
+        .unwrap();
+        let (plain_reads, none) = split(&rec.take());
+        assert!(none.is_empty());
+        assert_eq!(plain_reads, split(&events).0);
+        drop(first);
+    }
+
+    /// An evolution's reopen holds the footer, the tables and the raw sections: it reads nothing and asks for
+    /// nothing.
+    #[test]
+    fn a_reopen_asks_for_nothing() {
+        let schema = schema();
+        let (seg, rec) = segment(&schema, 1, "d", 600, "");
+        let again = seg.reopen(&schema).unwrap();
+        let events = rec.take();
+        let (reads, hints) = split(&events);
+        assert!(hints.is_empty(), "{hints:?}");
+        // Its record check reads through its own cache entries: the blocks, not the kept ranges.
+        assert_eq!(
+            kinds(&again, u32::MAX, &reads),
+            set(&[SectionKind::DocStore, SectionKind::IdList])
+        );
     }
 
     /// A segment held in memory asks for nothing, and reads as it did.

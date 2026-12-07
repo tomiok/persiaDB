@@ -29,6 +29,7 @@ mod kind;
 pub(crate) mod norms;
 pub(crate) mod pairs;
 mod read;
+pub(crate) use read::FIRST_READ_LEN;
 pub(crate) use read::ListsAhead;
 #[cfg(test)]
 pub(crate) use read::ahead_testing;
