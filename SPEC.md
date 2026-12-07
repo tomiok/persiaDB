@@ -1938,7 +1938,9 @@ positive. The weight is not given a floor: any finite `w_f` in `(0, 1000]` is le
   value: its terms, column keys, deletions, a `bool` column's trues, which documents have a value, a field's keys or
   keyword values, and norms; ROADMAP 7.6.5, 7.6.6), reading the page's documents, and the check of an FST at its
   first use (§5.3, ADR-0072: one walk of a segment's `TermDict` or `IdMap`, the first time a search reads it after the
-  database's open) run to their end first. Those
+  database's open) run to their end first. Reads the search asked the operating system for ahead (§10.6) may still
+  be in flight after a deadline or a cancellation; the hints ignore their own failures and never run a check the
+  search would not run at that point, so the order of reported errors is unchanged. Those
   copies step between their chunks, never under the lock: one step per term tried and one additional step per matched term after its `df` is counted, column key, kill version, length,
   keyword posting and keyword value, so an expansion that matches nothing in a large memtable or a filter, sort or
   facet over one stops too; norms one step per chunk, since copying a norm costs less than a step. When another view
@@ -3892,7 +3894,9 @@ dedup concurrent identical fetches. Segment footers and FSTs are pinned on open 
 checked: an FST's structure and values are checked at its first use, §5.3, ADR-0072). A segment a local database's open reads (a flush's or a merge's, written by the
 handle, stays in its memory) is read the same way (ROADMAP 15.2.43, ADR-0073): its open reads the frame header, the footer, the block tables and the
 raw sections (the FSTs) and keeps them, with the record arrays' blocks it checks (§8.7.1) in the cache; every other block
-is read from the file (or its mapping) when it is first decoded.
+is read from the file (or its mapping) when it is first decoded. The local read path may ask the operating system to
+read ahead the blocks a search or an open is about to read (ROADMAP 15.2.49, ADR-0073 amended): it is a hint, with no
+effect on results or errors, and a no-op where the platform has no such call.
 Above it, an open segment reads its block-framed sections (SPEC §5.2) through a cache of **decoded** blocks keyed by
 `(open segment, section, block)`, LRU and bounded in bytes, which any number of segments may share (each opening of a
 segment has its own entries, dropped with it): once a block is in it, term lookups, posting lists, norms, columns and

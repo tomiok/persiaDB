@@ -2,8 +2,8 @@
 
 - Status: proposed
 - Date: 2026-10-18
-- Related: SPEC §4.5.1, §4.7; amends ADR-0016 (decision 5) and ADR-0017 (decision 3); ADR-0001, ADR-0010;
-  ROADMAP 2.3.10, 2.4.18
+- Related: SPEC §4.5.1, §4.7, §10.6; amends ADR-0016 (decision 5) and ADR-0017 (decision 3); ADR-0001, ADR-0010;
+  ROADMAP 2.3.10, 2.4.18, 15.2.45 and 15.2.49 (amendments below)
 
 ## Context
 
@@ -99,3 +99,23 @@ capacity, after a fallible reservation, until `len` bytes are read; `EINTR` retr
 zero-filling default. No cursor moves and no lock is taken. Where `off_t` is 32 bits (32-bit Linux and Android, on
 which `libc::pread` is the 32-bit-offset call), a range that ends past it is read the zero-filling way, through std,
 whose positioned read uses `pread64` there.
+
+## Amendment (2026-12-06, ROADMAP 15.2.49): asking the kernel to read a range ahead
+
+A segment of a local database is read by ranges (ADR-0073): a search after a cold open reads its blocks from the file
+one positioned read after another, each waiting for the disk (`docs/perf/2026-12-06-first-pass-reads.md` §2, §3: 51
+blocks and 12 ms for the first query, 1 425 blocks and 279 of 310 ms for the comparison harness's cold `term` row).
+The blocks of each stage of a search are known before the first is read, and the standard library has no call to ask
+for a range of a file without reading it.
+
+**Decision** (the user's, 2026-12-06). `sys::advise_willneed(&File, offset, len)`:
+`posix_fadvise(fd, offset, len, POSIX_FADV_WILLNEED)` on Linux and Android, nothing elsewhere. It reads and writes no
+memory of the process, moves no cursor and takes no lock; its one `unsafe` block states that. Its result is ignored: a
+hint that fails changes nothing (the read that follows reads the bytes as it would have). An offset or a length that
+does not fit `off_t` (32-bit Linux and Android) gives no hint. `ContainerFile::advise_willneed` is a provided method
+that does nothing; `File` implements it with this call, so a `SimFile` and any other file are never advised, and a
+`SimFile` records the ranges it was asked for, for the tests. Who calls it, and when, is ADR-0073's amendment of the
+same date.
+
+macOS (`fcntl(F_RDADVISE)`) and Windows (nothing for a file handle) get no hint: reads there are as before, and no
+test or benchmark expects a difference on those platforms beyond unchanged behaviour and results.

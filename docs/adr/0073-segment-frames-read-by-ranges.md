@@ -2,7 +2,7 @@
 
 - Status: proposed
 - Date: 2026-12-06
-- Related: SPEC §4.4, §4.7, §5.1, §5.2, §5.3, §8.6, §8.7.1, §10.1, §10.6; ROADMAP 15.2.43, 15.2.13; amends ADR-0017
+- Related: SPEC §4.4, §4.7, §5.1, §5.2, §5.3, §7.3, §8.6, §8.7.1, §10.1, §10.6; ROADMAP 15.2.43, 15.2.13, 15.2.49 (amendment below); amends ADR-0017
   (decision 4) and ADR-0029 (decisions 7 and 8); ADR-0009, ADR-0010, ADR-0067, ADR-0072;
   `docs/perf/2026-12-06-open-without-frames.md`
 
@@ -102,3 +102,56 @@ The user's decision of 2026-12-06 (three questions, the recommended option each 
   the inner checksums report damage a read meets, and `verify` the rest.
 - **A non-zero `flags` read whole with its CRC instead of corruption**: keeps SPEC §4.4's permission for a compressed
   Segment frame, which no writer uses; not chosen.
+
+## Amendment (2026-12-06, ROADMAP 15.2.49): the read path asks for its blocks ahead
+
+Decision 4 left every block to the read that decodes it. Measured on the 200k comparison index
+(`docs/perf/2026-12-06-first-pass-reads.md`): the first query after a cold open took 34.6 ms read-write and 35.7 ms
+read-only against 22.4 and 22.8 warm, its 51 blocks read one after another; the comparison harness's cold `term` row
+read 1.05 / 6.98 ms (p50 / p99), 279 of its 310 ms inside a read. The kernel reads nothing ahead on these positioned
+reads. A cold term query is three stages, each serial: the term's `TermInfo` block in every segment, the first blocks
+of its lists, two `IdList` blocks per hit.
+
+**Decision** (the user's, 2026-12-06: options A and B of the finding's §6; not C, D or E).
+
+1. **A hint, never a read.** `SegmentRanges::advise(range)` asks for bytes the segment is about to read; the
+   database's implementation passes it to the file handle its ranges are read through
+   (`persia_storage::container::FrameRanges::advise`, `posix_fadvise(WILLNEED)` on Linux and Android, ADR-0021
+   amended), which fills the page cache a `pread` and the mapping both read. It is a provided method that does
+   nothing: a segment held in memory, a `SimFile` and every other platform read as before. A hint has no effect on
+   results or errors (SPEC §10.6). It ignores its own failures, and it never runs a check the search would not run at
+   that point: a hint for a segment whose FST is not checked yet (ADR-0072) is not given, since finding a term's
+   record needs the FST. So the order in which errors are reported is the one it was (SPEC §7.3). Reads asked for may
+   still be in flight when a search stops at its deadline or is cancelled; they finish in the kernel.
+2. **What a search asks for (A)**, each only after a read of that search missed the block cache, so a search whose
+   blocks are cached pays a comparison:
+   - at a term's lookup by the statistics (once per term and snapshot): when a segment's `TermInfo` read missed, the
+     term's `TermInfo` block in every later segment whose `TermDict` is checked;
+   - before a plan's views run, when planning missed, once per plan: per view, the first blocks of the lists its
+     matcher opens. A lone word or a disjunction's clause: its `Skip` entries (at most 16 KiB of them), `Postings`
+     and `Freqs`. A conjunction: `Skip` and `Postings` of its cheapest word in that segment, and of the others their
+     `Skip` entries (the `Postings` of a list too short to have any); nothing for a segment that lacks a required
+     word. A phrase: `Skip`, `Postings`, `Freqs` and `Positions` of each term. And the `Norms` of the scored `text`
+     fields, whole, up to 64 blocks;
+   - before the page's documents are read (projection `none`), when the search missed: the `IdList` blocks holding
+     the hits' record ends, then, those read, the blocks holding the ids.
+3. **What an open asks for (B)**: every live segment frame's header and footer tail before the first segment is
+   opened; then, per segment, once its footer is read, every block table's tail and every raw section; then, the
+   tables read, the record arrays' blocks the open checks. The read-only open keeps its mapping: the hints fill the
+   page cache it reads, and stop the 128 KiB the kernel reads around each fault.
+4. **Not chosen**: reading the read-only open's kept ranges by `pread` (34.7 ms against 25.7 with the hints, 4 MB of
+   heap per handle, a warm open twice as long); a miss reading its aligned 128 KiB group (the cold `term` p50 0.17 ms
+   but its p99 8.7); coalescing multi-block reads (1 419 runs for 1 425 blocks).
+
+**Accepted costs** (the finding's prototype, §5; the leaf's write-up has the implementation's):
+- **Read-only, the hints replace the mapping's read-around, deliberately.** A cold pass over a mapped index was
+  living on the 128 KiB the kernel reads around every fault. With exact hints the read-only cold `term` row goes from
+  0.16 to 0.62 ms at p50 and the pass's total (`term`, `and`, `phrase`) from 259.5 to 304.4 ms (+17 %), while its
+  p99 goes from 7.4 to 2.9 ms and the first query from 36.1 to 24.7 ms. The user chose exact hints in both modes: one
+  read path, the same tails, and the query a user waits for after an open is the first one. This is a decision, not
+  a regression that went unseen.
+- **The first pass over a warm page cache** (the block cache empty, the file in memory): a hint for pages already
+  resident is a system call of about 2 µs per block's first read, +8 % on that pass's `term` row. Accepted and
+  measured in this leaf; no "reads are fast" gate and no `preadv2(RWF_NOWAIT)` for now.
+- **A warm open**: about 115 hints, +0.15 ms read-only and +0.21 ms read-write.
+- **The first query's `TermInfo` reads stay serial**: no FST is checked yet when it looks its term up (decision 1).
