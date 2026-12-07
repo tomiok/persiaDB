@@ -661,6 +661,11 @@ mod tests {
             vec![a.join().unwrap(), b.join().unwrap()]
         });
         assert_eq!(*blocks[0], *blocks[1]);
+        // The reader that took the lock second found the first one's copy there and returns it, not its own.
+        assert!(
+            Arc::ptr_eq(&blocks[0], &blocks[1]),
+            "both readers return the copy kept"
+        );
         let stats = cache.stats();
         assert_eq!((stats.misses, stats.blocks), (2, 1));
         assert_eq!(stats.bytes, u64::try_from(blocks[0].capacity()).unwrap());
@@ -684,6 +689,29 @@ mod tests {
         assert_eq!(*b, 7);
         let stats = cache.stats();
         assert_eq!((stats.blocks, stats.bytes), (1, 60));
+        assert_eq!(
+            (stats.hits, stats.misses),
+            (0, 2),
+            "an item cached as another type is a miss, not a hit"
+        );
+    }
+
+    /// A block costs what it holds allocated, its capacity, not its length.
+    #[test]
+    fn a_block_costs_its_capacity() {
+        let cache = BlockCache::new(1 << 10);
+        let block = cache
+            .get(0, (SectionKind::Postings, 1, 0), || {
+                let mut block = Vec::with_capacity(64);
+                block.push(0_u8);
+                Ok::<_, ()>(block)
+            })
+            .unwrap();
+        assert!(block.capacity() > block.len());
+        assert_eq!(
+            cache.stats().bytes,
+            u64::try_from(block.capacity()).unwrap()
+        );
     }
 
     #[test]
