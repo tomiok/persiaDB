@@ -125,7 +125,9 @@ fn zero_filled(file: &File, buf: &mut Vec<u8>, len: usize, offset: u64) -> io::R
 /// together instead of one read after another (SPEC §10.6). The standard library has no such call. Whether the
 /// kernel took the hint: `false` on Linux and Android when it refused it or when `offset` or `len` does not fit the
 /// platform's `off_t`, and always `false` elsewhere, where there is no hint to give. A hint is never an error: the
-/// read that follows reads the bytes as it would have.
+/// read that follows reads the bytes as it would have. Nor is a taken hint a promise: Linux cuts one request to the
+/// larger of the device's I/O size and its read-ahead window and still reports success, so of a range longer than
+/// that only the start is read ahead.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) fn advise_willneed(file: &File, offset: u64, len: u64) -> bool {
     use std::os::fd::AsRawFd;

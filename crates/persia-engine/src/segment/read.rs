@@ -31,6 +31,7 @@ use roaring::RoaringBitmap;
 pub(crate) use advise::ListsAhead;
 #[cfg(test)]
 pub(crate) use advise::testing as ahead_testing;
+pub(crate) use cache::thread_misses;
 pub use cache::{BlockCache, CacheStats};
 pub use columns::{
     BoolColumn, KeyBlock, KeywordColumn, KeywordCursor, KeywordOrds, Norms, NormsCursor,

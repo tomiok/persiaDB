@@ -3,7 +3,7 @@
 
 use core::cell::Cell;
 use core::ops::Bound;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicU8, Ordering};
 
 use roaring::RoaringBitmap;
 
@@ -12,7 +12,7 @@ use crate::query::{
 };
 use crate::schema::{CollectionSchema, Field, FieldId, FieldKind};
 use crate::score::{FieldParams, ScoreError, TermScorer};
-use crate::segment::{ReadError, prefix_successor};
+use crate::segment::{ReadError, prefix_successor, thread_misses};
 use crate::stats::{StatisticsProvider, TermInfos};
 use crate::view::SearchView;
 
@@ -44,25 +44,31 @@ pub struct SearchPlan {
     /// The collection's static rank, which every hit's score adds after its query's (SPEC §6.2.3, §7.2, ROADMAP
     /// 10.1.45); `None` without one or with `weight` 0.
     static_rank: Option<RankPlan>,
-    /// Whether a read of the statistics' sources missed their block cache while the plan was made or since the plan
-    /// before it, until the plan's first search takes it ([`Self::take_read_ahead`]): that search asks for its
-    /// views' lists ahead (ROADMAP 15.2.49).
+    /// What planning learned about its sources being read from, until the plan's first search takes it
+    /// ([`Self::take_read_ahead`], ROADMAP 15.2.49).
     read_ahead: ReadAhead,
 }
 
-/// A flag a shared plan gives up once: set by planning, taken by the first search that runs the plan.
+/// What a shared plan tells the first search that runs it, once: whether to ask for its views' lists ahead, and
+/// whether the plan's own lookups read from their sources.
 #[derive(Debug, Default)]
-struct ReadAhead(AtomicBool);
+struct ReadAhead(AtomicU8);
 
 impl ReadAhead {
-    fn new(set: bool) -> Self {
-        Self(AtomicBool::new(set))
+    /// A search of the statistics' sources read from them before this plan was made, or its own lookups did.
+    const ASK: u8 = 1;
+    /// The plan's own lookups read a block the cache did not hold.
+    const MISSED: u8 = 2;
+
+    fn new(before: bool, missed: bool) -> Self {
+        let ask = if before || missed { Self::ASK } else { 0 };
+        Self(AtomicU8::new(ask | if missed { Self::MISSED } else { 0 }))
     }
 }
 
 impl Clone for ReadAhead {
     fn clone(&self) -> Self {
-        Self::new(self.0.load(Ordering::Relaxed))
+        Self(AtomicU8::new(self.0.load(Ordering::Relaxed)))
     }
 }
 
@@ -236,8 +242,9 @@ impl SearchPlan {
         terms: Option<&dyn TermSource>,
     ) -> Result<Self, SearchError> {
         // Before: the searches since the last plan. It also tells the statistics, whose lookups below then ask for
-        // a term's records ahead.
+        // a term's records ahead. Then this planning's own reads: its lookups run on this thread.
         let before = stats.take_missed();
+        let misses = thread_misses();
         let root = plan(
             query,
             schema,
@@ -251,21 +258,26 @@ impl SearchPlan {
             check_share: None,
             proximity: false,
             static_rank: RankPlan::of(schema),
-            // After: this planning's own lookups.
-            read_ahead: ReadAhead::new(stats.take_missed() | before),
+            read_ahead: ReadAhead::new(before, thread_misses() != misses),
             root,
         })
     }
 
-    /// Whether a read missed the block cache while the plan was made, or in the searches since the plan before it
-    /// (the sources are being read from: what this plan's views read next is likely not cached either), told once:
-    /// the first search that runs the plan takes it, and asks for the first blocks of the lists its views are about
-    /// to read (SPEC §10.6, ROADMAP 15.2.49, ADR-0073 amended). A plan made while every read finds its block
-    /// cached, and a plan run again, say no, so such a search asks for nothing.
-    pub(crate) fn take_read_ahead(&self) -> bool {
+    /// What the plan's first search is told, once: whether to ask for the first blocks of the lists its views are
+    /// about to read (SPEC §10.6, ROADMAP 15.2.49, ADR-0073 amended), which is when a read missed the block cache
+    /// while the plan was made or in the searches of its snapshot since the plan before it (the sources are being
+    /// read from: what this plan's views read next is likely not cached either); and whether the plan's own lookups
+    /// missed, which that search reports with its own misses ([`SegmentStatistics::note_missed`]). A plan made while
+    /// every read finds its block cached, and a plan run again, say no to both, so such a search asks for nothing.
+    ///
+    /// [`SegmentStatistics::note_missed`]: crate::stats::SegmentStatistics::note_missed
+    pub(crate) fn take_read_ahead(&self) -> (bool, bool) {
         // A load first: a plan run again does not write to a line its searches share.
-        self.read_ahead.0.load(Ordering::Relaxed)
-            && self.read_ahead.0.swap(false, Ordering::Relaxed)
+        let told = match self.read_ahead.0.load(Ordering::Relaxed) {
+            0 => 0,
+            _ => self.read_ahead.0.swap(0, Ordering::Relaxed),
+        };
+        (told & ReadAhead::ASK != 0, told & ReadAhead::MISSED != 0)
     }
 
     /// The plan's tree, for the hint's walk ([`super::ahead`]).

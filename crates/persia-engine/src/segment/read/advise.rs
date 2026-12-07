@@ -15,9 +15,11 @@
 use persia_format::bitpack::BLOCK_LEN;
 
 use super::super::kind::{SEGMENT_FIELD, SectionKind};
+use super::store;
 use super::stream::Stream;
 use super::terms::{TERM_INFO_LEN, skip_entry_len};
 use super::{Segment, TermInfo};
+use crate::document::MAX_ID_LEN;
 use crate::schema::FieldId;
 
 /// The most bytes of a term's `Skip` entries asked for ahead: a walk reads them from the first as far as it goes, and
@@ -155,8 +157,9 @@ impl Segment {
 
     /// Asks for the `IdList` blocks that hold the ids of `docids`, reading their record ends to find them: the
     /// blocks [`Self::id_of`] reads next for each of them. The ends are the ones the page's read is about to read
-    /// anyway (and [`Self::advise_id_ends`] asked for); one that cannot be read, or that names no record, is
-    /// skipped here and reported by that read.
+    /// anyway (and [`Self::advise_id_ends`] asked for), read and checked as that read checks them
+    /// ([`store::record_range`]); ends that cannot be read, or that name no valid id, are skipped here and
+    /// reported by that read, so no hint is ever wider than an id.
     pub(crate) fn advise_ids(&self, docids: &[u32]) {
         if !self.is_ranged() {
             return;
@@ -164,18 +167,16 @@ impl Segment {
         let Some(ids) = self.hint_stream(SectionKind::IdList, SEGMENT_FIELD) else {
             return;
         };
-        let header = u64::from(self.doc_count()).saturating_mul(8);
+        let (count, max) = (
+            self.doc_count(),
+            u64::try_from(MAX_ID_LEN).unwrap_or(u64::MAX),
+        );
         let blocks = docids
             .iter()
-            .filter(|&&d| d < self.doc_count())
+            .filter(|&&d| d < count)
             .filter_map(|&d| {
-                let end_at = u64::from(d).saturating_mul(8);
-                let end = ids.u64_at(end_at).ok()?;
-                let start = match end_at.checked_sub(8) {
-                    Some(at) => ids.u64_at(at).ok()?,
-                    None => 0,
-                };
-                ids.blocks_of(header.saturating_add(start), header.saturating_add(end))
+                let id = store::record_range(&ids, count, d, max).ok()?;
+                ids.blocks_of(id.start, id.end)
             })
             .collect();
         advise_runs(&ids, blocks);
@@ -816,6 +817,30 @@ mod tests {
         let (_, rec) = segment(&schema, 1, "d", docs, "");
         let (_, rec) = open(&schema, rec.read_whole().unwrap());
         assert!(!split(&rec.take()).1.is_empty(), "{docs} documents");
+    }
+
+    /// After a compaction moved the segment's frame (`Segment::relocate`), hints and reads go to the new source:
+    /// the old file is asked for nothing.
+    #[test]
+    fn hints_follow_a_relocated_segment() {
+        let schema = schema();
+        let field = body(&schema);
+        let (seg, old) = segment(&schema, 1, "d", 600, "");
+        let (_, new) = open(&schema, old.read_whole().unwrap());
+        new.take();
+        let moved: std::sync::Arc<dyn SegmentRanges> = new.clone();
+        seg.relocate(moved).unwrap();
+        seg.advise_norms(field);
+        seg.advise_id_ends(&[5]);
+        let (reads, hints) = split(&new.take());
+        assert!(reads.is_empty());
+        assert_eq!(
+            kinds(&seg, field.get(), &hints),
+            set(&[SectionKind::Norms, SectionKind::IdList])
+        );
+        assert_eq!(seg.id_of(5).unwrap(), "d0005");
+        assert!(!new.take().is_empty(), "read from the new source");
+        assert_eq!(old.take(), [], "the old source is left alone");
     }
 
     /// A segment held in memory asks for nothing, and reads as it did.

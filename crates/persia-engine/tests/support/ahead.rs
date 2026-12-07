@@ -11,6 +11,7 @@
     clippy::missing_panics_doc
 )]
 
+use std::collections::BTreeMap;
 use std::io;
 use std::num::NonZeroUsize;
 use std::ops::Range;
@@ -36,6 +37,7 @@ use persia_engine::wal::Durability;
 use persia_format::block::BlockReader;
 use persia_format::checksum::crc32c;
 use persia_format::frame::FRAME_HEADER_LEN;
+use persia_format::{BlobId, BlobRef};
 use persia_storage::container::ContainerFile;
 use persia_storage::container::sim::SimFile;
 
@@ -307,10 +309,16 @@ pub fn damage_fst(file: &SimFile, section: &Range<u64>) {
 
 // ---- The collection ----
 
+/// The schema of collection `a`.
 pub fn schema() -> CollectionSchema {
+    schema_named("a")
+}
+
+/// The schema of the collections here, under `name`: the same fields with the same ids.
+pub fn schema_named(name: &str) -> CollectionSchema {
     let mut text = TextOptions::default();
     text.positions = true;
-    SchemaBuilder::new("a")
+    SchemaBuilder::new(name)
         .field("title", FieldKind::Text(text.clone()))
         .field("body", FieldKind::Text(text))
         .field(
@@ -409,25 +417,55 @@ pub fn debug<E: std::fmt::Debug>(e: E) -> String {
 
 // ---- Fixed databases ----
 
-/// `segments` segments of `docs` documents `s<s>-<i>`: `body` is `common w<i % 150> u<i>` (so `common` has skip
-/// entries and `common w<n>` is a phrase), `title` is `head t<i % 7>`, `tag` one of five, `n` scatters the documents
-/// (a sort by it interleaves the segments and spreads a page over the `IdList` blocks).
-pub fn fill(db: &mut Database<impl ContainerFile + 'static>, segments: usize, docs: usize) {
+/// Document `i` of `docs` in segment `s` of `segments`, with id `s<s>-<i>`: `body` is `common w<i % 150> u<i>` (so
+/// `common` has skip entries from 128 documents and `common w<n>` is a phrase), `title` is `head t<i % 7>`, `tag`
+/// one of five, `n` scatters the documents (a sort by it interleaves the segments and spreads a page over the
+/// `IdList` blocks). The field ids are those of any collection of [`schema_named`].
+pub fn document(s: usize, i: usize, segments: usize, docs: usize) -> Document {
     let f = fields();
+    Document::new(format!("s{s}-{i:04}"))
+        .with(f.title, Value::String(format!("head t{}", i % 7)))
+        .with(f.body, Value::String(format!("common w{} u{i}", i % 150)))
+        .with(f.tag, Value::String(format!("t{}", i % 5)))
+        .with(
+            f.n,
+            Value::I64(i64::try_from((i * 37) % docs * segments + s).unwrap()),
+        )
+}
+
+/// `segments` segments of `docs` documents ([`document`]) committed to `collection`; with `blobs`, every document
+/// carries a blob reference (so its segment has a `BlobRefs` section).
+pub fn fill_into(
+    db: &mut Database<impl ContainerFile + 'static>,
+    collection: &str,
+    (segments, docs): (usize, usize),
+    blobs: bool,
+) {
     for s in 0..segments {
         for i in 0..docs {
-            let doc = Document::new(format!("s{s}-{i:04}"))
-                .with(f.title, Value::String(format!("head t{}", i % 7)))
-                .with(f.body, Value::String(format!("common w{} u{i}", i % 150)))
-                .with(f.tag, Value::String(format!("t{}", i % 5)))
-                .with(
-                    f.n,
-                    Value::I64(i64::try_from((i * 37) % docs * segments + s).unwrap()),
-                );
-            db.put("a", &doc, Durability::Buffered).unwrap();
+            let mut doc = document(s, i, segments, docs);
+            if blobs {
+                let seed = u8::try_from(i % 251).unwrap();
+                let meta = BTreeMap::from([("filename".to_owned(), format!("f{i}.bin"))]);
+                let blob = BlobRef::new(
+                    BlobId::from_bytes([seed; 32]),
+                    u64::from(seed) * 1000,
+                    "application/pdf",
+                    64 << 10,
+                    meta,
+                )
+                .unwrap();
+                doc.set_blob_ref(Some(blob));
+            }
+            db.put(collection, &doc, Durability::Buffered).unwrap();
         }
         db.commit().unwrap();
     }
+}
+
+/// [`fill_into`] collection `a`, without blob references.
+pub fn fill(db: &mut Database<impl ContainerFile + 'static>, segments: usize, docs: usize) {
+    fill_into(db, "a", (segments, docs), false);
 }
 
 /// [`fill`] on a new simulated file, in blocks of 512 bytes: the file, closed.

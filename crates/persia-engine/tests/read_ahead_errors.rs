@@ -5,8 +5,8 @@
 //! Every database here reads its segments by ranges through a [`Probe`]: a simulated file that records each read
 //! and each hint and fails chosen reads. What a search must report is computed without any hint: from the segments'
 //! own accessors (`terms(field).get(term)`, `id_of`, `blob_ref`), from a segment opened through a source that takes
-//! no hint, or from the same search planned with statistics that never tell of a miss (`NoMiss`), whose plan
-//! therefore asks for no list.
+//! no hint, or from the same search run with a plan that holds no hint (the second of two plans of the query, made
+//! before any search ran: `attempt`), which therefore asks for no list.
 //!
 //! Invariants:
 //! 1. A term's lookup reports the error of the first segment, in segment order, that has one (a damaged `TermInfo`
@@ -25,9 +25,15 @@
 //!    no list (the same reads in the same order when the page reads documents; the same set, each block once, when
 //!    the page reads ids, against the blocks `id_of` and `blob_ref` read for its hits), misses the block cache as
 //!    often, and runs the same FST checks: one per `TermDict` of a searched field per segment, at that field's first
-//!    search, also while the gate is open from the search before.
+//!    search, also when the search before it told its snapshot that it read from the file.
 //! 6. A read that fails with an I/O error is reported by the read that owns it and by no hint: the hint that met
 //!    it first says nothing, nothing of the failure is kept, and the same search succeeds once the reads do.
+//! 7. A block cache that keeps nothing counts no miss: its searches ask for nothing, and read their pages' ids
+//!    exactly as `id_of` and `blob_ref` read them (no hint path reads the record ends a second time).
+//! 8. An open asks for the block holding the last record end of `DocStore`, `IdList` and `BlobRefs` before it checks
+//!    it, and reads nothing of a segment's frame that it did not ask for first.
+//! 9. A record end that names no valid id (below the end before it, past the data, a record longer than
+//!    `MAX_ID_LEN`) is the corruption `id_of` reports, and no block is asked for because of it.
 
 #![allow(
     clippy::unwrap_used,
@@ -40,6 +46,8 @@
 
 #[path = "support/ahead.rs"]
 mod ahead;
+#[path = "support/split.rs"]
+mod split_segment;
 
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -47,22 +55,29 @@ use std::sync::Arc;
 
 use persia_analysis::AnalyzerRegistry;
 use persia_engine::db::{
-    Database, DatabaseError, Execution, Located, ReadOnlyDatabase, SearchRequest, Snapshot, Threads,
+    Database, DatabaseError, Execution, Located, ReadOnlyDatabase, ReadOnlyOptions, SearchRequest,
+    Snapshot, Threads,
+};
+use persia_engine::document::MAX_ID_LEN;
+use persia_engine::manifest::{
+    CollectionDiff, Location, Manifest, ManifestDiff, SegmentEntry, SegmentId,
 };
 use persia_engine::query::{BoolQuery, PhraseQuery, PhraseTerm, Query, TermQuery};
 use persia_engine::schema::FieldId;
 use persia_engine::search::{Projection, Pruning, RequestError, SearchError, SearchPlan};
 use persia_engine::segment::{
-    BlockCache, ReadError, SEGMENT_FIELD, SectionKind, Segment, SegmentRanges,
+    BlockCache, ReadError, SEGMENT_FIELD, SectionKind, Segment, SegmentBuilder, SegmentCorruption,
+    SegmentMeta, SegmentRanges, SegmentWriter, WriteOptions,
 };
-use persia_engine::stats::{FieldTotals, StatisticsProvider, TermCounts, TermInfos};
 use persia_format::ByteSource;
-use persia_storage::container::ContainerFile;
+use persia_format::block::Compression;
+use persia_format::frame::FrameKind;
 use persia_storage::container::sim::SimFile;
+use persia_storage::container::{Commit, Container, ContainerFile};
 
 use ahead::{
-    Event, HitKey, Layout, Probe, body_term, built, copy_of, current, damage_fst, exec, fields,
-    fill, flip, hit_key, ids_by_n, options, pool, schema, split,
+    Event, HitKey, Layout, Probe, body_term, built, copy_of, current, damage_fst, document, exec,
+    fields, fill, fill_into, flip, hit_key, ids_by_n, options, pool, schema, split,
 };
 
 /// Documents per segment of the databases here: sections of several 512-byte blocks, `common` with skip entries.
@@ -94,51 +109,6 @@ fn open_read_only(file: &SimFile) -> (ReadOnlyDatabase<Probe>, Probe) {
     (db, probe)
 }
 
-/// Statistics that answer as `P` does and never tell of a miss: a plan made with them takes no hint to give, and
-/// they never tell `P` to ask for a term's records before its first read. What is left of the hints is what a
-/// search gives without its plan: the later segments' records once a lookup's read missed, and a page's ids.
-#[derive(Debug)]
-struct NoMiss<'a, P>(&'a P);
-
-impl<P: StatisticsProvider> StatisticsProvider for NoMiss<'_, P> {
-    fn doc_count(&self) -> u64 {
-        self.0.doc_count()
-    }
-
-    fn field(&self, field: FieldId) -> FieldTotals {
-        self.0.field(field)
-    }
-
-    fn df(&self, field: FieldId, term: &[u8]) -> Result<u64, ReadError> {
-        self.0.df(field, term)
-    }
-
-    fn expansion_df(
-        &self,
-        field: FieldId,
-        term: &[u8],
-        counts: TermCounts<'_>,
-    ) -> Result<u64, ReadError> {
-        self.0.expansion_df(field, term, counts)
-    }
-
-    fn expansion_kept(&self, field: FieldId, term: &[u8]) -> Result<(), ReadError> {
-        self.0.expansion_kept(field, term)
-    }
-
-    fn term_infos(&self, field: FieldId, term: &[u8]) -> Result<Option<TermInfos>, ReadError> {
-        self.0.term_infos(field, term)
-    }
-
-    fn term_entry(
-        &self,
-        field: FieldId,
-        term: &[u8],
-    ) -> Result<(u64, Option<TermInfos>), ReadError> {
-        self.0.term_entry(field, term)
-    }
-}
-
 fn plan_error(e: SearchError) -> ReadError {
     match e {
         SearchError::Read(e) => e,
@@ -154,8 +124,14 @@ fn request_error(e: RequestError) -> ReadError {
 }
 
 /// `query` planned and run with `request` on `snapshot`: its hits, or the read error of whichever step failed.
-/// `hints`: whether the plan is made with the snapshot's statistics (it asks for its lists when a read missed) or
-/// with [`NoMiss`] (it never does).
+///
+/// `hints`: whether the search is one that asks for its lists. A plan asks when a search of its snapshot told of a
+/// miss since the plan before it, or when its own lookups missed the block cache (`SearchPlan::planned`); here the
+/// snapshot is fresh, so the plan asks because its lookups read their records from the file. Without `hints` the
+/// query is planned twice and the second plan runs: the first plan's lookups read the records and the statistics
+/// keep them, so the second's miss nothing, no search has run to tell of a miss, and the first plan (which holds
+/// the hint) is dropped without running. That search gives no hint from its plan. What is left is what a search
+/// gives without one: the later segments' records once a lookup's read missed, and a page's ids once a view's did.
 fn attempt(
     snapshot: &Snapshot,
     query: &Query,
@@ -165,13 +141,11 @@ fn attempt(
 ) -> Result<Vec<HitKey>, ReadError> {
     let c = snapshot.collection("a").unwrap();
     let memtable = c.memtable();
-    let stats = c.search_statistics(&memtable);
-    let plan = if hints {
-        SearchPlan::new(query, c.schema(), &stats)
-    } else {
-        SearchPlan::new(query, c.schema(), &NoMiss(&stats))
+    let statistics = c.search_statistics(&memtable);
+    let mut plan = SearchPlan::new(query, c.schema(), &statistics).map_err(plan_error)?;
+    if !hints {
+        plan = SearchPlan::new(query, c.schema(), &statistics).map_err(plan_error)?;
     }
-    .map_err(plan_error)?;
     c.views(&memtable)?
         .search_with(&plan, request, exec)
         .map(|found| found.hits.iter().map(hit_key).collect())
@@ -278,8 +252,8 @@ enum Before {
     Opened,
     /// The `TermDict` of `body` of the first `n` segments was checked (by a use of it that reads no block).
     Checked(usize),
-    /// `n` searches of another term ran: every `TermDict` is checked. After one the gate is open (reads missed);
-    /// after three it is shut (the third read nothing from the file).
+    /// `n` searches of another term ran: every `TermDict` is checked. After one, the snapshot was told that a search
+    /// read from the file, and the next plan hears of it; after three it was not (the third read nothing).
     Searched(usize),
 }
 
@@ -462,10 +436,16 @@ fn a_lookup_reports_the_first_segments_error_and_checks_no_fst_early() {
                         segment < before.checked(),
                         "{what}: asked segment {segment} for a record before its FST was checked"
                     );
+                    // The first segment is asked only when a search of the snapshot told of a miss since the plan
+                    // before: the open, the FST checks and a search that read nothing tell none.
+                    assert!(
+                        segment > 0 || before == Before::Searched(1),
+                        "{what}: asked the first segment for a record, though no search told of a miss"
+                    );
                 }
                 asked_ahead += hints.len();
                 // Planned again on the same handle, where the lookup that failed left its FSTs checked (or found
-                // damaged) and the gate open: the same error, with no check left to run before it.
+                // damaged): the same error, with no check left to run before it.
                 if let Err(e) = &expected {
                     let (again, checks) = counting(|| {
                         SearchPlan::new(&body_term("w77"), c.schema(), &statistics)
@@ -476,22 +456,29 @@ fn a_lookup_reports_the_first_segments_error_and_checks_no_fst_early() {
                     assert_eq!(checks, 0, "{what}, planned again: FST checks");
                 }
                 if damage.is_empty() {
-                    // The hints were given where they can be: with every FST checked and the gate open, for each
-                    // segment before the first read; with the gate shut, for the later segments at the first read
-                    // that missed.
+                    // The hints were given where the gate says (rule: `SegmentStatistics::lookup`). Told of a
+                    // search's miss since the plan before (one search ran, and read from the file): every segment's
+                    // record before the first read. Not told (no search yet, whatever the open and the FST checks
+                    // read; or a third search that read nothing): the first segment is read with no hint, and the
+                    // later ones whose FST is checked are asked once that read missed.
+                    let first_is_read = matches!(events[0], Event::Read(_));
                     match before {
-                        Before::Checked(3) | Before::Searched(1) => {
+                        Before::Searched(1) => {
                             assert_eq!(hints.len(), 3, "{what}: {events:?}");
                             assert!(
                                 events[..3].iter().all(|e| matches!(e, Event::Advise(_))),
                                 "{what}: {events:?}"
                             );
                         }
-                        Before::Searched(3) => {
-                            assert!(matches!(events[0], Event::Read(_)), "{what}: {events:?}");
+                        Before::Opened => assert!(hints.is_empty(), "{what}: {events:?}"),
+                        Before::Checked(n) => {
+                            assert!(first_is_read, "{what}: {events:?}");
+                            assert_eq!(hints.len(), n - 1, "{what}: {events:?}");
+                        }
+                        Before::Searched(_) => {
+                            assert!(first_is_read, "{what}: {events:?}");
                             assert_eq!(hints.len(), 2, "{what}: {events:?}");
                         }
-                        _ => {}
                     }
                     // And the search answers.
                     let found = attempt(
@@ -1158,9 +1145,9 @@ fn a_cold_search_with_hints_reads_what_it_reads_without() {
 
 /// Invariant 5, for the checks (the rules of `tests/fst_checks_counted.rs`, with hints active): an open checks no
 /// FST; a field's first search checks its `TermDict` once per segment and no other field's; a second field searched
-/// while the gate is open from the search before (so its terms' records would be asked for in every segment before
-/// the first is read) is checked segment by segment as the lookup reaches each, never ahead: a lookup that stops at
-/// the first segment has checked that one alone.
+/// right after a search that told its snapshot of a miss (so its terms' records would be asked for in every segment
+/// before the first is read, were their FSTs checked) is checked segment by segment as the lookup reaches each, never
+/// ahead: a lookup that stops at the first segment has checked that one alone.
 #[cfg(feature = "test-hooks")]
 #[test]
 fn hints_run_no_fst_check() {
@@ -1195,7 +1182,7 @@ fn hints_run_no_fst_check() {
     );
     let (_, hints) = split(&probe.take());
     assert!(!hints.is_empty(), "the second search asked for nothing");
-    // The title's FSTs are unchecked, and the gate is open: the search before read from the file.
+    // The title's FSTs are unchecked, and the search before told the snapshot that it read from the file.
     probe.take();
     let (found, checks) = search(&snapshot, &title("t3"));
     assert_eq!(found.unwrap().len(), 10);
@@ -1214,7 +1201,7 @@ fn hints_run_no_fst_check() {
     assert_eq!(search(&snapshot, &title("t5")).1, 0, "title, another term");
     assert_eq!(search(&snapshot, &body_term("u5")).1, 0, "body again");
 
-    // The title's record block of `t3` in segment 0 damaged: its lookup stops there. With the gate open and three
+    // The title's record block of `t3` in segment 0 damaged: its lookup stops there. Told of a miss and with three
     // unchecked title FSTs, exactly one is checked: segment 0's, by the lookup. The later segments' are not.
     let record = {
         let (db, probe) = open_read_only(&healthy);
@@ -1277,11 +1264,16 @@ fn is_io(e: &ReadError, block: &Range<u64>) -> bool {
 
 /// The hits of a page of ids by `n` over `common`, and where they are.
 fn healthy_page(file: &SimFile, limit: usize) -> Vec<HitKey> {
+    healthy_page_of(file, &ids_by_n(limit))
+}
+
+/// The hits of `common` with `request` on a fresh open of `file`.
+fn healthy_page_of(file: &SimFile, request: &SearchRequest) -> Vec<HitKey> {
     let (db, _) = open(file);
     attempt(
         &db.snapshot(),
         &body_term("common"),
-        &ids_by_n(limit),
+        request,
         &current(),
         true,
     )
@@ -1490,48 +1482,63 @@ fn an_io_error_in_a_list_or_a_record_is_reported_by_its_read_alone() {
         }
     }
 
-    // A term's record in a later segment, its FSTs checked: it is asked for before the first segment is read, not
-    // read by the hint, and its failure is the lookup's.
-    for segment in 0..3 {
-        let what = format!("the record in segment {segment}");
-        let (db, probe) = open(&file);
-        let snapshot = db.snapshot();
-        let segments = snapshot.collection("a").unwrap().segments();
-        // The record's block, found by reading it; a new open then has it uncached.
-        assert!(
-            segments[segment]
-                .terms(body)
-                .unwrap()
-                .get(b"w77")
-                .unwrap()
-                .is_some()
-        );
-        let block = split(&probe.take()).0[0].clone();
-        drop((db, snapshot));
-        let (db, probe) = open(&file);
-        let snapshot = db.snapshot();
-        for s in snapshot.collection("a").unwrap().segments() {
-            s.terms(body).unwrap();
+    // A term's record, its FSTs checked. When a search of the snapshot told of a miss, the record is asked for in
+    // every segment before the first is read; when none did, the first segment is read with no hint and the later
+    // ones are asked once that read missed. Either way the hint does not read it, and its failure is the lookup's.
+    for told in [false, true] {
+        for segment in 0..3 {
+            let what = format!("the record in segment {segment}, told of a miss: {told}");
+            let (db, probe) = open(&file);
+            let snapshot = db.snapshot();
+            let segments = snapshot.collection("a").unwrap().segments();
+            // The record's block, found by reading it; a new open then has it uncached.
+            assert!(
+                segments[segment]
+                    .terms(body)
+                    .unwrap()
+                    .get(b"w77")
+                    .unwrap()
+                    .is_some()
+            );
+            let block = split(&probe.take()).0[0].clone();
+            drop((db, snapshot));
+            let (db, probe) = open(&file);
+            let snapshot = db.snapshot();
+            if told {
+                // A search that reads from the file (and checks every FST).
+                attempt(&snapshot, &body_term("common"), &request, &current(), true).unwrap();
+            } else {
+                for s in snapshot.collection("a").unwrap().segments() {
+                    s.terms(body).unwrap();
+                }
+            }
+            probe.take();
+            probe.fail(std::slice::from_ref(&block));
+            let e = attempt(&snapshot, &body_term("w77"), &request, &current(), true).unwrap_err();
+            assert!(is_io(&e, &block), "{what}: {e:?}");
+            assert_eq!(probe.failed(), 1, "{what}: a hint read the block");
+            let events = probe.take();
+            let asked = events.iter().any(
+                |e| matches!(e, Event::Advise(h) if h.start <= block.start && block.end <= h.end),
+            );
+            assert_eq!(asked, told || segment > 0, "{what}: {events:?}");
+            if told {
+                assert!(matches!(events[0], Event::Advise(_)), "{what}: {events:?}");
+            } else if segment == 0 {
+                // The lookup stopped at its first read: nothing was asked for at all.
+                assert_eq!(events, [], "{what}");
+            } else {
+                assert!(matches!(events[0], Event::Read(_)), "{what}: {events:?}");
+            }
+            probe.fail(&[]);
+            assert_eq!(
+                attempt(&snapshot, &body_term("w77"), &request, &current(), true)
+                    .unwrap()
+                    .len(),
+                10,
+                "{what}"
+            );
         }
-        probe.fail(std::slice::from_ref(&block));
-        let e = attempt(&snapshot, &body_term("w77"), &request, &current(), true).unwrap_err();
-        assert!(is_io(&e, &block), "{what}: {e:?}");
-        assert_eq!(probe.failed(), 1, "{what}: a hint read the block");
-        let events = probe.take();
-        assert!(
-            events.iter().any(
-                |e| matches!(e, Event::Advise(h) if h.start <= block.start && block.end <= h.end)
-            ),
-            "{what}: the record was not asked for: {events:?}"
-        );
-        probe.fail(&[]);
-        assert_eq!(
-            attempt(&snapshot, &body_term("w77"), &request, &current(), true)
-                .unwrap()
-                .len(),
-            10,
-            "{what}"
-        );
     }
 }
 
@@ -1595,5 +1602,380 @@ fn a_file_that_takes_no_hint_reads_as_one_that_records_them() {
             .collect();
         assert!(!hints.is_empty(), "the search asked for nothing");
         assert_eq!(seen, hints);
+    }
+}
+
+// ---- Invariant 7: a cache that keeps nothing ----
+
+/// Invariant 7: at capacity 0 every read misses by construction, which tells nothing about the file, so no miss is
+/// counted and a search asks for nothing; and nothing of the hint path runs, which would read every record end
+/// twice there: the page's reads of the `IdList` are, block for block and in order, those `id_of` and `blob_ref`
+/// make for its hits, and every search reads what the one before it read.
+#[test]
+fn at_capacity_0_a_search_asks_for_nothing_and_its_page_reads_as_the_accessors_do() {
+    let file = built(2, DOCS);
+    let at = layout(&file);
+    let expected = healthy_page(&file, 8);
+    let in_page = |r: &Range<u64>| {
+        matches!(
+            at.locate(r).unwrap().1,
+            SectionKind::IdList | SectionKind::BlobRefs | SectionKind::DocStore
+        )
+    };
+    for read_only in [false, true] {
+        let probe = Probe::new(file.clone());
+        let none = Arc::new(BlockCache::new(0));
+        let snapshot = if read_only {
+            let options = ReadOnlyOptions::new().block_cache(Arc::clone(&none));
+            ReadOnlyDatabase::open_on_with_options(probe.clone(), &options)
+                .unwrap()
+                .snapshot()
+        } else {
+            Database::open_on(probe.clone(), options(512, Some(0)))
+                .unwrap()
+                .snapshot()
+        };
+        probe.take();
+        let mut first = None;
+        for round in 0..3 {
+            let what = format!("read_only {read_only}, round {round}");
+            let found = attempt(
+                &snapshot,
+                &body_term("common"),
+                &ids_by_n(8),
+                &current(),
+                true,
+            );
+            assert_eq!(found.unwrap(), expected, "{what}");
+            let (reads, hints) = split(&probe.take());
+            assert_eq!(hints, [], "{what}: asked ahead");
+            let page: Vec<_> = reads.iter().filter(|r| in_page(r)).cloned().collect();
+            // Nothing is ever cached: the accessors read the same blocks again, on the same handle.
+            let segments = snapshot.collection("a").unwrap().segments();
+            for hit in &expected {
+                let (segment, docid) = location(hit);
+                assert_eq!(segments[segment].id_of(docid).unwrap(), hit.id);
+                assert_eq!(segments[segment].blob_ref(docid).unwrap(), None);
+            }
+            let (accessors, none_asked) = split(&probe.take());
+            assert_eq!(none_asked, [], "{what}");
+            assert!(
+                accessors.len() >= 2 * expected.len(),
+                "{what}: {accessors:?}"
+            );
+            assert_eq!(page, accessors, "{what}: the page's reads and their order");
+            // And the search before it read the same, but for the term's records, which the statistics keep from
+            // the first lookup on.
+            let views: Vec<_> = reads
+                .into_iter()
+                .filter(|r| at.locate(r).unwrap().1 != SectionKind::TermInfo)
+                .collect();
+            assert_eq!(*first.get_or_insert_with(|| views.clone()), views, "{what}");
+        }
+        assert_eq!(none.stats().blocks, 0);
+    }
+}
+
+// ---- Invariant 8: the open's record blocks ----
+
+/// Invariant 8: a database whose documents carry blob references has three record arrays per segment. Its open asks
+/// for the block holding the last record end of each (`DocStore`, `IdList`, `BlobRefs`) before its check reads it,
+/// and every read it makes inside a segment's frame (the header, the footer, the block tables, the raw sections,
+/// those blocks) lies in a range it asked for before. A page of ids then reads the blob references the writer
+/// returned, with hints.
+#[test]
+fn an_open_asks_for_the_last_record_end_of_blob_refs_too() {
+    const PER_SEGMENT: usize = 300;
+    let file = SimFile::new();
+    let expected = {
+        let mut db = Database::create_on(file.clone(), [1; 16], options(512, None)).unwrap();
+        db.create_collection(schema()).unwrap();
+        fill_into(&mut db, "a", (2, PER_SEGMENT), true);
+        attempt(
+            &db.snapshot(),
+            &body_term("common"),
+            &ids_by_n(10),
+            &current(),
+            true,
+        )
+        .unwrap()
+    };
+    assert!(expected.iter().all(|h| h.document.blob_ref().is_some()));
+    let bytes = file.bytes();
+    let last_end = (PER_SEGMENT as u64 - 1) * 8;
+    for read_only in [false, true] {
+        let probe = Probe::new(file.clone());
+        let snapshot = if read_only {
+            ReadOnlyDatabase::open_on(probe.clone(), &registry())
+                .unwrap()
+                .snapshot()
+        } else {
+            Database::open_on(probe.clone(), options(512, None))
+                .unwrap()
+                .snapshot()
+        };
+        let events = probe.take();
+        let at = Layout::of(&snapshot, "a");
+        assert_eq!(at.0.len(), 2);
+        assert_eq!(probe.take(), [], "the layout read from the file");
+        for (s, segment) in at.0.iter().enumerate() {
+            let what = format!("read_only {read_only}, segment {s}");
+            for kind in [
+                SectionKind::DocStore,
+                SectionKind::IdList,
+                SectionKind::BlobRefs,
+            ] {
+                let block = at.block_at(&bytes, s, (kind, SEGMENT_FIELD), last_end);
+                let asked = events.iter().position(
+                    |e| matches!(e, Event::Advise(h) if h.start <= block.start && block.end <= h.end),
+                );
+                let read = events.iter().position(|e| *e == Event::Read(block.clone()));
+                assert!(
+                    asked.is_some() && read.is_some() && asked < read,
+                    "{what}: the last record end of {kind:?} asked at {asked:?}, read at {read:?}"
+                );
+            }
+            // The frame: its 24-byte header, then the segment's bytes.
+            let frame = segment.payload.start - 24..segment.payload.end;
+            let mut asked: Vec<&Range<u64>> = Vec::new();
+            let mut reads = 0;
+            for event in &events {
+                match event {
+                    Event::Advise(h) => asked.push(h),
+                    Event::Read(r) if frame.start <= r.start && r.end <= frame.end => {
+                        reads += 1;
+                        assert!(
+                            asked.iter().any(|h| h.start <= r.start && r.end <= h.end),
+                            "{what}: {r:?} ({:?}) was read before it was asked for",
+                            at.locate(r)
+                        );
+                    }
+                    Event::Read(_) => {}
+                }
+            }
+            assert!(reads >= 10, "{what}: {reads} reads");
+        }
+        let found = attempt(
+            &snapshot,
+            &body_term("common"),
+            &ids_by_n(10),
+            &current(),
+            true,
+        );
+        assert_eq!(found.unwrap(), expected, "read_only {read_only}");
+        let (_, hints) = split(&probe.take());
+        assert!(
+            hints
+                .iter()
+                .any(|h| at.locate(h).unwrap().1 == SectionKind::IdList),
+            "read_only {read_only}: the page's ids were not asked for"
+        );
+    }
+}
+
+// ---- Invariant 9: record ends that name no valid id ----
+
+/// A segment of `docs` documents ([`document`]) in 512-byte blocks, with segment id 1.
+fn segment_bytes(docs: usize) -> Vec<u8> {
+    let mut builder = SegmentBuilder::new(&schema(), &registry()).unwrap();
+    for i in 0..docs {
+        builder.add(&document(0, i, 1, docs)).unwrap();
+    }
+    let meta = SegmentMeta {
+        segment_id: 1,
+        created_at: 0,
+        merge_generation: 0,
+    };
+    SegmentWriter::new(&builder, meta)
+        .with_options(WriteOptions {
+            block_size: 512,
+            ..WriteOptions::default()
+        })
+        .finish()
+        .unwrap()
+}
+
+/// A database file whose collection `a` is the one segment `bytes`, of `docs` documents.
+fn crafted(bytes: &[u8], docs: usize) -> SimFile {
+    let file = SimFile::new();
+    let mut c = Container::create_on(file.clone(), [8; 16]).unwrap();
+    let frame = c
+        .append(FrameKind::Segment, bytes, Compression::None)
+        .unwrap();
+    c.sync().unwrap();
+    let entry = SegmentEntry {
+        id: SegmentId::new(1),
+        doc_count: u32::try_from(docs).unwrap(),
+        size: bytes.len() as u64,
+        location: Location::Frame {
+            offset: frame.offset,
+            len: frame.len,
+        },
+        tombstones: None,
+    };
+    let wal_start = c.end();
+    let mut diff = ManifestDiff {
+        wal_start: Some(wal_start),
+        ..ManifestDiff::default()
+    };
+    diff.collections.insert(
+        "a".into(),
+        CollectionDiff::Create {
+            schema: schema(),
+            segments: vec![entry],
+        },
+    );
+    let next = Manifest::empty().apply(&diff).unwrap();
+    let manifest = c
+        .append(
+            FrameKind::Manifest,
+            &next.encode().unwrap(),
+            Compression::None,
+        )
+        .unwrap();
+    c.commit(Commit {
+        manifest,
+        wal_start,
+        fence_token: next.fence_token(),
+    })
+    .unwrap();
+    file
+}
+
+/// The stored blocks of the `IdList` of segment 0 that the file range `range` is made of; `None` unless it starts
+/// and ends where blocks do.
+fn id_list_blocks(at: &Layout, bytes: &[u8], range: &Range<u64>) -> Option<Vec<u64>> {
+    let ids = (SectionKind::IdList, SEGMENT_FIELD);
+    let info = at.0[0]
+        .sections
+        .iter()
+        .find(|s| s.kind == ids.0 && s.field == ids.1)?;
+    let inside: Vec<(u64, Range<u64>)> = (0..info.stream?.block_count)
+        .map(|i| (u64::from(i), at.block(bytes, 0, ids, i)))
+        .filter(|(_, b)| range.start <= b.start && b.end <= range.end)
+        .collect();
+    (inside.first()?.1.start == range.start && inside.last()?.1.end == range.end)
+        .then(|| inside.into_iter().map(|(i, _)| i).collect())
+}
+
+/// Invariant 9: one record end of a page's hit rewritten under valid block CRCs, three ways: below the end before
+/// it, past the data, and more than `MAX_ID_LEN` after the end before it. The page reports the corruption `id_of`
+/// reports for that hit. The hints, which read the ends first, ask for the blocks of the valid ids of the page and
+/// for none because of the bad record: a hint is never wider than a valid id.
+#[test]
+fn a_record_end_that_names_no_valid_id_fails_as_id_of_and_is_asked_for_nothing() {
+    const N: usize = 600;
+    let sound = segment_bytes(N);
+    let parts = split_segment::Split::new(&sound);
+    let which = parts
+        .framed
+        .iter()
+        .position(|f| f.1 == SectionKind::IdList)
+        .unwrap();
+    let stream = parts.framed[which].2.clone();
+    let header = N as u64 * 8;
+    // Every id is 7 bytes long (`s0-0146`).
+    assert_eq!(stream.len() as u64, header + 7 * N as u64);
+    let request = ids_by_n(10);
+    let page: Vec<u64> = healthy_page_of(&crafted(&sound, N), &request)
+        .iter()
+        .map(|h| u64::from(location(h).1))
+        .collect();
+    assert_eq!(page.len(), 10);
+    // The third hit: valid ids before it and after it.
+    let bad = page[2];
+    let end_at = usize::try_from(bad * 8).unwrap();
+    let before = 7 * bad;
+    let too_long = before + MAX_ID_LEN as u64 + 1;
+    assert!(bad > 0 && !page.contains(&(bad + 1)) && too_long <= 7 * N as u64);
+    let decrease = "record ends that decrease or pass the data";
+    let cases = [
+        ("an end below the one before it", before - 3, decrease),
+        ("an end past the data", 7 * N as u64 + 1_000, decrease),
+        (
+            "a record longer than any id",
+            too_long,
+            "a record longer than any valid one",
+        ),
+    ];
+    for (name, end, rule) in cases {
+        let mut edited = stream.clone();
+        edited[end_at..end_at + 8].copy_from_slice(&end.to_le_bytes());
+        let file = crafted(&parts.with_stream(which, &edited), N);
+        let at = layout(&file);
+        let bytes = file.bytes();
+        // Without hints: the segment's own accessor.
+        let expected = {
+            let (db, _) = open_read_only(&file);
+            let snapshot = db.snapshot();
+            let segment = &snapshot.collection("a").unwrap().segments()[0];
+            for &docid in &page[..2] {
+                segment.id_of(u32::try_from(docid).unwrap()).unwrap();
+            }
+            segment.id_of(u32::try_from(bad).unwrap()).unwrap_err()
+        };
+        assert!(
+            matches!(
+                &expected,
+                ReadError::Section {
+                    kind: SectionKind::IdList,
+                    reason: SegmentCorruption::Invalid { what },
+                    ..
+                } if *what == rule
+            ) && expected.is_corruption(),
+            "{name}: {expected:?}"
+        );
+
+        let (db, probe) = open(&file);
+        let got = attempt(
+            &db.snapshot(),
+            &body_term("common"),
+            &request,
+            &current(),
+            true,
+        );
+        assert_eq!(got.err(), Some(expected), "{name}");
+        let (_, hints) = split(&probe.take());
+
+        // The blocks a hint may name: those of the page's record ends, and of its valid ids.
+        let block_of = |position: u64| position / 512;
+        let mut allowed = BTreeSet::new();
+        let mut valid_ids = BTreeSet::new();
+        for &docid in &page {
+            allowed.insert(block_of((docid * 8).saturating_sub(8)));
+            allowed.insert(block_of(docid * 8 + 7));
+            if docid != bad {
+                for position in [header + 7 * docid, header + 7 * docid + 6] {
+                    allowed.insert(block_of(position));
+                    valid_ids.insert(block_of(position));
+                }
+            }
+        }
+        // The bad record's own blocks are none of them: what a hint as wide as its ends say would add.
+        assert!(!allowed.contains(&block_of(header + before)), "{name}");
+        let mut asked = BTreeSet::new();
+        for hint in &hints {
+            if at.locate(hint).unwrap().1 != SectionKind::IdList {
+                continue;
+            }
+            let blocks = id_list_blocks(&at, &bytes, hint)
+                .unwrap_or_else(|| panic!("{name}: {hint:?} is not a run of whole blocks"));
+            for block in blocks {
+                assert!(
+                    allowed.contains(&block),
+                    "{name}: asked for block {block} of the IdList, which holds no record end and no valid id \
+                     of the page (allowed: {allowed:?})"
+                );
+                asked.insert(block);
+            }
+        }
+        // The valid ids were asked for, after the bad one's ends were read: all but the block the open keeps.
+        let kept = block_of((N as u64 - 1) * 8);
+        for block in valid_ids {
+            assert!(
+                block == kept || asked.contains(&block),
+                "{name}: block {block}, of a valid id, was not asked for ({asked:?})"
+            );
+        }
     }
 }

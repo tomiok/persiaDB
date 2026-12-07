@@ -8,28 +8,37 @@
 //! on all of them while the first view starts. Only what the matcher will open is asked for: an advice for a block
 //! that is not read costs a system call and a request for nothing.
 //!
-//! The walk follows the matchers `plan::build` makes. A lone word and a disjunction's clause are walked from their
-//! start and scored ([`ListsAhead::Scored`]). A conjunction leads with its cheapest required clause in the segment
-//! ([`ListsAhead::Lead`]) and moves the others, its optional clauses and its exclusions to that one's candidates
-//! ([`ListsAhead::Probe`]); it reads nothing in a segment that lacks a required word. A phrase reads its terms'
-//! positions ([`ListsAhead::Phrase`]). Filters, the proximity bonus and `match_all` are not asked for: what they
-//! read depends on the candidates.
+//! The walk follows the matchers `plan::build` makes. A lone word, a disjunction's clause and a lone required clause
+//! (alone or with optional clauses beside it) are walked from their start and scored ([`ListsAhead::Scored`]). A
+//! conjunction leads with its cheapest required clause in the segment ([`ListsAhead::Lead`]) and moves the others,
+//! its optional clauses and its exclusions to that one's candidates ([`ListsAhead::Probe`]); it reads nothing in a
+//! segment that lacks a required word. A phrase reads its terms' positions ([`ListsAhead::Phrase`]). Filters, the
+//! proximity bonus and `match_all` are not asked for: what they read depends on the candidates.
 
 use super::plan::{Node, SearchPlan};
+use crate::schema::FieldId;
 use crate::segment::{ListsAhead, Segment, TermInfo};
 use crate::stats::TermInfos;
 
 impl SearchPlan {
     /// Asks `segment` for the first blocks of the lists this plan's matcher over it is about to read, as hints:
     /// nothing is read, nothing fails, and a segment the plan's infos do not cover (another snapshot's) or one held
-    /// in memory is asked for nothing.
+    /// in memory is asked for nothing. The norms of each scored `text` field are asked for once, whatever the number
+    /// of words that score with them.
     pub(crate) fn advise(&self, segment: &Segment) {
-        walk(self.root(), segment, ListsAhead::Scored);
+        let mut norms = Vec::new();
+        walk(self.root(), segment, ListsAhead::Scored, &mut norms);
+        norms.sort_unstable();
+        norms.dedup();
+        for field in norms {
+            segment.advise_norms(field);
+        }
     }
 }
 
-/// The hint for `node` read as `lists`: how the clause above it walks it.
-fn walk(node: &Node, segment: &Segment, lists: ListsAhead) {
+/// The hint for `node` read as `lists`: how the clause above it walks it. The `text` fields whose norms its scorers
+/// read are added to `norms`.
+fn walk(node: &Node, segment: &Segment, lists: ListsAhead, norms: &mut Vec<FieldId>) {
     match node {
         Node::Word { terms, known, .. } => {
             for ((field, _, text), known) in terms.iter().zip(known) {
@@ -37,9 +46,9 @@ fn walk(node: &Node, segment: &Segment, lists: ListsAhead) {
                     continue;
                 };
                 segment.advise_lists(*field, info, lists);
-                // Once per conjunction, by the clause that leads it: its words mostly share a field.
+                // By the clause that is walked from its start: a conjunction's words mostly share a field.
                 if *text && lists != ListsAhead::Probe {
-                    segment.advise_norms(*field);
+                    norms.push(*field);
                 }
             }
         }
@@ -55,12 +64,13 @@ fn walk(node: &Node, segment: &Segment, lists: ListsAhead) {
             for info in infos {
                 segment.advise_lists(*field, info, ListsAhead::Phrase);
             }
-            segment.advise_norms(*field);
+            norms.push(*field);
         }
         Node::Bool {
             must,
             should,
             must_not,
+            minimum_should_match,
             ..
         } => {
             if must.iter().any(|clause| df_in(clause, segment) == Some(0)) {
@@ -68,6 +78,8 @@ fn walk(node: &Node, segment: &Segment, lists: ListsAhead) {
             }
             // A candidate of something else is probed, whatever the clause is by itself.
             let probed = lists == ListsAhead::Probe;
+            // With a `minimum_should_match` the `should` clauses are one more required clause (`plan::build_bool`).
+            let optional = *minimum_should_match == 0;
             match must.as_slice() {
                 [] => {
                     let each = if probed {
@@ -76,11 +88,17 @@ fn walk(node: &Node, segment: &Segment, lists: ListsAhead) {
                         ListsAhead::Scored
                     };
                     for clause in should {
-                        walk(clause, segment, each);
+                        walk(clause, segment, each, norms);
                     }
                 }
-                // One required clause and nothing beside it is that clause alone.
-                [only] if should.is_empty() && !probed => walk(only, segment, ListsAhead::Scored),
+                // One required clause is walked from its start and scored, alone or with optional clauses moved to
+                // its matches.
+                [only] if !probed && (should.is_empty() || optional) => {
+                    walk(only, segment, ListsAhead::Scored, norms);
+                    for clause in should {
+                        walk(clause, segment, ListsAhead::Probe, norms);
+                    }
+                }
                 required => {
                     let lead = (!probed)
                         .then(|| {
@@ -99,18 +117,18 @@ fn walk(node: &Node, segment: &Segment, lists: ListsAhead) {
                         } else {
                             ListsAhead::Probe
                         };
-                        walk(clause, segment, how);
+                        walk(clause, segment, how, norms);
                     }
                     for clause in should {
-                        walk(clause, segment, ListsAhead::Probe);
+                        walk(clause, segment, ListsAhead::Probe, norms);
                     }
                 }
             }
             for clause in must_not {
-                walk(clause, segment, ListsAhead::Probe);
+                walk(clause, segment, ListsAhead::Probe, norms);
             }
         }
-        Node::Scaled(inner, _) => walk(inner, segment, lists),
+        Node::Scaled(inner, _) => walk(inner, segment, lists, norms),
         Node::All | Node::Nothing => {}
     }
 }
@@ -304,24 +322,37 @@ mod tests {
         }
     }
 
-    /// A plan tells once whether a read missed the block cache while it was made or since the plan before it: the
-    /// first search takes it. A plan made while every read finds its block cached, a clone taken after, and a
-    /// provider without a block cache say no.
+    /// A plan tells its first search, once, whether to ask ahead and whether its own lookups read from their sources.
+    /// A plan made while every read finds its block cached, a clone taken after, and a provider without a block cache
+    /// say no to both.
     #[test]
     fn a_plan_tells_once_whether_reads_were_missing() {
         let f = fixture(true);
         let plan = f.plan(&f.term("w77"));
         let before = plan.clone();
-        assert!(plan.take_read_ahead());
-        assert!(!plan.take_read_ahead());
-        assert!(!plan.clone().take_read_ahead());
-        assert!(before.take_read_ahead(), "a clone made before has its own");
-        assert!(!f.plan(&f.term("w77")).take_read_ahead(), "cached lookups");
+        assert_eq!(plan.take_read_ahead(), (true, true), "its lookups missed");
+        assert_eq!(plan.take_read_ahead(), (false, false), "told once");
+        assert_eq!(plan.clone().take_read_ahead(), (false, false));
+        assert_eq!(
+            before.take_read_ahead(),
+            (true, true),
+            "a clone made before has its own"
+        );
+        assert_eq!(
+            f.plan(&f.term("w77")).take_read_ahead(),
+            (false, false),
+            "kept by the statistics"
+        );
         // A term the statistics have not met, whose record is in a block the cache holds: nothing missed.
         f.forget();
-        assert!(!f.plan(&f.term("w78")).take_read_ahead());
+        assert_eq!(f.plan(&f.term("w78")).take_read_ahead(), (false, false));
         assert!(f.segments.iter().all(|(_, rec)| rec.take().is_empty()));
-        // A provider that reads no block cache never asks.
+        // Told that a search of the snapshot read from its sources, the next plan asks, though its own lookups do
+        // not miss; the one after it does not.
+        f.stats.note_missed();
+        assert_eq!(f.plan(&f.term("w77")).take_read_ahead(), (true, false));
+        assert_eq!(f.plan(&f.term("w77")).take_read_ahead(), (false, false));
+        // A provider that reads no block cache is never told of a miss: its plans ask when their planning misses.
         struct Fixed;
         impl StatisticsProvider for Fixed {
             fn doc_count(&self) -> u64 {
@@ -336,21 +367,34 @@ mod tests {
         }
         assert!(!Fixed.take_missed());
         let plan = SearchPlan::new(&f.term("w77"), &f.schema, &Fixed).unwrap();
-        assert!(!plan.take_read_ahead());
+        assert_eq!(plan.take_read_ahead(), (false, false));
         // And its plan, which carries no infos, asks a segment for nothing.
         f.forget();
         plan.advise(&f.segments[0].0);
         assert_eq!(f.segments[0].1.take(), []);
     }
 
-    /// A plan made after a read missed the block cache (the searches before it were reading from the disk) asks for
-    /// its terms' records in every segment before it reads the first; one made while nothing misses asks for none
-    /// until a read of its own lookup misses.
+    /// A plan made after a search of its snapshot read from the disk asks for its terms' records in every segment
+    /// before it reads the first; one made while nothing misses asks for none until a read of its own lookup misses.
+    /// Only a search tells: the open's reads, a document read on this thread and reads of other threads do not.
     #[test]
-    fn a_plan_made_after_a_miss_asks_for_its_records_before_its_first_read() {
+    fn a_plan_made_after_a_search_that_missed_asks_before_its_first_read() {
         let f = fixture(true);
-        // The open's own reads (the record blocks it checks) missed: the first plan hears of them.
-        assert!(f.plan(&f.term("w77")).take_read_ahead());
+        // Nothing told yet (the open's own misses are not a search's): the lookup asks once one of its reads
+        // misses, so its first segment is read with no hint and the later ones are asked for.
+        assert_eq!(f.plan(&f.term("w77")).take_read_ahead(), (true, true));
+        let logs: Vec<_> = f.segments.iter().map(|(_, rec)| rec.take()).collect();
+        assert!(
+            logs[0].iter().all(|e| matches!(e, Event::Read(_))) && !logs[0].is_empty(),
+            "{:?}",
+            logs[0]
+        );
+        assert!(matches!(logs[1][0], Event::Advise(_)) && matches!(logs[2][0], Event::Advise(_)));
+
+        // A search of the snapshot read from the disk: the next plan's lookup asks for every segment's record
+        // before it reads the first, and names exactly what it then reads.
+        f.stats.note_missed();
+        assert_eq!(f.plan(&f.term("w10")).take_read_ahead(), (true, true));
         for (i, (segment, rec)) in f.segments.iter().enumerate() {
             let log = rec.take();
             let (reads, hints) = split(&log);
@@ -363,33 +407,42 @@ mod tests {
             assert_eq!(hints[0].start, reads.iter().map(|r| r.start).min().unwrap());
             assert_eq!(hints[0].end, reads.iter().map(|r| r.end).max().unwrap());
         }
-        // Nothing has missed since that plan was made: the next one's lookup asks only once one of its reads
-        // misses, so its first segment is read with no hint and the later ones are asked for.
-        assert!(
-            f.plan(&f.term("w10")).take_read_ahead(),
-            "its planning missed"
-        );
-        let logs: Vec<_> = f.segments.iter().map(|(_, rec)| rec.take()).collect();
-        assert!(
-            logs[0].iter().all(|e| matches!(e, Event::Read(_))) && !logs[0].is_empty(),
-            "{:?}",
-            logs[0]
-        );
-        assert!(matches!(logs[1][0], Event::Advise(_)) && matches!(logs[2][0], Event::Advise(_)));
-        // That plan's search then reads from the disk (here, a hit's id): the plan after it hears of it, and asks
-        // before it reads anything.
+        // Told once: the plan after it is on its own again.
+        assert_eq!(f.plan(&f.term("w140")).take_read_ahead(), (true, true));
+        assert!(matches!(f.segments[0].1.take()[0], Event::Read(_)));
+
+        // A miss that is no search's does not tell: a document's id read on this thread, a read on another thread.
+        f.forget();
         assert_eq!(f.segments[0].0.id_of(5).unwrap(), "a0005");
+        let other = Arc::clone(&f.segments[1].0);
+        std::thread::spawn(move || other.id_of(7).unwrap())
+            .join()
+            .unwrap();
         f.forget();
-        assert!(f.plan(&f.term("w140")).take_read_ahead());
-        assert!(matches!(f.segments[0].1.take()[0], Event::Advise(_)));
-        // The statistics ask for nothing when they are not told of a miss: a lookup outside a plan reads as before.
+        assert!(!f.stats.take_missed());
+        assert_eq!(f.plan(&f.term("w33")).take_read_ahead(), (true, true));
+        assert!(
+            matches!(f.segments[0].1.take()[0], Event::Read(_)),
+            "no hint before the first read"
+        );
+        // The statistics ask for nothing outside a plan: a lookup reads as before, and keeps what it read.
         f.forget();
-        assert!(!f.stats.take_missed() && !f.stats.take_missed());
         assert_eq!(f.stats.df(f.field, b"w77").unwrap(), 12);
         assert!(
             f.segments.iter().all(|(_, rec)| rec.take().is_empty()),
             "kept by the statistics"
         );
+    }
+
+    /// A segment's statistics are told of a miss once, and tell it once.
+    #[test]
+    fn the_statistics_tell_of_a_miss_once() {
+        let f = fixture(true);
+        assert!(!f.stats.take_missed());
+        f.stats.note_missed();
+        f.stats.note_missed();
+        assert!(f.stats.take_missed());
+        assert!(!f.stats.take_missed());
     }
 
     /// What a plan asks a segment for follows the matcher it builds there.
@@ -447,8 +500,8 @@ mod tests {
                     })
                 },
                 &[Skip, Postings, Freqs, Norms],
-                // skip, postings, freqs and norms of `common`; postings, freqs and norms again of `w77`.
-                7,
+                // skip, postings and freqs of `common`; postings and freqs of `w77`; the field's norms once.
+                6,
             ),
             (
                 "a phrase reads its terms' positions",
@@ -518,6 +571,148 @@ mod tests {
         }));
         assert_eq!(f.asked(&plan, 0).0, set(&[Postings, Skip, Norms]));
         assert_eq!(f.asked(&plan, 1), (BTreeSet::new(), 0));
+    }
+
+    /// The clauses beside a required one, nested `bool`s, a boost and an expansion: what the relaxation steps and the
+    /// request's filters build (a step after L0 is its query `must` and the earlier steps `must_not`).
+    #[test]
+    fn the_walk_follows_optional_nested_and_scaled_clauses() {
+        let bool_of =
+            |must: Vec<Query>, should: Vec<Query>, must_not: Vec<Query>, at_least: u32| {
+                Query::Bool(BoolQuery {
+                    must,
+                    should,
+                    must_not,
+                    minimum_should_match: at_least,
+                    ..BoolQuery::default()
+                })
+            };
+        // (what, the query, the sections asked of segment 1, how many ranges)
+        type Case<'a> = (
+            &'static str,
+            &'a dyn Fn(&Fixture) -> Query,
+            &'static [SectionKind],
+            usize,
+        );
+        let cases: [Case<'_>; 7] = [
+            (
+                // `common` is walked from its start and scored: skip, postings, freqs; `w77` is moved to its
+                // matches: its one postings block; the norms once.
+                "one required clause with an optional one is scored from its start",
+                &|f| bool_of(vec![f.term("common")], vec![f.term("w77")], vec![], 0),
+                &[Skip, Postings, Freqs, Norms],
+                5,
+            ),
+            (
+                // `w77` leads (postings); `common` (skip) and the optional `w3` (postings) are moved to it.
+                "the optional clauses of a conjunction are moved to its candidates",
+                &|f| {
+                    bool_of(
+                        vec![f.term("common"), f.term("w77")],
+                        vec![f.term("w3")],
+                        vec![],
+                        0,
+                    )
+                },
+                &[Skip, Postings, Norms],
+                4,
+            ),
+            (
+                // With a `minimum_should_match` the optional clauses are a required one: `common` leads a
+                // conjunction (skip, postings), and nothing scores from its start.
+                "a minimum_should_match makes the optional clauses required",
+                &|f| {
+                    bool_of(
+                        vec![f.term("common")],
+                        vec![f.term("w77"), f.term("w3")],
+                        vec![],
+                        1,
+                    )
+                },
+                &[Skip, Postings, Norms],
+                5,
+            ),
+            (
+                // A relaxation step: the earlier step, a conjunction, excluded. Its words are all moved.
+                "an excluded conjunction is moved to the candidates, every word of it",
+                &|f| {
+                    let earlier = bool_of(vec![f.term("w77"), f.term("w3")], vec![], vec![], 0);
+                    bool_of(vec![f.term("common")], vec![], vec![earlier], 0)
+                },
+                &[Skip, Postings, Freqs, Norms],
+                6,
+            ),
+            (
+                "an excluded disjunction too",
+                &|f| {
+                    let earlier = bool_of(vec![], vec![f.term("w77"), f.term("w3")], vec![], 0);
+                    bool_of(vec![f.term("common")], vec![], vec![earlier], 0)
+                },
+                &[Skip, Postings, Freqs, Norms],
+                6,
+            ),
+            (
+                "a conjunction nested in a conjunction is moved, not led",
+                &|f| {
+                    let inner = bool_of(vec![f.term("common"), f.term("w3")], vec![], vec![], 0);
+                    bool_of(vec![f.term("w77"), inner], vec![], vec![], 0)
+                },
+                // `w77` leads (postings, norms); inside, `common` (skip) and `w3` (postings) are both moved.
+                &[Skip, Postings, Norms],
+                4,
+            ),
+            (
+                "a boosted word is the word",
+                &|f| {
+                    Query::Boost(crate::query::BoostQuery {
+                        query: Box::new(f.term("common")),
+                        boost: 2.0,
+                    })
+                },
+                &[Skip, Postings, Freqs, Norms],
+                4,
+            ),
+        ];
+        for (what, query, expected, ranges) in cases {
+            let f = fixture(true);
+            let plan = f.plan(&query(&f));
+            let (asked, n) = f.asked(&plan, 1);
+            assert_eq!(asked, set(expected), "{what}");
+            assert_eq!(n, ranges, "{what}");
+        }
+        // A prefix expanded over the views' terms: every kept term is a scored clause of a disjunction, found by the
+        // infos its lookup read, and the field's norms are asked for once however many terms were kept.
+        let f = fixture(true);
+        let view = crate::view::SegmentView::new(&f.segments[1].0, None);
+        let prefix = Query::Prefix(crate::query::PrefixQuery {
+            field: f.field,
+            prefix: "w7".into(),
+            max_expansions: 50,
+        });
+        let plan = SearchPlan::with_terms(&prefix, &f.schema, &f.stats, &view).unwrap();
+        let (segment, rec) = &f.segments[1];
+        rec.take();
+        plan.advise(segment);
+        let (_, hints) = split(&rec.take());
+        assert_eq!(
+            kinds(segment, f.field.get(), &hints),
+            set(&[Postings, Freqs, Norms])
+        );
+        let norms = segment
+            .sections()
+            .unwrap()
+            .into_iter()
+            .find(|s| s.kind == Norms)
+            .unwrap();
+        let in_norms =
+            |r: &std::ops::Range<u64>| norms.offset <= r.start && r.end <= norms.offset + norms.len;
+        assert_eq!(
+            hints.iter().filter(|r| in_norms(r)).count(),
+            1,
+            "the norms once"
+        );
+        // `w7` and `w70`..`w79`: eleven terms, a postings and a freqs block each.
+        assert_eq!(hints.len(), 11 * 2 + 1);
     }
 
     /// A segment the plan's infos do not cover (another snapshot's, or another open of the same bytes) is asked for

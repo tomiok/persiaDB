@@ -357,8 +357,6 @@ pub struct BlockCache {
     state: Mutex<State>,
     hits: AtomicU64,
     misses: AtomicU64,
-    /// What `misses` read at the last [`Self::take_missed`].
-    missed_at: AtomicU64,
 }
 
 impl Default for BlockCache {
@@ -404,7 +402,6 @@ impl BlockCache {
             state: Mutex::new(State::default()),
             hits: AtomicU64::new(0),
             misses: AtomicU64::new(0),
-            missed_at: AtomicU64::new(0),
         }
     }
 
@@ -422,28 +419,6 @@ impl BlockCache {
             blocks: u64::try_from(state.blocks.len()).unwrap_or(u64::MAX),
             bytes: state.bytes,
         }
-    }
-
-    /// The misses so far, read without the lock: a search compares two readings to tell whether a read of its own
-    /// missed, which is when it asks for its next blocks ahead (ROADMAP 15.2.49, ADR-0073 amended). Another
-    /// search's miss in between reads the same: the hint it leads to is then given for nothing, and changes nothing.
-    pub(crate) fn misses(&self) -> u64 {
-        self.misses.load(Ordering::Relaxed)
-    }
-
-    /// Whether a read missed the cache since the last call (or since the cache was made), which the call then
-    /// forgets: a search asks when it plans, to tell whether the searches before it were reading from their sources,
-    /// which is when it asks for its own blocks before its first read of them (ROADMAP 15.2.49, ADR-0073 amended).
-    /// Read and written without the lock: of two searches planning at once both may hear of a miss, or one of them
-    /// not, which is a hint more or less.
-    pub(crate) fn take_missed(&self) -> bool {
-        let misses = self.misses.load(Ordering::Relaxed);
-        if self.missed_at.load(Ordering::Relaxed) == misses {
-            // No write on the path of a search whose blocks are cached.
-            return false;
-        }
-        self.missed_at.store(misses, Ordering::Relaxed);
-        true
     }
 
     /// Whether block `index` of section `(kind, field)` of segment instance `segment` is cached, without moving it
@@ -516,6 +491,7 @@ impl BlockCache {
             return Ok(value);
         }
         self.misses.fetch_add(1, Ordering::Relaxed);
+        THREAD_MISSES.with(|n| n.set(n.get().wrapping_add(1)));
         let (value, cost) = decode()?;
         let value = Arc::new(value);
         if cost > self.capacity {
@@ -545,6 +521,21 @@ impl BlockCache {
         });
         state.bytes = state.bytes.saturating_sub(freed);
     }
+}
+
+thread_local! {
+    /// How many reads of this thread missed a cache that keeps what it reads ([`thread_misses`]).
+    static THREAD_MISSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many reads of the calling thread have missed a block cache so far, counting only caches that keep what they
+/// read (ROADMAP 15.2.49, ADR-0073 amended). A search compares two readings on one thread to tell whether a read of
+/// its own went to its source, which is when it asks for its next blocks ahead: the misses of a merge, of a document
+/// read or of another search, on other threads or outside the two readings, are not its own and do not count. A cache
+/// of capacity 0 misses at every read by construction, which says nothing about the source: its reads are not
+/// counted, so its searches ask for nothing.
+pub(crate) fn thread_misses() -> u64 {
+    THREAD_MISSES.with(std::cell::Cell::get)
 }
 
 #[cfg(test)]
@@ -752,24 +743,34 @@ mod tests {
         );
     }
 
-    /// ROADMAP 15.2.49: a miss is told once, a hit never; a probe finds what is cached without counting, moving or
-    /// locking more than once; at capacity 0 every read is a miss and nothing is ever found.
+    /// ROADMAP 15.2.49: a thread counts its own misses of a cache that keeps blocks, and nothing else: not a hit,
+    /// not another thread's miss, not a read of a cache of capacity 0. A probe finds what is cached without counting,
+    /// moving or locking more than once.
     #[test]
-    fn a_miss_is_told_once_and_a_probe_counts_nothing() {
-        let cache = BlockCache::new(1 << 20);
+    fn a_thread_counts_its_own_misses_and_a_probe_counts_nothing() {
+        let cache = Arc::new(BlockCache::new(1 << 20));
         let key = |index| (SectionKind::Postings, 1, index);
-        assert!(!cache.take_missed(), "nothing read yet");
-        assert_eq!(cache.misses(), 0);
+        let start = thread_misses();
         get(&cache, 7, 0, 100);
-        assert_eq!(cache.misses(), 1);
-        assert!(cache.take_missed());
-        assert!(!cache.take_missed(), "told once");
+        assert_eq!(thread_misses() - start, 1, "a miss");
         get(&cache, 7, 0, 100);
-        assert!(!cache.take_missed(), "a hit is no miss");
+        assert_eq!(thread_misses() - start, 1, "a hit is no miss");
         get(&cache, 7, 1, 100);
         get(&cache, 7, 2, 100);
-        assert!(cache.take_missed(), "two misses are told as one");
-        assert!(!cache.take_missed());
+        assert_eq!(thread_misses() - start, 3);
+        // Another thread's misses of the same cache are its own (a merge, a document read, another search).
+        let other = Arc::clone(&cache);
+        let theirs = std::thread::spawn(move || {
+            let start = thread_misses();
+            get(&other, 7, 10, 100);
+            get(&other, 7, 11, 100);
+            thread_misses() - start
+        })
+        .join()
+        .unwrap();
+        assert_eq!(theirs, 2);
+        assert_eq!(thread_misses() - start, 3);
+        assert_eq!(cache.stats().misses, 5, "the cache counts every thread's");
 
         let before = (cache.stats(), locks());
         assert!(cache.contains(7, key(0)) && cache.contains(7, key(2)));
@@ -793,17 +794,15 @@ mod tests {
             before.0,
             "a probe is neither a hit nor a miss"
         );
-        assert!(!cache.take_missed());
+        assert_eq!(thread_misses() - start, 3, "nor a miss of the thread");
 
+        // A cache that keeps nothing misses at every read, which tells nothing: not counted.
         let none = BlockCache::new(0);
         get(&none, 7, 0, 100);
-        assert!(!none.contains(7, key(0)));
-        assert!(none.take_missed());
         get(&none, 7, 0, 100);
-        assert!(
-            none.take_missed(),
-            "every read of a cache that keeps nothing misses"
-        );
+        assert!(!none.contains(7, key(0)));
+        assert_eq!(none.stats().misses, 2);
+        assert_eq!(thread_misses() - start, 3);
     }
 
     /// The largest capacity never evicts, and what it counts saturates instead of overflowing (SPEC §10.6).

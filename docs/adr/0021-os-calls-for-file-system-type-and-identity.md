@@ -119,3 +119,9 @@ same date.
 
 macOS (`fcntl(F_RDADVISE)`) and Windows (nothing for a file handle) get no hint: reads there are as before, and no
 test or benchmark expects a difference on those platforms beyond unchanged behaviour and results.
+
+One call may read less than it names: Linux cuts a `WILLNEED` request to the larger of the device's I/O size and its
+read-ahead window (`max_sectors_kb` and `read_ahead_kb`: 4 MiB on the disk the leaf was measured on) and still
+returns 0. The bytes past the cut are read by the read that follows, as they were before; the callers ask for
+ranges far below that except a raw section larger than it. Splitting a large range into several calls is not done:
+it would add system calls to every open (ROADMAP 15.2.54).

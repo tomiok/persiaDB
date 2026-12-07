@@ -114,7 +114,7 @@ of its lists, two `IdList` blocks per hit.
 
 **Decision** (the user's, 2026-12-06: options A and B of the finding's §6; not C, D or E).
 
-1. **A hint, never a read.** `SegmentRanges::advise(range)` asks for bytes the segment is about to read; the
+1. **A hint, not a read of its own.** `SegmentRanges::advise(range)` asks for bytes the segment is about to read; the
    database's implementation passes it to the file handle its ranges are read through
    (`persia_storage::container::FrameRanges::advise`, `posix_fadvise(WILLNEED)` on Linux and Android, ADR-0021
    amended), which fills the page cache a `pread` and the mapping both read. It is a provided method that does
@@ -122,22 +122,34 @@ of its lists, two `IdList` blocks per hit.
    results or errors (SPEC §10.6). It ignores its own failures, and it never runs a check the search would not run at
    that point: a hint for a segment whose FST is not checked yet (ADR-0072) is not given, since finding a term's
    record needs the FST. So the order in which errors are reported is the one it was (SPEC §7.3). Reads asked for may
-   still be in flight when a search stops at its deadline or is cancelled; they finish in the kernel.
-2. **What a search asks for (A)**, only after a read missed the block cache: a read of the search's own, or one
-   of the searches since the plan before its own was made. A plan asks the cache, before it plans and after, whether
-   a read has missed since the cache was last asked (`BlockCache::take_missed`: two loads of a counter when none
-   has), so a search made while every read finds its block cached asks for nothing.
+   still be in flight when a search stops at its deadline or is cancelled; they finish in the kernel. One hint reads:
+   the page's (below) reads its hits' record ends, which the page's read is about to read, to find the blocks of the
+   ids; it checks them as that read does and asks for no more than a valid id's blocks. The kernel may read less
+   than a hint names: Linux cuts one call to the larger of the device's I/O size and its read-ahead window (4 MiB on
+   the measured disk), and the read that follows reads the rest as it always did.
+2. **What a search asks for (A)**, only after one of a search's own reads missed the block cache. A thread counts
+   the misses of its own reads (`segment::thread_misses`; the caches that keep blocks only), and a search reads the
+   count around its planning, each of its views and its page, on the thread that runs each: the misses of a merge,
+   of a document read, of another collection or database under the same cache, and of the open are not a search's
+   and arm nothing. A search that missed tells its snapshot's statistics (`SegmentStatistics::note_missed`); the
+   next plan made from them hears it once (`StatisticsProvider::take_missed`). A search made while every read finds
+   its block cached pays loads of two flags and of its thread's counter, and writes to no shared line. A block cache
+   of capacity 0 misses at every read by construction, which says nothing about the disk: its reads are not counted,
+   and its searches ask for nothing.
    - at a term's lookup by the statistics (once per term and snapshot), in the segments whose `TermDict` is checked:
-     the term's `TermInfo` block in every segment before the first is read, when the plan heard of a miss before it
-     planned (the searches before it were reading from the disk); otherwise in the later segments, at the lookup's
-     first read that misses;
-   - before a plan's views run, once per plan, when the plan heard of a miss before or after its planning: per
-     view, the first blocks of the lists its matcher opens. A lone word or a disjunction's clause: its `Skip`
-     entries (at most 16 KiB of them), `Postings` and `Freqs`. A conjunction: `Skip` and `Postings` of its cheapest
-     word in that segment, and of the others their `Skip` entries (the `Postings` of a list too short to have any);
-     nothing for a segment that lacks a required word. A phrase: `Skip`, `Postings`, `Freqs` and `Positions` of each
-     term. And the `Norms` of the scored `text` fields, whole, when they are at most 64 blocks;
-   - before the page's documents are read (projection `none`), when the plan heard of a miss or a view's read
+     the term's `TermInfo` block in every segment before the first is read, when the plan heard that a search of the
+     snapshot missed since the plan before it (the searches are reading from the disk); otherwise in the later
+     segments, at the lookup's first read that misses;
+   - before a plan's views run, once per plan, when the plan heard of such a miss or its own planning missed: per
+     view, the first blocks of the lists its matcher opens. A word walked from its start and scored (a lone word, a
+     disjunction's clause, a lone required clause with or without optional clauses beside it): its `Skip` entries (at
+     most 16 KiB of them), `Postings` and `Freqs`. A conjunction: `Skip` and `Postings` of its cheapest word in that
+     segment, and of the others, of its optional clauses and of its exclusions their `Skip` entries (the `Postings`
+     of a list too short to have any); nothing for a segment that lacks a required word. A phrase: `Skip`,
+     `Postings`, `Freqs` and `Positions` of each term. And the `Norms` of each scored `text` field, once, whole,
+     when they are at most 64 blocks. The pass is not interrupted (SPEC §7.3): calls that do not wait, a few per
+     term and segment;
+   - before the page's documents are read (projection `none`), when the lists were asked for or a view's read
      missed: the `IdList` blocks holding the hits' record ends, then, those read, the blocks holding the ids.
 
    A search planned right after one that read from the disk asks once more for what it does not read: the lists of
@@ -145,8 +157,9 @@ of its lists, two `IdList` blocks per hit.
    cache: a system call each). The search after one that read nothing asks for nothing.
 3. **What an open asks for (B)**: every live segment frame's header and footer tail before the first segment is
    opened; then, per segment, once its footer is read, every block table's tail and every raw section; then, the
-   tables read, the record arrays' blocks the open checks. The read-only open keeps its mapping: the hints fill the
-   page cache it reads, and stop the 128 KiB the kernel reads around each fault.
+   tables read, the record arrays' blocks the open checks. A segment no longer than the open's first read (4 096
+   bytes) asks for nothing: that read is all of it. The read-only open keeps its mapping: the hints fill the page
+   cache it reads, and stop the 128 KiB the kernel reads around each fault.
 4. **Not chosen**: reading the read-only open's kept ranges by `pread` (34.7 ms against 25.7 with the hints, 4 MB of
    heap per handle, a warm open twice as long); a miss reading its aligned 128 KiB group (the cold `term` p50 0.17 ms
    but its p99 8.7); coalescing multi-block reads (1 419 runs for 1 425 blocks).

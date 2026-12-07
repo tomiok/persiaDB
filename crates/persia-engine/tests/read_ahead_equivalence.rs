@@ -15,15 +15,18 @@
 //!    documents, locations), facets, relaxation and errors.
 //! 2. Every range asked for is a non-empty range of the committed frames, and a database whose segments are in
 //!    memory asks for nothing.
-//! 3. Gate edges: a block cache that keeps nothing asks at every search; a plan run twice asks for its lists once
-//!    (and a clone taken before the run asks once more); two databases under one block cache ask only within their
-//!    own files; an evolution's reopen asks for nothing and the search after it asks again; a read-only refresh
-//!    asks for the segments it takes in and for none it keeps.
+//! 3. Gate edges: a block cache that keeps nothing counts no miss, so its searches ask for nothing; a plan run twice
+//!    asks once; two databases under one block cache ask only within their own files, and neither's searches arm
+//!    the other's plans; a miss that is no search of the collection (a document read, a merge, a search of another
+//!    collection) arms no plan, while a search of it that read from the file arms the next; an evolution's reopen
+//!    asks for nothing and the search after it asks again; a read-only refresh asks for the segments it takes in
+//!    and for none it keeps.
 //! 4. Interruption (SPEC §7.3): a search past its deadline before its views run is `DeadlineExceeded` as on a
 //!    database with no hint to give, and asks for no list; a search cancelled between two views is `Cancelled`
 //!    whatever was asked, and the same plan then answers as if nothing had happened.
 //! 5. The real system call: on a real file, opened read-write and read-only (mapped and not), cold and warm, both
-//!    projections, the hits are those of the database that wrote it; also after a compaction.
+//!    projections, the hits are those of the database that wrote it; also right after a compaction moved the open
+//!    segments to a new file, cold and warm, and after a reopen of it.
 
 #![allow(
     clippy::unwrap_used,
@@ -48,6 +51,7 @@ use persia_engine::db::{
     ReadOnlyDatabase, ReadOnlyOptions, Refreshed, SearchRequest, SearchResults, Snapshot, Threads,
 };
 use persia_engine::document::{Document, Value};
+use persia_engine::merge::{MergeOptions, MergePolicy};
 use persia_engine::query::{
     BoolQuery, DefaultFields, Filter, FilterValue, FuzzyQuery, PhraseQuery, PhraseTerm,
     PrefixQuery, Query, QueryLimits, TermQuery,
@@ -65,8 +69,9 @@ use proptest::prelude::*;
 use proptest::test_runner::{RngSeed, TestRunner};
 
 use ahead::{
-    HitKey, Layout, asked_sections, body_term, built, current, debug, exec, fields, fill, hit_key,
-    hits, id_blocks, ids_by_n, lists, options, plan, pool, schema, search,
+    HitKey, Layout, asked_sections, body_term, built, current, debug, exec, fields, fill,
+    fill_into, hit_key, hits, id_blocks, ids_by_n, lists, options, plan, pool, schema,
+    schema_named, search,
 };
 
 // ---- The seeded runner (the repository's convention: a fixed seed, printed on failure, no failure file) ----
@@ -866,9 +871,10 @@ fn hints_change_no_hit_no_facet_and_no_error() {
 
 // ---- Invariant 3: gate edges ----
 
-/// A block cache that keeps nothing: every read misses, so every search asks, and the hits are the same every time.
+/// A block cache that keeps nothing misses at every read by construction, which tells nothing about the file: its
+/// searches ask for nothing (they would ask again at every search, for ever), and find what the others find.
 #[test]
-fn a_cache_that_keeps_nothing_asks_at_every_search() {
+fn a_cache_that_keeps_nothing_asks_for_nothing() {
     let file = built(3, 600);
     let expected = {
         let db = Database::open_on(file.clone(), options(512, None)).unwrap();
@@ -877,37 +883,21 @@ fn a_cache_that_keeps_nothing_asks_at_every_search() {
     assert_eq!(expected.len(), 10);
     let db = Database::open_on(file.clone(), options(512, Some(0))).unwrap();
     let snapshot = db.snapshot();
-    let layout = Layout::of(&snapshot, "a");
     file.record_advice();
-    let mut first = None;
     for round in 0..4 {
         let got = search(&snapshot, &body_term("common"), &ids_by_n(10));
         assert_eq!(got, expected, "round {round}");
-        let asked = asked_sections(&file, &layout);
-        assert!(lists(&asked) >= 3, "round {round}: {asked:?}");
-        assert!(id_blocks(&asked) >= 2, "round {round}: {asked:?}");
-        // Nothing is ever cached, so nothing a round asks for depends on the rounds before it. (The first lookup of
-        // a term asks for its records too; the statistics keep them.)
-        let rest: Vec<_> = asked
-            .into_iter()
-            .filter(|(_, kind)| *kind != SectionKind::TermInfo)
-            .collect();
-        assert_eq!(
-            *first.get_or_insert_with(|| rest.clone()),
-            rest,
-            "round {round}"
-        );
+        assert_eq!(file.take_advised(), [], "round {round}");
     }
     assert_eq!(db.block_cache_stats().blocks, 0);
 }
 
-/// A plan gives its hint up once: run again it asks for no list (with a cache that keeps nothing, so only the gate
-/// can be what stops it), while a clone taken before the first run asks once more. The page's ids are asked for
-/// whenever a view's read missed, which here is always. The hits never change.
+/// A plan gives its hint up once: run again it asks for nothing; a clone taken before the first run has its own hint
+/// (whose pass finds the lists cached; `search::ahead`'s unit tests pin the flag itself). The hits never change.
 #[test]
 fn a_plan_run_twice_asks_for_its_lists_once() {
     let file = built(3, 600);
-    let db = Database::open_on(file.clone(), options(512, Some(0))).unwrap();
+    let db = Database::open_on(file.clone(), options(512, None)).unwrap();
     let snapshot = db.snapshot();
     let layout = Layout::of(&snapshot, "a");
     let plan = plan(&snapshot, &body_term("common"));
@@ -921,9 +911,7 @@ fn a_plan_run_twice_asks_for_its_lists_once() {
 
     for again in [&plan, &plan.clone()] {
         assert_eq!(hits(&snapshot, again, &request, &current()).unwrap(), first);
-        let asked = asked_sections(&file, &layout);
-        assert_eq!(lists(&asked), 0, "a second run asked for lists: {asked:?}");
-        assert!(id_blocks(&asked) >= 2, "{asked:?}");
+        assert_eq!(file.take_advised(), [], "a second run asked again");
     }
 
     assert_eq!(
@@ -931,19 +919,18 @@ fn a_plan_run_twice_asks_for_its_lists_once() {
         first
     );
     let asked = asked_sections(&file, &layout);
-    assert!(
-        lists(&asked) >= 3,
-        "the earlier clone has its own: {asked:?}"
-    );
+    // The earlier clone has its own hint: its pass runs, and asks only for lists no run cached (those of views a
+    // threshold pruned, if any). Nothing of the page: no read of this run missed.
+    assert_eq!(id_blocks(&asked), 0, "{asked:?}");
     assert_eq!(
         hits(&snapshot, &before, &request, &current()).unwrap(),
         first
     );
-    assert_eq!(lists(&asked_sections(&file, &layout)), 0);
+    assert_eq!(file.take_advised(), []);
 }
 
-/// Two databases reading through one block cache share its miss count, so one's cold search makes the other's next
-/// plan ask. Each still asks only for ranges of its own file's segments, and both answer as alone.
+/// Two databases reading through one block cache: a search tells its own snapshot of its misses, so neither arms the
+/// other. Each asks only for ranges of its own file's segments, and both answer as alone.
 #[test]
 fn two_databases_under_one_cache_ask_within_their_own_files() {
     let (file_a, file_b) = (built(3, 600), built(2, 450));
@@ -967,9 +954,9 @@ fn two_databases_under_one_cache_ask_within_their_own_files() {
     let (layout_a, layout_b) = (Layout::of(&snapshot_a, "a"), Layout::of(&snapshot_b, "a"));
     file_a.record_advice();
     file_b.record_advice();
-    // The first search of each database reads from its file, and asks. The round after may still ask (it is planned
-    // while reads were missing, for lists the first round never read). By the third nothing has missed for a whole
-    // round, in either database, and nothing is asked for.
+    // The first search of each database reads from its file, and asks. The round after may still ask (its plans are
+    // made after a search of their own snapshot told of a miss, for lists the first round never read). By the third
+    // no search of either has read from its file since, and nothing is asked for.
     let gate = |asked: &[(usize, SectionKind)], round: usize, i: usize, who: &str| {
         if round == 0 && i == 0 {
             assert!(
@@ -983,7 +970,7 @@ fn two_databases_under_one_cache_ask_within_their_own_files() {
     };
     for round in 0..3 {
         for (i, term) in ["common", "w77"].into_iter().enumerate() {
-            // `a` searches (and misses on its first round); `b`'s plan is made right after.
+            // `a` searches (and reads from its file on its first round); `b`'s plan is made right after.
             let got = search(&snapshot_a, &body_term(term), &ids_by_n(10));
             assert_eq!(got, expected[0][i], "a, {term}, round {round}");
             assert!(
@@ -1004,6 +991,46 @@ fn two_databases_under_one_cache_ask_within_their_own_files() {
             gate(&asked_b, round, i, "b");
         }
     }
+
+    // Neither arms the other. A query of `b` by score, whose armed plan asks every time for the lists its pruned
+    // view never reads: cold, armed, then warm.
+    let by_score = SearchRequest {
+        limit: 10,
+        projection: Projection::None,
+        ..SearchRequest::default()
+    };
+    let title = |t: &str| {
+        Query::Term(TermQuery {
+            field: fields().title,
+            term: t.into(),
+        })
+    };
+    let warm_b = || {
+        let found = search(&snapshot_b, &title("head"), &by_score);
+        (found, asked_sections(&file_b, &layout_b))
+    };
+    let (found, _) = warm_b();
+    let (_, armed) = warm_b();
+    assert!(
+        lists(&armed) >= 1,
+        "an armed plan asks for nothing: {armed:?}"
+    );
+    assert_eq!(warm_b(), (found.clone(), Vec::new()));
+    // A search of `a` reads from its file, through the cache both read through: `b`'s next plan is not armed.
+    let misses = cache.stats().misses;
+    assert_eq!(search(&snapshot_a, &title("head"), &by_score).len(), 10);
+    assert!(cache.stats().misses > misses, "a's search read nothing");
+    assert!(
+        !file_a.take_advised().is_empty(),
+        "a's search asked for nothing"
+    );
+    assert_eq!(warm_b(), (found.clone(), Vec::new()), "after a search of a");
+    // A search of `b` itself that reads from its file (another field's lists) does arm it.
+    let misses = cache.stats().misses;
+    assert_eq!(search(&snapshot_b, &body_term("u7"), &by_score).len(), 2);
+    assert!(cache.stats().misses > misses);
+    file_b.take_advised();
+    assert_eq!(warm_b(), (found, armed), "after a search of b");
 }
 
 /// An evolution reopens the collection's segments from what they keep: it asks for nothing. Their blocks are cached
@@ -1098,6 +1125,189 @@ fn a_refresh_asks_for_the_segments_it_takes_in_and_none_it_keeps() {
     assert_eq!(expected.len(), 6);
     file.take_advised();
     assert_eq!(search(&snapshot, &body_term("w77"), &request), expected);
+}
+
+/// A page whose own reads go to the file tells its snapshot too: a warm query (its lists cached) read with the
+/// default projection reads its hits' rows from the file, with no hint (this leaf asks for ids only), and the plan
+/// made after it is armed: it asks again for the lists no search cached.
+#[test]
+fn a_page_that_reads_from_the_file_arms_the_next_plan() {
+    let file = built(3, 600);
+    let db = Database::open_on(file.clone(), options(512, None)).unwrap();
+    let snapshot = db.snapshot();
+    let layout = Layout::of(&snapshot, "a");
+    file.record_advice();
+    let ids = SearchRequest {
+        limit: 10,
+        projection: Projection::None,
+        ..SearchRequest::default()
+    };
+    let rows = SearchRequest {
+        projection: Projection::All,
+        ..ids.clone()
+    };
+    let expected = search(&snapshot, &body_term("common"), &ids);
+    // Warm: the second search may still ask (it is planned after one that read), the third asks for nothing.
+    search(&snapshot, &body_term("common"), &ids);
+    file.take_advised();
+    assert_eq!(search(&snapshot, &body_term("common"), &ids), expected);
+    assert_eq!(file.take_advised(), [], "warm");
+
+    // The same hits with their rows: the lists are cached, so no view misses and nothing is asked for; the rows are
+    // read from the file by the page.
+    let misses = db.block_cache_stats().misses;
+    let ids_of = |hits: &[HitKey]| hits.iter().map(|h| h.id.clone()).collect::<Vec<_>>();
+    assert_eq!(
+        ids_of(&search(&snapshot, &body_term("common"), &rows)),
+        ids_of(&expected)
+    );
+    assert_eq!(file.take_advised(), [], "a page of rows asks for nothing");
+    assert!(
+        db.block_cache_stats().misses > misses,
+        "the rows were read from the file"
+    );
+
+    // The next plan heard of it: its pass runs, and asks for the lists of the views a threshold prunes, which no
+    // search caches.
+    assert_eq!(search(&snapshot, &body_term("common"), &ids), expected);
+    let armed = asked_sections(&file, &layout);
+    assert!(lists(&armed) >= 2 && id_blocks(&armed) == 0, "{armed:?}");
+    // And the one after that, planned after a search that read nothing, asks for nothing.
+    assert_eq!(search(&snapshot, &body_term("common"), &ids), expected);
+    assert_eq!(file.take_advised(), []);
+}
+
+/// Only a search tells its snapshot that the file is being read from (`SegmentStatistics::note_missed`), and only
+/// of its own reads. A warm query (one that asks for nothing) still asks for nothing after reads that are no search
+/// of its collection, though they miss the same block cache on the same thread: a document fetched by id, a cold
+/// search of another collection of the database, a merge of the collection's own segments. A search of its own
+/// collection that reads from the file does arm its next plan: the control that the recording sees an armed plan.
+#[test]
+fn a_miss_that_is_no_search_of_the_collection_arms_no_plan() {
+    let file = SimFile::new();
+    {
+        let mut db = Database::create_on(file.clone(), [1; 16], options(512, None)).unwrap();
+        db.create_collection(schema()).unwrap();
+        db.create_collection(schema_named("b")).unwrap();
+        fill(&mut db, 3, 600);
+        fill_into(&mut db, "b", (2, 450), false);
+    }
+    // Merges of three segments, run by `merge_step` on this thread.
+    let merging = DatabaseOptions {
+        merge: MergeOptions {
+            policy: MergePolicy {
+                segments_per_merge: 3,
+                ..MergePolicy::default()
+            },
+            threads: 0,
+        },
+        ..options(512, None)
+    };
+    let mut db = Database::open_on(file.clone(), merging).unwrap();
+    let snapshot = db.snapshot();
+    let layout = Layout::of(&snapshot, "a");
+    assert_eq!(layout.0.len(), 3);
+    file.record_advice();
+    // By score: the first segment's hits rule the later segments' blocks out, so their lists are never read, never
+    // cached, and an armed plan asks for them every time.
+    let request = SearchRequest {
+        limit: 10,
+        projection: Projection::None,
+        ..SearchRequest::default()
+    };
+    let warm = || {
+        let found = search(&snapshot, &body_term("common"), &request);
+        (found, asked_sections(&file, &layout))
+    };
+    let misses = |db: &Database<SimFile>| db.block_cache_stats().misses;
+
+    let (expected, cold) = warm();
+    assert_eq!(expected.len(), 10);
+    assert!(lists(&cold) >= 3 && id_blocks(&cold) >= 1, "{cold:?}");
+    // Planned after a search that read from the file: armed. Its pass asks for the lists no search has cached.
+    let (found, armed) = warm();
+    assert_eq!(found, expected);
+    assert!(
+        lists(&armed) >= 2 && id_blocks(&armed) == 0,
+        "an armed plan asks for too little to be seen: {armed:?}"
+    );
+    // That search read nothing: the query is warm.
+    for _ in 0..2 {
+        assert_eq!(warm(), (expected.clone(), Vec::new()));
+    }
+
+    // A document fetched by id: its row is read from the file, on this thread, through the same cache.
+    let before = misses(&db);
+    let c = snapshot.collection("a").unwrap();
+    assert_eq!(c.get("s2-0555").unwrap().unwrap().id(), "s2-0555");
+    assert!(misses(&db) > before, "the document's blocks were cached");
+    assert_eq!(file.take_advised(), [], "a document read asked ahead");
+    assert_eq!(
+        warm(),
+        (expected.clone(), Vec::new()),
+        "after a document read"
+    );
+
+    // A cold search of another collection: it asks for its own blocks, and tells its own snapshot.
+    let before = misses(&db);
+    {
+        let b = snapshot.collection("b").unwrap();
+        let memtable = b.memtable();
+        let plan = SearchPlan::new(
+            &body_term("common"),
+            b.schema(),
+            &b.search_statistics(&memtable),
+        )
+        .unwrap();
+        let found = b
+            .views(&memtable)
+            .unwrap()
+            .search_with(&plan, &request, &current())
+            .unwrap();
+        assert_eq!(found.hits.len(), 10);
+    }
+    assert!(misses(&db) > before, "the other collection was cached");
+    let asked = file.take_advised();
+    assert!(asked.len() >= 3, "the other collection's search: {asked:?}");
+    for (offset, len) in asked {
+        assert_eq!(
+            layout.locate(&(offset..offset + len)),
+            None,
+            "the other collection asked for a range of this one"
+        );
+    }
+    assert_eq!(
+        warm(),
+        (expected.clone(), Vec::new()),
+        "after a search of another collection"
+    );
+
+    // The control: a search of this collection that reads from the file (another field's lists) arms the next plan,
+    // which asks what an armed plan asked before; the one after it is warm again.
+    let before = misses(&db);
+    let title = Query::Term(TermQuery {
+        field: fields().title,
+        term: "t3".into(),
+    });
+    assert_eq!(search(&snapshot, &title, &request).len(), 10);
+    assert!(misses(&db) > before);
+    file.take_advised();
+    assert_eq!(
+        warm(),
+        (expected.clone(), armed),
+        "after a search that read"
+    );
+    assert_eq!(warm(), (expected.clone(), Vec::new()));
+
+    // A merge of the collection's segments, on this thread: it reads every block of them through the same cache.
+    let before = misses(&db);
+    let merged = db.merge_step().unwrap();
+    assert!(!merged.is_empty(), "no merge ran");
+    assert_eq!(db.snapshot().collection("a").unwrap().segments().len(), 1);
+    assert!(misses(&db) > before, "the merge read nothing from the file");
+    assert_eq!(file.take_advised(), [], "a merge asked ahead");
+    // The snapshot from before the merge still reads its three segments by ranges.
+    assert_eq!(warm(), (expected, Vec::new()), "after a merge");
 }
 
 // ---- Invariant 4: interruption ----
@@ -1318,7 +1528,7 @@ fn a_database_on_a_real_file_finds_the_same_hits_cold_and_warm() {
         check(&db.snapshot(), "read-write");
     }
     {
-        // Nothing cached in the process: every search reads from the file, and asks.
+        // A cache that keeps nothing: every search reads everything from the file again, and asks for nothing.
         let db = Database::open(&path, options(512, Some(0))).unwrap();
         check(&db.snapshot(), "read-write, a cache that keeps nothing");
     }
@@ -1341,22 +1551,44 @@ fn a_database_on_a_real_file_finds_the_same_hits_cold_and_warm() {
             );
         }
     }
-    // After a compaction the segments are at new offsets of a new file: a reopen asks there, and finds the same.
+    // A compaction copies the live frames to a new file, and the open segments read (and ask) there from then on
+    // (`Segment::relocate`). Twice on one handle: with nothing of the segments cached, then with a warm cache, each
+    // time through the snapshot taken before it too. The same hits, cold and warm.
     {
         let mut db = Database::open(&path, options(512, None)).unwrap();
         let f = fields();
-        // A dead frame to reclaim, so the segments move.
-        db.put(
-            "a",
-            &Document::new("extra").with(f.title, Value::String("unrelated".into())),
-            Durability::Fsync,
-        )
-        .unwrap();
-        db.commit().unwrap();
-        db.delete("a", "extra", Durability::Fsync).unwrap();
-        db.commit().unwrap();
-        db.compact().unwrap();
-        check(&db.snapshot(), "read-write, right after a compaction");
+        let location =
+            |db: &Database| db.manifest().collection("a").unwrap().segments()[0].location;
+        for round in ["cold", "warm"] {
+            let was_at = location(&db);
+            // A dead frame to reclaim, so the segments move.
+            db.put(
+                "a",
+                &Document::new("extra").with(f.title, Value::String("unrelated".into())),
+                Durability::Fsync,
+            )
+            .unwrap();
+            db.commit().unwrap();
+            db.delete("a", "extra", Durability::Fsync).unwrap();
+            db.commit().unwrap();
+            // Taken once its memtable takes no more writes: what it shows is what the commits left.
+            let before = db.snapshot();
+            let done = db.compact().unwrap();
+            // A new file, without the dead frames; the first compaction also moves the segments to new offsets (the
+            // second finds them at the front already, and copies them there).
+            assert!(done.after.total < done.before.total, "{round}: {done:?}");
+            if round == "cold" {
+                assert_ne!(location(&db), was_at, "the segments did not move");
+            }
+            check(
+                &db.snapshot(),
+                &format!("read-write, right after a compaction, {round}"),
+            );
+            check(
+                &before,
+                &format!("the snapshot from before the compaction, {round}"),
+            );
+        }
     }
     let db = Database::open(&path, options(512, None)).unwrap();
     check(&db.snapshot(), "read-write, reopened after a compaction");

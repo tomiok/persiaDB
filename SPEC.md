@@ -1936,17 +1936,19 @@ positive. The weight is not given a floor: any finite `w_f` in `(0, 1000]` is le
   nothing is interrupted: a step of a reader (one block decoded, one term of an automaton's walk over the
   dictionary), set operations on bitmaps, one chunk of the memtable's copies for a view (a fixed number of items under one read lock, 1024 today, a tuning
   value: its terms, column keys, deletions, a `bool` column's trues, which documents have a value, a field's keys or
-  keyword values, and norms; ROADMAP 7.6.5, 7.6.6), reading the page's documents, and the check of an FST at its
+  keyword values, and norms; ROADMAP 7.6.5, 7.6.6), reading the page's documents, asking the operating system for
+  the search's next blocks ahead (§10.6: one pass over the segments before the first view, calls that do not wait),
+  and the check of an FST at its
   first use (§5.3, ADR-0072: one walk of a segment's `TermDict` or `IdMap`, the first time a search reads it after the
-  database's open) run to their end first. Reads the search asked the operating system for ahead (§10.6) may still
-  be in flight after a deadline or a cancellation; the hints ignore their own failures and never run a check the
-  search would not run at that point, so the order of reported errors is unchanged. Those
+  database's open) run to their end first. Those
   copies step between their chunks, never under the lock: one step per term tried and one additional step per matched term after its `df` is counted, column key, kill version, length,
   keyword posting and keyword value, so an expansion that matches nothing in a large memtable or a filter, sort or
   facet over one stops too; norms one step per chunk, since copying a norm costs less than a step. When another view
   of the same documents has shared a field's column keys or `keyword` column (§10.6, ROADMAP 7.5.7), a view reads
   that shared copy: it copies nothing and takes no step for the copy, and a filter scan of those keys still steps once
-  per key.
+  per key. Reads the search asked the operating system for ahead (§10.6) may still be in flight after a deadline or a
+  cancellation; the hints ignore their own failures and never run a check the search would not run at that point, so
+  the order of reported errors is unchanged.
   Returning the best so far is relaxation's budget (§7.6), not this.
 - Memtable is searched like a tiny segment (near-real-time visibility after `put` returns), after the segments.
   Until the commit that flushes it tombstones them (§8.3), the copies in the segments of every id the memtable has a
