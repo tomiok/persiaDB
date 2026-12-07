@@ -65,3 +65,13 @@ time,governor,perf_event_paranoid,kptr_restrict,note
 2026-12-07T02:06:00-03:00,performance,1,1,after align head 3 load1=2.33
 2026-12-07T02:06:00-03:00,performance,1,1,before align base 4 load1=2.33
 2026-12-07T02:06:40-03:00,performance,1,1,after align base 4 load1=2.52
+2026-12-07T02:47:23-03:00,performance,1,1,before s5-log (read log count, sanity build head5log) load1=1.70
+2026-12-07T02:47:24-03:00,performance,1,1,after s5-log load1=1.70
+2026-12-07T02:49:48-03:00,performance,1,1,before t49s load1=0.94
+2026-12-07T02:50:52-03:00,performance,1,1,after t49s load1=1.88
+2026-12-07T02:52:01-03:00,performance,1,1,before t49t load1=0.72
+2026-12-07T02:53:25-03:00,performance,1,1,after t49t load1=2.13
+2026-12-07T02:54:21-03:00,performance,1,1,before t49u load1=0.96
+2026-12-07T02:55:47-03:00,performance,1,1,after t49u load1=2.20
+2026-12-07T02:56:29-03:00,performance,1,1,before perf stat sorted (instructions, base head abase ahead) load1=1.26
+2026-12-07T02:56:42-03:00,performance,1,1,after perf stat sorted load1=1.27

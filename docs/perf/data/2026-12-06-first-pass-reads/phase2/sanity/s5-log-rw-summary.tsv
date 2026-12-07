@@ -1,0 +1,12 @@
+row	section	hints	hints_then_read_by_the_same_query	block_reads	block_reads_hinted_by_the_same_query
+and	Freqs	0	0	8	0
+and	Postings	52	52	109	52
+and	TermInfo	209	209	297	209
+phrase	Positions	368	305	397	305
+phrase	Postings	8	8	8	8
+phrase	TermInfo	52	52	67	52
+term	Freqs	187	181	184	181
+term	IdList	163	163	163	163
+term	Postings	354	351	368	351
+term	Skip	107	107	107	107
+term	TermInfo	561	561	603	561

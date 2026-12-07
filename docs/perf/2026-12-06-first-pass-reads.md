@@ -13,7 +13,7 @@ record, never changed (`profiling-state.csv`, 33 reads, 20:28:16 to 21:10:00). S
 
 **In one paragraph.** After a cold open the first query takes **34.6 ms** read-write and **35.7 ms** read-only against
 22.4 and 22.8 warm (run `t49a`); the 12 to 13 ms between are 51 blocks read from the disk one after another, about
-0.24 ms each. The harness's cold `term` row reads **1.05 / 6.98 ms** (p50 / p99) read-write: its 200 queries read
+0.24 ms each. The harness's cold `term` row reads **1.06 / 6.98 ms** (p50 / p99) read-write: its 200 queries read
 1 425 blocks in 1 394 disk requests of 18.8 KiB, 279 of the row's 310 ms inside a read, 17 ms decoding (`t49b`). The
 kernel reads nothing ahead on these positioned reads; through the read-only mapping every fault reads 128 KiB, which
 is why the read-only row reads 0.16 / 7.38 ms with a quarter of the requests. A cold `term` query is three dependent
@@ -394,7 +394,7 @@ Commits: `2ac09e4e` (SPEC, ADRs), `145449fe` (storage: `posix_fadvise` behind `C
 `9dd731bf` (the test-writer's tests), `2843fe9f`, `080f89b1`, the review fix-up `f8a60c81`, `10aa49f0` (a test for
 the mutation check's one survivor). Code measured: **`10aa49f0`**; base `196c6b1`. Governor `performance`,
 `perf_event_paranoid` 1 and `kptr_restrict` 1 before and after every run, never changed
-(`phase2/profiling-state-phase2.csv`, 66 reads, 2026-12-06 22:36 to 2026-12-07 02:06). Data under
+(`phase2/profiling-state-phase2.csv`, 76 reads, 2026-12-06 22:36 to 2026-12-07 02:56). Data under
 `docs/perf/data/2026-12-06-first-pass-reads/phase2/`.
 
 **What a hint is.** `posix_fadvise(WILLNEED)` on the frame's file handle for bytes about to be read (Linux and
@@ -451,7 +451,7 @@ ms and the row's sum:
 - **`filtered`, `sorted`, `facet`** read few blocks: their sums read 4 to 7 % higher, `facet`'s p99 0.95 → 1.12.
 - **Read-only**, as the decision accepted (ADR-0073 amended): the hints replace the mapping's read-around. `term` p50
   0.158 → 0.690 ms and p99 7.42 → 2.76; `and` 0.130 / 0.387 → 0.233 / 1.671; `phrase` 0.176 / 2.730 → 0.355 /
-  2.018; the three rows' total 257.8 → 331.3 ms (+29 %; the prototype measured +17 %).
+  2.018; the three rows' total 257.7 → 331.3 ms (+29 %; the prototype measured +17 %).
 
 ### 9.2 Warm cost (`phase2/runs/t49r-warm.tsv`, run `t49r`, 01:07:10 to 01:08:14)
 
@@ -470,9 +470,37 @@ pass 1 decodes each block once from the page cache. Median of 7 files (minimum):
 | `and`, pass 1 sum | 30.30 | 31.84 (+5.1 %) | 29.00 | 30.87 (+6.4 %) |
 | `phrase`, pass 1 sum | 51.02 | 53.32 (+4.5 %) | 50.46 | 52.65 (+4.3 %) |
 
-The block-cache-warm rows are level within the runs' spread (at most +1.4 % read-write, `sorted`; §9.3 checks that
-row). The first pass over a warm page cache costs 4 to 7 % more, as accepted: a hint for pages already resident is a
-system call per block's first read.
+The block-cache-warm rows read −2.1 to +1.4 % read-write (`sorted` +1.4 %) and 0 to +2.9 % read-only (`sorted`
++2.9 %, `phrase` +2.2 %, `term` +1.8 %, `and` +1.4 %). The first pass over a warm page cache costs 4 to 7 % more, as
+accepted: a hint for pages already resident is a system call per block's first read.
+
+**The warm rows on aligned rebuilds of the driver** (run `t49s`, 02:49:48 to 02:50:52: `scripts/drv-align49.sh`,
+the driver rebuilt at the base and at the head with `-C llvm-args=-align-all-functions=6`, the same seven warm runs,
+`phase2/runs/t49s-warm.tsv`), warm p50, base → head: `term` 0.0726 → 0.0730 read-write and 0.0719 → 0.0721
+read-only, `and` 0.0862 → 0.0861 and 0.0853 → 0.0863, `phrase` 0.1251 → 0.1254 and 0.1247 → 0.1247, `filtered`
+0.2118 → 0.2162 and 0.2151 → 0.2120, `facet` 0.2534 → 0.2541 and 0.2531 → 0.2546: level, so what `t49r` read on
+`term` and `phrase` read-only was placement. **`sorted` stays slower: 0.1709 → 0.1754 (+2.6 %) read-write and
+0.1716 → 0.1740 (+1.4 %) read-only.**
+
+**`sorted` alone, 20 rounds of base, head, head, base per mode** (`scripts/sorted49.sh`: each run opens the index
+and runs the row's 200 queries nine times, the last eight warm; the p50 of each run's 1 600 warm queries; no
+block-cache miss in any warm pass):
+
+| Binaries | mode | base, median of 40 runs (quartiles) | head | rounds with the head slower | median of the rounds' differences |
+|---|---|--:|--:|--:|--:|
+| as measured (`t49u`, 02:54:21 to 02:55:47) | read-write | 0.1739 (0.1731–0.1750) | 0.1787 (0.1767–0.1801) | 19 of 20 | +2.4 % |
+| | read-only | 0.1745 (0.1734–0.1758) | 0.1799 (0.1786–0.1811) | 20 of 20 | +2.8 % |
+| aligned (`t49t`, 02:52:01 to 02:53:25) | read-write | 0.1700 (0.1678–0.1710) | 0.1716 (0.1700–0.1732) | 18 of 20 | +1.0 % |
+| | read-only | 0.1694 (0.1677–0.1707) | 0.1727 (0.1712–0.1742) | 17 of 20 | +1.7 % |
+
+**The warm `sorted` row is slower at the head, by 2.4 to 2.8 % at its median, 1.0 to 1.7 % with every function
+aligned.** It is not work the hints add: no read of these passes misses the block cache, so no hint is asked for,
+and the whole run executes the same instructions within 0.1 % (`perf stat`, user space, three runs per side and
+mode, `phase2/runs/t49v-perfstat.tsv`: 5.9081 against 5.9132 × 10⁹ read-write, 5.9073 against 5.9108 read-only;
+aligned 5.9078 against 5.9103 and 5.9058 against 5.9103; the open's hint calls are in those counts). The same
+instructions take longer: code layout inside a hot function, which aligning function starts does not undo. The row
+looks the block cache up about 1 100 times per query (ROADMAP 15.2.40), and this leaf added a line to that
+function's miss path: where to look first, not a measured cause. Not fixed here: ROADMAP 15.2.56.
 
 ### 9.3 Engine benches, A/B and placement (`phase2/bench/`)
 
@@ -486,7 +514,7 @@ for each binary; `phase2/bench/before-after.txt`, estimates under `phase2/bench/
 | `read_only/reopen_13_segments` | 740.3 µs | 765.1 µs | **+3.4 %** |
 | `read_only/reopen` | 7.015 ms | 7.046 ms | +0.4 % |
 | `read_only/refresh_one_put`, `refresh_unchanged`, `refresh_unchanged_backlog` | 124.9, 100.8, 216.9 µs | 124.0, 102.0, 216.4 µs | −0.7, +1.2, −0.2 % |
-| `segment_open/large_dict`, `large_dict_first_use` | 594.6 µs, 50.91 ms | 559.5 µs, 48.28 ms | −5.9, −5.2 % |
+| `segment_open/large_dict`, `large_dict_first_use` | 594.6 µs, 50.91 ms | 559.5 µs, 48.27 ms | −5.9, −5.2 % |
 | `search_suite/term`, `and`, `or` | 45.52, 145.2, 304.7 µs | 45.44, 138.7, 283.3 µs | −0.2, −4.5, −7.0 % |
 | `search_suite/phrase` | 188.3 µs | 209.7 µs (198.8–221.4) | **+11.3 %** |
 | `search_suite/sorted`, `filtered`, `facets` | 145.3, 162.2, 170.8 µs | 147.7, 148.5, 167.9 µs | +1.7, −8.4, −1.7 % |
@@ -508,7 +536,8 @@ These benches open `SimFile` containers or segments in memory, where a hint is a
   real file it is the +0.08 to +0.09 ms of §9.1's warm opens (the decision's table said +0.15 to +0.21). Left as it
   is and recorded as ROADMAP 15.2.55.
 - The compare harness's warm `sorted` p50 (+5 %, `docs/benchmarks/compare-2026-12-07-200k-after-15.2.49.md`) is the
-  same row: level under aligned rebuilds here, +1.4 % read-write in §9.2.
+  same row. Criterion's `sorted` is level under aligned rebuilds here; the driver's is not (§9.2: +1.0 to +1.7 %
+  aligned, +2.4 to +2.8 % as measured, on the same instructions): a warm row that is slower, ROADMAP 15.2.56.
 
 ### 9.4 Two corrections to phase 1
 
@@ -517,9 +546,10 @@ These benches open `SimFile` containers or segments in memory, where a hint is a
   already read by the kernel around earlier reads; 265 of `term`'s 1 425 and 173 of `phrase`'s 472
   (`runs/t49b-pagecache-rw-cold-1.tsv`, the phase-1 read log). A hint fills the page cache before the read, so the
   read finds its pages and never starts that readahead: the head's `and` row makes 397 disk requests where the base
-  makes 306 (`t49q`). That, not over-asking, is why the `and` median is worse: with the read log on the final gate
-  every block the `and` row was hinted for was then read by the query that asked (`phase2/sanity/s5-log-rw.tsv`: 52
-  of 52 `Postings`, 209 of 209 `TermInfo`). A rule that leaves a block to the kernel when the block before it is
+  makes 306 (`t49q`). That, not over-asking, is why the `and` median is worse: on a sanity build
+  with the read log (the lookup gate of `s5`, one cold pass, context) every block the `and` row was hinted for was
+  then read by the query that asked (`phase2/sanity/s5-log-rw-summary.tsv`: 52 of 52 `Postings`, 209 of 209
+  `TermInfo`; of the row's 414 block reads, 261 were asked for first). A rule that leaves a block to the kernel when the block before it is
   cached was tried (sanity run `s6`, 3 iterations, context): it gives the `and` row back (0.209 / 1.72 ms, sum 85.4)
   and takes half of `term`'s gain (0.929 / 3.80, sum 220.5 against 0.756 / 2.73, 170.6 without it). Not adopted;
   ROADMAP 15.2.53.
@@ -565,8 +595,9 @@ These benches open `SimFile` containers or segments in memory, where a hint is a
 | harness, cold open, ms | 27.63, 27.28 | **20.61, 20.56** | |
 | driver, cold open read-write / read-only, ms | 31.49 / 45.05 | **25.19 / 24.15** | §9.1, both under 50 |
 | driver, first query read-write / read-only, ms | 35.13 / 36.06 | **27.39 / 28.80** | §9.1 |
-| no warm row slower under A/B | | `reopen_13_segments` +1.4 % (B's warm-open cost); the others level under aligned rebuilds | §9.3 |
+| no warm row slower under A/B | | **not met for two rows**: `reopen_13_segments` +1.4 % (B's warm-open cost, 15.2.55) and warm `sorted` +1.0 to +1.7 % under aligned rebuilds of the driver (15.2.56); the others level | §9.2, §9.3 |
 
 Left for later, each a ROADMAP leaf: `TermInfo`'s 16 KiB per lookup (15.2.50), two `IdList` blocks per hit (15.2.51),
 a page of rows (15.2.52), the kernel's readahead beside the hints (15.2.53), a hint longer than the device's cut
-(15.2.54), the warm open's hint calls (15.2.55), and CI running the engine's `test-hooks` suites (0.6.14).
+(15.2.54), the warm open's hint calls (15.2.55), the warm `sorted` row (15.2.56), and CI running the engine's
+`test-hooks` suites (0.6.14).

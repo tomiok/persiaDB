@@ -562,16 +562,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   (ROADMAP 15.2.49; SPEC §10.6 and §7.3, ADR-0021 and ADR-0073 amended): `posix_fadvise(WILLNEED)` on Linux and
   Android, nothing on other platforms. An open asks for every segment's frame header and footer, then for its block
   tables, FSTs and the record blocks it checks. A search asks, only after one of its own reads missed the block
-  cache, for its terms' `TermInfo` in every segment, the first blocks of the lists it opens, the norms it scores with
-  and the `IdList` blocks of a page of ids. A hint changes no result and no error, its own failure is ignored, and a
-  block cache of capacity 0 gets none. Measured on the 200k comparison index on one SATA SSD (internal, not a product
-  claim; `docs/benchmarks/compare-2026-12-07-200k-after-15.2.49.md`, `docs/perf/2026-12-06-first-pass-reads.md` §9):
-  a cold open 27.6 → 20.6 ms, the first query after it 31.4 → 25.4 ms, the first pass of term queries 0.92 / 6.0 →
+  cache, for its terms' `TermInfo` in every segment whose term dictionary is already checked, the first blocks of
+  the lists it opens, the norms it scores with and the `IdList` blocks of a page of ids; with a block cache of
+  capacity 0 a search asks for nothing. A hint changes no result and no error, and its own failure is ignored.
+  Measured on the 200k comparison index on one SATA SSD (internal, not a product claim;
+  `docs/benchmarks/compare-2026-12-07-200k-after-15.2.49.md`, `docs/perf/2026-12-06-first-pass-reads.md` §9): a
+  cold open 27.6 → 20.6 ms, the first query after it 31.4 → 25.4 ms, the first pass of term queries 0.92 / 6.0 →
   0.60 / 2.3 ms (p50 / p99). What it costs, accepted: the first pass of dense conjunctions is slower at its median
   (0.20 → 0.29 ms, p99 1.64 → 1.32), since a hinted read no longer starts the kernel's own readahead (ROADMAP
   15.2.53); the read-only mode's first pass loses its mapping's read-around (its three rows +29 % in total, its open
   45.1 → 24.1 ms); a first pass over a warm page cache with an empty block cache +7 %; a warm open +0.08 to +0.09 ms.
-  No format change.
+  Also slower, and not explained: warm sorted searches, by 1 to 3 % at their median, on the same instructions
+  (ROADMAP 15.2.56). No format change.
 - A database's open reads each segment by ranges instead of reading its frame whole (ROADMAP 15.2.43, ADR-0073; SPEC
   §8.7.1 amended): the frame's 24-byte header, checked against the manifest entry (kind, length, `flags` 0), the
   footer, the block tables and the FSTs, each under its own checksum, and the record-array blocks the open checks;

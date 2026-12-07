@@ -107,10 +107,10 @@ The user's decision of 2026-12-06 (three questions, the recommended option each 
 
 Decision 4 left every block to the read that decodes it. Measured on the 200k comparison index
 (`docs/perf/2026-12-06-first-pass-reads.md`): the first query after a cold open took 34.6 ms read-write and 35.7 ms
-read-only against 22.4 and 22.8 warm, its 51 blocks read one after another; the comparison harness's cold `term` row
-read 1.05 / 6.98 ms (p50 / p99), 279 of its 310 ms inside a read. The kernel reads ahead on these positioned reads
-only where the neighbours of a read are already in the page cache (a fifth of that row's block reads; half of the
-`and` row's, the finding's §9.4). A cold term query is three stages, each serial: the term's `TermInfo` block in
+read-only against 22.4 and 22.8 warm, its 51 blocks read one after another; the comparison harness's cold `term` row,
+replayed by the finding's driver, read 1.06 / 6.98 ms (p50 / p99), 279 of its 310 ms inside a read. The kernel reads
+ahead on these positioned reads only where the neighbours of a read are already in the page cache (a fifth of that
+row's block reads; half of the `and` row's, the finding's §9.4). A cold term query is three stages, each serial: the term's `TermInfo` block in
 every segment, the first blocks of its lists, two `IdList` blocks per hit.
 
 **Decision** (the user's, 2026-12-06: options A and B of the finding's §6; not C, D or E).
@@ -134,9 +134,9 @@ every segment, the first blocks of its lists, two `IdList` blocks per hit.
    of a document read, of another collection or database under the same cache, and of the open are not a search's
    and arm nothing. A search that missed tells its snapshot's statistics (`SegmentStatistics::note_missed`); the
    next plan made from them hears it once (`StatisticsProvider::take_missed`). A search made while every read finds
-   its block cached pays loads of two flags and of its thread's counter, and writes to no shared line. A block cache
-   of capacity 0 misses at every read by construction, which says nothing about the disk: its reads are not counted,
-   and its searches ask for nothing.
+   its block cached pays loads of three flags (two of the statistics, one of the plan) and of its thread's counter,
+   and writes to no shared line. A block cache of capacity 0 misses at every read by construction, which says
+   nothing about the disk: its reads are not counted, and its searches ask for nothing (an open still asks).
    - at a term's lookup by the statistics (once per term and snapshot), in the segments whose `TermDict` is checked:
      the term's `TermInfo` block in every segment before the first is read, when the plan heard that a search of the
      snapshot missed since the plan before it (the searches are reading from the disk); otherwise in the later
@@ -159,7 +159,8 @@ every segment, the first blocks of its lists, two `IdList` blocks per hit.
 3. **What an open asks for (B)**: every live segment frame's header and footer tail before the first segment is
    opened; then, per segment, once its footer is read, every block table's tail and every raw section; then, the
    tables read, the record arrays' blocks the open checks. A segment no longer than the open's first read (4 096
-   bytes) asks for nothing: that read is all of it. The read-only open keeps its mapping: the hints fill the page
+   bytes) asks for nothing of its own: that read is all of it, and the database's open has asked for it (its frame
+   header and its payload). The read-only open keeps its mapping: the hints fill the page
    cache it reads, and stop the 128 KiB the kernel reads around each fault.
 4. **Not chosen**: reading the read-only open's kept ranges by `pread` (34.7 ms against 25.7 with the hints, 4 MB of
    heap per handle, a warm open twice as long); a miss reading its aligned 128 KiB group (the cold `term` p50 0.17 ms
@@ -173,12 +174,13 @@ implementation measured (the finding's §9, code `10aa49f0`, the same index and 
   while its p99 went from 7.4 to 2.9 ms and the first query from 36.1 to 24.7 ms. The user chose exact hints in both
   modes: one read path, the same tails, and the query a user waits for after an open is the first one. This is a
   decision, not a regression that went unseen. **Measured**: `term` 0.158 / 7.418 → 0.690 / 2.762 ms, `and` 0.130 /
-  0.387 → 0.233 / 1.671, `phrase` 0.176 / 2.730 → 0.355 / 2.018, the three rows' total 257.8 → 331.3 ms (+29 %); the
+  0.387 → 0.233 / 1.671, `phrase` 0.176 / 2.730 → 0.355 / 2.018, the three rows' total 257.7 → 331.3 ms (+29 %); the
   first query 36.06 → 28.80 ms; the read-only cold open 45.05 → 24.15 ms.
 - **The same trade read-write, found while implementing**: the kernel reads ahead on a positioned read whose
   neighbours are cached, and a hinted read never starts that. A dense cold row lived on it: the harness's cold `and`
-  row reads 0.28 / 1.32 ms against the base's 0.20 / 1.64 (p50 +44 %, p99 −21 %; `term` 0.60 / 2.32 against 0.92 /
-  6.01). The decision's table had this row at "0.20 → 0.33 in the prototype", put down to over-asking; the cause is
+  row reads 0.284 / 1.323 and 0.291 / 1.320 ms against the base's 0.198 / 1.642 and 0.200 / 1.714 (p50 +44 %, p99
+  −21 % over the two runs of each side; `term` 0.603 / 2.315 and 0.603 / 2.277 against 0.924 / 6.011 and 0.915 /
+  6.051). The decision's table had this row at "0.20 → 0.33 in the prototype", put down to over-asking; the cause is
   this one. A rule that leaves a block to the kernel when the block before it is cached gives the row back and
   takes half of `term`'s gain: not adopted (ROADMAP 15.2.53).
 - **The first pass over a warm page cache** (the block cache empty, the file in memory): a hint for pages already
@@ -190,3 +192,6 @@ implementation measured (the finding's §9, code `10aa49f0`, the same index and 
 - **The first query's `TermInfo` reads stay serial**: no FST is checked yet when it looks its term up (decision 1).
   **Measured**: the first query reads 27.4 ms read-write (the prototype, which checked every FST before the first
   read, read 28.0); 4.6 ms of it are still the disk.
+- **Not a cost of the decision, found while measuring it**: the warm `sorted` row reads 2.4 to 2.8 % slower at its
+  median at the implementation's commit, 1.0 to 1.7 % with every function aligned, on the same instructions (the
+  finding's §9.2): no hint is asked for on that path. Code layout in a hot path, not found further (ROADMAP 15.2.56).
