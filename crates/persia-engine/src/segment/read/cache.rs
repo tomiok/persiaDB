@@ -491,7 +491,7 @@ impl BlockCache {
             return Ok(value);
         }
         self.misses.fetch_add(1, Ordering::Relaxed);
-        THREAD_MISSES.with(|n| n.set(n.get().wrapping_add(1)));
+        count_thread_miss();
         let (value, cost) = decode()?;
         let value = Arc::new(value);
         if cost > self.capacity {
@@ -536,6 +536,16 @@ thread_local! {
 /// counted, so its searches ask for nothing.
 pub(crate) fn thread_misses() -> u64 {
     THREAD_MISSES.with(std::cell::Cell::get)
+}
+
+/// Counts a miss of the calling thread ([`thread_misses`]). Out of line and cold: written in
+/// [`BlockCache::get_item`]'s miss path, the count changed how the compiler laid out the hit path around it, and
+/// the warm `sorted` row, which looks the cache up about 1 100 times per query, read 2.4 to 2.8 % slower on the
+/// same instructions (ROADMAP 15.2.49, `docs/perf/2026-12-06-first-pass-reads.md` §9.7).
+#[cold]
+#[inline(never)]
+fn count_thread_miss() {
+    THREAD_MISSES.with(|n| n.set(n.get().wrapping_add(1)));
 }
 
 #[cfg(test)]
