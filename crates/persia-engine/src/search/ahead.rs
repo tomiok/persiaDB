@@ -296,10 +296,11 @@ mod tests {
         }
     }
 
-    /// A plan tells once whether its planning read from its sources: the first search takes it. A plan made again
-    /// from cached lookups, a clone taken after, and a provider without a block cache say no.
+    /// A plan tells once whether a read missed the block cache while it was made or since the plan before it: the
+    /// first search takes it. A plan made while every read finds its block cached, a clone taken after, and a
+    /// provider without a block cache say no.
     #[test]
-    fn a_plan_tells_once_whether_planning_read() {
+    fn a_plan_tells_once_whether_reads_were_missing() {
         let f = fixture(true);
         let plan = f.plan(&f.term("w77"));
         let before = plan.clone();
@@ -308,7 +309,10 @@ mod tests {
         assert!(!plan.clone().take_read_ahead());
         assert!(before.take_read_ahead(), "a clone made before has its own");
         assert!(!f.plan(&f.term("w77")).take_read_ahead(), "cached lookups");
-        assert_eq!(f.stats.read_misses(), f.segments[0].0.cache().misses());
+        // A term the statistics have not met, whose record is in a block the cache holds: nothing missed.
+        f.forget();
+        assert!(!f.plan(&f.term("w78")).take_read_ahead());
+        assert!(f.segments.iter().all(|(_, rec)| rec.take().is_empty()));
         // A provider that reads no block cache never asks.
         struct Fixed;
         impl StatisticsProvider for Fixed {
@@ -322,13 +326,62 @@ mod tests {
                 Ok(1)
             }
         }
-        assert_eq!(Fixed.read_misses(), 0);
+        assert!(!Fixed.take_missed());
         let plan = SearchPlan::new(&f.term("w77"), &f.schema, &Fixed).unwrap();
         assert!(!plan.take_read_ahead());
         // And its plan, which carries no infos, asks a segment for nothing.
         f.forget();
         plan.advise(&f.segments[0].0);
         assert_eq!(f.segments[0].1.take(), []);
+    }
+
+    /// A plan made after a read missed the block cache (the searches before it were reading from the disk) asks for
+    /// its terms' records in every segment before it reads the first; one made while nothing misses asks for none
+    /// until a read of its own lookup misses.
+    #[test]
+    fn a_plan_made_after_a_miss_asks_for_its_records_before_its_first_read() {
+        let f = fixture(true);
+        // The open's own reads (the record blocks it checks) missed: the first plan hears of them.
+        assert!(f.plan(&f.term("w77")).take_read_ahead());
+        for (i, (segment, rec)) in f.segments.iter().enumerate() {
+            let log = rec.take();
+            let (reads, hints) = split(&log);
+            assert!(
+                matches!(log[0], Event::Advise(_)),
+                "segment {i}: asked before its first read: {log:?}"
+            );
+            assert_eq!(hints.len(), 1, "segment {i}");
+            assert_eq!(kinds(segment, f.field.get(), &hints), set(&[Infos]));
+            assert_eq!(hints[0].start, reads.iter().map(|r| r.start).min().unwrap());
+            assert_eq!(hints[0].end, reads.iter().map(|r| r.end).max().unwrap());
+        }
+        // Nothing has missed since that plan was made: the next one's lookup asks only once one of its reads
+        // misses, so its first segment is read with no hint and the later ones are asked for.
+        assert!(
+            f.plan(&f.term("w10")).take_read_ahead(),
+            "its planning missed"
+        );
+        let logs: Vec<_> = f.segments.iter().map(|(_, rec)| rec.take()).collect();
+        assert!(
+            logs[0].iter().all(|e| matches!(e, Event::Read(_))) && !logs[0].is_empty(),
+            "{:?}",
+            logs[0]
+        );
+        assert!(matches!(logs[1][0], Event::Advise(_)) && matches!(logs[2][0], Event::Advise(_)));
+        // That plan's search then reads from the disk (here, a hit's id): the plan after it hears of it, and asks
+        // before it reads anything.
+        assert_eq!(f.segments[0].0.id_of(5).unwrap(), "a0005");
+        f.forget();
+        assert!(f.plan(&f.term("w140")).take_read_ahead());
+        assert!(matches!(f.segments[0].1.take()[0], Event::Advise(_)));
+        // The statistics ask for nothing when they are not told of a miss: a lookup outside a plan reads as before.
+        f.forget();
+        assert!(!f.stats.take_missed() && !f.stats.take_missed());
+        assert_eq!(f.stats.df(f.field, b"w77").unwrap(), 12);
+        assert!(
+            f.segments.iter().all(|(_, rec)| rec.take().is_empty()),
+            "kept by the statistics"
+        );
     }
 
     /// What a plan asks a segment for follows the matcher it builds there.

@@ -357,6 +357,8 @@ pub struct BlockCache {
     state: Mutex<State>,
     hits: AtomicU64,
     misses: AtomicU64,
+    /// What `misses` read at the last [`Self::take_missed`].
+    missed_at: AtomicU64,
 }
 
 impl Default for BlockCache {
@@ -402,6 +404,7 @@ impl BlockCache {
             state: Mutex::new(State::default()),
             hits: AtomicU64::new(0),
             misses: AtomicU64::new(0),
+            missed_at: AtomicU64::new(0),
         }
     }
 
@@ -426,6 +429,21 @@ impl BlockCache {
     /// search's miss in between reads the same: the hint it leads to is then given for nothing, and changes nothing.
     pub(crate) fn misses(&self) -> u64 {
         self.misses.load(Ordering::Relaxed)
+    }
+
+    /// Whether a read missed the cache since the last call (or since the cache was made), which the call then
+    /// forgets: a search asks when it plans, to tell whether the searches before it were reading from their sources,
+    /// which is when it asks for its own blocks before its first read of them (ROADMAP 15.2.49, ADR-0073 amended).
+    /// Read and written without the lock: of two searches planning at once both may hear of a miss, or one of them
+    /// not, which is a hint more or less.
+    pub(crate) fn take_missed(&self) -> bool {
+        let misses = self.misses.load(Ordering::Relaxed);
+        if self.missed_at.load(Ordering::Relaxed) == misses {
+            // No write on the path of a search whose blocks are cached.
+            return false;
+        }
+        self.missed_at.store(misses, Ordering::Relaxed);
+        true
     }
 
     /// Whether block `index` of section `(kind, field)` of segment instance `segment` is cached, without moving it
@@ -731,6 +749,60 @@ mod tests {
         assert!(
             kept.iter().all(|&n| n > 0),
             "the count is not live: {kept:?}"
+        );
+    }
+
+    /// ROADMAP 15.2.49: a miss is told once, a hit never; a probe finds what is cached without counting, moving or
+    /// locking more than once; at capacity 0 every read is a miss and nothing is ever found.
+    #[test]
+    fn a_miss_is_told_once_and_a_probe_counts_nothing() {
+        let cache = BlockCache::new(1 << 20);
+        let key = |index| (SectionKind::Postings, 1, index);
+        assert!(!cache.take_missed(), "nothing read yet");
+        assert_eq!(cache.misses(), 0);
+        get(&cache, 7, 0, 100);
+        assert_eq!(cache.misses(), 1);
+        assert!(cache.take_missed());
+        assert!(!cache.take_missed(), "told once");
+        get(&cache, 7, 0, 100);
+        assert!(!cache.take_missed(), "a hit is no miss");
+        get(&cache, 7, 1, 100);
+        get(&cache, 7, 2, 100);
+        assert!(cache.take_missed(), "two misses are told as one");
+        assert!(!cache.take_missed());
+
+        let before = (cache.stats(), locks());
+        assert!(cache.contains(7, key(0)) && cache.contains(7, key(2)));
+        assert!(!cache.contains(7, key(3)), "not cached");
+        assert!(!cache.contains(8, key(0)), "another segment's");
+        assert!(
+            !cache.contains(7, (SectionKind::Freqs, 1, 0)),
+            "another section's"
+        );
+        assert!(
+            !cache.contains(7, (SectionKind::Postings, 2, 0)),
+            "another field's"
+        );
+        assert_eq!(
+            locks() - before.1,
+            5 + 1,
+            "one lock per probe (and one for the stats)"
+        );
+        assert_eq!(
+            cache.stats(),
+            before.0,
+            "a probe is neither a hit nor a miss"
+        );
+        assert!(!cache.take_missed());
+
+        let none = BlockCache::new(0);
+        get(&none, 7, 0, 100);
+        assert!(!none.contains(7, key(0)));
+        assert!(none.take_missed());
+        get(&none, 7, 0, 100);
+        assert!(
+            none.take_missed(),
+            "every read of a cache that keeps nothing misses"
         );
     }
 

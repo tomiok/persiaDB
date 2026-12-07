@@ -2,8 +2,9 @@
 //! through a `SimFile` that records the ranges it is asked for (it reads nothing ahead itself).
 //!
 //! Invariants:
-//! 1. A search over segments read by ranges whose blocks are not cached asks for blocks ahead; the same search again,
-//!    its blocks cached, asks for nothing.
+//! 1. A search over segments read by ranges whose blocks are not cached asks for blocks ahead. The search after one
+//!    that read from the file may still ask (it is planned while reads were missing, and a view whose lists a
+//!    threshold prunes never caches them); the search after one that read nothing from the file asks for nothing.
 //! 2. The hints change no result: the hits are those the same database returned before it was closed, when its
 //!    segments were in memory and nothing was asked for.
 //! 3. Every range asked for lies inside the committed frames of the file.
@@ -175,9 +176,14 @@ fn a_cold_search_asks_ahead_and_a_warm_one_does_not_and_the_hits_are_the_same() 
             // The first search read its lists and its ids from the file: both were asked for.
             assert!(asked.len() >= 3, "query {i}: {asked:?}");
         }
+        // Again, planned right after a search that read from the file: it reads nothing itself.
+        let again = hits(&snapshot, query, Projection::None, &current()).unwrap();
+        assert_eq!(again, expected[i], "query {i}, again");
+        file.take_advised();
+        // And again, after a search that read nothing from the file: nothing is asked for.
         let warm = hits(&snapshot, query, Projection::None, &current()).unwrap();
         assert_eq!(warm, expected[i], "query {i}, warm");
-        assert_eq!(file.take_advised(), [], "query {i}: its blocks are cached");
+        assert_eq!(file.take_advised(), [], "query {i}: warm");
     }
 }
 
