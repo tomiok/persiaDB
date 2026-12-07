@@ -787,7 +787,9 @@ context, never a measured row.
 | branch misses, 10⁶ | 11.51 | 11.72 | 11.06 |
 
 The adapter alone reproduces the harness: +5 % at its median at main and at the head, on **0.2 % fewer**
-instructions. By symbol (`symbols.tsv`: head minus old, main minus old, old, main, head, in 10⁶ cycles):
+instructions. By symbol (`symbols.tsv`: head minus old, main minus old, old, main, head, in 10⁶ cycles; the file
+cuts the symbols' type arguments, so its `<>::block` and `<>::get_slow` rows each add several types' methods: the
+two rows below marked with their type are split from the records):
 
 | Symbol | old | main | head |
 |---|--:|--:|--:|
@@ -797,14 +799,16 @@ instructions. By symbol (`symbols.tsv`: head minus old, main minus old, old, mai
 | `HashMap<Key, usize>::get` (a function of its own) | 0 (inlined) | 38.7 | 38.9 |
 | `RawTable::find` | 22.2 | 0 | 0 |
 | `postings::advance_to` | 169.0 | 212.7 | 226.4 |
-| `get_slow` | 108.7 | 121.5 | 164.7 |
-| `Stream::block` | 154.4 | 125.8 | 109.5 |
+| `ForBuf::get_slow` | 104.3 | 116.8 | 159.8 |
+| `Stream::block` (holds the lookup where it is inlined) | 51.4 | 3.7 | 3.0 |
 | all symbols | 5 148 | 5 561 | 5 796 |
 
 **What differs.** In the adapter, as in the driver at `10aa49f0` (§9.7), the block cache's lookup (`get_item`, and
 the hash map's `get` inside it) is compiled as functions of their own at main and at the head, where the code before
 #169 has them inlined into their callers; the loops that make the lookups, `top_sorted` and `Postings::advance`,
-then cost 21 and 45 % more cycles for the same instructions. At the head `get_item`'s source is the old one, line
+then cost more cycles for the same instructions (17 and 14 % more at main, 21 and 45 % at the head; the lookup
+itself, `Stream::block` and the table's `find` before, `get_item` and `get` after, 74 → 104 → 106). At the head
+`get_item`'s source is the old one, line
 for line, and it is still not inlined: what decides is not that function's text but the compiler's inlining of it
 into `Stream::block` and its callers, which #169 gave more of (the hints read through the same streams) and whose
 miss closure changed. Moving the count (§9.7, §9.8) changes that decision in one binary and not in another: the

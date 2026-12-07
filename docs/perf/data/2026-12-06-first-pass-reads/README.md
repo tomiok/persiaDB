@@ -130,7 +130,7 @@ runs are written up in `docs/benchmarks/compare-2026-12-07-200k-after-15.2.49.md
   base, µs).
 - `phase2/compare/`: `compare49.out` (the four runs' output with their times), `compare-run-{1,2}.id` and
   `compare-base-run-{1,2}.id` (the run ids), `report-run{1,2}.md` and `report-base-run{1,2}.md` (`compare report`
-  of each), `results.sha256` (the results files, which stay git-ignored in the `perf-batch1` worktree),
+  of each), `results.sha256` (the results files, which stay not committed: they stay in the `perf-batch1` worktree),
   `binaries-compare.sha256` and `binaries-compare-base.sha256`.
 - `phase2/compare-167e074/`: the comparison runs at the reverted change (`scripts/compare49b.sh`, then
   `compare49c.sh` after the machine's suspend; `compare49b.out`, `compare49c.out`): `report-run1.md` and
@@ -165,7 +165,7 @@ in use; the files are beside phase 2's.
 - `phase2/compare-00785fa/`: `report-run1.md` and `report-run2.md` (the two eligible head runs, `compare-run-1.id`
   and `compare-run-2.id`), `base-runs-stopped.txt` (why the base run after each of them left no result),
   `report-noisy-{base,head}-{1,2}.md` and `compare57n.out` (the A/B that is not eligible), `results.sha256` (the
-  result files, git-ignored in the `perf-batch1` worktree), the binaries' SHA-256.
+  result files, not committed: they stay in the `perf-batch1` worktree), the binaries' SHA-256.
 - `phase2/mut/`: `mutants49-run5.txt` and `results-run5.txt` (five mutants of the moved count at `00785fa5`: three
   killed, `h4` survived, `h5` did not apply, its line was written wrong), `mutants49-run6.txt` and
   `results-run6.txt` (the five again at `9421cfd2`, `h5`'s line corrected: all killed).
@@ -180,7 +180,7 @@ The finding's §9.9. One idle session under one sleep inhibitor; three sides: `o
   `phase2/final-6eafc17/final57.out` has each run's start, end, exit status and discarded sets),
   `scripts/prof57.sh` (the adapter's profile).
 - `phase2/final-6eafc17/`: `report-{old,main,head}-{1,2}.md` (`compare report` of the six runs, all eligible),
-  `results.sha256` (their result files, git-ignored in the `perf-batch1` worktree), `reopen-table.txt` (criterion's
+  `results.sha256` (their result files, not committed: they stay in the `perf-batch1` worktree), `reopen-table.txt` (criterion's
   `read_only/reopen_13_segments` medians: as built old, main, head twice; aligned old, head, head, old).
 - `phase2/runs/`: `t58p-table.json`, `t58p.meta.jsonl` (`t49p`'s protocol, old against head), `t58q-pass.tsv`,
   `t58q.meta.jsonl` (`t49q`'s), `t58s.tsv` and `t58t.tsv` (the `sorted` rounds as built and aligned).

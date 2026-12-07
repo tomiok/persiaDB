@@ -223,6 +223,6 @@ implementation measured (the finding's §9, code `10aa49f0`, the same index and 
   at main, 0.176 and 0.180 with the count out of the lookup. Level with main, still 4 to 7 % slower than before
   #169: the leaves stay open. The adapter's profile: the same instructions (0.2 % fewer), 5 % more cycles; the
   lookup is still compiled as a function of its own there, though its source is the old one, and `top_sorted`
-  and `Postings::advance` cost 21 and 45 % more. What decides is the compiler's inlining of the lookup into its
+  and `Postings::advance` cost 21 and 45 % more at the head (17 and 14 % at main). What decides is the compiler's inlining of the lookup into its
   callers, not the count's place. A source read also counts only once it has its bytes (a failed read fetched
   no block).
