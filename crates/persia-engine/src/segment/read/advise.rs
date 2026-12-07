@@ -896,6 +896,16 @@ mod tests {
         assert!(!rec.take().is_empty());
         assert_eq!(since(start), read);
 
+        // A read that goes past the cache (a caller decoding a block for itself) tells nothing of the cache.
+        let ids = seg
+            .stream(SectionKind::IdList, SEGMENT_FIELD)
+            .unwrap()
+            .unwrap();
+        let (mut block, at) = (Vec::new(), thread_source_reads());
+        ids.read_block(0, &mut block).unwrap();
+        assert!(!split(&rec.take()).0.is_empty(), "read from the source");
+        assert_eq!(since(at), 0);
+
         // A cache that keeps nothing reads its source at every block, which tells nothing: not counted.
         let ranges: Arc<dyn SegmentRanges> = rec.clone();
         let none = Segment::open_ranged(ranges, &schema, Arc::new(BlockCache::new(0))).unwrap();
