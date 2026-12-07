@@ -248,8 +248,8 @@ impl Segment {
     ) -> Result<Self, ReadError> {
         // A segment read by ranges that keeps nothing yet reads everything below from its source: it asks for it
         // ahead (ROADMAP 15.2.49). An evolution's reopen holds its footer, tables and raw sections, and asks for
-        // nothing.
-        let read_ahead = source.keeps_nothing();
+        // nothing; nor does a segment so short that the footer's read below is the whole of it.
+        let read_ahead = source.keeps_nothing() && source.len() > source.first_read_len();
         let tail = Self::footer_tail(&source)?;
         let footer = footer::parse(tail.as_slice(), source.len(), source.base_offset(), schema)?;
         let mut segment = Self {

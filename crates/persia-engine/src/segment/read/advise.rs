@@ -245,6 +245,9 @@ fn advise_runs(stream: &Stream<'_>, mut ranges: Vec<(u32, u32)>) {
 /// is asked for ahead (here and in `search::ahead`).
 #[cfg(test)]
 pub(crate) mod testing {
+    // Test helpers: fixed inputs, and offsets of a segment built here.
+    #![allow(clippy::unwrap_used, clippy::panic, clippy::arithmetic_side_effects)]
+
     use std::collections::BTreeSet;
     use std::ops::Range;
     use std::sync::{Arc, Mutex, PoisonError};
@@ -426,7 +429,15 @@ pub(crate) mod testing {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
+    // Tests: fixed inputs, and offsets of a segment built here.
+    #![allow(
+        clippy::unwrap_used,
+        clippy::panic,
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        clippy::assert_is_empty,
+        clippy::items_after_statements
+    )]
 
     use super::testing::{
         Event, Recording, body, covered, kinds, open, schema, segment, set, split,
@@ -513,7 +524,7 @@ mod tests {
             let mut postings = terms.postings(&info).unwrap();
             assert_eq!(
                 postings.next().unwrap(),
-                Some(0).filter(|_| term == b"common").or(Some(77))
+                Some(if term == b"common" { 0 } else { 77 })
             );
             if matches!(lists, ListsAhead::Scored | ListsAhead::Phrase) {
                 postings.freq().unwrap();
@@ -780,6 +791,31 @@ mod tests {
             kinds(&again, u32::MAX, &reads),
             set(&[SectionKind::DocStore, SectionKind::IdList])
         );
+    }
+
+    /// A segment no longer than the open's first read (4 096 bytes) is read whole for its footer: there is nothing
+    /// left to ask for. One byte more, and its sections are asked for.
+    #[test]
+    fn an_open_whose_first_read_is_the_whole_segment_asks_for_nothing() {
+        let schema = schema();
+        let (short, rec) = segment(&schema, 1, "d", 3, "");
+        let bytes = rec.read_whole().unwrap();
+        assert!(bytes.len() <= 4096, "{} bytes", bytes.len());
+        let (_, rec) = open(&schema, bytes);
+        let (reads, hints) = split(&rec.take());
+        assert_eq!(hints, [], "the footer's read was the whole segment");
+        assert_eq!(
+            reads[0],
+            0..short.source.len(),
+            "its first read is all of it"
+        );
+        // The smallest segment of the fixture that passes 4 096 bytes asks for its sections.
+        let docs = (4..200)
+            .find(|&n| segment(&schema, 1, "d", n, "").0.source.len() > 4096)
+            .unwrap();
+        let (_, rec) = segment(&schema, 1, "d", docs, "");
+        let (_, rec) = open(&schema, rec.read_whole().unwrap());
+        assert!(!split(&rec.take()).1.is_empty(), "{docs} documents");
     }
 
     /// A segment held in memory asks for nothing, and reads as it did.

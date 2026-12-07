@@ -38,7 +38,9 @@ use super::{
     Collection, ContainerObjects, Database, DatabaseError, DatabaseOptions, LiveSegment,
     Structural, check_analyzers, objects, open_ranged, open_source,
 };
-use crate::manifest::{Layout, Location, MAX_MANIFEST_LEN, Manifest, ManifestDiff, SegmentEntry};
+use crate::manifest::{
+    CollectionEntry, Layout, Location, MAX_MANIFEST_LEN, Manifest, ManifestDiff, SegmentEntry,
+};
 use crate::memtable::{Memtable, MemtableError};
 use crate::schema::CollectionSchema;
 use crate::segment::{BlockCache, FIRST_READ_LEN, SegmentError};
@@ -341,7 +343,7 @@ pub(super) fn load<F: ContainerFile + Sync + 'static>(
 /// location that is no frame of this container asks for nothing and is reported by the open of its segment.
 fn advise_segments<F: ContainerFile>(container: &Container<F>, manifest: &Manifest) {
     let header = u64::try_from(FRAME_HEADER_LEN).unwrap_or(0);
-    for segment in manifest.collections().flat_map(|c| c.segments()) {
+    for segment in manifest.collections().flat_map(CollectionEntry::segments) {
         let Location::Frame { offset, .. } = segment.location else {
             continue;
         };

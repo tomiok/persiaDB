@@ -148,7 +148,15 @@ fn df_in(node: &Node, segment: &Segment) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
+    // Tests: fixed inputs.
+    #![allow(
+        clippy::unwrap_used,
+        clippy::panic,
+        clippy::indexing_slicing,
+        clippy::assert_is_empty,
+        clippy::items_after_statements,
+        clippy::too_many_lines
+    )]
 
     use std::collections::BTreeSet;
     use std::sync::Arc;
