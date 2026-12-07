@@ -1,0 +1,17 @@
+database/open_13_segments                     before     6.349 (6.287-6.445) after     6.417 (6.382-6.470) ms  +1.1%
+read_only/refresh_one_put                     before   125.827 (125.138-126.209) after   126.766 (125.968-127.718) us  +0.7%
+read_only/refresh_unchanged_backlog           before   219.219 (219.073-221.682) after   219.032 (218.634-219.889) us  -0.1%
+read_only/refresh_unchanged                   before   101.886 (101.008-112.858) after   102.276 (102.125-102.359) us  +0.4%
+read_only/reopen_13_segments                  before   754.149 (751.399-757.124) after   761.786 (759.553-767.262) us  +1.0%
+read_only/reopen                              before     7.006 (7.002-7.015) after     7.131 (7.121-7.141) ms  +1.8%
+search_suite/and                              before   146.801 (144.192-151.720) after   152.805 (148.668-156.472) us  +4.1%
+search_suite/explain                          before   138.387 (133.551-141.307) after   133.452 (132.148-135.512) us  -3.6%
+search_suite/explain_filtered                 before   199.639 (190.090-209.276) after   196.917 (195.019-198.425) us  -1.4%
+search_suite/facets                           before   204.630 (191.127-211.375) after   182.648 (172.738-190.668) us  -10.7%
+search_suite/filtered                         before   153.816 (148.956-158.224) after   179.885 (177.269-185.607) us  +16.9%
+search_suite/or                               before   307.700 (303.433-315.679) after   370.282 (368.294-372.760) us  +20.3%
+search_suite/phrase                           before   201.071 (196.244-205.012) after   204.115 (199.294-208.067) us  +1.5%
+search_suite/sorted                           before   181.742 (174.357-185.427) after   172.009 (166.006-177.713) us  -5.4%
+search_suite/term                             before    48.478 (47.344-49.304) after    46.229 (45.372-46.911) us  -4.6%
+segment_open/large_dict                       before   610.110 (608.845-611.424) after   561.218 (560.840-561.734) us  -8.0%
+segment_open/large_dict_first_use             before    50.047 (49.181-52.114) after    51.051 (48.745-51.545) ms  +2.0%

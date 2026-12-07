@@ -129,7 +129,9 @@ every segment, the first blocks of its lists, two `IdList` blocks per hit.
    than a hint names: Linux cuts one call to the larger of the device's I/O size and its read-ahead window (4 MiB on
    the measured disk), and the read that follows reads the rest as it always did.
 2. **What a search asks for (A)**, only after one of a search's own reads missed the block cache. A thread counts
-   the misses of its own reads (`segment::thread_misses`; the caches that keep blocks only), and a search reads the
+   the blocks its own reads fetch from a segment's source because the block cache did not hold them
+   (`segment::thread_source_reads`; the caches that keep blocks only; counted where the source is read, outside
+   the cache's lookup, since 2026-12-07: see the last of the accepted costs), and a search reads the
    count around its planning, each of its views and its page, on the thread that runs each: the misses of a merge,
    of a document read, of another collection or database under the same cache, and of the open are not a search's
    and arm nothing. A search that missed tells its snapshot's statistics (`SegmentStatistics::note_missed`); the
@@ -176,6 +178,10 @@ implementation measured (the finding's §9, code `10aa49f0`, the same index and 
   decision, not a regression that went unseen. **Measured**: `term` 0.158 / 7.418 → 0.690 / 2.762 ms, `and` 0.130 /
   0.387 → 0.233 / 1.671, `phrase` 0.176 / 2.730 → 0.355 / 2.018, the three rows' total 257.7 → 331.3 ms (+29 %); the
   first query 36.06 → 28.80 ms; the read-only cold open 45.05 → 24.15 ms.
+  **Accepted at the measured figure** (the owner's decision, 2026-12-07, on #169): +29 % on the three rows of the
+  read-only cold pass, where the decision was taken on the prototype's +17 %, for the same reasons: one read
+  path in both modes, the tails (`term` p99 7.4 → 2.8 ms), and the first query and the open, which are what a
+  user waits for after opening a database read-only.
 - **The same trade read-write, found while implementing**: the kernel reads ahead on a positioned read whose
   neighbours are cached, and a hinted read never starts that. A dense cold row lived on it: the harness's cold `and`
   row reads 0.284 / 1.323 and 0.291 / 1.320 ms against the base's 0.198 / 1.642 and 0.200 / 1.714 (p50 +44 %, p99
@@ -183,6 +189,11 @@ implementation measured (the finding's §9, code `10aa49f0`, the same index and 
   6.051). The decision's table had this row at "0.20 → 0.33 in the prototype", put down to over-asking; the cause is
   this one. A rule that leaves a block to the kernel when the block before it is cached gives the row back and
   takes half of `term`'s gain: not adopted (ROADMAP 15.2.53).
+  The small cold `overconstrained/exact` row shows the same at its tail: p99 0.328 and 0.322 ms against 0.243 and
+  0.230, its median level (0.061 and 0.063 against 0.062 and 0.064). **Accepted for now** (the owner's decision,
+  2026-12-07, on #169): the cold `and` median (0.198 → 0.284 ms in the first run of each side) and that p99 stay
+  as measured, against `and`'s p99 (1.64 → 1.32 ms) and the `term` row (0.92 / 6.0 → 0.60 / 2.3 ms). Getting the
+  medians back without giving the tails away is ROADMAP 15.2.57; 15.2.53 looks for the rule.
 - **The first pass over a warm page cache** (the block cache empty, the file in memory): a hint for pages already
   resident is a system call per block's first read, +8 % on that pass's `term` row in the prototype. Accepted and
   measured in this leaf; no "reads are fast" gate and no `preadv2(RWF_NOWAIT)` for now. **Measured**: +7.4 %
@@ -197,3 +208,11 @@ implementation measured (the finding's §9, code `10aa49f0`, the same index and 
   finding's §9.2): no hint is asked for on that path. The per-thread miss count of decision 2 changed what the
   compiler inlines around the block cache's lookup; counting in a cold function was measured and reverted, it
   moved the cost between builds and rows (§9.7). ROADMAP 15.2.56.
+  **Amended 2026-12-07 (ROADMAP 15.2.56, after #169)**: the count left the lookup. A block read from a ranged
+  segment's source counts, in a function that is never inlined, when the cache that missed keeps blocks;
+  `BlockCache::get_item` is the code it was before this amendment. Measured (the finding's §9.8, on a machine in
+  use): the driver's warm `sorted` row is level as built (−1.2 % read-write, +0.3 % read-only over 20 rounds) and
+  with every function aligned (0.0 %, +0.7 %). The comparison harness still read the row at 0.179 ms in two
+  eligible head runs whose base runs stopped, disturbed, and at 0.184 and 0.180 against 0.174 and 0.172 in a
+  same-session A/B that is not eligible. **The harness verdict is open**, and ROADMAP 15.2.49 and 15.2.56 with
+  it, until eligible runs on an idle machine show no warm slowdown.

@@ -1,0 +1,15 @@
+compare57n start 2026-12-07T13:28:14-03:00
+2026-12-07T13:28:14-03:00,performance,1,1,before noisy compare base 1 load1=1.04
+noisy base 1 exit 0 2026-12-07T13:37:11-03:00
+2026-12-07T13:37:11-03:00,performance,1,1,after noisy compare base 1 load1=1.49
+2026-12-07T13:37:11-03:00,performance,1,1,before noisy compare head 1 load1=1.49
+noisy head 1 exit 0 2026-12-07T13:46:23-03:00
+2026-12-07T13:46:23-03:00,performance,1,1,after noisy compare head 1 load1=1.27
+2026-12-07T13:46:23-03:00,performance,1,1,before noisy compare base 2 load1=1.27
+noisy base 2 exit 0 2026-12-07T13:54:31-03:00
+2026-12-07T13:54:31-03:00,performance,1,1,after noisy compare base 2 load1=3.97
+2026-12-07T13:54:31-03:00,performance,1,1,before noisy compare head 2 load1=3.97
+noisy head 2 exit 0 2026-12-07T14:03:39-03:00
+2026-12-07T14:03:39-03:00,performance,1,1,after noisy compare head 2 load1=1.32
+compare57n done 2026-12-07T14:03:39-03:00
+exit 0

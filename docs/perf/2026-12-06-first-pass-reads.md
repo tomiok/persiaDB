@@ -394,7 +394,7 @@ Commits: `2ac09e4e` (SPEC, ADRs), `145449fe` (storage: `posix_fadvise` behind `C
 `9dd731bf` (the test-writer's tests), `2843fe9f`, `080f89b1`, the review fix-up `f8a60c81`, `10aa49f0` (a test for
 the mutation check's one survivor). Code measured: **`10aa49f0`**; base `196c6b1`. Governor `performance`,
 `perf_event_paranoid` 1 and `kptr_restrict` 1 before and after every run, never changed
-(`phase2/profiling-state-phase2.csv`, 118 reads, 2026-12-06 22:36 to 2026-12-07 10:47). Data under
+(`phase2/profiling-state-phase2.csv`, 160 reads, 2026-12-06 22:36 to 2026-12-07 14:03). Data under
 `docs/perf/data/2026-12-06-first-pass-reads/phase2/`.
 
 **What a hint is.** `posix_fadvise(WILLNEED)` on the frame's file handle for bytes about to be read (Linux and
@@ -657,3 +657,57 @@ worse, and moved two criterion rows by a quarter in the one reading taken. That 
 What is established: the row is slower at this leaf's code as built, by 2.4 to 2.8 % in the driver and 5 % in the
 harness, on the same instructions, and the inlining around the block cache's lookup is where it changed. What is
 not: a change that holds on every build. ROADMAP 15.2.56.
+
+### 9.8 The count out of the block cache (ROADMAP 15.2.56, 2026-12-07, after #169)
+
+**The change** (`00785fa5`, test `9421cfd2`). §9.7 left the per-thread count in `BlockCache::get_item`'s miss path
+and showed that it changed what is inlined around the lookup. The count leaves the block cache: `get_item` is the
+base's code again, line for line. A block read from a ranged segment's source counts instead
+(`Ranged::read_block` in `segment/read/source.rs`, never inlined; `segment::thread_source_reads`), and only when
+the cache that missed keeps blocks, which the miss path alone finds out. A read past the cache, a cache of capacity
+0 and a segment held in memory count nothing, as before. The gate's readers are unchanged but for the name.
+
+**Tests.** The engine suite passes (1 799 tests, `--features test-hooks`); the count's own test
+(`a_thread_counts_its_own_reads_of_blocks_a_keeping_cache_missed`) replaces the block cache's. Mutation
+(`phase2/mut/`): run 5 at `00785fa5` killed three of five, one mutant survived (a read past the cache counted:
+no caller reads a ranged stream that way today, verification reads the whole frame) and one did not apply (its
+line was written wrong); run 6 at `9421cfd2`, which adds a read past the cache to the count's test, kills all
+five (`results-run6.txt`).
+
+**Measured at `00785fa5` against the base `196c6b1`** (`scripts/chain57.sh`, `remeasure57.sh`; 11:55 to 12:17 on
+2026-12-07, **the machine in use**: every number of this section is higher and wider than the night's, on both
+sides).
+
+| `sorted` warm p50 over 20 rounds, base → head, median of the rounds' differences (rounds with the head slower) | read-write | read-only |
+|---|--:|--:|
+| `10aa49f0` as built (`t49u`, §9.2) | 0.1739 → 0.1787, +2.4 % (19) | 0.1745 → 0.1799, +2.8 % (20) |
+| `10aa49f0`, every function aligned (`t49t`) | 0.1700 → 0.1716, +1.0 % (18) | 0.1694 → 0.1727, +1.7 % (17) |
+| **`00785fa5` as built** (`t57s`, 12:05:47 to 12:07:15) | 0.1772 → 0.1749, **−1.2 %** (7) | 0.1782 → 0.1781, **+0.3 %** (10) |
+| **`00785fa5`, every function aligned** (`t57t`, 12:08:51 to 12:10:19) | 0.1737 → 0.1721, **0.0 %** (10) | 0.1724 → 0.1731, **+0.7 %** (13) |
+
+- **The driver's other runs** (`t57p`, 15 cold iterations; `t57q`, 7; `t57r`, 7 warm runs of five passes): cold open
+  32.94 → 26.78 ms read-write and 46.85 → 25.60 read-only; first query 36.08 → 27.85 and 37.14 → 29.15; cold `term`
+  1.08 / 7.609 → 0.735 / 2.831 read-write and 0.161 / 7.512 → 0.704 / 2.933 read-only; cold `and` 0.201 / 1.941 →
+  0.344 / 1.636. The hints do what they did. Warm p50: `sorted` 0.1780 → 0.1776 and 0.1769 → 0.1744, `term`
+  0.0723 → 0.0735 and 0.0710 → 0.0710, `and` 0.0863 → 0.0874 and 0.0853 → 0.0849, `filtered` 0.2176 → 0.2179 and
+  0.2162 → 0.2157; read-write `phrase` 0.1226 → 0.1306 (+6.5 %) and `facet` 0.2525 → 0.2618 (+3.7 %) stand out,
+  where read-only reads 0.1207 → 0.1225 and 0.2498 → 0.2511: one run of 7 files on a busy machine, not repeated.
+- **Criterion, one before/after on the busy machine, not repeated** (`phase2/bench/before-after-after57.txt`):
+  `sorted` −5.4 %, `term` −4.6 %, `facets` −10.7 %, `filtered` +16.9 %, `or` +20.3 %, `and` +4.1 %,
+  `reopen_13_segments` +1.0 %. Three single readings of these rows now disagree by more than they measure
+  (`filtered`: −8.4 % at `10aa49f0`, +26.2 % at `167e074e`, +16.9 % here); none was taken under A/B.
+- **The compare harness** (`phase2/compare-00785fa/`). Two eligible head runs, `2026-12-07T1519-200k-00785fa5eb04`
+  (4 repetition sets discarded) and `2026-12-07T1556-200k-00785fa5eb04` (7): warm `sorted` p50 **0.179 and 0.179
+  ms**. The two base runs between them stopped, disturbed four times each (`base-runs-stopped.txt`), so these head
+  runs have no base of their session; the night's base runs read 0.169 to 0.172. A same-session A/B that is **not
+  eligible** (`scripts/compare57n.sh`: persia only, `--allow-noisy`, base, head, base, head, 13:28 to 14:03): warm
+  `sorted` p50 **0.174, 0.184, 0.172, 0.180 ms**; the other warm rows of those four runs: `term` 0.070, 0.071,
+  0.069, 0.071; `and` 0.087, 0.085, 0.089, 0.083; `phrase` 0.124, 0.127, 0.126, 0.125; `filtered` 0.218, 0.223,
+  0.217, 0.217; `facet` 0.255, 0.258, 0.255, 0.259.
+
+**Reading.** In the driver the slowdown is gone, as built and with every function aligned: the count in the
+lookup's miss path was its cause there. In the harness the row still reads about 5 % above the base in the one
+same-session comparison there is, which is not eligible; the adapter is another binary, built in the
+`benches/compare` workspace. **The harness verdict is open** until two eligible runs per side, alternating, are
+taken on an idle machine (`scripts/harness-tonight.sh`). ROADMAP 15.2.49 and 15.2.56 stay open; if the harness still
+reads the row slower, the next step is cycles by symbol of the adapter at base and head.
