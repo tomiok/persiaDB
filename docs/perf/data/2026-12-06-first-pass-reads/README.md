@@ -104,19 +104,21 @@ runs are written up in `docs/benchmarks/compare-2026-12-07-200k-after-15.2.49.md
     sorted`), three rounds of `base`, `head`, `abase`, `ahead`, read-write and read-only: round, binary, mode,
     user-space instructions, cycles, branch misses (02:56:29 to 02:56:42 in the state log).
   - `t49-perf-symbols-sorted.tsv`: cycles by symbol of that run read-write (`perf record -e cycles:u -F 20000`,
-    three records per side, 02:56 to 02:58 in the state log): head minus base, base, head, in 10⁶ cycles, the
+    three records per side, 03:09:43 to 03:09:48 in the state log): head minus base, base, head, in 10⁶ cycles, the
     symbols' generic arguments cut. The records themselves are not committed.
   - The reverted change (the finding's §9.7; `scripts/exp56-cold-miss.diff`, commit `167e074e`, reverted by
     `eb469d73`), measured by `scripts/remeasure49.sh` (`remeasure49.out`: each step's start; its last step
     stopped on a freshness check of the unchanged base binaries and was run again by hand):
     `t49w.tsv` (the `sorted` rounds, base against a scratch build of the change, `build/binaries-head7.sha256`),
     `t49x-table.json` and `t49x.meta.jsonl` (`t49p`'s protocol at `167e074e`), `t49y-pass.tsv` (`t49q`'s),
-    `t49z-warm.tsv` (`t49r`'s), `t49ab.tsv` and `t49ac.tsv` (the `sorted` rounds as built and aligned;
+    `t49z-warm.tsv` (`t49r`'s), their `t49y.meta.jsonl` and `t49z.meta.jsonl`, `t49ab.tsv` and `t49ac.tsv` (the
+    `sorted` rounds as built and aligned;
     `build/binaries-head2.sha256`), `bench/before-after-after49b.txt` and `bench/binaries-after49b.sha256`
     (criterion before/after), `mut/mutants49-run4.txt` and `mut/results-run4.txt` (the moved line's mutant,
     killed).
 - `phase2/sanity/`: **context only**, short runs (3 to 5 iterations) taken while the gate was being reworked, on
-  binaries that are not the measured head (`times.txt`): `s1`–`s3` the first committed gate, `s5` a gate at the
+  binaries that are not the measured head (`times.txt`; `s<n>-table.json` the open and first query,
+  `s<n>-pass.tsv` the cold pass): `s1`–`s3` the first committed gate, `s5` a gate at the
   lookup, `s6` the rule that leaves a block to the kernel when the block before it is cached (the finding's §9.4,
   ROADMAP 15.2.53). No number of the finding's result tables comes from here. `s5-log-rw-summary.tsv`: one cold
   read-write pass of the `s5` build with the read log (taken again on 2026-12-07 02:47, the first log was not kept):

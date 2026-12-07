@@ -470,17 +470,19 @@ pass 1 decodes each block once from the page cache. Median of 7 files (minimum):
 | `and`, pass 1 sum | 30.30 | 31.84 (+5.1 %) | 29.00 | 30.87 (+6.4 %) |
 | `phrase`, pass 1 sum | 51.02 | 53.32 (+4.5 %) | 50.46 | 52.65 (+4.3 %) |
 
-The block-cache-warm rows read −2.1 to +1.4 % read-write (`sorted` +1.4 %) and 0 to +2.9 % read-only (`sorted`
-+2.9 %, `phrase` +2.2 %, `term` +1.8 %, `and` +1.4 %). The first pass over a warm page cache costs 4 to 7 % more, as
-accepted: a hint for pages already resident is a system call per block's first read.
+The table's block-cache-warm rows read −2.1 to +1.4 % read-write (`sorted` +1.4 %) and 0 to +2.9 % read-only
+(`sorted` +2.9 %, `phrase` +2.2 %, `term` +1.8 %, `and` +1.4 %). The first pass of `term`, `and` and `phrase` over
+a warm page cache costs 4 to 7 % more (the other rows −1.6 to +3.0 %), as accepted: a hint for pages already
+resident is a system call per block's first read.
 
 **The warm rows on aligned rebuilds of the driver** (run `t49s`, 02:49:48 to 02:50:52: `scripts/drv-align49.sh`,
 the driver rebuilt at the base and at the head with `-C llvm-args=-align-all-functions=6`, the same seven warm runs,
 `phase2/runs/t49s-warm.tsv`), warm p50, base → head: `term` 0.0726 → 0.0730 read-write and 0.0719 → 0.0721
 read-only, `and` 0.0862 → 0.0861 and 0.0853 → 0.0863, `phrase` 0.1251 → 0.1254 and 0.1247 → 0.1247, `filtered`
-0.2118 → 0.2162 and 0.2151 → 0.2120, `facet` 0.2534 → 0.2541 and 0.2531 → 0.2546: level, so what `t49r` read on
-`term` and `phrase` read-only was placement. **`sorted` stays slower: 0.1709 → 0.1754 (+2.6 %) read-write and
-0.1716 → 0.1740 (+1.4 %) read-only.**
+0.2118 → 0.2162 and 0.2151 → 0.2120, `facet` 0.2534 → 0.2541 and 0.2531 → 0.2546: within 0.6 % but for `filtered`
+(+2.1 % read-write, −1.4 % read-only) and `and` read-only (+1.2 %), so what `t49r` read on `term` and `phrase`
+read-only was placement. **`sorted` stays slower: 0.1709 → 0.1754 (+2.6 %) read-write and 0.1716 → 0.1740
+(+1.4 %) read-only**, which the rounds below confirm for that row alone.
 
 **`sorted` alone, 20 rounds of base, head, head, base per mode** (`scripts/sorted49.sh`: each run opens the index
 and runs the row's 200 queries nine times, the last eight warm; the p50 of each run's 1 600 warm queries; no
@@ -606,7 +608,7 @@ a page of rows (15.2.52), the kernel's readahead beside the hints (15.2.53), a h
 ### 9.7 The warm `sorted` row: one change tried, measured and reverted
 
 **Where the cycles are** (`perf record -e cycles:u` at 20 kHz, three runs per side of §9.2's `sorted`-alone run,
-read-write, 02:56 to 02:58; `phase2/runs/t49-perf-symbols-sorted.tsv`: the difference, the base and the head in
+read-write, 03:09:43 to 03:09:48; `phase2/runs/t49-perf-symbols-sorted.tsv`: the difference, the base and the head in
 10⁶ cycles by symbol; context, the record's own cost is in it): at the head `BlockCache::get_item` is a function of
 its own (26.0 of the run's 2 684) where the base has it inlined into its callers, and two functions this leaf did
 not touch take more: `top_sorted` 385.6 → 443.6 and `Postings::advance` 195.6 → 233.6. The per-thread count this
@@ -629,11 +631,12 @@ to 03:35, then the comparison runs).
   and `2026-12-07T1333-200k-167e074e82da`; base runs `2026-12-07T0646-200k-196c6b18fef0`,
   `2026-12-07T1323-200k-196c6b18fef0`, `2026-12-07T1340-200k-196c6b18fef0`; all five eligible, governor
   `performance`). The machine suspended from 03:50:42 to 10:04:59, inside the first base run (`…T0646…`: one
-  repetition set discarded, three repetitions before the suspend and two after it); a head run started at 10:11
-  stopped, disturbed four times just after the resume, and left no result; the last head and base runs ran under
-  an inhibitor lock against another suspend (`scripts/compare49c.sh`). Warm `sorted` p50: **0.175 and 0.176 ms
-  against 0.171, 0.169 and 0.170** (+3 %; it was 0.178 and 0.180 against 0.169 and 0.172); the other warm rows
-  level.
+  repetition set discarded, the one the suspend fell into; two measured repetitions before it and three after);
+  a head run started at 10:11 stopped, disturbed four times just after the resume, and left no result; the last
+  head and base runs ran under an inhibitor lock against another suspend (`scripts/compare49c.sh`). Warm
+  `sorted` p50: **0.175 and 0.176 ms against 0.171, 0.169 and 0.170** (+3 %; it was 0.178 and 0.180 against
+  0.169 and 0.172); warm `and` reads lower, 0.081 and 0.081 against 0.084, 0.083 and 0.084; the other warm rows
+  overlap.
 - **Criterion at `167e074e`, one before/after, not repeated** (`phase2/bench/before-after-after49b.txt`):
   `search_suite/filtered` 152.0 → 191.8 µs (**+26.2 %**) and `explain_filtered` 175.5 → 219.0 µs (**+24.7 %**),
   which read −8.4 and −0.4 % at `10aa49f0`; `and` +6.3 %, `sorted` +0.6 %, `reopen_13_segments` +1.6 %,
