@@ -123,18 +123,26 @@ of its lists, two `IdList` blocks per hit.
    that point: a hint for a segment whose FST is not checked yet (ADR-0072) is not given, since finding a term's
    record needs the FST. So the order in which errors are reported is the one it was (SPEC §7.3). Reads asked for may
    still be in flight when a search stops at its deadline or is cancelled; they finish in the kernel.
-2. **What a search asks for (A)**, each only after a read of that search missed the block cache, so a search whose
-   blocks are cached pays a comparison:
-   - at a term's lookup by the statistics (once per term and snapshot): when a segment's `TermInfo` read missed, the
-     term's `TermInfo` block in every later segment whose `TermDict` is checked;
-   - before a plan's views run, when planning missed, once per plan: per view, the first blocks of the lists its
-     matcher opens. A lone word or a disjunction's clause: its `Skip` entries (at most 16 KiB of them), `Postings`
-     and `Freqs`. A conjunction: `Skip` and `Postings` of its cheapest word in that segment, and of the others their
-     `Skip` entries (the `Postings` of a list too short to have any); nothing for a segment that lacks a required
-     word. A phrase: `Skip`, `Postings`, `Freqs` and `Positions` of each term. And the `Norms` of the scored `text`
-     fields, whole, up to 64 blocks;
-   - before the page's documents are read (projection `none`), when the search missed: the `IdList` blocks holding
-     the hits' record ends, then, those read, the blocks holding the ids.
+2. **What a search asks for (A)**, only after a read missed the block cache: a read of the search's own, or one
+   of the searches since the plan before its own was made. A plan asks the cache, before it plans and after, whether
+   a read has missed since the cache was last asked (`BlockCache::take_missed`: two loads of a counter when none
+   has), so a search made while every read finds its block cached asks for nothing.
+   - at a term's lookup by the statistics (once per term and snapshot), in the segments whose `TermDict` is checked:
+     the term's `TermInfo` block in every segment before the first is read, when the plan heard of a miss before it
+     planned (the searches before it were reading from the disk); otherwise in the later segments, at the lookup's
+     first read that misses;
+   - before a plan's views run, once per plan, when the plan heard of a miss before or after its planning: per
+     view, the first blocks of the lists its matcher opens. A lone word or a disjunction's clause: its `Skip`
+     entries (at most 16 KiB of them), `Postings` and `Freqs`. A conjunction: `Skip` and `Postings` of its cheapest
+     word in that segment, and of the others their `Skip` entries (the `Postings` of a list too short to have any);
+     nothing for a segment that lacks a required word. A phrase: `Skip`, `Postings`, `Freqs` and `Positions` of each
+     term. And the `Norms` of the scored `text` fields, whole, when they are at most 64 blocks;
+   - before the page's documents are read (projection `none`), when the plan heard of a miss or a view's read
+     missed: the `IdList` blocks holding the hits' record ends, then, those read, the blocks holding the ids.
+
+   A search planned right after one that read from the disk asks once more for what it does not read: the lists of
+   a view whose matcher a threshold prunes are never cached, so they are asked for again (pages already in the page
+   cache: a system call each). The search after one that read nothing asks for nothing.
 3. **What an open asks for (B)**: every live segment frame's header and footer tail before the first segment is
    opened; then, per segment, once its footer is read, every block table's tail and every raw section; then, the
    tables read, the record arrays' blocks the open checks. The read-only open keeps its mapping: the hints fill the
