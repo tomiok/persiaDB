@@ -764,7 +764,7 @@ mod tests {
             "a probe is neither a hit nor a miss"
         );
 
-        // A cache that keeps nothing misses at every read, which tells nothing: not counted.
+        // A cache that keeps nothing holds nothing for a probe to find, and still counts its misses.
         let none = BlockCache::new(0);
         get(&none, 7, 0, 100);
         get(&none, 7, 0, 100);

@@ -163,7 +163,7 @@ in use; the files are beside phase 2's.
   and aligned, as `t49u` and `t49t`); their times are in `times-phase2.txt`.
 - `phase2/bench/before-after-after57.txt`, `binaries-after57.sha256`: criterion, one before/after.
 - `phase2/compare-00785fa/`: `report-run1.md` and `report-run2.md` (the two eligible head runs, `compare-run-1.id`
-  and `compare-run-2.id`), `base-runs-stopped.txt` (why the two base runs between them left no result),
+  and `compare-run-2.id`), `base-runs-stopped.txt` (why the base run after each of them left no result),
   `report-noisy-{base,head}-{1,2}.md` and `compare57n.out` (the A/B that is not eligible), `results.sha256` (the
   result files, git-ignored in the `perf-batch1` worktree), the binaries' SHA-256.
 - `phase2/mut/`: `mutants49-run5.txt` and `results-run5.txt` (five mutants of the moved count at `00785fa5`: three

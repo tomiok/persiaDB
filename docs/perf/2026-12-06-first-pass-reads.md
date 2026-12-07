@@ -664,8 +664,12 @@ not: a change that holds on every build. ROADMAP 15.2.56.
 and showed that it changed what is inlined around the lookup. The count leaves the block cache: `get_item` is the
 base's code again, line for line. A block read from a ranged segment's source counts instead
 (`Ranged::read_block` in `segment/read/source.rs`, never inlined; `segment::thread_source_reads`), and only when
-the cache that missed keeps blocks, which the miss path alone finds out. A read past the cache, a cache of capacity
-0 and a segment held in memory count nothing, as before. The gate's readers are unchanged but for the name.
+the cache that missed keeps blocks, which the miss path alone finds out. A read past the cache and a cache of
+capacity 0 count nothing, as before. **One case changes**: a segment held in memory (a flush's or a merge's new
+segment, until the database is reopened) reads no source, so a miss on it no longer counts; before, it did, and
+a search that missed only there asked for the blocks of the snapshot's ranged segments. A block decoded from
+memory says nothing about the disk, so this is what the gate means; it changes which hints are given, never a
+result. The gate's readers are unchanged but for the name.
 
 **Tests.** The engine suite passes (1 799 tests, `--features test-hooks`); the count's own test
 (`a_thread_counts_its_own_reads_of_blocks_a_keeping_cache_missed`) replaces the block cache's. Mutation
@@ -691,7 +695,9 @@ sides).
   0.344 / 1.636. The hints do what they did. Warm p50: `sorted` 0.1780 → 0.1776 and 0.1769 → 0.1744, `term`
   0.0723 → 0.0735 and 0.0710 → 0.0710, `and` 0.0863 → 0.0874 and 0.0853 → 0.0849, `filtered` 0.2176 → 0.2179 and
   0.2162 → 0.2157; read-write `phrase` 0.1226 → 0.1306 (+6.5 %) and `facet` 0.2525 → 0.2618 (+3.7 %) stand out,
-  where read-only reads 0.1207 → 0.1225 and 0.2498 → 0.2511: one run of 7 files on a busy machine, not repeated.
+  where read-only reads 0.1207 → 0.1225 and 0.2498 → 0.2511; so do read-write `typo/relaxed` 0.1070 → 0.1126
+  (+5.2 %) and `overconstrained/relaxed` 0.2100 → 0.2157 (+2.7 %), read-only 0.1075 → 0.1063 and 0.2030 → 0.2037:
+  one run of 7 files on a busy machine, not repeated.
 - **Criterion, one before/after on the busy machine, not repeated** (`phase2/bench/before-after-after57.txt`):
   `sorted` −5.4 %, `term` −4.6 %, `facets` −10.7 %, `filtered` +16.9 %, `or` +20.3 %, `and` +4.1 %,
   `reopen_13_segments` +1.0 %. Three single readings of these rows now disagree by more than they measure

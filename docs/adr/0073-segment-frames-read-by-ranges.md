@@ -210,7 +210,9 @@ implementation measured (the finding's §9, code `10aa49f0`, the same index and 
   moved the cost between builds and rows (§9.7). ROADMAP 15.2.56.
   **Amended 2026-12-07 (ROADMAP 15.2.56, after #169)**: the count left the lookup. A block read from a ranged
   segment's source counts, in a function that is never inlined, when the cache that missed keeps blocks;
-  `BlockCache::get_item` is the code it was before this amendment. Measured (the finding's §9.8, on a machine in
+  `BlockCache::get_item` is the code it was before this amendment. One case changes: a miss on a segment held in
+  memory (a flush's or a merge's new segment) no longer counts, where it used to ask for the blocks of its
+  snapshot's ranged segments; such a miss says nothing about the disk. Measured (the finding's §9.8, on a machine in
   use): the driver's warm `sorted` row is level as built (−1.2 % read-write, +0.3 % read-only over 20 rounds) and
   with every function aligned (0.0 %, +0.7 %). The comparison harness still read the row at 0.179 ms in two
   eligible head runs whose base runs stopped, disturbed, and at 0.184 and 0.180 against 0.174 and 0.172 in a
