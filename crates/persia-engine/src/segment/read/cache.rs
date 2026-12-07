@@ -451,6 +451,9 @@ impl BlockCache {
     }
 
     /// Block `index` of section `(kind, field)` of segment instance `segment`, decoded by `decode` on a miss.
+    /// Inlined into every caller, as [`BlockCache::get_item`] is.
+    #[allow(clippy::inline_always)] // Deliberate: see `get_item`.
+    #[inline(always)]
     pub(super) fn get<E>(
         &self,
         segment: u64,
@@ -466,6 +469,16 @@ impl BlockCache {
 
     /// Item `item` of section `(kind, field)` of segment instance `segment`, decoded by `decode` on a miss with what
     /// it costs in bytes. An item is always decoded as the same type, so a hit of another type (none) decodes again.
+    ///
+    /// In two parts (ROADMAP 15.2.56). This one is the hit, inlined into every caller whatever the compiler would
+    /// choose: the test of the capacity, the lock, the call of the lookup ([`State::touch`], which stays a function of
+    /// its own), the count of a hit and the cached item's return, and nothing else. The miss is
+    /// [`BlockCache::miss`], a function of its own that is never inlined. Left to the compiler, this function was
+    /// compiled out of line once the read-ahead hints read through the same streams (ROADMAP 15.2.49), and the 200k
+    /// index's warm `sorted` row took 5 % more cycles for the same instructions, in the loops that make the lookups
+    /// (`docs/perf/2026-12-06-first-pass-reads.md` §9.9; the split is measured in §9.10).
+    #[allow(clippy::inline_always)] // Deliberate: see the paragraph above.
+    #[inline(always)]
     pub(super) fn get_item<T: Any + Send + Sync, E>(
         &self,
         segment: u64,
@@ -473,27 +486,40 @@ impl BlockCache {
         decode: impl FnOnce() -> Result<(T, u64), E>,
     ) -> Result<Arc<T>, E> {
         crate::search::counters::bump(crate::search::counters::Counter::BlockCacheLookups);
-        // A capacity of 0 keeps nothing (SPEC §10.6): not an item that costs no byte either, which would fit. So
-        // there is nothing to look up, and the read is a miss that does not take the lock.
-        if self.capacity == 0 {
-            self.misses.fetch_add(1, Ordering::Relaxed);
-            return decode().map(|(value, _)| Arc::new(value));
-        }
         let key = Key {
             segment,
             kind,
             field,
             item,
         };
-        let hit = self.lock().touch(key).and_then(|v| v.downcast::<T>().ok());
-        if let Some(value) = hit {
-            self.hits.fetch_add(1, Ordering::Relaxed);
-            return Ok(value);
+        // A capacity of 0 keeps nothing (SPEC §10.6): not an item that costs no byte either, which would fit. So
+        // there is nothing to look up, and the read is a miss that does not take the lock.
+        if self.capacity != 0 {
+            let hit = self.lock().touch(key).and_then(|v| v.downcast::<T>().ok());
+            if let Some(value) = hit {
+                self.hits.fetch_add(1, Ordering::Relaxed);
+                return Ok(value);
+            }
         }
+        self.miss(key, decode)
+    }
+
+    /// What [`BlockCache::get_item`] does when the cache does not hold `key` as a `T`: counts the miss, decodes the
+    /// item and keeps it when it fits. Never inlined, and cold for a cache that is warm, so that a caller holds the
+    /// lookup and one call; a cache of capacity 0 and a first pass take it on every read, where the decode is the
+    /// cost.
+    #[cold]
+    #[inline(never)]
+    fn miss<T: Any + Send + Sync, E>(
+        &self,
+        key: Key,
+        decode: impl FnOnce() -> Result<(T, u64), E>,
+    ) -> Result<Arc<T>, E> {
         self.misses.fetch_add(1, Ordering::Relaxed);
         let (value, cost) = decode()?;
         let value = Arc::new(value);
-        if cost > self.capacity {
+        // A cache of capacity 0 keeps nothing, whatever the item costs, and takes no lock.
+        if self.capacity == 0 || cost > self.capacity {
             return Ok(value);
         }
         let mut state = self.lock();
