@@ -1,0 +1,24 @@
+diff --git a/crates/persia-engine/src/segment/read/cache.rs b/crates/persia-engine/src/segment/read/cache.rs
+index 844273ce..06a742db 100644
+--- a/crates/persia-engine/src/segment/read/cache.rs
++++ b/crates/persia-engine/src/segment/read/cache.rs
+@@ -491,7 +491,7 @@ impl BlockCache {
+             return Ok(value);
+         }
+         self.misses.fetch_add(1, Ordering::Relaxed);
+-        THREAD_MISSES.with(|n| n.set(n.get().wrapping_add(1)));
++        count_thread_miss();
+         let (value, cost) = decode()?;
+         let value = Arc::new(value);
+         if cost > self.capacity {
+@@ -1043,3 +1043,10 @@ mod tests {
+         });
+     }
+ }
++
++/// Experiment (ROADMAP 15.2.56): the miss path's per-thread count out of line.
++#[cold]
++#[inline(never)]
++fn count_thread_miss() {
++    THREAD_MISSES.with(|n| n.set(n.get().wrapping_add(1)));
++}

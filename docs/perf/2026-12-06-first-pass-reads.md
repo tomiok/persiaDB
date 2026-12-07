@@ -394,7 +394,7 @@ Commits: `2ac09e4e` (SPEC, ADRs), `145449fe` (storage: `posix_fadvise` behind `C
 `9dd731bf` (the test-writer's tests), `2843fe9f`, `080f89b1`, the review fix-up `f8a60c81`, `10aa49f0` (a test for
 the mutation check's one survivor). Code measured: **`10aa49f0`**; base `196c6b1`. Governor `performance`,
 `perf_event_paranoid` 1 and `kptr_restrict` 1 before and after every run, never changed
-(`phase2/profiling-state-phase2.csv`, 76 reads, 2026-12-06 22:36 to 2026-12-07 02:56). Data under
+(`phase2/profiling-state-phase2.csv`, 118 reads, 2026-12-06 22:36 to 2026-12-07 10:47). Data under
 `docs/perf/data/2026-12-06-first-pass-reads/phase2/`.
 
 **What a hint is.** `posix_fadvise(WILLNEED)` on the frame's file handle for bytes about to be read (Linux and
@@ -500,7 +500,7 @@ mode, `phase2/runs/t49v-perfstat.tsv`: 5.9081 against 5.9132 × 10⁹ read-write
 aligned 5.9078 against 5.9103 and 5.9058 against 5.9103; the open's hint calls are in those counts). The same
 instructions take longer: code layout inside a hot function, which aligning function starts does not undo. The row
 looks the block cache up about 1 100 times per query (ROADMAP 15.2.40), and this leaf added a line to that
-function's miss path: where to look first, not a measured cause. Not fixed here: ROADMAP 15.2.56.
+function's miss path. §9.7 follows that lead: a change there was tried, measured and reverted; ROADMAP 15.2.56.
 
 ### 9.3 Engine benches, A/B and placement (`phase2/bench/`)
 
@@ -549,7 +549,8 @@ These benches open `SimFile` containers or segments in memory, where a hint is a
   makes 306 (`t49q`). That, not over-asking, is why the `and` median is worse: on a sanity build
   with the read log (the lookup gate of `s5`, one cold pass, context) every block the `and` row was hinted for was
   then read by the query that asked (`phase2/sanity/s5-log-rw-summary.tsv`: 52 of 52 `Postings`, 209 of 209
-  `TermInfo`; of the row's 414 block reads, 261 were asked for first). A rule that leaves a block to the kernel when the block before it is
+  `TermInfo`; of the row's 414 block reads, 261 were asked for first). A rule that leaves a block to the kernel
+  when the block before it is
   cached was tried (sanity run `s6`, 3 iterations, context): it gives the `and` row back (0.209 / 1.72 ms, sum 85.4)
   and takes half of `term`'s gain (0.929 / 3.80, sum 220.5 against 0.756 / 2.73, 170.6 without it). Not adopted;
   ROADMAP 15.2.53.
@@ -601,3 +602,55 @@ Left for later, each a ROADMAP leaf: `TermInfo`'s 16 KiB per lookup (15.2.50), t
 a page of rows (15.2.52), the kernel's readahead beside the hints (15.2.53), a hint longer than the device's cut
 (15.2.54), the warm open's hint calls (15.2.55), the warm `sorted` row (15.2.56), and CI running the engine's
 `test-hooks` suites (0.6.14).
+
+### 9.7 The warm `sorted` row: one change tried, measured and reverted
+
+**Where the cycles are** (`perf record -e cycles:u` at 20 kHz, three runs per side of §9.2's `sorted`-alone run,
+read-write, 02:56 to 02:58; `phase2/runs/t49-perf-symbols-sorted.tsv`: the difference, the base and the head in
+10⁶ cycles by symbol; context, the record's own cost is in it): at the head `BlockCache::get_item` is a function of
+its own (26.0 of the run's 2 684) where the base has it inlined into its callers, and two functions this leaf did
+not touch take more: `top_sorted` 385.6 → 443.6 and `Postings::advance` 195.6 → 233.6. The per-thread count this
+leaf added to `get_item`'s miss path changed what the compiler inlines around the lookup.
+
+**The change**: the count in a `#[cold] #[inline(never)]` function of its own (`167e074e`; `scripts/
+exp56-cold-miss.diff` is its scratch form on `10aa49f0`). A mutant of the moved line is killed (`phase2/mut/
+results-run4.txt`). Everything was measured again at `167e074e` against the base (`scripts/remeasure49.sh`, 03:20
+to 03:35, then the comparison runs).
+
+| Build | `sorted` warm p50 over 20 rounds, read-write: base → head, median of the rounds' differences (rounds with the head slower) | read-only |
+|---|--:|--:|
+| `10aa49f0` as built (`t49u`, §9.2) | 0.1739 → 0.1787, +2.4 % (19) | 0.1745 → 0.1799, +2.8 % (20) |
+| `10aa49f0`, every function aligned (`t49t`) | 0.1700 → 0.1716, +1.0 % (18) | 0.1694 → 0.1727, +1.7 % (17) |
+| the change, scratch build on `10aa49f0` (`t49w`, 03:11:27 to 03:12:53) | 0.1748 → 0.1738, −0.2 % (9) | 0.1755 → 0.1736, −1.0 % (5) |
+| `167e074e` as built (`t49ab`, 03:24:55 to 03:26:21) | 0.1749 → 0.1754, +0.6 % (14) | 0.1758 → 0.1763, +0.5 % (14) |
+| `167e074e`, every function aligned (`t49ac`, 03:27:01 to 03:28:27) | 0.1694 → 0.1761, +3.7 % (19) | 0.1696 → 0.1749, +3.0 % (19) |
+
+- **The compare harness at `167e074e`** (`phase2/compare-167e074/`: head runs `2026-12-07T0637-200k-167e074e82da`
+  and `2026-12-07T1333-200k-167e074e82da`; base runs `2026-12-07T0646-200k-196c6b18fef0`,
+  `2026-12-07T1323-200k-196c6b18fef0`, `2026-12-07T1340-200k-196c6b18fef0`; all five eligible, governor
+  `performance`). The machine suspended from 03:50:42 to 10:04:59, inside the first base run (`…T0646…`: one
+  repetition set discarded, three repetitions before the suspend and two after it); a head run started at 10:11
+  stopped, disturbed four times just after the resume, and left no result; the last head and base runs ran under
+  an inhibitor lock against another suspend (`scripts/compare49c.sh`). Warm `sorted` p50: **0.175 and 0.176 ms
+  against 0.171, 0.169 and 0.170** (+3 %; it was 0.178 and 0.180 against 0.169 and 0.172); the other warm rows
+  level.
+- **Criterion at `167e074e`, one before/after, not repeated** (`phase2/bench/before-after-after49b.txt`):
+  `search_suite/filtered` 152.0 → 191.8 µs (**+26.2 %**) and `explain_filtered` 175.5 → 219.0 µs (**+24.7 %**),
+  which read −8.4 and −0.4 % at `10aa49f0`; `and` +6.3 %, `sorted` +0.6 %, `reopen_13_segments` +1.6 %,
+  `open_13_segments` +2.3 %.
+- **The cold numbers are the same at both commits** (context for §9.1 and the compare write-up, from a commit
+  whose read path differs only in where that count is compiled). Harness: cold open 21.10 and 20.64 ms against
+  27.24, 26.95, 27.24; first query 25.36 and 25.64 against 31.88, 31.55, 31.90; cold `term` 0.599 / 2.335 and
+  0.593 / 2.303 against 0.932 / 6.087, 0.910 / 5.983, 0.898 / 5.883; `and` 0.288 / 1.292 and 0.275 / 1.292
+  against 0.199 / 1.613, 0.202 / 1.659, 0.192 / 1.508; `phrase` 0.340 / 1.842 and 0.336 / 1.744 against 0.367 /
+  2.157, 0.364 / 2.255, 0.366 / 2.069. Driver (`t49x`, 15 cold iterations; `t49y`, 7; `t49z`, warm): cold open
+  31.66 → 25.52 ms read-write and 45.15 → 24.31 read-only, first query 34.76 → 27.08 and 35.81 → 28.78; cold
+  `term` 1.059 / 7.094 → 0.730 / 2.625 read-write; warm `sorted` 0.1769 → 0.1774 and 0.1768 → 0.1768.
+
+**Reading.** The same queries, doing the same work, read between −1.0 and +3.7 % of the base on five builds; a
+cold function for the count made the as-built driver level, left the harness 3 % slower, made the aligned build
+worse, and moved two criterion rows by a quarter in the one reading taken. That is one more layout, not a fix:
+**reverted** (`eb469d73`; the code is `10aa49f0`'s again, which §9.1 to §9.6 and the compare write-up measure).
+What is established: the row is slower at this leaf's code as built, by 2.4 to 2.8 % in the driver and 5 % in the
+harness, on the same instructions, and the inlining around the block cache's lookup is where it changed. What is
+not: a change that holds on every build. ROADMAP 15.2.56.

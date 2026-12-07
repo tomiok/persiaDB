@@ -194,4 +194,6 @@ implementation measured (the finding's §9, code `10aa49f0`, the same index and 
   read, read 28.0); 4.6 ms of it are still the disk.
 - **Not a cost of the decision, found while measuring it**: the warm `sorted` row reads 2.4 to 2.8 % slower at its
   median at the implementation's commit, 1.0 to 1.7 % with every function aligned, on the same instructions (the
-  finding's §9.2): no hint is asked for on that path. Code layout in a hot path, not found further (ROADMAP 15.2.56).
+  finding's §9.2): no hint is asked for on that path. The per-thread miss count of decision 2 changed what the
+  compiler inlines around the block cache's lookup; counting in a cold function was measured and reverted, it
+  moved the cost between builds and rows (§9.7). ROADMAP 15.2.56.

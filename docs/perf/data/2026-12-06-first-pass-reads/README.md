@@ -58,12 +58,12 @@ they name the scratch directory they ran in (`/tmp/persia-wave8/t49`). The findi
 ## Phase 2 (2026-12-06 and 2026-12-07): the hints as implemented
 
 The same machine, index and scratch directory. Everything of phase 2 is under `phase2/`, except its scripts
-(`scripts/`, beside phase 1's) and one phase-1 table added late (`runs/t49b-pagecache-rw-cold-1.tsv`: from `t49b`'s read
-log of the base's read-write cold pass, by row and section, the block reads and how many of them returned in under
-30 µs, that is from the page cache; the finding's §9.4). The finding's §9 reads these files; the comparison runs are written up in
-`docs/benchmarks/compare-2026-12-07-200k-after-15.2.49.md`.
+(`scripts/`, beside phase 1's) and one phase-1 table added late (`runs/t49b-pagecache-rw-cold-1.tsv`: from `t49b`'s
+read log of the base's read-write cold pass, by row and section, the block reads and how many of them returned in
+under 30 µs, that is from the page cache; the finding's §9.4). The finding's §9 reads these files; the comparison
+runs are written up in `docs/benchmarks/compare-2026-12-07-200k-after-15.2.49.md`.
 
-- `phase2/profiling-state-phase2.csv`: as `profiling-state.csv`, 76 reads from 2026-12-06 22:36 to 2026-12-07 02:56,
+- `phase2/profiling-state-phase2.csv`: as `profiling-state.csv`, 118 reads from 2026-12-06 22:36 to 2026-12-07 10:47,
   before and after every run, bench, A/B side and comparison run: governor `performance`, `perf_event_paranoid` 1,
   `kptr_restrict` 1 in every one. `run49.sh` and `rec49.sh` write it since phase 2 (their `CSV=` line; phase 1 wrote
   `profiling-state.csv`).
@@ -84,6 +84,8 @@ log of the base's read-write cold pass, by row and section, the block reads and 
     `ab-align49.sh`'s target directories, then `t49r`'s warm run again on those binaries (`t49s`).
     `sorted49.sh`: the warm `sorted` row alone, base, head, head, base for 20 rounds per mode, on a pair of
     binaries (`t49t` aligned, `t49u` as measured).
+  - `remeasure49.sh`, `compare49b.sh`, `compare49c.sh`, `exp56-cold-miss.diff`: the reverted change's
+    measurements (the finding's §9.7).
   - `mut49.sh`: the mutation check (one mutant a line: id, file, the original line, the mutant line, the tests to
     run; it copies the file, replaces the line, runs the tests, reads from the log whether the mutant compiled and
     whether a test failed, restores from the copy and checks the tree against HEAD).
@@ -101,6 +103,18 @@ log of the base's read-write cold pass, by row and section, the block reads and 
   - `t49v-perfstat.tsv`: `perf stat` of the same run (`first_pass <index> [--read-only] --passes 9 --kinds
     sorted`), three rounds of `base`, `head`, `abase`, `ahead`, read-write and read-only: round, binary, mode,
     user-space instructions, cycles, branch misses (02:56:29 to 02:56:42 in the state log).
+  - `t49-perf-symbols-sorted.tsv`: cycles by symbol of that run read-write (`perf record -e cycles:u -F 20000`,
+    three records per side, 02:56 to 02:58 in the state log): head minus base, base, head, in 10⁶ cycles, the
+    symbols' generic arguments cut. The records themselves are not committed.
+  - The reverted change (the finding's §9.7; `scripts/exp56-cold-miss.diff`, commit `167e074e`, reverted by
+    `eb469d73`), measured by `scripts/remeasure49.sh` (`remeasure49.out`: each step's start; its last step
+    stopped on a freshness check of the unchanged base binaries and was run again by hand):
+    `t49w.tsv` (the `sorted` rounds, base against a scratch build of the change, `build/binaries-head7.sha256`),
+    `t49x-table.json` and `t49x.meta.jsonl` (`t49p`'s protocol at `167e074e`), `t49y-pass.tsv` (`t49q`'s),
+    `t49z-warm.tsv` (`t49r`'s), `t49ab.tsv` and `t49ac.tsv` (the `sorted` rounds as built and aligned;
+    `build/binaries-head2.sha256`), `bench/before-after-after49b.txt` and `bench/binaries-after49b.sha256`
+    (criterion before/after), `mut/mutants49-run4.txt` and `mut/results-run4.txt` (the moved line's mutant,
+    killed).
 - `phase2/sanity/`: **context only**, short runs (3 to 5 iterations) taken while the gate was being reworked, on
   binaries that are not the measured head (`times.txt`): `s1`–`s3` the first committed gate, `s5` a gate at the
   lookup, `s6` the rule that leaves a block to the kernel when the block before it is cached (the finding's §9.4,
@@ -116,6 +130,11 @@ log of the base's read-write cold pass, by row and section, the block reads and 
   `compare-base-run-{1,2}.id` (the run ids), `report-run{1,2}.md` and `report-base-run{1,2}.md` (`compare report`
   of each), `results.sha256` (the results files, which stay git-ignored in the `perf-batch1` worktree),
   `binaries-compare.sha256` and `binaries-compare-base.sha256`.
+- `phase2/compare-167e074/`: the comparison runs at the reverted change (`scripts/compare49b.sh`, then
+  `compare49c.sh` after the machine's suspend; `compare49b.out`, `compare49c.out`): `report-run1.md` and
+  `report-run3.md` (head), `report-base-run{1,2,3}.md`, the `.id` files (`compare-run-2.id` is empty: that run
+  stopped, disturbed, and left no result), `results.sha256`, the binaries' SHA-256. `report-base-run1.md` is
+  the run the suspend fell into (03:50:42 to 10:04:59).
 - `phase2/mut/`: `mutants49-v1.txt` (run 1's list, 28 mutants of the code at `080f89b1`) and `results-run1.txt` (28
   killed, each with the tests that failed); `mutants49-run2.txt` and `results-run2.txt` (13 mutants of the code the
   review fix-up changed, at `f8a60c81`: 12 killed, `g6` survived); `mutants49-run3.txt` and `results-run3.txt` (`g6`
