@@ -31,7 +31,6 @@ use roaring::RoaringBitmap;
 pub(crate) use advise::ListsAhead;
 #[cfg(test)]
 pub(crate) use advise::testing as ahead_testing;
-pub(crate) use cache::thread_misses;
 pub use cache::{BlockCache, CacheStats};
 pub use columns::{
     BoolColumn, KeyBlock, KeywordColumn, KeywordCursor, KeywordOrds, Norms, NormsCursor,
@@ -42,6 +41,7 @@ pub use footer::FieldStats;
 pub use postings::{BlockMax, Postings, Tombstones};
 pub(crate) use source::FIRST_READ_LEN;
 pub use source::SegmentRanges;
+pub(crate) use source::thread_source_reads;
 pub(crate) use terms::prefix_successor;
 pub use terms::{TermIndex, TermInfo, TermStream};
 

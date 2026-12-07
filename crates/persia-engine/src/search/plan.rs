@@ -12,7 +12,7 @@ use crate::query::{
 };
 use crate::schema::{CollectionSchema, Field, FieldId, FieldKind};
 use crate::score::{FieldParams, ScoreError, TermScorer};
-use crate::segment::{ReadError, prefix_successor, thread_misses};
+use crate::segment::{ReadError, prefix_successor, thread_source_reads};
 use crate::stats::{StatisticsProvider, TermInfos};
 use crate::view::SearchView;
 
@@ -244,7 +244,7 @@ impl SearchPlan {
         // Before: the searches since the last plan. It also tells the statistics, whose lookups below then ask for
         // a term's records ahead. Then this planning's own reads: its lookups run on this thread.
         let before = stats.take_missed();
-        let misses = thread_misses();
+        let misses = thread_source_reads();
         let root = plan(
             query,
             schema,
@@ -258,7 +258,7 @@ impl SearchPlan {
             check_share: None,
             proximity: false,
             static_rank: RankPlan::of(schema),
-            read_ahead: ReadAhead::new(before, thread_misses() != misses),
+            read_ahead: ReadAhead::new(before, thread_source_reads() != misses),
             root,
         })
     }

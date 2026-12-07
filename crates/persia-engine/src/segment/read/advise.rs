@@ -860,4 +860,56 @@ mod tests {
         assert_eq!(whole.id_of(2).unwrap(), "d0002");
         assert_eq!(rec.take(), []);
     }
+
+    /// ROADMAP 15.2.56: a thread counts the blocks it reads from a ranged segment's source because a cache that
+    /// keeps blocks did not hold them, and nothing else: not a block the cache holds, not another thread's read, not
+    /// a read behind a cache of capacity 0, not a segment held in memory, not what verification reads.
+    #[test]
+    fn a_thread_counts_its_own_reads_of_blocks_a_keeping_cache_missed() {
+        use std::sync::Arc;
+
+        use super::super::source::thread_source_reads;
+        use crate::segment::BlockCache;
+        let since = |start: u64| thread_source_reads().wrapping_sub(start);
+        let schema = schema();
+        let (seg, rec) = segment(&schema, 1, "d", 600, "");
+        let start = thread_source_reads();
+        assert_eq!(seg.id_of(5).unwrap(), "d0005");
+        let (reads, _) = split(&rec.take());
+        let read = u64::try_from(reads.len()).unwrap();
+        assert!(read > 0, "the id's blocks were not cached");
+        assert_eq!(since(start), read, "one per block read from the source");
+        assert_eq!(seg.id_of(5).unwrap(), "d0005");
+        assert_eq!(rec.take(), [], "cached");
+        assert_eq!(since(start), read, "a block the cache holds reads nothing");
+
+        // Another thread's reads are its own (a merge, a document read, another search).
+        let other = Arc::clone(&seg);
+        let theirs = std::thread::spawn(move || {
+            let start = thread_source_reads();
+            assert_eq!(other.id_of(590).unwrap(), "d0590");
+            thread_source_reads().wrapping_sub(start)
+        })
+        .join()
+        .unwrap();
+        assert!(theirs > 0);
+        assert!(!rec.take().is_empty());
+        assert_eq!(since(start), read);
+
+        // A cache that keeps nothing reads its source at every block, which tells nothing: not counted.
+        let ranges: Arc<dyn SegmentRanges> = rec.clone();
+        let none = Segment::open_ranged(ranges, &schema, Arc::new(BlockCache::new(0))).unwrap();
+        rec.take();
+        let at = thread_source_reads();
+        assert_eq!(none.id_of(5).unwrap(), "d0005");
+        assert!(!split(&rec.take()).0.is_empty(), "read from the source");
+        assert_eq!(since(at), 0);
+
+        // Nor is a segment held in memory, nor what verification reads past the cache.
+        let whole = Segment::open(rec.read_whole().unwrap(), &schema).unwrap();
+        assert_eq!(whole.id_of(5).unwrap(), "d0005");
+        seg.verify().unwrap();
+        assert_eq!(since(at), 0);
+        assert_eq!(since(start), read);
+    }
 }
