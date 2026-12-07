@@ -299,3 +299,42 @@ fn an_open_without_segments_asks_for_nothing() {
     drop(Database::open_on(file.clone(), options()).unwrap());
     assert_eq!(file.take_advised(), []);
 }
+
+/// A search that was told nothing (its plan's lookups were answered by the statistics, and no search had read from the
+/// file) still counts its views' own misses: its lists are read with no hint, and its page's ids are asked for.
+#[test]
+fn a_view_that_reads_from_the_file_asks_for_the_pages_ids() {
+    // 3 000 ids per segment: the `IdList` spans blocks, and the open cached only its last.
+    let file = built(2, 3_000);
+    let db = Database::open_on(file.clone(), options()).unwrap();
+    let snapshot = db.snapshot();
+    let c = snapshot.collection("a").unwrap();
+    let memtable = c.memtable();
+    let plan = |query: &Query| {
+        SearchPlan::new(query, c.schema(), &c.search_statistics(&memtable)).unwrap()
+    };
+    // The first plan's lookups read the term's records from the file; it never runs. The second finds them in the
+    // statistics: it reads nothing, and nothing has told the statistics of a search that did.
+    drop(plan(&term("common")));
+    let told_nothing = plan(&term("common"));
+    file.record_advice();
+    let request = SearchRequest {
+        limit: 10,
+        projection: Projection::None,
+        ..SearchRequest::default()
+    };
+    let found = c
+        .views(&memtable)
+        .unwrap()
+        .search_with(&told_nothing, &request, &current())
+        .unwrap();
+    assert_eq!(found.hits.len(), 10);
+    // Its lists were read cold with no hint for them; what was asked for is the page's ids.
+    let asked = file.take_advised();
+    assert!(!asked.is_empty(), "the views' misses were not counted");
+    assert!(
+        asked.len() <= 2 * 10 * 2,
+        "{} ranges for ten ids",
+        asked.len()
+    );
+}
