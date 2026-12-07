@@ -1,0 +1,5 @@
+read_only/refresh_unchanged                     101.679    100.125    101.522    100.080
+read_only/reopen_13_segments                    738.013    748.236    755.133    773.360
+search_suite/phrase                             197.561    191.745    194.089    195.092
+search_suite/sorted                             144.033    143.565    147.719    152.149
+search_suite/term                                46.177     47.063     46.776     47.457

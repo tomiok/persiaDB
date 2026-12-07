@@ -54,3 +54,57 @@ they name the scratch directory they ran in (`/tmp/persia-wave8/t49`). The findi
 - `perf/`: `cold-{rw,ro}-r{1,2}`: `.split.txt` (the shares of §3), `.self.txt` (`perf report --no-children`),
   `.first.jsonl` (the open and first query of each recorded run), `.resident` (the `mincore` check before each),
   `.record.err`, `loop-*.sh`. The `.data` files (22–29 MB) and the folded stacks (93–108 MB) are not committed.
+
+## Phase 2 (2026-12-06 and 2026-12-07): the hints as implemented
+
+The same machine, index and scratch directory. Everything of phase 2 is under `phase2/`, except its scripts
+(`scripts/`, beside phase 1's) and one phase-1 table added late (`runs/t49b-pagecache-rw-cold-1.tsv`: for the base's
+read-write cold pass, by row, the block reads whose pages a `mincore` check found resident just before the read; the
+finding's §9.4). The finding's §9 reads these files; the comparison runs are written up in
+`docs/benchmarks/compare-2026-12-07-200k-after-15.2.49.md`.
+
+- `phase2/profiling-state-phase2.csv`: as `profiling-state.csv`, 66 reads from 2026-12-06 22:36 to 2026-12-07 02:06,
+  before and after every run, bench, A/B side and comparison run: governor `performance`, `perf_event_paranoid` 1,
+  `kptr_restrict` 1 in every one. `run49.sh` and `rec49.sh` write it since phase 2 (their `CSV=` line; phase 1 wrote
+  `profiling-state.csv`).
+- `phase2/build/`: `head.head` (the measured commit, `10aa49f0`), `binaries-head.sha256` (the driver at the head and
+  at the base), `binaries-after49.sha256` (the criterion benches), `binaries-align.sha256` (the aligned rebuilds).
+- `scripts/` added by phase 2:
+  - `build-head49.sh`: the driver at the head (worktree `t49-head`, its own target directory) through the serialized
+    cargo wrapper. `state49.sh`: one read of the profiling state, appended with its time; it exits non-zero when the
+    state is not the expected one.
+  - `bench49.sh`: criterion `--save-baseline` before (base) and after (head) on `search_suite`, `read_only`,
+    `database` (`open_13_segments`) and `segment` (`segment_open`). `ab49.sh`: A/B of the rows that moved, base and
+    head alternating on the same binaries. `ab-align49.sh`: the same rows on rebuilds with
+    `-C llvm-args=-align-all-functions=6`, base, head, head, base. `medians.sh`: criterion's medians and their
+    intervals from the `estimates.json` files.
+  - `compare49.sh`: the four comparison runs (head, base, head, base), each side's binaries built first.
+  - `mut49.sh`: the mutation check (one mutant a line: id, file, the original line, the mutant line, the tests to
+    run; it copies the file, replaces the line, runs the tests, reads from the log whether the mutant compiled and
+    whether a test failed, restores from the copy and checks the tree against HEAD).
+- `phase2/runs/` (`times-phase2.txt` has each run's start and end; sides `base-rw base-ro head-rw head-ro`):
+  - `t49p` (15 cold iterations, 5 warm): the open and the first query, `t49p-table.json`, `t49p-first.jsonl`,
+    `t49p.meta.jsonl`.
+  - `t49q` (7 cold, 3 warm): the cold pass by row, `t49q-pass.tsv`, `t49q.meta.jsonl`.
+  - `t49r` (7 warm runs of five passes): `t49r-warm.tsv` (`pass0`: page cache warm, block cache empty; `warm`:
+    passes 2–5), `t49r.meta.jsonl`.
+- `phase2/sanity/`: **context only**, short runs (3 to 5 iterations) taken while the gate was being reworked, on
+  binaries that are not the measured head (`times.txt`): `s1`–`s3` the first committed gate, `s5` a gate at the
+  lookup, `s6` the rule that leaves a block to the kernel when the block before it is cached (the finding's §9.4,
+  ROADMAP 15.2.53). No number of the finding's result tables comes from here.
+- `phase2/bench/`: `after49-<bench>-{base,head}.log` (criterion's output), `estimates/` (each row's `before` and
+  `after` `estimates.json`), `before-after.txt` (the medians with their intervals), `ab1-search-table.txt` and
+  `ab1-read_only-table.txt` (A/B: base, head, base, head), `align-table.txt` (aligned rebuilds: base, head, head,
+  base, µs).
+- `phase2/compare/`: `compare49.out` (the four runs' output with their times), `compare-run-{1,2}.id` and
+  `compare-base-run-{1,2}.id` (the run ids), `report-run{1,2}.md` and `report-base-run{1,2}.md` (`compare report`
+  of each), `results.sha256` (the results files, which stay git-ignored in the `perf-batch1` worktree),
+  `binaries-compare.sha256` and `binaries-compare-base.sha256`.
+- `phase2/mut/`: `mutants49.txt` (run 1, 28 mutants at `080f89b1`; `mutants49-v1.txt` is its first draft, whose
+  mutants that did not compile were rewritten) and `results-run1.txt` (28 killed, each with the tests that failed);
+  `mutants49-run2.txt` and `results-run2.txt` (13 mutants of the review fix-up at `f8a60c81`: 12 killed, `g6`
+  survived); `mutants49-run3.txt` and `results-run3.txt` (`g6` again at `10aa49f0`, which added its test: killed).
+- `phase2/fuzz/segment.log`: the `segment` target, 180 s at `f8a60c81` (4 589 runs in 181 s, no crash).
+- `phase2/review/verdicts.tsv`: the review's 21 findings after their verification (severity, confirmed or not, the
+  finding in one line; the four `major` lines are three findings, two reviewers found the gate's). Fixed in
+  `f8a60c81`, or a ROADMAP leaf (15.2.54, 0.6.14), or named as not covered by a test in the finding's §9.5.

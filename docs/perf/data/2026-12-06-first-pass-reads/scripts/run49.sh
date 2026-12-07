@@ -15,7 +15,7 @@
 # Usage: run49.sh <label> <iterations> <warm> <side>...
 set -u
 T=/tmp/persia-wave8/t49; P=$T/bin/pcache; F=$T/idx/bench.persia; LABEL=$1; N=$2; WARM=$3; shift 3; SIDES="$*"
-CSV=/home/tomasito/dev/persia/docs/perf/data/2026-12-06-first-pass-reads/profiling-state.csv
+CSV=/tmp/persia-wave8/t49/state-phase2.csv  # phase 2: copied to the data directory as profiling-state-phase2.csv (phase 1 wrote profiling-state.csv)
 fail() { echo "STOP: $*"; exit 1; }
 SIZE=84250720; SHA=b7f398a2d90e3c00b704f99a4850eeed51023d373aab2242718e54d7b6696f51
 OUT=$T/runs/$LABEL; META=$T/runs/$LABEL.meta.jsonl; [ -e $OUT ] && fail "$OUT exists"; mkdir -p $OUT

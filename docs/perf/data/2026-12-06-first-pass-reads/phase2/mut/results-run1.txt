@@ -1,0 +1,28 @@
+a1 killed (crates/persia-engine/src/segment/read/advise.rs:60): a_lookup_reports_the_first_segments_error_and_checks_no_fst_early hints_run_no_fst_check search::ahead::tests::no_hint_is_given_for_a_segment_whose_fst_is_not_checked segment::read::advise::tests::a_term_info_hint_waits_for_the_fst_check_and_names_what_the_lookup_reads 
+a2 killed (crates/persia-engine/src/segment/read/stream.rs:304): segment::read::advise::tests::a_term_info_hint_waits_for_the_fst_check_and_names_what_the_lookup_reads segment::read::advise::tests::norms_are_asked_for_whole_up_to_a_bound segment::read::advise::tests::the_ids_of_a_page_are_asked_for_in_two_steps segment::read::advise::tests::the_lists_asked_for_follow_the_matcher 
+a3 killed (crates/persia-engine/src/segment/read/advise.rs:107): search::ahead::tests::the_walk_asks_for_what_each_clause_reads segment::read::advise::tests::skip_entries_are_asked_for_up_to_a_bound segment::read::advise::tests::the_lists_asked_for_follow_the_matcher 
+a4 killed (crates/persia-engine/src/segment/read/advise.rs:91): segment::read::advise::tests::skip_entries_are_asked_for_up_to_a_bound 
+a5 killed (crates/persia-engine/src/segment/read/advise.rs:130): segment::read::advise::tests::norms_are_asked_for_whole_up_to_a_bound 
+a6 killed (crates/persia-engine/src/segment/read/advise.rs:78): segment::read::advise::tests::a_foreign_info_asks_for_nothing 
+a7 killed (crates/persia-engine/src/stats.rs:395): a_lookup_reports_the_first_segments_error_and_checks_no_fst_early an_io_error_in_a_list_or_a_record_is_reported_by_its_read_alone search::ahead::tests::a_plan_made_after_a_miss_asks_for_its_records_before_its_first_read 
+a8 killed (crates/persia-engine/src/stats.rs:404): a_lookup_reports_the_first_segments_error_and_checks_no_fst_early search::ahead::tests::a_lookup_that_misses_asks_for_the_later_segments_records search::ahead::tests::a_plan_made_after_a_miss_asks_for_its_records_before_its_first_read 
+a9 killed (crates/persia-engine/src/search/plan.rs:255): a_cancelled_search_asks_for_no_lists a_cold_search_asks_ahead_and_a_warm_one_does_not_and_the_hits_are_the_same only_a_page_of_ids_asks_for_its_ids search::ahead::tests::a_plan_made_after_a_miss_asks_for_its_records_before_its_first_read 
+a10 killed (crates/persia-engine/src/search/plan.rs:268): a_plan_run_twice_asks_for_its_lists_once search::ahead::tests::a_plan_tells_once_whether_reads_were_missing 
+a11 killed (crates/persia-engine/src/search/ahead.rs:66): search::ahead::tests::the_walk_asks_for_what_each_clause_reads 
+a12 killed (crates/persia-engine/src/search/ahead.rs:90): search::ahead::tests::the_walk_asks_for_what_each_clause_reads 
+a13 killed (crates/persia-engine/src/db/search.rs:519): only_a_page_of_ids_asks_for_its_ids 
+a14 killed (crates/persia-engine/src/db/search.rs:461): a_cancelled_search_asks_for_no_lists a_cold_search_asks_ahead_and_a_warm_one_does_not_and_the_hits_are_the_same only_a_page_of_ids_asks_for_its_ids 
+a15 killed (crates/persia-engine/src/db/search.rs:702): only_a_page_of_ids_asks_for_its_ids 
+b1 killed (crates/persia-engine/src/segment/read.rs:252): a_search_right_after_an_evolution_asks_again_and_finds_the_same segment::read::advise::tests::a_reopen_asks_for_nothing 
+b2 killed (crates/persia-engine/src/segment/read/advise.rs:193): segment::read::advise::tests::an_open_asks_for_its_tables_raw_sections_and_record_blocks 
+b3 killed (crates/persia-engine/src/segment/read/advise.rs:209): segment::read::advise::tests::an_open_asks_for_its_tables_raw_sections_and_record_blocks 
+b4 killed (crates/persia-engine/src/db/recovery.rs:352): an_open_asks_for_every_segments_header_and_footer_first 
+b5 killed (crates/persia-engine/src/db/recovery.rs:323): an_open_asks_for_every_segments_header_and_footer_first 
+b6 killed (crates/persia-engine/src/db/recovery.rs:350): an_open_asks_for_every_segments_header_and_footer_first 
+b7 killed (crates/persia-engine/src/segment/read.rs:252): segment::read::advise::tests::an_open_whose_first_read_is_the_whole_segment_asks_for_nothing 
+g1 killed (crates/persia-engine/src/segment/read/cache.rs:445): a_cold_search_asks_ahead_and_a_warm_one_does_not_and_the_hits_are_the_same search::ahead::tests::a_plan_made_after_a_miss_asks_for_its_records_before_its_first_read search::ahead::tests::a_plan_tells_once_whether_reads_were_missing segment::read::cache::tests::a_miss_is_told_once_and_a_probe_counts_nothing 
+g2 killed (crates/persia-engine/src/stats.rs:513): a_lookup_reports_the_first_segments_error_and_checks_no_fst_early search::ahead::tests::a_plan_made_after_a_miss_asks_for_its_records_before_its_first_read 
+s1 killed (crates/persia-storage/src/sys.rs:136): sys::tests::a_hint_is_taken_for_any_range_and_changes_nothing 
+s2 killed (crates/persia-storage/src/container/ranges.rs:258): container::ranges::tests::advise_asks_for_the_payload_range_at_its_file_offset container::ranges::tests::a_hint_for_the_last_frame_of_the_file_stops_where_it_ends container::ranges::tests::a_hint_whose_end_overflows_is_cut_not_wrapped container::ranges::tests::hints_are_cut_to_the_frames_of_a_container_with_a_torn_tail 
+s3 killed (crates/persia-storage/src/container/ranges.rs:172): container::ranges::tests::advise_read_is_cut_to_the_frames container::ranges::tests::a_hint_for_the_last_frame_of_the_file_stops_where_it_ends container::ranges::tests::a_hint_whose_end_overflows_is_cut_not_wrapped container::ranges::tests::hints_are_cut_to_the_frames_of_a_container_with_a_torn_tail 
+s4 killed (crates/persia-storage/src/container/ranges.rs:171): container::ranges::tests::advise_read_is_cut_to_the_frames container::ranges::tests::a_hint_whose_end_overflows_is_cut_not_wrapped container::ranges::tests::hints_are_cut_to_the_frames_of_a_container_with_a_torn_tail 

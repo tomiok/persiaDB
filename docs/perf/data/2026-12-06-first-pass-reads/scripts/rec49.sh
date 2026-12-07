@@ -4,7 +4,7 @@
 # split. Derived from 15.2.43's rec43.sh. Usage: rec49.sh r1 rw
 set -u
 T=/tmp/persia-wave8/t49; O=$T/perf; P=$T/bin/pcache; F=$T/idx/bench.persia; R=$1; MODE=$2
-CSV=/home/tomasito/dev/persia/docs/perf/data/2026-12-06-first-pass-reads/profiling-state.csv
+CSV=/tmp/persia-wave8/t49/state-phase2.csv  # phase 2: copied to the data directory as profiling-state-phase2.csv (phase 1 wrote profiling-state.csv)
 fail() { echo "STOP: $*"; exit 1; }
 SHA=b7f398a2d90e3c00b704f99a4850eeed51023d373aab2242718e54d7b6696f51
 mkdir -p $O; D=$O/cold-$MODE-$R.data; [ -e $D ] && fail "$D exists"

@@ -108,9 +108,10 @@ The user's decision of 2026-12-06 (three questions, the recommended option each 
 Decision 4 left every block to the read that decodes it. Measured on the 200k comparison index
 (`docs/perf/2026-12-06-first-pass-reads.md`): the first query after a cold open took 34.6 ms read-write and 35.7 ms
 read-only against 22.4 and 22.8 warm, its 51 blocks read one after another; the comparison harness's cold `term` row
-read 1.05 / 6.98 ms (p50 / p99), 279 of its 310 ms inside a read. The kernel reads nothing ahead on these positioned
-reads. A cold term query is three stages, each serial: the term's `TermInfo` block in every segment, the first blocks
-of its lists, two `IdList` blocks per hit.
+read 1.05 / 6.98 ms (p50 / p99), 279 of its 310 ms inside a read. The kernel reads ahead on these positioned reads
+only where the neighbours of a read are already in the page cache (a fifth of that row's block reads; half of the
+`and` row's, the finding's §9.4). A cold term query is three stages, each serial: the term's `TermInfo` block in
+every segment, the first blocks of its lists, two `IdList` blocks per hit.
 
 **Decision** (the user's, 2026-12-06: options A and B of the finding's §6; not C, D or E).
 
@@ -164,15 +165,28 @@ of its lists, two `IdList` blocks per hit.
    heap per handle, a warm open twice as long); a miss reading its aligned 128 KiB group (the cold `term` p50 0.17 ms
    but its p99 8.7); coalescing multi-block reads (1 419 runs for 1 425 blocks).
 
-**Accepted costs** (the finding's prototype, §5; the leaf's write-up has the implementation's):
+**Accepted costs.** The numbers the decision was taken on are the finding's prototype (§5); beside each, what the
+implementation measured (the finding's §9, code `10aa49f0`, the same index and machine).
 - **Read-only, the hints replace the mapping's read-around, deliberately.** A cold pass over a mapped index was
-  living on the 128 KiB the kernel reads around every fault. With exact hints the read-only cold `term` row goes from
-  0.16 to 0.62 ms at p50 and the pass's total (`term`, `and`, `phrase`) from 259.5 to 304.4 ms (+17 %), while its
-  p99 goes from 7.4 to 2.9 ms and the first query from 36.1 to 24.7 ms. The user chose exact hints in both modes: one
-  read path, the same tails, and the query a user waits for after an open is the first one. This is a decision, not
-  a regression that went unseen.
+  living on the 128 KiB the kernel reads around every fault. With exact hints the prototype's read-only cold `term`
+  row went from 0.16 to 0.62 ms at p50 and the pass's total (`term`, `and`, `phrase`) from 259.5 to 304.4 ms (+17 %),
+  while its p99 went from 7.4 to 2.9 ms and the first query from 36.1 to 24.7 ms. The user chose exact hints in both
+  modes: one read path, the same tails, and the query a user waits for after an open is the first one. This is a
+  decision, not a regression that went unseen. **Measured**: `term` 0.158 / 7.418 → 0.690 / 2.762 ms, `and` 0.130 /
+  0.387 → 0.233 / 1.671, `phrase` 0.176 / 2.730 → 0.355 / 2.018, the three rows' total 257.8 → 331.3 ms (+29 %); the
+  first query 36.06 → 28.80 ms; the read-only cold open 45.05 → 24.15 ms.
+- **The same trade read-write, found while implementing**: the kernel reads ahead on a positioned read whose
+  neighbours are cached, and a hinted read never starts that. A dense cold row lived on it: the harness's cold `and`
+  row reads 0.28 / 1.32 ms against the base's 0.20 / 1.64 (p50 +44 %, p99 −21 %; `term` 0.60 / 2.32 against 0.92 /
+  6.01). The decision's table had this row at "0.20 → 0.33 in the prototype", put down to over-asking; the cause is
+  this one. A rule that leaves a block to the kernel when the block before it is cached gives the row back and
+  takes half of `term`'s gain: not adopted (ROADMAP 15.2.53).
 - **The first pass over a warm page cache** (the block cache empty, the file in memory): a hint for pages already
-  resident is a system call of about 2 µs per block's first read, +8 % on that pass's `term` row. Accepted and
-  measured in this leaf; no "reads are fast" gate and no `preadv2(RWF_NOWAIT)` for now.
-- **A warm open**: about 115 hints, +0.15 ms read-only and +0.21 ms read-write.
+  resident is a system call per block's first read, +8 % on that pass's `term` row in the prototype. Accepted and
+  measured in this leaf; no "reads are fast" gate and no `preadv2(RWF_NOWAIT)` for now. **Measured**: +7.4 %
+  read-write and +7.2 % read-only on `term`, +5 % on `and`, +4.5 % on `phrase`.
+- **A warm open**: about 115 hints, +0.15 ms read-only and +0.21 ms read-write in the prototype. **Measured**: +0.08
+  and +0.09 ms; +1.4 % on criterion's `read_only/reopen_13_segments` under aligned rebuilds (ROADMAP 15.2.55).
 - **The first query's `TermInfo` reads stay serial**: no FST is checked yet when it looks its term up (decision 1).
+  **Measured**: the first query reads 27.4 ms read-write (the prototype, which checked every FST before the first
+  read, read 28.0); 4.6 ms of it are still the disk.

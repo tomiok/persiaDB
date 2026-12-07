@@ -1,0 +1,13 @@
+a7 killed (crates/persia-engine/src/stats.rs:410): a_lookup_reports_the_first_segments_error_and_checks_no_fst_early an_io_error_in_a_list_or_a_record_is_reported_by_its_read_alone search::ahead::tests::a_plan_made_after_a_search_that_missed_asks_before_its_first_read 
+a8 killed (crates/persia-engine/src/stats.rs:420): a_lookup_reports_the_first_segments_error_and_checks_no_fst_early an_io_error_in_a_list_or_a_record_is_reported_by_its_read_alone search::ahead::tests::a_lookup_that_misses_asks_for_the_later_segments_records search::ahead::tests::a_plan_made_after_a_search_that_missed_asks_before_its_first_read 
+a9 killed (crates/persia-engine/src/search/plan.rs:261): a_cancelled_search_asks_for_no_lists a_cold_search_asks_ahead_and_a_warm_one_does_not_and_the_hits_are_the_same only_a_page_of_ids_asks_for_its_ids search::ahead::tests::a_plan_made_after_a_search_that_missed_asks_before_its_first_read 
+a10 killed (crates/persia-engine/src/search/plan.rs:278): search::ahead::tests::a_plan_tells_once_whether_reads_were_missing 
+a16 killed (crates/persia-engine/src/search/ahead.rs:96): search::ahead::tests::the_walk_follows_optional_nested_and_scaled_clauses 
+a17 killed (crates/persia-engine/src/search/ahead.rs:32): search::ahead::tests::the_walk_asks_for_what_each_clause_reads search::ahead::tests::the_walk_follows_optional_nested_and_scaled_clauses 
+a18 killed (crates/persia-engine/src/segment/read/advise.rs:178): a_record_end_that_names_no_valid_id_fails_as_id_of_and_is_asked_for_nothing 
+g1 killed (crates/persia-engine/src/segment/read/cache.rs:494): a_cancelled_search_asks_for_no_lists a_cold_search_asks_ahead_and_a_warm_one_does_not_and_the_hits_are_the_same only_a_page_of_ids_asks_for_its_ids search::ahead::tests::a_lookup_that_misses_asks_for_the_later_segments_records 
+g2 killed (crates/persia-engine/src/stats.rs:531): a_lookup_reports_the_first_segments_error_and_checks_no_fst_early search::ahead::tests::a_plan_made_after_a_search_that_missed_asks_before_its_first_read 
+g3 killed (crates/persia-engine/src/db/search.rs:504): two_databases_under_one_cache_ask_within_their_own_files 
+g4 killed (crates/persia-engine/src/db/search.rs:567): a_page_that_reads_from_the_file_arms_the_next_plan 
+g5 killed (crates/persia-engine/src/stats.rs:528): a_cold_search_asks_ahead_and_a_warm_one_does_not_and_the_hits_are_the_same search::ahead::tests::a_plan_made_after_a_search_that_missed_asks_before_its_first_read search::ahead::tests::a_plan_tells_once_whether_reads_were_missing search::ahead::tests::the_statistics_tell_of_a_miss_once 
+g6 survived (crates/persia-engine/src/db/search.rs:480): 

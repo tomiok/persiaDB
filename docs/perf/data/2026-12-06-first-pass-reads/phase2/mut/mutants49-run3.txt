@@ -1,0 +1,1 @@
+g6§crates/persia-engine/src/db/search.rs§            searched.map(|searched| (searched, thread_misses() != misses))§            searched.map(|searched| (searched, false))§-p persia-engine --features test-hooks --lib -- search::ahead segment::read::cache;;-p persia-engine --features test-hooks --test read_ahead --test read_ahead_equivalence --test read_ahead_errors

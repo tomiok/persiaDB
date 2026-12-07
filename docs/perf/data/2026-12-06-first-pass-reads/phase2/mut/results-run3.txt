@@ -1,0 +1,1 @@
+g6 killed (crates/persia-engine/src/db/search.rs:480): a_view_that_reads_from_the_file_asks_for_the_pages_ids 

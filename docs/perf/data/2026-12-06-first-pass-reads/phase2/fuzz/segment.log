@@ -1,0 +1,24 @@
+mkdir -p fuzz/corpus-local/segment fuzz/corpus/segment
+cd fuzz && cargo +nightly-2026-10-08 fuzz run segment corpus-local/segment corpus/segment -- -max_total_time=180
+   Compiling persia-storage v0.0.0 (/home/tomasito/dev/persia/crates/persia-storage)
+   Compiling persia-engine v0.0.0 (/home/tomasito/dev/persia/crates/persia-engine)
+   Compiling persia-blob v0.0.0 (/home/tomasito/dev/persia/crates/persia-blob)
+   Compiling persia v0.0.0 (/home/tomasito/dev/persia/crates/persia)
+   Compiling persia-fuzz v0.0.0 (/home/tomasito/dev/persia/fuzz)
+    Finished `release` profile [optimized + debuginfo] target(s) in 1m 18s
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.06s
+     Running `target/x86_64-unknown-linux-gnu/release/segment -artifact_prefix=/home/tomasito/dev/persia/fuzz/artifacts/segment/ -max_total_time=180 corpus-local/segment corpus/segment`
+INFO: Running with entropic power schedule (0xFF, 100).
+INFO: Seed: 1670799066
+INFO: Loaded 1 modules   (112984 inline 8-bit counters): 112984 [0x60e2e0977f20, 0x60e2e0993878), 
+INFO: Loaded 1 PC tables (112984 PCs): 112984 [0x60e2e0993878,0x60e2e0b4cdf8), 
+INFO:     4050 files found in corpus-local/segment
+INFO:        0 files found in corpus/segment
+INFO: -max_len is not provided; libFuzzer will not generate inputs larger than 4096 bytes
+INFO: seed corpus: files: 4050 min: 1b max: 136b total: 126821b rss: 41Mb
+#4053	INITED cov: 16190 ft: 53663 corp: 2108/66Kb exec/s: 24 rss: 516Mb
+#4589	DONE   cov: 16192 ft: 53769 corp: 2127/67Kb lim: 143 exec/s: 25 rss: 529Mb
+###### Recommended dictionary. ######
+"\001\000\000\000\000\000\000\001" # Uses: 55
+###### End of recommended dictionary. ######
+Done 4589 runs in 181 second(s)
