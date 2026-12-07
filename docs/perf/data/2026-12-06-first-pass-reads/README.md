@@ -63,7 +63,7 @@ read log of the base's read-write cold pass, by row and section, the block reads
 under 30 µs, that is from the page cache; the finding's §9.4). The finding's §9 reads these files; the comparison
 runs are written up in `docs/benchmarks/compare-2026-12-07-200k-after-15.2.49.md`.
 
-- `phase2/profiling-state-phase2.csv`: as `profiling-state.csv`, 118 reads from 2026-12-06 22:36 to 2026-12-07 10:47,
+- `phase2/profiling-state-phase2.csv`: as `profiling-state.csv`, 202 reads from 2026-12-06 22:36 to 2026-12-07 16:24,
   before and after every run, bench, A/B side and comparison run: governor `performance`, `perf_event_paranoid` 1,
   `kptr_restrict` 1 in every one. `run49.sh` and `rec49.sh` write it since phase 2 (their `CSV=` line; phase 1 wrote
   `profiling-state.csv`).
@@ -130,7 +130,7 @@ runs are written up in `docs/benchmarks/compare-2026-12-07-200k-after-15.2.49.md
   base, µs).
 - `phase2/compare/`: `compare49.out` (the four runs' output with their times), `compare-run-{1,2}.id` and
   `compare-base-run-{1,2}.id` (the run ids), `report-run{1,2}.md` and `report-base-run{1,2}.md` (`compare report`
-  of each), `results.sha256` (the results files, which stay git-ignored in the `perf-batch1` worktree),
+  of each), `results.sha256` (the results files, which stay not committed: they stay in the `perf-batch1` worktree),
   `binaries-compare.sha256` and `binaries-compare-base.sha256`.
 - `phase2/compare-167e074/`: the comparison runs at the reverted change (`scripts/compare49b.sh`, then
   `compare49c.sh` after the machine's suspend; `compare49b.out`, `compare49c.out`): `report-run1.md` and
@@ -146,3 +146,47 @@ runs are written up in `docs/benchmarks/compare-2026-12-07-200k-after-15.2.49.md
 - `phase2/review/verdicts.tsv`: the review's 21 findings after their verification (severity, confirmed or not, the
   finding in one line; the four `major` lines are three findings, two reviewers found the gate's). Fixed in
   `f8a60c81`, or a ROADMAP leaf (15.2.54, 0.6.14), or named as not covered by a test in the finding's §9.5.
+
+## After #169: the count out of the block cache (ROADMAP 15.2.56, 2026-12-07)
+
+The finding's §9.8. Commit `00785fa5` (and its test `9421cfd2`), measured against the base `196c6b1` on a machine
+in use; the files are beside phase 2's.
+
+- `scripts/chain57.sh` (the mutation check, then `remeasure57.sh`, then `compare57.sh`; `phase2/runs/chain57.out`
+  has each step's start), `scripts/remeasure57.sh` (the driver rebuilt as built and aligned,
+  `phase2/build/binaries-head3.sha256`; the runs below; criterion), `scripts/compare57.sh` (two head and two base
+  comparison runs, alternating), `scripts/compare57n.sh` (the same-session A/B with `--allow-noisy`, persia only:
+  not eligible), `scripts/harness-tonight.sh` (the eligible runs, two per side, each started when the desktop
+  session is idle and held under a sleep inhibitor; not run yet when this was written).
+- `phase2/runs/`: `t57p-table.json`, `t57p.meta.jsonl` (`t49p`'s protocol), `t57q-pass.tsv`, `t57q.meta.jsonl`
+  (`t49q`'s), `t57r-warm.tsv`, `t57r.meta.jsonl` (`t49r`'s), `t57s.tsv` and `t57t.tsv` (the `sorted` rounds as built
+  and aligned, as `t49u` and `t49t`); their times are in `times-phase2.txt`.
+- `phase2/bench/before-after-after57.txt`, `binaries-after57.sha256`: criterion, one before/after.
+- `phase2/compare-00785fa/`: `report-run1.md` and `report-run2.md` (the two eligible head runs, `compare-run-1.id`
+  and `compare-run-2.id`), `base-runs-stopped.txt` (why the base run after each of them left no result),
+  `report-noisy-{base,head}-{1,2}.md` and `compare57n.out` (the A/B that is not eligible), `results.sha256` (the
+  result files, not committed: they stay in the `perf-batch1` worktree), the binaries' SHA-256.
+- `phase2/mut/`: `mutants49-run5.txt` and `results-run5.txt` (five mutants of the moved count at `00785fa5`: three
+  killed, `h4` survived, `h5` did not apply, its line was written wrong), `mutants49-run6.txt` and
+  `results-run6.txt` (the five again at `9421cfd2`, `h5`'s line corrected: all killed).
+
+## The clean set at `6eafc17` and the adapter's profile (2026-12-07, 15:23 to 16:25)
+
+The finding's §9.9. One idle session under one sleep inhibitor; three sides: `old` (`196c6b1`, before #169), `main`
+(`19ed142`), `head` (`6eafc17`).
+
+- `scripts/build-final57.sh` (every binary of the three sides, built first; `phase2/final-6eafc17/SHA256SUMS`,
+  `build-final57.out`), `scripts/final57.sh` (the session: the harness, the driver, criterion;
+  `phase2/final-6eafc17/final57.out` has each run's start, end, exit status and discarded sets),
+  `scripts/prof57.sh` (the adapter's profile).
+- `phase2/final-6eafc17/`: `report-{old,main,head}-{1,2}.md` (`compare report` of the six runs, all eligible),
+  `results.sha256` (their result files, not committed: they stay in the `perf-batch1` worktree), `reopen-table.txt` (criterion's
+  `read_only/reopen_13_segments` medians: as built old, main, head twice; aligned old, head, head, old).
+- `phase2/runs/`: `t58p-table.json`, `t58p.meta.jsonl` (`t49p`'s protocol, old against head), `t58q-pass.tsv`,
+  `t58q.meta.jsonl` (`t49q`'s), `t58s.tsv` and `t58t.tsv` (the `sorted` rounds as built and aligned).
+- `phase2/final-6eafc17/prof/`: `perfstat.tsv` (side, round, user-space instructions, cycles, branch misses, the
+  `sorted` p50 the adapter printed under `perf stat` and under `perf record`, in ms: context), `symbols.tsv` (cycles
+  by symbol, mean of three records per side: head minus old, main minus old, old, main, head, in 10⁶ cycles, the
+  symbols' generic arguments cut), `prof57.out`. The records themselves are not committed.
+- The idle-triggered service of `scripts/harness-tonight.sh` was stopped before its first run finished, when the
+  machine was handed over for this session; its partial result is not used.

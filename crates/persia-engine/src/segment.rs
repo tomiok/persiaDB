@@ -34,7 +34,7 @@ pub(crate) use read::ListsAhead;
 #[cfg(test)]
 pub(crate) use read::ahead_testing;
 pub(crate) use read::prefix_successor;
-pub(crate) use read::thread_misses;
+pub(crate) use read::thread_source_reads;
 mod write;
 
 pub use builder::{MAX_DOCS, MAX_TERM_LEN, POSITION_GAP, SegmentBuilder};

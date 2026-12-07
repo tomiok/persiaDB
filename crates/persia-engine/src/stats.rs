@@ -36,7 +36,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use crate::memtable::MemtableView;
 use crate::schema::{CollectionSchema, FieldId, FieldType};
-use crate::segment::{FieldStats, ReadError, Segment, TermInfo, thread_misses};
+use crate::segment::{FieldStats, ReadError, Segment, TermInfo, thread_source_reads};
 use crate::view::SearchView;
 
 /// Approximate bytes of memory the `df` cache of a [`SegmentStatistics`] holds at most; past it, `df` is summed on
@@ -415,9 +415,9 @@ impl SegmentStatistics {
         }
         for (i, segment) in self.segments.iter().enumerate() {
             // This thread's misses: the lookup's own read, whatever other threads read meanwhile.
-            let misses = thread_misses();
+            let misses = thread_source_reads();
             let info = segment.terms(field)?.get(term)?;
-            if !ahead && thread_misses() != misses {
+            if !ahead && thread_source_reads() != misses {
                 ahead = true;
                 for later in self.segments.iter().skip(i.saturating_add(1)) {
                     later.advise_term_info(field, term);

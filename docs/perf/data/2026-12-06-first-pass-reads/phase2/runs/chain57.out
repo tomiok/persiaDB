@@ -1,0 +1,87 @@
+== mutation 2026-12-07T11:53:48-03:00
+h1 killed (crates/persia-engine/src/segment/read/source.rs:146): a_cancelled_search_asks_for_no_lists a_cold_search_asks_ahead_and_a_warm_one_does_not_and_the_hits_are_the_same a_view_that_reads_from_the_file_asks_for_the_pages_ids only_a_page_of_ids_asks_for_its_ids 
+h2 killed (crates/persia-engine/src/segment/read/source.rs:145): a_cache_that_keeps_nothing_asks_for_nothing segment::read::advise::tests::a_thread_counts_its_own_reads_of_blocks_a_keeping_cache_missed 
+h3 killed (crates/persia-engine/src/segment/read/stream.rs:361): a_cache_that_keeps_nothing_asks_for_nothing segment::read::advise::tests::a_thread_counts_its_own_reads_of_blocks_a_keeping_cache_missed 
+h4 survived (crates/persia-engine/src/segment/read/stream.rs:266): 
+h5: the original line occurs 0 times in crates/persia-engine/src/segment/read/stream.rs
+MUT DONE; stray regressions: 0
+== build 2026-12-07T11:54:54-03:00
+4d9b3ed07a060b2096c7b5fc2d4e3fd4cbc9807d2a2510fc933908d3e6706dd9  first_pass-base
+54a1be29468b565bd69f8007fe4e1251f0c8addbd530975852c12f824279bb3a  first_pass-head
+BUILD OK
+4d9b3ed07a060b2096c7b5fc2d4e3fd4cbc9807d2a2510fc933908d3e6706dd9  first_pass-base
+54a1be29468b565bd69f8007fe4e1251f0c8addbd530975852c12f824279bb3a  first_pass-head
+a2b484d271d769faaf9908388d69805c236ed8e0acd45ab0171da292e29cc775  first_pass-abase
+2340f4b6ab4a385f85cfa36a4fa13505f23c58fa1246e3144ffb5e413c4d4fb8  first_pass-ahead3
+== t57p 2026-12-07T11:55:59-03:00
+RUN OK /tmp/persia-wave8/t49/runs/t57p
+== t57q 2026-12-07T11:58:47-03:00
+RUN OK /tmp/persia-wave8/t49/runs/t57q
+== t57r 2026-12-07T11:59:50-03:00
+RUN OK /tmp/persia-wave8/t49/runs/t57r
+== t57s 2026-12-07T12:04:47-03:00
+2026-12-07T12:05:47-03:00,performance,1,1,before t57s load1=0.94
+2026-12-07T12:07:15-03:00,performance,1,1,after t57s load1=2.28
+SORTED OK /tmp/persia-wave8/t49/runs/t57s.tsv
+== t57t 2026-12-07T12:07:15-03:00
+2026-12-07T12:08:51-03:00,performance,1,1,before t57t load1=0.93
+2026-12-07T12:10:19-03:00,performance,1,1,after t57t load1=2.24
+SORTED OK /tmp/persia-wave8/t49/runs/t57t.tsv
+== bench 2026-12-07T12:10:19-03:00
+9e20a18a348a3aa02af4acbf86b0f32af5e7b14d9a0edd12807ebfad15b1ed77  base-segment
+cef41a7f12e2257e9e90f93a21be1763458b17a6802e3d7f2652c3b2feb3781d  base-database
+cb7f7f05053b58a68c9bc17b59ca9041ae46a2fc7ac8b6e33c733a0079f48c21  base-read_only
+2ccf1c4f53e246650b121dd28b84392da7e055f43c759ec7d1e6dc669ad7102c  base-search
+357d00fadf4396530ad226d1cda92e6bc63ae900318a567ea21a0cdb9a9201b5  head-segment
+3a0ae5262dc8f603d07074b8d04fa841c9f3f14736273e4176edfaef8ccb838c  head-database
+bf9b2e8f0c4de25cfd84b1b5749789f96e5bbe37fca66ca90638d30b8d819915  head-read_only
+99b3eef07d2cbbc37fcef9583d9bfeb26ae16b8be67eb0c78a765c9155a344e7  head-search
+2026-12-07T12:11:42-03:00,performance,1,1,before bench after57 segment base load1=1.42
+2026-12-07T12:12:09-03:00,performance,1,1,after bench after57 segment base load1=1.28
+2026-12-07T12:12:09-03:00,performance,1,1,before bench after57 segment head load1=1.28
+2026-12-07T12:12:30-03:00,performance,1,1,after bench after57 segment head load1=1.20
+2026-12-07T12:12:30-03:00,performance,1,1,before bench after57 database base load1=1.20
+2026-12-07T12:12:41-03:00,performance,1,1,after bench after57 database base load1=1.23
+2026-12-07T12:12:41-03:00,performance,1,1,before bench after57 database head load1=1.23
+2026-12-07T12:12:53-03:00,performance,1,1,after bench after57 database head load1=1.19
+2026-12-07T12:12:53-03:00,performance,1,1,before bench after57 read_only base load1=1.19
+2026-12-07T12:13:40-03:00,performance,1,1,after bench after57 read_only base load1=1.21
+2026-12-07T12:13:40-03:00,performance,1,1,before bench after57 read_only head load1=1.21
+2026-12-07T12:14:27-03:00,performance,1,1,after bench after57 read_only head load1=1.22
+2026-12-07T12:14:27-03:00,performance,1,1,before bench after57 search base load1=1.22
+2026-12-07T12:16:03-03:00,performance,1,1,after bench after57 search base load1=3.72
+2026-12-07T12:16:03-03:00,performance,1,1,before bench after57 search head load1=3.72
+2026-12-07T12:17:35-03:00,performance,1,1,after bench after57 search head load1=3.78
+BENCH OK after57
+== done 2026-12-07T12:17:35-03:00
+== compare 2026-12-07T12:17:35-03:00
+compare start 2026-12-07T12:17:35-03:00 head 00785fa5eb040f05bbd14f03d09b042a65cb472e
+head builds done 2026-12-07T12:18:46-03:00
+base builds done 2026-12-07T12:18:47-03:00
+355751146944a8ccb8bcef2d9cb979614582ab3b879520618fa400447dc25912  /home/tomasito/dev/persia/target/release/persia
+b1b67cb0a940c5349c8a8ae0710cf673ccda478d9114d9eeb70dd1bbe0e207bf  /home/tomasito/dev/persia/benches/compare/target/release/compare
+254a23fba21438375c5038ad54619b3b48491ae5f1cd7c2c3a90dff9fa16d427  /home/tomasito/dev/persia/benches/compare/target/release/adapter-persia
+9a8aa82e2f8ade46eac425215df498fbc667144d838032fcaadc1e10cc6d7b7b  /home/tomasito/dev/persia/benches/compare/target/release/adapter-tantivy
+b17d55604364207404cc4d7d25924f6720bd77c8f9f0c4c98f02de2d743aea84  /tmp/persia-wave8/t49/target-base/release/persia
+c1fbc652ee7e15be1d559abaef2a5170963f5e53be6ecc646f05fcea25a6f0b7  /tmp/persia-wave8/t49/target-base/release/compare
+a4633fc8077b81d682298129b0379d66ef347936e8b4bb71ef51df8f7a8e6c54  /tmp/persia-wave8/t49/target-base/release/adapter-persia
+fc7b41fe7e5d31aa5a3178832d6b0f094da00bc605e5648b02e7e9edd50cafcc  /tmp/persia-wave8/t49/target-base/release/adapter-tantivy
+2026-12-07T12:18:47-03:00,performance,1,1,before compare run 1 at head load1=2.41
+compare run 1 exit 0 2026-12-07T12:37:46-03:00
+2026-12-07T12:37:46-03:00,performance,1,1,after compare run 1 at head load1=1.88
+2026-12-07T1519-200k-00785fa5eb04.json
+2026-12-07T12:37:46-03:00,performance,1,1,before compare base run 1 load1=1.88
+compare base run 1 exit 1 2026-12-07T12:53:53-03:00
+2026-12-07T12:53:53-03:00,performance,1,1,after compare base run 1 load1=1.91
+ls: cannot access '/home/tomasito/dev/persia-wt/perf-batch1/benches/compare/results-15.2.56-base-run1/*.json': No such file or directory
+2026-12-07T12:53:53-03:00,performance,1,1,before compare run 2 at head load1=1.91
+compare run 2 exit 0 2026-12-07T13:19:00-03:00
+2026-12-07T13:19:00-03:00,performance,1,1,after compare run 2 at head load1=1.73
+2026-12-07T1556-200k-00785fa5eb04.json
+2026-12-07T13:19:00-03:00,performance,1,1,before compare base run 2 load1=1.73
+compare base run 2 exit 1 2026-12-07T13:26:52-03:00
+2026-12-07T13:26:52-03:00,performance,1,1,after compare base run 2 load1=1.38
+ls: cannot access '/home/tomasito/dev/persia-wt/perf-batch1/benches/compare/results-15.2.56-base-run2/*.json': No such file or directory
+compare done 2026-12-07T13:26:52-03:00
+== chain done 2026-12-07T13:26:52-03:00
+exit 0

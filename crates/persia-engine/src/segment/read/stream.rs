@@ -263,6 +263,17 @@ impl<'s> Stream<'s> {
     /// Block `index`, decoded into `out` (cleared first), bypassing the cache. A ranged stream reads the block's bytes
     /// from its source first (ADR-0073).
     pub(super) fn read_block(&self, index: u32, out: &mut Vec<u8>) -> Result<(), ReadError> {
+        self.read_block_from(index, out, false)
+    }
+
+    /// [`Stream::read_block`]; `counted` when the read stands for a block a keeping cache did not hold
+    /// ([`Source::read`](super::source::Source::read)).
+    fn read_block_from(
+        &self,
+        index: u32,
+        out: &mut Vec<u8>,
+        counted: bool,
+    ) -> Result<(), ReadError> {
         out.clear();
         match self.blocks {
             Blocks::Mem(r) => r.read_block(index, out).map_err(|e| self.error(e)),
@@ -273,8 +284,10 @@ impl<'s> Stream<'s> {
                 ..
             } => {
                 let range = table.block_range(index).map_err(|e| self.error(e))?;
-                let bytes = source
-                    .read(start.saturating_add(range.start)..start.saturating_add(range.end))?;
+                let bytes = source.read(
+                    start.saturating_add(range.start)..start.saturating_add(range.end),
+                    counted,
+                )?;
                 table
                     .decode_block(index, &bytes, out)
                     .map_err(|e| self.error(e))
@@ -344,7 +357,9 @@ impl<'s> Stream<'s> {
     pub(super) fn block(&self, index: u32) -> Result<Arc<Vec<u8>>, ReadError> {
         let decode = || {
             let mut buf = Vec::new();
-            self.read_block(index, &mut buf)?;
+            // Read on a miss only: whether the cache that missed keeps blocks, so that the miss tells of the source.
+            let counted = self.cache.is_some_and(|(cache, _)| cache.capacity() != 0);
+            self.read_block_from(index, &mut buf, counted)?;
             Ok(buf)
         };
         match self.cache {

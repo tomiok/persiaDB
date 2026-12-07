@@ -860,4 +860,134 @@ mod tests {
         assert_eq!(whole.id_of(2).unwrap(), "d0002");
         assert_eq!(rec.take(), []);
     }
+
+    /// ROADMAP 15.2.56: a thread counts the blocks it reads from a ranged segment's source because a cache that
+    /// keeps blocks did not hold them, and nothing else: not a block the cache holds, not another thread's read, not
+    /// a read behind a cache of capacity 0, not a segment held in memory, not what verification reads.
+    #[test]
+    fn a_thread_counts_its_own_reads_of_blocks_a_keeping_cache_missed() {
+        use std::sync::Arc;
+
+        use super::super::source::thread_source_reads;
+        use crate::segment::BlockCache;
+        let since = |start: u64| thread_source_reads().wrapping_sub(start);
+        let schema = schema();
+        let (seg, rec) = segment(&schema, 1, "d", 600, "");
+        let start = thread_source_reads();
+        assert_eq!(seg.id_of(5).unwrap(), "d0005");
+        let (reads, _) = split(&rec.take());
+        let read = u64::try_from(reads.len()).unwrap();
+        assert!(read > 0, "the id's blocks were not cached");
+        assert_eq!(since(start), read, "one per block read from the source");
+        assert_eq!(seg.id_of(5).unwrap(), "d0005");
+        assert_eq!(rec.take(), [], "cached");
+        assert_eq!(since(start), read, "a block the cache holds reads nothing");
+
+        // Another thread's reads are its own (a merge, a document read, another search).
+        let other = Arc::clone(&seg);
+        let theirs = std::thread::spawn(move || {
+            let start = thread_source_reads();
+            assert_eq!(other.id_of(590).unwrap(), "d0590");
+            thread_source_reads().wrapping_sub(start)
+        })
+        .join()
+        .unwrap();
+        assert!(theirs > 0);
+        assert!(!rec.take().is_empty());
+        assert_eq!(since(start), read);
+
+        // A read that goes past the cache (a caller decoding a block for itself) tells nothing of the cache.
+        let ids = seg
+            .stream(SectionKind::IdList, SEGMENT_FIELD)
+            .unwrap()
+            .unwrap();
+        let (mut block, at) = (Vec::new(), thread_source_reads());
+        ids.read_block(0, &mut block).unwrap();
+        assert!(!split(&rec.take()).0.is_empty(), "read from the source");
+        assert_eq!(since(at), 0);
+
+        // A cache that keeps nothing reads its source at every block, which tells nothing: not counted.
+        let ranges: Arc<dyn SegmentRanges> = rec.clone();
+        let none = Segment::open_ranged(ranges, &schema, Arc::new(BlockCache::new(0))).unwrap();
+        rec.take();
+        let at = thread_source_reads();
+        assert_eq!(none.id_of(5).unwrap(), "d0005");
+        assert!(!split(&rec.take()).0.is_empty(), "read from the source");
+        assert_eq!(since(at), 0);
+
+        // Nor is a segment held in memory, nor what verification reads past the cache.
+        let whole = Segment::open(rec.read_whole().unwrap(), &schema).unwrap();
+        assert_eq!(whole.id_of(5).unwrap(), "d0005");
+        seg.verify().unwrap();
+        assert_eq!(since(at), 0);
+        assert_eq!(since(start), read);
+    }
+
+    /// ROADMAP 15.2.56: a read of the source that fails fetched no block, so it is not counted; the read that tries
+    /// again is, once it has its bytes.
+    #[test]
+    fn a_read_that_fails_is_not_counted() {
+        use core::ops::Range;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        use persia_format::ByteSource;
+
+        use super::super::source::thread_source_reads;
+        use crate::segment::ReadError;
+
+        /// A source whose reads fail while `failing` is set.
+        #[derive(Debug)]
+        struct Failing {
+            inner: Arc<Recording>,
+            failing: AtomicBool,
+        }
+        impl SegmentRanges for Failing {
+            fn len(&self) -> u64 {
+                self.inner.len()
+            }
+            fn base_offset(&self) -> u64 {
+                self.inner.base_offset()
+            }
+            fn read(&self, range: Range<u64>) -> Result<ByteSource, ReadError> {
+                if self.failing.load(Ordering::Relaxed) {
+                    return Err(ReadError::Io {
+                        offset: range.start,
+                        len: range.end.saturating_sub(range.start),
+                        kind: std::io::ErrorKind::Other,
+                        message: "injected".into(),
+                    });
+                }
+                self.inner.read(range)
+            }
+            fn read_whole(&self) -> Result<ByteSource, ReadError> {
+                self.inner.read_whole()
+            }
+        }
+
+        let schema = schema();
+        let (_, rec) = segment(&schema, 1, "d", 600, "");
+        let source = Arc::new(Failing {
+            inner: rec,
+            failing: AtomicBool::new(false),
+        });
+        let ranges: Arc<dyn SegmentRanges> = source.clone();
+        let seg = Segment::open_ranged(
+            ranges,
+            &schema,
+            Arc::new(crate::segment::BlockCache::new(64 << 20)),
+        )
+        .unwrap();
+        let start = thread_source_reads();
+        source.failing.store(true, Ordering::Relaxed);
+        assert!(matches!(seg.id_of(5), Err(ReadError::Io { .. })));
+        assert_eq!(
+            thread_source_reads(),
+            start,
+            "a failed read fetched nothing"
+        );
+        source.failing.store(false, Ordering::Relaxed);
+        assert_eq!(seg.id_of(5).unwrap(), "d0005");
+        assert!(thread_source_reads() != start, "the retry read its blocks");
+    }
 }

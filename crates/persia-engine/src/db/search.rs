@@ -17,7 +17,7 @@ use crate::search::{
     MAX_WINDOW, Projection, Pruning, RequestError, SearchPlan, Selections, Sort, SortKey,
     SortValue, Steps, Ties, Watch, collect_where, top_sorted,
 };
-use crate::segment::{Segment, thread_misses};
+use crate::segment::{Segment, thread_source_reads};
 use crate::view::{SearchView, SegmentView};
 
 /// The hits a page returns unless asked otherwise (SPEC §7.4).
@@ -469,7 +469,7 @@ impl CollectionViews<'_> {
         let found = exec.run(&run, plan.estimated_work(), |index| {
             let mut watch = thresholds.watch(exec, index);
             // This view's own misses: a view runs on one thread, and other threads' misses are not counted there.
-            let misses = thread_misses();
+            let misses = thread_source_reads();
             let searched = match segments.get(index) {
                 Some(view) => search.view(view, index, &mut watch, |docid| Located::Segment {
                     index,
@@ -477,7 +477,7 @@ impl CollectionViews<'_> {
                 }),
                 None => search.view(self.memtable(), usize::MAX, &mut watch, Located::Memtable),
             };
-            searched.map(|searched| (searched, thread_misses() != misses))
+            searched.map(|searched| (searched, thread_source_reads() != misses))
         });
         // In view order: every hit of a view is placed after the earlier views' on a full tie.
         let mut ranked = Vec::new();
@@ -530,7 +530,7 @@ impl CollectionViews<'_> {
         let origin = self.cursor_origin();
         let mut hits = Vec::with_capacity(page.len());
         // The page's own misses: its documents are read on this thread.
-        let misses = thread_misses();
+        let misses = thread_source_reads();
         if read_ahead && matches!(projection, Projection::None) {
             advise_ids(segments, &page);
         }
@@ -564,7 +564,7 @@ impl CollectionViews<'_> {
                 request: None,
             });
         }
-        if thread_misses() != misses {
+        if thread_source_reads() != misses {
             // The next plan of this snapshot asks before its first read.
             self.collection().statistics().note_missed();
         }

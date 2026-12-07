@@ -131,6 +131,24 @@ impl Ranged {
     fn ranges(&self) -> Arc<dyn SegmentRanges> {
         Arc::clone(&self.ranges.read().unwrap_or_else(PoisonError::into_inner))
     }
+
+    /// The bytes `range`, read for a block ([`Source::read`]). `counted` says that the read's cache keeps what it
+    /// decodes, so that the read went to the source because the block was not there: the calling thread counts
+    /// it once it has the bytes ([`thread_source_reads`]). A read that fails fetched no block and counts nothing:
+    /// the read that tries again counts, if it succeeds.
+    ///
+    /// Never inlined: the count stays out of the block cache's lookup, whose callers the compiler lays out around
+    /// it. Counted in the lookup's miss path, the warm `sorted` row, which looks the cache up about 1 100 times
+    /// per query, read 2.4 to 2.8 % slower on the same instructions (ROADMAP 15.2.56,
+    /// `docs/perf/2026-12-06-first-pass-reads.md` §9.2, §9.7, §9.8).
+    #[inline(never)]
+    fn read_block(&self, range: Range<u64>, counted: bool) -> Result<ByteSource, ReadError> {
+        let bytes = self.ranges().read(range)?;
+        if counted {
+            THREAD_SOURCE_READS.with(|n| n.set(n.get().wrapping_add(1)));
+        }
+        Ok(bytes)
+    }
 }
 
 impl Source {
@@ -240,11 +258,14 @@ impl Source {
         Ok(bytes)
     }
 
-    /// The bytes `range`, read for a block and not kept here (the block cache keeps what it decodes).
-    pub(super) fn read(&self, range: Range<u64>) -> Result<ByteSource, ReadError> {
+    /// The bytes `range`, read for a block and not kept here (the block cache keeps what it decodes). `counted`:
+    /// whether a cache that keeps blocks stands before this read, so that it tells of a block that was not cached
+    /// ([`thread_source_reads`]); a read that bypasses the cache, or goes through a cache of capacity 0, tells
+    /// nothing.
+    pub(super) fn read(&self, range: Range<u64>, counted: bool) -> Result<ByteSource, ReadError> {
         match self {
             Self::Whole(bytes) => slice(bytes, range),
-            Self::Ranged(r) => r.ranges().read(range),
+            Self::Ranged(r) => r.read_block(range, counted),
         }
     }
 
@@ -263,6 +284,23 @@ impl Source {
             Self::Ranged(r) => r.ranges().read_whole(),
         }
     }
+}
+
+thread_local! {
+    /// How many blocks this thread read from a segment's source behind a cache that keeps them
+    /// ([`thread_source_reads`]).
+    static THREAD_SOURCE_READS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many blocks the calling thread has read from the source of a segment read by ranges because its block
+/// cache did not hold them, counting only caches that keep what they decode (ROADMAP 15.2.49, 15.2.56, ADR-0073
+/// amended). A search compares two readings on one thread to tell whether a read of its own went to its source,
+/// which is when it asks for its next blocks ahead: the reads of a merge, of a document read or of another search,
+/// on other threads or outside the two readings, are not its own and do not count. A cache of capacity 0 reads
+/// its source at every block by construction, which says nothing about the source: those reads are not counted,
+/// so its searches ask for nothing. A segment held whole reads no source.
+pub(crate) fn thread_source_reads() -> u64 {
+    THREAD_SOURCE_READS.with(std::cell::Cell::get)
 }
 
 fn slice(bytes: &ByteSource, range: Range<u64>) -> Result<ByteSource, ReadError> {
