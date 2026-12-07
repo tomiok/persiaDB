@@ -218,3 +218,11 @@ implementation measured (the finding's §9, code `10aa49f0`, the same index and 
   eligible head runs whose base runs stopped, disturbed, and at 0.184 and 0.180 against 0.174 and 0.172 in a
   same-session A/B that is not eligible. **The harness verdict is open**, and ROADMAP 15.2.49 and 15.2.56 with
   it, until eligible runs on an idle machine show no warm slowdown.
+  **The eligible runs** (the finding's §9.9: one idle session, the code before #169, main and this change at
+  `6eafc17`, two runs each, all six eligible): warm `sorted` p50 0.169 and 0.168 ms before #169, 0.175 and 0.176
+  at main, 0.176 and 0.180 with the count out of the lookup. Level with main, still 4 to 7 % slower than before
+  #169: the leaves stay open. The adapter's profile: the same instructions (0.2 % fewer), 5 % more cycles; the
+  lookup is still compiled as a function of its own there, though its source is the old one, and `top_sorted`
+  and `Postings::advance` cost 21 and 45 % more. What decides is the compiler's inlining of the lookup into its
+  callers, not the count's place. A source read also counts only once it has its bytes (a failed read fetched
+  no block).

@@ -63,7 +63,7 @@ read log of the base's read-write cold pass, by row and section, the block reads
 under 30 µs, that is from the page cache; the finding's §9.4). The finding's §9 reads these files; the comparison
 runs are written up in `docs/benchmarks/compare-2026-12-07-200k-after-15.2.49.md`.
 
-- `phase2/profiling-state-phase2.csv`: as `profiling-state.csv`, 160 reads from 2026-12-06 22:36 to 2026-12-07 14:03,
+- `phase2/profiling-state-phase2.csv`: as `profiling-state.csv`, 202 reads from 2026-12-06 22:36 to 2026-12-07 16:24,
   before and after every run, bench, A/B side and comparison run: governor `performance`, `perf_event_paranoid` 1,
   `kptr_restrict` 1 in every one. `run49.sh` and `rec49.sh` write it since phase 2 (their `CSV=` line; phase 1 wrote
   `profiling-state.csv`).
@@ -169,3 +169,24 @@ in use; the files are beside phase 2's.
 - `phase2/mut/`: `mutants49-run5.txt` and `results-run5.txt` (five mutants of the moved count at `00785fa5`: three
   killed, `h4` survived, `h5` did not apply, its line was written wrong), `mutants49-run6.txt` and
   `results-run6.txt` (the five again at `9421cfd2`, `h5`'s line corrected: all killed).
+
+## The clean set at `6eafc17` and the adapter's profile (2026-12-07, 15:23 to 16:25)
+
+The finding's §9.9. One idle session under one sleep inhibitor; three sides: `old` (`196c6b1`, before #169), `main`
+(`19ed142`), `head` (`6eafc17`).
+
+- `scripts/build-final57.sh` (every binary of the three sides, built first; `phase2/final-6eafc17/SHA256SUMS`,
+  `build-final57.out`), `scripts/final57.sh` (the session: the harness, the driver, criterion;
+  `phase2/final-6eafc17/final57.out` has each run's start, end, exit status and discarded sets),
+  `scripts/prof57.sh` (the adapter's profile).
+- `phase2/final-6eafc17/`: `report-{old,main,head}-{1,2}.md` (`compare report` of the six runs, all eligible),
+  `results.sha256` (their result files, git-ignored in the `perf-batch1` worktree), `reopen-table.txt` (criterion's
+  `read_only/reopen_13_segments` medians: as built old, main, head twice; aligned old, head, head, old).
+- `phase2/runs/`: `t58p-table.json`, `t58p.meta.jsonl` (`t49p`'s protocol, old against head), `t58q-pass.tsv`,
+  `t58q.meta.jsonl` (`t49q`'s), `t58s.tsv` and `t58t.tsv` (the `sorted` rounds as built and aligned).
+- `phase2/final-6eafc17/prof/`: `perfstat.tsv` (side, round, user-space instructions, cycles, branch misses, the
+  `sorted` p50 the adapter printed under `perf stat` and under `perf record`, in ms: context), `symbols.tsv` (cycles
+  by symbol, mean of three records per side: head minus old, main minus old, old, main, head, in 10⁶ cycles, the
+  symbols' generic arguments cut), `prof57.out`. The records themselves are not committed.
+- The idle-triggered service of `scripts/harness-tonight.sh` was stopped before its first run finished, when the
+  machine was handed over for this session; its partial result is not used.

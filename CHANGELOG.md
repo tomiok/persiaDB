@@ -576,7 +576,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   comparison harness, on the same instructions: the block cache's lookup is inlined differently, and a change
   for it was measured and reverted (ROADMAP 15.2.56). The count that changed it has since left the lookup: a
   block read from a segment's source counts instead, outside the block cache. The driver's warm sorted row is
-  level again; the comparison harness's is still to be measured on an idle machine. No format change.
+  level again as built; the comparison harness's is not (0.176 and 0.180 ms against 0.169 and 0.168 before the
+  hints, in eligible runs): the lookup is still inlined differently there. No format change.
 - A database's open reads each segment by ranges instead of reading its frame whole (ROADMAP 15.2.43, ADR-0073; SPEC
   §8.7.1 amended): the frame's 24-byte header, checked against the manifest entry (kind, length, `flags` 0), the
   footer, the block tables and the FSTs, each under its own checksum, and the record-array blocks the open checks;
