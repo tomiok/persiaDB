@@ -1936,7 +1936,9 @@ positive. The weight is not given a floor: any finite `w_f` in `(0, 1000]` is le
   nothing is interrupted: a step of a reader (one block decoded, one term of an automaton's walk over the
   dictionary), set operations on bitmaps, one chunk of the memtable's copies for a view (a fixed number of items under one read lock, 1024 today, a tuning
   value: its terms, column keys, deletions, a `bool` column's trues, which documents have a value, a field's keys or
-  keyword values, and norms; ROADMAP 7.6.5, 7.6.6), reading the page's documents, and the check of an FST at its
+  keyword values, and norms; ROADMAP 7.6.5, 7.6.6), reading the page's documents, asking the operating system for
+  the search's next blocks ahead (§10.6: one pass over the segments before the first view, calls that do not wait),
+  and the check of an FST at its
   first use (§5.3, ADR-0072: one walk of a segment's `TermDict` or `IdMap`, the first time a search reads it after the
   database's open) run to their end first. Those
   copies step between their chunks, never under the lock: one step per term tried and one additional step per matched term after its `df` is counted, column key, kill version, length,
@@ -1944,7 +1946,9 @@ positive. The weight is not given a floor: any finite `w_f` in `(0, 1000]` is le
   facet over one stops too; norms one step per chunk, since copying a norm costs less than a step. When another view
   of the same documents has shared a field's column keys or `keyword` column (§10.6, ROADMAP 7.5.7), a view reads
   that shared copy: it copies nothing and takes no step for the copy, and a filter scan of those keys still steps once
-  per key.
+  per key. Reads the search asked the operating system for ahead (§10.6) may still be in flight after a deadline or a
+  cancellation; the hints ignore their own failures and never run a check the search would not run at that point, so
+  the order of reported errors is unchanged.
   Returning the best so far is relaxation's budget (§7.6), not this.
 - Memtable is searched like a tiny segment (near-real-time visibility after `put` returns), after the segments.
   Until the commit that flushes it tombstones them (§8.3), the copies in the segments of every id the memtable has a
@@ -3892,7 +3896,9 @@ dedup concurrent identical fetches. Segment footers and FSTs are pinned on open 
 checked: an FST's structure and values are checked at its first use, §5.3, ADR-0072). A segment a local database's open reads (a flush's or a merge's, written by the
 handle, stays in its memory) is read the same way (ROADMAP 15.2.43, ADR-0073): its open reads the frame header, the footer, the block tables and the
 raw sections (the FSTs) and keeps them, with the record arrays' blocks it checks (§8.7.1) in the cache; every other block
-is read from the file (or its mapping) when it is first decoded.
+is read from the file (or its mapping) when it is first decoded. The local read path may ask the operating system to
+read ahead the blocks a search or an open is about to read (ROADMAP 15.2.49, ADR-0073 amended): it is a hint, with no
+effect on results or errors, and a no-op where the platform has no such call.
 Above it, an open segment reads its block-framed sections (SPEC §5.2) through a cache of **decoded** blocks keyed by
 `(open segment, section, block)`, LRU and bounded in bytes, which any number of segments may share (each opening of a
 segment has its own entries, dropped with it): once a block is in it, term lookups, posting lists, norms, columns and

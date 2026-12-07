@@ -1,7 +1,8 @@
 //! Operating-system calls the standard library does not expose (ADR-0021): whether an open file lives on a local disk
 //! file system (ROADMAP 2.3.10, for the automatic choice of mapped reads, ADR-0017), and on Windows a file's identity
 //! (2.4.18, for "the path still names this file", SPEC §4.5.1); and on Unix a positioned read into a vector's spare
-//! capacity (ROADMAP 15.2.45, for a segment frame read without zero-filling its buffer first). Besides
+//! capacity (ROADMAP 15.2.45, for a segment frame read without zero-filling its buffer first), and on Linux and Android
+//! a hint to read a range of a file ahead (ROADMAP 15.2.49, for the blocks a search or an open is about to read). Besides
 //! `container::mapped`, the only module of this crate with `unsafe` code; every call states why it is sound.
 #![allow(unsafe_code)]
 
@@ -116,6 +117,39 @@ fn zero_filled(file: &File, buf: &mut Vec<u8>, len: usize, offset: u64) -> io::R
         Some(tail) => std::os::unix::fs::FileExt::read_exact_at(file, tail, offset),
         None => Err(io::ErrorKind::InvalidInput.into()),
     }
+}
+
+/// Asks the kernel to read the `len` bytes of `file` at `offset` into the page cache ahead of the reads that will
+/// want them (`posix_fadvise(POSIX_FADV_WILLNEED)`; ROADMAP 15.2.49, ADR-0021 amended), without waiting for them:
+/// a search or an open that knows the blocks it is about to read asks for all of them, so the disk works on them
+/// together instead of one read after another (SPEC §10.6). The standard library has no such call. Whether the
+/// kernel took the hint: `false` on Linux and Android when it refused it or when `offset` or `len` does not fit the
+/// platform's `off_t`, and always `false` elsewhere, where there is no hint to give. A hint is never an error: the
+/// read that follows reads the bytes as it would have. Nor is a taken hint a promise: Linux cuts one request to the
+/// larger of the device's I/O size and its read-ahead window and still reports success, so of a range longer than
+/// that only the start is read ahead.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) fn advise_willneed(file: &File, offset: u64, len: u64) -> bool {
+    use std::os::fd::AsRawFd;
+    let (Ok(offset), Ok(len)) = (libc::off_t::try_from(offset), libc::off_t::try_from(len)) else {
+        return false;
+    };
+    // A length of 0 would mean "to the end of the file" (POSIX): nothing asked for is nothing to read.
+    if len == 0 {
+        return false;
+    }
+    // SAFETY: a system call on a descriptor `file` owns and keeps open for the call; it takes no pointer, so it
+    // reads and writes no memory of this process, and it moves no cursor.
+    let errno =
+        unsafe { libc::posix_fadvise(file.as_raw_fd(), offset, len, libc::POSIX_FADV_WILLNEED) };
+    errno == 0
+}
+
+/// No hint on this platform (ADR-0021 amended): macOS has `fcntl(F_RDADVISE)` and Windows nothing for a file handle;
+/// reads there are as they were.
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+pub(crate) fn advise_willneed(_file: &File, _offset: u64, _len: u64) -> bool {
+    false
 }
 
 /// Removes the `\\?\` prefix of a path when a drive letter follows (`\\?\C:\x` → `C:\x`), as `GetDriveTypeW` wants a
@@ -397,6 +431,54 @@ mod tests {
         let err = super::pread_append(&file, &mut a, 10, 69_995).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
         assert_eq!(a, b"ab");
+    }
+
+    /// ROADMAP 15.2.49: the kernel takes a hint for a range of a file, for a range past its end and for one that
+    /// starts past it (it reads what there is); it gives none for an empty range or one whose end no `off_t` holds;
+    /// and a hint changes neither the file nor a later read.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn a_hint_is_taken_for_any_range_and_changes_nothing() {
+        let bytes: Vec<u8> = (0..70_000_u32)
+            .map(|i| u8::try_from(i % 251).unwrap())
+            .collect();
+        let mut file = tempfile::tempfile().unwrap();
+        std::io::Write::write_all(&mut file, &bytes).unwrap();
+        for (offset, len) in [
+            (0, 70_000),
+            (4_096, 16_400),
+            (69_999, 1),
+            (60_000, 1 << 20),
+            (1 << 30, 4_096),
+        ] {
+            assert!(super::advise_willneed(&file, offset, len), "{offset} {len}");
+        }
+        assert!(!super::advise_willneed(&file, 0, 0));
+        assert!(!super::advise_willneed(&file, 100, 0));
+        assert!(!super::advise_willneed(&file, u64::MAX, 1));
+        assert!(!super::advise_willneed(&file, 0, u64::MAX));
+        let mut read = Vec::new();
+        super::pread_append(&file, &mut read, 70_000, 0).unwrap();
+        assert_eq!(read, bytes);
+        assert_eq!(file.metadata().unwrap().len(), 70_000);
+    }
+
+    /// ROADMAP 15.2.49: a hint for a descriptor the kernel cannot read ahead on (a pipe) is refused, and that is
+    /// not an error of anything.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn a_hint_the_kernel_refuses_reports_false() {
+        let (reader, _writer) = std::io::pipe().unwrap();
+        let file = std::fs::File::from(std::os::fd::OwnedFd::from(reader));
+        assert!(!super::advise_willneed(&file, 0, 4_096));
+    }
+
+    /// ROADMAP 15.2.49: where the platform has no such call there is no hint (ADR-0021 amended).
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    #[test]
+    fn no_hint_on_this_platform() {
+        let file = tempfile::tempfile().unwrap();
+        assert!(!super::advise_willneed(&file, 0, 4_096));
     }
 
     /// The temporary directory is on a local disk on every CI platform (ext4 on Linux, APFS on macOS, NTFS on Windows).

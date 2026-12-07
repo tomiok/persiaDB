@@ -287,6 +287,9 @@ impl CollectionViews<'_> {
                 ranked,
                 facets,
                 kept: Vec::new(),
+                // The fallback ranks by a column it scans, with no plan to read ahead for: its page is read as it
+                // was (ROADMAP 15.2.49).
+                read_ahead: false,
             },
             explanations,
         })

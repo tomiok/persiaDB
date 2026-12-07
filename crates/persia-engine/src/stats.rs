@@ -31,11 +31,12 @@
 //! ```
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 
 use crate::memtable::MemtableView;
 use crate::schema::{CollectionSchema, FieldId, FieldType};
-use crate::segment::{FieldStats, ReadError, Segment, TermInfo};
+use crate::segment::{FieldStats, ReadError, Segment, TermInfo, thread_misses};
 use crate::view::SearchView;
 
 /// Approximate bytes of memory the `df` cache of a [`SegmentStatistics`] holds at most; past it, `df` is summed on
@@ -169,6 +170,16 @@ pub trait StatisticsProvider {
     ) -> Result<(u64, Option<TermInfos>), ReadError> {
         Ok((self.df(field, term)?, self.term_infos(field, term)?))
     }
+
+    /// Whether a search of this provider's sources read a block from them (missed their block cache) since the last
+    /// call, which the call then forgets (ROADMAP 15.2.49). A plan asks before it plans: when the searches before it
+    /// were reading from the sources, its own search is about to, and asks for its blocks ahead (SPEC §10.6,
+    /// ADR-0073 amended). A provider that says yes also asks for a term's records ahead in the lookups that follow.
+    /// `false`, the default, from a provider that reads through no block cache: its plans ask only when their own
+    /// planning misses.
+    fn take_missed(&self) -> bool {
+        false
+    }
 }
 
 /// A memtable view's live `df` of a term, as its [`SearchView::terms`] counted it while an expansion walked it
@@ -270,6 +281,13 @@ pub struct SegmentStatistics {
     doc_count: u64,
     fields: BTreeMap<FieldId, FieldTotals>,
     df: RwLock<DfCache>,
+    /// Whether a search of these segments read a block from its source (missed the block cache) since the last
+    /// [`StatisticsProvider::take_missed`] ([`Self::note_missed`], ROADMAP 15.2.49).
+    missed: AtomicBool,
+    /// Whether the last [`StatisticsProvider::take_missed`] heard of a miss: the lookups that follow ask for the
+    /// term's record in every segment before they read the first. Searches planning at once may flip either flag
+    /// under each other: a hint more or less.
+    ahead: AtomicBool,
 }
 
 #[derive(Debug)]
@@ -324,6 +342,19 @@ impl SegmentStatistics {
                 bytes: 0,
                 cap,
             }),
+            missed: AtomicBool::new(false),
+            ahead: AtomicBool::new(false),
+        }
+    }
+
+    /// Tells the statistics that a search of these segments read a block from its source: one of its own reads, on
+    /// its own threads, missed the block cache (ROADMAP 15.2.49, ADR-0073 amended). The next plan made from these
+    /// statistics hears of it ([`StatisticsProvider::take_missed`]) and asks for its blocks before its first read.
+    /// A merge, a document read and a search of another collection tell nothing.
+    pub(crate) fn note_missed(&self) {
+        // No write when it is told already: searches of one snapshot share the line.
+        if !self.missed.load(Ordering::Relaxed) {
+            self.missed.store(true, Ordering::Relaxed);
         }
     }
 
@@ -371,8 +402,27 @@ impl SegmentStatistics {
     fn lookup(&self, field: FieldId, term: &[u8]) -> Result<Cached, ReadError> {
         let mut df = 0_u64;
         let mut slots = Vec::with_capacity(self.segments.len());
-        for segment in &self.segments {
+        // The term's record is read in each segment in turn, each read waiting for its source when the block cache
+        // does not hold the record's block. Once a read has missed, the records are asked for ahead, all at once
+        // (ROADMAP 15.2.49, ADR-0073 amended): every segment's before the first read when the searches before this
+        // one were missing ([`StatisticsProvider::take_missed`]), else the later segments' at the first read of this
+        // lookup that misses. Hints only: this loop reads and reports as it did.
+        let mut ahead = self.ahead.load(Ordering::Relaxed);
+        if ahead {
+            for segment in &self.segments {
+                segment.advise_term_info(field, term);
+            }
+        }
+        for (i, segment) in self.segments.iter().enumerate() {
+            // This thread's misses: the lookup's own read, whatever other threads read meanwhile.
+            let misses = thread_misses();
             let info = segment.terms(field)?.get(term)?;
+            if !ahead && thread_misses() != misses {
+                ahead = true;
+                for later in self.segments.iter().skip(i.saturating_add(1)) {
+                    later.advise_term_info(field, term);
+                }
+            }
             if let Some(info) = &info {
                 df = df.saturating_add(u64::from(info.df()));
             }
@@ -469,6 +519,20 @@ impl StatisticsProvider for SegmentStatistics {
     fn expansion_kept(&self, field: FieldId, term: &[u8]) -> Result<(), ReadError> {
         self.df(field, term).map(drop)
     }
+
+    /// Whether a search of these segments read from its source since the last call
+    /// (`SegmentStatistics::note_missed`). Loads only when nothing was told and nothing changes: a search whose
+    /// blocks are cached writes to no shared line.
+    fn take_missed(&self) -> bool {
+        let missed = self.missed.load(Ordering::Relaxed);
+        if missed {
+            self.missed.store(false, Ordering::Relaxed);
+        }
+        if self.ahead.load(Ordering::Relaxed) != missed {
+            self.ahead.store(missed, Ordering::Relaxed);
+        }
+        missed
+    }
 }
 
 /// A snapshot's [`SegmentStatistics`] plus a view of its memtable: what a search over both scores with (SPEC §7.2,
@@ -542,6 +606,11 @@ impl StatisticsProvider for SearchStatistics<'_> {
         let (segments, infos) = self.segments.term_entry(field, term)?;
         let memtable = u64::from(self.memtable.df(field, term)?);
         Ok((segments.saturating_add(memtable), infos))
+    }
+
+    /// The segments': the memtable reads no block.
+    fn take_missed(&self) -> bool {
+        self.segments.take_missed()
     }
 }
 

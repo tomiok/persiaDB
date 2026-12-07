@@ -1,0 +1,28 @@
+compare start 2026-12-07T01:15:30-03:00 head 10aa49f044fb8d981199c5945309e817bbc4bca9
+head builds done 2026-12-07T01:16:43-03:00
+base builds done 2026-12-07T01:20:32-03:00
+1056cb4d1665b32a5e4782a9446d56336117a0893a8c472921c9aedde007c891  /home/tomasito/dev/persia/target/release/persia
+b1b67cb0a940c5349c8a8ae0710cf673ccda478d9114d9eeb70dd1bbe0e207bf  /home/tomasito/dev/persia/benches/compare/target/release/compare
+ebb08b449270975dde25a7f4f12c00cd9c822602026ab70cf29ec0b31a83c70e  /home/tomasito/dev/persia/benches/compare/target/release/adapter-persia
+9a8aa82e2f8ade46eac425215df498fbc667144d838032fcaadc1e10cc6d7b7b  /home/tomasito/dev/persia/benches/compare/target/release/adapter-tantivy
+b17d55604364207404cc4d7d25924f6720bd77c8f9f0c4c98f02de2d743aea84  /tmp/persia-wave8/t49/target-base/release/persia
+c1fbc652ee7e15be1d559abaef2a5170963f5e53be6ecc646f05fcea25a6f0b7  /tmp/persia-wave8/t49/target-base/release/compare
+a4633fc8077b81d682298129b0379d66ef347936e8b4bb71ef51df8f7a8e6c54  /tmp/persia-wave8/t49/target-base/release/adapter-persia
+fc7b41fe7e5d31aa5a3178832d6b0f094da00bc605e5648b02e7e9edd50cafcc  /tmp/persia-wave8/t49/target-base/release/adapter-tantivy
+2026-12-07T01:20:32-03:00,performance,1,1,before compare run 1 at head load1=1.99
+compare run 1 exit 0 2026-12-07T01:29:35-03:00
+2026-12-07T01:29:35-03:00,performance,1,1,after compare run 1 at head load1=1.79
+2026-12-07T0421-200k-10aa49f044fb.json
+2026-12-07T01:29:35-03:00,performance,1,1,before compare base run 1 load1=1.79
+compare base run 1 exit 0 2026-12-07T01:37:20-03:00
+2026-12-07T01:37:20-03:00,performance,1,1,after compare base run 1 load1=1.72
+2026-12-07T0430-200k-196c6b18fef0.json
+2026-12-07T01:37:20-03:00,performance,1,1,before compare run 2 at head load1=1.72
+compare run 2 exit 0 2026-12-07T01:45:30-03:00
+2026-12-07T01:45:30-03:00,performance,1,1,after compare run 2 at head load1=1.14
+2026-12-07T0437-200k-10aa49f044fb.json
+2026-12-07T01:45:30-03:00,performance,1,1,before compare base run 2 load1=1.14
+compare base run 2 exit 0 2026-12-07T01:54:53-03:00
+2026-12-07T01:54:53-03:00,performance,1,1,after compare base run 2 load1=1.51
+2026-12-07T0445-200k-196c6b18fef0.json
+compare done 2026-12-07T01:54:53-03:00

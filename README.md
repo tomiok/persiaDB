@@ -30,7 +30,7 @@
 </p>
 
 <!-- BEGIN GENERATED progress:summary by `cargo xtask progress`. Do not edit by hand. -->
-**Pre-alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **530 of 702** MVP leaves done (75%), 0 in progress (last snapshot 2026-12-06). Post-MVP work is 0 of 291 and sits outside that percentage.
+**Pre-alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **530 of 710** MVP leaves done (75%), 0 in progress (last snapshot 2026-12-07). Post-MVP work is 0 of 291 and sits outside that percentage.
 <!-- END GENERATED progress:summary -->
 
 On `main` today, the [`persia`](./crates/persia/src/lib.rs) crate opens a single-file database, stores documents and blobs, and runs a ranked search (BM25F, filters, sorts, facets, cursors) that relaxes by default when a query finds too few hits. Writes go through a checksummed WAL with crash recovery, and commits, merges, and compaction run on the database's own thread. Nothing is published yet, and format 1.0 is unstable until the v1.0 release ([SPEC §15](./SPEC.md#15-versioning-and-compatibility)); the internals are in [`SPEC.md`](./SPEC.md).
@@ -303,7 +303,7 @@ MVP (M0–M15) is the v1.0 release. The live graph, the burn-up, and the ready-n
 <!-- BEGIN GENERATED progress:milestones by `cargo xtask progress`. Do not edit by hand. -->
 | Milestone | State | Leaves done |
 |---|---|---|
-| **M0** Project bootstrap | 🔨 in progress | 37/38 |
+| **M0** Project bootstrap | 🔨 in progress | 37/39 |
 | **M1** Format primitives | ✅ done | 53/53 |
 | **M2** Storage abstraction & local backends | ✅ done | 48/48 |
 | **M3** Schema, documents, collections | ✅ done | 15/15 |
@@ -318,7 +318,7 @@ MVP (M0–M15) is the v1.0 release. The live graph, the burn-up, and the ready-n
 | **M12** Cloud storage backends | ⏳ blocked | 0/29 |
 | **M13** Distribution & Kubernetes | ⏳ blocked | 0/33 |
 | **M14** SDKs | ⏳ blocked | 0/30 |
-| **M15** Benchmarks, hardening, v1.0 | 🔨 in progress | 38/74 |
+| **M15** Benchmarks, hardening, v1.0 | 🔨 in progress | 38/81 |
 <!-- END GENERATED progress:milestones -->
 
 What remains for v1.0: the rest of the embedded API (M10), the gRPC and HTTP server (M11), S3, GCS, and Azure Blob backends (M12), sharding and Kubernetes (M13), the SDKs (M14), and benchmarks, hardening, and the format freeze (M15).

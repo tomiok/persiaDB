@@ -28,7 +28,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use persia_format::frame::FrameKind;
+use persia_format::frame::{FRAME_HEADER_LEN, FrameKind};
 use persia_format::superblock::Superblock;
 use persia_storage::Storage;
 use persia_storage::container::{self, Container, ContainerFile, FrameRef, Mode};
@@ -38,10 +38,12 @@ use super::{
     Collection, ContainerObjects, Database, DatabaseError, DatabaseOptions, LiveSegment,
     Structural, check_analyzers, objects, open_ranged, open_source,
 };
-use crate::manifest::{Layout, MAX_MANIFEST_LEN, Manifest, ManifestDiff, SegmentEntry};
+use crate::manifest::{
+    CollectionEntry, Layout, Location, MAX_MANIFEST_LEN, Manifest, ManifestDiff, SegmentEntry,
+};
 use crate::memtable::{Memtable, MemtableError};
 use crate::schema::CollectionSchema;
-use crate::segment::{BlockCache, SegmentError};
+use crate::segment::{BlockCache, FIRST_READ_LEN, SegmentError};
 use crate::tombstone::TombstoneSidecar;
 use crate::wal::{MAX_CHUNK_LEN, ReplayError, WalRecord, WalWriter, apply, decode, decode_chunk};
 
@@ -318,6 +320,7 @@ pub(super) fn load<F: ContainerFile + Sync + 'static>(
     let mut collections = BTreeMap::new();
     {
         let objects = ContainerObjects::new(container, &manifest);
+        advise_segments(container, &manifest);
         for (entry, (memtable, schema)) in manifest.collections().zip(memtables) {
             let name = entry.name();
             let mut segments = Vec::with_capacity(entry.segments().len());
@@ -331,6 +334,25 @@ pub(super) fn load<F: ContainerFile + Sync + 'static>(
         }
     }
     Ok((manifest, collections))
+}
+
+/// Asks for the frame header and the footer tail of every segment `manifest` lists, before the first is opened (SPEC
+/// §10.6, ROADMAP 15.2.49, ADR-0073 amended): an open reads them one segment after another, each read waiting for the
+/// disk, and it knows where all of them are once the manifest is read. Each segment then asks for its own tables and
+/// raw sections when its footer is read ([`crate::segment::Segment::open_ranged`]). Hints: nothing is read here, and a
+/// location that is no frame of this container asks for nothing and is reported by the open of its segment.
+fn advise_segments<F: ContainerFile>(container: &Container<F>, manifest: &Manifest) {
+    let header = u64::try_from(FRAME_HEADER_LEN).unwrap_or(0);
+    for segment in manifest.collections().flat_map(CollectionEntry::segments) {
+        let Location::Frame { offset, .. } = segment.location else {
+            continue;
+        };
+        container.advise_read(offset, header);
+        // The footer is at the payload's end; the open's first read of it is the payload's last bytes.
+        let tail = segment.size.min(FIRST_READ_LEN);
+        let payload_end = offset.saturating_add(header).saturating_add(segment.size);
+        container.advise_read(payload_end.saturating_sub(tail), tail);
+    }
 }
 
 /// Step 2 of the open sequence (module docs): the manifest `container`'s superblock commits (empty at `seq` 0),

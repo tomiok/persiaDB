@@ -17,6 +17,7 @@ use crate::search::{
     MAX_WINDOW, Projection, Pruning, RequestError, SearchPlan, Selections, Sort, SortKey,
     SortValue, Steps, Ties, Watch, collect_where, top_sorted,
 };
+use crate::segment::{Segment, thread_misses};
 use crate::view::{SearchView, SegmentView};
 
 /// The hits a page returns unless asked otherwise (SPEC §7.4).
@@ -316,7 +317,7 @@ impl CollectionViews<'_> {
             explanations,
             &request.sort,
             &request.projection,
-            plan.proximity(),
+            (plan.proximity(), collected.read_ahead),
         )?;
         for hit in &mut hits {
             hit.request = fingerprint;
@@ -452,44 +453,69 @@ impl CollectionViews<'_> {
         // Read once before any view: a search with no view to run stops too.
         exec.interrupt()?;
         let segments: Vec<_> = self.segments().collect();
+        // A plan made while its sources were being read from (its own lookups missed the block cache, or the
+        // searches before it did) is about to read its lists from them too, a view at a time: ask for every view's
+        // first blocks before the first view runs (SPEC §10.6, ROADMAP 15.2.49, ADR-0073 amended). Hints: they
+        // read nothing, fail nothing, and the views run as they would have. The pass is one stretch between two
+        // looks at the deadline: system calls that do not wait, a few per term and segment.
+        let (read_ahead, planned_miss) = plan.take_read_ahead();
+        if read_ahead {
+            for segment in segments.iter().filter_map(SearchView::as_segment) {
+                plan.advise(segment);
+            }
+        }
         let run = self.with_documents(&segments);
         let thresholds = Thresholds::new(segments.len().saturating_add(1), &run, part.window);
         let found = exec.run(&run, plan.estimated_work(), |index| {
             let mut watch = thresholds.watch(exec, index);
-            match segments.get(index) {
+            // This view's own misses: a view runs on one thread, and other threads' misses are not counted there.
+            let misses = thread_misses();
+            let searched = match segments.get(index) {
                 Some(view) => search.view(view, index, &mut watch, |docid| Located::Segment {
                     index,
                     docid,
                 }),
                 None => search.view(self.memtable(), usize::MAX, &mut watch, Located::Memtable),
-            }
+            };
+            searched.map(|searched| (searched, thread_misses() != misses))
         });
         // In view order: every hit of a view is placed after the earlier views' on a full tie.
         let mut ranked = Vec::new();
         let mut facets: Vec<FacetCounter> =
             part.facets.iter().copied().map(FacetCounter::new).collect();
         let mut kept = Vec::new();
-        for Searched {
-            hits,
-            facets: counted,
-            kept: selections,
-        } in found?
+        let mut missed = false;
+        for (
+            Searched {
+                hits,
+                facets: counted,
+                kept: selections,
+            },
+            view_missed,
+        ) in found?
         {
+            missed |= view_missed;
             ranked = merge(part.sort, ranked, hits, part.window)?;
             for (facet, counted) in facets.iter_mut().zip(counted) {
                 facet.merge(counted);
             }
             kept.push(selections);
         }
+        if planned_miss || missed {
+            // The next plan of this snapshot asks before its first read.
+            self.collection().statistics().note_missed();
+        }
         Ok(Collected {
             ranked,
             facets,
             kept,
+            read_ahead: read_ahead || missed,
         })
     }
 
     /// The hits of `page` with their documents read and projected, each with its explanation in `explanations`
-    /// (none when it is shorter).
+    /// (none when it is shorter). `read_ahead`: the search that found the page read blocks from the disk
+    /// ([`Collected::read_ahead`]), so the page's ids are asked for before the first is read.
     pub(super) fn page_hits(
         &self,
         segments: &[SegmentView<'_>],
@@ -497,12 +523,17 @@ impl CollectionViews<'_> {
         explanations: Vec<Option<Explanation>>,
         sort: &Sort,
         projection: &Projection,
-        proximity: bool,
+        (proximity, read_ahead): (bool, bool),
     ) -> Result<Vec<SearchHit>, RequestError> {
         let mut explanations = explanations.into_iter();
         let sort_keys: Arc<[SortKey]> = sort.keys().collect();
         let origin = self.cursor_origin();
         let mut hits = Vec::with_capacity(page.len());
+        // The page's own misses: its documents are read on this thread.
+        let misses = thread_misses();
+        if read_ahead && matches!(projection, Projection::None) {
+            advise_ids(segments, &page);
+        }
         for hit in page {
             // `none` reads the id and the blob reference alone (`SearchView::identity`): a segment then never
             // decodes the hit's `DocStore` row, the largest cost of the harness's `term` and `and` rows
@@ -532,6 +563,10 @@ impl CollectionViews<'_> {
                 sort_keys: Arc::clone(&sort_keys),
                 request: None,
             });
+        }
+        if thread_misses() != misses {
+            // The next plan of this snapshot asks before its first read.
+            self.collection().statistics().note_missed();
         }
         Ok(hits)
     }
@@ -647,6 +682,38 @@ pub(super) struct Collected {
     pub(super) ranked: Vec<Ranked>,
     pub(super) facets: Vec<FacetCounter>,
     pub(super) kept: Vec<(usize, Selections)>,
+    /// Whether the search read a block the block cache did not hold, at planning or in its views: its page then
+    /// asks for its documents' blocks ahead (ROADMAP 15.2.49).
+    pub(super) read_ahead: bool,
+}
+
+/// Asks for the `IdList` blocks of the hits of `page` before [`CollectionViews::page_hits`] reads the first id (SPEC
+/// §10.6, ROADMAP 15.2.49, ADR-0073 amended): the blocks holding every hit's record ends, in every segment, then,
+/// those read, the blocks holding the ids. Hints: a hit of a segment the views do not have, and an end that cannot
+/// be read, are left to the page's read, which reports them as it would have.
+fn advise_ids(segments: &[SegmentView<'_>], page: &[Ranked]) {
+    let mut by_segment: Vec<(&Segment, Vec<u32>)> = Vec::new();
+    for hit in page {
+        let Located::Segment { index, docid } = hit.location else {
+            continue;
+        };
+        let Some(segment) = segments.get(index).and_then(SearchView::as_segment) else {
+            continue;
+        };
+        match by_segment
+            .iter_mut()
+            .find(|(s, _)| core::ptr::eq(*s, segment))
+        {
+            Some((_, docids)) => docids.push(docid),
+            None => by_segment.push((segment, vec![docid])),
+        }
+    }
+    for (segment, docids) in &by_segment {
+        segment.advise_id_ends(docids);
+    }
+    for (segment, docids) in &by_segment {
+        segment.advise_ids(docids);
+    }
 }
 
 /// A search's part, run over one view at a time.

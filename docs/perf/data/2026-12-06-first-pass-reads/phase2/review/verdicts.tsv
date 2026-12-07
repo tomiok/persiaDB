@@ -1,0 +1,21 @@
+major	true	Half of the walk's branches have no test that could fail: nested (probed) bools, must with should, combined words, expansions
+major	true	The gate hears every miss of the shared block cache, not only searches' disk reads: block-cache-warm searches keep running the hint pass
+major	true	The gate is armed by any miss in the shared BlockCache (merges, document reads, other collections), not by searches: a block-cache-warm search then pays mutex probes and re-reads, not atomic loads
+major	true	With a block cache of capacity 0 the gate never closes, and advise_ids decodes every hit's IdList end blocks a second time on every search
+minor	true	A block-cache-warm search planned after another search's miss takes the cache mutex per cached block and reads its page's record ends twice
+minor	true	A disjunction of N words of one field asks for that field's whole Norms N times per segment
+minor	true	advise_ids hints a range taken from unvalidated record ends: crafted ends make every armed search ask the kernel for the whole IdList, which the read then refuses to read
+minor	true	advise_ids performs real block reads (pread + decode + CRC), also where no hint can be given and for hits the page never reaches
+minor	true	A warm plan writes `SegmentStatistics::ahead` twice, though the ADR and comments promise loads only
+minor	true	Every plan writes SegmentStatistics::ahead twice, also when nothing missed: the warm path is not loads only
+minor	true	"Every range asked for lies inside the committed frames" holds for any engine implementation
+minor	true	Linux silently cuts one WILLNEED call to the device's I/O size; the doc and the test say the whole range is asked for
+minor	true	No CHANGELOG entry for 15.2.49, and the ROADMAP leaf is untouched
+minor	true	Norms are asked for once per word instead of once per field, in a pass no deadline can stop
+minor	true	Norms are asked for once per word, not once per field: a disjunction or expansion of N words on one field issues N identical hints per segment
+minor	true	No test fails if `File`'s `advise_willneed` override is removed
+minor	true	No test for hints after Segment::relocate, nor for advise_checked_records with a BlobRefs section
+minor	true	SegmentStatistics::take_missed writes its `ahead` flag unconditionally, twice per plan, on the warm path
+minor	true	SPEC §7.3's new sentence splits "Those copies" from its antecedent and does not list the hint pass among what runs to its end
+minor	true	The database-level FST-check assertions compare 0 with 0 in CI, and hints_run_no_fst_check is never compiled there
+minor	true	The walk treats a single `must` beside optional `should` clauses as a conjunction lead (no Freqs), but build_bool walks and scores it from its start

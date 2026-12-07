@@ -1,0 +1,3 @@
+read_only/reopen_13_segments    751.473    763.479    764.889    755.666
+search_suite/sorted             148.520    146.443    147.727    152.073
+search_suite/term                45.724     45.473     46.684     46.524

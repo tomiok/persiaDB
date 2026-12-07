@@ -1,0 +1,11 @@
+compare49c start 2026-12-07T10:33:02-03:00
+2026-12-07T10:33:02-03:00,performance,1,1,before compare run 3 at head load1=0.61
+compare run 3 exit 0 2026-12-07T10:40:03-03:00
+2026-12-07T10:40:03-03:00,performance,1,1,after compare run 3 at head load1=1.12
+2026-12-07T1333-200k-167e074e82da.json
+2026-12-07T10:40:03-03:00,performance,1,1,before compare base run 3 load1=1.12
+compare base run 3 exit 0 2026-12-07T10:47:01-03:00
+2026-12-07T10:47:01-03:00,performance,1,1,after compare base run 3 load1=1.65
+2026-12-07T1340-200k-196c6b18fef0.json
+compare49c done 2026-12-07T10:47:01-03:00
+exit 0

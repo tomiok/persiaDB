@@ -1,0 +1,12 @@
+row	queries	blocks	ms	in_read_ms	summed_read_ms	decode_ms	rest_ms
+and/exact	200	414	30.4	0	0	5.6	24.8
+facet/exact	200	36	60	0	0	0.6	59.4
+filtered/exact	200	49	49.4	0	0	0.2	49.2
+first query	1	51	36.6	0	0	13.5	23.1
+overconstrained/exact	165	13	12.7	0	0	0.1	12.6
+overconstrained/relaxed	165	0	41.6	0	0	0	41.6
+phrase/exact	200	472	78.8	0.1	0.1	45.6	33.1
+sorted/exact	200	31	40.5	0	0	0.9	39.6
+term/exact	200	1425	154.4	0.2	0.2	153.6	0.6
+typo/exact	200	4	6.2	0	0	0	6.2
+typo/relaxed	200	0	23.6	0	0	0	23.6

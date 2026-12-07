@@ -1,0 +1,3 @@
+segment_open/large_dict time:   [560.33 µs 560.73 µs 561.13 µs]
+segment_open/large_dict_first_use
+                        time:   [49.016 ms 49.349 ms 49.684 ms]

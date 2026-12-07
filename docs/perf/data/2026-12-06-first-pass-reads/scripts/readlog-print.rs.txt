@@ -1,0 +1,9 @@
+
+fn print_readlog() {
+    print!(",\"reads\":[");
+    for (i, r) in persia_engine::readlog::take().into_iter().enumerate() {
+        if i > 0 { print!(","); }
+        print!("[\"{}\",\"{}\",{},{},{},{},{},{},{},{}]", r.tag, r.kind, r.field, r.index, r.segment, r.start, r.len, r.read_ns, r.decode_ns, r.at_ns);
+    }
+    print!("]");
+}

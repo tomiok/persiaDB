@@ -282,6 +282,64 @@ impl<'s> Stream<'s> {
         }
     }
 
+    /// Asks the source for blocks `first..=last` ahead of the reads that will decode them, as one range (SPEC §10.6,
+    /// ROADMAP 15.2.49, ADR-0073 amended), without the blocks the cache holds at either end: nothing when it holds
+    /// them all, when the stream's blocks are in memory, or when `first..=last` names no block of the stream. A
+    /// hint: it reads nothing, decodes nothing, checks nothing and never fails.
+    pub(super) fn advise_blocks(&self, first: u32, last: u32) {
+        let Blocks::Ranged {
+            table,
+            source,
+            start,
+            ..
+        } = self.blocks
+        else {
+            return;
+        };
+        let Some(end) = self.block_count().checked_sub(1) else {
+            return;
+        };
+        let (mut first, mut last) = (first, last.min(end));
+        if let Some((cache, segment)) = self.cache {
+            while first <= last && cache.contains(segment, (self.kind, self.field, first)) {
+                first = first.saturating_add(1);
+            }
+            while first < last && cache.contains(segment, (self.kind, self.field, last)) {
+                last = last.saturating_sub(1);
+            }
+        }
+        if first > last {
+            return;
+        }
+        if let (Ok(a), Ok(b)) = (table.block_range(first), table.block_range(last)) {
+            source.advise(start.saturating_add(a.start)..start.saturating_add(b.end));
+        }
+    }
+
+    /// [`Self::advise_blocks`] for the blocks holding stream bytes `from..to`: nothing for an empty range or one that
+    /// starts at or past the stream's end; a range that ends past it is cut to the stream.
+    pub(super) fn advise_bytes(&self, from: u64, to: u64) {
+        if let Some((first, last)) = self.blocks_of(from, to) {
+            self.advise_blocks(first, last);
+        }
+    }
+
+    /// The first and the last block holding stream bytes `from..to`, cut to the stream: `None` for an empty range or
+    /// one that starts at or past the stream's end.
+    pub(super) fn blocks_of(&self, from: u64, to: u64) -> Option<(u32, u32)> {
+        let to = to.min(self.len());
+        if from >= to {
+            return None;
+        }
+        let size = self.block_size();
+        let block = |position: u64| {
+            position
+                .checked_div(size)
+                .map(|b| u32::try_from(b).unwrap_or(u32::MAX))
+        };
+        block(from).zip(block(to.saturating_sub(1)))
+    }
+
     /// Block `index`, from the cache when it holds it.
     pub(super) fn block(&self, index: u32) -> Result<Arc<Vec<u8>>, ReadError> {
         let decode = || {

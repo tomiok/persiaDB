@@ -1,0 +1,659 @@
+# Finding: the first pass after a cold open reads its blocks one at a time (ROADMAP 15.2.49, phase 1)
+
+Status: 2026-12-06, investigation only, no `src` change (§1 to §8); phase 2, the implementation measured, is §9
+(2026-12-07), which corrects two claims of §4 and §5.1. Code: `origin/main` `196c6b1` (#167 and #168 merged). The
+15.2.8 machine (AMD Ryzen 5 3600, Linux 7.0.0-44-generic, rustc 1.99.0, the index on ext4 on a Crucial BX500 SATA SSD,
+`mq-deadline`, queue depth 32, `read_ahead_kb` 128, `max_sectors_kb` 4096). Internal, not publishable (BENCHMARKS.md
+§1, §12). Every number names its run, record or file under `docs/perf/data/2026-12-06-first-pass-reads/`, whose
+`README.md` names each file. Index: #165's base-shape 200k index (84 250 720 bytes, 6 segments, SHA-256
+`b7f398a2…6f51`), the copy 15.2.43 used, checked by size and SHA-256 before and after every run. The machine read
+governor `performance` on all 12 CPUs, `perf_event_paranoid` 1 and `kptr_restrict` 1 before and after every run and
+record, never changed (`profiling-state.csv`, 33 reads, 20:28:16 to 21:10:00). So these numbers do not compare with
+15.2.43's phase 2, which ran under `schedutil`: the base is measured again here.
+
+**In one paragraph.** After a cold open the first query takes **34.6 ms** read-write and **35.7 ms** read-only against
+22.4 and 22.8 warm (run `t49a`); the 12 to 13 ms between are 51 blocks read from the disk one after another, about
+0.24 ms each. The harness's cold `term` row reads **1.06 / 6.98 ms** (p50 / p99) read-write: its 200 queries read
+1 425 blocks in 1 394 disk requests of 18.8 KiB, 279 of the row's 310 ms inside a read, 17 ms decoding (`t49b`). The
+kernel reads nothing ahead on these positioned reads; through the read-only mapping every fault reads 128 KiB, which
+is why the read-only row reads 0.16 / 7.38 ms with a quarter of the requests. A cold `term` query is three dependent
+stages of reads, each serial today: the term's `TermInfo` block in every segment (6 reads for 56 bytes each: 42 % of
+the row's blocks), the first blocks of its lists per segment, then two `IdList` blocks per hit. A prototype that asks
+the kernel for each stage's blocks before reading them (`posix_fadvise(WILLNEED)`, (a)) takes the cold `term` row to
+**0.66 / 2.49 ms** and the first query to **27.6–28.0 ms**; asked at the open as well, the cold open goes from 31.9 to
+**27.1 ms** read-write and from 45.2 to **25.7 ms** read-only, through the mapping, which beats reading the kept
+ranges by `pread` ((d): 34.7 ms, and 4 MB of heap). Reading a miss's whole 128 KiB group (c) gives the best medians
+(`term` p50 0.17 ms) and the worst tails (p99 8.7 ms): it moves the cost to the first queries. Coalescing neighbouring
+reads (b) has nothing to coalesce: 1 419 runs for 1 425 blocks. No block-cache-warm row moves; the first pass over a
+warm page cache costs about 8 % more with advice. §6 has the options and a recommendation.
+
+## 1. Method
+
+- **Driver** (`scripts/first_pass.rs.txt`; `first_pass-v1.rs.txt` for runs `t49a`–`t49e`): 15.2.43's `cold_open`
+  driver extended to the compare harness's cold pass. One `Db::open` as benches/compare's `open_cold` times it, the
+  harness's first query (the first `term` query, `dimensions`, `exact`), then with `--pass` every query of the
+  harness's plan in its order (200 each of `term`, `and`, `phrase`, `filtered`, `sorted`, `facet`, `typo`, 165
+  `overconstrained`, then the relaxing kinds again `relaxed`; `or` is not run, as in the persia adapter), each request
+  built as `adapter-persia` builds it (`limit` 10, projection `none`). Around the open, the first query and every
+  query of the pass it reads the partition's counters (`/sys/block/sda/sda2/stat`: requests, merges, sectors, ms
+  reading), the process's page faults and the block cache's hits and misses. An untracked example of `persia` in a
+  worktree at `196c6b1` (`scripts/build49.sh`, SHA-256 in `build/binaries.sha256`).
+- **Read log** (`scripts/instr49.diff`, sides `instr-*`): the same worktree with every ranged read logged: section,
+  field, block, offset, length, the time in the source's read (`pread`, or the slice of the mapping) and the time
+  decoding (CRC and codec; a mapped read's page faults land here). It costs nothing measurable: `instr-rw` reads
+  32.07 / 34.90 ms where `base-rw` reads 32.04 / 34.59 (`t49a`).
+- **Eviction, verified**: before each cold run, `fdatasync` + `posix_fadvise(POSIX_FADV_DONTNEED)` (#165's `pcache`,
+  no sudo), then `mincore` over the whole file. **Every cold run of `t49a`–`t49h` and of the four perf records read 0
+  of 20 570 pages resident before it** (`runs/*.meta.jsonl`, `perf/*.resident`); the run script stops otherwise.
+- **Runs** (`scripts/run49.sh`: one process per run, the order rotating each iteration, then warm runs with the file
+  read first; a quiet wait before each: 1-minute load under 1.0, no cargo or rustc; `runs/times.txt`):
+  `t49a` (15 cold iterations of four sides, the open and the first query), `t49b` (7 iterations, the cold pass, base
+  and read log), `t49c` and `t49h` (15 iterations, the open and first query of the prototype's variants), `t49d`,
+  `t49e`, `t49f` (7 iterations each, the cold pass of the variants), `t49g` (7 warm runs of five passes each: the warm
+  cost).
+- **Prototype** (`scripts/proto49-v2.diff`, a worktree at `196c6b1`, never merged): one binary, each option behind
+  the environment variable `P49` (`scripts/variants.tsv` names each side's switches). With no switch it reads as the
+  base: 31.63 / 34.90 ms against 31.51 / 35.14 (`t49c`, `p-none-rw` and `base-rw`).
+- **Disturbance**: machine-wide stalls of 0.5 to 2.9 s hit iterations 1 and 2 of `t49c` and 9, 10 and 14 of `t49h`
+  (12 and 15 runs, every side that ran then; `runs/t49c-first.jsonl`, `t49h-first.jsonl`). The medians of 15 stand
+  with them; the min–max columns show them. `t49a` had none.
+- **Records**: `perf record -e cycles -F 20000 --call-graph fp` of 10 cold runs each (the open, the first query, the
+  `term`, `and` and `phrase` rows), two per mode (`perf/cold-{rw,ro}-r{1,2}`, `scripts/rec49.sh`), with a
+  frame-pointer build of the driver. Stacks folded with `inferno-collapse-perf`, split by `scripts/split49.awk`.
+  Kernel frames are unresolved (`kptr_restrict` 1), so a kernel sample counts under its user-space caller. The
+  records are on-CPU cycles: the wait for the disk is not in them, and comes from the read log. The `.data` and
+  `.folded` files (22–108 MB) are not committed.
+
+## 2. The first query after a cold open (`runs/t49a-table.json`, run `t49a`, 20:38:01 to 20:38:07)
+
+Medians of 15 (min–max), every eviction verified:
+
+| | read-write | read-only |
+|---|--:|--:|
+| cold open, ms | 32.04 (31.76–34.99) | 45.54 (45.08–46.19) |
+| disk requests / KiB of the open | 105 / 5 488 | 111 / 10 360 |
+| **first query after the cold open, ms** | **34.59** (34.15–35.49) | **35.74** (35.30–36.82) |
+| first query after a warm open, ms (5 runs) | 22.42 | 22.82 |
+| blocks it decodes (block-cache misses) | 51 | 51 |
+| disk requests / KiB / KiB per request | 57 / 1 200 / 21.1 | 28 / 3 064 / 109.4 |
+| major page faults | 0 | 28 |
+| in the source's reads / decoding, ms (read log) | 12.2 / 0.4 | 0.0 / 13.6 (the faults are in the decode) |
+
+The 22.4 ms a warm first query takes is mostly the first-use FST check of six segments (ADR-0072). The cold surplus, 12.2 ms
+read-write, is the 51 blocks (`runs/t49b-sections-rw-cold-1.tsv`): 17 of `IdList` (5.0 ms), 14 of `Norms` (1.5 ms:
+each segment's norms are read whole at their first use, and the kernel does read ahead on those sequential reads),
+6 each of `TermInfo`, `Postings` and `Freqs` (1.7, 2.3, 1.4 ms) and 2 of `Skip` (0.5 ms). One request per block
+read-write (the 6 more are the kernel's own). Read-only, the mapping reads 128 KiB around each fault, so 28 requests
+bring 3.0 MB for the same 0.8 MB of blocks, and take as long.
+
+## 3. The cold pass (`runs/t49b-pass.tsv`, run `t49b`, 20:38:07 to 20:38:38)
+
+Medians of 7 cold iterations (the pass follows the open and the first query in the same process), then 3 warm ones
+(the file in the page cache, the block cache empty). p50 / p99 over a row's 200 queries, and their sum:
+
+| Row | read-write cold, ms | sum | read-only cold, ms | sum | read-write warm, ms | sum |
+|---|--:|--:|--:|--:|--:|--:|
+| `term` | **1.064 / 6.981** | 308.5 | 0.161 / 7.378 | 152.7 | 0.154 / 0.479 | 36.0 |
+| `and` | 0.202 / 1.891 | 84.9 | 0.131 / 0.384 | 30.1 | 0.135 / 0.338 | 30.2 |
+| `phrase` | 0.426 / 2.579 | 121.3 | 0.178 / 2.696 | 75.7 | 0.176 / 1.145 | 51.9 |
+| `filtered` | 0.233 / 0.536 | 50.8 | 0.224 / 0.517 | 49.2 | 0.217 / 0.508 | 48.8 |
+| `sorted` | 0.185 / 0.811 | 41.0 | 0.180 / 0.790 | 39.7 | 0.179 / 0.563 | 38.9 |
+| `facet` | 0.268 / 0.953 | 59.0 | 0.260 / 0.944 | 58.4 | 0.262 / 0.951 | 58.1 |
+
+(The harness read 0.948 / 6.367 and 0.958 / 6.263 for the cold `term` row under `schedutil`,
+`docs/benchmarks/compare-2026-12-06-200k-after-15.2.43.md`: the driver replays its row.)
+
+**Requests and sizes** (the same medians):
+
+| Row | blocks decoded | queries doing I/O | read-write: requests / KiB / KiB per request | read-only: requests / KiB / KiB per request |
+|---|--:|--:|--:|--:|
+| `term` | 1 425 | 164 of 200 | 1 394 / 26 216 / 18.8 | 339 / 26 576 / 78.4 (238 major faults) |
+| `and` | 414 | 91 | 307 / 4 776 / 15.6 | 7 / 140 / 20.0 |
+| `phrase` | 472 | 113 | 399 / 7 588 / 19.0 | 74 / 6 360 / 85.9 |
+| `filtered`, `sorted`, `facet` | 49, 31, 42 | 6, 4, 3 | 9, 11, 4 requests | 0, 2, 4 requests |
+
+**Where the time goes** (read log, iteration 1, `runs/t49b-wait-rw-cold-1.tsv`; "in a read" is the union of the
+reads' intervals, since a search may run its views on the pool and read several segments at once):
+
+| Read-write, cold | row's ms | in a read | decoding | the rest |
+|---|--:|--:|--:|--:|
+| first query | 34.9 | 12.4 | 0.4 | 22.1 (the FST checks) |
+| `term` | 309.7 | **279.2** | 17.0 | 13.5 |
+| `and` | 83.9 | 55.2 | 4.8 | 23.9 |
+| `phrase` | 119.6 | 71.5 | 5.7 | 42.4 |
+| `term`, warm page cache | 36.8 | 5.4 | 17.0 | 14.4 |
+
+So 90 % of the cold `term` row is waiting in `pread`, about 0.2 ms a block; the decode (CRC, codec, copy) is the same
+17 ms cold and warm. The perf records agree on the CPU side (`perf/cold-rw-r1.split.txt`, `-r2`): of the cycles inside
+`search_json`, 23.5 and 23.4 % are in the source's read (the system call, the kernel's copy, the page cache), 3.3 and
+3.4 % the block CRC, 11.1 and 10.9 % the rest of the decode, 12.9 and 13.0 % the first-use FST check, 49.0 and 49.2 %
+everything else. Read-only (`perf/cold-ro-r1.split.txt`, `-r2`) the source's read is 0.1 % and the page faults sit in
+the CRC: 17.7 and 17.8 %.
+
+**Which sections** (`runs/t49b-sections-rw-cold-1.tsv`, blocks, queries reading the section, ms in its reads):
+
+| Row | `TermInfo` | `Postings` | `Freqs` | `Skip` | `Positions` | `IdList` |
+|---|--:|--:|--:|--:|--:|--:|
+| `term` | **603** (158 q, 144.5 ms) | 368 (142 q, 90.9) | 184 (79 q, 41.6) | 107 (55 q, 22.0) | | 163 (30 q, 26.0) |
+| `and` | **297** (112 q, 47.5) | 109 (63 q, 7.9) | 8 | | | |
+| `phrase` | 67 (47 q, 8.4) | 8 | | | **397** (124 q, 80.8) | |
+
+`TermInfo` is 42 % of the `term` row's blocks and 72 % of `and`'s. It is 19.8 MB of the 84.2 MB file (23.5 %, 1 217
+blocks, stored uncompressed, `runs/sections-by-segment.tsv`), and a term lookup reads one 16 KiB block of it per
+segment to use 56 or 112 bytes: the `term` row's 200 words touch half of all `TermInfo` blocks. That is a property of
+the format (SPEC §5.3.1), out of this leaf's scope (format: no); §6 names it as a new leaf.
+
+**One query** (`runs/t49b-term-00002-rw-cold-1.tsv`, `term-00002`, "mixed", the slowest of the row at 9.19 ms): 36
+reads, each 0.16 to 0.34 ms, back to back: 6 `TermInfo` (one per segment, from the statistics' lookup,
+`stats.rs::lookup`), then per segment its `Skip`, `Postings` and `Freqs` blocks (14), then 16 of `IdList` for the 10
+hits (the record ends' block and the id's block of each, `Segment::id_of`). Every stage's blocks are known before its
+first read: the `TermInfo` blocks from the FSTs, which are in memory; the lists' first blocks from the infos; the
+`IdList` blocks from the hits' docids.
+
+## 4. What the kernel reads ahead
+
+- **Read-write (`pread`): nothing.** (Corrected in §9.4: it does read ahead where a read's neighbours are already
+  in the page cache, which a fifth of this row's block reads and half of `and`'s were living on.) A block is 16 400
+  bytes, 4 or 5 pages; the row reads 18.8 KiB per request and one
+  request per block (1 394 for 1 425). The reads land all over the file, so the kernel's sequential detection never
+  starts, except for `Norms` (5 consecutive blocks: 14 blocks in 1.5 ms in the first query).
+- **Read-only (the mapping): 128 KiB around every fault** (`read_ahead_kb`), wanted or not. For the cold `term` row
+  that is 339 requests of 78 KiB for the same 26 MB, and half the row's time (152.7 ms against 308.5): the row is dense
+  enough on this index that the neighbours get used. A query whose blocks are all new still waits for one fault after
+  another: the p99 is the same in both modes (7.4 and 7.0 ms). At the open the same read-around is waste: 10.4 MB read
+  for 4.2 MB used (15.2.43's finding).
+- **Neighbours, counted** (`runs/t49b-adjacent-rw-cold-1.tsv`, the read log in order): within a query, consecutive
+  blocks of one section are rare: 1 419 runs for the `term` row's 1 425 blocks, 413 for `and`'s 414, 452 for
+  `phrase`'s 472, 43 for the first query's 51 (the norms). Across the pass they are common: had every miss read its
+  aligned group of 8 blocks (128 KiB), the `term` row's 1 425 blocks would be 243 requests, and 60 with groups of 32.
+
+## 5. The prototypes
+
+### 5.1 (a) Asking for a plan's blocks before reading them
+
+`posix_fadvise(POSIX_FADV_WILLNEED)` on the segment's file handle for exactly the blocks about to be read (blocks the
+block cache holds are skipped), at three places: `terminfo`, in the statistics' lookup, the term's `TermInfo` block in
+every segment before the first is read; `lists`, once a segment's info is read, the first block of its `Postings` and
+`Freqs` and its `Skip` entries (`lists=2` also the first `Positions` block); `ids`, before the page's documents are
+read, the `IdList` blocks holding every hit's record ends, then the blocks holding the ids. It works for the mapping
+too: the advice fills the page cache the mapping reads.
+
+Cold pass, read-write, medians of 7 (`runs/t49d-pass.tsv`; p50 / p99, the row's sum):
+
+| Variant | `term` | sum | `and` | sum | `phrase` | sum |
+|---|--:|--:|--:|--:|--:|--:|
+| base | 1.053 / 6.912 | 308.6 | 0.202 / 1.915 | 84.7 | 0.423 / 2.498 | 119.6 |
+| `terminfo` | 0.751 / 6.038 | 224.4 | 0.322 / 1.360 | 77.1 | 0.455 / 2.461 | 124.6 |
+| `terminfo,lists` | 0.656 / 4.752 | 161.0 | 0.340 / 1.161 | 77.6 | 0.464 / 2.872 | 126.1 |
+| `ids` alone | 1.050 / 5.494 | 298.3 | 0.206 / 1.897 | 85.1 | 0.425 / 2.479 | 121.1 |
+| **`terminfo,lists,ids`** (`p-all`) | **0.655 / 2.494** | **148.5** | 0.334 / 1.172 | 77.6 | 0.466 / 2.792 | 125.8 |
+| the same with `lists=2` (positions) | 0.691 / 2.756 | 164.7 | 0.349 / 1.316 | 82.6 | **0.259 / 1.249** | **65.6** |
+
+The open and the first query, medians of 15 (`runs/t49h-table.json`; `t49c` reads the same within 0.4 ms):
+
+| Cold | open, ms | first query, ms | open + first |
+|---|--:|--:|--:|
+| base, read-write | 31.88 | 34.96 | 66.8 |
+| `p-all`, read-write | 31.80 | **28.01** | 59.8 |
+| base, read-only | 45.21 | 36.06 | 81.3 |
+| `p-all`, read-only | 45.22 | **24.73** | 69.9 |
+
+What it does and does not do:
+- **The tail and the first query.** The `term` p99 falls 64 %, its sum 52 %, the first query 7.0 and 11.3 ms of its
+  11.9 and 12.8 ms cold surplus (`t49h`). A traced query (`runs/t49f-term-00016-alllog-rw-cold-1.tsv`): the six `TermInfo`
+  blocks arrive in 0.4 ms (§3's six serial reads took 1.6), the lists in 0.9, the ids in 1.2. What stays serial in the first query: the
+  norms (14 blocks, 2.4 ms, not advised in the prototype) and what is left of the ids (1.8 ms).
+- **`phrase` needs its positions asked for** (`lists=2`: p50 −39 %, p99 −50 %, sum −45 %; an artifact of the
+  prototype, §9.4: the earlier rows had asked for those positions), and a `term` row must not
+  be: advising positions for every term costs the `term` row 311 requests and 10 % of its sum. Which lists a term's
+  matcher will read is known to the plan, not to the statistics' lookup, where the prototype hooks.
+- **The `and` median gets worse** (0.202 → 0.334 ms) while its p99 (−39 %) and its sum (−8 %) improve. Per query
+  (`t49f` iteration 3): of the 118 queries that read blocks, 46 are faster and 51 slower; the 82 that read none are
+  unchanged. A conjunction reads little of its lists (109 `Postings` and 8 `Freqs` blocks for 297 `TermInfo`), and
+  the prototype asks for every term's lists in every segment: an advice for pages not in the page cache costs about
+  16 µs of kernel time (1 463 calls in the `term` pass, `strace -c`, context), wasted when the block is not read.
+  `lists=3` (no `Freqs`) does not help (`t49f`: 0.342 / 1.173, sum 78.4). An implementation hooks where the matcher is
+  built, and asks only for what that matcher opens.
+- **`filtered` and `sorted` cold, +8 to +10 %** on their sums (`t49f`: 50.0 → 55.1 and 41.4 → 44.7 ms; the prototype
+  binary with no switch reads 50.5 and 42.5): rows that read almost nothing (49 and 31 blocks) pay the prototype's
+  ungated calls. Same remedy: nothing is asked for unless a read missed.
+- **Read-only, the advice replaces the mapping's read-around**, which that pass was living on (`t49d`, `p-all-ro`):
+  `term` 0.159 / 7.396 → 0.622 / 2.863 (sum 153.8 → 141.0), `and` 0.129 / 0.384 → 0.332 / 1.085 (sum 29.9 → 76.6),
+  `phrase` 0.179 / 2.942 → 0.266 / 2.880 (sum 75.8 → 86.8): the tail and the first query gain, the medians and the
+  pass's total lose (259.5 → 304.4 ms). Asking for aligned groups of 8 blocks instead (`pg=8`, `t49f`,
+  `p-allpg8-ro`) keeps the read-around: 0.177 / 7.386 (129.4), 0.155 / 0.414 (35.5), 0.198 / 2.698 (79.4), total 244.2,
+  and no gain on the tail. It is one or the other (§5.3).
+
+### 5.2 (b) Coalescing neighbouring block reads
+
+There is almost nothing to coalesce (§4: 1 419 runs for 1 425 blocks). The `span` switch asks for every block of a
+multi-block read at once: the cold `term`, `and` and `phrase` rows read 1.059 / 6.901, 0.203 / 1.939 and
+0.424 / 2.514 against the base's 1.053 / 6.912, 0.202 / 1.915 and 0.423 / 2.498 (`t49d`, `p-span-rw`). The one place
+with runs is a segment's norms at their first use (14 blocks, 5 in the largest segment), where the kernel's own
+readahead already merges requests (1.5 ms for the 14). Not worth a change by itself.
+
+### 5.3 (c) Reading a miss's blocks in larger ranges
+
+`ra=G`: a miss asks the kernel for its aligned group of G blocks, then reads its own. Read-write, cold `term`,
+medians of 7 (`runs/t49e-pass.tsv`):
+
+| G (KiB) | p50 / p99, ms | sum | requests | KiB read |
+|---|--:|--:|--:|--:|
+| base | 1.075 / 7.033 | 309.9 | 1 403 | 26 232 |
+| 2 (32) | 0.697 / 7.324 | 252.8 | 848 | 27 024 |
+| 4 (64) | 0.431 / 6.829 | 200.8 | 462 | 28 684 |
+| 8 (128) | **0.164 / 8.666** | 148.9 | 239 | 28 352 |
+| 16 (256) | 0.173 / 9.766 | 123.8 | 114 | 26 424 |
+| 32 (512) | 0.188 / 7.339 | 108.0 | 57 | 22 728 |
+
+With 8, `and` reads 0.141 / 0.389 (sum 32.8) and `phrase` 0.188 / 2.822 (78.2): the read-write pass then reads as
+the read-only one does today. The medians gain because this pass is dense on a small index: a row's 200 queries use
+the neighbours an earlier miss brought in. The tail does not gain, and loses from 8 up, because the first queries of
+the pass pay for the groups: a query of 36 new blocks reads 4.6 MB instead of 0.6 MB, at the disk's rate. Combined
+with the plan's advice it is worse on the tail than the advice alone (`t49d`, `terminfo,lists,ids,ra=8`: `term`
+0.181 / 7.219; `t49f`, `pg=8`: 0.190 / 8.021): large requests queue in front of the blocks the query waits for. On an
+index much larger than its queries' working set the neighbours are not used, and a miss costs 8 times its bytes.
+
+### 5.4 (d) The read-only open's kept ranges, and the open in both modes
+
+Cold open, medians of 15 (`runs/t49h-table.json`; first query after it; warm open, 5 runs; anonymous and file-backed
+resident memory after the open, kB):
+
+| Variant | cold open, ms | first query, ms | warm open, ms | RssAnon / RssFile |
+|---|--:|--:|--:|--:|
+| read-only, base (the mapping) | 45.21 | 36.06 | 1.854 | 2 816 / 13 452 |
+| read-only, kept ranges by `pread` (`kept-pread`) | 34.68 | 42.05 | 3.830 | 6 796 / 7 020 |
+| read-only, the mapping, the kept ranges asked ahead (`open`) | 29.42 | 41.98 | 2.000 | 2 816 / 11 332 |
+| read-only, `open` and the record blocks asked exactly (`open,span`) | **25.68** | 40.63 | 2.027 | 2 816 / 10 584 |
+| read-only, `open,kept-pread` | 30.81 | 42.28 | 3.916 | 6 796 / 7 084 |
+| read-only, `open,span` + the plan's advice (`p-fullb`) | **25.71** | **28.30** | 2.002 | 2 812 / 10 600 |
+| read-write, base | 31.88 | 34.96 | 3.837 | 6 816 / 5 872 |
+| read-write, `open` | **27.10** | 35.53 | 4.047 | 6 816 / 6 124 |
+| read-write, `open,span` + the plan's advice (`p-fullb`) | **27.13** | **28.02** | 4.063 | 6 820 / 6 244 |
+
+`open`: before the first segment, the advice for every segment frame's header and footer tail; after each footer,
+for every block table's tail and every raw section.
+
+- **`pread` for the kept ranges works as 15.2.43's prototype said** (45.2 → 34.7 ms; it read 33.8 against 44.4), and
+  costs 4.0 MB of heap for this index (the FSTs copied instead of mapped: `RssAnon` 2.8 → 6.8 MB, what the
+  read-write open holds) and a warm open twice as long (1.85 → 3.83 ms: the copy).
+- **Asking ahead through the mapping is better on each count**: 25.7 ms cold with the record blocks included, no
+  copy, a warm open 0.15 ms longer. It reads 4.5 MB instead of 10.4.
+- **The first query pays for what the open no longer drags in**: every variant that stops the read-around at the open
+  takes the read-only first query from 36.1 to 40.6–42.3 ms, unless the query's own blocks are asked for (28.3). Open
+  plus first query: base 81.3 ms; `kept-pread` 76.7; `open,span` 66.3; with the plan's advice 54.0.
+- **Read-write the open gains 4.8 ms** (31.9 → 27.1). 15.2.43's prototype read 23.3; the real open also reads the
+  record arrays' blocks and tombstone sidecars.
+
+### 5.5 What it costs warm, and memory
+
+Seven warm runs of five passes per side (`runs/t49g-warm.tsv`, run `t49g`; the file in the page cache). Passes 2–5 read
+every block from the block cache, as the harness's warm rows do; pass 1 decodes each block once from the page cache.
+
+| `term`, ms (median of 7 files; minimum) | base | prototype, no switch | `ids` | `terminfo,lists,ids` | `ra=8` |
+|---|--:|--:|--:|--:|--:|
+| warm p50 (passes 2–5, 800 queries) | 0.0730; 0.0714 | 0.0730; 0.0700 | 0.0740; 0.0716 | 0.0758; 0.0719 | 0.0728; 0.0717 |
+| warm sum | 57.94; 56.16 | 56.96; 55.11 | 59.04; 56.42 | 59.53; 57.69 | 58.37; 56.89 |
+| pass 1 sum (page cache warm, block cache empty) | 36.52; 36.16 | 36.96; 36.30 | 37.25; 36.28 | **39.35**; 38.72 | **39.68**; 39.28 |
+
+- **Block-cache-warm rows**: level within the run's spread. The prototype's hooks are not gated (its `ids` hook
+  probes the cache for every hit of every query, 1 to 3 µs); an implementation asks only after a read missed the
+  block cache, so a warm query pays one comparison. The `terminfo` and `lists` hooks sit in the statistics' lookup,
+  which runs once per term and snapshot (the lookup is cached): they never run for a warm query.
+- **The first pass on a warm page cache: +7.7 %** (`terminfo,lists,ids`) and +8.7 % (`ra=8`) on the `term` row's
+  sum: an advice for pages already resident is a system call of about 2 µs per block's first read (1 425 blocks,
+  2.8 ms). `and`: 30.75 → 32.95 ms; `phrase` 52.09 → 53.91.
+- **A warm open: +0.15 ms read-only, +0.21 ms read-write** with `open` (about 115 calls); +1.98 ms read-only with
+  `kept-pread`.
+- **Criterion's benches** open `SimFile` containers or segments in memory: an advice there is a trait method that does
+  nothing. Not measured in phase 1 (no `src` change to bench).
+- **Memory**: (a) and (c) allocate nothing in the process; what they read sits in the page cache, which the kernel
+  reclaims. (a) reads the blocks the query then reads (plus what it over-asks: +32 % requests on the prototype's `and`
+  row); (c) reads up to G times a miss's bytes (on this pass the total is the same, 28 against 26 MB). (d) by `pread`
+  adds the kept ranges to the heap, 4.0 MB here, per read-only handle, where the mapping shares them between
+  processes. The read-only open's file-backed resident memory falls with the advice (13.5 → 10.6 MB): no read-around.
+
+## 6. Options, and a recommendation
+
+| | Option | Gains (cold, this index) | Costs |
+|---|---|---|---|
+| A | **Ask for a search's blocks before reading them**: a term's `TermInfo` block in every segment, the first blocks of the lists its matcher opens (positions for a phrase), a text field's norms at their first use, the page's `IdList` blocks. Only after a read missed the block cache. | `term` 1.05 / 6.91 → 0.66 / 2.49 ms, sum −52 %; first query 35.0 → 28.0 read-write, 36.1 → 24.7 read-only; `phrase` 0.42 / 2.50 → 0.26 / 1.25 with positions | first pass on a warm page cache +8 % (2 µs per block's first read); `and` p50 0.20 → 0.33 in the prototype (over-asking; the matcher-level hook is meant to remove it, unmeasured); read-only medians lose the mapping's read-around (`term` p50 0.16 → 0.62, the pass's total +17 %) |
+| B | **Ask for the open's ranges ahead**: every frame header and footer tail first, then each segment's table tails and raw sections, and the record blocks the open checks; the read-only open keeps the mapping | cold open 31.9 → 27.1 read-write, 45.2 → 25.7 read-only | warm open +0.15 to +0.21 ms (about 115 system calls); the read-only first query loses the open's read-around (36.1 → 40.6) unless A is in |
+| C | The read-only open's kept ranges by `pread` (the leaf's (d)) | cold open 45.2 → 34.7 | 4.0 MB of heap per handle; warm open 1.85 → 3.83 ms; first query 36.1 → 42.1 |
+| D | A miss reads its aligned group (128 KiB) | `term` p50 1.05 → 0.17, sum −52 %; `and` 0.20 / 1.92 → 0.14 / 0.39 | `term` p99 6.9 → 8.7; up to 8 times a miss's bytes on an index larger than the working set; undoes A's tail |
+| E | Coalesce multi-block reads | none measurable | |
+
+**Recommendation: A and B; not C, D or E.**
+- A is what the leaf is about: a query that needs blocks from the disk waits for one round per stage instead of one
+  per block. It changes no result, no error and no check, and it is exact: it asks for blocks the query reads next.
+- B is the same idea at the open, gains more than C on the read-only open without C's copy, and makes the two modes
+  open alike (27.1 and 25.7 ms). B without A makes the read-only first query slower, so B goes with A.
+- D buys the harness's cold medians with its tails, on the strength of this pass being dense on a small index. If the
+  cold p50 matters more than the cold p99 and the first query, D with groups of 8 is the option, alone, and then
+  read-write behaves as read-only does today. I would not: the row a user feels after an open is the first query.
+- **What A will not do**: bring the cold `term` p50 near the 0.13 ms of the whole-frame open (0.66 is the estimate),
+  or fix that a term lookup reads 16 KiB per segment for one 56-byte record.
+
+**Two points to decide with A** (both follow from §5.1):
+1. Read-only, exact advice trades the pass's medians for its tail and its first query. The alternative is to leave a
+   mapped segment's block reads to the mapping (no A when mapped): then B must not be applied read-only either, or
+   the first query pays (§5.4), and the read-only open stays at 45 ms unless C is taken. I recommend exact advice in
+   both modes: one read path, the same tails.
+2. The 8 % on the first pass over a warm page cache. It can be removed by not advising once reads come back fast
+   (a heuristic), or by trying a non-blocking read first (`preadv2` with `RWF_NOWAIT`, Linux only). I recommend
+   accepting it in this leaf and measuring: no block-cache-warm row pays it.
+
+**New leaves this finding suggests** (to add in phase 2, not done here):
+- `TermInfo` is 23.5 % of the file, uncompressed, and a lookup reads a 16 KiB block per segment for 56 bytes; 42 % of
+  the cold `term` row's blocks and 72 % of `and`'s. A format question (SPEC §5.3.1): smaller blocks for that section,
+  or the record's hot fields beside the FST.
+- A hit's id costs two `IdList` blocks (its record ends and its bytes): 16 reads for 10 hits.
+
+**Platforms.** `posix_fadvise` exists on Linux, Android and the BSDs; macOS has `fcntl(F_RDADVISE)`; Windows has
+nothing for a file handle. Elsewhere the advice is a no-op and the reads are as today. The call goes in
+`persia_storage::sys` beside `pread` (ADR-0021).
+
+## 7. SPEC and ADRs
+
+- **No rule of SPEC changes**: no result, error, check or on-disk byte. §10.6 already lists readahead as the read
+  path's ("range-request coalescing, readahead for sequential sections"), there for remote reads; its paragraph on a
+  local database's segments (ADR-0073) says each block "is read from the file (or its mapping) when it is first
+  decoded", which stays true: an advice reads nothing into the process. I propose one sentence there saying that the
+  local read path may ask the operating system to read ahead the blocks a search or an open is about to read, that it
+  is a hint with no effect on results or errors, and where it is a no-op.
+- **§7.3 (interruption)** says what runs to its end past a deadline: "a step of a reader (one block decoded…)". An
+  advice does not block and is not a step. One consequence to state: a search stopped at its deadline or cancelled
+  may leave advised reads in flight in the kernel, which finish and stay in the page cache. The hints themselves must
+  ignore their own failures and must not run a check the search would not run at that point (a hint for a segment
+  whose FST is not checked yet would have to check it): so the order in which errors are reported is unchanged. I
+  propose a clause in §7.3 with the §10.6 sentence.
+- **ADR-0021** (OS calls std lacks) needs an amendment for `posix_fadvise`; **ADR-0073** decision 4 (how the bytes are
+  read) one for the advice. No new ADR, unless D is chosen (a readahead policy is a decision of its own).
+- **Format: no.**
+
+## 8. What phase 1 asked
+
+| Item | Where |
+|---|---|
+| The first query after a cold open, read-write and read-only, eviction verified | §2 (`t49a`) |
+| The harness's cold `term`, `and` and `phrase` passes: blocks, sections, requests and sizes, disk wait against decode | §3 (`t49b`, the read log, the perf records) |
+| The readahead the kernel does | §4 |
+| (a) `posix_fadvise(WILLNEED)` of a plan's ranges | §5.1 |
+| (b) coalescing neighbouring block reads | §5.2: nothing to coalesce |
+| (c) larger ranges on a cold cache | §5.3 |
+| (d) the read-only open's kept ranges by `pread` | §5.4: 34.7 ms against 45.2; asking ahead through the mapping reads 25.7 |
+| Warm cost and memory of each | §5.5 |
+| Options and a recommendation; SPEC | §6, §7 |
+
+## 9. Phase 2: the hints, implemented and measured (ADR-0073 amended)
+
+The user chose options A and B (2026-12-06): exact hints in both modes, the 8 % on a first pass over a warm page
+cache accepted, one sentence in SPEC §10.6 and one clause in §7.3, ADR-0021 and ADR-0073 amended, no format change.
+Commits: `2ac09e4e` (SPEC, ADRs), `145449fe` (storage: `posix_fadvise` behind `ContainerFile::advise_willneed`),
+`6a44bf6b` (A: a search asks ahead), `068f4626` (B: an open asks ahead), `239159cf` (the gate across searches),
+`9dd731bf` (the test-writer's tests), `2843fe9f`, `080f89b1`, the review fix-up `f8a60c81`, `10aa49f0` (a test for
+the mutation check's one survivor). Code measured: **`10aa49f0`**; base `196c6b1`. Governor `performance`,
+`perf_event_paranoid` 1 and `kptr_restrict` 1 before and after every run, never changed
+(`phase2/profiling-state-phase2.csv`, 118 reads, 2026-12-06 22:36 to 2026-12-07 10:47). Data under
+`docs/perf/data/2026-12-06-first-pass-reads/phase2/`.
+
+**What a hint is.** `posix_fadvise(WILLNEED)` on the frame's file handle for bytes about to be read (Linux and
+Android; nothing elsewhere), given only after one of a search's own reads missed the block cache: a thread counts
+its own misses, a search reads the count around its planning, its views and its page, and tells its snapshot's
+statistics when it missed, which the next plan hears once. A search asks for: a term's `TermInfo` block in every
+segment whose FST is checked; before its views run, the first blocks of the lists each view's matcher opens (by the
+shape of the plan) and the scored fields' norms; before a page of ids is read, the blocks of the hits' record ends,
+then of the ids. An open asks for every segment's header and footer, then each segment's tables, raw sections and
+checked record blocks. Hints change no result and no error, and never run an FST's first-use check.
+
+### 9.1 The driver: cold open, first query, cold pass (`phase2/runs/`)
+
+Run `t49p` (01:05:45 to 01:06:03): 15 cold iterations of four sides, the driver at the base and at the head
+(`scripts/build-head49.sh`, SHA-256 in `phase2/build/binaries-head.sha256`), every eviction `mincore` verified at 0 of
+20 570 pages; then 5 warm runs each. Medians (min–max), `phase2/runs/t49p-table.json`. A machine-wide stall hit
+iterations 7 to 9 (6 runs of 60: `t49p-first.jsonl`); the medians stand with them.
+
+| | base `196c6b1` | head `10aa49f` | change |
+|---|--:|--:|--:|
+| read-write cold open, ms | 31.49 (30.75–2 910.6) | **25.19** (24.69–375.4) | −20 % |
+| read-only cold open, ms | 45.05 (44.56–2 634.4) | **24.15** (23.66–342.9) | −46 % |
+| first query after the read-write cold open, ms | 35.13 (34.21–1 358.1) | **27.39** (26.76–293.5) | −22 % |
+| first query after the read-only cold open, ms | 36.06 (35.30–907.6) | **28.80** (28.31–293.5) | −20 % |
+| read-write warm open, ms | 3.799 | 3.892 | +0.09 ms |
+| read-only warm open, ms | 1.865 | 1.946 | +0.08 ms |
+| first query after a warm open, read-write / read-only, ms | 22.81 / 22.68 | 22.82 / 22.61 | |
+| disk requests / KiB of the cold open, read-write | 105 / 5 488 | 114 / 4 424 | |
+| disk requests / KiB of the cold open, read-only | 111 / 10 360 | 113 / 4 552 | |
+| disk requests / KiB of the first query, read-write | 57 / 1 200 | 39 / 872 | |
+| disk requests / KiB of the first query, read-only | 28 / 3 064 | 39 / 1 520 | |
+
+The cold open is under 50 ms in both modes, and the two modes now open alike. The first query's cold surplus over a
+warm one went from 12.3 to 4.6 ms read-write and from 13.4 to 6.2 read-only. What is left of it is serial by rule:
+no FST is checked when the first query looks its term up, so its six `TermInfo` reads get no hint (ADR-0073's
+amendment, decision 1), and the prototype's 28.0 ms had them (§5.1: it checked every segment's FST before the first
+read, which changes the order of the checks).
+
+Run `t49q` (01:06:03 to 01:06:45): 7 cold iterations of the pass, then 3 warm. `phase2/runs/t49q-pass.tsv`, p50 / p99
+ms and the row's sum:
+
+| Cold row | base, read-write | sum | head, read-write | sum | base, read-only | sum | head, read-only | sum |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| `term` | 1.055 / 7.115 | 308.5 | **0.723 / 2.583** | 162.5 | 0.158 / 7.418 | 152.0 | 0.690 / 2.762 | 164.6 |
+| `and` | 0.197 / 1.888 | 83.9 | 0.336 / 1.588 | 84.5 | 0.130 / 0.387 | 30.0 | 0.233 / 1.671 | 72.5 |
+| `phrase` | 0.423 / 2.487 | 121.5 | 0.400 / 1.876 | 104.8 | 0.176 / 2.730 | 75.8 | 0.355 / 2.018 | 94.2 |
+| `filtered` | 0.221 / 0.527 | 49.6 | 0.224 / 0.610 | 52.9 | 0.231 / 0.534 | 51.5 | 0.220 / 0.535 | 50.2 |
+| `sorted` | 0.187 / 0.811 | 42.1 | 0.193 / 0.763 | 44.1 | 0.182 / 0.776 | 40.0 | 0.186 / 0.762 | 43.9 |
+| `facet` | 0.263 / 0.947 | 58.4 | 0.263 / 1.121 | 60.8 | 0.261 / 0.930 | 58.5 | 0.261 / 0.927 | 59.1 |
+
+- **Read-write `term`**: p50 −31 %, p99 −64 %, sum −47 %. `phrase`: −5 %, −25 %, −14 %.
+- **Read-write `and`: p99 −16 %, sum +0.8 %, p50 +71 %** (0.197 → 0.336 ms). §9.4 has the cause: not over-asking,
+  as §5.1 supposed, but the kernel's own readahead, which a hinted read no longer starts.
+- **`filtered`, `sorted`, `facet`** read few blocks: their sums read 4 to 7 % higher, `facet`'s p99 0.95 → 1.12.
+- **Read-only**, as the decision accepted (ADR-0073 amended): the hints replace the mapping's read-around. `term` p50
+  0.158 → 0.690 ms and p99 7.42 → 2.76; `and` 0.130 / 0.387 → 0.233 / 1.671; `phrase` 0.176 / 2.730 → 0.355 /
+  2.018; the three rows' total 257.7 → 331.3 ms (+29 %; the prototype measured +17 %).
+
+### 9.2 Warm cost (`phase2/runs/t49r-warm.tsv`, run `t49r`, 01:07:10 to 01:08:14)
+
+Seven warm runs of five passes per side. Passes 2–5 read every block from the block cache (the harness's warm rows);
+pass 1 decodes each block once from the page cache. Median of 7 files (minimum):
+
+| Row, ms | base, read-write | head, read-write | base, read-only | head, read-only |
+|---|--:|--:|--:|--:|
+| `term`, warm p50 | 0.0723 (0.0722) | 0.0723 (0.0701) | 0.0718 (0.0714) | 0.0731 (0.0718) |
+| `and`, warm p50 | 0.0862 (0.0860) | 0.0871 (0.0855) | 0.0855 (0.0852) | 0.0867 (0.0854) |
+| `phrase`, warm p50 | 0.1262 (0.1238) | 0.1266 (0.1251) | 0.1247 (0.1236) | 0.1275 (0.1266) |
+| `filtered`, warm p50 | 0.2166 (0.2103) | 0.2120 (0.2081) | 0.2134 (0.2040) | 0.2136 (0.2091) |
+| `sorted`, warm p50 | 0.1779 (0.1736) | 0.1804 (0.1753) | 0.1759 (0.1676) | 0.1810 (0.1787) |
+| `facet`, warm p50 | 0.2523 (0.2510) | 0.2530 (0.2443) | 0.2523 (0.2453) | 0.2527 (0.2511) |
+| `term`, pass 1 sum (page cache warm, block cache empty) | 36.05 | **38.70** (+7.4 %) | 34.05 | **36.51** (+7.2 %) |
+| `and`, pass 1 sum | 30.30 | 31.84 (+5.1 %) | 29.00 | 30.87 (+6.4 %) |
+| `phrase`, pass 1 sum | 51.02 | 53.32 (+4.5 %) | 50.46 | 52.65 (+4.3 %) |
+
+The table's block-cache-warm rows read −2.1 to +1.4 % read-write (`sorted` +1.4 %) and 0 to +2.9 % read-only
+(`sorted` +2.9 %, `phrase` +2.2 %, `term` +1.8 %, `and` +1.4 %). The first pass of `term`, `and` and `phrase` over
+a warm page cache costs 4 to 7 % more (the other rows −1.6 to +3.0 %), as accepted: a hint for pages already
+resident is a system call per block's first read.
+
+**The warm rows on aligned rebuilds of the driver** (run `t49s`, 02:49:48 to 02:50:52: `scripts/drv-align49.sh`,
+the driver rebuilt at the base and at the head with `-C llvm-args=-align-all-functions=6`, the same seven warm runs,
+`phase2/runs/t49s-warm.tsv`), warm p50, base → head: `term` 0.0726 → 0.0730 read-write and 0.0719 → 0.0721
+read-only, `and` 0.0862 → 0.0861 and 0.0853 → 0.0863, `phrase` 0.1251 → 0.1254 and 0.1247 → 0.1247, `filtered`
+0.2118 → 0.2162 and 0.2151 → 0.2120, `facet` 0.2534 → 0.2541 and 0.2531 → 0.2546: within 0.6 % but for `filtered`
+(+2.1 % read-write, −1.4 % read-only) and `and` read-only (+1.2 %), so what `t49r` read on `term` and `phrase`
+read-only was placement. **`sorted` stays slower: 0.1709 → 0.1754 (+2.6 %) read-write and 0.1716 → 0.1740
+(+1.4 %) read-only**, which the rounds below confirm for that row alone.
+
+**`sorted` alone, 20 rounds of base, head, head, base per mode** (`scripts/sorted49.sh`: each run opens the index
+and runs the row's 200 queries nine times, the last eight warm; the p50 of each run's 1 600 warm queries; no
+block-cache miss in any warm pass):
+
+| Binaries | mode | base, median of 40 runs (quartiles) | head | rounds with the head slower | median of the rounds' differences |
+|---|---|--:|--:|--:|--:|
+| as measured (`t49u`, 02:54:21 to 02:55:47) | read-write | 0.1739 (0.1731–0.1750) | 0.1787 (0.1767–0.1801) | 19 of 20 | +2.4 % |
+| | read-only | 0.1745 (0.1734–0.1758) | 0.1799 (0.1786–0.1811) | 20 of 20 | +2.8 % |
+| aligned (`t49t`, 02:52:01 to 02:53:25) | read-write | 0.1700 (0.1678–0.1710) | 0.1716 (0.1700–0.1732) | 18 of 20 | +1.0 % |
+| | read-only | 0.1694 (0.1677–0.1707) | 0.1727 (0.1712–0.1742) | 17 of 20 | +1.7 % |
+
+**The warm `sorted` row is slower at the head, by 2.4 to 2.8 % at its median, 1.0 to 1.7 % with every function
+aligned.** It is not work the hints add: no read of these passes misses the block cache, so no hint is asked for,
+and the whole run executes the same instructions within 0.1 % (`perf stat`, user space, three runs per side and
+mode, `phase2/runs/t49v-perfstat.tsv`: 5.9081 against 5.9132 × 10⁹ read-write, 5.9073 against 5.9108 read-only;
+aligned 5.9078 against 5.9103 and 5.9058 against 5.9103; the open's hint calls are in those counts). The same
+instructions take longer: code layout inside a hot function, which aligning function starts does not undo. The row
+looks the block cache up about 1 100 times per query (ROADMAP 15.2.40), and this leaf added a line to that
+function's miss path. §9.7 follows that lead: a change there was tried, measured and reverted; ROADMAP 15.2.56.
+
+### 9.3 Engine benches, A/B and placement (`phase2/bench/`)
+
+Criterion medians (95 % CI), run `after49` (01:09:18 to 01:15:30; `scripts/bench49.sh`, base binaries from the base
+worktree, head binaries from the main checkout, SHA-256 in `phase2/build/binaries-after49.sha256`; base then head
+for each binary; `phase2/bench/before-after.txt`, estimates under `phase2/bench/estimates/`):
+
+| Bench | before | after | change |
+|---|--:|--:|--:|
+| `database/open_13_segments` | 6.243 ms | 6.230 ms | −0.2 % |
+| `read_only/reopen_13_segments` | 740.3 µs | 765.1 µs | **+3.4 %** |
+| `read_only/reopen` | 7.015 ms | 7.046 ms | +0.4 % |
+| `read_only/refresh_one_put`, `refresh_unchanged`, `refresh_unchanged_backlog` | 124.9, 100.8, 216.9 µs | 124.0, 102.0, 216.4 µs | −0.7, +1.2, −0.2 % |
+| `segment_open/large_dict`, `large_dict_first_use` | 594.6 µs, 50.91 ms | 559.5 µs, 48.27 ms | −5.9, −5.2 % |
+| `search_suite/term`, `and`, `or` | 45.52, 145.2, 304.7 µs | 45.44, 138.7, 283.3 µs | −0.2, −4.5, −7.0 % |
+| `search_suite/phrase` | 188.3 µs | 209.7 µs (198.8–221.4) | **+11.3 %** |
+| `search_suite/sorted`, `filtered`, `facets` | 145.3, 162.2, 170.8 µs | 147.7, 148.5, 167.9 µs | +1.7, −8.4, −1.7 % |
+| `search_suite/explain`, `explain_filtered` | 130.5, 176.1 µs | 129.5, 175.4 µs | −0.8, −0.4 % |
+
+These benches open `SimFile` containers or segments in memory, where a hint is a call that does nothing.
+
+**Regressions, A/B and placement.**
+- A/B, base, head, base, head on the same binaries (`scripts/ab49.sh`, run `ab1`, 01:56 to 02:00,
+  `phase2/bench/ab1-*-table.txt`): `phrase` 197.6, 191.7, 194.1, 195.1 µs and `refresh_unchanged` 101.7, 100.1,
+  101.5, 100.1 µs are level (the first readings were noise); `reopen_13_segments` 738.0, 748.2, 755.1, 773.4 µs,
+  `term` 46.18, 47.06, 46.78, 47.46 µs and `sorted` 144.0, 143.6, 147.7, 152.1 µs read higher at the head or mixed.
+- Aligned rebuilds of both (`-C llvm-args=-align-all-functions=6`, own target directories), base, head, head, base
+  (`scripts/ab-align49.sh`, 02:04:02 to 02:06:40, `phase2/bench/align-table.txt`): `term` 45.72, 45.47, 46.68, 46.52
+  µs and `sorted` 148.5, 146.4, 147.7, 152.1 µs are level: **placement**. `reopen_13_segments` 751.5, 763.5, 764.9,
+  755.7 µs stays **+1.4 %** at the head.
+- **`reopen_13_segments` is option B's warm-open cost in a simulated file**: about 300 hint calls for 13 segments
+  that do nothing but take the `SimFile`'s recording lock and clone the segment's source handle, some 10 µs. On a
+  real file it is the +0.08 to +0.09 ms of §9.1's warm opens (the decision's table said +0.15 to +0.21). Left as it
+  is and recorded as ROADMAP 15.2.55.
+- The compare harness's warm `sorted` p50 (+5 %, `docs/benchmarks/compare-2026-12-07-200k-after-15.2.49.md`) is the
+  same row. Criterion's `sorted` is level under aligned rebuilds here; the driver's is not (§9.2: +1.0 to +1.7 %
+  aligned, +2.4 to +2.8 % as measured, on the same instructions): a warm row that is slower, ROADMAP 15.2.56.
+
+### 9.4 Two corrections to phase 1
+
+- **§4 said the kernel reads nothing ahead on the read-write path. It does, once the neighbours of a read are in
+  the page cache.** At the base, 207 of the cold `and` row's 414 block reads returned in under 30 µs, their pages
+  already read by the kernel around earlier reads; 265 of `term`'s 1 425 and 173 of `phrase`'s 472
+  (`runs/t49b-pagecache-rw-cold-1.tsv`, the phase-1 read log). A hint fills the page cache before the read, so the
+  read finds its pages and never starts that readahead: the head's `and` row makes 397 disk requests where the base
+  makes 306 (`t49q`). That, not over-asking, is why the `and` median is worse: on a sanity build
+  with the read log (the lookup gate of `s5`, one cold pass, context) every block the `and` row was hinted for was
+  then read by the query that asked (`phase2/sanity/s5-log-rw-summary.tsv`: 52 of 52 `Postings`, 209 of 209
+  `TermInfo`; of the row's 414 block reads, 261 were asked for first). A rule that leaves a block to the kernel
+  when the block before it is
+  cached was tried (sanity run `s6`, 3 iterations, context): it gives the `and` row back (0.209 / 1.72 ms, sum 85.4)
+  and takes half of `term`'s gain (0.929 / 3.80, sum 220.5 against 0.756 / 2.73, 170.6 without it). Not adopted;
+  ROADMAP 15.2.53.
+- **§5.1's `phrase` numbers with `lists=2` (0.259 / 1.249 ms) were an artifact.** The prototype asked for the
+  positions of every term at its first lookup, in the `term` and `and` rows too (the 311 extra requests §5.1 counted
+  as a cost), so the `phrase` row found them in the page cache. Asking for positions only when a phrase is planned,
+  as the implementation does, the row reads 0.400 / 1.876 ms against the base's 0.423 / 2.487.
+
+### 9.5 Tests, mutation, fuzz, review
+
+- **The corruption suites detect what they detected**: `segment` (134 tests, 3 new), `database_replay`,
+  `database_fst_damage`, `fst_checks_counted` pass unchanged; `tests/segment/advised.rs` opens every golden
+  fixture's byte flips through a hinting source and requires the open of a source without hints.
+- **The test-writer's pass** (tests only): `tests/read_ahead_equivalence.rs` (a seeded property: the writer's
+  segments in memory against read-write and read-only reopens, cold and warm, the calling thread and the pool: the
+  same hits, scores, facets and errors; the gate's edges; a database on a real file, mapped and not),
+  `tests/read_ahead_errors.rs` (damaged blocks and FSTs: the same error, in the same order, with the same FST checks
+  and reads as without hints; I/O errors reported by their read and not kept).
+- **Mutation check** (`scripts/mut49.sh`, `phase2/mut/`): 28 mutants at `080f89b1`, all killed; after the review
+  fix-up the 13 it touched at `f8a60c81`: 12 killed, one survived (a view's own misses ignored), which got a test
+  (`10aa49f0`) and is killed (`results-run3.txt`). Each mutant compiled; files restored from copies, the tree equal
+  to HEAD after each run.
+- **Fuzz**: `segment` (which opens every input by ranges too) 4 589 runs in 181 s on `f8a60c81`, clean
+  (`phase2/fuzz/segment.log`).
+- **Review**: four `code-reviewer` passes (correctness, SPEC and error order, storage and API, warm cost and tests),
+  each finding checked by a second reader: no blocker, three majors after de-duplication (`phase2/review/
+  verdicts.tsv`), fixed in `f8a60c81`: the gate listened to every miss of the shared block cache (a merge, a
+  document read, another collection); a cache of capacity 0 never closed it; half of the plan walk's branches had
+  no test.
+- **Not covered by a test**: that `File`'s `advise_willneed` reaches the kernel (removing the override fails no
+  test: a hint has no result to observe but the page cache, which the driver's `mincore` checks and the timings
+  above read, on Linux only), and hints to the file a compaction wrote (`SimFs` records no advice for it; the engine's
+  `hints_follow_a_relocated_segment` covers the segment's side).
+
+### 9.6 The leaf's [T]
+
+| [T] | Before (base `196c6b1`) | After (head `10aa49f`) | Where |
+|---|--:|--:|---|
+| harness, cold `term` p50 / p99, ms | 0.924 / 6.011, 0.915 / 6.051 | **0.603 / 2.315, 0.603 / 2.277** | the compare write-up |
+| harness, cold `and` | 0.198 / 1.642, 0.200 / 1.714 | 0.284 / 1.323, 0.291 / 1.320 | p50 worse, §9.4 |
+| harness, cold `phrase` | 0.360 / 2.083, 0.378 / 2.213 | 0.342 / 1.789, 0.353 / 1.698 | |
+| harness, first query after a cold open, ms | 31.44, 32.02 | **25.40, 25.39** | |
+| harness, cold open, ms | 27.63, 27.28 | **20.61, 20.56** | |
+| driver, cold open read-write / read-only, ms | 31.49 / 45.05 | **25.19 / 24.15** | §9.1, both under 50 |
+| driver, first query read-write / read-only, ms | 35.13 / 36.06 | **27.39 / 28.80** | §9.1 |
+| no warm row slower under A/B | | **not met for two rows**: `reopen_13_segments` +1.4 % (B's warm-open cost, 15.2.55) and warm `sorted` +1.0 to +1.7 % under aligned rebuilds of the driver (15.2.56); the others level | §9.2, §9.3 |
+
+Left for later, each a ROADMAP leaf: `TermInfo`'s 16 KiB per lookup (15.2.50), two `IdList` blocks per hit (15.2.51),
+a page of rows (15.2.52), the kernel's readahead beside the hints (15.2.53), a hint longer than the device's cut
+(15.2.54), the warm open's hint calls (15.2.55), the warm `sorted` row (15.2.56), and CI running the engine's
+`test-hooks` suites (0.6.14).
+
+### 9.7 The warm `sorted` row: one change tried, measured and reverted
+
+**Where the cycles are** (`perf record -e cycles:u` at 20 kHz, three runs per side of §9.2's `sorted`-alone run,
+read-write, 03:09:43 to 03:09:48; `phase2/runs/t49-perf-symbols-sorted.tsv`: the difference, the base and the head in
+10⁶ cycles by symbol; context, the record's own cost is in it): at the head `BlockCache::get_item` is a function of
+its own (26.0 of the run's 2 684) where the base has it inlined into its callers, and two functions this leaf did
+not touch take more: `top_sorted` 385.6 → 443.6 and `Postings::advance` 195.6 → 233.6. The per-thread count this
+leaf added to `get_item`'s miss path changed what the compiler inlines around the lookup.
+
+**The change**: the count in a `#[cold] #[inline(never)]` function of its own (`167e074e`; `scripts/
+exp56-cold-miss.diff` is its scratch form on `10aa49f0`). A mutant of the moved line is killed (`phase2/mut/
+results-run4.txt`). Everything was measured again at `167e074e` against the base (`scripts/remeasure49.sh`, 03:20
+to 03:35, then the comparison runs).
+
+| Build | `sorted` warm p50 over 20 rounds, read-write: base → head, median of the rounds' differences (rounds with the head slower) | read-only |
+|---|--:|--:|
+| `10aa49f0` as built (`t49u`, §9.2) | 0.1739 → 0.1787, +2.4 % (19) | 0.1745 → 0.1799, +2.8 % (20) |
+| `10aa49f0`, every function aligned (`t49t`) | 0.1700 → 0.1716, +1.0 % (18) | 0.1694 → 0.1727, +1.7 % (17) |
+| the change, scratch build on `10aa49f0` (`t49w`, 03:11:27 to 03:12:53) | 0.1748 → 0.1738, −0.2 % (9) | 0.1755 → 0.1736, −1.0 % (5) |
+| `167e074e` as built (`t49ab`, 03:24:55 to 03:26:21) | 0.1749 → 0.1754, +0.6 % (14) | 0.1758 → 0.1763, +0.5 % (14) |
+| `167e074e`, every function aligned (`t49ac`, 03:27:01 to 03:28:27) | 0.1694 → 0.1761, +3.7 % (19) | 0.1696 → 0.1749, +3.0 % (19) |
+
+- **The compare harness at `167e074e`** (`phase2/compare-167e074/`: head runs `2026-12-07T0637-200k-167e074e82da`
+  and `2026-12-07T1333-200k-167e074e82da`; base runs `2026-12-07T0646-200k-196c6b18fef0`,
+  `2026-12-07T1323-200k-196c6b18fef0`, `2026-12-07T1340-200k-196c6b18fef0`; all five eligible, governor
+  `performance`). The machine suspended from 03:50:42 to 10:04:59, inside the first base run (`…T0646…`: one
+  repetition set discarded, the one the suspend fell into; two measured repetitions before it and three after);
+  a head run started at 10:11 stopped, disturbed four times just after the resume, and left no result; the last
+  head and base runs ran under an inhibitor lock against another suspend (`scripts/compare49c.sh`). Warm
+  `sorted` p50: **0.175 and 0.176 ms against 0.171, 0.169 and 0.170** (+3 %; it was 0.178 and 0.180 against
+  0.169 and 0.172); warm `and` reads lower, 0.081 and 0.081 against 0.084, 0.083 and 0.084; the other warm rows
+  overlap.
+- **Criterion at `167e074e`, one before/after, not repeated** (`phase2/bench/before-after-after49b.txt`):
+  `search_suite/filtered` 152.0 → 191.8 µs (**+26.2 %**) and `explain_filtered` 175.5 → 219.0 µs (**+24.7 %**),
+  which read −8.4 and −0.4 % at `10aa49f0`; `and` +6.3 %, `sorted` +0.6 %, `reopen_13_segments` +1.6 %,
+  `open_13_segments` +2.3 %.
+- **The cold numbers are the same at both commits** (context for §9.1 and the compare write-up, from a commit
+  whose read path differs only in where that count is compiled). Harness: cold open 21.10 and 20.64 ms against
+  27.24, 26.95, 27.24; first query 25.36 and 25.64 against 31.88, 31.55, 31.90; cold `term` 0.599 / 2.335 and
+  0.593 / 2.303 against 0.932 / 6.087, 0.910 / 5.983, 0.898 / 5.883; `and` 0.288 / 1.292 and 0.275 / 1.292
+  against 0.199 / 1.613, 0.202 / 1.659, 0.192 / 1.508; `phrase` 0.340 / 1.842 and 0.336 / 1.744 against 0.367 /
+  2.157, 0.364 / 2.255, 0.366 / 2.069. Driver (`t49x`, 15 cold iterations; `t49y`, 7; `t49z`, warm): cold open
+  31.66 → 25.52 ms read-write and 45.15 → 24.31 read-only, first query 34.76 → 27.08 and 35.81 → 28.78; cold
+  `term` 1.059 / 7.094 → 0.730 / 2.625 read-write; warm `sorted` 0.1769 → 0.1774 and 0.1768 → 0.1768.
+
+**Reading.** The same queries, doing the same work, read between −1.0 and +3.7 % of the base on five builds; a
+cold function for the count made the as-built driver level, left the harness 3 % slower, made the aligned build
+worse, and moved two criterion rows by a quarter in the one reading taken. That is one more layout, not a fix:
+**reverted** (`eb469d73`; the code is `10aa49f0`'s again, which §9.1 to §9.6 and the compare write-up measure).
+What is established: the row is slower at this leaf's code as built, by 2.4 to 2.8 % in the driver and 5 % in the
+harness, on the same instructions, and the inlining around the block cache's lookup is where it changed. What is
+not: a change that holds on every build. ROADMAP 15.2.56.

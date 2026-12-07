@@ -1,0 +1,2 @@
+# run 4: the miss count, now in its own cold function (167e074)
+g1§crates/persia-engine/src/segment/read/cache.rs§    THREAD_MISSES.with(|n| n.set(n.get().wrapping_add(1)));§    THREAD_MISSES.with(|n| n.set(n.get()));§-p persia-engine --features test-hooks --lib -- search::ahead segment::read::cache;;-p persia-engine --features test-hooks --test read_ahead --test read_ahead_equivalence --test read_ahead_errors

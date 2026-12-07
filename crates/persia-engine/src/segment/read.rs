@@ -5,6 +5,7 @@
 // Offsets and lengths come from disk: arithmetic must be checked or explicitly wrapping (ROADMAP 5.3.9).
 #![deny(clippy::arithmetic_side_effects)]
 
+mod advise;
 mod cache;
 mod columns;
 mod error;
@@ -27,6 +28,10 @@ use persia_format::widen::usize_from_u32;
 use persia_format::{BlobRef, ByteSource, Reader};
 use roaring::RoaringBitmap;
 
+pub(crate) use advise::ListsAhead;
+#[cfg(test)]
+pub(crate) use advise::testing as ahead_testing;
+pub(crate) use cache::thread_misses;
 pub use cache::{BlockCache, CacheStats};
 pub use columns::{
     BoolColumn, KeyBlock, KeywordColumn, KeywordCursor, KeywordOrds, Norms, NormsCursor,
@@ -35,6 +40,7 @@ pub use columns::{
 pub use error::{ReadError, SegmentCorruption, UnsupportedSegment};
 pub use footer::FieldStats;
 pub use postings::{BlockMax, Postings, Tombstones};
+pub(crate) use source::FIRST_READ_LEN;
 pub use source::SegmentRanges;
 pub(crate) use terms::prefix_successor;
 pub use terms::{TermIndex, TermInfo, TermStream};
@@ -241,6 +247,10 @@ impl Segment {
         schema: &CollectionSchema,
         cache: Arc<BlockCache>,
     ) -> Result<Self, ReadError> {
+        // A segment read by ranges that keeps nothing yet reads everything below from its source: it asks for it
+        // ahead (ROADMAP 15.2.49). An evolution's reopen holds its footer, tables and raw sections, and asks for
+        // nothing; nor does a segment so short that the footer's read below is the whole of it.
+        let read_ahead = source.keeps_nothing() && source.len() > source.first_read_len();
         let tail = Self::footer_tail(&source)?;
         let footer = footer::parse(tail.as_slice(), source.len(), source.base_offset(), schema)?;
         let mut segment = Self {
@@ -264,7 +274,14 @@ impl Segment {
                 .collect(),
         };
         segment.check_presence()?;
+        // Hints (SPEC §10.6, ADR-0073 amended): the checks below read what they read, in their order.
+        if read_ahead {
+            segment.advise_tables_and_raw_sections();
+        }
         segment.validate_tables()?;
+        if read_ahead {
+            segment.advise_checked_records();
+        }
         segment.check_sections()?;
         Ok(segment)
     }

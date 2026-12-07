@@ -1,0 +1,127 @@
+diff --git a/crates/persia-engine/src/lib.rs b/crates/persia-engine/src/lib.rs
+index d6615502..da0af5e4 100644
+--- a/crates/persia-engine/src/lib.rs
++++ b/crates/persia-engine/src/lib.rs
+@@ -15,6 +15,7 @@ pub mod manifest;
+ pub mod memtable;
+ pub mod merge;
+ pub mod query;
++pub mod readlog;
+ pub mod relax;
+ pub mod schema;
+ pub mod score;
+diff --git a/crates/persia-engine/src/readlog.rs b/crates/persia-engine/src/readlog.rs
+new file mode 100644
+index 00000000..9d75775a
+--- /dev/null
++++ b/crates/persia-engine/src/readlog.rs
+@@ -0,0 +1,49 @@
++//! SCRATCH instrumentation for ROADMAP 15.2.49 phase 1 (never merged): every range a segment read by ranges reads,
++//! with what it was for and how long the read and the decode took.
++use std::sync::Mutex;
++use std::time::Instant;
++
++/// One range read.
++#[derive(Debug, Clone)]
++pub struct Rec {
++    /// `block` (a block decoded) or `kept` (a footer, table or raw section kept by the open).
++    pub tag: &'static str,
++    /// The section's kind, as `Debug` prints it (`?` for a kept range).
++    pub kind: String,
++    /// The section's field.
++    pub field: u32,
++    /// The block's index (0 for a kept range).
++    pub index: u32,
++    /// Offset relative to the segment start.
++    pub start: u64,
++    /// Length in bytes.
++    pub len: u64,
++    /// Nanoseconds in the source's read (pread, or the slice of a mapping).
++    pub read_ns: u64,
++    /// Nanoseconds decoding the block (CRC, codec): page faults of a mapped read land here.
++    pub decode_ns: u64,
++    /// Nanoseconds since the first record of the process.
++    pub at_ns: u64,
++    /// The segment's base offset in the file, to tell segments apart.
++    pub segment: u64,
++}
++
++static LOG: Mutex<Vec<Rec>> = Mutex::new(Vec::new());
++static EPOCH: Mutex<Option<Instant>> = Mutex::new(None);
++
++/// Nanoseconds since the log's epoch.
++pub fn now_ns() -> u64 {
++    let mut e = EPOCH.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
++    let start = *e.get_or_insert_with(Instant::now);
++    u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX)
++}
++
++/// Appends a record.
++pub fn push(rec: Rec) {
++    LOG.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(rec);
++}
++
++/// Takes every record so far.
++pub fn take() -> Vec<Rec> {
++    std::mem::take(&mut *LOG.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
++}
+diff --git a/crates/persia-engine/src/segment/read/source.rs b/crates/persia-engine/src/segment/read/source.rs
+index ee4b5d3e..b71e97d4 100644
+--- a/crates/persia-engine/src/segment/read/source.rs
++++ b/crates/persia-engine/src/segment/read/source.rs
+@@ -206,7 +206,21 @@ impl Source {
+             return bytes;
+         }
+         // Read without the lock: an evolution's reopen of another instance does not wait on this I/O.
++        let t0 = crate::readlog::now_ns();
+         let bytes = r.ranges().read(range.clone())?;
++        let t1 = crate::readlog::now_ns();
++        crate::readlog::push(crate::readlog::Rec {
++            tag: "kept",
++            kind: "?".to_owned(),
++            field: 0,
++            index: 0,
++            start: range.start,
++            len: range.end.saturating_sub(range.start),
++            read_ns: t1.saturating_sub(t0),
++            decode_ns: 0,
++            at_ns: t0,
++            segment: r.ranges().base_offset(),
++        });
+         let mut kept = r.kept.lock().unwrap_or_else(PoisonError::into_inner);
+         if let Some(raced) = held(&kept) {
+             return raced;
+diff --git a/crates/persia-engine/src/segment/read/stream.rs b/crates/persia-engine/src/segment/read/stream.rs
+index 4962eba9..beef3b6c 100644
+--- a/crates/persia-engine/src/segment/read/stream.rs
++++ b/crates/persia-engine/src/segment/read/stream.rs
+@@ -273,11 +273,27 @@ impl<'s> Stream<'s> {
+                 ..
+             } => {
+                 let range = table.block_range(index).map_err(|e| self.error(e))?;
++                let t0 = crate::readlog::now_ns();
+                 let bytes = source
+                     .read(start.saturating_add(range.start)..start.saturating_add(range.end))?;
+-                table
++                let t1 = crate::readlog::now_ns();
++                let r = table
+                     .decode_block(index, &bytes, out)
+-                    .map_err(|e| self.error(e))
++                    .map_err(|e| self.error(e));
++                let t2 = crate::readlog::now_ns();
++                crate::readlog::push(crate::readlog::Rec {
++                    tag: "block",
++                    kind: format!("{:?}", self.kind),
++                    field: self.field,
++                    index,
++                    start: start.saturating_add(range.start),
++                    len: range.end.saturating_sub(range.start),
++                    read_ns: t1.saturating_sub(t0),
++                    decode_ns: t2.saturating_sub(t1),
++                    at_ns: t0,
++                    segment: source.base_offset(),
++                });
++                r
+             }
+         }
+     }

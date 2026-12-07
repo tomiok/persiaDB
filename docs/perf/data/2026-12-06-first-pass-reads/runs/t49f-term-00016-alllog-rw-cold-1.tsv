@@ -1,0 +1,68 @@
+what	section	block	segment_offset	advised_to_block	read_us	at_ms
+advise	TermInfo	59	12312	59	0	82.516
+advise	TermInfo	14	31792272	14	0	82.532
+advise	TermInfo	14	36767936	14	0	82.543
+advise	TermInfo	14	41862248	14	0	82.555
+advise	TermInfo	13	46841144	13	0	82.566
+advise	TermInfo	62	51853360	62	0	82.582
+block	TermInfo	59	12312		202	82.594
+advise	Skip	3	12312	3	0	82.809
+advise	Postings	18	12312	18	0	82.82
+advise	Freqs	6	12312	6	0	82.834
+block	TermInfo	14	31792272		174	82.845
+advise	Postings	2	31792272	2	0	83.034
+advise	Freqs	1	31792272	1	0	83.051
+block	TermInfo	14	36767936		2	83.061
+advise	Postings	2	36767936	2	0	83.073
+advise	Freqs	1	36767936	1	0	83.084
+block	TermInfo	14	41862248		2	83.094
+advise	Postings	2	41862248	2	0	83.107
+advise	Freqs	1	41862248	1	0	83.124
+block	TermInfo	13	46841144		2	83.138
+advise	Postings	2	46841144	2	0	83.151
+advise	Freqs	1	46841144	1	0	83.164
+block	TermInfo	62	51853360		30	83.174
+advise	Skip	3	51853360	3	0	83.216
+advise	Postings	19	51853360	19	0	83.227
+advise	Freqs	7	51853360	7	0	83.241
+block	Skip	3	12312		2	83.261
+block	Postings	18	12312		2	83.275
+block	Freqs	6	12312		2	83.291
+block	Postings	2	31792272		12	83.312
+block	Freqs	1	31792272		2	83.336
+block	Postings	2	36767936		187	83.354
+block	Freqs	1	36767936		206	83.553
+block	Postings	2	41862248		284	83.778
+block	Freqs	1	41862248		2	84.074
+block	Postings	2	46841144		11	84.091
+block	Freqs	1	46841144		18	84.113
+block	Skip	3	51853360		2	84.146
+block	Postings	19	51853360		2	84.159
+block	Freqs	7	51853360		2	84.172
+advise	IdList	30	51853360	30	0	84.198
+advise	IdList	37	51853360	37	0	84.215
+advise	IdList	16	51853360	16	0	84.215
+advise	IdList	31	51853360	31	0	84.215
+advise	IdList	0	12312	0	0	84.223
+advise	IdList	20	12312	20	0	84.223
+advise	IdList	25	12312	25	0	84.232
+advise	IdList	28	12312	28	0	84.233
+advise	IdList	37	12312	37	0	84.233
+advise	IdList	36	12312	36	0	84.242
+block	IdList	30	51853360		200	84.243
+advise	IdList	65	51853360	65	0	84.454
+advise	IdList	71	51853360	71	0	84.455
+advise	IdList	53	51853360	53	0	84.455
+block	IdList	31	51853360		162	84.455
+advise	IdList	66	51853360	66	0	84.628
+advise	IdList	39	12312	39	0	84.637
+block	IdList	20	12312		334	84.637
+advise	IdList	55	12312	55	0	84.984
+advise	IdList	59	12312	59	0	84.999
+advise	IdList	62	12312	62	0	85
+block	IdList	37	12312		2	85
+advise	IdList	70	12312	70	0	85.013
+advise	IdList	69	12312	69	0	85.024
+block	IdList	55	12312		139	85.026
+block	IdList	70	12312		145	85.182
+block	IdList	66	51853360		2	85.34

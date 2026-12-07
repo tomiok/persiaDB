@@ -14,6 +14,10 @@ use persia_format::ByteSource;
 
 use super::error::ReadError;
 
+/// The default of [`SegmentRanges::first_read_len`]: the bytes an open reads first for a footer or a block table,
+/// and so the tail of a segment frame a database asks for before it opens the segment (ROADMAP 15.2.49).
+pub(crate) const FIRST_READ_LEN: u64 = 4096;
+
 /// The bytes of one segment, read by ranges: what [`Segment::open_ranged`](super::Segment::open_ranged) reads through.
 ///
 /// Implemented by the database for a committed segment frame of its container
@@ -76,7 +80,7 @@ pub trait SegmentRanges: Send + Sync + Debug {
     /// block-framed section for its table, before reading more when the locator or the table trailer says it needs
     /// more: 4 096 by default (SPEC §5.1). At least 32 (the locator and a table trailer); a smaller value counts as 32.
     fn first_read_len(&self) -> u64 {
-        4096
+        FIRST_READ_LEN
     }
 
     /// The segment's bytes `range` (relative to its first byte, within `0..len`), whose [`ByteSource::base_offset`] is
@@ -86,6 +90,13 @@ pub trait SegmentRanges: Send + Sync + Debug {
     /// A corruption ([`ReadError::is_corruption`]) if the bytes cannot be there (the file was cut below them);
     /// [`ReadError::Io`] if reading failed, which is not kept: a later read tries again.
     fn read(&self, range: Range<u64>) -> Result<ByteSource, ReadError>;
+
+    /// Asks for the segment's bytes `range` to be read ahead of the [`SegmentRanges::read`]s that will want them,
+    /// without waiting for them (SPEC §10.6, ROADMAP 15.2.49, ADR-0073 amended): a search and an open ask for the
+    /// blocks they are about to read, so the device works on them together. A hint: it reads nothing into the
+    /// process, changes no read's result and never fails. The default gives none, which suits bytes already in
+    /// memory; the database's implementation asks the operating system where the platform can.
+    fn advise(&self, _range: Range<u64>) {}
 
     /// All of the segment's bytes, after checking whatever covers them beyond the segment's own checksums (for a
     /// container frame: the frame CRC, its padding and `reserved` word, SPEC §4.4): what verification reads
@@ -182,6 +193,19 @@ impl Source {
         matches!(self, Self::Whole(_))
     }
 
+    /// Whether the source is read by ranges and keeps no range yet: a segment's first open, whose footer, tables and
+    /// raw sections are all to be read (an evolution's reopen holds them, and reads none).
+    pub(super) fn keeps_nothing(&self) -> bool {
+        match self {
+            Self::Whole(_) => false,
+            Self::Ranged(r) => r
+                .kept
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_empty(),
+        }
+    }
+
     /// The bytes `range` (relative to the segment start, which the caller checked against its length), kept for the
     /// segment's lifetime: the footer, the block tables and the raw sections (SPEC §10.6). A range inside one kept
     /// before is a slice of it; a range read replaces the kept ranges it contains (bytes shared with a range it only overlaps are kept twice). A failed
@@ -221,6 +245,14 @@ impl Source {
         match self {
             Self::Whole(bytes) => slice(bytes, range),
             Self::Ranged(r) => r.ranges().read(range),
+        }
+    }
+
+    /// Asks for the bytes `range` (relative to the segment start) to be read ahead ([`SegmentRanges::advise`]):
+    /// nothing for a segment held whole.
+    pub(super) fn advise(&self, range: Range<u64>) {
+        if let Self::Ranged(r) = self {
+            r.ranges().advise(range);
         }
     }
 

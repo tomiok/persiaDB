@@ -1,0 +1,57 @@
+== mutation 2026-12-07T03:20:03-03:00
+g1 killed (crates/persia-engine/src/segment/read/cache.rs:548): a_cancelled_search_asks_for_no_lists a_cold_search_asks_ahead_and_a_warm_one_does_not_and_the_hits_are_the_same a_view_that_reads_from_the_file_asks_for_the_pages_ids only_a_page_of_ids_asks_for_its_ids 
+MUT DONE; stray regressions: 0
+== build 2026-12-07T03:20:11-03:00
+4d9b3ed07a060b2096c7b5fc2d4e3fd4cbc9807d2a2510fc933908d3e6706dd9  first_pass-base
+c4f40c02299ba6d4e21f27a2465e27a6e780ae2c46a2525ea143f24c85fb63d6  first_pass-head
+BUILD OK
+4d9b3ed07a060b2096c7b5fc2d4e3fd4cbc9807d2a2510fc933908d3e6706dd9  first_pass-base
+c4f40c02299ba6d4e21f27a2465e27a6e780ae2c46a2525ea143f24c85fb63d6  first_pass-head
+a2b484d271d769faaf9908388d69805c236ed8e0acd45ab0171da292e29cc775  first_pass-abase
+978cfb1d3bd87a35bc1aead384d73d210d4c6a1882c17bc88a861b68d5dbfbee  first_pass-ahead2
+== t49x 2026-12-07T03:21:10-03:00
+RUN OK /tmp/persia-wave8/t49/runs/t49x
+== t49y 2026-12-07T03:22:08-03:00
+RUN OK /tmp/persia-wave8/t49/runs/t49y
+== t49z 2026-12-07T03:23:05-03:00
+RUN OK /tmp/persia-wave8/t49/runs/t49z
+== t49ab 2026-12-07T03:24:30-03:00
+2026-12-07T03:24:55-03:00,performance,1,1,before t49ab load1=0.98
+2026-12-07T03:26:21-03:00,performance,1,1,after t49ab load1=1.84
+SORTED OK /tmp/persia-wave8/t49/runs/t49ab.tsv
+== t49ac 2026-12-07T03:26:21-03:00
+2026-12-07T03:27:01-03:00,performance,1,1,before t49ac load1=0.94
+2026-12-07T03:28:27-03:00,performance,1,1,after t49ac load1=1.57
+SORTED OK /tmp/persia-wave8/t49/runs/t49ac.tsv
+== bench 2026-12-07T03:28:27-03:00
+9e20a18a348a3aa02af4acbf86b0f32af5e7b14d9a0edd12807ebfad15b1ed77  base-segment
+cef41a7f12e2257e9e90f93a21be1763458b17a6802e3d7f2652c3b2feb3781d  base-database
+cb7f7f05053b58a68c9bc17b59ca9041ae46a2fc7ac8b6e33c733a0079f48c21  base-read_only
+2ccf1c4f53e246650b121dd28b84392da7e055f43c759ec7d1e6dc669ad7102c  base-search
+87515a0dd72740af2767da96590875381280874b656a577bae96cf0b39908eb4  head-segment
+07bd905b01c169078fca89d2e01463033c8389f6ef2cd528611a1633714b65ac  head-database
+79abe8c55f87042eae281175b52c242fc870d6034846d2a26eb525acef711956  head-read_only
+f28752f947589e840a51d53e6493b553236d2f3d85955f4d8f98798863908a9e  head-search
+2026-12-07T03:29:17-03:00,performance,1,1,before bench after49b segment base load1=1.47
+2026-12-07T03:29:39-03:00,performance,1,1,after bench after49b segment base load1=1.80
+2026-12-07T03:29:39-03:00,performance,1,1,before bench after49b segment head load1=1.80
+2026-12-07T03:30:05-03:00,performance,1,1,after bench after49b segment head load1=1.73
+2026-12-07T03:30:05-03:00,performance,1,1,before bench after49b database base load1=1.73
+2026-12-07T03:30:16-03:00,performance,1,1,after bench after49b database base load1=1.57
+2026-12-07T03:30:16-03:00,performance,1,1,before bench after49b database head load1=1.57
+2026-12-07T03:30:28-03:00,performance,1,1,after bench after49b database head load1=1.48
+2026-12-07T03:30:28-03:00,performance,1,1,before bench after49b read_only base load1=1.48
+2026-12-07T03:31:14-03:00,performance,1,1,after bench after49b read_only base load1=1.30
+2026-12-07T03:31:14-03:00,performance,1,1,before bench after49b read_only head load1=1.30
+2026-12-07T03:32:01-03:00,performance,1,1,after bench after49b read_only head load1=1.13
+2026-12-07T03:32:01-03:00,performance,1,1,before bench after49b search base load1=1.13
+2026-12-07T03:33:43-03:00,performance,1,1,after bench after49b search base load1=2.83
+2026-12-07T03:33:43-03:00,performance,1,1,before bench after49b search head load1=2.83
+2026-12-07T03:35:23-03:00,performance,1,1,after bench after49b search head load1=3.47
+BENCH OK after49b
+== compare 2026-12-07T03:35:23-03:00
+compare start 2026-12-07T03:35:23-03:00 head 167e074e82daa30e2696658332205b52b826ffeb
+head builds done 2026-12-07T03:36:32-03:00
+STOP: base adapter-persia not rebuilt
+STOP: compare
+exit 1
