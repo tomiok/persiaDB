@@ -113,6 +113,9 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The `(offset, len)` ranges a file was asked to read ahead, in call order.
+type Advised = Vec<(u64, u64)>;
+
 /// An in-memory file with crash semantics. Clones share the file.
 ///
 /// ```
@@ -136,7 +139,7 @@ pub struct SimFile {
     faults: Arc<Mutex<Faults>>,
     /// The ranges [`ContainerFile::advise_willneed`] was asked for, in call order, once [`Self::record_advice`]
     /// turned the recording on; `None` (the default) keeps nothing.
-    advised: Arc<Mutex<Option<Vec<(u64, u64)>>>>,
+    advised: Arc<Mutex<Option<Advised>>>,
 }
 
 impl std::fmt::Debug for SimFile {
@@ -470,5 +473,89 @@ mod tests {
             6,
             "every piece is both kept and lost by some seed"
         );
+    }
+
+    /// ROADMAP 15.2.49: the clones of a file record what they are asked to read ahead into one list, in call order,
+    /// whether they were made before or after `record_advice`, and so does a second handle; taking the list through
+    /// any of them empties it for all, and recording goes on. Before `record_advice` nothing is kept.
+    #[test]
+    fn clones_made_before_and_after_record_into_one_list() {
+        let f = SimFile::new();
+        let before = f.clone();
+        before.advise_willneed(1, 2);
+        f.advise_willneed(3, 4);
+        assert!(f.take_advised().is_empty() && before.take_advised().is_empty());
+
+        f.record_advice();
+        let after = f.clone();
+        let handle = f.try_clone_handle().unwrap();
+        before.advise_willneed(10, 1);
+        after.advise_willneed(20, 2);
+        f.advise_willneed(30, 3);
+        handle.advise_willneed(40, 4);
+        // Exactly what was asked, also a range no file has: a simulated file checks nothing of a hint.
+        after.advise_willneed(u64::MAX, u64::MAX);
+        handle.advise_willneed(0, 0);
+        assert_eq!(
+            after.take_advised(),
+            [
+                (10, 1),
+                (20, 2),
+                (30, 3),
+                (40, 4),
+                (u64::MAX, u64::MAX),
+                (0, 0)
+            ]
+        );
+        for clone in [&f, &before, &after, &handle] {
+            assert_eq!(clone.take_advised(), []);
+        }
+        before.advise_willneed(50, 5);
+        assert_eq!(handle.take_advised(), [(50, 5)]);
+
+        // Asked for again through a clone, the recording starts over for all.
+        f.advise_willneed(60, 6);
+        after.record_advice();
+        before.advise_willneed(70, 7);
+        assert_eq!(f.take_advised(), [(70, 7)]);
+    }
+
+    /// ROADMAP 15.2.49: a hint is not I/O a crash can cut. It changes neither the bytes nor the length, counts as no
+    /// mutating call, uses up no armed fault, and is recorded even after the file crashed; a crash image is a new
+    /// file that records nothing and shares no list.
+    #[test]
+    fn a_hint_is_no_mutation_and_meets_no_fault() {
+        let f = SimFile::new();
+        f.write_all_at(b"abcdef", 0).unwrap();
+        f.sync_data().unwrap();
+        f.record_advice();
+        let mutations = f.mutations();
+        f.set_fault(Some(SimFault::FailAt(mutations)));
+        f.advise_willneed(0, 6);
+        f.advise_willneed(4, 100);
+        assert_eq!(f.mutations(), mutations);
+        assert!(!f.crashed());
+        assert_eq!(
+            (f.bytes(), f.durable_bytes()),
+            (b"abcdef".to_vec(), b"abcdef".to_vec())
+        );
+        assert_eq!(f.file_len().unwrap(), 6);
+        // The fault is still armed for the next mutating call.
+        assert!(f.write_all_at(b"x", 0).is_err());
+        assert!(f.crashed());
+        f.advise_willneed(1, 1);
+        assert_eq!(f.take_advised(), [(0, 6), (4, 100), (1, 1)]);
+
+        let image = f.crash(CrashLoss::Nothing);
+        image.advise_willneed(2, 2);
+        assert!(
+            image.take_advised().is_empty(),
+            "a crash image does not record"
+        );
+        image.record_advice();
+        image.advise_willneed(3, 3);
+        f.advise_willneed(5, 1);
+        assert_eq!(image.take_advised(), [(3, 3)]);
+        assert_eq!(f.take_advised(), [(5, 1)]);
     }
 }

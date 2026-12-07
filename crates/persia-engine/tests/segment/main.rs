@@ -2,6 +2,7 @@
 //! (`decode`) and compared with a naive model of its documents (`model`); determinism; the golden segment.
 //! Reader (`read`, `corrupt`): everything reads back as the model; iteration, enumeration, footer rules, damage.
 //! Read by ranges (`ranged`, ROADMAP 15.2.43): the same answers and the same damage found as read whole.
+//! Read-ahead hints (`advised`, ROADMAP 15.2.49): the same reads, errors and answers through a source that takes them.
 //!
 //! The golden files `tests/fixtures/segment/v1.0/basic.pseg` (every section in one block) and `multiblock.pseg`
 //! (`golden`: sections over many blocks, two FOR blocks) pin the bytes of format 1.0 as written before ROADMAP
@@ -26,6 +27,7 @@
     missing_docs
 )]
 
+mod advised;
 mod corrupt;
 mod decode;
 mod edges;

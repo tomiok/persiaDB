@@ -152,14 +152,14 @@ pub fn open_ranged(
 }
 
 /// The `first_read_len` values the parity tests run: below the floor, the floor, and the default.
-const FIRSTS: [u64; 3] = [1, 32, 4096];
+pub const FIRSTS: [u64; 3] = [1, 32, 4096];
 
 /// The fixed proptest seed of this module; `PROPTEST_RNG_SEED` overrides it.
 const PROPTEST_SEED: u64 = 0x0015_0243_0001;
 
 /// Runs `test` on `cases` values of `strategy` (or `PROPTEST_CASES`) with a fixed seed, and panics with the seed and
 /// the minimal failing input. No failure file is written: a failure prints the seed that reproduces it.
-fn check<S>(
+pub fn check<S>(
     name: &'static str,
     cases: u32,
     strategy: S,
@@ -188,7 +188,7 @@ fn check<S>(
     }
 }
 
-fn cases(normal: u32, slow: u32) -> u32 {
+pub fn cases(normal: u32, slow: u32) -> u32 {
     if cfg!(feature = "slow") { slow } else { normal }
 }
 
