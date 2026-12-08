@@ -1,0 +1,5 @@
+m5	killed by segment::read::cache::tests::two_readers_missing_one_block_keep_one_copy test result: FAILED. 58 passed; 1 failed; 0 ignored; 0 measured; 460 filtered out; finished in 1.81s 	the miss does not look again under the lock
+m8	killed by segment::read::cache::tests::two_readers_missing_one_block_keep_one_copy test result: FAILED. 58 passed; 1 failed; 0 ignored; 0 measured; 460 filtered out; finished in 1.82s 	the reader that lost the race returns its own copy
+m10	killed by segment::read::cache::tests::a_block_costs_its_capacity test result: FAILED. 58 passed; 1 failed; 0 ignored; 0 measured; 460 filtered out; finished in 1.76s 	a block costs its length
+m11	killed by segment::read::cache::tests::a_replaced_entry_gives_its_bytes_back segment::read::cache::tests::hits_after_a_miss segment::read::cache::tests::keeps_segments_apart_and_evicts_one segment::read::cache::tests::matches_a_least_recently_used_model 	a hit of another type is counted as a hit
+restored: cmp silent

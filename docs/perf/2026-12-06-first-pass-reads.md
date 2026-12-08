@@ -819,3 +819,342 @@ leaves' [T] is not met: **ROADMAP 15.2.49 and 15.2.56 stay open.** Against main 
 profile points to as the next step is to stop leaving the lookup's inlining to the compiler's heuristics: the hit
 path of `BlockCache::get_item` marked to be inlined always, its miss path a cold function of its own, then the
 same three-sided measurement. Not done here.
+
+### 9.10 The lookup's hit inlined always, its miss a cold function (ROADMAP 15.2.56, 2026-12-07, after #171)
+
+**The change** (`8e2c9954`, tests `afd3eba0`; the commits after it change comments and tests only). §9.9 ended on
+what the profile pointed to: stop leaving the lookup's inlining to the compiler. `BlockCache::get_item` is now two
+functions. The hit is `get_item` itself, marked `#[inline(always)]`, and `BlockCache::get`, the wrapper every block
+read goes through, with it: the lookup's counter, the test of the capacity, the lock, the call of `State::touch`,
+the count of a hit, the cached item's return. The miss is `BlockCache::miss`, `#[cold]` and `#[inline(never)]`: the
+count of a miss, the decode, the second look under the lock, the insert. Nothing a caller can see changes: the same
+results, the same counts of lookups, hits and misses, the same number of lock takes, the same order of use and of
+eviction. The two paths were compared case by case before anything was measured, and again by the review of this
+PR (a cache of capacity 0, a hit, a hit of another type, a decode that fails, an item larger than the capacity, two
+readers racing on one block, an insert that evicts): no difference found.
+
+**Tests.** The engine suite passes (1 803 tests, none failed, 2 ignored, at `a3f5319e`; `--features test-hooks`;
+`phase2/final-afd3eba/engine-suite.txt`), the gate tests of #169 and #171 among them, unchanged. Mutation
+(`phase2/mut/`, sixteen mutants of the hit and of the miss, all killed in the end):
+
+- Run 7 at `8e2c9954`, nine mutants: seven killed; two survived, the miss not looking again under the lock and the
+  reader that lost a race returning its own copy (no test compared which copy came back).
+- Run 8 at `afd3eba0`, which makes `two_readers_missing_one_block_keep_one_copy` compare the two copies and
+  `a_replaced_entry_gives_its_bytes_back` check the counts, and adds `a_block_costs_its_capacity`: the two
+  survivors killed, and two more (a block costing its length; every entry a lookup finds counted as a hit before
+  its type is checked, which older tests kill as well).
+- Run 9 at `a3f5319e`, after the review, which adds `a_read_locks_once_to_look_up_and_once_more_to_keep`, makes the
+  capacity-0 test's control exact (2, 2 and 1 lock takes for a kept block, a kept item and a decode that fails),
+  and asserts that the racing readers count no hit and that a failed decode with a capacity is one miss: five more
+  mutants, all killed (`results-run9.txt`). Three need an assertion this commit adds: a hit counted when the miss
+  finds the other reader's copy, the hit taking the lock twice, every miss of a keeping cache taking the lock once
+  more. Two are killed by older tests as well: an entry of another type counted as a hit, a failed decode not
+  counted as a miss. So no mutant of the sixteen needs `afd3eba0`'s assertion on the counts of a miss of another
+  type, nor run 9's on a miss too large to keep: they pin what the split must not change, and nothing tried
+  broke only them.
+
+
+**Which functions are symbols of their own** (`phase2/final-afd3eba/symbols-nm.txt`: `nm` on each side's four
+binaries, the adapter and the driver, as built and with every function aligned; the four of a side agree on every
+line):
+
+| Symbol | old `196c6b1` | main `7c24d48` | head `afd3eba` |
+|---|--:|--:|--:|
+| `BlockCache::get_item` | none (inlined) | 2 | **none** |
+| `BlockCache::miss` | | | 2 |
+| `HashMap<Key, usize>::get` | none (inlined into `State::touch`) | 1 | **1** |
+| `RawTable<(Key, usize)>::find` | 1 | none | none |
+| `State::touch` | 1 | 1 | 1 |
+| `Stream::block` | 1 | 1 | 1 |
+
+In the adapter's records (`prof/lookup-symbols-in-records.tsv`, percent of a record's samples, three records a
+side, as built): old `State::touch` 2.05 to 2.59, `Stream::block` 0.83 to 1.13, `RawTable::find` 0.42 to 0.45; main
+`touch` 1.61 to 2.19, `get_item` 0.81 to 1.19, `HashMap::get` 0.56 to 0.85, `Stream::block` 0.04 to 0.07; head
+`touch` 2.13 to 2.40, `Stream::block` 0.94 to 1.05, `HashMap::get` 0.63 to 0.69, `BlockCache::miss` 0.01 in one
+record.
+
+**The check set for this change holds by half.** It was: neither `get_item` nor the hash map's `get` shows as a
+symbol of its own in the adapter's records, in the adapter and the driver, as built and aligned. `get_item` is a
+symbol in none of the head's four binaries. The hash map's `get` still is, in all four, and holds 0.5 to 0.7 % of
+the adapter's samples (six records, as built and aligned): the hit calls `State::touch`, and inside `touch` the
+compiler keeps `get` out of line at the head as at main, where the code before #169 had `get` inlined into `touch`
+and the table's `find` out of line. Nothing in the code makes `touch` a function of its own either; it is what the
+compiler chose in these builds. The standard library's `HashMap::get` cannot be marked. Two variants that go
+further were built and measured as context, below: `State::touch` inlined always too (vB), and the map's `get`
+given one caller so that the compiler inlines it into `touch` (vC).
+
+**Five timed sessions**, each under a sleep inhibitor; data under `phase2/final-afd3eba/`. Three sides, each
+binary checked by SHA-256 before it is run: **old**, `196c6b1`, the code before #169 (its as-built binaries are
+§9.9's, not rebuilt); **main**, `7c24d48` (#169, #170, #171); **head**, `afd3eba`.
+
+1. 18:02 to 19:24 (`scripts/build-final58.sh` and `build-final58b.sh`, then `scripts/final58.sh` and `prof58.sh`
+   in one inhibited command): the harness, the driver, criterion, the adapter's profile.
+2. 22:15 to 22:27 (`scripts/x58a.sh`): variant B, and a second set of the head's aligned driver rounds.
+3. 22:27 to 22:54 (`scripts/x58b.sh`): criterion's `search_suite` again.
+4. 23:12 to 23:19 (`scripts/x58c.sh`), after the review: the driver's warm pass over every row, and criterion's
+   record reads through a cache of capacity 0.
+5. 23:34 to 23:36 (`scripts/x58d.sh`): the adapters of old, the head and variant B built the same way.
+
+Between the first and the second the machine was suspended, 19:30 to 22:14 (`suspend-journal.txt`), during a build
+that was not under an inhibitor; nothing was being timed.
+
+**The comparison harness**: six runs, old, main, head, twice, in that order. **All six are eligible**, each at its
+first try, no suspend. Main's first run discarded two repetition sets (18:12 and 18:13) and the head's first run one
+(18:27), each for the CPU sensor above its 90 °C limit; the other four discarded none (`final58.out`, the reports'
+"Discarded repetition sets"). Two runs hold one measured repetition on a larger index, 119 923 168 bytes against
+84 250 720 (old's first run, repetition 3; main's second, repetition 1): every warm row of that repetition reads
+slower at its median (warm `sorted` 0.218 and 0.221) and is the upper end of its p50 range. Without it the p50
+below move by at most 2.8 % (main's second warm `sorted` 0.180 → 0.1775, which makes main +4.5 % over old at the
+mean of two instead of +5.3 %) and a few p99 by 4 to 5 %.
+
+| p50 / p99 ms | old `…T2102…`, `…T2131…` | main `…T2111…`, `…T2138…` | head `…T2122…`, `…T2146…` |
+|---|--:|--:|--:|
+| **warm `sorted`** | **0.170 / 0.637, 0.171 / 0.629** | **0.179 / 0.669, 0.180 / 0.683** | **0.167 / 0.586, 0.169 / 0.603** |
+| warm `term` | 0.069 / 0.116, 0.068 / 0.118 | 0.067 / 0.121, 0.068 / 0.118 | 0.067 / 0.118, 0.069 / 0.124 |
+| warm `and` | 0.086 / 0.357, 0.084 / 0.358 | 0.082 / 0.341, 0.080 / 0.323 | 0.080 / 0.333, 0.082 / 0.322 |
+| warm `phrase` | 0.123 / 1.267, 0.123 / 1.185 | 0.121 / 1.317, 0.122 / 1.216 | 0.122 / 1.302, 0.123 / 1.409 |
+| warm `filtered` | 0.211 / 0.501, 0.209 / 0.492 | 0.213 / 0.506, 0.213 / 0.499 | 0.210 / 0.504, 0.210 / 0.504 |
+| warm `facet` | 0.256 / 0.968, 0.252 / 1.035 | 0.253 / 1.001, 0.255 / 0.970 | 0.252 / 1.065, 0.252 / 1.069 |
+| warm `typo/exact` | 0.016 / 0.064, 0.016 / 0.060 | 0.016 / 0.066, 0.016 / 0.060 | 0.016 / 0.060, 0.016 / 0.063 |
+| warm `typo/relaxed` | 0.105 / 0.233, 0.105 / 0.233 | 0.106 / 0.218, 0.107 / 0.219 | 0.106 / 0.221, 0.106 / 0.222 |
+| warm `overconstrained/exact` | 0.052 / 0.159, 0.051 / 0.163 | 0.050 / 0.152, 0.050 / 0.151 | 0.050 / 0.154, 0.050 / 0.155 |
+| warm `overconstrained/relaxed` | 0.214 / 0.615, 0.210 / 0.601 | 0.210 / 0.595, 0.211 / 0.609 | 0.206 / 0.597, 0.210 / 0.598 |
+| cold open, ms | 27.83, 27.21 | 20.83, 21.80 | 20.60, 20.86 |
+| first query after it, ms | 31.76, 31.97 | 24.67, 25.61 | 25.23, 24.93 |
+| cold `term` | 0.941 / 6.083, 0.929 / 5.995 | 0.593 / 2.253, 0.632 / 2.485 | 0.597 / 2.267, 0.604 / 2.265 |
+| cold `and` | 0.200 / 1.663, 0.201 / 1.693 | 0.272 / 1.303, 0.276 / 1.338 | 0.279 / 1.317, 0.280 / 1.364 |
+| cold `phrase` | 0.371 / 2.097, 0.374 / 2.181 | 0.337 / 1.770, 0.344 / 1.923 | 0.348 / 1.864, 0.349 / 1.829 |
+| cold `filtered` | 0.215 / 0.509, 0.228 / 0.540 | 0.218 / 0.617, 0.222 / 0.593 | 0.220 / 0.555, 0.223 / 0.547 |
+| cold `sorted` | 0.175 / 0.760, 0.182 / 0.757 | 0.185 / 0.762, 0.190 / 0.774 | 0.176 / 0.737, 0.178 / 0.751 |
+| cold `facet` | 0.256 / 0.917, 0.260 / 1.035 | 0.262 / 1.104, 0.263 / 1.107 | 0.260 / 1.119, 0.257 / 1.107 |
+| cold `overconstrained/exact` | 0.063 / 0.236, 0.061 / 0.234 | 0.061 / 0.312, 0.063 / 0.330 | 0.063 / 0.306, 0.061 / 0.322 |
+
+(Run ids: `2026-12-07T<hhmm>-200k-<commit>`, the minute in UTC; `report-{old,main,head}-{1,2}.md`.)
+
+- **Warm `sorted` in the harness is level with the code before #169**: 0.167 and 0.169 ms at the head against 0.170
+  and 0.171, where main reads 0.179 and 0.180 (+5 %). Its p99 reads 0.586 and 0.603 against 0.637 and 0.629.
+- **The other warm medians** are level across the three sides (`and` and `overconstrained/exact` read lower at
+  main and at the head; the largest plus at the head is `typo/relaxed`, 0.106 against 0.105).
+- **Two warm p99 read higher at the head in both runs, and ten repetitions a side do not settle them.** `facet`:
+  1.065 and 1.069 against 0.968 and 1.035 (main 1.001 and 0.970); the head's two medians are above the medians of
+  old's four runs of the day (0.961 and 0.971 in §9.9's session), and the head's second run is above the whole
+  range of old's second (0.940 to 1.066). `phrase`: 1.302 and 1.409 against 1.267 and 1.185 (main 1.317 and 1.216);
+  the row reads in two levels on every side (in §9.9's session 1.19 to 1.38 across the three), and 1.409 is the
+  highest of the two sessions' twelve medians. Warm `term` and `filtered` p99 read a little higher in both runs too
+  (0.118 and 0.124 against 0.116 and 0.118; 0.504 and 0.504 against 0.501 and 0.492), inside old's ranges. The
+  medians of the four rows are level. Not explained; a row of this kind is what the
+  leaf's "no other warm row slower" is for, and at the median it holds.
+- **The cold rows** keep what #169 measured: cold open 20.6 and 20.9 ms against 27.8 and 27.2, the first query
+  25.2 and 24.9 against 31.8 and 32.0, cold `term` 0.597 / 2.267 and 0.604 / 2.265 against 0.941 / 6.083 and 0.929 /
+  5.995. The cold `sorted` row is back with the warm one (0.176 and 0.178 against 0.175 and 0.182; main 0.185 and
+  0.190). What #169 costs cold is there at main and at the head, as in §9.9's reports: the cold `and` median and
+  the p99 of cold `overconstrained/exact` (ROADMAP 15.2.57), the p99 of cold `facet` (1.10 to 1.12 against 0.92 and
+  1.04; in §9.9's session 1.09 to 1.11 against 0.93 and 0.96) and of cold `filtered` (main 0.617 and 0.593, the
+  head 0.555 and 0.547, against 0.509 and 0.540; in §9.9's session 0.55 to 0.60 against 0.51).
+
+**The driver** (old against head): cold open 31.99 → 25.65 ms read-write and 45.25 → 24.28 read-only; first query
+34.98 → 27.55 and 35.97 → 28.72 (`t59p`, 15 cold iterations); cold `term` 1.054 / 7.105 → 0.728 / 2.653 read-write
+and 0.158 / 7.471 → 0.700 / 2.788 read-only, `and` 0.203 / 1.899 → 0.347 / 1.587 and 0.132 / 0.394 → 0.234 / 1.714,
+`phrase` 0.422 / 2.695 → 0.403 / 1.816 and 0.179 / 2.679 → 0.357 / 2.043; the read-only cold pass's three rows
+259.0 → 333.3 ms, +28.7 % (`t59q`; its page-cache-warm pass with an empty block cache reads `term` at 36.78 →
+38.96 ms read-write and 34.70 → 37.30 read-only, the cost §9.2 measured). All of it is what §9.9 read at `6eafc17`.
+Warm `sorted`, 20 rounds a set:
+
+| `sorted` warm p50, median of the rounds' differences (rounds with the second side slower) | read-write | read-only |
+|---|--:|--:|
+| old → head as built (`t59s`, 18:56) | 0.1775 → 0.1724, **−2.9 %** (0) | 0.1771 → 0.1727, **−2.5 %** (3) |
+| old → head, every function aligned (`t59t`, 18:58) | 0.1701 → 0.1696, **+0.54 %** (11) | 0.1695 → 0.1704, **+0.47 %** (14) |
+| the same, a second set (`t59y`, 22:21) | 0.1635 → 0.1634, **−0.12 %** (9) | 0.1647 → 0.1642, **−0.20 %** (9) |
+| the two aligned sets together, 40 rounds | **0.00 %** (20) | **+0.16 %** (23) |
+| main → head as built (`t59u`, 19:00) | 0.1748 → 0.1722, −1.3 % (1) | 0.1753 → 0.1717, −1.7 % (2) |
+| main → head, every function aligned (`t59v`, 19:02) | 0.1896 → 0.1705, −10.3 % (0) | 0.1902 → 0.1706, −10.1 % (0) |
+
+- **As built the head is faster than old**, by 2.5 to 2.9 % in this set; the same comparison through main (`t59u`
+  and §9.9's `t58s`, whose head driver has the bytes of this main's) reads 1.1 to 1.9 %, and through vB (`t59w`,
+  `t59z` below) 2.1 to 2.6 %. The driver reads main 1.3 to 1.7 % slower than the head where the harness reads 7 %.
+- **Aligned, the leaf's own protocol (20 rounds a mode, within 0.5 %) reads over the line in one mode**: +0.54 %
+  read-write, +0.47 % read-only, with the rounds' differences between −5.5 and +2.8 %. Twenty rounds do not resolve
+  half a percent, so a second set was taken, **after the first was seen**, three hours later in the second session:
+  −0.12 and −0.20 %, and the forty rounds together 0.00 and +0.16 %. Both sides read 2.8 to 3.9 % lower in the
+  second set; a binary's set median moves between sets by amounts of that order (old's aligned driver read 0.1676
+  and 0.1679 in `t59x`, three minutes before `t59y`'s 0.1635 and 0.1647).
+- Main's aligned driver is the slow one of §9.9 (`6eafc17` has main's code): the head's is 10 % faster.
+
+**The driver's warm pass over every row** (`t59r`, §9.2's protocol, 7 warm runs of five passes a side;
+`t59r-warm.tsv`; the fourth session). Warm p50, old → head, read-write then read-only: `term` 0.0715 → 0.0705 and
+0.0732 → 0.0723, `and` 0.0853 → 0.0849 and 0.0875 → 0.0843, `phrase` 0.1254 → 0.1236 and 0.1274 → 0.1238,
+`filtered` 0.2153 → 0.2088 and 0.2172 → 0.2167, `sorted` 0.1788 → 0.1698 (−5.0 %) and 0.1781 → 0.1742
+(−2.2 %), `facet` 0.2558 → 0.2526 and 0.2532 → 0.2543, `typo/exact` 0.0197 → 0.0196 and 0.0197 → 0.0193, `typo/relaxed`
+0.1109 → 0.1084 and 0.1097 → 0.1109, `overconstrained/exact` 0.0534 → 0.0531 and 0.0542 → 0.0521,
+`overconstrained/relaxed` 0.2134 → 0.2116 and 0.2155 → 0.2166. No warm row is slower at its median in the driver:
+the largest plus is `typo/relaxed` read-only, 1.1 %, which reads 2.3 % lower read-write. The two p99 that read
+higher in the harness move both ways here: `facet` 0.975 → 0.949 and 0.962 → 0.988, `phrase` 1.246 → 1.144 and
+1.145 → 1.191. One run of seven files a side.
+
+
+**`read_only/reopen_13_segments`** (criterion, medians, µs): as built, old, main, head, twice: 750.1, 775.7, 766.0,
+741.2, 771.5, 746.7 (main +3.7 %, head +1.4 % over old at the mean of two; the head's two runs are 2.6 % apart);
+aligned, old, head, head, old: 742.4, 765.7, 758.0, 752.2 (+2.0 %, both of the head's runs above both of old's;
+`reopen-table.txt`). The open's hint calls, ROADMAP 15.2.55; this change does not touch the open.
+
+**Criterion's `search_suite`** (the leaf's [T]; `scripts/final58.sh`, then `scripts/x58b.sh`; `search-table.txt`,
+`search-table-all.txt`). The first session's two runs a side did not separate the sides: one binary's two medians
+of a row differ by 21 % on `and` (the head as built, 136.3 and 164.6 µs) and by up to 29 % on `or`. Four more runs
+a side were taken as built and four with every function aligned, old, head, head, old, twice: six runs a side in
+each build.
+
+| median of the six runs' medians, µs (their range) | old, as built | head, as built | old, aligned | head, aligned |
+|---|--:|--:|--:|--:|
+| `term` | 44.3 (43.8–46.2) | 45.2 (43.5–46.1) | 44.8 (43.8–46.3) | 45.2 (44.6–46.2) |
+| `and` | 143.5 (135.0–163.5) | 134.8 (133.9–164.6) | 137.3 (134.6–176.9) | **156.0 (143.0–185.6)** |
+| `or` | 319.3 (284.2–351.4) | 306.6 (277.9–335.8) | 374.2 (291.7–389.9) | 366.3 (294.9–381.0) |
+| `phrase` | 188.4 (185.5–192.7) | 187.5 (184.5–196.8) | 193.6 (192.0–210.4) | 188.2 (187.1–201.9) |
+| `filtered` | 157.2 (146.3–170.0) | 147.9 (145.0–158.3) | 151.1 (143.6–156.2) | 149.0 (144.3–183.0) |
+| `sorted` | 144.6 (140.9–156.8) | 140.6 (135.7–151.4) | 142.1 (136.2–153.8) | **152.0 (149.6–187.2)** |
+| `facets` | 168.5 (163.1–206.2) | 164.3 (161.8–175.2) | 165.8 (164.5–186.2) | 171.4 (167.5–206.5) |
+| `explain` | 128.5 (127.1–135.0) | 128.1 (124.6–131.4) | 129.9 (127.5–131.5) | 127.2 (126.2–130.8) |
+| `explain_filtered` | 173.6 (168.4–182.4) | 172.8 (170.7–178.3) | 176.3 (173.6–196.6) | 173.6 (163.7–180.8) |
+
+- **As built, no row is resolved slower at the head**: the two sides' runs overlap on all nine rows. Eight medians
+  read at or under old's (`sorted` −2.8 %, `filtered` −5.9 %, `explain_filtered` −0.4 %) and `term` 2.1 % over it;
+  neither the minus of `filtered` nor the plus of `term` is outside its row's spread. Main's two as-built runs read
+  `phrase` at 199.4 and 204.0, above all twelve runs of old and of the head, and `sorted` at 151.1 and 150.0, above
+  ten of the twelve.
+- **With every function aligned, two rows are slower at the head**: `and` +14 % and `sorted` +7 % at the median,
+  and the head's lowest run of each (143.0, 149.6) is above five of old's six. `facets` reads +3 %, and in the last
+  four runs a side each of the head's is above each of old's. The other six are level or lower. (The head's fifth
+  aligned run is the upper end of four rows' ranges.) Criterion's aligned bench agrees with the aligned adapter
+  below.
+
+**Record reads through a cache of capacity 0** (criterion's `segment_record_reads`, old, head, head, old, old,
+head, as built; `scripts/build-final58c.sh`, `x58c.sh`, `segment-table.txt`; the fourth session). With a capacity
+of 0 every read takes the miss, which is now a cold function. Each side's three medians, µs per 1 000 reads:
+
+| | old | head |
+|---|--:|--:|
+| `id_of`, capacity 0 | 8 983, 9 074, 9 033 | 8 703, 8 554, 8 493 |
+| `id_of`, a cache of one block | 6 410, 6 411, 6 223 | 5 999, 6 075, 6 073 |
+| `id_of`, everything cached | 176.0, 171.9, 171.9 | 174.0, 175.1, 174.5 |
+| `document`, capacity 0 | 72 959, 73 080, 71 415 | 71 491, 72 966, 73 344 |
+| `document`, a cache of one block | 53 293, 52 426, 53 116 | 53 011, 53 071, 53 368 |
+| `document`, everything cached | 384.0, 382.9, 393.9 | 387.2, 397.0, 398.8 |
+
+The miss as a cold function costs the reads that take it nothing: `id_of` reads 5 % lower at the head with a
+capacity of 0 and with one block (each run under each of old's), `document` level. The two rows that only hit read
+1.5 and 3.4 % higher at the median of three, the runs overlapping; it is old against the head, so #169 and #171
+are in that difference too. Not repeated.
+
+
+**The adapter's profile** (`scripts/prof58.sh`, 19:23 to 19:24; `phase2/final-afd3eba/prof/`): §9.9's protocol,
+`adapter-persia profile --kinds sorted --passes 20` on one index, three rounds alternating, under `perf stat` and
+under `perf record -e cycles:u -F 20000`; then the same on the three adapters built with every function aligned.
+The latencies it prints are context, never a measured row.
+
+| mean of three | old | main | head | old, aligned | main, aligned | head, aligned |
+|---|--:|--:|--:|--:|--:|--:|
+| `sorted` p50 under `perf stat`, ms (the three runs) | 0.183, 0.174, 0.174 | 0.183, 0.184, 0.182 | 0.172, 0.173, 0.171 | 0.177, 0.176, 0.172 | 0.184, 0.183, 0.188 | 0.188, 0.188, 0.186 |
+| instructions, 10⁹ | 13.128 | 13.111 | 13.114 | 13.135 | 13.108 | 13.117 |
+| cycles, 10⁹ | 5.332 | 5.567 (+4.4 %) | 5.250 (−1.6 %) | 5.254 | 5.747 (+9.4 %) | **5.995 (+14.1 %)** |
+| branch misses, 10⁶ | 12.29 | 11.70 | 11.93 | 12.00 | 12.79 | 12.47 |
+
+By symbol (`symbols.tsv` and `symbols-aligned.tsv`: head minus old, then old, main, head, in 10⁶ cycles, the mean of
+three records a side, the symbols whole):
+
+| Symbol | old | main | head | old, aligned | main, aligned | head, aligned |
+|---|--:|--:|--:|--:|--:|--:|
+| `top_sorted` | 942.7 | 1 153.4 | 925.4 | 919.7 | 1 064.3 | **1 172.2** |
+| `Postings::advance` | 431.2 | 431.2 | 409.0 | 430.1 | 500.6 | **662.9** |
+| `postings::advance_to` | 184.3 | 161.9 | 169.5 | 187.4 | 218.4 | 259.8 |
+| `ForBuf::get_slow` | 104.2 | 135.3 | 110.5 | 105.1 | 101.3 | 153.2 |
+| `BlockCache::get_item` | 0 (inlined) | 57.4 | 0 (inlined) | 0 | 61.9 | 0 |
+| `HashMap<Key, usize>::get` | 0 (inlined) | 40.4 | 35.8 | 0 | 35.9 | 34.9 |
+| `RawTable::find` | 24.0 | 0 | 0 | 23.8 | 0 | 0 |
+| `State::touch` | 126.3 | 112.7 | 123.9 | 123.5 | 132.5 | 98.7 |
+| `Stream::block` (holds the hit where it is inlined) | 56.1 | 3.3 | 53.5 | 52.8 | 3.6 | 43.5 |
+| all symbols | 5 417 | 5 689 | 5 364 | 5 394 | 5 650 | 6 176 |
+
+- **As built, the split does what §9.9 expected.** The adapter at the head is level with old on the same
+  instructions (1.6 % fewer cycles in the mean of three, the runs overlapping: 5.150 to 5.330 against 5.262 to
+  5.392; main's three are all above both), `Stream::block` holds the hit again (56 → 3 → 54), and `top_sorted` is
+  back at old's cost (943 → 1 153 → 925). The lookup's own functions (`Stream::block`, and `find` or `get_item` and
+  `get`, as §9.9 counted them) read 80 → 101 → 89, and 206 → 214 → 213 with `touch`: what #169 cost was mostly in
+  the loops that make the lookup, not in it.
+- **With every function aligned, the adapter says the opposite.** The head's hit is inlined there just the same (no
+  `get_item`, `Stream::block` 43.5), and on the same instructions `top_sorted` and `Postings::advance` take 27 and
+  54 % more cycles than old's aligned build, more than main's aligned build takes (16 and 16 %): 14 % more cycles in
+  all, every run of the head above every run of old (its printed p50 reads 7 % higher), where the aligned driver of
+  the same commit is level (above). So whether `get_item` is inlined is not what decides what these loops cost:
+  where the code falls is. §9.9 saw the same at `6eafc17` on other builds (the driver as built level, the aligned
+  driver 11 % slower, the adapter as built 5 % slower; no aligned adapter was built there). The aligned adapters
+  are also built for the adapter's package alone, where the as-built ones are built with the workspace; the head
+  built alone and not aligned is level with old (the fifth session, under the variants below), so the 14 % goes
+  with the alignment.
+
+**Two variants, context** (`scripts/exp58-B-touch-inlined.diff`, `exp58-C-get-inlined-into-touch.diff`, each on
+top of the head; `scripts/build-vB58.sh`, `x58a.sh`, `x58d.sh`; neither was run in the harness or under criterion):
+
+- **vB: `State::touch` inlined always too.** In its four binaries `touch` is no symbol; the map's `get` is still
+  one (`symbols-nm-vB.txt`), called by the miss: in the nine records of vB's two adapters in the second session
+  and `prof58.sh`'s, `get` is at 0.00 % of the samples in two and absent from seven, and `Stream::block` holds the
+  whole lookup, 3.1 to 4.3 % (`prof/lookup-symbols-in-records.tsv`, `-x58a.tsv`; the two drivers were not
+  recorded). This is the variant that passes the check above where it was looked at.
+  - **Its adapter as built, like for like.** The harness's as-built adapters are built with the whole compare
+    workspace (`cargo build --workspace`); the aligned adapters and the variants were built for the adapter's
+    package alone, which gives another binary of the same code (53.5 MB against 57.3 MB: the workspace build
+    unifies the dependencies' features with the harness's and the other adapter's). So `prof58.sh`'s last group
+    and `x58a.sh`'s as-built group set vB against old and head binaries of the other kind, and are not used
+    here. The fifth session (`scripts/x58d.sh`, nine rounds, `prof/perfstat-x58d.tsv`) profiles old, the head and
+    vB all built alone, with the harness's old and head in the same rounds. Cycles under `perf stat`, 10⁹, the
+    median of nine (their range): built alone, old 5.289 (5.202–5.631), the head 5.230 (5.095–5.546), vB 5.379
+    (5.168–5.498); built with the workspace, old 5.314 (5.104–5.932), the head 5.207 (5.152–5.502). The head is
+    level with old in both kinds of build (−1.1 and −2.0 % at the median). vB reads 1.7 % over old and 2.8 % over
+    the head, inside the runs' ranges, on 0.4 % fewer instructions than old.
+  - **Its adapter aligned** (all three built alone): 5.353 against old's 5.199 (+3.0 %, the runs overlapping) and
+    the head's 5.935 (+14.2 %). The records' totals of the same rounds put vB under old (−2.7 %), with `top_sorted`
+    and `Postings::advance` at old's cost (928 and 380 against 893 and 415; the head 1 135 and 615).
+  - **Its driver is slower than the head's.** The rounds, 20 a set: old → vB as built −1.2 % (4) and −1.4 % (6)
+    (`t59w`), aligned **+1.5 % (17) and +1.6 % (16)** (`t59x`); head → vB as built +0.9 % (14) and +1.3 % (16)
+    (`t59z`), aligned +1.6 % (16) and +1.4 % (15) (`t60a`).
+  - So vB's aligned driver is outside the leaf's 0.5 %, where the head's is inside it over 40 rounds; and vB's
+    aligned adapter is level, where the head's takes 14 % more cycles.
+- **vC: `touch` never inlined, and the map's `get` inlined into it** (`State::insert` looks the key up with
+  `get_mut`, so `get` has one caller). Measured on one build only, the adapter built alone, as built, three runs:
+  5.531 against vB's 5.435 in the same rounds, built the same way (+1.8 %, the runs overlapping; `prof58.sh`'s
+  last group. In the quick screens before the session, on a machine that was not idle, it read at main's level).
+  It was not taken further.
+
+
+**The leaf's [T]** (ROADMAP 15.2.56):
+
+| [T] | Measured | |
+|---|---|---|
+| the driver's `sorted`-alone rounds (20 rounds per mode) within 0.5 % of `196c6b1`, as built | −2.9 % and −2.5 % | met, the head faster |
+| the same, every function aligned | +0.54 % and +0.47 % (the first set); −0.12 % and −0.20 % (a second set, taken after the first was seen); 0.00 % and +0.16 % (the 40 rounds) | **open**: one mode of the first set is over the line; met by the second set and by the two together |
+| the harness's warm `sorted` p50 against the base's (0.169 to 0.172 ms), two eligible runs each side | 0.167 and 0.169 against 0.170 and 0.171 | met |
+| criterion's `search_suite` rows under A/B, `filtered` and `explain_filtered` among them | as built, six runs a side: no row resolved slower; aligned: `and` +14 %, `sorted` +7 % | **open**: met as built, not aligned (the [T] names no build) |
+| no other warm row slower | the harness's other warm medians level on the three sides, and the driver's ten warm medians (`t59r`); in the harness warm `facet` and `phrase` p99 higher in both head runs, not in the driver | met at the median; two p99 not settled |
+
+**Verdict.** Under eligible A/B the harness's warm `sorted` row is level with the code before #169: 0.167 and 0.169
+ms against 0.170 and 0.171, where main reads 0.179 and 0.180. The driver as built, the adapter's cycles as built
+(in both kinds of build) and criterion as built agree. **ROADMAP 15.2.56 and 15.2.49 are not ticked here.** For
+15.2.56, two rows of its [T] are met only on a favourable reading and a third at the median only, and what the leaf
+asks for ("make the row's time hold … and check the fix on more than one build") is not shown. 15.2.49's own [T]
+is met for the row it waited on, the harness's warm `sorted` under eligible A/B; it stays open only because the
+ROADMAP ties it to 15.2.56. Both are the maintainer's decision. What stands against a tick of 15.2.56:
+
+- **The row's cost still follows where the code falls.** Seven builds of the head were measured against old's: the
+  adapter built with the workspace, alone, and alone with every function aligned; the driver and criterion's
+  `search` bench, each as built and aligned. Five are level with old or faster. Two are slower: the aligned
+  adapter, 14 % more cycles on the same instructions (worse than main's aligned adapter, +9 %), and the aligned
+  bench, `sorted` +7 % and `and` +14 %. So what #169 changed for `top_sorted` and `Postings::advance` is not only
+  whether `get_item` is inlined: the split puts the builds that are measured as they ship on the fast side, and a
+  later change to the engine can move them again. What the leaf names first is still to do: cycles by line of
+  those two loops, at old and at the head, in the aligned adapter, where the head is slow.
+- **The aligned driver's first 20-round set is over the line in one mode** (+0.54 %); the second set, taken
+  because of it, and the forty rounds together are inside.
+- **Two warm p99 are not settled**: `facet` and `phrase` read higher in both of the harness's head runs and move
+  both ways in the driver. Criterion's `segment` bench, the one measurement of record reads that only hit, reads
+  1.5 and 3.4 % higher at the head in three runs a side, the runs overlapping.
+- **The check on the symbols holds by half.** `get_item` is gone from the four binaries; the hash map's `get` is
+  still a function of its own under `State::touch`. vB takes it out of the hit and reads 1.5 to 1.6 % slow in the
+  aligned driver and about 2 % over old in the adapter as built; vC was measured on one build only.

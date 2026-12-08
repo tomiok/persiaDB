@@ -1,0 +1,47 @@
+as built: row, side, runs, median of the runs' medians (us), the runs' medians in the order taken
+search_suite/and	old	6	143.487	139.4 147.5 162.5 163.5 135.0 135.2 
+search_suite/and	main	2	142.698	141.5 143.9 
+search_suite/and	head	6	134.810	136.3 164.6 134.0 133.9 134.8 134.9 
+search_suite/explain_filtered	old	6	173.567	178.1 175.4 171.8 168.4 182.4 168.9 
+search_suite/explain_filtered	main	2	167.240	165.0 169.5 
+search_suite/explain_filtered	head	6	172.836	171.3 178.3 172.6 173.1 170.7 175.3 
+search_suite/explain	old	6	128.536	134.7 128.7 127.6 135.0 128.3 127.1 
+search_suite/explain	main	2	130.139	131.6 128.7 
+search_suite/explain	head	6	128.066	129.5 131.4 127.5 128.5 124.6 127.6 
+search_suite/facets	old	6	168.509	170.3 173.3 163.1 206.2 164.4 166.8 
+search_suite/facets	main	2	175.814	179.5 172.1 
+search_suite/facets	head	6	164.272	168.6 175.2 164.5 164.0 164.1 161.8 
+search_suite/filtered	old	6	157.188	153.2 152.5 161.9 170.0 161.2 146.3 
+search_suite/filtered	main	2	150.376	151.3 149.4 
+search_suite/filtered	head	6	147.916	155.6 158.3 145.0 146.1 145.6 149.7 
+search_suite/or	old	6	319.251	302.3 322.1 351.4 341.9 284.2 316.4 
+search_suite/or	main	2	329.206	290.3 368.1 
+search_suite/or	head	6	306.571	301.0 321.9 277.9 282.3 312.1 335.8 
+search_suite/phrase	old	6	188.379	190.1 192.7 185.5 186.7 187.9 188.8 
+search_suite/phrase	main	2	201.730	199.4 204.0 
+search_suite/phrase	head	6	187.464	195.6 196.8 186.3 184.5 186.4 188.5 
+search_suite/sorted	old	6	144.641	143.3 146.9 140.9 156.8 143.0 146.0 
+search_suite/sorted	main	2	150.582	151.1 150.0 
+search_suite/sorted	head	6	140.552	142.8 151.4 139.0 135.7 142.1 136.3 
+search_suite/term	old	6	44.250	45.7 46.2 43.8 44.0 44.5 43.8 
+search_suite/term	main	2	46.539	46.2 46.9 
+search_suite/term	head	6	45.166	46.1 45.6 43.9 43.5 45.3 45.0 
+aligned: the same
+search_suite/and	old	6	137.347	135.5 134.8 139.2 142.2 134.6 176.9 
+search_suite/and	head	6	155.990	149.9 162.1 143.0 171.8 185.6 149.1 
+search_suite/explain_filtered	old	6	176.328	175.4 175.0 173.6 181.9 196.6 177.3 
+search_suite/explain_filtered	head	6	173.567	180.8 180.7 163.7 169.3 168.0 177.8 
+search_suite/explain	old	6	129.860	131.5 130.0 127.5 131.3 129.7 128.9 
+search_suite/explain	head	6	127.158	128.5 130.8 127.4 126.9 126.4 126.2 
+search_suite/facets	old	6	165.804	186.2 176.0 164.5 164.8 166.8 164.7 
+search_suite/facets	head	6	171.365	179.1 173.5 167.5 168.4 206.5 169.2 
+search_suite/filtered	old	6	151.139	150.8 151.5 143.6 154.2 156.2 148.6 
+search_suite/filtered	head	6	149.040	150.0 156.0 144.3 147.9 183.0 148.1 
+search_suite/or	old	6	374.231	319.9 376.0 374.5 389.9 291.7 374.0 
+search_suite/or	head	6	366.299	381.0 294.9 367.1 328.8 380.2 365.5 
+search_suite/phrase	old	6	193.622	200.0 210.4 193.8 193.4 192.0 192.5 
+search_suite/phrase	head	6	188.249	190.8 201.9 187.1 188.2 188.3 187.9 
+search_suite/sorted	old	6	142.086	146.9 153.8 136.2 142.2 142.0 137.2 
+search_suite/sorted	head	6	152.039	152.6 158.0 150.6 149.6 187.2 151.5 
+search_suite/term	old	6	44.770	46.3 45.6 44.5 44.1 45.0 43.8 
+search_suite/term	head	6	45.239	44.6 46.2 44.7 45.3 45.1 45.5 

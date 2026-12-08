@@ -1,0 +1,64 @@
+old	adapter-persia	RawTable<(Key, usize)>::find	1
+old	adapter-persia	State::insert	1
+old	adapter-persia	State::touch	1
+old	adapter-persia	Stream::block	1
+old	adapter-persia-aligned	RawTable<(Key, usize)>::find	1
+old	adapter-persia-aligned	State::insert	1
+old	adapter-persia-aligned	State::touch	1
+old	adapter-persia-aligned	Stream::block	1
+old	first_pass	RawTable<(Key, usize)>::find	1
+old	first_pass	State::insert	1
+old	first_pass	State::touch	1
+old	first_pass	Stream::block	1
+old	first_pass-aligned	RawTable<(Key, usize)>::find	1
+old	first_pass-aligned	State::insert	1
+old	first_pass-aligned	State::touch	1
+old	first_pass-aligned	Stream::block	1
+main	adapter-persia	BlockCache::get_item	2
+main	adapter-persia	HashMap<Key, usize>::contains_key	1
+main	adapter-persia	HashMap<Key, usize>::get	1
+main	adapter-persia	State::insert	1
+main	adapter-persia	State::touch	1
+main	adapter-persia	Stream::block	1
+main	adapter-persia-aligned	BlockCache::get_item	2
+main	adapter-persia-aligned	HashMap<Key, usize>::contains_key	1
+main	adapter-persia-aligned	HashMap<Key, usize>::get	1
+main	adapter-persia-aligned	State::insert	1
+main	adapter-persia-aligned	State::touch	1
+main	adapter-persia-aligned	Stream::block	1
+main	first_pass	BlockCache::get_item	2
+main	first_pass	HashMap<Key, usize>::contains_key	1
+main	first_pass	HashMap<Key, usize>::get	1
+main	first_pass	State::insert	1
+main	first_pass	State::touch	1
+main	first_pass	Stream::block	1
+main	first_pass-aligned	BlockCache::get_item	2
+main	first_pass-aligned	HashMap<Key, usize>::contains_key	1
+main	first_pass-aligned	HashMap<Key, usize>::get	1
+main	first_pass-aligned	State::insert	1
+main	first_pass-aligned	State::touch	1
+main	first_pass-aligned	Stream::block	1
+head	adapter-persia	BlockCache::miss	2
+head	adapter-persia	HashMap<Key, usize>::contains_key	1
+head	adapter-persia	HashMap<Key, usize>::get	1
+head	adapter-persia	State::insert	1
+head	adapter-persia	State::touch	1
+head	adapter-persia	Stream::block	1
+head	adapter-persia-aligned	BlockCache::miss	2
+head	adapter-persia-aligned	HashMap<Key, usize>::contains_key	1
+head	adapter-persia-aligned	HashMap<Key, usize>::get	1
+head	adapter-persia-aligned	State::insert	1
+head	adapter-persia-aligned	State::touch	1
+head	adapter-persia-aligned	Stream::block	1
+head	first_pass	BlockCache::miss	2
+head	first_pass	HashMap<Key, usize>::contains_key	1
+head	first_pass	HashMap<Key, usize>::get	1
+head	first_pass	State::insert	1
+head	first_pass	State::touch	1
+head	first_pass	Stream::block	1
+head	first_pass-aligned	BlockCache::miss	2
+head	first_pass-aligned	HashMap<Key, usize>::contains_key	1
+head	first_pass-aligned	HashMap<Key, usize>::get	1
+head	first_pass-aligned	State::insert	1
+head	first_pass-aligned	State::touch	1
+head	first_pass-aligned	Stream::block	1

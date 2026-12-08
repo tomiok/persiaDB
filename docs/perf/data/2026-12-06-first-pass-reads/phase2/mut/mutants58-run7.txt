@@ -1,0 +1,9 @@
+m1|the hit is not counted|                self.hits.fetch_add(1, Ordering::Relaxed);|            let _hit_not_counted = ();
+m2|a cache of capacity 0 looks up (takes the lock)|        if self.capacity != 0 {|        if self.capacity != u64::MAX {
+m3|the miss keeps at capacity 0 what costs no byte|        if self.capacity == 0 \|\| cost > self.capacity {|        if cost > self.capacity {
+m4|the miss is not counted|        self.misses.fetch_add(1, Ordering::Relaxed);|        let _miss_not_counted = ();
+m5|the miss does not look again under the lock|        if let Some(cached) = state.touch(key).and_then(\|v\| v.downcast::<T>().ok()) {|        if let Some(cached) = None::<Arc<T>> {
+m6|an item that costs the whole capacity is not kept|        if self.capacity == 0 \|\| cost > self.capacity {|        if self.capacity == 0 \|\| cost >= self.capacity {
+m7|a hit is treated as a miss|            if let Some(value) = hit {|            if let Some(value) = hit.filter(\|_\| false) {
+m8|the reader that lost the race returns its own copy|            return Ok(cached);|            return Ok(value);
+m9|a hit also counts a miss|                self.hits.fetch_add(1, Ordering::Relaxed);|                self.hits.fetch_add(1, Ordering::Relaxed); self.misses.fetch_add(1, Ordering::Relaxed);

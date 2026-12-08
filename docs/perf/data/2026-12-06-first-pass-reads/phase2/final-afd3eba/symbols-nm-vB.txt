@@ -1,0 +1,20 @@
+vB	adapter-persia	BlockCache::miss	2
+vB	adapter-persia	HashMap<Key, usize>::contains_key	1
+vB	adapter-persia	HashMap<Key, usize>::get	1
+vB	adapter-persia	State::insert	1
+vB	adapter-persia	Stream::block	1
+vB	adapter-persia-aligned	BlockCache::miss	2
+vB	adapter-persia-aligned	HashMap<Key, usize>::contains_key	1
+vB	adapter-persia-aligned	HashMap<Key, usize>::get	1
+vB	adapter-persia-aligned	State::insert	1
+vB	adapter-persia-aligned	Stream::block	1
+vB	first_pass	BlockCache::miss	2
+vB	first_pass	HashMap<Key, usize>::contains_key	1
+vB	first_pass	HashMap<Key, usize>::get	1
+vB	first_pass	State::insert	1
+vB	first_pass	Stream::block	1
+vB	first_pass-aligned	BlockCache::miss	2
+vB	first_pass-aligned	HashMap<Key, usize>::contains_key	1
+vB	first_pass-aligned	HashMap<Key, usize>::get	1
+vB	first_pass-aligned	State::insert	1
+vB	first_pass-aligned	Stream::block	1

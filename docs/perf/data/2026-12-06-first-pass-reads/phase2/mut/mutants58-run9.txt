@@ -1,0 +1,5 @@
+m12|finding the other reader's copy under the lock counts a hit|            return Ok(cached);|            self.hits.fetch_add(1, Ordering::Relaxed); return Ok(cached);
+m13|an entry of another type is counted as a hit|            let hit = self.lock().touch(key).and_then(\|v\| v.downcast::<T>().ok());|            let hit = self.lock().touch(key).and_then(\|v\| v.downcast::<T>().map_err(\|_\| drop(self.hits.fetch_add(1, Ordering::Relaxed))).ok());
+m14|the hit takes the lock twice|            let hit = self.lock().touch(key).and_then(\|v\| v.downcast::<T>().ok());|            let hit = { drop(self.lock()); self.lock().touch(key).and_then(\|v\| v.downcast::<T>().ok()) };
+m15|a miss too large to keep takes the lock|        if self.capacity == 0 \|\| cost > self.capacity {|        if self.capacity == 0 \|\| { drop(self.lock()); cost > self.capacity } {
+m16|a decode that fails is not counted as a miss|        let (value, cost) = decode()?;|        let (value, cost) = decode().inspect_err(\|_\| drop(self.misses.fetch_sub(1, Ordering::Relaxed)))?;

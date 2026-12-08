@@ -63,7 +63,7 @@ read log of the base's read-write cold pass, by row and section, the block reads
 under 30 µs, that is from the page cache; the finding's §9.4). The finding's §9 reads these files; the comparison
 runs are written up in `docs/benchmarks/compare-2026-12-07-200k-after-15.2.49.md`.
 
-- `phase2/profiling-state-phase2.csv`: as `profiling-state.csv`, 202 reads from 2026-12-06 22:36 to 2026-12-07 16:24,
+- `phase2/profiling-state-phase2.csv`: as `profiling-state.csv`, 330 reads from 2026-12-06 22:36 to 2026-12-07 23:36,
   before and after every run, bench, A/B side and comparison run: governor `performance`, `perf_event_paranoid` 1,
   `kptr_restrict` 1 in every one. `run49.sh` and `rec49.sh` write it since phase 2 (their `CSV=` line; phase 1 wrote
   `profiling-state.csv`).
@@ -190,3 +190,77 @@ The finding's §9.9. One idle session under one sleep inhibitor; three sides: `o
   symbols' generic arguments cut), `prof57.out`. The records themselves are not committed.
 - The idle-triggered service of `scripts/harness-tonight.sh` was stopped before its first run finished, when the
   machine was handed over for this session; its partial result is not used.
+
+## The hit inlined always, the miss a cold function (2026-12-07, 18:02 to 23:36)
+
+The finding's §9.10. Commit `8e2c9954` (tests `afd3eba0`, `a3f5319e`). Three sides: `old` (`196c6b1`, before #169),
+`main` (`7c24d48`), `head` (`afd3eba`). Five timed sessions, each under a sleep inhibitor (`systemd-inhibit
+--what=idle:sleep`; the first as one command that runs `final58.sh`, then `prof58.sh`): 18:02 to 19:24, 22:15 to
+22:27, 22:27 to 22:54, 23:12 to 23:19, 23:34 to 23:36. Between the first and the second the machine was suspended
+(19:30 to 22:14, during a build that was not under an inhibitor; nothing was being timed;
+`phase2/final-afd3eba/suspend-journal.txt` has the journal's two lines).
+
+- `scripts/build-final58.sh`, `build-final58b.sh`: the binaries, before anything is timed
+  (`phase2/final-afd3eba/SHA256SUMS`, `build-final58.out`, `build-final58b.out`). Old's binaries are §9.9's and
+  phase 2's (as built, its aligned driver, its benches), copied and checked by SHA-256; its aligned adapter is
+  built here. The as-built adapters are built with the whole compare workspace, the aligned ones for the
+  adapter's package alone. Main and head
+  are built here: the CLI, the compare workspace, the driver, criterion's `read_only` and `search` benches; with
+  every function aligned, the adapter and the driver of each, and the two benches of the head (main has no aligned
+  bench).
+- `scripts/final58.sh` (the first session: the harness, the driver, criterion; `final58.out` has each run's start,
+  end, exit status and discarded sets), `scripts/prof58.sh` (the adapter's profile, as built and aligned, then two
+  variants).
+- `scripts/symbols58.sh`, `collect58.sh`, `sortedmed58.sh`: the tables below from the session's output (`nm` on
+  the binaries; `compare report`; a `sorted49.sh` set by mode: each side's median, the median of the rounds'
+  differences, the rounds with the second side slower).
+- `phase2/final-afd3eba/`:
+  - `report-{old,main,head}-{1,2}.md` (`compare report` of the six runs, all eligible), `results.sha256` (their
+    result files, not committed: they stay in the `perf-batch1` worktree).
+  - `reopen-table.txt` (criterion's `read_only/reopen_13_segments` medians: as built old, main, head twice; aligned
+    old, head, head, old), `search-table.txt` (`search_suite`, the first session's runs: as built old, main, head
+    twice; aligned old, head, head, old), `search-table-all.txt` (those and `x58b.sh`'s: by row and side, the
+    number of runs, the median of their medians, each run's median in the order taken).
+  - `sorted-table.tsv` (`t59s` to `t59v`), `sorted-table-x58a.tsv` (`t59w` to `t60a`): label, the two binaries,
+    mode, rounds, each side's median p50 in ms, the median of the rounds' differences, rounds with the second
+    binary slower.
+  - `symbols-nm.txt` (side, binary, symbol, how many instances are defined), `symbols-nm-vB.txt` (the same for
+    variant B's four binaries).
+  - `prof/`: `perfstat.tsv` (tag, round, user-space instructions, cycles, branch misses, the `sorted` p50 the
+    adapter printed under `perf stat` and under `perf record`, in ms: context; tags `old`, `main`, `head`, then
+    `a<side>` aligned, then `xold`, `xhead`, `xvB`, `xvC`), `symbols.tsv`, `symbols-aligned.tsv` (cycles by symbol,
+    the mean of three records a side: head minus old, old, main, head, in 10⁶ cycles, the symbols whole, those
+    under 10⁶ on every side left out), `symbols-variants.tsv` (vC minus old, old, head, vB, vC),
+    `lookup-symbols-in-records.tsv` (tag, record, percent of the record's samples, symbol: the lookup's functions
+    in each record), `prof58.out`. `perfstat-x58a.tsv`, `symbols-x58a.tsv` (vB minus old, old, head, vB as
+    built), `symbols-x58a-aligned.tsv` (the same aligned), `lookup-symbols-in-records-x58a.tsv`: the second
+    session's (tags `yold`, `yhead`, `yvB`, `yaold`, `yahead`, `yavB`). The records themselves are not committed.
+  - `segment-table.txt` (criterion's `segment_record_reads`: row, side, the three runs' medians in µs per 1 000
+    reads), `SHA256SUMS-c` and `build-final58c.out` (the `segment` bench at old and at the head, as built).
+  - `engine-suite.txt`: the result line of every test binary of `cargo test -p persia-engine --features
+    test-hooks` at `a3f5319e`.
+- `phase2/runs/` (times in `times-phase2.txt`): `t59p-table.json`, `t59p.meta.jsonl` (`t49p`'s protocol, old
+  against head), `t59q-pass.tsv`, `t59q.meta.jsonl` (`t49q`'s), `t59r-warm.tsv`, `t59r.meta.jsonl` (`t49r`'s, the
+  fourth session); the `sorted` rounds: `t59s.tsv` (old, head, as built), `t59t.tsv` (aligned), `t59u.tsv` (main,
+  head, as built), `t59v.tsv` (aligned), `t59y.tsv` (old, head, aligned, the second set), `t59w.tsv` (old, vB, as
+  built), `t59x.tsv` (aligned), `t59z.tsv` (head, vB, as built), `t60a.tsv` (aligned).
+- The variants (context): `scripts/exp58-B-touch-inlined.diff` (vB) and `exp58-C-get-inlined-into-touch.diff`
+  (vC), each on top of the head; `scripts/build-vB58.sh` (vB's four binaries, built as the head's, the diff
+  applied and taken back; `build-vB58.out`, `SHA256SUMS-vB`; its as-built adapter has the bytes of the one
+  `prof58.sh` profiled), `scripts/x58a.sh` (the second session; `x58a.out`), `scripts/collect58x.sh`. vC's adapter
+  was built once, as built, before the first session (its SHA-256 is in `prof58.sh`).
+- `scripts/x58b.sh` (the third session: criterion's `search_suite`, four more runs a side as built and four
+  aligned; `x58b.out`; its header's "up to 20 %" is `and`'s, `or` reaches 29 %).
+- `scripts/build-final58c.sh`, `x58c.sh` (the fourth session, after the review: the driver's warm pass over every
+  row and criterion's `segment_record_reads`; `x58c.out`).
+- `scripts/x58d.sh` (the fifth session: the adapter's profile on old, the head and vB all built for the adapter's
+  package alone, as built, with the harness's old and head in the same rounds, nine rounds; `x58d.out`,
+  `SHA256SUMS-p`; `prof/perfstat-x58d.tsv` as `perfstat.tsv`, tags `wold`, `whead` for the workspace builds and
+  `pold`, `phead`, `pvB` for the others; `prof/lookup-symbols-in-records-x58d.tsv`). The head built alone is at
+  `a3f5319e`, whose code is `afd3eba`'s but for a comment.
+- `phase2/mut/`: `mutants58-run7.txt` and `results-run7.txt` (nine mutants of the hit and the miss at `8e2c9954`:
+  seven killed, `m5` and `m8` survived), `mutants58-run8.txt` and `results-run8.txt` (`m5`, `m8` and two more at
+  `afd3eba0`: all killed), `mutants58-run9.txt` and `results-run9.txt` (five more at `a3f5319e`: all killed).
+  `scripts/mut58.sh` is the script as run 9 ran it: it takes the list as its second argument and checks that
+  `cache.rs` is HEAD's; runs 7 and 8 read the list as `mutants58.txt` in the scratch directory and checked the
+  whole tree. A result line names at most four of the tests that failed.

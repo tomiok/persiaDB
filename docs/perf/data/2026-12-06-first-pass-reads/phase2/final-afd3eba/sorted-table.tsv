@@ -1,0 +1,8 @@
+t59s	base	head	rw	20 rounds	0.17750	0.17235	-2.95 %	0 slower
+t59s	base	head	ro	20 rounds	0.17710	0.17270	-2.52 %	3 slower
+t59t	abase	ahead5	rw	20 rounds	0.17010	0.16955	+0.54 %	11 slower
+t59t	abase	ahead5	ro	20 rounds	0.16945	0.17040	+0.47 %	14 slower
+t59u	main	head	rw	20 rounds	0.17475	0.17215	-1.26 %	1 slower
+t59u	main	head	ro	20 rounds	0.17530	0.17165	-1.68 %	2 slower
+t59v	amain	ahead5	rw	20 rounds	0.18960	0.17050	-10.27 %	0 slower
+t59v	amain	ahead5	ro	20 rounds	0.19020	0.17060	-10.08 %	0 slower

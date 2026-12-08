@@ -1,0 +1,19 @@
+--- /tmp/persia-wave8/t49/inl/cache.final	2026-12-07 17:50:00.759047292 -0300
++++ crates/persia-engine/src/segment/read/cache.rs	2026-12-07 17:50:34.517596815 -0300
+@@ -269,6 +269,7 @@
+ }
+ 
+ impl State {
++    #[inline(never)]
+     fn touch(&mut self, key: Key) -> Option<Value> {
+         let slot = *self.blocks.get(&key)?;
+         self.order.use_again(slot);
+@@ -279,7 +280,7 @@
+         self.bytes = self.bytes.saturating_add(cost);
+         // A key holds one entry: one replaced (an item decoded again) gives its bytes back. A key whose slot holds
+         // no entry (never: the map and the order change together) takes a new one, as a key not cached does.
+-        let cached = self.blocks.get(&key).copied();
++        let cached = self.blocks.get_mut(&key).map(|slot| *slot);
+         if let Some(slot) = cached
+             && let Some(old) = self.order.get_mut(slot)
+         {

@@ -1,0 +1,268 @@
+153.67	54.55	55.40	208.22	<persia_engine::segment::read::stream::Stream>::block
+34.93	892.89	1134.66	927.81	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+17.64	3.76	24.21	21.40	<persia_engine::db::views::CollectionViews>::collect
+9.49	144.51	171.39	154.00	<persia_engine::search::sort::Sort>::compare_local
+6.61	0.00	0.00	6.61	<persia_engine::db::search::Search>::view::<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>
+5.57	20.01	16.22	25.58	persia_engine::search::bounded_norm::<persia_engine::segment::read::columns::NormsCursor>
+4.97	35.53	40.03	40.50	<std::sys::sync::mutex::futex::Mutex>::lock_contended
+3.14	0.00	3.19	3.14	<rayon_core::job::StackJob<rayon_core::latch::SpinLatch, rayon_core::join::join_context::call_b<rayon::iter::collect::consumer::CollectResult<core::result::Result<(persia_engine::db::search::Searched, bool), persia_engine::search::request::RequestError>>, rayon::iter::plumbing::bridge_producer_consumer::helper<rayon::slice::IterProducer<usize>, rayon::iter::copied::CopiedConsumer<rayon::iter::map::MapConsumer<rayon::iter::collect::consumer::CollectConsumer<core::result::Result<(persia_engine::db::search::Searched, bool), persia_engine::search::request::RequestError>>, &<persia_engine::db::views::CollectionViews>::collect::{closure#0}>>>::{closure#1}>::{closure#0}, rayon::iter::collect::consumer::CollectResult<core::result::Result<(persia_engine::db::search::Searched, bool), persia_engine::search::request::RequestError>>> as rayon_core::job::Job>::execute
+3.04	83.29	86.41	86.34	<persia_format::for_codec::ForHeader>::block
+2.78	0.00	2.60	2.78	<rayon::iter::collect::consumer::CollectResult<core::result::Result<(persia_engine::db::search::Searched, bool), persia_engine::search::request::RequestError>> as rayon::iter::plumbing::Folder<core::result::Result<(persia_engine::db::search::Searched, bool), persia_engine::search::request::RequestError>>>::consume_iter::<core::iter::adapters::map::Map<core::iter::adapters::copied::Copied<core::slice::iter::Iter<usize>>, &&<persia_engine::db::views::CollectionViews>::collect::{closure#0}>>
+2.68	12.79	13.19	15.47	<crossbeam_deque::deque::Stealer<rayon_core::job::JobRef>>::steal
+2.39	10.13	10.39	12.52	<rayon_core::registry::WorkerThread>::wait_until_cold
+2.27	30.95	32.01	33.22	malloc_consolidate
+2.15	4.29	6.41	6.44	<persia_engine::view::SegmentView as persia_engine::view::SearchView>::postings_known
+1.97	5.52	5.79	7.49	0xffffffffbae8e40f
+1.94	13.21	12.20	15.16	<alloc::vec::into_iter::IntoIter<persia_engine::db::search::Ranked> as core::ops::drop::Drop>::drop
+1.91	0.00	1.80	1.91	core::iter::adapters::try_process::<core::iter::adapters::map::Map<core::iter::adapters::zip::Zip<core::slice::iter::Iter<persia_engine::search::sort::SortKey>, alloc::vec::into_iter::IntoIter<persia_engine::search::sort::SortValue>>, <persia::search::sort_value::SortValue>::take_from::{closure#0}>, persia::search::sort_value::SortValue, core::result::Result<core::convert::Infallible, persia::error::Error>, <core::result::Result<alloc::vec::Vec<persia::search::sort_value::SortValue>, persia::error::Error> as core::iter::traits::collect::FromIterator<core::result::Result<persia::search::sort_value::SortValue, persia::error::Error>>>::from_iter<core::iter::adapters::map::Map<core::iter::adapters::zip::Zip<core::slice::iter::Iter<persia_engine::search::sort::SortKey>, alloc::vec::into_iter::IntoIter<persia_engine::search::sort::SortValue>>, <persia::search::sort_value::SortValue>::take_from::{closure#0}>>::{closure#0}, alloc::vec::Vec<persia::search::sort_value::SortValue>>
+1.58	7.82	6.98	9.40	__sched_yield
+1.57	0.00	1.00	1.57	<core::iter::adapters::copied::Copied<core::slice::iter::Iter<usize>> as core::iter::traits::iterator::Iterator>::try_fold::<(), core::iter::adapters::map::map_try_fold<usize, core::result::Result<(persia_engine::db::search::Searched, bool), persia_engine::search::request::RequestError>, (), core::ops::control_flow::ControlFlow<core::ops::control_flow::ControlFlow<(persia_engine::db::search::Searched, bool)>>, <persia_engine::db::views::CollectionViews>::collect::{closure#0}, <core::iter::adapters::GenericShunt<core::iter::adapters::map::Map<core::iter::adapters::copied::Copied<core::slice::iter::Iter<usize>>, <persia_engine::db::views::CollectionViews>::collect::{closure#0}>, core::result::Result<core::convert::Infallible, persia_engine::search::request::RequestError>> as core::iter::traits::iterator::Iterator>::try_fold<(), core::iter::traits::iterator::Iterator::try_for_each::call<(persia_engine::db::search::Searched, bool), core::ops::control_flow::ControlFlow<(persia_engine::db::search::Searched, bool)>, core::ops::control_flow::ControlFlow<(persia_engine::db::search::Searched, bool)>::Break>::{closure#0}, core::ops::control_flow::ControlFlow<(persia_engine::db::search::Searched, bool)>>::{closure#0}>::{closure#0}, core::ops::control_flow::ControlFlow<core::ops::control_flow::ControlFlow<(persia_engine::db::search::Searched, bool)>>>
+1.37	30.30	30.19	31.67	<persia_format::reader::Reader>::read_postings_block
+1.33	2.49	2.81	3.83	<persia_engine::segment::read::stream::Cursor>::load
+1.29	9.32	10.80	10.62	<persia_engine::search::sort::Sort>::compare
+1.23	5.37	5.00	6.61	<alloc::vec::Vec<u8> as core::any::Any>::type_id
+1.22	0.00	2.00	1.22	rayon_core::join::join_context::<rayon::iter::plumbing::bridge_producer_consumer::helper<rayon::slice::IterProducer<usize>, rayon::iter::copied::CopiedConsumer<rayon::iter::map::MapConsumer<rayon::iter::collect::consumer::CollectConsumer<core::result::Result<(persia_engine::db::search::Searched, bool), persia_engine::search::request::RequestError>>, &<persia_engine::db::views::CollectionViews>::collect::{closure#0}>>>::{closure#0}, rayon::iter::plumbing::bridge_producer_consumer::helper<rayon::slice::IterProducer<usize>, rayon::iter::copied::CopiedConsumer<rayon::iter::map::MapConsumer<rayon::iter::collect::consumer::CollectConsumer<core::result::Result<(persia_engine::db::search::Searched, bool), persia_engine::search::request::RequestError>>, &<persia_engine::db::views::CollectionViews>::collect::{closure#0}>>>::{closure#1}, rayon::iter::collect::consumer::CollectResult<core::result::Result<(persia_engine::db::search::Searched, bool), persia_engine::search::request::RequestError>>, rayon::iter::collect::consumer::CollectResult<core::result::Result<(persia_engine::db::search::Searched, bool), persia_engine::search::request::RequestError>>>::{closure#0}
+1.17	1.96	2.39	3.14	<alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>>::insert
+1.17	34.17	34.98	35.33	_int_free
+1.15	2.16	2.80	3.31	<persia_engine::search::request::query::QueryRequest>::run
+1.14	3.04	4.20	4.18	core::ptr::drop_glue::<persia_engine::search::interrupt::Watched<persia_engine::segment::read::postings::Postings>>
+1.06	5.55	5.41	6.61	<persia_format::for_codec::ForBlock>::unpack
+1.05	21.40	22.59	22.45	<persia_engine::segment::read::fst_check::Node>::transition
+1.04	0.00	0.80	1.04	<alloc::vec::Vec<(persia_engine::db::search::Searched, bool)> as alloc::vec::spec_from_iter::SpecFromIter<(persia_engine::db::search::Searched, bool), core::iter::adapters::GenericShunt<core::iter::adapters::map::Map<core::iter::adapters::copied::Copied<core::slice::iter::Iter<usize>>, <persia_engine::db::views::CollectionViews>::collect::{closure#0}>, core::result::Result<core::convert::Infallible, persia_engine::search::request::RequestError>>>>::from_iter
+0.97	11.20	13.01	12.18	<core::iter::adapters::map::Map<core::slice::iter::Iter<persia_engine::score::FieldParams>, <persia_engine::score::TermScorer>::with_idf<persia_engine::stats::SearchStatistics>::{closure#1}> as core::iter::traits::iterator::Iterator>::fold::<(), core::iter::traits::iterator::Iterator::for_each::call<[f64; 256], <alloc::vec::Vec<[f64; 256]>>::extend_trusted<core::iter::adapters::map::Map<core::slice::iter::Iter<persia_engine::score::FieldParams>, <persia_engine::score::TermScorer>::with_idf<persia_engine::stats::SearchStatistics>::{closure#1}>>::{closure#0}>::{closure#0}>
+0.93	24.13	22.01	25.06	<persia_engine::segment::read::source::Source>::base_offset
+0.91	5.37	5.79	6.27	__memcmp_avx2_movbe
+0.87	0.00	1.40	0.87	rayon::iter::plumbing::bridge_producer_consumer::helper::<rayon::slice::IterProducer<usize>, rayon::iter::copied::CopiedConsumer<rayon::iter::map::MapConsumer<rayon::iter::collect::consumer::CollectConsumer<core::result::Result<(persia_engine::db::search::Searched, bool), persia_engine::search::request::RequestError>>, &<persia_engine::db::views::CollectionViews>::collect::{closure#0}>>>
+0.87	7.14	7.59	8.01	<persia_engine::segment::read::Segment>::section_stream
+0.86	0.54	1.20	1.39	core::ptr::drop_glue::<persia_engine::query::ast::Query>
+0.81	1.80	1.80	2.61	<persia_format::writer::Writer>::write_varint_u64
+0.81	9.64	9.20	10.45	persia_engine::segment::read::postings::read_run_into
+0.80	2.33	2.99	3.13	__rustc::__rust_dealloc
+0.79	33.67	33.59	34.46	<persia_engine::segment::read::fst_check::NodeSet>::root_total
+0.77	3.94	4.20	4.70	<persia_engine::db::exec::Execution>::interrupt
+0.74	10.57	11.40	11.31	<persia_engine::segment::read::stream::Stream>::block_held
+0.74	4.83	4.20	5.57	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>>>::new
+0.70	0.00	1.00	0.70	<persia_engine::segment::read::Segment>::hint_stream
+0.69	16.53	13.97	17.22	<rayon_core::registry::WorkerThread>::find_work
+0.68	0.54	0.60	1.22	__rustc::__rust_realloc
+0.68	0.54	1.20	1.22	persia_engine::query::compile::finish
+0.66	1.25	2.00	1.91	<persia_engine::query::compile::QueryCompiler>::compile
+0.66	1.26	1.20	1.92	0xffffffffbac0016e
+0.65	1.61	1.00	2.26	core::ptr::drop_glue::<alloc::collections::btree::map::IntoIter<alloc::string::String, serde_json::value::Value>>
+0.65	1.77	1.40	2.43	serde_json::ser::format_escaped_str::<&mut <serde_json::value::Value as core::fmt::Display>::fmt::WriterFormatter, serde_json::ser::CompactFormatter>
+0.65	2.13	2.00	2.79	<[persia_engine::search::sort::Entry]>::sort_by::<<persia_engine::search::sort::Heap>::into_sorted::{closure#0}>::{closure#0}
+0.65	3.01	3.19	3.66	0xffffffffbac0012d
+0.60	4.10	3.80	4.70	<persia_engine::segment::read::Segment>::numeric_column
+0.59	4.46	4.21	5.05	persia_engine::search::plan::word_matcher::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>>
+0.57	4.99	5.40	5.56	<persia_engine::segment::read::fst_check::NodeSet>::down_from
+0.55	6.25	7.80	6.80	__memset_avx2_unaligned_erms
+0.52	0.00	1.00	0.52	<persia_engine::document::Document>::retain::<<persia_engine::search::request::Projection>::apply::{closure#0}, <persia_engine::search::request::Projection>::apply::{closure#1}>
+0.51	0.52	0.60	1.04	0xffffffffbc2b15d4
+0.51	0.71	1.00	1.22	0xffffffffbac0008b
+0.50	1.25	1.20	1.74	<serde_json::value::Value as serde_core::ser::Serialize>::serialize::<&mut serde_json::ser::Serializer<&mut <serde_json::value::Value as core::fmt::Display>::fmt::WriterFormatter>>
+0.50	1.42	1.40	1.92	0xffffffffbac00171
+0.50	7.65	6.79	8.15	<core::iter::adapters::chain::Chain<core::ops::range::Range<usize>, core::ops::range::Range<usize>> as core::iter::traits::iterator::Iterator>::try_fold::<(), core::iter::adapters::filter::filter_try_fold<usize, (), core::ops::control_flow::ControlFlow<rayon_core::job::JobRef>, <rayon_core::registry::WorkerThread>::steal::{closure#0}, core::iter::traits::iterator::Iterator::find_map::check<usize, rayon_core::job::JobRef, <rayon_core::registry::WorkerThread>::steal::{closure#1}>::{closure#0}>::{closure#0}, core::ops::control_flow::ControlFlow<rayon_core::job::JobRef>>
+0.49	0.90	1.20	1.39	compare_core::trial::timed_passes::<adapter_persia::Persia>
+0.49	1.08	1.40	1.57	<persia_format::block::BlockTable>::reopen
+0.49	1.43	2.20	1.91	<persia_engine::db::search::SearchHit>::cursor
+0.48	1.25	1.80	1.74	<rayon_core::sleep::Sleep>::wake_specific_thread
+0.48	1.43	1.80	1.91	<persia_engine::segment::read::stream::Cursor>::shared_run
+0.47	1.09	1.00	1.57	core::ptr::drop_glue::<persia::search::Hit>
+0.43	3.92	4.60	4.35	<alloc::vec::Vec<persia_engine::db::search::Ranked> as alloc::vec::spec_from_iter::SpecFromIter<persia_engine::db::search::Ranked, core::iter::adapters::map::Map<alloc::vec::into_iter::IntoIter<persia_engine::search::sort::SortedHit>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#5}>>>::from_iter
+0.38	19.13	17.60	19.50	<persia_engine::segment::read::stream::Stream>::hold
+0.37	11.29	11.21	11.66	<persia_engine::segment::read::Segment>::terms
+0.36	25.04	24.61	25.40	cfree@GLIBC_2.2.5
+0.35	6.44	7.19	6.78	<persia_engine::segment::read::postings::Postings>::push_entry
+0.34	0.18	1.00	0.52	__libc_calloc
+0.33	0.71	0.80	1.05	0xffffffffbae8e3c0
+0.33	0.89	0.60	1.22	<persia::search::sort_value::SortValue>::take_from
+0.33	0.89	0.80	1.22	<persia_analysis::token_stream::TokenStream>::retain::<<persia_analysis::stop::StopwordFilter as persia_analysis::token::TokenFilter>::apply::{closure#0}>
+0.33	0.89	1.20	1.22	core::str::count::char_count_general_case
+0.32	0.90	0.80	1.22	<alloc::vec::Vec<usize> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<usize, core::iter::adapters::chain::Chain<core::iter::adapters::filter::Filter<core::ops::range::Range<usize>, <persia_engine::db::views::CollectionViews>::with_documents::{closure#0}>, core::option::IntoIter<usize>>>>::from_iter
+0.32	0.90	1.00	1.22	0xffffffffbafe84ea
+0.32	0.90	1.40	1.22	<persia_engine::segment::read::Segment>::id_of
+0.32	1.25	2.40	1.57	<serde_json::read::SliceRead>::skip_to_escape
+0.32	1.60	3.00	1.91	<persia_engine::segment::read::columns::ForColumn>::open
+0.31	1.26	1.20	1.57	persia_engine::search::plan::plan::<persia_engine::stats::SearchStatistics>
+0.31	1.43	1.99	1.74	<persia_engine::query::compile::QueryCompiler>::clause
+0.30	2.13	1.40	2.43	<crossbeam_deque::deque::Injector<rayon_core::job::JobRef>>::steal
+0.29	1.80	2.21	2.09	0xffffffffbb00cdaa
+0.29	1.98	3.21	2.27	0xffffffffbafe866b
+0.29	3.20	3.21	3.49	0xffffffffbb380872
+0.28	1.98	2.60	2.26	__rustc::__rust_alloc
+0.28	2.68	2.60	2.95	crc32c::hw_x86_64::crc32c
+0.26	2.52	3.00	2.78	<adapter_persia::Persia as compare_core::engine::Engine>::search
+0.24	3.76	3.80	4.00	<persia_analysis::stem::word::Word>::longest_suffix
+0.18	5.57	6.00	5.74	<persia_engine::segment::read::Segment>::record
+0.17	0.52	1.00	0.70	persia_format::checksum::crc32c
+0.16	0.71	1.60	0.87	<persia_engine::view::SegmentView as persia_engine::view::SearchView>::identity
+0.15	0.89	0.80	1.04	<persia_analysis::scratch::Scratch>::reset
+0.15	1.07	1.00	1.22	0xffffffffbc297b3d
+0.14	1.08	0.80	1.22	<serde_json::value::Value as core::fmt::Display>::fmt
+0.14	1.08	1.20	1.22	<fst::raw::node::Node>::new
+0.14	1.43	1.60	1.57	0xffffffffbb2d385b
+0.14	1.60	0.80	1.74	0xffffffffbc2b3220
+0.14	1.60	2.60	1.74	<serde_json::read::StrRead as serde_json::read::Read>::parse_str
+0.13	1.09	1.40	1.22	<persia_engine::memtable::view::MemtableView>::new
+0.13	1.44	1.81	1.57	0xffffffffbb00ce0b
+0.13	1.44	2.20	1.57	core::ptr::drop_glue::<persia_engine::segment::read::columns::ForBuf>
+0.13	1.60	1.40	1.74	<persia_format::writer::Writer>::write_varint_u32
+0.13	1.79	2.60	1.92	persia_engine::search::plan::build::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>>
+0.12	1.97	2.20	2.09	<persia::collection::Collection>::search_json
+0.11	1.98	1.20	2.09	<persia_engine::stats::SegmentStatistics>::cached
+0.11	2.67	2.60	2.78	<core::iter::adapters::map::Map<core::slice::iter::Iter<(persia_engine::search::sort::SortKey, persia_engine::search::sort::Kind)>, persia_engine::search::sort::readers<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>>::{closure#0}> as core::iter::traits::iterator::Iterator>::try_fold::<(), <core::iter::adapters::GenericShunt<core::iter::adapters::map::Map<core::slice::iter::Iter<(persia_engine::search::sort::SortKey, persia_engine::search::sort::Kind)>, persia_engine::search::sort::readers<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>>::{closure#0}>, core::result::Result<core::convert::Infallible, persia_engine::segment::read::error::ReadError>> as core::iter::traits::iterator::Iterator>::try_fold<(), core::iter::traits::iterator::Iterator::try_for_each::call<persia_engine::search::sort::Reader<persia_engine::search::interrupt::Watched<persia_engine::view::SegmentKeys>, persia_engine::search::interrupt::Watched<persia_engine::segment::read::columns::KeywordOrds>>, core::ops::control_flow::ControlFlow<persia_engine::search::sort::Reader<persia_engine::search::interrupt::Watched<persia_engine::view::SegmentKeys>, persia_engine::search::interrupt::Watched<persia_engine::segment::read::columns::KeywordOrds>>>, core::ops::control_flow::ControlFlow<persia_engine::search::sort::Reader<persia_engine::search::interrupt::Watched<persia_engine::view::SegmentKeys>, persia_engine::search::interrupt::Watched<persia_engine::segment::read::columns::KeywordOrds>>>::Break>::{closure#0}, core::ops::control_flow::ControlFlow<persia_engine::search::sort::Reader<persia_engine::search::interrupt::Watched<persia_engine::view::SegmentKeys>, persia_engine::search::interrupt::Watched<persia_engine::segment::read::columns::KeywordOrds>>>>::{closure#0}, core::ops::control_flow::ControlFlow<core::ops::control_flow::ControlFlow<persia_engine::search::sort::Reader<persia_engine::search::interrupt::Watched<persia_engine::view::SegmentKeys>, persia_engine::search::interrupt::Watched<persia_engine::segment::read::columns::KeywordOrds>>>>>
+0.09	2.87	3.20	2.95	0xffffffffbb0f1488
+0.08	3.57	3.00	3.65	<persia_engine::segment::read::Segment>::stream
+0.06	23.44	21.60	23.50	<persia_format::reader::Reader>::read_for_block
+0.03	3.98	3.81	4.01	0xffffffffbb006745
+0.02	18.78	17.01	18.80	<persia_engine::segment::read::columns::NumericKeys>::block
+0.00	0.00	33.20	0.00	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::get::<persia_engine::segment::read::cache::Key>
+-0.01	0.71	1.00	0.70	<serde_json::ser::Compound<&mut <serde_json::value::Value as core::fmt::Display>::fmt::WriterFormatter, serde_json::ser::CompactFormatter> as serde_core::ser::SerializeMap>::serialize_entry::<alloc::string::String, serde_json::value::Value>
+-0.02	0.89	1.00	0.87	0xffffffffbb00670e
+-0.02	1.24	1.00	1.22	0xffffffffbac0014f
+-0.03	0.91	1.20	0.87	0xffffffffbb003765
+-0.03	1.07	0.80	1.04	0xffffffffbac00080
+-0.03	1.07	0.80	1.04	core::iter::adapters::try_process::<core::iter::adapters::map::Map<core::slice::iter::Iter<(persia_engine::search::sort::SortKey, persia_engine::search::sort::Kind)>, persia_engine::search::sort::readers<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>>::{closure#0}>, persia_engine::search::sort::Reader<persia_engine::search::interrupt::Watched<persia_engine::view::SegmentKeys>, persia_engine::search::interrupt::Watched<persia_engine::segment::read::columns::KeywordOrds>>, core::result::Result<core::convert::Infallible, persia_engine::segment::read::error::ReadError>, <core::result::Result<alloc::vec::Vec<persia_engine::search::sort::Reader<persia_engine::search::interrupt::Watched<persia_engine::view::SegmentKeys>, persia_engine::search::interrupt::Watched<persia_engine::segment::read::columns::KeywordOrds>>>, persia_engine::segment::read::error::ReadError> as core::iter::traits::collect::FromIterator<core::result::Result<persia_engine::search::sort::Reader<persia_engine::search::interrupt::Watched<persia_engine::view::SegmentKeys>, persia_engine::search::interrupt::Watched<persia_engine::segment::read::columns::KeywordOrds>>, persia_engine::segment::read::error::ReadError>>>::from_iter<core::iter::adapters::map::Map<core::slice::iter::Iter<(persia_engine::search::sort::SortKey, persia_engine::search::sort::Kind)>, persia_engine::search::sort::readers<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>>::{closure#0}>>::{closure#0}, alloc::vec::Vec<persia_engine::search::sort::Reader<persia_engine::search::interrupt::Watched<persia_engine::view::SegmentKeys>, persia_engine::search::interrupt::Watched<persia_engine::segment::read::columns::KeywordOrds>>>>
+-0.03	1.07	1.00	1.04	0xffffffffbc2b1439
+-0.04	1.08	1.20	1.04	0xffffffffbc2a72af
+-0.04	1.26	1.40	1.22	0xffffffffbb0036d5
+-0.04	1.26	1.40	1.22	0xffffffffbb00672d
+-0.04	1.43	1.00	1.39	_int_free_maybe_consolidate
+-0.04	1.43	1.60	1.39	core::ptr::drop_glue::<persia_engine::search::plan::Node>
+-0.05	1.62	2.40	1.57	<persia_engine::segment::read::columns::NumericColumn>::read
+-0.05	1.97	2.00	1.92	<persia_format::reader::Reader>::read_bit_width
+-0.05	2.14	2.60	2.09	<alloc::collections::btree::node::Handle<alloc::collections::btree::node::NodeRef<alloc::collections::btree::node::marker::Mut, alloc::string::String, serde_json::value::Value, alloc::collections::btree::node::marker::Leaf>, alloc::collections::btree::node::marker::Edge>>::insert_recursing::<alloc::alloc::Global, <alloc::collections::btree::map::entry::VacantEntry<alloc::string::String, serde_json::value::Value>>::insert_entry::{closure#0}>
+-0.06	2.32	1.60	2.26	0xffffffffbac001b9
+-0.06	2.33	2.40	2.27	<persia_analysis::stem::english::EnglishStemmer as persia_analysis::stem::CharStemmer>::stem_chars
+-0.06	2.50	3.01	2.44	__rustc::__rdl_alloc
+-0.06	3.20	2.40	3.14	<alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>
+-0.07	17.09	14.77	17.02	crossbeam_epoch::default::with_handle::<crossbeam_epoch::default::pin::{closure#0}, crossbeam_epoch::guard::Guard>
+-0.09	3.57	3.80	3.48	<persia_engine::db::views::CollectionViews>::page_hits
+-0.10	2.70	3.20	2.60	<persia_format::writer::Writer>::write_u8
+-0.19	0.71	1.00	0.52	0xffffffffbb0036a3
+-0.19	0.89	1.00	0.70	0xffffffffbac00b90
+-0.19	1.06	1.20	0.87	__log1p_fma
+-0.19	7.33	6.60	7.14	_int_free_merge_chunk
+-0.20	0.72	1.00	0.52	0xffffffffbc2a72bc
+-0.20	0.73	1.21	0.53	0xffffffffbafe8667
+-0.20	0.89	1.20	0.69	0xffffffffbac00112
+-0.20	1.07	1.00	0.87	<alloc::vec::Vec<persia_engine::search::sort::Reader<persia_engine::search::interrupt::Watched<persia_engine::view::SegmentKeys>, persia_engine::search::interrupt::Watched<persia_engine::segment::read::columns::KeywordOrds>>> as core::ops::drop::Drop>::drop
+-0.20	1.25	1.00	1.05	<persia_engine::db::snapshot::CollectionSnapshot>::views
+-0.20	1.25	1.20	1.04	<crossbeam_deque::deque::Injector<rayon_core::job::JobRef>>::push
+-0.20	14.29	13.60	14.09	<persia_engine::segment::read::columns::ForColumn>::block_range_held
+-0.20	7.16	7.00	6.97	<persia_engine::segment::read::stream::Cursor>::reader
+-0.21	1.08	1.00	0.87	0xffffffffbb0eb32a
+-0.21	1.44	1.20	1.22	0xffffffffbb028679
+-0.21	1.61	1.40	1.39	0xffffffffbc2b1287
+-0.22	1.09	0.80	0.87	0xffffffffbafe867b
+-0.22	1.60	2.01	1.39	0xffffffffbb0ec98f
+-0.23	1.44	1.20	1.21	0xffffffffbaff3cfd
+-0.23	1.62	1.20	1.39	<alloc::string::String as core::clone::Clone>::clone
+-0.23	2.49	2.40	2.26	0xffffffffbb0f1685
+-0.23	2.67	2.80	2.44	<persia_engine::db::views::CollectionViews>::search_for
+-0.24	3.20	3.20	2.96	<persia_engine::segment::read::postings::Postings>::block_max
+-0.24	3.38	2.80	3.14	persia::search::plain_hit
+-0.25	1.99	2.00	1.74	__rustc::__rdl_dealloc
+-0.25	3.39	3.40	3.14	<alloc::collections::btree::map::IntoIter<alloc::string::String, serde_json::value::Value>>::dying_next
+-0.26	10.01	10.20	9.75	<persia_engine::segment::read::postings::Postings>::load_entries
+-0.27	4.10	4.20	3.84	__rustc::__rust_no_alloc_shim_is_unstable_v2
+-0.32	277.02	271.67	276.71	__memmove_avx_unaligned_erms
+-0.33	7.13	8.21	6.80	<persia_engine::segment::read::postings::Postings>::check_entry
+-0.35	7.30	7.40	6.95	realloc
+-0.35	7.66	7.80	7.31	<persia_format::reader::Reader>::read_varint_u32
+-0.35	8.00	9.40	7.66	core::slice::sort::shared::smallsort::insertion_sort_shift_left::<persia_engine::search::sort::Entry, <[persia_engine::search::sort::Entry]>::sort_by<<persia_engine::search::sort::Heap>::into_sorted::{closure#0}>::{closure#0}>
+-0.36	0.88	1.00	0.52	0xffffffffbaff3ef4
+-0.37	0.90	1.00	0.53	<persia_format::reader::Reader>::read_u8
+-0.37	1.06	0.80	0.70	persia::search::response
+-0.37	1.24	1.40	0.87	0xffffffffbb019bd0
+-0.38	1.07	1.00	0.69	<persia_engine::search::plan::SearchPlan>::matcher_with::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>>
+-0.38	1.08	1.41	0.70	0xffffffffbb00cda7
+-0.38	1.25	0.80	0.87	<alloc::raw_vec::RawVecInner>::try_allocate_in
+-0.39	1.08	1.00	0.70	0xffffffffbafeb7a5
+-0.39	1.26	0.20	0.87	<core::iter::adapters::map::Map<core::iter::adapters::filter_map::FilterMap<core::slice::iter::Iter<&str>, <persia_analysis::stem::word::Word>::longest_suffix::{closure#0}>, core::iter::traits::iterator::Iterator::min_by_key::key<(&str, usize), usize, <persia_analysis::stem::word::Word>::longest_suffix::{closure#1}>::{closure#0}> as core::iter::traits::iterator::Iterator>::fold::<(usize, (&str, usize)), core::iter::traits::iterator::Iterator::min_by::fold<(usize, (&str, usize)), core::iter::traits::iterator::Iterator::min_by_key::compare<(&str, usize), usize>>::{closure#0}>
+-0.39	1.44	1.41	1.04	0xffffffffbb006736
+-0.40	1.28	1.81	0.87	0xffffffffbafeb7a0
+-0.41	1.79	1.40	1.39	<alloc::vec::Vec<persia_engine::search::sort::Reader<persia_engine::search::interrupt::Watched<persia_engine::view::SegmentKeys>, persia_engine::search::interrupt::Watched<persia_engine::segment::read::columns::KeywordOrds>>> as alloc::vec::spec_from_iter::SpecFromIter<persia_engine::search::sort::Reader<persia_engine::search::interrupt::Watched<persia_engine::view::SegmentKeys>, persia_engine::search::interrupt::Watched<persia_engine::segment::read::columns::KeywordOrds>>, core::iter::adapters::GenericShunt<core::iter::adapters::map::Map<core::slice::iter::Iter<(persia_engine::search::sort::SortKey, persia_engine::search::sort::Kind)>, persia_engine::search::sort::readers<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>>::{closure#0}>, core::result::Result<core::convert::Infallible, persia_engine::segment::read::error::ReadError>>>>::from_iter
+-0.41	1.80	2.00	1.39	crc32c::hw_x86_64::crc_u64_parallel3
+-0.41	2.32	2.20	1.91	0xffffffffbb04222f
+-0.42	3.03	2.80	2.61	<persia_engine::score::TermScorer>::block_tf
+-0.42	3.03	3.00	2.61	<persia_engine::view::SegmentView as persia_engine::view::SearchView>::keys
+-0.43	3.22	3.20	2.79	_int_realloc
+-0.43	3.39	3.60	2.96	<persia_engine::search::sort::Heap>::into_sorted
+-0.45	3.57	3.60	3.13	<persia_engine::segment::read::columns::NormsCursor>::get_slow
+-0.47	4.83	4.60	4.35	<persia_engine::segment::read::Segment>::terms::{closure#2}
+-0.54	6.97	6.60	6.43	<alloc::raw_vec::RawVecInner>::finish_grow
+-0.55	1.06	0.40	0.52	persia_engine::query::compile::clause_head
+-0.56	1.08	0.60	0.52	<serde_json::de::MapAccess<serde_json::read::StrRead> as serde_core::de::MapAccess>::next_key_seed::<core::marker::PhantomData<alloc::string::String>>
+-0.56	1.26	1.00	0.70	persia_engine::segment::read::store::record
+-0.56	1.26	1.20	0.70	0xffffffffbb019b7c
+-0.56	1.43	1.20	0.87	0xffffffffbae8e8e3
+-0.56	1.95	1.00	1.39	__rustc::__rdl_realloc
+-0.56	2.13	2.00	1.57	__memset_avx2_unaligned
+-0.56	8.57	9.20	8.01	<persia_engine::segment::read::postings::Postings>::extent
+-0.57	1.79	1.00	1.21	alloc::vec::in_place_collect::from_iter_in_place::<core::iter::adapters::take::Take<core::iter::adapters::skip::Skip<alloc::vec::into_iter::IntoIter<persia_engine::db::search::Ranked>>>, persia_engine::db::search::Ranked>
+-0.57	2.14	1.60	1.57	<alloc::vec::Vec<persia_engine::search::sort::SortValue> as core::clone::Clone>::clone
+-0.58	1.79	0.80	1.21	<persia_analysis::analyzer::Analyzer>::analyze_query_counted
+-0.58	1.80	1.20	1.22	<persia_engine::search::request::response::TypedSortValue>::of_owned
+-0.58	2.32	2.00	1.74	<alloc::vec::Vec<persia::search::sort_value::SortValue> as alloc::vec::spec_from_iter::SpecFromIter<persia::search::sort_value::SortValue, core::iter::adapters::GenericShunt<core::iter::adapters::map::Map<core::iter::adapters::zip::Zip<core::slice::iter::Iter<persia_engine::search::sort::SortKey>, alloc::vec::into_iter::IntoIter<persia_engine::search::sort::SortValue>>, <persia::search::sort_value::SortValue>::take_from::{closure#0}>, core::result::Result<core::convert::Infallible, persia::error::Error>>>>::from_iter
+-0.59	1.81	1.00	1.22	<alloc::vec::Vec<persia_engine::search::facet::WalkedFacet<persia_engine::search::interrupt::Watched<persia_engine::segment::read::columns::KeywordOrds>>> as alloc::vec::spec_from_iter::SpecFromIter<persia_engine::search::facet::WalkedFacet<persia_engine::search::interrupt::Watched<persia_engine::segment::read::columns::KeywordOrds>>, core::iter::adapters::map::Map<core::slice::iter::Iter<persia_engine::search::facet::FacetRequest>, <persia_engine::search::facet::FacetWalk<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>>>::new::{closure#0}>>>::from_iter
+-0.59	2.51	3.20	1.91	0xffffffffbc2a72a8
+-0.60	3.04	4.00	2.44	<persia_format::for_codec::ForBlock>::decode_into::{closure#1}
+-0.60	3.39	2.80	2.79	<core::iter::adapters::map::Map<core::iter::adapters::zip::Zip<core::slice::iter::Iter<persia_engine::search::sort::SortKey>, alloc::vec::into_iter::IntoIter<persia_engine::search::sort::SortValue>>, <persia::search::sort_value::SortValue>::take_from::{closure#0}> as core::iter::traits::iterator::Iterator>::try_fold::<(), <core::iter::adapters::GenericShunt<core::iter::adapters::map::Map<core::iter::adapters::zip::Zip<core::slice::iter::Iter<persia_engine::search::sort::SortKey>, alloc::vec::into_iter::IntoIter<persia_engine::search::sort::SortValue>>, <persia::search::sort_value::SortValue>::take_from::{closure#0}>, core::result::Result<core::convert::Infallible, persia::error::Error>> as core::iter::traits::iterator::Iterator>::try_fold<(), core::iter::traits::iterator::Iterator::try_for_each::call<persia::search::sort_value::SortValue, core::ops::control_flow::ControlFlow<persia::search::sort_value::SortValue>, core::ops::control_flow::ControlFlow<persia::search::sort_value::SortValue>::Break>::{closure#0}, core::ops::control_flow::ControlFlow<persia::search::sort_value::SortValue>>::{closure#0}, core::ops::control_flow::ControlFlow<core::ops::control_flow::ControlFlow<persia::search::sort_value::SortValue>>>
+-0.62	3.06	2.81	2.44	0xffffffffbafeb7a4
+-0.65	4.65	4.40	4.00	<persia_engine::document::json::Strict as serde_core::de::Deserialize>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::StrRead>>
+-0.71	0.71	1.00	0.00	<core::iter::adapters::map::Map<core::slice::iter::Iter<serde_json::value::Value>, persia_engine::search::request::json::sort::{closure#0}> as core::iter::traits::iterator::Iterator>::try_fold::<(), <core::iter::adapters::GenericShunt<core::iter::adapters::map::Map<core::slice::iter::Iter<serde_json::value::Value>, persia_engine::search::request::json::sort::{closure#0}>, core::result::Result<core::convert::Infallible, persia_engine::search::request::query::QueryRequestError>> as core::iter::traits::iterator::Iterator>::try_fold<(), core::iter::traits::iterator::Iterator::try_for_each::call<persia_engine::search::sort::SortKey, core::ops::control_flow::ControlFlow<persia_engine::search::sort::SortKey>, core::ops::control_flow::ControlFlow<persia_engine::search::sort::SortKey>::Break>::{closure#0}, core::ops::control_flow::ControlFlow<persia_engine::search::sort::SortKey>>::{closure#0}, core::ops::control_flow::ControlFlow<core::ops::control_flow::ControlFlow<persia_engine::search::sort::SortKey>>>
+-0.73	1.08	0.80	0.35	persia_engine::query::compile::clause_spans
+-0.75	1.62	0.60	0.87	<alloc::vec::Vec<persia_engine::search::word::WordField<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>>> as core::ops::drop::Drop>::drop
+-0.75	2.66	2.20	1.91	<persia_format::writer::Writer>::write_u64
+-0.76	1.81	1.41	1.04	0xffffffffbc2a7627
+-0.76	2.32	2.60	1.56	0xffffffffbb019b80
+-0.77	2.85	3.01	2.09	0xffffffffbc2a77ae
+-0.78	2.69	2.60	1.91	<persia_format::for_codec::ForBlock>::decode_into
+-0.79	3.23	4.01	2.44	0xffffffffbafe8f95
+-0.80	3.58	3.20	2.78	<persia_engine::segment::read::Segment>::norms
+-0.80	3.76	2.60	2.96	persia_engine::search::request::cursor::encode
+-0.85	5.03	4.41	4.18	0xffffffffbb006712
+-0.92	1.27	0.80	0.35	0xffffffffbc2a72a5
+-0.94	2.86	1.20	1.92	<alloc::collections::btree::map::entry::VacantEntry<alloc::string::String, serde_json::value::Value>>::insert_entry
+-0.96	2.87	2.21	1.92	0xffffffffbb0036cc
+-0.96	4.09	3.99	3.13	<crossbeam_deque::deque::Worker<rayon_core::job::JobRef>>::pop
+-1.00	73.91	73.59	72.91	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score
+-1.06	41.28	41.02	40.22	malloc
+-1.08	1.43	0.80	0.35	core::ptr::drop_glue::<serde_json::value::Value>
+-1.10	21.79	20.18	20.69	<persia_format::reader::Reader>::read_postings_tail
+-1.11	1.98	1.40	0.87	core::ptr::drop_glue::<persia_engine::segment::read::columns::NumericColumn>
+-1.11	8.25	9.01	7.14	<persia_engine::segment::read::postings::Postings>::load_block
+-1.12	28.97	27.40	27.85	<persia_engine::segment::read::stream::Stream>::read_held
+-1.12	3.21	2.40	2.09	<persia_engine::search::request::query::QueryRequest>::from_json
+-1.25	42.15	47.39	40.90	persia_engine::search::request::base64url::encode
+-1.28	2.50	2.20	1.21	0xffffffffbb0f161f
+-1.29	73.88	96.58	72.59	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::next
+-1.30	10.88	10.80	9.58	<persia_engine::segment::read::stream::Stream>::read_into
+-1.42	1.42	0.00	0.00	<<serde_json::value::Value as core::fmt::Display>::fmt::WriterFormatter as core::io::write::Write>::write_all
+-1.42	15.87	14.40	14.45	<persia_engine::segment::read::fst_check::Node>::parse
+-1.51	23.79	25.19	22.27	<persia_engine::segment::read::postings::Postings>::load_freqs
+-1.72	5.20	4.81	3.48	0xffffffffbc2a762d
+-2.32	2.32	0.00	0.00	<rayon::iter::map::MapFolder<rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>>, &<persia_engine::db::views::CollectionViews>::collect::{closure#0}> as rayon::iter::plumbing::Folder<usize>>::consume_iter::<core::iter::adapters::copied::Copied<core::slice::iter::Iter<usize>>>
+-2.50	2.50	0.20	0.00	<alloc::string::String as core::fmt::Write>::write_str
+-2.67	2.67	0.00	0.00	<persia_engine::segment::read::terms::TermIndex>::postings
+-2.69	2.69	0.00	0.00	<rayon_core::job::StackJob<rayon_core::latch::SpinLatch, rayon_core::join::join_context::call_b<rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>>, rayon::iter::plumbing::bridge_producer_consumer::helper<rayon::slice::IterProducer<usize>, rayon::iter::copied::CopiedConsumer<rayon::iter::map::MapConsumer<rayon::iter::collect::consumer::CollectConsumer<core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>>, &<persia_engine::db::views::CollectionViews>::collect::{closure#0}>>>::{closure#1}>::{closure#0}, rayon::iter::collect::consumer::CollectResult<core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>>> as rayon_core::job::Job>::execute
+-2.91	10.56	9.40	7.66	unlink_chunk.isra.0
+-3.41	3.41	0.00	0.00	rayon::iter::plumbing::bridge_producer_consumer::helper::<rayon::slice::IterProducer<usize>, rayon::iter::copied::CopiedConsumer<rayon::iter::map::MapConsumer<rayon::iter::collect::consumer::CollectConsumer<core::result::Result<persia_engine::db::search::Searched, persia_engine::search::request::RequestError>>, &<persia_engine::db::views::CollectionViews>::collect::{closure#0}>>>
+-4.16	97.28	89.20	93.11	persia_format::for_codec::unpack_groups::<10>
+-4.39	60.25	61.22	55.85	_int_malloc
+-4.93	217.22	209.38	212.28	<persia_format::for_codec::ForBlock>::get
+-5.52	39.99	36.81	34.46	<persia_format::reader::Reader>::read_packed_block
+-7.03	70.35	67.41	63.32	__memmove_avx_unaligned
+-9.03	105.09	147.41	96.06	<persia_engine::segment::read::columns::ForBuf>::get_slow
+-10.57	10.57	9.80	0.00	<persia_engine::db::views::CollectionViews>::collect::{closure#0}
+-11.66	162.70	225.61	151.05	<persia_engine::view::SegmentKeys as persia_engine::view::KeyReader>::key
+-18.03	18.03	0.00	0.00	persia_engine::db::search::merge
+-21.96	143.59	151.17	121.63	<persia_engine::segment::read::columns::ForBuf>::hold
+-24.96	24.96	0.00	0.00	<hashbrown::raw::RawTable<(persia_engine::segment::read::cache::Key, usize)>>::find::<hashbrown::map::equivalent_key<persia_engine::segment::read::cache::Key, persia_engine::segment::read::cache::Key, usize>::{closure#0}>
+-25.30	179.99	252.57	154.69	persia_format::postings::advance_to
+-26.10	357.63	361.38	331.53	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+-30.50	393.71	370.56	363.21	<persia_engine::segment::read::columns::ForBuf>::read_one
+-34.78	415.13	615.24	380.35	<persia_engine::segment::read::postings::Postings>::advance
+-136.96	136.96	129.57	0.00	<persia_engine::segment::read::cache::State>::touch
+-142.17	5316.40	5949.31	5174.24	TOTAL
