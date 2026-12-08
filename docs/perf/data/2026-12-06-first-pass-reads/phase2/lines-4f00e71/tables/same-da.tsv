@@ -1,0 +1,37 @@
+only-head	-	-	-	-	397a40	-	1af	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::get::<persia_engine::segment::read::cache::Key>
+differs	925	1614	1600	2d5080	2fde80	1267	205f	<persia_engine::db::views::CollectionViews>::collect
+same	101	101	0	3bf5c0	294940	16f	16f	<persia_engine::view::SegmentKeys as persia_engine::view::KeyReader>::key
+same	2450	2450	0	21b440	24fc80	2f83	2f83	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+same	248	248	0	2b2900	38d100	427	427	<persia_engine::segment::read::postings::Postings>::advance
+same	50	50	0	429880	42f840	b6	b6	persia_format::postings::advance_to
+same	104	104	0	2b6740	390f40	19f	19f	<persia_engine::segment::read::columns::ForBuf>::read_one
+differs	226	229	178	36e800	34f340	395	392	<persia_engine::segment::read::fst_check::Node>::transition
+neither	-	-	-	-	-	-	-	__memmove_avx_unaligned
+same	97	97	0	42ac80	430c40	16a	16a	<persia_format::reader::Reader>::read_packed_block
+same	142	142	0	2b6500	390d00	211	211	<persia_engine::segment::read::columns::ForBuf>::get_slow
+differs	478	223	468	27d3c0	3a79c0	8ad	3ba	<persia_engine::segment::read::stream::Stream>::block
+neither	-	-	-	-	-	-	-	_int_free
+same	247	247	0	311740	2c7680	414	414	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score
+same	216	216	0	36ebc0	34f700	36a	36a	<persia_engine::segment::read::fst_check::Node>::parse
+same	215	215	0	249fc0	3c48c0	379	379	persia_engine::search::request::base64url::encode
+same	128	128	0	42f740	435700	209	209	crc32c::hw_x86_64::crc_u64_parallel3
+neither	-	-	-	-	-	-	-	malloc
+same	77	77	0	4edef0	4f3eb0	e7	e7	<std::sys::sync::mutex::futex::Mutex>::lock_contended
+neither	-	-	-	-	-	-	-	_int_malloc
+neither	-	-	-	-	-	-	-	malloc_consolidate
+same	20	20	0	311700	2c7640	39	39	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::next
+same	170	170	0	42b100	4310c0	280	280	<persia_format::reader::Reader>::read_postings_block
+same	125	125	0	27dd00	3a7e00	1a7	1a7	<persia_engine::segment::read::stream::Stream>::read_held
+neither	-	-	-	-	-	-	-	cfree@GLIBC_2.2.5
+same	182	182	0	42b780	431740	2ce	2ce	<persia_format::reader::Reader>::read_for_block
+same	183	183	0	42ae00	430dc0	2e8	2e8	<persia_format::reader::Reader>::read_postings_tail
+same	1033	1033	0	36d040	34db80	12ea	12ea	<persia_engine::segment::read::fst_check::NodeSet>::root_total
+same	32	32	0	41f380	425340	68	68	<persia_format::for_codec::ForHeader>::block
+same	319	319	0	41be40	421e00	601	601	persia_format::for_codec::unpack_groups::<10>
+same	111	111	0	229b80	25e3c0	19a	19a	<persia_engine::search::sort::Sort>::compare_local
+neither	-	-	-	-	-	-	-	__memmove_avx_unaligned_erms
+same	193	193	0	2b6040	390840	347	347	<persia_engine::segment::read::columns::ForBuf>::hold
+same	406	406	0	311b80	2c7ac0	71c	71c	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+differs	107	79	106	27ad80	3a3bc0	16b	ff	<persia_engine::segment::read::cache::State>::touch
+same	60	60	0	41ec40	424c00	be	be	<persia_format::for_codec::ForBlock>::get
+neither	-	-	-	-	-	-	-	[unknown]

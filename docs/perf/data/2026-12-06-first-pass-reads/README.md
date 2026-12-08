@@ -63,7 +63,8 @@ read log of the base's read-write cold pass, by row and section, the block reads
 under 30 µs, that is from the page cache; the finding's §9.4). The finding's §9 reads these files; the comparison
 runs are written up in `docs/benchmarks/compare-2026-12-07-200k-after-15.2.49.md`.
 
-- `phase2/profiling-state-phase2.csv`: as `profiling-state.csv`, 330 reads from 2026-12-06 22:36 to 2026-12-07 23:36,
+- `phase2/profiling-state-phase2.csv`: as `profiling-state.csv`, 330 reads from 2026-12-06 22:36 to 2026-12-07 23:36
+  and 72 more on 2026-12-08 from 17:48 to 19:55 (the cycles by line, below),
   before and after every run, bench, A/B side and comparison run: governor `performance`, `perf_event_paranoid` 1,
   `kptr_restrict` 1 in every one. `run49.sh` and `rec49.sh` write it since phase 2 (their `CSV=` line; phase 1 wrote
   `profiling-state.csv`).
@@ -283,3 +284,114 @@ The finding's §9.10. Commit `8e2c9954` (tests `afd3eba0`, `a3f5319e`). Three si
   tests that failed. Run 7 ran on the tree of `8e2c9954`
   but for comments reworded before that commit was amended. `m15`'s label in run 9's list is narrower than the
   mutant, which takes the lock once more on every miss of a keeping cache.
+
+## Cycles by line in the aligned builds (ROADMAP 15.2.56, its first step; 2026-12-08, 17:38 to 19:55)
+
+The finding's §9.11. Measurement only: no engine code changed. Two sides: `old` (`196c6b1`, before #169) and
+`head` (`4f00e71`, `main` after #172); and, as a control in the third and fourth sessions, `main` before #172
+(`7c24d48`).
+Everything is under `phase2/lines-4f00e71/` but the scripts (`scripts/`, the ones named `*61*`), the driver's two
+sets of rounds (`phase2/runs/t61t.tsv`, `t61u.tsv`, their times in `times-phase2.txt`) and the profiling state
+(`phase2/profiling-state-phase2.csv`: 72 reads that day, all `performance`, 1, 1; the eight whose note says
+`smoke`, `smokex` or `(af)` belong to trial runs of the scripts, 17:48 to 18:01, whose output was deleted).
+
+- The binaries (not committed; each is checked against these sums before a session, and all were checked against
+  them again after the last one):
+  - `scripts/build61.sh` (`build61.out`, `SHA256SUMS`; run once): each side's adapter and driver with every
+    function the build compiles aligned (`adapter-persia-aligned`, `first_pass-aligned`: old's are §9.10's files,
+    the head's are built at `4f00e71` and have the `.text` section of §9.10's head binaries) and the same with
+    frame pointers (`adapter-persia-afp`, `first_pass-afp`; the driver's with line tables).
+  - `scripts/shuf61.sh` (`shuf61-12.out`, `shuf61-48.out`, `shuf61-48-finish.out`, `SHA256SUMS-shuf`): the aligned
+    adapter of each side linked again with the linker's section shuffle, seeds 1 to 48 (`shuf/functions.tsv`:
+    side, seed, function, its address; each relink's `top_sorted` and `Postings::advance` are compared with the
+    unshuffled ones, the instructions that name a GOT slot or an anonymous constant left out), and the adapter
+    built alone as built (`adapter-persia-alone`; old's is §9.10's fifth session's). It ran three times: for 12
+    relinks before the first session (that run printed the 26 checksums themselves); for 48 before the second,
+    where it linked seeds 13 to 48 of each side (72 relinks; for seeds 1 to 12 cargo found the first run's outputs
+    up to date and linked nothing, so those 24 files are the first run's) and stopped at its last step on a check that wanted the head's as-built adapter built again ("not rebuilt", a message the script
+    no longer has); and, that check corrected and the stamp the second run had made again put back by hand to the
+    first run's time (`touch -d`, 17:52:05), once more to finish. Its header has this.
+  - `scripts/shuf61m.sh` (`shuf61m.out`, `SHA256SUMS-shuf-main`, `shuf/functions-main.tsv`): the control, the
+    aligned adapter of `main` before #172 (§9.10's file) linked again the same way, seeds 1 to 48. `SHA256SUMS-ws`:
+    the adapters of old and of `main` as the harness ran them in §9.10 (built with the compare workspace), copied
+    for the fourth session.
+- The sessions, each one command under a sleep inhibitor: `scripts/sess61a.sh` (`sess61a.out`, 18:22:03 to
+  18:41:20), `scripts/sess61b.sh` (`sess61b.out`, 18:51:35 to 18:56:13), `scripts/sess61c.sh` (`sess61c.out`,
+  19:26:57 to 19:33:09) and `scripts/sess61d.sh` (`sess61d.out`, 19:53:53 to 19:55:08).
+  - `scripts/stat61.sh`: `perf stat` on the four kinds of binary (`aa`, `af`: the adapter aligned, and with frame
+    pointers; `da`, `df`: the driver likewise), ten rounds of old, head, head, old, four groups of at most five
+    events a run. `runs/s61a.tsv`: round, place in the round, kind, side, group, event, count; `runs/s61a-p50.tsv`:
+    round, place, kind, side, group, the `sorted` p50 the adapter printed (context).
+  - `scripts/rec61.sh`: the records, three rounds, of `cycles:u` at 20 kHz (and, for the two frame-pointer kinds,
+    with `--call-graph fp`), then of the µops the decoder dispatched, a sample every 200 003. The records are not
+    committed (119 MiB; 275 MiB with the sample dumps `post61.sh` makes of them).
+  - `scripts/statx61.sh` on a list of adapter pairs (`shuf/list-s61x.txt`, `list-s61y.txt`, `list-s61z.txt`,
+    `list-s61w.txt`):
+    `runs/s61x.tsv` (the unshuffled pair `s0`, relinks `s1` to `s12` and the as-built pair `alone`, four rounds),
+    `runs/s61y.tsv` (relinks `s13` to `s48`, two rounds, the second session, taken after the first twelve were
+    seen), `runs/s61z.tsv` (the third session: old's 48 relinks again and `main`'s 48, two rounds) and
+    `runs/s61w.tsv` (the fourth: old against `main` on the adapters the harness ran, tag `ws`, and on the
+    unshuffled aligned adapters, tag `s0`, ten rounds); round, place, tag, side, group, event, count; `-p50.tsv`
+    as above.
+  - `scripts/sorted49.sh` on the two pairs of aligned drivers: `t61t` (`abase`, `ahead6`: aligned) and `t61u`
+    (`fbase6`, `fhead6`: aligned with frame pointers). The three drivers copied for it were compared with the
+    session's binaries afterwards (the same bytes).
+- The tables of the counters (`scripts/statsum61.sh`, `scripts/layouts61.sh`, `scripts/repeat61.sh`,
+  `scripts/sortedmean61.sh`, `scripts/sortedmed58.sh`; one method: a side's figure is the mean of its runs (over
+  the relinks, the mean of the relinks' figures, each the mean of its runs: four for `s1` to `s12` in the first
+  session, two elsewhere), a difference is the second side over old):
+  - `stat-events.tsv` (kind, group, event, runs old, runs head, old's mean, the head's, head over old in per
+    cent, the lowest and highest run of old, of the head), `stat-rounds.tsv` (kind, round, the cycles of group m:
+    old's mean of the round's two runs, the head's, per cent; then the rounds with the head above old),
+    `stat-kinds.tsv` (one line a kind: cycles old, head, per cent, rounds with the head above, rounds,
+    instructions and branch misses in per cent, the decoder's µops old, head, the op cache's old, head, the
+    decoder's share old, head). `stat-main-events.tsv`, `stat-main-rounds.tsv`, `stat-main-kinds.tsv`: the same
+    for the fourth session (`runs/s61w.tsv`), the second side `main`, a line a tag.
+  - `layouts-table.tsv` (tag, side, runs, cycles, instructions, the decoder's µops, the op cache's, the decoder's
+    share in per cent, the instruction cache's stalled cycles (`ic_fetch_stall.ic_stall_any`): a binary's figure
+    is the mean of its runs) and
+    `layouts-summary.txt` (per side over relinks `s1` to `s48`, then over `s1` to `s12` alone, then over `s13` to
+    `s48` alone: mean, standard deviation, lowest, median, highest, of the cycles and of the decoder's share; the
+    head's mean over old's with the standard error of the difference; the seeds with the head's relink above
+    old's; the correlation of cycles with the decoder's µops and the fitted line; R² of the fit with the stalled
+    cycles beside them). `layouts-main-table.tsv`, `layouts-main-summary.txt`: the same for the third session,
+    the second side `main`. `layouts-old-repeat.txt`: old's 48 relinks in the first two sessions against the
+    third (the two means, the relinks' own differences, the correlations; then without seed 36).
+  - `sorted-means.tsv` (label, the two binaries, mode, runs a side, the mean of each side's runs' p50 in ms,
+    head over old, each side's range, rounds with the head slower) and `sorted-table.tsv` (the same sets by the
+    leaf's protocol, as `phase2/final-afd3eba/sorted-table.tsv`).
+- `tables/`, from the records (`scripts/post61.sh`, `post61.out`; `scripts/samples61.sh`, `scripts/dis61.pl`,
+  `scripts/post61.pl`, `scripts/same61.pl`; 10⁶ cycles, or 10⁶ µops the decoder dispatched, the mean of a side's
+  three records). After the tables were first made, checks were added to `post61.sh`, `samples61.sh` and
+  `same61.pl` from the batch's review (their headers say which) and `post61.pl` was given the `-own.tsv` table;
+  the tables that were there, made again, are the same, byte for byte.
+  - `symbols-<kind>.tsv`: head minus old, old, head (cycles), the same three for the decoder's µops, the symbol;
+    symbols under 10⁶ cycles on both sides left out.
+  - `same-<kind>.tsv`: for each symbol of 10 × 10⁶ cycles or more on a side, whether its instructions are the
+    same at old and at the head (`same`, `differs`, `only-old`, `only-head`, `neither`: not a symbol of the
+    binary, `several`: a name two symbols have), the instructions old, head, the lines of the comparison that
+    differ, the address old, head, the size old, head, the symbol. Two more were made by hand with `aa`'s list of
+    symbols (`awk -F'\t' '$2 >= 10 || $3 >= 10 { print $7 }' tables/symbols-aa.tsv | scripts/same61.pl <old>
+    <other>`): `same-alone.tsv` (the as-built pair) and `same-main.tsv` (old's aligned adapter against that of
+    `main` before #172; its `only-head` is `main`'s).
+  - `<kind>-ts-*.tsv` (`top_sorted` over a segment view) and `<kind>-adv-*.tsv` (`Postings::advance`): `-loop.tsv`
+    (the loop's head, depth, the enclosing loop's head, blocks, instructions, lowest and highest offset, cycles
+    old, head, head minus old, decoder old, head, cycles of its own old, head, decoder of its own old, head, the
+    calls made in it), `-line.tsv` (cycles old, head, head minus old, decoder old, head, instructions, first
+    offset, the source line with its inline chain at the head, old's when it differs, else `=`; lines no sample
+    fell on left out), `-own.tsv` (the same summed by the function's own line, the last of the chain: cycles old,
+    head, head minus old, decoder old, head, instructions, the line; `da` has no line tables, so one line in
+    each), and for `aa` and `df`, the two kinds where a side is slow, `-insn.tsv` (offset, address old, head,
+    cycles old, head, head minus old, decoder old, head, the instruction, its source line).
+  - `codelines-aa.tsv`, `codelines-df.tsv` (side, the address of a 64-byte line of code, its index among 64,
+    cycles, decoder µops, the symbol with most of its cycles; lines of 2 × 10⁶ cycles or 2 × 10⁶ decoder µops or
+    more) and `sets-<kind>.tsv` (per index, over every line of the binary's own functions, the samples in the C
+    library and outside any symbol being in neither table: old's lines with 0.1 % or more of those cycles, old's
+    cycles, old's decoder µops, then the head's three).
+  - `callers-af.tsv`, `callers-df.tsv`: from the call-graph records, cycles by a function and its two callers
+    (head minus old, old, head, function, caller, the caller's caller) for the lookup's functions and the two the
+    leaf names; rows under 0.5 × 10⁶ on both sides left out. A row has 0 on a side when the caller's caller has
+    another name there (the closures and folders around `collect`, whose result type changed) or when the
+    function is on one side only (hashbrown's `get` and `contains_key` at the head, `RawTable::find` at old).
+  - `annotate/<kind>-<side>-<ts|adv>.txt`: `perf annotate --stdio -l` of the side's first record, for `aa` and
+    `df`, as perf prints it, the paths of the scratch tree and of the checkouts cut.

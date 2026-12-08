@@ -1,0 +1,4 @@
+t61t	abase	ahead6	rw	20 rounds	0.17020	0.17260	+1.24 %	17 slower
+t61t	abase	ahead6	ro	20 rounds	0.17075	0.17320	+1.19 %	17 slower
+t61u	fbase6	fhead6	rw	20 rounds	0.18680	0.17580	-7.20 %	0 slower
+t61u	fbase6	fhead6	ro	20 rounds	0.18620	0.17635	-6.85 %	0 slower

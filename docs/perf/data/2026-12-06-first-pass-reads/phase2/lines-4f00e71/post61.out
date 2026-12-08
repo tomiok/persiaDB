@@ -1,0 +1,13 @@
+aa: symbols of 10^6 cycles or more: cycles old 5319.3 head 6011.9 (+13.02 %); decoder uops old 3319.3 head 8568.1
+/tmp/persia-wave8/t49/final61/tables/aa-ts: 2450 instructions, 887 lines, 19 loops; cycles old 915.4, head 1117.7 (+22.1 %)
+/tmp/persia-wave8/t49/final61/tables/aa-adv: 248 instructions, 89 lines, 2 loops; cycles old 405.2, head 643.6 (+58.8 %)
+af: symbols of 10^6 cycles or more: cycles old 5795.5 head 5786.9 (-0.15 %); decoder uops old 5820.8 head 6465.7
+/tmp/persia-wave8/t49/final61/tables/af-ts: 2457 instructions, 888 lines, 19 loops; cycles old 1064.9, head 1077.1 (+1.2 %)
+/tmp/persia-wave8/t49/final61/tables/af-adv: 249 instructions, 89 lines, 2 loops; cycles old 459.2, head 444.9 (-3.1 %)
+da: symbols of 10^6 cycles or more: cycles old 2362.8 head 2376.5 (+0.58 %); decoder uops old 1542.1 head 1474.7
+/tmp/persia-wave8/t49/final61/tables/da-ts: 2450 instructions, 1 lines, 19 loops; cycles old 382.1, head 389.1 (+1.8 %)
+/tmp/persia-wave8/t49/final61/tables/da-adv: 248 instructions, 1 lines, 2 loops; cycles old 166.5, head 172.2 (+3.4 %)
+df: symbols of 10^6 cycles or more: cycles old 2712.9 head 2497.5 (-7.94 %); decoder uops old 2778.2 head 1716.8
+/tmp/persia-wave8/t49/final61/tables/df-ts: 2457 instructions, 888 lines, 19 loops; cycles old 491.2, head 418.8 (-14.7 %)
+/tmp/persia-wave8/t49/final61/tables/df-adv: 249 instructions, 89 lines, 2 loops; cycles old 206.8, head 176.2 (-14.8 %)
+POST61 OK /tmp/persia-wave8/t49/final61/tables

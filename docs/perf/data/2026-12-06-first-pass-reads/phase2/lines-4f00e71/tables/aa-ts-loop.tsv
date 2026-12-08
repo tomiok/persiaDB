@@ -1,0 +1,19 @@
+160	1	-	1	4	160	16b	0.000	0.000	+0.000	0.000	0.000	0.000	0.000	0.000	0.000	
+180	1	-	1	11	180	1a6	0.000	0.000	+0.000	0.000	0.000	0.000	0.000	0.000	0.000	
+1d0	1	-	16	70	1d0	2e7	1.989	1.788	-0.201	3.533	2.400	0.000	0.000	0.200	0.000	
+200	2	1d0	3	11	200	221	1.989	1.788	-0.201	3.333	2.400	1.989	1.788	3.333	2.400	
+5e0	1	-	2	6	5e0	5f2	0.041	0.000	-0.041	0.000	0.267	0.041	0.000	0.000	0.267	
+7a1	1	-	294	1250	7a1	1e83	889.580	1092.737	+203.157	465.607	1725.626	626.571	735.250	301.671	1153.084	*%r15 x4; *%rbp x2; *0x18(%rax) x5; *0x2c0(%rsp) x2; *0x30(%rax) x1; *0x38(%rax) x2; *0x50(%rax) x2; *D(%rip) # <_DYNAMIC+0x1848> x2; *D(%rip) # <_DYNAMIC+0x1858> x1; *D(%rip) # <_DYNAMIC+0x1890> x2; *D(%rip) # <_DYNAMIC+0x1898> x2; *D(%rip) # <_DYNAMIC+0x18a0> x1; *D(%rip) # <memcmp@GLIBC_2.2.5> x1; *D(%rip) # <memcpy@GLIBC_2.14> x2; *D(%rip) # <memmove@GLIBC_2.2.5> x2; <<persia_engine::db::exec::Execution>::interrupt> x1; <<persia_engine::search::facet::FacetWalk<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>>>::count_run> x1; <<persia_engine::search::interrupt::Watched<persia_engine::segment::read::columns::KeywordOrds> as persia_engine::view::KeywordReader>::value> x1; <<persia_engine::search::sort::Sort>::compare_local> x2
+7bc	2	7a1	73	249	7b4	c1e	182.008	276.821	+94.813	99.868	446.473	180.266	274.985	99.468	444.073	*0x18(%rax) x1; *0x2c0(%rsp) x1; *0x30(%rax) x1; *0x50(%rax) x1; *D(%rip) # <_DYNAMIC+0x1858> x1; <<persia_engine::db::exec::Execution>::interrupt> x1; <<persia_engine::search::facet::FacetWalk<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>>>::count_run> x1
+810	3	7bc	15	57	810	8ec	1.742	1.837	+0.094	0.400	2.400	0.164	0.292	0.067	0.467	
+820	4	810	14	53	820	8ec	1.578	1.544	-0.033	0.333	1.933	1.578	1.544	0.333	1.933	
+1042	2	7a1	25	114	ffe	1201	0.000	0.000	+0.000	0.000	0.000	0.000	0.000	0.000	0.000	*0x18(%rax) x2; *D(%rip) # <_DYNAMIC+0x1848> x1; *D(%rip) # <_DYNAMIC+0x1890> x1; *D(%rip) # <_DYNAMIC+0x1898> x1
+1227	2	7a1	24	109	1206	13d6	0.000	0.000	+0.000	0.000	0.000	0.000	0.000	0.000	0.000	*D(%rip) # <memcmp@GLIBC_2.2.5> x1; <<persia_engine::search::interrupt::Watched<persia_engine::segment::read::columns::KeywordOrds> as persia_engine::view::KeywordReader>::value> x1
+16df	2	7a1	6	53	16df	17d5	9.466	10.447	+0.981	9.800	12.000	9.466	10.447	9.800	12.000	*%r15 x2; *D(%rip) # <memmove@GLIBC_2.2.5> x1; <<persia_engine::search::sort::Sort>::compare_local> x1
+1861	2	7a1	68	273	1861	1cbc	71.534	70.218	-1.316	54.267	114.068	29.168	27.638	22.267	46.467	*%r15 x2; *D(%rip) # <memmove@GLIBC_2.2.5> x1
+18fd	3	1861	19	72	18de	19f8	6.282	5.561	-0.721	4.600	8.667	6.282	5.561	4.600	8.667	
+1a48	3	1861	37	150	1a48	1cbc	36.084	37.018	+0.934	27.400	58.934	27.328	28.406	20.867	46.801	*%r15 x2; *D(%rip) # <memmove@GLIBC_2.2.5> x1
+1af3	4	1a48	19	67	1ad9	1bdc	8.756	8.612	-0.144	6.533	12.134	8.756	8.612	6.533	12.134	
+1e10	2	7a1	1	5	1e10	1e20	0.000	0.000	+0.000	0.000	0.000	0.000	0.000	0.000	0.000	
+218e	1	-	32	167	218e	25e2	17.142	16.162	-0.980	9.333	12.534	15.374	13.331	7.800	11.067	*%rcx x1; *D(%rip) # <_DYNAMIC+0x18a8> x1; *D(%rip) # <_DYNAMIC+0x18b0> x1; *D(%rip) # <_DYNAMIC+0x258> x2; *D(%rip) # <_DYNAMIC+0x260> x2; *D(%rip) # <memcpy@GLIBC_2.14> x1
+22b5	2	218e	22	86	2261	24d8	1.768	2.831	+1.064	1.533	1.467	1.768	2.831	1.533	1.467	*D(%rip) # <_DYNAMIC+0x18a8> x1; *D(%rip) # <_DYNAMIC+0x258> x1; *D(%rip) # <_DYNAMIC+0x260> x1; *D(%rip) # <memcpy@GLIBC_2.14> x1

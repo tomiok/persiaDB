@@ -1,0 +1,39 @@
+only-head	-	-	-	-	37c3c0	-	1b4	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::get::<persia_engine::segment::read::cache::Key>
+differs	919	1618	1602	2baec0	2e2e40	115a	1f19	<persia_engine::db::views::CollectionViews>::collect
+neither	-	-	-	-	-	-	-	__memmove_avx_unaligned_erms
+same	107	107	0	29c900	375980	1a3	1a3	<persia_engine::segment::read::columns::ForBuf>::read_one
+neither	-	-	-	-	-	-	-	[unknown]
+same	321	321	0	400800	406640	5e3	5e3	persia_format::for_codec::unpack_groups::<10>
+same	253	253	0	2f6d00	2ac880	40b	40b	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score
+neither	-	-	-	-	-	-	-	malloc
+same	185	185	0	40ff00	415d40	2d1	2d1	<persia_format::reader::Reader>::read_for_block
+same	1047	1047	0	3529c0	332980	12a9	12a9	<persia_engine::segment::read::fst_check::NodeSet>::root_total
+differs	230	232	180	354140	334100	39d	396	<persia_engine::segment::read::fst_check::Node>::transition
+same	63	63	0	403480	4092c0	c3	c3	<persia_format::for_codec::ForBlock>::get
+same	218	218	0	354500	3344c0	363	363	<persia_engine::segment::read::fst_check::Node>::parse
+same	126	126	0	264200	38c940	19c	19c	<persia_engine::segment::read::stream::Stream>::read_held
+same	77	77	0	4d6c90	4dcad0	e7	e7	<std::sys::sync::mutex::futex::Mutex>::lock_contended
+same	106	106	0	40f400	415240	174	174	<persia_format::reader::Reader>::read_packed_block
+neither	-	-	-	-	-	-	-	_int_malloc
+same	258	258	0	296240	36f2c0	480	480	<persia_engine::segment::read::postings::Postings>::load_freqs
+same	25	25	0	2f6c80	2ac800	43	43	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::next
+differs	484	227	477	2638c0	38c4c0	8ac	3ce	<persia_engine::segment::read::stream::Stream>::block
+same	219	219	0	230d00	3a8f80	380	380	persia_engine::search::request::base64url::encode
+same	173	173	0	40f840	415680	286	286	<persia_format::reader::Reader>::read_postings_block
+neither	-	-	-	-	-	-	-	malloc_consolidate
+neither	-	-	-	-	-	-	-	_int_free
+neither	-	-	-	-	-	-	-	__memmove_avx_unaligned
+same	175	175	0	40f580	4153c0	2b1	2b1	<persia_format::reader::Reader>::read_postings_tail
+same	69	69	0	30d380	270000	e8	e8	<persia_engine::segment::read::source::Source>::base_offset
+same	198	198	0	29c200	375280	34f	34f	<persia_engine::segment::read::columns::ForBuf>::hold
+differs	114	86	110	261280	388800	17a	10e	<persia_engine::segment::read::cache::State>::touch
+same	36	36	0	403c00	409a40	6e	6e	<persia_format::for_codec::ForHeader>::block
+same	123	123	0	29d300	376380	1f2	1f2	<persia_engine::segment::read::columns::NumericKeys>::block
+only-old	-	-	-	251340	-	155	-	<hashbrown::raw::RawTable<(persia_engine::segment::read::cache::Key, usize)>>::find::<hashbrown::map::equivalent_key<persia_engine::segment::read::cache::Key, persia_engine::segment::read::cache::Key, usize>::{closure#0}>
+same	112	112	0	210a00	244440	196	196	<persia_engine::search::sort::Sort>::compare_local
+same	104	104	0	3a3f00	279fc0	170	170	<persia_engine::view::SegmentKeys as persia_engine::view::KeyReader>::key
+same	145	145	0	29c6c0	375740	210	210	<persia_engine::segment::read::columns::ForBuf>::get_slow
+same	53	53	0	40dec0	413d00	b7	b7	persia_format::postings::advance_to
+same	443	443	0	2f7140	2accc0	7be	7be	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+same	249	249	0	298940	3719c0	44e	44e	<persia_engine::segment::read::postings::Postings>::advance
+same	2457	2457	0	202840	2362c0	2d52	2d52	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>

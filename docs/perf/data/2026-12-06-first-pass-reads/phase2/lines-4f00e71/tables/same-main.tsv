@@ -1,0 +1,56 @@
+same	248	248	0	3d2480	42e7c0	427	427	<persia_engine::segment::read::postings::Postings>::advance
+differs	2450	2192	2431	30c880	2e52c0	2f83	2aec	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+same	50	50	0	47ec00	483e40	b6	b6	persia_format::postings::advance_to
+same	101	101	0	4309c0	255380	16f	16f	<persia_engine::view::SegmentKeys as persia_engine::view::KeyReader>::key
+same	142	142	0	3d6080	4323c0	211	211	<persia_engine::segment::read::columns::ForBuf>::get_slow
+only-head	-	-	-	-	401dc0	-	1af	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::get::<persia_engine::segment::read::cache::Key>
+same	20	20	0	2db8c0	3a1f80	39	39	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::next
+same	406	406	0	2dbd40	3a2400	71c	71c	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+differs	925	1929	1923	2b6d80	3f0380	1267	26b0	<persia_engine::db::views::CollectionViews>::collect
+neither	-	-	-	-	-	-	-	[unknown]
+same	111	111	0	31b100	2f3d40	19a	19a	<persia_engine::search::sort::Sort>::compare_local
+neither	-	-	-	-	-	-	-	_int_malloc
+neither	-	-	-	-	-	-	-	__memmove_avx_unaligned_erms
+neither	-	-	-	-	-	-	-	malloc_consolidate
+same	182	182	0	4803c0	485600	2ce	2ce	<persia_format::reader::Reader>::read_for_block
+same	193	193	0	3d5bc0	431f00	347	347	<persia_engine::segment::read::columns::ForBuf>::hold
+same	97	97	0	47f8c0	484b00	16a	16a	<persia_format::reader::Reader>::read_packed_block
+same	66	66	0	3b8e40	411a80	e2	e2	<persia_engine::segment::read::source::Source>::base_offset
+only-old	-	-	-	3b4b00	-	1acb	-	<persia_engine::db::views::CollectionViews>::collect::{closure#0}
+same	170	170	0	47fd40	484f80	280	280	<persia_format::reader::Reader>::read_postings_block
+same	229	229	0	384380	3d8c80	392	392	<persia_engine::segment::read::fst_check::Node>::transition
+same	465	465	0	274c40	243180	9bc	9bc	<persia_engine::segment::read::Segment>::terms
+same	83	83	0	3bd900	417d00	126	126	<alloc::vec::into_iter::IntoIter<persia_engine::db::search::Ranked> as core::ops::drop::Drop>::drop
+same	152	152	0	3dc8c0	436300	266	266	persia_engine::segment::read::postings::read_run_into
+same	319	319	0	471780	4769c0	601	601	persia_format::for_codec::unpack_groups::<10>
+same	247	247	0	2db900	3a1fc0	414	414	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score
+same	207	207	0	2347c0	3ad080	349	349	<core::iter::adapters::map::Map<core::slice::iter::Iter<persia_engine::score::FieldParams>, <persia_engine::score::TermScorer>::with_idf<persia_engine::stats::SearchStatistics>::{closure#1}> as core::iter::traits::iterator::Iterator>::fold::<(), core::iter::traits::iterator::Iterator::for_each::call<[f64; 256], <alloc::vec::Vec<[f64; 256]>>::extend_trusted<core::iter::adapters::map::Map<core::slice::iter::Iter<persia_engine::score::FieldParams>, <persia_engine::score::TermScorer>::with_idf<persia_engine::stats::SearchStatistics>::{closure#1}>>::{closure#0}>::{closure#0}>
+neither	-	-	-	-	-	-	-	_int_free
+same	158	158	0	31b2c0	2f3f00	244	244	<persia_engine::search::sort::Sort>::compare
+same	60	60	0	474580	4797c0	be	be	<persia_format::for_codec::ForBlock>::get
+same	874	874	0	3d0900	42cc40	1146	1146	<persia_engine::segment::read::postings::Postings>::load_entries
+same	1033	1033	0	382bc0	3d7300	12ea	12ea	<persia_engine::segment::read::fst_check::NodeSet>::root_total
+same	183	183	0	47fa40	484c80	2e8	2e8	<persia_format::reader::Reader>::read_postings_tail
+neither	-	-	-	-	-	-	-	malloc
+same	32	32	0	474cc0	479f00	68	68	<persia_format::for_codec::ForHeader>::block
+differs	478	109	475	341300	2b6b00	8ad	1c8	<persia_engine::segment::read::stream::Stream>::block
+same	216	216	0	384740	3d9040	36a	36a	<persia_engine::segment::read::fst_check::Node>::parse
+same	125	125	0	341c40	2b6d80	1a7	1a7	<persia_engine::segment::read::stream::Stream>::read_held
+same	257	257	0	3cfcc0	42c000	483	483	<persia_engine::segment::read::postings::Postings>::load_freqs
+same	72	72	0	340680	2b5b40	ed	ed	<persia_engine::segment::read::stream::Stream>::block_held
+neither	-	-	-	-	-	-	-	cfree@GLIBC_2.2.5
+same	62	62	0	40e600	327180	c5	c5	persia_engine::search::bounded_norm::<persia_engine::segment::read::columns::NormsCursor>
+same	120	120	0	3d6cc0	433000	1f2	1f2	<persia_engine::segment::read::columns::NumericKeys>::block
+same	215	215	0	23dfc0	31aa80	379	379	persia_engine::search::request::base64url::encode
+same	123	123	0	438d40	43e0c0	1ef	1ef	<rayon_core::registry::WorkerThread>::wait_until_cold
+same	201	201	0	341000	2b6800	2ea	2ea	<persia_engine::segment::read::stream::Stream>::hold
+differs	107	79	106	33ecc0	40f540	16b	ff	<persia_engine::segment::read::cache::State>::touch
+same	132	132	0	3d3b00	42fe40	20f	20f	<persia_engine::segment::read::columns::ForColumn>::block_range_held
+several	-	-	-	-	-	-	-	crossbeam_epoch::default::with_handle::<crossbeam_epoch::default::pin::{closure#0}, crossbeam_epoch::guard::Guard>
+same	104	104	0	3d62c0	432600	19f	19f	<persia_engine::segment::read::columns::ForBuf>::read_one
+several	-	-	-	-	-	-	-	<crossbeam_deque::deque::Stealer<rayon_core::job::JobRef>>::steal
+same	99	99	0	438f40	43e2c0	191	191	<rayon_core::registry::WorkerThread>::find_work
+same	77	77	0	601ec0	608b40	e7	e7	<std::sys::sync::mutex::futex::Mutex>::lock_contended
+neither	-	-	-	-	-	-	-	__memmove_avx_unaligned
+only-old	-	-	-	3b9fc0	-	8b5	-	persia_engine::db::search::merge
+only-old	-	-	-	32ec00	-	158	-	<hashbrown::raw::RawTable<(persia_engine::segment::read::cache::Key, usize)>>::find::<hashbrown::map::equivalent_key<persia_engine::segment::read::cache::Key, persia_engine::segment::read::cache::Key, usize>::{closure#0}>
