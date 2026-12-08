@@ -999,7 +999,7 @@ aligned, old, head, head, old: 742.4, 765.7, 758.0, 752.2 (+2.0 %, both of the h
 `reopen-table.txt`). The open's hint calls, ROADMAP 15.2.55; this change does not touch the open.
 
 **Criterion's `search_suite`** (the leaf's [T]; `scripts/final58.sh`, then `scripts/x58b.sh`; `search-table.txt`,
-`search-table-all.txt`, `search-table-means.txt`). The first session's two runs a side did not separate the sides:
+`search-table-all.txt`, `search-table-means.txt`). The first session's two runs a side did not settle the rows:
 one binary's two medians of a row differ by 21 % on `and` (the head as built, 136.3 and 164.6 µs) and by up to 29 %
 on `or`. Four more runs a side were taken as built and four with every function aligned, old, head, head, old,
 twice: six runs a side in each build. One method for every difference here: a side's figure is the mean of its
@@ -1021,13 +1021,17 @@ median of them).
 
 - **As built, no row is resolved slower at the head**: the two sides' runs overlap on all nine rows. Seven means
   read under old's (`sorted` −3.4 %, `filtered` −4.7 %, `explain_filtered` −0.4 %) and two over it (`term` and
-  `phrase`, +0.6 % each); each of the nine differences is smaller than either side's range. Main's two as-built runs read
-  `phrase` at 199.4 and 204.0, above all twelve runs of old and of the head, and `sorted` at 151.1 and 150.0, above
-  ten of the twelve.
+  `phrase`, +0.6 % each); each of the nine differences is smaller than either side's range. Over the first
+  session's two runs a side alone the same method reads five rows higher at the head (`and` +4.9 %, `filtered`
+  +2.7 %, `phrase` +2.5 %, `sorted` +1.4 %, `facets` +0.1 %), `filtered` and `phrase` with both of the head's runs
+  above both of old's; over the six runs those two read −4.7 % and +0.6 %. Main's two as-built runs read `phrase`
+  at 199.4 and 204.0, above all twelve runs of old and of the head, and `sorted` at 151.1 and 150.0, above ten of
+  the twelve.
 - **With every function aligned, two rows are slower at the head**: `and` +11.4 % and `sorted` +10.6 % at the mean
   of the six runs a side (143.9 → 160.3 and 143.0 → 158.2 µs), and the head's lowest run of each (143.0, 149.6) is
   above five of old's six. Over the first session's two runs a side alone, which are the four that `final58.out`
-  and `search-table.txt` hold, the same method reads `and` +15.4 % and `sorted` +3.3 %. `facets` reads +4.0 %, and
+  and `search-table.txt` hold, the same method reads `and` +15.4 % and `sorted` +3.3 % (and `explain_filtered`
+  +3.1 %, both of the head's runs above both of old's; −3.7 % over the six). `facets` reads +4.0 %, and
   in the last four runs a side each of the head's is above each of old's; `filtered` reads +2.7 %, which is the
   head's fifth run (183.0; its other five are between 144.3 and 156.0, old's six between 143.6 and 156.2); `term`
   reads +0.8 %. The other four are lower. A mean carries a high run whole, on either side: the head's fifth aligned
