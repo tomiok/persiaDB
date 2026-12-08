@@ -505,9 +505,13 @@ impl BlockCache {
     }
 
     /// What [`BlockCache::get_item`] does when the cache does not hold `key` as a `T`: counts the miss, decodes the
-    /// item and keeps it when it fits. Never inlined, and cold for a cache that is warm, so that a caller holds the
-    /// lookup and one call; a cache of capacity 0 and a first pass take it on every read, where the decode is the
-    /// cost.
+    /// item and keeps it when it fits. Never inlined, so that a caller holds the lookup and one call.
+    ///
+    /// `#[cold]` is unconditional, and it is an assumption, not something every cache meets: it assumes a cache of
+    /// non-zero capacity that is warm, where almost every read is a hit. A cache of capacity 0 takes this function
+    /// on every read; a cold cache (a first pass), or one that evicted the item, on every read of an item it does
+    /// not hold; and any cache on every read of an item larger than its capacity. Those reads pay the miss each
+    /// time: a call into code the compiler places as unlikely, then the decode.
     #[cold]
     #[inline(never)]
     fn miss<T: Any + Send + Sync, E>(
