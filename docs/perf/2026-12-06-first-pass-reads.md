@@ -837,7 +837,8 @@ readers racing on one block, an insert that evicts): no difference found.
 `phase2/final-afd3eba/engine-suite.txt`), the gate tests of #169 and #171 among them, unchanged. Mutation
 (`phase2/mut/`, sixteen mutants of the hit and of the miss, all killed in the end):
 
-- Run 7 at `8e2c9954`, nine mutants: seven killed; two survived, the miss not looking again under the lock and the
+- Run 7 on the tree of `8e2c9954` (but for comments reworded before that commit was amended), nine mutants: seven
+  killed; two survived, the miss not looking again under the lock and the
   reader that lost a race returning its own copy (no test compared which copy came back).
 - Run 8 at `afd3eba0`, which makes `two_readers_missing_one_block_keep_one_copy` compare the two copies and
   `a_replaced_entry_gives_its_bytes_back` check the counts, and adds `a_block_costs_its_capacity`: the two
@@ -982,13 +983,13 @@ Warm `sorted`, 20 rounds a set:
 
 **The driver's warm pass over every row** (`t59r`, §9.2's protocol, 7 warm runs of five passes a side;
 `t59r-warm.tsv`; the fourth session). Warm p50, old → head, read-write then read-only: `term` 0.0715 → 0.0705 and
-0.0732 → 0.0723, `and` 0.0853 → 0.0849 and 0.0875 → 0.0843, `phrase` 0.1254 → 0.1236 and 0.1274 → 0.1238,
-`filtered` 0.2153 → 0.2088 and 0.2172 → 0.2167, `sorted` 0.1788 → 0.1698 (−5.0 %) and 0.1781 → 0.1742
-(−2.2 %), `facet` 0.2558 → 0.2526 and 0.2532 → 0.2543, `typo/exact` 0.0197 → 0.0196 and 0.0197 → 0.0193, `typo/relaxed`
-0.1109 → 0.1084 and 0.1097 → 0.1109, `overconstrained/exact` 0.0534 → 0.0531 and 0.0542 → 0.0521,
-`overconstrained/relaxed` 0.2134 → 0.2116 and 0.2155 → 0.2166. No warm row is slower at its median in the driver:
-the largest plus is `typo/relaxed` read-only, 1.1 %, which reads 2.3 % lower read-write. The two p99 that read
-higher in the harness move both ways here: `facet` 0.975 → 0.949 and 0.962 → 0.988, `phrase` 1.246 → 1.144 and
+0.0732 → 0.0723, `and` 0.0853 → 0.0849 and 0.0875 → 0.0843, `phrase` 0.1254 → 0.1236 and 0.1274 → 0.1238, `filtered`
+0.2153 → 0.2088 and 0.2172 → 0.2167, `sorted` 0.1788 → 0.1698 (−5.0 %) and 0.1781 → 0.1742 (−2.2 %), `facet` 0.2558 →
+0.2526 and 0.2532 → 0.2543, `typo/exact` 0.0197 → 0.0196 and 0.0197 → 0.0193, `typo/relaxed` 0.1109 → 0.1084 and
+0.1097 → 0.1109, `overconstrained/exact` 0.0534 → 0.0531 and 0.0542 → 0.0521, `overconstrained/relaxed` 0.2134 →
+0.2116 and 0.2155 → 0.2166. Of the twenty medians three read higher at the head, all read-only: `typo/relaxed` 1.1 %
+(2.3 % lower read-write), `overconstrained/relaxed` 0.5 %, `facet` 0.4 %. The two p99 that read higher in the harness
+are lower here read-write and higher read-only: `facet` 0.975 → 0.949 and 0.962 → 0.988, `phrase` 1.246 → 1.144 and
 1.145 → 1.191. One run of seven files a side.
 
 
@@ -1093,22 +1094,24 @@ three records a side, the symbols whole):
 **Two variants, context** (`scripts/exp58-B-touch-inlined.diff`, `exp58-C-get-inlined-into-touch.diff`, each on
 top of the head; `scripts/build-vB58.sh`, `x58a.sh`, `x58d.sh`; neither was run in the harness or under criterion):
 
-- **vB: `State::touch` inlined always too.** In its four binaries `touch` is no symbol; the map's `get` is still
-  one (`symbols-nm-vB.txt`), called by the miss: in the nine records of vB's two adapters in the second session
-  and `prof58.sh`'s, `get` is at 0.00 % of the samples in two and absent from seven, and `Stream::block` holds the
-  whole lookup, 3.1 to 4.3 % (`prof/lookup-symbols-in-records.tsv`, `-x58a.tsv`; the two drivers were not
-  recorded). This is the variant that passes the check above where it was looked at.
+- **vB: `State::touch` inlined always too.** In its four binaries `touch` is no symbol; the map's `get` is still one
+  (`symbols-nm-vB.txt`), called off the hit (by the miss or by `State::insert`): in the nine records of vB's two
+  adapters in the second session and `prof58.sh`'s, `get` is at 0.00 % of the samples in two and absent from seven,
+  and `Stream::block` holds the whole lookup, 3.1 to 4.3 % (`prof/lookup-symbols-in-records.tsv`, `-x58a.tsv`; the two
+  drivers were not recorded). This is the variant that passes the check above where it was looked at.
   - **Its adapter as built, like for like.** The harness's as-built adapters are built with the whole compare
-    workspace (`cargo build --workspace`); the aligned adapters and the variants were built for the adapter's
-    package alone, which gives another binary of the same code (53.5 MB against 57.3 MB: the workspace build
-    unifies the dependencies' features with the harness's and the other adapter's). So `prof58.sh`'s last group
-    and `x58a.sh`'s as-built group set vB against old and head binaries of the other kind, and are not used
-    here. The fifth session (`scripts/x58d.sh`, nine rounds, `prof/perfstat-x58d.tsv`) profiles old, the head and
-    vB all built alone, with the harness's old and head in the same rounds. Cycles under `perf stat`, 10⁹, the
-    median of nine (their range): built alone, old 5.289 (5.202–5.631), the head 5.230 (5.095–5.546), vB 5.379
-    (5.168–5.498); built with the workspace, old 5.314 (5.104–5.932), the head 5.207 (5.152–5.502). The head is
-    level with old in both kinds of build (−1.1 and −2.0 % at the median). vB reads 1.7 % over old and 2.8 % over
-    the head, inside the runs' ranges, on 0.4 % fewer instructions than old.
+    workspace (`cargo build --workspace`); the aligned adapters and the variants were built for the adapter's package
+    alone, which gives another binary of the same code (another SHA-256, 53.5 MB against 57.3 MB; presumably the
+    dependencies' features, which cargo resolves for the packages it is asked to build). So `prof58.sh`'s last group
+    and `x58a.sh`'s as-built group set vB against old and head binaries of the other kind, and are not used here. The
+    fifth session (`scripts/x58d.sh`, `prof/perfstat-x58d.tsv`) profiles old, the head and vB all built alone
+    (`scripts/build-p58.txt`; the head at `a3f5319e`, whose code is `afd3eba`'s but for a comment), with the harness's
+    old and head in the same rounds: three rounds, then six more after the three were seen (the head built alone read
+    2.4 % over old at the mean of the first three, and under old in each of the next six). Cycles under `perf stat`,
+    10⁹, the median of nine (their range): built alone, old 5.289 (5.202–5.631), the head 5.230 (5.095–5.546), vB
+    5.379 (5.168–5.498); built with the workspace, old 5.314 (5.104–5.932), the head 5.207 (5.152–5.502). The head is
+    level with old in both kinds of build (−1.1 and −2.0 % at the median). vB reads 1.7 % over old and 2.8 % over the
+    head, inside the runs' ranges, on 0.4 % fewer instructions than old.
   - **Its adapter aligned** (all three built alone): 5.353 against old's 5.199 (+3.0 %, the runs overlapping) and
     the head's 5.935 (+14.2 %). The records' totals of the same rounds put vB under old (−2.7 %), with `top_sorted`
     and `Postings::advance` at old's cost (928 and 380 against 893 and 415; the head 1 135 and 615).
@@ -1118,10 +1121,10 @@ top of the head; `scripts/build-vB58.sh`, `x58a.sh`, `x58d.sh`; neither was run 
   - So vB's aligned driver is outside the leaf's 0.5 %, where the head's is inside it over 40 rounds; and vB's
     aligned adapter is level, where the head's takes 14 % more cycles.
 - **vC: `touch` never inlined, and the map's `get` inlined into it** (`State::insert` looks the key up with
-  `get_mut`, so `get` has one caller). Measured on one build only, the adapter built alone, as built, three runs:
-  5.531 against vB's 5.435 in the same rounds, built the same way (+1.8 %, the runs overlapping; `prof58.sh`'s
-  last group. In the quick screens before the session, on a machine that was not idle, it read at main's level).
-  It was not taken further.
+  `get_mut`, so `get` has one caller). Measured on one build only, the adapter built alone, as built, three runs
+  (`prof58.sh`'s last group): 5.531 against vB's 5.435 in the same rounds, built the same way, +1.8 % at the mean
+  and +3.4 % at the median, the runs overlapping; the records' totals read 7.5 % over vB's, and its printed p50 is
+  above vB's in every run. It was not taken further.
 
 
 **The leaf's [T]** (ROADMAP 15.2.56):
@@ -1132,15 +1135,16 @@ top of the head; `scripts/build-vB58.sh`, `x58a.sh`, `x58d.sh`; neither was run 
 | the same, every function aligned | +0.54 % and +0.47 % (the first set); −0.12 % and −0.20 % (a second set, taken after the first was seen); 0.00 % and +0.16 % (the 40 rounds) | **open**: one mode of the first set is over the line; met by the second set and by the two together |
 | the harness's warm `sorted` p50 against the base's (0.169 to 0.172 ms), two eligible runs each side | 0.167 and 0.169 against 0.170 and 0.171 | met |
 | criterion's `search_suite` rows under A/B, `filtered` and `explain_filtered` among them | as built, six runs a side: no row resolved slower; aligned: `and` +14 %, `sorted` +7 % | **open**: met as built, not aligned (the [T] names no build) |
-| no other warm row slower | the harness's other warm medians level on the three sides, and the driver's ten warm medians (`t59r`); in the harness warm `facet` and `phrase` p99 higher in both head runs, not in the driver | met at the median; two p99 not settled |
+| no other warm row slower | the harness's other warm medians level on the three sides, and the driver's (`t59r`: three of twenty 0.4 to 1.1 % higher); warm `facet` and `phrase` p99 higher in both of the harness's head runs, and in the driver read-only but not read-write | met at the median; two p99 not settled |
 
 **Verdict.** Under eligible A/B the harness's warm `sorted` row is level with the code before #169: 0.167 and 0.169
 ms against 0.170 and 0.171, where main reads 0.179 and 0.180. The driver as built, the adapter's cycles as built
 (in both kinds of build) and criterion as built agree. **ROADMAP 15.2.56 and 15.2.49 are not ticked here.** For
 15.2.56, two rows of its [T] are met only on a favourable reading and a third at the median only, and what the leaf
-asks for ("make the row's time hold … and check the fix on more than one build") is not shown. 15.2.49's own [T]
-is met for the row it waited on, the harness's warm `sorted` under eligible A/B; it stays open only because the
-ROADMAP ties it to 15.2.56. Both are the maintainer's decision. What stands against a tick of 15.2.56:
+asks for ("make the row's time hold … and check the fix on more than one build") is not shown. 15.2.49 waits on
+the same row (its "no warm row slower under A/B", for warm `sorted`): the harness and every as-built build meet
+it, two aligned builds do not, so it goes with 15.2.56. Both are the maintainer's decision. What stands against a
+tick:
 
 - **The row's cost still follows where the code falls.** Seven builds of the head were measured against old's: the
   adapter built with the workspace, alone, and alone with every function aligned; the driver and criterion's
@@ -1157,4 +1161,4 @@ ROADMAP ties it to 15.2.56. Both are the maintainer's decision. What stands agai
   1.5 and 3.4 % higher at the head in three runs a side, the runs overlapping.
 - **The check on the symbols holds by half.** `get_item` is gone from the four binaries; the hash map's `get` is
   still a function of its own under `State::touch`. vB takes it out of the hit and reads 1.5 to 1.6 % slow in the
-  aligned driver and about 2 % over old in the adapter as built; vC was measured on one build only.
+  aligned driver (and 1.7 % over old in the adapter as built, not resolved); vC was measured on one build only.

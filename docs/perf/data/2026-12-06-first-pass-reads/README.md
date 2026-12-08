@@ -245,8 +245,8 @@ The finding's §9.10. Commit `8e2c9954` (tests `afd3eba0`, `a3f5319e`). Three si
   head, as built), `t59v.tsv` (aligned), `t59y.tsv` (old, head, aligned, the second set), `t59w.tsv` (old, vB, as
   built), `t59x.tsv` (aligned), `t59z.tsv` (head, vB, as built), `t60a.tsv` (aligned).
 - The variants (context): `scripts/exp58-B-touch-inlined.diff` (vB) and `exp58-C-get-inlined-into-touch.diff`
-  (vC), each on top of the head; `scripts/build-vB58.sh` (vB's four binaries, built as the head's, the diff
-  applied and taken back; `build-vB58.out`, `SHA256SUMS-vB`; its as-built adapter has the bytes of the one
+  (vC), each on top of the head; `scripts/build-vB58.sh` (vB's four binaries, the diff applied and taken back;
+  built as the head's but for the as-built adapter, which is built for its package alone; `build-vB58.out`, `SHA256SUMS-vB`; its as-built adapter has the bytes of the one
   `prof58.sh` profiled), `scripts/x58a.sh` (the second session; `x58a.out`), `scripts/collect58x.sh`. vC's adapter
   was built once, as built, before the first session (its SHA-256 is in `prof58.sh`).
 - `scripts/x58b.sh` (the third session: criterion's `search_suite`, four more runs a side as built and four
@@ -257,10 +257,13 @@ The finding's §9.10. Commit `8e2c9954` (tests `afd3eba0`, `a3f5319e`). Three si
   package alone, as built, with the harness's old and head in the same rounds, nine rounds; `x58d.out`,
   `SHA256SUMS-p`; `prof/perfstat-x58d.tsv` as `perfstat.tsv`, tags `wold`, `whead` for the workspace builds and
   `pold`, `phead`, `pvB` for the others; `prof/lookup-symbols-in-records-x58d.tsv`). The head built alone is at
-  `a3f5319e`, whose code is `afd3eba`'s but for a comment.
+  `a3f5319e`, whose code is `afd3eba`'s but for a comment. `scripts/build-p58.txt`: the commands that built the
+  two binaries built alone here and that wrote the two tables, as they were typed.
 - `phase2/mut/`: `mutants58-run7.txt` and `results-run7.txt` (nine mutants of the hit and the miss at `8e2c9954`:
   seven killed, `m5` and `m8` survived), `mutants58-run8.txt` and `results-run8.txt` (`m5`, `m8` and two more at
   `afd3eba0`: all killed), `mutants58-run9.txt` and `results-run9.txt` (five more at `a3f5319e`: all killed).
   `scripts/mut58.sh` is the script as run 9 ran it: it takes the list as its second argument and checks that
   `cache.rs` is HEAD's; runs 7 and 8 read the list as `mutants58.txt` in the scratch directory and checked the
-  whole tree. A result line names at most four of the tests that failed.
+  whole tree. A result line names at most four of the tests that failed. Run 7 ran on the tree of `8e2c9954`
+  but for comments reworded before that commit was amended. `m15`'s label in run 9's list is narrower than the
+  mutant, which takes the lock once more on every miss of a keeping cache.
