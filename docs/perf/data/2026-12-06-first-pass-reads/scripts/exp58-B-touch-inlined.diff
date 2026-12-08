@@ -1,0 +1,11 @@
+--- /tmp/persia-wave8/t49/inl/cache.final	2026-12-07 17:50:00.759047292 -0300
++++ crates/persia-engine/src/segment/read/cache.rs	2026-12-07 17:50:00.760933887 -0300
+@@ -269,6 +269,8 @@
+ }
+ 
+ impl State {
++    #[allow(clippy::inline_always)]
++    #[inline(always)]
+     fn touch(&mut self, key: Key) -> Option<Value> {
+         let slot = *self.blocks.get(&key)?;
+         self.order.use_again(slot);

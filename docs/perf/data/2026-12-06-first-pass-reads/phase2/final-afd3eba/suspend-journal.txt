@@ -1,0 +1,2 @@
+Dec 07 19:30:13 host systemd-logind[1294]: The system will suspend now!
+Dec 07 22:14:31 host kernel: PM: suspend exit

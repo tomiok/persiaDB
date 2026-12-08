@@ -1,0 +1,10 @@
+t59w	base	vb	rw	20 rounds	0.16915	0.16710	-1.15 %	4 slower
+t59w	base	vb	ro	20 rounds	0.17000	0.16750	-1.37 %	6 slower
+t59x	abase	avb	rw	20 rounds	0.16760	0.17070	+1.45 %	17 slower
+t59x	abase	avb	ro	20 rounds	0.16790	0.17050	+1.65 %	16 slower
+t59y	abase	ahead5	rw	20 rounds	0.16345	0.16340	-0.12 %	9 slower
+t59y	abase	ahead5	ro	20 rounds	0.16465	0.16420	-0.20 %	9 slower
+t59z	head	vb	rw	20 rounds	0.16620	0.16790	+0.93 %	14 slower
+t59z	head	vb	ro	20 rounds	0.16600	0.16760	+1.26 %	16 slower
+t60a	ahead5	avb	rw	20 rounds	0.16445	0.16655	+1.63 %	16 slower
+t60a	ahead5	avb	ro	20 rounds	0.16475	0.16770	+1.38 %	15 slower

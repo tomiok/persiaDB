@@ -1,0 +1,13 @@
+segment_record_reads, as built: row, side, the three runs' medians (ns per 1 000 reads / 1 000 = us) in the order taken
+segment_record_reads/document_all	old	384.04 382.91 393.85 
+segment_record_reads/document_all	head	387.19 397.01 398.84 
+segment_record_reads/document_no_cache	old	72958.51 73080.42 71415.41 
+segment_record_reads/document_no_cache	head	71490.61 72965.91 73344.11 
+segment_record_reads/document_one_block	old	53292.90 52425.99 53115.75 
+segment_record_reads/document_one_block	head	53011.30 53070.51 53367.76 
+segment_record_reads/id_of_all	old	175.98 171.93 171.89 
+segment_record_reads/id_of_all	head	174.04 175.05 174.48 
+segment_record_reads/id_of_no_cache	old	8983.17 9073.74 9032.82 
+segment_record_reads/id_of_no_cache	head	8702.50 8553.72 8492.64 
+segment_record_reads/id_of_one_block	old	6409.70 6411.38 6223.21 
+segment_record_reads/id_of_one_block	head	5998.58 6074.58 6072.69 

@@ -1,0 +1,4 @@
+m5|the miss does not look again under the lock|        if let Some(cached) = state.touch(key).and_then(\|v\| v.downcast::<T>().ok()) {|        if let Some(cached) = None::<Arc<T>> {
+m8|the reader that lost the race returns its own copy|            return Ok(cached);|            return Ok(value);
+m10|a block costs its length|            let cost = u64::try_from(block.capacity()).unwrap_or(u64::MAX);|            let cost = u64::try_from(block.len()).unwrap_or(u64::MAX);
+m11|a hit of another type is counted as a hit|            let hit = self.lock().touch(key).and_then(\|v\| v.downcast::<T>().ok());|            let hit = self.lock().touch(key).inspect(\|_\| drop(self.hits.fetch_add(1, Ordering::Relaxed))).and_then(\|v\| v.downcast::<T>().ok());

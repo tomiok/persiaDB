@@ -1,0 +1,77 @@
+yold	1	2.20	<persia_engine::segment::read::cache::State>::touch
+yold	1	1.05	<persia_engine::segment::read::stream::Stream>::block
+yold	1	0.35	<hashbrown::raw::RawTable<(persia_engine::segment::read::cache::Key, usize)>>::find::<hashbrown::map::equivalent_key<persia_engine::segment::read::cache::Key, persia_engine::segment::read::cache::Key, usize>::{closure#0}>
+yold	2	2.09	<persia_engine::segment::read::cache::State>::touch
+yold	2	0.99	<persia_engine::segment::read::stream::Stream>::block
+yold	2	0.46	<hashbrown::raw::RawTable<(persia_engine::segment::read::cache::Key, usize)>>::find::<hashbrown::map::equivalent_key<persia_engine::segment::read::cache::Key, persia_engine::segment::read::cache::Key, usize>::{closure#0}>
+yold	3	2.52	<persia_engine::segment::read::cache::State>::touch
+yold	3	1.01	<persia_engine::segment::read::stream::Stream>::block
+yold	3	0.48	<hashbrown::raw::RawTable<(persia_engine::segment::read::cache::Key, usize)>>::find::<hashbrown::map::equivalent_key<persia_engine::segment::read::cache::Key, persia_engine::segment::read::cache::Key, usize>::{closure#0}>
+yhead	1	2.16	<persia_engine::segment::read::cache::State>::touch
+yhead	1	1.13	<persia_engine::segment::read::stream::Stream>::block
+yhead	1	0.71	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::get::<persia_engine::segment::read::cache::Key>
+yhead	1	0.02	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::contains_key::<persia_engine::segment::read::cache::Key>
+yhead	1	0.01	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::retain::<<persia_engine::segment::read::cache::BlockCache>::evict_segment::{closure#0}>
+yhead	2	2.38	<persia_engine::segment::read::cache::State>::touch
+yhead	2	0.96	<persia_engine::segment::read::stream::Stream>::block
+yhead	2	0.68	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::get::<persia_engine::segment::read::cache::Key>
+yhead	2	0.01	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::contains_key::<persia_engine::segment::read::cache::Key>
+yhead	2	0.01	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::retain::<<persia_engine::segment::read::cache::BlockCache>::evict_segment::{closure#0}>
+yhead	2	0.00	<persia_engine::segment::read::cache::BlockCache>::miss::<alloc::vec::Vec<u8>, persia_engine::segment::read::error::ReadError, <persia_engine::segment::read::cache::BlockCache>::get<persia_engine::segment::read::error::ReadError, <persia_engine::segment::read::stream::Stream>::block::{closure#0}>::{closure#0}>
+yhead	3	2.16	<persia_engine::segment::read::cache::State>::touch
+yhead	3	1.09	<persia_engine::segment::read::stream::Stream>::block
+yhead	3	0.75	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::get::<persia_engine::segment::read::cache::Key>
+yhead	3	0.01	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::contains_key::<persia_engine::segment::read::cache::Key>
+yhead	3	0.00	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::retain::<<persia_engine::segment::read::cache::BlockCache>::evict_segment::{closure#0}>
+yhead	3	0.00	<persia_engine::segment::read::cache::BlockCache>::miss::<alloc::vec::Vec<u8>, persia_engine::segment::read::error::ReadError, <persia_engine::segment::read::cache::BlockCache>::get<persia_engine::segment::read::error::ReadError, <persia_engine::segment::read::stream::Stream>::block::{closure#0}>::{closure#0}>
+yvB	1	3.65	<persia_engine::segment::read::stream::Stream>::block
+yvB	1	0.01	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::retain::<<persia_engine::segment::read::cache::BlockCache>::evict_segment::{closure#0}>
+yvB	1	0.01	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::contains_key::<persia_engine::segment::read::cache::Key>
+yvB	1	0.00	<persia_engine::segment::read::cache::BlockCache>::miss::<alloc::vec::Vec<u8>, persia_engine::segment::read::error::ReadError, <persia_engine::segment::read::cache::BlockCache>::get<persia_engine::segment::read::error::ReadError, <persia_engine::segment::read::stream::Stream>::block::{closure#0}>::{closure#0}>
+yvB	2	4.12	<persia_engine::segment::read::stream::Stream>::block
+yvB	2	0.03	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::contains_key::<persia_engine::segment::read::cache::Key>
+yvB	2	0.00	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::retain::<<persia_engine::segment::read::cache::BlockCache>::evict_segment::{closure#0}>
+yvB	2	0.00	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::get::<persia_engine::segment::read::cache::Key>
+yvB	3	4.17	<persia_engine::segment::read::stream::Stream>::block
+yvB	3	0.01	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::retain::<<persia_engine::segment::read::cache::BlockCache>::evict_segment::{closure#0}>
+yvB	3	0.01	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::contains_key::<persia_engine::segment::read::cache::Key>
+yvB	3	0.01	<persia_engine::segment::read::cache::BlockCache>::miss::<alloc::vec::Vec<u8>, persia_engine::segment::read::error::ReadError, <persia_engine::segment::read::cache::BlockCache>::get<persia_engine::segment::read::error::ReadError, <persia_engine::segment::read::stream::Stream>::block::{closure#0}>::{closure#0}>
+yaold	1	2.60	<persia_engine::segment::read::cache::State>::touch
+yaold	1	1.15	<persia_engine::segment::read::stream::Stream>::block
+yaold	1	0.54	<hashbrown::raw::RawTable<(persia_engine::segment::read::cache::Key, usize)>>::find::<hashbrown::map::equivalent_key<persia_engine::segment::read::cache::Key, persia_engine::segment::read::cache::Key, usize>::{closure#0}>
+yaold	2	2.40	<persia_engine::segment::read::cache::State>::touch
+yaold	2	0.90	<persia_engine::segment::read::stream::Stream>::block
+yaold	2	0.42	<hashbrown::raw::RawTable<(persia_engine::segment::read::cache::Key, usize)>>::find::<hashbrown::map::equivalent_key<persia_engine::segment::read::cache::Key, persia_engine::segment::read::cache::Key, usize>::{closure#0}>
+yaold	3	2.67	<persia_engine::segment::read::cache::State>::touch
+yaold	3	1.01	<persia_engine::segment::read::stream::Stream>::block
+yaold	3	0.44	<hashbrown::raw::RawTable<(persia_engine::segment::read::cache::Key, usize)>>::find::<hashbrown::map::equivalent_key<persia_engine::segment::read::cache::Key, persia_engine::segment::read::cache::Key, usize>::{closure#0}>
+yahead	1	2.20	<persia_engine::segment::read::cache::State>::touch
+yahead	1	0.92	<persia_engine::segment::read::stream::Stream>::block
+yahead	1	0.56	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::get::<persia_engine::segment::read::cache::Key>
+yahead	1	0.01	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::retain::<<persia_engine::segment::read::cache::BlockCache>::evict_segment::{closure#0}>
+yahead	1	0.00	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::contains_key::<persia_engine::segment::read::cache::Key>
+yahead	1	0.00	<persia_engine::segment::read::cache::BlockCache>::miss::<alloc::vec::Vec<u8>, persia_engine::segment::read::error::ReadError, <persia_engine::segment::read::cache::BlockCache>::get<persia_engine::segment::read::error::ReadError, <persia_engine::segment::read::stream::Stream>::block::{closure#0}>::{closure#0}>
+yahead	2	2.26	<persia_engine::segment::read::cache::State>::touch
+yahead	2	0.96	<persia_engine::segment::read::stream::Stream>::block
+yahead	2	0.56	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::get::<persia_engine::segment::read::cache::Key>
+yahead	2	0.01	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::retain::<<persia_engine::segment::read::cache::BlockCache>::evict_segment::{closure#0}>
+yahead	2	0.01	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::contains_key::<persia_engine::segment::read::cache::Key>
+yahead	2	0.00	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::insert
+yahead	2	0.00	<persia_engine::segment::read::cache::BlockCache>::miss::<alloc::vec::Vec<u8>, persia_engine::segment::read::error::ReadError, <persia_engine::segment::read::cache::BlockCache>::get<persia_engine::segment::read::error::ReadError, <persia_engine::segment::read::stream::Stream>::block::{closure#0}>::{closure#0}>
+yahead	3	2.02	<persia_engine::segment::read::cache::State>::touch
+yahead	3	0.89	<persia_engine::segment::read::stream::Stream>::block
+yahead	3	0.54	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::get::<persia_engine::segment::read::cache::Key>
+yahead	3	0.01	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::contains_key::<persia_engine::segment::read::cache::Key>
+yahead	3	0.00	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::retain::<<persia_engine::segment::read::cache::BlockCache>::evict_segment::{closure#0}>
+yavB	1	4.28	<persia_engine::segment::read::stream::Stream>::block
+yavB	1	0.01	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::retain::<<persia_engine::segment::read::cache::BlockCache>::evict_segment::{closure#0}>
+yavB	1	0.01	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::contains_key::<persia_engine::segment::read::cache::Key>
+yavB	1	0.01	<persia_engine::segment::read::cache::BlockCache>::miss::<alloc::vec::Vec<u8>, persia_engine::segment::read::error::ReadError, <persia_engine::segment::read::cache::BlockCache>::get<persia_engine::segment::read::error::ReadError, <persia_engine::segment::read::stream::Stream>::block::{closure#0}>::{closure#0}>
+yavB	2	4.04	<persia_engine::segment::read::stream::Stream>::block
+yavB	2	0.01	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::contains_key::<persia_engine::segment::read::cache::Key>
+yavB	2	0.01	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::retain::<<persia_engine::segment::read::cache::BlockCache>::evict_segment::{closure#0}>
+yavB	2	0.01	<persia_engine::segment::read::cache::BlockCache>::miss::<alloc::vec::Vec<u8>, persia_engine::segment::read::error::ReadError, <persia_engine::segment::read::cache::BlockCache>::get<persia_engine::segment::read::error::ReadError, <persia_engine::segment::read::stream::Stream>::block::{closure#0}>::{closure#0}>
+yavB	2	0.00	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::insert
+yavB	3	3.65	<persia_engine::segment::read::stream::Stream>::block
+yavB	3	0.01	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::contains_key::<persia_engine::segment::read::cache::Key>
+yavB	3	0.00	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::retain::<<persia_engine::segment::read::cache::BlockCache>::evict_segment::{closure#0}>

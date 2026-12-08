@@ -451,6 +451,9 @@ impl BlockCache {
     }
 
     /// Block `index` of section `(kind, field)` of segment instance `segment`, decoded by `decode` on a miss.
+    /// Inlined into every caller, as [`BlockCache::get_item`] is.
+    #[allow(clippy::inline_always)] // Deliberate: see `get_item`.
+    #[inline(always)]
     pub(super) fn get<E>(
         &self,
         segment: u64,
@@ -466,6 +469,16 @@ impl BlockCache {
 
     /// Item `item` of section `(kind, field)` of segment instance `segment`, decoded by `decode` on a miss with what
     /// it costs in bytes. An item is always decoded as the same type, so a hit of another type (none) decodes again.
+    ///
+    /// In two parts (ROADMAP 15.2.56). This one is the hit, inlined into every caller whatever the compiler would
+    /// choose: the lookup's counter, the test of the capacity, the lock, the call of [`State::touch`] (the compiler
+    /// keeps that one a function of its own in the builds measured; nothing here makes it), the count of a hit and
+    /// the cached item's return. The miss is [`BlockCache::miss`], never inlined. Left to the compiler, this
+    /// function was compiled out of line once the read-ahead hints read through the same streams (ROADMAP 15.2.49),
+    /// and the warm `sorted` row took 5 % more cycles for the same instructions. Inlining it is not all of that
+    /// cost, which still follows where the code falls (`docs/perf/2026-12-06-first-pass-reads.md` §9.9, §9.10).
+    #[allow(clippy::inline_always)] // Deliberate: see the paragraph above.
+    #[inline(always)]
     pub(super) fn get_item<T: Any + Send + Sync, E>(
         &self,
         segment: u64,
@@ -473,27 +486,44 @@ impl BlockCache {
         decode: impl FnOnce() -> Result<(T, u64), E>,
     ) -> Result<Arc<T>, E> {
         crate::search::counters::bump(crate::search::counters::Counter::BlockCacheLookups);
-        // A capacity of 0 keeps nothing (SPEC §10.6): not an item that costs no byte either, which would fit. So
-        // there is nothing to look up, and the read is a miss that does not take the lock.
-        if self.capacity == 0 {
-            self.misses.fetch_add(1, Ordering::Relaxed);
-            return decode().map(|(value, _)| Arc::new(value));
-        }
         let key = Key {
             segment,
             kind,
             field,
             item,
         };
-        let hit = self.lock().touch(key).and_then(|v| v.downcast::<T>().ok());
-        if let Some(value) = hit {
-            self.hits.fetch_add(1, Ordering::Relaxed);
-            return Ok(value);
+        // A capacity of 0 keeps nothing (SPEC §10.6): not an item that costs no byte either, which would fit. So
+        // there is nothing to look up, and the read is a miss that does not take the lock.
+        if self.capacity != 0 {
+            let hit = self.lock().touch(key).and_then(|v| v.downcast::<T>().ok());
+            if let Some(value) = hit {
+                self.hits.fetch_add(1, Ordering::Relaxed);
+                return Ok(value);
+            }
         }
+        self.miss(key, decode)
+    }
+
+    /// What [`BlockCache::get_item`] does when the cache does not hold `key` as a `T`: counts the miss, decodes the
+    /// item and keeps it when it fits. Never inlined, so that a caller holds the lookup and one call.
+    ///
+    /// `#[cold]` is unconditional, and it is an assumption, not something every cache meets: it assumes a cache of
+    /// non-zero capacity that is warm, where almost every read is a hit. A cache of capacity 0 takes this function
+    /// on every read; a cold cache (a first pass), or one that evicted the item, on every read of an item it does
+    /// not hold; and any cache on every read of an item larger than its capacity. Those reads pay the miss each
+    /// time: a call into code the compiler places as unlikely, then the decode.
+    #[cold]
+    #[inline(never)]
+    fn miss<T: Any + Send + Sync, E>(
+        &self,
+        key: Key,
+        decode: impl FnOnce() -> Result<(T, u64), E>,
+    ) -> Result<Arc<T>, E> {
         self.misses.fetch_add(1, Ordering::Relaxed);
         let (value, cost) = decode()?;
         let value = Arc::new(value);
-        if cost > self.capacity {
+        // A cache of capacity 0 keeps nothing, whatever the item costs, and takes no lock.
+        if self.capacity == 0 || cost > self.capacity {
             return Ok(value);
         }
         let mut state = self.lock();
@@ -635,8 +665,14 @@ mod tests {
             vec![a.join().unwrap(), b.join().unwrap()]
         });
         assert_eq!(*blocks[0], *blocks[1]);
+        // The reader that took the lock second found the first one's copy there and returns it, not its own.
+        assert!(
+            Arc::ptr_eq(&blocks[0], &blocks[1]),
+            "both readers return the copy kept"
+        );
+        // Finding the other reader's copy under the lock is not a hit: both reads decoded.
         let stats = cache.stats();
-        assert_eq!((stats.misses, stats.blocks), (2, 1));
+        assert_eq!((stats.hits, stats.misses, stats.blocks), (0, 2, 1));
         assert_eq!(stats.bytes, u64::try_from(blocks[0].capacity()).unwrap());
         assert!(
             Arc::ptr_eq(&get(&cache, 0, 0, 100), &blocks[0])
@@ -658,6 +694,29 @@ mod tests {
         assert_eq!(*b, 7);
         let stats = cache.stats();
         assert_eq!((stats.blocks, stats.bytes), (1, 60));
+        assert_eq!(
+            (stats.hits, stats.misses),
+            (0, 2),
+            "an item cached as another type is a miss, not a hit"
+        );
+    }
+
+    /// A block costs what it holds allocated, its capacity, not its length.
+    #[test]
+    fn a_block_costs_its_capacity() {
+        let cache = BlockCache::new(1 << 10);
+        let block = cache
+            .get(0, (SectionKind::Postings, 1, 0), || {
+                let mut block = Vec::with_capacity(64);
+                block.push(0_u8);
+                Ok::<_, ()>(block)
+            })
+            .unwrap();
+        assert!(block.capacity() > block.len());
+        assert_eq!(
+            cache.stats().bytes,
+            u64::try_from(block.capacity()).unwrap()
+        );
     }
 
     #[test]
@@ -665,7 +724,27 @@ mod tests {
         let cache = BlockCache::new(1 << 10);
         let key = (SectionKind::Postings, 1, 0);
         assert_eq!(cache.get(0, key, || Err::<Vec<u8>, _>(7)), Err(7));
-        assert_eq!(cache.stats().blocks, 0);
+        // A decode that fails is a miss that keeps nothing.
+        let stats = cache.stats();
+        assert_eq!((stats.hits, stats.misses, stats.blocks), (0, 1, 0));
+    }
+
+    /// How often a read takes the lock, which the split of the hit and the miss leaves as it was (ROADMAP 15.2.56):
+    /// once to look its key up, and once more to keep what it decoded. An item larger than the capacity is not kept.
+    #[test]
+    fn a_read_locks_once_to_look_up_and_once_more_to_keep() {
+        let cache = BlockCache::new(1 << 10);
+        let taken = |index: u32, len: usize| {
+            let before = locks();
+            let block = get(&cache, 0, index, len);
+            assert_eq!(block.len(), len);
+            locks().wrapping_sub(before)
+        };
+        assert_eq!(taken(0, 100), 2, "a miss that keeps its block");
+        assert_eq!(taken(0, 100), 1, "a hit");
+        assert_eq!(taken(1, 2 << 10), 1, "a miss too large to keep");
+        let stats = cache.stats();
+        assert_eq!((stats.hits, stats.misses, stats.blocks), (1, 2, 1));
     }
 
     /// A capacity of 0 keeps nothing (SPEC §10.6), an item that costs no byte included (an empty block): every read
@@ -719,11 +798,13 @@ mod tests {
         assert_eq!(taken(&cache), [0; 3], "a read of a capacity of 0 locked");
         let s = cache.stats();
         assert_eq!((s.hits, s.misses, s.blocks, s.bytes), (0, 3, 0, 0));
-        // The control: with a capacity, each of those reads looks its key up under the lock.
+        // The control: with a capacity, each of those reads looks its key up under the lock, and the two that decode
+        // take it again to keep what they decoded.
         let kept = taken(&BlockCache::new(1 << 10));
-        assert!(
-            kept.iter().all(|&n| n > 0),
-            "the count is not live: {kept:?}"
+        assert_eq!(
+            kept,
+            [2, 2, 1],
+            "the count is not live, or a read locks more"
         );
     }
 

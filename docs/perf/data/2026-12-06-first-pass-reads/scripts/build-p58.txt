@@ -1,0 +1,38 @@
+15.2.56, the fifth session (x58d.sh): how the two adapters "built alone" were built and how its two tables were
+written. Typed by hand on 2026-12-07 between 23:20 and 23:37; T=/tmp/persia-wave8/t49, CG the serialized cargo
+wrapper, R the main checkout (HEAD a3f5319e, clean but for uncommitted documentation), W/t49-base the worktree at
+196c6b1.
+
+# the head, built for the adapter's package alone (benches/compare's own target directory)
+(cd $R && $CG cargo build --release --manifest-path benches/compare/Cargo.toml -p adapter-persia)
+cp $R/benches/compare/target/release/adapter-persia $T/final58/bin/p/adapter-persia-head
+
+# old, the same way, in a target directory of its own
+(cd $W/t49-base && CARGO_TARGET_DIR=$T/target-base-p $CG cargo build --release --manifest-path benches/compare/Cargo.toml -p adapter-persia)
+cp $T/target-base-p/release/adapter-persia $T/final58/bin/p/adapter-persia-old
+
+# vB: build-vB58.sh's as-built adapter (the same command, with the diff applied)
+cp $T/inl/vB/adapter-persia $T/final58/bin/p/adapter-persia-vB
+(cd $T/final58/bin && sha256sum p/*) > $T/final58/SHA256SUMS-p
+
+# the session: rounds 1 to 3, then 4 to 9 (x58d.out holds both)
+$T/scripts/x58d.sh; $T/scripts/x58d.sh 4 9
+
+# prof/perfstat-x58d.tsv
+X=$T/final58/prof
+for f in $X/stat-w*.csv $X/stat-p*.csv; do tag=$(basename $f .csv); tag=${tag#stat-}
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${tag%-*}" "${tag##*-}" "$(grep ',instructions:u,' $f | cut -d, -f1)" "$(grep ',cycles:u,' $f | cut -d, -f1)" \
+    "$(grep ',branch-misses:u,' $f | cut -d, -f1)" "$(jq -r '.rows.sorted.latency.p50_ms' $X/lat-stat-$tag.json)" "$(jq -r '.rows.sorted.latency.p50_ms' $X/lat-rec-$tag.json)"
+done | sort -k1,1 -k2,2n > perfstat-x58d.tsv
+
+# prof/lookup-symbols-in-records-x58d.tsv
+for tag in wold whead pold phead pvB; do for r in 1 2 3 4 5 6 7 8 9; do
+  grep -E 'cache::BlockCache>::(get_item|get|miss)::|hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize|RawTable<\(persia_engine::segment::read::cache::Key, usize\)>>::find|cache::State>::touch|stream::Stream>::block ' $X/$tag-$r.sym \
+    | awk -F'\t' -v t=$tag -v r=$r '{ sym = $2; sub(/^ +/, "", sym); sub(/ +- -$/, "", sym); printf "%s\t%s\t%s\t%s\n", t, r, $1, sym }'
+done; done > lookup-symbols-in-records-x58d.tsv
+
+# suspend-journal.txt (the host's name replaced)
+journalctl --since "2026-12-07 19:25" --until "2026-12-07 22:16" | grep -E 'will suspend now|PM: suspend exit'
+
+# engine-suite.txt
+(cd $R && $CG cargo test -p persia-engine --features test-hooks) 2>&1 | grep -E '^ +(Running|Doc-tests)|^test result'

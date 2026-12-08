@@ -1,0 +1,7 @@
+as-built adapter: the same bytes as the profiled vB
+93f658330b2a64dda90357d3ed35b60cf424c788d9f4632e8a5a22a3e6e957a0  adapter-persia
+93f658330b2a64dda90357d3ed35b60cf424c788d9f4632e8a5a22a3e6e957a0  adapter-persia.new
+8bc8a5ec822a2886083691abae0da9492383346aff2f117ca013266710fb59f6  adapter-persia-aligned
+fd32e29a758ffa788590d65a7d3638bfb62c1def22ef09362db293884be88762  first_pass
+318763f125b3ee7b90d5ce6761b7f304963aaffb2e65a438c4b77c7520705562  first_pass-aligned
+BUILD-VB OK 2026-12-07T22:14:57-03:00
