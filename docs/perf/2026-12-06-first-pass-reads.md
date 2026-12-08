@@ -1143,8 +1143,8 @@ ms against 0.170 and 0.171, where main reads 0.179 and 0.180. The driver as buil
 15.2.56, two rows of its [T] are met only on a favourable reading and a third at the median only, and what the leaf
 asks for ("make the row's time hold … and check the fix on more than one build") is not shown. 15.2.49 waits on
 the same row (its "no warm row slower under A/B", for warm `sorted`): the harness and every as-built build meet
-it, two aligned builds do not, so it goes with 15.2.56. Both are the maintainer's decision. What stands against a
-tick:
+it, two aligned builds do not, so it goes with 15.2.56. The maintainer decided it on #172 (2026-12-08): both leaves
+stay open, and the change stays the plain split, without vB's `State::touch` inlined. What stands against a tick:
 
 - **The row's cost still follows where the code falls.** Seven builds of the head were measured against old's: the
   adapter built with the workspace, alone, and alone with every function aligned; the driver and criterion's

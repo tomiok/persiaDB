@@ -239,4 +239,6 @@ implementation measured (the finding's §9, code `10aa49f0`, the same index and 
   median of six runs a side. So the sentence above, that the compiler's inlining of the lookup is what decides, is
   not all of it: with the hit inlined the row's cost still follows where the code falls. The hash map's `get` is
   also still compiled as a function of its own, under `State::touch`. ROADMAP 15.2.56 and 15.2.49 stay open on
-  this; whether they close is the maintainer's decision.
+  this, and `State::touch` is left to the compiler (decided on #172, 2026-12-08): the variant that inlines it too
+  takes the hash map's `get` out of the hit, and its aligned driver reads 1.5 and 1.6 % slower than the code before
+  #169.
