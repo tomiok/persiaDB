@@ -223,7 +223,8 @@ The finding's §9.10. Commit `8e2c9954` (tests `afd3eba0`, `a3f5319e`). Three si
     number of runs, the median of their medians, each run's median in the order taken), `search-table-means.txt`
     (the same runs read again by `scripts/searchmean58.sh`, no new run: by row and side, the mean of the runs'
     medians and each run's median to three decimals, the head's mean over old's in per cent; over all the runs,
-    then over the first session's alone. The finding's differences are these means).
+    then over the first session's alone. The finding's differences are these means; the script was corrected after
+    the file was written, see its header, and still writes it byte for byte).
   - `sorted-table.tsv` (`t59s` to `t59v`), `sorted-table-x58a.tsv` (`t59w` to `t60a`): label, the two binaries,
     mode, rounds, each side's median p50 in ms, the median of the rounds' differences, rounds with the second
     binary slower.
@@ -255,7 +256,9 @@ The finding's §9.10. Commit `8e2c9954` (tests `afd3eba0`, `a3f5319e`). Three si
 - `scripts/x58b.sh` (the third session: criterion's `search_suite`, four more runs a side as built and four
   aligned; `x58b.out`, whose table lines end with a space that `search-table-all.txt` no longer has). Changed after
   the run, in the review of #172: its header said "up to 20 %", which is `and`'s (`or` reaches 29 %), and its table
-  printed that trailing space; nothing else.
+  printed that trailing space. Corrected again from that review's last round, after #172 was merged (the run was
+  not made again; the script's header says what changed): the table needs every one of the 26 baselines of each
+  of the nine rows and stops without writing when one is missing, where it printed a median of fewer runs.
 - `scripts/build-final58c.sh`, `x58c.sh` (the fourth session, after the review: the driver's warm pass over every
   row and criterion's `segment_record_reads`; `x58c.out`).
 - `scripts/x58d.sh` (the fifth session: the adapter's profile on old, the head and vB all built for the adapter's
@@ -266,11 +269,15 @@ The finding's §9.10. Commit `8e2c9954` (tests `afd3eba0`, `a3f5319e`). Three si
   two binaries built alone here and that wrote the two tables, as they were typed. `x58d.sh`'s round arguments
   were corrected after the runs (review of #172): one argument now runs that round, and no round run or a failed
   round, `perf report`'s included, ends with a non-zero status; the two runs made, with no argument and with `4 9`,
-  ran the rounds they would run now.
+  ran the rounds they would run now. Corrected again from that review's last round: a `perf stat` file without a
+  count for one of its three events stops the script (the 45 files of the two runs pass that check).
 - `phase2/mut/`: `mutants58-run7.txt` and `results-run7.txt` (nine mutants of the hit and the miss at `8e2c9954`:
   seven killed, `m5` and `m8` survived), `mutants58-run8.txt` and `results-run8.txt` (`m5`, `m8` and two more at
   `afd3eba0`: all killed), `mutants58-run9.txt` and `results-run9.txt` (five more at `a3f5319e`: all killed).
-  `scripts/mut58.sh` is the script as run 9 ran it (but for a space at the end of one line, removed since): it
+  `scripts/mut58.sh` is the script run 9 ran, corrected afterwards from the last review round of #172 (its header
+  says what changed; no mutant was run again, and the recorded logs of runs 7 to 9, replayed through a stub of
+  cargo, give the three result files again byte for byte): it reads each of its two cargo runs from that run's
+  own log and exit status, where it read one log of both. It
   takes the list as its second argument and checks that `cache.rs` is HEAD's; runs 7 and 8 read the list as
   `mutants58.txt` in the scratch directory and checked the whole tree. A result line names at most four of the
   tests that failed. Run 7 ran on the tree of `8e2c9954`
