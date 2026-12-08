@@ -820,7 +820,7 @@ profile points to as the next step is to stop leaving the lookup's inlining to t
 path of `BlockCache::get_item` marked to be inlined always, its miss path a cold function of its own, then the
 same three-sided measurement. Not done here.
 
-### 9.10 The lookup's hit inlined always, its miss a cold function (ROADMAP 15.2.56, 2026-12-07, after #171)
+### 9.10 The lookup's hit inlined always, its miss a cold function (ROADMAP 15.2.56, measured 2026-12-07, after #171)
 
 **The change** (`8e2c9954`, tests `afd3eba0`; the commits after it change comments and tests only). §9.9 ended on
 what the profile pointed to: stop leaving the lookup's inlining to the compiler. `BlockCache::get_item` is now two
@@ -999,33 +999,41 @@ aligned, old, head, head, old: 742.4, 765.7, 758.0, 752.2 (+2.0 %, both of the h
 `reopen-table.txt`). The open's hint calls, ROADMAP 15.2.55; this change does not touch the open.
 
 **Criterion's `search_suite`** (the leaf's [T]; `scripts/final58.sh`, then `scripts/x58b.sh`; `search-table.txt`,
-`search-table-all.txt`). The first session's two runs a side did not separate the sides: one binary's two medians
-of a row differ by 21 % on `and` (the head as built, 136.3 and 164.6 µs) and by up to 29 % on `or`. Four more runs
-a side were taken as built and four with every function aligned, old, head, head, old, twice: six runs a side in
-each build.
+`search-table-all.txt`, `search-table-means.txt`). The first session's two runs a side did not separate the sides:
+one binary's two medians of a row differ by 21 % on `and` (the head as built, 136.3 and 164.6 µs) and by up to 29 %
+on `or`. Four more runs a side were taken as built and four with every function aligned, old, head, head, old,
+twice: six runs a side in each build. One method for every difference here: a side's figure is the mean of its
+runs, a run being criterion's median estimate, and a difference is the head's mean over old's
+(`scripts/searchmean58.sh` reads the same runs again, to three decimals; `search-table-all.txt` has each side's
+median of them).
 
-| median of the six runs' medians, µs (their range) | old, as built | head, as built | old, aligned | head, aligned |
+| mean of the six runs' medians, µs (their range) | old, as built | head, as built | old, aligned | head, aligned |
 |---|--:|--:|--:|--:|
-| `term` | 44.3 (43.8–46.2) | 45.2 (43.5–46.1) | 44.8 (43.8–46.3) | 45.2 (44.6–46.2) |
-| `and` | 143.5 (135.0–163.5) | 134.8 (133.9–164.6) | 137.3 (134.6–176.9) | **156.0 (143.0–185.6)** |
-| `or` | 319.3 (284.2–351.4) | 306.6 (277.9–335.8) | 374.2 (291.7–389.9) | 366.3 (294.9–381.0) |
-| `phrase` | 188.4 (185.5–192.7) | 187.5 (184.5–196.8) | 193.6 (192.0–210.4) | 188.2 (187.1–201.9) |
-| `filtered` | 157.2 (146.3–170.0) | 147.9 (145.0–158.3) | 151.1 (143.6–156.2) | 149.0 (144.3–183.0) |
-| `sorted` | 144.6 (140.9–156.8) | 140.6 (135.7–151.4) | 142.1 (136.2–153.8) | **152.0 (149.6–187.2)** |
-| `facets` | 168.5 (163.1–206.2) | 164.3 (161.8–175.2) | 165.8 (164.5–186.2) | 171.4 (167.5–206.5) |
-| `explain` | 128.5 (127.1–135.0) | 128.1 (124.6–131.4) | 129.9 (127.5–131.5) | 127.2 (126.2–130.8) |
-| `explain_filtered` | 173.6 (168.4–182.4) | 172.8 (170.7–178.3) | 176.3 (173.6–196.6) | 173.6 (163.7–180.8) |
+| `term` | 44.7 (43.8–46.2) | 44.9 (43.5–46.1) | 44.9 (43.8–46.3) | 45.2 (44.6–46.2) |
+| `and` | 147.2 (135.0–163.5) | 139.7 (133.9–164.6) | 143.9 (134.6–176.9) | **160.3 (143.0–185.6)** |
+| `or` | 319.7 (284.2–351.4) | 305.2 (277.9–335.8) | 354.3 (291.7–389.9) | 352.9 (294.9–381.0) |
+| `phrase` | 188.6 (185.5–192.7) | 189.7 (184.5–196.8) | 197.0 (192.0–210.4) | 190.7 (187.1–201.9) |
+| `filtered` | 157.5 (146.3–170.0) | 150.1 (145.0–158.3) | 150.8 (143.6–156.2) | 154.9 (144.3–183.0) |
+| `sorted` | 146.1 (140.9–156.8) | 141.2 (135.7–151.4) | 143.0 (136.2–153.8) | **158.2 (149.6–187.2)** |
+| `facets` | 174.0 (163.1–206.2) | 166.4 (161.8–175.2) | 170.5 (164.5–186.2) | 177.4 (167.5–206.5) |
+| `explain` | 130.2 (127.1–135.0) | 128.2 (124.6–131.4) | 129.8 (127.5–131.5) | 127.7 (126.2–130.8) |
+| `explain_filtered` | 174.2 (168.4–182.4) | 173.5 (170.7–178.3) | 180.0 (173.6–196.6) | 173.4 (163.7–180.8) |
 
-- **As built, no row is resolved slower at the head**: the two sides' runs overlap on all nine rows. Eight medians
-  read at or under old's (`sorted` −2.8 %, `filtered` −5.9 %, `explain_filtered` −0.4 %) and `term` 2.1 % over it;
-  neither the minus of `filtered` nor the plus of `term` is outside its row's spread. Main's two as-built runs read
+- **As built, no row is resolved slower at the head**: the two sides' runs overlap on all nine rows. Seven means
+  read under old's (`sorted` −3.4 %, `filtered` −4.7 %, `explain_filtered` −0.4 %) and two over it (`term` and
+  `phrase`, +0.6 % each); each of the nine differences is smaller than either side's range. Main's two as-built runs read
   `phrase` at 199.4 and 204.0, above all twelve runs of old and of the head, and `sorted` at 151.1 and 150.0, above
   ten of the twelve.
-- **With every function aligned, two rows are slower at the head**: `and` +14 % and `sorted` +7 % at the median,
-  and the head's lowest run of each (143.0, 149.6) is above five of old's six. `facets` reads +3 %, and in the last
-  four runs a side each of the head's is above each of old's. The other six are level or lower. (The head's fifth
-  aligned run is the upper end of four rows' ranges.) Criterion's aligned bench agrees with the aligned adapter
-  below.
+- **With every function aligned, two rows are slower at the head**: `and` +11.4 % and `sorted` +10.6 % at the mean
+  of the six runs a side (143.9 → 160.3 and 143.0 → 158.2 µs), and the head's lowest run of each (143.0, 149.6) is
+  above five of old's six. Over the first session's two runs a side alone, which are the four that `final58.out`
+  and `search-table.txt` hold, the same method reads `and` +15.4 % and `sorted` +3.3 %. `facets` reads +4.0 %, and
+  in the last four runs a side each of the head's is above each of old's; `filtered` reads +2.7 %, which is the
+  head's fifth run (183.0; its other five are between 144.3 and 156.0, old's six between 143.6 and 156.2); `term`
+  reads +0.8 %. The other four are lower. A mean carries a high run whole, on either side: the head's fifth aligned
+  run is the upper end of four rows' ranges (`and` 185.6, `sorted` 187.2, `facets` 206.5, `filtered` 183.0), and
+  old's sixth is that of `and` (176.9, its other five between 134.6 and 142.2). Criterion's aligned bench agrees
+  with the aligned adapter below.
 
 **Record reads through a cache of capacity 0** (criterion's `segment_record_reads`, old, head, head, old, old,
 head, as built; `scripts/build-final58c.sh`, `x58c.sh`, `segment-table.txt`; the fourth session). With a capacity
@@ -1134,7 +1142,7 @@ top of the head; `scripts/build-vB58.sh`, `x58a.sh`, `x58d.sh`; neither was run 
 | the driver's `sorted`-alone rounds (20 rounds per mode) within 0.5 % of `196c6b1`, as built | −2.9 % and −2.5 % | met, the head faster |
 | the same, every function aligned | +0.54 % and +0.47 % (the first set); −0.12 % and −0.20 % (a second set, taken after the first was seen); 0.00 % and +0.16 % (the 40 rounds) | **open**: one mode of the first set is over the line; met by the second set and by the two together |
 | the harness's warm `sorted` p50 against the base's (0.169 to 0.172 ms), two eligible runs each side | 0.167 and 0.169 against 0.170 and 0.171 | met |
-| criterion's `search_suite` rows under A/B, `filtered` and `explain_filtered` among them | as built, six runs a side: no row resolved slower; aligned: `and` +14 %, `sorted` +7 % | **open**: met as built, not aligned (the [T] names no build) |
+| criterion's `search_suite` rows under A/B, `filtered` and `explain_filtered` among them | as built, six runs a side: no row resolved slower; aligned, at the mean of six runs a side: `and` +11.4 %, `sorted` +10.6 % (and `facets` +4.0 %, `filtered` +2.7 %, `term` +0.8 %; the other four lower) | **open**: met as built, not aligned (the [T] names no build) |
 | no other warm row slower | the harness's other warm medians level on the three sides, and the driver's (`t59r`: three of twenty 0.4 to 1.1 % higher); warm `facet` and `phrase` p99 higher in both of the harness's head runs, and in the driver read-only but not read-write | met at the median; two p99 not settled |
 
 **Verdict.** Under eligible A/B the harness's warm `sorted` row is level with the code before #169: 0.167 and 0.169
@@ -1150,10 +1158,11 @@ stay open, and the change stays the plain split, without vB's `State::touch` inl
   adapter built with the workspace, alone, and alone with every function aligned; the driver and criterion's
   `search` bench, each as built and aligned. Five are level with old or faster. Two are slower: the aligned
   adapter, 14 % more cycles on the same instructions (worse than main's aligned adapter, +9 %), and the aligned
-  bench, `sorted` +7 % and `and` +14 %. So what #169 changed for `top_sorted` and `Postings::advance` is not only
-  whether `get_item` is inlined: the split puts the builds that are measured as they ship on the fast side, and a
-  later change to the engine can move them again. What the leaf names first is still to do: cycles by line of
-  those two loops, at old and at the head, in the aligned adapter, where the head is slow.
+  bench, `sorted` +10.6 % and `and` +11.4 % at the mean of six runs a side. So what #169 changed for `top_sorted`
+  and `Postings::advance` is not only whether `get_item` is inlined: the split puts the builds that are measured
+  as they ship on the fast side, and a later change to the engine can move them again. What the leaf names first
+  is still to do: cycles by line of those two loops, at old and at the head, in the aligned adapter, where the
+  head is slow.
 - **The aligned driver's first 20-round set is over the line in one mode** (+0.54 %); the second set, taken
   because of it, and the forty rounds together are inside.
 - **Two warm p99 are not settled**: `facet` and `phrase` read higher in both of the harness's head runs and move

@@ -16,7 +16,7 @@ sed 's/\\|/\x01/g' ${2:-$S/mutants58.txt} | while IFS='|' read id what old new; 
   awk -v old="$old" -v new="$new" '$0 == old { print new; next } { print }' $O/cache.rs.orig > $F
   cmp -s $O/cache.rs.orig $F && { echo "$id	NOT APPLIED (no change)	$what" | tee -a $O/results.txt; continue; }
   diff $O/cache.rs.orig $F > $O/$id.diff
-  run > $O/$id.log; 
+  run > $O/$id.log;
   if grep -qE 'error(\[E[0-9]+\])?:' $O/$id.log && ! grep -q 'test result' $O/$id.log; then v="DID NOT COMPILE"
   elif grep -qE 'FAILED|panicked' $O/$id.log; then v="killed by $(grep -E '^test .* FAILED|^---- .* stdout' $O/$id.log | sed -E 's/^---- (.*) stdout ----/\1/; s/^test (.*) \.\.\. FAILED/\1/' | sort -u | head -4 | tr '\n' ' ')"
   else v="SURVIVED"; fi

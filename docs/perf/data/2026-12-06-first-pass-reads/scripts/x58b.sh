@@ -1,6 +1,6 @@
 #!/bin/sh
 # 15.2.56, after final58.sh: criterion's search_suite again, because two runs per side do not separate the sides
-# (one binary's two medians of a row differ by up to 20 %): four more runs per side as built and four more aligned,
+# (one binary's two medians of a row differ by up to 29 %): four more runs per side as built and four more aligned,
 # old, head, head, old, twice, in final58.sh's criterion home (baselines s7 to s14 and sa5 to sa12). The table
 # gives every run of the session's sixteen and of final58.sh's ten, per row, and each side's median.
 # Usage: systemd-inhibit --what=idle:sleep x58b.sh
@@ -27,7 +27,7 @@ table() { # prefix (s or sa)
     d=$(dirname $(dirname $f)); row=${d#$CRITERION_HOME/}
     for side in old main head; do
       v=$(k=1; while [ $k -le 14 ]; do e=$d/$1$k-$side/estimates.json; [ -e $e ] && jq -r ".median.point_estimate / 1000" $e; k=$((k+1)); done)
-      [ -n "$v" ] && printf '%s\t%s\t%s\t%s\t%s\n' "$row" $side "$(echo "$v" | wc -l)" "$(echo "$v" | med)" "$(echo "$v" | awk '{printf "%.1f ", $1}')"
+      [ -n "$v" ] && printf '%s\t%s\t%s\t%s\t%s\n' "$row" $side "$(echo "$v" | wc -l)" "$(echo "$v" | med)" "$(echo "$v" | awk '{printf "%.1f ", $1}' | sed 's/ $//')"
     done
   done
 }

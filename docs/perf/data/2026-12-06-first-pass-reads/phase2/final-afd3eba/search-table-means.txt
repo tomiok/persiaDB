@@ -1,0 +1,132 @@
+row, side, runs, mean of the runs' medians (us), the runs' medians in the order taken (us); then the head's mean over old's
+(a mean is of the estimates as criterion wrote them, so one recomputed from the three decimals printed can differ by 0.001)
+as built, all runs (s1 to s14)
+search_suite/and	old	6	147.187	139.428 147.545 162.457 163.481 135.022 135.188
+search_suite/and	main	2	142.698	141.452 143.945
+search_suite/and	head	6	139.729	136.305 164.641 133.958 133.853 134.766 134.855
+search_suite/and	head/old		-5.07 %
+search_suite/explain	old	6	130.237	134.664 128.725 127.599 135.008 128.346 127.080
+search_suite/explain	main	2	130.139	131.586 128.692
+search_suite/explain	head	6	128.188	129.534 131.363 127.537 128.504 124.563 127.628
+search_suite/explain	head/old		-1.57 %
+search_suite/explain_filtered	old	6	174.154	178.058 175.366 171.768 168.395 182.388 168.947
+search_suite/explain_filtered	main	2	167.240	164.963 169.518
+search_suite/explain_filtered	head	6	173.541	171.344 178.292 172.606 173.067 170.655 175.284
+search_suite/explain_filtered	head/old		-0.35 %
+search_suite/facets	old	6	174.001	170.261 173.332 163.078 206.157 164.422 166.757
+search_suite/facets	main	2	175.814	179.520 172.108
+search_suite/facets	head	6	166.354	168.603 175.244 164.492 163.974 164.052 161.760
+search_suite/facets	head/old		-4.39 %
+search_suite/filtered	old	6	157.516	153.195 152.503 161.909 170.048 161.181 146.262
+search_suite/filtered	main	2	150.376	151.324 149.429
+search_suite/filtered	head	6	150.079	155.645 158.337 145.047 146.092 145.614 149.740
+search_suite/filtered	head/old		-4.72 %
+search_suite/or	old	6	319.712	302.255 322.130 351.426 341.872 284.215 316.371
+search_suite/or	main	2	329.206	290.287 368.126
+search_suite/or	head	6	305.170	301.019 321.859 277.867 282.326 312.123 335.826
+search_suite/or	head/old		-4.55 %
+search_suite/phrase	old	6	188.622	190.067 192.725 185.518 186.667 187.944 188.814
+search_suite/phrase	main	2	201.730	199.444 204.017
+search_suite/phrase	head	6	189.688	195.615 196.778 186.344 184.465 186.392 188.537
+search_suite/phrase	head/old		+0.57 %
+search_suite/sorted	old	6	146.123	143.266 146.871 140.850 156.759 142.977 146.016
+search_suite/sorted	main	2	150.582	151.145 150.020
+search_suite/sorted	head	6	141.226	142.836 151.416 138.965 135.652 142.140 136.344
+search_suite/sorted	head/old		-3.35 %
+search_suite/term	old	6	44.664	45.708 46.246 43.775 43.961 44.540 43.754
+search_suite/term	main	2	46.539	46.159 46.918
+search_suite/term	head	6	44.915	46.148 45.593 43.928 43.492 45.321 45.011
+search_suite/term	head/old		+0.56 %
+aligned, all runs (sa1 to sa12)
+search_suite/and	old	6	143.888	135.536 134.814 139.158 142.230 134.643 176.947
+search_suite/and	head	6	160.257	149.894 162.085 143.025 171.839 185.632 149.065
+search_suite/and	head/old		+11.38 %
+search_suite/explain	old	6	129.819	131.476 130.022 127.516 131.278 129.699 128.923
+search_suite/explain	head	6	127.716	128.470 130.832 127.379 126.938 126.436 126.239
+search_suite/explain	head/old		-1.62 %
+search_suite/explain_filtered	old	6	179.961	175.385 175.040 173.640 181.864 196.562 177.272
+search_suite/explain_filtered	head	6	173.384	180.757 180.681 163.744 169.342 167.988 177.791
+search_suite/explain_filtered	head/old		-3.65 %
+search_suite/facets	old	6	170.522	186.234 176.039 164.508 164.796 166.811 164.746
+search_suite/facets	head	6	177.375	179.056 173.528 167.534 168.418 206.513 169.202
+search_suite/facets	head/old		+4.02 %
+search_suite/filtered	old	6	150.801	150.773 151.506 143.613 154.155 156.207 148.553
+search_suite/filtered	head	6	154.882	149.977 156.028 144.283 147.871 183.029 148.104
+search_suite/filtered	head/old		+2.71 %
+search_suite/or	old	6	354.310	319.881 376.009 374.483 389.857 291.654 373.978
+search_suite/or	head	6	352.928	381.033 294.936 367.115 328.769 380.231 365.483
+search_suite/or	head/old		-0.39 %
+search_suite/phrase	old	6	197.029	199.994 210.433 193.795 193.448 192.005 192.500
+search_suite/phrase	head	6	190.699	190.799 201.899 187.110 188.185 188.313 187.887
+search_suite/phrase	head/old		-3.21 %
+search_suite/sorted	old	6	143.044	146.887 153.788 136.191 142.158 142.013 137.230
+search_suite/sorted	head	6	158.248	152.603 157.989 150.645 149.553 187.222 151.474
+search_suite/sorted	head/old		+10.63 %
+search_suite/term	old	6	44.890	46.294 45.608 44.520 44.138 45.020 43.758
+search_suite/term	head	6	45.249	44.626 46.193 44.715 45.337 45.142 45.481
+search_suite/term	head/old		+0.80 %
+as built, the first session's runs alone (s1 to s6)
+search_suite/and	old	2	143.487	139.428 147.545
+search_suite/and	main	2	142.698	141.452 143.945
+search_suite/and	head	2	150.473	136.305 164.641
+search_suite/and	head/old		+4.87 %
+search_suite/explain	old	2	131.695	134.664 128.725
+search_suite/explain	main	2	130.139	131.586 128.692
+search_suite/explain	head	2	130.448	129.534 131.363
+search_suite/explain	head/old		-0.95 %
+search_suite/explain_filtered	old	2	176.712	178.058 175.366
+search_suite/explain_filtered	main	2	167.240	164.963 169.518
+search_suite/explain_filtered	head	2	174.818	171.344 178.292
+search_suite/explain_filtered	head/old		-1.07 %
+search_suite/facets	old	2	171.796	170.261 173.332
+search_suite/facets	main	2	175.814	179.520 172.108
+search_suite/facets	head	2	171.924	168.603 175.244
+search_suite/facets	head/old		+0.07 %
+search_suite/filtered	old	2	152.849	153.195 152.503
+search_suite/filtered	main	2	150.376	151.324 149.429
+search_suite/filtered	head	2	156.991	155.645 158.337
+search_suite/filtered	head/old		+2.71 %
+search_suite/or	old	2	312.192	302.255 322.130
+search_suite/or	main	2	329.206	290.287 368.126
+search_suite/or	head	2	311.439	301.019 321.859
+search_suite/or	head/old		-0.24 %
+search_suite/phrase	old	2	191.396	190.067 192.725
+search_suite/phrase	main	2	201.730	199.444 204.017
+search_suite/phrase	head	2	196.196	195.615 196.778
+search_suite/phrase	head/old		+2.51 %
+search_suite/sorted	old	2	145.069	143.266 146.871
+search_suite/sorted	main	2	150.582	151.145 150.020
+search_suite/sorted	head	2	147.126	142.836 151.416
+search_suite/sorted	head/old		+1.42 %
+search_suite/term	old	2	45.977	45.708 46.246
+search_suite/term	main	2	46.539	46.159 46.918
+search_suite/term	head	2	45.871	46.148 45.593
+search_suite/term	head/old		-0.23 %
+aligned, the first session's runs alone (sa1 to sa4)
+search_suite/and	old	2	135.175	135.536 134.814
+search_suite/and	head	2	155.990	149.894 162.085
+search_suite/and	head/old		+15.40 %
+search_suite/explain	old	2	130.749	131.476 130.022
+search_suite/explain	head	2	129.651	128.470 130.832
+search_suite/explain	head/old		-0.84 %
+search_suite/explain_filtered	old	2	175.213	175.385 175.040
+search_suite/explain_filtered	head	2	180.719	180.757 180.681
+search_suite/explain_filtered	head/old		+3.14 %
+search_suite/facets	old	2	181.137	186.234 176.039
+search_suite/facets	head	2	176.292	179.056 173.528
+search_suite/facets	head/old		-2.67 %
+search_suite/filtered	old	2	151.139	150.773 151.506
+search_suite/filtered	head	2	153.002	149.977 156.028
+search_suite/filtered	head/old		+1.23 %
+search_suite/or	old	2	347.945	319.881 376.009
+search_suite/or	head	2	337.984	381.033 294.936
+search_suite/or	head/old		-2.86 %
+search_suite/phrase	old	2	205.214	199.994 210.433
+search_suite/phrase	head	2	196.349	190.799 201.899
+search_suite/phrase	head/old		-4.32 %
+search_suite/sorted	old	2	150.337	146.887 153.788
+search_suite/sorted	head	2	155.296	152.603 157.989
+search_suite/sorted	head/old		+3.30 %
+search_suite/term	old	2	45.951	46.294 45.608
+search_suite/term	head	2	45.410	44.626 46.193
+search_suite/term	head/old		-1.18 %

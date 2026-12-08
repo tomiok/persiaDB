@@ -220,7 +220,10 @@ The finding's §9.10. Commit `8e2c9954` (tests `afd3eba0`, `a3f5319e`). Three si
   - `reopen-table.txt` (criterion's `read_only/reopen_13_segments` medians: as built old, main, head twice; aligned
     old, head, head, old), `search-table.txt` (`search_suite`, the first session's runs: as built old, main, head
     twice; aligned old, head, head, old), `search-table-all.txt` (those and `x58b.sh`'s: by row and side, the
-    number of runs, the median of their medians, each run's median in the order taken).
+    number of runs, the median of their medians, each run's median in the order taken), `search-table-means.txt`
+    (the same runs read again by `scripts/searchmean58.sh`, no new run: by row and side, the mean of the runs'
+    medians and each run's median to three decimals, the head's mean over old's in per cent; over all the runs,
+    then over the first session's alone. The finding's differences are these means).
   - `sorted-table.tsv` (`t59s` to `t59v`), `sorted-table-x58a.tsv` (`t59w` to `t60a`): label, the two binaries,
     mode, rounds, each side's median p50 in ms, the median of the rounds' differences, rounds with the second
     binary slower.
@@ -250,7 +253,9 @@ The finding's §9.10. Commit `8e2c9954` (tests `afd3eba0`, `a3f5319e`). Three si
   `prof58.sh` profiled), `scripts/x58a.sh` (the second session; `x58a.out`), `scripts/collect58x.sh`. vC's adapter
   was built once, as built, before the first session (its SHA-256 is in `prof58.sh`).
 - `scripts/x58b.sh` (the third session: criterion's `search_suite`, four more runs a side as built and four
-  aligned; `x58b.out`; its header's "up to 20 %" is `and`'s, `or` reaches 29 %).
+  aligned; `x58b.out`, whose table lines end with a space that `search-table-all.txt` no longer has). Changed after
+  the run, in the review of #172: its header said "up to 20 %", which is `and`'s (`or` reaches 29 %), and its table
+  printed that trailing space; nothing else.
 - `scripts/build-final58c.sh`, `x58c.sh` (the fourth session, after the review: the driver's warm pass over every
   row and criterion's `segment_record_reads`; `x58c.out`).
 - `scripts/x58d.sh` (the fifth session: the adapter's profile on old, the head and vB all built for the adapter's
@@ -258,12 +263,16 @@ The finding's §9.10. Commit `8e2c9954` (tests `afd3eba0`, `a3f5319e`). Three si
   `SHA256SUMS-p`; `prof/perfstat-x58d.tsv` as `perfstat.tsv`, tags `wold`, `whead` for the workspace builds and
   `pold`, `phead`, `pvB` for the others; `prof/lookup-symbols-in-records-x58d.tsv`). The head built alone is at
   `a3f5319e`, whose code is `afd3eba`'s but for a comment. `scripts/build-p58.txt`: the commands that built the
-  two binaries built alone here and that wrote the two tables, as they were typed.
+  two binaries built alone here and that wrote the two tables, as they were typed. `x58d.sh`'s round arguments
+  were corrected after the runs (review of #172): one argument now runs that round, and no round run or a failed
+  round, `perf report`'s included, ends with a non-zero status; the two runs made, with no argument and with `4 9`,
+  ran the rounds they would run now.
 - `phase2/mut/`: `mutants58-run7.txt` and `results-run7.txt` (nine mutants of the hit and the miss at `8e2c9954`:
   seven killed, `m5` and `m8` survived), `mutants58-run8.txt` and `results-run8.txt` (`m5`, `m8` and two more at
   `afd3eba0`: all killed), `mutants58-run9.txt` and `results-run9.txt` (five more at `a3f5319e`: all killed).
-  `scripts/mut58.sh` is the script as run 9 ran it: it takes the list as its second argument and checks that
-  `cache.rs` is HEAD's; runs 7 and 8 read the list as `mutants58.txt` in the scratch directory and checked the
-  whole tree. A result line names at most four of the tests that failed. Run 7 ran on the tree of `8e2c9954`
+  `scripts/mut58.sh` is the script as run 9 ran it (but for a space at the end of one line, removed since): it
+  takes the list as its second argument and checks that `cache.rs` is HEAD's; runs 7 and 8 read the list as
+  `mutants58.txt` in the scratch directory and checked the whole tree. A result line names at most four of the
+  tests that failed. Run 7 ran on the tree of `8e2c9954`
   but for comments reworded before that commit was amended. `m15`'s label in run 9's list is narrower than the
   mutant, which takes the lock once more on every miss of a keeping cache.

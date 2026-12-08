@@ -226,17 +226,18 @@ implementation measured (the finding's §9, code `10aa49f0`, the same index and 
   and `Postings::advance` cost 21 and 45 % more at the head (17 and 14 % at main). What decides is the compiler's inlining of the lookup into its
   callers, not the count's place. A source read also counts only once it has its bytes (a failed read fetched
   no block).
-  **Amended 2026-12-07 (ROADMAP 15.2.56, after #171)**: `BlockCache::get_item` is two functions. Its hit (the test
-  of the capacity, the lock, `State::touch`, the count of a hit, the return) is inlined into every caller
-  (`#[inline(always)]`, `BlockCache::get` with it); its miss is `BlockCache::miss`, cold and never inlined. No
-  behaviour changes. Measured (the finding's §9.10: the code before #169, main and this change at `afd3eba`; the
-  comparison harness in one idle session, two eligible runs each, the rest in that evening's five sessions): warm
+  **Amended 2026-12-08 (ROADMAP 15.2.56, after #171; measured 2026-12-07)**: `BlockCache::get_item` is two
+  functions. Its hit (the test of the capacity, the lock, `State::touch`, the count of a hit, the return) is
+  inlined into every caller (`#[inline(always)]`, `BlockCache::get` with it); its miss is `BlockCache::miss`, cold
+  and never inlined. No behaviour changes. Measured (the finding's §9.10: the code before #169, main and this
+  change at `afd3eba`; the comparison harness in one idle session, two eligible runs each, the rest in the five
+  sessions of that day): warm
   `sorted` p50 0.170 and 0.171 ms before #169, 0.179 and 0.180 at main, 0.167 and 0.169 with the split; the
   driver's rounds −2.9 and −2.5 % as built; the adapter level with the code before #169 on the same instructions
   (main +4.4 % cycles). With every function aligned the builds disagree: the driver reads +0.54 and +0.47 % over
   20 rounds, −0.12 and −0.20 % over 20 more taken after those were seen, and 0.00 and +0.16 % over the 40; the
-  adapter takes 14 % more cycles than the old code's; and criterion reads `and` +14 % and `sorted` +7 % at the
-  median of six runs a side. So the sentence above, that the compiler's inlining of the lookup is what decides, is
+  adapter takes 14 % more cycles than the old code's; and criterion reads `and` +11.4 % and `sorted` +10.6 % at the
+  mean of six runs a side. So the sentence above, that the compiler's inlining of the lookup is what decides, is
   not all of it: with the hit inlined the row's cost still follows where the code falls. The hash map's `get` is
   also still compiled as a function of its own, under `State::touch`. ROADMAP 15.2.56 and 15.2.49 stay open on
   this, and `State::touch` is left to the compiler (decided on #172, 2026-12-08): the variant that inlines it too
