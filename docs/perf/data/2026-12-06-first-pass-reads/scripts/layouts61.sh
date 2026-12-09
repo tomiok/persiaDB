@@ -22,6 +22,10 @@
 # Usage: layouts61.sh table|summary <runs.tsv> [<runs.tsv>...]
 # Corrected after its runs, from the review of #173 (2026-12-08): a mode other than table or summary, and in summary
 # a side with no rows, stop non-zero; SIDE1 is new. The committed layouts-* outputs are unchanged (byte for byte).
+# Corrected again, from the second review of #173 (2026-12-09): a summary with no relinks s1 to s99 of the first
+# side, or fewer than two of a side in a range it summarises, and a binary with no rows of an event a figure
+# divides by, stop non-zero (it printed -nan, exit 0). The committed layouts-* outputs are unchanged (byte for
+# byte).
 set -u
 M=${1:?table or summary}; shift; [ $# -ge 1 ] || { echo "STOP: no runs file" >&2; exit 1; }
 case $M in table|summary) ;; *) echo "STOP: table or summary, not '$M'" >&2; exit 1;; esac
@@ -60,8 +64,16 @@ cat "$@" | awk -F'\t' -v M=$M -v O="$S1" -v H="$S2" '
     det = cxx * czz - cxz * cxz; b1 = (cxy * czz - czy * cxz) / det; b2 = (czy * cxx - cxy * cxz) / det
     printf "cycles against decoder uops and fetch stalls\t%d binaries\tR2 = %.3f\tcycles = %.0f + %.4f x decoder uops + %.4f x fetch stalls\n", nn, (b1 * cxy + b2 * czy) / (syy - nn * my * my), my - b1 * mx - b2 * mz, b1, b2
   }
+  function enough(first, last,    i, j, side, nn) { for (j = 1; j <= 2; j++) { side = (j == 1) ? O : H; nn = 0
+      for (i = first; i <= last; i++) if (("s" i "\t" side) in seen) nn++
+      if (nn < 2) { printf "STOP: %d relinks of %s in s%d to s%d, fewer than two\n", nn, side, first, last > "/dev/stderr"; exit 1 } } }
   END {
+    split("m/cycles m/instructions f/de_dis_uops_from_decoder.decoder_dispatched f/de_dis_uops_from_decoder.opcache_dispatched f/ic_fetch_stall.ic_stall_any", need, " ")
+    for (i = 1; i <= n; i++) for (j = 1; j <= 5; j++) if (!c[order[i], need[j]]) { k = order[i]; gsub(/\t/, " ", k); printf "STOP: %s has no rows of %s\n", k, need[j] > "/dev/stderr"; exit 1 }
     for (i = 1; i <= n; i++) { k = order[i]; cy[k] = fig(k, "m/cycles"); de[k] = fig(k, "f/de_dis_uops_from_decoder.decoder_dispatched"); oc[k] = fig(k, "f/de_dis_uops_from_decoder.opcache_dispatched"); sh[k] = de[k] / (de[k] + oc[k]) * 100; ic[k] = fig(k, "f/ic_fetch_stall.ic_stall_any")
       if (M == "table") printf "%s\t%d\t%.0f\t%.0f\t%.0f\t%.0f\t%.1f\t%.0f\n", k, c[k, "m/cycles"], cy[k], fig(k, "m/instructions"), de[k], oc[k], sh[k], ic[k] }
-    if (M == "summary") { last = 0; for (i = 1; i <= 99; i++) if (("s" i "\t" O) in seen) last = i; summary(1, last); if (last > 12) { summary(1, 12); summary(13, last) } }
+    if (M == "summary") { last = 0; for (i = 1; i <= 99; i++) if (("s" i "\t" O) in seen) last = i
+      if (!last) { printf "STOP: no relinks s1 to s99 of %s\n", O > "/dev/stderr"; exit 1 }
+      enough(1, last); if (last > 12) { enough(1, 12); enough(13, last) }
+      summary(1, last); if (last > 12) { summary(1, 12); summary(13, last) } }
   }'

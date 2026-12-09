@@ -370,6 +370,22 @@ deleted).
   `statsum61.sh` take `SIDE1`; `mut58.sh` checks `sed`'s status and a failed write of `results.txt`. Every committed
   table these scripts made was made again with them and is the same, byte for byte (the mutation script by its replay of
   runs 7 to 9).
+- After the second review of #173 (2026-12-09), more checks (each header says what, after "from the second review
+  of #173"): `statsum61.sh` stops when a (kind, group, event) key has rows on one side only, or a kind has no rows on
+  a side of an event its mode divides by; `layouts61.sh` stops on a summary with no relinks `s1` to `s99`, or fewer
+  than two of a side in a range it summarises, and on a binary with no rows of an event a figure divides by (both
+  printed `inf` or `-nan` and exited 0); `repeat61.sh` stops when the tag to leave out is not a relink of the side in
+  both tables; `dis61.pl` names the signal that killed a tool (it read "status 0"); `sess61a.sh` to `sess61g.sh`
+  remove the journal's temp files on every exit, by a trap; the checks that two files differ in `build61.sh`,
+  `build61h.sh`, `shuf61.sh`, `shuf61m.sh` and `shuf61u.sh` stop when a file is missing (`cmp` exits 2, which passed);
+  `shuf61u.sh` relinks the head in a target directory of its own (`target-head-p`, seeded once from the compare
+  workspace's), where step E (b) relinked in the compare workspace's own directory, put back and checked after;
+  `mut58.sh`'s comment on `wf` is finished. Every committed table these scripts make was made again with them and is
+  the same, byte for byte: the 22 counter tables (`stat-*`, `layouts-*`), the 54 files of `tables/` (`post61.sh`'s,
+  and `same-alone.tsv`, `same-main.tsv` by their command above) and the five `shuf/functions*.tsv`. The corrected
+  `shuf61u.sh`, run in a scratch copy with its outputs elsewhere, made the 48 head relinks again byte for byte
+  (`SHA256SUMS-shufu-head`) and the same `shuf/functions-unaligned-head.tsv`; `mut58.sh` replays runs 7 to 9 byte for
+  byte.
 - The tables of the counters (`scripts/statsum61.sh`, `scripts/layouts61.sh`, `scripts/repeat61.sh`,
   `scripts/sortedmean61.sh`, `scripts/sortedmed58.sh`; one method: a side's figure is the mean of its runs (over the
   relinks, the mean of the relinks' figures, each the mean of its runs: four for `s1` to `s12` in the first session, two

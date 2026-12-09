@@ -7,11 +7,13 @@
 # Usage: dis61.pl <binary> <regex of the mangled symbol, one match> > function.dis
 # Corrected after its runs, from the review of #173 (2026-12-08): nm and objdump run without a shell (list-form
 # open), each failure names the binary; the output is unchanged (byte for byte on the binaries of the tables).
+# Corrected again, from the second review of #173 (2026-12-09): a tool killed by a signal is reported with the
+# signal's number (it read "(status 0)"). The output is unchanged.
 use strict; use warnings;
 my ($bin, $re) = @ARGV; die "usage: dis61.pl <binary> <symbol regex>\n" unless defined $re;
 sub run { my @cmd = @_;   # a command's output lines, no shell; the binary is the last argument
   open my $h, '-|', @cmd or die "STOP: cannot run $cmd[0] on $cmd[-1]: $!\n"; my @l = <$h>;
-  close $h or die "STOP: $cmd[0] failed on $cmd[-1]" . ($! ? ": $!" : sprintf(' (status %d)', $? >> 8)) . "\n"; @l }
+  close $h or die "STOP: $cmd[0] failed on $cmd[-1]" . ($! ? ": $!" : ($? & 127 ? sprintf(' (signal %d)', $? & 127) : sprintf(' (status %d)', $? >> 8))) . "\n"; @l }
 my @m = grep { /$re/ } run('nm', '-S', '--defined-only', $bin);
 die "STOP: " . scalar(@m) . " symbols match $re in $bin\n" unless @m == 1;
 my ($st, $sz) = map { hex } (split ' ', $m[0])[0, 1]; my $en = $st + $sz;

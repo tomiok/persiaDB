@@ -7,6 +7,9 @@
 # Usage: repeat61.sh <first table> <second table> <side> [tag to leave out]
 # Corrected after its runs, from the review of #173 (2026-12-08): the row without the tag also needs three relinks,
 # else it stops non-zero. The committed layouts-old-repeat.txt is unchanged (byte for byte).
+# Corrected again, from the second review of #173 (2026-12-09): a tag to leave out that is not a relink of the side
+# in both tables stops it non-zero (it printed the full row again, labelled "without" the tag). The committed
+# layouts-old-repeat.txt is unchanged (byte for byte).
 set -u
 A=${1:?first table}; B=${2:?second table}; SIDE=${3:?side}; OUT=${4:-}
 for f in "$A" "$B"; do [ -s "$f" ] || { echo "STOP: no $f" >&2; exit 1; }; done
@@ -19,5 +22,6 @@ awk -F'\t' -v side=$SIDE -v out="$OUT" '
     printf "%s\t%d relinks%s\tmean %.0f\tmean %.0f\t%+.2f %%\ttheir own differences: mean %+.2f %%, sd %.2f %%\tr of the cycles %.3f\tr of the decoder share %.3f\n", side, m, skip == "" ? "" : " (without " skip ")", ma / m, mb / m, (mb / ma - 1) * 100, s / m, sqrt((ss - s * s / m) / (m - 1)), r(a, b, skip), r(sa, sb, skip) }
   END { if (n < 3) { print "STOP: fewer than three relinks of " side " in both tables" > "/dev/stderr"; exit 1 }
     for (i = 1; i <= n; i++) if (tag[i] != out) m++
+    if (out != "" && m == n) { print "STOP: " out " is not a relink of " side " in both tables" > "/dev/stderr"; exit 1 }
     if (out != "" && m < 3) { print "STOP: fewer than three relinks of " side " in both tables without " out > "/dev/stderr"; exit 1 }
     line(""); if (out != "") line(out) }' "$A" "$B"

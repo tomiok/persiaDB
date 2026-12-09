@@ -10,9 +10,13 @@
 # Corrected after its runs, from the review of #173 (2026-12-08): the suspend check stops when journalctl fails
 # (it read a failure as no suspend); the s0 aligned adapters are compared with §9.10's again after the run. The
 # committed outputs are unchanged.
+# Corrected again, from the second review of #173 (2026-12-09): the journal's temp files
+# are removed on every exit, by a trap (a failed search of the journal left them). The committed outputs are
+# unchanged.
 set -u
 T=/tmp/persia-wave8/t49; O=$T/final61; S=$T/scripts
 fail() { echo "STOP: $*"; exit 1; }
+trap 'rm -f $O/sess61d-journal.tmp $O/sess61d-journal.err' EXIT; trap 'exit 1' HUP INT TERM
 date '+%Y-%m-%d %H:%M:%S' > $O/sess61d.start
 (cd $T/final58/bin && grep -E ' (old|main)/adapter-persia(-aligned)?$' $T/final58/SHA256SUMS | sha256sum -c --quiet) || fail "§9.10's adapters changed"
 mkdir -p $O/bin/ws/old $O/bin/ws/main

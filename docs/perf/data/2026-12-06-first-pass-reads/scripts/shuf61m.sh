@@ -8,11 +8,14 @@
 # the unshuffled build (cargo finds its earlier output and links nothing) and compared. Taken after the review of
 # the first two sessions asked whether the relinks see the difference the leaf was opened for.
 # Usage: systemd-inhibit --what=idle:sleep shuf61m.sh <n>
+# Corrected again, from the second review of #173 (2026-12-09): a negative check ("cmp -s A B && fail": the two
+# must differ) passed when a file was missing (cmp exits 2); same() stops then. The committed outputs are unchanged.
 set -u
 T=/tmp/persia-wave8/t49; O=$T/final61; CG=/tmp/persia-wave8/cg; N=${1:?relinks}
 W=/home/tomasito/dev/persia-wt; AL="-C llvm-args=-align-all-functions=6"; t=$T/target-align-main
 TS='top_sortedINtNtB4_9interrupt13InterruptibleNtNtB6_4view11SegmentViewE'; ADV='8Postings7advance$'
 fail() { echo "STOP: $*"; exit 1; }
+same() { cmp -s "$1" "$2"; case $? in 0) return 0;; 1) return 1;; *) fail "cannot compare $1 with $2";; esac; }  # a missing file stops it
 case $N in [1-9]|[1-9][0-9]) ;; *) fail "relinks: 1 to 99, not '$N'";; esac
 [ "$(git -C $W/t57-main rev-parse --short=7 HEAD)" = 7c24d48 ] || fail "main worktree"
 git -C $W/t57-main diff --quiet HEAD -- crates benches Cargo.toml Cargo.lock || fail "main's code differs"
@@ -32,7 +35,7 @@ s=1; while [ $s -le $N ]; do
   [ "$(grep -c '^ *Compiling ' $O/shuf/link-main-$s.log)" -le 1 ] || fail "link main $s compiled more than the adapter"
   b=$O/bin/shuf-main/adapter-persia-main-s$s
   cp $t/release/adapter-persia $b && cmp -s $t/release/adapter-persia $b || fail "copy main $s"
-  cmp -s $b $O/bin/main/adapter-persia-aligned && fail "main seed $s: the shuffle changed nothing"
+  same $b $O/bin/main/adapter-persia-aligned && fail "main seed $s: the shuffle changed nothing"
   for f in ts adv; do [ $f = ts ] && re="$TS" || re="$ADV"
     $T/scripts/dis61.pl $b "$re" > $O/shuf/tmp-main.dis || fail "dis main $s $f"
     norm < $O/shuf/tmp-main.dis | cmp -s - $O/shuf/ref-main-$f.dis || fail "main seed $s: $f is not the unshuffled function"

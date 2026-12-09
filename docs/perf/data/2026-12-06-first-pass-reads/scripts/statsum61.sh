@@ -20,12 +20,26 @@
 # The first side is `old`, or the name in SIDE1. Either side with no rows in the file stops it, in every mode.
 # Corrected after its runs, from the review of #173 (2026-12-08): a side with no rows stopped nothing (-nan, or
 # "0 of 0 rounds", exit 0); SIDE1 is new. The committed stat-* outputs are unchanged (byte for byte).
+# Corrected again, from the second review of #173 (2026-12-09): a (kind, group, event) key with rows on one side
+# only, or a kind with no rows on a side of an event its mode divides by (kinds, layouts), stops it non-zero with
+# the key named (mawk printed inf or -nan and it exited 0). The committed stat-* outputs are unchanged (byte for
+# byte).
 set -u
 M=${1:?events, rounds, kinds or layouts}; F=${2:?runs.tsv}; [ -s "$F" ] || { echo "STOP: no $F" >&2; exit 1; }
 S1=${SIDE1:-old}; S2=${SIDE2:-head}; [ "$S1" != "$S2" ] || { echo "STOP: SIDE1 and SIDE2 are both $S1" >&2; exit 1; }
 for s in "$S1" "$S2"; do
   awk -F'\t' -v s="$s" '$4 == s { f = 1 } END { exit !f }' "$F" || { echo "STOP: no rows of side $s in $F" >&2; exit 1; }
 done
+awk -F'\t' -v S1="$S1" -v S2="$S2" '{ k = $3 "\t" $5 "\t" $6; n[k, $4]++; seen[k] = 1 }
+  END { for (k in seen) { if (!n[k, S1]) s = S1; else if (!n[k, S2]) s = S2; else continue
+    gsub(/\t/, " ", k); printf "STOP: %s has no rows of %s\n", k, s > "/dev/stderr"; exit 1 } }' "$F" || exit 1
+need() { # the events a mode divides by, "group/event" each, per kind and side
+  awk -F'\t' -v S1="$S1" -v S2="$S2" -v need="$1" '{ c[$3, $4, $5 "/" $6]++; if (!($3 in seen)) { seen[$3] = 1; order[++n] = $3 } }
+    END { m = split(need, e, " "); for (i = 1; i <= n; i++) for (j = 1; j <= m; j++) { if (!c[order[i], S1, e[j]]) { s = S1 } else if (!c[order[i], S2, e[j]]) { s = S2 } else continue
+      printf "STOP: %s has no %s rows of %s\n", order[i], s, e[j] > "/dev/stderr"; exit 1 } }' "$F" || exit 1
+}
+case $M in kinds) need "m/cycles m/instructions m/branch-misses f/de_dis_uops_from_decoder.decoder_dispatched f/de_dis_uops_from_decoder.opcache_dispatched";;
+  layouts) need "m/cycles m/instructions f/de_dis_uops_from_decoder.decoder_dispatched f/de_dis_uops_from_decoder.opcache_dispatched";; esac
 case $M in
 events) awk -F'\t' -v S1="$S1" -v H="$S2" '{ k = $3 "\t" $5 "\t" $6; if (!(k in seen)) { seen[k] = 1; order[++n] = k } s[k, $4] += $7; c[k, $4]++
       if (!((k, $4) in lo) || $7 < lo[k, $4]) lo[k, $4] = $7; if (!((k, $4) in hi) || $7 > hi[k, $4]) hi[k, $4] = $7 }

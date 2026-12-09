@@ -18,11 +18,14 @@
 # Corrected after its runs, from the review of #173 (2026-12-08): every copy is checked with cmp; SHA256SUMS is
 # written with its status checked (no tee), of the eight binaries by name (old/ and head/ now hold shuf61.sh's -alone),
 # then printed and its 8 lines checked. The committed outputs are unchanged (the same eight sums, in the same order).
+# Corrected again, from the second review of #173 (2026-12-09): a negative check ("cmp -s A B && fail": the two
+# must differ) passed when a file was missing (cmp exits 2); same() stops then. The committed outputs are unchanged.
 set -u
 T=/tmp/persia-wave8/t49; O=$T/final61; CG=/tmp/persia-wave8/cg; H=${1:?head sha7}
 R=/home/tomasito/dev/persia; W=/home/tomasito/dev/persia-wt
 AL="-C llvm-args=-align-all-functions=6"; FP="-C force-frame-pointers=yes"
 fail() { echo "STOP: $*"; exit 1; }
+same() { cmp -s "$1" "$2"; case $? in 0) return 0;; 1) return 1;; *) fail "cannot compare $1 with $2";; esac; }  # a missing file stops it
 mkdir -p $O/bin/old $O/bin/head; echo $H > $O/head.sha7
 [ "$(git -C $R rev-parse --short=7 HEAD)" = $H ] || fail "head is $(git -C $R rev-parse HEAD)"
 [ "$(git -C $R rev-parse HEAD)" = "$(git -C $R rev-parse origin/main)" ] || fail "head is not origin/main"
@@ -58,7 +61,7 @@ cp $T/target-align-head/release/examples/first_pass $O/bin/head/first_pass-align
 cp $T/target-afp-head/release/adapter-persia $O/bin/head/adapter-persia-afp && cmp -s $T/target-afp-head/release/adapter-persia $O/bin/head/adapter-persia-afp || fail "copy $O/bin/head/adapter-persia-afp"
 cp $T/target-afp-head/release/examples/first_pass $O/bin/head/first_pass-afp && cmp -s $T/target-afp-head/release/examples/first_pass $O/bin/head/first_pass-afp || fail "copy $O/bin/head/first_pass-afp"
 for b in adapter-persia-aligned adapter-persia-afp first_pass-aligned first_pass-afp; do
-  cmp -s $O/bin/old/$b $O/bin/head/$b && fail "old and head have the same $b"; done
+  same $O/bin/old/$b $O/bin/head/$b && fail "old and head have the same $b"; done
 (cd $O/bin && sha256sum old/adapter-persia-afp old/adapter-persia-aligned old/first_pass-afp old/first_pass-aligned \
   head/adapter-persia-afp head/adapter-persia-aligned head/first_pass-afp head/first_pass-aligned) > $O/SHA256SUMS || fail sums
 cat $O/SHA256SUMS; [ "$(wc -l < $O/SHA256SUMS)" = 8 ] || fail "SHA256SUMS: $(wc -l < $O/SHA256SUMS) lines, not 8"

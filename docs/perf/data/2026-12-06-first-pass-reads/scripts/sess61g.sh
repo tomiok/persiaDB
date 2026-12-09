@@ -8,9 +8,13 @@
 # Groups m and f; `main` then the head in odd rounds, the head then `main` in even ones. Run under one sleep
 # inhibitor together with sess61f.sh.
 # Usage: systemd-inhibit --what=idle:sleep sess61g.sh
+# Corrected after its runs, from the second review of #173 (2026-12-09): the journal's temp files
+# are removed on every exit, by a trap (a failed search of the journal left them). The committed outputs are
+# unchanged.
 set -u
 T=/tmp/persia-wave8/t49; O=$T/final61; S=$T/scripts
 fail() { echo "STOP: $*"; exit 1; }
+trap 'rm -f $O/sess61g-journal.txt $O/sess61g-journal.err' EXIT; trap 'exit 1' HUP INT TERM
 date '+%Y-%m-%d %H:%M:%S' > $O/sess61g.start
 printf 'ws main ws/main/adapter-persia\nws head ws/head/adapter-persia\ns0 main main/adapter-persia-aligned\ns0 head head/adapter-persia-aligned\nalone main main/adapter-persia-alone\nalone head head/adapter-persia-alone\n' > $O/shuf/list-s61t.txt
 { s=1; while [ $s -le 48 ]; do printf 's%d main shuf-main/adapter-persia-main-s%d\ns%d head shuf/adapter-persia-head-s%d\n' $s $s $s $s; s=$((s+1)); done; } > $O/shuf/list-s61s.txt

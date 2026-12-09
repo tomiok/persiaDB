@@ -6,9 +6,13 @@
 # head's built by build61h.sh). The counters of groups m and f, two rounds (statx61.sh s61u; old then head in the
 # first, head then old in the second). Run under one sleep inhibitor together with sess61g.sh.
 # Usage: systemd-inhibit --what=idle:sleep sess61f.sh
+# Corrected after its runs, from the second review of #173 (2026-12-09): the journal's temp files
+# are removed on every exit, by a trap (a failed search of the journal left them). The committed outputs are
+# unchanged.
 set -u
 T=/tmp/persia-wave8/t49; O=$T/final61; S=$T/scripts
 fail() { echo "STOP: $*"; exit 1; }
+trap 'rm -f $O/sess61f-journal.txt $O/sess61f-journal.err' EXIT; trap 'exit 1' HUP INT TERM
 date '+%Y-%m-%d %H:%M:%S' > $O/sess61f.start
 { printf 'alone old old/adapter-persia-alone\nalone head head/adapter-persia-alone\nws old ws/old/adapter-persia\nws head ws/head/adapter-persia\n'
   s=1; while [ $s -le 48 ]; do printf 's%d old shufu/adapter-persia-old-u%d\ns%d head shufu/adapter-persia-head-u%d\n' $s $s $s $s; s=$((s+1)); done; } > $O/shuf/list-s61u.txt

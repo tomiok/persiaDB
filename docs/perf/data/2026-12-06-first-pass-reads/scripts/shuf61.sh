@@ -27,11 +27,14 @@
 # Corrected after its runs, from the review of #173 (2026-12-08): each copy (relinks, as-built adapters) is checked
 # with cmp, the write of SHA256SUMS-shuf is checked and its count must be 2 x <n> + 2 (it was only printed). The
 # committed outputs (SHA256SUMS-shuf, functions.tsv) are unchanged.
+# Corrected again, from the second review of #173 (2026-12-09): a negative check ("cmp -s A B && fail": the two
+# must differ) passed when a file was missing (cmp exits 2); same() stops then. The committed outputs are unchanged.
 set -u
 T=/tmp/persia-wave8/t49; O=$T/final61; CG=/tmp/persia-wave8/cg; H=${1:?head sha7}; N=${2:?relinks}; FIRST=${3:-1}
 R=/home/tomasito/dev/persia; W=/home/tomasito/dev/persia-wt; AL="-C llvm-args=-align-all-functions=6"
 TS='top_sortedINtNtB4_9interrupt13InterruptibleNtNtB6_4view11SegmentViewE'; ADV='8Postings7advance$'
 fail() { echo "STOP: $*"; exit 1; }
+same() { cmp -s "$1" "$2"; case $? in 0) return 0;; 1) return 1;; *) fail "cannot compare $1 with $2";; esac; }  # a missing file stops it
 case $N in [1-9]|[1-9][0-9]) ;; *) fail "relinks: 1 to 99, not '$N'";; esac
 case $FIRST in [1-9]|[1-9][0-9]) ;; *) fail "first seed: 1 to 99, not '$FIRST'";; esac
 [ $FIRST -le $((N + 1)) ] || fail "first seed $FIRST is past $N"
@@ -52,7 +55,7 @@ for side in old head; do
   s=$FIRST; while [ $s -le $N ]; do
     link $side $s; b=$O/bin/shuf/adapter-persia-$side-s$s; src=$T/target-align-$( [ $side = old ] && echo base || echo head )/release/adapter-persia
     cp $src $b && cmp -s $src $b || fail "copy $side seed $s"
-    cmp -s $b $O/bin/$side/adapter-persia-aligned && fail "$side seed $s: the shuffle changed nothing"
+    same $b $O/bin/$side/adapter-persia-aligned && fail "$side seed $s: the shuffle changed nothing"
     for f in ts adv; do [ $f = ts ] && re="$TS" || re="$ADV"
       $T/scripts/dis61.pl $b "$re" > $O/shuf/tmp.dis || fail "dis $side $s $f"
       cut -f1,3 $O/shuf/tmp.dis | grep -v '_DYNAMIC\|anon\.' | cmp -s - $O/shuf/ref-$side-$f.nogot 2>/dev/null || {
@@ -74,7 +77,7 @@ cp $T/final58/bin/p/adapter-persia-old $O/bin/old/adapter-persia-alone && cmp -s
 [ $R/benches/compare/target/release/adapter-persia -nt $O/stamp-alone ] || fail "head as built: not built in this session"
 if [ -e $O/bin/head/adapter-persia-alone ]; then cmp -s $R/benches/compare/target/release/adapter-persia $O/bin/head/adapter-persia-alone || fail "head as built: not the adapter copied before"
 else cp $R/benches/compare/target/release/adapter-persia $O/bin/head/adapter-persia-alone && cmp -s $R/benches/compare/target/release/adapter-persia $O/bin/head/adapter-persia-alone || fail "copy head as built"; fi
-cmp -s $O/bin/old/adapter-persia-alone $O/bin/head/adapter-persia-alone && fail "same as-built adapter"
+same $O/bin/old/adapter-persia-alone $O/bin/head/adapter-persia-alone && fail "same as-built adapter"
 n=$(ls $O/bin/shuf | wc -l); [ "$n" = $((2 * N)) ] || fail "$n relinks, not $((2 * N))"
 [ "$(wc -l < $O/shuf/functions.tsv)" = $((4 * N)) ] || fail "functions.tsv: $(wc -l < $O/shuf/functions.tsv) lines"
 (cd $O/bin && sha256sum shuf/* old/adapter-persia-alone head/adapter-persia-alone) > $O/SHA256SUMS-shuf || fail sums

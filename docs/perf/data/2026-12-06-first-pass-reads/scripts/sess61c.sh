@@ -7,9 +7,13 @@
 # Usage: systemd-inhibit --what=idle:sleep sess61c.sh
 # Corrected after its runs, from the review of #173 (2026-12-08): the suspend check stops when journalctl fails
 # (it read a failure as no suspend). The committed outputs are unchanged.
+# Corrected again, from the second review of #173 (2026-12-09): the journal's temp files
+# are removed on every exit, by a trap (a failed search of the journal left them). The committed outputs are
+# unchanged.
 set -u
 T=/tmp/persia-wave8/t49; O=$T/final61; S=$T/scripts
 fail() { echo "STOP: $*"; exit 1; }
+trap 'rm -f $O/sess61c-journal.tmp $O/sess61c-journal.err' EXIT; trap 'exit 1' HUP INT TERM
 date '+%Y-%m-%d %H:%M:%S' > $O/sess61c.start
 $S/statx61.sh s61z 2 "m f" $O/shuf/list-s61z.txt main || fail statx61
 journalctl --since "$(cat $O/sess61c.start)" > $O/sess61c-journal.tmp 2> $O/sess61c-journal.err || { cat $O/sess61c-journal.err; rm -f $O/sess61c-journal.tmp $O/sess61c-journal.err; fail "journalctl could not be read"; }
