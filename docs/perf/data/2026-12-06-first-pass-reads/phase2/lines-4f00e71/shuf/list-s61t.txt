@@ -1,0 +1,6 @@
+ws main ws/main/adapter-persia
+ws head ws/head/adapter-persia
+s0 main main/adapter-persia-aligned
+s0 head head/adapter-persia-aligned
+alone main main/adapter-persia-alone
+alone head head/adapter-persia-alone

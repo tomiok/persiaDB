@@ -1,0 +1,4 @@
+s0 old old/adapter-persia-aligned
+s0 main main/adapter-persia-aligned
+ws old ws/old/adapter-persia
+ws main ws/main/adapter-persia

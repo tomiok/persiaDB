@@ -1,0 +1,271 @@
+
+Sorted summary for file old/adapter-persia-aligned
+----------------------------------------------
+
+   15.86 postings.rs:321
+   13.54 postings.rs:428
+   10.42 postings.rs:510
+    8.18 postings.rs:324
+    7.88 postings.rs:483
+    7.62 postings.rs:0
+    4.90 postings.rs:471
+    4.41 option.rs:2439
+    4.28 index.rs:184
+    3.04 uint_macros.rs:1092
+    2.33 postings.rs:491
+    2.22 postings.rs:486
+    2.15 postings.rs:155
+    1.72 postings.rs:499
+    1.36 mod.rs:434
+    0.56 postings.rs:508
+ Percent |	Source code & Disassembly of adapter-persia-aligned for cycles:u (2814 samples, percent: local period)
+----------------------------------------------------------------------------------------------------------------------
+         : 0      0x3d2480 <<persia_engine::segment::read::postings::Postings>::advance>:
+    6.33 :   3d2480:        pushq   %rbp // postings.rs:321
+    4.53 :   3d2481:        pushq   %r15
+    0.02 :   3d2483:        pushq   %r14
+    1.08 :   3d2485:        pushq   %r13
+    0.04 :   3d2487:        pushq   %r12
+    0.16 :   3d2489:        pushq   %rbx
+    1.11 :   3d248a:        subq    $0x88, %rsp
+    0.03 :   3d2491:        movq    %rsi, %r14
+    2.81 :   3d2494:        movq    %rdi, %rbx
+    0.00 :   3d2497:        movzbl  0x963(%rsi), %esi
+    0.15 :   3d249e:        testl   %esi, %esi
+    0.08 :   3d24a0:        je      0x3d24ca <<persia_engine::segment::read::postings::Postings>::advance+0x4a>
+    0.00 :   3d24a2:        cmpl    $0x1, %esi
+    0.08 :   3d24a5:        jne     0x3d26e8 <<persia_engine::segment::read::postings::Postings>::advance+0x268>
+    0.00 :   3d24ab:        movq    0x748(%r14), %rax
+    1.20 :   3d24b2:        cmpq    $0x80, %rax // index.rs:184
+    0.04 :   3d24b8:        jae     0x3d24ca <<persia_engine::segment::read::postings::Postings>::advance+0x4a>
+    0.04 :   3d24ba:        movl    0x540(%r14,%rax,4), %eax
+    6.18 :   3d24c2:        cmpl    %edx, %eax // postings.rs:483
+    1.70 :   3d24c4:        jae     0x3d2761 <<persia_engine::segment::read::postings::Postings>::advance+0x2e1>
+    0.00 :   3d24ca:        movzbl  0x530(%r14), %ecx
+    0.11 :   3d24d2:        movl    0x534(%r14), %eax
+    0.03 :   3d24d9:        xorl    %edi, %edi
+    0.00 :   3d24db:        testb   $0x1, %cl
+    0.05 :   3d24de:        movl    $0x0, %r15d
+    0.00 :   3d24e4:        cmovnel %eax, %r15d
+    0.08 :   3d24e8:        cmpb    $0x1, %sil
+    2.22 :   3d24ec:        cmovnel %edi, %r15d // postings.rs:486
+    1.36 :   3d24f0:        cmpq    $0x0, (%r14) // mod.rs:434
+    0.42 :   3d24f4:        je      0x3d259b <<persia_engine::segment::read::postings::Postings>::advance+0x11b>
+    0.00 :   3d24fa:        movl    0x95c(%r14), %eax
+    0.56 :   3d2501:        cmpl    %eax, %r15d // postings.rs:491
+    0.02 :   3d2504:        jae     0x3d257b <<persia_engine::segment::read::postings::Postings>::advance+0xfb>
+    0.00 :   3d2506:        movl    %r15d, %r15d
+    0.00 :   3d2509:        movq    %r15, %r13
+    0.00 :   3d250c:        shlq    $0x5, %r13
+    0.00 :   3d2510:        orq     $0x18, %r13
+    1.77 :   3d2514:        leaq    0x40(%rsp), %r12
+    1.30 :   3d2519:        nopl    (%rax) // postings.rs:0
+    0.12 :   3d2520:        cmpq    %r15, 0x2e0(%r14)
+    0.63 :   3d2527:        jbe     0x3d254d <<persia_engine::segment::read::postings::Postings>::advance+0xcd> // index.rs:184
+    0.00 :   3d2529:        movq    0x2d8(%r14), %rax
+    0.18 :   3d2530:        movl    (%rax,%r13), %ecx
+    6.32 :   3d2534:        movl    0x95c(%r14), %eax // postings.rs:0
+    0.00 :   3d253b:        cmpl    %edx, %ecx
+    0.00 :   3d253d:        jae     0x3d257b <<persia_engine::segment::read::postings::Postings>::advance+0xfb>
+    0.00 :   3d253f:        incq    %r15
+    0.25 :   3d2542:        addq    $0x20, %r13
+    0.04 :   3d2546:        cmpq    %rax, %r15
+    0.16 :   3d2549:        jb      0x3d2520 <<persia_engine::segment::read::postings::Postings>::advance+0xa0>
+    0.00 :   3d254b:        jmp     0x3d257b <<persia_engine::segment::read::postings::Postings>::advance+0xfb>
+    0.00 :   3d254d:        movl    %edx, %ebp
+    0.04 :   3d254f:        movq    %r12, %rdi
+    0.00 :   3d2552:        movq    %r14, %rsi
+    0.00 :   3d2555:        movq    %r15, %rdx
+    0.00 :   3d2558:        callq   0x3d1a80 <<persia_engine::segment::read::postings::Postings>::last_of_unread>
+    0.03 :   3d255d:        movzbl  0x40(%rsp), %eax
+    0.00 :   3d2562:        movl    0x44(%rsp), %ecx
+    0.00 :   3d2566:        cmpb    $-0x1, %al
+    0.00 :   3d2568:        jne     0x3d2860 <<persia_engine::segment::read::postings::Postings>::advance+0x3e0>
+    0.00 :   3d256e:        movl    %ebp, %edx
+    0.00 :   3d2570:        movl    0x95c(%r14), %eax
+    0.00 :   3d2577:        cmpl    %edx, %ecx
+    0.00 :   3d2579:        jb      0x3d253f <<persia_engine::segment::read::postings::Postings>::advance+0xbf>
+    0.04 :   3d257b:        cmpl    %eax, %r15d
+    0.15 :   3d257e:        jae     0x3d26e0 <<persia_engine::segment::read::postings::Postings>::advance+0x260>
+    0.00 :   3d2584:        movzbl  0x963(%r14), %esi
+    1.15 :   3d258c:        movzbl  0x530(%r14), %ecx // option.rs:2439
+    0.14 :   3d2594:        movl    0x534(%r14), %eax
+    0.14 :   3d259b:        cmpb    $0x1, %sil
+    0.09 :   3d259f:        sete    %sil
+    2.15 :   3d25a3:        cmpl    %r15d, %eax // postings.rs:155
+    0.09 :   3d25a6:        sete    %dil
+    0.15 :   3d25aa:        andb    %cl, %sil
+    0.23 :   3d25ad:        andb    %dil, %sil
+    0.94 :   3d25b0:        orb     %sil, %cl // postings.rs:499
+    0.78 :   3d25b3:        movl    %edx, %ebp
+    0.02 :   3d25b5:        testb   %sil, %sil
+    0.12 :   3d25b8:        je      0x3d25c8 <<persia_engine::segment::read::postings::Postings>::advance+0x148>
+    0.02 :   3d25ba:        movq    0x748(%r14), %r12
+    2.36 :   3d25c1:        testb   $0x1, %cl // option.rs:2439
+    0.25 :   3d25c4:        jne     0x3d25d0 <<persia_engine::segment::read::postings::Postings>::advance+0x150>
+    0.00 :   3d25c6:        jmp     0x3d25d5 <<persia_engine::segment::read::postings::Postings>::advance+0x155>
+    0.02 :   3d25c8:        xorl    %r12d, %r12d
+    0.02 :   3d25cb:        testb   $0x1, %cl
+    0.04 :   3d25ce:        je      0x3d25d5 <<persia_engine::segment::read::postings::Postings>::advance+0x155>
+    0.11 :   3d25d0:        cmpl    %r15d, %eax
+    0.16 :   3d25d3:        je      0x3d2622 <<persia_engine::segment::read::postings::Postings>::advance+0x1a2>
+    0.00 :   3d25d5:        leaq    0x40(%rsp), %rdi
+    0.00 :   3d25da:        movq    %r14, %rsi
+    0.00 :   3d25dd:        movl    %r15d, %edx
+    0.00 :   3d25e0:        callq   0x3cf700 <<persia_engine::segment::read::postings::Postings>::load_block>
+    0.06 :   3d25e5:        cmpb    $-0x1, 0x40(%rsp)
+    0.00 :   3d25ea:        je      0x3d2622 <<persia_engine::segment::read::postings::Postings>::advance+0x1a2>
+    0.00 :   3d25ec:        movaps  0x40(%rsp), %xmm0
+    0.00 :   3d25f1:        movaps  0x50(%rsp), %xmm1
+    0.00 :   3d25f6:        movaps  0x60(%rsp), %xmm2
+    0.00 :   3d25fb:        movaps  0x70(%rsp), %xmm3
+    0.00 :   3d2600:        movaps  %xmm3, 0x30(%rsp)
+    0.00 :   3d2605:        movaps  %xmm2, 0x20(%rsp)
+    0.00 :   3d260a:        movaps  %xmm1, 0x10(%rsp)
+    0.00 :   3d260f:        movaps  %xmm0, (%rsp)
+    0.00 :   3d2613:        cmpb    $-0x1, (%rsp)
+    0.00 :   3d2617:        jne     0x3d2757 <<persia_engine::segment::read::postings::Postings>::advance+0x2d7>
+    0.00 :   3d261d:        jmp     0x3d2797 <<persia_engine::segment::read::postings::Postings>::advance+0x317>
+    0.09 :   3d2622:        movq    0x740(%r14), %rax
+    0.71 :   3d2629:        leaq    0x540(%r14), %rcx // uint_macros.rs:1092
+    0.91 :   3d2630:        xorl    %esi, %esi
+    0.04 :   3d2632:        cmpq    $0x81, %rax
+    0.06 :   3d2638:        movl    $0x4, %edi
+    0.02 :   3d263d:        cmovbq  %rcx, %rdi
+    1.42 :   3d2641:        cmovbq  %rax, %rsi
+    0.56 :   3d2645:        movq    %r12, %rdx // postings.rs:508
+    0.12 :   3d2648:        movl    %ebp, %ecx
+    0.38 :   3d264a:        callq   *0x293648(%rip)  # 0x665c98 <_DYNAMIC+0x23a8>
+    0.17 :   3d2650:        cmpl    $0x1, 0x530(%r14)
+    0.11 :   3d2658:        jne     0x3d26f5 <<persia_engine::segment::read::postings::Postings>::advance+0x275>
+    0.90 :   3d265e:        cmpl    %r15d, 0x534(%r14) // option.rs:2439
+    0.19 :   3d2665:        jne     0x3d26f5 <<persia_engine::segment::read::postings::Postings>::advance+0x275>
+    0.00 :   3d266b:        cmpq    0x740(%r14), %rax
+    4.90 :   3d2672:        jae     0x3d277f <<persia_engine::segment::read::postings::Postings>::advance+0x2ff> // postings.rs:471
+    0.00 :   3d2678:        movq    %rax, 0x748(%r14)
+    0.09 :   3d267f:        movb    $0x1, 0x963(%r14)
+    0.19 :   3d2687:        cmpq    $0x80, %rax
+    2.45 :   3d268d:        jae     0x3d2787 <<persia_engine::segment::read::postings::Postings>::advance+0x307> // index.rs:184
+    0.46 :   3d2693:        movl    0x540(%r14,%rax,4), %ebp
+   10.42 :   3d269b:        movq    0x950(%r14), %rcx // postings.rs:510
+    0.19 :   3d26a2:        movl    $0x1, %r15d
+    0.21 :   3d26a8:        testq   %rcx, %rcx
+    0.02 :   3d26ab:        je      0x3d278a <<persia_engine::segment::read::postings::Postings>::advance+0x30a>
+    0.00 :   3d26b1:        movq    0x10(%rcx), %rax
+    0.00 :   3d26b5:        testq   %rax, %rax
+    0.00 :   3d26b8:        je      0x3d278a <<persia_engine::segment::read::postings::Postings>::advance+0x30a>
+    0.00 :   3d26be:        movq    0x8(%rcx), %rdi
+    0.00 :   3d26c2:        movl    %ebp, %ecx
+    0.00 :   3d26c4:        shrl    $0x10, %ecx
+    0.00 :   3d26c7:        cmpq    $0x1, %rax
+    0.00 :   3d26cb:        jne     0x3d27f5 <<persia_engine::segment::read::postings::Postings>::advance+0x375>
+    0.00 :   3d26d1:        cmpw    %cx, 0x20(%rdi)
+    0.00 :   3d26d5:        jne     0x3d278a <<persia_engine::segment::read::postings::Postings>::advance+0x30a>
+    0.00 :   3d26db:        jmp     0x3d2836 <<persia_engine::segment::read::postings::Postings>::advance+0x3b6>
+    0.00 :   3d26e0:        movb    $0x2, 0x963(%r14)
+    0.08 :   3d26e8:        movl    $0x0, 0x4(%rsp)
+    0.00 :   3d26f0:        jmp     0x3d2793 <<persia_engine::segment::read::postings::Postings>::advance+0x313>
+    0.00 :   3d26f5:        movq    %rax, %r12
+    0.00 :   3d26f8:        leaq    0x40(%rsp), %rdi
+    0.00 :   3d26fd:        movq    %r14, %rsi
+    0.00 :   3d2700:        movl    %r15d, %edx
+    0.00 :   3d2703:        callq   0x3cf700 <<persia_engine::segment::read::postings::Postings>::load_block>
+    0.00 :   3d2708:        movzbl  0x40(%rsp), %eax
+    0.00 :   3d270d:        cmpb    $-0x1, %al
+    0.00 :   3d270f:        je      0x3d276f <<persia_engine::segment::read::postings::Postings>::advance+0x2ef>
+    0.00 :   3d2711:        movzbl  0x43(%rsp), %ecx
+    0.00 :   3d2716:        movb    %cl, 0x3(%rsp)
+    0.00 :   3d271a:        movzwl  0x41(%rsp), %ecx
+    0.00 :   3d271f:        movw    %cx, 0x1(%rsp)
+    0.00 :   3d2724:        movups  0x4c(%rsp), %xmm0
+    0.00 :   3d2729:        movups  %xmm0, 0xc(%rsp)
+    0.00 :   3d272e:        movups  0x5c(%rsp), %xmm0
+    0.00 :   3d2733:        movups  %xmm0, 0x1c(%rsp)
+    0.00 :   3d2738:        movups  0x6c(%rsp), %xmm0
+    0.00 :   3d273d:        movups  %xmm0, 0x2c(%rsp)
+    0.00 :   3d2742:        movl    0x7c(%rsp), %ecx
+    0.00 :   3d2746:        movl    %ecx, 0x3c(%rsp)
+    0.00 :   3d274a:        movq    0x44(%rsp), %rcx
+    0.00 :   3d274f:        movb    %al, (%rsp)
+    0.00 :   3d2752:        movq    %rcx, 0x4(%rsp)
+    0.00 :   3d2757:        movb    $0x2, 0x963(%r14)
+    0.00 :   3d275f:        jmp     0x3d2797 <<persia_engine::segment::read::postings::Postings>::advance+0x317>
+    0.00 :   3d2761:        movl    $0x1, 0x4(%rsp)
+    0.00 :   3d2769:        movl    %eax, 0x8(%rsp)
+    0.00 :   3d276d:        jmp     0x3d2793 <<persia_engine::segment::read::postings::Postings>::advance+0x313>
+    0.00 :   3d276f:        movq    %r12, %rax
+    0.00 :   3d2772:        cmpq    0x740(%r14), %rax
+    0.00 :   3d2779:        jb      0x3d2678 <<persia_engine::segment::read::postings::Postings>::advance+0x1f8>
+    0.00 :   3d277f:        movb    $0x2, 0x963(%r14)
+    0.00 :   3d2787:        xorl    %r15d, %r15d
+    0.02 :   3d278a:        movl    %r15d, 0x4(%rsp)
+    0.34 :   3d278f:        movl    %ebp, 0x8(%rsp)
+    0.11 :   3d2793:        movb    $-0x1, (%rsp)
+    0.09 :   3d2797:        movzbl  (%rsp), %eax
+    2.69 :   3d279b:        movzwl  0x1(%rsp), %ecx // postings.rs:428
+    2.27 :   3d27a0:        movzbl  0x3(%rsp), %edx
+    0.00 :   3d27a5:        movl    0x4(%rsp), %esi
+    4.91 :   3d27a9:        movl    0x8(%rsp), %edi
+    0.58 :   3d27ad:        movl    0xc(%rsp), %r8d
+    0.00 :   3d27b2:        movaps  0x10(%rsp), %xmm0
+    0.12 :   3d27b7:        movaps  0x20(%rsp), %xmm1
+    0.17 :   3d27bc:        movaps  0x30(%rsp), %xmm2
+    0.44 :   3d27c1:        movaps  %xmm2, 0x30(%rbx)
+    0.97 :   3d27c5:        movaps  %xmm1, 0x20(%rbx)
+    0.21 :   3d27c9:        movaps  %xmm0, 0x10(%rbx)
+    2.12 :   3d27cd:        movb    %al, (%rbx)
+    0.41 :   3d27cf:        movw    %cx, 0x1(%rbx)
+    0.00 :   3d27d3:        movb    %dl, 0x3(%rbx)
+    0.02 :   3d27d6:        movl    %esi, 0x4(%rbx)
+    0.13 :   3d27d9:        movl    %edi, 0x8(%rbx)
+    0.37 :   3d27dc:        movl    %r8d, 0xc(%rbx)
+    0.82 :   3d27e0:        movq    %rbx, %rax // postings.rs:324
+    0.03 :   3d27e3:        addq    $0x88, %rsp
+    2.86 :   3d27ea:        popq    %rbx
+    0.38 :   3d27eb:        popq    %r12
+    0.20 :   3d27ed:        popq    %r13
+    0.72 :   3d27ef:        popq    %r14
+    1.04 :   3d27f1:        popq    %r15
+    1.35 :   3d27f3:        popq    %rbp
+    1.39 :   3d27f4:        retq
+    0.00 :   3d27f5:        xorl    %edx, %edx
+    0.00 :   3d27f7:        nopw    (%rax,%rax)
+    0.00 :   3d2800:        movq    %rdx, %rsi
+    0.00 :   3d2803:        movq    %rax, %r8
+    0.00 :   3d2806:        shrq    %r8
+    0.00 :   3d2809:        addq    %r8, %rdx
+    0.00 :   3d280c:        leaq    (%rdx,%rdx,4), %r9
+    0.00 :   3d2810:        cmpw    %cx, 0x20(%rdi,%r9,8)
+    0.00 :   3d2816:        cmovaq  %rsi, %rdx
+    0.00 :   3d281a:        subq    %r8, %rax
+    0.00 :   3d281d:        cmpq    $0x1, %rax
+    0.00 :   3d2821:        ja      0x3d2800 <<persia_engine::segment::read::postings::Postings>::advance+0x380>
+    0.00 :   3d2823:        leaq    (%rdx,%rdx,4), %rax
+    0.00 :   3d2827:        cmpw    %cx, 0x20(%rdi,%rax,8)
+    0.00 :   3d282c:        jne     0x3d278a <<persia_engine::segment::read::postings::Postings>::advance+0x30a>
+    0.00 :   3d2832:        leaq    (%rdi,%rax,8), %rdi
+    0.00 :   3d2836:        movl    %ebp, %esi
+    0.00 :   3d2838:        callq   *0x292802(%rip)  # 0x665040 <_DYNAMIC+0x1750>
+    0.00 :   3d283e:        testb   %al, %al
+    0.00 :   3d2840:        je      0x3d278a <<persia_engine::segment::read::postings::Postings>::advance+0x30a>
+    0.00 :   3d2846:        movq    %rsp, %rdi
+    0.00 :   3d2849:        movq    %r14, %rsi
+    0.00 :   3d284c:        callq   0x3d2a00 <<persia_engine::segment::read::postings::Postings>::next_live>
+    0.00 :   3d2851:        cmpb    $-0x1, (%rsp)
+    0.00 :   3d2855:        jne     0x3d2757 <<persia_engine::segment::read::postings::Postings>::advance+0x2d7>
+    0.00 :   3d285b:        jmp     0x3d2797 <<persia_engine::segment::read::postings::Postings>::advance+0x317>
+    0.00 :   3d2860:        movzbl  0x43(%rsp), %edx
+    0.00 :   3d2865:        movb    %dl, 0x3(%rsp)
+    0.00 :   3d2869:        movzwl  0x41(%rsp), %edx
+    0.00 :   3d286e:        movw    %dx, 0x1(%rsp)
+    0.00 :   3d2873:        movups  0x48(%rsp), %xmm0
+    0.00 :   3d2878:        movups  %xmm0, 0x8(%rsp)
+    0.00 :   3d287d:        movups  0x58(%rsp), %xmm0
+    0.00 :   3d2882:        movups  %xmm0, 0x18(%rsp)
+    0.00 :   3d2887:        movups  0x68(%rsp), %xmm0
+    0.00 :   3d288c:        movups  %xmm0, 0x28(%rsp)
+    0.00 :   3d2891:        movq    0x78(%rsp), %rdx
+    0.00 :   3d2896:        movq    %rdx, 0x38(%rsp)
+    0.00 :   3d289b:        movb    %al, (%rsp)
+    0.00 :   3d289e:        movl    %ecx, 0x4(%rsp)
+    0.00 :   3d28a2:        jmp     0x3d2757 <<persia_engine::segment::read::postings::Postings>::advance+0x2d7>

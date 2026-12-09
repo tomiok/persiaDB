@@ -1,0 +1,2 @@
+old	48 relinks	mean 5771992105	mean 5737384159	-0.60 %	their own differences: mean -0.46 %, sd 3.81 %	r of the cycles 0.642	r of the decoder share 0.959
+old	47 relinks (without s36)	mean 5743701937	mean 5738608463	-0.09 %	their own differences: mean -0.05 %, sd 2.52 %	r of the cycles 0.834	r of the decoder share 0.960

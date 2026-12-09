@@ -1,0 +1,343 @@
+old	113900	36	1.224	2.267	<core::str::iter::SplitWhitespace as core::iter::traits::iterator::Iterator>::next
+old	119c80	50	3.611	4.600	__rustc::__rust_alloc
+old	119cc0	51	4.902	5.933	__rustc::__rust_dealloc
+old	119d80	54	4.790	6.867	__rustc::__rust_no_alloc_shim_is_unstable_v2
+old	202f40	61	12.879	14.267	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	203100	4	2.551	4.333	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	203140	5	8.452	8.000	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	203180	6	28.427	33.934	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	2031c0	7	15.624	12.667	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	203200	8	13.551	15.267	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	203240	9	7.901	11.267	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	2032c0	11	1.027	2.133	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	203300	12	16.764	20.800	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	203340	13	11.017	11.534	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	203380	14	14.310	11.600	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	2033c0	15	15.510	23.000	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	203480	18	31.414	33.200	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	2034c0	19	27.809	32.134	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	203500	20	8.609	9.600	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	203580	22	50.661	44.001	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	2035c0	23	6.153	2.067	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	2036c0	27	34.288	20.934	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	203700	28	3.992	3.933	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	203b40	45	5.538	2.333	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	203b80	46	4.911	6.867	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	203bc0	47	23.922	17.400	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	203c00	48	45.143	47.667	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	203c40	49	4.319	5.067	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	203e00	56	3.280	4.667	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	204000	0	10.127	10.400	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	204040	1	2.073	2.733	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	204100	4	0.977	2.133	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	204180	6	3.338	5.400	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	2041c0	7	1.932	3.133	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	2042c0	11	2.670	2.867	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	204340	13	4.171	4.800	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	204500	20	4.261	4.533	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	204540	21	37.015	38.867	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	204c00	48	3.437	2.533	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+old	210a00	40	55.021	40.134	<persia_engine::search::sort::Sort>::compare_local
+old	210a40	41	20.745	28.334	<persia_engine::search::sort::Sort>::compare_local
+old	210ac0	43	2.936	4.400	<persia_engine::search::sort::Sort>::compare_local
+old	210b00	44	6.649	8.867	<persia_engine::search::sort::Sort>::compare_local
+old	210b80	46	2.007	2.333	<persia_engine::search::sort::Sort>::compare_local
+old	210c40	49	3.321	1.333	<persia_engine::search::sort::Sort>::compare
+old	226880	34	3.828	4.733	<core::iter::adapters::map::Map<core::slice::iter::Iter<persia_engine::score::FieldParams>, <persia_engine::score::TermScorer>::with_idf<persia_engine::stats::SearchStatistics>::{closure#1}> as core::iter::traits::iterator::Iterator>::fold::<(), core::iter::traits::iterator::Iterator::for_each::call<[f64; 256], <alloc::vec::Vec<[f64; 256]>>::extend_trusted<core::iter::adapters::map::Map<core::slice::iter::Iter<persia_engine::score::FieldParams>, <persia_engine::score::TermScorer>::with_idf<persia_engine::stats::SearchStatistics>::{closure#1}>>::{closure#0}>::{closure#0}>
+old	230dc0	55	8.681	11.534	persia_engine::search::request::base64url::encode
+old	230e00	56	2.081	1.667	persia_engine::search::request::base64url::encode
+old	230e80	58	1.639	2.333	persia_engine::search::request::base64url::encode
+old	251400	16	8.466	11.334	<hashbrown::raw::RawTable<(persia_engine::segment::read::cache::Key, usize)>>::find::<hashbrown::map::equivalent_key<persia_engine::segment::read::cache::Key, persia_engine::segment::read::cache::Key, usize>::{closure#0}>
+old	261280	10	2.594	2.600	<persia_engine::segment::read::cache::State>::touch
+old	2612c0	11	1.862	2.267	<persia_engine::segment::read::cache::State>::touch
+old	261300	12	7.006	9.267	<persia_engine::segment::read::cache::State>::touch
+old	261340	13	13.095	17.467	<persia_engine::segment::read::cache::State>::touch
+old	2613c0	15	29.407	30.134	<persia_engine::segment::read::cache::State>::touch
+old	262c80	50	2.458	3.400	<persia_engine::segment::read::stream::Stream>::block_held
+old	262d40	53	2.639	3.667	<persia_engine::segment::read::stream::Stream>::block_held
+old	2635c0	23	2.373	3.267	<persia_engine::segment::read::stream::Stream>::hold
+old	263680	26	2.764	3.133	<persia_engine::segment::read::stream::Stream>::hold
+old	2638c0	35	8.256	7.200	<persia_engine::segment::read::stream::Stream>::block
+old	263900	36	4.753	4.400	<persia_engine::segment::read::stream::Stream>::block
+old	263bc0	47	5.169	3.733	<persia_engine::segment::read::stream::Stream>::block
+old	263c00	48	4.947	3.467	<persia_engine::segment::read::stream::Stream>::block
+old	264200	8	4.947	5.600	<persia_engine::segment::read::stream::Stream>::read_held
+old	264240	9	3.992	4.733	<persia_engine::segment::read::stream::Stream>::read_held
+old	264300	12	1.315	2.133	<persia_engine::segment::read::stream::Stream>::read_held
+old	264540	21	1.603	2.267	<persia_engine::segment::read::stream::Stream>::read_into
+old	265040	1	2.627	2.467	<alloc::vec::Vec<u8> as core::any::Any>::type_id
+old	2965c0	23	3.013	3.067	<persia_engine::segment::read::postings::Postings>::load_freqs
+old	296680	26	1.927	2.467	<persia_engine::segment::read::postings::Postings>::load_freqs
+old	298940	37	54.836	58.268	<persia_engine::segment::read::postings::Postings>::advance
+old	298980	38	28.546	29.800	<persia_engine::segment::read::postings::Postings>::advance
+old	2989c0	39	7.941	8.000	<persia_engine::segment::read::postings::Postings>::advance
+old	298a00	40	15.090	16.067	<persia_engine::segment::read::postings::Postings>::advance
+old	298a40	41	6.394	6.733	<persia_engine::segment::read::postings::Postings>::advance
+old	298a80	42	10.397	11.400	<persia_engine::segment::read::postings::Postings>::advance
+old	298b00	44	7.349	7.933	<persia_engine::segment::read::postings::Postings>::advance
+old	298b40	45	17.643	13.334	<persia_engine::segment::read::postings::Postings>::advance
+old	298c40	49	3.795	3.400	<persia_engine::segment::read::postings::Postings>::advance
+old	298c80	50	43.499	49.401	<persia_engine::segment::read::postings::Postings>::advance
+old	298cc0	51	10.840	11.734	<persia_engine::segment::read::postings::Postings>::advance
+old	29a040	1	1.715	2.400	<persia_engine::segment::read::columns::ForColumn>::block_range_held
+old	29a140	5	1.930	3.200	<persia_engine::segment::read::columns::ForColumn>::block_range_held
+old	29c200	8	28.182	39.067	<persia_engine::segment::read::columns::ForBuf>::hold
+old	29c340	13	9.259	13.800	<persia_engine::segment::read::columns::ForBuf>::hold
+old	29c4c0	19	22.334	24.334	<persia_engine::segment::read::columns::ForBuf>::hold
+old	29c6c0	27	33.560	38.601	<persia_engine::segment::read::columns::ForBuf>::get_slow
+old	29c700	28	10.774	18.067	<persia_engine::segment::read::columns::ForBuf>::get_slow
+old	29c780	30	13.086	14.667	<persia_engine::segment::read::columns::ForBuf>::get_slow
+old	29c900	36	16.829	22.467	<persia_engine::segment::read::columns::ForBuf>::read_one
+old	29c940	37	9.057	14.467	<persia_engine::segment::read::columns::ForBuf>::read_one
+old	29c980	38	27.436	34.134	<persia_engine::segment::read::columns::ForBuf>::read_one
+old	29c9c0	39	15.891	23.600	<persia_engine::segment::read::columns::ForBuf>::read_one
+old	29ca00	40	80.799	101.402	<persia_engine::segment::read::columns::ForBuf>::read_one
+old	29ca40	41	6.837	6.200	<persia_engine::segment::read::columns::ForBuf>::read_one
+old	29ca80	42	4.850	6.533	<persia_engine::segment::read::columns::ForBuf>::read_one
+old	29d300	12	7.082	6.600	<persia_engine::segment::read::columns::NumericKeys>::block
+old	29d340	13	5.143	6.600	<persia_engine::segment::read::columns::NumericKeys>::block
+old	29d3c0	15	1.429	2.400	<persia_engine::segment::read::columns::NumericKeys>::block
+old	29d4c0	19	1.982	2.133	<persia_engine::segment::read::columns::NumericKeys>::block
+old	2a2f40	61	2.825	2.200	persia_engine::segment::read::postings::read_run_into
+old	2f6c80	50	41.966	37.867	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::next
+old	2f6d00	52	4.971	6.733	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score
+old	2f6d40	53	2.192	2.867	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score
+old	2f6f80	62	2.013	1.933	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score
+old	2f6fc0	63	4.299	4.600	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score
+old	2f7000	0	3.126	4.933	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score
+old	2f7080	2	5.823	10.333	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score
+old	2f70c0	3	6.733	7.933	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score
+old	2f7140	5	22.808	19.600	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+old	2f7180	6	7.072	8.467	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+old	2f7600	24	13.680	12.400	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+old	2f7640	25	39.209	26.267	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+old	2f7680	26	15.494	15.800	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+old	2f76c0	27	65.288	68.001	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+old	2f7700	28	15.407	20.800	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+old	2f7840	33	3.815	3.733	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+old	2f7880	34	7.518	7.467	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+old	30d380	14	6.738	4.467	<persia_engine::segment::read::source::Source>::base_offset
+old	30d3c0	15	2.176	2.400	<persia_engine::segment::read::source::Source>::base_offset
+old	311780	30	5.425	1.667	<alloc::vec::into_iter::IntoIter<persia_engine::db::search::Ranked> as core::ops::drop::Drop>::drop
+old	353340	13	6.931	0.000	<persia_engine::segment::read::fst_check::NodeSet>::root_total
+old	353380	14	2.800	0.000	<persia_engine::segment::read::fst_check::NodeSet>::root_total
+old	353440	17	2.937	0.133	<persia_engine::segment::read::fst_check::NodeSet>::root_total
+old	3534c0	19	2.777	0.000	<persia_engine::segment::read::fst_check::NodeSet>::root_total
+old	353540	21	5.024	0.133	<persia_engine::segment::read::fst_check::NodeSet>::root_total
+old	353740	29	6.417	0.000	<persia_engine::segment::read::fst_check::NodeSet>::root_total
+old	354440	17	9.679	0.067	<persia_engine::segment::read::fst_check::Node>::transition
+old	354480	18	5.536	0.067	<persia_engine::segment::read::fst_check::Node>::transition
+old	354500	20	2.596	0.067	<persia_engine::segment::read::fst_check::Node>::parse
+old	3546c0	27	2.001	0.000	<persia_engine::segment::read::fst_check::Node>::parse
+old	3547c0	31	2.202	0.000	<persia_engine::segment::read::fst_check::Node>::parse
+old	354840	33	2.045	0.000	<persia_engine::segment::read::fst_check::Node>::parse
+old	3671c0	7	2.527	2.533	<persia_engine::segment::read::Segment>::section_stream
+old	3826c0	27	7.581	11.334	persia_engine::search::bounded_norm::<persia_engine::segment::read::columns::NormsCursor>
+old	3a3f00	60	36.171	29.934	<persia_engine::view::SegmentKeys as persia_engine::view::KeyReader>::key
+old	3a3f40	61	6.049	5.467	<persia_engine::view::SegmentKeys as persia_engine::view::KeyReader>::key
+old	3a3fc0	63	9.102	8.600	<persia_engine::view::SegmentKeys as persia_engine::view::KeyReader>::key
+old	3a4000	0	29.404	20.400	<persia_engine::view::SegmentKeys as persia_engine::view::KeyReader>::key
+old	3a4040	1	13.404	18.534	<persia_engine::view::SegmentKeys as persia_engine::view::KeyReader>::key
+old	3d9280	10	2.086	0.533	crossbeam_epoch::default::with_handle::<crossbeam_epoch::default::pin::{closure#0}, crossbeam_epoch::guard::Guard>
+old	3d92c0	11	4.835	2.067	crossbeam_epoch::default::with_handle::<crossbeam_epoch::default::pin::{closure#0}, crossbeam_epoch::guard::Guard>
+old	3d9f00	60	4.847	2.867	<crossbeam_deque::deque::Stealer<rayon_core::job::JobRef>>::steal
+old	3dd780	30	4.104	2.000	<rayon_core::registry::WorkerThread>::wait_until_cold
+old	3dd980	38	4.697	1.533	<rayon_core::registry::WorkerThread>::find_work
+old	400a00	40	1.550	2.400	persia_format::for_codec::unpack_groups::<10>
+old	400a40	41	1.884	2.667	persia_format::for_codec::unpack_groups::<10>
+old	400ac0	43	2.516	3.467	persia_format::for_codec::unpack_groups::<10>
+old	400b40	45	3.540	4.067	persia_format::for_codec::unpack_groups::<10>
+old	400bc0	47	1.683	3.467	persia_format::for_codec::unpack_groups::<10>
+old	400c00	48	1.843	2.067	persia_format::for_codec::unpack_groups::<10>
+old	400c40	49	3.790	4.467	persia_format::for_codec::unpack_groups::<10>
+old	400c80	50	0.986	2.067	persia_format::for_codec::unpack_groups::<10>
+old	400cc0	51	2.123	3.200	persia_format::for_codec::unpack_groups::<10>
+old	400d00	52	2.956	4.800	persia_format::for_codec::unpack_groups::<10>
+old	400d40	53	1.513	2.733	persia_format::for_codec::unpack_groups::<10>
+old	403480	18	37.412	48.867	<persia_format::for_codec::ForBlock>::get
+old	4034c0	19	8.988	11.467	<persia_format::for_codec::ForBlock>::get
+old	403500	20	41.434	52.467	<persia_format::for_codec::ForBlock>::get
+old	403c00	48	34.939	47.401	<persia_format::for_codec::ForHeader>::block
+old	403c40	49	11.181	13.267	<persia_format::for_codec::ForHeader>::block
+old	407240	9	1.516	2.467	<persia_format::writer::Writer>::write_u8
+old	40dec0	59	52.617	52.267	persia_format::postings::advance_to
+old	40df00	60	16.511	16.600	persia_format::postings::advance_to
+old	40df40	61	49.546	51.867	persia_format::postings::advance_to
+old	40f480	18	4.138	2.800	<persia_format::reader::Reader>::read_packed_block
+old	40f4c0	19	7.561	7.933	<persia_format::reader::Reader>::read_packed_block
+old	40f500	20	4.089	4.600	<persia_format::reader::Reader>::read_packed_block
+old	40f600	24	5.394	5.667	<persia_format::reader::Reader>::read_postings_tail
+old	40f6c0	27	2.196	1.600	<persia_format::reader::Reader>::read_postings_tail
+old	40f700	28	1.977	2.800	<persia_format::reader::Reader>::read_postings_tail
+old	40fa00	40	2.521	2.400	<persia_format::reader::Reader>::read_postings_block
+old	40fa40	41	8.604	6.400	<persia_format::reader::Reader>::read_postings_block
+old	40fb40	45	2.318	1.533	<persia_format::reader::Reader>::read_varint_u32
+old	40ff00	60	2.209	2.933	<persia_format::reader::Reader>::read_for_block
+old	40ff80	62	2.690	3.333	<persia_format::reader::Reader>::read_for_block
+old	413e80	58	6.865	1.667	crc32c::hw_x86_64::crc_u64_append
+old	413f80	62	3.803	0.533	crc32c::hw_x86_64::crc_u64_parallel3
+old	413fc0	63	2.528	0.467	crc32c::hw_x86_64::crc_u64_parallel3
+old	4d6c80	50	15.711	6.600	<std::sys::sync::mutex::futex::Mutex>::lock_contended
+head	1142c0	11	0.996	2.200	<core::str::iter::SplitWhitespace as core::iter::traits::iterator::Iterator>::next
+head	11a580	22	3.368	4.667	__rustc::__rust_alloc
+head	11a5c0	23	6.019	4.467	__rustc::__rust_dealloc
+head	11a680	26	6.752	7.000	__rustc::__rust_no_alloc_shim_is_unstable_v2
+head	1b7c80	50	3.944	5.400	<core::iter::adapters::map::Map<core::slice::iter::Iter<persia_engine::score::FieldParams>, <persia_engine::score::TermScorer>::with_idf<persia_engine::stats::SearchStatistics>::{closure#1}> as core::iter::traits::iterator::Iterator>::fold::<(), core::iter::traits::iterator::Iterator::for_each::call<[f64; 256], <alloc::vec::Vec<[f64; 256]>>::extend_trusted<core::iter::adapters::map::Map<core::slice::iter::Iter<persia_engine::score::FieldParams>, <persia_engine::score::TermScorer>::with_idf<persia_engine::stats::SearchStatistics>::{closure#1}>>::{closure#0}>::{closure#0}>
+head	1f0dc0	55	8.015	8.867	persia_engine::search::bounded_norm::<persia_engine::segment::read::columns::NormsCursor>
+head	2369c0	39	10.883	6.800	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+head	236bc0	47	6.063	4.533	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+head	236c00	48	22.066	14.134	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+head	236c40	49	21.594	9.333	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+head	236c80	50	9.928	6.467	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+head	236cc0	51	8.357	7.200	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+head	236d40	53	2.021	1.067	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+head	236d80	54	16.896	10.200	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+head	236dc0	55	4.684	2.867	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+head	236e00	56	3.442	1.667	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+head	236e40	57	9.436	5.733	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+head	236f00	60	24.265	13.667	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+head	236f40	61	28.235	15.200	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+head	236f80	62	9.470	5.333	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+head	237000	0	41.536	24.467	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+head	237040	1	3.711	1.600	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+head	237140	5	29.181	14.334	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+head	237180	6	4.234	3.067	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+head	2375c0	23	2.983	1.867	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+head	237600	24	4.837	2.400	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+head	237640	25	17.519	8.200	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+head	237680	26	42.061	24.667	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+head	2376c0	27	3.861	4.400	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+head	237880	34	2.763	3.467	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+head	237a80	42	9.601	9.467	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+head	237c00	48	4.174	4.400	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+head	237c40	49	2.938	2.333	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+head	237d40	53	3.084	2.800	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+head	237dc0	55	4.717	4.400	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+head	237fc0	63	30.143	15.267	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+head	238680	26	3.672	2.000	persia_engine::search::sort::top_sorted::<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>, alloc::boxed::Box<dyn persia_engine::search::Matcher>, <persia_engine::db::search::Search>::view<persia_engine::view::SegmentView, <persia_engine::db::views::CollectionViews>::collect::{closure#0}::{closure#0}>::{closure#1}, persia_engine::db::exec::ViewWatch>
+head	244440	17	42.390	19.800	<persia_engine::search::sort::Sort>::compare_local
+head	244480	18	22.390	12.467	<persia_engine::search::sort::Sort>::compare_local
+head	244500	20	2.950	2.733	<persia_engine::search::sort::Sort>::compare_local
+head	244540	21	6.357	3.733	<persia_engine::search::sort::Sort>::compare_local
+head	244680	26	2.683	1.600	<persia_engine::search::sort::Sort>::compare
+head	265140	5	3.044	3.133	<persia_engine::segment::read::Segment>::section_stream
+head	270000	0	5.058	4.467	<persia_engine::segment::read::source::Source>::base_offset
+head	270040	1	1.692	2.067	<persia_engine::segment::read::source::Source>::base_offset
+head	279fc0	63	29.004	17.534	<persia_engine::view::SegmentKeys as persia_engine::view::KeyReader>::key
+head	27a000	0	2.955	1.400	<persia_engine::view::SegmentKeys as persia_engine::view::KeyReader>::key
+head	27a080	2	6.925	4.267	<persia_engine::view::SegmentKeys as persia_engine::view::KeyReader>::key
+head	27a0c0	3	22.809	12.067	<persia_engine::view::SegmentKeys as persia_engine::view::KeyReader>::key
+head	27a100	4	13.717	10.400	<persia_engine::view::SegmentKeys as persia_engine::view::KeyReader>::key
+head	2ac800	32	41.112	22.467	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::next
+head	2ac880	34	6.241	4.867	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score
+head	2ac8c0	35	1.716	2.533	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score
+head	2acb40	45	3.846	3.533	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score
+head	2acb80	46	3.237	2.733	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score
+head	2acc00	48	7.187	7.467	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score
+head	2acc40	49	6.825	6.867	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::score
+head	2accc0	51	16.729	10.133	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+head	2acd00	52	8.097	4.467	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+head	2ad180	6	14.018	6.667	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+head	2ad1c0	7	22.606	13.200	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+head	2ad200	8	13.261	6.267	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+head	2ad240	9	58.536	30.467	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+head	2ad280	10	12.698	7.200	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+head	2ad3c0	15	5.142	3.867	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+head	2ad400	16	8.047	4.667	<persia_engine::search::word::WordMatcher<persia_engine::search::interrupt::Interruptible<persia_engine::view::SegmentView>> as persia_engine::search::Matcher>::advance
+head	2e3e00	56	2.617	0.533	<persia_engine::db::views::CollectionViews>::collect
+head	333300	12	7.351	0.800	<persia_engine::segment::read::fst_check::NodeSet>::root_total
+head	333340	13	3.052	0.867	<persia_engine::segment::read::fst_check::NodeSet>::root_total
+head	333400	16	2.993	0.467	<persia_engine::segment::read::fst_check::NodeSet>::root_total
+head	333480	18	2.161	0.400	<persia_engine::segment::read::fst_check::NodeSet>::root_total
+head	3334c0	19	2.061	0.533	<persia_engine::segment::read::fst_check::NodeSet>::root_total
+head	333500	20	6.069	0.800	<persia_engine::segment::read::fst_check::NodeSet>::root_total
+head	333540	21	2.110	0.000	<persia_engine::segment::read::fst_check::NodeSet>::root_total
+head	333700	28	5.346	1.133	<persia_engine::segment::read::fst_check::NodeSet>::root_total
+head	3343c0	15	8.160	1.400	<persia_engine::segment::read::fst_check::Node>::transition
+head	334440	17	7.099	1.333	<persia_engine::segment::read::fst_check::Node>::transition
+head	3344c0	19	2.467	0.200	<persia_engine::segment::read::fst_check::Node>::parse
+head	334780	30	2.925	0.200	<persia_engine::segment::read::fst_check::Node>::parse
+head	334800	32	2.513	0.133	<persia_engine::segment::read::fst_check::Node>::parse
+head	36f640	25	2.748	2.067	<persia_engine::segment::read::postings::Postings>::load_freqs
+head	3719c0	39	30.924	17.334	<persia_engine::segment::read::postings::Postings>::advance
+head	371a00	40	20.710	9.800	<persia_engine::segment::read::postings::Postings>::advance
+head	371a40	41	6.999	5.467	<persia_engine::segment::read::postings::Postings>::advance
+head	371a80	42	13.928	6.533	<persia_engine::segment::read::postings::Postings>::advance
+head	371ac0	43	7.865	3.800	<persia_engine::segment::read::postings::Postings>::advance
+head	371b00	44	9.189	5.733	<persia_engine::segment::read::postings::Postings>::advance
+head	371b80	46	10.038	7.267	<persia_engine::segment::read::postings::Postings>::advance
+head	371bc0	47	26.551	13.600	<persia_engine::segment::read::postings::Postings>::advance
+head	371d00	52	29.887	18.267	<persia_engine::segment::read::postings::Postings>::advance
+head	371d40	53	18.727	9.733	<persia_engine::segment::read::postings::Postings>::advance
+head	3730c0	3	3.782	2.600	<persia_engine::segment::read::columns::ForColumn>::block_range_held
+head	375280	10	21.367	15.467	<persia_engine::segment::read::columns::ForBuf>::hold
+head	3753c0	15	9.097	7.133	<persia_engine::segment::read::columns::ForBuf>::hold
+head	375540	21	26.276	15.534	<persia_engine::segment::read::columns::ForBuf>::hold
+head	375740	29	19.774	12.534	<persia_engine::segment::read::columns::ForBuf>::get_slow
+head	375780	30	6.441	3.867	<persia_engine::segment::read::columns::ForBuf>::get_slow
+head	375800	32	11.353	8.133	<persia_engine::segment::read::columns::ForBuf>::get_slow
+head	375980	38	18.395	12.867	<persia_engine::segment::read::columns::ForBuf>::read_one
+head	3759c0	39	10.944	7.267	<persia_engine::segment::read::columns::ForBuf>::read_one
+head	375a00	40	26.069	16.734	<persia_engine::segment::read::columns::ForBuf>::read_one
+head	375a40	41	13.956	10.400	<persia_engine::segment::read::columns::ForBuf>::read_one
+head	375a80	42	84.866	55.067	<persia_engine::segment::read::columns::ForBuf>::read_one
+head	375ac0	43	5.232	3.333	<persia_engine::segment::read::columns::ForBuf>::read_one
+head	375b00	44	4.499	3.000	<persia_engine::segment::read::columns::ForBuf>::read_one
+head	376380	14	2.245	1.533	<persia_engine::segment::read::columns::NumericKeys>::block
+head	376440	17	2.062	1.400	<persia_engine::segment::read::columns::NumericKeys>::block
+head	379740	29	2.398	1.600	persia_engine::segment::read::postings::read_run_into
+head	37c3c0	15	2.939	1.867	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::get::<persia_engine::segment::read::cache::Key>
+head	37c400	16	2.639	2.600	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::get::<persia_engine::segment::read::cache::Key>
+head	37c4c0	19	2.854	2.733	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::get::<persia_engine::segment::read::cache::Key>
+head	37c500	20	6.468	5.600	<hashbrown::map::HashMap<persia_engine::segment::read::cache::Key, usize, core::hash::BuildHasherDefault<persia_engine::segment::read::cache::KeyHasher>>>::get::<persia_engine::segment::read::cache::Key>
+head	388840	33	16.453	9.867	<persia_engine::segment::read::cache::State>::touch
+head	388880	34	4.666	4.667	<persia_engine::segment::read::cache::State>::touch
+head	3888c0	35	29.452	22.867	<persia_engine::segment::read::cache::State>::touch
+head	38b540	21	2.921	1.933	<persia_engine::segment::read::stream::Stream>::block_held
+head	38b600	24	2.672	1.667	<persia_engine::segment::read::stream::Stream>::block_held
+head	38c1c0	7	1.745	2.267	<persia_engine::segment::read::stream::Stream>::hold
+head	38c280	10	2.497	3.000	<persia_engine::segment::read::stream::Stream>::hold
+head	38c500	20	11.720	6.933	<persia_engine::segment::read::stream::Stream>::block
+head	38c6c0	27	4.637	2.600	<persia_engine::segment::read::stream::Stream>::block
+head	38c700	28	4.225	3.733	<persia_engine::segment::read::stream::Stream>::block
+head	38c940	37	4.030	4.333	<persia_engine::segment::read::stream::Stream>::read_held
+head	38c980	38	3.423	3.733	<persia_engine::segment::read::stream::Stream>::read_held
+head	38c9c0	39	2.026	1.800	<persia_engine::segment::read::stream::Stream>::read_held
+head	38ce00	56	2.784	1.867	<alloc::vec::Vec<u8> as core::any::Any>::type_id
+head	38f4c0	19	3.899	1.800	<alloc::vec::into_iter::IntoIter<persia_engine::db::search::Ranked> as core::ops::drop::Drop>::drop
+head	3a9000	0	2.021	0.867	persia_engine::search::request::base64url::encode
+head	3a9040	1	9.466	10.267	persia_engine::search::request::base64url::encode
+head	3df080	2	2.118	0.867	crossbeam_epoch::default::with_handle::<crossbeam_epoch::default::pin::{closure#0}, crossbeam_epoch::guard::Guard>
+head	3df0c0	3	4.667	2.600	crossbeam_epoch::default::with_handle::<crossbeam_epoch::default::pin::{closure#0}, crossbeam_epoch::guard::Guard>
+head	3dfd00	52	5.150	3.400	<crossbeam_deque::deque::Stealer<rayon_core::job::JobRef>>::steal
+head	3e3580	22	3.294	1.733	<rayon_core::registry::WorkerThread>::wait_until_cold
+head	3e3780	30	5.113	1.533	<rayon_core::registry::WorkerThread>::find_work
+head	406880	34	2.060	1.867	persia_format::for_codec::unpack_groups::<10>
+head	406900	36	2.249	1.800	persia_format::for_codec::unpack_groups::<10>
+head	406980	38	3.194	2.867	persia_format::for_codec::unpack_groups::<10>
+head	406a80	42	3.112	2.400	persia_format::for_codec::unpack_groups::<10>
+head	406b00	44	2.374	2.200	persia_format::for_codec::unpack_groups::<10>
+head	406b40	45	3.028	2.333	persia_format::for_codec::unpack_groups::<10>
+head	4092c0	11	38.396	27.334	<persia_format::for_codec::ForBlock>::get
+head	409300	12	7.290	4.867	<persia_format::for_codec::ForBlock>::get
+head	409340	13	43.042	30.867	<persia_format::for_codec::ForBlock>::get
+head	409a40	41	31.663	19.800	<persia_format::for_codec::ForHeader>::block
+head	409a80	42	8.651	6.600	<persia_format::for_codec::ForHeader>::block
+head	40d080	2	1.397	2.000	<persia_format::writer::Writer>::write_u8
+head	413d00	52	39.320	21.200	persia_format::postings::advance_to
+head	413d40	53	16.412	9.800	persia_format::postings::advance_to
+head	413d80	54	35.433	21.000	persia_format::postings::advance_to
+head	4152c0	11	3.068	2.067	<persia_format::reader::Reader>::read_packed_block
+head	415300	12	7.752	4.533	<persia_format::reader::Reader>::read_packed_block
+head	415340	13	5.011	2.533	<persia_format::reader::Reader>::read_packed_block
+head	415440	17	4.117	3.933	<persia_format::reader::Reader>::read_postings_tail
+head	415500	20	1.423	2.000	<persia_format::reader::Reader>::read_postings_tail
+head	415840	33	2.740	1.200	<persia_format::reader::Reader>::read_postings_block
+head	415880	34	7.007	2.733	<persia_format::reader::Reader>::read_postings_block
+head	415980	38	2.053	1.800	<persia_format::reader::Reader>::read_varint_u32
+head	415d40	53	2.168	1.933	<persia_format::reader::Reader>::read_for_block
+head	415dc0	55	2.754	3.200	<persia_format::reader::Reader>::read_for_block
+head	419cc0	51	6.419	1.467	crc32c::hw_x86_64::crc_u64_append
+head	419dc0	55	3.737	0.600	crc32c::hw_x86_64::crc_u64_parallel3
+head	419e00	56	2.519	0.400	crc32c::hw_x86_64::crc_u64_parallel3
+head	4dcac0	43	15.952	7.400	<std::sys::sync::mutex::futex::Mutex>::lock_contended

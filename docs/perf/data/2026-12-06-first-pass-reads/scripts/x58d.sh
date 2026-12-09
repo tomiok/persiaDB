@@ -14,6 +14,11 @@
 # Corrected after the runs, in the review of #172. Before: one argument N ran rounds N to 3, so none for N over 3,
 # and the script still ended "X58D OK"; perf report's status was not looked at; the last line was "X58D OK" alone.
 # The runs were `x58d.sh` and `x58d.sh 4 9`: they run the same rounds now as then, and x58d.out is theirs.
+# Corrected again after the runs, from the review round of #172 on its last head (cubic, 2026-12-08; no run made
+# again): perf stat's file was written and never looked at, where the report's files are checked. Now the file of
+# an earlier run is removed before perf stat writes, and a stat file that does not hold, for each of the three
+# events (instructions:u, cycles:u, branch-misses:u), one line with a whole count above zero stops the script:
+# "stat <tag> (no count of <event>)". The 45 stat files of the two runs pass that check.
 set -u
 T=/tmp/persia-wave8/t49; B=$T/final58/bin; O=$T/final58/prof; S=$T/scripts
 Q=/home/tomasito/dev/persia-wt/perf-batch1/benches/compare/data/msmarco/200k/queries-1.jsonl
@@ -31,7 +36,11 @@ $S/state49.sh "before x58d profile (adapter, sorted, single-package builds)" > /
 cat $F > /dev/null
 one() { # tag binary
   run="$2 profile --dir $T/idx --queries $Q --kinds sorted --passes 20 --warmup-passes 1"
+  rm -f $O/stat-$1.csv
   perf stat -x, -e instructions:u,cycles:u,branch-misses:u -o $O/stat-$1.csv $run > $O/lat-stat-$1.json 2> $O/err-stat-$1.txt || fail "stat $1"
+  for e in instructions:u cycles:u branch-misses:u; do
+    awk -F, -v e=$e '$3 == e { n++; if ($1 ~ /^[0-9]+$/ && $1 + 0 > 0) ok++ } END { exit !(n == 1 && ok == 1) }' $O/stat-$1.csv 2>/dev/null || fail "stat $1 (no count of $e)"
+  done
   perf record -q -e cycles:u -F 20000 -o $O/$1.data $run > $O/lat-rec-$1.json 2> $O/err-rec-$1.txt || fail "record $1"
   perf report -i $O/$1.data --no-children --sort symbol --stdio > $O/$1.rep 2>/dev/null || fail "report $1 (symbols)"
   grep -v '^#' $O/$1.rep | grep -v '^$' | awk '{pct=$1; sub(/%/,"",pct); $1=""; $2=""; print pct "\t" $0}' > $O/$1.sym
