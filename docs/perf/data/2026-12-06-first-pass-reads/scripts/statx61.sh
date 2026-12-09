@@ -8,7 +8,8 @@
 # the tags run in the list's order, old then the second side in odd rounds, the second side then old in even
 # ones. Groups as in stat61.sh (m, s, f, b). Every binary is checked against every SHA256SUMS* file of final61
 # and must be in one (since the fifth session; before, the checks were of SHA256SUMS, SHA256SUMS-shuf and, for a
-# second side other than head, SHA256SUMS-shuf-<side>, which every binary of the first four sessions is in).
+# second side other than head, SHA256SUMS-shuf-<side>, which every binary of the first four sessions is in but
+# the fourth session's ws pair, in SHA256SUMS-ws only and checked by sess61d.sh).
 # The list: one line per binary, "tag side path-under-final61/bin".
 # Output, one line per count: <out>.tsv = round, place (1 or 2), tag, side, group, event, count; <out>-p50.tsv =
 # round, place, tag, side, group, the `sorted` p50 the adapter printed (ms; context, never a measured row).

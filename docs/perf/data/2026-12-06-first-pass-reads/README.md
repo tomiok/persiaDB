@@ -319,7 +319,9 @@ sets of rounds (`phase2/runs/t61t.tsv`, `t61u.tsv`, their times in `times-phase2
   - `scripts/shuf61u.sh` (`shuf61u.out`, `SHA256SUMS-shufu`, `shuf/functions-unaligned-old.tsv`,
     `functions-unaligned-main.tsv`): the adapter of old and of `main` before #172 built for its package alone, as
     built (no alignment; `main`'s is built here, old's is the one above), each linked again the same way, seeds 1
-    to 48.
+    to 48. It ran twice in one command, `main` then old, which then wrote the sums: `(cd final61/bin && sha256sum
+    old/adapter-persia-alone main/adapter-persia-alone shufu/*) > final61/SHA256SUMS-shufu` (98 lines, the last
+    line of `shuf61u.out`).
 - The sessions, each one command under a sleep inhibitor: `scripts/sess61a.sh` (`sess61a.out`, 18:22:03 to
   18:41:20), `scripts/sess61b.sh` (`sess61b.out`, 18:51:35 to 18:56:13), `scripts/sess61c.sh` (`sess61c.out`,
   19:26:57 to 19:33:09), `scripts/sess61d.sh` (`sess61d.out`, 19:53:53 to 19:55:08) and `scripts/sess61e.sh`
