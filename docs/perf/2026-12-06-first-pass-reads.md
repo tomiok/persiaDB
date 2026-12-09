@@ -1651,3 +1651,215 @@ the code's mean over unaligned placements (now indicated), and the rest in where
 measure only roughly. Still open: another processor (everything here is one Zen 2); the harness's own builds
 relinked and its rows over placements; the `df` pair a second time; a difference of 0.5 %, which no measure here
 resolves.
+
+### 9.12 What the cold dense rows lived on, and which blocks to leave to the kernel (ROADMAP 15.2.53 and 15.2.57, step 1; measured 2026-12-09, no code change)
+
+**What this is.** The first step of 15.2.53 and 15.2.57, measurement only: for the cold `and`, `term` and
+`overconstrained/exact` rows, at the code before the hints (**old**, `196c6b1`) and at **main** (`2fcd79d5`, whose
+engine code is `4f00e71`'s: #173 changed no source), the disk requests per query and their sizes, how many block
+reads return in under 30 µs, and which hinted blocks the kernel's own readahead would have brought; then the three
+candidate rules of 15.2.53 ranked by that data. Nothing is implemented and nothing is ticked. Data:
+`phase2/hintrule-2fcd79d/`. One method for every figure: a side's figure is the median over its iterations of a
+per-run figure (the row's count or sum in that run; a run where a count does not occur counts 0), the method of §9.1's
+tables; a change is main against old. Where a figure is per query, each query's median over the iterations is taken
+first, and the text says so. One machine, the finding's driver, internal; not a claim about Persia's speed.
+
+**The kernel's rule** (mainline `mm/readahead.c`, `mm/filemap.c` and `mm/fadvise.c`, read on 2026-12-09; the machine
+runs 7.0.0-44, whose source was not compared line by line). A positioned read looks its pages up in the page cache;
+at its first page that is not there, it asks for the rest of its range, r pages, and the kernel reads ahead when:
+(1) that page follows the same open file's previous read (or the read starts the file): an initial window of
+`get_init_ra_size(r)` pages, 8 for r = 4 and 16 for r = 5 (a 16 400-byte block whose first page was the previous
+read's last asks for 4 more); (2) more pages are present right before that page than r (pages in flight count): a
+window of min(before + r, 32) pages from it, 128 KiB at most here. Otherwise it reads the r pages. Both windows set a
+readahead mark on a page inside them; (3) a later read that reaches a marked page starts the next window even when it
+finds all its pages present, and the windows grow from there. A hint (`POSIX_FADV_WILLNEED`) reads exactly its pages
+and sets no mark. So a block that is hinted before its read is found present: its read opens no window of case (2),
+and the reads such a window would have served wait for the disk.
+
+**The builds and the runs** (`scripts/build53.sh`, `build/binaries.sha256`): the driver of §9.1 unchanged
+(`first_pass.rs.txt`) at old (§9.1's binary) and at main; and the read log at both (`instr53-base-i.diff`,
+`instr53-main-i.diff`: 15.2.49's `instr49.diff`, every hint of the pass logged too, and, when `P53_PROBE` names the
+index, the page cache read by `mincore` over the range and the 32 pages on each side, before and after each read and
+before each hint, `readprobe53.rs.txt`; the open's reads and hints are taken away before the first query, as in
+§3). The old log reads as 15.2.49's: 204 of the `and` row's 414 block reads under 30 µs, 203 with 15.2.49's own
+binary in the same runs (`instr49`; §9.4 read 207 in one iteration). One session under a sleep inhibitor
+(`scripts/sess53a.sh`, 19:22:21 to 19:24:35, no suspend in the journal): `t53a`, 7 cold iterations of the pass without
+instrumentation, both sides, read-write and read-only; `t53b`, 5 of the read log, read-write; `t53c`, 3 of the read
+log with the probes, read-write and read-only (the probes cost time, so `t53c` attributes and does not time). Every
+cold run's eviction was `mincore`-verified at 0 of 20 570 pages; governor `performance`, `perf_event_paranoid` 1,
+`kptr_restrict` 1 in each of the 8 reads (`profiling-state.csv`, the smoke run's two included). Every table is made by
+`scripts/post53.sh` into `tables/`.
+
+**1. The rows** (`t53a-pass.tsv`, p50 / p99 ms and the row's sum; `t53a-first.tsv`):
+
+| Cold row | old, read-write | main, read-write | old, read-only | main, read-only |
+|---|--:|--:|--:|--:|
+| `term` | 1.050 / 7.063, 309.3 | **0.738 / 2.718**, 164.8 | 0.166 / 7.246, 155.1 | 0.691 / 2.708, 166.1 |
+| `and` | **0.202** / 1.910, 86.3 | 0.338 / **1.594**, 84.9 | 0.134 / 0.390, 30.9 | 0.238 / 1.690, 72.7 |
+| `phrase` | 0.427 / 2.415, 120.3 | 0.401 / 1.848, 105.0 | 0.185 / 2.486, 78.2 | 0.362 / 2.111, 95.4 |
+| `overconstrained/exact` | 0.067 / **0.251**, 13.0 | 0.067 / 0.406, 14.3 | 0.066 / 0.178, 12.6 | 0.069 / 0.250, 13.1 |
+| first query after the cold open, ms | 35.32 | 27.43 | 36.38 | 28.95 |
+
+Read-write, the driver reads what §9.1 and the compare write-up read: `term` gains at both ends, `and` loses its
+median and gains its tail, `overconstrained/exact` loses its tail. Read-only, as ADR-0073 accepted, the mapping's
+read-around is replaced: `term` loses its median and gains its tail, `and` loses both. The read-only pass's `term`,
+`and` and `phrase` rows: 264.2 ms at old, 334.1 at main (+26.5 %; §9.1 measured +29 % on the same three).
+
+**2. Requests per query and their sizes** (`t53a-requests.tsv`, read-write; requests and sectors are the partition's
+counters around each query, so a request is what reached the disk, merged or not; "queries with I/O" made one or more):
+
+| Row (queries) | side | queries with I/O | requests | per query with I/O: mean, median, p90, max | KiB per request | requests in queries averaging ≤ 20 / 20–40 / > 40 KiB per request |
+|---|---|--:|--:|--:|--:|--:|
+| `term` (200) | old | 164 | 1 399 | 8.54, 6, 17, 41 | 18.8 | 968 / 435 / 2 |
+| | main | 166 | 1 395 | 8.40, 7, 18, 38 | 17.1 | 1 280 / 115 / 0 |
+| `and` (200) | old | **92** | 309 | 3.33, 3, 6, 11 | 15.6 | 254 / 53 / 2 |
+| | main | **118** | 398 | 3.37, 3, 7, 12 | 14.8 | 380 / 18 / 0 |
+| `overconstrained/exact` (165) | old | 3 | 4 | 1.33, 1, 2, 2 | 7.0 | 4 / 0 / 0 |
+| | main | 6 | 8 | 1.33, 1, 2, 2 | 11.5 | 8 / 0 / 0 |
+
+A query that reads makes about as many requests on both sides; what changes is **how many queries read at all**, and
+that the larger requests (20 to 40 KiB a request: a block with some of a window) are fewer at main (`term` 435 → 115,
+`and` 53 → 18).
+
+**3. The queries that read at main and not at old** (`t53a-pairs.tsv`: each query's median over the 7 iterations,
+the queries grouped by whether they made a request at old / at main; the median latency of each group, ms):
+
+| Row | none / none | **none / I/O** | I/O / none | I/O / I/O |
+|---|--:|--:|--:|--:|
+| `and` | 77: 0.118 → 0.114 | **30: 0.124 → 0.362** | 5: 0.132 → 0.128 | 88: 0.734 → 0.652 |
+| `term` | 33: 0.089 → 0.092 | 5: 0.114 → 0.263 | 1 | 161: 1.390 → 0.876 |
+| `phrase` | 68 | 20: 0.127 → 0.330 | 13: 0.398 → 0.196 | 99: 0.793 → 0.628 |
+| `overconstrained/exact` | 158 | **4: 0.081 → 0.292** | 1 | 2: 0.286 → 0.420 |
+
+**This is the median.** At old 108 of the `and` row's 200 queries make no request (the median over the runs; 107 in
+the table, which groups each query by its own median), so its p50, the 100th query, is one of them; at main 82 make
+none. The 30 queries that moved found every block they needed already in the page cache at old and wait for one or
+more requests at main. The 88 that read at both got faster as a group (35 of them, one by one, are slower), which is
+the tail's gain. In `overconstrained/exact` the four that moved and the two that read at both are the row's six
+slowest at main (`t53a-queries.tsv`), and so its p99. Those two read their first block without a hint (a search asks
+ahead only once a read of its own missed), and at old found it present (`t53b`, the median of 5: query 1484, 8 µs at
+old and 139 µs at main; query 1505, 11 and 227 µs).
+
+**4. The block reads and the hints** (`t53b-rows.tsv`, `t53b-blocks.tsv`; "fast": under 30 µs; "hinted": a hint of
+the same query asked for the block before its read):
+
+| Row | block reads | fast at old | fast at main | reads hinted at main | of them fast |
+|---|--:|--:|--:|--:|--:|
+| `term` | 1 425 | 266 | 619 | 1 377 | 617 |
+| `and` | 414 | **204** | **131** | 292 (238 `TermInfo`, 54 `Postings`) | 102 |
+| `overconstrained/exact` | 13 | 10 | 5 | 6 | 2 |
+
+Main against old, block by block (`t53b-join-rows.tsv`, `t53b-join.tsv`; the same query reads the same blocks on both
+sides, but for 1 to 4 blocks a run in `term`; a class's median need not add up with the others to the row's):
+
+| Row | blocks main hints that old read in under 30 µs | of old's fast reads, at main: hinted and fast / hinted and slow / not hinted and fast / not hinted and slow |
+|---|--:|--:|
+| `term` | 256 of 1 381 hinted blocks (4 never read) | 126 / 129 / 2 / 8 |
+| `and` | **138 of 292** (101 of 238 `TermInfo`, 37 of 54 `Postings`) | 63 / **75** / 27 / **39** |
+| `overconstrained/exact` | 4 of 6 | 2 / 2 / 2 / 4 |
+
+So **138 of the 292 blocks the `and` row hints were already in the page cache at old** when their read came, and 114
+of old's 204 fast reads wait at main: 75 that main hints (given just before the read, the hint leaves the read waiting
+for it) and 39 that it does not hint. Those 39 found a window at old that some other read had opened; which read, the
+join does not say: that it is one main hints is the likely reading, not a measured one. If so, leaving the hinted
+blocks alone does not by itself restore the row: a window is opened by one read and used by others.
+
+**5. Where the kernel would have read ahead** (`t53c-probe.tsv`, read-write, probes; "context": the pages present
+right before a range outnumber its pages, the kernel's case (2) tested at the range's first page, which undercounts
+it: the kernel tests at the first missing page, and counts pages in flight that `mincore` does not see):
+
+| Row | old: block reads that missed / of them in the context case | main: hints with pages to read / of them in the context case | the window the kernel would have read past those hints, pages |
+|---|--:|--:|--:|
+| `term` | 1 150 / 182 | 1 327 / 278 | 4 465 |
+| `and` | 205 / 89 | 262 / **137** | 2 567 |
+| `overconstrained/exact` | 2 / 2 | 4 / 4 | 79 |
+
+At old, the 30 flipped `and` queries found 50 blocks present before their read, in 26 of the queries
+(`t53c-origin.tsv`, by the kernel's cases (1) and (2) applied to old's misses in the log): 33 or 34 of them lie in a
+case (2) window (24 opened in the `and` row, 9 or 10 in `term`), 1 in a case (1) window, and 15 or 16 in none that the
+model opens: a case (3) window (not modelled), the undercount above, or the open's reads. Read-only, 412 of `and`'s
+414 blocks were present before their read at old, the mapping's read-around being the likely cause (not attributed
+here); main's read-only hints with pages to read are 163, 82 of them in the context case.
+
+**Can the engine see the kernel's condition?** (`t53c-proxy-rows.tsv`, main's read-write hints with pages to read,
+against what the process had done before each hint; per run, then the median:)
+
+| Row | hints in the context case | "the block before was read": in it / outside it | "the two blocks before were read" | "the two blocks before were read or hinted" | (a)'s condition: read, hinted or in an earlier window (`AW`) |
+|---|--:|--:|--:|--:|--:|
+| `term` | 278 | 261 / 229 | 247 / 0 | 250 / 0 | 253 / 229 |
+| `and` | 137 | 137 / 37 | **136 / 0** | 136 / 0 | 137 / **67** |
+| `overconstrained/exact` | 4 | 4 / 0 | 4 / 0 | 4 / 0 | 4 / 0 |
+| `phrase` | 105 | 92 / 33 | 81 / 0 | 94 / 1 | 99 / 47 |
+
+"The block before was read" catches the condition but also fires where the kernel would not read ahead (37 hints in
+`and`, 229 in `term`); it is close to what sanity run `s6` left to the kernel ("the block before is cached"), which
+made those reads wait alone again. "The two blocks before" marks no hint outside the condition in these rows, and one
+in `phrase` when hinted blocks count. Candidate (a)'s condition below also counts a block inside a window an earlier
+hint opened (`AW`: `scripts/proxy53.awk` replays `sim53.awk`'s rule over these runs); that clause adds few hints in the
+context case (1 in `and`, 3 in `term`) and more outside it (67 in `and`, 229 in `term`). Those count only through
+the clause (the two-blocks proxy marks none outside), so a block before each lies in a window (a) opened earlier:
+under (a) it would have been asked for, and the probe, taken on main's page cache without those windows, cannot say
+whether the kernel would read ahead there. What their windows add is in the blocks counted under (a) below.
+
+**6. The candidates, ranked by this data.** Each one is judged on what the [T] asks for: give back the `and` median
+(the 30 flipped queries), the `overconstrained/exact` tail (its six slowest), and keep `term`'s gains (its median gains
+mostly from the `TermInfo` hints, its tail from the hints for its lists and ids, §5.1: base 1.053 / 6.912 ms,
+`terminfo` alone 0.751 / 6.038, with lists and ids 0.655 / 2.494). The estimates are in the driver's units; 15.2.57's
+bounds are the harness's (0.20 ms for the `and` p50 against the harness's 0.198 and 0.200 at old; 0.25 for the
+`overconstrained/exact` p99 against 0.243 and 0.230), so the driver's own old figures (0.207 and 0.251 on the
+per-query medians) are the reference here.
+
+1. **(a) Hint in the kernel's unit where the neighbours are asked for**: where the two blocks before a hinted block
+   (same section) were read, hinted, or inside an earlier such window, ask for 8 blocks (128 KiB, the kernel's largest
+   window here) from it instead of the block alone; every other hint as today. It keeps every hint (no read goes back
+   to waiting alone, which is what `s6` lost) and opens the windows the hints close. Simulated over main's log
+   (`scripts/sim53.awk`, `t53b-sim-A.tsv`, `t53b-sim-A-pass.tsv`; not a measurement: the page cache and the timings
+   would change with it): of the `and` row's 283 reads that wait at main, 174 fall in such a window asked for earlier;
+   of the 30 flipped queries, 26 wait for a block read of their own (the other 4 make one small request that is not
+   one of their block reads), and 26 of their 33 waits are covered, 19 of those 26 queries entirely
+   (`t53b-flipped-A.tsv`); all 8 of `overconstrained/exact`'s; 210 of `term`'s 806. Over the whole pass its windows
+   ask for 1 200 blocks neither read nor hinted before (about 18.8 MiB; at most 268 of them, 4.2 MiB, never read in
+   the pass, the windows not being cut at a section's end) and 1 124 already read (in the page cache), against the
+   38.5 MiB of blocks the pass reads (`t53b-pass-bytes.tsv`). **Estimate** (`scripts/est53.sh`, `t53b-est.tsv`: each
+   query whose waits the windows all cover given the lower of its old and its main latency, the others their main
+   latency; the coverage is t53b's first iteration, and each of the other four gives the same figures,
+   `t53b-est-iters.tsv`): the `and` p50 about **0.25 ms** (0.33 at main, 0.21 at old; 48 queries covered, 19 of them
+   flipped), its p99 unchanged (1.59; 1.91 at old), the `overconstrained/exact` p99 **0.25** (0.41 at main, 0.25 at
+   old: its six slowest are all covered). With "read" alone as the condition (`t53b-sim-R.tsv`): 122 of 283 covered,
+   15 flipped queries entirely, the `and` p50 about 0.28 (31 queries covered; 30 in one iteration, same figures). Its
+   risk is §5.3's: 128 KiB requests queued in front of the blocks a query waits for took `term`'s tail back
+   (`terminfo,lists,ids,ra=8`: 0.181 / 7.219 ms) when every miss read one; here 520 of the 1 381 blocks `term` hints
+   would open a window. Asking for a stage's own blocks first and the windows' rest after them is the order to try;
+   this data does not show whether that is enough.
+2. **(b) Hint the `TermInfo` stage alone on a dense pass.** Of the 114 fast reads `and` loses, 44 are `Postings` and
+   `Freqs` blocks (19 hinted at main, 25 not) and 70 `TermInfo` blocks (56 hinted, 14 not), which this rule keeps
+   hinting (`t53b-join.tsv`): it can give back at most about 40 % of the loss, and in `overconstrained/exact` none
+   (its blocks are all `TermInfo`). It needs a signal for "dense" that this data gives no threshold for, and on `term`
+   it would remove the hints its tail lives on (§5.1) unless that signal is off there.
+3. **(c) A hint that leaves the read's own readahead armed** (ask for a block but a page, so that its read misses and
+   the kernel decides): applied to every hint, each hinted read with pages to read waits for a request of its own
+   again, 262 in `and` and 1 327 in `term`, which undoes the hints; applied only where the kernel would read ahead (by
+   the proxy "the two blocks before were read or hinted": 136 in `and`, 250 in `term`), those wait again so that the
+   kernel opens its window there. (a) asks for a window at those hints without the wait, and also where a block before
+   lies in one of its own earlier windows (its condition above). (c) on that set is `s6`'s trade on a narrower one
+   (`s6` left about 490 of `term`'s hints by the one-block-before proxy above, and lost more than half of its median
+   gain, about 58 % against §9.1's base, and a quarter of its p99 gain, §9.4); by this data it opens no window that
+   (a) does not also ask for, and costs a wait that (a) does not.
+
+**Reading.** (a) is the only candidate this data says can move the `and` median while keeping every hint `term`'s
+tail lives on; the risk to that tail from its larger requests is untested. By the estimate it brings the driver's
+`overconstrained/exact` p99 to old's (0.25 ms) and the `and` p50 from 0.33 to about 0.25, short of old's 0.21: 7
+flipped queries keep a wait (a) does not cover (7 waiting reads), 15 or 16 of the 50 blocks the flipped queries found
+present at old lie in no window the model opens (case (3), or the undercount), and the estimate cannot say where a
+covered query lands. **For the maintainer's decision**: implement (a) and measure it against the [T] (step 2), knowing
+that the estimate falls short of the `and` median; or decide, as 15.2.53 allows, which row leads. ROADMAP is not
+touched.
+
+**Not established.** (1) The simulation of (a) replays main's log with windows added; it cannot say what the windows'
+requests do to the device's queue, which is where (a)'s risk is. (2) The estimate gives a covered query the lower of
+its two latencies; it may need less (a window brings more than old's read did) or more (a window asked for but still
+in flight). (3) The probes see finished pages only and test the context case at a range's first page, so the case
+is undercounted at old (89 of 205 misses) and the blocks with no modelled window are an upper bound; case (3), the
+marks, is not modelled. (4) Read-only, (a) is not simulated: the mapping reads 128 KiB around a fault, and the hints
+replace that (the accepted cost of ADR-0073). (5) The kernel's source was read at mainline, not at 7.0.0-44's exact
+tree.

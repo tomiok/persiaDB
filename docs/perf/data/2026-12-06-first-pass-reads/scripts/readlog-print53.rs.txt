@@ -1,0 +1,18 @@
+
+fn print_readlog() {
+    print!(",\"reads\":[");
+    for (i, r) in persia_engine::readlog::take().into_iter().enumerate() {
+        if i > 0 { print!(","); }
+        print!(
+            "[\"{}\",\"{}\",{},{},{},{},{},{},{},{},{},{},[{},{},{},{}],[{},{},{},{}]]",
+            r.tag, r.kind, r.field, r.index, r.last, r.segment, r.start, r.len, r.read_ns, r.decode_ns, r.at_ns,
+            u8::from(persia_storage_probe_on()),
+            r.pre[0], r.pre[1], r.pre[2], r.pre[3], r.post[0], r.post[1], r.post[2], r.post[3]
+        );
+    }
+    print!("]");
+}
+
+fn persia_storage_probe_on() -> bool {
+    std::env::var_os("P53_PROBE").is_some()
+}

@@ -1,0 +1,15 @@
+{"label":"t53b","iter":1,"side":"base-i-rw-pass","temp":"cold","resident_before":0,"resident_after":11554,"pages":20570,"at":"2026-12-09T19:23:23-03:00"}
+{"label":"t53b","iter":1,"side":"main-i-rw-pass","temp":"cold","resident_before":0,"resident_after":11168,"pages":20570,"at":"2026-12-09T19:23:24-03:00"}
+{"label":"t53b","iter":1,"side":"instr49-rw-pass","temp":"cold","resident_before":0,"resident_after":11554,"pages":20570,"at":"2026-12-09T19:23:27-03:00"}
+{"label":"t53b","iter":2,"side":"main-i-rw-pass","temp":"cold","resident_before":0,"resident_after":11167,"pages":20570,"at":"2026-12-09T19:23:37-03:00"}
+{"label":"t53b","iter":2,"side":"instr49-rw-pass","temp":"cold","resident_before":0,"resident_after":11573,"pages":20570,"at":"2026-12-09T19:23:38-03:00"}
+{"label":"t53b","iter":2,"side":"base-i-rw-pass","temp":"cold","resident_before":0,"resident_after":11541,"pages":20570,"at":"2026-12-09T19:23:39-03:00"}
+{"label":"t53b","iter":3,"side":"instr49-rw-pass","temp":"cold","resident_before":0,"resident_after":11554,"pages":20570,"at":"2026-12-09T19:23:40-03:00"}
+{"label":"t53b","iter":3,"side":"base-i-rw-pass","temp":"cold","resident_before":0,"resident_after":11586,"pages":20570,"at":"2026-12-09T19:23:41-03:00"}
+{"label":"t53b","iter":3,"side":"main-i-rw-pass","temp":"cold","resident_before":0,"resident_after":11167,"pages":20570,"at":"2026-12-09T19:23:42-03:00"}
+{"label":"t53b","iter":4,"side":"base-i-rw-pass","temp":"cold","resident_before":0,"resident_after":11577,"pages":20570,"at":"2026-12-09T19:23:43-03:00"}
+{"label":"t53b","iter":4,"side":"main-i-rw-pass","temp":"cold","resident_before":0,"resident_after":11168,"pages":20570,"at":"2026-12-09T19:23:44-03:00"}
+{"label":"t53b","iter":4,"side":"instr49-rw-pass","temp":"cold","resident_before":0,"resident_after":11577,"pages":20570,"at":"2026-12-09T19:23:45-03:00"}
+{"label":"t53b","iter":5,"side":"main-i-rw-pass","temp":"cold","resident_before":0,"resident_after":11168,"pages":20570,"at":"2026-12-09T19:23:46-03:00"}
+{"label":"t53b","iter":5,"side":"instr49-rw-pass","temp":"cold","resident_before":0,"resident_after":11581,"pages":20570,"at":"2026-12-09T19:23:47-03:00"}
+{"label":"t53b","iter":5,"side":"base-i-rw-pass","temp":"cold","resident_before":0,"resident_after":11542,"pages":20570,"at":"2026-12-09T19:23:48-03:00"}

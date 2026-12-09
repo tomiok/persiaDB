@@ -1,0 +1,317 @@
+diff --git a/crates/persia-engine/src/lib.rs b/crates/persia-engine/src/lib.rs
+index d6615502..da0af5e4 100644
+--- a/crates/persia-engine/src/lib.rs
++++ b/crates/persia-engine/src/lib.rs
+@@ -15,6 +15,7 @@ pub mod manifest;
+ pub mod memtable;
+ pub mod merge;
+ pub mod query;
++pub mod readlog;
+ pub mod relax;
+ pub mod schema;
+ pub mod score;
+diff --git a/crates/persia-engine/src/readlog.rs b/crates/persia-engine/src/readlog.rs
+new file mode 100644
+index 00000000..410ebd85
+--- /dev/null
++++ b/crates/persia-engine/src/readlog.rs
+@@ -0,0 +1,65 @@
++//! SCRATCH instrumentation for ROADMAP 15.2.53 step 1 (never merged; 15.2.49's `instr49.diff` read log, extended):
++//! every range a segment read by ranges reads, and every hint a search or an open gives, with what it was for, how
++//! long the read and the decode took and, when `P53_PROBE` is set, the page cache around it before and after
++//! (`persia_storage::readprobe`).
++#![allow(clippy::all, clippy::pedantic, missing_docs)]
++use std::sync::Mutex;
++use std::time::Instant;
++
++/// One range read or hinted.
++#[derive(Debug, Clone)]
++pub struct Rec {
++    /// `block` (a block decoded), `kept` (a footer, table or raw section kept by the open), `hint` (a search's or an
++    /// open's hint for blocks `index..=last` of a section), `hraw` (an open's hint for bytes of the segment).
++    pub tag: &'static str,
++    /// The section's kind, as `Debug` prints it (`?` when not a section's).
++    pub kind: String,
++    /// The section's field.
++    pub field: u32,
++    /// The block's index (the first block of a hint; 0 for a kept range).
++    pub index: u32,
++    /// The last block of a hint (`index` for a block).
++    pub last: u32,
++    /// Offset relative to the segment start.
++    pub start: u64,
++    /// Length in bytes.
++    pub len: u64,
++    /// Nanoseconds in the source's read (pread, or the slice of a mapping).
++    pub read_ns: u64,
++    /// Nanoseconds decoding the block (CRC, codec): page faults of a mapped read land here.
++    pub decode_ns: u64,
++    /// Nanoseconds since the first record of the process.
++    pub at_ns: u64,
++    /// The segment's base offset in the file, to tell segments apart; `start + segment` is the file offset.
++    pub segment: u64,
++    /// The page cache before the read or the hint: pages of the range, of them resident, resident right before,
++    /// resident right after (`[0; 4]` without probes).
++    pub pre: [u32; 4],
++    /// The same after the read (`[0; 4]` for a hint or without probes).
++    pub post: [u32; 4],
++}
++
++static LOG: Mutex<Vec<Rec>> = Mutex::new(Vec::new());
++static EPOCH: Mutex<Option<Instant>> = Mutex::new(None);
++
++/// Nanoseconds since the log's epoch.
++pub fn now_ns() -> u64 {
++    let mut e = EPOCH.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
++    let start = *e.get_or_insert_with(Instant::now);
++    u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX)
++}
++
++/// The page cache around file bytes `offset..offset + len`, `[0; 4]` without probes.
++pub fn probe(offset: u64, len: u64) -> [u32; 4] {
++    persia_storage::readprobe::probe(offset, len).unwrap_or([0; 4])
++}
++
++/// Appends a record.
++pub fn push(rec: Rec) {
++    LOG.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(rec);
++}
++
++/// Takes every record so far.
++pub fn take() -> Vec<Rec> {
++    std::mem::take(&mut *LOG.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
++}
+diff --git a/crates/persia-engine/src/segment/read/advise.rs b/crates/persia-engine/src/segment/read/advise.rs
+index d0e6924b..7c2153d9 100644
+--- a/crates/persia-engine/src/segment/read/advise.rs
++++ b/crates/persia-engine/src/segment/read/advise.rs
+@@ -195,6 +195,22 @@ impl Segment {
+             } else {
+                 start
+             };
++            let base = self.source.base_offset();
++            crate::readlog::push(crate::readlog::Rec {
++                tag: "hraw",
++                kind: format!("{:?}", section.kind),
++                field: 0,
++                index: 0,
++                last: 0,
++                start: from,
++                len: end.saturating_sub(from),
++                read_ns: 0,
++                decode_ns: 0,
++                at_ns: crate::readlog::now_ns(),
++                segment: base,
++                pre: crate::readlog::probe(base.saturating_add(from), end.saturating_sub(from)),
++                post: [0; 4],
++            });
+             self.source.advise(from..end);
+         }
+     }
+diff --git a/crates/persia-engine/src/segment/read/source.rs b/crates/persia-engine/src/segment/read/source.rs
+index f6b15cc3..cdf5f8df 100644
+--- a/crates/persia-engine/src/segment/read/source.rs
++++ b/crates/persia-engine/src/segment/read/source.rs
+@@ -248,7 +248,27 @@ impl Source {
+             return bytes;
+         }
+         // Read without the lock: an evolution's reopen of another instance does not wait on this I/O.
++        let (base, rl) = (r.ranges().base_offset(), range.end.saturating_sub(range.start));
++        let pre = crate::readlog::probe(base.saturating_add(range.start), rl);
++        let t0 = crate::readlog::now_ns();
+         let bytes = r.ranges().read(range.clone())?;
++        let t1 = crate::readlog::now_ns();
++        let post = crate::readlog::probe(base.saturating_add(range.start), rl);
++        crate::readlog::push(crate::readlog::Rec {
++            tag: "kept",
++            kind: "?".to_owned(),
++            field: 0,
++            index: 0,
++            last: 0,
++            start: range.start,
++            len: rl,
++            read_ns: t1.saturating_sub(t0),
++            decode_ns: 0,
++            at_ns: t0,
++            segment: base,
++            pre,
++            post,
++        });
+         let mut kept = r.kept.lock().unwrap_or_else(PoisonError::into_inner);
+         if let Some(raced) = held(&kept) {
+             return raced;
+diff --git a/crates/persia-engine/src/segment/read/stream.rs b/crates/persia-engine/src/segment/read/stream.rs
+index a3d1ad08..41aa4aba 100644
+--- a/crates/persia-engine/src/segment/read/stream.rs
++++ b/crates/persia-engine/src/segment/read/stream.rs
+@@ -284,13 +284,40 @@ impl<'s> Stream<'s> {
+                 ..
+             } => {
+                 let range = table.block_range(index).map_err(|e| self.error(e))?;
++                let (rs, rl) = (
++                    start.saturating_add(range.start),
++                    range.end.saturating_sub(range.start),
++                );
++                let abs = source.base_offset().saturating_add(rs);
++                let pre = crate::readlog::probe(abs, rl);
++                let t0 = crate::readlog::now_ns();
+                 let bytes = source.read(
+                     start.saturating_add(range.start)..start.saturating_add(range.end),
+                     counted,
+                 )?;
+-                table
++                let t1 = crate::readlog::now_ns();
++                let post = crate::readlog::probe(abs, rl);
++                let t1b = crate::readlog::now_ns();
++                let r = table
+                     .decode_block(index, &bytes, out)
+-                    .map_err(|e| self.error(e))
++                    .map_err(|e| self.error(e));
++                let t2 = crate::readlog::now_ns();
++                crate::readlog::push(crate::readlog::Rec {
++                    tag: "block",
++                    kind: format!("{:?}", self.kind),
++                    field: self.field,
++                    index,
++                    last: index,
++                    start: rs,
++                    len: rl,
++                    read_ns: t1.saturating_sub(t0),
++                    decode_ns: t2.saturating_sub(t1b),
++                    at_ns: t0,
++                    segment: source.base_offset(),
++                    pre,
++                    post,
++                });
++                r
+             }
+         }
+     }
+@@ -325,6 +352,26 @@ impl<'s> Stream<'s> {
+             return;
+         }
+         if let (Ok(a), Ok(b)) = (table.block_range(first), table.block_range(last)) {
++            let (hs, hl) = (
++                start.saturating_add(a.start),
++                b.end.saturating_sub(a.start),
++            );
++            let pre = crate::readlog::probe(source.base_offset().saturating_add(hs), hl);
++            crate::readlog::push(crate::readlog::Rec {
++                tag: "hint",
++                kind: format!("{:?}", self.kind),
++                field: self.field,
++                index: first,
++                last,
++                start: hs,
++                len: hl,
++                read_ns: 0,
++                decode_ns: 0,
++                at_ns: crate::readlog::now_ns(),
++                segment: source.base_offset(),
++                pre,
++                post: [0; 4],
++            });
+             source.advise(start.saturating_add(a.start)..start.saturating_add(b.end));
+         }
+     }
+diff --git a/crates/persia-storage/src/lib.rs b/crates/persia-storage/src/lib.rs
+index c1ef9c45..b820d74b 100644
+--- a/crates/persia-storage/src/lib.rs
++++ b/crates/persia-storage/src/lib.rs
+@@ -17,6 +17,7 @@ pub mod key;
+ pub mod local;
+ pub mod memory;
+ pub mod meta;
++pub mod readprobe;
+ pub mod retry;
+ mod side;
+ pub mod storage;
+diff --git a/crates/persia-storage/src/readprobe.rs b/crates/persia-storage/src/readprobe.rs
+new file mode 100644
+index 00000000..00f0a98a
+--- /dev/null
++++ b/crates/persia-storage/src/readprobe.rs
+@@ -0,0 +1,83 @@
++//! SCRATCH instrumentation for ROADMAP 15.2.53 step 1 (never merged): the page cache's state around a range of the
++//! index file, read with `mincore` on a mapping of the whole file that nothing ever touches (so it faults nothing in).
++//! Enabled when the environment variable `P53_PROBE` names the index file; otherwise every probe returns `None`.
++#![allow(unsafe_code, clippy::all, clippy::pedantic, missing_docs)]
++
++use std::sync::OnceLock;
++
++const PAGE: u64 = 4096;
++/// How far before and after a range the probe looks: the kernel's largest readahead window here (`read_ahead_kb` 128).
++const LOOK: u64 = 32;
++
++struct Map {
++    ptr: usize,
++    len: usize,
++}
++
++static MAP: OnceLock<Option<Map>> = OnceLock::new();
++
++fn map() -> Option<&'static Map> {
++    MAP.get_or_init(|| {
++        use std::os::fd::AsRawFd;
++        let path = std::env::var_os("P53_PROBE")?;
++        let file = std::fs::File::open(path).ok()?;
++        let len = usize::try_from(file.metadata().ok()?.len()).ok()?;
++        // SAFETY: scratch; a read-only shared mapping of a file this process opened, never dereferenced.
++        let ptr = unsafe {
++            libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ, libc::MAP_SHARED, file.as_raw_fd(), 0)
++        };
++        if ptr == libc::MAP_FAILED {
++            return None;
++        }
++        Some(Map { ptr: ptr as usize, len })
++    })
++    .as_ref()
++}
++
++/// Whether probes are on.
++pub fn enabled() -> bool {
++    map().is_some()
++}
++
++/// For the file bytes `offset..offset + len`: (pages of the range, of them resident, resident pages right before
++/// the range's first page up to 32, resident pages right after its last page up to 32). Resident means uptodate in
++/// the page cache, as `mincore` reports it.
++pub fn probe(offset: u64, len: u64) -> Option<[u32; 4]> {
++    let m = map()?;
++    if len == 0 {
++        return None;
++    }
++    let total = (m.len as u64).div_ceil(PAGE);
++    let first = offset / PAGE;
++    let last = (offset + len - 1) / PAGE;
++    let lo = first.saturating_sub(LOOK);
++    let hi = (last + LOOK).min(total.saturating_sub(1));
++    if lo > hi || last >= total {
++        return None;
++    }
++    let n = (hi - lo + 1) as usize;
++    let mut vec = vec![0u8; n];
++    // SAFETY: scratch; `lo..=hi` lies inside the mapping, `vec` holds one byte per page of it.
++    let rc = unsafe {
++        libc::mincore((m.ptr + (lo * PAGE) as usize) as *mut libc::c_void, n * PAGE as usize, vec.as_mut_ptr())
++    };
++    if rc != 0 {
++        return None;
++    }
++    let res = |p: u64| vec[(p - lo) as usize] & 1 == 1;
++    let pages = (last - first + 1) as u32;
++    let inside = (first..=last).filter(|&p| res(p)).count() as u32;
++    let mut before = 0u32;
++    let mut p = first;
++    while p > lo && res(p - 1) {
++        before += 1;
++        p -= 1;
++    }
++    let mut after = 0u32;
++    let mut p = last;
++    while p < hi && res(p + 1) {
++        after += 1;
++        p += 1;
++    }
++    Some([pages, inside, before, after])
++}

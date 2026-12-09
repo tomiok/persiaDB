@@ -1,0 +1,12 @@
+{"label":"t53c","iter":1,"side":"base-i+probe-rw-pass","temp":"cold","resident_before":0,"resident_after":11554,"pages":20570,"at":"2026-12-09T19:24:14-03:00"}
+{"label":"t53c","iter":1,"side":"main-i+probe-rw-pass","temp":"cold","resident_before":0,"resident_after":11157,"pages":20570,"at":"2026-12-09T19:24:15-03:00"}
+{"label":"t53c","iter":1,"side":"base-i+probe-ro-pass","temp":"cold","resident_before":0,"resident_after":11818,"pages":20570,"at":"2026-12-09T19:24:16-03:00"}
+{"label":"t53c","iter":1,"side":"main-i+probe-ro-pass","temp":"cold","resident_before":0,"resident_after":11303,"pages":20570,"at":"2026-12-09T19:24:16-03:00"}
+{"label":"t53c","iter":2,"side":"main-i+probe-rw-pass","temp":"cold","resident_before":0,"resident_after":11182,"pages":20570,"at":"2026-12-09T19:24:17-03:00"}
+{"label":"t53c","iter":2,"side":"base-i+probe-ro-pass","temp":"cold","resident_before":0,"resident_after":11818,"pages":20570,"at":"2026-12-09T19:24:18-03:00"}
+{"label":"t53c","iter":2,"side":"main-i+probe-ro-pass","temp":"cold","resident_before":0,"resident_after":11298,"pages":20570,"at":"2026-12-09T19:24:19-03:00"}
+{"label":"t53c","iter":2,"side":"base-i+probe-rw-pass","temp":"cold","resident_before":0,"resident_after":11586,"pages":20570,"at":"2026-12-09T19:24:32-03:00"}
+{"label":"t53c","iter":3,"side":"base-i+probe-ro-pass","temp":"cold","resident_before":0,"resident_after":11812,"pages":20570,"at":"2026-12-09T19:24:33-03:00"}
+{"label":"t53c","iter":3,"side":"main-i+probe-ro-pass","temp":"cold","resident_before":0,"resident_after":11303,"pages":20570,"at":"2026-12-09T19:24:33-03:00"}
+{"label":"t53c","iter":3,"side":"base-i+probe-rw-pass","temp":"cold","resident_before":0,"resident_after":11586,"pages":20570,"at":"2026-12-09T19:24:34-03:00"}
+{"label":"t53c","iter":3,"side":"main-i+probe-rw-pass","temp":"cold","resident_before":0,"resident_after":11157,"pages":20570,"at":"2026-12-09T19:24:35-03:00"}

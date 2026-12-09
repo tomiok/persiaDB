@@ -1,0 +1,4 @@
+RUN OK /tmp/persia-wave8/t53/runs/t53a
+RUN OK /tmp/persia-wave8/t53/runs/t53b
+RUN OK /tmp/persia-wave8/t53/runs/t53c
+SESSION OK

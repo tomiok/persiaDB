@@ -1,0 +1,9 @@
+row	iters	ctx	R_ctx	R_not	R2_ctx	R2_not	A2_ctx	A2_not	AW_ctx	AW_not
+and/exact	3	137	137	37	136	0	136	0	137	67
+facet/exact	3	1	1	1	1	0	1	0	1	1
+filtered/exact	3	8	8	1	8	0	8	0	8	1
+first	3	1	0	0	0	0	0	0	0	1
+overconstrained/exact	3	4	4	0	4	0	4	0	4	0
+phrase/exact	3	105	92	33	81	0	94	1	99	47
+sorted/exact	3	2	2	0	2	0	2	0	2	0
+term/exact	3	278	261	229	247	0	250	0	253	229

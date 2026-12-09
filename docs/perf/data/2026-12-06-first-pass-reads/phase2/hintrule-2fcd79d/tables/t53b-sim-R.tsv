@@ -1,0 +1,10 @@
+row	iters	reads	slow	slow_in_window	windows	window_blocks_new	new_never_read	window_blocks_again	window_blocks_asked
+first	5	51	20	0	0	0	0	0	0
+term/exact	5	1425	806	155	268	539	127	540	2
+and/exact	5	414	283	122	161	155	13	356	0
+phrase/exact	5	472	287	90	146	197	86	288	12
+filtered/exact	5	49	19	13	9	4	0	21	0
+sorted/exact	5	31	17	9	3	0	0	9	0
+facet/exact	5	36	13	5	3	0	0	3	0
+typo/exact	5	4	1	1	1	0	0	1	0
+overconstrained/exact	5	13	8	8	5	0	0	5	0

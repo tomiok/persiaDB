@@ -1,0 +1,8 @@
+2026-12-09T19:21:48-03:00,performance,1,1,before smoke load1=0.98
+2026-12-09T19:21:51-03:00,performance,1,1,after smoke load1=0.98
+2026-12-09T19:22:21-03:00,performance,1,1,before t53a load1=0.84
+2026-12-09T19:22:57-03:00,performance,1,1,after t53a load1=1.29
+2026-12-09T19:23:22-03:00,performance,1,1,before t53b load1=0.96
+2026-12-09T19:23:48-03:00,performance,1,1,after t53b load1=1.44
+2026-12-09T19:24:13-03:00,performance,1,1,before t53c load1=0.95
+2026-12-09T19:24:35-03:00,performance,1,1,after t53c load1=1.11

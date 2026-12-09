@@ -451,3 +451,46 @@ deleted).
     (hashbrown's `get` and `contains_key` at the head, `RawTable::find` at old).
   - `annotate/<kind>-<side>-<ts|adv>.txt`: `perf annotate --stdio -l` of the side's first record, for `aa` and `df`, as
     perf prints it, the paths of the scratch tree and of the checkouts cut.
+
+## 15.2.53 and 15.2.57, step 1 (2026-12-09): what the cold dense rows lived on
+
+The finding's §9.12. Measurement only: no source change, no ROADMAP change. Code: old `196c6b1`, main `2fcd79d5`
+(engine code of `4f00e71`). The same machine and index (`/tmp/persia-wave8/t49/idx/bench.persia`, size and SHA-256
+checked before and after every run); scratch directory `/tmp/persia-wave8/t53`. Everything is under
+`phase2/hintrule-2fcd79d/` but the scripts.
+
+- `scripts/` added:
+  - `build53.sh`: the driver (`first_pass.rs.txt`, unchanged) at main (worktree `t53-main`), and the read log at main
+    and at old (`t53-main-i`, `t53-base-i`), each in its own target directory seeded forward; old's plain driver is
+    §9.1's. `instr53-main-i.diff`, `instr53-base-i.diff`: the two logging trees against their commits;
+    `readlog53.rs.txt` (the engine's log: block reads, kept ranges, hints `hint` and the open's `hraw`, with the page
+    cache before and after), `readprobe53.rs.txt` (the `mincore` probe in `persia-storage`, on only when `P53_PROBE`
+    names the index), `readlog-print53.rs.txt` (what the logging driver appends).
+  - `run53.sh`: `run49.sh` with a side `<binary>+probe` (the probes on) and its own state log; `sess53a.sh`: the one
+    timed session (runs `t53a`, `t53b`, `t53c`).
+  - `post53.sh`: every table below from the runs. It calls `passmed53.sh` (`passmed49.sh` on this directory, with
+    `pass49.jq`), `query53.sh` (each query's latency, requests, sectors), `req53.sh` (requests per query and their sizes),
+    `pair53.awk` (queries paired by whether they read at each side), `flat53.sh` and `sort53.sh` (the read logs, one
+    line per record; 15.2.49's layout read too), `blocks53.awk` (block reads, fast reads and hints), `join53.awk`
+    (main's hints against old's reads), `probe53.awk` (the probes), `proxy53.awk` (the kernel's condition against the
+    engine's proxies), `origin53.awk` (which modelled window read a block ahead at old), `sim53.awk` and
+    `flipped53.sh` (candidate (a) replayed over main's log), `est53.sh` (the estimate of item 6), `med53.awk` (the
+    median over iterations, a run where a count does not occur counting 0).
+- `phase2/hintrule-2fcd79d/`:
+  - `profiling-state.csv` (8 reads, governor `performance`, `perf_event_paranoid` 1, `kptr_restrict` 1 in each; the
+    first pair is the smoke run's), `build/binaries.sha256`, `build/build53.out`, `runs/times.txt`, `runs/sess53a.out`,
+    `runs/<run>.meta.jsonl` (residency before and after each run: every cold run 0 of 20 570 pages before). `smoke`: one
+    cold pass of three sides to check the logs' format, not used by any table. The runs' own files (23 MB) are not
+    committed.
+  - `tables/`: `t53a-pass.tsv` (the pass by row, `passmed49.sh`'s columns), `t53a-first.tsv` (side, iterations, open,
+    first query, ms), `t53a-queries.tsv` (iteration, side, seq, row, ms, requests, sectors, misses; the rows `term`,
+    `and`, `phrase`, `overconstrained/exact`), `t53a-requests.tsv`, `t53a-pairs.tsv` (row, group, queries, old's and
+    main's median ms); `t53b-blocks-runs.tsv`, `t53b-blocks.tsv` (by section), `t53b-rows.tsv` (by row),
+    `t53b-join-runs.tsv`, `t53b-join.tsv`, `t53b-join-rows.tsv`, `t53b-pass-bytes.tsv`; `t53b-sim-{A,R}-runs.tsv`,
+    `t53b-sim-{A,R}.tsv`, `t53b-sim-{A,R}-pass.tsv`, `t53b-flipped-{A,R}.tsv` (row, iteration, flipped queries, those
+    that wait for a block read, their waiting reads, covered, queries covered entirely), `flipped-<row>.txt` (the
+    flipped queries' seq numbers), `t53b-est.tsv` (the coverage of iteration 1), `t53b-est-iters.tsv` (the same for each
+    iteration); `t53c-probe-runs.tsv`, `t53c-probe.tsv`, `t53c-proxy-runs.tsv`, `t53c-proxy.tsv`, `t53c-proxy-rows.tsv`
+    (the proxies against the kernel's condition, per run then the median; `AW`: candidate (a)'s whole condition),
+    `t53c-origin.tsv` (row, iteration, origin, the row that opened the window, blocks). Each script's header names its
+    columns.
