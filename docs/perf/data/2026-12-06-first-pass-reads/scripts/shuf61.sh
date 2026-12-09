@@ -6,10 +6,10 @@
 # bytes and its alignment (64 bytes for every function the build compiles) and gets another address. For each
 # relink the two functions the leaf names are checked to be, instruction for instruction, those of the side's
 # unshuffled binary (dis61.pl; the instructions that name a GOT slot or an anonymous constant are left out of
-# that comparison: 51 of `top_sorted`'s 2 450, 2 of `advance`'s 248). The copies into final61/bin are not
-# checked here: they were compared with the sums after the last session. At the end each target directory is put
-# back to the unshuffled build (cargo finds its earlier output and links nothing) and
-# the result compared with the session's binary.
+# that comparison: 51 of `top_sorted`'s 2 450, 2 of `advance`'s 248). Each copy into final61/bin is compared with
+# its source (since the review of #173; the sums were also checked after the last session). At the end each target
+# directory is put back to the unshuffled build (cargo finds its earlier output and links nothing) and the result
+# compared with the session's binary.
 # Also here: the adapter built alone as built (no RUSTFLAGS), old's from §9.10's fifth session (final58/bin/p,
 # checked by SHA-256) and the head's built now, at 4f00e71.
 #   old   196c6b1  worktree t49-base, target-align-base        head  4f00e71  the main checkout, target-align-head
@@ -24,6 +24,9 @@
 # run printed the 26 checksums themselves (through tee); since then they go to SHA256SUMS-shuf and their number
 # is printed. After the runs, from the batch's review: the reference disassembly's status is looked at.
 # Usage: systemd-inhibit --what=idle:sleep shuf61.sh <head sha7> <n> [first seed]
+# Corrected after its runs, from the review of #173 (2026-12-08): each copy (relinks, as-built adapters) is checked
+# with cmp, the write of SHA256SUMS-shuf is checked and its count must be 2 x <n> + 2 (it was only printed). The
+# committed outputs (SHA256SUMS-shuf, functions.tsv) are unchanged.
 set -u
 T=/tmp/persia-wave8/t49; O=$T/final61; CG=/tmp/persia-wave8/cg; H=${1:?head sha7}; N=${2:?relinks}; FIRST=${3:-1}
 R=/home/tomasito/dev/persia; W=/home/tomasito/dev/persia-wt; AL="-C llvm-args=-align-all-functions=6"
@@ -47,7 +50,8 @@ link() { # side, seed (0: no shuffle)
 for side in old head; do
   for f in ts adv; do [ $f = ts ] && re="$TS" || re="$ADV"; $T/scripts/dis61.pl $O/bin/$side/adapter-persia-aligned "$re" > $O/shuf/tmp.dis || fail "dis $side $f"; cut -f1,3 $O/shuf/tmp.dis > $O/shuf/ref-$side-$f.dis; done
   s=$FIRST; while [ $s -le $N ]; do
-    link $side $s; b=$O/bin/shuf/adapter-persia-$side-s$s; cp $T/target-align-$( [ $side = old ] && echo base || echo head )/release/adapter-persia $b
+    link $side $s; b=$O/bin/shuf/adapter-persia-$side-s$s; src=$T/target-align-$( [ $side = old ] && echo base || echo head )/release/adapter-persia
+    cp $src $b && cmp -s $src $b || fail "copy $side seed $s"
     cmp -s $b $O/bin/$side/adapter-persia-aligned && fail "$side seed $s: the shuffle changed nothing"
     for f in ts adv; do [ $f = ts ] && re="$TS" || re="$ADV"
       $T/scripts/dis61.pl $b "$re" > $O/shuf/tmp.dis || fail "dis $side $s $f"
@@ -64,14 +68,15 @@ done
 rm -f $O/shuf/tmp.dis
 echo "== as built, alone $(date -Is)"
 (cd $T/final58/bin && grep ' p/adapter-persia-old$' $T/final58/SHA256SUMS-p | sha256sum -c --quiet) || fail "old's as-built adapter changed"
-cp $T/final58/bin/p/adapter-persia-old $O/bin/old/adapter-persia-alone
+cp $T/final58/bin/p/adapter-persia-old $O/bin/old/adapter-persia-alone && cmp -s $T/final58/bin/p/adapter-persia-old $O/bin/old/adapter-persia-alone || fail "copy old as built"
 [ -e $O/stamp-alone ] || touch $O/stamp-alone
 (cd $R && $CG cargo build --release --manifest-path benches/compare/Cargo.toml -p adapter-persia) > $O/build-head-adapter-alone.log 2>&1 || fail "head as built"
 [ $R/benches/compare/target/release/adapter-persia -nt $O/stamp-alone ] || fail "head as built: not built in this session"
 if [ -e $O/bin/head/adapter-persia-alone ]; then cmp -s $R/benches/compare/target/release/adapter-persia $O/bin/head/adapter-persia-alone || fail "head as built: not the adapter copied before"
-else cp $R/benches/compare/target/release/adapter-persia $O/bin/head/adapter-persia-alone; fi
+else cp $R/benches/compare/target/release/adapter-persia $O/bin/head/adapter-persia-alone && cmp -s $R/benches/compare/target/release/adapter-persia $O/bin/head/adapter-persia-alone || fail "copy head as built"; fi
 cmp -s $O/bin/old/adapter-persia-alone $O/bin/head/adapter-persia-alone && fail "same as-built adapter"
 n=$(ls $O/bin/shuf | wc -l); [ "$n" = $((2 * N)) ] || fail "$n relinks, not $((2 * N))"
 [ "$(wc -l < $O/shuf/functions.tsv)" = $((4 * N)) ] || fail "functions.tsv: $(wc -l < $O/shuf/functions.tsv) lines"
-(cd $O/bin && sha256sum shuf/* old/adapter-persia-alone head/adapter-persia-alone) > $O/SHA256SUMS-shuf; wc -l < $O/SHA256SUMS-shuf
+(cd $O/bin && sha256sum shuf/* old/adapter-persia-alone head/adapter-persia-alone) > $O/SHA256SUMS-shuf || fail sums
+n=$(wc -l < $O/SHA256SUMS-shuf); echo "$n"; [ "$n" = $((2 * N + 2)) ] || fail "SHA256SUMS-shuf: $n lines, not $((2 * N + 2))"
 echo "SHUF OK $(date -Is)"

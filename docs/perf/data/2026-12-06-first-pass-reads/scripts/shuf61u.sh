@@ -8,7 +8,9 @@
 # For each relink `top_sorted` and `Postings::advance` are compared with the side's unshuffled binary (GOT slots and
 # anonymous constants by kind). At the end the target directory is put back to the unshuffled build and compared.
 # Taken after the third review of the text asked whether builds in the linker's order sit inside their own
-# shuffled population.
+# shuffled population. The side head (4f00e71's engine code, the main checkout on the PR's branch, its compare
+# workspace's own target directory, whose output is final61/bin/head/adapter-persia-alone) was added afterwards for
+# the maintainer's step E (b).
 # Usage: systemd-inhibit --what=idle:sleep shuf61u.sh <side> <n>
 set -u
 T=/tmp/persia-wave8/t49; O=$T/final61; CG=/tmp/persia-wave8/cg; SIDE=${1:?side}; N=${2:?relinks}
@@ -19,10 +21,15 @@ case $N in [1-9]|[1-9][0-9]) ;; *) fail "relinks: 1 to 99, not '$N'";; esac
 case $SIDE in
   old) d=$W/t49-base; c=196c6b1; t=$T/target-base-p;;
   main) d=$W/t57-main; c=7c24d48; t=$T/target-main-p;;
+  head) d=/home/tomasito/dev/persia; c=; t=$d/benches/compare/target;;
   *) fail "side $SIDE";;
 esac
-[ "$(git -C $d rev-parse --short=7 HEAD)" = $c ] || fail "$SIDE worktree"
-git -C $d diff --quiet HEAD -- crates benches Cargo.toml Cargo.lock || fail "$SIDE's code differs"
+if [ $SIDE = head ]; then
+  git -C $d diff --quiet 4f00e71 -- crates benches Cargo.toml Cargo.lock || fail "head's code is not 4f00e71's"
+else
+  [ "$(git -C $d rev-parse --short=7 HEAD)" = $c ] || fail "$SIDE worktree"
+  git -C $d diff --quiet HEAD -- crates benches Cargo.toml Cargo.lock || fail "$SIDE's code differs"
+fi
 ref=$O/bin/$SIDE/adapter-persia-alone
 link() { # seed (0: no shuffle)
   if [ $1 = 0 ]; then (cd $d && CARGO_TARGET_DIR=$t $CG cargo build --release --manifest-path benches/compare/Cargo.toml -p adapter-persia) > $O/shufu/link-$SIDE-0.log 2>&1 || fail "link $SIDE 0"

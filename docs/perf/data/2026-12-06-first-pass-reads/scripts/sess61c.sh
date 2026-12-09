@@ -5,11 +5,15 @@
 # that both sides are of one session): the counters of groups m and f, two rounds (statx61.sh s61z; old then
 # main in the first, main then old in the second).
 # Usage: systemd-inhibit --what=idle:sleep sess61c.sh
+# Corrected after its runs, from the review of #173 (2026-12-08): the suspend check stops when journalctl fails
+# (it read a failure as no suspend). The committed outputs are unchanged.
 set -u
 T=/tmp/persia-wave8/t49; O=$T/final61; S=$T/scripts
 fail() { echo "STOP: $*"; exit 1; }
 date '+%Y-%m-%d %H:%M:%S' > $O/sess61c.start
 $S/statx61.sh s61z 2 "m f" $O/shuf/list-s61z.txt main || fail statx61
-journalctl --since "$(cat $O/sess61c.start)" 2>/dev/null | grep -E 'will suspend now|PM: suspend exit' > $O/sess61c-suspend.txt
+journalctl --since "$(cat $O/sess61c.start)" > $O/sess61c-journal.tmp 2> $O/sess61c-journal.err || { cat $O/sess61c-journal.err; rm -f $O/sess61c-journal.tmp $O/sess61c-journal.err; fail "journalctl could not be read"; }
+grep -E 'will suspend now|PM: suspend exit' $O/sess61c-journal.tmp > $O/sess61c-suspend.txt; [ $? -le 1 ] || fail "the journal could not be searched"
+rm -f $O/sess61c-journal.tmp $O/sess61c-journal.err
 [ -s $O/sess61c-suspend.txt ] && fail "the machine suspended during the session"
 echo "$(date -Is) SESS61C OK"

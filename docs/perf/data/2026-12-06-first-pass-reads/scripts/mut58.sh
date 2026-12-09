@@ -26,6 +26,10 @@
 # compared with HEAD before the copy is taken, so that a second run cannot copy a mutant; a list's
 # last line counts without its newline; the result lines are written by printf, so a backslash in a description
 # stays as it is.
+# Corrected after its runs, from the review of #173 (2026-12-08): the list goes through sed into <out>/list.split,
+# its status checked, before the loop reads it (a failing sed read as an empty list); a line that tee cannot write
+# to results.txt ends the script non-zero with its own STOP line. Replayed through a stub of cargo, runs 7 to 9 give
+# their results.txt again byte for byte.
 set -u
 R=/home/tomasito/dev/persia; F=$R/crates/persia-engine/src/segment/read/cache.rs; CG=/tmp/persia-wave8/cg
 S=/tmp/persia-wave8/t49/scripts; O=${1:?out dir}; L=${2:-$S/mutants58.txt}
@@ -45,8 +49,9 @@ state() { # log, exit status: pass, fail (a test failed or the test binary died)
   elif grep -qE 'test result: FAILED|^error: test failed' $1; then echo fail
   else echo unknown; fi
 }
-out() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" | tee -a $O/results.txt; }
-sed 's/\\|/\x01/g' "$L" | { while IFS='|' read -r id what old new || [ -n "$id" ]; do
+out() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" | tee -a $O/results.txt || { wf=1; return 1; }; }  # wf: the loop's
+sed 's/\\|/\x01/g' "$L" > $O/list.split || { echo "STOP: the list $L cannot be read into $O/list.split"; exit 1; }
+WF=0; ( wf=0; while IFS='|' read -r id what old new || [ -n "$id" ]; do
   old=$(printf '%s' "$old" | tr '\001' '|'); new=$(printf '%s' "$new" | tr '\001' '|')
   [ -n "$id$what$old$new" ] || continue   # an empty line
   case $id in ""|*[!A-Za-z0-9_.-]*) out "$id" "NOT APPLIED (an id is letters, digits, _ . -)" "$what"; touch $O/undecided; continue;; esac
@@ -71,9 +76,10 @@ sed 's/\\|/\x01/g' "$L" | { while IFS='|' read -r id what old new || [ -n "$id" 
   esac
   out "$id" "$v" "$what"
   cp $O/cache.rs.orig $F
-done; touch $O/loop-done; }
+done < $O/list.split; touch $O/loop-done; exit $wf ) || WF=1
 cp $O/cache.rs.orig $F && cmp -s $O/cache.rs.orig $F || { echo "STOP: cache.rs is not restored (the copy is $O/cache.rs.orig)"; exit 1; }
-echo "restored: cmp silent" | tee -a $O/results.txt
+echo "restored: cmp silent" | tee -a $O/results.txt || WF=1
 (cd $R && git status --short | grep -v '^?? .zed' ; true)
 [ -e $O/loop-done ] || { echo "STOP: the loop over the list did not reach its end (see $O/results.txt)"; exit 1; }
+[ "$WF" = 0 ] || { echo "STOP: a line could not be written to $O/results.txt (every line went to stdout above)"; exit 1; }
 [ ! -e $O/undecided ] || { echo "STOP: a mutant is UNDECIDED or NOT APPLIED (see $O/results.txt)"; exit 1; }

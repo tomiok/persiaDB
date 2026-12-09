@@ -5,6 +5,8 @@
 # the relinks' own differences in per cent, the correlation of the cycles and of the decoder's share between the
 # two tables; then the same without the tag given as the fourth argument, if any. Nothing is run.
 # Usage: repeat61.sh <first table> <second table> <side> [tag to leave out]
+# Corrected after its runs, from the review of #173 (2026-12-08): the row without the tag also needs three relinks,
+# else it stops non-zero. The committed layouts-old-repeat.txt is unchanged (byte for byte).
 set -u
 A=${1:?first table}; B=${2:?second table}; SIDE=${3:?side}; OUT=${4:-}
 for f in "$A" "$B"; do [ -s "$f" ] || { echo "STOP: no $f" >&2; exit 1; }; done
@@ -15,4 +17,7 @@ awk -F'\t' -v side=$SIDE -v out="$OUT" '
     return (m * sxy - sx * sy) / sqrt((m * sxx - sx * sx) * (m * syy - sy * sy)) }
   function line(skip,    i, t, m, ma, mb, d, s, ss) { for (i = 1; i <= n; i++) { t = tag[i]; if (t == skip) continue; m++; ma += a[t]; mb += b[t]; d = (b[t] / a[t] - 1) * 100; s += d; ss += d * d }
     printf "%s\t%d relinks%s\tmean %.0f\tmean %.0f\t%+.2f %%\ttheir own differences: mean %+.2f %%, sd %.2f %%\tr of the cycles %.3f\tr of the decoder share %.3f\n", side, m, skip == "" ? "" : " (without " skip ")", ma / m, mb / m, (mb / ma - 1) * 100, s / m, sqrt((ss - s * s / m) / (m - 1)), r(a, b, skip), r(sa, sb, skip) }
-  END { if (n < 3) { print "STOP: fewer than three relinks of " side " in both tables" > "/dev/stderr"; exit 1 } line(""); if (out != "") line(out) }' "$A" "$B"
+  END { if (n < 3) { print "STOP: fewer than three relinks of " side " in both tables" > "/dev/stderr"; exit 1 }
+    for (i = 1; i <= n; i++) if (tag[i] != out) m++
+    if (out != "" && m < 3) { print "STOP: fewer than three relinks of " side " in both tables without " out > "/dev/stderr"; exit 1 }
+    line(""); if (out != "") line(out) }' "$A" "$B"

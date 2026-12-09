@@ -1,0 +1,27 @@
+relinks s1 to s48
+old	48 relinks	cycles: mean 5793405072	sd 197430470 (3.41 %)	lowest 5405450900	median 5764925460	highest 6345567648
+old	48 relinks	decoder share, %: mean 39.3	sd 12.6	lowest 24.9	median 33.8	highest 69.1
+head	48 relinks	cycles: mean 5786529639	sd 181361873 (3.13 %)	lowest 5392797857	median 5806574497	highest 6180266722
+head	48 relinks	decoder share, %: mean 40.4	sd 11.6	lowest 24.7	median 43.1	highest 68.4
+head over old	-0.12 %	standard error of the difference 0.67 % of old
+seeds with head above old	26 of 48
+cycles against decoder uops	96 binaries	r = 0.830	r2 = 0.689	cycles = 5275620326 + 0.1017 x decoder uops
+cycles against decoder uops and fetch stalls	96 binaries	R2 = 0.705	cycles = 4325377759 + 0.1011 x decoder uops + 0.3803 x fetch stalls
+relinks s1 to s12
+old	12 relinks	cycles: mean 5745971183	sd 260870259 (4.54 %)	lowest 5405450900	median 5701144979	highest 6345567648
+old	12 relinks	decoder share, %: mean 39.4	sd 12.2	lowest 24.9	median 36.2	highest 57.7
+head	12 relinks	cycles: mean 5808468493	sd 188659069 (3.25 %)	lowest 5567785983	median 5767341400	highest 6122758434
+head	12 relinks	decoder share, %: mean 42.0	sd 13.0	lowest 24.7	median 45.2	highest 61.1
+head over old	+1.09 %	standard error of the difference 1.62 % of old
+seeds with head above old	8 of 12
+cycles against decoder uops	24 binaries	r = 0.872	r2 = 0.761	cycles = 5140820605 + 0.1231 x decoder uops
+cycles against decoder uops and fetch stalls	24 binaries	R2 = 0.803	cycles = 3396550967 + 0.1206 x decoder uops + 0.6966 x fetch stalls
+relinks s13 to s48
+old	36 relinks	cycles: mean 5809216369	sd 172991937 (2.98 %)	lowest 5443620324	median 5787652072	highest 6171685278
+old	36 relinks	decoder share, %: mean 39.3	sd 12.8	lowest 26.2	median 33.8	highest 69.1
+head	36 relinks	cycles: mean 5779216687	sd 181006264 (3.13 %)	lowest 5392797857	median 5811994500	highest 6180266722
+head	36 relinks	decoder share, %: mean 39.8	sd 11.2	lowest 26.3	median 42.4	highest 68.4
+head over old	-0.52 %	standard error of the difference 0.72 % of old
+seeds with head above old	18 of 36
+cycles against decoder uops	72 binaries	r = 0.821	r2 = 0.674	cycles = 5318811548 + 0.0947 x decoder uops
+cycles against decoder uops and fetch stalls	72 binaries	R2 = 0.686	cycles = 4550941401 + 0.0946 x decoder uops + 0.3073 x fetch stalls

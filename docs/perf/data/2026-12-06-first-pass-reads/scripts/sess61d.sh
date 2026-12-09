@@ -7,6 +7,9 @@
 # here, the s0 ones compared with the copies build61.sh and shuf61m.sh made. The counters of
 # groups m and f, ten rounds (statx61.sh s61w; old then main in odd rounds, main then old in even ones).
 # Usage: systemd-inhibit --what=idle:sleep sess61d.sh
+# Corrected after its runs, from the review of #173 (2026-12-08): the suspend check stops when journalctl fails
+# (it read a failure as no suspend); the s0 aligned adapters are compared with §9.10's again after the run. The
+# committed outputs are unchanged.
 set -u
 T=/tmp/persia-wave8/t49; O=$T/final61; S=$T/scripts
 fail() { echo "STOP: $*"; exit 1; }
@@ -20,6 +23,9 @@ cmp -s $T/final58/bin/main/adapter-persia-aligned $O/bin/main/adapter-persia-ali
 printf 's0 old old/adapter-persia-aligned\ns0 main main/adapter-persia-aligned\nws old ws/old/adapter-persia\nws main ws/main/adapter-persia\n' > $O/shuf/list-s61w.txt
 $S/statx61.sh s61w 10 "m f" $O/shuf/list-s61w.txt main || fail statx61
 (cd $O/bin && sha256sum -c --quiet $O/SHA256SUMS-ws) || fail "the workspace adapters changed"
-journalctl --since "$(cat $O/sess61d.start)" 2>/dev/null | grep -E 'will suspend now|PM: suspend exit' > $O/sess61d-suspend.txt
+for s in old main; do cmp -s $T/final58/bin/$s/adapter-persia-aligned $O/bin/$s/adapter-persia-aligned || fail "$s's aligned adapter changed during the session"; done
+journalctl --since "$(cat $O/sess61d.start)" > $O/sess61d-journal.tmp 2> $O/sess61d-journal.err || { cat $O/sess61d-journal.err; rm -f $O/sess61d-journal.tmp $O/sess61d-journal.err; fail "journalctl could not be read"; }
+grep -E 'will suspend now|PM: suspend exit' $O/sess61d-journal.tmp > $O/sess61d-suspend.txt; [ $? -le 1 ] || fail "the journal could not be searched"
+rm -f $O/sess61d-journal.tmp $O/sess61d-journal.err
 [ -s $O/sess61d-suspend.txt ] && fail "the machine suspended during the session"
 echo "$(date -Is) SESS61D OK"

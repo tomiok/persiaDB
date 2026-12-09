@@ -1,0 +1,9 @@
+2026-12-09T00:17:52-03:00
+SHA256SUMS: 8 binaries, OK
+SHA256SUMS-shuf: 98 binaries, OK
+SHA256SUMS-shuf.12: 26 binaries, OK
+SHA256SUMS-shuf-main: 49 binaries, OK
+SHA256SUMS-shufu: 98 binaries, OK
+SHA256SUMS-shufu-head: 48 binaries, OK
+SHA256SUMS-ws: 2 binaries, OK
+SHA256SUMS-ws-head: 1 binaries, OK

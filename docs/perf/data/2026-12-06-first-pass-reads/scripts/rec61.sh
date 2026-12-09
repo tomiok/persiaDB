@@ -8,7 +8,12 @@
 # With an event, a period and a name after the kinds (as run: `3 "aa af da df"
 # de_dis_uops_from_decoder.decoder_dispatched:u 200003 dec`), the records are of that event, one sample every
 # <period> events (<kind>-<side>-<round>-<name>.data), with no call-graph record.
+# Limitations, as run: old's record is always taken before head's in a round: the records are not counterbalanced,
+# the counters of stat61.sh are. The profiling state is read before and after each rec61.sh run (about 30 s for the
+# cycles, 20 s for the decoder's µops), not around each record.
 # Usage: systemd-inhibit --what=idle:sleep rec61.sh <rounds> [kinds [event period name]]
+# Corrected after its runs, from the review of #173 (2026-12-08): every kind is checked (aa af da df) before
+# anything is recorded, and the limitations above are stated. The committed records and outputs are unchanged.
 set -u
 T=/tmp/persia-wave8/t49; O=$T/final61; B=$O/bin; S=$T/scripts; P=$O/prof
 Q=/home/tomasito/dev/persia-wt/perf-batch1/benches/compare/data/msmarco/200k/queries-1.jsonl
@@ -17,6 +22,8 @@ N=${1:?rounds}; K=${2:-aa af da df}; EV=${3:-}; PER=${4:-}; NAME=${5:-}
 fail() { echo "STOP: $*"; exit 1; }
 case $N in [1-9]) ;; *) fail "rounds: 1 to 9, not '$N'";; esac
 [ -z "$EV" ] || { [ -n "$PER" ] && [ -n "$NAME" ]; } || fail "an event needs a period and a name"
+nk=0; for k in $K; do case $k in aa|af|da|df) ;; *) fail "kind: aa, af, da or df, not '$k'";; esac; nk=$((nk+1)); done
+[ $nk -gt 0 ] || fail "no kind"
 mkdir -p $P
 (cd $B && sha256sum -c --quiet $O/SHA256SUMS) || fail "binaries changed"
 [ "$(sha256sum < $F | cut -d' ' -f1)" = $SHA ] || fail "index sha before"

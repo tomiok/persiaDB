@@ -6,6 +6,8 @@
 # harness ran them in §9.10 (built with the compare workspace; tag ws). The counters of groups m and f, two rounds
 # (statx61.sh s61v; old then main in the first, main then old in the second).
 # Usage: systemd-inhibit --what=idle:sleep sess61e.sh
+# Corrected after its runs, from the review of #173 (2026-12-08): the suspend check stops when journalctl fails
+# (it read a failure as no suspend). The committed outputs are unchanged.
 set -u
 T=/tmp/persia-wave8/t49; O=$T/final61; S=$T/scripts
 fail() { echo "STOP: $*"; exit 1; }
@@ -13,6 +15,8 @@ date '+%Y-%m-%d %H:%M:%S' > $O/sess61e.start
 { printf 'alone old old/adapter-persia-alone\nalone main main/adapter-persia-alone\nws old ws/old/adapter-persia\nws main ws/main/adapter-persia\n'
   s=1; while [ $s -le 48 ]; do printf 's%d old shufu/adapter-persia-old-u%d\ns%d main shufu/adapter-persia-main-u%d\n' $s $s $s $s; s=$((s+1)); done; } > $O/shuf/list-s61v.txt
 $S/statx61.sh s61v 2 "m f" $O/shuf/list-s61v.txt main || fail statx61
-journalctl --since "$(cat $O/sess61e.start)" 2>/dev/null | grep -E 'will suspend now|PM: suspend exit' > $O/sess61e-suspend.txt
+journalctl --since "$(cat $O/sess61e.start)" > $O/sess61e-journal.tmp 2> $O/sess61e-journal.err || { cat $O/sess61e-journal.err; rm -f $O/sess61e-journal.tmp $O/sess61e-journal.err; fail "journalctl could not be read"; }
+grep -E 'will suspend now|PM: suspend exit' $O/sess61e-journal.tmp > $O/sess61e-suspend.txt; [ $? -le 1 ] || fail "the journal could not be searched"
+rm -f $O/sess61e-journal.tmp $O/sess61e-journal.err
 [ -s $O/sess61e-suspend.txt ] && fail "the machine suspended during the session"
 echo "$(date -Is) SESS61E OK"

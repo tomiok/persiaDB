@@ -5,11 +5,15 @@
 # second). Taken after the first session's twelve relinks were seen: they did not settle whether the two sides'
 # means differ.
 # Usage: systemd-inhibit --what=idle:sleep sess61b.sh
+# Corrected after its runs, from the review of #173 (2026-12-08): the suspend check stops when journalctl fails
+# (it read a failure as no suspend). The committed outputs are unchanged.
 set -u
 T=/tmp/persia-wave8/t49; O=$T/final61; S=$T/scripts
 fail() { echo "STOP: $*"; exit 1; }
 date '+%Y-%m-%d %H:%M:%S' > $O/sess61b.start
 $S/statx61.sh s61y 2 "m f" $O/shuf/list-s61y.txt || fail statx61
-journalctl --since "$(cat $O/sess61b.start)" 2>/dev/null | grep -E 'will suspend now|PM: suspend exit' > $O/sess61b-suspend.txt
+journalctl --since "$(cat $O/sess61b.start)" > $O/sess61b-journal.tmp 2> $O/sess61b-journal.err || { cat $O/sess61b-journal.err; rm -f $O/sess61b-journal.tmp $O/sess61b-journal.err; fail "journalctl could not be read"; }
+grep -E 'will suspend now|PM: suspend exit' $O/sess61b-journal.tmp > $O/sess61b-suspend.txt; [ $? -le 1 ] || fail "the journal could not be searched"
+rm -f $O/sess61b-journal.tmp $O/sess61b-journal.err
 [ -s $O/sess61b-suspend.txt ] && fail "the machine suspended during the session"
 echo "$(date -Is) SESS61B OK"

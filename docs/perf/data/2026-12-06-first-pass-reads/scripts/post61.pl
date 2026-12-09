@@ -12,7 +12,8 @@
 #   <out>-line.tsv   the same summed by source line, the whole inline chain as the label ("fn@file:line <
 #                    caller@file:line ...", innermost first, generic arguments and module paths cut, paths cut
 #                    to the file's name; the head's label, old's beside it): cycles old, head, head minus old,
-#                    [decoder old, head,] instructions, first offset, the label, old's label
+#                    [decoder old, head,] instructions, first offset, the label, old's label ("=" when every
+#                    instruction of the line has the head's label at old, else old's labels, " | " between them)
 #   <out>-own.tsv    the same summed by the function's own source line, the last frame of each instruction's
 #                    chain (everything inlined into a line of the function counts for that line): cycles old,
 #                    head, head minus old, [decoder old, head,] instructions, the line
@@ -25,12 +26,20 @@
 #                    here, so a loop closed only through a jump table is not seen.
 # Usage: post61.pl --sym <regex> --old <binary> --head <binary> --old-samples a,b,c --head-samples a,b,c
 #                  [--old-dec a,b,c --head-dec a,b,c] --out <prefix>
-use strict; use warnings;
+# Corrected after its runs, from the review of #173 (2026-12-08): dis61.pl is the one next to this script, it, nm
+# and addr2line run without a shell; -line.tsv's old label was the first instruction's, now every one of the
+# line's; the committed tables made again are the same, byte for byte (no line there has two old labels).
+use strict; use warnings; use FindBin;
 my %o; while (@ARGV) { my $k = shift; $k =~ s/^--// or die "bad argument $k\n"; $o{$k} = shift; }
 for (qw(sym old head old-samples head-samples out)) { die "missing --$_\n" unless defined $o{$_} }
-my $DIS = '/tmp/persia-wave8/t49/scripts/dis61.pl';
-sub dis { my ($bin) = @_; my @r = map { chomp; [split /\t/] } `$DIS $bin '$o{sym}'`; die "STOP: dis $bin\n" if $? || !@r; \@r }
-sub msym { my ($bin) = @_; my @m = grep { /$o{sym}/ } `nm -S --defined-only $bin`; die "STOP: symbol in $bin\n" unless @m == 1; (split ' ', $m[0])[3] }
+my $DIS = "$FindBin::RealBin/dis61.pl";   # the dis61.pl next to this script
+sub run { my ($what, @cmd) = @_;   # a command's output lines, no shell; $what names it and its binary
+  open my $h, '-|', @cmd or die "STOP: cannot run $what: $!\n"; my @l = <$h>;
+  close $h or die "STOP: $what failed" . ($! ? ": $!" : sprintf(' (status %d)', $? >> 8)) . "\n"; @l }
+sub dis { my ($bin) = @_; my @r = map { chomp; [split /\t/] } run("$DIS on $bin", $^X, $DIS, $bin, $o{sym});
+  die "STOP: dis $bin\n" unless @r; \@r }
+sub msym { my ($bin) = @_; my @m = grep { /$o{sym}/ } run("nm on $bin", 'nm', '-S', '--defined-only', $bin);
+  die "STOP: symbol in $bin\n" unless @m == 1; (split ' ', $m[0])[3] }
 sub sums { my ($files, $sym) = @_; my %c; my @f = split /,/, $files;
   for my $f (@f) { open my $h, '<', $f or die "STOP: $f\n"; while (<$h>) { chomp; my ($p, $s, $off) = split /\t/; $c{hex $off} += $p if $s eq $sym } }
   $_ /= (1e6 * @f) for values %c; \%c }
@@ -42,9 +51,8 @@ sub short { my ($x) = @_;   # a function's name without its generic arguments an
     $ty =~ s/<.*$//; $ty =~ s/ as .*$//; $rest =~ s/<.*$//; $x = "$ty$rest";
   } else { $x =~ s/<.*$// }
   $x =~ s/(?<![A-Za-z0-9_])(?:[a-z_0-9]+::)+(?=[A-Za-z_\{])//g; $x =~ s/::$//; $x }
-sub lines { my ($bin, $d) = @_; my %l; my $in = join "\n", map { '0x' . $_->[1] } @$d;
-  my $tmp = "$o{out}.addrs.$$"; open my $t, '>', $tmp or die; print $t "$in\n"; close $t;
-  my @out = `addr2line -e $bin -a -i -f -C < $tmp`; unlink $tmp; die "STOP: addr2line $bin\n" if $?;
+sub lines { my ($bin, $d) = @_; my %l;   # the addresses as arguments: addr2line reads stdin only without them
+  my @out = run("addr2line on $bin", 'addr2line', '-e', $bin, '-a', '-i', '-f', '-C', map { '0x' . $_->[1] } @$d);
   my ($cur, @chain);
   my $flush = sub { $l{$cur} = join ' < ', @chain if defined $cur };
   for (my $i = 0; $i < @out; $i++) { chomp(my $x = $out[$i]);
@@ -71,12 +79,14 @@ sub inner { my @c = split / < /, $_[0]; @c > 1 ? "$c[0] (in $c[-1], " . (@c - 1)
 printf $f "%s\n", join "\t", sprintf('%x', $_->{off}), $_->{ao}, $_->{ah}, sprintf('%.3f', $_->{co}), sprintf('%.3f', $_->{ch}), sprintf('%+.3f', $_->{ch} - $_->{co}), d($_->{xo}, $_->{xh}), $_->{ins}, inner($_->{lh}) for @I;
 close $f;
 my (%L, @order);
-for (@I) { my $k = $_->{lh}; push @order, $k unless $L{$k}; my $e = $L{$k} //= { n => 0, first => $_->{off}, lo => $_->{lo} };
+for (@I) { my $k = $_->{lh}; push @order, $k unless $L{$k}; my $e = $L{$k} //= { n => 0, first => $_->{off}, lo => [], seen => {} };
+  push @{$e->{lo}}, $_->{lo} unless $e->{seen}{$_->{lo}}++;   # every distinct old label of the line, in the order first seen
   $e->{$_} += 0 for qw(co ch xo xh); $e->{co} += $_->{co}; $e->{ch} += $_->{ch}; $e->{xo} += $_->{xo}; $e->{xh} += $_->{xh}; $e->{n}++ }
 open $f, '>', "$o{out}-line.tsv" or die;
 for my $k (sort { ($L{$b}{ch} - $L{$b}{co}) <=> ($L{$a}{ch} - $L{$a}{co}) } @order) { my $e = $L{$k};
   next unless $e->{co} + $e->{ch} + $e->{xo} + $e->{xh} > 0;   # a line no sample fell on is left out
-  printf $f "%s\n", join "\t", sprintf('%.3f', $e->{co}), sprintf('%.3f', $e->{ch}), sprintf('%+.3f', $e->{ch} - $e->{co}), d($e->{xo}, $e->{xh}), $e->{n}, sprintf('%x', $e->{first}), $k, $e->{lo} eq $k ? "=" : $e->{lo} }
+  printf $f "%s\n", join "\t", sprintf('%.3f', $e->{co}), sprintf('%.3f', $e->{ch}), sprintf('%+.3f', $e->{ch} - $e->{co}), d($e->{xo}, $e->{xh}), $e->{n}, sprintf('%x', $e->{first}), $k,
+    (@{$e->{lo}} == 1 && $e->{lo}[0] eq $k) ? "=" : join(' | ', @{$e->{lo}}) }
 close $f;
 my (%W, @worder);   # by the function's own source line: the last frame of an instruction's inline chain
 for (@I) { my $k = (split / < /, $_->{lh})[-1]; push @worder, $k unless $W{$k}; my $e = $W{$k} //= { n => 0 };

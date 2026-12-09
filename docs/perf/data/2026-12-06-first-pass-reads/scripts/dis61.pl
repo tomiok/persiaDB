@@ -5,14 +5,19 @@
 # out of it with the target's symbol alone; a %rip-relative operand loses its displacement ("D(%rip)") and keeps
 # objdump's symbol for it without the address.
 # Usage: dis61.pl <binary> <regex of the mangled symbol, one match> > function.dis
+# Corrected after its runs, from the review of #173 (2026-12-08): nm and objdump run without a shell (list-form
+# open), each failure names the binary; the output is unchanged (byte for byte on the binaries of the tables).
 use strict; use warnings;
 my ($bin, $re) = @ARGV; die "usage: dis61.pl <binary> <symbol regex>\n" unless defined $re;
-my @m = grep { /$re/ } `nm -S --defined-only $bin`; die "nm failed\n" if $?;
+sub run { my @cmd = @_;   # a command's output lines, no shell; the binary is the last argument
+  open my $h, '-|', @cmd or die "STOP: cannot run $cmd[0] on $cmd[-1]: $!\n"; my @l = <$h>;
+  close $h or die "STOP: $cmd[0] failed on $cmd[-1]" . ($! ? ": $!" : sprintf(' (status %d)', $? >> 8)) . "\n"; @l }
+my @m = grep { /$re/ } run('nm', '-S', '--defined-only', $bin);
 die "STOP: " . scalar(@m) . " symbols match $re in $bin\n" unless @m == 1;
 my ($st, $sz) = map { hex } (split ' ', $m[0])[0, 1]; my $en = $st + $sz;
-open my $d, '-|', sprintf('objdump -d --no-show-raw-insn -C --start-address=0x%x --stop-address=0x%x %s', $st, $en, $bin) or die;
 my $n = 0;
-while (<$d>) {
+my @range = (sprintf('--start-address=0x%x', $st), sprintf('--stop-address=0x%x', $en));
+for (run('objdump', '-d', '--no-show-raw-insn', '-C', @range, $bin)) {
   next unless /^\s*([0-9a-f]+):\t(.*)$/; my ($a, $ins) = (hex $1, $2);
   if ($ins =~ /^(j[a-z]+|call|jmp)\s+([0-9a-f]+)\s+<(.*)>\s*$/) {
     my ($op, $t, $sym) = ($1, hex $2, $3);
@@ -22,4 +27,4 @@ while (<$d>) {
   $ins =~ s/\s+$//; $ins =~ s/\s+/ /g;
   printf "%x\t%x\t%s\n", $a - $st, $a, $ins; $n++;
 }
-close $d or die "objdump failed\n"; die "STOP: no instruction\n" unless $n;
+die "STOP: no instruction in $bin\n" unless $n;

@@ -17,12 +17,20 @@
 #                                        the line fitted through them, and R² of the least-squares plane through
 #                                        the decoder's µops and the instruction cache's fetch stalls; then the
 #                                        same summary over s1 to s12 alone, and over the relinks after s12 alone
-# The second side is `head`, or the name in the environment's SIDE2 (the third session's `main`).
+# The second side is `head`, or the name in the environment's SIDE2 (the third session's `main`); the first is `old`,
+# or the name in SIDE1.
 # Usage: layouts61.sh table|summary <runs.tsv> [<runs.tsv>...]
+# Corrected after its runs, from the review of #173 (2026-12-08): a mode other than table or summary, and in summary
+# a side with no rows, stop non-zero; SIDE1 is new. The committed layouts-* outputs are unchanged (byte for byte).
 set -u
 M=${1:?table or summary}; shift; [ $# -ge 1 ] || { echo "STOP: no runs file" >&2; exit 1; }
+case $M in table|summary) ;; *) echo "STOP: table or summary, not '$M'" >&2; exit 1;; esac
 for f in "$@"; do [ -s "$f" ] || { echo "STOP: no $f" >&2; exit 1; }; done
-cat "$@" | awk -F'\t' -v M=$M -v H=${SIDE2:-head} '
+S1=${SIDE1:-old}; S2=${SIDE2:-head}; [ "$S1" != "$S2" ] || { echo "STOP: SIDE1 and SIDE2 are both $S1" >&2; exit 1; }
+if [ $M = summary ]; then for s in "$S1" "$S2"; do
+  cat "$@" | awk -F'\t' -v s="$s" '$4 == s { f = 1 } END { exit !f }' || { echo "STOP: no rows of side $s" >&2; exit 1; }
+done; fi
+cat "$@" | awk -F'\t' -v M=$M -v O="$S1" -v H="$S2" '
   { k = $3 "\t" $4; if (!(k in seen)) { seen[k] = 1; order[++n] = k } e = $5 "/" $6; s[k, e] += $7; c[k, e]++ }
   function fig(k, e) { return s[k, e] / c[k, e] }
   function stats(side, first, last,    i, j, m, v, t, x, nn, sd, med, a) {
@@ -39,12 +47,12 @@ cat "$@" | awk -F'\t' -v M=$M -v H=${SIDE2:-head} '
   }
   function summary(first, last,    i, j, k, up, t, sx, sy, sxx, syy, sxy, nn, b, a, r, se, side, sz, szz, sxz, syz, mx, my, mz, cxx, czz, cxz, cxy, czy, b1, b2, det) {
     printf "relinks s%d to s%d\n", first, last
-    stats("old", first, last); stats(H, first, last)
-    se = sqrt(SD["old"] ^ 2 / N["old"] + SD[H] ^ 2 / N[H])
-    printf "%s over old\t%+.2f %%\tstandard error of the difference %.2f %% of old\n", H, (MEAN[H] / MEAN["old"] - 1) * 100, se / MEAN["old"] * 100
-    for (i = first; i <= last; i++) { if (!(("s" i "\told") in seen) || !(("s" i "\t" H) in seen)) continue; t++; if (cy["s" i "\t" H] > cy["s" i "\told"]) up++ }
-    printf "seeds with %s above old\t%d of %d\n", H, up, t
-    for (i = first; i <= last; i++) for (j = 1; j <= 2; j++) { side = (j == 1) ? "old" : H; k = "s" i "\t" side; if (!(k in seen)) continue
+    stats(O, first, last); stats(H, first, last)
+    se = sqrt(SD[O] ^ 2 / N[O] + SD[H] ^ 2 / N[H])
+    printf "%s over %s\t%+.2f %%\tstandard error of the difference %.2f %% of %s\n", H, O, (MEAN[H] / MEAN[O] - 1) * 100, se / MEAN[O] * 100, O
+    for (i = first; i <= last; i++) { if (!(("s" i "\t" O) in seen) || !(("s" i "\t" H) in seen)) continue; t++; if (cy["s" i "\t" H] > cy["s" i "\t" O]) up++ }
+    printf "seeds with %s above %s\t%d of %d\n", H, O, up, t
+    for (i = first; i <= last; i++) for (j = 1; j <= 2; j++) { side = (j == 1) ? O : H; k = "s" i "\t" side; if (!(k in seen)) continue
       nn++; sx += de[k]; sy += cy[k]; sz += ic[k]; sxx += de[k] ^ 2; syy += cy[k] ^ 2; szz += ic[k] ^ 2; sxy += de[k] * cy[k]; sxz += de[k] * ic[k]; syz += cy[k] * ic[k] }
     b = (nn * sxy - sx * sy) / (nn * sxx - sx * sx); a = (sy - b * sx) / nn; r = (nn * sxy - sx * sy) / sqrt((nn * sxx - sx * sx) * (nn * syy - sy * sy))
     printf "cycles against decoder uops\t%d binaries\tr = %.3f\tr2 = %.3f\tcycles = %.0f + %.4f x decoder uops\n", nn, r, r * r, a, b
@@ -55,5 +63,5 @@ cat "$@" | awk -F'\t' -v M=$M -v H=${SIDE2:-head} '
   END {
     for (i = 1; i <= n; i++) { k = order[i]; cy[k] = fig(k, "m/cycles"); de[k] = fig(k, "f/de_dis_uops_from_decoder.decoder_dispatched"); oc[k] = fig(k, "f/de_dis_uops_from_decoder.opcache_dispatched"); sh[k] = de[k] / (de[k] + oc[k]) * 100; ic[k] = fig(k, "f/ic_fetch_stall.ic_stall_any")
       if (M == "table") printf "%s\t%d\t%.0f\t%.0f\t%.0f\t%.0f\t%.1f\t%.0f\n", k, c[k, "m/cycles"], cy[k], fig(k, "m/instructions"), de[k], oc[k], sh[k], ic[k] }
-    if (M == "summary") { last = 0; for (i = 1; i <= 99; i++) if (("s" i "\told") in seen) last = i; summary(1, last); if (last > 12) { summary(1, 12); summary(13, last) } }
+    if (M == "summary") { last = 0; for (i = 1; i <= 99; i++) if (("s" i "\t" O) in seen) last = i; summary(1, last); if (last > 12) { summary(1, 12); summary(13, last) } }
   }'
