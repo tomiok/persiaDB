@@ -64,7 +64,7 @@ under 30 µs, that is from the page cache; the finding's §9.4). The finding's �
 runs are written up in `docs/benchmarks/compare-2026-12-07-200k-after-15.2.49.md`.
 
 - `phase2/profiling-state-phase2.csv`: as `profiling-state.csv`, 330 reads from 2026-12-06 22:36 to 2026-12-07 23:36
-  and 72 more on 2026-12-08 from 17:48 to 19:55 (the cycles by line, below),
+  and 76 more on 2026-12-08 from 17:48 to 21:22 (the cycles by line, below),
   before and after every run, bench, A/B side and comparison run: governor `performance`, `perf_event_paranoid` 1,
   `kptr_restrict` 1 in every one. `run49.sh` and `rec49.sh` write it since phase 2 (their `CSV=` line; phase 1 wrote
   `profiling-state.csv`).
@@ -285,14 +285,14 @@ The finding's §9.10. Commit `8e2c9954` (tests `afd3eba0`, `a3f5319e`). Three si
   but for comments reworded before that commit was amended. `m15`'s label in run 9's list is narrower than the
   mutant, which takes the lock once more on every miss of a keeping cache.
 
-## Cycles by line in the aligned builds (ROADMAP 15.2.56, its first step; 2026-12-08, 17:38 to 19:55)
+## Cycles by line in the aligned builds (ROADMAP 15.2.56, its first step; 2026-12-08, 17:38 to 21:22)
 
 The finding's §9.11. Measurement only: no engine code changed. Two sides: `old` (`196c6b1`, before #169) and
-`head` (`4f00e71`, `main` after #172); and, as a control in the third and fourth sessions, `main` before #172
+`head` (`4f00e71`, `main` after #172); and, as a control in the third to fifth sessions, `main` before #172
 (`7c24d48`).
 Everything is under `phase2/lines-4f00e71/` but the scripts (`scripts/`, the ones named `*61*`), the driver's two
 sets of rounds (`phase2/runs/t61t.tsv`, `t61u.tsv`, their times in `times-phase2.txt`) and the profiling state
-(`phase2/profiling-state-phase2.csv`: 72 reads that day, all `performance`, 1, 1; the eight whose note says
+(`phase2/profiling-state-phase2.csv`: 76 reads that day, all `performance`, 1, 1; the eight whose note says
 `smoke`, `smokex` or `(af)` belong to trial runs of the scripts, 17:48 to 18:01, whose output was deleted).
 
 - The binaries (not committed; each is checked against these sums before a session, and all were checked against
@@ -308,16 +308,22 @@ sets of rounds (`phase2/runs/t61t.tsv`, `t61u.tsv`, their times in `times-phase2
     built alone as built (`adapter-persia-alone`; old's is §9.10's fifth session's). It ran three times: for 12
     relinks before the first session (that run printed the 26 checksums themselves); for 48 before the second,
     where it linked seeds 13 to 48 of each side (72 relinks; for seeds 1 to 12 cargo found the first run's outputs
-    up to date and linked nothing, so those 24 files are the first run's) and stopped at its last step on a check that wanted the head's as-built adapter built again ("not rebuilt", a message the script
-    no longer has); and, that check corrected and the stamp the second run had made again put back by hand to the
+    up to date and linked nothing, so those 24 files are the first run's) and stopped at its last step on a check
+    that wanted the head's as-built adapter built again ("not rebuilt", a message the script no longer has);
+    and, that check corrected and the stamp the second run had made again put back by hand to the
     first run's time (`touch -d`, 17:52:05), once more to finish. Its header has this.
   - `scripts/shuf61m.sh` (`shuf61m.out`, `SHA256SUMS-shuf-main`, `shuf/functions-main.tsv`): the control, the
     aligned adapter of `main` before #172 (§9.10's file) linked again the same way, seeds 1 to 48. `SHA256SUMS-ws`:
     the adapters of old and of `main` as the harness ran them in §9.10 (built with the compare workspace), copied
     for the fourth session.
+  - `scripts/shuf61u.sh` (`shuf61u.out`, `SHA256SUMS-shufu`, `shuf/functions-unaligned-old.tsv`,
+    `functions-unaligned-main.tsv`): the adapter of old and of `main` before #172 built for its package alone, as
+    built (no alignment; `main`'s is built here, old's is the one above), each linked again the same way, seeds 1
+    to 48.
 - The sessions, each one command under a sleep inhibitor: `scripts/sess61a.sh` (`sess61a.out`, 18:22:03 to
   18:41:20), `scripts/sess61b.sh` (`sess61b.out`, 18:51:35 to 18:56:13), `scripts/sess61c.sh` (`sess61c.out`,
-  19:26:57 to 19:33:09) and `scripts/sess61d.sh` (`sess61d.out`, 19:53:53 to 19:55:08).
+  19:26:57 to 19:33:09), `scripts/sess61d.sh` (`sess61d.out`, 19:53:53 to 19:55:08) and `scripts/sess61e.sh`
+  (`sess61e.out`, 21:15:36 to 21:22:01).
   - `scripts/stat61.sh`: `perf stat` on the four kinds of binary (`aa`, `af`: the adapter aligned, and with frame
     pointers; `da`, `df`: the driver likewise), ten rounds of old, head, head, old, four groups of at most five
     events a run. `runs/s61a.tsv`: round, place in the round, kind, side, group, event, count; `runs/s61a-p50.tsv`:
@@ -326,13 +332,14 @@ sets of rounds (`phase2/runs/t61t.tsv`, `t61u.tsv`, their times in `times-phase2
     with `--call-graph fp`), then of the µops the decoder dispatched, a sample every 200 003. The records are not
     committed (119 MiB; 275 MiB with the sample dumps `post61.sh` makes of them).
   - `scripts/statx61.sh` on a list of adapter pairs (`shuf/list-s61x.txt`, `list-s61y.txt`, `list-s61z.txt`,
-    `list-s61w.txt`):
+    `list-s61w.txt`, `list-s61v.txt`):
     `runs/s61x.tsv` (the unshuffled pair `s0`, relinks `s1` to `s12` and the as-built pair `alone`, four rounds),
     `runs/s61y.tsv` (relinks `s13` to `s48`, two rounds, the second session, taken after the first twelve were
     seen), `runs/s61z.tsv` (the third session: old's 48 relinks again and `main`'s 48, two rounds) and
     `runs/s61w.tsv` (the fourth: old against `main` on the adapters the harness ran, tag `ws`, and on the
-    unshuffled aligned adapters, tag `s0`, ten rounds); round, place, tag, side, group, event, count; `-p50.tsv`
-    as above.
+    unshuffled aligned adapters, tag `s0`, ten rounds) and `runs/s61v.tsv` (the fifth: old against `main` on the
+    adapters built alone as built, tag `alone`, on their 48 relinks each, tags `s1` to `s48`, and on the
+    harness's, tag `ws`, two rounds); round, place, tag, side, group, event, count; `-p50.tsv` as above.
   - `scripts/sorted49.sh` on the two pairs of aligned drivers: `t61t` (`abase`, `ahead6`: aligned) and `t61u`
     (`fbase6`, `fhead6`: aligned with frame pointers). The three drivers copied for it were compared with the
     session's binaries afterwards (the same bytes).
@@ -346,7 +353,8 @@ sets of rounds (`phase2/runs/t61t.tsv`, `t61u.tsv`, their times in `times-phase2
     `stat-kinds.tsv` (one line a kind: cycles old, head, per cent, rounds with the head above, rounds,
     instructions and branch misses in per cent, the decoder's µops old, head, the op cache's old, head, the
     decoder's share old, head). `stat-main-events.tsv`, `stat-main-rounds.tsv`, `stat-main-kinds.tsv`: the same
-    for the fourth session (`runs/s61w.tsv`), the second side `main`, a line a tag.
+    for the fourth session (`runs/s61w.tsv`), the second side `main`, by tag where those have a kind (a round
+    there has one run a side, so `stat-main-rounds.tsv`'s figures are single runs).
   - `layouts-table.tsv` (tag, side, runs, cycles, instructions, the decoder's µops, the op cache's, the decoder's
     share in per cent, the instruction cache's stalled cycles (`ic_fetch_stall.ic_stall_any`): a binary's figure
     is the mean of its runs) and
@@ -355,8 +363,10 @@ sets of rounds (`phase2/runs/t61t.tsv`, `t61u.tsv`, their times in `times-phase2
     head's mean over old's with the standard error of the difference; the seeds with the head's relink above
     old's; the correlation of cycles with the decoder's µops and the fitted line; R² of the fit with the stalled
     cycles beside them). `layouts-main-table.tsv`, `layouts-main-summary.txt`: the same for the third session,
-    the second side `main`. `layouts-old-repeat.txt`: old's 48 relinks in the first two sessions against the
-    third (the two means, the relinks' own differences, the correlations; then without seed 36).
+    the second side `main`. `layouts-unaligned-table.tsv`,
+    `layouts-unaligned-summary.txt`: the same for the fifth session (`runs/s61v.tsv`; the tags `alone` and `ws` in
+    the table, the relinks in the summary). `layouts-old-repeat.txt`: old's 48 relinks in the first two sessions
+    against the third (the two means, the relinks' own differences, the correlations; then without seed 36).
   - `sorted-means.tsv` (label, the two binaries, mode, runs a side, the mean of each side's runs' p50 in ms,
     head over old, each side's range, rounds with the head slower) and `sorted-table.tsv` (the same sets by the
     leaf's protocol, as `phase2/final-afd3eba/sorted-table.tsv`).

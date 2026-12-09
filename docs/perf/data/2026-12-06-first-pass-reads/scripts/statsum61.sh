@@ -8,10 +8,11 @@
 #   statsum61.sh rounds <runs.tsv>   per kind (or tag), the cycles of group m by round: old's mean of the round's
 #                                    runs, the head's, head over old in per cent; then the rounds with the head
 #                                    above old, out of the rounds
-#   statsum61.sh kinds <runs.tsv>    (stat61.sh) one line per kind: cycles old, head (group m), head over old in per
-#                                    cent, rounds with the head above old, rounds; instructions and branch misses,
-#                                    head over old in per cent; the decoder's µops old, head; the op cache's old,
-#                                    head; the decoder's share of the two, old, head, in per cent (group f)
+#   statsum61.sh kinds <runs.tsv>    (stat61.sh, or statx61.sh's fourth session) one line per kind or tag:
+#                                    cycles old, head (group m), head over old in per cent, rounds with the head
+#                                    above old, rounds; instructions and branch misses, head over old in per cent;
+#                                    the decoder's µops old, head; the op cache's old, head; the decoder's share
+#                                    of the two, old, head, in per cent (group f)
 #   statsum61.sh layouts <runs.tsv>  (statx61.sh) per tag and side, one line: the runs, the mean cycles of group m, the
 #                                    instructions, the decoder's µops and the op cache's (group f), the decoder's
 #                                    share of the two, in per cent; then, over all the lines, the correlation of

@@ -3,12 +3,12 @@
 # side (build61.sh's `aligned`: -C llvm-args=-align-all-functions=6, benches/compare, -p adapter-persia) is linked
 # again <n> times with the linker's section shuffle (LLD's --shuffle-sections=.text*=<seed>, given to the last
 # rustc alone by `cargo rustc`, so no crate is compiled again but the adapter's own): every function keeps its
-# bytes and its 64-byte alignment and gets another address. For each relink the two functions the leaf names are
-# checked to be, instruction for instruction, those of the side's unshuffled binary (dis61.pl; the instructions
-# that name a GOT slot or an anonymous constant are left out of that comparison: 51 of `top_sorted`'s 2 450, 2 of
-# `advance`'s 248). The copies into final61/bin are not checked here: they were compared with the sums after the
-# last session. At the end each
-# target directory is put back to the unshuffled build (cargo finds its earlier output and links nothing) and
+# bytes and its alignment (64 bytes for every function the build compiles) and gets another address. For each
+# relink the two functions the leaf names are checked to be, instruction for instruction, those of the side's
+# unshuffled binary (dis61.pl; the instructions that name a GOT slot or an anonymous constant are left out of
+# that comparison: 51 of `top_sorted`'s 2 450, 2 of `advance`'s 248). The copies into final61/bin are not
+# checked here: they were compared with the sums after the last session. At the end each target directory is put
+# back to the unshuffled build (cargo finds its earlier output and links nothing) and
 # the result compared with the session's binary.
 # Also here: the adapter built alone as built (no RUSTFLAGS), old's from §9.10's fifth session (final58/bin/p,
 # checked by SHA-256) and the head's built now, at 4f00e71.

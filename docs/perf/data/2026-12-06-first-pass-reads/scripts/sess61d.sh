@@ -3,7 +3,8 @@
 # the text: the 5 % itself beside the relinks, with the decoder's counters. `main` before #172 (7c24d48) against
 # old (196c6b1) on the builds that were measured before the relinks: the adapters as the harness ran them in
 # §9.10 (built with the compare workspace, final58/bin/{old,main}/adapter-persia; tag ws) and the unshuffled
-# aligned adapters (§9.10's; tag s0), both checked by SHA-256 against §9.10's sums and copied. The counters of
+# aligned adapters (§9.10's; tag s0), both checked by SHA-256 against §9.10's sums; the ws adapters are copied
+# here, the s0 ones compared with the copies build61.sh and shuf61m.sh made. The counters of
 # groups m and f, ten rounds (statx61.sh s61w; old then main in odd rounds, main then old in even ones).
 # Usage: systemd-inhibit --what=idle:sleep sess61d.sh
 set -u

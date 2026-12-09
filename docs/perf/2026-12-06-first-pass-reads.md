@@ -1201,12 +1201,12 @@ old and head of each:
 So each side has two aligned builds of each program, and `af` and `df` are the frame-pointer builds the leaf asks
 for. The adapter runs `profile --kinds sorted --passes 20 --warmup-passes 1` (4 000 warm `sorted` queries, as
 §9.9's profile), the driver `--passes 9 --kinds sorted` read-write (1 600 warm queries, the row of §9.2). Three
-timed sessions and a short fourth, each one command under a sleep inhibitor, every binary built first and checked
+timed sessions and two short ones, each one command under a sleep inhibitor, every binary built first and checked
 by SHA-256, the index checked before and after the counters and the records (the leaf's protocol at the end of
 the first session checks neither; the next session's check covers it), no suspend: 18:22:03 to 18:41:20
 (`scripts/sess61a.sh`), 18:51:35 to 18:56:13 (`scripts/sess61b.sh`) and, after the reviews of the text, 19:26:57
-to 19:33:09 (`scripts/sess61c.sh`) and 19:53:53 to 19:55:08 (`scripts/sess61d.sh`). The profiling state read
-`performance`, 1, 1 in each of the day's 72 reads.
+to 19:33:09 (`scripts/sess61c.sh`), 19:53:53 to 19:55:08 (`scripts/sess61d.sh`) and 21:15:36 to 21:22:01
+(`scripts/sess61e.sh`). The profiling state read `performance`, 1, 1 in each of the day's 76 reads.
 
 **1. The two functions are the same code on both sides, in every build** (`tables/same-<kind>.tsv`,
 `scripts/same61.pl`: the instructions of a symbol at old and at the head, jumps written by offset, calls by symbol,
@@ -1283,10 +1283,12 @@ of the four.)
   (−7.09 %) and 0.1893 → 0.1760 (−7.04 %), the head slower in no round (−7.20 % and −6.85 %). The `da` pair has the
   code bytes of §9.10's pair (old's file is the same; the head's is another file with the same `.text`), which by
   the leaf's figure read +0.54 % and +0.47 % in `t59t` and −0.12 % and −0.20 % in `t59y`. Three sets of 20 rounds
-  on the same code at the same addresses read between −0.20 % and +1.24 %, and within a set the sign can be
+  on the same code at the same addresses read, by the leaf's figure, between −0.20 % and +1.24 % (by the means of
+  the runs −0.32 to +1.47 %), and within a set the sign can be
   resolved (17 rounds of 20 here; 9 of 20 in `t59y`, 11 and 14 in `t59t`): something that is neither the code nor
-  where it is linked moves this row by up to 1.4 points between sets, and a set does not resolve the leaf's 0.5
-  %. It is not explained here; the one set that resolves its sign is also the one on the other file. Under `perf stat` the same pair's cycles read −0.99 % in group m's runs.
+  where it is linked moves this row by up to 1.4 points between sets (1.8 by the means), and a set does not
+  resolve the leaf's 0.5 %. It is not explained here; the one set that resolves its sign is also the one on the
+  other file. Under `perf stat` the same pair's cycles read −0.99 % in group m's runs.
 
 **3. Where the cycles go** (`scripts/rec61.sh`, `scripts/post61.sh`: three records a side and kind of `cycles:u` at
 20 kHz, three of the µops the decoder dispatched, one sample every 200 003; `tables/`; 10⁶, the mean of three
@@ -1316,10 +1318,11 @@ headed at `+0x717` and `+0x730` and hold 1 256 and 251 instructions:
 **The loop that moves is the loop over the matches, nearly all of it, and it moves both ways.** It holds 97 to 98
 % of the function's cycles on either side in every kind. In `aa` it takes 203 more at the head, 95 of them in the
 test for a losing block and 109 in its own blocks, with 3.7 times the decoder's µops; in `df` it takes 75 fewer at
-the head with half the decoder's µops; in `af` and `da` it is level (+13.8 and +5.6); the loops inside `consider`
-are level in all four. `Postings::advance` has no loop that matters (its skip loop at `+0xa0` holds 32.1 → 50.2 in
-`aa`): it is called once per document, and the whole function takes 405.2 → 643.6 in `aa` (190 → 1 019 from the
-decoder), 373.1 → 593.4 of it outside that loop, and 206.8 → 176.2 in `df` (216 → 99).
+the head with half the decoder's µops; in `af` and `da` it moves by +1.3 and +1.5 % (+13.8 and +5.6; three
+records a side, their spread not kept); the loops inside `consider` move by under 5 % in all four.
+`Postings::advance` has no loop that matters (its skip loop at `+0xa0` holds 32.1 → 50.2 in `aa`): it is called
+once per document, and the whole function takes 405.2 → 643.6 in `aa` (190 → 1 019 from the decoder), 373.1 →
+593.4 of it outside that loop, and 206.8 → 176.2 in `df` (216 → 99).
 
 By line (`tables/<kind>-<fn>-own.tsv`: by the function's own source line, what is inlined into a line counted
 for it; `-line.tsv` has the inline chains, `-insn.tsv` the instructions, `tables/annotate/` `perf annotate
@@ -1376,7 +1379,7 @@ its runs, a side's the mean of its 48 relinks.
   36; 4.3 and 3.9 % for old and `main` in the third session). Part of it is the measurement: old's 48 relinks,
   measured again in the third session, differ from their first figures with a standard deviation of 2.5 % (seed
   36 apart; `layouts-old-repeat.txt`), their decoder's share hardly at all in 45 of the 48 (r = 0.96 between the
-  two measurements; 0.83 for the cycles). Two binaries read another share in the third session with their
+  two measurements; 0.83 for the cycles, seed 36 apart). Two binaries read another share in the third session with their
   addresses unchanged (seed 42: 47.2 → 68.1 %; seed 10: 48.8 → 33.5 %), which is not explained either: a relink's
   decoder's share is mostly, not wholly, a property of the link.
 - **The unshuffled pair** (`s0`, which is `aa`: 5.439 → 6.043 here) has, if the toolchain's own order is taken as
@@ -1387,36 +1390,35 @@ its runs, a side's the mean of its 48 relinks.
   correlation across binaries, not a cost: within the `aa` pair some symbols take many more µops from the decoder
   and no more cycles (`ForBuf::read_one`: 216 → 627 × 10⁶ µops, 384.2 → 379.3 cycles). With the instruction
   cache's stalled cycles of the same runs beside it the fit reads R² = 0.85; most of that gain is seed 36 (without
-  it 0.80 → 0.85; in the third session 0.80 → 0.83).
+  it 0.80 → 0.85; in the third session 0.80 → 0.82).
 - **The adapters as built** (no alignment, the linker's own order, built alone, in the same rounds): 5.526 →
   5.403 in group m's four runs a side (−2.22 %, one of old's four at 5.823) and 5.372 → 5.461 in group f's (+1.66
   %): level within their runs. The decoder's share is 28.0 % and 26.6 %, and by group m's cycles the head's is
   under all 48 of its aligned relinks and old's under 33 of its 48. They are not draws of the relinked
   population; the control below comes back to builds in the linker's order.
 
-**The control: `main` before #172** (asked for by the reviews of the first two sessions; `scripts/shuf61m.sh`,
-`scripts/sess61c.sh`, run `s61z`, `layouts-main-table.tsv`, `layouts-main-summary.txt`; `scripts/sess61d.sh`, run
-`s61w`, `stat-main-kinds.tsv`, `stat-main-events.tsv`, `stat-main-rounds.tsv`). The leaf is open because the code
-of #169 read about 5 % slower on this row: the harness's warm `sorted` p50 in three sessions (the compare
-write-up, §9.9, §9.10) and the adapter's cycles as built (+5.4 and +4.4 %; §9.9, §9.10). `7c24d48` (#169, #170,
-#171; its `top_sorted` is other code, 2 192 instructions, `tables/same-main.tsv`) was measured against old twice.
+**The control: `main` before #172** (asked for by the reviews of the text; `scripts/shuf61m.sh`, `shuf61u.sh`,
+`sess61c.sh`, `sess61d.sh`, `sess61e.sh`; runs `s61z`, `s61w`, `s61v`; `layouts-main-*`, `layouts-unaligned-*`,
+`stat-main-*`). The leaf is open because the code of #169 read about 5 % slower on this row: the harness's warm
+`sorted` p50 in three sessions (the compare write-up, §9.9, §9.10) and the adapter's cycles as built (+5.4 and
++4.4 %; §9.9, §9.10). `7c24d48` (#169, #170, #171; its `top_sorted` is other code, 2 192 instructions,
+`tables/same-main.tsv`) was measured against old three ways.
 
-First the builds that had been measured before, with the decoder's counters this time (the fourth session, ten
-rounds, old then `main` and `main` then old alternating; cycles of group m, µops of group f):
+*The builds measured before, with the decoder's counters* (the fourth session, ten rounds, old then `main` and
+`main` then old alternating; cycles of group m, µops of group f):
 
 | old → `main` before #172 | cycles, 10⁹ | `main` over old | rounds with `main` above | the decoder's share of the µops |
 |---|--:|--:|--:|--:|
 | the adapters as the harness ran them in §9.10 (built with the compare workspace) | 5.449 → 5.691 | **+4.45 %** | 9 of 10 | 28.2 % → 40.2 % |
 | the unshuffled aligned adapters (§9.10's) | 5.339 → 5.714 | +7.02 % | 10 of 10 | 26.6 % → 43.2 % |
 
-**The 5 % is still there on those builds, and it has the decoder's signature**: +4.45 % in the adapters the
-harness ran (+4.92 % in group f's runs), with the decoder's share at 40.2 % against 28.2 %, on 0.18 % fewer
-instructions.
+The 5 % is still there on those builds (+4.92 % in group f's runs of the harness's pair), with the decoder's share
+higher at `main`, on 0.18 % fewer instructions.
 
-Then the same code at other addresses (the third session): `main`'s aligned adapter relinked 48 times as old's
-and the head's were, and measured against old's 48 relinks in one session, two runs each:
+*The aligned adapters relinked* (the third session: `main`'s aligned adapter relinked 48 times as old's and the
+head's were, against old's 48 relinks, two runs each):
 
-| 48 relinks a side, the third session | old | `main` before #172 |
+| 48 relinks a side, aligned, the third session | old | `main` before #172 |
 |---|--:|--:|
 | cycles, 10⁹: mean | 5.737 | 5.758 |
 | standard deviation over the relinks | 0.245 (4.27 %) | 0.222 (3.86 %) |
@@ -1424,72 +1426,94 @@ and the head's were, and measured against old's 48 relinks in one session, two r
 | the decoder's share of the µops: mean | 43.8 % | 42.0 % |
 | **`main` over old, the means** | | **+0.35 %**, standard error 0.83 % |
 
-**Over 48 shuffled placements a side the relinks read no 5 %**: +0.35 % in the adapter's cycles with a standard
-error of 0.83 % (+0.94 %, standard error 0.86 %, in the other group's runs of the same binaries; +1.34 % at the
-medians). A difference of 5 % in the mean over such placements is excluded; one of 1 to 2 % is not; and `main`
-was not measured against the head. Beside its own relinks, each build of the first table is this: `main`'s
-adapter as the harness ran it is a middling placement of `main` (19 of its 48 relinks take fewer cycles, 21 have
-a lower decoder's share), and old's is one of old's fastest (3 of 48 take fewer cycles, 9 have a lower share).
-The 5 % between those two builds is, on this evidence, a fast draw of old against an average one of `main`: the
-decoder's share that separates them (28.2 against 40.2 %) is inside what either commit's relinks span (24 to 70
-%) and under both commits' means (43.8 and 42.0 %).
+*The unaligned adapters relinked* (the fifth session: each side's adapter built for its package alone, as built,
+relinked 48 times the same way, `scripts/shuf61u.sh`; with the as-built adapters and the harness's in the same
+two rounds):
 
-**What the control leaves open.** Had the relinks read `main` 5 % over old, the 5 % would be the code's whatever
-its placement. They do not, which leaves two readings: the 5 % belongs to one order, which the next change
-redraws; or it belongs to builds as the toolchain orders them, and a shuffle of every section removes it on both
-sides. The seven builds in the linker's order measured here with the counters have decoder's shares of 26.4, 28.0
-and 28.2 % (old's three), 68.3 and 26.6 % (the head's two), 43.2 and 40.2 % (`main`'s two): they span what the
-shuffled relinks span, and one commit's builds are at both ends, which is what the first reading expects. It is
-seven builds, and the harness's own rows were not relinked (a run takes seven to eleven minutes): the second
-reading is not excluded.
+| 48 relinks a side, as built, the fifth session | old | `main` before #172 |
+|---|--:|--:|
+| cycles, 10⁹: mean | 5.721 | 5.775 |
+| standard deviation over the relinks | 0.195 (3.41 %) | 0.236 (4.09 %) |
+| lowest, median, highest | 5.423, 5.691, 6.174 | 5.385, 5.734, 6.416 |
+| **`main` over old, the means** | | **+0.93 %**, standard error 0.77 % |
+| the adapter built alone, unshuffled: cycles (group m; group f) | 5.480 (5.323) | 5.519 (5.605) |
+| the harness's adapter: cycles (group m; group f) | 5.336 (5.430) | 5.546 (5.648) |
+| relinks with fewer cycles than the build alone; than the harness's (both groups' runs together) | 0; 0 of 48 | 9; 11 of 48 |
 
-**5. Reading.** The difference §9.10 found in the aligned adapter is **placement, not code**, on this evidence:
+- **Over shuffled placements the relinks read no 5 %**, aligned or not: +0.35 % (standard error 0.83 %) and +0.93
+  % (0.77 %); +0.94 % and +1.21 % in both groups' runs together of the same binaries; +1.34 % and +0.76 % at the
+  medians. A difference of 5 % in the mean over such placements is excluded; one of 1 to 2 % is not, and every
+  estimate has the regression's sign.
+- **The builds in the linker's order are not average placements.** Each of the four as-built adapters is in the
+  fast end of its own commit's shuffled population: old's two take fewer cycles than all 48 of old's relinks,
+  `main`'s two than 37 and 39 of its 48. The head's built alone (5.403 in the first session) is under all 48 of
+  its aligned relinks; its unaligned relinks were not made.
+- **Between the as-built builds `main` reads slower by different amounts**, two runs a group each: the harness's
+  pair +3.94 % in group m and +4.02 % in group f (+4.45 % over ten rounds in the fourth session), the pair built
+  alone +0.70 % and +5.29 %. The pair built alone is not settled by two runs a group; the harness's pair is.
+
+**What the control leaves open.** The code of #169 does not change the mean over placements by 5 %; the 5 % lives
+in where the linker's own order puts each commit's code within that population, and old's lands beyond every
+shuffled placement of old. Whether a code change moves that position systematically (the code's effect on what
+the toolchain builds, which is what a user's binary gets), or redraws it (so that the next change may give the 5 %
+back, or take it again), this data cannot tell: it has one linker's-order build of each kind per commit. The
+head's built alone reads −2.22 % and +1.66 % against old's in the two groups of the first session, level within
+its runs, and #172's harness rows read level with old (§9.10); that is one more point, not a test. The harness's
+own rows were not relinked (a run takes seven to eleven minutes).
+
+**5. Reading.** The difference §9.10 found in the aligned adapter is **placement, not code** in this sense: the
+same instructions read differently where they are put, and the mean over placements does not move:
 
 - the two functions are the same instructions on both sides in every build, and so are 39 of the 46 hot symbols
   the binary holds; the lookup's own functions, which do differ, cost the same on both sides within 1 % in three
   kinds (+2.6 % in the fourth, where the run is 9 % faster);
-- the same two commits read +12.20 % in one aligned build and −9.21 % in another, in every round of ten, and in
-  both the cycles go with the share of the µops the decoder supplies;
+- the same two commits read +12.20 % in one aligned build and −9.21 % in another (that pair read in one session),
+  in every round of ten, and in both the cycles go with the share of the µops the decoder supplies;
 - the same object code at 48 other addresses a side reads −0.45 % (standard error 0.96 %), with a standard
   deviation between the placements of one side of 3.5 to 4.5 % (5.6 % with one binary's bad session);
-- the code the leaf is open for reads +0.35 % (standard error 0.83 %) the same way, while its build that the
-  harness ran still reads +4.45 % with a decoder's share that its own relinks put in the middle and old's among
-  the lowest.
+- the code the leaf is open for reads +0.35 % and +0.93 % (standard errors 0.83 and 0.77 %) over aligned and
+  unaligned placements, while its builds in the linker's order read 3 to 7 % slower than old's, which sit at the
+  fast end of old's placements.
 
-So the 14 % of §9.10's aligned adapter was one draw. Criterion's aligned `sorted` row (11 %) and §9.9's aligned
-driver (11 %, at `6eafc17`) were not relinked; that they were draws too is the likely reading, not a measured one.
-In the adapter's user-space cycles, one aligned build of a commit reads its commit's mean give or take about 4 %,
-and a comparison of one build a side has a standard deviation of about 5.8 % (the two sides' together; 6.6 % with
-old's seed 36; less at the p50 the adapter prints, which moved +6 % over all the runs where the cycles moved +12
-% in `aa`): it cannot show a difference of 0.5 %, which is what the leaf's [T] asks of single builds, as built
-and aligned.
+So the 14 % of §9.10's aligned adapter is not a difference in the mean over shuffled placements; if its order is
+taken as one more draw, it is a fast one at old and a slow one at the head (Not established (6)). Criterion's
+aligned `sorted` row (11 %) and §9.9's aligned driver (11 %, at `6eafc17`) were not relinked; that they are the
+same is the likely reading, not a measured one. In the adapter's user-space cycles one aligned shuffled build of a
+commit reads its commit's mean give or take about 4 %, and a comparison of one such build a side has a standard
+deviation of about 5.8 % (6.6 % with old's seed 36; less at the p50 the adapter prints, which moved +6 % over all
+the runs where the cycles moved +12 % in `aa`). Builds in the linker's order are not drawn from that population at
+random, so for single builds as built the spread to set against the leaf's 0.5 % is not known, and the runs of
+the as-built pairs measured here (−2.22 % and +1.66 % for old and the head, +0.70 % and +5.29 % for old and
+`main` built alone) do not resolve 0.5 % either.
 
 **Not established.** (1) Why a placement loses the op cache. In `aa` the decoder's µops for each cycle rise at
 the head at all 64 values of a line's index (address / 64 mod 64; `tables/sets-aa.tsv`), so the loss is not
 confined to a few; the count of hot lines per index (at most 7 on either side) decides nothing without the op
 cache's organisation, which was not looked up in AMD's documentation and is not modelled here. (2) Whether
 another processor shows it at all: one machine, Zen 2. (3) What old's seed 36 paid for in the second session, and
-why two relinks changed their decoder's share between sessions. (4) A difference between the commits smaller than
-about 2 %: the relinks do not exclude one, and every estimate of `main` over old has the regression's sign (+0.35
-to +1.34 %). (5) Why one pair of aligned drivers reads +1.24 % in one set of rounds and −0.12 % in another, the
-code and its addresses being the same; and whether the relinks' spread contains that. (6) Whether builds in the
-linker's order (the ones that ship, and the aligned ones the leaf names) are draws of the population the shuffle
-samples: a code change moves a function's neighbours together, the shuffle scatters every section; seven such
-builds are inside the relinks' span, no more is known. (7) The harness's rows, the driver's and criterion's over
-placements: only the adapter's cycles were relinked. (8) `main` against the head directly, and the `df` pair a
-second time: each was read in one session.
+why two relinks changed their decoder's share between sessions. (4) A difference between the commits' means
+smaller than about 2 %: the relinks do not exclude one; every estimate over the 48 relinks a side has the
+regression's sign (+0.35 to +1.34 %; the 36 aligned relinks after s12 alone read −0.08 %). (5) Why one pair of
+aligned drivers reads +1.24 % in one set of rounds and −0.12 % in another, the code and its addresses being the
+same; and whether the relinks' spread contains that. (6) Whether a commit's position in the linker's order is
+moved by its code or redrawn by any change: builds in the linker's order sit at the fast end of their shuffled
+populations (old's beyond every relink), one build of each kind per commit was measured. (7) The harness's rows,
+the driver's and criterion's over placements: only the adapter's cycles were relinked. (8) `main` against the head
+in one session (each was read against old, in other sessions), the head's unaligned relinks, and the `df` pair a
+second time (read in the first session only).
 
 **6. Options for the fix, for a decision** (nothing below is implemented):
 
-- **A. Read the row over placements, not on one build.** Each side's mean over N relinks of one aligned build
-  with the sections shuffled, in the adapter's user-space cycles, with the row's instruction count beside it as a
-  check no placement moves (level within 0.18 % here in every pair). The scripts are here: 48 relinks of a side
-  build in three minutes (`shuf61m.out`) and 48 a side, at two runs each of two groups of counters, measure in
-  six (`sess61c.out`), which resolves about 2 % at two standard errors. 0.5 % would take 500 to 700 relinks a
-  side at this spread, which is no gate, so the leaf's bound cannot be kept as it is written. What A is not: the
-  leaf's own instrument (the harness's and the driver's p50, criterion's rows; relinking the harness's runs would
-  take a day), and a measure of builds in the linker's order (Not established (6)). By it `main` before #172 and
-  the head are each within about 2 % of old today (+0.35 % and −0.45 %, standard errors 0.83 and 0.96 %; the two
+- **A. Read the row over placements, not on one build.** Each side's mean over N relinks with the sections
+  shuffled, in the adapter's user-space cycles, with the row's instruction count beside it as a check no placement
+  moves (level within 0.18 % here in every pair). The scripts are here: 48 relinks of a side build in three or
+  four minutes (`shuf61m.out`, `shuf61u.out`) and 48 a side, at two runs each of two groups of counters, measure
+  in six (`sess61c.out`, `sess61e.out`), which resolves about 2 % at two standard errors. 0.5 % would take 500 to
+  700 relinks a side at this spread, which is no gate, so the leaf's bound cannot be kept as it is written. What A
+  measures is the code's mean over placements; it is not the leaf's own instrument (the harness's and the driver's
+  p50, criterion's rows; relinking the harness's runs would take a day), and it does not see where the linker's
+  order puts a commit (the 5 % of `main` before #172 is invisible to it). By it `main` before #172 and the head are
+  each within about 2 % of old today (+0.35 %, +0.93 % and −0.45 %; standard errors 0.83, 0.77 and 0.96 %; the two
   were not measured against each other).
 - **B. Make the per-document path smaller.** Each is an engine change, none is shown to help, and none is ranked
   against the others by this data:
@@ -1505,27 +1529,30 @@ second time: each was read in one session.
     of the run is measured for it.
 
   B2's 1.2 % is below what 48 relinks a side resolve (1.9 %): judging it by A needs 90 to 120 relinks a side, or
-  its instruction count; B1 would show at 48 only if most of the lookup's 3.9 % went. And fewer instructions are
-  not shown to make the row hold against placement: here the instructions are level within 0.18 % while the
-  cycles move by 12 %.
+  its instruction count; B1 would show at 48 only if most of the lookup's 3.9 % went. Fewer instructions are not
+  shown to make the row hold against placement: here the instructions are level within 0.18 % while the cycles
+  move by 12 %. A smaller hot path might make the linker's order matter less; that is not measured.
 - **C. Fix the placement of the hot path**: an order file or profile-guided layout for the binaries this
-  repository links (the harness's adapters, `persia-cli`, later `persia-server`). Not tried here: whether a fixed
-  order is a fast one, and whether it holds when a hot function changes size, is not measured. It does nothing
-  for an embedding user's binary, where the final link is theirs.
-- **D. Close the leaves as placement**, with this section as the reason: by A no difference above about 2 % is in
-  the mean over shuffled aligned placements of the adapter's cycles, before #172 or after it. Whether that holds
-  for builds in the linker's order and for the leaf's own rows is not established ((6), (7)).
-- **E. Before deciding, what is cheap and missing**: the `aa` pair and a dozen relinks on another processor,
-  since everything here is one Zen 2; and `main` against the head in one session.
+  repository links (the harness's adapters, `persia-cli`, later `persia-server`). This is the one option that acts
+  on where the linker's order puts the code, which is where the 5 % of `main` before #172 lives. Not tried here:
+  whether a fixed order is a fast one, and whether it holds when a hot function changes size. It does nothing for
+  an embedding user's binary, where the final link is theirs.
+- **D. Close the leaves as placement**, with this section as the reason: no difference above about 2 % in the
+  code's mean over shuffled placements, before #172 or after it. That leaves the linker's order of a given commit
+  unwatched: a 5 % like `main`'s before #172 can come back with any change, and nothing here would see it but the
+  harness.
+- **E. Cheap and still missing**: the head's unaligned relinks and the head against `main` in one session; the
+  `aa` pair and a dozen relinks on another processor, since everything here is one Zen 2.
 
-**Recommendation: A as the measure to put in the row's place, then D if the maintainer accepts what A cannot
-see; B only as work of its own.** A is done here for the three commits and finds no difference above about 2 %,
-including for the code the leaf is open for, whose 5 % on the builds the harness ran reads as a fast draw of old
-against an average one of `main`. What remains of 15.2.56 and of 15.2.49's "no warm row slower" is then a
-decision only the maintainer can take: to restate their [T] so that it can be met or failed, with the number of
-relinks and the bound fixed beforehand (for instance 48 a side and 2 %, and the instruction count level), knowing
-that by such a [T] `7c24d48`, which the harness read 5 % slower in three sessions, passes; or to keep the [T] on
-single builds, which no change can be shown to meet. E is cheap where another machine is at hand. B1 to B3 may
-each be worth doing for the instructions they remove, but this data gives no order among them and no reason to
-expect any of them to stop a build from drawing a slow placement, so none is recommended as the fix of this leaf.
-C is not recommended before it is measured. Nothing is ticked: **ROADMAP 15.2.56 and 15.2.49 stay open.**
+**Recommendation, for the maintainer's decision: A as the measure of the code, the harness kept as the measure of
+what ships, and no engine change as this leaf's fix.** By A the commits are within about 2 % of one another,
+including the code the leaf is open for; the harness's 5 % on `main` before #172 is real for the builds that ran,
+and sits in where the linker's order put the code (old's beyond every shuffled placement of old), which no option
+here but C acts on and nothing here shows to be the code's doing. What remains of 15.2.56 and of 15.2.49's "no
+warm row slower" is a decision only the maintainer can take: to restate their [T] so that it can be met or failed
+(for the code: the mean over N relinks a side under a bound fixed beforehand, for instance 48 and 2 %, with the
+instruction count level; for what ships: the harness's warm rows as today, knowing that they move with the
+linker's order by a few per cent with no change of the code's mean), and then D, or C if a stable order for the
+repository's own binaries is wanted. E is cheap. B1 to B3 may each be worth doing for the instructions they
+remove, but this data gives no order among them and no reason to expect any of them to fix the row, so none is
+recommended as this leaf's fix. Nothing is ticked: **ROADMAP 15.2.56 and 15.2.49 stay open.**

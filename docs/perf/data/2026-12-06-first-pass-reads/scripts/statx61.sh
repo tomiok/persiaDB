@@ -6,7 +6,9 @@
 # session's `main` (shuf61m.sh's relinks of 7c24d48 against old's; the argument was added for it). Each binary
 # runs `profile --kinds sorted --passes 20 --warmup-passes 1` once per group of events and round; within a round
 # the tags run in the list's order, old then the second side in odd rounds, the second side then old in even
-# ones. Groups as in stat61.sh (m, s, f, b).
+# ones. Groups as in stat61.sh (m, s, f, b). Every binary is checked against every SHA256SUMS* file of final61
+# and must be in one (since the fifth session; before, the checks were of SHA256SUMS, SHA256SUMS-shuf and, for a
+# second side other than head, SHA256SUMS-shuf-<side>, which every binary of the first four sessions is in).
 # The list: one line per binary, "tag side path-under-final61/bin".
 # Output, one line per count: <out>.tsv = round, place (1 or 2), tag, side, group, event, count; <out>-p50.tsv =
 # round, place, tag, side, group, the `sorted` p50 the adapter printed (ms; context, never a measured row).
@@ -21,8 +23,8 @@ case $N in [1-9]|[1-9][0-9]) ;; *) fail "rounds: a number from 1 to 99, not '$N'
 for g in $G; do case $g in m|s|f|b) ;; *) fail "group $g";; esac; done
 [ -s "$LIST" ] || fail "no list $LIST"
 mkdir -p $O/runs $O/stat; OUT=$O/runs/$L.tsv; [ -e $OUT ] && fail "$OUT exists"
-(cd $B && sha256sum -c --quiet $O/SHA256SUMS && sha256sum -c --quiet $O/SHA256SUMS-shuf) || fail "binaries changed"
-[ $H2 = head ] || (cd $B && sha256sum -c --quiet $O/SHA256SUMS-shuf-$H2) || fail "binaries of $H2 changed"
+for f in $O/SHA256SUMS*; do (cd $B && sha256sum -c --quiet $f) || fail "binaries changed ($f)"; done
+for t in $(awk '{ print $3 }' $LIST | sort -u); do grep -q " $t\$" $O/SHA256SUMS* || fail "no checksum for $t"; done
 TAGS=$(awk '!seen[$1]++ { print $1 }' $LIST)
 for t in $TAGS; do for side in old $H2; do
   [ "$(awk -v t=$t -v s=$side '$1 == t && $2 == s' $LIST | wc -l)" = 1 ] || fail "list: $t needs one $side binary"
