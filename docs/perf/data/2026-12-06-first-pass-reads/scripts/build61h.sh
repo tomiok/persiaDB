@@ -8,6 +8,9 @@
 # Corrected after its runs, from the second review of #173 (2026-12-09): a negative check ("cmp -s A B && fail":
 # the two must differ) passed when a file was missing (cmp exits 2); same() stops then. The committed outputs are
 # unchanged.
+# Corrected again, from vortex-v2's review of #173 (2026-12-09): the stamp is made only when it is missing, as in
+# build61.sh (touched on every run, a rerun after a stop, with nothing left for cargo to build, read "not built").
+# The committed outputs are unchanged.
 set -u
 T=/tmp/persia-wave8/t49; O=$T/final61; CG=/tmp/persia-wave8/cg; R=/home/tomasito/dev/persia; t=$T/target-head-ws
 fail() { echo "STOP: $*"; exit 1; }
@@ -15,7 +18,7 @@ same() { cmp -s "$1" "$2"; case $? in 0) return 0;; 1) return 1;; *) fail "canno
 git -C $R diff --quiet 4f00e71 -- crates benches Cargo.toml Cargo.lock || fail "head's code is not 4f00e71's"
 [ -z "$(git -C $R status --porcelain --untracked-files=no)" ] || fail "head tree dirty"
 [ -d $t ] || { cp -a $T/target-main $t || fail "seed $t"; }
-mkdir -p $O/bin/ws/head; touch $O/stamp-head-ws
+mkdir -p $O/bin/ws/head; [ -e $O/stamp-head-ws ] || touch $O/stamp-head-ws   # once per session, as build61.sh: a rerun keeps it
 echo "== head ws $(date -Is)"
 (cd $R && CARGO_TARGET_DIR=$t $CG cargo build --release --manifest-path benches/compare/Cargo.toml --workspace) > $O/build-head-ws.log 2>&1 || fail "head ws"
 [ $t/release/adapter-persia -nt $O/stamp-head-ws ] || fail "head ws: not built"

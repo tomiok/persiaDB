@@ -386,6 +386,11 @@ deleted).
   `shuf61u.sh`, run in a scratch copy with its outputs elsewhere, made the 48 head relinks again byte for byte
   (`SHA256SUMS-shufu-head`) and the same `shuf/functions-unaligned-head.tsv`; `mut58.sh` replays runs 7 to 9 byte for
   byte.
+- After vortex-v2's review of #173 (2026-12-09; each header says what): `build61h.sh` makes its stamp only when it is
+  missing, as `build61.sh` does (made on every run, a rerun after a stop with nothing left to build read "not built");
+  `mut58.sh` turns a `\|` in a mutant's description back into `|` after the split (it stayed `\x01`). Neither was run
+  again: `build61h.sh` makes no table, and `mut58.sh`, replayed through a stub of cargo, gives runs 7 to 9's
+  `results.txt` again byte for byte (no description in their lists holds a `\|`); a description with one now reads `|`.
 - The tables of the counters (`scripts/statsum61.sh`, `scripts/layouts61.sh`, `scripts/repeat61.sh`,
   `scripts/sortedmean61.sh`, `scripts/sortedmed58.sh`; one method: a side's figure is the mean of its runs (over the
   relinks, the mean of the relinks' figures, each the mean of its runs: four for `s1` to `s12` in the first session, two
