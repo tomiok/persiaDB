@@ -73,12 +73,12 @@ What each file says about itself:
 |---|---|---|---|
 | `persia` | [lib.rs](https://github.com/tomiok/persiaDB/blob/main/crates/persia/src/lib.rs) | The public embedded API. | `Db`, `Collection`, `SearchRequest`, blobs, `Error` and `ErrorCode`, and `AsyncDb` with the `async` feature. |
 | `persia-format` | [lib.rs](https://github.com/tomiok/persiaDB/blob/main/crates/persia-format/src/lib.rs) | On-disk primitives: encodings, frames, superblock, checksums. No I/O policy. | Encodings, checksums, block codecs and framing, the container header, the superblock, frames (including the streaming encoder), mmap, `BlobId`, and `BlobRef`. |
-| `persia-engine` | [lib.rs](https://github.com/tomiok/persiaDB/blob/main/crates/persia-engine/src/lib.rs) | Segments, indexing, WAL, query, scoring, relaxation. Synchronous. | %%ENGINE_NOW%% |
+| `persia-engine` | [lib.rs](https://github.com/tomiok/persiaDB/blob/main/crates/persia-engine/src/lib.rs) | Segments, indexing, WAL, compaction, query, scoring, relaxation. Synchronous. | %%ENGINE_NOW%% |
 | `persia-storage` | [lib.rs](https://github.com/tomiok/persiaDB/blob/main/crates/persia-storage/src/lib.rs) | `Storage` trait and backends (SPEC §10). | The trait, memory, local file, and the single-file container. No S3, GCS, or Azure. |
 | `persia-analysis` | [lib.rs](https://github.com/tomiok/persiaDB/blob/main/crates/persia-analysis/src/lib.rs) | Tokenizers, normalizers, stemmers (SPEC §6.3). | Tokenizers, filters, `en` / `es` / `pt` / `fr` / `de` / `it` stemmers, and built-in analyzers. |
 | `persia-blob` | [lib.rs](https://github.com/tomiok/persiaDB/blob/main/crates/persia-blob/src/lib.rs) | Content-addressed chunks, dedup, GC (SPEC §9). | %%BLOB_CELL%% |
 
-`persia-server` is a placeholder binary that prints "not implemented (M11)" and exits with status 1. `persia-proto` is a placeholder library for M11. `persia-cli` is the `persia` command: `persia import` loads JSON Lines into a collection, `persia search` runs a request, `persia gc` collects unreferenced blobs, `persia verify` checks a whole database read-only, `persia stats` prints its statistics, `persia compact` rewrites a container without its dead frames, `persia inspect` and `persia dump` print a container, a segment, or a collection's documents, `persia container files` and `sweep` list and remove stale temporary files, and `persia bench` runs a local micro-benchmark.
+`persia-server` is a placeholder binary that prints "not implemented (M11)" and exits with status 1. `persia-proto` is a placeholder library for M11. `persia-cli` is the `persia` command: `persia import` loads JSON Lines into a collection, `persia search` runs a request, `persia gc` collects unreferenced blobs, `persia verify` checks a whole database read-only, `persia stats` prints its statistics, `persia compact` rewrites a container without its dead frames, `persia inspect` and `persia dump` print a container, a segment, or a collection's documents, `persia container files` and `sweep` list and remove stale temporary files next to a container, `persia store files` and `sweep` do the same for a local object store directory, and `persia bench` runs a local micro-benchmark.
 
 <!-- engine-internals -->
 The rest of this page quotes engine internals of `persia-format`, not API to call: an application reaches the format through `persia`, and these modules, types, and errors (`persia_format`'s own `Error`, not `persia::Error`) may change.
@@ -107,12 +107,13 @@ pub mod reader;
 pub mod source;
 pub mod superblock;
 pub mod varint;
+pub mod widen;
 pub mod writer;
 pub mod zigzag;
 
 pub use align::ALIGNMENT;
 pub use blob::{BlobId, BlobRef};
-pub use error::{Corruption, EncodeError, Error, Result, SuperblockField, Unsupported};
+pub use error::{Corruption, EncodeError, Error, ErrorKind, Result, SuperblockField, Unsupported};
 pub use offset::{Len, Offset};
 pub use reader::Reader;
 pub use source::ByteSource;
@@ -239,7 +240,7 @@ pub fn compress_block(
 
 Decompression takes the declared length and a caller-supplied maximum, and rejects a larger
 length before it allocates
-([decompress_block](https://github.com/tomiok/persiaDB/blob/main/crates/persia-format/src/compress.rs#L146-L153)):
+([decompress_block](https://github.com/tomiok/persiaDB/blob/main/crates/persia-format/src/compress.rs#L159-L166)):
 
 ```text
 pub fn decompress_block(
