@@ -1,0 +1,17 @@
+side	row	iters	n	q_io	req	req_per_q	req_per_qio	med_qio	p90_qio	max_qio	kib_per_req	req_le20	req_20_40	req_gt40
+base-ro-pass	term/exact	7	200	71	337	1.685	4.746	3	11	25	78.79	32	13	293
+base-ro-pass	and/exact	7	200	7	7	0.035	1	1	1	1	20	5	1	1
+base-ro-pass	phrase/exact	7	200	25	74	0.37	2.96	3	6	11	86.11	5	1	68
+base-ro-pass	overconstrained/exact	7	165	0	0	0	0	0	0	0	0	0	0	0
+base-rw-pass	term/exact	7	200	164	1399	6.995	8.543	6	17	41	18.8	968	435	2
+base-rw-pass	and/exact	7	200	92	309	1.545	3.333	3	6	11	15.57	254	53	2
+base-rw-pass	phrase/exact	7	200	112	383	1.915	3.42	3	7	16	19.41	254	128	1
+base-rw-pass	overconstrained/exact	7	165	3	4	0.024	1.333	1	2	2	7	4	0	0
+main-ro-pass	term/exact	7	200	165	1357	6.785	8.224	6	17	38	18.67	1048	306	3
+main-ro-pass	and/exact	7	200	99	291	1.455	2.939	2	6	13	16.65	232	59	0
+main-ro-pass	phrase/exact	7	200	96	365	1.825	3.802	2	9	22	20.09	232	130	2
+main-ro-pass	overconstrained/exact	7	165	2	2	0.012	1	1	1	1	12	2	0	0
+main-rw-pass	term/exact	7	200	166	1395	6.975	8.404	7	18	38	17.1	1280	115	0
+main-rw-pass	and/exact	7	200	118	398	1.99	3.373	3	7	12	14.84	380	18	0
+main-rw-pass	phrase/exact	7	200	118	460	2.3	3.881	3	8	19	17	405	52	3
+main-rw-pass	overconstrained/exact	7	165	6	8	0.048	1.333	1	2	2	11.5	8	0	0

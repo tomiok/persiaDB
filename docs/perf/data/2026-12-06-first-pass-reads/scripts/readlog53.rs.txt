@@ -1,0 +1,65 @@
+//! SCRATCH instrumentation for ROADMAP 15.2.53 step 1 (never merged; 15.2.49's `instr49.diff` read log, extended):
+//! every range a segment read by ranges reads, and every hint a search or an open gives, with what it was for, how
+//! long the read and the decode took and, when `P53_PROBE` is set, the page cache around it before and after
+//! (`persia_storage::readprobe`).
+#![allow(clippy::all, clippy::pedantic, missing_docs)]
+use std::sync::Mutex;
+use std::time::Instant;
+
+/// One range read or hinted.
+#[derive(Debug, Clone)]
+pub struct Rec {
+    /// `block` (a block decoded), `kept` (a footer, table or raw section kept by the open), `hint` (a search's or an
+    /// open's hint for blocks `index..=last` of a section), `hraw` (an open's hint for bytes of the segment).
+    pub tag: &'static str,
+    /// The section's kind, as `Debug` prints it (`?` when not a section's).
+    pub kind: String,
+    /// The section's field.
+    pub field: u32,
+    /// The block's index (the first block of a hint; 0 for a kept range).
+    pub index: u32,
+    /// The last block of a hint (`index` for a block).
+    pub last: u32,
+    /// Offset relative to the segment start.
+    pub start: u64,
+    /// Length in bytes.
+    pub len: u64,
+    /// Nanoseconds in the source's read (pread, or the slice of a mapping).
+    pub read_ns: u64,
+    /// Nanoseconds decoding the block (CRC, codec): page faults of a mapped read land here.
+    pub decode_ns: u64,
+    /// Nanoseconds since the first record of the process.
+    pub at_ns: u64,
+    /// The segment's base offset in the file, to tell segments apart; `start + segment` is the file offset.
+    pub segment: u64,
+    /// The page cache before the read or the hint: pages of the range, of them resident, resident right before,
+    /// resident right after (`[0; 4]` without probes).
+    pub pre: [u32; 4],
+    /// The same after the read (`[0; 4]` for a hint or without probes).
+    pub post: [u32; 4],
+}
+
+static LOG: Mutex<Vec<Rec>> = Mutex::new(Vec::new());
+static EPOCH: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Nanoseconds since the log's epoch.
+pub fn now_ns() -> u64 {
+    let mut e = EPOCH.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let start = *e.get_or_insert_with(Instant::now);
+    u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX)
+}
+
+/// The page cache around file bytes `offset..offset + len`, `[0; 4]` without probes.
+pub fn probe(offset: u64, len: u64) -> [u32; 4] {
+    persia_storage::readprobe::probe(offset, len).unwrap_or([0; 4])
+}
+
+/// Appends a record.
+pub fn push(rec: Rec) {
+    LOG.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(rec);
+}
+
+/// Takes every record so far.
+pub fn take() -> Vec<Rec> {
+    std::mem::take(&mut *LOG.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+}

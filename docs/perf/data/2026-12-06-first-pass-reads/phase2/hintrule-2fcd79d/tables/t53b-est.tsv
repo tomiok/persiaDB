@@ -1,0 +1,9 @@
+row	covered_queries	covered_flipped	main	estimate	old	condition	quantile
+and/exact	48	19	0.3333	0.2536	0.2066	A	0.5
+overconstrained/exact	6	4	0.0665	0.0665	0.0658	A	0.5
+and/exact	48	19	1.5943	1.5943	1.9096	A	0.99
+overconstrained/exact	6	4	0.4060	0.2508	0.2508	A	0.99
+and/exact	31	15	0.3333	0.2782	0.2066	R	0.5
+overconstrained/exact	6	4	0.0665	0.0665	0.0658	R	0.5
+and/exact	31	15	1.5943	1.5943	1.9096	R	0.99
+overconstrained/exact	6	4	0.4060	0.2508	0.2508	R	0.99

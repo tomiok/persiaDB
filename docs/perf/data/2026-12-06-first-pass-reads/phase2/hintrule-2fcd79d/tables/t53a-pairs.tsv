@@ -1,0 +1,16 @@
+term/exact	io/io	161	1.3895	0.8756
+term/exact	io/none	1	0.0908	0.1077
+term/exact	none/io	5	0.1142	0.2629
+term/exact	none/none	33	0.0886	0.0917
+and/exact	io/io	88	0.7336	0.65235
+and/exact	io/none	5	0.1324	0.1278
+and/exact	none/io	30	0.12405	0.36175
+and/exact	none/none	77	0.1175	0.1144
+phrase/exact	io/io	99	0.7928	0.6281
+phrase/exact	io/none	13	0.3975	0.1964
+phrase/exact	none/io	20	0.127	0.3295
+phrase/exact	none/none	68	0.1758	0.1724
+overconstrained/exact	io/io	2	0.2859	0.42005
+overconstrained/exact	io/none	1	0.0714	0.0772
+overconstrained/exact	none/io	4	0.08115	0.29175
+overconstrained/exact	none/none	158	0.0644	0.0658

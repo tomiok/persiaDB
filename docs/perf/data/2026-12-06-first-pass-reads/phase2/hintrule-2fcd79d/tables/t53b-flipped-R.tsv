@@ -1,0 +1,15 @@
+and/exact	1 30 26 33 19 15
+and/exact	2 30 26 33 19 15
+and/exact	3 30 26 33 19 15
+and/exact	4 30 26 33 19 15
+and/exact	5 30 26 33 19 15
+overconstrained/exact	1 4 4 4 4 4
+overconstrained/exact	2 4 4 4 4 4
+overconstrained/exact	3 4 4 4 4 4
+overconstrained/exact	4 4 4 4 4 4
+overconstrained/exact	5 4 4 4 4 4
+term/exact	1 5 5 9 2 0
+term/exact	2 5 5 9 2 0
+term/exact	3 5 5 9 2 0
+term/exact	4 5 5 9 2 0
+term/exact	5 5 5 9 2 0

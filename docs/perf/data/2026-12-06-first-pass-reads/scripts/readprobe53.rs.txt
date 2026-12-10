@@ -1,0 +1,83 @@
+//! SCRATCH instrumentation for ROADMAP 15.2.53 step 1 (never merged): the page cache's state around a range of the
+//! index file, read with `mincore` on a mapping of the whole file that nothing ever touches (so it faults nothing in).
+//! Enabled when the environment variable `P53_PROBE` names the index file; otherwise every probe returns `None`.
+#![allow(unsafe_code, clippy::all, clippy::pedantic, missing_docs)]
+
+use std::sync::OnceLock;
+
+const PAGE: u64 = 4096;
+/// How far before and after a range the probe looks: the kernel's largest readahead window here (`read_ahead_kb` 128).
+const LOOK: u64 = 32;
+
+struct Map {
+    ptr: usize,
+    len: usize,
+}
+
+static MAP: OnceLock<Option<Map>> = OnceLock::new();
+
+fn map() -> Option<&'static Map> {
+    MAP.get_or_init(|| {
+        use std::os::fd::AsRawFd;
+        let path = std::env::var_os("P53_PROBE")?;
+        let file = std::fs::File::open(path).ok()?;
+        let len = usize::try_from(file.metadata().ok()?.len()).ok()?;
+        // SAFETY: scratch; a read-only shared mapping of a file this process opened, never dereferenced.
+        let ptr = unsafe {
+            libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ, libc::MAP_SHARED, file.as_raw_fd(), 0)
+        };
+        if ptr == libc::MAP_FAILED {
+            return None;
+        }
+        Some(Map { ptr: ptr as usize, len })
+    })
+    .as_ref()
+}
+
+/// Whether probes are on.
+pub fn enabled() -> bool {
+    map().is_some()
+}
+
+/// For the file bytes `offset..offset + len`: (pages of the range, of them resident, resident pages right before
+/// the range's first page up to 32, resident pages right after its last page up to 32). Resident means uptodate in
+/// the page cache, as `mincore` reports it.
+pub fn probe(offset: u64, len: u64) -> Option<[u32; 4]> {
+    let m = map()?;
+    if len == 0 {
+        return None;
+    }
+    let total = (m.len as u64).div_ceil(PAGE);
+    let first = offset / PAGE;
+    let last = (offset + len - 1) / PAGE;
+    let lo = first.saturating_sub(LOOK);
+    let hi = (last + LOOK).min(total.saturating_sub(1));
+    if lo > hi || last >= total {
+        return None;
+    }
+    let n = (hi - lo + 1) as usize;
+    let mut vec = vec![0u8; n];
+    // SAFETY: scratch; `lo..=hi` lies inside the mapping, `vec` holds one byte per page of it.
+    let rc = unsafe {
+        libc::mincore((m.ptr + (lo * PAGE) as usize) as *mut libc::c_void, n * PAGE as usize, vec.as_mut_ptr())
+    };
+    if rc != 0 {
+        return None;
+    }
+    let res = |p: u64| vec[(p - lo) as usize] & 1 == 1;
+    let pages = (last - first + 1) as u32;
+    let inside = (first..=last).filter(|&p| res(p)).count() as u32;
+    let mut before = 0u32;
+    let mut p = first;
+    while p > lo && res(p - 1) {
+        before += 1;
+        p -= 1;
+    }
+    let mut after = 0u32;
+    let mut p = last;
+    while p < hi && res(p + 1) {
+        after += 1;
+        p += 1;
+    }
+    Some([pages, inside, before, after])
+}

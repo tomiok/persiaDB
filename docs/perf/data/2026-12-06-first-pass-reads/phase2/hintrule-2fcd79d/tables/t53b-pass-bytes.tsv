@@ -1,0 +1,4 @@
+side	iters	block_reads	KiB
+base-i-rw-pass	5	2495	39377.6
+instr49-rw-pass	5	2495	39377.6
+main-i-rw-pass	5	2495	39377.6
