@@ -37,7 +37,7 @@ How a query with too few hits is loosened is [Typo-tolerant search](/guide/typo-
 Filters, facets, sort, and paging are [Faceted search](/guide/faceted-search/).
 Short answers on status, the file format, crash safety, SDKs, and the license are on the [FAQ](/guide/faq/).
 
-A local database is two files (SPEC §4, §9):
+A local database is one file, or two once it stores a blob (SPEC §4, §9):
 
 - `<name>.persia` — the index container (header and checksummed frames).
 - `<name>.persia.blobs` — a content-addressed pack of client files (PDF, images, video), referenced from documents. It is created by the first blob stored: a database without blobs is the one `.persia` file.

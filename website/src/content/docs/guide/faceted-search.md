@@ -195,7 +195,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-That is not the relaxation budget. `budget_ms` (default 50) is read after the exact level finishes, so the exact level is never cut by it (SPEC §7.6, ROADMAP 8.1.4). L1 synonyms, L2 `drop_terms`, L3 prefix, L4 fuzzy, L5 fallback, and the opt-in L6 `filters` step can spend the budget on a looser query; past it, the cascade stops, a step still in progress is dropped whole, and the response sets `Relaxation::truncated` and keeps the hits of the steps it completed (when that leaves the page empty and the plan's L5 is not built yet, L5 fallback still runs past the budget, bounded by the timeout, not the budget: ROADMAP 8.1.33). The timeout is the hard limit: past it there is no response. Both read the same clock. [Query relaxation](/guide/typo-tolerant-search/#query-relaxation) is the budget.
+That is not the relaxation budget. `budget_ms` (default 50) is read after the exact level finishes, so the exact level is never cut by it (SPEC §7.6, ROADMAP 8.1.4). L1 synonyms, L2 `drop_terms`, L3 prefix, L4 fuzzy, L5 fallback, and the opt-in L6 `filters` step can spend the budget on a looser query; past it, the cascade stops, a step still in progress is dropped whole, and the response sets `Relaxation::truncated` and keeps the hits of the steps it completed (when that leaves the page empty and the plan's L5 is not completed yet, L5 fallback still runs past the budget, bounded by the request's deadline and cancellation, not the budget: ROADMAP 8.1.33). The timeout is the hard limit: past it there is no response. Both read the same clock. [Query relaxation](/guide/typo-tolerant-search/#query-relaxation) is the budget.
 
 ## Explain
 

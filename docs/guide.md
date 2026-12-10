@@ -3,7 +3,7 @@
 > **Status: pre-alpha.** The public `persia` API (M10) is in progress: `Db`, `OpenOptions` and `Collection` work, but
 > the crates are not published yet (`publish = false`), and the on-disk format is unstable until v1.0. There is no
 > compatibility promise (SPEC §15). Counts in this guide are the 2026-12-10 snapshot in
-> [`PROGRESS.md`](../PROGRESS.md): **531 of 712 MVP leaves done (75%)**. That file is regenerated from
+> [`PROGRESS.md`](../PROGRESS.md): **532 of 724 MVP leaves done (73%)**. That file is regenerated from
 > [`ROADMAP.md`](../ROADMAP.md) and is the live status.
 
 This guide is the narrative source for the project website. Each second-level heading is a page.
@@ -520,7 +520,7 @@ local file backends implement it (M2), and the engine reads its container's comm
 | Backend | How a database is addressed | Milestone |
 |---|---|---|
 | Local file | `app.persia`, or `file:///…` | M2 |
-| Memory | `memory://` | M2 (the `MemoryStorage` backend in `persia-storage`); `Db::open("memory://")` returns `PERSIA_UNSUPPORTED` until the facade has a backend for it (SPEC §10.2) |
+| Memory | `memory://` | M2 (the `MemoryStorage` backend in `persia-storage`); `Db::open("memory://")` returns `ErrorCode::Unsupported` until the facade has a backend for it (SPEC §10.2) |
 | S3 (and MinIO) | `s3://bucket/prefix` | M12 |
 | GCS | `gs://bucket/prefix` | M12 |
 | Azure Blob | `az://account/container/prefix` | M12 |
@@ -532,14 +532,14 @@ Cloud credentials use each provider's normal chain (environment, config files, i
 Persia-specific configuration is an override, not a requirement. SPEC §10.3 also specifies an endpoint
 override for the development emulators (MinIO, fake-gcs-server, Azurite). All of this is M12.
 
-A remote commit uploads new segments, then creates `manifests/<seq+1>.mf` with put-if-absent
-(SPEC §10.4). Conflict means another writer won. Readers discover the newest manifest by listing,
-with an optional `CURRENT` hint. Remote reads go through a block cache (memory, and optionally local
-disk) keyed by object and block (SPEC §10.6).
+A remote commit will upload new segments, then create `manifests/<seq+1>.mf` (the seq zero-padded to 20
+digits) with put-if-absent (SPEC §10.4). Conflict means another writer won. Readers will discover the newest
+manifest by listing, with an optional `CURRENT` hint. Remote reads will go through a block cache (memory plus a
+local NVMe tier) keyed by object and block (SPEC §10.6, ROADMAP 12.4).
 
-`replicate` mode keeps the local file as the primary and uploads committed manifests in order,
-without blocking local writes on the network (SPEC §10.5). Remote readers of that replica are
-eventually consistent; lag is a metric.
+A planned replicated mode (ROADMAP 12.5) will keep the local file as the primary and upload committed segments and
+then manifests in order, without blocking local writes on the network (SPEC §10.5). Remote readers will open the
+replica read-only and be eventually consistent; lag will be a metric. None of it is implemented yet.
 
 ## Getting started
 
@@ -726,12 +726,12 @@ the SDK milestone (ROADMAP 14.4). Both clients are part of that milestone, after
 Work is a tree: milestone, then section, then leaf. Every leaf is one issue and one pull request.
 Status lives on the leaves only (`[ ]` todo, `[~]` in progress, `[x]` done). [`PROGRESS.md`](../PROGRESS.md)
 derives the rest, and it is the live status. The table below is the **2026-12-10** snapshot
-(531 / 712 MVP leaves, 75%; post-MVP milestones are not counted). The leaves marked `[~]` are listed in
+(532 / 724 MVP leaves, 73%; post-MVP milestones are not counted). The leaves marked `[~]` are listed in
 [`PROGRESS.md`](../PROGRESS.md).
 
-A milestone is **done** when every leaf is done, **in progress** when some leaves are done,
-**ready** when its dependencies are done and none of its own leaves have started, and **blocked**
-while a dependency is unfinished.
+A milestone is **done** when every leaf is done, and **in progress** when some of its leaves are done or marked
+`[~]`, even while a dependency is unfinished (M15's benchmarks started early). A milestone none of whose leaves
+have started is **ready** when its dependencies are done and **blocked** while one is unfinished.
 
 | Milestone | Delivers | Depends on | Snapshot |
 |---|---|---|---|
@@ -745,11 +745,11 @@ while a dependency is unfinished.
 | **M7** Query | Parser, BM25F, top-k, facets | M5 (M6 for end-to-end) | Done, 51/51 |
 | **M8** Relaxation | The zero-results cascade | M7 | In progress, 55/59 |
 | **M9** Blobs | Pack file, remote blobs, GC | M1, M2 | Done, 44/44 |
-| **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1` | M6, M7, M8, M9 | In progress, 60/74 |
+| **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1` | M6, M7, M8, M9 | In progress, 61/85 |
 | **M11** Server | gRPC, HTTP, image | M10 | Blocked, 0/25 |
 | **M12** Cloud | S3, GCS, Azure, cache, replicate | M2, M6, M9, M11 | Blocked, 0/29 |
 | **M13** Kubernetes | Lease, shards, router, Helm | M11, M12 | Blocked, 0/33 |
-| **M14** SDKs | Network clients after M11 and M13 (Rust and Go 14.2–14.3, compatibility 14.4, TypeScript 14.5); embedded SDKs after M10 (14.6) | M11 and M13 for the network clients; M10 for 14.6 | Blocked, 0/30 |
+| **M14** SDKs | Network clients after M11 and M13 (Rust and Go 14.2–14.3, compatibility 14.4, TypeScript 14.5); embedded SDKs after M10 (14.6) | M11 and M13 for the network clients; M10 for 14.6 | Blocked, 0/31 |
 | **M15** v1.0 | Benchmarks, hardening, format freeze | M1–M14 (benchmarks may start after M7) | In progress, 39/83 |
 
 M1 to M7 and M9 are done; M0, M8, M10 and M15 are in progress; M11 to M14 are blocked. The generated ready-next
@@ -774,7 +774,7 @@ blocks, frame-of-reference, CRC32C, xxh3, checksummed structs, the `None` / `Zst
 bomb guard and a separate out-of-memory error (1.4), block framing with a block table that opens from
 a section's tail (1.5), the container header and double-buffered superblock with slot selection
 (1.6; ADR-0007, ADR-0008), frames and the frame scanner (1.7), the memory-map reader and its safety ADR
-(1.8, the only `unsafe` in `persia-format`), golden container fixtures (1.9), `BlobId` / `BlobRef` (1.10), and CI jobs
+(1.8, the only `unsafe` in `persia-format`'s library code), golden container fixtures (1.9), `BlobId` / `BlobRef` (1.10), and CI jobs
 for fuzz, benchmark history, and coverage (1.11).
 
 ### M2 — Storage abstraction and local backends
@@ -846,12 +846,11 @@ remaining blob follow-ups (local pack, reader leases, GC) are ROADMAP 13.7 (v1.0
 
 ### M10 — Embedded API
 
-In progress (60 of 74). Depends on M6, M7, M8, and M9. The first user-facing release. Done: public `Db`,
+In progress (61 of 85). Depends on M6, M7, M8, and M9. The first user-facing release. Done: public `Db`,
 `OpenOptions` and `Collection` (with documents, search, blobs, `Db::backup`, and the `async` feature's `AsyncDb` and
 `AsyncCollection`), concurrency and shutdown semantics, rustdoc and examples, a README quickstart that CI actually
 runs, and the `persia` CLI. Left for v1.0: release engineering (10.5: versioning, the `v0.1.0-alpha` tag that states
-the format is unstable, prebuilt binaries, and a stability policy) and the open 10.1 leaves, among them 10.1.58 and
-10.1.70 in progress.
+the format is unstable, prebuilt binaries, and a stability policy) and the open 10.1 leaves, among them 10.1.70 in progress.
 See [Embedded API](#embedded-api).
 
 ### M11 — Server
@@ -909,8 +908,8 @@ On-disk format changes need all four of: a SPEC update, a version or flag bump, 
 [`docs/adr/`](./adr/), and a golden test. Bytes from disk, the network, or a user are never
 `unwrap`ped; corruption is `Err`. `unsafe` is allowed only in the modules an ADR names: the memory map in
 `persia-format` (ADR-0010), the mapped container and the read-only mappings (ADR-0017), and the OS calls in
-`persia-storage`'s `sys` module (ADR-0021); tests and benchmarks may also map files they own and install a counting
-allocator (ADR-0026). `UNSAFE_ALLOWED` in `xtask/src/repo_checks.rs` lists each file, and any other use needs an ADR.
+`persia-storage`'s `sys` module (ADR-0021); tests and benchmarks may also map files they own (ADR-0010, ADR-0017, ADR-0049) and install a
+counting allocator (ADR-0026). `UNSAFE_ALLOWED` in `xtask/src/repo_checks.rs` lists each file, and any other use needs an ADR.
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/):
 `feat(engine): ...`, `fix(format): ...`, `docs: ...`.
