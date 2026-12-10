@@ -15,10 +15,10 @@ use std::ops::Bound;
 
 use persia_analysis::AnalyzerRegistry;
 use persia_engine::query::{
-    BoolQuery, BoostQuery, CombinedQuery, ConstantScoreQuery, DEFAULT_MAX_EXPANSIONS,
-    DefaultFields, Filter, FilterValue, FuzzyQuery, MAX_FILTER_JSON_LEN, PhraseQuery, PhraseTerm,
-    PrefixQuery, Query, QueryCompiler, QueryError, QueryLimits, TermQuery, WeightedTerm,
-    text_within_limit,
+    BoolQuery, BoostQuery, ClauseKind, CombinedQuery, Compiled, ConstantScoreQuery,
+    DEFAULT_MAX_EXPANSIONS, DefaultFields, Filter, FilterValue, FuzzyQuery, MAX_FILTER_JSON_LEN,
+    PhraseQuery, PhraseTerm, PrefixQuery, Query, QueryCompiler, QueryError, QueryLimits, TermQuery,
+    WeightedTerm, text_within_limit,
 };
 use persia_engine::schema::{
     AnalyzerRef, CollectionSchema, FieldId, FieldKind, FieldType, KeywordOptions, SchemaBuilder,
@@ -57,7 +57,8 @@ fn compiler(schema: &CollectionSchema) -> QueryCompiler {
     QueryCompiler::new(schema, &AnalyzerRegistry::builtin()).unwrap()
 }
 
-/// A compact rendering: `t:x` term, `(t:x^3|b:x^1)` combined, `t:"a b@2"` phrase, `{+must ?should -not #filter}`.
+/// A compact rendering: `t:x` term, `(t:x^3|b:x^1)` combined, `t:"a b@2"` phrase, `{+must ?should -not #filter ~msm}`
+/// (`~msm` only when `minimum_should_match` is not 0).
 fn show(schema: &CollectionSchema, q: &Query) -> String {
     let name = |f: FieldId| schema.field_by_id(f).unwrap().name().to_owned();
     match q {
@@ -88,6 +89,9 @@ fn show(schema: &CollectionSchema, q: &Query) -> String {
             parts.extend(b.should.iter().map(|q| format!("?{}", show(schema, q))));
             parts.extend(b.must_not.iter().map(|q| format!("-{}", show(schema, q))));
             parts.extend(b.filter.iter().map(|f| format!("#{f:?}")));
+            if b.minimum_should_match != 0 {
+                parts.push(format!("~{}", b.minimum_should_match));
+            }
             format!("{{{}}}", parts.join(" "))
         }
         Query::Boost(b) => format!("{}^{}", show(schema, &b.query), b.boost),
@@ -1207,9 +1211,20 @@ fn hand_built_filters_validate() {
     );
 }
 
-/// User-ish text: words, quotes, dashes, colons, field names, whitespace and some non-ASCII.
+/// User-ish text: words, quotes, dashes, colons, field names, whitespace and some non-ASCII, and `OR` (SPEC §7.1.1,
+/// ROADMAP 10.1.70): the operator between words (also doubled), stray at either end or beside `-`, and its decoys `or`,
+/// `Or`, `"OR"`, `-OR`, `title:OR`, `ORb`.
 fn user_text() -> impl Strategy<Value = String> {
     let piece = prop_oneof![
+        Just(" OR ".to_owned()),
+        Just("OR".to_owned()),
+        Just(" OR OR ".to_owned()),
+        Just(" or ".to_owned()),
+        Just(" Or ".to_owned()),
+        Just(" \"OR\" ".to_owned()),
+        Just(" -OR ".to_owned()),
+        Just(" title:OR ".to_owned()),
+        Just(" ORb ".to_owned()),
         Just("\"".to_owned()),
         Just("-".to_owned()),
         Just(":".to_owned()),
@@ -1287,20 +1302,168 @@ proptest! {
 }
 
 /// The seeds of the `query_text` fuzz target (`fuzz/corpus/query_text`, copied under `tests/fixtures/fuzz_seeds/` and
-/// kept equal by a repo check, ROADMAP 10.1.53), without the knob byte that picks limits.
-fn fuzz_seeds() -> [String; 2] {
+/// kept equal by a repo check, ROADMAP 10.1.53), without the knob byte that picks limits: the clause syntax, a cut, and `OR`
+/// (ROADMAP 10.1.70) between words, stray and doubled, in a long chain and across the text cap.
+fn fuzz_seeds() -> [String; 6] {
     let seed = |bytes: &[u8]| String::from_utf8_lossy(bytes.get(1..).unwrap_or(&[])).into_owned();
     [
         seed(include_bytes!("fixtures/fuzz_seeds/query_text/syntax")),
         seed(include_bytes!("fixtures/fuzz_seeds/query_text/limits")),
+        seed(include_bytes!("fixtures/fuzz_seeds/query_text/or")),
+        seed(include_bytes!("fixtures/fuzz_seeds/query_text/or_stray")),
+        seed(include_bytes!("fixtures/fuzz_seeds/query_text/or_chain")),
+        seed(include_bytes!("fixtures/fuzz_seeds/query_text/or_cut")),
     ]
+}
+
+/// The schema of `fuzz/fuzz_targets/query_text.rs`, as it builds it: the OR seeds are written for it.
+fn fuzz_schema() -> CollectionSchema {
+    let groups: [&[&str]; 4] = [
+        &["a", "b", "c d"],
+        &["a b", "e-mail", "la casa"],
+        &["the a", "año", "x y z"],
+        &["b", "a"],
+    ];
+    SchemaBuilder::new("c")
+        .field(
+            "title",
+            FieldKind::Text(TextOptions::default().positions(true).boost(3.0)),
+        )
+        .field(
+            "body",
+            FieldKind::Text(TextOptions::default().analyzer(AnalyzerRef::builtin("es").unwrap())),
+        )
+        .field("brand", FieldKind::Keyword(KeywordOptions::default()))
+        .field("price", FieldKind::F64 { stored: true })
+        .synonyms(
+            groups
+                .iter()
+                .map(|g| g.iter().map(|&t| t.to_owned()).collect())
+                .collect(),
+        )
+        .build()
+        .unwrap()
+}
+
+/// The limits `fuzz/fuzz_targets/query_text.rs` reads from a seed's first byte: the defaults when it is even.
+fn fuzz_limits(knobs: u8) -> QueryLimits {
+    let knob = |shift: u8| usize::from((knobs >> shift) & 0b11) + 1;
+    if knobs & 1 == 0 {
+        return QueryLimits::default();
+    }
+    QueryLimits {
+        max_terms: knob(1) * 2,
+        max_clauses: knob(3) * 2,
+        max_depth: knob(5),
+        max_text_len: usize::from(knobs) * 4,
+        ..QueryLimits::default()
+    }
+}
+
+/// ROADMAP 10.1.70: each OR seed of the `query_text` fuzz target, at the limits its first byte picks over the target's
+/// schema, compiles to the groups it is named for, so the fuzzer starts from them (a seed whose group a limit leaves
+/// out would start from `match_all`). Each clause as (source, kind, excluded, operands' sources), written by hand.
+#[test]
+fn the_or_fuzz_seeds_reach_what_they_are_named_for() {
+    type View = (String, ClauseKind, bool, Vec<String>);
+    let schema = fuzz_schema();
+    let engine = compiler(&schema);
+    let fields = DefaultFields::all(&schema);
+    let compile = |bytes: &[u8]| {
+        let (&knobs, text) = bytes.split_first().unwrap();
+        let text = std::str::from_utf8(text).unwrap();
+        let compiled = engine.compile(text, &fields, &fuzz_limits(knobs));
+        let views: Vec<View> = compiled
+            .clauses
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let operands = c.operands.iter();
+                (
+                    compiled.source(i).unwrap().to_owned(),
+                    c.kind,
+                    c.negated,
+                    operands
+                        .map(|o| compiled.text[o.span.clone()].to_owned())
+                        .collect(),
+                )
+            })
+            .collect();
+        (views, compiled.effective(), compiled.truncated)
+    };
+    let view = |source: &str, kind, negated, operands: &[&str]| -> View {
+        let operands = operands.iter().map(|&o| o.to_owned()).collect();
+        (source.to_owned(), kind, negated, operands)
+    };
+    let word = |w: &str| view(w, ClauseKind::Word, false, &[]);
+    // A group, an excluded `"OR"`, and `or` joined to `shoes` by a doubled `OR`.
+    assert_eq!(
+        compile(include_bytes!("fixtures/fuzz_seeds/query_text/or")),
+        (
+            vec![
+                view("red OR blue", ClauseKind::Or, false, &["red", "blue"]),
+                view("-\"OR\"", ClauseKind::Phrase, true, &[]),
+                view("or OR OR shoes", ClauseKind::Or, false, &["or", "shoes"]),
+            ],
+            "red OR blue -\"OR\" or OR OR shoes".to_owned(),
+            false
+        )
+    );
+    // Stray `OR`s at both ends and beside excluded clauses (`-—` has no token and is left out).
+    assert_eq!(
+        compile(include_bytes!("fixtures/fuzz_seeds/query_text/or_stray")),
+        (
+            vec![
+                view("-a", ClauseKind::Word, true, &[]),
+                view("b OR OR c", ClauseKind::Or, false, &["b", "c"]),
+                word("d"),
+            ],
+            "-a b OR OR c d".to_owned(),
+            false
+        )
+    );
+    // Two long chains at the default limits, operands of every form.
+    assert_eq!(
+        compile(include_bytes!("fixtures/fuzz_seeds/query_text/or_chain")),
+        (
+            vec![
+                view(
+                    "a OR b OR \"c d\" OR title:e OR brand:f OR the",
+                    ClauseKind::Or,
+                    false,
+                    &["a", "b", "\"c d\"", "title:e", "brand:f", "the"]
+                ),
+                word("x"),
+                view(
+                    "y OR z OR w OR v OR u OR t OR s OR r",
+                    ClauseKind::Or,
+                    false,
+                    &["y", "z", "w", "v", "u", "t", "s", "r"]
+                ),
+            ],
+            "a OR b OR \"c d\" OR title:e OR brand:f OR the x y OR z OR w OR v OR u OR t OR s OR r"
+                .to_owned(),
+            false
+        )
+    );
+    // `0x5f`: 8 terms, 8 clauses, depth 3, 380 bytes. The cap falls right after the `OR` of `c OR d`, so the cut keeps
+    // the group `a OR b` whole and leaves out `c`, the first operand of a group it does not hold whole.
+    let x = "x".repeat(368);
+    assert_eq!(
+        compile(include_bytes!("fixtures/fuzz_seeds/query_text/or_cut")),
+        (
+            vec![word(&x), view("a OR b", ClauseKind::Or, false, &["a", "b"]),],
+            format!("{x} a OR b"),
+            true
+        )
+    );
 }
 
 /// The fuzz target's shapes: a seed with user text spliced in at a character boundary, or bytes read as the target
 /// reads them (lossy UTF-8).
 fn fuzz_text() -> impl Strategy<Value = String> {
     let spliced =
-        (0_usize..2, any::<prop::sample::Index>(), user_text()).prop_map(|(seed, at, piece)| {
+        (0_usize..6, any::<prop::sample::Index>(), user_text()).prop_map(|(seed, at, piece)| {
             let seed = &fuzz_seeds()[seed];
             let bounds: Vec<usize> = (0..=seed.len())
                 .filter(|&i| seed.is_char_boundary(i))
@@ -1347,9 +1510,27 @@ proptest! {
             prop_assert_eq!(compiled.source(i), Some(source));
             prop_assert!(!source.starts_with(char::is_whitespace) && !source.ends_with(char::is_whitespace));
             prop_assert!(!clause.parts.is_empty());
+            // ROADMAP 10.1.70, SPEC §7.1.1: a group's operands lie inside its span, in order and apart, each a clause of
+            // its own form when compiled alone, never excluded; a group is never excluded and has two or more; a clause of
+            // another kind lists at most one operand, of its own form (a group of one operand left).
+            let (mut at, span) = (clause.span.start, &clause.span);
+            for o in &clause.operands {
+                let inner = o.span.clone();
+                prop_assert!(at <= inner.start && inner.start < inner.end && inner.end <= span.end, "{:?}: {:?} in {:?}", text, inner, span);
+                at = inner.end;
+                let operand = compiler.compile(&text[inner], &fields, &QueryLimits::default());
+                prop_assert_eq!(operand.clauses.len(), 1, "{:?}", text);
+                prop_assert_eq!((operand.clauses[0].kind, operand.clauses[0].negated), (o.kind, false), "{:?}", text);
+            }
+            if clause.kind == ClauseKind::Or {
+                prop_assert!(!clause.negated && clause.operands.len() >= 2, "{:?}: {:?}", text, clause);
+            } else {
+                prop_assert!(clause.operands.len() <= 1 && clause.operands.iter().all(|o| o.kind == clause.kind), "{:?}: {:?}", text, clause);
+            }
             let alone = compiler.compile(source, &fields, &QueryLimits::default());
             prop_assert_eq!(alone.clauses.len(), 1, "{:?}", source);
-            prop_assert_eq!(alone.clauses[0].negated, clause.negated);
+            let form = |c: &persia_engine::query::CompiledClause| (c.negated, c.kind, c.operands.len());
+            prop_assert_eq!(form(&alone.clauses[0]), form(clause), "{:?}", source);
             prop_assert_eq!(alone.parts(0), compiled.parts(i), "{:?}", source);
             if clause.negated { &mut must_not } else { &mut must }.extend_from_slice(compiled.parts(i).unwrap_or(&[]));
         }
@@ -1975,4 +2156,976 @@ fn a_compilation_of_no_clause_has_no_added_required_clause() {
         assert_eq!(root.must, [Query::MatchAll], "{text:?}");
         assert_eq!(compiled.extra_must(), [], "{text:?}");
     }
+}
+
+// Explicit OR in user text (SPEC §7.1.1, ROADMAP 10.1.70, ADR-0074).
+
+/// `title` alone (standard, weight 3): a word `x` compiles to `(title:x^3)`.
+fn title_only(schema: &CollectionSchema) -> DefaultFields {
+    DefaultFields::parse(schema, &["title"]).unwrap()
+}
+
+/// A word over `title` alone, as [`title_only`] compiles it.
+fn title_word(schema: &CollectionSchema, word: &str) -> Query {
+    Query::Combined(CombinedQuery {
+        fields: vec![WeightedTerm {
+            field: id(schema, "title"),
+            term: word.into(),
+            weight: 3.0,
+        }],
+    })
+}
+
+/// An OR group as SPEC §7.1.1 compiles it: `bool { should: operands, minimum_should_match: 1 }`.
+fn any_of(operands: Vec<Query>) -> Query {
+    Query::Bool(BoolQuery {
+        should: operands,
+        minimum_should_match: 1,
+        ..BoolQuery::default()
+    })
+}
+
+/// A root `bool` requiring `must`.
+fn all_of(must: Vec<Query>) -> Query {
+    Query::Bool(BoolQuery {
+        must,
+        ..BoolQuery::default()
+    })
+}
+
+/// The clauses of a compilation as (source, kind, operands as (source, kind, stopword)), for assertions by hand.
+type ClauseView = (String, ClauseKind, Vec<(String, ClauseKind, bool)>);
+
+fn clause_views(compiled: &Compiled) -> Vec<ClauseView> {
+    compiled
+        .clauses
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let operands = c
+                .operands
+                .iter()
+                .map(|o| (compiled.text[o.span.clone()].to_owned(), o.kind, o.stopword))
+                .collect();
+            (compiled.source(i).unwrap().to_owned(), c.kind, operands)
+        })
+        .collect()
+}
+
+/// SPEC §7.1.1: `OR` is the operator only as a clause of exactly the two ASCII capitals, with no `-`, `field:` or
+/// quotes. Every other spelling is text, read as before: under a `standard` field each requires (or excludes) `or`.
+#[test]
+fn or_is_an_operator_only_as_the_two_capitals_alone() {
+    let schema = schema();
+    let fields = title_only(&schema);
+    let limits = QueryLimits::default();
+    let required = "{+(title:a^3) +(title:or^3) +(title:b^3)}";
+    let cases: &[(&str, &str)] = &[
+        ("a or b", required),
+        ("a Or b", required),
+        ("a oR b", required),
+        ("a ＯＲ b", required),
+        ("a OR, b", required),
+        ("a \"OR\" b", required),
+        ("a title:OR b", "{+(title:a^3) +title:or +(title:b^3)}"),
+        ("a -OR b", "{+(title:a^3) +(title:b^3) -(title:or^3)}"),
+        // Part of a word, `OR` is a character of it.
+        ("a ORb", "{+(title:a^3) +(title:orb^3)}"),
+        // The operator.
+        ("a OR b", "{?(title:a^3) ?(title:b^3) ~1}"),
+        // A phrase's closing quote ends its clause, so `OR` right after it is a clause of its own.
+        ("\"a\"OR b", "{?(title:a^3) ?(title:b^3) ~1}"),
+    ];
+    for &(text, expected) in cases {
+        assert_eq!(
+            compile_with(text, &fields, &limits),
+            (expected.to_owned(), false),
+            "{text:?}"
+        );
+    }
+    // Each spelling's form between two words, written by hand: a clause of its own, never a group, no operand.
+    let forms: &[(&str, ClauseKind, bool)] = &[
+        ("\"OR\"", ClauseKind::Phrase, false),
+        ("title:OR", ClauseKind::Field, false),
+        ("brand:OR", ClauseKind::Field, false),
+        ("-OR", ClauseKind::Word, true),
+        ("or", ClauseKind::Word, false),
+        ("Or", ClauseKind::Word, false),
+        ("ORb", ClauseKind::Word, false),
+        ("OR,", ClauseKind::Word, false),
+        ("ＯＲ", ClauseKind::Word, false),
+    ];
+    for &(decoy, kind, negated) in forms {
+        let text = format!("a {decoy} b");
+        let compiled = compiler(&schema).compile(&text, &fields, &limits);
+        let found: Vec<(&str, ClauseKind, bool, usize)> = compiled
+            .clauses
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                (
+                    compiled.source(i).unwrap(),
+                    c.kind,
+                    c.negated,
+                    c.operands.len(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("a", ClauseKind::Word, false, 0),
+                (decoy, kind, negated, 0),
+                ("b", ClauseKind::Word, false, 0)
+            ],
+            "{text:?}"
+        );
+    }
+}
+
+/// SPEC §7.1.1: `OR` binds tighter than the default AND, a chain is one group, and each group is one required entry
+/// of the root `must`, `bool { should: [operands], minimum_should_match: 1 }`; the root keeps no `should` clauses.
+#[test]
+fn or_groups_bind_tighter_than_and() {
+    let schema = schema();
+    let fields = title_only(&schema);
+    let limits = QueryLimits::default();
+    let w = |t: &str| title_word(&schema, t);
+    let compile = |text: &str| compiler(&schema).compile(text, &fields, &limits);
+    let cases: Vec<(&str, Query)> = vec![
+        (
+            "a b OR c",
+            all_of(vec![w("a"), any_of(vec![w("b"), w("c")])]),
+        ),
+        (
+            "a OR b c",
+            all_of(vec![any_of(vec![w("a"), w("b")]), w("c")]),
+        ),
+        ("a OR b OR c", any_of(vec![w("a"), w("b"), w("c")])),
+        (
+            "a OR b c OR d",
+            all_of(vec![
+                any_of(vec![w("a"), w("b")]),
+                any_of(vec![w("c"), w("d")]),
+            ]),
+        ),
+        // An operand is one clause.
+        (
+            "new york OR boston",
+            all_of(vec![w("new"), any_of(vec![w("york"), w("boston")])]),
+        ),
+        // An operand given twice counts twice.
+        ("a OR a", any_of(vec![w("a"), w("a")])),
+        // An excluded clause beside a group stays in the root's `must_not`.
+        (
+            "a OR b -c",
+            Query::Bool(BoolQuery {
+                must: vec![any_of(vec![w("a"), w("b")])],
+                must_not: vec![w("c")],
+                ..BoolQuery::default()
+            }),
+        ),
+    ];
+    for (text, expected) in cases {
+        let compiled = compile(text);
+        assert_eq!(compiled.query(), &expected, "{text:?}");
+        assert!(!compiled.truncated, "{text:?}");
+    }
+    // Spans and parts: `a b OR c` is two clauses, the group one part of the root `must`.
+    let compiled = compile("a b OR c");
+    let shape: Vec<_> = compiled
+        .clauses
+        .iter()
+        .map(|c| (c.span.clone(), c.negated, c.parts.clone(), c.kind))
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            (0..1, false, 0..1, ClauseKind::Word),
+            (2..8, false, 1..2, ClauseKind::Or)
+        ]
+    );
+    assert_eq!(compiled.parts(1), Some(&[any_of(vec![w("b"), w("c")])][..]));
+    assert_eq!(compiled.effective(), "a b OR c");
+}
+
+/// SPEC §7.1.1: an operand is a word, a phrase or a `field:` clause, compiled as it would be alone; `field:` scopes
+/// its own operand only, and an operand of several parts is a `bool` requiring them.
+#[test]
+fn or_operands_compile_as_they_would_alone() {
+    let schema = schema();
+    let all = DefaultFields::all(&schema);
+    let limits = QueryLimits::default();
+    let cases: &[(&str, &str)] = &[
+        // `title:` scopes `a`; `b` is over the default fields.
+        ("title:a OR b", "{?title:a ?(body:b^1|title:b^3) ~1}"),
+        (
+            "\"new york\" OR boston",
+            "{?{?{+body:new +body:york} ?title:\"new@0 york@1\"} ?(body:boston^1|title:boston^3) ~1}",
+        ),
+        // `e-mail` gives two required parts: one `should` clause requiring both.
+        (
+            "e-mail OR post",
+            "{?{+(body:e^1|title:e^3) +(body:mail^1|title:mail^3)} ?(body:post^1|title:post^3) ~1}",
+        ),
+        ("brand:Nike OR brand:Puma", "{?brand:Nike ?brand:Puma ~1}"),
+    ];
+    for &(text, expected) in cases {
+        assert_eq!(
+            compile_with(text, &all, &limits),
+            (expected.to_owned(), false),
+            "{text:?}"
+        );
+    }
+    // The clause lists its operands in text order, each with its span, form and stopword flag: `the` is a stopword
+    // of `body` (en), kept by `title`.
+    let compiled = compiler(&schema).compile("\"red shoes\" OR title:boots OR the", &all, &limits);
+    let owned = |s: &str| s.to_owned();
+    assert_eq!(
+        clause_views(&compiled),
+        [(
+            owned("\"red shoes\" OR title:boots OR the"),
+            ClauseKind::Or,
+            vec![
+                (owned("\"red shoes\""), ClauseKind::Phrase, false),
+                (owned("title:boots"), ClauseKind::Field, false),
+                (owned("the"), ClauseKind::Word, true),
+            ]
+        )]
+    );
+    let operand_spans: Vec<_> = compiled.clauses[0]
+        .operands
+        .iter()
+        .map(|o| o.span.clone())
+        .collect();
+    assert_eq!(operand_spans, [0..11, 15..26, 30..33]);
+    assert_eq!(
+        (
+            compiled.clauses[0].span.clone(),
+            compiled.clauses[0].stopword
+        ),
+        (0..33, false)
+    );
+    // A clause outside any group lists no operand, whatever its form.
+    let forms = |text: &str| {
+        compiler(&schema)
+            .compile(text, &all, &limits)
+            .clauses
+            .iter()
+            .map(|c| (c.kind, c.operands.len()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        forms("red -shoes"),
+        [(ClauseKind::Word, 0), (ClauseKind::Word, 0)]
+    );
+    assert_eq!(
+        forms("\"red shoes\" title:x"),
+        [(ClauseKind::Phrase, 0), (ClauseKind::Field, 0)]
+    );
+}
+
+/// SPEC §7.1.1 degradation: several `OR`s in a row are one operator, and an `OR` that joins no two operands (at the
+/// start or end, beside an excluded clause, alone) is left out, not read as the word `or`. So `effective` names no
+/// such `OR` that a recompile could turn into an operator, and it recompiles to the same query.
+#[test]
+fn a_stray_or_is_left_out_and_effective_recompiles_to_the_same_query() {
+    let schema = schema();
+    let fields = title_only(&schema);
+    let limits = QueryLimits::default();
+    // (text, compiled query, effective)
+    let cases: &[(&str, &str, &str)] = &[
+        ("a OR OR b", "{?(title:a^3) ?(title:b^3) ~1}", "a OR OR b"),
+        ("OR a", "(title:a^3)", "a"),
+        ("a OR", "(title:a^3)", "a"),
+        ("OR", "*", ""),
+        ("OR OR", "*", ""),
+        ("a OR OR", "(title:a^3)", "a"),
+        ("a OR b OR", "{?(title:a^3) ?(title:b^3) ~1}", "a OR b"),
+        ("OR a OR b", "{?(title:a^3) ?(title:b^3) ~1}", "a OR b"),
+        ("a OR -b", "{+(title:a^3) -(title:b^3)}", "a -b"),
+        ("-a OR b", "{+(title:b^3) -(title:a^3)}", "-a b"),
+        (
+            "a OR -b OR c",
+            "{+(title:a^3) +(title:c^3) -(title:b^3)}",
+            "a -b c",
+        ),
+        (
+            "-a OR OR b OR c",
+            "{+{?(title:b^3) ?(title:c^3) ~1} -(title:a^3)}",
+            "-a b OR c",
+        ),
+        // `-—` is excluded and has no token: the `OR` beside it joins nothing, and is not the term `or`.
+        ("a OR -— b", "{+(title:a^3) +(title:b^3)}", "a b"),
+    ];
+    for &(text, query, effective) in cases {
+        let compiled = compiler(&schema).compile(text, &fields, &limits);
+        assert_eq!(
+            (show(&schema, compiled.query()), compiled.effective()),
+            (query.to_owned(), effective.to_owned()),
+            "{text:?}"
+        );
+        let again = compiler(&schema).compile(&compiled.effective(), &fields, &limits);
+        assert_eq!(
+            (again.query(), again.clauses.len()),
+            (compiled.query(), compiled.clauses.len()),
+            "{text:?}: effective {effective:?}"
+        );
+    }
+}
+
+/// SPEC §7.1.1: an operand that analyzes to no token is left out of its group. A group with one operand left is that
+/// operand's clause (its parts, form and stopword flag) with the group's span, and still lists the operand with its
+/// own span; a group with none left is left out.
+#[test]
+fn an_operand_without_a_token_is_left_out_of_its_group() {
+    let schema = schema();
+    let body = DefaultFields::parse(&schema, &["body"]).unwrap();
+    let limits = QueryLimits::default();
+    let shoe = Query::Combined(CombinedQuery {
+        fields: vec![WeightedTerm {
+            field: id(&schema, "body"),
+            term: "shoe".into(),
+            weight: 1.0,
+        }],
+    });
+    let owned = |s: &str| s.to_owned();
+    for (text, operand) in [("shoes OR the", 0..5), ("the OR shoes OR the", 7..12)] {
+        let compiled = compiler(&schema).compile(text, &body, &limits);
+        assert_eq!(compiled.query(), &shoe, "{text:?}");
+        assert_eq!(compiled.parts(0), Some(std::slice::from_ref(&shoe)));
+        let clause = &compiled.clauses[0];
+        assert_eq!(
+            (
+                compiled.clauses.len(),
+                clause.span.clone(),
+                clause.kind,
+                clause.stopword
+            ),
+            (1, 0..text.len(), ClauseKind::Word, false),
+            "{text:?}"
+        );
+        assert_eq!(
+            clause_views(&compiled)[0].2,
+            [(owned("shoes"), ClauseKind::Word, false)]
+        );
+        assert_eq!(clause.operands[0].span, operand);
+        assert_eq!(compiled.effective(), text);
+        let again = compiler(&schema).compile(&compiled.effective(), &body, &limits);
+        assert_eq!(again.query(), compiled.query());
+    }
+    // One operand left keeps its own form: a phrase over `body` (no positions) requires its terms.
+    let compiled = compiler(&schema).compile("\"red shoes\" OR the", &body, &limits);
+    assert_eq!(show(&schema, compiled.query()), "{+body:red +body:shoe}");
+    assert_eq!(
+        (compiled.clauses[0].kind, compiled.clauses[0].parts.clone()),
+        (ClauseKind::Phrase, 0..1)
+    );
+    // One operand left of several parts: those parts as they are, two entries of the root `must`, not one `bool`.
+    let compiled = compiler(&schema).compile("e-mail OR the", &body, &limits);
+    assert_eq!(
+        show(&schema, compiled.query()),
+        "{+(body:e^1) +(body:mail^1)}"
+    );
+    let clause = &compiled.clauses[0];
+    assert_eq!(
+        (
+            compiled.clauses.len(),
+            clause.parts.clone(),
+            clause.kind,
+            clause.span.clone()
+        ),
+        (1, 0..2, ClauseKind::Word, 0..13)
+    );
+    assert_eq!(
+        clause_views(&compiled)[0].2,
+        [(owned("e-mail"), ClauseKind::Word, false)]
+    );
+    assert_eq!(clause.operands[0].span, 0..6);
+    let again = compiler(&schema).compile(&compiled.effective(), &body, &limits);
+    assert_eq!(again.query(), compiled.query());
+    // One operand left that is a stopword (`title` keeps `the`, `body` removes it): the clause is one too. `—` has no
+    // token in any field and is not a stopword; it is left out.
+    let all = DefaultFields::all(&schema);
+    let compiled = compiler(&schema).compile("the OR —", &all, &limits);
+    assert_eq!(show(&schema, compiled.query()), "(title:the^3)");
+    let clause = &compiled.clauses[0];
+    assert_eq!(
+        (
+            compiled.clauses.len(),
+            clause.kind,
+            clause.stopword,
+            clause.span.clone()
+        ),
+        (1, ClauseKind::Word, true, 0..10)
+    );
+    assert_eq!(
+        clause_views(&compiled)[0].2,
+        [(owned("the"), ClauseKind::Word, true)]
+    );
+    assert_eq!(clause.operands[0].span, 0..3);
+    // Of several operands, the one left out is not listed, though the group's span still covers it; the rest keep
+    // their own spans, in the order of the `should` clauses.
+    let compiled = compiler(&schema).compile("shoes OR the OR boots", &body, &limits);
+    assert_eq!(
+        show(&schema, compiled.query()),
+        "{?(body:shoe^1) ?(body:boot^1) ~1}"
+    );
+    let clause = &compiled.clauses[0];
+    assert_eq!(
+        (clause.kind, clause.span.clone(), clause.stopword),
+        (ClauseKind::Or, 0..21, false)
+    );
+    assert_eq!(
+        clause_views(&compiled)[0].2,
+        [
+            (owned("shoes"), ClauseKind::Word, false),
+            (owned("boots"), ClauseKind::Word, false)
+        ]
+    );
+    let spans: Vec<_> = clause.operands.iter().map(|o| o.span.clone()).collect();
+    assert_eq!(spans, [0..5, 16..21]);
+    // Every operand a stopword: the group is left out, the clauses around it stay.
+    let compiled = compiler(&schema).compile("boots the OR an", &body, &limits);
+    assert_eq!(show(&schema, compiled.query()), "(body:boot^1)");
+    assert_eq!(compiled.effective(), "boots");
+    let compiled = compiler(&schema).compile("the OR an", &body, &limits);
+    assert_eq!(
+        (compiled.query(), compiled.clauses.len()),
+        (&Query::MatchAll, 0)
+    );
+}
+
+/// SPEC §7.1.1: a group of several operands is a stopword when each of them is one, which `title` (standard) keeps
+/// and `body` (en) removes.
+#[test]
+fn an_or_group_is_a_stopword_when_each_operand_is_one() {
+    let schema = schema();
+    let all = DefaultFields::all(&schema);
+    let limits = QueryLimits::default();
+    let flags = |text: &str| {
+        let compiled = compiler(&schema).compile(text, &all, &limits);
+        compiled
+            .clauses
+            .iter()
+            .map(|c| (c.kind, c.stopword))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(flags("the OR an"), [(ClauseKind::Or, true)]);
+    assert_eq!(flags("the OR shoes"), [(ClauseKind::Or, false)]);
+    assert_eq!(flags("shoes OR an OR the"), [(ClauseKind::Or, false)]);
+    assert_eq!(flags("the OR title:an"), [(ClauseKind::Or, false)]);
+    // Each operand that compiled: `—`, left out (no token, not a stopword), does not count.
+    assert_eq!(flags("the OR an OR —"), [(ClauseKind::Or, true)]);
+}
+
+/// SPEC §7.1.1: a query that is one group is the group's `bool`, one level deeper than its deepest operand, and a
+/// limit keeps a group whole or leaves it out whole, with every later clause.
+#[test]
+fn an_or_group_is_kept_whole_or_left_out_whole_by_the_limits() {
+    let schema = schema();
+    let fields = title_only(&schema);
+    let w = |t: &str| title_word(&schema, t);
+    let with = |f: fn(&mut QueryLimits)| {
+        let mut l = QueryLimits::default();
+        f(&mut l);
+        l
+    };
+    // A lone group is the query: no root `bool` around it.
+    let compiled = compiler(&schema).compile("a OR b", &fields, &QueryLimits::default());
+    let group = any_of(vec![w("a"), w("b")]);
+    assert_eq!(compiled.query(), &group);
+    assert_eq!(compiled.root(), None);
+    assert_eq!(compiled.parts(0), Some(std::slice::from_ref(&group)));
+    // Depth: `a OR b` needs 2, and 3 when an operand has several parts.
+    let depth = |d: usize| with_depth(d);
+    let compiled = compiler(&schema).compile("a OR b", &fields, &depth(1));
+    assert_eq!(
+        (compiled.query(), compiled.truncated),
+        (&Query::MatchAll, true)
+    );
+    assert_eq!(compiled.clauses.len(), 0);
+    let compiled = compiler(&schema).compile("a OR b", &fields, &depth(2));
+    assert_eq!((compiled.query(), compiled.truncated), (&group, false));
+    let email = any_of(vec![all_of(vec![w("e"), w("mail")]), w("b")]);
+    let compiled = compiler(&schema).compile("e-mail OR b", &fields, &depth(2));
+    assert_eq!(
+        (compiled.query(), compiled.truncated),
+        (&Query::MatchAll, true)
+    );
+    let compiled = compiler(&schema).compile("e-mail OR b", &fields, &depth(3));
+    assert_eq!((compiled.query(), compiled.truncated), (&email, false));
+    // Terms: `x` takes one, the group two. Its first operand would fit, but the group is left out whole, and so is
+    // `y` after it, which would fit too.
+    let l = with(|l| l.max_terms = 2);
+    let compiled = compiler(&schema).compile("x a OR b y", &fields, &l);
+    assert_eq!((compiled.query(), compiled.truncated), (&w("x"), true));
+    assert_eq!(compiled.effective(), "x");
+    let l = with(|l| l.max_terms = 3);
+    let compiled = compiler(&schema).compile("x a OR b y", &fields, &l);
+    assert_eq!(
+        (compiled.query(), compiled.truncated),
+        (&all_of(vec![w("x"), any_of(vec![w("a"), w("b")])]), true)
+    );
+    assert_eq!(compiled.effective(), "x a OR b");
+    // Clauses: the root, `x`, the group's `bool` and its two operands are 5.
+    let l = with(|l| l.max_clauses = 4);
+    let compiled = compiler(&schema).compile("x a OR b", &fields, &l);
+    assert_eq!((compiled.query(), compiled.truncated), (&w("x"), true));
+    let l = with(|l| l.max_clauses = 5);
+    let compiled = compiler(&schema).compile("x a OR b", &fields, &l);
+    assert_eq!(
+        (compiled.query(), compiled.truncated),
+        (&all_of(vec![w("x"), any_of(vec![w("a"), w("b")])]), false)
+    );
+}
+
+fn with_depth(max_depth: usize) -> QueryLimits {
+    QueryLimits {
+        max_depth,
+        ..QueryLimits::default()
+    }
+}
+
+/// SPEC §7.1.1: `max_text_len` keeps a group only whole, and leaves out a clause that is not excluded when the clause
+/// after it in the full text is `OR`: the compilation then requires no operand alone.
+#[test]
+fn the_text_cut_leaves_out_a_group_it_does_not_hold_whole() {
+    let schema = schema();
+    let fields = title_only(&schema);
+    let w = |t: &str| title_word(&schema, t);
+    let cut = |text: &str, max_text_len: usize| {
+        let limits = QueryLimits {
+            max_text_len,
+            ..QueryLimits::default()
+        };
+        compiler(&schema).compile(text, &fields, &limits)
+    };
+    // `x a| OR b`: without the look-ahead `a` would be required.
+    let compiled = cut("x a OR b", 3);
+    assert_eq!(
+        (compiled.text.as_str(), compiled.query(), compiled.truncated),
+        ("x", &w("x"), true)
+    );
+    // `x a OR b| c`: the group ends inside the cut.
+    let compiled = cut("x a OR b c", 8);
+    assert_eq!(
+        (compiled.text.as_str(), compiled.query()),
+        (
+            "x a OR b",
+            &all_of(vec![w("x"), any_of(vec![w("a"), w("b")])])
+        )
+    );
+    // `x a OR b| OR c`: the group's last operand kept is followed by `OR`, so the group is left out.
+    let compiled = cut("x a OR b OR c", 8);
+    assert_eq!((compiled.text.as_str(), compiled.query()), ("x", &w("x")));
+    // `a -b OR| c`: the `OR` after an excluded clause lies wholly inside the cut and stays in the text read; it joins
+    // nothing, so the query is `a -b`.
+    let compiled = cut("a -b OR c", 7);
+    assert_eq!(
+        (
+            compiled.text.as_str(),
+            show(&schema, compiled.query()),
+            compiled.effective()
+        ),
+        (
+            "a -b OR",
+            "{+(title:a^3) -(title:b^3)}".to_owned(),
+            "a -b".to_owned()
+        )
+    );
+    // Under the cap, nothing is cut.
+    let compiled = cut("x a OR b", 8);
+    assert_eq!(
+        (compiled.text.as_str(), compiled.truncated),
+        ("x a OR b", false)
+    );
+}
+
+/// SPEC §6.3.2: an OR group ends the synonym scan's run, also one with one operand left, and its operands join no
+/// run: `new york OR boston` has no run `new york`.
+#[test]
+fn an_or_group_ends_the_synonym_run() {
+    let schema = SchemaBuilder::new("c")
+        .field(
+            "body",
+            FieldKind::Text(TextOptions::default().analyzer(AnalyzerRef::builtin("en").unwrap())),
+        )
+        .synonyms(vec![vec!["new york".into(), "nyc".into()]])
+        .build()
+        .unwrap();
+    let fields = DefaultFields::all(&schema);
+    let limits = QueryLimits::default();
+    let runs = |text: &str| {
+        compiler(&schema)
+            .compile(text, &fields, &limits)
+            .synonyms
+            .iter()
+            .map(|s| (s.clauses.start, s.clauses.end))
+            .collect::<Vec<_>>()
+    };
+    // Without `OR`, the run matches.
+    assert_eq!(runs("new york boston"), [(0, 2)]);
+    // `york` is an operand: the run `new york` does not cross into the group.
+    assert_eq!(runs("new york OR boston"), Vec::<(usize, usize)>::new());
+    // A group between two words ends the run: `new` and `york` are not one run across it.
+    assert_eq!(runs("new big OR small york"), Vec::<(usize, usize)>::new());
+    // A group with one operand left (`the` is an `en` stopword) is still a group for the scan.
+    assert_eq!(runs("new york OR the"), Vec::<(usize, usize)>::new());
+    // So is a group with none left: `new` and `york` are clauses 0 and 1, but not one run across it. A stopword
+    // outside a group keeps its position, so `new the york` has no run either.
+    assert_eq!(runs("new the OR an york"), Vec::<(usize, usize)>::new());
+    assert_eq!(runs("new the york"), Vec::<(usize, usize)>::new());
+    // A run after a group matches: the group is clause 0.
+    assert_eq!(runs("boston OR la new york"), [(1, 3)]);
+}
+
+// Generated OR texts (SPEC §7.1.1, ROADMAP 10.1.70): properties over clauses written one by one, so the test knows each
+// clause, whether it is excluded and which bare `OR`s join two operands, without reading the compiler's grouping.
+
+/// Words of the generated texts and of the documents (`the` an `en` stopword of `body`, `or` text in both).
+const OR_WORDS: [&str; 8] = [
+    "red", "blue", "shoes", "boots", "running", "runs", "the", "or",
+];
+/// `brand` values of the documents: `OR` is a keyword `brand:OR` finds.
+const OR_BRANDS: [&str; 3] = ["nike", "OR", "acme"];
+/// The seed of the generated OR properties, unless `PROPTEST_RNG_SEED` gives one.
+const OR_SEED: u64 = 0x1017_0000_0070;
+
+/// `test` over `cases` draws of `strategy` from [`OR_SEED`] (or `PROPTEST_RNG_SEED`; `PROPTEST_CASES` overrides the
+/// count), the seed printed on failure.
+fn run_seeded<S: Strategy>(
+    name: &'static str,
+    cases: u32,
+    strategy: S,
+    test: impl Fn(S::Value) -> Result<(), TestCaseError>,
+) where
+    S::Value: std::fmt::Debug,
+{
+    let seed = std::env::var("PROPTEST_RNG_SEED")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(OR_SEED);
+    let cases = std::env::var("PROPTEST_CASES")
+        .ok()
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(cases);
+    let config = ProptestConfig {
+        cases,
+        rng_seed: proptest::test_runner::RngSeed::Fixed(seed),
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    };
+    let mut runner = proptest::test_runner::TestRunner::new(config);
+    if let Err(e) = runner.run(&strategy, test) {
+        panic!("{name} failed with PROPTEST_RNG_SEED={seed}: {e}\n{runner}");
+    }
+}
+
+/// A clause that is never the operator: a word of [`OR_WORDS`], excluded at times; text that spells `OR` otherwise
+/// (`or`, `Or`, `"OR"`, `-OR`, `title:OR`, `brand:OR`, `ORb`, `OR,`, `ＯＲ`); a phrase, `""` (no token), a `title:` or
+/// `brand:` clause; and `-—`, an excluded clause with no token.
+fn or_free_clause() -> impl Strategy<Value = String> {
+    let word = || prop::sample::select(&OR_WORDS[..]).prop_map(str::to_owned);
+    let decoys = [
+        "or", "Or", "\"OR\"", "-OR", "title:OR", "brand:OR", "ORb", "OR,", "ＯＲ",
+    ];
+    prop_oneof![
+        8 => word(),
+        2 => word().prop_map(|w| format!("-{w}")),
+        3 => prop::sample::select(decoys.to_vec()).prop_map(str::to_owned),
+        1 => (word(), word()).prop_map(|(a, b)| format!("\"{a} {b}\"")),
+        1 => Just("\"\"".to_owned()),
+        1 => word().prop_map(|w| format!("title:{w}")),
+        1 => prop::sample::select(&OR_BRANDS[..]).prop_map(|b| format!("brand:{b}")),
+        1 => Just("-—".to_owned()),
+    ]
+}
+
+/// Clauses with the operator `OR` among them: between operands, doubled, at either end and beside excluded clauses.
+fn or_clauses() -> impl Strategy<Value = Vec<String>> {
+    prop::collection::vec(
+        prop_oneof![3 => or_free_clause(), 2 => Just("OR".to_owned())],
+        0..14,
+    )
+}
+
+/// `clauses` joined by Unicode whitespace of the kinds `seps` picks (a space, two, a tab, an ideographic space).
+fn joined(clauses: &[String], seps: &[u8]) -> String {
+    let mut text = String::new();
+    for (i, c) in clauses.iter().enumerate() {
+        if i > 0 {
+            text.push_str(match seps.get(i).copied().unwrap_or(0) % 4 {
+                0 => " ",
+                1 => "  ",
+                2 => "\t",
+                _ => "\u{3000}",
+            });
+        }
+        text.push_str(c);
+    }
+    text
+}
+
+/// Whether bare `OR` at `k` of `clauses` joins two operands (SPEC §7.1.1): the nearest clause before it and the nearest
+/// after it, past other `OR`s, both exist and neither is excluded (`-` followed by more text).
+fn joins(clauses: &[String], k: usize) -> bool {
+    let excluded = |c: &&String| c.starts_with('-') && c.len() > 1;
+    let before = clauses[..k].iter().rev().find(|c| *c != "OR");
+    let after = clauses[k + 1..].iter().find(|c| *c != "OR");
+    matches!((before, after), (Some(b), Some(a)) if !excluded(&b) && !excluded(&a))
+}
+
+/// Whether `q` holds a `bool` that requires one of its `should` clauses (`minimum_should_match` 1): an OR group.
+fn holds_group(q: &Query) -> bool {
+    match q {
+        Query::Bool(b) => {
+            b.minimum_should_match == 1
+                || b.must
+                    .iter()
+                    .chain(&b.should)
+                    .chain(&b.must_not)
+                    .any(holds_group)
+        }
+        Query::Boost(b) => holds_group(&b.query),
+        Query::ConstantScore(c) => holds_group(&c.query),
+        _ => false,
+    }
+}
+
+/// SPEC §7.1.1: text in which no clause is exactly `OR` compiles as it would without the rule. Each clause, `or`,
+/// `Or`, `"OR"`, `-OR`, `title:OR`, `ORb`, `OR,` and `ＯＲ` included, is a clause of its own, in text order (those
+/// without a token left out), with the parts it compiles to alone, and none is a group: no clause of kind `Or`, no
+/// operands, and no `bool` requiring one of its `should` clauses anywhere in the query.
+#[test]
+fn text_without_the_operator_compiles_clause_by_clause() {
+    let schema = schema();
+    let engine = compiler(&schema);
+    let fields = DefaultFields::all(&schema);
+    let limits = QueryLimits::default();
+    let strategy = (
+        prop::collection::vec(or_free_clause(), 0..12),
+        prop::collection::vec(any::<u8>(), 12),
+    );
+    run_seeded(
+        "text_without_the_operator_compiles_clause_by_clause",
+        256,
+        strategy,
+        |(clauses, seps)| {
+            let text = joined(&clauses, &seps);
+            let compiled = engine.compile(&text, &fields, &limits);
+            prop_assert!(!holds_group(compiled.query()), "{text:?}");
+            let mut want: Vec<(String, Vec<Query>)> = Vec::new();
+            for c in &clauses {
+                let alone = engine.compile(c, &fields, &limits);
+                if let Some(parts) = alone.parts(0) {
+                    want.push((c.clone(), parts.to_vec()));
+                }
+            }
+            prop_assert!(
+                compiled
+                    .clauses
+                    .iter()
+                    .all(|c| c.kind != ClauseKind::Or && c.operands.is_empty()),
+                "{:?}: {:?}",
+                text,
+                compiled.clauses
+            );
+            let found: Vec<(String, Vec<Query>)> = (0..compiled.clauses.len())
+                .map(|i| {
+                    let parts = compiled.parts(i).unwrap_or(&[]).to_vec();
+                    (compiled.source(i).unwrap_or("").to_owned(), parts)
+                })
+                .collect();
+            prop_assert_eq!(found, want, "{:?}", text);
+            Ok(())
+        },
+    );
+}
+
+/// SPEC §7.1.1: an `OR` that joins no two operands (at the start or end, beside an excluded clause, `-—` too) is left
+/// out, and several `OR`s in a row between two operands are one operator. So the text with every such `OR` removed,
+/// and each row of `OR`s between operands made one, compiles to the same query and clauses. Whether an `OR` joins is
+/// read from the clauses written ([`joins`]), not from the compiler.
+#[test]
+fn stray_and_doubled_ors_change_nothing() {
+    let schema = schema();
+    let engine = compiler(&schema);
+    let fields = DefaultFields::all(&schema);
+    let limits = QueryLimits::default();
+    let strategy = (or_clauses(), prop::collection::vec(any::<u8>(), 14));
+    let (stray, doubled) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+    run_seeded(
+        "stray_and_doubled_ors_change_nothing",
+        512,
+        strategy,
+        |(clauses, seps)| {
+            let text = joined(&clauses, &seps);
+            let mut kept: Vec<String> = Vec::new();
+            for (k, c) in clauses.iter().enumerate() {
+                if c != "OR" {
+                    kept.push(c.clone());
+                } else if !joins(&clauses, k) {
+                    stray.set(stray.get() + 1);
+                } else if kept.last().is_some_and(|c| c == "OR") {
+                    doubled.set(doubled.get() + 1);
+                } else {
+                    kept.push(c.clone());
+                }
+            }
+            let plain = joined(&kept, &seps);
+            let (a, b) = (
+                engine.compile(&text, &fields, &limits),
+                engine.compile(&plain, &fields, &limits),
+            );
+            prop_assert_eq!(a.query(), b.query(), "{:?} vs {:?}", text, plain);
+            let kinds = |c: &Compiled| {
+                c.clauses
+                    .iter()
+                    .map(|c| (c.kind, c.negated, c.operands.len()))
+                    .collect::<Vec<_>>()
+            };
+            prop_assert_eq!(kinds(&a), kinds(&b), "{:?} vs {:?}", text, plain);
+            Ok(())
+        },
+    );
+    eprintln!(
+        "stray `OR`s removed: {}, doubled: {}",
+        stray.get(),
+        doubled.get()
+    );
+    // Both kinds of `OR` were removed in some case, so the property is not met by texts without them.
+    assert!(
+        stray.get() > 0 && doubled.get() > 0,
+        "{stray:?} {doubled:?}"
+    );
+}
+
+/// The documents of [`a_cut_only_loosens`]: every pair of [`OR_WORDS`] in `title`, another in `body`, a brand of
+/// [`OR_BRANDS`]; in a segment and the memtable.
+fn or_database(
+    schema: &CollectionSchema,
+) -> persia_engine::db::Database<persia_storage::container::sim::SimFile> {
+    use persia_engine::db::{Database, DatabaseOptions};
+    use persia_engine::document::{Document, Value};
+    use persia_engine::wal::Durability;
+    let mut db = Database::create_on(
+        persia_storage::container::sim::SimFile::new(),
+        [9; 16],
+        DatabaseOptions::default(),
+    )
+    .unwrap();
+    db.create_collection(schema.clone()).unwrap();
+    let n = OR_WORDS.len();
+    for i in 0..n * n {
+        let title = format!("{} {}", OR_WORDS[i % n], OR_WORDS[i / n]);
+        let body = format!(
+            "{} {}",
+            OR_WORDS[(3 * i + 1) % n],
+            OR_WORDS[(5 * i + 2) % n]
+        );
+        let doc = Document::new(format!("d{i}"))
+            .with(id(schema, "title"), Value::String(title))
+            .with(id(schema, "body"), Value::String(body))
+            .with(
+                id(schema, "brand"),
+                Value::String(OR_BRANDS[i % OR_BRANDS.len()].to_owned()),
+            );
+        db.put("products", &doc, Durability::Buffered).unwrap();
+        if i == n * n / 2 {
+            db.commit().unwrap();
+        }
+    }
+    db
+}
+
+/// SPEC §7.1.1: a cut only ever leaves out requirements. For any text and any limits (`max_text_len`, `max_terms`,
+/// `max_clauses`, `max_depth`), every document the text's query at the default limits matches is matched by its query
+/// at those limits: the text cap keeps a group whole or leaves it out whole, and so does a limit of §7.1.3, so no
+/// group is cut short to require more than the text asked. Searched over a collection that holds the generated words.
+#[test]
+fn a_cut_only_loosens() {
+    use persia_engine::db::SearchRequest;
+    use persia_engine::search::{Pruning, SearchPlan};
+    use std::collections::BTreeSet;
+    let schema = schema();
+    let engine = compiler(&schema);
+    let fields = DefaultFields::all(&schema);
+    let db = or_database(&schema);
+    let snapshot = db.snapshot();
+    let c = snapshot.collection("products").unwrap();
+    let memtable = c.memtable();
+    let views = c.views(&memtable).unwrap();
+    let stats = c.search_statistics(&memtable);
+    let matched = |q: &Query| -> BTreeSet<String> {
+        let plan = SearchPlan::with_terms(q, c.schema(), &stats, &views).unwrap();
+        let request = SearchRequest {
+            limit: 1000,
+            ..SearchRequest::default()
+        };
+        let page = views.search(&plan, &request, Pruning::Exhaustive).unwrap();
+        page.hits
+            .into_iter()
+            .map(|h| h.document.id().to_owned())
+            .collect()
+    };
+    let strategy = (
+        or_clauses(),
+        prop::collection::vec(any::<u8>(), 14),
+        any::<prop::sample::Index>(),
+        (1_usize..12, 1_usize..12, 1_usize..5),
+    );
+    // Cases where the cut left out a group the full text has, and found more than it; and cases where the text was cut
+    // (`truncated`), left out a group, and the full text matched some document, so the subset check held over a
+    // non-empty set.
+    let (loosened, strict) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+    run_seeded(
+        "a_cut_only_loosens",
+        256,
+        strategy,
+        |(clauses, seps, cap, (max_terms, max_clauses, max_depth))| {
+            let text = joined(&clauses, &seps);
+            let full = engine.compile(&text, &fields, &QueryLimits::default());
+            let limits = QueryLimits {
+                max_text_len: cap.index(text.len() + 1),
+                max_terms,
+                max_clauses,
+                max_depth,
+                ..QueryLimits::default()
+            };
+            let cut = engine.compile(&text, &fields, &limits);
+            let (all, kept) = (matched(full.query()), matched(cut.query()));
+            prop_assert!(
+                all.is_subset(&kept),
+                "{:?} at {:?}: {:?} not within {:?}",
+                text,
+                limits,
+                all,
+                kept
+            );
+            let groups = |c: &Compiled| {
+                c.clauses
+                    .iter()
+                    .filter(|c| c.kind == ClauseKind::Or)
+                    .count()
+            };
+            if groups(&cut) < groups(&full) && kept.len() > all.len() {
+                loosened.set(loosened.get() + 1);
+            }
+            if cut.truncated && groups(&cut) < groups(&full) && !all.is_empty() {
+                strict.set(strict.get() + 1);
+            }
+            Ok(())
+        },
+    );
+    eprintln!(
+        "cuts that left out a group and matched more: {}; truncated, a group left out, the full text matching: {}",
+        loosened.get(),
+        strict.get()
+    );
+    assert!(loosened.get() > 0, "no cut left out a group");
+    assert!(
+        strict.get() > 0,
+        "no cut left out a group of a text that matched"
+    );
 }

@@ -31,8 +31,10 @@ pub(crate) const LAST_MIN_LEN: usize = 2;
 /// `term` of a programmatic query. A term of a `text` field whose analyzer does not stack tokens is expanded when it is
 /// the last term and has at least [`LAST_MIN_LEN`] characters, or has at least [`MIN_LEN`] characters. The last term
 /// is the last part of the last required clause of the text, when that clause is a word (of a word the fields split
-/// apart, each field's last token), or the last `must` clause of a programmatic root `bool` (a programmatic `term` or
-/// `combined` alone is its own last term).
+/// apart, each field's last token), or an OR group whose last operand is a word (that operand's last part: `red OR blu`
+/// completes `blu`, and `red` only from [`MIN_LEN`], ROADMAP 10.1.70), or the last `must` clause of a programmatic root
+/// `bool` (a programmatic `term` or `combined` alone is its own last term). A group's word operands are expanded in place;
+/// its phrase and `field:` operands stay exact.
 ///
 /// Expanded, a `combined` becomes a `bool` of `should` clauses: the fields it keeps exact, as one `combined`, and a
 /// `prefix` per expanded field. A `prefix` scores with its field's schema `boost` as the field weight (SPEC §7.2), as a

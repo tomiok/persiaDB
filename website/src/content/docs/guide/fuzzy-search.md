@@ -161,13 +161,13 @@ L3 has the same idea. When it expands a term besides the last one, and L2's one-
 
 A word is corrected when all of these hold:
 
-- It is a required word of one token, over the default fields.
+- It is a required word of one token, over the default fields, or such a word on one side of an `OR` group.
 - No field of it holds that term. Collection document frequency is 0, so no document does.
 - A field the step rewrites has a term within the word's distance that some document holds.
 
 The correction is the term that field's fuzzy expansion keeps first: the fewest edits, then the highest collection document frequency, ties broken by bytes, and across fields the field searched first. The step searches that term under any cut of the expansions. `corrected` lists each such word in text order, as the user wrote it (`Zapatilas`), with the correction as the index holds it (`zapatillas`: analyzed, so lowercased, and stemmed under a stemming analyzer). Each is a `Correction`, with `original` and `corrected`.
 
-`Relaxation::effective` is L0's text with each corrected word replaced by that index form. Other clauses, including excluded ones, stay as written. The string names the terms searched. It does not have to compile back to the step.
+`Relaxation::effective` is L0's text with each corrected word replaced by that index form, inside its group for a side of an `OR` group (`shoez OR boots` gives `shoes OR boots`). Other clauses, including excluded ones, stay as written. The string names the terms searched. It does not have to compile back to the step.
 
 A word some document already holds is widened by the step and is not reported. It matched as typed. A word of several tokens (`e-mial`) is matched per token and is neither corrected nor rewritten in `effective`, which has no text per token.
 

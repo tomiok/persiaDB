@@ -694,7 +694,7 @@ fn errors_name_what_is_wrong() {
     );
     assert_eq!(
         message(r#"{"search_after": "AAAA"}"#),
-        "search_after: a cursor token of version 0; this build reads version 2"
+        "search_after: a cursor token of version 0; this build reads version 3"
     );
     // The typed errors of each part come through as they are.
     assert!(matches!(

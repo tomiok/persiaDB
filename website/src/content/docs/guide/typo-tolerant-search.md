@@ -72,7 +72,7 @@ The product goal is embedded full-text search in Rust that, by default, never re
 
 A user types `runing shoes` and expects shoes, not an empty page. The behavior is:
 
-1. Run the query as written. Every analyzed term is required (default AND).
+1. Run the query as written. Every analyzed term is required (default AND), and an [`OR` group](#or) by any one of its operands.
 2. If the hit count is below `min_results` (default 1), try the next relaxation level.
 3. Stop at the first level that has enough hits, unless `fill` is set, in which case looser levels may complete the page.
 4. Rank hits from a stricter level above hits from a looser level.
@@ -122,7 +122,7 @@ Each level is specified in SPEC §7.6. The names are the ones the response, the 
 
 | Level | Name | What it changes |
 |---|---|---|
-| L0 | `exact` | Every analyzed term is required. Always first. |
+| L0 | `exact` | Every analyzed term is required; an [`OR` group](#or) by any one of its operands. Always first. |
 | L1 | `synonyms` | A term expands through the collection's synonym groups; within a group the terms are alternatives. Expansions per matched term are capped (default 50). [Synonym search](/guide/synonym-and-prefix-search/). |
 | L2 | `drop_terms` | The share of terms that must match steps from 100% to 75%, to 50%, then to one term. The least important terms are the ones a step reports dropped first. [minimum_should_match](#minimum_should_match). |
 | L3 | `prefix` | The last term, and other terms of length at least 3, expand through a prefix scan of the terms the collection holds. Expansions are capped (default 50). [Prefix search](/guide/synonym-and-prefix-search/#prefix-search). |
@@ -214,7 +214,7 @@ The quality gate is not written yet: a synthetic typo suite, a zero-result rate 
 
 ## minimum_should_match
 
-L2 is a count of required terms a document must match, as a ladder (SPEC §7.1, ROADMAP 8.2.2.2). A term is one required clause of the compiled query: a word, a phrase, a word split in two, or one word over several fields. An excluded clause (`-word`) is not a term and stays excluded.
+L2 is a count of required terms a document must match, as a ladder (SPEC §7.1, ROADMAP 8.2.2.2). A term is one required clause of the compiled query: a word, a phrase, a word split in two, one word over several fields, or an [`OR` group](#or). An excluded clause (`-word`) is not a term and stays excluded.
 
 The rungs after L0, for a query of `n` terms, are 75%, then 50%, then one term. A percentage `p` is the count `max(1, floor(p · n / 100))`. A count that repeats the previous rung is not built again, and 100% is L0, so it is never a `drop_terms` step. Two terms therefore produce one step, `drop_terms:75%`, which requires one of them. `applied` names the rung that first produced that count: `drop_terms:75%`, `drop_terms:50%`, or `drop_terms:1`.
 
@@ -228,9 +228,57 @@ The step's `effective` text is its most important terms and every excluded claus
 
 ## Compiling a query
 
-Before any relaxation, the user text `q` becomes a query (SPEC §7.1.1), and that never fails: syntax that does not parse is read as plain text. Clauses are split on whitespace and all required. A clause is an optional `-`, an optional `field:`, and a word or a `"phrase"`. `-` excludes the documents the clause would match; `field:` limits it to that `text` or `keyword` field. Text past 8 KiB is left out on a clause boundary, and the response sets `query_truncated`. With no clause left, the query matches every document.
+Before any relaxation, the user text `q` becomes a query (SPEC §7.1.1), and that never fails: syntax that does not parse is read as plain text. Clauses are split on whitespace and all required, except where `OR` joins them ([below](#or)). A clause is an optional `-`, an optional `field:`, and a word or a `"phrase"`. `-` excludes the documents the clause would match; `field:` limits it to that `text` or `keyword` field. Text past 8 KiB is left out on a clause boundary, and the response sets `query_truncated`; an `OR` group is kept or left out whole. With no clause left, the query matches every document.
 
 Words are analyzed with each field's query-time analyzer ([Text analysis](/guide/text-analysis/)). A typo stays the term the analyzer produced, required at L0; the cascade's L3 and L4 are what expand it. Filters are a separate JSON object, written by programs, so a bad filter is an error and user text is not ([Filtered search](/guide/filtered-search/)).
+
+### OR
+
+`OR` between two clauses joins them into one required *group*, which a document matches by holding any one of them, its *operands*. It binds tighter than the default AND: `a b OR c` requires `a`, and `b` or `c`. A chain is one group (`a OR b OR c`), and `a OR b c OR d` is two groups. An operand is one clause, so `new york OR boston` requires `new`, and `york` or `boston`; quote a phrase to make it one operand (`"new york" OR boston`). `field:` scopes its own operand only: `title:a OR b` is `a` in the title, or `b` in the default fields. There are no parentheses: a `(` is a character of its word.
+
+Only a clause that is exactly the two capitals `OR` is the operator. `or`, `Or`, `"OR"` and `title:OR` search the word. An `OR` with no clause to join on one side (at the start or end of the text, or beside an excluded clause such as `-a`) is left out, never searched as the word. An operand that analyzes to no token (a stopword) is left out of its group. A document scores the sum of the operands it holds, so one that holds several ranks above one that holds a single operand, all else equal.
+
+Under relaxation a group is one required clause to every level:
+
+- L1 does not expand synonyms inside a group, and a group ends the run of words a synonym can match.
+- L2 keeps or drops a group whole, as one term: dropping one of its operands would require more, not less. A query whose only required clause is one group (`red OR blue`) has one term, so L2 builds no step for it.
+- L3 and L4 rewrite each word operand in place and leave phrase and `field:` operands exact, so the group stays a group. L4 corrects a word operand as it corrects a word clause, and `effective` replaces that operand inside its group.
+
+```rust
+use persia::{Db, RelaxLevel, RelaxOptions, SearchRequest};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let db = Db::open(dir.path().join("shop.persia"))?;
+    let products = db.create_collection_json(r#"{"name": "products", "fields": {"title": {"type": "text"}}}"#)?;
+    products.put_json(r#"{"id": "p1", "title": "red sandals"}"#)?;
+    products.put_json(r#"{"id": "p2", "title": "blue rain boots"}"#)?;
+    products.put_json(r#"{"id": "p3", "title": "green hat"}"#)?;
+    products.put_json(r#"{"id": "p4", "title": "boots and sandals"}"#)?;
+    products.put_json(r#"{"id": "p5", "title": "sandals or boots"}"#)?;
+
+    let ids = |q: &str| -> Result<Vec<String>, persia::Error> {
+        let page = products.search(&SearchRequest::new(q).relax(RelaxOptions::disabled()))?;
+        let mut ids: Vec<String> = page.hits.iter().map(|h| h.document.id().to_owned()).collect();
+        ids.sort();
+        Ok(ids)
+    };
+    assert_eq!(ids("sandals OR boots")?, ["p1", "p2", "p4", "p5"]); // either word
+    assert_eq!(ids("sandals boots")?, ["p4", "p5"]); // both words
+    assert_eq!(ids("blue sandals OR boots")?, ["p2"]); // blue, and sandals or boots
+    assert_eq!(ids("red sandals OR boots")?, ["p1"]); // red, and sandals or boots
+    assert_eq!(ids("sandals or boots")?, ["p5"]); // lowercase "or" is a word: p4 lacks it
+
+    // Both operands misspelled: L4 corrects each inside the group.
+    let page = products.search_json(r#"{"q": "snadals OR bots", "relax": {"levels": ["fuzzy"]}}"#)?;
+    assert_eq!(page.relaxation.level, RelaxLevel::Fuzzy);
+    assert_eq!(page.relaxation.effective.as_deref(), Some("sandals OR boots"));
+    assert_eq!(page.hits.len(), 4);
+
+    db.close()?;
+    Ok(())
+}
+```
 
 ## BM25F scoring
 

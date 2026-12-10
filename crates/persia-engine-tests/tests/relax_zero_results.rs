@@ -6,11 +6,18 @@
 //! in short documents; three documents; a handful of short texts with digits and punctuation), query options (1, 1
 //! to 3, and 4 to 5 intended words; typos only, drops only, both at once) and layouts (every document in the memtable;
 //! committed in 3 segments; committed in 2 segments with the rest in the WAL, reopened from its `SimFile`).
+//! The same queries are searched again written with `OR` (ROADMAP 10.1.70, SPEC §7.1.1): one group, groups of two
+//! beside the default AND, stray and doubled `OR`s, and two queries joined by ` OR `; each finds a hit too.
 //!
 //! The budget clock never moves, so the budget never truncates a cascade: the assertion does not depend on the
 //! machine's speed. Every failure names the shape, seed, layout, options, query and what the cascade stated.
 
-#![allow(clippy::unwrap_used, clippy::indexing_slicing, missing_docs)] // Tests: inputs are generated from fixed seeds.
+#![allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::string_slice,
+    missing_docs
+)] // Tests: inputs are generated from fixed seeds.
 
 use std::fmt::Write as _;
 use std::ops::RangeInclusive;
@@ -21,9 +28,9 @@ use persia_engine::db::{
     Database, DatabaseOptions, Execution, ManualClock, SearchRequest, SegmentIds, Threads,
 };
 use persia_engine::document::{Document, Value};
-use persia_engine::query::{DefaultFields, QueryCompiler, QueryLimits};
+use persia_engine::query::{ClauseKind, DefaultFields, QueryCompiler, QueryLimits};
 use persia_engine::relax::{RelaxOptions, RelaxPlan};
-use persia_engine::schema::{FieldKind, SchemaBuilder, TextOptions};
+use persia_engine::schema::{CollectionSchema, FieldKind, SchemaBuilder, TextOptions};
 use persia_engine::search::Projection;
 use persia_engine::wal::Durability;
 use persia_storage::container::sim::SimFile;
@@ -137,12 +144,17 @@ fn options(seed: u64) -> DatabaseOptions {
     }
 }
 
-/// `corpus` written in one `body` field (`standard`) of a new database on a `SimFile`, laid out as `layout`.
-fn build(corpus: &Corpus, seed: u64, layout: Layout) -> Database<SimFile> {
-    let schema = SchemaBuilder::new(COLLECTION)
+/// One `body` field (`standard`).
+fn schema() -> CollectionSchema {
+    SchemaBuilder::new(COLLECTION)
         .field("body", FieldKind::Text(TextOptions::default()))
         .build()
-        .unwrap();
+        .unwrap()
+}
+
+/// `corpus` written in [`schema`]'s `body` field of a new database on a `SimFile`, laid out as `layout`.
+fn build(corpus: &Corpus, seed: u64, layout: Layout) -> Database<SimFile> {
+    let schema = schema();
     let body = schema.field("body").unwrap().id();
     let file = SimFile::new();
     let mut db = Database::create_on(file.clone(), [9; 16], options(seed)).unwrap();
@@ -283,5 +295,200 @@ fn default_relaxation_finds_a_hit_for_every_synthetic_query() {
         "{} failures under RelaxOptions::default() (SPEC §7.6: never zero results by default):\n{}",
         failures.len(),
         failures.join("\n")
+    );
+}
+
+/// The OR forms of a synthetic query's words (SPEC §7.1.1, ROADMAP 10.1.70), typos and added words included: every word
+/// one OR group (`a OR b OR c`); groups of two beside the default AND (`a OR b c OR d e`); the same with stray `OR`s at
+/// both ends and the first group's `OR` doubled (`OR a OR OR b c OR d OR`), which join nothing; and the query with
+/// `next`'s text joined by ` OR ` (its last word and `next`'s first one group). A single word has its group forms only
+/// when `next` is given.
+fn or_forms(q: &str, next: Option<&str>) -> Vec<String> {
+    let words: Vec<&str> = q.split(' ').collect();
+    let mut out = Vec::new();
+    if words.len() > 1 {
+        out.push(words.join(" OR "));
+        let pairs: Vec<String> = words.chunks(2).map(|p| p.join(" OR ")).collect();
+        out.push(pairs.join(" "));
+        let mut decoyed = pairs.clone();
+        decoyed[0] = decoyed[0].replacen(" OR ", " OR OR ", 1);
+        out.push(format!("OR {} OR", decoyed.join(" ")));
+    }
+    if let Some(next) = next {
+        out.push(format!("{q} OR {next}"));
+    }
+    out
+}
+
+/// The zero-results pillar over OR queries (SPEC §7.6, §7.1.1; ROADMAP 10.1.70): under `RelaxOptions::default()`, every
+/// OR form ([`or_forms`]) of every synthetic query of the loop above (typos, dropped words, both) finds at least one
+/// hit, over every shape, seed and layout, and the engine's counters count none empty. A group widens L0, and the
+/// cascade relaxes it as one required clause: L2 drops it whole, L3 and L4 rewrite its operands, L5 ranks what is left.
+#[test]
+fn default_relaxation_finds_a_hit_for_every_or_query() {
+    let mut failures = Vec::new();
+    let mut searched = 0_usize;
+    // `OR` must be read as the operator, or every form would compile to the default AND and still find a hit: each
+    // chain `a OR b OR c` of two or more words with a token compiles to one group, its operands those words in order.
+    let schema = schema();
+    let compiler = QueryCompiler::new(&schema, &AnalyzerRegistry::builtin()).unwrap();
+    let fields = DefaultFields::all(&schema);
+    let compile = |text: &str| compiler.compile(text, &fields, &QueryLimits::default());
+    let mut chains = 0_usize;
+    for shape in shapes() {
+        for &seed in SEEDS {
+            let corpus = (shape.corpus)(seed);
+            let mut drawn = Vec::new();
+            for (w, words) in WORDS.iter().enumerate() {
+                for (k, weights) in WEIGHTS.iter().enumerate() {
+                    let options = QueryOptions {
+                        words: words.clone(),
+                        weights: *weights,
+                    };
+                    let query_seed = seed
+                        .wrapping_mul(1_000)
+                        .wrapping_add((w * WEIGHTS.len() + k) as u64);
+                    let queries =
+                        QueryGenerator::new(&corpus, options).generate(query_seed, QUERIES);
+                    let mut forms = Vec::new();
+                    for (i, q) in queries.iter().enumerate() {
+                        let words: Vec<&str> = q.text.split(' ').collect();
+                        let kept: Vec<&str> = words
+                            .iter()
+                            .copied()
+                            .filter(|w| !compile(w).clauses.is_empty())
+                            .collect();
+                        if words.len() > 1 && kept.len() > 1 {
+                            let chain = compile(&words.join(" OR "));
+                            let found: Vec<(ClauseKind, Vec<&str>)> = chain
+                                .clauses
+                                .iter()
+                                .map(|c| {
+                                    let operands = c.operands.iter();
+                                    (
+                                        c.kind,
+                                        operands.map(|o| &chain.text[o.span.clone()]).collect(),
+                                    )
+                                })
+                                .collect();
+                            assert_eq!(found, [(ClauseKind::Or, kept)], "{:?}", q.text);
+                            chains += 1;
+                        }
+                        let next = queries.get(i + 1).map(|n| n.text.as_str());
+                        for text in or_forms(&q.text, next) {
+                            forms.push(persia_testutil::synthetic::SyntheticQuery {
+                                text,
+                                ..q.clone()
+                            });
+                        }
+                    }
+                    drawn.push((words.clone(), *weights, forms));
+                }
+            }
+            for layout in LAYOUTS {
+                let db = build(&corpus, seed, layout);
+                for (words, weights, queries) in &drawn {
+                    let context = format!(
+                        "OR forms, shape {}, seed {seed}, {layout:?}, words {words:?}, weights {weights:?}",
+                        shape.name
+                    );
+                    check(&db, queries, &context, &mut failures);
+                    searched += queries.len();
+                }
+            }
+        }
+    }
+    println!("{searched} OR queries searched, {chains} chains compiled to one group");
+    assert!(searched > 0 && chains > 0, "no OR query was searched");
+    assert!(
+        failures.is_empty(),
+        "{} failures under RelaxOptions::default() (SPEC §7.6: never zero results by default):\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+/// [`or_forms`] by hand: what each form is written as.
+#[test]
+fn or_forms_by_hand() {
+    assert_eq!(
+        or_forms("red shoez boots", Some("blue")),
+        [
+            "red OR shoez OR boots",
+            "red OR shoez boots",
+            "OR red OR OR shoez boots OR",
+            "red shoez boots OR blue",
+        ]
+    );
+    assert_eq!(or_forms("red", Some("blue")), ["red OR blue"]);
+    assert_eq!(or_forms("red", None), Vec::<String>::new());
+    // How SPEC §7.1.1 reads each form: (clause source, kind, operand sources), then `effective`. The stray `OR`s at
+    // both ends join nothing and are left out; the doubled one is one operator.
+    let schema = schema();
+    let engine = QueryCompiler::new(&schema, &AnalyzerRegistry::builtin()).unwrap();
+    let fields = DefaultFields::all(&schema);
+    let read = |text: &str| {
+        let compiled = engine.compile(text, &fields, &QueryLimits::default());
+        let clauses: Vec<(String, ClauseKind, Vec<String>)> = (0..compiled.clauses.len())
+            .map(|i| {
+                let c = &compiled.clauses[i];
+                let operands = c.operands.iter();
+                (
+                    compiled.source(i).unwrap().to_owned(),
+                    c.kind,
+                    operands
+                        .map(|o| compiled.text[o.span.clone()].to_owned())
+                        .collect(),
+                )
+            })
+            .collect();
+        (clauses, compiled.effective())
+    };
+    let clause = |source: &str, kind, operands: &[&str]| {
+        let operands = operands.iter().map(|&o| o.to_owned()).collect();
+        (source.to_owned(), kind, operands)
+    };
+    let word = |w: &str| clause(w, ClauseKind::Word, &[]);
+    assert_eq!(
+        read("red OR shoez OR boots"),
+        (
+            vec![clause(
+                "red OR shoez OR boots",
+                ClauseKind::Or,
+                &["red", "shoez", "boots"]
+            )],
+            "red OR shoez OR boots".to_owned()
+        )
+    );
+    assert_eq!(
+        read("red OR shoez boots"),
+        (
+            vec![
+                clause("red OR shoez", ClauseKind::Or, &["red", "shoez"]),
+                word("boots")
+            ],
+            "red OR shoez boots".to_owned()
+        )
+    );
+    assert_eq!(
+        read("OR red OR OR shoez boots OR"),
+        (
+            vec![
+                clause("red OR OR shoez", ClauseKind::Or, &["red", "shoez"]),
+                word("boots")
+            ],
+            "red OR OR shoez boots".to_owned()
+        )
+    );
+    assert_eq!(
+        read("red shoez boots OR blue"),
+        (
+            vec![
+                word("red"),
+                word("shoez"),
+                clause("boots OR blue", ClauseKind::Or, &["boots", "blue"])
+            ],
+            "red shoez boots OR blue".to_owned()
+        )
     );
 }

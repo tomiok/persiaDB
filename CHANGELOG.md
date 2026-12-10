@@ -9,6 +9,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Explicit `OR` in user text `q` (`persia-engine`, `persia`; SPEC §7.1.1, §7.6, ADR-0074, ROADMAP 10.1.70). `OR`
+  between two clauses that are not excluded joins them into one required OR group that any one of them, its
+  operands, satisfies: it binds tighter than the default AND and a chain is one group (`a b OR c` requires `a` and
+  one of `b`, `c`; `a OR b OR c` is one group of three; `a OR b c OR d` two groups), an operand is one clause (a
+  word, a `"phrase"` or a `field:` clause, which scopes its own operand only), and there are no parentheses. Only a
+  clause that is exactly the two ASCII capitals is the operator: `or`, `Or`, `"OR"`, `-OR` and `title:OR` are text.
+  An `OR` that joins no two operands (at the start or end, beside an excluded clause, alone) is left out; several in
+  a row are one. A group compiles to one required `bool { should: [operands], minimum_should_match: 1 }`, so a
+  document scores the sum of the operands it holds; an operand that analyzes to no token is left out of its group,
+  and a group with one operand left is that operand's clause. Truncation keeps a group whole or leaves it out whole.
+  Under relaxation a group is one required clause to every level: L1 does not expand inside it and it ends a
+  synonym run, L2 keeps or drops it whole as one term (a query that is one group builds no L2 step), L3 and L4
+  rewrite its word operands in place (L3 completes the last operand, `red OR blu`; L4 corrects an operand and
+  `effective` replaces it inside its group, `shoez OR boots` gives `shoes OR boots`), and L5 drops it with the other
+  required clauses. A group is no word for the proximity bonus. The compiled clauses describe it (`persia-engine`):
+  `ClauseKind::Or`, and `CompiledClause::operands`, each a `CompiledOperand` with its span, form and stopword flag.
 - `Db::quarantined` (`persia`): the file a read-write open copied a corrupt tail of the database file to before
   truncating it, or `None` (SPEC §4.4, ADR-0014). Such a copy is now an ordinary outcome of some crashes (ROADMAP
   15.2.27), and `persia-storage` also logs a warning with the container's path, the offset and the bytes copied.
@@ -558,6 +574,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   a filter.
 
 ### Changed
+- **Breaking** (`persia-engine`, `persia`): cursor tokens are version 3 (SPEC §7.4, ADR-0074 decision 10, ROADMAP
+  10.1.70): the layout is version 2's, but version 2's search read `OR` in `q` as a word, so its request
+  fingerprint could accept a page whose query now groups the words. Version-1 and version-2 tokens are refused as an
+  invalid argument that names the version; ask for the first page again. Text holding a bare `OR` that an earlier
+  build searched as the word `or` now compiles it as an operator, or leaves it out where it joins no two clauses.
 - The local read path asks the operating system to read ahead the blocks a search or an open is about to read
   (ROADMAP 15.2.49; SPEC §10.6 and §7.3, ADR-0021 and ADR-0073 amended): `posix_fadvise(WILLNEED)` on Linux and
   Android, nothing on other platforms. An open asks for every segment's frame header and footer, then for its block

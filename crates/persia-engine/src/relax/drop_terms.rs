@@ -1,13 +1,14 @@
 //! L2 `drop_terms` (SPEC §7.6, ROADMAP 8.2.2): fewer of the query's terms required.
 //!
 //! A *term* of L2 is a required clause of the query: of a compiled query, a clause of its text that is not excluded
-//! (`-`), whatever its parts (a phrase, a word split in two, a word over several fields); of a programmatic one, a
-//! `must` clause of its root `bool`. Terms are dropped least important first ([`Importance`], ROADMAP 8.2.2.1).
+//! (`-`), whatever its parts (a phrase, a word split in two, a word over several fields, an OR group: kept or dropped
+//! whole, ROADMAP 10.1.70); of a programmatic one, a `must` clause of its root `bool`. Terms are dropped least important
+//! first ([`Importance`], ROADMAP 8.2.2.1).
 
 use std::cmp::Ordering;
 
 use super::{LevelInput, LevelTransform, Step};
-use crate::query::{BoolQuery, Compiled, Filter, Query};
+use crate::query::{BoolQuery, ClauseKind, Compiled, Filter, Query};
 use crate::score::idf;
 use crate::segment::ReadError;
 use crate::stats::StatisticsProvider;
@@ -132,6 +133,16 @@ pub(crate) fn weigh(query: &Query, stats: &dyn StatisticsProvider) -> Result<Wei
 }
 
 fn weigh_bool(query: &BoolQuery, stats: &dyn StatisticsProvider) -> Result<Weight, ReadError> {
+    weigh_should(query, stats, false)
+}
+
+/// [`weigh_bool`] of `query`, with its `should` clauses' IDF the largest of those some document holds when `held_only`
+/// and one does (an OR group's operands, [`weigh_group`]), else the largest of them all.
+fn weigh_should(
+    query: &BoolQuery,
+    stats: &dyn StatisticsProvider,
+    held_only: bool,
+) -> Result<Weight, ReadError> {
     let (mut sum, mut must_none) = (0.0, false);
     for q in &query.must {
         let w = weigh(q, stats)?;
@@ -139,10 +150,14 @@ fn weigh_bool(query: &BoolQuery, stats: &dyn StatisticsProvider) -> Result<Weigh
         must_none |= w.none;
     }
     let (mut best, mut available): (f64, usize) = (0.0, 0);
+    let mut held: Option<f64> = None;
     for q in &query.should {
         let w = weigh(q, stats)?;
         best = best.max(w.idf);
         available += usize::from(!w.none);
+        if !w.none {
+            held = Some(held.map_or(w.idf, |h| h.max(w.idf)));
+        }
     }
     // The `should` clauses it requires (SPEC §7.1): its `minimum_should_match`, and at least one when they are all it
     // has beside `must_not` (no `must` or `filter`).
@@ -150,10 +165,30 @@ fn weigh_bool(query: &BoolQuery, stats: &dyn StatisticsProvider) -> Result<Weigh
     if query.must.is_empty() && query.filter.is_empty() && !query.should.is_empty() {
         required = required.max(1);
     }
+    let none = must_none || available < required;
+    let should = match held {
+        Some(h) if held_only && !none => h,
+        _ => best,
+    };
     Ok(Weight {
-        idf: sum + best,
-        none: must_none || available < required,
+        idf: sum + should,
+        none,
     })
+}
+
+/// The [`Weight`] of an OR group's part, `bool { should: [operands], minimum_should_match: 1 }` (SPEC §7.6 L2, ROADMAP
+/// 10.1.70): its IDF the largest of its operands' that some document holds, when one does. An operand no document holds
+/// (a typo) would otherwise lend the group the largest IDF and keep it over rarer terms the hits do hold. When none
+/// holds one, the group holds no document (the `bool` rule of [`Weight::none`], `minimum_should_match` 1) and its IDF
+/// is [`weigh`]'s. A part that is no `bool` (a caller's) is weighed as [`weigh`] weighs it.
+///
+/// # Errors
+/// A `df` that cannot be read ([`StatisticsProvider::df`]).
+fn weigh_group(query: &Query, stats: &dyn StatisticsProvider) -> Result<Weight, ReadError> {
+    match query {
+        Query::Bool(group) => weigh_should(group, stats, true),
+        other => weigh(other, stats),
+    }
 }
 
 /// The fewest terms L2 relaxes (SPEC §7.6, ROADMAP 8.2.2.3). A query of one term (one required clause, whatever its
@@ -201,6 +236,9 @@ struct Term {
     query: Query,
     clause: Option<usize>,
     stopword: bool,
+    /// Whether it is an OR group of a query compiled from `q` ([`ClauseKind::Or`]): its IDF is that of the operands some
+    /// document holds ([`weigh_group`]).
+    group: bool,
 }
 
 /// L0's query as L2 reads it: its terms, and the `must_not` and `filter` clauses beside them, which every step keeps.
@@ -241,6 +279,7 @@ impl<'a> Root<'a> {
                     query: q.clone(),
                     clause: None,
                     stopword: false,
+                    group: false,
                 })
                 .collect(),
             (None, _) => return None,
@@ -302,6 +341,7 @@ impl<'a> Root<'a> {
                 query,
                 clause: Some(index),
                 stopword: clause.stopword,
+                group: clause.kind == ClauseKind::Or,
             });
         }
         Some(terms)
@@ -333,7 +373,11 @@ impl LevelTransform for DropTerms {
         let rungs = ladder(terms.len());
         let mut importance = Vec::with_capacity(terms.len());
         for (position, term) in terms.iter().enumerate() {
-            let weight = weigh(&term.query, input.stats)?;
+            let weight = if term.group {
+                weigh_group(&term.query, input.stats)?
+            } else {
+                weigh(&term.query, input.stats)?
+            };
             importance.push(Importance {
                 missing: weight.none,
                 stopword: term.stopword,

@@ -472,3 +472,34 @@ fn a_prefix_or_fuzzy_of_one_term_does_not_pair() {
     let p = plan(&and(vec![term(f.body, "running"), term(f.body, "shoes")]));
     assert!(bonus(&f.explain(&p, 0)).is_some());
 }
+
+/// SPEC §7.2 (ROADMAP 10.1.70, ADR-0074): an OR group compiled from user text is a `bool` of `should` clauses, no word,
+/// so it pairs with neither neighbour and no two words pair across it: `red a OR b shoes` has no pair, though `red` and
+/// `shoes` stand together in the document; `red shoes a OR b` pairs `red shoes` alone.
+#[test]
+fn an_or_group_pairs_with_neither_neighbour() {
+    use persia_engine::query::{DefaultFields, QueryCompiler, QueryLimits};
+    let f = fixture(&[("red shoes a", "", ""), ("x y", "", "")]);
+    let compiler = QueryCompiler::new(&f.schema, &AnalyzerRegistry::builtin()).unwrap();
+    let fields = DefaultFields::parse(&f.schema, &["body"]).unwrap();
+    let query = |text: &str| {
+        compiler
+            .compile(text, &fields, &QueryLimits::default())
+            .into_query()
+    };
+    let e = f.explain(&f.plan(&query("red a OR b shoes")), 0);
+    assert_eq!(bonus(&e), None, "{e:?}");
+    let e = f.explain(&f.plan(&query("red OR b shoes")), 0);
+    assert_eq!(bonus(&e), None, "{e:?}");
+    let weight = f.idf(f.body, "red").min(f.idf(f.body, "shoes"));
+    let e = f.explain(&f.plan(&query("red shoes a OR b")), 0);
+    assert_eq!(bonus(&e), Some((weight, vec![Some(1)])), "{e:?}");
+    // Without the operator, the three words pair twice: `red shoes` (1) and `shoes a` (1).
+    let e = f.explain(&f.plan(&query("red shoes a")), 0);
+    let weight_a = f.idf(f.body, "shoes").min(f.idf(f.body, "a"));
+    assert_eq!(
+        bonus(&e),
+        Some((weight + weight_a, vec![Some(1), Some(1)])),
+        "{e:?}"
+    );
+}

@@ -1,5 +1,5 @@
-//! User text → [`Query`] (SPEC §7.1.1): analysis per field, default AND, quoted phrases, `-` exclusion and
-//! `field:` scoping. Never fails: syntax that does not parse is read as plain words.
+//! User text → [`Query`] (SPEC §7.1.1): analysis per field, default AND, `OR` groups, quoted phrases, `-` exclusion
+//! and `field:` scoping. Never fails: syntax that does not parse is read as plain words.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -220,23 +220,45 @@ pub struct Compiled {
 pub struct CompiledClause {
     /// Its bytes in [`Compiled::text`], and so in the user text, of which that is a prefix: from its `-` or
     /// `field:` to its last character (a phrase's closing quote), without the whitespace around it. Always on
-    /// character boundaries.
+    /// character boundaries. An OR group's runs from its first operand's first character to its last operand's last,
+    /// with its `OR`s and any operand left out (no token) inside it (ROADMAP 10.1.70), also when one operand is left.
     pub span: Range<usize>,
-    /// Whether it excludes (`-`): its parts are the root's `must_not`, otherwise its `must`.
+    /// Whether it excludes (`-`): its parts are the root's `must_not`, otherwise its `must`. An OR group never does.
     pub negated: bool,
     /// Its parts, as indexes into the root's `must` (or `must_not` when [`Self::negated`]); [`Compiled::parts`]
-    /// reads them. A word that splits into several spans has several parts; an excluded clause has one.
+    /// reads them. A word that splits into several spans has several parts; an excluded clause has one, and so has an
+    /// OR group of several operands left: its `bool { should: [operands], minimum_should_match: 1 }`.
     pub parts: Range<usize>,
     /// Whether it is a stopword of a field it searches (SPEC §7.6, L2 drops such terms first): a default field analyzes
     /// it to no token because its analyzer's stopword filter removed one (the language analyzers `en`, `es`, `pt`,
     /// `fr`, `de`, `it` have one, after normalizing: `The`, `the,`, `ｔｈｅ`). Text the tokenizer finds no word in
     /// (`—`) is not one, whatever the field.
     /// Another field keeps it in the clause's parts: `the` over a `standard` title and an `en` body is a stopword. A
-    /// `field:` clause is never one: the field it names would leave nothing to compile.
+    /// `field:` clause is never one: the field it names would leave nothing to compile. An OR group is one when each of
+    /// its [`Self::operands`] is.
     pub stopword: bool,
-    /// Its form in the user text (SPEC §7.1.1): a word, a `"phrase"`, or either after `field:`. The relaxation
-    /// cascade's L3 `prefix` expands only words (SPEC §7.6): a phrase and a `field:` clause ask for that text exactly.
+    /// Its form in the user text (SPEC §7.1.1): a word, a `"phrase"`, either after `field:`, or an OR group of several
+    /// operands left. The relaxation cascade's L3 `prefix` expands only words (SPEC §7.6): a phrase and a `field:`
+    /// clause ask for that text exactly. A group with one operand left is of that operand's form.
     pub kind: ClauseKind,
+    /// The operands of an OR group that compiled (SPEC §7.1.1, ROADMAP 10.1.70), in text order, which is the order of
+    /// the group's `should` clauses. A group with one operand left (the others analyze to no token) is that operand's
+    /// clause, of its form and with the group's span, and still lists it here with its own span. Empty for a clause
+    /// that is no group.
+    pub operands: Vec<CompiledOperand>,
+}
+
+/// An operand of an OR group that compiled to part of it (SPEC §7.1.1, ROADMAP 10.1.70): [`CompiledClause::operands`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CompiledOperand {
+    /// Its bytes in [`Compiled::text`]: from its field name or body to its last character (a phrase's closing quote).
+    /// Inside its group's [`CompiledClause::span`], on character boundaries.
+    pub span: Range<usize>,
+    /// Its form: [`ClauseKind::Word`], [`ClauseKind::Phrase`] or [`ClauseKind::Field`], never [`ClauseKind::Or`].
+    pub kind: ClauseKind,
+    /// Whether it is a stopword of a field it searches, as [`CompiledClause::stopword`] states it for a clause.
+    pub stopword: bool,
 }
 
 /// The form of a clause of the user text (SPEC §7.1.1), whether excluded (`-`) or not.
@@ -249,6 +271,10 @@ pub enum ClauseKind {
     Phrase,
     /// A word or phrase after `field:`, in that field only.
     Field,
+    /// An OR group of two or more operands that compiled, `a OR b` (SPEC §7.1.1, ROADMAP 10.1.70): one required
+    /// `bool { should: [operands], minimum_should_match: 1 }`. Never excluded. Its operands are
+    /// [`CompiledClause::operands`].
+    Or,
 }
 
 impl ClauseKind {
@@ -694,6 +720,98 @@ struct Clause<'t> {
     text: &'t str,
 }
 
+impl Clause<'_> {
+    /// Whether it is the operator `OR` (SPEC §7.1.1): exactly the two ASCII capitals, without `-`, `field:` or quotes.
+    fn is_or(&self) -> bool {
+        !self.negated && self.field.is_none() && !self.phrase && self.text == "OR"
+    }
+}
+
+/// What the compiler reads as one clause of the text (SPEC §7.1.1): a clause, or an OR group of operands.
+#[derive(Debug)]
+enum Unit<'t> {
+    /// A clause outside any group, with its bytes in the text.
+    One(Clause<'t>, Range<usize>),
+    /// An OR group: two or more operands (clauses neither excluded nor `OR`), each with its bytes, and the group's bytes,
+    /// from its first operand's first to its last operand's last.
+    Group {
+        operands: Vec<(Clause<'t>, Range<usize>)>,
+        span: Range<usize>,
+    },
+}
+
+impl Unit<'_> {
+    /// Whether it excludes (`-`): a group never does.
+    fn negated(&self) -> bool {
+        matches!(self, Self::One(clause, _) if clause.negated)
+    }
+
+    /// Its bytes in the text.
+    fn bytes(&self) -> Range<usize> {
+        match self {
+            Self::One(_, span) | Self::Group { span, .. } => span.clone(),
+        }
+    }
+
+    /// Whether it is a required word outside any group: what joins the synonym scan's run (SPEC §6.3.2).
+    fn is_word(&self) -> bool {
+        matches!(self, Self::One(c, _) if !c.negated && c.field.is_none() && !c.phrase)
+    }
+}
+
+/// A clause, or an OR group, compiled ([`QueryCompiler::unit`]).
+struct Piece {
+    parts: Vec<Query>,
+    stopword: bool,
+    kind: ClauseKind,
+    operands: Vec<CompiledOperand>,
+    captured: Captured,
+}
+
+/// The clauses of the text with its `OR`s read (SPEC §7.1.1): one or more `OR`s in a row between two operands (clauses
+/// neither excluded nor `OR`) are one operator, and a chain of operands joined by operators is one group. An `OR` that
+/// joins no two operands (at the start or end, beside an excluded clause, or alone) is left out. Text without an `OR`
+/// gives one [`Unit::One`] per clause.
+fn units(clauses: Vec<(Clause<'_>, Range<usize>)>) -> Vec<Unit<'_>> {
+    let mut units: Vec<Unit<'_>> = Vec::with_capacity(clauses.len());
+    // Whether `OR`s follow the last unit, an operand or a group: the next operand joins it.
+    let mut joins = false;
+    for (clause, span) in clauses {
+        if clause.is_or() {
+            joins = match units.last() {
+                Some(Unit::One(last, _)) => !last.negated,
+                Some(Unit::Group { .. }) => true,
+                None => false,
+            };
+            continue;
+        }
+        if joins && !clause.negated {
+            match units.pop() {
+                Some(Unit::One(first, first_span)) => units.push(Unit::Group {
+                    span: first_span.start..span.end,
+                    operands: vec![(first, first_span), (clause, span)],
+                }),
+                Some(Unit::Group {
+                    mut operands,
+                    span: group,
+                }) => {
+                    let span_end = span.end;
+                    operands.push((clause, span));
+                    units.push(Unit::Group {
+                        operands,
+                        span: group.start..span_end,
+                    });
+                }
+                None => units.push(Unit::One(clause, span)),
+            }
+        } else {
+            units.push(Unit::One(clause, span));
+        }
+        joins = false;
+    }
+    units
+}
+
 impl QueryCompiler {
     /// A compiler for `schema`, analyzing `text` fields with the analyzers `registry` has for them. Build one per
     /// schema and reuse it: the first compilation that searches a field by default analyzes the collection's synonym
@@ -755,16 +873,22 @@ impl QueryCompiler {
     ///   schema `boost`: the weights of `fields` apply to words;
     /// - `field:word` and `field:"a phrase"` search that `text` or `keyword` field only, with [`Query::Term`]s
     ///   (a `keyword` field takes the text as is);
-    /// - `-` before a clause excludes the documents it matches.
+    /// - `-` before a clause excludes the documents it matches;
+    /// - `OR` (exactly the two capitals, a clause of its own) between two clauses that are not excluded joins them into
+    ///   an OR group, one required [`Query::Bool`] that requires any of its operands: `a b OR c` requires `a` and one of
+    ///   `b`, `c`; `a OR b OR c` is one group, and `a OR OR b` is `a OR b`. Each operand compiles as it would alone, and
+    ///   one without a token is left out of its group (`a OR the` under `en` is `a`). An `OR` that joins no two
+    ///   operands is left out; `or`, `"OR"` and `title:OR` are text.
     ///
     /// Nothing fails: a `field:` naming no `text` or `keyword` field, a `"` without its closing quote and a lone `-`
     /// are plain text. Clauses that analyze to no token (stopwords) are left out, as are tokens longer than
     /// [`MAX_TERM_LEN`] (no document holds one); without any clause left the query is [`Query::MatchAll`]. Text
     /// beyond [`QueryLimits::max_text_len`] is cut at a character boundary and then back to the last clause that
-    /// lies entirely inside the cut, so a split word or a phrase whose closing quote was cut off is left out
-    /// ([`text_within_limit`]). The clauses from the first one that would exceed `limits` are left out too, with
-    /// [`Compiled::truncated`] set. A single required clause is that clause, checked at depth 1, so a term fits
-    /// `max_depth` 1; the clause count still includes a root bool. The query then validates against the schema
+    /// lies entirely inside the cut, so a split word or a phrase whose closing quote was cut off is left out, and an
+    /// OR group is kept only whole ([`text_within_limit`]). The clauses from the first one that would exceed `limits`
+    /// are left out too (an OR group whole), with [`Compiled::truncated`] set. A single required clause is that
+    /// clause, checked at depth 1, so a term fits `max_depth` 1 (a lone OR group, its `bool`, needs 2); the clause
+    /// count still includes a root bool. The query then validates against the schema
     /// and `limits` ([`Query::validate`]) whenever [`Query::MatchAll`] does. `fields` must be built for this
     /// compiler's schema; debug builds assert that.
     pub fn compile(&self, text: &str, fields: &DefaultFields, limits: &QueryLimits) -> Compiled {
@@ -795,19 +919,19 @@ impl QueryCompiler {
         }
         // The runs of required words L1 scans for synonyms (SPEC §6.3.2), when the collection has any.
         let mut scan = Scan::new(self, fields);
-        for (clause, span) in clause_spans(text, &self.schema) {
-            let eligible =
-                scan.scans() && !clause.negated && clause.field.is_none() && !clause.phrase;
-            let kind = ClauseKind::of(&clause);
-            let (parts, stopword, captured) = self.clause(clause, fields, &mut tokens, eligible);
-            let part = match (clause.negated, parts.len()) {
+        for unit in units(clause_spans(text, &self.schema)) {
+            let (negated, bytes) = (unit.negated(), unit.bytes());
+            // An OR group, also one with one operand left, ends the run and joins none (SPEC §6.3.2).
+            let eligible = scan.scans() && unit.is_word();
+            let piece = self.unit(unit, fields, &mut tokens, eligible);
+            let part = match (negated, piece.parts.len()) {
                 (_, 0) => {
-                    scan.dropped(eligible, &captured);
+                    scan.dropped(eligible, &piece.captured);
                     continue;
                 }
-                (false, _) | (true, 1) => parts,
+                (false, _) | (true, 1) => piece.parts,
                 (true, _) => vec![Query::Bool(BoolQuery {
-                    must: parts,
+                    must: piece.parts,
                     ..BoolQuery::default()
                 })],
             };
@@ -828,7 +952,7 @@ impl QueryCompiler {
                     // at depth 1 before giving up (SPEC §7.1.1).
                     let alone = query.must.is_empty()
                         && query.must_not.is_empty()
-                        && !clause.negated
+                        && !negated
                         && part.len() == 1
                         && matches!(err, QueryError::TooDeep { .. });
                     if alone && let Some(only) = part.first() {
@@ -839,13 +963,15 @@ impl QueryCompiler {
                             shallow = true;
                             usage = retry;
                             clauses.push(CompiledClause {
-                                span,
+                                span: bytes,
                                 negated: false,
                                 parts: 0..part.len(),
-                                stopword,
-                                kind,
+                                stopword: piece.stopword,
+                                kind: piece.kind,
+                                operands: piece.operands,
                             });
-                            scan.clause(eligible, clauses.len().saturating_sub(1), captured);
+                            let index = clauses.len().saturating_sub(1);
+                            scan.clause(eligible, index, piece.captured);
                             query.must.extend(part);
                             continue;
                         }
@@ -855,19 +981,20 @@ impl QueryCompiler {
                 }
                 usage = trial;
             }
-            let list = if clause.negated {
+            let list = if negated {
                 &mut query.must_not
             } else {
                 &mut query.must
             };
             clauses.push(CompiledClause {
-                span,
-                negated: clause.negated,
+                span: bytes,
+                negated,
                 parts: list.len()..list.len().saturating_add(part.len()),
-                stopword,
-                kind,
+                stopword: piece.stopword,
+                kind: piece.kind,
+                operands: piece.operands,
             });
-            scan.clause(eligible, clauses.len().saturating_sub(1), captured);
+            scan.clause(eligible, clauses.len().saturating_sub(1), piece.captured);
             list.extend(part);
         }
         let synonyms = scan.finish(&query, &clauses, limits, usage.terms);
@@ -887,6 +1014,97 @@ impl QueryCompiler {
             .try_for_each(|q| q.check(&self.schema, limits, &mut trial, 2))
             .ok()?;
         Some(trial)
+    }
+
+    /// What a clause of the text, or an OR group, compiles to (SPEC §7.1.1). A clause's tokens are captured for the
+    /// synonym scan when `capture` is set; a group's never are (it ends the run, SPEC §6.3.2).
+    fn unit(
+        &self,
+        unit: Unit<'_>,
+        fields: &DefaultFields,
+        tokens: &mut TokenStream,
+        capture: bool,
+    ) -> Piece {
+        match unit {
+            Unit::One(clause, _) => {
+                let (parts, stopword, captured) = self.clause(clause, fields, tokens, capture);
+                Piece {
+                    parts,
+                    stopword,
+                    kind: ClauseKind::of(&clause),
+                    operands: Vec::new(),
+                    captured,
+                }
+            }
+            Unit::Group { operands, .. } => self.group(&operands, fields, tokens),
+        }
+    }
+
+    /// An OR group (SPEC §7.1.1): each operand compiled as it would be alone, those without a token left out. Two or
+    /// more left are one required part, `bool { should: [operands], minimum_should_match: 1 }`, each operand's parts as
+    /// one `should` clause (a `bool` requiring them when it has several), in text order. One left is that operand's
+    /// clause (its parts, form and stopword flag); none left, no part.
+    fn group(
+        &self,
+        operands: &[(Clause<'_>, Range<usize>)],
+        fields: &DefaultFields,
+        tokens: &mut TokenStream,
+    ) -> Piece {
+        let mut kept: Vec<(Vec<Query>, CompiledOperand)> = Vec::with_capacity(operands.len());
+        for (clause, span) in operands {
+            let (parts, stopword, _) = self.clause(*clause, fields, tokens, false);
+            if !parts.is_empty() {
+                let operand = CompiledOperand {
+                    span: span.clone(),
+                    kind: ClauseKind::of(clause),
+                    stopword,
+                };
+                kept.push((parts, operand));
+            }
+        }
+        if kept.len() <= 1 {
+            let Some((parts, operand)) = kept.pop() else {
+                return Piece {
+                    parts: Vec::new(),
+                    stopword: false,
+                    kind: ClauseKind::Or,
+                    operands: Vec::new(),
+                    captured: Captured::default(),
+                };
+            };
+            return Piece {
+                parts,
+                stopword: operand.stopword,
+                kind: operand.kind,
+                operands: vec![operand],
+                captured: Captured::default(),
+            };
+        }
+        let stopword = kept.iter().all(|(_, operand)| operand.stopword);
+        let (should, operands): (Vec<Query>, Vec<CompiledOperand>) = kept
+            .into_iter()
+            .map(|(parts, operand)| {
+                let query = match <[Query; 1]>::try_from(parts) {
+                    Ok([part]) => part,
+                    Err(parts) => Query::Bool(BoolQuery {
+                        must: parts,
+                        ..BoolQuery::default()
+                    }),
+                };
+                (query, operand)
+            })
+            .unzip();
+        Piece {
+            parts: vec![Query::Bool(BoolQuery {
+                should,
+                minimum_should_match: 1,
+                ..BoolQuery::default()
+            })],
+            stopword,
+            kind: ClauseKind::Or,
+            operands,
+            captured: Captured::default(),
+        }
     }
 
     /// The queries a clause requires (all of them), or none when it analyzes to no token, whether it is a stopword
@@ -1156,7 +1374,9 @@ fn fits(term: &str) -> bool {
 ///
 /// The cut is a character boundary, then the last clause that is not wholly inside it is dropped: a word the cut
 /// divides, and a phrase whose closing quote lies past it (that quote is what would have closed it; without the
-/// quote the words become required terms). Only `text[..max]` is read, plus one character to see if a word goes on.
+/// quote the words become required terms). An OR group is kept only whole ([`whole_groups`]). Only `text[..max]` is read,
+/// plus one character to see if a word goes on and, after the last clause kept, the whitespace, `OR` and the character
+/// that tell whether an `OR` follows it.
 fn cut<'t>(text: &'t str, max: usize, schema: &CollectionSchema) -> (&'t str, bool) {
     if text.len() <= max {
         return (text, false);
@@ -1190,7 +1410,60 @@ fn cut<'t>(text: &'t str, max: usize, schema: &CollectionSchema) -> (&'t str, bo
             .max()
             .unwrap_or(0);
     }
+    let keep = whole_groups(text, &spans, keep);
     (text.get(..keep).unwrap_or(""), true)
+}
+
+/// Where a cut that keeps `text[..keep]` ends once an OR group is kept only whole (SPEC §7.1.1): `keep` is the end of a
+/// clause of `spans` (those of the capped prefix), or 0. The last clause kept that is not `OR` is left out, with the
+/// group it is the last operand of, when it is not excluded and the clause after it in the full `text` is `OR`: a group
+/// cut short would require more than the text asked. Read past the cap, that `OR` may be followed by an excluded clause
+/// or nothing, which a full read would not group; leaving the clause out then only loosens the query. The text then
+/// ends on the clause before it. An `OR` that ends the kept text is a clause wholly inside the cut and stays: it can
+/// only follow an excluded clause or start the text, so it joins nothing there either way (`a -b OR| c` keeps
+/// `a -b OR`). Text without an `OR` keeps `keep`.
+fn whole_groups(text: &str, spans: &[(Clause<'_>, Range<usize>)], keep: usize) -> usize {
+    let count = spans
+        .iter()
+        .take_while(|(_, span)| span.end <= keep)
+        .count();
+    let kept = spans.get(..count).unwrap_or(&[]);
+    let Some(last) = kept.iter().rposition(|(c, _)| !c.is_or()) else {
+        return keep;
+    };
+    let Some((clause, span)) = kept.get(last) else {
+        return keep;
+    };
+    if clause.negated || !or_follows(text, span.end) {
+        return keep;
+    }
+    // Back to the group's first operand: an operand that `OR`s join to the one after it.
+    let mut first = last;
+    loop {
+        let before = kept.get(..first).unwrap_or(&[]);
+        let ors = before.iter().rev().take_while(|(c, _)| c.is_or()).count();
+        let Some(previous) = first.checked_sub(ors).and_then(|i| i.checked_sub(1)) else {
+            break;
+        };
+        if ors == 0 || kept.get(previous).is_none_or(|(c, _)| c.negated) {
+            break;
+        }
+        first = previous;
+    }
+    // The end of the clause before the group: an excluded clause, a stray `OR`, or a clause outside any group.
+    first
+        .checked_sub(1)
+        .and_then(|i| kept.get(i))
+        .map_or(0, |(_, span)| span.end)
+}
+
+/// Whether the clause after byte `at` of `text` is the operator `OR` (SPEC §7.1.1): past the whitespace at `at`, the
+/// two bytes `OR`, then whitespace or the end of the text. Reads no further, whatever the cap.
+fn or_follows(text: &str, at: usize) -> bool {
+    text.get(at..)
+        .map(str::trim_start)
+        .and_then(|rest| rest.strip_prefix("OR"))
+        .is_some_and(|after| after.chars().next().is_none_or(char::is_whitespace))
 }
 
 /// The prefix of `text` [`QueryCompiler::compile`] reads when the text limit is `max_text_len` bytes (SPEC §7.1.1).
@@ -1334,6 +1607,83 @@ mod tests {
         // A word that ends on the cap is kept; the next word is not in the prefix.
         assert_eq!(cut_at("red shoes", 3), ("red", true));
         assert_eq!(cut_at("red shoes", 4), ("red", true));
+    }
+
+    /// The prefix the cut keeps at every cap from 0 to the text's length (SPEC §7.1.1).
+    fn kept_at_every_cap(text: &str) -> Vec<&str> {
+        (0..=text.len()).map(|max| cut_at(text, max).0).collect()
+    }
+
+    #[test]
+    fn cut_without_or_is_unchanged() {
+        // No `OR`: clauses wholly inside the cut are kept, a split word is not.
+        assert_eq!(
+            kept_at_every_cap("x a b"),
+            ["", "x", "x", "x a", "x a", "x a b"]
+        );
+        // Text that holds `OR` only inside a word, in another case or after `-` or `field:` has no operator.
+        for (text, max, kept) in [
+            ("x a ORb", 3, "x a"),
+            ("x a or b", 3, "x a"),
+            ("x a OR:b", 3, "x a"),
+            ("x a -OR b", 3, "x a"),
+            ("x a title:OR b", 3, "x a"),
+            ("x a \"OR\" b", 3, "x a"),
+        ] {
+            assert_eq!(cut_at(text, max), (kept, true), "{text:?} at {max}");
+        }
+    }
+
+    #[test]
+    fn cut_keeps_an_or_group_only_whole() {
+        // Byte by byte: `x a OR b` keeps `x` until the whole group fits (SPEC §7.1.1: `x a| OR b`, `x a O|R b`,
+        // `x a OR| b`).
+        assert_eq!(
+            kept_at_every_cap("x a OR b"),
+            ["", "x", "x", "x", "x", "x", "x", "x", "x a OR b"]
+        );
+        assert_eq!(
+            kept_at_every_cap("x a OR b c"),
+            [
+                "",
+                "x",
+                "x",
+                "x",
+                "x",
+                "x",
+                "x",
+                "x",
+                "x a OR b",
+                "x a OR b",
+                "x a OR b c"
+            ]
+        );
+        for (text, max, kept) in [
+            // A split last operand (`x a OR b|b`).
+            ("x a OR bb", 8, "x"),
+            // The look-ahead does not see what follows `OR`: an excluded clause, or the end, also leaves `a` out.
+            ("x a OR -b", 3, "x"),
+            ("x a OR", 3, "x"),
+            // The last operand of a group followed by `OR`: the whole group is left out.
+            ("x a OR b OR c", 8, "x"),
+            ("x a OR b OR c", 9, "x"),
+            // An `OR` right after a phrase's closing quote is a clause of its own.
+            ("a \"b\"OR c", 5, "a"),
+            // Whitespace of any kind before `OR`, and after it.
+            ("x a\u{3000}OR\tb", 3, "x"),
+            // An excluded clause is kept. So is an `OR` wholly inside the cut that the kept text ends with: it follows
+            // an excluded clause or starts the text, and joins nothing (SPEC §7.1.1: back to the end of the last clause
+            // wholly inside the cut).
+            ("a -b OR c", 4, "a -b"),
+            ("a -b OR c", 7, "a -b OR"),
+            ("-y OR a OR b OR c", 12, "-y OR"),
+            ("OR a b", 2, "OR"),
+            ("OR a b", 4, "OR a"),
+            // Several `OR`s in a row between two operands: the walk back to the group's first operand crosses them all.
+            ("x a OR OR b OR c", 11, "x"),
+        ] {
+            assert_eq!(cut_at(text, max), (kept, true), "{text:?} at {max}");
+        }
     }
 
     #[test]

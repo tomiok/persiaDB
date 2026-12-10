@@ -2423,7 +2423,8 @@ level, the response states L4's `corrected` and `effective` only when L4 is the 
 document holds and one typo (`red shoez` over `red shoes`), L2's last rung already matches every document L4 can, so
 the response states L2's `effective` (`red`) and no correction, though L4 was built (`level` `fuzzy`). The same
 holds at L3, whose `effective` is L0's (ROADMAP 8.1.22). A correction that is exactly `OR` (a field whose analyzer keeps case) is written `"OR"` in `effective`, so it
-reads as the word, not the operator. `effective` sets each correction in as the index holds it, not quoted: it names the terms
+reads as the word, not the operator. The length rule above makes none today (a 2-character term is more edits from a
+word of 4 characters or more than its distance allows): the rule holds should that change. `effective` sets each correction in as the index holds it, not quoted: it names the terms
 searched and need not compile back to the step's query (a stem, or a term holding `:`).
 
 Typo and exactness tiers (ROADMAP 8.2.7, ADR-0046). Within a level, a hit that needs fewer edits ranks above one that

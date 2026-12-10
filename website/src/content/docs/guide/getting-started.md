@@ -140,7 +140,7 @@ A `SearchResponse` has `hits` (each with `document`, `score`, the relaxation `le
 
 | Level | Name | What changes |
 |---|---|---|
-| L0 | `exact` | Every analyzed term is required |
+| L0 | `exact` | Every analyzed term is required; an [`OR` group](/guide/typo-tolerant-search/#or) by any one of its operands |
 | L1 | `synonyms` | Collection synonyms, OR within a group |
 | L2 | `drop_terms` | Require fewer terms. A term no document holds is least important, then a stopword, then a lower IDF |
 | L3 | `prefix` | Prefix-expand the last term, and other analyzed terms of length at least 3 |

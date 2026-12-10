@@ -141,6 +141,52 @@ fn a_damaged_or_foreign_cursor_is_an_invalid_argument() {
     assert_eq!(err.code(), ErrorCode::InvalidArgument, "{err}");
 }
 
+/// A cursor token of version 2, checksum intact, is refused as an invalid argument whose message names its version
+/// (SPEC §7.4): its search read `OR` in `q` as a word, so its fingerprint cannot check a page of this build's
+/// (ROADMAP 10.1.70, ADR-0074 decision 10).
+#[test]
+fn a_cursor_token_of_version_2_is_an_invalid_argument() {
+    use persia_engine::search::request::{CursorTokenError, QueryRequestError};
+
+    // Version 2's golden token (ADR-0062 item 11): a cursor of a collection "items" at docid 7.
+    const V2: &str = "AgADAAAAAAAAAAkAAAAAAAAABWl0ZW1zAgcBAQAAAAAAAPg_AQLzJp7Y";
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::open(dir.path().join("app.persia")).unwrap();
+    let c = items(&db, 10);
+
+    let err = c
+        .search(&SearchRequest::new("red OR shoe").relax(exact()).after(V2))
+        .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidArgument, "{err}");
+    assert_eq!(
+        err.message(),
+        "a cursor token of version 2; this build reads version 3"
+    );
+    let source = std::error::Error::source(&err).unwrap();
+    assert_eq!(
+        source.downcast_ref::<CursorTokenError>(),
+        Some(&CursorTokenError::Version { version: 2 })
+    );
+
+    let json = format!(r#"{{"q": "red OR shoe", "relax": false, "search_after": "{V2}"}}"#);
+    let err = c.search_json(&json).unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidArgument, "{err}");
+    assert_eq!(
+        err.message(),
+        "search_after: a cursor token of version 2; this build reads version 3"
+    );
+    let source = std::error::Error::source(&err).unwrap();
+    assert!(
+        matches!(
+            source.downcast_ref::<QueryRequestError>(),
+            Some(QueryRequestError::Cursor(CursorTokenError::Version {
+                version: 2
+            }))
+        ),
+        "{source:?}"
+    );
+}
+
 #[test]
 fn proximity_needs_a_search_that_does_not_relax() {
     let dir = tempfile::tempdir().unwrap();

@@ -494,3 +494,148 @@ fn without_l2_the_last_term_alone_is_expanded_first() {
     // One word is the last term: one step.
     assert_eq!(steps(&s, "sho", false).len(), 1);
 }
+
+/// An OR group's part as the compiler builds it (SPEC §7.1.1): `bool { should: [operands], minimum_should_match: 1 }`.
+fn group(should: Vec<Query>) -> Query {
+    Query::Bool(BoolQuery {
+        should,
+        minimum_should_match: 1,
+        ..BoolQuery::default()
+    })
+}
+
+/// The `should` clauses of L0's OR group at the root's `must` position `index` (the query itself when it is the group).
+fn operands(compiled: &Compiled, index: usize) -> Vec<Query> {
+    match &compiled.parts(index).unwrap()[0] {
+        Query::Bool(b) => b.should.clone(),
+        other => panic!("not a group: {other:?}"),
+    }
+}
+
+/// SPEC §7.6 L3 (ROADMAP 10.1.70): a group stays a group, each word operand expanded in place as a word clause is, and
+/// only the last operand of a group that is the last clause holds the last term (`red OR blu` completes `blu`).
+#[test]
+fn a_groups_word_operands_are_expanded_in_place_the_last_operand_last() {
+    let schema = schema();
+    // `red` (3) and `blu` (3) are both expanded; the step is the group itself, still `minimum_should_match` 1.
+    let s = step(&schema, "red OR blu").unwrap();
+    assert_eq!(
+        s.query,
+        group(vec![
+            both(&schema, "red", "red"),
+            both(&schema, "blu", "blu")
+        ])
+    );
+    assert_eq!(s.effective.as_deref(), Some("red OR blu"));
+    // `cd` (2) is the last operand: the last term. `ab` (2) is not, though the group is the last clause: its `should`
+    // clauses are other words, not one word's readings over the fields, so it stays exact.
+    let compiled = compile(&schema, "ab OR cd");
+    let exact = operands(&compiled, 0);
+    assert_eq!(
+        step(&schema, "ab OR cd").unwrap().query,
+        group(vec![exact[0].clone(), both(&schema, "cd", "cd")])
+    );
+    // A group before another clause holds no last term: `bl` (2) stays exact, `red` (3) is expanded, and `shoes` is
+    // the last term (`shoe` under `en`).
+    let compiled = compile(&schema, "red OR bl shoes");
+    let exact = operands(&compiled, 0);
+    let s = step(&schema, "red OR bl shoes").unwrap();
+    assert_eq!(
+        must(&s.query),
+        [
+            group(vec![both(&schema, "red", "red"), exact[1].clone()]),
+            both(&schema, "shoes", "shoe"),
+        ]
+    );
+    // The last operand's last part is the last term: `e-ma` is `e` and `ma`, a `bool` requiring both; `ma` (2) is
+    // expanded and `e` (1) stays exact.
+    let compiled = compile(&schema, "red OR e-ma");
+    let Query::Bool(split) = &operands(&compiled, 0)[1] else {
+        panic!("a split operand is a bool requiring its parts")
+    };
+    assert_eq!(split.must.len(), 2);
+    assert_eq!(
+        step(&schema, "red OR e-ma").unwrap().query,
+        group(vec![
+            both(&schema, "red", "red"),
+            Query::Bool(BoolQuery {
+                must: vec![split.must[0].clone(), both(&schema, "ma", "ma")],
+                ..BoolQuery::default()
+            }),
+        ])
+    );
+}
+
+/// SPEC §7.6 L3: a group's phrase and `field:` operands ask for their text exactly and stay exact; a `field:` last
+/// operand holds no last term.
+#[test]
+fn a_groups_phrase_and_field_operands_stay_exact() {
+    let schema = schema();
+    let text = "\"red hat\" OR title:blue OR sho";
+    let compiled = compile(&schema, text);
+    let exact = operands(&compiled, 0);
+    assert_eq!(exact.len(), 3);
+    assert_eq!(
+        step(&schema, text).unwrap().query,
+        group(vec![
+            exact[0].clone(),
+            exact[1].clone(),
+            both(&schema, "sho", "sho")
+        ])
+    );
+    // No word operand: no step.
+    assert_eq!(
+        step(&schema, "\"red hat\" OR title:blue").map(|s| s.query),
+        None
+    );
+    // The last operand is a `field:` clause: `ab` (2) is not the last term and stays exact, so nothing is expanded.
+    assert_eq!(step(&schema, "ab OR title:blue").map(|s| s.query), None);
+}
+
+/// SPEC §7.6 tier step `prefix:last` (ROADMAP 8.2.7, 10.1.70): of a query that is one group, L2 builds no step, so L3
+/// expands the last operand alone first, then every operand it may.
+#[test]
+fn a_group_gets_the_tier_step_expanding_its_last_operand_alone() {
+    let s = schema();
+    let compiled = compile(&s, "red OR blu");
+    let exact = operands(&compiled, 0);
+    let built = steps(&s, "red OR blu", false);
+    let applied: Vec<&str> = built.iter().map(|s| s.applied.as_str()).collect();
+    assert_eq!(applied, ["prefix:last", "prefix"]);
+    assert_eq!(
+        built[0].query,
+        group(vec![exact[0].clone(), both(&s, "blu", "blu")])
+    );
+    assert_eq!(
+        built[1].query,
+        group(vec![both(&s, "red", "red"), both(&s, "blu", "blu")])
+    );
+}
+
+/// SPEC §7.6 L3: a phrase operand of one token compiles as a word (SPEC §7.1.1, a `combined`), yet it asks for its text
+/// exactly and stays exact, also as the last operand, which then holds no last term.
+#[test]
+fn a_groups_phrase_operand_of_one_token_stays_exact() {
+    let s = schema();
+    // `"blu"` is the last operand but a phrase: no last term; `red` (3) alone is expanded, so there is no tier step.
+    let compiled = compile(&s, "red OR \"blu\"");
+    let exact = operands(&compiled, 0);
+    assert!(matches!(exact[1], Query::Combined(_)), "{:?}", exact[1]);
+    let built = steps(&s, "red OR \"blu\"", false);
+    let applied: Vec<&str> = built.iter().map(|s| s.applied.as_str()).collect();
+    assert_eq!(applied, ["prefix"]);
+    assert_eq!(
+        built[0].query,
+        group(vec![both(&s, "red", "red"), exact[1].clone()])
+    );
+    // As the first operand it stays exact too: `red` alone is expanded, as the last term.
+    let compiled = compile(&s, "\"blu\" OR red");
+    let exact = operands(&compiled, 0);
+    let built = steps(&s, "\"blu\" OR red", false);
+    let applied: Vec<&str> = built.iter().map(|s| s.applied.as_str()).collect();
+    assert_eq!(applied, ["prefix"]);
+    assert_eq!(
+        built[0].query,
+        group(vec![exact[0].clone(), both(&s, "red", "red")])
+    );
+}

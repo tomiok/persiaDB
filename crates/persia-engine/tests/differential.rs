@@ -63,6 +63,16 @@
 //!    `term`s required, never to a `combined`, so it is not the run's query; (c) an alternative of at most one token
 //!    per field compiles as a word, equal to the run's query only when its token is the run's in every field, and then
 //!    every field's synonym map reads it as the run's own term, so no field reports it as an alternative.
+//!    OR groups (ROADMAP 10.1.70, SPEC §7.1.1, §7.6): about one text in three is written by an [`OrPlan`], with groups
+//!    of 2 to 4 operands (words, phrases, `title:` and `tag:` clauses, at times a doubled `OR`, and a group of one
+//!    operand left, `x OR ""`), phrases and `field:` clauses outside groups, and decoys: stray `OR`s at either end and
+//!    beside excluded clauses (`-—` too), `""` and `-""`, and `or`, `Or` and `"OR"`, which are text. The model reads
+//!    them itself ([`Text`]): a group compiles to one required `bool { should: [operands], minimum_should_match: 1 }`
+//!    in text order, and the compilation's clauses (spans, forms, stopword flags, operands) and `effective` are checked
+//!    against it ([`check_clauses`]). Its cascade reads the clauses, not the query's shape: a group ends a synonym run,
+//!    is one L2 term whose IDF is the largest of its operands some document holds, has its word operands rewritten in
+//!    place by L3 and L4 (only its last operand can hold the last term), and has each word operand corrected inside its
+//!    group's text. [`built_texts`] writes OR texts each of those steps finds a hit by, and one with every decoy.
 //! 6. A sort led by the score with a later key on the `n` column (each order and `missing` pair, with the proximity
 //!    bonus and without, in turn) ranks as the score order re-sorted, among exact score ties, by the reference's `n`
 //!    values, then location: every strategy, pages walked by cursor across ties, and on the pool a page of `k` and
@@ -150,8 +160,8 @@ use persia_engine::document::{Document, MAX_DATETIME, MIN_DATETIME, Value};
 use persia_engine::memtable::MemtableView;
 use persia_engine::merge::{MergeOptions, MergePolicy};
 use persia_engine::query::{
-    BoolQuery, BoostQuery, CombinedQuery, Compiled, ConstantScoreQuery, DefaultFields, Filter,
-    FilterValue, FuzzyQuery, PhraseQuery, PhraseTerm, PrefixQuery, Query, QueryCompiler,
+    BoolQuery, BoostQuery, ClauseKind, CombinedQuery, Compiled, ConstantScoreQuery, DefaultFields,
+    Filter, FilterValue, FuzzyQuery, PhraseQuery, PhraseTerm, PrefixQuery, Query, QueryCompiler,
     QueryError, QueryLimits, TermQuery, WeightedTerm,
 };
 use persia_engine::relax::{FallbackOrder, RelaxLevel, RelaxOptions, RelaxPlan};
@@ -453,7 +463,7 @@ fn analyze(field: usize, text: &str) -> Vec<Analyzed> {
 
 /// [`analyze`], and how many positions the text took (the tokenizer's words, removed stopwords included).
 fn analyze_counted(field: usize, text: &str) -> (Vec<Analyzed>, u32) {
-    let breaks = |c: char| c.is_whitespace() || (field == BODY && c == '-');
+    let breaks = |c: char| c.is_whitespace() || (field == BODY && (c == '-' || c == '—'));
     let mut out = Vec::new();
     let mut position = 0u32;
     let mut start = None;
@@ -1092,41 +1102,331 @@ struct Texts {
     shapes: Vec<Text>,
 }
 
-/// User text of whitespace-separated words, some excluded (`-`), over the default fields `title` and `body`, and an
-/// optional request filter (SPEC §7.1.1).
+/// A clause's form in user text, or an OR group operand's (SPEC §7.1.1, ROADMAP 10.1.70).
+#[derive(Debug, Clone, PartialEq)]
+enum Piece {
+    /// A word.
+    Word(String),
+    /// A `"phrase"`: its text between the quotes. `""` analyzes to no token.
+    Phrase(String),
+    /// `title:<word>` or `tag:<value>`: the field ([`TITLE`] or [`TAG`]) and the text after the colon.
+    Field(usize, String),
+}
+
+impl Piece {
+    /// As written in the text.
+    fn written(&self) -> String {
+        match self {
+            Self::Word(w) => w.clone(),
+            Self::Phrase(p) => format!("\"{p}\""),
+            Self::Field(f, w) => format!("{}:{w}", if *f == TAG { "tag" } else { "title" }),
+        }
+    }
+
+    /// Its form (SPEC §7.1.1).
+    fn kind(&self) -> ClauseKind {
+        match self {
+            Self::Word(_) => ClauseKind::Word,
+            Self::Phrase(_) => ClauseKind::Phrase,
+            Self::Field(..) => ClauseKind::Field,
+        }
+    }
+
+    /// Whether some default field analyzes it to a token (a `field:` clause always has one here): `""` has none.
+    fn has_token(&self) -> bool {
+        match self {
+            Self::Word(w) | Self::Phrase(w) => {
+                [TITLE, BODY].iter().any(|&f| !analyze(f, w).is_empty())
+            }
+            Self::Field(..) => true,
+        }
+    }
+
+    /// SPEC §7.1.1's parts over the default fields `order`: a word's ([`compile_word`]); a phrase's as a word when it
+    /// is at most one token in every default field, else per field ([`quoted`]), none without a token; `title:` a
+    /// `term` of its one `whitespace` token, `tag:` a `term` of the value as written (a `keyword` field).
+    fn parts(&self, order: &[usize; 2], params: &Params) -> Vec<RefQuery> {
+        match self {
+            Self::Word(w) => compile_word(w, order, params),
+            Self::Phrase(p) if order.iter().all(|&f| analyze(f, p).len() <= 1) => {
+                compile_word(p, order, params)
+            }
+            Self::Phrase(p) => quoted(p, order, params).into_iter().collect(),
+            Self::Field(field, value) => {
+                let (term, weight) = if *field == TAG {
+                    (value.clone(), 1.0)
+                } else {
+                    let tokens = analyze(*field, value);
+                    assert_eq!(tokens.len(), 1, "`title:` of one token: {value:?}");
+                    (tokens[0].0.clone(), params[*field].0)
+                };
+                vec![RefQuery::Word(vec![Clause {
+                    field: *field,
+                    term,
+                    weight,
+                }])]
+            }
+        }
+    }
+
+    /// Whether it is a stopword clause (SPEC §7.1.1): a word or phrase `body`'s `stop` filter leaves no token of. A
+    /// `field:` clause never is.
+    fn stopword(&self) -> bool {
+        match self {
+            Self::Word(w) | Self::Phrase(w) => stopword(w),
+            Self::Field(..) => false,
+        }
+    }
+}
+
+/// What user text holds between its clauses that compiles to nothing (SPEC §7.1.1): an `OR` that joins no two
+/// operands (at the start or end, or beside an excluded clause), `""` and `-""` (no token).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Decoy {
+    Or,
+    Empty,
+    ExcludedEmpty,
+}
+
+impl Decoy {
+    fn written(self) -> &'static str {
+        match self {
+            Self::Or => "OR",
+            Self::Empty => "\"\"",
+            Self::ExcludedEmpty => "-\"\"",
+        }
+    }
+}
+
+/// A clause of user text as SPEC §7.1.1 reads it: one piece, excluded or not, or an OR group of two or more operands
+/// (`a OR b`), never excluded.
+#[derive(Debug, Clone)]
+struct TextClause {
+    /// One for a clause outside any group; a group's operands in text order, some of which may have no token.
+    operands: Vec<Piece>,
+    excluded: bool,
+    /// Of a group, per operand after the first: whether two `OR`s join it to the one before (`a OR OR b`, one
+    /// operator).
+    doubled: Vec<bool>,
+    /// What is written before it and compiles to nothing.
+    before: Vec<Decoy>,
+}
+
+/// `parts` required together: the part itself when there is one, else a `bool` requiring them (SPEC §7.1.1: an
+/// operand of several parts is one `should` clause).
+fn all_of(mut parts: Vec<RefQuery>) -> RefQuery {
+    if parts.len() == 1 {
+        return parts.remove(0);
+    }
+    RefQuery::Bool {
+        must: parts,
+        should: Vec::new(),
+        must_not: Vec::new(),
+        filter: Vec::new(),
+        minimum_should_match: 0,
+    }
+}
+
+impl TextClause {
+    /// A word clause outside any group.
+    fn word(word: String, excluded: bool) -> Self {
+        Self {
+            operands: vec![Piece::Word(word)],
+            excluded,
+            doubled: Vec::new(),
+            before: Vec::new(),
+        }
+    }
+
+    /// Whether it is written as an OR group, also one with one operand left.
+    fn group(&self) -> bool {
+        self.operands.len() > 1
+    }
+
+    /// Its operands that compile to a part, each with its index among the operands (SPEC §7.1.1: one without a token
+    /// is left out of its group).
+    fn kept(&self) -> Vec<(usize, &Piece)> {
+        self.operands
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.has_token())
+            .collect()
+    }
+
+    /// Its text, its operands written as `with` gives them (each as written when it gives none): `-` before an
+    /// excluded clause, a group's operands joined by its `OR`s.
+    fn written_with(&self, with: &dyn Fn(usize) -> Option<String>) -> String {
+        let mut out = if self.excluded {
+            "-".to_owned()
+        } else {
+            String::new()
+        };
+        for (i, piece) in self.operands.iter().enumerate() {
+            if i > 0 {
+                out.push_str(if self.doubled[i - 1] {
+                    " OR OR "
+                } else {
+                    " OR "
+                });
+            }
+            out.push_str(&with(i).unwrap_or_else(|| piece.written()));
+        }
+        out
+    }
+
+    fn source(&self) -> String {
+        self.written_with(&|_| None)
+    }
+
+    /// SPEC §7.1.1's parts: a piece's; of a group of two or more operands left, one `bool { should: [operands],
+    /// minimum_should_match: 1 }`, each operand's parts as one `should` clause in text order; of a group of one left,
+    /// that operand's.
+    fn parts(&self, order: &[usize; 2], params: &Params) -> Vec<RefQuery> {
+        if !self.group() {
+            return self.operands[0].parts(order, params);
+        }
+        let mut kept: Vec<Vec<RefQuery>> = self
+            .kept()
+            .into_iter()
+            .map(|(_, p)| p.parts(order, params))
+            .collect();
+        if kept.len() <= 1 {
+            return kept.pop().unwrap_or_default();
+        }
+        vec![RefQuery::Bool {
+            must: Vec::new(),
+            should: kept.into_iter().map(all_of).collect(),
+            must_not: Vec::new(),
+            filter: Vec::new(),
+            minimum_should_match: 1,
+        }]
+    }
+
+    /// Its form (SPEC §7.1.1): a group of two or more operands left is [`ClauseKind::Or`], one of one left that
+    /// operand's form.
+    fn kind(&self) -> ClauseKind {
+        match self.kept().as_slice() {
+            [(_, piece)] => piece.kind(),
+            _ if self.group() => ClauseKind::Or,
+            _ => self.operands[0].kind(),
+        }
+    }
+
+    /// Whether it is a stopword clause (SPEC §7.1.1): a group when each operand left is one.
+    fn stopword(&self) -> bool {
+        self.kept().iter().all(|(_, p)| p.stopword())
+    }
+
+    /// The word it is when it joins a synonym run (SPEC §6.3.2): a required word outside any group.
+    fn run_word(&self) -> Option<&str> {
+        match self.operands.as_slice() {
+            [Piece::Word(w)] if !self.excluded => Some(w),
+            _ => None,
+        }
+    }
+
+    /// Whether a clause that compiles to nothing is written right before it: it ends a synonym run (SPEC §6.3.2: any
+    /// clause other than a required word does), where a stray `OR` is no clause.
+    fn ends_run_before(&self) -> bool {
+        self.before.iter().any(|d| *d != Decoy::Or)
+    }
+}
+
+/// A clause's bytes in the text written, and those of its operands left when it is an OR group ([`Text::written`]).
+type Spans = (Range<usize>, Vec<Range<usize>>);
+
+/// User text over the default fields `title` and `body` (SPEC §7.1.1): words, some excluded (`-`), and, written by an
+/// [`OrPlan`], OR groups, phrases, `field:` clauses and text that compiles to nothing; and an optional request filter.
 #[derive(Debug, Clone)]
 struct Text {
-    /// Each word, and whether it is excluded.
-    clauses: Vec<(String, bool)>,
+    clauses: Vec<TextClause>,
+    /// Written after the last clause.
+    after: Vec<Decoy>,
     filter: Option<Filter>,
 }
 
 impl Text {
+    /// Words, each excluded or not.
+    fn plain(words: impl IntoIterator<Item = (String, bool)>, filter: Option<Filter>) -> Self {
+        Self {
+            clauses: words
+                .into_iter()
+                .map(|(w, excluded)| TextClause::word(w, excluded))
+                .collect(),
+            after: Vec::new(),
+            filter,
+        }
+    }
+
     /// Each clause as written.
     fn sources(&self) -> Vec<String> {
-        self.clauses
-            .iter()
-            .map(|(w, excluded)| {
-                if *excluded {
-                    format!("-{w}")
-                } else {
-                    w.clone()
+        self.clauses.iter().map(TextClause::source).collect()
+    }
+
+    /// The text as written, one space apart, and each clause's bytes in it with those of its operands left when it is
+    /// a group (SPEC §7.1.1: a group's from its first operand's first character to its last operand's last).
+    fn written(&self) -> (String, Vec<Spans>) {
+        let mut out = String::new();
+        let put = |out: &mut String, s: &str| {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            let start = out.len();
+            out.push_str(s);
+            start..out.len()
+        };
+        let mut spans = Vec::new();
+        for c in &self.clauses {
+            for d in &c.before {
+                put(&mut out, d.written());
+            }
+            if !c.group() {
+                spans.push((put(&mut out, &c.source()), Vec::new()));
+                continue;
+            }
+            let mut operands = Vec::new();
+            for (i, piece) in c.operands.iter().enumerate() {
+                if i > 0 {
+                    put(&mut out, "OR");
+                    if c.doubled[i - 1] {
+                        put(&mut out, "OR");
+                    }
                 }
-            })
-            .collect()
+                let span = put(&mut out, &piece.written());
+                if piece.has_token() {
+                    operands.push(span);
+                }
+            }
+            let start = out.len() - c.source().len();
+            spans.push((start..out.len(), operands));
+        }
+        for d in &self.after {
+            put(&mut out, d.written());
+        }
+        (out, spans)
     }
 
     fn render(&self) -> String {
+        self.written().0
+    }
+
+    /// The clauses' text one space apart (SPEC §7.1.1, §7.6 `effective` at L0): what compiles to nothing is not in it.
+    fn effective(&self) -> String {
         self.sources().join(" ")
     }
 
-    /// Each clause's parts (SPEC §7.1.1, [`compile_word`]): the entries of the root's `must`, or `must_not` when it
-    /// is excluded.
+    /// Whether some clause is written as an OR group.
+    fn has_group(&self) -> bool {
+        self.clauses.iter().any(TextClause::group)
+    }
+
+    /// Each clause's parts ([`TextClause::parts`]): the entries of the root's `must`, or `must_not` when it is
+    /// excluded.
     fn parts(&self, params: &Params, fields: &[FieldId; 4]) -> Vec<Vec<RefQuery>> {
         let order = default_fields(fields);
         self.clauses
             .iter()
-            .map(|c| compile_word(&c.0, &order, params))
+            .map(|c| c.parts(&order, params))
             .collect()
     }
 
@@ -1134,18 +1434,19 @@ impl Text {
     fn single(&self, params: &Params, fields: &[FieldId; 4]) -> bool {
         let parts = self.parts(params, fields);
         self.filter.is_none()
-            && self.clauses.iter().all(|c| !c.1)
+            && self.clauses.iter().all(|c| !c.excluded)
             && parts.iter().map(Vec::len).sum::<usize>() == 1
     }
 
-    /// SPEC §7.1.1 for this text: each word's parts ([`compile_word`]) required; the excluded ones the root's
-    /// `must_not`; one required part alone is the query, unless a filter joins it.
+    /// SPEC §7.1.1 for this text: each clause's parts ([`TextClause::parts`], an OR group's one `bool` of `should`
+    /// clauses with `minimum_should_match` 1) required; the excluded ones the root's `must_not`; one required part
+    /// alone is the query, unless a filter joins it.
     fn root(&self, params: &Params, fields: &[FieldId; 4]) -> RefQuery {
         let parts = self.parts(params, fields);
         let mut must: Vec<RefQuery> = Vec::new();
         let mut must_not: Vec<RefQuery> = Vec::new();
         for (c, parts) in self.clauses.iter().zip(parts) {
-            if c.1 {
+            if c.excluded {
                 must_not.extend(parts);
             } else {
                 must.extend(parts);
@@ -1162,6 +1463,183 @@ impl Text {
             filter,
             minimum_should_match: 0,
         }
+    }
+
+    /// Leaves out every stray `OR` that would join two operands (SPEC §7.1.1: an `OR` joins the clauses beside it,
+    /// past other `OR`s, when neither is excluded), so each one left joins nothing: at the start or the end, or beside
+    /// an excluded clause (`-""` too). `""` is a clause that is not excluded.
+    fn strip_joining_ors(&mut self) {
+        /// A clause of the text as written (excluded or not), or an `OR`: a group's own, or a stray one at its slot
+        /// (a clause's index, the clauses' count for the text's end) and its index there.
+        enum Raw {
+            Clause(bool),
+            Or(Option<(usize, usize)>),
+        }
+        /// Whether the nearest clause of `items`, past `OR`s, is excluded; `None` without one.
+        fn beside<'r>(mut items: impl Iterator<Item = &'r Raw>) -> Option<bool> {
+            items.find_map(|r| match r {
+                Raw::Clause(excluded) => Some(*excluded),
+                Raw::Or(_) => None,
+            })
+        }
+        let mut raw = Vec::new();
+        let decoys = |raw: &mut Vec<Raw>, slot: usize, list: &[Decoy]| {
+            for (i, d) in list.iter().enumerate() {
+                raw.push(match d {
+                    Decoy::Or => Raw::Or(Some((slot, i))),
+                    Decoy::Empty => Raw::Clause(false),
+                    Decoy::ExcludedEmpty => Raw::Clause(true),
+                });
+            }
+        };
+        for (slot, c) in self.clauses.iter().enumerate() {
+            decoys(&mut raw, slot, &c.before);
+            for i in 0..c.operands.len() {
+                if i > 0 {
+                    raw.push(Raw::Or(None));
+                }
+                raw.push(Raw::Clause(c.excluded));
+            }
+        }
+        decoys(&mut raw, self.clauses.len(), &self.after);
+        let mut joining = Vec::new();
+        for (p, r) in raw.iter().enumerate() {
+            if let Raw::Or(Some(at)) = r
+                && beside(raw[..p].iter().rev()) == Some(false)
+                && beside(raw[p + 1..].iter()) == Some(false)
+            {
+                joining.push(*at);
+            }
+        }
+        for &(slot, i) in joining.iter().rev() {
+            let list = match self.clauses.get_mut(slot) {
+                Some(c) => &mut c.before,
+                None => &mut self.after,
+            };
+            list.remove(i);
+        }
+    }
+}
+
+/// How [`text_with`] writes OR into a text (ROADMAP 10.1.70), drawn beside the words: per clause (by index, cycled),
+/// whether an OR group of up to 2 to 4 operands starts there and its form; per operand whether its `OR` is doubled;
+/// decoys between clauses (a stray `OR`, `OR OR`, `""`, `-""`, each `OR` kept only where it joins nothing); decoy
+/// clauses (`or`, `Or` and `"OR"`, which are text, and `-—`, an excluded clause with no `body` token); and at times a
+/// group of one operand left (`x OR ""`).
+#[derive(Debug, Clone)]
+struct OrPlan {
+    starts: Vec<(bool, usize)>,
+    /// 0 to 5 a word, 6 a one-word phrase, 7 a two-word phrase, 8 `title:`, 9 `tag:`.
+    forms: Vec<u8>,
+    doubled: Vec<bool>,
+    decoys: Vec<(prop::sample::Index, u8)>,
+    words: Vec<(prop::sample::Index, u8)>,
+    /// A group of one operand left, its `""` first or last.
+    lone: Option<bool>,
+}
+
+fn or_plan() -> impl Strategy<Value = OrPlan> {
+    (
+        prop::collection::vec((prop::bool::weighted(0.5), 2..5_usize), 8),
+        prop::collection::vec(0..10_u8, 8),
+        prop::collection::vec(prop::bool::weighted(0.2), 8),
+        prop::collection::vec((any::<prop::sample::Index>(), 0..4_u8), 0..4),
+        prop::collection::vec((any::<prop::sample::Index>(), 0..4_u8), 0..3),
+        prop::option::weighted(0.2, any::<bool>()),
+    )
+        .prop_map(|(starts, forms, doubled, decoys, words, lone)| OrPlan {
+            starts,
+            forms,
+            doubled,
+            decoys,
+            words,
+            lone,
+        })
+}
+
+impl OrPlan {
+    /// `words` (each excluded or not) written by this plan.
+    fn apply(&self, words: Vec<(String, bool)>, filter: Option<Filter>) -> Text {
+        let n = self.forms.len();
+        let mut pieces: Vec<(Piece, bool)> = words
+            .into_iter()
+            .enumerate()
+            .map(|(i, (w, excluded))| {
+                if excluded {
+                    return (Piece::Word(w), true);
+                }
+                let piece = match self.forms[i % n] {
+                    6 => Piece::Phrase(w),
+                    7 => Piece::Phrase(format!("{w} {}", VOCAB[(3 * i + 1) % VOCAB.len()])),
+                    8 => Piece::Field(TITLE, w),
+                    9 => Piece::Field(TAG, TAGS[i % TAGS.len()].to_owned()),
+                    _ => Piece::Word(w),
+                };
+                (piece, false)
+            })
+            .collect();
+        for (at, kind) in &self.words {
+            let decoy = match kind {
+                0 => (Piece::Word("or".to_owned()), false),
+                1 => (Piece::Word("Or".to_owned()), false),
+                2 => (Piece::Phrase("OR".to_owned()), false),
+                _ => (Piece::Word("—".to_owned()), true),
+            };
+            pieces.insert(at.index(pieces.len() + 1), decoy);
+        }
+        let mut clauses: Vec<TextClause> = Vec::new();
+        let mut i = 0;
+        while i < pieces.len() {
+            let (starts, most) = self.starts[i % n];
+            let end = if starts && !pieces[i].1 {
+                i + pieces[i..].iter().take(most).take_while(|p| !p.1).count()
+            } else {
+                i + 1
+            };
+            let operands: Vec<Piece> = pieces[i..end].iter().map(|p| p.0.clone()).collect();
+            let doubled = (1..operands.len())
+                .map(|o| self.doubled[(i + o) % n])
+                .collect();
+            clauses.push(TextClause {
+                operands,
+                excluded: pieces[i].1,
+                doubled,
+                before: Vec::new(),
+            });
+            i = end;
+        }
+        if let Some(first) = self.lone
+            && let Some(c) = clauses.iter_mut().find(|c| !c.excluded && !c.group())
+        {
+            let empty = Piece::Phrase(String::new());
+            if first {
+                c.operands.insert(0, empty);
+            } else {
+                c.operands.push(empty);
+            }
+            c.doubled.push(false);
+        }
+        let mut after = Vec::new();
+        for (at, kind) in &self.decoys {
+            let slot = at.index(clauses.len() + 1);
+            let list = match clauses.get_mut(slot) {
+                Some(c) => &mut c.before,
+                None => &mut after,
+            };
+            match kind {
+                0 => list.push(Decoy::Or),
+                1 => list.extend([Decoy::Or, Decoy::Or]),
+                2 => list.push(Decoy::Empty),
+                _ => list.push(Decoy::ExcludedEmpty),
+            }
+        }
+        let mut text = Text {
+            clauses,
+            after,
+            filter,
+        };
+        text.strip_joining_ors();
+        text
     }
 }
 
@@ -1196,7 +1674,8 @@ fn with_stopword(mut words: Vec<String>, every: u64, inside: bool) -> Vec<String
 /// of a term `body` splits are clauses of their own) and from [`text_word`], so runs of one and several words are
 /// common: at most 6 words (a term past the sixth is cut short, on purpose: a partial run), each excluded at times
 /// (which ends a run, SPEC §6.3.2).
-/// With a stopword in about one text in `stopwords` ([`with_stopword`]; none for 0).
+/// With a stopword in about one text in `stopwords` ([`with_stopword`]; none for 0). About one text in three is written
+/// by an [`OrPlan`] (ROADMAP 10.1.70): OR groups, phrases, `field:` clauses and OR decoys among its words.
 fn text_with(
     fields: [FieldId; 4],
     pool: Vec<String>,
@@ -1241,13 +1720,18 @@ fn text_with(
         prop::collection::vec(chunk, 1..4),
         prop::collection::vec(prop::bool::weighted(0.2), 6),
         prop::option::weighted(0.3, filter(fields)),
+        prop::option::weighted(0.35, or_plan()),
     )
-        .prop_map(move |(chunks, excluded, filter)| Text {
-            clauses: with_stopword(chunks.into_iter().flatten().collect(), stopwords, false)
-                .into_iter()
-                .zip(excluded)
-                .collect(),
-            filter,
+        .prop_map(move |(chunks, excluded, filter, plan)| {
+            let words: Vec<(String, bool)> =
+                with_stopword(chunks.into_iter().flatten().collect(), stopwords, false)
+                    .into_iter()
+                    .zip(excluded)
+                    .collect();
+            match plan {
+                Some(plan) => plan.apply(words, filter),
+                None => Text::plain(words, filter),
+            }
         })
 }
 
@@ -1400,13 +1884,7 @@ fn synonyms_with(
 
 /// `term` as user text: its words, none excluded, no filter.
 fn words_of(term: &str) -> Text {
-    Text {
-        clauses: term
-            .split_whitespace()
-            .map(|w| (w.to_owned(), false))
-            .collect(),
-        filter: None,
-    }
+    Text::plain(term.split_whitespace().map(|w| (w.to_owned(), false)), None)
 }
 
 /// User text written as the terms the synonym groups were shaped for ([`synonyms`], ROADMAP 8.1.27): one term, or two in
@@ -1425,10 +1903,7 @@ fn shaped_text(shaped: Vec<String>) -> impl Strategy<Value = Option<Text>> {
         if let Some(second) = b.and_then(|b| shaped.get(b)) {
             clauses.extend(words(second));
         }
-        Some(Text {
-            clauses,
-            filter: None,
-        })
+        Some(Text::plain(clauses, None))
     })
 }
 
@@ -2096,8 +2571,14 @@ fn check(
     // After the last operation, the texts built on purpose (ROADMAP 8.1.27): searched, then compiled alone (`false`).
     let (built, shapes): (Vec<Text>, &[Text]) = if last {
         let shaped = case.texts.shaped.iter().cloned();
+        let shaped_or = case
+            .texts
+            .shaped
+            .iter()
+            .flat_map(|s| shaped_or_texts(s, &live));
         (
             shaped
+                .chain(shaped_or)
                 .chain(built_texts(&live, case.rank.is_some()))
                 .collect(),
             &case.texts.shapes,
@@ -2133,6 +2614,7 @@ fn check(
             "{}",
             text.render()
         );
+        check_clauses(&compiled, text)?;
         // The runs and their alternatives, as SPEC §6.3.2 finds them (checked).
         let n = terms(&unfiltered);
         let same_runs = |compiled: &Compiled, runs: &[RefRun]| {
@@ -2189,6 +2671,35 @@ fn check(
             }
             if run.clauses.len() > 1 {
                 cover("synonyms run of words".to_owned());
+            }
+            // ROADMAP 10.1.70: a run that ends where an OR group starts, compared with the engine's above.
+            if text
+                .clauses
+                .get(run.clauses.end)
+                .is_some_and(TextClause::group)
+            {
+                cover("or group ends a run".to_owned());
+            }
+        }
+        // ROADMAP 10.1.70, SPEC §6.3.2: a group whose first word operand ends a synonym term that the required words
+        // right before it begin, so no run takes the term: the runs compared above hold none over it.
+        for (i, c) in text.clauses.iter().enumerate() {
+            let Some(Piece::Word(first)) = c.operands.first().filter(|_| c.group()) else {
+                continue;
+            };
+            let splits = case.synonyms.iter().flatten().any(|term| {
+                let words: Vec<&str> = term.split_whitespace().collect();
+                let n = words.len();
+                n >= 2
+                    && n <= i + 1
+                    && words[n - 1] == first
+                    && text.clauses[i + 1 - n..i]
+                        .iter()
+                        .map(TextClause::run_word)
+                        .eq(words[..n - 1].iter().map(|&w| Some(w)))
+            });
+            if splits {
+                cover("or group splits a synonym term".to_owned());
             }
         }
         if !searched {
@@ -2308,6 +2819,125 @@ fn check(
     Ok(())
 }
 
+/// The clauses `text` compiled to, as SPEC §7.1.1 states them (ROADMAP 8.1.7, 8.2.3, 10.1.70), against the model's own
+/// reading of the text it wrote ([`Text::written`]): the text read is the whole text; each clause's span, whether it
+/// is excluded, its form, whether it is a stopword, and of an OR group its operands left (each with its span, form and
+/// stopword flag; a group of one operand left is that operand's form and still lists it); and `effective`, the
+/// clauses' text one space apart, without what compiles to nothing. Covers the OR forms the text holds.
+fn check_clauses(compiled: &Compiled, text: &Text) -> Result<(), TestCaseError> {
+    type Operands = Vec<(Range<usize>, ClauseKind, bool)>;
+    let (written, spans) = text.written();
+    prop_assert_eq!(&compiled.text, &written);
+    prop_assert_eq!(compiled.effective(), text.effective(), "{}", written);
+    let found: Vec<(Range<usize>, bool, ClauseKind, bool, Operands)> = compiled
+        .clauses
+        .iter()
+        .map(|c| {
+            let operands = c
+                .operands
+                .iter()
+                .map(|o| (o.span.clone(), o.kind, o.stopword));
+            (
+                c.span.clone(),
+                c.negated,
+                c.kind,
+                c.stopword,
+                operands.collect(),
+            )
+        })
+        .collect();
+    let want: Vec<(Range<usize>, bool, ClauseKind, bool, Operands)> = text
+        .clauses
+        .iter()
+        .zip(spans)
+        .map(|(c, (span, operand_spans))| {
+            let operands = c
+                .kept()
+                .into_iter()
+                .zip(operand_spans)
+                .map(|((_, piece), span)| (span, piece.kind(), piece.stopword()));
+            (span, c.excluded, c.kind(), c.stopword(), operands.collect())
+        })
+        .collect();
+    prop_assert_eq!(found, want, "{}", written);
+    for (k, c) in text.clauses.iter().enumerate() {
+        if c.group() {
+            cover(match c.kind() {
+                ClauseKind::Or => "or group".to_owned(),
+                _ => "or group of one operand left".to_owned(),
+            });
+        }
+        if c.doubled.contains(&true) {
+            cover("or doubled".to_owned());
+        }
+        if c.before.contains(&Decoy::Or) && k > 0 {
+            // Not at the start, and joining nothing: beside an excluded clause.
+            cover("or stray beside an excluded clause".to_owned());
+        }
+        for piece in &c.operands {
+            match piece {
+                Piece::Phrase(p) if p == "OR" => cover("or quoted".to_owned()),
+                Piece::Word(w) if w == "or" || w == "Or" => cover("or as a word".to_owned()),
+                Piece::Phrase(p) if c.group() && !p.is_empty() => {
+                    cover("or phrase operand".to_owned());
+                }
+                Piece::Field(..) if c.group() => cover("or field operand".to_owned()),
+                _ => {}
+            }
+        }
+    }
+    if text.after.contains(&Decoy::Or)
+        || text
+            .clauses
+            .first()
+            .is_some_and(|c| c.before.contains(&Decoy::Or))
+    {
+        cover("or stray at an end".to_owned());
+    }
+    Ok(())
+}
+
+/// A synonym-shaped text ([`shaped_text`]) beside OR groups (ROADMAP 10.1.70, SPEC §6.3.2), searched after the case's
+/// last operation: the shaped words followed by a group of the first title or body word of each live document, which
+/// every live document with such a word matches, so L1 finds a hit by the run before the group about as often as
+/// without it (`or synonyms hit`); and, of a text of two or more words, its last word made the first operand of a group
+/// with such a word, so a run cannot take the term the words spell (`or group splits a synonym term`). The first
+/// needs two distinct first words, the second one other than its last word.
+fn shaped_or_texts(shaped: &Text, live: &BTreeMap<String, Values>) -> Vec<Text> {
+    let mut firsts: Vec<String> = Vec::new();
+    for v in live.values() {
+        if let Some(w) = [TITLE, BODY].into_iter().find_map(|f| v.doc[f].first())
+            && !firsts.contains(w)
+        {
+            firsts.push(w.clone());
+        }
+    }
+    let group = |operands: Vec<String>| TextClause {
+        doubled: vec![false; operands.len().saturating_sub(1)],
+        operands: operands.into_iter().map(Piece::Word).collect(),
+        excluded: false,
+        before: Vec::new(),
+    };
+    let mut out = Vec::new();
+    if firsts.len() >= 2 {
+        let mut after = shaped.clone();
+        after.clauses.push(group(firsts.clone()));
+        out.push(after);
+    }
+    if let (true, Some(Piece::Word(last))) = (
+        shaped.clauses.len() >= 2,
+        shaped.clauses.last().and_then(|c| c.operands.first()),
+    ) && let Some(other) = firsts.iter().find(|w| *w != last)
+    {
+        let mut split = shaped.clone();
+        let last = last.clone();
+        split.clauses.pop();
+        split.clauses.push(group(vec![last, other.clone()]));
+        out.push(split);
+    }
+    out
+}
+
 /// User text built from the live documents (ROADMAP 8.1.27), so the steps that need a document of one shape meet one
 /// whatever the seed, from the first live document that has the words: `<word> <prefix>`, a title or body word as it
 /// is and the first 2 characters of another word of the same field (no document holds a 2-character word), which
@@ -2325,10 +2955,7 @@ fn check(
 /// too, as a programmatic query; without the two, L5, which returns every document, would be the only step sure to
 /// meet an edge the random queries miss.
 fn built_texts(live: &BTreeMap<String, Values>, ranked: bool) -> Vec<Text> {
-    let text = |words: Vec<String>| Text {
-        clauses: words.into_iter().map(|w| (w, false)).collect(),
-        filter: None,
-    };
+    let text = |words: Vec<String>| Text::plain(words.into_iter().map(|w| (w, false)), None);
     let typo = |w: &String| {
         let mut chars: Vec<char> = w.chars().collect();
         chars[1] = 'q';
@@ -2361,6 +2988,92 @@ fn built_texts(live: &BTreeMap<String, Values>, ranked: bool) -> Vec<Text> {
         Some(text(vec![format!("{}-{}", typo(a), typo(b))]))
     });
     out.extend(split);
+    // OR groups (ROADMAP 10.1.70) of a document's words, one of 4 characters or more as a typo L4 alone finds: `<word>
+    // OR <typo>`, which L0 finds by the word; `<word> OR <typo> <typo>`, which L2 finds by the group; `<typo> OR
+    // <prefix>` with the first 2 characters of a word of the same field, a last operand `prefix:last` completes (L2
+    // builds no step for one group); and `<typo> OR <typo>`, which only L4 finds, correcting the operands.
+    let grouped = |groups: Vec<Vec<String>>| Text {
+        clauses: groups
+            .into_iter()
+            .map(|words| TextClause {
+                doubled: vec![false; words.len().saturating_sub(1)],
+                operands: words.into_iter().map(Piece::Word).collect(),
+                excluded: false,
+                before: Vec::new(),
+            })
+            .collect(),
+        after: Vec::new(),
+        filter: None,
+    };
+    let or_texts = live.values().find_map(|v| {
+        [TITLE, BODY].into_iter().find_map(|f| {
+            let words = &v.doc[f];
+            let long: Vec<&String> = words.iter().filter(|w| w.chars().count() >= 4).collect();
+            let (a, c, d) = (words.first()?, long.first()?, long.get(1)?);
+            let b = words.iter().find(|w| *w != a)?;
+            let prefix: String = b.chars().take(2).collect();
+            Some([
+                grouped(vec![vec![a.clone(), typo(c)]]),
+                grouped(vec![vec![a.clone(), typo(c)], vec![typo(d)]]),
+                grouped(vec![vec![typo(c), prefix]]),
+                grouped(vec![vec![typo(c), typo(d)]]),
+            ])
+        })
+    });
+    out.extend(or_texts.into_iter().flatten());
+    // Every OR decoy of SPEC §7.1.1 in one text, so each meets the compiler and the cascade on every seed: `OR OR -— OR
+    // cat OR OR "OR" OR title:bee "" or "" OR eqephant -"" OR "cat bee" OR tag:x OR Or OR`, stray `OR`s at both ends
+    // and beside excluded clauses, a doubled `OR` inside a group, `"OR"`, `or` and `Or` as text, a phrase and `field:`
+    // operands, and a group of one operand left.
+    let clause = |operands: Vec<Piece>, doubled: Vec<bool>, before: Vec<Decoy>| TextClause {
+        operands,
+        excluded: false,
+        doubled,
+        before,
+    };
+    let word = |w: &str| Piece::Word(w.to_owned());
+    let mut decoys = Text {
+        clauses: vec![
+            TextClause {
+                before: vec![Decoy::Or, Decoy::Or],
+                ..TextClause::word("—".to_owned(), true)
+            },
+            clause(
+                vec![
+                    word("cat"),
+                    Piece::Phrase("OR".to_owned()),
+                    Piece::Field(TITLE, "bee".to_owned()),
+                ],
+                vec![true, false],
+                vec![Decoy::Or],
+            ),
+            clause(vec![word("or")], Vec::new(), vec![Decoy::Empty]),
+            clause(
+                vec![Piece::Phrase(String::new()), word("eqephant")],
+                vec![false],
+                Vec::new(),
+            ),
+            clause(
+                vec![
+                    Piece::Phrase("cat bee".to_owned()),
+                    Piece::Field(TAG, "x".to_owned()),
+                    word("Or"),
+                ],
+                vec![false, false],
+                vec![Decoy::ExcludedEmpty, Decoy::Or],
+            ),
+        ],
+        after: vec![Decoy::Or],
+        filter: None,
+    };
+    let before = decoys.render();
+    decoys.strip_joining_ors();
+    assert_eq!(
+        decoys.render(),
+        before,
+        "every `OR` of the decoys joins nothing"
+    );
+    out.push(decoys);
     for edge in (0..EDGES).filter(|_| ranked) {
         let word = live
             .values()
@@ -2617,6 +3330,25 @@ fn collection_searches_match_the_reference() {
             "corrected",
             "fallback hit",
             "filters hit",
+            // OR groups (ROADMAP 10.1.70): the forms the compilation is checked over ([`check_clauses`]), and the steps
+            // that found a hit for text with a group, which [`built_texts`] writes on purpose.
+            "or group",
+            "or group of one operand left",
+            "or doubled",
+            "or stray at an end",
+            "or stray beside an excluded clause",
+            "or quoted",
+            "or as a word",
+            "or phrase operand",
+            "or field operand",
+            "or group ends a run",
+            "or group splits a synonym term",
+            "or exact hit",
+            "or synonyms hit",
+            "or drop_terms:75% hit",
+            "or prefix:last hit",
+            "or operand corrected",
+            "or fallback hit",
         ] {
             assert!(coverage.get(key).is_some_and(|&n| n > 0), "no {key} step");
         }
@@ -2714,6 +3446,9 @@ fn the_reference_analysis_is_the_analyzers_on_the_generated_alphabet() {
         "THE be",
         "be-of",
         "cat-the bee",
+        "OR or Or",
+        "—",
+        "cat—bee the",
     ] {
         check(text).unwrap();
     }
@@ -2917,14 +3652,8 @@ fn search_ranked(
 ) -> RelaxedResults {
     let (queries, texts) = match input {
         Input::Text(text) => {
-            let clauses = text.split(' ').map(|w| (w.to_owned(), false)).collect();
-            (
-                Vec::new(),
-                vec![Text {
-                    clauses,
-                    filter: None,
-                }],
-            )
+            let clauses = text.split(' ').map(|w| (w.to_owned(), false));
+            (Vec::new(), vec![Text::plain(clauses, None)])
         }
         Input::Query(q) => (vec![(q.clone(), None)], Vec::new()),
     };
@@ -4017,6 +4746,23 @@ fn check_relaxed(
             reference.cover_split(t, &steps, hit_step);
             Reference::cover_stopwords(t, &steps, hit_step);
         }
+        // Text with an OR group (ROADMAP 10.1.70): each step that found a hit, and the hit step's corrections of an
+        // operand, which the comparisons above held to the reference's.
+        if text.is_some_and(Text::has_group) {
+            for s in &steps {
+                if s.matches.as_ref().is_some_and(|m| !m.is_empty()) {
+                    let applied = if s.applied.is_empty() {
+                        "exact"
+                    } else {
+                        &s.applied
+                    };
+                    cover(format!("or {applied} hit"));
+                }
+            }
+            if steps[hit_step].or_corrected {
+                cover("or operand corrected".to_owned());
+            }
+        }
         // Step order first, each step's hits its reference matches, within the tolerance, in the reference order.
         prop_assert!(relaxed.hits.windows(2).all(|w| w[0].step <= w[1].step));
         let none = BTreeMap::new();
@@ -4228,17 +4974,21 @@ fn reference_runs(
     let parts = text.parts(params, fields);
     let mut runs: Vec<(Range<usize>, usize, Vec<RefQuery>)> = Vec::new();
     let mut start = 0;
-    while start < text.clauses.len() {
-        if text.clauses[start].1 {
+    // A stretch is of required words outside any OR group: an excluded clause, a phrase, a `field:` clause, a group
+    // (also one of one operand left) and a clause that compiles to nothing (`""`, `-""`) end it; a stray `OR` is no
+    // clause (ROADMAP 10.1.70).
+    let n_clauses = text.clauses.len();
+    while start < n_clauses {
+        if text.clauses[start].run_word().is_none() {
             start += 1;
             continue;
         }
-        let end = (start..text.clauses.len())
-            .find(|&i| text.clauses[i].1)
-            .unwrap_or(text.clauses.len());
+        let end = (start + 1..n_clauses)
+            .find(|&i| text.clauses[i].run_word().is_none() || text.clauses[i].ends_run_before())
+            .unwrap_or(n_clauses);
         let words: Vec<&str> = text.clauses[start..end]
             .iter()
-            .map(|c| c.0.as_str())
+            .filter_map(TextClause::run_word)
             .collect();
         let per_field: Vec<_> = order
             .iter()
@@ -4383,6 +5133,9 @@ struct RefStep {
     matches: Option<BTreeMap<String, Scored>>,
     effective: Option<String>,
     corrected: Vec<(String, String)>,
+    /// Whether a correction is of an operand of an OR group of two or more operands left (ROADMAP 10.1.70), for
+    /// coverage.
+    or_corrected: bool,
     /// The expansions the step as built needs beside the steps it excludes (SPEC §7.1.3): the `max_expansions` it fits
     /// uncut from (0 for L0).
     needs: usize,
@@ -4394,6 +5147,7 @@ struct Built {
     applied: String,
     effective: Option<String>,
     corrected: Vec<(String, String)>,
+    or_corrected: bool,
 }
 
 /// The query a level puts in place of a field's analyzed term: `(field, term, last)`, `last` for the last term.
@@ -4429,8 +5183,9 @@ impl Reference<'_> {
             applied: String::new(),
             level: RelaxLevel::Exact,
             matches: Some(l0),
-            effective: text.map(Text::render),
+            effective: text.map(Text::effective),
             corrected: Vec::new(),
+            or_corrected: false,
             needs: 0,
         }];
         // What the later steps exclude (SPEC §7.6, the cascade), each with its level: every step searched, except the
@@ -4464,6 +5219,7 @@ impl Reference<'_> {
                         matches: None,
                         effective: None,
                         corrected: Vec::new(),
+                        or_corrected: false,
                         needs,
                     });
                     continue;
@@ -4505,6 +5261,7 @@ impl Reference<'_> {
                     matches: Some(matches),
                     effective: built.effective,
                     corrected: built.corrected,
+                    or_corrected: built.or_corrected,
                     needs,
                 });
             }
@@ -4563,12 +5320,13 @@ impl Reference<'_> {
         text: Option<&Text>,
         steps: &[RefStep],
     ) -> Vec<Built> {
-        let l0_text = || text.map(Text::render);
+        let l0_text = || text.map(Text::effective);
         let built = |query, applied: &str, effective| Built {
             query,
             applied: applied.to_owned(),
             effective,
             corrected: Vec::new(),
+            or_corrected: false,
         };
         match level {
             // One step of user text with a run (SPEC §7.6 L1), its `effective` L0's; the limits hold it apart
@@ -4646,7 +5404,7 @@ impl Reference<'_> {
                     t.sources()
                         .into_iter()
                         .zip(&t.clauses)
-                        .filter(|(_, c)| c.1)
+                        .filter(|(_, c)| c.excluded)
                         .map(|(s, _)| s)
                         .collect::<Vec<_>>()
                         .join(" ")
@@ -4682,7 +5440,9 @@ impl Reference<'_> {
     }
 
     /// An L4 step of user `text` (SPEC §7.6, ROADMAP 8.2.4.3): its corrections within distances capped at `max`, and
-    /// `effective` L0's text with each corrected word replaced by its correction.
+    /// `effective` L0's text with each corrected word replaced by its correction: a word clause whole, a word operand
+    /// of an OR group inside its group's text (ROADMAP 10.1.70: `shoez OR boots` gives `shoes OR boots`), a correction
+    /// that is exactly `OR` written `"OR"`.
     fn fuzzy_step(&self, query: RefQuery, applied: &str, text: Option<&Text>, max: u8) -> Built {
         let Some(text) = text else {
             return Built {
@@ -4690,18 +5450,24 @@ impl Reference<'_> {
                 applied: applied.to_owned(),
                 effective: None,
                 corrected: Vec::new(),
+                or_corrected: false,
             };
         };
         let corrections = self.corrections(text, max);
         let effective = text
-            .sources()
-            .into_iter()
+            .clauses
+            .iter()
             .enumerate()
-            .map(|(i, s)| {
-                corrections
-                    .iter()
-                    .find(|c| c.0 == i)
-                    .map_or(s, |c| c.2.clone())
+            .map(|(i, c)| {
+                c.written_with(&|operand| {
+                    let (.., corrected) =
+                        corrections.iter().find(|r| r.0 == i && r.1 == operand)?;
+                    Some(if corrected == "OR" {
+                        "\"OR\"".to_owned()
+                    } else {
+                        corrected.clone()
+                    })
+                })
             })
             .collect::<Vec<_>>()
             .join(" ");
@@ -4709,73 +5475,103 @@ impl Reference<'_> {
             query,
             applied: applied.to_owned(),
             effective: Some(effective),
-            corrected: corrections.into_iter().map(|(_, o, c)| (o, c)).collect(),
+            or_corrected: corrections
+                .iter()
+                .any(|r| text.clauses[r.0].kind() == ClauseKind::Or),
+            corrected: corrections.into_iter().map(|(.., o, c)| (o, c)).collect(),
         }
     }
 
-    /// The corrections of `text`'s words at distances capped at `max` (SPEC §7.6), each with its clause's index, in
-    /// text order: a required word of one part, one token over the default fields (not one they split apart), no field
-    /// of which holds its analyzed term (collection `df` 0), whose rewritten fields hold a term within its distance;
-    /// its correction the term that field's `fuzzy` keeps first (the fewest edits, then the highest `df`, ties by
-    /// bytes), the first by that order over the fields, ties to the field first in the `combined` (the schema's order).
-    fn corrections(&self, text: &Text, max: u8) -> Vec<(usize, String, String)> {
-        let parts = text.parts(self.params, &ids(self.schema));
+    /// The corrections of `text`'s words at distances capped at `max` (SPEC §7.6, ROADMAP 10.1.70), each with its
+    /// clause's index and the operand's index in it, in text order: a required word of one part, one token over the
+    /// default fields (not one they split apart), or such a word operand of an OR group (of a group of one operand left,
+    /// that operand), no field of which holds its analyzed term (collection `df` 0), whose rewritten fields hold a term
+    /// within its distance; its correction the term that field's `fuzzy` keeps first (the fewest edits, then the
+    /// highest `df`, ties by bytes), the first by that order over the fields, ties to the field first in the
+    /// `combined` (the schema's order). Phrases and `field:` clauses, also as operands, are not corrected.
+    fn corrections(&self, text: &Text, max: u8) -> Vec<(usize, usize, String, String)> {
+        let order = default_fields(&ids(self.schema));
         let mut out = Vec::new();
-        for (i, (word, excluded)) in text.clauses.iter().enumerate() {
-            // A required word of one part, one token over the default fields: its `combined` lists each field's term.
-            let [RefQuery::Combined(clauses)] = parts[i].as_slice() else {
-                continue;
-            };
-            if *excluded || clauses.iter().any(|c| self.corpus.df(c.field, &c.term) > 0) {
+        for (i, c) in text.clauses.iter().enumerate() {
+            if c.excluded {
                 continue;
             }
-            // The first by the order a `fuzzy` keeps its terms in: the fewest edits, then the highest `df`.
-            let mut best: Option<(usize, u64, String)> = None;
-            for Clause { field, term, .. } in clauses {
-                let Some(RefQuery::Fuzzy { distance, .. }) = self.fuzzy(*field, term, max) else {
+            for (o, piece) in c.kept() {
+                let Piece::Word(word) = piece else {
                     continue;
                 };
-                if let Some((term, df, d)) =
-                    self.corpus.fuzzy_terms(*field, term, distance, 1).pop()
-                    && best
-                        .as_ref()
-                        .is_none_or(|(e, top, _)| d < *e || d == *e && df > *top)
-                {
-                    best = Some((d, df, term));
+                // A word of one part, one token over the default fields: its `combined` lists each field's term.
+                let parts = piece.parts(&order, self.params);
+                let [RefQuery::Combined(clauses)] = parts.as_slice() else {
+                    continue;
+                };
+                if clauses.iter().any(|c| self.corpus.df(c.field, &c.term) > 0) {
+                    continue;
                 }
-            }
-            if let Some((_, _, term)) = best {
-                out.push((i, word.clone(), term));
+                // The first by the order a `fuzzy` keeps its terms in: the fewest edits, then the highest `df`.
+                let mut best: Option<(usize, u64, String)> = None;
+                for Clause { field, term, .. } in clauses {
+                    let Some(RefQuery::Fuzzy { distance, .. }) = self.fuzzy(*field, term, max)
+                    else {
+                        continue;
+                    };
+                    if let Some((term, df, d)) =
+                        self.corpus.fuzzy_terms(*field, term, distance, 1).pop()
+                        && best
+                            .as_ref()
+                            .is_none_or(|(e, top, _)| d < *e || d == *e && df > *top)
+                    {
+                        best = Some((d, df, term));
+                    }
+                }
+                if let Some((_, _, term)) = best {
+                    out.push((i, o, word.clone(), term));
+                }
             }
         }
         out
     }
 
+    /// L2's weight of an OR group's part (SPEC §7.6, ROADMAP 10.1.70): as [`Self::weigh`] reads a `bool`, but its IDF
+    /// the largest of its operands' that some document holds, when one does (a typo would otherwise lend the group the
+    /// largest IDF).
+    fn weigh_group(&self, q: &RefQuery) -> (bool, f64) {
+        let RefQuery::Bool { should, .. } = q else {
+            return self.weigh(q);
+        };
+        let held = should
+            .iter()
+            .map(|s| self.weigh(s))
+            .filter(|w| !w.0)
+            .map(|w| w.1)
+            .reduce(f64::max);
+        match held {
+            Some(idf) => (false, idf),
+            None => self.weigh(q),
+        }
+    }
+
     /// L2's `effective` for user text at count `k` (SPEC §7.6, ROADMAP 8.2.2.2): its `k` most important required
-    /// clauses and every excluded one, in text order. A clause's term is its parts (several required together), and a
-    /// term no document holds is the least important ([`Self::weigh`]), then a stopword ([`stopword`], ROADMAP 8.1.25),
-    /// then a lower IDF, then a later position.
+    /// clauses and every excluded one, in text order. A clause's term is its parts (several required together; an OR
+    /// group one term, ROADMAP 10.1.70, weighed by [`Self::weigh_group`] and kept with its whole text), and a term no
+    /// document holds is the least important ([`Self::weigh`]), then a stopword ([`TextClause::stopword`], ROADMAP
+    /// 8.1.25), then a lower IDF, then a later position.
     fn drop_terms_effective(&self, text: &Text, k: usize) -> String {
         let parts = text.parts(self.params, &ids(self.schema));
         let mut required: Vec<(bool, bool, f64, usize)> = text
             .clauses
             .iter()
             .enumerate()
-            .filter(|(_, c)| !c.1)
-            .map(|(i, _)| {
+            .filter(|(_, c)| !c.excluded)
+            .map(|(i, c)| {
                 // A clause of several parts is not reached here (see [`quoted`]): `drop_terms_steps` reads the root's
                 // `must` entries as the terms, which are the clauses only while each has one part.
                 let (none, idf) = match parts[i].as_slice() {
+                    [one] if c.kind() == ClauseKind::Or => self.weigh_group(one),
                     [one] => self.weigh(one),
-                    many => self.weigh(&RefQuery::Bool {
-                        must: many.to_vec(),
-                        should: Vec::new(),
-                        must_not: Vec::new(),
-                        filter: Vec::new(),
-                        minimum_should_match: 0,
-                    }),
+                    many => self.weigh(&all_of(many.to_vec())),
                 };
-                (none, stopword(&text.clauses[i].0), idf, i)
+                (none, c.stopword(), idf, i)
             })
             .collect();
         // Most important first.
@@ -4789,7 +5585,7 @@ impl Reference<'_> {
         text.sources()
             .into_iter()
             .enumerate()
-            .filter(|(i, _)| text.clauses[*i].1 || kept.contains(i))
+            .filter(|(i, _)| text.clauses[*i].excluded || kept.contains(i))
             .map(|(_, s)| s)
             .collect::<Vec<_>>()
             .join(" ")
@@ -4801,9 +5597,9 @@ impl Reference<'_> {
         let stopwords = text
             .clauses
             .iter()
-            .filter(|c| !c.1 && stopword(&c.0))
+            .filter(|c| !c.excluded && c.stopword())
             .count();
-        let required = text.clauses.iter().filter(|c| !c.1).count();
+        let required = text.clauses.iter().filter(|c| !c.excluded).count();
         if steps[hit_step].level == RelaxLevel::DropTerms && stopwords > 0 && required > stopwords {
             cover("drop_terms hit step over a stopword".to_owned());
         }
@@ -4817,9 +5613,12 @@ impl Reference<'_> {
     fn cover_split(&self, text: &Text, steps: &[RefStep], hit_step: usize) {
         let parts = text.parts(self.params, &ids(self.schema));
         let required: Vec<usize> = (0..text.clauses.len())
-            .filter(|&i| !text.clauses[i].1)
+            .filter(|&i| !text.clauses[i].excluded)
             .collect();
-        let split = |i: usize| matches!(parts[i].as_slice(), [RefQuery::Bool { .. }]);
+        let split = |i: usize| {
+            text.clauses[i].kind() == ClauseKind::Word
+                && matches!(parts[i].as_slice(), [RefQuery::Bool { .. }])
+        };
         let hit = &steps[hit_step];
         if hit.level == RelaxLevel::DropTerms && required.iter().any(|&i| split(i)) {
             cover("drop_terms hit step over a word the fields split apart".to_owned());
@@ -5064,7 +5863,7 @@ impl Reference<'_> {
         let mut out = Vec::new();
         let mut i = 0;
         while i < text.clauses.len() {
-            if text.clauses[i].1 {
+            if text.clauses[i].excluded {
                 i += 1;
                 continue;
             }
@@ -5113,18 +5912,18 @@ impl Reference<'_> {
         }
     }
 
-    /// L3's and L4's step for `root` (SPEC §7.6): the terms of a root `bool`'s `must` clauses rewritten by `leaf`, the
-    /// last clause's last term the last term, or of a word alone (under `boost`s); `None` when no term is rewritten
-    /// or a programmatic root `bool` has `should` clauses or a `minimum_should_match`. User `text` of one part is that
-    /// part, whatever it is (a word the fields split apart is a `bool` of `should` clauses, one per field).
+    /// L3's and L4's step for `root` (SPEC §7.6): of user `text`, its clauses' ([`Self::rewrite_text`]); of a
+    /// programmatic query, the terms of a root `bool`'s `must` clauses rewritten by `leaf`, the last clause's last term
+    /// the last term, or of a word alone (under `boost`s); `None` when no term is rewritten or a programmatic root
+    /// `bool` has `should` clauses or a `minimum_should_match`.
     fn rewrite_root(
         &self,
         root: &RefQuery,
         text: Option<&Text>,
         leaf: &Leaf<'_>,
     ) -> Option<RefQuery> {
-        if text.is_some_and(|t| t.single(self.params, &ids(self.schema))) {
-            return self.rewrite(root, true, leaf);
+        if let Some(text) = text {
+            return self.rewrite_text(root, text, leaf);
         }
         match root {
             RefQuery::Bool {
@@ -5150,6 +5949,92 @@ impl Reference<'_> {
             }
             other => self.rewrite(other, true, leaf),
         }
+    }
+
+    /// L3's and L4's step for user `text` compiled to `root` (SPEC §7.6, ROADMAP 10.1.70), read by its clauses, not by
+    /// the query's shape: each required word clause's parts rewritten by `leaf` ([`Self::rewrite`]); each OR group's
+    /// word operands in place, its phrase and `field:` operands exact, so it stays a group; phrases, `field:` clauses,
+    /// excluded clauses and the filter as they are. The last term is the last part of the last required clause when
+    /// that clause is a word, or of its last operand when it is a group whose last operand is a word (a group's
+    /// `should` clauses are other words, not readings of one). One required part and nothing beside it is the step
+    /// itself. `None` when no term is rewritten.
+    fn rewrite_text(&self, root: &RefQuery, text: &Text, leaf: &Leaf<'_>) -> Option<RefQuery> {
+        let fields = ids(self.schema);
+        let order = default_fields(&fields);
+        let last = text.clauses.iter().rposition(|c| !c.excluded);
+        let mut must = Vec::new();
+        let mut changed = false;
+        for (i, c) in text.clauses.iter().enumerate() {
+            if c.excluded {
+                continue;
+            }
+            let parts = c.parts(&order, self.params);
+            let n = parts.len();
+            for (j, part) in parts.into_iter().enumerate() {
+                let is_last = Some(i) == last && j + 1 == n;
+                let rewritten = match c.kind() {
+                    ClauseKind::Word => self.rewrite(&part, is_last, leaf),
+                    ClauseKind::Or => {
+                        let RefQuery::Bool {
+                            must: none,
+                            should,
+                            must_not,
+                            filter,
+                            minimum_should_match,
+                        } = &part
+                        else {
+                            panic!("an OR group's part is a `bool`: {part:?}");
+                        };
+                        let kept = c.kept();
+                        let k = kept.len();
+                        let mut any = false;
+                        let should = should
+                            .iter()
+                            .zip(kept)
+                            .enumerate()
+                            .map(|(o, (s, (_, piece)))| {
+                                let out = matches!(piece, Piece::Word(_))
+                                    .then(|| self.rewrite(s, is_last && o + 1 == k, leaf))
+                                    .flatten();
+                                any |= out.is_some();
+                                out.unwrap_or_else(|| s.clone())
+                            })
+                            .collect();
+                        any.then(|| RefQuery::Bool {
+                            must: none.clone(),
+                            should,
+                            must_not: must_not.clone(),
+                            filter: filter.clone(),
+                            minimum_should_match: *minimum_should_match,
+                        })
+                    }
+                    _ => None,
+                };
+                changed |= rewritten.is_some();
+                must.push(rewritten.unwrap_or(part));
+            }
+        }
+        if !changed {
+            return None;
+        }
+        if text.single(self.params, &fields) {
+            return must.pop();
+        }
+        let RefQuery::Bool {
+            must_not, filter, ..
+        } = root
+        else {
+            panic!(
+                "user text of several parts, or with a filter or an exclusion, is a `bool`: {root:?}"
+            );
+        };
+        Some(RefQuery::Bool {
+            must,
+            should: Vec::new(),
+            must_not: must_not.clone(),
+            filter: filter.clone(),
+            minimum_should_match: 0,
+        })
     }
 
     /// `must` rewritten, its last clause holding the last term when `last`; whether any changed.

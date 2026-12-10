@@ -361,3 +361,37 @@ fn a_filter_below_the_root_in_a_dropped_clause_builds_no_step() {
         })
     );
 }
+
+/// SPEC §7.6 L5 (ROADMAP 10.1.70): a query that is one OR group is the group's `bool`, which has no `must_not` or
+/// `filter`: L5 drops it and its query is `match_all`, under the request's filter when one joined it, beside the
+/// excluded clauses when there are some.
+#[test]
+fn a_query_of_one_group_falls_back_to_every_document_its_filters_keep() {
+    let schema = schema();
+    let compiled = compile(&schema, "red OR blue");
+    let step = one(compiled.query(), Some(&compiled));
+    assert_eq!(step.query, Query::MatchAll);
+    assert_eq!(step.effective.as_deref(), Some(""));
+    let filtered = compile(&schema, "red OR blue").with_filter([brand_is(&schema, "acme")]);
+    assert_eq!(
+        one(filtered.query(), Some(&filtered)).query,
+        Query::Bool(BoolQuery {
+            must: vec![Query::MatchAll],
+            filter: vec![brand_is(&schema, "acme")],
+            ..BoolQuery::default()
+        })
+    );
+    let excluding = compile(&schema, "red OR blue -green");
+    let root = excluding.root().unwrap().clone();
+    let step = one(excluding.query(), Some(&excluding));
+    assert_eq!(
+        step.query,
+        Query::Bool(BoolQuery {
+            must: vec![Query::MatchAll],
+            must_not: root.must_not.clone(),
+            ..BoolQuery::default()
+        })
+    );
+    assert_eq!(root.must_not.len(), 1);
+    assert_eq!(step.effective.as_deref(), Some("-green"));
+}

@@ -4,7 +4,9 @@
 //!
 //! Each default field scans its own analysis of the query, as SPEC §6.3.2 analyzes the groups per field: the tokens of
 //! the required plain words, their positions continuing from one clause to the next as one analysis of the words
-//! would number them (a removed stopword keeps its position). An excluded clause, a phrase and a `field:` clause end the run: a match never spans one.
+//! would number them (a removed stopword keeps its position). An excluded clause, a phrase, a `field:` clause and an OR
+//! group (also one with one operand left; ROADMAP 10.1.70) end the run: a match never spans one, and a group's operands
+//! are in none.
 //! A match starts and ends only where a clause does, so it replaces clauses, not part of a word. Fields that match
 //! the same clauses share their alternatives; a match overlapping another field's earlier one is dropped.
 
