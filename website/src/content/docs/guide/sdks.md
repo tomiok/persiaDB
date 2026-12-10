@@ -107,14 +107,18 @@ iterator that borrows the index across the language boundary.
 Documents cross the boundary as UTF-8 JSON in the shapes SPEC §6.2 and §7.1 sketch. Go structs and
 TypeScript objects are encoded by the language package. The core stores CBOR (SPEC §6.4).
 
-A fault on a mapped page kills the process (ADR-0010). Mapped reads are opt-in and off by default
-(ADR-0017). A Rust panic is caught at the boundary and becomes an error; the handle is then poisoned.
+A fault on a mapped page kills the process (ADR-0010). A read-only open maps the container and its blob
+pack by default when they are on a local disk, except on Windows; a read-write open maps neither (SPEC §4.7,
+ADR-0017 as amended). A caller who cannot accept that opens read-only with mapped reads off
+(`OpenOptions::mapped_reads(false)` in Rust). A Rust panic is caught at the boundary and becomes an error;
+the handle is then poisoned.
 
 ## What has to exist first
 
 The bindings wrap the Rust API (ROADMAP 10.1): `Db::open`, collections, put, delete, get,
-commit, search, and a stable error type (`ErrorCode`, whose numbers are the C ABI's codes). %%M10_BLOCKED%% Blobs in the SDK wait on the same work, plus the upload-staging
-decision (SPEC §18.8). Opening `s3://` waits on cloud backends (M12). The WASM package waits on a
+commit, search, and a stable error type (`ErrorCode`, whose numbers are the C ABI's codes). %%M10_BLOCKED%% Blobs in the SDK wait on the same work. Upload staging is
+settled (ADR-0034, SPEC §9.2–§9.6), and the facade already has `Db::put_blob`, `Db::get_blob`, and
+`Collection::put_with_blob`. Opening `s3://` waits on cloud backends (M12). The WASM package waits on a
 storage backend nobody has designed.
 
 Live status is [PROGRESS.md](https://github.com/tomiok/persiaDB/blob/main/PROGRESS.md).

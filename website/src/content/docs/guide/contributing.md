@@ -29,8 +29,13 @@ Before a pull request: format, clippy with warnings denied, tests, `cargo xtask 
 
 On-disk format changes need all four of: a SPEC update, a version or flag bump, an ADR under
 [`docs/adr/`](https://github.com/tomiok/persiaDB/blob/main/docs/adr/), and a golden test. Bytes from disk, the network, or a user are never
-`unwrap`ped; corruption is `Err`. `unsafe` is confined to the memory-map module in `persia-format`,
-and any other use needs an ADR.
+`unwrap`ped; corruption is `Err`. `unsafe` is allowed only in files an ADR names. In library code
+these are the memory-map module in `persia-format` (ADR-0010), the mapped container reads in
+`persia-storage` and the read-only mapped opens in `persia-engine` and `persia-blob` (ADR-0017), and
+the OS-call wrappers in `persia-storage` (ADR-0021); a few tests and benches that map their own files
+or count allocations are listed too. Every `unsafe` block carries a `// SAFETY:` comment (clippy denies
+`undocumented_unsafe_blocks`). Any new use needs an ADR first: a test in `xtask`, run by
+`cargo test --workspace`, fails on any file that relaxes the lint and is not on that ADR-backed list.
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/):
 `feat(engine): ...`, `fix(format): ...`, `docs: ...`.

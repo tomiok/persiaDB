@@ -19,19 +19,20 @@ Status lives on the leaves only (`[ ]` todo, `[~]` in progress, `[x]` done). [`P
 derives the rest, and it is the live status. The table below is that file, read when the site is built:
 %%PROGRESS_SUMMARY%%.
 
-A milestone is **done** when every leaf is done, **in progress** when some leaves are done,
-**ready** when its dependencies are done and none of its own leaves have started, and **blocked**
-while a dependency is unfinished. The paragraphs under each heading say what the milestone is for.
+A milestone is **done** when every leaf is done, and **in progress** when some of its leaves are
+done or marked `[~]`, even while a dependency is unfinished (M15's benchmarks started early). A
+milestone none of whose leaves have started is **ready** when its dependencies are done and
+**blocked** while one is unfinished. The paragraphs under each heading say what the milestone is for.
 The Snapshot column is the status.
 
 %%MILESTONE_TABLE%%
 
 The generated ready-next list is in [`PROGRESS.md`](https://github.com/tomiok/persiaDB/blob/main/PROGRESS.md).
-That percentage is M0–M15 only. Milestones after v1.0 are at the end of this page.
+That percentage is M0–M15 only. Milestones after M15 (including M40 and M42, which target v1.0) are at the end of this page.
 
 ## M0 — Project bootstrap
 
-Done. The Cargo workspace and its crates, the pinned toolchain, CI (fmt, clippy, tests, `cargo
+%%STATE_M0%% The Cargo workspace and its crates, the pinned toolchain, CI (fmt, clippy, tests, `cargo
 deny`, Miri on `persia-format` and the pure parsers of `persia-engine`), the `justfile`, repo
 tooling in Rust (`cargo xtask`, ADR-0003), issue templates, and the documentation scaffolding:
 this repository's rules, the ADR process, ADR-0001 and
@@ -39,7 +40,7 @@ ADR-0002, and [`docs/architecture.md`](https://github.com/tomiok/persiaDB/blob/m
 
 ## M1 — Format primitives
 
-Done. Depends on M0. Pure functions in `persia-format`, no I/O, which is why the
+%%STATE_M1%% Depends on M0. Pure functions in `persia-format`, no I/O, which is why the
 bar for corruption handling is high: hostile bytes return an error.
 
 It covers little-endian cursors, varints, zigzag, checked offsets, integer codecs, CRC32C, xxh3,
@@ -50,23 +51,22 @@ golden container fixtures, and `BlobId` / `BlobRef`. The leaf list is
 
 ## M2 — Storage abstraction and local backends
 
-Done. Depends on M1. The `Storage` trait and its error types, an in-memory backend, a deterministic
+%%STATE_M2%% Depends on M1. The `Storage` trait and its error types, an in-memory backend, a deterministic
 failure injector for crash tests, a local object-per-file backend, and the single-file container
 adapter: create, append, the three-step commit, recovery, and compaction, each with crash tests.
 Also the first docker-compose file for later cloud emulators.
 
 ## M3 — Schema, documents, collections
 
-Done. Depends on M1. Field types and collection schema (including a stable schema hash and evolution
+%%STATE_M3%% Depends on M1. Field types and collection schema (including a stable schema hash and evolution
 rules), document validation, JSON and CBOR, and the manifest model. Segment writing (M5) needs this and M4.
 
 ## M4 — Text analysis
 
-Done. Depends on M0. `persia-analysis` implements Unicode and whitespace
+%%STATE_M4%% Depends on M0. `persia-analysis` implements Unicode and whitespace
 tokenizers, NFKC, lowercasing, accent folding, English, Spanish, Portuguese, French, German, and Italian stopword lists and
 stemmers, synonyms, edge n-grams, and the named analyzer pipelines (`standard`, `keyword`,
 `whitespace`, `en`, `es`, `pt`, `fr`, `de`, `it`). Segment writing (M5) needs this milestone.
-Its state is the table above.
 
 ## M5 — Segment writer and reader
 
@@ -94,8 +94,8 @@ pagination, facets, parallel segment search, and explain. Benchmarks of this mil
 the v1 performance work early (M15).
 
 In the tree today: the query AST and compiler, the filter DSL, query limits, collection statistics,
-the BM25F scorer (ROADMAP 7.1–7.3), and matching with score top-k over one view, including block-max
-WAND (ROADMAP 7.4.1–7.4.4). %%MATCHING_CELL%%
+the BM25F scorer (ROADMAP 7.1–7.3), matching with score top-k and block-max WAND (ROADMAP 7.4), and
+parallel search over every segment and the memtable with a shared threshold (ROADMAP 7.6). %%MATCHING_CELL%%
 [Faceted search](/guide/faceted-search/) is that request.
 [Typo-tolerant search](/guide/typo-tolerant-search/) is the split between a ranked search and a typo.
 %%RELAXATION_NOW%%
@@ -161,17 +161,20 @@ M0–M15 are the MVP. The live percentage in [PROGRESS.md](https://github.com/to
 
 | Target | Milestones | Depends on |
 |---|---|---|
-| v1.1 | **M16** Embedded SDKs, **M17** Highlighting and snippets, **M18** Autocomplete, **M19** Import, **M31** Persia Studio | M15, plus the feature's own deps |
-| v1.2 | **M20** Encryption at rest, **M21** Python SDK | M20 on storage (M2, M12) and v1.0 (M15); M21 on the network clients (M14) and the C ABI (M16) |
+| v1.0 (outside M0–M15) | **M40** Embedded observability, **M42** Community and governance | M40 on the embedded API (M10); M42 on M0 |
+| v1.1 | **M16** Embedded SDKs, **M17** Highlighting and snippets, **M18** Autocomplete, **M19** Import, **M31** Persia Studio, **M32** Ranking rules, **M33** Search features, **M35** Formal verification, **M36** Search aggregations and derived fields, **M38** Static browser search, **M39** Partial updates, conditional writes and expiry, **M41** RAG and framework integrations | M15, plus the feature's own deps; M31 and M38 need only M16, M35 only M1, M36 only M5 and M7, M41 only M14 |
+| v1.2 | **M20** Encryption at rest, **M21** Python SDK, **M34** Backup, export, and query analytics, **M37** Bring-your-own vectors and hybrid search | M20 on storage (M2, M12) and v1.0 (M15); M21 on the network clients (M14) and the C ABI (M16); M34 on M8, M10, and M15; M37 on M7 and M15 |
 | v2.0 | **M22** Multi-tenant, **M23** Persia Cloud, **M24** CDC connectors, **M25** Web dashboard | M22 before M23; M23 also needs Kubernetes (M13) and encryption (M20) |
 | v2.1 | **M26** UI components | Server HTTP, highlighting, autocomplete |
 | v2.2 | **M27** AI search | Format 1.0, blobs, snippets |
-| v2.3 | **M28** On-device | The C ABI, and a storage backend without mmap |
+| v2.3 | **M28** On-device | The storage trait (M2) and the C ABI (M16); M28 itself builds the backend without mmap (28.1) |
 | v3.0 | **M29** Geo, **M30** Enterprise | M29 needs query (M7) and the format freeze (M15); M30 needs Kubernetes (M13), encryption (M20), tenancy (M22), and the dashboard (M25) |
 
 Multi-tenant is numbered before Persia Cloud because the hosted service is one file per tenant. v2.1, v2.2, and v2.3 are separate targets so a UI kit does not wait on embeddings, and embeddings do not wait on phones. Geo has no dependency on those three; it stays on v3.0 with the enterprise format work. The leaf list is [ROADMAP.md](https://github.com/tomiok/persiaDB/blob/main/ROADMAP.md).
 
 The embedded SDKs core moved to v1.0 via 14.6 (inside M14): `persia-ffi` and `persia.h`, the embedded Go SDK, `@persiadb/node`, the embedded Python package, and their prebuilt libraries. The rows above are unchanged. Still later: 16.4.1 and 16.6 on v1.1, and the Python HTTP client (21.2) on v1.2.
+
+M32 to M42 are described in [ROADMAP.md](https://github.com/tomiok/persiaDB/blob/main/ROADMAP.md), and this page does not repeat them. In short: M32 is ranking rules; its BM25+/BM25L leaf (32.3.1) is v1.2. M33 is CJK segmentation and pluggable tokenizers, reindex with an alias swap, delete-by-query, numeric and range facets, and distinct/group-by. M34 is backup, export, and analytics of zero-result queries. M37 is vector search over embeddings the caller supplies, and hybrid retrieval; it ships no model (the bundled model stays in M27). M38 is search in the browser over a prebuilt index. M39 is document patches and conditional writes; document expiry is v1.2. M40 is spans and a metrics hook; a slow-query log is v1.1. M41 is retrievers for RAG frameworks and a read-only lexical MCP server. M42 is community and governance; continuous fuzzing is v1.1. The v1.0 leaves of M40 and M42 are meant for the v1.0 release but sit outside M0–M15, so they do not move the MVP percentage.
 
 ## M16 — Embedded SDKs (v1.1)
 
@@ -235,4 +238,4 @@ Blocked on Kubernetes (M13), encryption (M20), multi-tenant mode (M22), and the 
 
 ## M31 — Persia Studio (v1.1)
 
-Blocked on the read-only WASM build (16.6), which stays in M16. It does not wait on the in-process TypeScript SDK (14.6). A read-only client that runs in the browser and does not talk to a server. The core is that WASM build. The user picks the `database.persia/` directory with the File System Access API, which Chromium-based browsers provide. Firefox and Safari do not, and this version does not add a server for them. The page browses segments and the manifest, shows documents and tombstones, runs queries with the BM25 score breakdown, and shows WAL state. Write mode and a local `persia studio` server are out of scope. It is the seed of the v2.0 dashboard (M25).
+Blocked on M16, the embedded SDKs, which include the read-only WASM build (16.6) the page loads. A read-only client that runs in the browser and does not talk to a server. The core is that WASM build. The user picks the database's `<name>.persia` file, and its `<name>.persia.blobs` pack if it has one (or the directory that holds them), with the File System Access API, which Chromium-based browsers provide. Firefox and Safari do not, and this version does not add a server for them. The page browses segments and the manifest, shows documents and tombstones, runs queries with the BM25 score breakdown, and shows WAL state. Write mode and a local `persia studio` server are out of scope. It is the seed of the v2.0 dashboard (M25).

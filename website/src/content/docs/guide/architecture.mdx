@@ -32,10 +32,15 @@ Three rules shape the rest of the design:
    read a snapshot instead of locking a mutable index. The local WAL, commit, writer lock, and
    `persia verify` are [Durability and crash recovery](/guide/durability/).
 2. **The same logical objects everywhere.** A segment, manifest, WAL chunk, or blob is a named
-   object. Locally they are frames in one file; remotely they are one object each. The segment
-   bytes do not change between the two.
-3. **The engine is synchronous.** It talks to I/O only through the `Storage` trait. Async belongs
-   in the cloud backends and in the server.
+   object. Locally, segments, manifests and WAL chunks are frames in the container file
+   (`<name>.persia`), and blobs are frames in a blob pack beside it (`<name>.persia.blobs`, created
+   by the first blob stored). Remotely each is its own object; a chunked blob is a manifest object
+   plus one object per chunk. The segment bytes do not change between the two.
+3. **The engine is synchronous.** It talks to I/O only through the `Storage` trait, and no crate
+   of the embedded stack depends on an async runtime (ADR-0064). The `persia` crate's optional
+   `async` feature adds `AsyncDb`, whose futures run on the database's own pool of threads and
+   need no runtime. A runtime belongs in the server. Where the cloud backends' async I/O lives is
+   decided in M12.
 
 | Crate | Role | Status |
 |---|---|---|
