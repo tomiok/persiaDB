@@ -1663,7 +1663,7 @@ compilation's, which see only those. Defaults, configurable per engine:
 | `max_clauses` | 1024 | query and filter nodes, at every level |
 | `max_expansions` | 1024 | the `max_expansions` of every `prefix` and `fuzzy`, summed |
 | `max_depth` | 32 | nesting: a leaf is 1, a node one more than its deepest child |
-| `max_text_len` | 8 KiB | bytes of `q` compiled (a cut reads one character past them, and past the whitespace there for an `OR`, §7.1.1) |
+| `max_text_len` | 8 KiB | bytes of `q` compiled (a cut reads one character past them and, to find an `OR` after them, the whitespace there, the 2 bytes of `OR` and the character after them, §7.1.1) |
 
 #### 7.1.4 Request JSON
 The request is one JSON object of the keys of §7.1's example (ROADMAP 10.1.10, ADR-0062), each optional. Requests
@@ -2148,7 +2148,7 @@ the keys of each object in it; a value that is absent is left out, never `null`:
 {"hits": [{"document": {"id": "a", "title": "red shoes", "price": 80.5},   // §6.4.1's output form, projected (§7.5.1)
            "score": 1.25,
            "sort": [1.25, 80.5],                 // one per sort key (§7.4); null for a document without a value
-           "cursor": "AgAD...",                  // the cursor token of the page after this hit (§7.4)
+           "cursor": "AwAD...",                  // the cursor token of the page after this hit (§7.4)
            "explanation": {"relaxed": {...}},    // only with "explain": true (§7.7)
            "level": "exact", "step": 0, "rank_score": 1.25}],   // a relaxed search's hits only (§7.6)
  "facets": [{"field": "brand", "values": [{"value": "nike", "count": 3}]}],   // request order (§7.5)
@@ -2192,7 +2192,7 @@ stopping at the first level that satisfies `min_results` (or continuing to fill 
 
 | Level | Name | Behavior |
 |---|---|---|
-| L0 | `exact` | All query terms required (AND), analyzed; an OR group by any one of its operands (§7.1.1) |
+| L0 | `exact` | All query terms required (AND), analyzed; an OR group is satisfied by any one of its operands (§7.1.1) |
 | L1 | `synonyms` | Expand terms with collection synonyms (OR within group; cap expansions per matched term, default 50; §6.3.2) |
 | L2 | `drop_terms` | `minimum_should_match` (§7.1) steps over the `n` terms: 100% → 75% → 50% → 1 term, each percentage `p` the count `max(1, ⌊p · n / 100⌋)` (rounded down, as Elasticsearch does; a step whose count repeats the previous one, L0's `n` first, is not built, so 100% never is). Any `count` of the terms match; stopwords and low-IDF terms are the ones a step reports dropped first (below) |
 | L3 | `prefix` | Prefix-expand the last term if len ≥ 2 (and others if len ≥ 3) via FST range scan (cap expansions, default 50) |

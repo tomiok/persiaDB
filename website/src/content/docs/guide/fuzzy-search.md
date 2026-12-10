@@ -35,7 +35,7 @@ head:
             "name": "How does did-you-mean spelling correction work?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "When L4 is the step that found the hits, Relaxation::corrected lists each required one-token word that no document holds, and the indexed term the step searched instead. effective is the original text with those words replaced. A word some document already holds is widened, and is not reported as a correction. If an earlier step found the hits, corrected stays empty even when L4 was built. In the response JSON, corrected is an object from each original word to its correction."
+              "text": "When L4 is the step that found the hits, Relaxation::corrected lists each required one-token word, or such a word on one side of an OR group, that no document holds, and the indexed term the step searched instead. effective is the original text with those words replaced. A word some document already holds is widened, and is not reported as a correction. If an earlier step found the hits, corrected stays empty even when L4 was built. In the response JSON, corrected is an object from each original word to its correction."
             }
           },
           {
@@ -306,7 +306,7 @@ Yes. `Collection::search` and `Collection::search_json` run the relaxation casca
 
 ### How does did-you-mean spelling correction work?
 
-When L4 is the step that found the hits, `Relaxation::corrected` lists each required one-token word that no document holds, and the indexed term the step searched instead. `effective` is the original text with those words replaced. A word some document already holds is widened, and is not reported as a correction. If an earlier step found the hits, `corrected` stays empty even when L4 was built. In the response JSON, `corrected` is an object from each original word to its correction.
+When L4 is the step that found the hits, `Relaxation::corrected` lists each required one-token word, or such a word on one side of an `OR` group, that no document holds, and the indexed term the step searched instead. `effective` is the original text with those words replaced. A word some document already holds is widened, and is not reported as a correction. If an earlier step found the hits, `corrected` stays empty even when L4 was built. In the response JSON, `corrected` is an object from each original word to its correction.
 
 ### What happens when fuzzy search still finds nothing?
 

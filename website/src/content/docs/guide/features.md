@@ -75,7 +75,7 @@ returns the best results so far and sets `truncated`. A query can turn the whole
 
 | Level | Name | What it changes |
 |---|---|---|
-| L0 | `exact` | Every analyzed term is required; an [`OR` group](/guide/typo-tolerant-search/#or) by any one of its operands. |
+| L0 | `exact` | Every analyzed term is required; an [`OR` group](/guide/typo-tolerant-search/#or) is satisfied by any one of its operands. |
 | L1 | `synonyms` | Terms expand through the collection's synonym groups. |
 | L2 | `drop_terms` | Required-term ratio steps from 100% to 75%, 50%, then one term. Least important terms are reported dropped first. |
 | L3 | `prefix` | The last term (and other terms of length at least 3) expands through a prefix scan, capped (default 50). |

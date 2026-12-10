@@ -13,9 +13,10 @@ reports its informational `or` row as `unsupported` on persia (DECISION.md). The
 explicit OR is in v1.0 and additive. User text stays AND by default, `a OR b` turns OR on, and nothing changes for
 text without OR.
 
-The compiler and every relaxation level are built on one invariant: the compiled root is a `bool` of `must` and
-`must_not` with no `should` and `minimum_should_match` 0, and each clause's parts are entries of those lists at fixed
-indexes. Several things read that shape:
+The compiler and every relaxation level are built on one invariant: where the compiled query has a root `bool` around
+the clauses' parts (a single required part is the query itself until a filter join wraps it, SPEC §7.1.1), that root
+is a `bool` of `must` and `must_not` with no `should` and `minimum_should_match` 0, and each clause's parts are
+entries of those lists at fixed indexes. Several things read that shape:
 
 - the filter join (ADR-0048, ADR-0056);
 - `Compiled::parts`, `root`, `extra_must` and `with_query`;
@@ -42,10 +43,11 @@ The design has to fit that invariant, or replace it everywhere.
    its own operand only.
 3. **Degenerate input.** Several `OR`s in a row between two operands are one operator. An `OR` that joins no two
    operands (leading, trailing, alone, or beside an excluded clause) is left out, not read as the word `or`. Reading it
-   as a word would break the `effective` round trip under an analyzer that keeps `or` (`standard`). For example, `a OR -— b`:
-   - `-—` analyzes to nothing, so it is left out;
-   - the effective text is `a OR b`, which compiles to a group;
-   - the query was `a ∧ or ∧ b`.
+   as a word would break the `effective` round trip under an analyzer that keeps `or` (`standard`). For example, in
+   `a OR -— b` the `-—` analyzes to nothing and is left out:
+   - read as a word, the `OR` would make the query `a ∧ or ∧ b`, but its effective text `a OR b` would compile to a
+     group (the rejected reading);
+   - left out, it makes the query `a ∧ b`, with effective text `a b` (the decision).
 
    Quoting (`"OR"`) searches the word. An operand that analyzes to no token is left out of its group, which then requires
    one of its other operands (`a OR the` under `en` requires `a`, as Lucene reads it). A group with one operand left is
@@ -78,8 +80,9 @@ The design has to fit that invariant, or replace it everywhere.
    - L2 keeps or drops a group whole, as one term. A group's IDF is the largest of its operands' that some document
      holds, so a typo operand does not lend it the largest IDF. A query that is one group has one term, so L2 builds no
      step.
-   - L3 and L4 rewrite a group's word operands in place. Its phrase and `field:` operands stay exact. The last term is
-     the last operand's last part, when that operand is a word. In a group the other operands are optional, so
+   - L3 and L4 rewrite a group's word operands in place. Its phrase and `field:` operands stay exact. When the group
+     is the last required clause, the last term is its last operand's last part, if that operand is a word (`red OR
+     blu` completes `blu`; `red OR blu green` completes `green`). In a group the other operands are optional, so
      `prefix:last` ranks completions of the last operand above completions of the others, and `fuzzy:1` holds
      documents within one edit of one rewritten operand per group. L4 corrects a one-part word operand and replaces
      its span inside the group's in `effective` (a correction `OR` is written `"OR"`). A step does not match a

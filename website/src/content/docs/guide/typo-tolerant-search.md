@@ -72,7 +72,7 @@ The product goal is embedded full-text search in Rust that, by default, never re
 
 A user types `runing shoes` and expects shoes, not an empty page. The behavior is:
 
-1. Run the query as written. Every analyzed term is required (default AND), and an [`OR` group](#or) by any one of its operands.
+1. Run the query as written. Every analyzed term is required (default AND), and an [`OR` group](#or) is satisfied by any one of its operands.
 2. If the hit count is below `min_results` (default 1), try the next relaxation level.
 3. Stop at the first level that has enough hits, unless `fill` is set, in which case looser levels may complete the page.
 4. Rank hits from a stricter level above hits from a looser level.
@@ -122,7 +122,7 @@ Each level is specified in SPEC §7.6. The names are the ones the response, the 
 
 | Level | Name | What it changes |
 |---|---|---|
-| L0 | `exact` | Every analyzed term is required; an [`OR` group](#or) by any one of its operands. Always first. |
+| L0 | `exact` | Every analyzed term is required; an [`OR` group](#or) is satisfied by any one of its operands. Always first. |
 | L1 | `synonyms` | A term expands through the collection's synonym groups; within a group the terms are alternatives. Expansions per matched term are capped (default 50). [Synonym search](/guide/synonym-and-prefix-search/). |
 | L2 | `drop_terms` | The share of terms that must match steps from 100% to 75%, to 50%, then to one term. The least important terms are the ones a step reports dropped first. [minimum_should_match](#minimum_should_match). |
 | L3 | `prefix` | The last term, and other terms of length at least 3, expand through a prefix scan of the terms the collection holds. Expansions are capped (default 50). [Prefix search](/guide/synonym-and-prefix-search/#prefix-search). |
