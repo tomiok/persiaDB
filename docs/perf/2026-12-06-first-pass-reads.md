@@ -1863,3 +1863,15 @@ is undercounted at old (89 of 205 misses) and the blocks with no modelled window
 marks, is not modelled. (4) Read-only, (a) is not simulated: the mapping reads 128 KiB around a fault, and the hints
 replace that (the accepted cost of ADR-0073). (5) The kernel's source was read at mainline, not at 7.0.0-44's exact
 tree.
+
+**Closing (decided 2026-12-09).** The perf investigation of the first pass closes here, with no new measurement and
+no candidate implemented. The hint rule of 15.2.49 stays as it is. The cause of the cold `and` median, and of the
+`overconstrained/exact` tail, is the one this section measured: a hint given just before a read makes that read wait
+for it, on blocks the page cache often held already at old (138 of the 292 the `and` row hints); and a hinted read
+never starts the kernel's own readahead, so the windows the dense rows lived on close (114 of old's 204 fast `and`
+reads wait at main, 39 of them on blocks main does not hint). Candidate (a) is recorded as the best next step, ROADMAP
+15.2.58: by the estimate above, the driver's cold `and` p50 about 0.25 ms (0.33 at main, 0.21 at old), its p99
+unchanged (1.59), the `overconstrained/exact` p99 0.25 (old's), for about 1 200 blocks (18.8 MiB) the pass did not ask
+for before; its risk to `term`'s tail from 128 KiB requests queued in front of the blocks a query waits for (§5.3) is
+untested. 15.2.49, 15.2.53 and 15.2.57 stay open. Every figure of §9.12 is the median over iterations, like §9.1's
+tables (not the mean of runs).
