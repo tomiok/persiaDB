@@ -1663,7 +1663,7 @@ compilation's, which see only those. Defaults, configurable per engine:
 | `max_clauses` | 1024 | query and filter nodes, at every level |
 | `max_expansions` | 1024 | the `max_expansions` of every `prefix` and `fuzzy`, summed |
 | `max_depth` | 32 | nesting: a leaf is 1, a node one more than its deepest child |
-| `max_text_len` | 8 KiB | bytes of `q` compiled (a cut looks past them only for an `OR`, §7.1.1) |
+| `max_text_len` | 8 KiB | bytes of `q` compiled (a cut reads one character past them, and past the whitespace there for an `OR`, §7.1.1) |
 
 #### 7.1.4 Request JSON
 The request is one JSON object of the keys of §7.1's example (ROADMAP 10.1.10, ADR-0062), each optional. Requests

@@ -81,8 +81,9 @@ impl SearchRequest {
     /// - `-` before a clause, which excludes the documents it matches;
     /// - `OR` between two clauses, which requires either of them instead. It binds tighter than the default AND:
     ///   `a b OR c` requires `a`, and `b` or `c`; `a OR b OR c` requires any one of the three. Only `OR` in capitals
-    ///   and on its own is the operator: `or` and `"OR"` search the word, and an `OR` with no clause on one side (at
-    ///   the start or end of the text, or beside an excluded clause) is left out. There are no parentheses.
+    ///   and on its own is the operator: `or` and `"OR"` are plain text (the word `or` where the field's analyzer keeps
+    ///   it; a stopword under `en` and the other language analyzers), and an `OR` with no clause on one side (at the
+    ///   start or end of the text, or beside an excluded clause) is left out. There are no parentheses.
     ///
     /// ```
     /// use persia::{RelaxOptions, SearchRequest};
