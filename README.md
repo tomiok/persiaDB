@@ -30,7 +30,7 @@
 </p>
 
 <!-- BEGIN GENERATED progress:summary by `cargo xtask progress`. Do not edit by hand. -->
-**Pre-alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **531 of 712** MVP leaves done (75%), 1 in progress (last snapshot 2026-12-10). Post-MVP work is 0 of 293 and sits outside that percentage.
+**Pre-alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **531 of 724** MVP leaves done (73%), 2 in progress (last snapshot 2026-12-10). Post-MVP work is 0 of 294 and sits outside that percentage.
 <!-- END GENERATED progress:summary -->
 
 On `main` today, the [`persia`](./crates/persia/src/lib.rs) crate opens a single-file database, stores documents and blobs, and runs a ranked search (BM25F, filters, sorts, facets, cursors) that relaxes by default when a query finds too few hits. Writes go through a checksummed WAL with crash recovery, and commits, merges, and compaction run on the database's own thread. Nothing is published yet, and format 1.0 is unstable until the v1.0 release ([SPEC §15](./SPEC.md#15-versioning-and-compatibility)); the internals are in [`SPEC.md`](./SPEC.md).
@@ -143,12 +143,12 @@ cargo run -p persia-cli -- stats path/to/app.persia
 | `persia verify <file> [--quick \| --deep]` | Checks a whole database read-only: every check an open makes, every segment's bytes, one live copy per document id, then every referenced blob in the pack. `--quick` skips the pack's checksum scan; `--deep` also re-hashes every referenced blob. |
 | `persia compact <file> [--json]` | Rewrites the container without its dead frames and prints the space before and after. Opens read-write, so it fails while another writer has the database. Commits no document of its own, but its open recovers as any writer's does (a WAL backlog over the default 64 MiB memtable is flushed). Leaves the blob pack alone. Has the built-in analyzers only, yet compacts a database whose schema names a registered one: that field is not analyzed. It fails (status 1), writing nothing, when the WAL still holds a write of such a collection (left by an application that crashed or was not closed): open the database with its application and close it (`Db::close` commits), then retry. |
 | `persia gc <file> [--grace <dur>] [--json]` | Blob garbage collection (SPEC §9.5): marks every blob a document or WAL record references, deletes the others and their staged chunks, and rewrites the pack when at least half its frame bytes are dead. Opens read-write, so it fails while another writer has the database. Built-in analyzers only, yet it collects a database whose schema names a registered analyzer (ROADMAP 10.4.7), unless the WAL still holds a write of such a collection (status 1, nothing marked, swept or written: open the database with its application and close it, then retry; ROADMAP 10.4.8). Reports what it deleted and kept, the pack's size before and after, and the reader leases: a read-only handle of another process that has not refreshed since the last commit holds the sweep back (nothing deleted, said in the report). `--grace` (`<n>s/m/h/d`, default `24h`, at least `2h`) ages a remote store's objects; the local pack keeps no ages and drops what is unmarked at once. A database without a pack is a no-op (only the pack's writer lock file appears). |
-| `persia import <file> --collection <name> [--input <jsonl>] [--schema <json>] [--json]` | Reads JSON Lines (a file, or the standard input) into a collection, one document per line in the form `dump documents` writes; commits at least at the end. Opens read-write. `--schema` creates the database and the collection when missing. The first bad line (not UTF-8, over 16 MiB, not JSON, not a document of the schema, or a blob reference this database's blob store does not hold) stops the import with status 1 (3 when the put reaches stored damage, the embedded API's `ErrorCode::Corrupt`; a `BlobRef` naming a stored blob with another `size` or `chunk_size` is a bad line, status 1), naming the line: the lines before it are imported and committed, nothing from it on. A dump carries blob references, not blob bytes, so a dump with blobs imports only into its own database (ROADMAP 10.4.6). |
+| `persia import <file> --collection <name> [--input <jsonl>] [--schema <schema.json>] [--json]` | Reads JSON Lines (a file, or the standard input) into a collection, one document per line in the form `dump documents` writes; commits at least at the end. Opens read-write. `--schema` names a file holding the collection's schema JSON; it creates the database and the collection when missing. The first bad line (not UTF-8, over 16 MiB, not JSON, not a document of the schema, or a blob reference this database's blob store does not hold) stops the import with status 1 (3 when the put reaches stored damage, the embedded API's `ErrorCode::Corrupt`; a `BlobRef` naming a stored blob with another `size` or `chunk_size` is a bad line, status 1), naming the line: the lines before it are imported and committed, nothing from it on. A dump carries blob references, not blob bytes, so a dump with blobs imports only into its own database (ROADMAP 10.4.6). |
 | `persia search <file> --collection <name> (--query <text> \| --request <json>) [--json]` | One search, by user text with every default (relaxed, 20 hits) or by request JSON. Read-only, without the writer lock. Prints each hit's rank, score and document; `--json` writes the response JSON of SPEC §7.5.2. |
 | `persia dump documents <file> --collection <name>` | The collection's live documents as JSON Lines (the `get` form of a document), in storage order. |
 | `persia inspect container <file> [--id <id>]` | The active superblock and every frame recovery reads; with `--id`, the WAL records that put or delete that document id. |
-| `persia inspect segment <file> --schema <json> [--verify]` | Footer, sections, per-field statistics. `--verify` checks every CRC and fails on a corrupt segment. |
-| `persia dump segment <file> --schema <json> --field <name> [--term <term>]` | Terms of a `text` or `keyword` field, or one term's postings. The term is the indexed form. |
+| `persia inspect segment <file> --schema <schema.json> [--verify]` | Footer, sections, per-field statistics. `--verify` checks every CRC and fails on a corrupt segment. |
+| `persia dump segment <file> --schema <schema.json> --field <name> [--term <term>]` | Terms of a `text` or `keyword` field, or one term's postings. The term is the indexed form. |
 | `persia container files <file>` | Temporary and quarantine files next to a container. |
 | `persia container sweep <file> [--quarantine]` | Removes stale temporary files. `--quarantine` also removes quarantine copies that existed before the command. |
 | `persia store files <dir>` | Temporary files under a local object store. |
@@ -313,11 +313,11 @@ MVP (M0–M15) is the v1.0 release. The live graph, the burn-up, and the ready-n
 | **M7** Query engine & ranking | ✅ done | 51/51 |
 | **M8** Zero-results avoidance | 🔨 in progress | 55/59 |
 | **M9** Blob store | ✅ done | 44/44 |
-| **M10** Embedded API | 🔨 in progress | 60/74 |
+| **M10** Embedded API | 🔨 in progress | 60/85 |
 | **M11** Server | ⏳ blocked | 0/25 |
 | **M12** Cloud storage backends | ⏳ blocked | 0/29 |
 | **M13** Distribution & Kubernetes | ⏳ blocked | 0/33 |
-| **M14** SDKs | ⏳ blocked | 0/30 |
+| **M14** SDKs | ⏳ blocked | 0/31 |
 | **M15** Benchmarks, hardening, v1.0 | 🔨 in progress | 39/83 |
 <!-- END GENERATED progress:milestones -->
 
