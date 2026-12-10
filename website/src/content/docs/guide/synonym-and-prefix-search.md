@@ -35,7 +35,7 @@ head:
             "name": "Does Persia DB do prefix search today?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "As a relaxation step, yes. L3 builds one prefix step (and, unless L2 already took those documents, a step that expands the last term alone first). The last analyzed term, and other analyzed terms of at least 3 characters, become prefixes of at most 50 indexed terms, kept by collection document frequency. Phrases, field clauses, excluded clauses, filters, and edge_ngram fields stay exact. A suggest completion API is not written."
+              "text": "As a relaxation step, yes. L3 builds one prefix step. When it also expands a term other than the last one, and L2 did not already take those documents, it first builds a step that expands the last term alone. The last analyzed term of at least 2 characters, and other analyzed terms of at least 3 characters, become prefixes of at most 50 indexed terms, kept by collection document frequency. Phrases, field clauses, excluded clauses, filters, and edge_ngram fields stay exact. A suggest completion API is not written."
             }
           },
           {
@@ -128,7 +128,7 @@ The step is L0's query with each run required as either the run or one of its al
 
 ### What stays exact
 
-Excluded clauses are not expanded. More alternatives there would exclude more documents, which is the opposite of relaxing. Phrases and `field:` clauses stay as the user wrote them. Filters stay strict. Only `relax.filters: "last_resort"` drops the `soft_filter`, in one last step after every other level (ROADMAP 8.2.6); the hard `filter` is never dropped.
+Excluded clauses are not expanded. More alternatives there would exclude more documents, which is the opposite of relaxing. Phrases and `field:` clauses stay as the user wrote them. Filters stay strict. Only `filters: "last_resort"` (the request's `relax.filters`, else the collection's `relaxation.filters`) drops the `soft_filter`, in one last step after every other level (ROADMAP 8.2.6); the hard `filter` is never dropped.
 
 The request's filters stay beside the query on every step (SPEC §7.1.1, ROADMAP 8.1.17), and L1 keeps the excluded clauses too. [Filtered full-text search](/guide/filtered-search/) is the DSL and how a filter joins the query. [Faceted search](/guide/faceted-search/) is facets and sort. Filters do not add to the BM25F score.
 
@@ -144,17 +144,17 @@ The compiler also refuses to compile more alternatives than the limits could hol
 
 L3 is one step, listed as `prefix` (ROADMAP 8.2.3, [ADR-0040](https://github.com/tomiok/persiaDB/blob/main/docs/adr/0040-l3-prefix-one-step-over-analyzed-terms.md)), after a tier step `prefix:last` in the cases [Typo tiers](/guide/fuzzy-search/#typo-tiers) describes. It is built from L0's query. It does not continue from the terms L2 dropped. Every required word stays required. `effective` is again L0's text.
 
-This is search relaxation, not a completion list. A `suggest` API that returns terms starting with a prefix is specified separately (ROADMAP 18) and is not written.
+This is search relaxation, not a completion list. A `suggest` API that returns terms starting with a prefix is planned separately (ROADMAP 18, target v1.1); it is not yet specified in SPEC and is not written.
 
 ### Which terms become prefixes
 
-A term here is one field's analyzed form of a word. The length is that analyzed term, in Unicode scalar values. Under the `en` analyzer, `running` is `run`, which is 3 characters, so it can be expanded even when it is not the last word. A shorter analyzed term is expanded only when it is the last term. The last term is expanded at any length: it is the word a user may still be typing. It is the last token of the last required word, per field when the fields split that word (`e-mail` yields `e` and `mail`). When the last required clause is an `OR` group whose last operand is a word, the last term is that operand's: `red OR blu` completes `blu`.
+A term here is one field's analyzed form of a word. The length is that analyzed term, in Unicode scalar values. Under the `en` analyzer, `running` is `run`, which is 3 characters, so it can be expanded even when it is not the last word. A shorter analyzed term is expanded only when it is the last term. The last term is expanded from 2 characters: it is the word a user may still be typing. A one-character last term stays exact and builds no `prefix:last` step, since its prefix would start a large share of the field's terms (SPEC §7.6, ROADMAP 8.1.20, [ADR-0057](https://github.com/tomiok/persiaDB/blob/main/docs/adr/0057-l3-last-term-minimum-length.md)). The last term is the last token of the last required clause when that clause is a word, per field when the fields split that word (`e-mail` yields `e` and `mail`). After a trailing phrase or `field:` clause there is no last term. When the last required clause is an `OR` group whose last operand is a word, the last term is that operand's: `red OR blu` completes `blu`.
 
 Only `text` fields expand. A `keyword` value stays exact. A one-term query skips L2 and can still match at L3, as `sand` does in the sample above.
 
 ### How a prefix is expanded
 
-Each expanded term expands to at most 50 indexed terms of its field that start with it (`max_expansions`, SPEC §7.1), the same terms in every segment and the memtable. The terms kept are the ones with the highest collection document frequency, ties broken by bytes. Every part of the index then scores those same terms. Their shared idf is the document frequency of the most frequent term kept. A prefix score is not multiplied by an edit distance. That weight belongs to L4 fuzzy, which builds its own cascade step (ROADMAP 8.2.4). [Fuzzy search](/guide/fuzzy-search/) is that step.
+Each expanded term expands to at most 50 indexed terms of its field that start with it (`max_expansions`, SPEC §7.1), the same terms in every segment and the memtable. The terms kept are the ones with the highest collection document frequency, ties broken by bytes. Every part of the index then scores those same terms. They share one idf, computed from the document frequency of the most frequent term kept. A prefix score is not multiplied by an edit distance. That weight belongs to L4 fuzzy, which builds its own cascade step (ROADMAP 8.2.4). [Fuzzy search](/guide/fuzzy-search/) is that step.
 
 A word over several text fields matches when a field that stays exact holds the term, or an expanded field holds a term that starts with it. A prefix scores with that field's schema boost, the same field weight an exact term uses. When the request set a different `fields` weight (`"title^2"`), the step scales the prefix by the ratio of the two, clamped to the range a boost allows (SPEC §7.1).
 
@@ -164,7 +164,7 @@ Building the step reads no statistics. Choosing the 50 terms reads the document 
 
 Phrases stay exact, including a phrase of one token. `field:` clauses stay exact. Excluded clauses stay exact: a wider exclusion would exclude more. The request's filters stay on the step (ROADMAP 8.1.17).
 
-A field whose analyzer stacks tokens stays exact. `edge_ngram` is that filter (SPEC §6.3.1). Its index already holds each word's prefixes, so a further prefix would match the same documents and add the grams' scores together. No built-in analyzer stacks tokens. When every field stacks, L3 builds no step.
+A field whose analyzer stacks tokens stays exact. `edge_ngram` is that filter (SPEC §6.3.2). Its index already holds each word's prefixes, so a further prefix would match the same documents and add the grams' scores together. No built-in analyzer stacks tokens. When every field stacks, L3 builds no step.
 
 ### When the prefix step is cut or skipped
 
@@ -188,7 +188,7 @@ A query that expands nothing skips the level and is not listed in `applied`.
 |---|---|
 | `suggest` completions | Not written (ROADMAP 18). L3 is not that API. |
 
-A query can still come back empty. `fallback: "none"` leaves a miss that L1 through L4 did not match with no last resort. A hard filter no document passes stays empty; a `soft_filter` is dropped only with `relax.filters` set to `"last_resort"`, and a query that searches no word skips the filter step (ROADMAP 8.2.6). `RelaxOptions::disabled()`, and a collection whose `relaxation.enabled` is false, run L0 only. The zero-result regression gate is not written (ROADMAP 8.4).
+A query can still come back empty. `fallback: "none"` leaves a miss that L1 through L4 did not match with no last resort. A hard filter no document passes stays empty; a `soft_filter` is dropped only when `filters` is `"last_resort"` (the request's `relax.filters`, else the collection's `relaxation.filters`), and a query that searches no word skips the filter step (ROADMAP 8.2.6). `RelaxOptions::disabled()`, and a collection whose `relaxation.enabled` is false, run L0 only. A zero-result regression gate runs on a synthetic suite of typo and term-drop queries (ROADMAP 8.4.3, SPEC §16.1). That suite has no synonym, prefix or fallback-only queries yet, so the gate cannot see L1, L3 or L5 (ROADMAP 8.4.6).
 
 [Getting started](/guide/getting-started/) opens a database and runs a first search. [What is an embedded search database?](/guide/embedded-search/) is the library shape.
 
@@ -200,7 +200,7 @@ Yes. When the exact query has too few hits, L1 of the cascade `Collection::searc
 
 ### Does Persia DB do prefix search today?
 
-As a relaxation step, yes. L3 builds one `prefix` step (and, unless L2 already took those documents, a `prefix:last` step first). The last analyzed term, and other analyzed terms of at least 3 characters, become prefixes of at most 50 indexed terms, kept by collection document frequency. Phrases, `field:` clauses, excluded clauses, filters, and `edge_ngram` fields stay exact. A `suggest` completion API is not written.
+As a relaxation step, yes. L3 builds one `prefix` step. When it also expands a term other than the last one, and L2 did not already take those documents, it first builds a `prefix:last` step that expands the last term alone. The last analyzed term of at least 2 characters, and other analyzed terms of at least 3 characters, become prefixes of at most 50 indexed terms, kept by collection document frequency. Phrases, `field:` clauses, excluded clauses, filters, and `edge_ngram` fields stay exact. A `suggest` completion API is not written.
 
 ### Can I call Db::open and search with synonyms or a prefix?
 

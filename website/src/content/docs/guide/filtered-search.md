@@ -222,7 +222,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Before a document is scored, the search turns the filters into a set of the live documents they select, per segment and per in-memory view (ROADMAP 7.4.5). The matcher stays inside that set. Deleted documents are not in it.
 
-A `keyword` `term` or `terms` reads that field's postings. A `term` or `terms` on `i64`, `f64`, `datetime`, or `bool`, and every `range`, reads the field's column of order-preserving keys, and a `range` skips the blocks whose keys cannot match (ROADMAP 7.4.13). `exists` reads which documents have a value. `not` is the complement among the view's documents. A selective text query may check a column filter per candidate instead of building the whole set (ROADMAP 7.4.13, 7.4.16).
+A `keyword` `term` or `terms` reads that field's postings. A `term` or `terms` on `i64`, `f64`, or `datetime`, and every `range`, reads the field's column of order-preserving keys, and a `range` skips the blocks whose keys cannot match (ROADMAP 7.4.13). A `term` or `terms` on `bool` reads which documents hold `true` and which have a value (`false` is the documents with a value that do not hold `true`). `exists` reads which documents have a value. `not` is the complement among the view's documents. A selective text query may check a column filter per candidate instead of building the whole set (ROADMAP 7.4.13, 7.4.16).
 
 ## Facets
 

@@ -51,7 +51,7 @@ head:
             "name": "Can a search set a deadline?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. SearchRequest::timeout, or timeout_ms in the request JSON, bounds how long a search may run. Past it the search fails at the engine's next check with ErrorCode::Cancelled and returns no hits, at every relaxation level. An async search whose future is dropped stops the same way. The relaxation budget, budget_ms, is a different thing: it starts after the exact level, cuts only the looser levels, and keeps the hits found so far."
+              "text": "Yes. SearchRequest::timeout, or timeout_ms in the request JSON, bounds how long a search may run. Past it the search fails at the engine's next check with ErrorCode::Cancelled and returns no hits, at every relaxation level. An async search whose future is dropped stops the same way. The relaxation budget, budget_ms, is a different thing: it starts after the exact level, cuts only the looser levels, and keeps the hits of the steps it completed (a step in progress is dropped whole)."
             }
           },
           {
@@ -147,11 +147,11 @@ Each facet counts the live matching documents that hold the value, once per dist
 
 With a facet, every match is visited. Without one, a score sort may skip documents that cannot enter the page (SPEC §7.3, §7.4).
 
-When the relaxation cascade runs, a facet counts the matches of every step up to the step whose hits the page holds, each document once, at its first step (SPEC §7.5, ROADMAP 8.1.9). So a loosened page can count matches the exact query does not have, and every page of one query on one snapshot counts the same, by offset or by cursor. A page the time budget cuts short counts the steps it completed; with `fill`, a budget that passes while the page counts its later steps leaves the counts partial, and the response does not say so yet (ROADMAP 8.1.31).
+When the relaxation cascade runs, a facet counts the matches of every step that a page holding every hit would build, through its hit step, each document once, at its first step (SPEC §7.5, ROADMAP 8.1.9). Without `fill`, those are the steps every page builds. With `fill`, they are every step of the levels that fill, so a page also searches the later steps only to count them; those steps are not listed in `applied` or `level`. The steps counted do not depend on which steps the page's own hits came from. So a loosened page can count matches the exact query does not have, and every page of one query on one snapshot counts the same, by offset or by cursor. A page the time budget cuts short counts the steps it completed; with `fill`, a budget that passes while the page counts its later steps leaves the counts partial, and the response does not say so yet (ROADMAP 8.1.31).
 
 ## Sort
 
-The default is score descending (`Sort::score()`). A `Sort` has at most 16 keys. A key is the score (`SortKey::score()`), or a field that has a column (`SortKey::field(field, order)`): `keyword`, `i64`, `f64`, `datetime`, or `bool`. `text` and `stored` have no column, and `Sort::new` refuses them. `order` is `Order::Asc` or `Order::Desc`. `missing` (`SortKey::Field`'s `missing`) is `Missing::Last` (the default) or `Missing::First`, whichever way the values go. In a request JSON, `sort` is `"score"` or a list of `"score"`, `{"score": {"order": ...}}`, and `{"field", "order", "missing"}` keys; a field's order defaults to ascending.
+The default is score descending (`Sort::score()`). A `Sort` has at most 16 keys. A key is the score (`SortKey::score()`), or a field that has a column (`SortKey::field(field, order)`): `keyword`, `i64`, `f64`, `datetime`, or `bool`. `text` and `stored` have no column, and `Sort::new` refuses them. `order` is `Order::Asc` or `Order::Desc`. `missing` (`SortKey::Field`'s `missing`) is `Missing::Last` (the default) or `Missing::First`, whichever way the values go. In a request JSON, `sort` is `"score"` or a non-empty list of `"score"`, `{"score": {"order": ...}}`, and `{"field", "order", "missing"}` keys (`[]` is an error); a field's order defaults to ascending.
 
 Numbers and datetimes compare by value. `false` is before `true`. Keywords compare by bytes. A document with several keyword values sorts by its smallest ascending and by its largest descending. Every hit still carries its score, and `Hit::sort_values` its values for the keys, one per key (`SortValue`).
 
@@ -195,7 +195,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-That is not the relaxation budget. `budget_ms` (default 50) is read after the exact level finishes, so the exact level is never cut by it (SPEC §7.6, ROADMAP 8.1.4). L1 synonyms, L2 `drop_terms`, L3 prefix, L4 fuzzy, and L5 fallback can spend the budget on a looser query; past it, the response sets `Relaxation::truncated` and keeps the hits found so far. The timeout is the hard limit: past it there is no response. Both read the same clock. [Query relaxation](/guide/typo-tolerant-search/#query-relaxation) is the budget.
+That is not the relaxation budget. `budget_ms` (default 50) is read after the exact level finishes, so the exact level is never cut by it (SPEC §7.6, ROADMAP 8.1.4). L1 synonyms, L2 `drop_terms`, L3 prefix, L4 fuzzy, L5 fallback, and the opt-in L6 `filters` step can spend the budget on a looser query; past it, the cascade stops, a step still in progress is dropped whole, and the response sets `Relaxation::truncated` and keeps the hits of the steps it completed (when that leaves the page empty and the plan's L5 is not built yet, L5 fallback still runs past the budget, bounded by the timeout, not the budget: ROADMAP 8.1.33). The timeout is the hard limit: past it there is no response. Both read the same clock. [Query relaxation](/guide/typo-tolerant-search/#query-relaxation) is the budget.
 
 ## Explain
 
@@ -258,7 +258,7 @@ The default sort is score descending, then segment order with the memtable last,
 
 ### Can a search set a deadline?
 
-Yes. `SearchRequest::timeout`, or `"timeout_ms"` in the request JSON, bounds how long a search may run. Past it the search fails at the engine's next check with `ErrorCode::Cancelled` and returns no hits, at every relaxation level ([Deadlines](#deadlines)). An `AsyncCollection::search` whose future is dropped stops the same way. The relaxation budget, `budget_ms`, is a different thing: it starts after the exact level, cuts only the looser levels, and keeps the hits found so far. %%RELAXATION_CELL%%
+Yes. `SearchRequest::timeout`, or `"timeout_ms"` in the request JSON, bounds how long a search may run. Past it the search fails at the engine's next check with `ErrorCode::Cancelled` and returns no hits, at every relaxation level ([Deadlines](#deadlines)). An `AsyncCollection::search` whose future is dropped stops the same way. The relaxation budget, `budget_ms`, is a different thing: it starts after the exact level, cuts only the looser levels, and keeps the hits of the steps it completed (a step in progress is dropped whole). %%RELAXATION_CELL%%
 
 ### Does explain return highlighted snippets?
 
