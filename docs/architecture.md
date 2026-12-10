@@ -63,7 +63,7 @@ flowchart TD
 2. When the memtable is big or idle enough, it is **flushed** into an immutable **segment**.
 3. A **commit** publishes a new **manifest** listing the live segments. Locally that is: data frames, `fdatasync`,
    manifest frame, `fdatasync`, the inactive superblock slot, `fdatasync` (SPEC §4.5). Remotely it is
-   `put_if_absent(manifests/<seq+1>)` (SPEC §10.4).
+   `put_if_absent(manifests/<seq+1>.mf)` (SPEC §10.4).
 4. Background **merges** combine segments; deletions live in tombstone sidecars, never inside segments (SPEC §8.3).
 
 ## Life of a query (SPEC §7)
@@ -75,7 +75,8 @@ flowchart TD
    bounds may still cover deleted documents.
 3. Per-segment top-k results are merged.
 4. If there are fewer hits than `min_results`, the **relaxation cascade** runs (synonyms → drop terms → prefix
-   → fuzzy → fallback). The response says which level matched and what changed (SPEC §7.6).
+   → fuzzy → fallback, then soft filters only with `relax.filters = "last_resort"`). The response says
+   which level matched and what changed (SPEC §7.6).
 
 ## Glossary
 
@@ -90,4 +91,4 @@ synonyms. Project terms:
 | **ADR** | Architecture decision record in [`docs/adr/`](./adr/) |
 | **Golden file** | A checked-in fixture pinning exact on-disk bytes; must open forever (SPEC §15) |
 | **Reference model** | The naive in-memory engine that the real engine is tested against (`persia-engine/tests/reference`) |
-| **Relaxation level** | One step of the zero-results cascade, `L0`…`L5` (SPEC §7.6) |
+| **Relaxation level** | One step of the zero-results cascade, `L0`…`L6`; `L6` (soft filters) runs only with `relax.filters = "last_resort"` (SPEC §7.6) |
