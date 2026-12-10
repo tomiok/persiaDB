@@ -61,7 +61,7 @@ Segment count changes query cost on both engines. The protocol:
 | Row | persia request (SPEC §7.1.4) | Tantivy | Meilisearch |
 |---|---|---|---|
 | `term`, `and` | `q` words, `relax: false` | `TermQuery` / `BooleanQuery` Must | `matchingStrategy: all`, typo off |
-| `or` | **unsupported**: user text is AND (SPEC §7.1.1), no disjunction in the request API | `BooleanQuery` Should | **unsupported**: `last`/`frequency` drop words, not OR |
+| `or` | `q` words joined by ` OR ` (one OR group, SPEC §7.1.1; a bare `OR` word quoted), `relax: false` | `BooleanQuery` Should | **unsupported**: `last`/`frequency` drop words, not OR |
 | `phrase` | `q: "\"a b\""`, positions on | `PhraseQuery` | `q: "\"a b\""` |
 | `filtered` | `filter: {"term": ["category", c]}` (hard, not relaxed) | Must + `ConstScoreQuery(TermQuery(category), 0)` | `filter: category = "c"` |
 | `sorted` | `sort: [{"field": "popularity", "order": "desc"}]` | `TopDocs::order_by_fast_field::<i64>(popularity, Desc)` | `sort: ["popularity:desc"]` |
