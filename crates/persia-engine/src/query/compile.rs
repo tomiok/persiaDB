@@ -877,8 +877,8 @@ impl QueryCompiler {
     /// - `OR` (exactly the two capitals, a clause of its own) between two clauses that are not excluded joins them into
     ///   an OR group, one required [`Query::Bool`] that requires any of its operands: `a b OR c` requires `a` and one of
     ///   `b`, `c`; `a OR b OR c` is one group, and `a OR OR b` is `a OR b`. Each operand compiles as it would alone, and
-    ///   one without a token is left out of its group (`a OR the` under `en` is `a`). An `OR` that joins no two
-    ///   operands is left out; `or`, `"OR"` and `title:OR` are text.
+    ///   one without a token is left out of its group (`shoes OR the` under `en` is `shoes`). An `OR` that joins no
+    ///   two operands is left out; `or`, `"OR"` and `title:OR` are text.
     ///
     /// Nothing fails: a `field:` naming no `text` or `keyword` field, a `"` without its closing quote and a lone `-`
     /// are plain text. Clauses that analyze to no token (stopwords) are left out, as are tokens longer than
