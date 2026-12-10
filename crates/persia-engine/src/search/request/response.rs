@@ -48,7 +48,7 @@ impl QueryResponse {
     ///
     /// ```jsonc
     /// {"hits": [{"document": {"id": "a", "title": "red shoes"}, "score": 1.25, "sort": [1.25],
-    ///            "cursor": "AgAD...", "level": "exact", "step": 0, "rank_score": 1.25}],
+    ///            "cursor": "AwAD...", "level": "exact", "step": 0, "rank_score": 1.25}],
     ///  "facets": [{"field": "brand", "values": [{"value": "nike", "count": 1}]}],
     ///  "relaxation": {"level": "exact", "applied": [], "original": "red shoes", "effective": "red shoes",
     ///                 "corrected": {}, "truncated": false, "filters_dropped": false},

@@ -397,3 +397,92 @@ fn a_term_of_two_edits_gets_a_tier_step_within_one_edit_first() {
     // A `field:` clause stays exact at L4, so it alone builds no step.
     assert_eq!(steps(&s, "brand:zapatillas red").len(), 0);
 }
+
+/// SPEC §7.6 L4 (ROADMAP 10.1.70): a group stays a group (`minimum_should_match` 1), each word operand rewritten in
+/// place at its own distance, its phrase and `field:` operands exact; a word too short for a `fuzzy` stays exact too.
+#[test]
+fn a_groups_word_operands_are_rewritten_in_place() {
+    let schema = schema();
+    let (title, body) = (id(&schema, "title"), id(&schema, "body"));
+    let text = "shoez OR red OR \"blue hat\" OR title:bootz";
+    let compiled = compile(&schema, text);
+    let Query::Bool(l0) = compiled.query() else {
+        panic!("a group alone is its bool")
+    };
+    assert_eq!(l0.should.len(), 4);
+    let s = step(&schema, text).unwrap();
+    assert_eq!(
+        s.query,
+        Query::Bool(BoolQuery {
+            should: vec![
+                should(vec![
+                    fuzzy_of(body, "shoez", 1),
+                    fuzzy_of(title, "shoez", 1)
+                ]),
+                l0.should[1].clone(),
+                l0.should[2].clone(),
+                l0.should[3].clone(),
+            ],
+            minimum_should_match: 1,
+            ..BoolQuery::default()
+        })
+    );
+    assert_eq!(s.effective.as_deref(), Some(text));
+    // No word operand of 4 characters or more: no step.
+    assert_eq!(step(&schema, "red OR title:bootz").map(|s| s.query), None);
+}
+
+/// SPEC §7.6 tier step `fuzzy:1` (ROADMAP 8.2.7, 10.1.70): an operand of 8 characters or more is capped at one edit in
+/// the tier step, as a word clause is; the group is kept in both steps.
+#[test]
+fn a_long_operand_gets_the_tier_step_within_one_edit() {
+    let s = schema();
+    // Neither `keyboarx` nor `notebokk` is changed by `en`: each is 8 characters in both fields.
+    let built = steps(&s, "keyboarx OR notebokk");
+    let applied: Vec<&str> = built.iter().map(|s| s.applied.as_str()).collect();
+    assert_eq!(applied, ["fuzzy:1", "fuzzy"]);
+    let (title, body) = (id(&s, "title"), id(&s, "body"));
+    let at = |d: u8| {
+        Query::Bool(BoolQuery {
+            should: vec![
+                should(vec![
+                    fuzzy_of(body, "keyboarx", d),
+                    fuzzy_of(title, "keyboarx", d),
+                ]),
+                should(vec![
+                    fuzzy_of(body, "notebokk", d),
+                    fuzzy_of(title, "notebokk", d),
+                ]),
+            ],
+            minimum_should_match: 1,
+            ..BoolQuery::default()
+        })
+    };
+    assert_eq!(built[0].query, at(1));
+    assert_eq!(built[1].query, at(2));
+}
+
+/// SPEC §7.6 `effective` (ROADMAP 10.1.70): an operand's correction replaces its bytes inside its group's text, every
+/// other byte of the group as written; a correction that is exactly `OR` is written `"OR"`, so it reads as the word.
+#[test]
+fn a_correction_replaces_its_operand_inside_the_group_and_or_is_quoted() {
+    let schema = schema();
+    let compiled = compile(&schema, "red shoez  OR  bootz -blue");
+    let fix = |original: &str, corrected: &str| Correction {
+        original: original.into(),
+        corrected: corrected.into(),
+    };
+    // Clause 1 is the group `shoez  OR  bootz` (bytes 4..20): `shoez` at 4..9, `bootz` at 15..20.
+    assert_eq!(compiled.clauses[1].span, 4..20);
+    let found = [
+        (1, 4..9, fix("shoez", "shoes")),
+        (1, 15..20, fix("bootz", "boots")),
+    ];
+    assert_eq!(effective(&compiled, &found), "red shoes  OR  boots -blue");
+    // A word clause's correction replaces the clause; `OR` is quoted there too.
+    let found = [(0, 0..3, fix("red", "OR")), (1, 15..20, fix("bootz", "OR"))];
+    assert_eq!(
+        effective(&compiled, &found),
+        "\"OR\" shoez  OR  \"OR\" -blue"
+    );
+}

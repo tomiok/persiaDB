@@ -1630,10 +1630,13 @@ fn query_request_and_cursor_token_errors() {
     use persia_engine::db::Cursor;
     use persia_engine::search::request::{CursorTokenError, QueryRequestError};
 
-    let tokens: Vec<(ErrorCode, CursorTokenError)> = ["", "!", "AAAA", &"A".repeat(1 << 20)]
+    // A version 2 token, checksum intact, is refused for its version (ROADMAP 10.1.70, ADR-0074 decision 10).
+    let v2 = "AgADAAAAAAAAAAkAAAAAAAAABWl0ZW1zAgcBAQAAAAAAAPg_AQLzJp7Y";
+    let tokens: Vec<(ErrorCode, CursorTokenError)> = ["", "!", "AAAA", v2, &"A".repeat(1 << 20)]
         .into_iter()
         .map(|t| (InvalidArgument, Cursor::from_token(t).unwrap_err()))
         .collect();
+    assert_eq!(tokens[3].1, CursorTokenError::Version { version: 2 });
     check(tokens.clone());
     let mut rows: Vec<(ErrorCode, QueryRequestError)> = vec![
         (InvalidArgument, QueryRequestError::Json("not json".into())),

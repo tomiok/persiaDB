@@ -478,13 +478,13 @@ fn under_version(token: &str, version: u8) -> String {
 
 #[test]
 fn another_version_is_refused_by_the_token_and_by_the_request() {
-    assert_eq!(CURSOR_TOKEN_VERSION, 2);
+    assert_eq!(CURSOR_TOKEN_VERSION, 3);
     for cursor in [plain_cursor(), full_cursor()] {
         let token = cursor.to_token();
         // The test's codec reads the engine's text: the re-framing below changes the version byte only.
         assert_eq!(b64_encode(&b64_decode(&token)), token);
-        assert_eq!(under_version(&token, 2), token);
-        for version in [0, 1, 3, 0x7f, 0x80, 0xff] {
+        assert_eq!(under_version(&token, 3), token);
+        for version in [0, 1, 2, 4, 0x7f, 0x80, 0xff] {
             let other = under_version(&token, version);
             assert_eq!(
                 Cursor::from_token(&other),
@@ -503,14 +503,61 @@ fn another_version_is_refused_by_the_token_and_by_the_request() {
     // A later version may lay out the rest as it likes: whatever follows its version byte, it is the version that
     // is named, checksum or not.
     for rest in [&[][..], &[0][..], &[0xff; 3][..], &[7; 64][..]] {
-        let mut bytes = vec![3];
+        let mut bytes = vec![4];
         bytes.extend_from_slice(rest);
         assert_eq!(
             Cursor::from_token(&b64_encode(&bytes)),
-            Err(CursorTokenError::Version { version: 3 }),
+            Err(CursorTokenError::Version { version: 4 }),
             "{rest:?}"
         );
     }
+}
+
+/// A token of version 2, whose search read `OR` in `q` as a word, is refused by a request as an invalid argument that
+/// names the version (SPEC §7.4; ROADMAP 10.1.70, ADR-0074 decision 10), even where its bytes are a cursor of the
+/// very search it is given to: its fingerprint cannot tell whether that search still means what it did.
+#[test]
+fn a_token_of_version_2_is_refused_by_the_request() {
+    let db = database();
+    let snapshot = db.snapshot();
+    let c = snapshot.collection("c").unwrap();
+    let request = json!({"q": "red", "relax": false, "limit": 2});
+    let first = hits(run(c, &request).unwrap());
+    // By hand from `DOCS` (BM25, §7.3): "g" holds "red" twice, then "d", "e", "f" (two words, equal scores, ties by
+    // segment order with the memtable last, then docid), then "a", "b" (three words).
+    assert_eq!(ids(&first), ["g", "d"]);
+    let token = first[1].1.to_token();
+    // What a build of version 2 wrote for this page: the same bytes under version byte 2, with their own checksum.
+    let v2 = under_version(&token, 2);
+    // And version 2's golden token, of another database: the version is read before anything else.
+    for old in [
+        v2.as_str(),
+        "AgADAAAAAAAAAAkAAAAAAAAABWl0ZW1zAgcBAQAAAAAAAPg_AQLzJp7Y",
+    ] {
+        let mut json = request.clone();
+        json["search_after"] = json!(old);
+        let err = run(c, &json).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                QueryRequestError::Cursor(CursorTokenError::Version { version: 2 })
+            ),
+            "{old}: {err:?}"
+        );
+        assert_eq!(
+            err.to_string(),
+            "search_after: a cursor token of version 2; this build reads version 3"
+        );
+    }
+    // Under version 3 the same bytes are this page's cursor, and the next page follows it: the version alone refused
+    // the token.
+    assert_eq!(under_version(&v2, 3), token);
+    let all = hits(run(c, &json!({"q": "red", "relax": false, "limit": 6})).unwrap());
+    assert_eq!(ids(&all), ["g", "d", "e", "f", "a", "b"]);
+    let mut json = request.clone();
+    json["search_after"] = json!(under_version(&v2, 3));
+    let next = hits(run(c, &json).unwrap());
+    assert_eq!(ids(&next), ["e", "f"]);
 }
 
 // --- 3: a decoded cursor is checked against its search ----------------------------------------------------------------
@@ -895,6 +942,7 @@ fn the_fuzz_seeds_are_valid_requests_and_tokens() {
         include_str!("fixtures/fuzz_seeds/request_json/projection"),
         include_str!("fixtures/fuzz_seeds/request_json/timeout"),
         include_str!("fixtures/fuzz_seeds/request_json/timeout_far"),
+        include_str!("fixtures/fuzz_seeds/request_json/or"),
     ];
     let db = database();
     let snapshot = db.snapshot();

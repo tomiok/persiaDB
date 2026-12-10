@@ -29,6 +29,22 @@ fn schema_json() -> Value {
     })
 }
 
+/// The `or` row's user text: the words as one OR group, `a OR b OR c` (SPEC §7.1.1), each as written. A word that is
+/// itself the bare `OR` would be read as the operator, so it is quoted: `"OR"` searches the word.
+fn or_text(words: &[String]) -> String {
+    words
+        .iter()
+        .map(|w| {
+            if w == "OR" {
+                "\"OR\"".to_owned()
+            } else {
+                w.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" OR ")
+}
+
 struct Persia {
     db: Option<Db>,
     docs: Collection,
@@ -78,6 +94,7 @@ impl Persia {
     fn request(&self, query: &Query, variant: &str, k: usize) -> Result<Value> {
         let text = match query.kind {
             Kind::Phrase => format!("\"{}\"", query.text()),
+            Kind::Or => or_text(&query.words),
             _ => query.text(),
         };
         let mut r = json!({"q": text, "limit": k, "projection": self.projection});
@@ -157,6 +174,11 @@ impl Engine for Persia {
                 Knob::new("body.boost", "1.0", "default"),
                 Knob::new("category", "keyword, facet: true", "filter and facet rows"),
                 Knob::new("year / popularity", "i64", "range filter / sort"),
+                Knob::new(
+                    "or row",
+                    "q: the words joined by ` OR `, relax: false",
+                    "one OR group, any word matches, BM25F sum over the words held (SPEC §7.1.1, ADR-0074)",
+                ),
                 Knob::new(
                     "relax (exact rows)",
                     "false",
@@ -246,9 +268,8 @@ impl Engine for Persia {
         &["fill10", "default"]
     }
 
-    fn unsupported(kind: Kind) -> Option<&'static str> {
-        (kind == Kind::Or)
-            .then_some("no disjunction in the request API: user text is AND (SPEC §7.1.1), the query AST is internal")
+    fn unsupported(_: Kind) -> Option<&'static str> {
+        None
     }
 
     fn counters(&self) -> Option<std::collections::BTreeMap<String, u64>> {
@@ -365,7 +386,70 @@ mod tests {
             r.relaxation
         );
         assert!(r.relaxation["typo/relaxed"].zero_result_rate < 1.0);
-        assert!(r.unsupported.contains_key("or"));
+        // The `or` row runs as one OR group (SPEC §7.1.1): every query holds words of its source document, so a
+        // disjunction of them always finds it, and nothing is unsupported.
+        let or = r
+            .rows
+            .get("or")
+            .unwrap_or_else(|| panic!("no row or: {:?}", r.rows.keys()));
+        assert!(or.failed.is_none(), "or: {:?}", or.failed);
+        assert!(or.queries > 0);
+        assert_eq!(or.zero_results, 0);
+        assert!(r.unsupported.is_empty(), "{:?}", r.unsupported);
         assert_eq!(r.relevance.len(), 2);
+    }
+
+    fn or_query(words: &[&str]) -> Query {
+        Query {
+            id: "or-0".to_owned(),
+            kind: Kind::Or,
+            words: words.iter().map(|w| (*w).to_owned()).collect(),
+            filter: None,
+            sort: None,
+            facet: None,
+            source_doc: None,
+            typo: None,
+            qrels: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_or_text_joins_the_words_and_quotes_a_bare_or() {
+        assert_eq!(or_text(&["red".into(), "blue".into()]), "red OR blue");
+        assert_eq!(
+            or_text(&["red".into(), "OR".into(), "or".into()]),
+            "red OR \"OR\" OR or"
+        );
+    }
+
+    #[test]
+    fn the_or_row_is_one_or_group_searched_exactly() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut engine = Persia::create(dir.path(), &EngineOptions::default()).unwrap();
+        let query = or_query(&["red", "blue", "green"]);
+        assert_eq!(
+            engine.request(&query, "exact", 10).unwrap(),
+            json!({"q": "red OR blue OR green", "limit": 10, "projection": "none", "relax": false})
+        );
+        engine
+            .index(&[
+                Doc::new("d1", "red shoes"),
+                Doc::new("d2", "blue shoes"),
+                Doc::new("d3", "red and blue scarf"),
+                Doc::new("d4", "yellow hat"),
+            ])
+            .unwrap();
+        engine.commit().unwrap();
+        let mut ids = engine
+            .search(&or_query(&["red", "blue"]), "exact", 10)
+            .unwrap()
+            .ids;
+        // A group scores the sum of the operands a document holds (SPEC §7.1.1), as Tantivy's Should clauses do:
+        // d3 holds both words and ranks first (BM25 by hand: about 1.11 against 0.76 for d1 and d2). A group
+        // scored as its best operand would rank d3 last, its longer title lowering each term's score.
+        assert_eq!(ids.first().map(String::as_str), Some("d3"));
+        ids.sort();
+        assert_eq!(ids, ["d1", "d2", "d3"]);
+        engine.close().unwrap();
     }
 }

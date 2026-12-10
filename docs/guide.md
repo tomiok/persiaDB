@@ -147,9 +147,11 @@ crates under `persia`. The public API that wraps it is M10, so you cannot call t
 
 A search takes user text, a field list, filters, a sort, a page, and optional facets (SPEC §7.1).
 The text is analyzed per field and compiled into a query: terms, phrases, prefixes, fuzzy clauses,
-and boolean must / should / must-not. The default operator is AND. Invalid syntax degrades to plain
-terms rather than failing the request (ROADMAP 7.1.2). Filters (term, range, exists, and / or / not)
-are separate from the text and are not relaxed unless you opt in.
+and boolean must / should / must-not. The default operator is AND; `OR` in capitals between two
+clauses requires either of them and binds tighter than the AND (`a b OR c` requires `a`, and `b` or
+`c`). There are no parentheses. Invalid syntax degrades to plain terms rather than failing
+the request (ROADMAP 7.1.2). Filters (term, range, exists, and / or / not) are separate from the
+text and are not relaxed unless you opt in.
 
 Ranking is BM25F (SPEC §7.2): each field has a weight, `k1`, and `b`, and a collection may add a
 static rank (for example `log1p` of a sales field). Collection statistics (`N`, document frequency,
@@ -185,7 +187,7 @@ returns the best results so far and sets `truncated`. A query can turn the whole
 
 | Level | Name | What it changes |
 |---|---|---|
-| L0 | `exact` | Every analyzed term is required. |
+| L0 | `exact` | Every analyzed term is required; an `OR` group is satisfied by any one of its operands. |
 | L1 | `synonyms` | Terms expand through the collection's synonym groups. |
 | L2 | `drop_terms` | Required-term ratio steps from 100% to 75%, 50%, then one term. Low-value terms go first. |
 | L3 | `prefix` | The last term (and other terms of length at least 3) expands through a prefix scan, capped (default 50). When another term expands too, and L2 did not take those documents first, the last term alone expands first. |

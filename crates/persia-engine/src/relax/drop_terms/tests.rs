@@ -153,6 +153,13 @@ fn query_idf_is_the_idf_bm25f_scores_with() {
         query_idf(&bool, &stats).unwrap(),
         idf(n, 50) + idf(n, 10) + idf(n, 2)
     );
+    // A `bool` that is no OR group takes the largest `should` IDF, also of a clause no document holds (ROADMAP
+    // 10.1.70 changes this for groups alone).
+    let readings = Query::Bool(BoolQuery {
+        should: vec![term(0, "absent"), term(0, "red")],
+        ..BoolQuery::default()
+    });
+    assert_eq!(query_idf(&readings, &stats).unwrap(), idf(n, 0));
     // `boost` and `constant_score` are their query's; `prefix` and `match_all` have none.
     let boosted = Query::Boost(BoostQuery {
         query: Box::new(term(0, "nike")),
@@ -445,6 +452,124 @@ mod steps {
         let compiled = compile("red hat");
         let input = LevelInput::new(compiled.query(), Some(&compiled), &Broken);
         assert!(DropTerms.steps(&input).is_err());
+    }
+
+    /// An OR group's part (SPEC §7.1.1): `bool { should: [operands], minimum_should_match: 1 }`.
+    fn group(should: Vec<Query>) -> Query {
+        Query::Bool(BoolQuery {
+            should,
+            minimum_should_match: 1,
+            ..BoolQuery::default()
+        })
+    }
+
+    /// SPEC §7.6 L2 (ROADMAP 10.1.70): a group is one term, its IDF the largest of its operands' that some document
+    /// holds. `adidsa` (a typo, `df` 0) would lend the group the largest IDF and keep it over `shoes`; by the operand
+    /// documents hold (`nike`, common) the group is less important than the rare `shoes`.
+    #[test]
+    fn a_groups_idf_is_that_of_the_operands_documents_hold() {
+        let stats = Stats(BTreeMap::from([
+            ((title().get(), "shoes"), 1),
+            ((title().get(), "nike"), 40),
+        ]));
+        let compiled = compile("shoes nike OR adidsa");
+        let built = steps(&compiled, &stats);
+        assert_eq!(labels(&built), [("drop_terms:75%", 1, Some("shoes"))]);
+        assert_eq!(
+            bool_of(&built[0].query).should,
+            [
+                combined("shoes"),
+                group(vec![combined("nike"), combined("adidsa")])
+            ]
+        );
+        // A rarer operand some document holds makes the group the more important term, kept whole: its `effective` is
+        // the group's whole span, the operand no document holds included.
+        let stats = Stats(BTreeMap::from([
+            ((title().get(), "shoes"), 30),
+            ((title().get(), "nike"), 2),
+        ]));
+        assert_eq!(
+            labels(&steps(&compiled, &stats)),
+            [("drop_terms:75%", 1, Some("nike OR adidsa"))]
+        );
+    }
+
+    /// SPEC §7.6 L2 (ROADMAP 10.1.70): a group's weight. With an operand some document holds, the largest IDF of those;
+    /// with none, it holds no document and its IDF is the largest of them all, as a `bool`'s.
+    #[test]
+    fn a_groups_weight_reads_the_operands_documents_hold() {
+        let n = 100;
+        let w = weigh_group(&group(vec![term(0, "absent"), term(0, "red")]), &stats()).unwrap();
+        assert_eq!((w.idf, w.none), (idf(n, 50), false));
+        let w = weigh_group(&group(vec![term(0, "zz"), term(0, "qq")]), &stats()).unwrap();
+        assert_eq!((w.idf, w.none), (idf(n, 0), true));
+    }
+
+    /// SPEC §7.6 L2: a programmatic query has no OR group (ROADMAP 10.1.70 reads groups from the clause model), so a
+    /// `must` clause that is a `bool` of `should` clauses keeps the largest IDF of them all, a `should` no document
+    /// holds included: here it is above `shoes`, so it is the more important term.
+    #[test]
+    fn a_programmatic_bools_idf_is_the_largest_of_its_should_clauses() {
+        let readings = Query::Bool(BoolQuery {
+            should: vec![term(0, "absent"), term(0, "red")],
+            ..BoolQuery::default()
+        });
+        let query = Query::Bool(BoolQuery {
+            must: vec![readings.clone(), term(0, "shoes")],
+            ..BoolQuery::default()
+        });
+        let stats = stats();
+        let input = LevelInput::new(&query, None, &stats);
+        let built = DropTerms.steps(&input).unwrap();
+        assert_eq!(built.len(), 1);
+        assert_eq!(built[0].applied, "drop_terms:75%");
+        assert_eq!(built[0].effective, None);
+        let b = bool_of(&built[0].query);
+        assert_eq!(b.minimum_should_match, 1);
+        assert_eq!(b.should, [readings, term(0, "shoes")]);
+    }
+
+    /// SPEC §7.6 L2: a group no operand of which any document holds holds no document (its `minimum_should_match` 1),
+    /// so it is the least important term, below a common word.
+    #[test]
+    fn a_group_no_document_holds_is_the_least_important() {
+        let stats = Stats(BTreeMap::from([
+            ((title().get(), "shoes"), 1),
+            ((title().get(), "nike"), 90),
+        ]));
+        let compiled = compile("zzzz OR qqqq shoes nike");
+        let steps = steps(&compiled, &stats);
+        assert_eq!(
+            labels(&steps),
+            [
+                ("drop_terms:75%", 2, Some("shoes nike")),
+                ("drop_terms:50%", 1, Some("shoes")),
+            ]
+        );
+        assert_eq!(
+            bool_of(&steps[0].query).should,
+            [
+                combined("shoes"),
+                combined("nike"),
+                group(vec![combined("zzzz"), combined("qqqq")])
+            ]
+        );
+    }
+
+    /// SPEC §7.6 L2: a query whose one required clause is a group has one term, beside any excluded clause: no step.
+    #[test]
+    fn a_query_of_one_group_builds_no_step() {
+        let stats = Stats(BTreeMap::from([((title().get(), "shoes"), 1)]));
+        for text in ["shoes OR boots", "shoes OR boots -blue", "shoes OR the"] {
+            assert_eq!(labels(&steps(&compile(text), &stats)), [], "{text}");
+        }
+        // Beside a word, the group is one of two terms: one step, which keeps the more important (`shoes OR boots`,
+        // the rarer by `shoes`; `red` is in no document).
+        let compiled = compile("red shoes OR boots");
+        assert_eq!(
+            labels(&steps(&compiled, &stats)),
+            [("drop_terms:75%", 1, Some("shoes OR boots"))]
+        );
     }
 }
 

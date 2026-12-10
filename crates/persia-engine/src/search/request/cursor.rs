@@ -6,11 +6,14 @@
 //! Clients hold tokens across requests, though, so the version byte is the compatibility rule: any change to the
 //! layout, or to what a field means, takes a new version, and a build refuses the versions it does not read.
 //!
-//! Version 2, integers little-endian, `varint` the canonical LEB128 of SPEC §4.1 (version 1 had neither the flag 16 nor
-//! the request fingerprint, and is refused like any version this build does not read, ROADMAP 10.1.24):
+//! Version 3, integers little-endian, `varint` the canonical LEB128 of SPEC §4.1. Version 1 had neither the flag 16 nor
+//! the request fingerprint (ROADMAP 10.1.24). Version 2 has version 3's layout, but its search read `OR` in `q` as a
+//! word: its fingerprint, which hashes `q` as written, would accept a page whose query now groups the words and whose
+//! steps are other steps (ROADMAP 10.1.70, ADR-0074 decision 10). Both are refused like any version this build does
+//! not read:
 //!
 //! ```text
-//! u8      version = 2
+//! u8      version = 3
 //! u8      flags: 1 proximity, 2 has step, 4 has relaxation settings, 8 location is the memtable, 16 has a request
 //!         fingerprint, 32 the step is L5 `fallback`'s (only with "has step"); others 0
 //! u64     origin.seq
@@ -46,7 +49,7 @@ use crate::schema::FilterRelaxation;
 use crate::search::{MAX_SORT_KEYS, Missing, Order, SortKey, SortValue};
 
 /// The version of the tokens [`Cursor::to_token`] writes, and the only one [`Cursor::from_token`] reads.
-pub const CURSOR_TOKEN_VERSION: u8 = 2;
+pub const CURSOR_TOKEN_VERSION: u8 = 3;
 
 /// The longest token [`Cursor::from_token`] reads, in bytes of text: a request's JSON is no longer (SPEC §7.1).
 pub const MAX_CURSOR_TOKEN_LEN: usize = super::MAX_REQUEST_JSON_LEN;
@@ -152,7 +155,7 @@ impl Cursor {
     }
 }
 
-/// The bytes of `cursor`'s token: version 2 (module docs).
+/// The bytes of `cursor`'s token: version 3 (module docs).
 fn encode(cursor: &Cursor) -> Vec<u8> {
     let mut w = Writer::new();
     w.write_u8(CURSOR_TOKEN_VERSION);
@@ -511,10 +514,12 @@ mod tests {
         }
     }
 
-    /// The tokens of version 2, as this version writes them: a change to the encoding fails here, and takes a new
-    /// version (ADR-0062 item 11).
+    /// The tokens of version 3, as this version writes them: a change to the encoding fails here, and takes a new
+    /// version (ADR-0062 item 11). The layout is version 2's (SPEC §7.4, ADR-0074 decision 10), so each is the version
+    /// 2 golden token of [`tokens_of_version_2_are_refused`] re-framed outside the engine: byte 0 set to 3 and the
+    /// CRC-32C of the bytes before the last four recomputed.
     #[test]
-    fn golden_tokens_of_version_2() {
+    fn golden_tokens_of_version_3() {
         let requested = Cursor {
             request: Some(7),
             ..plain()
@@ -522,15 +527,15 @@ mod tests {
         let golden = [
             (
                 plain(),
-                "AgADAAAAAAAAAAkAAAAAAAAABWl0ZW1zAgcBAQAAAAAAAPg_AQLzJp7Y",
+                "AwADAAAAAAAAAAkAAAAAAAAABWl0ZW1zAgcBAQAAAAAAAPg_AQLThhGb",
             ),
             (
                 requested,
-                "AhADAAAAAAAAAAkAAAAAAAAABWl0ZW1zAgcBAQAAAAAAAPg_AQIHAAAAAAAAAKW-WXE",
+                "AxADAAAAAAAAAAkAAAAAAAAABWl0ZW1zAgcBAQAAAAAAAPg_AQIHAAAAAAAAAEvfSTE",
             ),
             (
                 full(),
-                "Aj___________wAAAAAAAQAADXphcGF0aWxsYXMgw7H_____DwQAAQAAAAAAAACAAv__________AwVuaWtl_wQFAwAD_____w8HAAKsAgR_BQPvzauJZ0UjAfb4laE",
+                "Az___________wAAAAAAAQAADXphcGF0aWxsYXMgw7H_____DwQAAQAAAAAAAACAAv__________AwVuaWtl_wQFAwAD_____w8HAAKsAgR_BQPvzauJZ0UjAdW43Ck",
             ),
         ];
         for (cursor, token) in golden {
@@ -539,6 +544,32 @@ mod tests {
             // `-0.0 == 0.0`, so compare the token too: it holds the sign.
             assert_eq!(decoded, cursor);
             assert_eq!(decoded.to_token(), token);
+        }
+    }
+
+    /// Version 2's golden tokens, with their checksums intact: the layout is this version's, but their search read `OR`
+    /// in `q` as a word, so a fingerprint from then cannot check a page now (ROADMAP 10.1.70, ADR-0074 decision 10).
+    /// The version byte is what refuses them, and the error names it.
+    #[test]
+    fn tokens_of_version_2_are_refused() {
+        for token in [
+            "AgADAAAAAAAAAAkAAAAAAAAABWl0ZW1zAgcBAQAAAAAAAPg_AQLzJp7Y",
+            "AhADAAAAAAAAAAkAAAAAAAAABWl0ZW1zAgcBAQAAAAAAAPg_AQIHAAAAAAAAAKW-WXE",
+            "Aj___________wAAAAAAAQAADXphcGF0aWxsYXMgw7H_____DwQAAQAAAAAAAACAAv__________AwVuaWtl_wQFAwAD_____w8HAAKsAgR_\
+             BQPvzauJZ0UjAfb4laE",
+        ] {
+            let err = Cursor::from_token(token).unwrap_err();
+            assert_eq!(err, CursorTokenError::Version { version: 2 }, "{token}");
+            assert_eq!(
+                err.to_string(),
+                "a cursor token of version 2; this build reads version 3"
+            );
+            // Not damage: the checksum matches, and under version 3 the same bytes are a cursor.
+            let mut bytes = base64url::decode(token).unwrap();
+            let body = bytes.len() - 4;
+            assert_eq!(crc32c(&bytes[..body]).to_le_bytes(), bytes[body..]);
+            bytes[0] = 3;
+            assert!(decode(&summed(bytes[..body].to_vec())).is_ok(), "{token}");
         }
     }
 
@@ -634,7 +665,7 @@ mod tests {
     #[test]
     fn another_version_is_refused_before_anything_else_is_read() {
         let mut bytes = encode(&plain());
-        for version in [0, 1, 3, 0xff] {
+        for version in [0, 1, 2, 4, 0xff] {
             bytes[0] = version;
             // The checksum no longer matches either: the version is what the error names.
             assert_eq!(
@@ -904,7 +935,7 @@ mod tests {
                 max: MAX_CURSOR_TOKEN_LEN
             })
         );
-        // At the bound it is read (and is no token of version 1: its first byte is 0).
+        // At the bound it is read (and is no token of this version: its first byte is 0).
         let at = "A".repeat(MAX_CURSOR_TOKEN_LEN);
         assert_eq!(
             Cursor::from_token(&at),

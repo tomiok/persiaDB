@@ -118,7 +118,7 @@ The lookup runs when `q` is compiled (ROADMAP 4.2.5). L1 only assembles the step
 
 ### How a synonym step is built
 
-The compiler scans each default field's analysis of the required plain words. An excluded clause (`-`), a phrase, or a `field:` clause ends a run, so a match never spans one and none of those is expanded. Each word is analyzed on its own, and numbered after the words before it, so a run reads as one analysis of those words.
+The compiler scans each default field's analysis of the required plain words. An excluded clause (`-`), a phrase, a `field:` clause, or an `OR` group ends a run, so a match never spans one and none of those is expanded. Each word is analyzed on its own, and numbered after the words before it, so a run reads as one analysis of those words.
 
 A match covers whole clauses. It starts at a word's first token and ends at a word's last, so `mail` inside `e-mail` is not replaced on its own. From each such start it takes the longest term that ends on a word boundary. Matches do not overlap. The alternatives are the other terms of every group that contains the match, in group order, then term order, each once, up to 50 per matched term (SPEC §7.6).
 
@@ -148,7 +148,7 @@ This is search relaxation, not a completion list. A `suggest` API that returns t
 
 ### Which terms become prefixes
 
-A term here is one field's analyzed form of a word. The length is that analyzed term, in Unicode scalar values. Under the `en` analyzer, `running` is `run`, which is 3 characters, so it can be expanded even when it is not the last word. A shorter analyzed term is expanded only when it is the last term. The last term is expanded at any length: it is the word a user may still be typing. It is the last token of the last required word, per field when the fields split that word (`e-mail` yields `e` and `mail`).
+A term here is one field's analyzed form of a word. The length is that analyzed term, in Unicode scalar values. Under the `en` analyzer, `running` is `run`, which is 3 characters, so it can be expanded even when it is not the last word. A shorter analyzed term is expanded only when it is the last term. The last term is expanded at any length: it is the word a user may still be typing. It is the last token of the last required word, per field when the fields split that word (`e-mail` yields `e` and `mail`). When the last required clause is an `OR` group whose last operand is a word, the last term is that operand's: `red OR blu` completes `blu`.
 
 Only `text` fields expand. A `keyword` value stays exact. A one-term query skips L2 and can still match at L3, as `sand` does in the sample above.
 

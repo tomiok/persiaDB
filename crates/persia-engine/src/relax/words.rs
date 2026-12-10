@@ -5,13 +5,16 @@
 //! terms of the fields the search lets the levels rewrite are offered to the level: `text` fields whose analyzer does
 //! not stack tokens ([`super::LevelInput::expands`]). The level decides which of those it rewrites, and into what.
 //! Excluded clauses, phrases and `field:` clauses are not rewritten, as they ask for their text exactly, nor are
-//! filters.
+//! filters. An OR group (SPEC §7.1.1, ROADMAP 10.1.70) stays a group: its word operands are rewritten in place as word
+//! clauses are, its phrase and `field:` operands stay exact, and only its last operand can hold the last term.
 //!
 //! A rewritten `combined` becomes a `bool` of `should` clauses: the fields it keeps exact, as one `combined`, and the
 //! level's query per rewritten field. That query scores with its field's schema `boost` as the field weight (SPEC
 //! §7.2), as a `term` does, so it is boosted only by the ratio of a `fields` weight to that boost, when they differ.
 
-use crate::query::{BoolQuery, BoostQuery, ClauseKind, CombinedQuery, Compiled, Filter, Query};
+use crate::query::{
+    BoolQuery, BoostQuery, ClauseKind, CombinedQuery, Compiled, CompiledOperand, Filter, Query,
+};
 use crate::schema::FieldId;
 
 /// The largest `boost` a query holds (SPEC §7.1: `0 < w ≤ 1000`).
@@ -52,15 +55,17 @@ impl Words<'_> {
             }
             for (i, part) in parts.iter().enumerate() {
                 let is_last = Some(index) == last && i + 1 == parts.len();
-                match clause.kind {
-                    ClauseKind::Word => match self.rewrite(part, is_last) {
-                        Some(q) => {
-                            rewritten = true;
-                            must.push(q);
-                        }
-                        None => must.push(part.clone()),
-                    },
-                    _ => must.push(part.clone()),
+                let changed = match clause.kind {
+                    ClauseKind::Word => self.rewrite(part, is_last),
+                    ClauseKind::Or => self.rewrite_group(part, &clause.operands, is_last),
+                    _ => None,
+                };
+                match changed {
+                    Some(q) => {
+                        rewritten = true;
+                        must.push(q);
+                    }
+                    None => must.push(part.clone()),
                 }
             }
         }
@@ -110,6 +115,41 @@ impl Words<'_> {
             }
         }
         changed
+    }
+
+    /// An OR group's part (SPEC §7.1.1, §7.6, ROADMAP 10.1.70), `bool { should: [operands], minimum_should_match: 1 }`,
+    /// with each word operand's `should` clause rewritten in place as a word clause's parts are, its phrase and
+    /// `field:` operands exact; `None` when no operand is rewritten. Its `should` clauses are other words, not one
+    /// word's readings over the fields, so only the last operand holds the last term (`last`, when the group is the
+    /// last required clause), and only when it is a word (SPEC §7.6 L3: `red OR blu` completes `blu`). A word
+    /// operand's `should` clause is its one part, or a `bool` requiring its parts, whose last `must` clause
+    /// [`Self::rewrite`] marks last as a word's last part. `None` too when the part is not a group of `operands`
+    /// (one `should` clause each): it is not the clause the compiler built.
+    fn rewrite_group(
+        &self,
+        part: &Query,
+        operands: &[CompiledOperand],
+        last: bool,
+    ) -> Option<Query> {
+        let Query::Bool(group) = part else {
+            return None;
+        };
+        if group.should.len() != operands.len() {
+            return None;
+        }
+        let mut group = group.clone();
+        let n = operands.len();
+        let mut changed = false;
+        for (i, (clause, operand)) in group.should.iter_mut().zip(operands).enumerate() {
+            if operand.kind != ClauseKind::Word {
+                continue;
+            }
+            if let Some(q) = self.rewrite(clause, last && i + 1 == n) {
+                *clause = q;
+                changed = true;
+            }
+        }
+        changed.then_some(Query::Bool(group))
     }
 
     /// The level's query for `term` of `field`, when the field may be rewritten and the level rewrites it.

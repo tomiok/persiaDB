@@ -2,12 +2,12 @@
 //! checked against (SPEC §7.1, ROADMAP 7.1).
 //!
 //! A [`Query`] built by hand is checked with [`Query::validate`]; [`QueryCompiler::compile`] turns user text into a
-//! query that always validates and never fails (SPEC §7.1.1), and [`Filter::from_json`] parses and validates the
-//! filter DSL (SPEC §7.1.2).
+//! query that always validates and never fails (SPEC §7.1.1; `OR` groups, ROADMAP 10.1.70), and
+//! [`Filter::from_json`] parses and validates the filter DSL (SPEC §7.1.2).
 //!
 //! ```
 //! use persia_analysis::AnalyzerRegistry;
-//! use persia_engine::query::{DefaultFields, Filter, Query, QueryCompiler, QueryLimits};
+//! use persia_engine::query::{ClauseKind, DefaultFields, Filter, Query, QueryCompiler, QueryLimits};
 //! use persia_engine::schema::{FieldKind, KeywordOptions, SchemaBuilder, TextOptions};
 //!
 //! let schema = SchemaBuilder::new("products")
@@ -24,6 +24,18 @@
 //! let Query::Bool(query) = compiled.query() else { unreachable!() };
 //! assert_eq!((query.must.len(), query.must_not.len()), (3, 1));
 //! compiled.query().validate(&schema, &limits)?;
+//!
+//! // `OR` between two clauses joins them into one required group, which binds tighter than the default AND.
+//! let compiled = compiler.compile("red OR blue shoes", &DefaultFields::all(&schema), &limits);
+//! let Query::Bool(query) = compiled.query() else { unreachable!() };
+//! let Query::Bool(group) = &query.must[0] else { unreachable!() };
+//! assert_eq!((query.must.len(), query.should.len()), (2, 0));
+//! assert_eq!((group.should.len(), group.minimum_should_match), (2, 1));
+//! assert_eq!(compiled.clauses[0].kind, ClauseKind::Or);
+//! let spans: Vec<_> = compiled.clauses[0].operands.iter().map(|o| o.span.clone()).collect();
+//! assert_eq!((compiled.source(0), spans), (Some("red OR blue"), vec![0..3, 7..11]));
+//! assert_eq!((compiled.source(1), compiled.clauses[1].kind), (Some("shoes"), ClauseKind::Word));
+//! assert_eq!(compiled.effective(), "red OR blue shoes");
 //!
 //! let filter = Filter::from_json(r#"{"and": [{"term": ["brand", "nike"]}, {"range": ["price", {"lte": 100}]}]}"#, &schema, &limits)?;
 //! assert!(matches!(filter, Filter::And(ref all) if all.len() == 2));
@@ -43,8 +55,8 @@ pub use ast::{
     PrefixQuery, Query, TermQuery, WeightedTerm,
 };
 pub use compile::{
-    ClauseKind, Compiled, CompiledClause, CompiledSynonym, DefaultFields, QueryCompiler,
-    text_within_limit,
+    ClauseKind, Compiled, CompiledClause, CompiledOperand, CompiledSynonym, DefaultFields,
+    QueryCompiler, text_within_limit,
 };
 pub use filter::{Filter, FilterValue, MAX_FILTER_JSON_LEN};
 pub(crate) use fit::{Fit, StepLimits};

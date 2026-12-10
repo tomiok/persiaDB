@@ -1274,7 +1274,8 @@ those analyzers' versions.
   term given in several groups comes where that group lists it.
 
   The query compiler (§7.1.1, ROADMAP 8.2.1, ADR-0039) scans each default field's analysis of the query: the
-  tokens of its required words (not `-`, not a phrase, not `field:`, any of which ends the scan's run), each word
+  tokens of its required words (not `-`, not a phrase, not `field:`, not in an OR group, also one with one operand left, any of which ends the scan's run; ROADMAP
+  10.1.70), each word
   analyzed alone but numbered after the words before it by the positions they took (a removed token keeps its
   position, so the run reads as one analysis of its words). A match starts at a word's first token and ends with a
   word's last, so it stands for whole clauses: the longest term from each such start that ends on such an end. Fields
@@ -1435,7 +1436,8 @@ returned as it is, and copied as bytes, never re-validated.
 }
 ```
 Programmatic query AST (term, combined, phrase, prefix, fuzzy, bool must/should/must_not, filter, boost,
-constant_score, match_all) is the internal form; `q` text is compiled to it (§7.1.1, default operator AND), and
+constant_score, match_all) is the internal form; `q` text is compiled to it (§7.1.1, default operator AND, explicit
+`OR` between clauses), and
 `filter` and `soft_filter` become the filter clauses of its root bool (§7.1.2), hard ones first. Terms in the AST are analyzed terms, as the index holds
 them. `combined` is one query word over several `text` fields, each with its own analyzed term and weight `w_f`,
 scored as one BM25F term (§7.2). A `bool` matches a document that matches every `must` and `filter` clause, no
@@ -1487,7 +1489,8 @@ the sum of those scores, added in byte order of the terms, as a `bool` of `shoul
 
 #### 7.1.1 User text
 `q` is compiled to the AST and **never fails**: syntax that does not parse is read as plain text. Clauses are separated
-by Unicode whitespace and all required (default AND); each is `[-][field:](word | "phrase")`:
+by Unicode whitespace and all required (default AND), except that `OR` between two clauses joins them into one
+required *OR group* (below; ROADMAP 10.1.70, ADR-0074); each is `[-][field:](word | "phrase")`:
 
 - A **word** is analyzed with the query-time analyzer (§6.3.4) of each default field: the `text` fields named by
   `fields` (`"name"` or `"name^weight"`; a weight overrides the schema `boost` as `w_f`), or every `text` field with its
@@ -1507,30 +1510,60 @@ by Unicode whitespace and all required (default AND); each is `[-][field:](word 
   a `text` field gets `term`s (one token: a `term`; more: as a phrase in that field), a `keyword` field one `term` of
   the text as given, unanalyzed.
 - **`-`** before a clause excludes the documents it matches (`must_not`).
+- **`OR`** between two clauses that are not excluded joins them into an *OR group*, which requires any one of them, its
+  *operands*. `OR` is the operator where a clause of the text, split as above, is exactly the two ASCII capitals, with
+  no `-` or `field:` (`"x"OR y` is `"x" OR y`): `or`, `Or`, `ＯＲ`, `OR,`, `-OR`, `title:OR` and `"OR"` are text, read
+  as before. It binds tighter than the default AND and a chain is one group: `a b OR c` requires `a` and one of `b`,
+  `c`; `a OR b OR c` is one group of three; `a OR b c OR d` two groups. An operand is one clause, so `new york OR
+  boston` requires `new` and one of `york`, `boston`, and `"new york" OR boston` makes the phrase one operand. There
+  are no parentheses (a `(` is a character of its word). An operand is a word, a `"phrase"` or a `field:` clause,
+  compiled as it would be alone: `field:` scopes its own operand only (`title:a OR b` is `title:a` or `b` over the
+  default fields). Several `OR`s in a row between two operands are one operator (`a OR OR b` is `a OR b`). A group
+  compiles to one required clause, `bool { should: [operands], minimum_should_match: 1 }`, each operand's parts as one
+  `should` clause (a `bool` requiring them when it has several), in text order, so a document scores the sum of the
+  operands it matches (§7.2) and an operand given twice counts twice. An operand that analyzes to no token is left out
+  of its group, which then requires one of its other operands (`a OR the` under `en` requires `a`, as Lucene reads it);
+  a group with one operand left is that operand's clause (below), and a group with none is left out. Text in which no
+  clause is exactly `OR` compiles as it would without this rule.
 
 Degradation: `-` and `field:` count only when the clause continues after them without whitespace; `field:` only when
 `field` is a `text` or `keyword` field of the schema (case-sensitive), otherwise `field:word` is a word; a `"` without a
-closing quote is a plain character. Clauses that analyze to no token are left out, and so are tokens longer than
-32 KiB (no document holds one). With no clause left, the query is `match_all`: empty text browses (§7.6's fallback ranks
-it). A query with exactly one required clause is that clause, so `max_depth` sees that clause's own depth (a single
-term fits `max_depth` 1). Text beyond `max_text_len` bytes is left out at a character boundary, then moved back to the
-end of the last clause that lies wholly inside the cut: a word the cut would split (`running` kept as `runn`) and a
+closing quote is a plain character. An `OR` that joins no two operands (at the start or end of the text, beside an
+excluded clause, or alone) is left out, not read as the word `or`, so `effective` (below) recompiles to the same query
+and cannot turn such an `OR` into an operator (`a OR -— b` under `standard` would otherwise require `or`, and its
+`effective` `a OR b` would not). `"OR"` searches the word. Clauses that analyze to no token are left out, and so are
+tokens longer than 32 KiB (no document holds one). With no clause left, the query is `match_all`: empty text browses
+(§7.6's fallback ranks it). A query with exactly one required clause is that clause, so `max_depth` sees that
+clause's own depth (a single term fits `max_depth` 1; a query that is one OR group is the group's `bool`, one more than
+its deepest operand: `a OR b` needs `max_depth` 2, and 3 when an operand has several parts, a word split in two or a
+phrase over several fields). Text beyond `max_text_len` bytes is left out at a character boundary, then moved back to
+the end of the last clause that lies wholly inside the cut: a word the cut would split (`running` kept as `runn`) and a
 phrase whose closing quote the cut would remove are left out with it. Either would become a required term and, under
-the default AND, match nothing. Only the capped prefix is read. Every clause from the first one that would exceed a
-limit of §7.1.3 is left out too, and the response reports it as `query_truncated: true` (distinct from relaxation's
-`truncated`, §7.6); the compiled query always satisfies the limits. The clause count includes a root `bool` even when
-the query is a single clause.
+the default AND, match nothing. An OR group is kept whole or left out whole, since a group cut short requires more
+than the text asked: the cut leaves out a group that does not end inside it, and also a clause that is not excluded
+(alone, or the last operand of a group, with its group) when the clause after it in the full text is exactly `OR`
+(`x a| OR b` keeps `x`; so do `x a O|R b`, `x a OR| b` and `x a OR b|b`). An excluded clause is kept. It may leave out
+more than a full read would (`x a| OR -b` and `x a| OR` at the end also keep `x`), never less. Only the capped prefix
+is compiled; to find that `OR`, the cut reads past the cap only the whitespace after it, then the 2 bytes of `OR` and
+the character after them. So a cut only ever leaves out requirements. Every clause from the first one that would
+exceed a limit of §7.1.3 is left out too, an OR group whole, and the response reports it as `query_truncated: true`
+(distinct from relaxation's `truncated`, §7.6); the compiled query always satisfies the limits. The clause count
+includes a root `bool` even when the query is a single clause.
 
 Sources (ROADMAP 8.1.7): the compiled query keeps the text read (the capped prefix; §7.6's `original`) and, for each
 clause that compiled to part of it, in text order, its byte span in that text and its parts. A span runs from the
 clause's first character (its `-`, field name or body) to its last (a phrase's closing quote), without the whitespace
-around it; spans are on character boundaries and do not overlap. Each clause's parts are its entries of the root
-`must` (or `must_not` for `-`); a single required part is the query itself. A clause left out (no token, past a
+around it; spans are on character boundaries and do not overlap. An OR group is one clause: its span runs from its
+first operand's first character to its last operand's last, with its `OR`s and any operand left out inside it. Each
+clause's parts are its entries of the root `must` (or `must_not` for `-`); a group's are one `must` entry, its `bool`; a
+single required part is the query itself. A clause left out (no token, past a
 limit) has none. A request's `filter`, then its `soft_filter` (ROADMAP 8.2.13), join the compiled query as the filter
 clauses of its root `bool` (§7.1, ROADMAP 8.1.17): added to the root's when the query is a `bool` around the clauses,
 else the query is wrapped,
 `bool { must: [query], filter }`. A single part that is a `bool` itself (a phrase in a field without positions, a
-word the fields split apart) is wrapped too: a filter beside its `should` clauses would make them optional. The
+word the fields split apart) is wrapped too: a filter beside its `should` clauses would make them optional. So is an
+OR group's, though its `minimum_should_match` 1 keeps it required, so that every single `bool` part joins its filters
+alike. The
 clauses keep their parts either way, so the cascade (§7.6) reads the same clauses, and every step keeps the filter.
 The compiled query keeps the request filter beside its query too (ROADMAP 8.2.14, ADR-0048), the hard `filter` and
 the `soft_filter` apart (`Compiled::filter`, `Compiled::soft_filter`; a filter given as both is hard), and its query is
@@ -1559,7 +1592,11 @@ that a default field analyzes to no token because its analyzer's stopword filter
 `ｔｈｅ`). Text in which a field's tokenizer finds no word (`—`) is not a stopword, whatever the field. Another default
 field may keep a stopword, so it stays a clause: `the` over a `standard` title and an `en` body is a stopword. A
 `field:` clause is never one (its field would leave nothing to compile). Each clause states its form too (ROADMAP 8.2.3,
-for §7.6's L3): a word, a `"phrase"` (also one of a single token, which compiles as a word), or a `field:` clause.
+for §7.6's L3): a word, a `"phrase"` (also one of a single token, which compiles as a word), a `field:` clause, or an
+OR group (ROADMAP 10.1.70). A group lists its operands that compiled, in text order, each with its span, its form (a
+word, a phrase or a `field:` clause) and whether it is a stopword, and is a stopword itself when each of them is one.
+A group with one operand left is that operand's clause, of its form, with the group's span, so `effective` recompiles
+it; it still lists that operand with its own span, which L4 reads (§7.6), and still ends an L1 run (§6.3.2).
 
 #### 7.1.2 Filters
 `filter` and `soft_filter` (ROADMAP 8.2.13, ADR-0056) are each one JSON object of the same grammar and limits, with
@@ -1626,7 +1663,7 @@ compilation's, which see only those. Defaults, configurable per engine:
 | `max_clauses` | 1024 | query and filter nodes, at every level |
 | `max_expansions` | 1024 | the `max_expansions` of every `prefix` and `fuzzy`, summed |
 | `max_depth` | 32 | nesting: a leaf is 1, a node one more than its deepest child |
-| `max_text_len` | 8 KiB | bytes of `q` read |
+| `max_text_len` | 8 KiB | bytes of `q` compiled (a cut reads one character past them and, to find an `OR` after them, the whitespace there, the 2 bytes of `OR` and the character after them, §7.1.1) |
 
 #### 7.1.4 Request JSON
 The request is one JSON object of the keys of §7.1's example (ROADMAP 10.1.10, ADR-0062), each optional. Requests
@@ -1757,7 +1794,8 @@ bonus = Σ_{adjacent pairs (i, j), query order}  (λ · min(idf_i, idf_j)) · π
 with each word's `idf` as above (a `combined`'s from its largest `df`); a pair with no field where both words have a
 term is left out. A `prefix` or `fuzzy` is not a word here, even one that kept a single term. The `bool` scores `(Σ must) + bonus + (Σ matching should)`, added in that order. No other clause
 pairs: not a `phrase`, `should`, `filter` or `must_not` clauses, a word under `boost` (a `fuzzy` term's weight
-included), nor a field without positions; a single word is no `bool` (§7.1.1). The bonus is **off by default**: a plan
+included), nor a field without positions; a single word is no `bool` (§7.1.1). An OR group (§7.1.1) is a `bool` of `should`
+clauses, no word: it pairs with neither neighbour, so no two words pair across it (`red a OR b shoes` has no pair). The bonus is **off by default**: a plan
 adds it only when asked (`SearchPlan::with_proximity`). Its measured cost on AND queries buys no nDCG@10 gain yet
 (ADR-0036, Results; §16.1), so it stays opt-in until judged queries it can decide show a gain (ROADMAP 15.1.6). A request asks for it with `"proximity": true` (§7.1.4, ROADMAP 10.1.7), which only a search that does not relax takes: a
 relaxed search (§7.6) plans every step without it (the bonus across relaxed steps is ROADMAP 10.1.14). Without it the bonus is 0 and not added. With
@@ -1989,7 +2027,9 @@ nowhere else. A page of a request whose fingerprint differs is an error (an inva
 checks above, so a cursor of another view, sort or setting is reported as that. The page (`limit`, `offset`), the
 facets, the projection and `explain` do not count, as they do not change the ranking. A search run without a request
 (the engine's own `search` and relaxed search) records none, so its cursors and a request's do not page each other. The
-encoding is ADR-0062's (item 11, amended); `q` is hashed as written, not as analyzed.
+encoding is ADR-0062's (item 11, amended); `q` is hashed as written, not as analyzed or compiled. So a `q` holding `OR`
+has the fingerprint it had when a build read `OR` as a word (before ROADMAP 10.1.70): that change of what `q` means
+took a new token version, 3, so that such a token is refused rather than paging another ranking (ADR-0074).
 A request sets `proximity` (§7.1.4), and a caller building its own
 `SearchPlan` sets it on the plan; the relaxed search always plans without it, so a cursor from a proximity-on search
 pages only a plain search asked with `"proximity": true`.
@@ -1997,9 +2037,9 @@ pages only a plain search asked with `"proximity": true`.
 In JSON a cursor is a *cursor token* (ROADMAP 10.1.10, ADR-0062): a request's `search_after` takes one, and a response
 gives each hit's cursor as one (ROADMAP 10.1.13). A token is opaque text: base64url without padding (RFC 4648 §5) of a
 binary encoding of the cursor that starts with a version byte and ends with the CRC-32C of every byte before it.
-Version 2, integers little-endian, `varint` as §4.1:
+Version 3, integers little-endian, `varint` as §4.1:
 ```
-u8      version = 2
+u8      version = 3
 u8      flags: 1 proximity, 2 has step, 4 has relaxation settings, 8 the location is the memtable, 16 has a request
         fingerprint, 32 the step is L5 `fallback`'s (only with "has step"); other bits 0
 u64     snapshot seq
@@ -2017,9 +2057,11 @@ varint  level bits (bit i: level Li), varint min_results, u8 1 fill | 2 filters 
 u64     request fingerprint                                                  (only with "has a request fingerprint")
 u32     CRC-32C of every byte above
 ```
-Version 1 (ROADMAP 10.1.10) had neither the flag 16 nor the fingerprint; version 2 refuses it as any version it does not
-read (an invalid argument): there is no compatibility promise before 1.0, and its page could not be checked against
-its request.
+Version 1 (ROADMAP 10.1.10) had neither the flag 16 nor the fingerprint. Version 2 has version 3's layout, but its search
+read `OR` in `q` as a word (ROADMAP 10.1.70, ADR-0074): its fingerprint would accept a page whose query now groups the
+words, and whose steps are other steps. Version 3 refuses both as any version it does not read (an invalid argument
+that names the version): there is no compatibility promise before 1.0, and a page of either could not be checked
+against its request.
 Nothing stores a token, so it is not an on-disk format (§15) and has no fixture directory. Clients hold tokens
 between requests, though, and a token outlives the process that made it while its snapshot and memtable view are
 still the ones searched, so the version byte is its compatibility rule: any change to the layout, or to what a field
@@ -2106,7 +2148,7 @@ the keys of each object in it; a value that is absent is left out, never `null`:
 {"hits": [{"document": {"id": "a", "title": "red shoes", "price": 80.5},   // §6.4.1's output form, projected (§7.5.1)
            "score": 1.25,
            "sort": [1.25, 80.5],                 // one per sort key (§7.4); null for a document without a value
-           "cursor": "AgAD...",                  // the cursor token of the page after this hit (§7.4)
+           "cursor": "AwAD...",                  // the cursor token of the page after this hit (§7.4)
            "explanation": {"relaxed": {...}},    // only with "explain": true (§7.7)
            "level": "exact", "step": 0, "rank_score": 1.25}],   // a relaxed search's hits only (§7.6)
  "facets": [{"field": "brand", "values": [{"value": "nike", "count": 3}]}],   // request order (§7.5)
@@ -2150,7 +2192,7 @@ stopping at the first level that satisfies `min_results` (or continuing to fill 
 
 | Level | Name | Behavior |
 |---|---|---|
-| L0 | `exact` | All query terms required (AND), analyzed |
+| L0 | `exact` | All query terms required (AND), analyzed; an OR group is satisfied by any one of its operands (§7.1.1) |
 | L1 | `synonyms` | Expand terms with collection synonyms (OR within group; cap expansions per matched term, default 50; §6.3.2) |
 | L2 | `drop_terms` | `minimum_should_match` (§7.1) steps over the `n` terms: 100% → 75% → 50% → 1 term, each percentage `p` the count `max(1, ⌊p · n / 100⌋)` (rounded down, as Elasticsearch does; a step whose count repeats the previous one, L0's `n` first, is not built, so 100% never is). Any `count` of the terms match; stopwords and low-IDF terms are the ones a step reports dropped first (below) |
 | L3 | `prefix` | Prefix-expand the last term if len ≥ 2 (and others if len ≥ 3) via FST range scan (cap expansions, default 50) |
@@ -2218,6 +2260,17 @@ rewrite (it is not rewritten, and the last term stays the last clause's), L5 sel
 and the filter step keeps it, as L0's root. It is not rendered in any step's `effective`, which names the clauses
 alone.
 
+An OR group (§7.1.1, ROADMAP 10.1.70, ADR-0074) is one required clause to every level, and the cascade is the same for
+a query that holds one: `min_results` counts its hits from the top as for any query (a group widens L0, so such a
+query relaxes only when L0 still found fewer), every level builds its steps from L0's query, and the steps nest and
+exclude as below. L1 does not expand inside a group (a group ends a run; ROADMAP 10.1.71). L2 keeps or drops a group whole, as one
+term: dropping one of its operands would require more, not less. L3 and L4 rewrite the word operands of a group in
+place, as they rewrite word clauses, and leave its phrase and `field:` operands exact: a group stays a group, each
+operand matching as its word does at that level. L5 drops a group with the other required clauses (of `a OR b` alone,
+the query is the group's `bool`, which has no `must_not` or `filter`, so L5's query is `match_all` under the
+request's filters), and L6 keeps it. A query whose one required clause is a group (`a OR b`, also `a OR b -c`) has one
+term, so L2 builds no step for it.
+
 A query's `relax` (ROADMAP 8.3.1, ADR-0045) is `false`, `true` or an object. `false` is `{"enabled": false}`, and
 `true` is `{"enabled": true}`. The object takes the keys of §6.2.3's `relaxation`: `enabled`, `min_results`, `levels`,
 `fallback`, `fill`, `filters` and `budget_ms`. No key is for the collection only. The limits a step is held to
@@ -2257,13 +2310,14 @@ L1 `synonyms` (ROADMAP 8.2.1, ADR-0039). It builds one step, listed as `synonyms
 compiler found to be synonym terms (§6.3.2): L0's query with each run required as `bool { should: [the run, its
 alternatives...] }` (the run's clauses alone, or all of them required), so a document matches with the run or any
 alternative, and BM25F sums those it holds. L0's other required clauses, its excluded clauses (not expanded: more
-alternatives would exclude more) and its filters stay as they are. Its `effective` is L0's: every clause is kept. A
+alternatives would exclude more) and its filters stay as they are. Its `effective` is L0's: every clause is kept. An
+OR group (§7.1.1) ends a run and stays as it is: its operands are not expanded (ROADMAP 10.1.70; 10.1.71 expands them). A
 query without such a run, or not compiled from `q`, skips the level: a programmatic query has no text to scan. The step
 reads no statistics. Within §7.1.3's limits it keeps fewer alternatives (`synonyms:cut`), or is skipped.
 
 L2 `drop_terms` (ROADMAP 8.2.2, ADR-0038). Its *terms* are the query's required clauses: of a query compiled from `q`, each
 clause of §7.1.1 that is not excluded (`-`), whatever its parts (a phrase, a word split in two, a word over several
-fields is one term); of a programmatic query, the `must` clauses of a root `bool` that has no `should` clauses and a
+fields, an OR group is one term); of a programmatic query, the `must` clauses of a root `bool` that has no `should` clauses and a
 `minimum_should_match` of 0, none of which holds a filter at any depth (a step that did not require such a clause
 would match documents its filter rejects, ROADMAP 8.2.13). Any other query, and one of fewer than 2 terms, skips the
 level (ROADMAP 8.2.2.3): no
@@ -2280,7 +2334,10 @@ qualify the first ones). A term holds no document when the `df`s its IDF reads s
 `should` clauses than it requires (its `minimum_should_match`, and at least one with no `must` or `filter` clause),
 and a `boost` or `constant_score` around such a query. A term's IDF is about
 as BM25F scores it (§7.2), over the search's statistics: a `term`'s, a `combined`'s of its largest `df`, a `phrase`'s
-the sum of its terms', a `bool`'s the sum of its `must` clauses' and the largest of its `should` clauses', `boost` and
+the sum of its terms', a `bool`'s the sum of its `must` clauses' and the largest of its `should` clauses' (of an OR
+group, the largest of its operands' that some document holds, when one does: an operand no document holds, a typo,
+would otherwise lend the group the largest IDF; a kept group's `effective` is its whole span, operands no document
+holds included, since they are not terms of their own), `boost` and
 `constant_score` their query's, and 0 for `prefix`, `fuzzy` and `match_all`. Importance does not change which
 documents match: it orders the `should` clauses, most important first, and decides the step's `effective`, the text
 of its `k` most important terms and every excluded clause, in text order, one space apart. That text names the terms
@@ -2293,18 +2350,23 @@ L3 `prefix` (ROADMAP 8.2.3, ADR-0040). It builds one step, listed as `prefix`, f
 of ROADMAP 8.2.7, below): each *term* it expands
 becomes a `prefix` of that term with `max_expansions` 50, which planning expands over the views' terms and keeps by
 collection `df` (§7.1). A term is a field's analyzed term of a word: of a query compiled from `q`, one per field of a
-word clause's parts (each `combined`, and each field of a word the fields split apart); of a programmatic query, each
+word clause's parts (each `combined`, and each field of a word the fields split apart), and so of each word operand
+of an OR group (§7.1.1, ROADMAP 10.1.70); of a programmatic query, each
 `term` and `combined` field of a root `bool`'s `must` clauses (under `bool` and `boost`), or of a `term` or
 `combined` alone. Within a nested `bool`, its last `must` clause holds the last term of the clause that holds it, and
-so does each of its `should` clauses (each one field's reading of the same word, as the compiler builds them). A term is expanded when its field is a `text` field whose analyzer does not stack tokens, and it is
+so does each of its `should` clauses (each one field's reading of the same word, as the compiler builds them). Of a
+query compiled from `q`, an OR group's `should` clauses are its operands, other words, not readings of one: only its
+last operand can hold the last term (the clause model, not the shape, tells a group; a programmatic query's nested
+`bool` is read as above). A term is expanded when its field is a `text` field whose analyzer does not stack tokens, and it is
 the *last term* and has at least 2 characters, or has at least 3 characters (Unicode scalar values of the analyzed
 term: `running` under `en` is `run`, 3; `ñu` is 2, in 3 bytes). The last term is the last part of the last required
-clause when that clause is a word (of a word the fields split apart, each field's last token), and the last `must`
+clause when that clause is a word (of a word the fields split apart, each field's last token), or an OR group whose
+last operand is a word (that operand's last part: `red OR blu` completes `blu`), and the last `must`
 clause of a programmatic root `bool`: it is expanded shorter than the others, as the word a user may still be typing,
 but not from one character, whose prefix starts a large share of a field's terms, all walked in every view before
 the 50 are kept by `df`, to complete a word that says almost nothing (ROADMAP 8.1.20, ADR-0057). A last term of one
 character stays exact, so the tier step `prefix:last` (below), which expands it alone, is not built. Excluded clauses, phrases (even of one token)
-and `field:` clauses are not expanded, since they ask for their text exactly. Neither are a field's terms when its
+and `field:` clauses are not expanded, since they ask for their text exactly, also as operands of an OR group. Neither are a field's terms when its
 analyzer stacks tokens (`edge_ngram`, §6.3.1): its index already holds each word's prefixes, so the term matches the
 documents a prefix would, and the stacked grams would add their scores together. An expanded `combined` becomes a
 `bool` of `should` clauses: its exact fields as one `combined`, and per expanded field, in the `combined`'s order, the
@@ -2327,7 +2389,7 @@ L4 `fuzzy` (ROADMAP 8.2.4, ADR-0042). It builds one step, listed as `fuzzy`, fro
 ROADMAP 8.2.7, below): each term it rewrites
 becomes a `fuzzy` of that term with `max_expansions` 50, which planning expands over the views' terms (each view's
 term dictionary intersected with the optimal string alignment automaton) and keeps by collection `df` (§7.1). Its
-terms are L3's: a field's analyzed term of a word clause, or a `term` or `combined` field of a programmatic query, in
+terms are L3's: a field's analyzed term of a word clause or of a word operand of an OR group, or a `term` or `combined` field of a programmatic query, in
 a `text` field whose analyzer does not stack tokens; excluded clauses, phrases, `field:` clauses, filters and a
 programmatic root `bool` with `should` clauses or a `minimum_should_match` stay as they are, for L3's reasons. A
 term's *length* is its number of Unicode scalar values after analysis, as at L3 (`café` is 4, in 5 bytes), and it
@@ -2339,7 +2401,9 @@ correction at the same frequency and length. A query that rewrites no term skips
 its `fuzzy` queries are cut (`fuzzy:cut`) or it is skipped (`fuzzy:skipped`). A term of 8 characters or more first
 gets a tier step, `fuzzy:1` (below). Its steps are nested (below, ROADMAP 8.2.12), unlike L3's.
 Its `corrected` and `effective` say what L4 changed ("did you mean", ROADMAP 8.2.4.3). A word is *corrected* when it
-is a required word clause of one part (one token over the default fields: a `term` or a `combined`), no field of it
+is a required word clause of one part (one token over the default fields: a `term` or a `combined`), or such a word
+operand of an OR group (ROADMAP 10.1.70; of a group with one operand left, that operand: `corrected` names its text
+as written, and `effective` replaces its span inside the group's), no field of it
 holds its term (collection `df` 0, so no document does), and a field the step rewrites has a term within the word's
 distance of collection `df` above 0 (a segment's deleted documents count, §7.2, so until a merge drops them the term may
 be one only deleted documents hold). Its correction is the term that field's `fuzzy` keeps first (§7.1: the fewest
@@ -2349,7 +2413,7 @@ terms (ROADMAP 8.2.12: of a word of 8 characters or more, the closest term, not 
 `corrected` lists
 each such word in text order, as written (`Zapatilas`), with its correction as the index holds it (`zapatillas`:
 analyzed, so lowercased, and a stem under a stemming analyzer). `effective` is L0's text with each corrected word's
-clause replaced by its correction, every other clause, excluded ones included, as written. A word some document holds
+clause replaced by its correction (an operand's span, inside its group's: `shoez OR boots` gives `shoes OR boots`), every other clause, excluded ones included, as written. A word some document holds
 is widened by its `fuzzy` but not reported: it matched as typed. A word of several tokens (`e-mial`) is matched
 fuzzily per token but neither corrected nor rewritten in `effective`, which has no text per token. Finding the
 corrections walks each such field's terms as planning does (§7.1), keeping one, under the request's deadline,
@@ -2358,7 +2422,9 @@ step. A query whose words some document holds, or that is not compiled from `q`,
 level, the response states L4's `corrected` and `effective` only when L4 is the hit step (above): with one word some
 document holds and one typo (`red shoez` over `red shoes`), L2's last rung already matches every document L4 can, so
 the response states L2's `effective` (`red`) and no correction, though L4 was built (`level` `fuzzy`). The same
-holds at L3, whose `effective` is L0's (ROADMAP 8.1.22). `effective` sets each correction in as the index holds it, not quoted: it names the terms
+holds at L3, whose `effective` is L0's (ROADMAP 8.1.22). A correction that is exactly `OR` (a field whose analyzer keeps case) is written `"OR"` in `effective`, so it
+reads as the word, not the operator. The length rule above makes none today (a 2-character term is more edits from a
+word of 4 characters or more than its distance allows): the rule holds should that change. `effective` sets each correction in as the index holds it, not quoted: it names the terms
 searched and need not compile back to the step's query (a stem, or a term holding `:`).
 
 Typo and exactness tiers (ROADMAP 8.2.7, ADR-0046). Within a level, a hit that needs fewer edits ranks above one that
@@ -2371,7 +2437,8 @@ exclusion, ranking by step before the request's sort, rank scores, paging, pruni
   Each `fuzzy` keeps its own 50 terms within its distance, the fewest edits first (§7.1), so each of `fuzzy:1` keeps
   only terms the same word's `fuzzy` keeps, and `fuzzy` matches every document `fuzzy:1` matches: the two are nested
   (ROADMAP 8.2.12). The tier is the most edits any one rewritten word
-  needs, not their sum: `fuzzy:1` holds the documents within one edit of every rewritten word. A query whose terms
+  needs, not their sum: `fuzzy:1` holds the documents within one edit of every rewritten required word, and of at least one
+  rewritten operand of each OR group (§7.1.1). A query whose terms
   are all shorter has the one step. Its corrections are found within the capped distances, so when `fuzzy:1` is the hit
   step, `corrected` and `effective` name the terms within one edit.
 - **L3, `prefix:last`.** When L3 expands another term beside the last one, L3 first builds its query with the last
@@ -2380,8 +2447,10 @@ exclusion, ranking by step before the request's sort, rank scores, paging, pruni
   cascade built L2's last rung (one term) before it and did not skip it. That rung took every document holding one of
   the query's terms as typed, so the tier step would match nothing. It is built in the other cases: a plan without
   L2, a query L2 builds no step for (one required clause, also a word the analyzer splits, as `spider-ma` into
-  `spider` and `ma`), or a rung skipped for the limits. The decision depends only on the steps built, so every page
-  of a query makes the same one. Both steps state L0's text.
+  `spider` and `ma`, or one OR group), or a rung skipped for the limits. The decision depends only on the steps built, so every page
+  of a query makes the same one. Both steps state L0's text. In an OR group the other operands are optional, so there
+  `prefix:last` ranks completions of the last operand above completions of the others (`red OR blu`: a document
+  holding `blue` alone above one holding `reddish` alone), while every word outside the group is still held as typed.
 - **Not tiered.** L0's stemming is not tiered: a word matched as typed does not rank above one matched by its stem.
   The index holds the stems alone, so the two cannot be told apart (ROADMAP 8.2.10). L1 is not tiered either. Every
   L1 hit lacks the original of some run, since L0 took those documents, and counting runs per hit would need a key

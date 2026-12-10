@@ -72,9 +72,40 @@ impl SearchRequest {
     /// A request for the user text `q` (SPEC §7.1.1), with every other part at its default: every `text` field
     /// searched, no filter, sorted by score, the first page of the default size, relaxed as the collection says.
     ///
+    /// `q` never fails to parse: syntax that does not parse is read as plain text. Its clauses are separated by
+    /// whitespace and each is required (the default AND):
+    ///
+    /// - a word, analyzed like the fields it searches;
+    /// - a `"phrase"`, its words in that order;
+    /// - `field:` before a word or phrase, which limits it to that `text` or `keyword` field;
+    /// - `-` before a clause, which excludes the documents it matches;
+    /// - `OR` between two clauses, which requires either of them instead. It binds tighter than the default AND:
+    ///   `a b OR c` requires `a`, and `b` or `c`; `a OR b OR c` requires any one of the three. Only `OR` in capitals
+    ///   and on its own is the operator: `or` and `"OR"` are plain text (the word `or` where the field's analyzer keeps
+    ///   it; a stopword under `en` and the other language analyzers), and an `OR` with no clause on one side (at the
+    ///   start or end of the text, or beside an excluded clause) is left out. There are no parentheses.
+    ///
     /// ```
-    /// let request = persia::SearchRequest::new("running shoes");
-    /// # let _ = request;
+    /// use persia::{RelaxOptions, SearchRequest};
+    ///
+    /// # if cfg!(miri) { return Ok(()); } // real files: Miri's isolation has no filesystem
+    /// # let dir = tempfile::tempdir()?;
+    /// # let db = persia::Db::open(dir.path().join("app.persia"))?;
+    /// let products = db.create_collection_json(r#"{"name": "products", "fields": {"title": {"type": "text"}}}"#)?;
+    /// products.put_json(r#"{"id": "p1", "title": "red shoes"}"#)?;
+    /// products.put_json(r#"{"id": "p2", "title": "blue shoes"}"#)?;
+    /// products.put_json(r#"{"id": "p3", "title": "red and blue scarf"}"#)?;
+    /// products.put_json(r#"{"id": "p4", "title": "green hat"}"#)?;
+    /// let ids = |q: &str| -> Result<Vec<String>, persia::Error> {
+    ///     let response = products.search(&SearchRequest::new(q).relax(RelaxOptions::disabled()))?;
+    ///     let mut ids: Vec<String> = response.hits.iter().map(|h| h.document.id().to_owned()).collect();
+    ///     ids.sort();
+    ///     Ok(ids)
+    /// };
+    /// assert_eq!(ids("red OR blue")?, ["p1", "p2", "p3"]); // either word
+    /// assert_eq!(ids("red blue")?, ["p3"]); // both words
+    /// assert_eq!(ids("scarf red OR blue")?, ["p3"]); // scarf, and red or blue
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     #[must_use]
     pub fn new(q: impl Into<String>) -> Self {

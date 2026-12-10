@@ -31,9 +31,11 @@ A rule is either **go**, **in-between**, or **no-go**. The verdict is the worst 
    - A core row that persia does not run (`unsupported`) or that fails cannot be go. It is in-between, and the
      verdict names it.
    - Core rows: `term`, `and`, `phrase`, `filtered`, `sorted`, `facet`.
-   - `or` is reported beside the verdict, not decided on. persia's request API has no disjunction operator (SPEC
-     §7.1.1: user text is AND), so the row is `unsupported` on persia. Stating that before the run keeps it from
-     being read as a loss or a win. Adding the operator is a ROADMAP item, not a reason to drop the row.
+   - `or` is reported beside the verdict, not decided on. When this protocol was registered, persia's request API
+     had no disjunction operator (SPEC §7.1.1: user text was AND), so the row was `unsupported` on persia. Stating
+     that before the run kept it from being read as a loss or a win. User text now has an explicit `OR` (ROADMAP
+     10.1.70, ADR-0074), and persia runs the row as one OR group of the query words (EQUIVALENCE.md); the row stays
+     informational, as registered.
 2. **Indexing throughput.** ratio = Tantivy docs/s / persia docs/s over the bulk load (one durable commit per batch
    on both, EQUIVALENCE.md). go: ratio ≤ 2.0, else in-between.
 3. **Relevance.** relative drop = (Tantivy nDCG@10 − persia nDCG@10) / Tantivy nDCG@10, on the MS MARCO dev
@@ -41,9 +43,10 @@ A rule is either **go**, **in-between**, or **no-go**. The verdict is the worst 
    - Tantivy variant `or`: BM25, query words as a disjunction. This is the standard BM25 baseline, and what
      Tantivy's query parser does by default.
    - persia variant `fill10`: the query text with relaxation filling the 10-hit window (`relax: {"min_results": 10,
-     "fill": true}`). persia's user text is AND, and AND alone leaves most of the window empty on natural-language
-     questions. The relaxation cascade is persia's documented way to rank past AND (SPEC §7.6). Without `fill`,
-     persia's top 10 would be judged against a Tantivy top 10 that ranks every document holding any query word.
+     "fill": true}`). persia's user text is AND by default, and AND alone leaves most of the window empty on
+     natural-language questions. The relaxation cascade is persia's documented way to rank past AND (SPEC §7.6).
+     Without `fill`, persia's top 10 would be judged against a Tantivy top 10 that ranks every document holding any
+     query word.
    - Also reported, not decided on: persia `default` (product defaults, `min_results` 1) and Tantivy `and`.
 4. **Typo row.** go when all of these are reported for the `typo` row:
    - persia `relaxed`: the relaxation cascade on. It must return relaxed hits, so its zero-result rate is below

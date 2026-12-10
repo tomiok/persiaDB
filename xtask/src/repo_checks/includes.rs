@@ -255,8 +255,8 @@ fn fuzz_seed_copies_equal_the_corpus() {
             }
         }
     }
-    // The seed tests read 27 copies (the engine's 13, persia-format's 14): the check is not vacuous.
-    assert!(copies >= 27, "{copies} copies found");
+    // The seed tests read 32 copies (the engine's 18, persia-format's 14): the check is not vacuous.
+    assert!(copies >= 32, "{copies} copies found");
     assert!(differ.is_empty(), "{differ:#?}");
 }
 

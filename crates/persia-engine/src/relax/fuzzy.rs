@@ -5,12 +5,13 @@
 //! query of [`DEFAULT_MAX_EXPANSIONS`] terms at the distance its length allows ([`distance`]), which planning expands
 //! over the views' terms (each segment's FST intersected with the automaton, SPEC §7.1) and keeps the fewest edits
 //! first, then by collection `df`.
-//! The terms rewritten are L3's ([`super::words`]): words of the user text, in `text` fields whose analyzer does not
-//! stack tokens. Excluded clauses, phrases and `field:` clauses stay exact, as they ask for their text exactly; so do
-//! a stacking field's terms, whose grams would add their scores together.
+//! The terms rewritten are L3's ([`super::words`]): words of the user text (word operands of an OR group included,
+//! ROADMAP 10.1.70), in `text` fields whose analyzer does not stack tokens. Excluded clauses, phrases and `field:`
+//! clauses stay exact, as they ask for their text exactly; so do a stacking field's terms, whose grams would add their
+//! scores together.
 
 use core::cmp::Reverse;
-use core::ops::Bound;
+use core::ops::{Bound, Range};
 
 use super::words::Words;
 use super::{Correction, LevelInput, LevelTransform, Step};
@@ -97,7 +98,7 @@ fn step(input: &LevelInput<'_>, query: Query, max: u8) -> Result<Step, ReadError
         Some(compiled) => {
             let found = corrections(compiled, input, max)?;
             let text = effective(compiled, &found);
-            (Some(text), found.into_iter().map(|(_, c)| c).collect())
+            (Some(text), found.into_iter().map(|(_, _, c)| c).collect())
         }
         None => (None, Vec::new()),
     };
@@ -120,15 +121,71 @@ fn capped(term: &str, max: u8) -> Option<u8> {
     distance(term).map(|d| d.min(max))
 }
 
-/// The corrections of `compiled`'s words, each with its clause's index, in text order (SPEC §7.6 `corrected`, ROADMAP
-/// 8.2.4.3, ADR-0042).
+/// A word L4 may correct (SPEC §7.6, ROADMAP 8.2.4.3, 10.1.70): the index of its clause, its bytes in L0's text, and
+/// its one part.
+struct Candidate<'a> {
+    clause: usize,
+    /// The clause's span for a word clause; an operand's for a word operand of an OR group, also of a group with one
+    /// operand left ([`crate::query::CompiledClause::operands`]), whose clause's span is the group's.
+    span: Range<usize>,
+    part: &'a Query,
+}
+
+/// The words of `compiled` L4 may correct, in text order: each required word clause of one part, and each word operand
+/// of one part of an OR group (SPEC §7.6). An operand's `should` clause is its one part unless it is a `bool` (one
+/// requiring its parts, or a word the fields split apart), which [`corrections`] does not correct anyway.
+fn candidates(compiled: &Compiled) -> Vec<Candidate<'_>> {
+    let mut out = Vec::new();
+    for (index, clause) in compiled.clauses.iter().enumerate() {
+        if clause.negated {
+            continue;
+        }
+        match (clause.kind, compiled.parts(index)) {
+            (ClauseKind::Word, Some([part])) => {
+                // A group with one operand left is that operand's clause, under the group's span: the word is the
+                // operand's text alone.
+                let span = match clause.operands.as_slice() {
+                    [operand] => operand.span.clone(),
+                    _ => clause.span.clone(),
+                };
+                out.push(Candidate {
+                    clause: index,
+                    span,
+                    part,
+                });
+            }
+            (ClauseKind::Or, Some([Query::Bool(group)]))
+                if group.should.len() == clause.operands.len() =>
+            {
+                for (part, operand) in group.should.iter().zip(&clause.operands) {
+                    if operand.kind == ClauseKind::Word {
+                        out.push(Candidate {
+                            clause: index,
+                            span: operand.span.clone(),
+                            part,
+                        });
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// A correction of `compiled`'s text: the index of the corrected word's clause, the word's bytes in the text, and
+/// what is reported.
+type Found = (usize, Range<usize>, Correction);
+
+/// The corrections of `compiled`'s words, each with its clause's index and the word's bytes, in text order (SPEC §7.6
+/// `corrected`, ROADMAP 8.2.4.3, ADR-0042).
 ///
 /// A word is corrected when it is a required word clause of one part (a `term`, or a `combined` over the default
-/// fields: one token), no field of it holds its term (collection `df` 0, so no document does), and some field L4
-/// rewrites has a term within the word's distance that a document holds. Its correction is the term a field's
-/// `fuzzy` keeps first (SPEC §7.1: the fewest edits, then the highest collection `df`, ties by bytes, ROADMAP 8.2.12),
-/// the first by that order over the fields, ties to the earlier field: it is searched by the step under any cut
-/// (§7.1.3 keeps each query's first terms). A word's distance
+/// fields: one token), or such a word operand of an OR group (ROADMAP 10.1.70), no field of it holds its term
+/// (collection `df` 0, so no document does), and some field L4 rewrites has a term within the word's distance that a
+/// document holds. Its correction is the term a field's `fuzzy` keeps first (SPEC §7.1: the fewest edits, then the
+/// highest collection `df`, ties by bytes, ROADMAP 8.2.12), the first by that order over the fields, ties to the
+/// earlier field: it is searched by the step under any cut (§7.1.3 keeps each query's first terms). A word's distance
 /// is capped at `max`, as the step's `fuzzy` is (`fuzzy:1` corrects within one edit, ROADMAP 8.2.7). Each such field
 /// is walked as planning walks it ([`expand`], keeping one term). Without the views' terms
 /// ([`LevelInput::terms`]), nothing is corrected.
@@ -139,19 +196,13 @@ fn corrections(
     compiled: &Compiled,
     input: &LevelInput<'_>,
     max: u8,
-) -> Result<Vec<(usize, Correction)>, ReadError> {
+) -> Result<Vec<Found>, ReadError> {
     let Some(terms) = input.terms else {
         return Ok(Vec::new());
     };
     let mut out = Vec::new();
-    for (index, clause) in compiled.clauses.iter().enumerate() {
-        if clause.negated || clause.kind != ClauseKind::Word {
-            continue;
-        }
-        let Some([part]) = compiled.parts(index) else {
-            continue;
-        };
-        let fields: Vec<(FieldId, &str)> = match part {
+    for candidate in candidates(compiled) {
+        let fields: Vec<(FieldId, &str)> = match candidate.part {
             Query::Term(t) => vec![(t.field, t.term.as_str())],
             Query::Combined(c) => c
                 .fields
@@ -198,10 +249,11 @@ fn corrections(
         // Index terms of `text` fields are UTF-8; one that is not is not reported.
         if let Some((_, _, found)) = best
             && let Ok(corrected) = String::from_utf8(found)
-            && let Some(original) = compiled.source(index)
+            && let Some(original) = compiled.text.get(candidate.span.clone())
         {
             out.push((
-                index,
+                candidate.clause,
+                candidate.span,
                 Correction {
                     original: original.to_owned(),
                     corrected,
@@ -213,17 +265,27 @@ fn corrections(
 }
 
 /// L0's text with each corrected word replaced by its correction (SPEC §7.6 `effective`): every clause, excluded ones
-/// included, in text order, one space apart, as [`Compiled::effective`] renders them.
-fn effective(compiled: &Compiled, corrections: &[(usize, Correction)]) -> String {
+/// included, in text order, one space apart, as [`Compiled::effective`] renders them. A word clause's correction
+/// replaces the clause; an OR group operand's replaces the operand's bytes inside its group's text (`shoez OR boots`
+/// gives `shoes OR boots`). A correction that is exactly `OR` (a field whose analyzer keeps case) is written `"OR"`, so
+/// it reads as the word, not the operator (ROADMAP 10.1.70).
+fn effective(compiled: &Compiled, corrections: &[Found]) -> String {
     let mut text = String::new();
-    for index in 0..compiled.clauses.len() {
+    for (index, clause) in compiled.clauses.iter().enumerate() {
         if !text.is_empty() {
             text.push(' ');
         }
-        match corrections.iter().find(|(i, _)| *i == index) {
-            Some((_, c)) => text.push_str(&c.corrected),
-            None => text.push_str(compiled.source(index).unwrap_or("")),
+        let mut at = clause.span.start;
+        for (_, span, c) in corrections.iter().filter(|(i, _, _)| *i == index) {
+            text.push_str(compiled.text.get(at..span.start).unwrap_or(""));
+            if c.corrected == "OR" {
+                text.push_str("\"OR\"");
+            } else {
+                text.push_str(&c.corrected);
+            }
+            at = span.end;
         }
+        text.push_str(compiled.text.get(at..clause.span.end).unwrap_or(""));
     }
     text
 }

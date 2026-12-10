@@ -378,3 +378,34 @@ fn an_exclusion_added_to_the_root_stays_on_the_step() {
     };
     assert_eq!(b.must_not, want);
 }
+
+/// SPEC §7.6 L1 (ROADMAP 10.1.70): an OR group ends a run and stays as it is, an ordinary required clause of the step
+/// beside the runs; a synonym term inside a group is not expanded, so a query whose only such term is in a group skips
+/// the level.
+#[test]
+fn an_or_group_stays_as_it_is_beside_the_runs() {
+    let compiled = compile("tv red OR blue -used");
+    let Query::Bool(root) = compiled.query() else {
+        panic!()
+    };
+    let [step] = steps(&compiled).try_into().unwrap();
+    assert_eq!(step.effective.as_deref(), Some("tv red OR blue -used"));
+    let Query::Bool(b) = &step.query else {
+        panic!()
+    };
+    // `tv` or `telly` or `box`, then L0's group unchanged.
+    assert_eq!(b.must.len(), 2);
+    assert_eq!(should(&b.must[0]).len(), 3);
+    assert_eq!(should(&b.must[0])[0], root.must[0]);
+    assert_eq!(b.must[1], root.must[1]);
+    let Query::Bool(group) = &b.must[1] else {
+        panic!()
+    };
+    assert_eq!((group.should.len(), group.minimum_should_match), (2, 1));
+    assert_eq!(b.must_not, root.must_not);
+    // `tv` and `new york` inside a group are operands, in no run: no step.
+    for text in ["red OR tv", "tv OR new york", "new OR york"] {
+        assert!(compile(text).synonyms.is_empty(), "{text}");
+        assert_eq!(steps(&compile(text)), [], "{text}");
+    }
+}
