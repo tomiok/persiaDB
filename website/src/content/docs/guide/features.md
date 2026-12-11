@@ -32,7 +32,7 @@ What is built, an application calls through the `persia` crate: `Db::open`, a `C
 | S3, GCS, Azure, replication | %%STATE_M12%% | SPEC §10 |
 | Kubernetes, sharding | %%STATE_M13%% | SPEC §11 |
 | Embedded Go and TypeScript bindings | Planned (after M10). Design only. | SPEC §13.1, [Embedded SDKs](/guide/sdks/) |
-| Rust and Go network SDKs | %%STATE_M14%% | SPEC §13.2 |
+| Rust, Go, and TypeScript network SDKs | %%STATE_M14%% | SPEC §13.2 |
 | Integer codecs and `None` / `Zstd` block codecs | %%STATE_M1%% Library primitives. | SPEC §4.1, §5.2 |
 
 ## Search and ranking

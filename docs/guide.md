@@ -86,7 +86,7 @@ Five properties the design does not trade away:
 Goals (SPEC §1.1): embedded search with an optional server; BM25F plus filters, facets, and
 zero-results avoidance; the same segment bytes locally or in object storage; horizontal scale by
 shard; content-addressed blobs; the embedded Rust API, embedded Go and TypeScript bindings (ADR-0018), and
-Rust and Go network clients; a power loss at any point leaves committed data intact.
+Rust, Go, and TypeScript network clients; a power loss at any point leaves committed data intact.
 
 Out of scope for v1 (SPEC §1.2):
 
@@ -151,7 +151,7 @@ SDKs (M14) are planned; `Db::open` accepts only a local path or a `file://` URL 
 | S3, GCS, Azure, replication | Planned (M12) | SPEC §10 |
 | Kubernetes, sharding | Planned (M13) | SPEC §11 |
 | Embedded Go, TypeScript, and Python bindings | Planned (14.6, v1.0). Design: ADR-0018, `docs/sdk/`. Duplicate leaves stay on M16 and 21.1. 16.4.1 and 16.6 stay v1.1. The Python HTTP client (21.2) stays v1.2. | SPEC §13.1 |
-| Rust and Go network SDKs | Planned (M14) | SPEC §13.2 |
+| Rust, Go, and TypeScript network SDKs | Planned (M14) | SPEC §13.2 |
 | Integer codecs and `None` / `Zstd` block codecs | Done, as library primitives (M1) | SPEC §4.1, §5.2 |
 
 ### Search and ranking
@@ -720,9 +720,11 @@ a later package, not the first one.
 
 **Network clients** are Rust (`sdk/rust`, crate `persia-client`) and Go (`sdk/go`, module `persia-go`).
 They sit on the gRPC protocol (SPEC §13.2). Each adds connection pooling, retries with backoff on
-idempotent calls, deadlines, batching, blob streaming, and shard-aware writes. A shared, language-neutral
-conformance suite runs against both SDKs and the server (ROADMAP 14.1). A compatibility matrix is part of
-the SDK milestone (ROADMAP 14.4). Both clients are part of that milestone, after the protocol exists.
+idempotent calls, deadlines, batching, blob streaming, and shard-aware writes. A third network client,
+TypeScript `@persiadb/client`, speaks the HTTP/JSON API (SPEC §12) instead of gRPC (ROADMAP 14.5). A
+shared, language-neutral conformance suite runs against the SDKs and the server (ROADMAP 14.1). A
+compatibility matrix is part of the SDK milestone (ROADMAP 14.4). All three clients are part of that
+milestone, after the protocol exists.
 
 ## Roadmap
 

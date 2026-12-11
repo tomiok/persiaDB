@@ -15,7 +15,7 @@ Keywords: MUST, SHOULD, MAY follow RFC 2119.
 - Horizontal scalability: stateless query nodes, immutable segments, shard-per-writer.
 - Content-addressed blob storage for client files (pdf, jpg, mp4...) referenced from documents.
 - First-class SDKs: the embedded Rust API; embedded Go and TypeScript bindings (§13.1, ADR-0018); network
-  clients in Rust and Go (§13.2).
+  clients in Rust and Go over gRPC, and in TypeScript (`@persiadb/client`) over HTTP/JSON (§13.2).
 - Crash-safe: a power loss at any instruction never corrupts committed data.
 
 ### 1.2 Non-goals (v1)
@@ -4152,11 +4152,12 @@ debug event is a `tracing` event the server's subscriber logs or drops by level 
 ## 13. SDKs
 
 Two client families are planned. They are not interchangeable, and neither is implemented. The embedded
-Rust facade they would sit beside is still a stub (`crates/persia`).
+Rust facade they would sit beside is the `persia` crate (`crates/persia`, ROADMAP M10): `Db` and
+`Collection`, and with the cargo feature `async`, `AsyncDb` and `AsyncCollection` (ADR-0064).
 
 ### 13.1 Embedded bindings (Go, TypeScript)
 
-A Go or TypeScript program opens a `.persia` file in-process, the way the Rust `Db` API will (ROADMAP M10,
+A Go or TypeScript program opens a `.persia` file in-process, the way the Rust `Db` API does (ROADMAP M10,
 SPEC §8, §9.6, §14). Every language uses the open rule in §8.1: the call creates the container and any
 missing parent directories; an option turns creation off (`OpenOptions::create_if_missing(false)`, Go
 `WithCreate(false)`, TypeScript `{ create: false }`, C `PERSIA_OPEN_MUST_EXIST`); read-only is its own mode
@@ -4172,12 +4173,15 @@ first release. The design is `docs/sdk/`.
 These bindings add no on-disk bytes. A file written by Rust, Go, or TypeScript is the same file (§15).
 They are blocked on the embedded API (M10). They do not replace the `persia` crate.
 
-### 13.2 Network clients (Rust, Go)
+### 13.2 Network clients (Rust, Go, TypeScript)
 
 - **Rust** (`sdk/rust`, crate `persia-client`) and **Go** (`sdk/go`, module `persia-go`).
 - Generated stubs from `persia-proto` + thin idiomatic layer: connection pooling, client-side load balancing
   (shard-aware for writes), retries with backoff on idempotent ops, deadlines, batching, blob streaming helpers.
-- A **shared conformance suite** (language-neutral scenarios in YAML/JSON) runs against both SDKs and the server in CI.
+- **TypeScript** (package `@persiadb/client`, ROADMAP 14.5) speaks the HTTP/JSON API (§12.1) instead of gRPC, and
+  runs the conformance suite below through its own adapter.
+- A **shared conformance suite** (language-neutral scenarios in YAML/JSON) runs against the network clients and the
+  server in CI.
   The embedded bindings (§13.1) reuse that scenario format with a `transport` field once it exists (ROADMAP 14.1);
   they do not wait on the server to test a local file.
 - Semantic versioning; SDK ↔ server compatibility matrix documented. The embedded packages version
