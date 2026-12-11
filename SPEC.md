@@ -4268,10 +4268,11 @@ Embedded only, with the cargo feature `async`: `async_threads`, the threads of a
   budget clock that never moves. It fails when, with the collection's default settings, any query has no hit; when,
   with `fallback: "none"`, more than 2% have none; or when the first-relaxed-hit precision (of the queries whose first
   hit a step after L0 found, the share whose first hit is a document the query meant) falls more than 2 points below
-  a baseline recorded in the repository (`crates/persia-engine/tests/relax_quality/baseline.txt`). A rise passes; the
-  baseline is recorded again only on purpose, the PR saying why it moved. A small fixed-seed suite runs in every
-  test run, a larger one over more seeds in the extended tests. A second test asserts a hit for every synthetic
-  query with the default settings over several corpus shapes, query lengths and index layouts.
+  a baseline recorded in the repository (`crates/persia-engine/tests/relax_quality/baseline.txt`). A rise passes; a
+  query count other than the baseline's fails too, as a changed suite. The baseline is recorded again only on
+  purpose, the PR saying why it moved. A small fixed-seed suite runs in every test run, a larger one over more seeds
+  in the extended tests. A second test asserts a hit for every synthetic query with the default settings over several
+  corpus shapes, query lengths and index layouts.
 
 ### 16.2 Performance (targets, to be validated by benchmarks — not promises)
 | Metric | Target |

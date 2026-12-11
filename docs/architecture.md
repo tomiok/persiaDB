@@ -51,7 +51,7 @@ flowchart TD
 | `persia-analysis` | Tokenizers, normalizers, stemmers, analyzer registry | §6.3 | sync |
 | `persia-engine` | Memtable, WAL, segments, commit, merge, query, BM25F, relaxation | §5–§8 | **sync**, I/O only via `Storage` |
 | `persia-blob` | Content-addressed chunked blobs, dedup, GC | §9 | sync core |
-| `persia` | Public embedded API (`Db`, `Collection`); orders blob writes before document commits | §8, §9.5 | sync (the `async` feature runs it on its own thread pool, no runtime: ADR-0064) |
+| `persia` | Public embedded API (`Db`, `Collection`); orders blob writes before document commits | §8, §9.5 | sync (the `async` feature runs it on its own thread pool, but `AsyncDb::open` and `close` on threads of their own; no runtime: ADR-0064) |
 | `persia-proto` | `persia.proto` and generated code | §12 | n/a |
 | `persia-server` | gRPC + HTTP server, roles (writer/reader/router) | §11, §12 | async |
 | `persia-cli` | `persia` binary: inspect, dump, verify, stats, compact, bench | — | sync |
@@ -75,8 +75,10 @@ flowchart TD
    bounds may still cover deleted documents.
 3. Per-segment top-k results are merged.
 4. If there are fewer hits than `min_results`, the **relaxation cascade** runs (synonyms → drop terms → prefix
-   → fuzzy → fallback, then soft filters only with `relax.filters = "last_resort"`). The response says
-   which level matched and what changed (SPEC §7.6).
+   → fuzzy → fallback, unless `fallback` is `"none"`). With `relax.filters = "last_resort"`, one last
+   level drops the soft filters, after every other level: after the fallback, or after the last word level
+   when `fallback` is `"none"`, or right after L0 when the plan has no other level. The response says which
+   level matched and what changed (SPEC §7.6).
 
 ## Glossary
 

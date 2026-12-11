@@ -150,9 +150,10 @@ queries, and overall:
   ground truth.
 
 The gate fails when (a) with the default settings any query has no hit, (b) with `fallback: "none"` more than 2%
-have none, or (c) the default settings' first-relaxed-hit precision falls more than 2 points below its row in
-`crates/persia-engine/tests/relax_quality/baseline.txt` (a rise passes). A small suite (200 documents, 150 queries)
-runs in every `cargo test`; a larger one (1 000 documents, 600 queries, 5 seeds) under `--features slow`, which also
+have none, (c) the default settings' first-relaxed-hit precision falls more than 2 points below its row in
+`crates/persia-engine/tests/relax_quality/baseline.txt` (a rise passes), or (d) the run's query count differs from
+that row's (a changed suite: record the baseline again). A small suite (200 documents, 150 queries) runs in
+every `cargo test`; a larger one (1 000 documents, 600 queries, 5 seeds) under `--features slow`, which also
 prints, without gating it, the measure without `drop_terms` (the numbers above). The budget runs on a clock that
 never moves, so the result does not depend on the machine. Beside it, `tests/relax_zero_results.rs` checks that every
 synthetic query finds a hit with the default settings over several corpus shapes, query lengths and index layouts

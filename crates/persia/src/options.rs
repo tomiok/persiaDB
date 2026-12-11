@@ -321,12 +321,13 @@ impl OpenOptions {
         self
     }
 
-    /// How many threads the database's async pool runs (ADR-0064 item 12, feature `async`): the threads every call of
-    /// an [`AsyncDb`](crate::AsyncDb) and its [`AsyncCollection`](crate::AsyncCollection)s runs on. `min(4, cores)` by
-    /// default. The pool starts with the first job, not at the open, and [`AsyncDb::close`](crate::AsyncDb::close)
-    /// joins it; a `Db` opened without `AsyncDb` never starts it. 0 is refused at open. There is no upper bound: a
-    /// count the OS cannot start fails the first job with [`ErrorCode::Io`](crate::ErrorCode::Io) (the threads it had
-    /// started are joined, and the next job tries again).
+    /// How many threads the database's async pool runs (ADR-0064 item 12, feature `async`): the threads that the
+    /// calls of an [`AsyncDb`](crate::AsyncDb) and its [`AsyncCollection`](crate::AsyncCollection)s that do I/O run
+    /// on, but for [`AsyncDb::open`](crate::AsyncDb::open) and [`AsyncDb::close`](crate::AsyncDb::close), which each
+    /// run on a thread of their own. `min(4, cores)` by default. The pool starts with the first job, not at the open,
+    /// and [`AsyncDb::close`](crate::AsyncDb::close) joins it; a `Db` opened without `AsyncDb` never starts it. 0 is
+    /// refused at open. There is no upper bound: a count the OS cannot start fails the first job with
+    /// [`ErrorCode::Io`](crate::ErrorCode::Io) (the threads it had started are joined, and the next job tries again).
     ///
     /// ```
     /// # use std::future::Future;

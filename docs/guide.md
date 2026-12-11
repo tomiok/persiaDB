@@ -430,8 +430,10 @@ Three rules shape the rest of the design:
    chunk (SPEC §9.3, §9.4). The segment bytes do not change between the two.
 3. **The engine is synchronous.** It talks to I/O only through the `Storage` trait, and no crate of the
    embedded stack depends on an async runtime (ADR-0064). The `persia` crate's optional `async` feature
-   adds `AsyncDb`, whose futures run on the database's own pool of threads and need no runtime. A
-   runtime belongs in the server. Where the cloud backends' async I/O lives is decided in M12.
+   adds `AsyncDb`, whose futures need no runtime. The calls that do I/O run on the database's own pool
+   of threads, except `open` and `close`, which each run on a thread of their own: no pool exists
+   before the open, and the close joins the pool. A runtime belongs in the server. Where the cloud
+   backends' async I/O lives is decided in M12.
 
 | Crate | Role | Status |
 |---|---|---|
@@ -604,11 +606,12 @@ The surface (SPEC §8, §9.6, ROADMAP 10.1):
 
 Handles are `Send` and `Sync`. Many readers share a snapshot. A second writer fails immediately.
 A `put` is visible to later searches on that database (read-your-writes, SPEC §8.2–§8.4).
-The cargo feature `async` adds `AsyncDb` and `AsyncCollection`, whose calls return std futures that run on the
-database's own pool of threads (`OpenOptions::async_threads`, `min(4, cores)` by default) and need no runtime
-(ROADMAP 10.1.11, 10.1.26, 10.1.27, ADR-0064); the core API stays synchronous. Each call above has a form on those
-handles: a future on the pool, or a synchronous method for the ones that do no I/O (a schema, a name, a durability,
-the collection names). `get_blob` has none: its reader blocks its caller, so an async program reads a blob by ranges.
+The cargo feature `async` adds `AsyncDb` and `AsyncCollection`, whose calls return std futures that need no runtime
+(ROADMAP 10.1.11, 10.1.26, 10.1.27, ADR-0064); the core API stays synchronous. `AsyncDb::open` and `AsyncDb::close`
+each run on a thread of their own; the other calls that do I/O run on the database's own pool of threads
+(`OpenOptions::async_threads`, `min(4, cores)` by default). Each call above has a form on those handles: a future,
+or a synchronous method for the ones that do no I/O (a schema, a name, a durability, the collection names).
+`get_blob` has none: its reader blocks its caller, so an async program reads a blob by ranges.
 
 Embedded mode has no authentication and no config file. Its knobs are `OpenOptions` builder options with
 defaults (SPEC §14): `memtable_bytes` (64 MiB, with a 10 s `idle_flush`), `commit_interval` (60 s),
@@ -842,7 +845,12 @@ hasher, the fixed-size chunker, the blob manifest codec (ADR-0035) and the chunk
 file `<name>.persia.blobs` with one writer and reader leases (ADR-0054), the remote key layout with resumable uploads
 (9.3), ordering a blob write before the document commit (9.4.1), garbage collection that never deletes a blob a live
 snapshot still references (9.5; `persia gc`, 10.4.5), and a `verify` check for dangling references (9.5.6). The
-remaining blob follow-ups (local pack, reader leases, GC) are ROADMAP 13.7 (v1.0).
+blob follow-ups still open are ROADMAP 13.7 (v1.0): a `persia leases` command that lists and removes reader leases
+(13.7.1), a two-pass pack sweep so GC need not wait for every reader to reach the latest commit (13.7.2), deciding
+what the remote sweep does when both its listings miss a just-written chunk (13.7.3), protecting a snapshot kept
+across a read-only handle's refresh (13.7.4), running the pack lock and reader-lease tests on the Windows CI job
+(13.7.5), keeping mapped reads across a pack reopen (13.7.6), and showing in the public API whether a read-only
+handle holds a reader lease (13.7.7).
 
 ### M10 — Embedded API
 

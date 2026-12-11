@@ -93,7 +93,7 @@ Every call returns `persia::Result`. Its `Error` is opaque: `Error::code` return
 
 `Db` is `Send` and `Sync`: share it by reference or in an `Arc`. A `Collection` owns a share of the database and is `Clone`. Reads take no lock and never wait for a write. A second writer fails immediately, in this process or another (SPEC §8.4).
 
-With the cargo feature `async`, `AsyncDb` and `AsyncCollection` offer the calls of `Db` and `Collection`, with the two exceptions below; those that do I/O return futures (`JobFuture`) that run on a small pool of the database's own threads (`OpenOptions::async_threads`, `min(4, cores)` by default). There is no async `get_blob`, because a `BlobReader` reads on the caller's thread: an async program reads a blob in ranges with `AsyncDb::get_blob_range`. `Db::quarantined` has no async form either. The futures need no async runtime: any executor, or a short `block_on`, polls them. The synchronous API is the core (ADR-0064).
+With the cargo feature `async`, `AsyncDb` and `AsyncCollection` offer the calls of `Db` and `Collection`, with the two exceptions below; those that do I/O return futures (`JobFuture`). `AsyncDb::open` and `AsyncDb::close` each run on a thread of their own; the other calls that do I/O run on a small pool of the database's own threads (`OpenOptions::async_threads`, `min(4, cores)` by default). There is no async `get_blob`, because a `BlobReader` reads on the caller's thread: an async program reads a blob in ranges with `AsyncDb::get_blob_range`. `Db::quarantined` has no async form either. The futures need no async runtime: any executor, or a short `block_on`, polls them. The synchronous API is the core (ADR-0064).
 
 ## Block cache
 

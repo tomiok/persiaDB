@@ -38,9 +38,10 @@ Three rules shape the rest of the design:
    plus one object per chunk. The segment bytes do not change between the two.
 3. **The engine is synchronous.** It talks to I/O only through the `Storage` trait, and no crate
    of the embedded stack depends on an async runtime (ADR-0064). The `persia` crate's optional
-   `async` feature adds `AsyncDb`, whose futures run on the database's own pool of threads and
-   need no runtime. A runtime belongs in the server. Where the cloud backends' async I/O lives is
-   decided in M12.
+   `async` feature adds `AsyncDb`, whose futures need no runtime. The calls that do I/O run on the
+   database's own pool of threads, except `open` and `close`, which each run on a thread of their
+   own: no pool exists before the open, and the close joins the pool. A runtime belongs in the
+   server. Where the cloud backends' async I/O lives is decided in M12.
 
 | Crate | Role | Status |
 |---|---|---|
