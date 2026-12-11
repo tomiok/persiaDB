@@ -476,8 +476,9 @@ impl AsyncCollection {
             .submit(JobKind::Put, move |_| collection.put(&doc))
     }
 
-    /// [`Collection::put_batch`] on the pool: the batch is seen whole once it returns `Ok`. Once started it runs to
-    /// its end, even if the future is dropped.
+    /// [`Collection::put_batch`] on the pool: the batch is seen whole once it returns `Ok`. A batch that fills the
+    /// memtable ([`OpenOptions::memtable_bytes`]) commits the documents before that point, synced, and readers see
+    /// them before the future completes. Once started it runs to its end, even if the future is dropped.
     ///
     /// ```
     /// # use std::future::Future;
