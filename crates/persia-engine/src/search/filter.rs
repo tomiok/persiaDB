@@ -2,7 +2,9 @@
 //! documents they select before any document is scored. [`FilterDocs`] matches that bitmap, scoring 0; [`Filtered`]
 //! matches a matcher's documents in it with the matcher's scores and bounds, so a threshold reaches what it wraps.
 //!
-//! A `term` or `terms` filter on a `keyword` field reads the field's postings; on another field, and a `range`, it
+//! A `term` or `terms` filter on a `keyword` field reads the field's postings; on a `bool` field, which documents have
+//! a value and which hold `true` ([`SearchView::present`], [`SearchView::trues`]; a segment's presence and `true`
+//! bitmaps, SPEC §5.3.5), without a key per document. On an `i64`, `f64` or `datetime` field, and a `range`, it
 //! scans the column's order-preserving keys (SPEC §5.2.1), skipping the FOR blocks its bounds rule out and taking
 //! whole those they rule in ([`SearchView::select_keys`], ROADMAP 7.4.13); `exists` reads which documents have a value.
 //! `not` takes the complement among the view's documents (`0..doc_count`, one roaring run per 2^16 ids). A count
