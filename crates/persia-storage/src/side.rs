@@ -27,10 +27,11 @@ pub struct SideFile {
 #[non_exhaustive]
 pub enum SideFileKind {
     /// The temporary file of a write: a local store's `put` (`@tmp.*`, SPEC §10.1.1), a container's create or
-    /// compaction (`<name>.tmp.*`, `<name>.compact.*`, SPEC §4.5.1, §4.6), or its blob pack's creation or rewrite
-    /// (`<name>.blobs.tmp.*`, SPEC §9.3). Left behind, it holds no acknowledged data.
+    /// compaction (`<name>.persia.tmp.*`, `<name>.persia.compact.*`, SPEC §4.5.1, §4.6), or its blob pack's creation or
+    /// rewrite (`<name>.persia.blobs.tmp.*`, SPEC §9.3). Left behind, it holds no acknowledged data.
     Temporary,
-    /// The copy of a corrupt container tail a recovery made before truncating it (`<name>.quarantine.*`, ADR-0014).
+    /// The copy of a corrupt container tail a recovery made before truncating it (`<name>.persia.quarantine.*`,
+    /// ADR-0014).
     Quarantine,
     /// The blob pack's writer lock file, `<name>.blobs.lock` (SPEC §9.3, ROADMAP 9.2.15): in use while a pack writer
     /// holds it. Never removed: a writer that locked it while another file took its name would not exclude the next.

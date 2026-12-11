@@ -310,10 +310,10 @@ impl<F: ContainerFile + 'static> Container<F> {
     }
 
     /// Removes the temporary files that a crashed [`Container::create_in`] or [`Container::compact`] of this container
-    /// left next to it (`<name>.tmp.*`, `<name>.compact.*`; SPEC §4.5.1, ROADMAP 2.4.15), and those of crashed
-    /// creations or rewrites of its blob pack (`<name>.blobs.tmp.*`; SPEC §9.3, ROADMAP 9.2.10), and returns their
-    /// paths. They never hold acknowledged data. Quarantine files (ADR-0014) are kept: they are for an operator. The
-    /// pack's lock file and lease directory are never removed.
+    /// left next to it (`<name>.persia.tmp.*`, `<name>.persia.compact.*`; SPEC §4.5.1, ROADMAP 2.4.15), and those of
+    /// crashed creations or rewrites of its blob pack (`<name>.persia.blobs.tmp.*`; SPEC §9.3, ROADMAP 9.2.10), and
+    /// returns their paths. They never hold acknowledged data. Quarantine files (ADR-0014) are kept: they are for an
+    /// operator. The pack's lock file and lease directory are never removed.
     ///
     /// Needs a read-write handle opened by path: holding the writer lock, no compaction of this container can be in
     /// flight, and a file whose own writer lock is still held (a create racing with this open, which will fail with

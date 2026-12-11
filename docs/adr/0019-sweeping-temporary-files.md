@@ -8,7 +8,9 @@
 ## Context
 
 A crashed `put` of the local store leaves an `@tmp.<nonce>.<n>` file next to the object it was writing (ADR-0012),
-and a crashed create or compaction of a container leaves a `<name>.tmp.*` or `<name>.compact.*` file next to it.
+and a crashed create or compaction of a container leaves a `<name>.persia.tmp.*` or `<name>.persia.compact.*` file
+next to it (the container's file name with the suffix appended; amended 2026-12-11, ROADMAP 10.1.85: this sentence
+named them from the stem, but the code has always appended the suffix to the file name).
 None of them holds acknowledged data, and readers skip them, but they take space for ever. ADR-0012 left open which
 process may delete them and when. The container's sweep (ROADMAP 2.4.15) already answered this for its own files:
 the writer that holds the container's lock removes the temporary files whose own lock is free.

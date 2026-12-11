@@ -183,8 +183,8 @@ impl<F: ContainerFile> CommittedImage<F> {
 /// linked to their paths in the order given, each link's directory synced before the next link. Either every path
 /// names its complete copy, or (after a failure this returns) none of them names anything this call made, unless
 /// removing a link it made fails too (logged): then a prefix of `files` stays, each complete. A crash, at any point,
-/// also leaves a prefix of `files` linked, each complete, and maybe stale temporary files
-/// `<name>.backup.<nonce>.<n>`. A temporary name whose removal fails after every link is logged and left: the backup
+/// also leaves a prefix of `files` linked, each complete, and maybe stale temporary files, each its path with
+/// `.backup.<nonce>.<n>` appended. A temporary name whose removal fails after every link is logged and left: the backup
 /// is complete and returns `Ok`.
 /// The file system must support hard links.
 ///
