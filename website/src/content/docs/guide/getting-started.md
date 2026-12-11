@@ -105,7 +105,7 @@ Large payloads go into the blob pack beside the file (`<name>.persia.blobs`): `D
 
 ## Search
 
-`Collection::search` takes a `SearchRequest`: `SearchRequest::new(q)` and the builders `fields`, `filter`, `soft_filter`, `sort`, `limit`, `offset`, `after` (a cursor), `facets`, `explain`, `relax`, and `proximity`. `Collection::search_json` takes the same request as JSON (SPEC §7.1):
+`Collection::search` takes a `SearchRequest`: `SearchRequest::new(q)` and the builders `fields`, `filter` (or `filter_json`), `soft_filter` (or `soft_filter_json`), `sort`, `limit`, `offset`, `after` (a cursor), `facets`, `explain`, `relax`, `proximity`, and `timeout` (a deadline). `Collection::search_json` takes the same request as JSON (SPEC §7.1):
 
 ```rust
 use persia::Db;
@@ -143,12 +143,12 @@ A `SearchResponse` has `hits` (each with `document`, `score`, the relaxation `le
 | L0 | `exact` | Every analyzed term is required; an [`OR` group](/guide/typo-tolerant-search/#or) is satisfied by any one of its operands |
 | L1 | `synonyms` | Collection synonyms, OR within a group |
 | L2 | `drop_terms` | Require fewer terms. A term no document holds is least important, then a stopword, then a lower IDF |
-| L3 | `prefix` | Prefix-expand the last term, and other analyzed terms of length at least 3 |
+| L3 | `prefix` | Prefix-expand the last term if it has at least 2 characters, and other analyzed terms of at least 3 |
 | L4 | `fuzzy` | Edit distance 1 (length 4–7) or 2 (length 8 or more). Report a correction when this step found the hits |
 | L5 | `fallback` | Static rank, then index-location recency, flagged with `fallback`. `none` builds no step |
-| L6 | `filters` | Only with `relax.filters: "last_resort"`, after every enabled earlier level: L0's words without the request's `soft_filter` (the hard `filter` stays). A query that searches no word does not build it. `"filters_dropped": true` only when this step found the hits |
+| L6 | `filters` | Only with `relax.filters: "last_resort"`, after every enabled earlier level: L0's words without the request's `soft_filter` (the hard `filter` stays). A query that has no `soft_filter`, or that searches no word, does not build it. `"filters_dropped": true` only when this step found the hits |
 
-Filters are not relaxed unless the caller sets `relax.filters` to `"last_resort"`. `relax: false` on a request turns the cascade off.
+The request's `filter` is never relaxed; its `soft_filter` is dropped only by L6, when `relax.filters` is `"last_resort"`. `relax: false` on a request turns the cascade off.
 
 The response says what happened. In Rust, `SearchResponse::relaxation` has `level`, `applied`, `original`, `effective`, and `truncated`, and the accessors `corrected()`, `fallback()`, and `filters_dropped()`. In the response JSON (SPEC §7.5.2) the same object reads, for the query `helo` above:
 
@@ -178,16 +178,16 @@ persia stats app.persia
 
 | Command | What it does |
 |---|---|
-| `persia import <file> --collection <name> [--schema <json>] [--input <jsonl>] [--json]` | Puts one document per JSON Lines line (standard input by default) and commits at the end. `--schema` creates the database and the collection if they are missing. The first bad line stops the import. |
+| `persia import <file> --collection <name> [--schema <schema.json>] [--input <jsonl>] [--json]` | Puts one document per JSON Lines line (standard input by default) and commits at the end. `--schema` names a file holding the collection's schema JSON; it creates the database and the collection if they are missing. The first bad line stops the import. |
 | `persia search <file> --collection <name> (--query <text> \| --request <json>) [--json]` | Runs one search, read-only. `--query` uses every default, relaxation included. `--request` takes a request JSON. `--json` prints the response JSON. |
 | `persia stats <file> [--json]` | What a read-only open reports: the last commit, live and dead space, the WAL, the blob pack, and each collection's schema, documents, and segments. |
 | `persia dump documents <file> --collection <name>` | Writes a collection's live documents as JSON Lines, the form `import` reads. |
 | `persia verify <file> [--quick \| --deep]` | Checks a whole database read-only, including its blob pack. |
 | `persia compact <file> [--json]` | Rewrites the container without its dead frames. |
 | `persia gc <file> [--grace <age>] [--json]` | Collects the blob pack: deletes the blobs no document references. |
-| `persia bench [--docs <n>] [--queries <n>] [--seed <n>] [--json]` | A quick micro-benchmark of this build in a scratch directory. Its numbers are local guidance only, not a published benchmark. |
+| `persia bench [--dir <dir>] [--docs <n>] [--queries <n>] [--seed <n>] [--json]` | A quick micro-benchmark of this build in a scratch directory (created under `--dir`, or the system temporary directory) that is removed afterwards. Its numbers are local guidance only, not a published benchmark. |
 | `persia inspect container <file> [--id <id>]` | The superblock and the frames after it. |
-| `persia inspect segment <file> --schema <json> [--verify]`, `persia dump segment <file> --schema <json> --field <name> [--term <term>]` | One segment file: its structure, or a field's terms and postings. |
+| `persia inspect segment <file> --schema <schema.json> [--verify]`, `persia dump segment <file> --schema <schema.json> --field <name> [--term <term>]` | One segment file: its structure, or a field's terms and postings. `--schema` names the schema file the segment was written with. |
 | `persia container files <file>`, `persia container sweep <file> [--quarantine]` | Lists or removes the temporary and quarantine files next to a database. |
 | `persia store files <root>`, `persia store sweep <root> [--force]` | The same for a local object store directory. |
 
@@ -222,7 +222,7 @@ No. Format version 1.0 is a draft until the v1.0 release (SPEC §15). There is n
 
 ### Is there a server, a cloud backend, or a client SDK?
 
-Not yet. gRPC and HTTP are M11. S3, GCS, and Azure Blob are M12. Kubernetes sharding is M13. Rust and Go network clients are 14.2 and 14.3, compatibility is 14.4, and the TypeScript network client is 14.5, after M11 and M13. Embedded Go, TypeScript, and Python bindings are scheduled for v1.0 as ROADMAP 14.6 ([Embedded SDKs](/guide/sdks/)). Embedded mode has no authentication and no config file (SPEC §14).
+Not yet. gRPC and HTTP are M11. S3, GCS, and Azure Blob are M12. Kubernetes sharding is M13. Rust and Go network clients are 14.2 and 14.3, compatibility is 14.4, and the TypeScript network client is 14.5, after M11 and M13. Embedded Go, TypeScript, and Python bindings are scheduled for v1.0 as ROADMAP 14.6 ([Embedded SDKs](/guide/sdks/)). Embedded mode has no authentication (SPEC §12.3) and no config file (SPEC §14).
 
 ### Why is a query supposed to avoid empty results?
 

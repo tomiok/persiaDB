@@ -59,11 +59,11 @@ These are methods of `persia::Collection` and `persia::Db`.
 
 `put` logs the record, then applies it to the memtable. The new version hides older ones at once. The next commit writes tombstones for the committed copies (SPEC §8.3). Tombstones live in a sidecar. The segment file is not rewritten.
 
-`put_batch` reaches the durability once for the whole batch (one sync for `Fsync`). A reader sees none of the batch until all of it is durable, and all of it once the call returns `Ok`. A rejected document ends the batch: the documents before it are put, it and the ones after are not.
+`put_batch` reaches the durability once for the whole batch (one sync for `Fsync`). A reader sees none of the batch until it is durable, and all of it once the call returns `Ok`. The exception is a batch that fills the memtable (`OpenOptions::memtable_bytes`): it commits the documents before that point, synced, and readers see them from then on. A reader never sees a document of the batch that is not durable. A rejected document ends the batch: the documents before it are put, it and the ones after are not.
 
 A commit builds every segment before it writes anything, so a failure there changes nothing. A failed write, sync, or commit after that poisons the database (`ErrorCode::Poisoned`): the commit may or may not have happened, and a reopen tells.
 
-You do not have to call `commit`. A read-write `Db` commits on its own maintenance thread (SPEC §8.2, ADR-0064): when a collection's writes have paused for `OpenOptions::idle_flush` (10 seconds by default), when its first unflushed write is `commit_interval` old (60 seconds) while writes never pause, and when a memtable reaches `memtable_bytes` (64 MiB). `Db::close` commits what is left. A commit only bounds what a later open replays: a write is as durable as its `Durability`, committed or not.
+You do not have to call `commit`. A read-write `Db` commits on its own maintenance thread (SPEC §8.2, ADR-0064): when a collection's writes have paused for `OpenOptions::idle_flush` (10 seconds by default), and when its first unflushed write is `commit_interval` old (60 seconds) while writes never pause. A memtable that reaches `memtable_bytes` (64 MiB) is committed by the next maintenance round, or by the next write to that collection if that write comes first: the `put`, `put_batch`, or `delete` makes the commit itself before it applies its operation (a batch can commit part of itself this way). `Db::close` commits what is left. A commit only bounds what a later open replays: a write is as durable as its `Durability`, committed or not.
 
 ## What is visible after a write
 
@@ -82,12 +82,12 @@ A read-write `Db::open` of an existing file recovers it before it returns (SPEC 
 3. The WAL records written after that commit are replayed in log order. A record whose checksum fails, or for a collection the commit does not hold, fails the open with `ErrorCode::Corrupt`; a record the collection refuses fails it too. The database is not returned half-replayed.
 4. Reads then see the committed segments plus the replayed writes.
 
-A read-only open runs the same checks, takes no lock, and never truncates, quarantines, or writes.
+A read-only open runs the same checks, takes no writer lock, and never truncates, quarantines, or writes the container. Its only write is a reader lease: it creates `<name>.persia.blobs.leases/` if it is missing, plus one lease file there (and its lock file on Windows), so a writer's garbage collection keeps the blobs it shows ([Blob storage](/guide/blobs/)). On a read-only file system, or when permission is denied, it opens without a lease and logs a warning.
 
 <!-- engine-internals -->
 These are engine internals, not API to call: how the engine lays out a commit and what its recovery reads. They explain the guarantees above.
 
-The engine appends the segment frames and syncs them before it appends the manifest frame, so a crash can tear at most that manifest frame. The container then syncs the frames, writes the inactive superblock slot (`seq + 1`, `log_end`, `wal_start`), and syncs again. The two slots sit on separate 4 KiB pages. Open keeps the slot with the higher `seq` whose CRC passes. A crash before the new slot is durable leaves the previous commit. Synced WAL frames past `log_end` are still on disk, and recovery finds them.
+The engine appends the segment frames and syncs them before it appends the manifest frame, so a valid manifest frame proves that every frame in front of it reached the disk (SPEC §4.5). A crash before that sync can tear the segment frames themselves: recovery truncates them as a torn tail, or copies them to a quarantine file first, and never refuses the open over them. The container then syncs the frames, writes the inactive superblock slot (`seq + 1`, `log_end`, `wal_start`), and syncs again. The two slots sit on separate 4 KiB pages. Open keeps the slot with the higher `seq` whose CRC passes. A crash before the new slot is durable leaves the previous commit. Synced WAL frames past `log_end` are still on disk, and recovery finds them.
 
 Recovery reads the header, the active slot, and the frames from `wal_start` to `log_end`, then scans the tail. The manifest's `seq`, `fence_token`, and `wal_start` must match the slot, and every location it holds must be a frame of the right kind below `log_end`. WAL chunks (magic `PWAL`, uncompressed) are replayed from `wal_start` on. A manifest frame left after `log_end` is a commit cut before its slot: the writer replays the WAL after it, then commits once, flushing nothing, so the records it logs next are not hidden behind that frame (ROADMAP 6.6.9).
 
@@ -96,7 +96,7 @@ If one collection's unflushed records hold `wal_start` back, replay can fill ano
 
 ## One writer and many readers
 
-One read-write `Db` per file (SPEC §8.4, §4.5.1). The lock is taken without waiting: a second read-write open, in this process or another, fails at once with `ErrorCode::Conflict`. On Unix the lock is on the container file. On Windows it is `<name>.lock` beside the file. A read-only open takes no lock and never writes, so it runs beside the writer.
+One read-write `Db` per file (SPEC §8.4, §4.5.1). The lock is taken without waiting: a second read-write open, in this process or another, fails at once with `ErrorCode::Conflict`. On Unix the lock is on the container file. On Windows it is `<name>.persia.lock` beside the file. A read-only open takes no writer lock and never writes the container (only its reader lease file beside the blob pack), so it runs beside the writer.
 
 `Db::close` joins the maintenance thread and its merges, then releases the lock, so the next open succeeds at once. Dropping a `Db` without `close` waits at most 5 seconds for that thread. Past that bound the thread finishes on its own and keeps the lock until it ends, so an open right after such a drop can fail with `Conflict`.
 
@@ -104,7 +104,7 @@ Where the lock belongs to the process rather than the handle (Linux NFS, and som
 
 ## Segment merges and file compaction
 
-Segments are immutable. A merge reads several segments, drops deleted documents, and writes one new segment (SPEC §8.5). Nothing is analyzed again. A read-write `Db` merges in the background, on `OpenOptions::merge_threads` threads (1 by default; 0 runs each merge on the maintenance thread). A merge never blocks a put or a read, and its result is published through the same commit protocol, with deletes committed while it ran applied to it, so a deleted document does not come back.
+Segments are immutable. A merge reads several segments, drops deleted documents, and writes one new segment (SPEC §8.5). Nothing is analyzed again. A read-write `Db` merges in the background, on `OpenOptions::merge_threads` threads (1 by default). A merge never blocks a read, and with 1 or more threads it never blocks a put. With 0, each merge runs to its end on the maintenance thread and holds the writer while it runs, so puts wait for it. A merge's result is published through the same commit protocol, with deletes committed while it ran applied to it, so a deleted document does not come back.
 
 The container file grows until compaction. The maintenance thread compacts it, copying the live frames into a new file that replaces the old one (SPEC §4.6), when dead bytes are at least 40% of the file and at least 1 MiB. `persia compact <file>` does the same from the command line, read-write, so it fails while another writer has the database. `persia stats` reports the live and dead bytes.
 
@@ -116,7 +116,7 @@ Damaged bytes are an error, not a panic: `ErrorCode::Corrupt`.
 
 | What is wrong | What you get |
 |---|---|
-| The container header, a superblock slot, or a frame fails its CRC32C | A torn tail of zeros or stale frames is truncated on a read-write open. A tail that may hold an acknowledged write, or a bad CRC inside a committed frame, fails `Db::open` with `Corrupt`. |
+| The container header, a superblock slot, or a frame fails its CRC32C | A torn tail of zeros or stale frames is truncated on a read-write open. A tail that may hold an acknowledged write, or a bad CRC in a committed manifest, WAL chunk, or tombstone sidecar frame, fails `Db::open` with `Corrupt`. A committed segment frame is read by ranges at open, unless it lies in the log range recovery scans whole: its header must match the manifest, damage in its footer, a block table, or a raw section fails the open, damage in another block or an FST fails the read that reaches it (last row), and `persia verify` reads it whole and checks its frame CRC. |
 | The manifest disagrees with the container, or names a frame of the wrong kind | `Db::open` fails with `Corrupt`. |
 | A WAL record's CRC, length, or operation is wrong | `Db::open` fails with `Corrupt`. |
 | A segment block fails its checksum | The read that reaches it (`get`, `search`) fails with `Corrupt`. `persia verify` checks every block. |
@@ -125,7 +125,7 @@ Integers on disk are little-endian. Frame and block lengths are checked before a
 
 ## `persia verify` and `persia inspect`
 
-The `persia` binary checks a database without taking the writer lock and without writing, so a live writer may have the file open.
+The `persia` binary checks a database without taking the writer lock and without writing the container (`persia verify` only creates its reader lease beside the blob pack), so a live writer may have the file open.
 
 `persia verify <container>` opens the database read-only and runs the checks an open runs, then every segment's bytes, one live copy per document id, and the bytes after the last commit. It then opens the blob pack. Every blob a live document or a WAL record references must be bound in `<name>.persia.blobs`, and the pack's frame checksums and chunk CRC32Cs are checked. `--quick` skips that checksum scan and only checks that referenced blobs are bound. `--deep` also reads each referenced blob and checks its SHA-256 against its id. A reader lease is taken first, so a writer's garbage collection does not delete a blob those documents show while the command runs. If the writer commits during the run, the command fails with "changed during verify, rerun" (exit status 1). [Blob storage](/guide/blobs/) is the pack scan.
 
@@ -207,4 +207,4 @@ It opens the database read-only, checks the manifest, the segments, the WAL, and
 
 ### Where do checksums stop a bad file?
 
-A CRC32C covers the container header, each superblock slot, each frame, each WAL record, and segment blocks. Zeros and stale frames past the commit are dropped on a read-write open. A tail that may still hold an acknowledged write fails that open. A bad checksum inside a committed frame fails the open. The database is not returned with that frame applied.
+A CRC32C covers the container header, each superblock slot, each frame, each WAL record, and segment blocks. Zeros and stale frames past the commit are dropped on a read-write open. A tail that may still hold an acknowledged write fails that open. A bad checksum in a committed manifest, WAL chunk, or tombstone sidecar frame fails the open, and the database is not returned with that frame applied. A segment is checked by its inner checksums: damage in its footer, a block table, or a raw section fails the open, and damage in another block or an FST fails the read that reaches it. Damage that only the segment frame's own CRC covers is found by `persia verify`, which reads every live segment frame whole.

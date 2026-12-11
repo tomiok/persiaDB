@@ -24,7 +24,7 @@ A blob id (`persia::BlobId`) is the SHA-256 of the bytes ([ADR-0002](https://git
 
 A `persia::BlobRef` is a `blob_id`, a `size`, a `mime`, a `chunk_size`, and optional `user_meta` (SPEC §9.1, [ADR-0011](https://github.com/tomiok/persiaDB/blob/main/docs/adr/0011-blob-ref-encoding.md)), each read by the getter of that name. `mime` defaults to `application/octet-stream`. `user_meta` is at most 32 entries (`BlobRef::MAX_META_ENTRIES`). Searchable metadata belongs in document fields. A reference a program kept outside the database is built again with `persia::blob_ref`, which checks those value rules (`InvalidArgument` otherwise).
 
-The same bytes are one blob. A second store of those bytes binds the id that is already there and discards the new upload's chunks.
+The same bytes are one blob. A second store of those bytes still reads and hashes them, then finds the id already bound and returns that blob's reference, with the stored blob's chunk size (SPEC §9.2). In the local pack, the second upload's chunks stay in the file as unreferenced frames until `persia gc` rewrites the pack. A remote store deletes them best-effort.
 
 The bytes are cut into fixed-size chunks, each with a CRC32C. The default chunk size is 4 MiB. `PutBlobOptions::chunk_size` takes 64 KiB through 64 MiB. A blob already stored keeps its own chunk size. The on-disk encoding still accepts a chunk size from 1 byte, so an old blob stays readable ([ADR-0041](https://github.com/tomiok/persiaDB/blob/main/docs/adr/0041-blob-chunk-size-floor.md)).
 
@@ -207,7 +207,7 @@ The blob is an orphan. No committed or logged document names it. `persia gc` del
 
 ### Does storing the same file twice keep two copies?
 
-No. The id is the SHA-256 of the bytes. The second store finds the id already bound.
+One blob, not two. The id is the SHA-256 of the bytes, so the second store finds the id already bound and returns a `BlobRef` to the same blob. It still reads every byte. In the local pack, the second store writes its chunks before it finds the id bound. They stay in the file, unreferenced, until `persia gc` rewrites the pack, which happens when at least half of its frame bytes are unreferenced.
 
 ### Does garbage collection run on its own?
 

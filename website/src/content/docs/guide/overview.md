@@ -14,7 +14,8 @@ head:
       content: "Embedded single-file search database in Rust | PersiaDB"
 ---
 
-> **Status: pre-alpha.** Nothing works end to end yet, and the on-disk format is unstable until v1.0.
+> **Status: pre-alpha.** The embedded Rust API (`persia::Db`, `persia::Collection`) opens a local file, indexes, commits, and searches.
+> The server, the cloud storage backends, and the SDKs are not built yet, and the on-disk format is unstable until v1.0.
 > There is no compatibility promise. Counts on the [milestones page](/guide/roadmap/) are read from
 > [PROGRESS.md](https://github.com/tomiok/persiaDB/blob/main/PROGRESS.md) when the site is built:
 > %%PROGRESS_SUMMARY%%.
@@ -31,15 +32,15 @@ never come back empty. The same segment bytes can live in a local file or in obj
 A longer definition of the embedded library — in your process, one file, no search server — is
 [What is an embedded search database?](/guide/embedded-search/).
 Where the design sits next to SQLite FTS5, Tantivy, and Meilisearch is
-[Comparison](/guide/comparison/). That page is not a benchmark. Persia DB has no `persia::Db` search API yet (M10); the engine library code can search.
+[Comparison](/guide/comparison/). That page is not a benchmark. Searches run through `Collection::search` (or `search_json`), on a `Collection` from `Db::create_collection` or `Db::collection`; the embedded API milestone (M10) is still in progress.
 How a query with too few hits is loosened is [Typo-tolerant search](/guide/typo-tolerant-search/). Edit distance, the correction, and the fallback are [Fuzzy search](/guide/fuzzy-search/). Synonym groups and prefix expansion are [Synonym and prefix search](/guide/synonym-and-prefix-search/).
 Filters, facets, sort, and paging are [Faceted search](/guide/faceted-search/).
 Short answers on status, the file format, crash safety, SDKs, and the license are on the [FAQ](/guide/faq/).
 
-A local database is two files (SPEC §4, §9):
+A local database is one file, or two once it stores a blob (SPEC §4, §9):
 
 - `<name>.persia` — the index container (header and checksummed frames).
-- `<name>.persia.blobs` — a content-addressed pack of client files (PDF, images, video), referenced from documents.
+- `<name>.persia.blobs` — a content-addressed pack of client files (PDF, images, video), referenced from documents. It is created by the first blob stored: a database without blobs is the one `.persia` file.
 
 The engine (index format, analysis, scoring, query execution) is written in this repository.
 [ADR-0001](https://github.com/tomiok/persiaDB/blob/main/docs/adr/0001-own-engine-and-allowed-dependencies.md) records that decision and the closed list of
@@ -47,12 +48,12 @@ allowed libraries.
 
 ## What works today
 
-The workspace exists, CI runs, and `persia-format` implements the byte-level primitives that later
-layers build on (ROADMAP M0 and M1, both done):
+The workspace exists and CI runs (ROADMAP M0, the project bootstrap, still has a few open leaves), and
+`persia-format` implements the byte-level primitives that later layers build on (ROADMAP M1, done):
 
 - Bounds-checked little-endian readers and writers, canonical LEB128 varints, zigzag signed integers,
   and checked offset and length types (SPEC §4.1).
-- Integer codecs used inside future segment sections: delta coding, 128-value bit-packing, postings
+- Integer codecs used inside segment sections: delta coding, 128-value bit-packing, postings
   blocks, and frame-of-reference blocks for numeric columns (SPEC §5.2.1, [ADR-0004](https://github.com/tomiok/persiaDB/blob/main/docs/adr/0004-integer-block-codecs.md)).
 - CRC32C, xxh3-64/128, and a helper for CRC-protected fixed-size structures (SPEC §4.1–§4.3).
 - Block compression codecs `None` and `Zstd`, with a decompression-bomb guard on every decode
@@ -76,9 +77,9 @@ Five properties the design does not trade away:
 
 1. **Zero friction.** `Db::open("app.persia")` just works. No daemon and no config file for the embedded
    library. The open creates the container and any missing parent directories; `OpenOptions` can require the
-   file to exist or open it read-only (SPEC §8.1, §14). Server configuration, when it exists, is flags,
+   file to exist or open it read-only (SPEC §8.1, §14; ROADMAP 10.1.9). Server configuration, when it exists, is flags,
    then `PERSIA_*` environment variables, then an optional TOML file, with production-safe defaults
-   (SPEC §14). Planned: M10, M11.
+   (SPEC §14). Planned: M11.
 2. **Own engine.** Index format, analysis, BM25F scoring, and query execution live in this repository,
    behind a small allowed-dependency list (ADR-0001).
 3. **Never zero results by default.** A query that matches nothing is relaxed step by step, and the
@@ -92,7 +93,7 @@ Five properties the design does not trade away:
    same segment bytes. Query nodes are stateless. Planned: M12, M13.
 5. **Correctness, then speed.** Checksums, crash-safe commits, and fuzzed parsers come before
    performance claims. SPEC §16.2 lists benchmark targets and labels them as targets, not promises.
-   Scalar codec baselines already recorded live in [`docs/benchmarks.md`](https://github.com/tomiok/persiaDB/blob/main/docs/benchmarks.md).
+   Internal baselines recorded so far (among them integer codecs, analyzers, segment build/read/merge, memtable, WAL and write path, query execution, relevance, blob hashing and chunking, block cache) live in [`docs/benchmarks.md`](https://github.com/tomiok/persiaDB/blob/main/docs/benchmarks.md); they are single-machine snapshots, not product claims.
 
 ## Goals and non-goals
 

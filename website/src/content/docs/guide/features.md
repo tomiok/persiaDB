@@ -42,8 +42,8 @@ The text is analyzed per field and compiled into a query: terms, phrases, prefix
 and boolean must / should / must-not. The default operator is AND; `OR` in capitals between two
 clauses requires either of them and binds tighter than the AND (`a b OR c` requires `a`, and `b` or
 `c`). There are no parentheses. Invalid syntax degrades to plain terms rather than failing
-the request (ROADMAP 7.1.2). Filters (term, range, exists, and / or / not) are separate from the
-text and are not relaxed unless you opt in.
+the request (ROADMAP 7.1.2). Filters (`filter` and `soft_filter`: term, terms, range, exists, and / or / not)
+are separate from the text. `filter` is never relaxed, and `soft_filter` only when you opt in.
 
 Ranking is BM25F (SPEC §7.2): each field has a weight, `k1`, and `b`, and a collection may set a
 static rank (for example `log1p` of a sales field). Collection statistics (`N`, document frequency,
@@ -69,7 +69,8 @@ segments in parallel (ROADMAP 7.6.1), sort by a column and a `search_after` curs
 Relaxation is on by default. If a query returns fewer hits than `min_results` (default 1), the
 engine walks a cascade and stops at the first level that produces enough hits (SPEC §7.6).
 With `fill` set, it keeps going until the page is full. Stricter levels always rank above looser
-ones. Filters stay strict unless `relax.filters` is `last_resort`. A time budget (default 50 ms)
+ones. The request's `filter` is never relaxed; its `soft_filter` is dropped only by the last step,
+L6, when `relax.filters` is `last_resort`. A time budget (default 50 ms)
 returns the best results so far and sets `truncated`. A query can turn the whole feature off with
 `relax: false`.
 
@@ -78,28 +79,33 @@ returns the best results so far and sets `truncated`. A query can turn the whole
 | L0 | `exact` | Every analyzed term is required; an [`OR` group](/guide/typo-tolerant-search/#or) is satisfied by any one of its operands. |
 | L1 | `synonyms` | Terms expand through the collection's synonym groups. |
 | L2 | `drop_terms` | Required-term ratio steps from 100% to 75%, 50%, then one term. Least important terms are reported dropped first. |
-| L3 | `prefix` | The last term (and other terms of length at least 3) expands through a prefix scan, capped (default 50). |
+| L3 | `prefix` | The last term, from 2 characters, and every other term of at least 3 characters expand through a prefix scan, capped (default 50). Phrases, `field:` clauses, excluded words and fields whose analyzer stacks tokens (`edge_ngram`) stay exact. |
 | L4 | `fuzzy` | Edit distance 1 for terms of length 4–7, distance 2 for length 8 or more. Corrections are reported. |
 | L5 | `fallback` | Top documents by static rank, then index-location recency. The request's `sort` is ignored for that order. The response sets `fallback`. `none` builds no step. |
-| L6 | `filters` | Only with `relax.filters: "last_resort"`, as the final opt-in step: L0's words without the request's `soft_filter` (the hard `filter` stays), excluded words still excluded, when every earlier level found fewer than `min_results` hits. A query that searches no word does not build it. `"filters_dropped": true` only when this step found the hits. |
+| L6 | `filters` | Only with `relax.filters: "last_resort"`, as the final opt-in step: L0's words without the request's `soft_filter` (the hard `filter` stays), excluded words still excluded, when every earlier level found fewer than `min_results` hits. A query without a `soft_filter`, or that searches no word, does not build it. `"filters_dropped": true` only when this step found the hits. |
 
-L0 through L5 build a query. L5 ranks by static rank, then index-location recency, ignores the request's `sort`, and flags that order with `fallback`. With `relax.filters: "last_resort"`, one last step (L6) drops the request's `soft_filter` (never the hard `filter`) when every earlier level found fewer than `min_results` hits. Queries that search no word do not plan this step, and `filters_dropped` is true only when L6 supplies the hits (ROADMAP 8.2.6). A query's `relax` object overrides the collection defaults, including `fill` (ROADMAP 8.3.1, 8.3.2). When a rewritten term has 8 or more characters, L4 ranks a one-edit tier ahead of distance 2 (ROADMAP 8.2.7). [Fuzzy search](/guide/fuzzy-search/) is that step, the correction, and the fallback. [Synonym and prefix search](/guide/synonym-and-prefix-search/) is how L1 and L3 expand a query. [Query relaxation](/guide/typo-tolerant-search/#query-relaxation) is the orchestrator, [minimum_should_match](/guide/typo-tolerant-search/#minimum_should_match) is the ladder, and [how terms are dropped](/guide/typo-tolerant-search/#how-terms-are-dropped) is the importance order.
+L0 through L5 build a query. L5 ranks by static rank, then index-location recency, ignores the request's `sort`, and flags that order with `fallback`. With `relax.filters: "last_resort"`, one last step (L6) drops the request's `soft_filter` (never the hard `filter`) when every earlier level found fewer than `min_results` hits. Queries without a `soft_filter`, or that search no word, do not build this step, and `filters_dropped` is true only when L6 supplies the hits (ROADMAP 8.2.6). A query's `relax` object overrides the collection defaults, including `fill` (ROADMAP 8.3.1, 8.3.2). When a rewritten term has 8 or more characters, L4 ranks a one-edit tier ahead of distance 2 (ROADMAP 8.2.7). [Fuzzy search](/guide/fuzzy-search/) is that step, the correction, and the fallback. [Synonym and prefix search](/guide/synonym-and-prefix-search/) is how L1 and L3 expand a query. [Query relaxation](/guide/typo-tolerant-search/#query-relaxation) is the orchestrator, [minimum_should_match](/guide/typo-tolerant-search/#minimum_should_match) is the ladder, and [how terms are dropped](/guide/typo-tolerant-search/#how-terms-are-dropped) is the importance order.
 
-The response says what happened. This JSON is the shape in SPEC §7.6. The engine produces a correction when L4 is the step that found the hits (ROADMAP 8.2.4.3, 8.1.22):
+The response says what happened, with the keys in the order of SPEC §7.5.2. The engine produces a correction when L4 is the step that found the hits (ROADMAP 8.2.4.3, 8.1.22). Here the query `zapatilas rojs` runs with the default levels and `min_results` 1 over a `standard` text field whose only document holds `zapatillas rojas`, in a collection without synonyms, so L1 builds no step. L2's one rung (75%: one of the two words) and L3's `prefix` step (after a one-term rung L3 builds no `prefix:last` tier) find nothing. `zapatilas` has 9 characters, so L4 first tries one edit per word (`fuzzy:1`, ROADMAP 8.2.7), and that step finds the hit:
 
 ```json
 "relaxation": {
   "level": "fuzzy",
-  "applied": ["drop_terms:75%", "fuzzy"],
+  "applied": ["drop_terms:75%", "prefix", "fuzzy:1"],
   "original": "zapatilas rojs",
   "effective": "zapatillas rojas",
-  "corrected": { "zapatilas": "zapatillas", "rojs": "rojas" }
+  "corrected": { "zapatilas": "zapatillas", "rojs": "rojas" },
+  "truncated": false,
+  "filters_dropped": false
 }
 ```
 
+When L5 found the hits, `fallback` goes between `truncated` and `filters_dropped`.
+
 Quality of this cascade is a product feature of the same milestone (ROADMAP M8): a synthetic typo
-suite, a zero-result rate before and after relaxation, and a regression gate. A tuning guide is
-planned as ROADMAP 8.4.4 (`docs/relaxation.md`). %%RELAXATION_NOW%% The longer page is
+suite, a zero-result rate before and after relaxation, and a regression gate. The tuning guide is
+[`docs/relaxation.md`](https://github.com/tomiok/persiaDB/blob/main/docs/relaxation.md) in the repository (ROADMAP 8.4.4):
+the levels, the settings with their defaults and ranges, choices per use case, and how to read `relaxation`. %%RELAXATION_NOW%% The longer page is
 [Typo-tolerant search](/guide/typo-tolerant-search/).
 
 ## Schema, documents, and analysis
@@ -109,8 +115,11 @@ A collection declares its schema up front (SPEC §6.2). Field types are `text`, 
 has an `id` of at most 512 bytes, unique in the collection, and may reference one blob in v1
 (several blobs per document is an open question, SPEC §18.2).
 
-Adding a field is allowed; existing documents read that field as missing. Changing a field's type
-or analyzer is rejected and needs a new collection version (reindex). Unknown JSON fields are
+SPEC §6.2.4 allows adding a field: documents indexed earlier read it as missing. Removing a field,
+or changing a field's type, analyzer, `positions`, `facet` or `stored`, is rejected and needs a reindex
+into a new collection. The `persia` crate has no call that applies an evolved schema yet:
+`CollectionSchema::evolve` checks a proposed schema against these rules, and `Db::create_collection`
+of an existing name is `ErrorCode::AlreadyExists`. Unknown JSON fields are
 rejected when `strict` is true, and kept as stored-only fields when it is false (SPEC §6.4).
 Documents are submitted as JSON, or as typed structs in the SDKs, and stored as CBOR.
 

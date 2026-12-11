@@ -34,10 +34,7 @@ Integers are little-endian. Headers and frames use CRC32C. Internal content hash
 use xxh3 with seed 0. Blob ids are SHA-256 (ADR-0002), a content address that stays stable for the
 life of the blob.
 
-The compatibility rules (SPEC §15) are part of the design, and the bytes may still change before v1.0.
-An unknown major version or an unknown incompatible flag is a hard reject. An unknown
-read-only-compatible flag opens the file read-only. Every format change is a SPEC update, a version
-or flag bump, an ADR, and a golden fixture (see [Contributing](/guide/contributing/)).
+The compatibility rules (SPEC §15) are part of the design, and the bytes may still change before v1.0. An unknown major version or an unknown incompatible flag is a hard reject. An unknown read-only-compatible flag allows only a read-only open: a read-write `Db::open` fails with `ErrorCode::ReadOnly` (SPEC §4.2, §4.5.1). Every format change is a SPEC update, a version or flag bump, an ADR, and a golden fixture (see [Contributing](/guide/contributing/)).
 
 The container header, the superblock slots, and frames (encode, decode, scan, and the streaming encoder) are implemented in `persia-format` (ROADMAP 1.6 and 1.7).
 `persia-format` also has the encodings those structures use, plus the compression codecs
@@ -77,7 +74,7 @@ writers in `persia-engine` use them. %%ENGINE_SHORT%% The leaf count is on the [
 
 The engine is specified to see every backend as the same trait: get, ranged get, put, put-if-absent, list,
 delete (SPEC §10.1). The `Storage` trait and the memory and local-file backends are implemented (M2).
-S3, GCS, and Azure Blob are not (M12). The write path and collection search already use the trait on memory and on a local file. Object-storage backends are not written.
+S3, GCS, and Azure Blob are not (M12). A local database does not write through the trait: a commit appends frames to the container and then writes a superblock slot (SPEC §4.5). Opening a database reads the committed manifest from the container, then the segments and tombstone sidecars it lists through a read-only `Storage` view of the container, keyed like the remote layout (ROADMAP 6.3.6, SPEC §10.1). Searches then read those segments' blocks from the container file through the block cache (SPEC §10.6). No database runs on the memory backend yet, and object-storage backends are not written.
 
 | Backend | How a database is addressed | Milestone |
 |---|---|---|
@@ -89,18 +86,13 @@ S3, GCS, and Azure Blob are not (M12). The write path and collection search alre
 
 `Db::open` takes a path or a `file://` URL today. `memory://`, `s3://`, `gs://`, and `az://` return `ErrorCode::Unsupported` in this build: the memory `Storage` backend is not wired to `Db::open`, and the cloud backends are not written (SPEC §10.2).
 
-Cloud credentials use each provider's normal chain (environment, config files, instance metadata).
-Persia-specific configuration is an override, not a requirement. An endpoint override exists for
-the development emulators (MinIO, fake-gcs-server, Azurite).
+The rest of this section is the remote design of M12 (SPEC §10.3–§10.6). None of it is implemented yet.
 
-A remote commit uploads new segments, then creates `manifests/<seq+1>` with put-if-absent
-(SPEC §10.4). Conflict means another writer won. Readers discover the newest manifest by listing,
-with an optional `CURRENT` hint. Remote reads go through a block cache (memory, and optionally local
-disk) keyed by object and block (SPEC §10.6).
+Cloud credentials will use each provider's normal chain (environment, config files, instance metadata). Persia-specific configuration will be an override, not a requirement. SPEC also specifies an endpoint override (ROADMAP 12.1.3) for the development emulators: MinIO, fake-gcs-server, and Azurite.
 
-`replicate` mode keeps the local file as the primary and uploads committed manifests in order,
-without blocking local writes on the network (SPEC §10.5). Remote readers of that replica are
-eventually consistent; lag is a metric.
+A remote commit will upload new segments, then create `manifests/<seq+1>.mf` (the seq zero-padded to 20 digits) with put-if-absent (SPEC §10.4). Conflict means another writer won. Readers will discover the newest manifest by listing, with an optional `CURRENT` hint. Remote reads will go through a block cache (memory plus a local NVMe tier) keyed by object and block (SPEC §10.6, ROADMAP 12.4).
+
+A planned replicated mode, `db.replicate(url)` (ROADMAP 12.5), will keep the local file as the primary and upload committed segments and then manifests in order, without blocking local writes on the network (SPEC §10.5). Remote readers will open the replica read-only and be eventually consistent; lag will be a metric.
 
 ## Blob pack
 

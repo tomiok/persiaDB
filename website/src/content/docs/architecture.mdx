@@ -23,7 +23,8 @@ import WinButton from '../../components/WinButton.astro';
 Persia is a library you open on a file, plus a server that embeds the same engine.
 That library shape is an [embedded search database](/guide/embedded-search/): full-text search in the application process, stored in a file.
 The engine is synchronous. It talks to disks and object storage only through the `Storage` trait.
-Async belongs in the cloud backends and in the server. Memory and local-file backends exist.
+No crate of the embedded stack depends on an async runtime (ADR-0064). The `persia` crate's optional `async` feature adds `AsyncDb`, whose futures run on the database's own pool of threads and need no runtime.
+A runtime belongs in the server. Where the cloud backends' async I/O lives is decided in M12. Memory and local-file backends exist.
 S3, GCS, and Azure do not.
 
 <ArchitectureDiagram />

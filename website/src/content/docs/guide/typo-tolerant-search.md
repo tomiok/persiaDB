@@ -125,7 +125,7 @@ Each level is specified in SPEC §7.6. The names are the ones the response, the 
 | L0 | `exact` | Every analyzed term is required; an [`OR` group](#or) is satisfied by any one of its operands. Always first. |
 | L1 | `synonyms` | A term expands through the collection's synonym groups; within a group the terms are alternatives. Expansions per matched term are capped (default 50). [Synonym search](/guide/synonym-and-prefix-search/). |
 | L2 | `drop_terms` | The share of terms that must match steps from 100% to 75%, to 50%, then to one term. The least important terms are the ones a step reports dropped first. [minimum_should_match](#minimum_should_match). |
-| L3 | `prefix` | The last term, and other terms of length at least 3, expand through a prefix scan of the terms the collection holds. Expansions are capped (default 50). [Prefix search](/guide/synonym-and-prefix-search/#prefix-search). |
+| L3 | `prefix` | The last term of at least 2 characters, and every other term of at least 3, expand through a prefix scan of the terms the collection holds; a one-character last term stays exact. Expansions are capped (default 50). When another term expands too and L2's one-term rung did not come first, the last term alone expands first (`prefix:last`), so hits that hold the other words as typed rank first. [Prefix search](/guide/synonym-and-prefix-search/#prefix-search). |
 | L4 | `fuzzy` | Edit distance 1 for a term of length 4–7, distance 2 for length 8 or more. Shorter terms stay exact. Hits within one edit of every rewritten term rank first. The corrected words are reported when this level found the hits. [Fuzzy search](/guide/fuzzy-search/). |
 | L5 | `fallback` | The documents the filters keep, by static rank, then by recency. The request's `sort` does not order these hits. `fallback: "none"` turns it off. The response flags the order with `fallback`. |
 | L6 | `filters` | Only with `filters: "last_resort"`: L0's words without the `soft_filter`, when every earlier level found fewer than `min_results` hits. The hard `filter` stays. [Filtered search](/guide/filtered-search/#relaxation). |
@@ -139,7 +139,7 @@ A level runs only when the cascade reaches it, so a query that already has `min_
 | `Relaxation` | JSON | Meaning |
 |---|---|---|
 | `level` | `level` | The level of the last step built and not skipped. `RelaxLevel::Exact` when L0 was enough. |
-| `applied` | `applied` | What each step after L0 applied, in order: `drop_terms:75%`, `fuzzy`. A step cut to fit the query limits ends with `:cut`; one that cannot fit ends with `:skipped` and is not searched. |
+| `applied` | `applied` | What each step after L0 applied, in order: `drop_terms:75%`, `fuzzy:1`, `fuzzy`. A step cut to fit the query limits ends with `:cut`; one that cannot fit ends with `:skipped` and is not searched. |
 | `original` | `original` | The user text, as read. |
 | `effective` | `effective` | The text of the query of the last step that found a hit: at L2, the words it keeps; at L4, the corrected words. |
 | `corrected()` | `corrected` | The words L4 replaced, each with the term searched instead. Empty unless L4 found the hits. |
@@ -147,10 +147,12 @@ A level runs only when the cascade reaches it, so a query that already has `min_
 | `filters_dropped()` | `filters_dropped` | Whether L6 found the hits, so they do not pass the `soft_filter`. |
 | `truncated` | `truncated` | Whether the time budget cut the cascade short. |
 
+For example, `zapatilas rojs` over a `standard` text field that holds `zapatillas rojas`, with `levels` set to `["drop_terms", "fuzzy"]` and the default `min_results` of 1. `zapatilas` has 9 characters, so L4 first searches every word within one edit (`fuzzy:1`), and that step finds the hit:
+
 ```json
 {
   "level": "fuzzy",
-  "applied": ["drop_terms:75%", "fuzzy"],
+  "applied": ["drop_terms:75%", "fuzzy:1"],
   "original": "zapatilas rojs",
   "effective": "zapatillas rojas",
   "corrected": {"zapatilas": "zapatillas", "rojs": "rojas"},
@@ -165,7 +167,7 @@ Each hit has its `level` (`Hit::level`), and for a relaxed search its step (`Hit
 
 A collection's `relaxation` (SPEC §6.2.3) sets the defaults: `enabled`, `min_results` (1), `levels` (`"default"`, or a list of `synonyms`, `drop_terms`, `prefix`, `fuzzy` in cascade order), `fallback` (`"static_rank"` or `"none"`), `fill` (`false`), `filters` (`"never"` or `"last_resort"`), and `budget_ms` (50). A request's `relax` overrides them one key at a time: `false`, `true`, or an object of the same keys, in the request JSON or as a `RelaxOptions` (`SearchRequest::relax`). The values are checked strictly: `min_results` in 1–10,000, `budget_ms` in 1–60,000, `levels` distinct and in cascade order; a bad one is `ErrorCode::InvalidArgument` (ROADMAP 8.3.1).
 
-With `fill`, the cascade keeps going until the page is full, and pages stay slices of one ranking (ROADMAP 8.3.2). The time budget, `budget_ms`, starts after the exact level, so that level is never cut by it. Past it, the completed steps come back with `truncated: true`, and a step in progress is dropped whole (ROADMAP 8.1.4).
+With `fill`, the cascade keeps going until the page is full, and pages stay slices of one ranking (ROADMAP 8.3.2). The time budget, `budget_ms`, starts after the exact level, so that level is never cut by it. Past it, the completed steps come back with `truncated: true`, and a step in progress is dropped whole (ROADMAP 8.1.4). One exception keeps the page from coming back empty: when the completed steps found no hits for the page and the search's settings plan an L5 `fallback` not yet completed (not built, or dropped because the budget passed inside it), L5 runs past the budget, bounded only by the request's deadline and cancellation. The page stays `truncated: true`, the steps the budget skipped stay skipped, and `level` and `fallback` state L5 (SPEC §7.6, ROADMAP 8.1.33). With `fallback: "none"`, the empty truncated page is the answer.
 
 ```rust
 use persia::{Db, FallbackOrder};
@@ -210,7 +212,7 @@ What still comes back empty:
 - A collection whose `fallback` is `none`, for a query no earlier level matched. L2 skips a one-term query, and a term shorter than 4 characters is not a fuzzy match.
 - A hard filter no document passes. Every level keeps it, the fallback too. A `soft_filter` no document passes is dropped by L6 only with `filters: "last_resort"`, and only for a query that searches a word.
 
-The quality gate is not written yet: a synthetic typo suite, a zero-result rate before and after relaxation, and a regression on that rate (ROADMAP 8.4). This project does not publish a zero-result rate.
+A quality gate in the test suite checks this (SPEC §16.1, ROADMAP 8.4.3). It runs seeded synthetic typo and term-drop queries and fails in three cases: a query comes back empty with the default settings; more than 2% do with `fallback: "none"`; or the precision of the first relaxed hit falls more than 2 points below its recorded baseline. It cannot see L1, L3 or L5 yet (ROADMAP 8.4.6). [docs/relaxation.md](https://github.com/tomiok/persiaDB/blob/main/docs/relaxation.md) describes it. This project does not publish a zero-result rate for real traffic.
 
 ## minimum_should_match
 
@@ -222,7 +224,7 @@ The count changes what matches, not the score: a document scores the terms it ac
 
 ## How terms are dropped
 
-Importance decides which terms a step reports as kept, not which documents match (ROADMAP 8.2.2.1). It compares, with nothing to tune: a term no document holds (often a typo) is less important than any other, then a stopword, then a lower IDF, then a later position in the query (ROADMAP 8.2.2.5). The last word tends to qualify the earlier ones, so `red running shoes` keeps `shoes` over `red` when the two are equally rare.
+Importance decides which terms a step reports as kept, not which documents match (ROADMAP 8.2.2.1). It compares, with nothing to tune: a term no document holds (often a typo) is less important than any other, then a stopword, then a lower IDF, then a later position in the query (ROADMAP 8.2.2.5). Between two equally rare terms the later one is dropped first, so `red running shoes` keeps `red` over `shoes`.
 
 The step's `effective` text is its most important terms and every excluded clause, in text order. That string names what the step keeps; the step matches any of its count of the terms. For `red snadals`, L0 requires both words and matches nothing, since no document holds `snadals`. The one L2 step requires one of the two, so the documents that hold `red` come back, and `effective` is `red`. That step found the hits, so the cascade stops before L4, and `corrected` stays empty. Restricting `levels` to `["fuzzy"]`, as the sample above does, goes to L4 instead.
 
@@ -236,7 +238,7 @@ Words are analyzed with each field's query-time analyzer ([Text analysis](/guide
 
 `OR` between two clauses joins them into one required *group*, which a document matches by holding any one of them, its *operands*. It binds tighter than the default AND: `a b OR c` requires `a`, and `b` or `c`. A chain is one group (`a OR b OR c`), and `a OR b c OR d` is two groups. An operand is one clause, so `new york OR boston` requires `new`, and `york` or `boston`; quote a phrase to make it one operand (`"new york" OR boston`). `field:` scopes its own operand only: `title:a OR b` is `a` in the title, or `b` in the default fields. There are no parentheses: a `(` is a character of its word.
 
-Only a clause that is exactly the two capitals `OR` is the operator. `or`, `Or`, `"OR"` and `title:OR` are plain text: the word `or`, where the field's analyzer keeps it (under `en` and the other language analyzers `or` is a stopword and is left out). An `OR` with no clause to join on one side (at the start or end of the text, or beside an excluded clause such as `-a`) is left out, never searched as the word. An operand that analyzes to no token (a stopword) is left out of its group. A document scores the sum of the operands it holds, so one that holds several ranks above one that holds a single operand, all else equal.
+Only a clause that is exactly the two capitals `OR` is the operator. `or`, `Or`, `"OR"` and `title:OR` are plain text: the word `or`, where the field's analyzer keeps it (under `en` `or` is a stopword and is left out; `standard` and the other language analyzers keep it). An `OR` with no clause to join on one side (at the start or end of the text, or beside an excluded clause such as `-a`) is left out, never searched as the word. An operand that analyzes to no token (a stopword) is left out of its group. A document scores the sum of the operands it holds, so one that holds several ranks above one that holds a single operand, all else equal.
 
 Under relaxation a group is one required clause to every level:
 

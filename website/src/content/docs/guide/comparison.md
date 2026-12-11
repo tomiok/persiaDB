@@ -21,7 +21,7 @@ When this page and the SPEC disagree, the SPEC wins.
 | What it is | Embedded search database, written in Rust. An optional server is planned. | Full-text virtual-table module inside SQLite, a C library. | Full-text search library, written in Rust. Its docs describe it as Lucene, in Rust. | Standalone search server, written in Rust. |
 | How you run it | In-process. `Db::open` on a file. No daemon for the library. | In-process. Link SQLite and query with SQL. | In-process. Link the crate. Indexing and serving are your code. | A separate process. Clients use an HTTP API. |
 | What you store | A `<name>.persia` container and an optional `<name>.persia.blobs` pack for files. | The FTS5 index lives in the SQLite database file. | A directory of segment files. | The server's own data directory. |
-| How you query | `Collection::search` with a `SearchRequest` or a request JSON: BM25F, filters, facets, and relaxation on by default. | SQL `MATCH`, with a `bm25()` ranking function. | Queries against a schema declared in code. | JSON over HTTP. Typo tolerance is on by default. |
+| How you query | `Collection::search` with a `SearchRequest`, or `Collection::search_json` with a request JSON: BM25F, filters, facets, and relaxation on by default. | SQL `MATCH`, with a `bm25()` ranking function. | Queries against a schema declared in code. | JSON over HTTP. Typo tolerance is on by default. |
 | Object storage | Planned (M12): the same segment bytes locally or in S3, GCS, or Azure Blob. | A local database file. | A directory the library writes. | You run the server. |
 | Today | %%PRE_ALPHA%% | Part of SQLite. | A released library. | A released server. |
 
@@ -51,7 +51,7 @@ What the design specifies, and what runs today:
   %%RELAXATION_CELL%% See [Typo-tolerant search](/guide/typo-tolerant-search/) and [Features](/features/).
 - Segments are immutable. A local commit and an object-storage commit publish the same segment bytes.
   Query nodes are stateless. See [How it works](/architecture/) and [File format and storage](/guide/file-format/).
-- A local database is two files: `<name>.persia` and `<name>.persia.blobs` (SPEC §4, §9).
+- A local database is the `<name>.persia` container, plus a `<name>.persia.blobs` pack once the first blob is stored (SPEC §4, §9).
 - Out of scope for v1: SQL, joins, vector search, more than one writer on a shard, and encryption inside the file (SPEC §1.2).
 
 ## SQLite FTS5

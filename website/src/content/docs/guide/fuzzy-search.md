@@ -129,7 +129,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 L4 builds its step, listed as `fuzzy`, from L0's query (ROADMAP 8.2.4, [ADR-0042](https://github.com/tomiok/persiaDB/blob/main/docs/adr/0042-l4-fuzzy-one-step-length-policy-and-corrections.md)). It does not continue from the terms L2 dropped. Every required word stays required, widened to the terms within its distance. Excluded words and the request's filters stay on the step.
 
-A term here is one field's analyzed form of a word, the same terms L3 uses. Length is that analyzed term, in Unicode scalar values: `café` is 4. Under the `en` analyzer, `running` is `run`, which is 3, so L4 leaves it exact. How that stem is produced, and what the other built-in analyzers emit, is [Text analysis](/guide/text-analysis/). The last word has no special case. A short word stays exact wherever it sits. That differs from [prefix search](/guide/synonym-and-prefix-search/#which-terms-become-prefixes), which expands the last term at any length.
+A term here is one field's analyzed form of a word, the same terms L3 uses. Length is that analyzed term, in Unicode scalar values: `café` is 4. Under the `en` analyzer, `running` is `run`, which is 3, so L4 leaves it exact. How that stem is produced, and what the other built-in analyzers emit, is [Text analysis](/guide/text-analysis/). The last word has no special case. A short word stays exact wherever it sits. That differs from [prefix search](/guide/synonym-and-prefix-search/#which-terms-become-prefixes), which expands the last term from 2 characters and the others from 3.
 
 | Analyzed length | Distance |
 |---|---|
@@ -137,9 +137,9 @@ A term here is one field's analyzed form of a word, the same terms L3 uses. Leng
 | 4–7 | 1 |
 | 8 or more | 2 |
 
-Phrases stay exact, including a phrase of one token. `field:` clauses stay exact. Excluded clauses stay exact. A field whose analyzer stacks tokens stays exact. `edge_ngram` is that filter (SPEC §6.3.1): its index already holds the grams, and a further fuzzy match would add those scores together.
+Phrases stay exact, including a phrase of one token. `field:` clauses stay exact. Excluded clauses stay exact. A field whose analyzer stacks tokens stays exact. `edge_ngram` is that filter (SPEC §6.3.2): its index already holds the grams, and a further fuzzy match would add those scores together.
 
-Each rewritten term expands to at most 50 indexed terms of its field (`max_expansions`, SPEC §7.1), the same terms in every segment and the memtable, so every part of the index scores the same terms. When more than 50 qualify, the ones kept are those with the fewest edits, then the highest collection document frequency, ties broken by bytes. Their shared idf is the document frequency of the most frequent term kept. A fuzzy match's score is then multiplied by `(distance + 1 − d) / (distance + 1)`, where `d` is that term's distance. An exact term weighs 1. Each further edit weighs strictly less. A prefix score is not multiplied that way.
+Each rewritten term expands to at most 50 indexed terms of its field (`max_expansions`, SPEC §7.1), the same terms in every segment and the memtable, so every part of the index scores the same terms. When more than 50 qualify, the ones kept are those with the fewest edits, then the highest collection document frequency, ties broken by bytes. Every kept term is scored with one shared idf: §7.2's idf of the document frequency of the most frequent term kept. A fuzzy match's score is then multiplied by `(distance + 1 − d) / (distance + 1)`, where `d` is that term's distance. An exact term weighs 1. Each further edit weighs strictly less. A prefix score is not multiplied that way.
 
 The distance is optimal string alignment over Unicode scalar values (SPEC §7.1, ROADMAP 8.2.4.1). An insertion, a deletion, a substitution, or a swap of two adjacent characters counts as one edit, and no character is edited twice. A byte that is not valid UTF-8 counts as a character no query character equals. The field's terms are walked with an edit-distance automaton that keeps only the band of `2 · distance + 1` columns around the diagonal of each row. A query term may be 32 KiB (SPEC §7.1).
 
@@ -163,9 +163,11 @@ A word is corrected when all of these hold:
 
 - It is a required word of one token, over the default fields, or such a word on one side of an `OR` group.
 - No field of it holds that term. Collection document frequency is 0, so no document does.
-- A field the step rewrites has a term within the word's distance that some document holds.
+- A field the step rewrites has a term within the word's distance whose collection document frequency is above 0.
 
-The correction is the term that field's fuzzy expansion keeps first: the fewest edits, then the highest collection document frequency, ties broken by bytes, and across fields the field searched first. The step searches that term under any cut of the expansions. `corrected` lists each such word in text order, as the user wrote it (`Zapatilas`), with the correction as the index holds it (`zapatillas`: analyzed, so lowercased, and stemmed under a stemming analyzer). Each is a `Correction`, with `original` and `corrected`.
+Collection document frequency counts a segment's deleted documents until a merge drops them (SPEC §7.2). A word that only deleted documents hold is therefore not corrected, and a correction can be a term that only deleted documents hold. The step then adds no hit for it.
+
+Each field the step rewrites offers the term its fuzzy expansion keeps first: the fewest edits, then the highest collection document frequency, ties broken by bytes. The correction is the best of those over the word's fields, again by the fewest edits and then the highest collection document frequency, with a tie going to the field searched first. The step searches that term under any cut of the expansions. `corrected` lists each such word in text order, as the user wrote it (`Zapatilas`), with the correction as the index holds it (`zapatillas`: analyzed, so lowercased, and stemmed under a stemming analyzer). Each is a `Correction`, with `original` and `corrected`.
 
 `Relaxation::effective` is L0's text with each corrected word replaced by that index form, inside its group for a side of an `OR` group (`shoez OR boots` gives `shoes OR boots`). Other clauses, including excluded ones, stay as written. The string names the terms searched. It does not have to compile back to the step.
 
@@ -173,15 +175,17 @@ A word some document already holds is widened by the step and is not reported. I
 
 L2 can take the hits before L4 runs. A term no document holds is the least important term, below a stopword (ROADMAP 8.2.2.5), so `effective` on an L2 step does not name it when another term can be kept. For `red shoez` over documents that hold `red shoes`, L2's one-term rung already matches every document L4 could add. The response then states L2's `effective` (`red`) and an empty `corrected`, even if L4 was built and `level` is `fuzzy` (SPEC §7.6). A one-term query skips L2 (ROADMAP 8.2.2.3), so `runing` can reach L4. [How terms are dropped](/guide/typo-tolerant-search/#how-terms-are-dropped) is that order.
 
-`SearchResponse::to_json` writes the corrections as an object from each original word to its correction (SPEC §7.6):
+For `zapatilas rojs` under the default levels, over the sample's documents, `SearchResponse::to_json` writes the corrections as an object from each original word to its correction (SPEC §7.6):
 
 ```json
 {
   "level": "fuzzy",
-  "applied": ["drop_terms:75%", "fuzzy"],
+  "applied": ["drop_terms:75%", "prefix", "fuzzy:1"],
   "original": "zapatilas rojs",
   "effective": "zapatillas rojas",
-  "corrected": { "zapatilas": "zapatillas", "rojs": "rojas" }
+  "corrected": { "zapatilas": "zapatillas", "rojs": "rojas" },
+  "truncated": false,
+  "filters_dropped": false
 }
 ```
 
@@ -203,7 +207,7 @@ The request's `sort` does not order these hits. Each hit still carries the reque
 
 ## Filter relaxation
 
-Filters stay on L0 through L5 unless the request or the collection sets `relax.filters` to `"last_resort"` (`FilterRelaxation::LastResort`; ROADMAP 8.2.6, [ADR-0047](https://github.com/tomiok/persiaDB/blob/main/docs/adr/0047-filter-relaxation-as-a-last-step.md)). That plans one last step, L6 `filters`, after every enabled earlier level. `fallback: "none"` omits L5 and L6 still comes last.
+Filters stay on every level, L0 through L5. Setting `relax.filters` to `"last_resort"` on the request or the collection (`FilterRelaxation::LastResort`; ROADMAP 8.2.6, [ADR-0047](https://github.com/tomiok/persiaDB/blob/main/docs/adr/0047-filter-relaxation-as-a-last-step.md)) does not change those levels. It plans one last step, L6 `filters`, after every enabled earlier level, and only that step drops a filter (the `soft_filter`, below). `fallback: "none"` omits L5 and L6 still comes last.
 
 The step is built only when every earlier level found fewer than `min_results` hits. It is not built to fill a page, even with `fill`. It is L0's words without the request's `soft_filter`; the hard `filter` stays (ROADMAP 8.2.13). Excluded words stay excluded. A query that searches no word does not build it: empty text, stopwords only, or exclusions alone. A request with no `soft_filter` does not build it either.
 
@@ -294,7 +298,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - `RelaxOptions::disabled()`, or a collection whose `relaxation.enabled` is false. L0 only.
 - A fuzzy step skipped because it did not fit the query limits.
 
-The zero-result regression gate is not written (ROADMAP 8.4). This project does not publish a zero-result rate.
+The zero-result regression gate is a test suite (ROADMAP 8.4.3, SPEC §16.1). It uses synthetic typo and term-drop queries of 1 to 3 words, and fails if any query comes back empty with the default settings, if more than 2% do with `fallback: "none"`, or if the precision of the first relaxed hit falls more than 2 points below its recorded baseline. It does not yet cover queries that only L1, L3 or L5 answer (ROADMAP 8.4.6). This project does not publish a zero-result rate.
 
 [Getting started](/guide/getting-started/) opens a database and runs a first search. [What is an embedded search database?](/guide/embedded-search/) is the library shape.
 

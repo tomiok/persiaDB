@@ -1522,9 +1522,9 @@ required *OR group* (below; ROADMAP 10.1.70, ADR-0074); each is `[-][field:](wor
   compiles to one required clause, `bool { should: [operands], minimum_should_match: 1 }`, each operand's parts as one
   `should` clause (a `bool` requiring them when it has several), in text order, so a document scores the sum of the
   operands it matches (§7.2) and an operand given twice counts twice. An operand that analyzes to no token is left out
-  of its group, which then requires one of its other operands (`a OR the` under `en` requires `a`, as Lucene reads it);
-  a group with one operand left is that operand's clause (below), and a group with none is left out. Text in which no
-  clause is exactly `OR` compiles as it would without this rule.
+  of its group, which then requires one of its other operands (`shoes OR the` under `en` requires `shoes`, as Lucene
+  reads it); a group with one operand left is that operand's clause (below), and a group with none is left out. Text in
+  which no clause is exactly `OR` compiles as it would without this rule.
 
 Degradation: `-` and `field:` count only when the clause continues after them without whitespace; `field:` only when
 `field` is a `text` or `keyword` field of the schema (case-sensitive), otherwise `field:word` is a word; a `"` without a

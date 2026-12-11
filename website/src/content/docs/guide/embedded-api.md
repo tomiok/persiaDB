@@ -14,7 +14,7 @@ head:
       content: "Embedded Rust API: Db::open, collections, and search | PersiaDB"
 ---
 
-The `persia` crate is the embedded API: open a file with `Db::open`, and it works, with no daemon and no configuration file (SPEC §8, §9.6, §14). The usage walkthrough, including the quickstart and the FAQ, is [Getting started](/guide/getting-started/). %%M10_BLOCKED%% The crates are unpublished (`publish = false`): depend on the Git repository. The API reference is `cargo doc -p persia --open` in a clone.
+The `persia` crate is the embedded API: open a file with `Db::open`, and it works, with no daemon and no configuration file (SPEC §8, §9.6, §14). The usage walkthrough, including the quickstart, is [Getting started](/guide/getting-started/); the short answers are the [FAQ](/guide/faq/). %%M10_BLOCKED%% The crates are unpublished (`publish = false`): depend on the Git repository. The API reference is `cargo doc -p persia --open` in a clone.
 
 ## A whole program
 
@@ -87,13 +87,13 @@ When a query finds fewer than `min_results` hits, the search walks the relaxatio
 
 ## Errors
 
-Every call returns `persia::Result`. Its `Error` is opaque: `Error::code` returns a stable `ErrorCode` (`NotFound`, `AlreadyExists`, `Conflict`, `InvalidArgument`, `Corrupt`, `Unsupported`, `Io`, `Transient`, `Closed`, `Limit`, `ReadOnly`, `Poisoned`, `Cancelled`, and `Busy` and `Panic`, which only the C ABI returns), `Error::message` the text, and `std::error::Error::source` the lower layer's error. Corrupted bytes are `ErrorCode::Corrupt`, never a panic. The codes are the numbers of the [C ABI's table](https://github.com/tomiok/persiaDB/blob/main/docs/sdk/c-abi.md) (`ErrorCode::number`, `ErrorCode::as_str`).
+Every call returns `persia::Result`. Its `Error` is opaque: `Error::code` returns a stable `ErrorCode` (`NotFound`, `AlreadyExists`, `Conflict`, `InvalidArgument`, `Corrupt`, `Unsupported`, `Io`, `Transient`, `Closed`, `Limit`, `ReadOnly`, `Poisoned`, `Cancelled`, and `Busy` and `Panic`, which are reserved for the planned C ABI and never returned from Rust), `Error::message` the text, and `std::error::Error::source` the lower layer's error. Corrupted bytes are `ErrorCode::Corrupt`, never a panic. The codes are the numbers of the [C ABI's table](https://github.com/tomiok/persiaDB/blob/main/docs/sdk/c-abi.md) (`ErrorCode::number`, `ErrorCode::as_str`).
 
 ## Threads and async
 
 `Db` is `Send` and `Sync`: share it by reference or in an `Arc`. A `Collection` owns a share of the database and is `Clone`. Reads take no lock and never wait for a write. A second writer fails immediately, in this process or another (SPEC §8.4).
 
-With the cargo feature `async`, `AsyncDb` and `AsyncCollection` offer the same calls as futures (`JobFuture`) that run on a small pool of the database's own threads (`OpenOptions::async_threads`, `min(4, cores)` by default). They need no async runtime. The synchronous API is the core (ADR-0064).
+With the cargo feature `async`, `AsyncDb` and `AsyncCollection` offer the calls of `Db` and `Collection`, with the two exceptions below; those that do I/O return futures (`JobFuture`) that run on a small pool of the database's own threads (`OpenOptions::async_threads`, `min(4, cores)` by default). There is no async `get_blob`, because a `BlobReader` reads on the caller's thread: an async program reads a blob in ranges with `AsyncDb::get_blob_range`. `Db::quarantined` has no async form either. The futures need no async runtime: any executor, or a short `block_on`, polls them. The synchronous API is the core (ADR-0064).
 
 ## Block cache
 

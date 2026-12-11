@@ -148,7 +148,7 @@ These filters are what the built-in chains actually run, in this order when they
 
 Stopword lists are lowercase and still have their accents, so `stop` runs after `lowercase` and before `fold`. Stemmers expect that same form, so `stem` runs before `fold`. Stemming is not idempotent (`accelerated` → `acceler` → `accel` in English). A query is stemmed once, by the field's analyzer.
 
-`edge_ngram` is a filter of SPEC §6.3.1. It replaces a token with its character prefixes and stacks them on that token's position. No built-in analyzer includes it. Synonyms are not a filter of this chain. They are a lookup run when a query is compiled. [Synonym and prefix search](/guide/synonym-and-prefix-search/) is that lookup.
+`edge_ngram` is a filter of SPEC §6.3.2. It replaces a token with its character prefixes and stacks them on that token's position. No built-in analyzer includes it. Synonyms are not a filter of this chain. They are a lookup run when a query is compiled. [Synonym and prefix search](/guide/synonym-and-prefix-search/) is that lookup.
 
 Tokenization follows Unicode 17.0.0. A released analyzer version keeps its chain. A Unicode change that moves a built-in's output ships as a new version (SPEC §6.3.1, ADR-0025). Every built-in below is version 1.
 
@@ -184,7 +184,7 @@ The absolute cap is wider than the guard. A token longer than 32 KiB (the keywor
 
 ## Language analyzers
 
-Each language analyzer uses that language's stopword list and that language's Snowball stemmer. English is the classic 33-word list (articles, prepositions, conjunctions, negation). The others are larger closed-class lists: pronouns, possessives, demonstratives, and common auxiliary forms, and they leave out words that are often content words. There is no other language analyzer. A well-formed name this build does not ship, such as the SPEC's example `nl@1` from a newer build, is rejected on a new definition and unsupported when a stored schema names it.
+Each language analyzer uses that language's stopword list and that language's Snowball stemmer. English is the classic 33-word list: articles, prepositions, conjunctions and negation, plus a few pronouns, a possessive, demonstratives and auxiliaries (`it`, `they`, `their`, `this`, `these`, `that`, `is`, `are`, `was`, `be`, `will`), so under `en` a query for `it` or `this` analyzes to nothing. The others are larger closed-class lists that also hold personal pronouns, possessives, demonstratives and the common forms of their auxiliaries, and they leave out words that are often content words. There is no other language analyzer. A well-formed name this build does not ship, such as the SPEC's example `nl@1` from a newer build, is rejected on a new definition and unsupported when a stored schema names it.
 
 `en` maps `’` to `'` before stemming, so `John’s` and `John's` analyze the same way. `John’s cars` is `john` and `car`. `running` is `run`. Words of fewer than 3 characters are left unstemmed. `of` and `the` are stopwords, and a removed stopword still occupies its position: `statue-of-the` yields one token and three positions.
 
@@ -206,7 +206,7 @@ In code, `AnalyzerRef::builtin("en")` is the unpinned current version, `Analyzer
 
 Changing `analyzer` (name or version) or `positions` changes what is indexed. Evolution rejects that change. Another analyzer means a new collection and a reindex (SPEC §6.2.4). An unpinned `"en"` re-applied after a later version exists keeps the version the field already has. `boost`, `k1`, and `b` are query-time and may change without a reindex. How those weights score the analyzed term is [BM25F ranking](/guide/ranking/).
 
-`positions` defaults to false. Phrases and the optional proximity bonus need it. The schema sketch in SPEC §6.2, as JSON:
+`positions` defaults to false. Phrases and the optional proximity bonus need it. Field options in the shape of the `fields` object of SPEC §6.2 (a whole definition also has `name`, as in the sample above):
 
 ```json
 {

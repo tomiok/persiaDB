@@ -50,9 +50,9 @@ The design has to fit that invariant, or replace it everywhere.
    - left out, it makes the query `a ∧ b`, with effective text `a b` (the decision).
 
    Quoting (`"OR"`) searches the word. An operand that analyzes to no token is left out of its group, which then requires
-   one of its other operands (`a OR the` under `en` requires `a`, as Lucene reads it). A group with one operand left is
-   that operand's clause (of its form, with the group's span), which still lists that operand with its own span and
-   still ends an L1 run. A group with none is left out.
+   one of its other operands (`shoes OR the` under `en` requires `shoes`, as Lucene reads it). A group with one operand
+   left is that operand's clause (of its form, with the group's span), which still lists that operand with its own span
+   and still ends an L1 run. A group with none is left out.
 4. **Compiled form.** Each group is one entry of the root `must`: `bool { should: [operands], minimum_should_match: 1 }`.
    An operand of several parts becomes a `bool` requiring them. The root keeps no `should` clauses and
    `minimum_should_match` 0, so every reader of the invariant above is unchanged. A query that is one group is that
@@ -111,8 +111,8 @@ The design has to fit that invariant, or replace it everywhere.
   - the relaxation suites;
   - the query-text proptests (round trip, "a cut only loosens");
   - the `query_text` fuzz target's seeds.
-- A query term spelled `OR` in capitals is searched only quoted. Under the language analyzers `or` is a stopword
-  anyway, but under `standard` `portland OR` no longer requires `or`.
+- A query term spelled `OR` in capitals is searched only quoted. Under `en` `or` is a stopword anyway,
+  but under `standard` and the other language analyzers `portland OR` no longer requires `or`.
 
 ## Alternatives considered
 

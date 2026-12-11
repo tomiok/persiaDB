@@ -63,7 +63,7 @@ head:
             "name": "How does Persia DB rank search results?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "With BM25F (SPEC section 7.2). Each text field has a weight, k1, and b. The terms that score are the field analyzer's terms. Tokenizers, stemming, and stopwords are explained at https://tomiok.github.io/persiaDB/guide/text-analysis/. The score uses the collection's document count, document frequency, and average field length. Collection::search scores over a snapshot of the collection. Proximity is off unless the request sets SearchRequest::proximity. A relaxed search orders by cascade step first, then by the request sort. The longer page is https://tomiok.github.io/persiaDB/guide/ranking/. %%MATCHING_CELL%%"
+              "text": "With BM25F (SPEC section 7.2). Each text field has a weight, k1, and b. The terms that score are the field analyzer's terms. Tokenizers, stemming, and stopwords are explained at https://tomiok.github.io/persiaDB/guide/text-analysis/. The score uses the collection's document count, document frequency, and average field length. Collection::search scores over a snapshot of the collection. Proximity is off by default. A request turns it on with SearchRequest::proximity(true), and only on a search that does not relax: with relaxation on (the default) that request is refused with InvalidArgument, so also set relax to enabled: Some(false) (relax false in JSON). A relaxed search orders by cascade step first, then by the request sort. L5 fallback hits are the exception: they rank by static rank, then recency, whatever the sort. The longer page is https://tomiok.github.io/persiaDB/guide/ranking/. %%MATCHING_CELL%%"
             }
           },
           {
@@ -156,7 +156,7 @@ Yes. %%MATCHING_CELL%% A `SearchRequest` takes `filter`, `sort`, `limit`, `after
 
 ## How does Persia DB rank search results?
 
-With BM25F (SPEC §7.2). Each `text` field has a weight, `k1`, and `b`. The terms that score are the field analyzer's terms. Tokenizers, stemming, and stopwords are [Text analysis](/guide/text-analysis/). The score uses the collection's document count, document frequency, and average field length. `Collection::search` scores over a snapshot of the collection. Proximity is off unless the request sets `SearchRequest::proximity`. A relaxed search orders by cascade step first, then by the request sort. The longer page is [BM25F ranking](/guide/ranking/). %%MATCHING_CELL%%
+With BM25F (SPEC §7.2). Each `text` field has a weight, `k1`, and `b`. The terms that score are the field analyzer's terms. Tokenizers, stemming, and stopwords are [Text analysis](/guide/text-analysis/). The score uses the collection's document count, document frequency, and average field length. `Collection::search` scores over a snapshot of the collection. Proximity is off by default. A request turns it on with `SearchRequest::proximity(true)`, and only on a search that does not relax: with relaxation on (the default) that request is refused with `InvalidArgument`, so also set `relax` to `enabled: Some(false)` (`"relax": false` in JSON). A relaxed search orders by cascade step first, then by the request sort. L5 fallback hits are the exception: they rank by static rank, then recency, whatever the sort. The longer page is [BM25F ranking](/guide/ranking/). %%MATCHING_CELL%%
 
 ## Is Persia DB embedded or a server?
 

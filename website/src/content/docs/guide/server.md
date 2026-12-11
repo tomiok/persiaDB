@@ -1,6 +1,6 @@
 ---
 title: "Server, cloud, and Kubernetes"
-description: "The planned Persia DB gRPC and HTTP server, S3, GCS, and Azure Blob storage, Kubernetes sharding, and the Rust and Go network SDKs."
+description: "The planned Persia DB gRPC and HTTP server, S3, GCS, and Azure Blob storage, Kubernetes sharding, and the Rust, Go, and TypeScript network SDKs."
 head:
   - tag: title
     content: "Planned gRPC server, object storage, Kubernetes | PersiaDB"
@@ -15,7 +15,9 @@ head:
 ---
 
 **Planned.** Nothing here is running. The server milestone (M11) starts after the embedded API.
-Cloud backends (M12) and distribution (M13) come after the server. SDKs (M14) follow the protocol.
+Cloud backends (M12) and distribution (M13) come after the server. The network SDKs (M14, ROADMAP
+14.2–14.5) follow the protocol; the embedded SDKs (ROADMAP 14.6) need only the embedded API (M10),
+see [Embedded SDKs](/guide/sdks/).
 
 ## Server
 
@@ -60,8 +62,10 @@ create is part of the work (MinIO `If-None-Match`, GCS generation match, Azure `
 and a backend that cannot do it fails clearly (ROADMAP 12.1.4).
 
 Provider quickstarts and a note on request cost are ROADMAP 12.6, written when the backends exist.
-Development emulators are wired in the integration environment at M2 and filled in at M12
-(ROADMAP 2.5, 12.2.4).
+Since M2, a skeleton `docker-compose.dev.yml` starts the development emulators (MinIO,
+fake-gcs-server, Azurite) with `just dev-up` and stops them with `just dev-down` (ROADMAP 2.5.1).
+Their buckets and containers, and the integration tests that run against them, land with M12
+(ROADMAP 12.2.4).
 
 ## Kubernetes and sharding
 
@@ -96,6 +100,9 @@ different design: [Embedded SDKs](/guide/sdks/) (ADR-0018). Neither family is im
 
 Rust (`sdk/rust`, crate `persia-client`) and Go (`sdk/go`, module `persia-go`) sit on the same
 protocol (SPEC §13.2). Each adds connection pooling, retries with backoff on idempotent calls,
-deadlines, batching, blob streaming, and shard-aware writes. A shared, language-neutral conformance
-suite runs against both SDKs and the server (ROADMAP 14.1). A compatibility matrix is part of the
-SDK milestone (ROADMAP 14.4). Both clients are part of that milestone, after the protocol exists.
+deadlines, batching, blob streaming, and shard-aware writes. A third network client, TypeScript
+`@persiadb/client`, speaks the HTTP/JSON API (SPEC §12) instead of gRPC and gets a 14.1
+conformance-suite adapter (ROADMAP 14.5, v1.0). SPEC §13.2 does not list it yet. A shared,
+language-neutral conformance suite runs against the SDKs and the server (ROADMAP 14.1). A
+compatibility matrix is part of the SDK milestone (ROADMAP 14.4). All three clients are part of
+that milestone (Rust 14.2, Go 14.3, TypeScript 14.5), after the server (M11) and sharding (M13).
