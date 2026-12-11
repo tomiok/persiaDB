@@ -2002,8 +2002,9 @@ positive. The weight is not given a floor: any finite `w_f` in `(0, 1000]` is le
   docid.
 
 ### 7.4 Sorting, pagination
-`sort` is `"score"` or a list of at most 16 keys, each `"score"`, `{"score": {"order"}}` or `{"field", "order", "missing"}`; `[]`
-is `"score"`.
+`sort` is `"score"` or a list of at most 16 keys, each `"score"`, `{"score": {"order"}}` or
+`{"field", "order", "missing"}`. In the request JSON (§7.1.4), `[]` is an error, since it names no order (write
+`"score"`); in the embedded Rust API, `Sort::new` with no keys is `Sort::score()`.
 A field key names a field with a column (§5.3.5): `keyword`, `i64`, `f64`, `datetime` or `bool`. `order` is `"asc"` or
 `"desc"` (default: `"desc"` for `score`, `"asc"` for a field); `missing` is `"last"` (default) or `"first"`, wherever
 `order` puts the values. Values compare as their type does: numbers and datetimes by value (as the column's
