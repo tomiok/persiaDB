@@ -101,6 +101,7 @@ export class Database {
   createCollection(schema: CollectionSchema, options?: CallOptions): Promise<Collection>;
   collection(name: string, options?: CallOptions): Promise<Collection>;
   dropCollection(name: string, options?: CallOptions): Promise<void>;
+  // Blob calls (putBlob, getBlob, openBlob) are on the database too: see Blobs below.
   close(): Promise<void>;
 }
 
@@ -351,12 +352,12 @@ the synchronous Rust API takes no cancel flag a running call could observe (the 
 not exposed to the bindings, ADR-0064). The promise resolves or rejects with the operation's outcome.
 
 A deadline on a search is the core's `SearchRequest::timeout`, `"timeout_ms"` in the request JSON
-(SPEC §7.1.4, §7.3), and `timeoutMs` here. It runs from when the native search starts, not while the
-call is queued. Past it the search stops at its next check and rejects with code `"cancelled"`, with no
-hits: never a partial or relaxed page. A caller who would write `AbortSignal.timeout(ms)` passes `ms`
-as `timeoutMs`: a signal does not tell the addon its deadline, so the addon cannot derive one from it.
-`relax.budget_ms` is a separate, softer bound: it truncates the cascade and returns the best page so
-far (SPEC §7.6).
+(SPEC §7.1.4, §7.3), and `timeoutMs` here (proposed). It runs from when the native search
+starts, not while the call is queued. Past it the search stops at its next check and rejects
+with code `"cancelled"`, with no hits: never a partial or relaxed page. A caller who would write
+`AbortSignal.timeout(ms)` passes `ms` as `timeoutMs`: a signal does not tell the addon its deadline,
+so the addon cannot derive one from it. `relax.budget_ms` is a separate, softer bound: it truncates
+the cascade and returns the best page so far (SPEC §7.6).
 
 When the Rust API can observe a cancel flag, the addon will pass one through and this section changes.
 

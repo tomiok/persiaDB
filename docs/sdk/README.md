@@ -145,10 +145,10 @@ Collected here. The language docs repeat one only when the answer changes that l
 2. **Where `commit` sits.** Resolved by the facade: Rust has both `Db::commit` and `Collection::commit`,
    and the second commits every collection of the database, since the manifest is a database snapshot
    (SPEC §2, §8.2). The bindings follow Rust: `Collection.Commit` publishes the database manifest.
-3. **Is `put_batch` atomic?** Resolved: no. A batch that returns `Ok` is seen whole from then on, except a
-   prefix that a flush commit inside it publishes once durable; one that fails keeps the documents before
-   the rejected one; a blob reference the store does not hold rejects the whole batch before anything is
-   logged (SPEC §8.2.1, §8.4). The SDK methods state the same.
+3. **Is `put_batch` atomic?** Resolved: no. A batch that returns `Ok` is seen whole from then on, and none
+   of it before, except a prefix that a flush commit inside it publishes once it is durable; one that fails
+   keeps the documents before the rejected one; a blob reference the store does not hold rejects the whole
+   batch before anything is logged (SPEC §8.2.1, §8.4). The SDK methods state the same.
 4. **JSON spelling of `datetime`.** Resolved by SPEC §6.4.1: JSON reads an integer of microseconds or an
    RFC 3339 string with an offset, and writes RFC 3339 in UTC. The SDK keeps no private spelling.
 5. **Missing `get`.** Rust's `Collection::get` returns `Result<Option<Document>>`: a missing id is
@@ -161,14 +161,14 @@ Collected here. The language docs repeat one only when the answer changes that l
    another snapshot, collection or memtable view — including after a merge publishes a new commit —
    returns an error. The SDK returns that error as-is.
 8. **Cancellation.** The engine and the facade are synchronous (SPEC §3 principle 3). A search takes a
-   deadline: `SearchRequest::timeout` (`"timeout_ms"` in the request JSON, SPEC §7.1.4, §7.3), timed from
-   when the search starts to run. Past it the search stops at its next check and fails with
-   `PERSIA_CANCELLED` (15), with no hits, never a partial or relaxed page. A binding passes the host's
-   deadline through as that timeout: the time left of a `context.Context` deadline in Go, `timeoutMs` in
-   TypeScript (an `AbortSignal` does not carry its deadline). A cancel that is not a deadline is checked
-   before the native call. One that arrives during the call does not stop it: the synchronous API takes
-   no cancel flag. The Rust async API (ADR-0064) is not what the bindings wrap. See the Go and TypeScript
-   docs.
+   deadline: `SearchRequest::timeout` (`"timeout_ms"` in the request JSON, SPEC §7.1.4, §7.3),
+   timed from when the search starts to run. Past it the search stops at its next check and fails with
+   `PERSIA_CANCELLED` (15), with no hits, never a partial or relaxed page. Proposed: a binding passes
+   the host's deadline through as that timeout, the time left of a `context.Context` deadline in Go,
+   `timeoutMs` in TypeScript (an `AbortSignal` does not carry its deadline); whether the Go error for it
+   also matches `context.DeadlineExceeded` is open. A cancel that is not a deadline is checked before
+   the native call. One that arrives during the call does not stop it: the synchronous API takes no
+   cancel flag. The Rust async API (ADR-0064) is not what the bindings wrap. See the Go and TypeScript docs.
 9. **Mapped reads in the host.** In the core, a read-only open maps its container and blob pack when the
    file is on a local disk, by default, except on Windows; `OpenOptions::mapped_reads(false)` always uses
    ordinary reads (`pread`); a read-write `Db` maps neither (SPEC §4.7, ADR-0017 amended). The bindings

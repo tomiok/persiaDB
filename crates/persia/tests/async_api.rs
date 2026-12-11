@@ -392,7 +392,7 @@ fn handles_say_what_they_are() {
 /// `AsyncDb::quarantined` (ROADMAP 10.1.77; ADR-0064, amended 2026-11-27, item 13): an `AsyncDb` opened past a corrupt
 /// tail names the quarantine file its open made, as `Db::quarantined` does. Two copies of one damaged file are opened,
 /// one by each API: each names the one quarantine file beside it, holding the damaged bytes, and the two names differ
-/// only in their nonce and counter (`<name>.quarantine.<offset>.<nonce>.<n>`, SPEC §4.4). A clean open, the reopen
+/// only in their nonce and counter (`app.persia.quarantine.<offset>.<nonce>.<n>`, SPEC §4.4). A clean open, the reopen
 /// after the truncation and a read-only open of a damaged copy name none.
 #[test]
 fn an_async_open_past_a_corrupt_tail_names_its_quarantine_file_as_db_does() {

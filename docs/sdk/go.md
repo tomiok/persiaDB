@@ -107,6 +107,7 @@ func (db *DB) Close() error
 func (db *DB) CreateCollection(ctx context.Context, schema Schema) (*Collection, error)
 func (db *DB) Collection(ctx context.Context, name string) (*Collection, error)
 func (db *DB) DropCollection(ctx context.Context, name string) error
+// Blob calls (PutBlob, Blob) are on the database too: see Blobs below.
 
 func (c *Collection) Put(ctx context.Context, doc any) error
 func (c *Collection) PutBatch(ctx context.Context, docs []any) error
@@ -317,6 +318,9 @@ var (
     ErrPanic          = errors.New("persia: panic")
     ErrClosed         = errors.New("persia: closed")
     ErrLimit          = errors.New("persia: limit")
+    ErrReadOnly       = errors.New("persia: read-only")
+    ErrPoisoned       = errors.New("persia: poisoned")
+    ErrCancelled      = errors.New("persia: cancelled")
 )
 
 type Error struct {
@@ -332,9 +336,10 @@ func (e *Error) Unwrap() error
 Callers use `errors.Is(err, persia.ErrNotFound)`. The message can change. The sentinel cannot, within
 an ABI major. Codes match the table in [c-abi.md](./c-abi.md).
 
-`ErrPanic` means the Rust stack unwound and the handle is poisoned. Further calls fail the same way
-until `Close`. `Close` still releases the lock. This is a bug in the core or the binding, not a corrupt
-file. Corrupt files are `ErrCorrupt`.
+`ErrPanic` means the Rust stack unwound: further calls on that handle fail with `ErrPanic` until
+`Close` ([c-abi.md](./c-abi.md#panics)). `Close` still releases the lock. This is a bug in the core or
+the binding, not a corrupt file. Corrupt files are `ErrCorrupt`. `ErrPoisoned` is different: an earlier
+write, sync or commit failed and stopped the writer (SPEC §4.5, §8.2); close and open again.
 
 `ErrConflict` is the second writer (SPEC §8.4). The call fails immediately; it does not wait for the
 other process.
@@ -356,12 +361,12 @@ takes no cancel flag.
 So:
 
 - If `ctx.Err()` is already non-nil, the package returns it and does not cross into C.
-- A context deadline on `Search` is passed to the core as the request's timeout
+- Proposed: a context deadline on `Search` is passed to the core as the request's timeout
   (`SearchRequest::timeout`, request JSON `"timeout_ms"`, SPEC §7.1.4, §7.3): the time left when the
   call starts. Past it the core stops the search at its next check and fails it with
   `PERSIA_CANCELLED`, with no hits, never a partial or relaxed page. The package returns it as an
-  `*Error` whose `Code` is 15 (`PERSIA_CANCELLED`). The Go sentinels for codes 13 to 15 are not
-  designed yet.
+  `*Error` whose `Err` is `ErrCancelled` (code 15). Whether that error also matches
+  `context.DeadlineExceeded` under `errors.Is` is open.
 - Once the C call has started, a cancel does not stop it, `Search` included: only its deadline does.
   The call runs to completion, and the package returns the operation's error if it failed, or
   `ctx.Err()` if the context ended and the operation succeeded. The operation has still happened. A

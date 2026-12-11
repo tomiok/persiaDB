@@ -95,12 +95,13 @@ off or the budget runs out. Facets, sort, and cursors on the engine are [Faceted
 
 Go methods take `context.Context` and return `error` values with `errors.Is` sentinels. TypeScript
 methods return promises and throw `PersiaError` with a `code`; `get` of a missing id returns `null`.
-The engine reads a search deadline and a cancellation token (SPEC §7.3). The `persia` facade takes the deadline as
-`SearchRequest::timeout` (`"timeout_ms"` in the request JSON), and an async search (`AsyncCollection::search`)
-dropped before it ends is cancelled. The Go design passes the time left of a `context.Context` deadline as
-that timeout, and TypeScript takes `timeoutMs` (an `AbortSignal` does not carry its deadline). A cancel that is not a deadline does
-not stop a native call that has started. The cascade budget is `relax.budget_ms` on the query,
-separate from the search deadline. [Faceted search](/guide/faceted-search/) is that split.
+The engine reads a search deadline and a cancellation token (SPEC §7.3). The `persia` facade takes
+the deadline as `SearchRequest::timeout` (`"timeout_ms"` in the request JSON), and an async search
+(`AsyncCollection::search`) dropped before it ends is cancelled. The Go design proposes passing the time
+left of a `context.Context` deadline as that timeout, and TypeScript a `timeoutMs` (an `AbortSignal`
+does not carry its deadline). A cancel that is not a deadline does not stop a native call that has
+started. The cascade budget is `relax.budget_ms` on the query, separate from the search deadline. [Faceted
+search](/guide/faceted-search/) is that split.
 
 Pagination is a page per call (`limit` / `offset`, or a `search_after` cursor, SPEC §7.4). There is no
 iterator that borrows the index across the language boundary.

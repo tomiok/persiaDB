@@ -9,10 +9,11 @@
 ## Context
 
 Persia is an embedded database: `Db::open` on a file, no daemon (SPEC §1.1, §14). The public Rust crate that
-will expose `Db` and `Collection` is still a stub (noted 2026-12-11, ROADMAP 14.6.12: on 2026-10-17; it now
-exposes them, see the note at the end) — [`crates/persia/src/lib.rs`](../../crates/persia/src/lib.rs)
+will expose `Db` and `Collection` is still a stub — [`crates/persia/src/lib.rs`](../../crates/persia/src/lib.rs)
 exports no types — and the first release that is supposed to is `v0.1` (ROADMAP M10), blocked on the write
-path, query, relaxation, and blobs.
+path, query, relaxation, and blobs. (Noted 2026-12-11, ROADMAP 14.6.12: this paragraph is the state of
+2026-10-17; the facade now exposes `Db` and `Collection`, and the write path, query, relaxation and blobs
+exist. See the note at the end.)
 
 SPEC §13 and ROADMAP M14 already name two **network** clients, `sdk/rust` (`persia-client`) and `sdk/go`
 (`persia-go`), which speak gRPC to `persia-server`. Those do not help a Go or TypeScript program that wants
@@ -172,7 +173,9 @@ This note records facts that changed under the ADR. Nothing in the Decision chan
    amended 2026-11-23 and 2026-11-26). `OpenOptions::mapped_reads(false)` always reads with `pread`. A read-write
    `Db` maps neither its container nor its blob pack. The Consequences bullet that calls mapping opt-in, with
    `pread` the default, no longer holds as written. Its point stands: a fault on a mapped page still ends the host
-   process (ADR-0010), and a caller who cannot accept that passes `mapped_reads(false)`.
+   process (ADR-0010), and a caller who cannot accept that passes `mapped_reads(false)`. The bindings do not take
+   the core's default: the SDK docs (`docs/sdk/`) open read-only with `mapped_reads(false)` unless the caller asks
+   for mapping, which is tested in each host on each OS first.
 3. **Blobs are unblocked.** M9 is done, and SPEC §18 item 8 (upload staging and the expected id) is resolved by
    ADR-0034: chunks are staged under an upload id and bound by a blob manifest, so the id (the SHA-256 of the bytes,
    ADR-0002) need not be known before the last byte. The facade has `Db::put_blob`, `get_blob`, `get_blob_range`
@@ -180,6 +183,7 @@ This note records facts that changed under the ADR. Nothing in the Decision chan
 4. **A search takes a deadline.** `SearchRequest::timeout` (`"timeout_ms"` in the request JSON, SPEC §7.1.4, §7.3;
    ROADMAP 10.1.44) runs from when the search starts to run. Past it the search stops at its next check and fails
    with `ErrorCode::Cancelled` (`PERSIA_CANCELLED`, 15), with no hits. A binding can pass a host deadline (a Go
-   `context` deadline, a JavaScript timeout) through as this timeout. The synchronous API still takes no cancel
-   flag, so a cancel that arrives while a C call runs does not stop it. The async API of ADR-0064 (feature `async`)
-   is not exposed by the bindings (ADR-0064, amended 2026-11-27).
+   `context` deadline, a JavaScript timeout) through as this timeout; the SDK docs propose it (`timeoutMs` in
+   TypeScript), and whether the Go error for it also matches `context.DeadlineExceeded` is open. The synchronous
+   API still takes no cancel flag, so a cancel that arrives while a C call runs does not stop it. The async API
+   of ADR-0064 (feature `async`) is not exposed by the bindings (ADR-0064, amended 2026-11-27).
