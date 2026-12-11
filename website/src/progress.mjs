@@ -32,7 +32,7 @@ const DELIVERS = {
 	M11: 'gRPC, HTTP, image',
 	M12: 'S3, GCS, Azure, cache, replicate',
 	M13: 'Lease, shards, router, Helm',
-	M14: 'Rust and Go network clients',
+	M14: 'Network clients and embedded SDKs',
 	M15: 'Benchmarks, hardening, format freeze',
 };
 

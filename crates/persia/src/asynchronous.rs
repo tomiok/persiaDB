@@ -1,10 +1,12 @@
 //! A runtime-agnostic async API (ROADMAP 10.1.11; ADR-0064 items 10 to 15), behind the cargo feature `async`, which
 //! adds no dependency.
 //!
-//! [`AsyncDb`] and [`AsyncCollection`] run the calls of [`Db`] and [`Collection`] on a pool of plain threads that
-//! belongs to the database: started by its first job, [`OpenOptions::async_threads`] of them (`min(4, cores)` by
-//! default), joined by [`AsyncDb::close`], and not shared with the maintenance thread. Each call returns a
-//! [`JobFuture`], a std [`Future`](std::future::Future) that any executor polls: no runtime is named, none is needed.
+//! [`AsyncDb`] and [`AsyncCollection`] run the calls of [`Db`] and [`Collection`] that do I/O on a pool of plain
+//! threads that belongs to the database: started by its first job, [`OpenOptions::async_threads`] of them
+//! (`min(4, cores)` by default), joined by [`AsyncDb::close`], and not shared with the maintenance thread.
+//! [`AsyncDb::open`], [`open_with`](AsyncDb::open_with) and [`close`](AsyncDb::close) each run on a thread of their
+//! own instead: no pool exists before the open, and the close joins it. Each of these calls returns a [`JobFuture`],
+//! a std [`Future`](std::future::Future) that any executor polls: no runtime is named, none is needed.
 
 // The rest of the embedded API on the same pool (ROADMAP 10.1.26; ADR-0064, amended 2026-11-27).
 mod blobs;
@@ -34,7 +36,9 @@ use crate::db::Inner;
 use crate::{Collection, Db, Document, Error, ErrorCode, OpenOptions, Result};
 use crate::{SearchRequest, SearchResponse};
 
-/// A database opened for async use: a [`Db`] whose calls run on its own pool of threads (ADR-0064 item 12).
+/// A database opened for async use: a [`Db`] whose calls that do I/O run on its own pool of threads, but for
+/// [`AsyncDb::open`], [`open_with`](AsyncDb::open_with) and [`close`](AsyncDb::close), which each run on a thread of
+/// their own (ADR-0064 items 12 and 16).
 ///
 /// The pool starts with the first job, [`OpenOptions::async_threads`] threads (`min(4, cores)` by default), and
 /// [`AsyncDb::close`] joins it before it closes the database. Dropping an `AsyncDb` without closing it refuses later
@@ -370,7 +374,7 @@ impl Drop for AsyncDb {
     }
 }
 
-/// A handle on one collection of an [`AsyncDb`]: [`Collection`]'s calls on the database's pool.
+/// A handle on one collection of an [`AsyncDb`]: [`Collection`]'s calls that do I/O on the database's pool.
 ///
 /// Arguments are taken by value, since the job runs on another thread. Like a [`Collection`] it is cheap to clone
 /// and can outlive its database: after [`AsyncDb::close`] (or a drop) its calls resolve to [`ErrorCode::Closed`].
@@ -473,8 +477,10 @@ impl AsyncCollection {
             .submit(JobKind::Put, move |_| collection.put(&doc))
     }
 
-    /// [`Collection::put_batch`] on the pool: the batch is seen whole once it returns `Ok`. Once started it runs to
-    /// its end, even if the future is dropped.
+    /// [`Collection::put_batch`] on the pool: the batch is seen whole once it returns `Ok`. A document that finds the
+    /// memtable full ([`OpenOptions::memtable_bytes`]) flushes it first, which syncs and publishes the documents of the
+    /// batch before that one, so readers see them before the future completes. Once started it runs to its end, even if
+    /// the future is dropped.
     ///
     /// ```
     /// # use std::future::Future;

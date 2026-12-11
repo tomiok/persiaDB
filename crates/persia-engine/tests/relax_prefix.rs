@@ -13,7 +13,7 @@
 //!    (`prefix:last`) when another word is expanded too, so a document holding the other words exactly ranks above one
 //!    that needs them completed, whatever their scores (checked against the oracle of 1).
 //!
-//! A field whose analyzer stacks tokens is not expanded (SPEC §6.3.1): `tests/relax_stacking.rs` checks it through a
+//! A field whose analyzer stacks tokens is not expanded (SPEC §6.3.2): `tests/relax_stacking.rs` checks it through a
 //! schema naming a registered `edge_ngram` analyzer (ROADMAP 8.1.23).
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, missing_docs)] // Tests: inputs are fixed.

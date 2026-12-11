@@ -1186,7 +1186,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `persia`: a create whose blob pack fails to open removes the new container while it still holds the writer lock
   (ROADMAP 10.2.7), not after releasing it: an open or a create racing it can no longer open the file being removed,
   or have a database it just created there removed. The writer lock is what keeps them out: on Unix the lock on the
-  container file, on Windows the `<name>.lock` file beside it, which a racing open or create finds taken until the
+  container file, on Windows `<name>.persia.lock` beside it, which a racing open or create finds taken until the
   database is dropped, after the removal. The removal is then made durable (the directory is synced), so a retry
   after a crash does not find the container either; a failed sync is reported with the pack error.
 - Scores that overflow (a `constant_score` near `f64::MAX` under a `boost`, a `bool` summing large ones) saturate at
@@ -1777,7 +1777,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   read of the slots (SPEC §4.5.1).
 - `persia-storage`: directories are synced on Windows too (`FlushFileBuffers` on a directory handle), so an acknowledged
   local-backend write or container create survives a machine crash there (SPEC §4.5.2).
-- `persia-storage`: on Windows the container writer lock is on a `<name>.lock` file beside the container, so readers
+- `persia-storage`: on Windows the container writer lock is on `<name>.persia.lock` beside the container, so readers
   are no longer locked out while a writer is open (SPEC §4.5.1).
 - `persia-storage`: a local-backend object whose path is longer than `PATH_MAX` allows (1023 bytes on macOS and the BSDs, 4095 on Linux) is `InvalidInput`
   (`KeyDefect::PathTooLong`) instead of an I/O error.

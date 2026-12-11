@@ -203,8 +203,9 @@ pub trait BlobStore: Send + Sync {
     }
 
     /// Drops the chunks staged under `upload_id`, best-effort (SPEC §9.2: a duplicate's or a mismatched upload's
-    /// chunks are deleted remotely, GC is the backstop, and left to the pack rewrite locally, where this does
-    /// nothing). Never called for an upload whose binding outcome was once unknown.
+    /// chunks are deleted remotely, GC is the backstop; the pack writes nothing and forgets them, and its next
+    /// read-write open truncates them, unless a later bind was committed after them, which leaves them to the pack
+    /// rewrite, SPEC §9.3). Never called for an upload whose binding outcome was once unknown.
     ///
     /// # Errors
     /// The store's errors; the caller may ignore them, since GC reclaims what is left.

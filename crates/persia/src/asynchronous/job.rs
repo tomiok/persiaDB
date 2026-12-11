@@ -112,7 +112,9 @@ impl<T> Slot<T> {
 }
 
 /// The future of a call of [`AsyncDb`](crate::AsyncDb) or [`AsyncCollection`](crate::AsyncCollection): a handle on
-/// a job queued to the database's async pool (ADR-0064 item 12), which resolves to the job's result.
+/// a job queued to the database's async pool (ADR-0064 item 12), or run on a thread of its own for an
+/// [`AsyncDb::open`](crate::AsyncDb::open), [`open_with`](crate::AsyncDb::open_with) or [`close`](crate::AsyncDb::close)
+/// (item 16). It resolves to the job's result.
 ///
 /// The job is queued when the method is called, not when the future is first polled. Dropping the future cancels
 /// it as far as that is safe (ADR-0064 item 13): a job that has not started is skipped; a write that has started

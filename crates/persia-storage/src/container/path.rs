@@ -152,7 +152,8 @@ impl<F: ContainerFile + 'static> Container<F> {
     }
 
     /// Opens the container at `path` on `vfs` and recovers it (SPEC §4.4, §8.6). [`Mode::ReadWrite`] takes the
-    /// writer lock: on the container file (`flock`, Unix), or on `<name>.lock` beside it (Windows, SPEC §4.5.1).
+    /// writer lock: on the container file (`flock`, Unix), or on `<name>.persia.lock` beside it (Windows,
+    /// SPEC §4.5.1).
     ///
     /// # Errors
     /// [`Error::Locked`] if another handle holds the writer lock, and the errors of [`Container::open_on`].

@@ -3189,7 +3189,7 @@ mod nested {
     }
 }
 
-/// SPEC §6.3.1, §7.6 L3 (ROADMAP 8.2.3): a field whose analyzer stacks tokens (`edge_ngram`) already holds each word's
+/// SPEC §6.3.2, §7.6 L3 (ROADMAP 8.2.3): a field whose analyzer stacks tokens (`edge_ngram`) already holds each word's
 /// prefixes, so L3 leaves its terms exact. No schema names such an analyzer yet (built-in ones only, none stacking),
 /// so the collection's memtable is given one.
 #[test]

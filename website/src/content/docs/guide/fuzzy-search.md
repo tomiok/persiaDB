@@ -298,7 +298,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - `RelaxOptions::disabled()`, or a collection whose `relaxation.enabled` is false. L0 only.
 - A fuzzy step skipped because it did not fit the query limits.
 
-The zero-result regression gate is a test suite (ROADMAP 8.4.3, SPEC §16.1). It uses synthetic typo and term-drop queries of 1 to 3 words, and fails if any query comes back empty with the default settings, if more than 2% do with `fallback: "none"`, or if the precision of the first relaxed hit falls more than 2 points below its recorded baseline. It does not yet cover queries that only L1, L3 or L5 answer (ROADMAP 8.4.6). This project does not publish a zero-result rate.
+The zero-result regression gate is a test suite (ROADMAP 8.4.3, SPEC §16.1). It uses synthetic typo and term-drop queries of 1 to 3 words, and fails if any query comes back empty with the default settings, if more than 2% do with `fallback: "none"`, if the precision of the first relaxed hit falls more than 2 points below its recorded baseline, or if the suite's query count differs from the one recorded with that baseline. It does not yet cover queries that only L1, L3 or L5 answer (ROADMAP 8.4.6). This project does not publish a zero-result rate.
 
 [Getting started](/guide/getting-started/) opens a database and runs a first search. [What is an embedded search database?](/guide/embedded-search/) is the library shape.
 

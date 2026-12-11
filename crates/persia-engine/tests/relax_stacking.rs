@@ -1,4 +1,4 @@
-//! L3 and L4 through a database over a field whose analyzer stacks tokens (ROADMAP 8.1.23; SPEC §6.3.1, §6.3.4,
+//! L3 and L4 through a database over a field whose analyzer stacks tokens (ROADMAP 8.1.23; SPEC §6.3.2, §6.3.4,
 //! §7.6): the schema names a registered analyzer with an `edge_ngram` filter (ROADMAP 6.6.8). Its index already holds
 //! each word's prefixes, so neither level rewrites its terms: L3 leaves them exact and L4 neither fuzzes nor corrects
 //! them, while the other default field is rewritten as usual.

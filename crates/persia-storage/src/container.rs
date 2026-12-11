@@ -236,7 +236,7 @@ impl<F: ContainerFile> Drop for UnlockGuard<'_, F> {
 }
 
 /// Unlocks the file on drop unless [`UnlockOnDrop::take`] removed it first. Holds the Windows writer lock
-/// (`<name>.lock`) until it is stored on the container or the create/open fails.
+/// (`<name>.persia.lock`) until it is stored on the container or the create/open fails.
 struct UnlockOnDrop<F: ContainerFile> {
     file: Option<F>,
 }

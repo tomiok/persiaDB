@@ -30,7 +30,7 @@
 </p>
 
 <!-- BEGIN GENERATED progress:summary by `cargo xtask progress`. Do not edit by hand. -->
-**Pre-alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **532 of 724** MVP leaves done (73%), 1 in progress (last snapshot 2026-12-10). Post-MVP work is 0 of 294 and sits outside that percentage.
+**Pre-alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **541 of 724** MVP leaves done (75%), 1 in progress (last snapshot 2026-12-11). Post-MVP work is 0 of 294 and sits outside that percentage.
 <!-- END GENERATED progress:summary -->
 
 On `main` today, the [`persia`](./crates/persia/src/lib.rs) crate opens a single-file database, stores documents and blobs, and runs a ranked search (BM25F, filters, sorts, facets, cursors) that relaxes by default when a query finds too few hits. Writes go through a checksummed WAL with crash recovery, and commits, merges, and compaction run on the database's own thread. Nothing is published yet, and format 1.0 is unstable until the v1.0 release ([SPEC §15](./SPEC.md#15-versioning-and-compatibility)); the internals are in [`SPEC.md`](./SPEC.md).
@@ -313,7 +313,7 @@ MVP (M0–M15) is the v1.0 release. The live graph, the burn-up, and the ready-n
 | **M7** Query engine & ranking | ✅ done | 51/51 |
 | **M8** Zero-results avoidance | 🔨 in progress | 55/59 |
 | **M9** Blob store | ✅ done | 44/44 |
-| **M10** Embedded API | 🔨 in progress | 61/85 |
+| **M10** Embedded API | 🔨 in progress | 70/85 |
 | **M11** Server | ⏳ blocked | 0/25 |
 | **M12** Cloud storage backends | ⏳ blocked | 0/29 |
 | **M13** Distribution & Kubernetes | ⏳ blocked | 0/33 |
@@ -346,7 +346,7 @@ Rust is the native API: the [`persia`](./crates/persia/src/lib.rs) crate, as in 
 
 Embedded bindings for Go, TypeScript, and Python are planned for **v1.0** (M14) and are not implemented. One C ABI (`persia-ffi`) wraps `persia`: Go calls it through cgo (`sdk/persia`), TypeScript through N-API (`@persiadb/node`) for Node.js, Bun, and Deno, and Python through the committed `persia.h`. Ranking, relaxation, and crash recovery stay in the Rust core. The design is [ADR-0018](./docs/adr/0018-embedded-sdk-bindings.md) and [`docs/sdk/`](./docs/sdk/README.md).
 
-Network clients in Rust (`persia-client`) and Go (`persia-go`) are a different product, also unstarted. They speak gRPC to `persia-server` (SPEC §13) and depend on the server (M11) and sharding (M13). The full SDK schedule is in [`ROADMAP.md`](./ROADMAP.md).
+Network clients in Rust (`persia-client`) and Go (`persia-go`) are a different product, also unstarted. They speak gRPC to `persia-server` (SPEC §13) and depend on the server (M11) and sharding (M13). A TypeScript network client, `@persiadb/client`, speaks the server's HTTP/JSON API instead, with the same dependencies (SPEC §13.2, ROADMAP 14.5). The full SDK schedule is in [`ROADMAP.md`](./ROADMAP.md).
 
 ## Built with Claude Opus 5.5
 

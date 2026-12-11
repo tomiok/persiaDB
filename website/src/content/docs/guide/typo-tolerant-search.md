@@ -212,7 +212,7 @@ What still comes back empty:
 - A collection whose `fallback` is `none`, for a query no earlier level matched. L2 skips a one-term query, and a term shorter than 4 characters is not a fuzzy match.
 - A hard filter no document passes. Every level keeps it, the fallback too. A `soft_filter` no document passes is dropped by L6 only with `filters: "last_resort"`, and only for a query that searches a word.
 
-A quality gate in the test suite checks this (SPEC §16.1, ROADMAP 8.4.3). It runs seeded synthetic typo and term-drop queries and fails in three cases: a query comes back empty with the default settings; more than 2% do with `fallback: "none"`; or the precision of the first relaxed hit falls more than 2 points below its recorded baseline. It cannot see L1, L3 or L5 yet (ROADMAP 8.4.6). [docs/relaxation.md](https://github.com/tomiok/persiaDB/blob/main/docs/relaxation.md) describes it. This project does not publish a zero-result rate for real traffic.
+A quality gate in the test suite checks this (SPEC §16.1, ROADMAP 8.4.3). It runs seeded synthetic typo and term-drop queries and fails in four cases: a query comes back empty with the default settings; more than 2% do with `fallback: "none"`; the precision of the first relaxed hit falls more than 2 points below its recorded baseline; or the suite's query count differs from the one recorded with that baseline (a changed suite, whose baseline must be recorded again). It cannot see L1, L3 or L5 yet (ROADMAP 8.4.6). [docs/relaxation.md](https://github.com/tomiok/persiaDB/blob/main/docs/relaxation.md) describes it. This project does not publish a zero-result rate for real traffic.
 
 ## minimum_should_match
 

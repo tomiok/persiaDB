@@ -1092,7 +1092,7 @@ impl CollectionViews<'_> {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// The schema `boost` of `field` when L3 may prefix-expand its terms (SPEC §7.6, §6.3.1): a `text` field whose analyzer,
+    /// The schema `boost` of `field` when L3 may prefix-expand its terms (SPEC §7.6, §6.3.2): a `text` field whose analyzer,
     /// as the memtable indexes with it, does not stack tokens. `None` for any other field.
     fn expands(&self, field: FieldId) -> Option<f64> {
         match self.collection().schema().field_by_id(field)?.kind() {

@@ -86,7 +86,11 @@ impl Collection {
     }
 
     /// [`put`](Self::put) of every document of `docs`, in order, reaching the durability once for all of them (one
-    /// sync for [`Durability::Fsync`], SPEC §8.2.1). A reader sees none of the batch until all of it is durable.
+    /// sync for [`Durability::Fsync`], SPEC §8.2.1). A reader sees none of the batch until all of it is durable,
+    /// with one exception: a document that finds the memtable full
+    /// ([`OpenOptions::memtable_bytes`](crate::OpenOptions::memtable_bytes)) flushes it first, which syncs and publishes
+    /// the documents of the batch before that one, so readers see them before this returns. A reader never sees a
+    /// document of the batch that is not durable.
     ///
     /// ```
     /// use persia::Document;

@@ -102,7 +102,7 @@ Rust (`sdk/rust`, crate `persia-client`) and Go (`sdk/go`, module `persia-go`) s
 protocol (SPEC §13.2). Each adds connection pooling, retries with backoff on idempotent calls,
 deadlines, batching, blob streaming, and shard-aware writes. A third network client, TypeScript
 `@persiadb/client`, speaks the HTTP/JSON API (SPEC §12) instead of gRPC and gets a 14.1
-conformance-suite adapter (ROADMAP 14.5, v1.0). SPEC §13.2 does not list it yet. A shared,
+conformance-suite adapter (SPEC §13.2; ROADMAP 14.5, v1.0). A shared,
 language-neutral conformance suite runs against the SDKs and the server (ROADMAP 14.1). A
 compatibility matrix is part of the SDK milestone (ROADMAP 14.4). All three clients are part of
 that milestone (Rust 14.2, Go 14.3, TypeScript 14.5), after the server (M11) and sharding (M13).

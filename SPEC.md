@@ -15,7 +15,7 @@ Keywords: MUST, SHOULD, MAY follow RFC 2119.
 - Horizontal scalability: stateless query nodes, immutable segments, shard-per-writer.
 - Content-addressed blob storage for client files (pdf, jpg, mp4...) referenced from documents.
 - First-class SDKs: the embedded Rust API; embedded Go and TypeScript bindings (§13.1, ADR-0018); network
-  clients in Rust and Go (§13.2).
+  clients in Rust and Go over gRPC, and in TypeScript (`@persiadb/client`) over HTTP/JSON (§13.2).
 - Crash-safe: a power loss at any instruction never corrupts committed data.
 
 ### 1.2 Non-goals (v1)
@@ -70,20 +70,26 @@ Keywords: MUST, SHOULD, MAY follow RFC 2119.
 
 Principles:
 1. **Immutable segments** + **append-only metadata** ⇒ trivial crash recovery, caching and replication.
-2. **Logical objects**: Segment, Manifest, WalChunk, Blob. Backends decide physical layout
-   (single file locally, one object per entity remotely). Segment bytes are identical in both.
-3. **Engine is synchronous and storage-agnostic**; async exists only at the cloud I/O boundary and server.
+2. **Logical objects**: Segment, Manifest, WalChunk, Blob. Backends decide physical layout. A local database (§4)
+   keeps segments, manifests and WAL chunks as frames in its container, and blobs as frames in a blob pack beside
+   it, created by the first blob stored (§9.3). Remotely a segment, manifest or WAL chunk is one object, and a blob
+   is its blob manifest object plus one object per chunk, unless it is a small blob stored inline in its manifest
+   (§9.4, §10.4). Segment bytes are identical in both.
+3. **Engine is synchronous and storage-agnostic.** No crate of the embedded stack depends on an async runtime
+   (ADR-0064 item 10); `persia-server` may, and uses the embedded crates only through their synchronous API. The
+   facade's optional `async` feature adds the runtime-agnostic `AsyncDb`, whose calls that do I/O run on plain
+   threads the database owns (ADR-0064 items 11-16). Where the cloud backends' async I/O lives is M12's decision (ADR-0064).
 
 ---
 
 ## 4. Local file container
 
-A local database is two files:
+A local database is one file, or two once the first blob is stored:
 - `<name>.persia` — index container (header + frames).
 - `<name>.persia.blobs` — blob pack file (SPEC §9.3), created by the first blob stored: a database without blobs is
   the one `.persia` file.
 
-A copy or backup takes both files (§4.8).
+A copy or backup takes the pack too when there is one (§4.8).
 
 ### 4.1 Conventions
 - All integers little-endian. All structures 8-byte aligned, except inside a block-framed section (SPEC §5.2), whose
@@ -314,8 +320,9 @@ nothing. The container is reopened, and recovery decides what survived.
   locking, the open checks that the path still names the locked file and reopens if not: a compaction (§4.6) may
   have renamed a new file over it, and the old one's lock is released when its writer moves on. On Windows,
   `LockFileEx` locks are mandatory, so a lock on the container would keep every reader out: the lock is on a file
-  `<name>.lock` next to the container instead, created if missing and never removed (removing it would race with a
-  writer taking it); since it is never renamed, no recheck is needed (ADR-0016). Read-only opens take no lock.
+  `<name>.persia.lock` next to the container instead (its file name with `.lock` appended), created if missing and
+  never removed (removing it would race with a writer taking it); since it is never renamed, no recheck is needed
+  (ADR-0016). Read-only opens take no lock.
   Dropping the writer releases the lock before the descriptor is closed. `close` alone does not: the lock stays
   held while any descriptor duplicated or inherited from it is open, including a child process between `fork` and
   `exec` (it receives a copy of every descriptor). The release is an explicit unlock on that descriptor, so the
@@ -528,7 +535,7 @@ reader maps may also be refused (above): the writer's compaction then fails with
 reader is open. That is why the default on Windows is `MappedReads::Never`; ROADMAP 10.1.22 (v1.1) revisits it.
 
 ### 4.8 Copying and backing up a database
-A database is both of its files (§4). A copy of `<name>.persia` alone keeps every document's `BlobRef` but none of
+A database is its container and, once a blob is stored, its pack (§4). A copy of `<name>.persia` alone keeps every document's `BlobRef` but none of
 the bytes behind it: each reference is dangling, `get_blob` fails for it, and `verify` reports it (§9.5). A
 database that never stored a blob has no `.persia.blobs` file (§9.3), and is copied whole by copying `<name>.persia`.
 **`Db::backup(dest)`** (ROADMAP 10.1.8, ADR-0067) copies both files consistently, with the writer open and not
@@ -585,9 +592,9 @@ blocked for the copy:
 
 Besides `backup`, a manual copy is safe in these ways:
 - **Closed.** Copy both files while no process has the database open read-write (read-only opens may stay: they
-  write nothing to either file). This is the recommended way. `<name>.lock` (Windows, ADR-0016) holds no data and is
-  not copied. A copy need not take `<name>.persia.blobs.leases/` either: a copied reader lease is unlocked, so the
-  copy's writer removes it as stale (§9.3).
+  write nothing to either file). This is the recommended way. `<name>.persia.lock` (Windows, ADR-0016) holds no data
+  and is not copied. A copy need not take `<name>.persia.blobs.leases/` either: a copied reader lease is unlocked,
+  so the copy's writer removes it as stale (§9.3).
 - **A snapshot of the volume** (LVM, ZFS, a cloud disk snapshot) that takes both files at one instant, even with
   the writer open: it is the state a crash would leave, and an open recovers it as it recovers a crash (§4.5.1, §8.6).
 - **With the writer open,** copy the **container first, then the pack**, each read once from its start to its end,
@@ -1908,8 +1915,10 @@ positive. The weight is not given a floor: any finite `w_f` in `(0, 1000]` is le
   its matches are all scored. Pruned and exhaustive top-k are still the same hits, scores bit for bit.
 - Filters evaluate to roaring bitmaps (or column predicates) intersected with candidates before a document is
   scored. Each view evaluates a `bool`'s filters once: `term` and `terms` on a `keyword` field from its postings,
-  on another field (and `range`) from the column's order-preserving keys (§5.2.1, an exclusive bound being the next
-  key inward), `exists` from which documents have a value, and `not` as the complement among the view's documents;
+  on a `bool` field from which documents have a value and which hold `true` (a segment's presence and `true` bitmaps,
+  §5.3.5; `false` is a document with a value that does not hold `true`), on a numeric or `datetime` field (and
+  `range`) from the column's order-preserving keys (§5.2.1, an exclusive bound being the next key inward), `exists`
+  from which documents have a value, and `not` as the complement among the view's documents;
   the deleted ones are then left out, so no filter selects one. A segment scans a numeric or `datetime` column's keys
   by FOR block (§5.2.1): a block whose bounds (its minimum, and the minimum plus `2^width − 1`) hold no key the filter
   selects is not decoded (it is still read and checked as a FOR block), and one whose bounds the filter selects whole
@@ -1995,8 +2004,9 @@ positive. The weight is not given a floor: any finite `w_f` in `(0, 1000]` is le
   docid.
 
 ### 7.4 Sorting, pagination
-`sort` is `"score"` or a list of at most 16 keys, each `"score"`, `{"score": {"order"}}` or `{"field", "order", "missing"}`; `[]`
-is `"score"`.
+`sort` is `"score"` or a list of at most 16 keys, each `"score"`, `{"score": {"order"}}` or
+`{"field", "order", "missing"}`. In the request JSON (§7.1.4), `[]` is an error, since it names no order (write
+`"score"`); in the embedded Rust API, `Sort::new` with no keys is `Sort::score()`.
 A field key names a field with a column (§5.3.5): `keyword`, `i64`, `f64`, `datetime` or `bool`. `order` is `"asc"` or
 `"desc"` (default: `"desc"` for `score`, `"asc"` for a field); `missing` is `"last"` (default) or `"first"`, wherever
 `order` puts the values. Values compare as their type does: numbers and datetimes by value (as the column's
@@ -2328,11 +2338,12 @@ and L0's root `must_not` and `filter` clauses, so excluded clauses stay excluded
 one step, `drop_terms:75%`, of count 1). The terms are ordered by *importance* (ROADMAP 8.2.2.1), compared
 lexicographically with no weight to tune: a term no document holds is less important than any other (ROADMAP
 8.2.2.5, ADR-0042: no hit of a step holds it, so `effective` must not name it), then a stopword (§7.1.1) is less
-important than any other term, then a lower IDF, then a later position in the query (a user's last word tends to
-qualify the first ones). A term holds no document when the `df`s its IDF reads say so: a `term` or every field of a
-`combined` of `df` 0, a `phrase` with a term of `df` 0, a `bool` with such a `must` clause or with fewer other
-`should` clauses than it requires (its `minimum_should_match`, and at least one with no `must` or `filter` clause),
-and a `boost` or `constant_score` around such a query. A term's IDF is about
+important than any other term, then a lower IDF, then a later position in the query (of two terms as rare, the
+earlier is kept: `red running shoes` keeps `red` over `shoes`). A term holds no document when the `df`s its IDF
+reads say so: a `term` or every field of a `combined` of `df` 0, a `phrase` with a term of `df` 0, a `bool`
+with such a `must` clause or with fewer other `should` clauses than it requires (its `minimum_should_match`,
+and at least one with no `must` or `filter` clause), and a `boost` or `constant_score` around such a query. A
+term's IDF is about
 as BM25F scores it (§7.2), over the search's statistics: a `term`'s, a `combined`'s of its largest `df`, a `phrase`'s
 the sum of its terms', a `bool`'s the sum of its `must` clauses' and the largest of its `should` clauses' (of an OR
 group, the largest of its operands' that some document holds, when one does: an operand no document holds, a typo,
@@ -2367,7 +2378,7 @@ but not from one character, whose prefix starts a large share of a field's terms
 the 50 are kept by `df`, to complete a word that says almost nothing (ROADMAP 8.1.20, ADR-0057). A last term of one
 character stays exact, so the tier step `prefix:last` (below), which expands it alone, is not built. Excluded clauses, phrases (even of one token)
 and `field:` clauses are not expanded, since they ask for their text exactly, also as operands of an OR group. Neither are a field's terms when its
-analyzer stacks tokens (`edge_ngram`, §6.3.1): its index already holds each word's prefixes, so the term matches the
+analyzer stacks tokens (`edge_ngram`, §6.3.2): its index already holds each word's prefixes, so the term matches the
 documents a prefix would, and the stacked grams would add their scores together. An expanded `combined` becomes a
 `bool` of `should` clauses: its exact fields as one `combined`, and per expanded field, in the `combined`'s order, the
 `prefix`; a `bool` of a single `should` clause is that clause (a one-field `combined`, as of a word the fields split apart, becomes its `prefix`). A `prefix`
@@ -2945,8 +2956,9 @@ consulted; that hid the new copy after such a merge.) A file with two live copie
 - **Read-your-writes** (the embedded API, ROADMAP 10.2.2). On a read-write `Db`, a read that starts after a write
   returned sees it, from any handle and any thread, whatever the write's durability, before and after the commit that
   flushes it: `get` loads the latest snapshot, and the write was applied to the memtable that snapshot reads before
-  the write returned. A `put_batch` that returns `Ok` is seen whole from then on, and none of it before; one that
-  fails shows the documents before the rejected one, as its error says. A read-only `Db` sees a write
+  the write returned. A `put_batch` that returns `Ok` is seen whole from then on, and none of it before, except
+  a prefix that a flush commit inside it publishes once it is durable (§8.2.1); one that fails shows the documents before the
+  rejected one, as its error says. A read-only `Db` sees a write
   after a `refresh` that starts once the write is in the file (`Async` or `Fsync`, or a later sync or commit).
 
 ### 8.5 Compaction (merge policy)
@@ -2978,7 +2990,10 @@ Order does not matter for lookups: a commit leaves at most one live copy of each
 returns that copy wherever it is, passing deleted ones. The newest segment holding an id may hold it deleted: a
 merge that caught up with an upsert (below) keeps the old copy, deleted, in the merged segment, which goes after
 the segment of the new copy (ROADMAP 6.5.13).
-Merges run in background threads, are crash-safe (new segment + new manifest commit), and never block reads or writes.
+Merges are crash-safe (new segment + new manifest commit) and never block reads. With `merge_threads` 1 or more (§14)
+they run on background threads: the writer only plans them and commits their results (Scheduling, below), so
+writes do not wait for the merge itself.
+With `merge_threads` 0 a merge runs on the writer's thread, and writes wait for it.
 **Scheduling** (ADR-0032, ROADMAP 6.5.3). The writer plans, a pool of `merge_threads` worker threads (§14, default 1)
 merges, and the writer commits. Each plan becomes a job holding its inputs as the writer's open segments and their
 deletions at the plan's sidecar versions; a worker merges them (§5.5), writes the merged segment, opens it and runs
@@ -3397,10 +3412,11 @@ staged chunk is never overwritten. When the last byte is read the id is known; t
 its **blob manifest** (`blob_id`, `size`, `chunk_size`, `upload_id`, one CRC32C per chunk; encoding in §9.1.1) is
 durable, and only after every chunk write it names was acknowledged. If the id is already bound, the upload is a
 duplicate and `put_blob` returns a `BlobRef` with the bound blob's `chunk_size`; the duplicate's staged chunks are
-deleted best-effort remotely (GC is the backstop) and left to the pack rewrite locally. Before it returns the bound
-blob, `put_blob` decodes its manifest and checks it names the id (`check_blob_id`): a manifest that does not decode or
-names another blob is `Corrupt`, never silently reused, and `verify` reports it (ROADMAP 9.5.3). Dedup never skips
-reading the bytes.
+deleted best-effort remotely (GC is the backstop). Locally the duplicate's bind writes nothing, so its chunks lie
+past `log_end`: the next read-write open truncates them (§9.3), unless a later bind was committed after them, which
+leaves them to the pack rewrite. Before it returns the bound blob, `put_blob` decodes its manifest and checks it
+names the id (`check_blob_id`): a manifest that does not decode or names another blob is `Corrupt`, never silently
+reused, and `verify` reports it (ROADMAP 9.5.3). Dedup never skips reading the bytes.
 
 ### 9.3 Local layout (`.persia.blobs`)
 Pack file (ADR-0049): a header with the layout and rules of §4.2 and the magic `"PERSIAB\x01"`, in its own flag
@@ -4141,11 +4157,12 @@ debug event is a `tracing` event the server's subscriber logs or drops by level 
 ## 13. SDKs
 
 Two client families are planned. They are not interchangeable, and neither is implemented. The embedded
-Rust facade they would sit beside is still a stub (`crates/persia`).
+Rust facade they would sit beside is the `persia` crate (`crates/persia`, ROADMAP M10): `Db` and
+`Collection`, and with the cargo feature `async`, `AsyncDb` and `AsyncCollection` (ADR-0064).
 
 ### 13.1 Embedded bindings (Go, TypeScript)
 
-A Go or TypeScript program opens a `.persia` file in-process, the way the Rust `Db` API will (ROADMAP M10,
+A Go or TypeScript program opens a `.persia` file in-process, the way the Rust `Db` API does (ROADMAP M10,
 SPEC §8, §9.6, §14). Every language uses the open rule in §8.1: the call creates the container and any
 missing parent directories; an option turns creation off (`OpenOptions::create_if_missing(false)`, Go
 `WithCreate(false)`, TypeScript `{ create: false }`, C `PERSIA_OPEN_MUST_EXIST`); read-only is its own mode
@@ -4161,12 +4178,15 @@ first release. The design is `docs/sdk/`.
 These bindings add no on-disk bytes. A file written by Rust, Go, or TypeScript is the same file (§15).
 They are blocked on the embedded API (M10). They do not replace the `persia` crate.
 
-### 13.2 Network clients (Rust, Go)
+### 13.2 Network clients (Rust, Go, TypeScript)
 
 - **Rust** (`sdk/rust`, crate `persia-client`) and **Go** (`sdk/go`, module `persia-go`).
 - Generated stubs from `persia-proto` + thin idiomatic layer: connection pooling, client-side load balancing
   (shard-aware for writes), retries with backoff on idempotent ops, deadlines, batching, blob streaming helpers.
-- A **shared conformance suite** (language-neutral scenarios in YAML/JSON) runs against both SDKs and the server in CI.
+- **TypeScript** (package `@persiadb/client`, ROADMAP 14.5) speaks the HTTP/JSON API (§12.1) instead of gRPC, and
+  runs the conformance suite below through its own adapter.
+- A **shared conformance suite** (language-neutral scenarios in YAML/JSON) runs against the network clients and the
+  server in CI.
   The embedded bindings (§13.1) reuse that scenario format with a `transport` field once it exists (ROADMAP 14.1);
   they do not wait on the server to test a local file.
 - Semantic versioning; SDK ↔ server compatibility matrix documented. The embedded packages version
@@ -4268,10 +4288,11 @@ Embedded only, with the cargo feature `async`: `async_threads`, the threads of a
   budget clock that never moves. It fails when, with the collection's default settings, any query has no hit; when,
   with `fallback: "none"`, more than 2% have none; or when the first-relaxed-hit precision (of the queries whose first
   hit a step after L0 found, the share whose first hit is a document the query meant) falls more than 2 points below
-  a baseline recorded in the repository (`crates/persia-engine/tests/relax_quality/baseline.txt`). A rise passes; the
-  baseline is recorded again only on purpose, the PR saying why it moved. A small fixed-seed suite runs in every
-  test run, a larger one over more seeds in the extended tests. A second test asserts a hit for every synthetic
-  query with the default settings over several corpus shapes, query lengths and index layouts.
+  a baseline recorded in the repository (`crates/persia-engine-tests/tests/relax_quality/baseline.txt`). A rise passes;
+  a query count other than the baseline's fails too, as a changed suite. The baseline is recorded again only on
+  purpose, the PR saying why it moved. A small fixed-seed suite runs in every test run, a larger one over more seeds
+  in the extended tests. A second test asserts a hit for every synthetic query with the default settings over several
+  corpus shapes, query lengths and index layouts.
 
 ### 16.2 Performance (targets, to be validated by benchmarks — not promises)
 | Metric | Target |

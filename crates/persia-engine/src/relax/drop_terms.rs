@@ -17,8 +17,8 @@ use crate::stats::StatisticsProvider;
 ///
 /// Importance compares lexicographically, with no weights to tune: a term no document holds (ROADMAP 8.2.2.5) is less
 /// important than any other, then a stopword is less important than any other term, then a lower IDF is less
-/// important, then a later position in the query (what a user types last tends to qualify
-/// what came first: `red running shoes` keeps `shoes` over `red` when they are as rare).
+/// important, then a later position in the query (of two terms as rare, the earlier is kept:
+/// `red running shoes` keeps `red` over `shoes`).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Importance {
     /// Whether no document holds the term, by the collection's `df`s ([`Weight::none`]): no hit of any step holds it,
