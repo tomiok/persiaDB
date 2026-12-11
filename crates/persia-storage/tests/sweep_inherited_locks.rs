@@ -237,8 +237,8 @@ fn a_sweep_whose_removal_failed_leaves_the_temporary_free() {
     assert_eq!(report(&swept), [(stale.clone(), InUse::No, true)]);
 }
 
-/// The same for a container's side files: `side_files_in` lists a stale `<name>.tmp.*` free and leaves it free, and a
-/// `sweep_stale_files` whose removal failed leaves it free too, so the next one removes it.
+/// The same for a container's side files: `side_files_in` lists a stale `<name>.persia.tmp.*` free and leaves it free,
+/// and a `sweep_stale_files` whose removal failed leaves it free too, so the next one removes it.
 #[test]
 fn container_side_files_stay_free_after_a_listing_or_a_failed_sweep() {
     let Some(dir) = local_tempdir() else { return };

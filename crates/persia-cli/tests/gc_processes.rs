@@ -4026,7 +4026,7 @@ enum CompactKill {
     Polls(u64),
     /// Once the container grew by at least this many bytes (its open's replay-time flush).
     Grew(u64),
-    /// Once the compaction's temporary file `<name>.compact.*` is listed.
+    /// Once the compaction's temporary file `<name>.persia.compact.*` is listed.
     TempSeen,
     /// Once it holds at least this many bytes.
     TempBytes(u64),
@@ -4036,7 +4036,7 @@ enum CompactKill {
     Never,
 }
 
-/// The compaction's temporary files beside the container (`<name>.compact.*`, SPEC §4.6) and their sizes.
+/// The compaction's temporary files beside the container (`<name>.persia.compact.*`, SPEC §4.6) and their sizes.
 fn compact_temps(path: &Path) -> Vec<(PathBuf, u64)> {
     let mut prefix = path.file_name().unwrap().to_owned();
     prefix.push(".compact.");

@@ -90,7 +90,7 @@ impl<F: ContainerFile + 'static> Container<F> {
     /// Never truncates or replaces a file (SPEC §4.7): the container is written to a temporary file in the same
     /// directory, synced, and hard-linked to `path`, which fails if the name exists; then the temporary name is
     /// removed and the directory synced. A crash leaves no container, or a complete one, at `path` (and possibly a
-    /// stale temporary file, `<name>.tmp.<nonce>.<n>`). The file system must support hard links.
+    /// stale temporary file, `<name>.persia.tmp.<nonce>.<n>`). The file system must support hard links.
     ///
     /// # Errors
     /// [`Error::AlreadyExists`] if `path` exists, or [`Error::Io`]. An `Io` error from removing the temporary name,
@@ -167,9 +167,9 @@ impl<F: ContainerFile + 'static> Container<F> {
 
     /// [`Container::open_in`], choosing what a read-write open may do when the frames after the last commit end in
     /// corruption (SPEC §4.5.1, ADR-0014): with [`Repair::Safe`] (what `open_in` does), zeros and stale frames are
-    /// truncated, other bytes are first copied to `<name>.quarantine.<offset>.<nonce>.<n>` next to the container
-    /// ([`Recovery::quarantined`](super::Recovery::quarantined)), and frames that may hold acknowledged writes make
-    /// the open fail with [`Error::CorruptTail`]; [`Repair::Quarantine`] quarantines those too.
+    /// truncated, other bytes are first copied to `<name>.persia.quarantine.<offset>.<nonce>.<n>` next to the
+    /// container ([`Recovery::quarantined`](super::Recovery::quarantined)), and frames that may hold acknowledged writes
+    /// make the open fail with [`Error::CorruptTail`]; [`Repair::Quarantine`] quarantines those too.
     ///
     /// # Errors
     /// As [`Container::open_in`].
@@ -281,8 +281,8 @@ impl<F: ContainerFile + 'static> Container<F> {
     }
 
     /// Compacts the container in place (SPEC §4.6): [`Container::compact_into`] a temporary file
-    /// `<name>.compact.<nonce>.<n>` next to it, then renames that over the container and syncs the directory. This
-    /// handle then works on the new file; frame offsets the caller held are replaced by the returned
+    /// `<name>.persia.compact.<nonce>.<n>` next to it, then renames that over the container and syncs the directory.
+    /// This handle then works on the new file; frame offsets the caller held are replaced by the returned
     /// [`Relocation`]. Handles that opened the old file keep reading it.
     ///
     /// The path names a complete old or new container at every instant. On an error before the rename, the

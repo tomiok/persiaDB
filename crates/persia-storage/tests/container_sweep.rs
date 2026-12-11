@@ -1,10 +1,10 @@
 //! Sweeping the temporary files of crashed creates and compactions (ROADMAP 2.4.15; SPEC §4.5.1, §4.6).
 //!
-//! Invariants: `sweep_stale_files` removes exactly this container's `<name>.tmp.*` and `<name>.compact.*` files whose
-//! writer lock is free, durably; it keeps everything else (the container, other containers' files, quarantine files,
-//! a temporary file a live create still locks), and needs a read-write handle opened by path. `side_files_in` lists
-//! this container's temporary and quarantine files without removing any, with whether a writer holds each, and
-//! `remove_quarantine_files` removes the quarantine copies durably (ROADMAP 2.4.19).
+//! Invariants: `sweep_stale_files` removes exactly this container's `<name>.persia.tmp.*` and `<name>.persia.compact.*`
+//! files whose writer lock is free, durably; it keeps everything else (the container, other containers' files,
+//! quarantine files, a temporary file a live create still locks), and needs a read-write handle opened by path.
+//! `side_files_in` lists this container's temporary and quarantine files without removing any, with whether a writer
+//! holds each, and `remove_quarantine_files` removes the quarantine copies durably (ROADMAP 2.4.19).
 
 #![allow(clippy::unwrap_used)]
 

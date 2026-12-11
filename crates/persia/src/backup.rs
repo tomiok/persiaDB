@@ -106,9 +106,10 @@ impl Db {
     /// destination and synced, then linked to its name (which must still be free) with its directory synced, the
     /// pack before the container. A failure removes what it linked, the container first, each removal synced before
     /// the next. A crash may leave `<dest>.blobs` without `dest` (remove it before trying again) and stale temporary
-    /// files `<name>.backup.<nonce>.<n>`, never a `dest` without its pack. `dest` is never replaced: back up to a new
-    /// name. The file system must support hard links. A temporary name that cannot be removed once the backup is
-    /// complete is logged and left (it is not part of the backup), and the call succeeds.
+    /// files `<dest>.backup.<nonce>.<n>` or `<dest>.blobs.backup.<nonce>.<n>`, never a `dest` without its pack.
+    /// `dest` is never replaced: back up to a new name. The file system must support hard links. A temporary name
+    /// that cannot be removed once the backup is complete is logged and left (it is not part of the backup), and the
+    /// call succeeds.
     ///
     /// The bytes are copied as they are: their checksums are not checked on the way (SPEC §4.8). Run `verify` on the
     /// copy to check it. A writer that a failed write poisoned cannot commit, so its backup fails with

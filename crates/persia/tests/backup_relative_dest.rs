@@ -123,8 +123,9 @@ fn a_relative_dest_resolves_against_the_working_directory_with_its_pack_beside_i
         );
     }
 
-    // No temporary name `<name>.backup.<nonce>.<n>` was left in the working directory (the read-only opens above
-    // left the copy's reader-lease directory, SPEC §9.3, which is not the backup's).
+    // No temporary name `<dest>.backup.<nonce>.<n>` or `<dest>.blobs.backup.<nonce>.<n>` was left in the working
+    // directory (the read-only opens above left the copy's reader-lease directory, SPEC §9.3, which is not the
+    // backup's).
     let mut names: Vec<String> = std::fs::read_dir(&work_dir)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())

@@ -26,8 +26,10 @@ On a scan that ends in corruption at `o`, a read-write open searches `o..end` fo
    for `Repair::Quarantine`, which treats it like case 3.
 2. Only zeros and stale frames (`frame_seq` below the expected one): truncated at `o` like a torn tail. (A cut
    commit's frames are case 3, see the 2026-11-30 amendment.)
-3. Anything else: the bytes `o..end` are first copied to `<name>.quarantine.<o as 16 hex digits>.<nonce>.<n>` next to the
-   container, the copy is synced and its directory synced; only then is the container truncated at `o` and synced.
+3. Anything else: the bytes `o..end` are first copied to `<name>.persia.quarantine.<o as 16 hex digits>.<nonce>.<n>`
+   next to the container (its file name with the suffix appended; amended 2026-12-11, ROADMAP 10.1.85: this item
+   named it from the stem, but the code has always appended the suffix to the file name), the copy is synced and its
+   directory synced; only then is the container truncated at `o` and synced.
    The open reports the copy's path (`Recovery::quarantined`).
 
 The search and the copy read in 64 KiB chunks. Every 8-aligned word holding the magic is checked as a frame, which

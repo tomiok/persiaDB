@@ -30,7 +30,7 @@
 </p>
 
 <!-- BEGIN GENERATED progress:summary by `cargo xtask progress`. Do not edit by hand. -->
-**Pre-alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **544 of 727** MVP leaves done (75%), 1 in progress (last snapshot 2026-12-11). Post-MVP work is 0 of 294 and sits outside that percentage.
+**Pre-alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **547 of 728** MVP leaves done (75%), 1 in progress (last snapshot 2026-12-11). Post-MVP work is 0 of 294 and sits outside that percentage.
 <!-- END GENERATED progress:summary -->
 
 On `main` today, the [`persia`](./crates/persia/src/lib.rs) crate opens a single-file database, stores documents and blobs, and runs a ranked search (BM25F, filters, sorts, facets, cursors) that relaxes by default when a query finds too few hits. Writes go through a checksummed WAL with crash recovery, and commits, merges, and compaction run on the database's own thread. Nothing is published yet, and format 1.0 is unstable until the v1.0 release ([SPEC §15](./SPEC.md#15-versioning-and-compatibility)); the internals are in [`SPEC.md`](./SPEC.md).
@@ -303,7 +303,7 @@ MVP (M0–M15) is the v1.0 release. The live graph, the burn-up, and the ready-n
 <!-- BEGIN GENERATED progress:milestones by `cargo xtask progress`. Do not edit by hand. -->
 | Milestone | State | Leaves done |
 |---|---|---|
-| **M0** Project bootstrap | 🔨 in progress | 37/39 |
+| **M0** Project bootstrap | 🔨 in progress | 38/40 |
 | **M1** Format primitives | ✅ done | 53/53 |
 | **M2** Storage abstraction & local backends | ✅ done | 48/48 |
 | **M3** Schema, documents, collections | ✅ done | 15/15 |
@@ -311,9 +311,9 @@ MVP (M0–M15) is the v1.0 release. The live graph, the burn-up, and the ready-n
 | **M5** Segment writer & reader | ✅ done | 48/48 |
 | **M6** Write path, durability, merging | ✅ done | 52/52 |
 | **M7** Query engine & ranking | ✅ done | 51/51 |
-| **M8** Zero-results avoidance | 🔨 in progress | 55/60 |
+| **M8** Zero-results avoidance | 🔨 in progress | 56/60 |
 | **M9** Blob store | ✅ done | 44/44 |
-| **M10** Embedded API | 🔨 in progress | 72/86 |
+| **M10** Embedded API | 🔨 in progress | 73/86 |
 | **M11** Server | ⏳ blocked | 0/25 |
 | **M12** Cloud storage backends | ⏳ blocked | 0/29 |
 | **M13** Distribution & Kubernetes | ⏳ blocked | 0/34 |

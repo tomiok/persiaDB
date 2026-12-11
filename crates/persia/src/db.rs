@@ -223,9 +223,10 @@ impl Db {
     /// or `None` if it did not. A read-write open does that when the bytes after the last commit are damaged and no
     /// valid frame there may be an acknowledged write by itself, e.g. after a crash cut a commit whose frames reached
     /// the disk out of order. The file may still hold acknowledged records (a synced log frame damaged on the medium,
-    /// whose records a cut commit's segment held), which is why it is kept: `<name>.quarantine.<offset>.<nonce>.<n>`
-    /// beside the database, which no open reads or removes (`persia container sweep --quarantine` removes such files).
-    /// The open also logs a warning naming it. A read-only open never quarantines.
+    /// whose records a cut commit's segment held), which is why it is kept:
+    /// `<name>.persia.quarantine.<offset>.<nonce>.<n>` beside the database (its file name with the suffix appended),
+    /// which no open reads or removes (`persia container sweep --quarantine` removes such files). The open also logs a
+    /// warning naming it. A read-only open never quarantines.
     ///
     /// ```
     /// # if cfg!(miri) { return Ok(()); } // real files: Miri's isolation has no filesystem

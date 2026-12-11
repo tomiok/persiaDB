@@ -782,8 +782,8 @@ fn stats_of_a_container_without_a_commit_reports_seq_0() {
     assert_eq!(stats["collections"], serde_json::json!([]));
 }
 
-/// A crash during a compaction leaves the old file and `<name>.compact.*` beside it (SPEC §4.6): `container sweep`
-/// removes that file, and the database still compacts.
+/// A crash during a compaction leaves the old file and `<name>.persia.compact.*` beside it (SPEC §4.6): `container
+/// sweep` removes that file, and the database still compacts.
 #[test]
 fn container_sweep_removes_what_a_crashed_compaction_left() {
     let _serial = serial();

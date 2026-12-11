@@ -175,7 +175,7 @@ fn search(
     })
 }
 
-/// Copies `from..len` of `file` to a new file `<name>.quarantine.<from>.<nonce>.<n>` next to `path`, durably
+/// Copies `from..len` of `file` to a new file `<name>.persia.quarantine.<from>.<nonce>.<n>` next to `path`, durably
 /// (file and directory synced), and returns its path. The container is not touched.
 pub(super) fn quarantine<F: ContainerFile>(
     vfs: &dyn Vfs<File = F>,

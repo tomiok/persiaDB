@@ -28,6 +28,10 @@ lint:
 # Unit + property tests (fast suite)
 test:
     cargo test --workspace
+    # persia-engine's search counters (ROADMAP 0.6.14): nothing in the workspace turns on its `test-hooks`, so these
+    # suites (or their counter assertions) compile to nothing above. CI's test job runs the same line; a new suite
+    # gated on the feature joins it here and there.
+    cargo test -p persia-engine --features test-hooks --test fst_checks_counted --test search_counters --test read_ahead_errors
     # The guide doctests with persia's public features only; see the test job in .github/workflows/ci.yml
     cargo test -p persia-docs
     # The examples, each a whole program that asserts what it shows (ROADMAP 10.3.2); CI's test job runs the same

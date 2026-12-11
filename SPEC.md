@@ -273,7 +273,8 @@ default policy, and its acknowledged records are then only in the quarantine fil
 from a crash that tore the cut commit's own first frame: a damaged frame's header is checked only by the CRC in its
 trailer, and which records a segment holds is not the container's to read. Zeros and stale frames (lower
 `frame_seq`, of any kind, ADR-0013) are truncated like a torn tail. Anything else is first copied to
-`<name>.quarantine.<o as 16 hex digits>.<nonce>.<n>` next to the container (file and directory synced), then
+`<name>.persia.quarantine.<o as 16 hex digits>.<nonce>.<n>` next to the container (its file name with the suffix
+appended; file and directory synced), then
 truncated. Without a path there is nowhere to copy to, and the open fails. A quarantine is logged as a warning with
 the container's path, `o` and the bytes copied, and the embedded API reports the file (`Db::quarantined`,
 `AsyncDb::quarantined`). The search reads at most four times the tail's length; past that budget (many bogus frame
@@ -302,12 +303,13 @@ nothing. The container is reopened, and recovery decides what survived.
 
 ### 4.5.1 Opening a container
 - **Create** never truncates or replaces a file (§4.7): the header and both slots (the new-container state of
-  §4.3, with a random `db_uuid`) are written to a temporary file `<name>.tmp.<nonce>.<n>` in the same directory and
-  synced; the file is hard-linked to the container name, which fails if the name exists; then the temporary name is
-  removed and the directory synced. A crash leaves no container or a complete one, and possibly a stale temporary
-  file. The file system must support hard links. A writer removes the stale temporary files of creates and compactions
-  of its container (`<name>.tmp.*`, `<name>.compact.*`) on request (`sweep_stale_files`, ROADMAP 2.4.15): holding the
-  writer lock, no compaction can be in flight, and a temporary file whose own lock is held belongs to a live create,
+  §4.3, with a random `db_uuid`) are written to a temporary file `<name>.persia.tmp.<nonce>.<n>` (the container's file
+  name with the suffix appended, as for every side file of §4) in the same directory and synced; the file is
+  hard-linked to the container name, which fails if the name exists; then the temporary name is removed and the
+  directory synced. A crash leaves no container or a complete one, and possibly a stale temporary file. The file
+  system must support hard links. A writer removes the stale temporary files of creates and compactions of its
+  container (`<name>.persia.tmp.*`, `<name>.persia.compact.*`) on request (`sweep_stale_files`, ROADMAP 2.4.15):
+  holding the writer lock, no compaction can be in flight, and a temporary file whose own lock is held belongs to a live create,
   which is skipped. Quarantine files (§4.4) are never removed by that sweep: they may hold acknowledged writes, and a
   writer removes them only on an operator's explicit request, naming them (`remove_quarantine_files`; the CLI names
   those listed before its own open). Both kinds can be listed
@@ -442,7 +444,7 @@ in use (§4.8).
 4. The old frames after `log_end`, copied the same way after the new `log_end`, so they stay uncommitted.
 5. The header is the old one with `format_minor = max(old, own)` (§4.2).
 
-The new file is written under a temporary name `<name>.compact.<nonce>.<n>` in the same directory and locked,
+The new file is written under a temporary name `<name>.persia.compact.<nonce>.<n>` in the same directory and locked,
 synced, renamed over the container, and the directory synced. The old file is never written, so a crash before
 the rename leaves the old container (and a stale temporary file); the rename replaces the name atomically, so the
 path names a complete old or new container at every instant. Readers that opened the old file keep reading it
@@ -575,10 +577,11 @@ blocked for the copy:
    limit such mounts already have: a read-only open and close of the database in the writer's own process (a
    read-only `Db`, its backup included) opens and closes descriptors of the container, and so can drop that
    process's writer lock, as any read-only open there already can (§4.5.1, ADR-0019).
-4. Durable, whole or absent: each file is written to a temporary name `<name>.backup.<nonce>.<n>` beside its
-   destination and synced (data and length, §4.5.2); then hard-linked to its name, which fails if the name has
-   appeared, and its directory synced, **the pack before the container**, so a crash never leaves `dest` without its
-   pack; then the temporary names are removed and the directory synced. A failure undoes the links in the other
+4. Durable, whole or absent: each file is written to a temporary name beside its destination, its destination's name
+   with `.backup.<nonce>.<n>` appended (`<dest>.backup.<nonce>.<n>`, `<dest>.blobs.backup.<nonce>.<n>`), and synced
+   (data and length, §4.5.2); then hard-linked to its name, which fails if the name has appeared, and its directory
+   synced, **the pack before the container**, so a crash never leaves `dest` without its pack; then the temporary
+   names are removed and the directory synced. A failure undoes the links in the other
    order, the container first, syncing the directory after each removal before the next one, and stops at the first
    removal or sync that fails, so at every instant and across a crash the names left are the pack alone, both, or
    neither; then it removes the temporary files. A crash may leave `<dest>.blobs` alone (no `dest`: remove it before

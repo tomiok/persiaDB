@@ -766,12 +766,13 @@ list is in [`PROGRESS.md`](../PROGRESS.md).
 
 ### M0 — Project bootstrap
 
-In progress (37 of 39). Done: the Cargo workspace and stub crates, the pinned toolchain, CI (fmt, clippy,
+In progress (38 of 40). Done: the Cargo workspace and stub crates, the pinned toolchain, CI (fmt, clippy,
 tests, `cargo deny`, Miri on `persia-format` and the pure parsers of `persia-engine`), the `justfile`, repo
 tooling in Rust (`cargo xtask`, ADR-0003), issue templates, the documentation scaffolding (this
 repository's rules, the ADR process, ADR-0001 and ADR-0002, and [`docs/architecture.md`](./architecture.md)),
-and the status checks of 0.6. Left: a per-test time budget in the `miri` CI job (0.6.10), and running
-`persia-engine`'s `test-hooks` suites in CI and `just check` (0.6.14). No dependencies.
+and the status checks of 0.6, including `persia-engine`'s `test-hooks` suites in CI and `just check` (0.6.14). Left:
+a per-test time budget in the `miri` CI job (0.6.10), and a repository check that keeps 0.6.14's line naming every
+suite gated on `test-hooks` (0.6.15). No dependencies.
 
 ### M1 — Format primitives
 
