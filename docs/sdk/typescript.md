@@ -141,17 +141,20 @@ schema is out of the first release; hand-written interfaces are enough, and a ge
 from the core would be worse than `unknown` fields.
 
 Field types are the SPEC §6.1 set: `text`, `keyword`, `i64`, `f64`, `bool`, `datetime`, `stored`. An
-`i64` field rejects a JSON number that is not an integer (`"invalid"`). `datetime`'s JSON spelling is
-open until M3 defines it (index, question 4). The TypeScript type for that field will change to match
-M3 in the same release that implements it, which is allowed while the package is 0.x.
+`i64` field rejects a JSON number that is not an integer (`"invalid"`). A `datetime` is an
+integer of microseconds since the Unix epoch or an RFC 3339 string, and reads back as RFC 3339 in UTC
+(SPEC §6.4.1).
 
 `put` of an existing id is the update. There is no `update` method.
 
-`putBatch` sends one JSON array and one native call. Atomicity is whatever ROADMAP 10.1.3 specifies.
-SPEC §8.1 names the operation and does not say.
+`putBatch` sends one JSON array and one native call, the core's `Collection::put_batch`. A batch that
+resolves is seen whole, and none of it before, except a prefix that a flush inside it publishes once it
+is durable. A rejected document ends the batch: the ones before it stay, it and the ones after do not.
+A blob reference the store does not hold rejects the whole batch before anything is logged (SPEC §8.4,
+§8.2.1).
 
 `get` returns `null` when the id is absent. That is the normal outcome, and throwing would make every
-lookup a `try`. Corruption, I/O, and a poisoned handle still throw. Go uses a sentinel instead
+lookup a `try`. Corruption, I/O, `"poisoned"` and `"panic"` still throw. Go uses a sentinel instead
 ([go.md](./go.md)); both map to `PERSIA_NOT_FOUND`. If the Rust API picks a different split, both
 bindings follow it.
 
@@ -172,6 +175,7 @@ export interface SearchRequest {
   facets?: string[];
   relax?: RelaxOptions | false;  // false turns the cascade off
   explain?: boolean;
+  timeoutMs?: number;            // "timeout_ms" (SPEC §7.1.4); past it: "cancelled", no hits
   signal?: AbortSignal;
 }
 
@@ -212,9 +216,8 @@ from a stricter level rank above results from a looser one. `truncated` means th
 `search({ relax: false })` disables that. Filters stay strict unless `relax.filters` is
 `"last_resort"`.
 
-`explain: true` throws `"unsupported"` until SPEC §7.7 is implemented. The field exists so turning the
-feature on later is not an API break inside 0.x... and 0.x may still break. The field is there so the
-post-1.0 API does not need a new method name.
+`explain: true` asks the core for each hit's score breakdown (SPEC §7.7, `SearchRequest::explain`).
+The TypeScript type of that breakdown on `Hit` is not designed here yet.
 
 An empty `hits` array is a successful response, not an exception.
 
@@ -243,14 +246,17 @@ Hit scores stay `number` (f64).
 
 ### Blobs
 
-Blocked on M9 and on the upload-staging decision (SPEC §18.8). The methods, once the core has them:
+The core has them (SPEC §9.6, ADR-0034): `Db::put_blob`, `Db::get_blob`, `Db::get_blob_range`, and
+`Collection::put_with_blob`. Blobs belong to the database, not to a collection, and a read takes the
+`BlobRef`, not the bare id (SPEC §9.6: a read checks the reference it is given). The methods follow
+that split:
 
 ```ts
-const ref = await products.putBlob(bytes, { mime: "application/pdf" });
+const ref = await db.putBlob(bytes, { mime: "application/pdf" });
 await products.put({ id: "sku-1", title: "Manual", blob: ref });
 await products.commit();
 
-const chunk = await products.getBlob(ref.id, { offset: 0n, length: 1024n * 1024n });
+const chunk = await db.getBlob(ref, { offset: 0n, length: 1024n * 1024n });
 ```
 
 `bytes` is a `Uint8Array`. `getBlob` returns a `Uint8Array` for a range that fits a single buffer, and
@@ -258,8 +264,12 @@ const chunk = await products.getBlob(ref.id, { offset: 0n, length: 1024n * 1024n
 a buffer the addon allocated for that call; it is not a JavaScript callback invoked from Rust. That is
 the pull reader in the [C ABI](./c-abi.md).
 
-`put` of the document happens after `putBlob` resolves. A helper `putWithBlob` runs those steps in the
-SPEC §9.5 order. The id on `BlobRef` is 64 lowercase hex characters
+`put` of the document happens after `putBlob` resolves; the core checks that the reference
+is bound in this database before it logs the document (SPEC §9.6). `putWithBlob` is
+a package helper that runs those two steps in the SPEC §9.5 order, blob durable then
+the document, as Rust's `Collection::put_with_blob` does in one call (the addon shares
+the C ABI's shapes, which add no third write path for it, [c-abi.md](./c-abi.md)). The
+id on `BlobRef` is the SHA-256 of the bytes (ADR-0002), 64 lowercase hex characters
 ([`BlobId`](https://github.com/tomiok/persiaDB/blob/main/crates/persia-format/src/blob.rs#L19-L43)).
 The application does not hash the file.
 
@@ -291,7 +301,10 @@ export type PersiaErrorCode =
   | "busy"
   | "panic"
   | "closed"
-  | "limit";
+  | "limit"
+  | "read_only"
+  | "poisoned"
+  | "cancelled";
 
 export class PersiaError extends Error {
   readonly code: PersiaErrorCode;
@@ -302,11 +315,16 @@ export class PersiaError extends Error {
 `get` is the exception to throwing: absence is `null`. `search` that relaxes a typo is a normal
 response. `code === "conflict"` is the second writer (SPEC §8.4) and it fails immediately.
 
-`code === "panic"` means Rust unwound, the handle is poisoned, and `close()` is the only useful call.
-The process stays up. A mapped-page fault does not throw: it kills the process (ADR-0010,
+`code === "panic"` means Rust unwound: later calls on that handle reject with `"panic"` and `close()`
+is the only useful call ([c-abi.md](./c-abi.md#panics)). The process stays up. `code === "poisoned"`
+is different: an earlier write, sync or commit failed and stopped the writer (SPEC §4.5, §8.2). Close
+and open again. A mapped-page fault does not throw: it kills the process (ADR-0010,
 [mmap.rs L1–L8](https://github.com/tomiok/persiaDB/blob/main/crates/persia-format/src/mmap.rs#L1-L8)).
-Mapped reads stay off unless the caller opts in, and only after that option has been tested under Node
-on each OS. The default path is ordinary reads (ADR-0017).
+In the core, a read-only open maps its container and its blob pack when the file is on a local disk,
+by default, except on Windows; a read-write open never maps; `mapped_reads(false)` always uses
+ordinary reads (SPEC §4.7, ADR-0017 amended 2026-11-23 and 2026-11-26). The addon does not take that
+default: a read-only open passes `mapped_reads(false)`, and an option to map is offered only after
+mapping has been tested under Node on each OS.
 
 The package does not retry `"transient"`. The core already retries the storage operations that have a
 defined retry (SPEC §10.1).
@@ -329,10 +347,16 @@ they disagree, the call rejects with `"invalid"` before any native work.
 The signal is observed before the native call is queued. If it has already aborted, the promise
 rejects with `PersiaError` code `"invalid"` and `cause` set to the abort reason, and the native call
 does not start. Once the call is running, abort does not preempt it. The same limit as Go's context:
-the engine has no cancel flag
-([storage.rs L12–L14](https://github.com/tomiok/persiaDB/blob/main/crates/persia-storage/src/storage.rs#L12-L14)).
-The promise resolves or rejects with the operation's outcome. A search's own time bound is
-`relax.budget_ms`, not the abort signal.
+the synchronous Rust API takes no cancel flag a running call could observe (the async API's tokens are
+not exposed to the bindings, ADR-0064). The promise resolves or rejects with the operation's outcome.
+
+A deadline on a search is the core's `SearchRequest::timeout`, `"timeout_ms"` in the request JSON
+(SPEC §7.1.4, §7.3), and `timeoutMs` here. It runs from when the native search starts, not while the
+call is queued. Past it the search stops at its next check and rejects with code `"cancelled"`, with no
+hits: never a partial or relaxed page. A caller who would write `AbortSignal.timeout(ms)` passes `ms`
+as `timeoutMs`: a signal does not tell the addon its deadline, so the addon cannot derive one from it.
+`relax.budget_ms` is a separate, softer bound: it truncates the cascade and returns the best page so
+far (SPEC §7.6).
 
 When the Rust API can observe a cancel flag, the addon will pass one through and this section changes.
 
@@ -362,18 +386,17 @@ API does not grow features WASM could never offer:
 |---|---|---|
 | File open | A filesystem path. The core's container, fsync, and writer lock. | Not a POSIX path. The host supplies bytes or a storage interface the core does not have yet. |
 | Durability | `commit` fsyncs (SPEC §4.5). | Whatever the future backend can promise. It must not claim the local commit protocol if it cannot fsync. |
-| Mapped reads | Opt-in, process-killing fault on failure (ADR-0010). | Unavailable. |
+| Mapped reads | Read-only opens only, and off in the addon until tested under Node (the core maps them on a local disk by default, except on Windows, SPEC §4.7). A fault kills the process (ADR-0010). | Unavailable. |
 | Threads | N-API async pool, many readers. | The host's WASM threads, if any. A single-threaded fallback must still honor the one-writer rule. |
 | Panics | Caught, thrown as `PersiaError`. | Caught at the wasm-bindgen / napi boundary the package actually uses. An abort still kills the isolate. |
 | Distribution | optionalDependencies, one `.node` per platform | One `.wasm` plus a JS loader. No node-gyp. |
 
 The package is not a compilation of today's `persia-storage` container to `wasm32-unknown-unknown`.
-That container uses file locks, `fdatasync`, and, when asked, `mmap`
+That container uses file locks, `fdatasync`, and, for a read-only open, `mmap`
 ([mapped reads, ADR-0017](../adr/0017-mapped-container-reads.md)). Those calls are the database. A WASM
 port starts with a `Storage` implementation whose contract is honest about the host, then the engine on
-top, which is already required to be storage-agnostic
-([persia-engine lib.rs L1–L4](https://github.com/tomiok/persiaDB/blob/main/crates/persia-engine/src/lib.rs#L1-L4)).
-The engine stub does not make this cheaper: there is no engine to compile yet either.
+top, which is storage-agnostic: all its I/O goes through the `Storage` trait
+([persia-engine lib.rs](https://github.com/tomiok/persiaDB/blob/main/crates/persia-engine/src/lib.rs)).
 
 Browser callers who need search before that exists run against the server (M11) through a small fetch
 client. That client is not this package, and it is not designed here. It would be a third, thin, HTTP
