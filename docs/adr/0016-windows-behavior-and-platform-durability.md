@@ -27,8 +27,7 @@ lock, `LockFileEx` through `File::try_lock`, is mandatory on Windows, so it kept
    other file systems the rename may fail and compaction fails without harm. This answers ADR-0010's open point.
 3. **Writer lock beside the container.** On Windows the writer lock is an exclusive lock on `<name>.persia.lock`
    next to the container (its file name with `.lock` appended), created if missing and never removed (removing it
-   would race with a writer taking it). Readers of
-   the container are never blocked. A bare `File` cannot be locked (`ContainerFile::try_lock` is `Unsupported`), so
+   would race with a writer taking it). Readers of the container are never blocked. A bare `File` cannot be locked (`ContainerFile::try_lock` is `Unsupported`), so
    `Container::open_on` read-write, `create_on` and `compact_into` on a `File` fail instead of running unlocked; the
    path API (`create`, `open`, `compact`) holds the lock beside the container. A create that finds the lock held
    reports `AlreadyExists`: a container is open, or being created, at that path.

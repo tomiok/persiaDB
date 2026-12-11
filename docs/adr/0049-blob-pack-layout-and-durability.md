@@ -152,6 +152,9 @@ named by the slot, a WAL range, frames after `log_end` that may hold acknowledge
 - Staged chunks of a crashed process, and duplicates' chunks, stay in the pack below `log_end` until the pack
   rewrite reclaims them (SPEC §9.2); a local upload does not survive a reopen of the pack (local uploads are not
   resumable; resume is remote, §9.4).
+  Amended (ROADMAP 10.1.83): a duplicate's chunks lie past `log_end`, not below it, so the next read-write open
+  truncates them, unless a later bind was committed after them, which leaves them to the pack rewrite (SPEC §9.2,
+  §9.3).
 - GC and `verify` (ROADMAP 9.5) reuse `pack::layout` (every codec), the open walk (the bound set and each chunk's
   offset), and `PackStore::read_chunk`. The rewrite copies the live blobs' chunk frames (renumbered from 1, offsets
   re-recorded in new `BlobIndex` frames) into a new file with generation + 1, then renames it over the pack as

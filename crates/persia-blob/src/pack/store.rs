@@ -847,10 +847,9 @@ impl<F: ContainerFile + 'static> BlobStore for PackStore<F> {
         Ok(())
     }
 
-    /// Writes nothing: this handle forgets the upload's chunks, so they cannot be bound any more.
-    /// They lie past `log_end` until a later bind is committed after them: the next
-    /// read-write open truncates them if none is, and the pack rewrite drops them otherwise
-    /// (SPEC §9.2, §9.3).
+    /// Writes nothing: this handle forgets the upload's chunks, so they cannot be bound any more. They lie past
+    /// `log_end`: the next read-write open truncates them, unless a later bind was committed after them, which leaves
+    /// them to the pack rewrite (SPEC §9.2, §9.3).
     fn discard_upload(&self, upload_id: UploadId) -> Result<()> {
         let _writer = self.lock_writer();
         self.write()

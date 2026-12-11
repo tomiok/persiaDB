@@ -2,7 +2,7 @@
 
 **Design only.** No npm package, no addon, and no function you can import. The snippets below are the
 API [ADR-0018](../adr/0018-embedded-sdk-bindings.md) reserves. They follow SPEC §6.2, §7.1, §7.6, §8.1,
-and §9.6, and the Rust facade those sections will become. That facade is a stub:
+and §9.6, and the Rust facade, `persia` (`Db`, `Collection`, and `AsyncDb` behind the `async` feature):
 [`crates/persia/src/lib.rs`](https://github.com/tomiok/persiaDB/blob/main/crates/persia/src/lib.rs#L1-L4).
 
 The first package is a native addon for Node.js, Bun, and Deno. A WASM build for the browser and for

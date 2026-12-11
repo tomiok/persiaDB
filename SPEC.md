@@ -77,8 +77,8 @@ Principles:
    (§9.4, §10.4). Segment bytes are identical in both.
 3. **Engine is synchronous and storage-agnostic.** No crate of the embedded stack depends on an async runtime
    (ADR-0064 item 10); `persia-server` may, and uses the embedded crates only through their synchronous API. The
-   facade's optional `async` feature adds the runtime-agnostic `AsyncDb`, whose calls run on plain threads of its
-   own (ADR-0064 items 11-16). Where the cloud backends' async I/O lives is M12's decision (ADR-0064).
+   facade's optional `async` feature adds the runtime-agnostic `AsyncDb`, whose calls that do I/O run on plain
+   threads the database owns (ADR-0064 items 11-16). Where the cloud backends' async I/O lives is M12's decision (ADR-0064).
 
 ---
 
@@ -535,7 +535,7 @@ reader maps may also be refused (above): the writer's compaction then fails with
 reader is open. That is why the default on Windows is `MappedReads::Never`; ROADMAP 10.1.22 (v1.1) revisits it.
 
 ### 4.8 Copying and backing up a database
-A database is both of its files (§4). A copy of `<name>.persia` alone keeps every document's `BlobRef` but none of
+A database is its container and, once a blob is stored, its pack (§4). A copy of `<name>.persia` alone keeps every document's `BlobRef` but none of
 the bytes behind it: each reference is dangling, `get_blob` fails for it, and `verify` reports it (§9.5). A
 database that never stored a blob has no `.persia.blobs` file (§9.3), and is copied whole by copying `<name>.persia`.
 **`Db::backup(dest)`** (ROADMAP 10.1.8, ADR-0067) copies both files consistently, with the writer open and not
@@ -2340,10 +2340,10 @@ lexicographically with no weight to tune: a term no document holds is less impor
 8.2.2.5, ADR-0042: no hit of a step holds it, so `effective` must not name it), then a stopword (§7.1.1) is less
 important than any other term, then a lower IDF, then a later position in the query (of two terms as rare, the
 earlier is kept: `red running shoes` keeps `red` over `shoes`). A term holds no document when the `df`s its IDF
-reads say so: a `term` or every field of a
-`combined` of `df` 0, a `phrase` with a term of `df` 0, a `bool` with such a `must` clause or with fewer other
-`should` clauses than it requires (its `minimum_should_match`, and at least one with no `must` or `filter` clause),
-and a `boost` or `constant_score` around such a query. A term's IDF is about
+reads say so: a `term` or every field of a `combined` of `df` 0, a `phrase` with a term of `df` 0, a `bool`
+with such a `must` clause or with fewer other `should` clauses than it requires (its `minimum_should_match`,
+and at least one with no `must` or `filter` clause), and a `boost` or `constant_score` around such a query. A
+term's IDF is about
 as BM25F scores it (§7.2), over the search's statistics: a `term`'s, a `combined`'s of its largest `df`, a `phrase`'s
 the sum of its terms', a `bool`'s the sum of its `must` clauses' and the largest of its `should` clauses' (of an OR
 group, the largest of its operands' that some document holds, when one does: an operand no document holds, a typo,
@@ -2957,7 +2957,7 @@ consulted; that hid the new copy after such a merge.) A file with two live copie
   returned sees it, from any handle and any thread, whatever the write's durability, before and after the commit that
   flushes it: `get` loads the latest snapshot, and the write was applied to the memtable that snapshot reads before
   the write returned. A `put_batch` that returns `Ok` is seen whole from then on, and none of it before, except
-  the prefix a flush commit inside it publishes, durable (§8.2.1); one that fails shows the documents before the
+  a prefix that a flush commit inside it publishes once it is durable (§8.2.1); one that fails shows the documents before the
   rejected one, as its error says. A read-only `Db` sees a write
   after a `refresh` that starts once the write is in the file (`Async` or `Fsync`, or a later sync or commit).
 
