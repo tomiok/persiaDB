@@ -70,20 +70,26 @@ Keywords: MUST, SHOULD, MAY follow RFC 2119.
 
 Principles:
 1. **Immutable segments** + **append-only metadata** ⇒ trivial crash recovery, caching and replication.
-2. **Logical objects**: Segment, Manifest, WalChunk, Blob. Backends decide physical layout
-   (single file locally, one object per entity remotely). Segment bytes are identical in both.
-3. **Engine is synchronous and storage-agnostic**; async exists only at the cloud I/O boundary and server.
+2. **Logical objects**: Segment, Manifest, WalChunk, Blob. Backends decide physical layout. A local database (§4)
+   keeps segments, manifests and WAL chunks as frames in its container, and blobs as frames in a blob pack beside
+   it, created by the first blob stored (§9.3). Remotely a segment, manifest or WAL chunk is one object, and a blob
+   is its blob manifest object plus one object per chunk, unless it is a small blob stored inline in its manifest
+   (§9.4, §10.4). Segment bytes are identical in both.
+3. **Engine is synchronous and storage-agnostic.** No crate of the embedded stack depends on an async runtime
+   (ADR-0064 item 10); `persia-server` may, and uses the embedded crates only through their synchronous API. The
+   facade's optional `async` feature adds the runtime-agnostic `AsyncDb`, whose calls run on plain threads of its
+   own (ADR-0064 items 11-16). Where the cloud backends' async I/O lives is M12's decision (ADR-0064).
 
 ---
 
 ## 4. Local file container
 
-A local database is two files:
+A local database is one file, or two once the first blob is stored:
 - `<name>.persia` — index container (header + frames).
 - `<name>.persia.blobs` — blob pack file (SPEC §9.3), created by the first blob stored: a database without blobs is
   the one `.persia` file.
 
-A copy or backup takes both files (§4.8).
+A copy or backup takes the pack too when there is one (§4.8).
 
 ### 4.1 Conventions
 - All integers little-endian. All structures 8-byte aligned, except inside a block-framed section (SPEC §5.2), whose
