@@ -1014,7 +1014,7 @@ fn the_header_page_is_never_written_in_place() {
 }
 
 /// SPEC §4.5.1, ROADMAP 2.4.16: on Windows the writer lock lives beside the container, so a read-write open of a bare
-/// `File` refuses to run unlocked, while the path API locks `<name>.lock` and leaves readers free.
+/// `File` refuses to run unlocked, while the path API locks `<name>.persia.lock` and leaves readers free.
 #[cfg(windows)]
 #[test]
 fn windows_bare_files_cannot_be_opened_for_writing() {

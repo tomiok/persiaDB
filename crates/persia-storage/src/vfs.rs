@@ -137,8 +137,9 @@ pub trait Vfs: Send + Sync + std::fmt::Debug {
     fn same_file(&self, file: &Self::File, path: &Path) -> io::Result<bool>;
 
     /// Takes the container writer lock that does not live on the container file itself: on Windows a locked
-    /// `<name>.lock` file next to `path` (SPEC §4.5.1), which the returned handle holds until dropped. `None` where
-    /// the container file is locked instead ([`ContainerFile::try_lock`]).
+    /// `<name>.persia.lock` file next to `path` (`path`'s file name with `.lock` appended, SPEC §4.5.1), which the
+    /// returned handle holds until dropped. `None` where the container file is locked instead
+    /// ([`ContainerFile::try_lock`]).
     ///
     /// # Errors
     /// [`io::ErrorKind::WouldBlock`] if another handle holds it, or the OS error.

@@ -320,8 +320,9 @@ nothing. The container is reopened, and recovery decides what survived.
   locking, the open checks that the path still names the locked file and reopens if not: a compaction (§4.6) may
   have renamed a new file over it, and the old one's lock is released when its writer moves on. On Windows,
   `LockFileEx` locks are mandatory, so a lock on the container would keep every reader out: the lock is on a file
-  `<name>.lock` next to the container instead, created if missing and never removed (removing it would race with a
-  writer taking it); since it is never renamed, no recheck is needed (ADR-0016). Read-only opens take no lock.
+  `<name>.persia.lock` next to the container instead (its file name with `.lock` appended), created if missing and
+  never removed (removing it would race with a writer taking it); since it is never renamed, no recheck is needed
+  (ADR-0016). Read-only opens take no lock.
   Dropping the writer releases the lock before the descriptor is closed. `close` alone does not: the lock stays
   held while any descriptor duplicated or inherited from it is open, including a child process between `fork` and
   `exec` (it receives a copy of every descriptor). The release is an explicit unlock on that descriptor, so the
@@ -591,9 +592,9 @@ blocked for the copy:
 
 Besides `backup`, a manual copy is safe in these ways:
 - **Closed.** Copy both files while no process has the database open read-write (read-only opens may stay: they
-  write nothing to either file). This is the recommended way. `<name>.lock` (Windows, ADR-0016) holds no data and is
-  not copied. A copy need not take `<name>.persia.blobs.leases/` either: a copied reader lease is unlocked, so the
-  copy's writer removes it as stale (§9.3).
+  write nothing to either file). This is the recommended way. `<name>.persia.lock` (Windows, ADR-0016) holds no data
+  and is not copied. A copy need not take `<name>.persia.blobs.leases/` either: a copied reader lease is unlocked,
+  so the copy's writer removes it as stale (§9.3).
 - **A snapshot of the volume** (LVM, ZFS, a cloud disk snapshot) that takes both files at one instant, even with
   the writer open: it is the state a crash would leave, and an open recovers it as it recovers a crash (§4.5.1, §8.6).
 - **With the writer open,** copy the **container first, then the pack**, each read once from its start to its end,

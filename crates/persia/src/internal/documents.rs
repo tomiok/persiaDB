@@ -489,7 +489,7 @@ impl<L: DocumentLog + ?Sized> Drop for LogMut<'_, L> {
 ///
 /// The caller still holds the database, and with it the writer lock (ROADMAP 10.2.7), until it drops the database
 /// after this returns. A racing open stops at that lock while the name exists (`Locked`: on Unix the lock is on the
-/// container file, on Windows the `<name>.lock` file beside it), and at its path lookup once the name is removed
+/// container file, on Windows `<name>.persia.lock` beside it), and at its path lookup once the name is removed
 /// (`NotFound`; on Windows also `PermissionDenied`, while a file the creator still has open waits to be deleted). On
 /// Unix an open that had the file before the removal finds it unlinked once it takes the lock, and opens the path
 /// again (`Container::open`). A racing create takes the lock beside the path first (Windows) or links its new file to

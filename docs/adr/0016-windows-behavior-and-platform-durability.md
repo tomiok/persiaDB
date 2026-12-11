@@ -25,8 +25,9 @@ lock, `LockFileEx` through `File::try_lock`, is mandatory on Windows, so it kept
    with the mapped file's handle open or closed, and the mapping keeps the old bytes, because the standard library
    falls back to POSIX rename semantics (Windows 10 1607 and later, NTFS). Compaction needs no workaround there; on
    other file systems the rename may fail and compaction fails without harm. This answers ADR-0010's open point.
-3. **Writer lock beside the container.** On Windows the writer lock is an exclusive lock on `<name>.lock` next to
-   the container, created if missing and never removed (removing it would race with a writer taking it). Readers of
+3. **Writer lock beside the container.** On Windows the writer lock is an exclusive lock on `<name>.persia.lock`
+   next to the container (its file name with `.lock` appended), created if missing and never removed (removing it
+   would race with a writer taking it). Readers of
    the container are never blocked. A bare `File` cannot be locked (`ContainerFile::try_lock` is `Unsupported`), so
    `Container::open_on` read-write, `create_on` and `compact_into` on a `File` fail instead of running unlocked; the
    path API (`create`, `open`, `compact`) holds the lock beside the container. A create that finds the lock held
@@ -39,7 +40,7 @@ lock, `LockFileEx` through `File::try_lock`, is mandatory on Windows, so it kept
 ## Consequences
 
 - The local backend's durability guarantee (SPEC §10.1.1) holds on Windows as on Unix.
-- A `<name>.lock` file accompanies every container opened for writing on Windows.
+- A `<name>.persia.lock` file accompanies every container opened for writing on Windows.
 - Windows code is compiled, linted and tested on every pull request.
 
 ## Alternatives considered

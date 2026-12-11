@@ -87,9 +87,9 @@ named by the slot, a WAL range, frames after `log_end` that may hold acknowledge
    handle; a reopen finds what the path holds. The pack's directory sync is its own: the pack is not created with the
    container.
 8. **Locking.** The pack takes no lock: only the container's writer, holding the container's writer lock (or, on
-   Windows, `<name>.lock`), opens it read-write (SPEC §9.5: GC and `put_blob` run in that process). Opening the pack
-   read-write without holding the container's lock is outside the contract: a second writer would truncate the
-   first one's staged tail. Nothing enforces it yet (a proof-of-lock argument from the container is an open question).
+   Windows, `<name>.persia.lock`), opens it read-write (SPEC §9.5: GC and `put_blob` run in that process). Opening
+   the pack read-write without holding the container's lock is outside the contract: a second writer would truncate
+   the first one's staged tail. Nothing enforces it yet (a proof-of-lock argument from the container is an open question).
    Amended: ADR-0053 item 1 enforces it (the container's `WriterProof` and the pack's own lock), and since ROADMAP
    9.2.15 that lock is `<name>.persia.blobs.lock` beside the pack on every platform, held before the pack exists.
 9. **Open and recovery: the index is rebuilt by a scan.** An open validates the header, picks the active slot,

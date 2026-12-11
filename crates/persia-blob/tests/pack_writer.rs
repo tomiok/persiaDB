@@ -139,7 +139,7 @@ fn a_second_writer_fails_on_the_containers_lock() {
     assert_eq!(store.blob_ids(), [blob_id_of(b"first writer")]);
 }
 
-/// The same on the operating system's file system, whose lock is `flock` (or `<name>.lock` on Windows).
+/// The same on the operating system's file system, whose lock is `flock` (or `<name>.persia.lock` on Windows).
 #[test]
 fn a_second_writer_fails_on_a_real_containers_lock() {
     let dir = tempfile::tempdir().unwrap();
