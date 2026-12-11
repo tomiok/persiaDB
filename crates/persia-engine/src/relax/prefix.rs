@@ -6,7 +6,7 @@
 //! [`DEFAULT_MAX_EXPANSIONS`] terms, which planning expands over the views' terms (an FST range scan per segment, SPEC
 //! §7.1) and keeps by collection `df`. Only words of the user text are expanded: excluded clauses, phrases and
 //! `field:` clauses are not, as they ask for their text exactly. Nor are the terms of a field whose analyzer stacks
-//! tokens (`edge_ngram`, SPEC §6.3.1): its index already holds every prefix of a word, so the term matches the
+//! tokens (`edge_ngram`, SPEC §6.3.2): its index already holds every prefix of a word, so the term matches the
 //! documents a prefix would, and a prefix would only add the stacked grams' scores together.
 
 use super::words::Words;

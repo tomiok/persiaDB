@@ -2377,7 +2377,7 @@ but not from one character, whose prefix starts a large share of a field's terms
 the 50 are kept by `df`, to complete a word that says almost nothing (ROADMAP 8.1.20, ADR-0057). A last term of one
 character stays exact, so the tier step `prefix:last` (below), which expands it alone, is not built. Excluded clauses, phrases (even of one token)
 and `field:` clauses are not expanded, since they ask for their text exactly, also as operands of an OR group. Neither are a field's terms when its
-analyzer stacks tokens (`edge_ngram`, §6.3.1): its index already holds each word's prefixes, so the term matches the
+analyzer stacks tokens (`edge_ngram`, §6.3.2): its index already holds each word's prefixes, so the term matches the
 documents a prefix would, and the stacked grams would add their scores together. An expanded `combined` becomes a
 `bool` of `should` clauses: its exact fields as one `combined`, and per expanded field, in the `combined`'s order, the
 `prefix`; a `bool` of a single `should` clause is that clause (a one-field `combined`, as of a word the fields split apart, becomes its `prefix`). A `prefix`
@@ -3411,10 +3411,11 @@ staged chunk is never overwritten. When the last byte is read the id is known; t
 its **blob manifest** (`blob_id`, `size`, `chunk_size`, `upload_id`, one CRC32C per chunk; encoding in §9.1.1) is
 durable, and only after every chunk write it names was acknowledged. If the id is already bound, the upload is a
 duplicate and `put_blob` returns a `BlobRef` with the bound blob's `chunk_size`; the duplicate's staged chunks are
-deleted best-effort remotely (GC is the backstop) and left to the pack rewrite locally. Before it returns the bound
-blob, `put_blob` decodes its manifest and checks it names the id (`check_blob_id`): a manifest that does not decode or
-names another blob is `Corrupt`, never silently reused, and `verify` reports it (ROADMAP 9.5.3). Dedup never skips
-reading the bytes.
+deleted best-effort remotely (GC is the backstop). Locally the duplicate's bind writes nothing, so its chunks lie
+past `log_end`: the next read-write open truncates them (§9.3), unless a later bind was committed after them, which
+leaves them to the pack rewrite. Before it returns the bound blob, `put_blob` decodes its manifest and checks it
+names the id (`check_blob_id`): a manifest that does not decode or names another blob is `Corrupt`, never silently
+reused, and `verify` reports it (ROADMAP 9.5.3). Dedup never skips reading the bytes.
 
 ### 9.3 Local layout (`.persia.blobs`)
 Pack file (ADR-0049): a header with the layout and rules of §4.2 and the magic `"PERSIAB\x01"`, in its own flag
@@ -4286,8 +4287,8 @@ Embedded only, with the cargo feature `async`: `async_threads`, the threads of a
   budget clock that never moves. It fails when, with the collection's default settings, any query has no hit; when,
   with `fallback: "none"`, more than 2% have none; or when the first-relaxed-hit precision (of the queries whose first
   hit a step after L0 found, the share whose first hit is a document the query meant) falls more than 2 points below
-  a baseline recorded in the repository (`crates/persia-engine/tests/relax_quality/baseline.txt`). A rise passes; a
-  query count other than the baseline's fails too, as a changed suite. The baseline is recorded again only on
+  a baseline recorded in the repository (`crates/persia-engine-tests/tests/relax_quality/baseline.txt`). A rise passes;
+  a query count other than the baseline's fails too, as a changed suite. The baseline is recorded again only on
   purpose, the PR saying why it moved. A small fixed-seed suite runs in every test run, a larger one over more seeds
   in the extended tests. A second test asserts a hit for every synthetic query with the default settings over several
   corpus shapes, query lengths and index layouts.

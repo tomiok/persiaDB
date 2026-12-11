@@ -223,7 +223,7 @@ pub(crate) struct LevelInput<'a> {
     /// The statistics the search scores with (SPEC §7.2): L2 ranks its terms by their IDF.
     pub(crate) stats: &'a dyn StatisticsProvider,
     /// The schema `boost` of a field whose terms L3 may prefix-expand (SPEC §7.6), `None` for any other: a `text` field
-    /// whose analyzer does not stack tokens (SPEC §6.3.1). None by default ([`Self::new`]); the search sets it
+    /// whose analyzer does not stack tokens (SPEC §6.3.2). None by default ([`Self::new`]); the search sets it
     /// ([`Self::expanding`]). A `prefix` scores with that boost as its field weight (SPEC §7.2), so L3 scales by a
     /// `fields` weight relative to it.
     pub(crate) expands: &'a dyn Fn(FieldId) -> Option<f64>,

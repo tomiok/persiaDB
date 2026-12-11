@@ -185,7 +185,7 @@ impl MemtableView {
             .collect()
     }
 
-    /// Whether `field` is a `text` field whose analyzer stacks tokens (`edge_ngram`, SPEC §6.3.1): its index already
+    /// Whether `field` is a `text` field whose analyzer stacks tokens (`edge_ngram`, SPEC §6.3.2): its index already
     /// holds each word's prefixes, so the relaxation cascade's L3 does not expand its terms (SPEC §7.6). The memtable
     /// holds the analyzer every `text` field indexes with.
     pub(crate) fn stacks_tokens(&self, field: FieldId) -> bool {

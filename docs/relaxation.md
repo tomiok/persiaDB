@@ -137,7 +137,7 @@ How to read them:
 
 ## The quality gate
 
-`crates/persia-engine/tests/relax_quality.rs` measures relaxation on synthetic suites
+`crates/persia-engine-tests/tests/relax_quality.rs` measures relaxation on synthetic suites
 (`persia_testutil::synthetic`): a corpus of generated words, and queries of 1 to 3 words taken from a document,
 then changed so that nothing matches them as typed: one word misspelled (one edit, as L4 undoes), one word added that
 no document holds beside the others (as L2 drops), or both. The ground truth of a query is every document holding all
@@ -151,9 +151,9 @@ queries, and overall:
 
 The gate fails when (a) with the default settings any query has no hit, (b) with `fallback: "none"` more than 2%
 have none, (c) the default settings' first-relaxed-hit precision falls more than 2 points below its row in
-`crates/persia-engine/tests/relax_quality/baseline.txt` (a rise passes), or (d) the run's query count differs from
-that row's (a changed suite: record the baseline again). A small suite (200 documents, 150 queries) runs in
-every `cargo test`; a larger one (1 000 documents, 600 queries, 5 seeds) under `--features slow`, which also
+`crates/persia-engine-tests/tests/relax_quality/baseline.txt` (a rise passes), or (d) the run's query count
+differs from that row's (a changed suite: record the baseline again). A small suite (200 documents, 150 queries)
+runs in every `cargo test`; a larger one (1 000 documents, 600 queries, 5 seeds) under `--features slow`, which also
 prints, without gating it, the measure without `drop_terms` (the numbers above). The budget runs on a clock that
 never moves, so the result does not depend on the machine. Beside it, `tests/relax_zero_results.rs` checks that every
 synthetic query finds a hit with the default settings over several corpus shapes, query lengths and index layouts
