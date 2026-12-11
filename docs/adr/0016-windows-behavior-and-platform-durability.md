@@ -26,11 +26,13 @@ lock, `LockFileEx` through `File::try_lock`, is mandatory on Windows, so it kept
    falls back to POSIX rename semantics (Windows 10 1607 and later, NTFS). Compaction needs no workaround there; on
    other file systems the rename may fail and compaction fails without harm. This answers ADR-0010's open point.
 3. **Writer lock beside the container.** On Windows the writer lock is an exclusive lock on `<name>.persia.lock`
-   next to the container (its file name with `.lock` appended), created if missing and never removed (removing it
-   would race with a writer taking it). Readers of the container are never blocked. A bare `File` cannot be locked (`ContainerFile::try_lock` is `Unsupported`), so
-   `Container::open_on` read-write, `create_on` and `compact_into` on a `File` fail instead of running unlocked; the
-   path API (`create`, `open`, `compact`) holds the lock beside the container. A create that finds the lock held
-   reports `AlreadyExists`: a container is open, or being created, at that path.
+   next to the container (its file name with `.lock` appended; amended 2026-12-11, ROADMAP 10.1.76: this item
+   named it from the stem, but the code has always appended `.lock` to the file name), created if missing and
+   never removed (removing it would race with a writer taking it). Readers of the container are never blocked. A
+   bare `File` cannot be locked (`ContainerFile::try_lock` is `Unsupported`), so `Container::open_on` read-write,
+   `create_on` and `compact_into` on a `File` fail instead of running unlocked; the path API (`create`, `open`,
+   `compact`) holds the lock beside the container. A create that finds the lock held reports `AlreadyExists`:
+   a container is open, or being created, at that path.
 4. **Readers racing a replace.** Opening an object that a concurrent `put` is replacing can briefly fail with
    `ERROR_ACCESS_DENIED` (the replaced file is pending deletion); the local backend retries the open.
 5. **No file identity.** The standard library exposes none on Windows, so the checks that a path still names the
@@ -39,7 +41,7 @@ lock, `LockFileEx` through `File::try_lock`, is mandatory on Windows, so it kept
 ## Consequences
 
 - The local backend's durability guarantee (SPEC §10.1.1) holds on Windows as on Unix.
-- A `<name>.persia.lock` file accompanies every container opened for writing on Windows.
+- A `<name>.persia.lock` file (amended 2026-12-11, ROADMAP 10.1.76, as item 3) accompanies every container opened for writing on Windows.
 - Windows code is compiled, linted and tested on every pull request.
 
 ## Alternatives considered

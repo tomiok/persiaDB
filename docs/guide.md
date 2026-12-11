@@ -431,9 +431,9 @@ Three rules shape the rest of the design:
 3. **The engine is synchronous.** It talks to I/O only through the `Storage` trait, and no crate of the
    embedded stack depends on an async runtime (ADR-0064). The `persia` crate's optional `async` feature
    adds `AsyncDb`, whose futures need no runtime. The calls that do I/O run on the database's own pool
-   of threads, except `open` and `close`, which each run on a thread of their own: no pool exists
-   before the open, and the close joins the pool. A runtime belongs in the server. Where the cloud
-   backends' async I/O lives is decided in M12.
+   of threads, except `open`, `open_with` and `close`, which each run on a thread of their own: no pool
+   exists before the open, and the close joins the pool. A runtime belongs in the server. Where the
+   cloud backends' async I/O lives is decided in M12.
 
 | Crate | Role | Status |
 |---|---|---|
@@ -607,8 +607,8 @@ The surface (SPEC §8, §9.6, ROADMAP 10.1):
 Handles are `Send` and `Sync`. Many readers share a snapshot. A second writer fails immediately.
 A `put` is visible to later searches on that database (read-your-writes, SPEC §8.2–§8.4).
 The cargo feature `async` adds `AsyncDb` and `AsyncCollection`, whose calls return std futures that need no runtime
-(ROADMAP 10.1.11, 10.1.26, 10.1.27, ADR-0064); the core API stays synchronous. `AsyncDb::open` and `AsyncDb::close`
-each run on a thread of their own; the other calls that do I/O run on the database's own pool of threads
+(ROADMAP 10.1.11, 10.1.26, 10.1.27, ADR-0064); the core API stays synchronous. `AsyncDb::open`, `open_with`
+and `close` each run on a thread of their own; the other calls that do I/O run on the database's own pool of threads
 (`OpenOptions::async_threads`, `min(4, cores)` by default). Each call above has a form on those handles: a future,
 or a synchronous method for the ones that do no I/O (a schema, a name, a durability, the collection names).
 `get_blob` has none: its reader blocks its caller, so an async program reads a blob by ranges.

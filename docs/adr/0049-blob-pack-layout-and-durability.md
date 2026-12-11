@@ -86,10 +86,11 @@ named by the slot, a WAL range, frames after `log_end` that may hold acknowledge
    the temporary name unless that removal fails too, which leaves a stale temporary file for the sweep (ROADMAP 9.2.6). A failure after the link, or a link that finds the name taken (a second writer), stops the
    handle; a reopen finds what the path holds. The pack's directory sync is its own: the pack is not created with the
    container.
-8. **Locking.** The pack takes no lock: only the container's writer, holding the container's writer lock (or, on
-   Windows, `<name>.persia.lock`), opens it read-write (SPEC §9.5: GC and `put_blob` run in that process). Opening
-   the pack read-write without holding the container's lock is outside the contract: a second writer would truncate
-   the first one's staged tail. Nothing enforces it yet (a proof-of-lock argument from the container is an open question).
+8. **Locking.** The pack takes no lock: only the container's writer, holding the container's writer lock (or,
+   on Windows, `<name>.persia.lock`, amended 2026-12-11 by ROADMAP 10.1.76), opens it read-write (SPEC §9.5:
+   GC and `put_blob` run in that process). Opening the pack read-write without holding the container's lock is
+   outside the contract: a second writer would truncate the first one's staged tail. Nothing enforces it yet
+   (a proof-of-lock argument from the container is an open question).
    Amended: ADR-0053 item 1 enforces it (the container's `WriterProof` and the pack's own lock), and since ROADMAP
    9.2.15 that lock is `<name>.persia.blobs.lock` beside the pack on every platform, held before the pack exists.
 9. **Open and recovery: the index is rebuilt by a scan.** An open validates the header, picks the active slot,
@@ -152,9 +153,9 @@ named by the slot, a WAL range, frames after `log_end` that may hold acknowledge
 - Staged chunks of a crashed process, and duplicates' chunks, stay in the pack below `log_end` until the pack
   rewrite reclaims them (SPEC §9.2); a local upload does not survive a reopen of the pack (local uploads are not
   resumable; resume is remote, §9.4).
-  Amended (ROADMAP 10.1.83): a duplicate's chunks lie past `log_end`, not below it, so the next read-write open
-  truncates them, unless a later bind was committed after them, which leaves them to the pack rewrite (SPEC §9.2,
-  §9.3).
+  Amended 2026-12-11 (ROADMAP 10.1.83): staged chunks a crashed process or a duplicate left lie past `log_end`, not
+  below it, so the next read-write open truncates them (item 9), unless a bind committed after them, or rolled
+  forward at that open, covers them, which leaves them to the pack rewrite (SPEC §9.2, §9.3).
 - GC and `verify` (ROADMAP 9.5) reuse `pack::layout` (every codec), the open walk (the bound set and each chunk's
   offset), and `PackStore::read_chunk`. The rewrite copies the live blobs' chunk frames (renumbered from 1, offsets
   re-recorded in new `BlobIndex` frames) into a new file with generation + 1, then renames it over the pack as

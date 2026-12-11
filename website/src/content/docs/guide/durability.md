@@ -59,7 +59,7 @@ These are methods of `persia::Collection` and `persia::Db`.
 
 `put` logs the record, then applies it to the memtable. The new version hides older ones at once. The next commit writes tombstones for the committed copies (SPEC §8.3). Tombstones live in a sidecar. The segment file is not rewritten.
 
-`put_batch` reaches the durability once for the whole batch (one sync for `Fsync`). A reader sees none of the batch until it is durable, and all of it once the call returns `Ok`. The exception is a batch that fills the memtable (`OpenOptions::memtable_bytes`): it commits the documents before that point, synced, and readers see them from then on. A reader never sees a document of the batch that is not durable. A rejected document ends the batch: the documents before it are put, it and the ones after are not.
+`put_batch` reaches the durability once for the whole batch (one sync for `Fsync`). A reader sees none of the batch until it is durable, and all of it once the call returns `Ok`. The exception is a document of the batch that finds the memtable full (`OpenOptions::memtable_bytes`): the batch flushes it first, which syncs and publishes the documents before that one, and readers see them from then on. A reader never sees a document of the batch that is not durable. A rejected document ends the batch: the documents before it are put, it and the ones after are not.
 
 A commit builds every segment before it writes anything, so a failure there changes nothing. A failed write, sync, or commit after that poisons the database (`ErrorCode::Poisoned`): the commit may or may not have happened, and a reopen tells.
 

@@ -4,9 +4,9 @@
 //! [`AsyncDb`] and [`AsyncCollection`] run the calls of [`Db`] and [`Collection`] that do I/O on a pool of plain
 //! threads that belongs to the database: started by its first job, [`OpenOptions::async_threads`] of them
 //! (`min(4, cores)` by default), joined by [`AsyncDb::close`], and not shared with the maintenance thread.
-//! [`AsyncDb::open`] and [`AsyncDb::close`] each run on a thread of their own instead: no pool exists before the
-//! open, and the close joins it. Each of these calls returns a [`JobFuture`], a std [`Future`](std::future::Future)
-//! that any executor polls: no runtime is named, none is needed.
+//! [`AsyncDb::open`], [`open_with`](AsyncDb::open_with) and [`close`](AsyncDb::close) each run on a thread of their
+//! own instead: no pool exists before the open, and the close joins it. Each of these calls returns a [`JobFuture`],
+//! a std [`Future`](std::future::Future) that any executor polls: no runtime is named, none is needed.
 
 // The rest of the embedded API on the same pool (ROADMAP 10.1.26; ADR-0064, amended 2026-11-27).
 mod blobs;
@@ -37,7 +37,8 @@ use crate::{Collection, Db, Document, Error, ErrorCode, OpenOptions, Result};
 use crate::{SearchRequest, SearchResponse};
 
 /// A database opened for async use: a [`Db`] whose calls that do I/O run on its own pool of threads, but for
-/// [`AsyncDb::open`] and [`AsyncDb::close`], which each run on a thread of their own (ADR-0064 items 12 and 16).
+/// [`AsyncDb::open`], [`open_with`](AsyncDb::open_with) and [`close`](AsyncDb::close), which each run on a thread of
+/// their own (ADR-0064 items 12 and 16).
 ///
 /// The pool starts with the first job, [`OpenOptions::async_threads`] threads (`min(4, cores)` by default), and
 /// [`AsyncDb::close`] joins it before it closes the database. Dropping an `AsyncDb` without closing it refuses later
@@ -476,9 +477,10 @@ impl AsyncCollection {
             .submit(JobKind::Put, move |_| collection.put(&doc))
     }
 
-    /// [`Collection::put_batch`] on the pool: the batch is seen whole once it returns `Ok`. A batch that fills the
-    /// memtable ([`OpenOptions::memtable_bytes`]) commits the documents before that point, synced, and readers see
-    /// them before the future completes. Once started it runs to its end, even if the future is dropped.
+    /// [`Collection::put_batch`] on the pool: the batch is seen whole once it returns `Ok`. A document that finds the
+    /// memtable full ([`OpenOptions::memtable_bytes`]) flushes it first, which syncs and publishes the documents of the
+    /// batch before that one, so readers see them before the future completes. Once started it runs to its end, even if
+    /// the future is dropped.
     ///
     /// ```
     /// # use std::future::Future;

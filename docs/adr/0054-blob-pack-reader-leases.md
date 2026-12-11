@@ -211,7 +211,7 @@ text, its own magic and version, this ADR, and golden files (item 17).
     lease's own name after the writer removed it as stale: both are "lock not granted, start again under a new id"
     (item 4), never "the directory refuses writes" (item 11). Names are unique per handle, so removing
     a stale reader lease's lock file does not race with a later taker, unlike the container's `<name>.persia.lock`
-    (ADR-0016 item 3), which is never removed.
+    (ADR-0016 item 3; name amended 2026-12-11 by ROADMAP 10.1.76), which is never removed.
 13. **File systems where locks cannot be judged.** `ContainerFile::locks_per_handle` is true only on a local disk
     file system the build knows (ADR-0021; on Linux ext2/3/4, XFS, Btrfs, F2FS, ZFS, bcachefs, JFS, ReiserFS, NILFS,
     tmpfs, ramfs). Everything else counts as unknown, including overlayfs (a Docker container's own file system),
