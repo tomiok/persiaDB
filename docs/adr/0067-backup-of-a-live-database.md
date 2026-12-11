@@ -40,7 +40,8 @@ backup under `dest`.
    temporary name beside its destination, `<dest>.backup.<nonce>.<n>` and `<dest>.blobs.backup.<nonce>.<n>` (the
    destination's name with the suffix appended; amended 2026-12-11, ROADMAP 10.1.85: this item named it from a
    `<name>` it did not define, but the code has always appended the suffix to the destination's name), and syncs it;
-   hard-links each to its name (which fails if the name appeared) and syncs the directory before the next link, **the pack first**; then removes the
+   hard-links each to its name (which fails if the name appeared) and syncs the directory before the next link,
+   **the pack first**; then removes the
    temporary names and syncs the directory. A crash leaves a prefix of the files linked, each complete: `dest` never
    exists without its pack. A failure removes what it linked. Hard links are required, as for `Container::create`.
 5. **`dest` is never replaced** (SPEC did not say): `AlreadyExists` if anything is at `dest` or `<dest>.blobs`. Its

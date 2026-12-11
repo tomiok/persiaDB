@@ -33,10 +33,11 @@ pub enum SideFileKind {
     /// The copy of a corrupt container tail a recovery made before truncating it (`<name>.persia.quarantine.*`,
     /// ADR-0014).
     Quarantine,
-    /// The blob pack's writer lock file, `<name>.blobs.lock` (SPEC §9.3, ROADMAP 9.2.15): in use while a pack writer
-    /// holds it. Never removed: a writer that locked it while another file took its name would not exclude the next.
+    /// The blob pack's writer lock file, `<name>.persia.blobs.lock` (SPEC §9.3, ROADMAP 9.2.15): in use while a pack
+    /// writer holds it. Never removed: a writer that locked it while another file took its name would not exclude the next.
     Lock,
-    /// The blob pack's reader lease directory, `<name>.blobs.leases` (ROADMAP 9.2.16): readers keep their leases in it.
+    /// The blob pack's reader lease directory, `<name>.persia.blobs.leases` (ROADMAP 9.2.16): readers keep their leases
+    /// in it.
     /// Never removed, nor anything in it; whether it is in use is never checked ([`InUse::Unknown`]).
     Leases,
 }

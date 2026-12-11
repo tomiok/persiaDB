@@ -308,8 +308,8 @@ nothing. The container is reopened, and recovery decides what survived.
   hard-linked to the container name, which fails if the name exists; then the temporary name is removed and the
   directory synced. A crash leaves no container or a complete one, and possibly a stale temporary file. The file
   system must support hard links. A writer removes the stale temporary files of creates and compactions of its
-  container (`<name>.persia.tmp.*`, `<name>.persia.compact.*`) on request (`sweep_stale_files`, ROADMAP 2.4.15): holding the
-  writer lock, no compaction can be in flight, and a temporary file whose own lock is held belongs to a live create,
+  container (`<name>.persia.tmp.*`, `<name>.persia.compact.*`) on request (`sweep_stale_files`, ROADMAP 2.4.15):
+  holding the writer lock, no compaction can be in flight, and a temporary file whose own lock is held belongs to a live create,
   which is skipped. Quarantine files (§4.4) are never removed by that sweep: they may hold acknowledged writes, and a
   writer removes them only on an operator's explicit request, naming them (`remove_quarantine_files`; the CLI names
   those listed before its own open). Both kinds can be listed
@@ -580,7 +580,8 @@ blocked for the copy:
 4. Durable, whole or absent: each file is written to a temporary name beside its destination, its destination's name
    with `.backup.<nonce>.<n>` appended (`<dest>.backup.<nonce>.<n>`, `<dest>.blobs.backup.<nonce>.<n>`), and synced
    (data and length, §4.5.2); then hard-linked to its name, which fails if the name has appeared, and its directory
-   synced, **the pack before the container**, so a crash never leaves `dest` without its pack; then the temporary names are removed and the directory synced. A failure undoes the links in the other
+   synced, **the pack before the container**, so a crash never leaves `dest` without its pack; then the temporary
+   names are removed and the directory synced. A failure undoes the links in the other
    order, the container first, syncing the directory after each removal before the next one, and stops at the first
    removal or sync that fails, so at every instant and across a crash the names left are the pack alone, both, or
    neither; then it removes the temporary files. A crash may leave `<dest>.blobs` alone (no `dest`: remove it before

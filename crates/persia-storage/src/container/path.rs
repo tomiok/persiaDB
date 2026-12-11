@@ -168,8 +168,8 @@ impl<F: ContainerFile + 'static> Container<F> {
     /// [`Container::open_in`], choosing what a read-write open may do when the frames after the last commit end in
     /// corruption (SPEC §4.5.1, ADR-0014): with [`Repair::Safe`] (what `open_in` does), zeros and stale frames are
     /// truncated, other bytes are first copied to `<name>.persia.quarantine.<offset>.<nonce>.<n>` next to the
-    /// container ([`Recovery::quarantined`](super::Recovery::quarantined)), and frames that may hold acknowledged writes make
-    /// the open fail with [`Error::CorruptTail`]; [`Repair::Quarantine`] quarantines those too.
+    /// container ([`Recovery::quarantined`](super::Recovery::quarantined)), and frames that may hold acknowledged writes
+    /// make the open fail with [`Error::CorruptTail`]; [`Repair::Quarantine`] quarantines those too.
     ///
     /// # Errors
     /// As [`Container::open_in`].

@@ -177,7 +177,7 @@ export interface SearchRequest {
   facets?: string[];
   relax?: RelaxOptions | false;  // false turns the cascade off
   explain?: boolean;
-  timeoutMs?: number;            // proposed: "timeout_ms" (SPEC §7.1.4); past it: "cancelled", no hits
+  timeoutMs?: number;            // proposed name; JSON "timeout_ms" (SPEC §7.1.4); past it: "cancelled", no hits
   signal?: AbortSignal;
 }
 
@@ -234,9 +234,11 @@ export interface Relaxation {
 (SPEC §7.2), computed in the core. The addon does not rescore.
 
 `relaxation` is on every response. A search that stopped at L0, and a plain one (`relax: false`), state
-`level: "exact"` and `applied: []`. `level` is the level that supplied the hits, `corrected` maps the
-tokens the fuzzy level rewrote, and `original` / `effective` are the query text before and after (SPEC
-§7.6). `fallback` says how L5 ranked its hits, and `filtersDropped` that L6 found them. Results
+`level: "exact"` and `applied: []`. `level` is the level of the last step the cascade built, and each
+hit's own `level` says which step found it. `original` is the query text as read. `effective` and
+`corrected` describe the hit step, the last step that found a hit: its query text, and the words the
+fuzzy level replaced in it (SPEC §7.6). `fallback`, how L5 ranked its hits, is present when L5 is the
+hit step, and `filtersDropped` is true when the filter step (L6) is. Results
 from a stricter level rank above results from a looser one. `truncated` means the time budget
 (`relax.budget_ms`, default 50 ms) stopped the cascade and the response is the best so far.
 

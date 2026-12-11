@@ -1,5 +1,5 @@
 //! The files beside a container (SPEC §4.5.1, §4.6, §9.3; ADR-0014): the temporary files of creates and compactions a
-//! crash interrupted, the quarantine copies of corrupt tails, and those of its blob pack (`<name>.blobs`): the
+//! crash interrupted, the quarantine copies of corrupt tails, and those of its blob pack (`<name>.persia.blobs`): the
 //! temporary files of its creations and rewrites, its writer lock file and its reader lease directory. Listed by path;
 //! removed through a read-write handle, whose writer lock keeps a create, compaction or recovery of this container from
 //! adding one meanwhile, and, for the pack's temporary files, under the pack's own writer lock.
@@ -127,7 +127,7 @@ fn scan<F: ContainerFile>(
     Ok((dir, found))
 }
 
-/// The pack beside the container at `path`: `<name>.blobs`.
+/// The pack beside the container at `path`: `<name>.persia.blobs`.
 fn pack_path(path: &Path) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(PACK_SUFFIX);
@@ -230,9 +230,10 @@ impl Container<File> {
 
 impl<F: ContainerFile + 'static> Container<F> {
     /// The temporary and quarantine files next to the container at `path` (which need not exist), and those of its
-    /// blob pack `<name>.blobs` (SPEC §9.3; ROADMAP 9.2.10): the temporary files of its creations and rewrites, its
-    /// writer lock file and its reader lease directory. Sorted by path. Removes none: [`Container::sweep_stale_files`]
-    /// and [`Container::remove_quarantine_files`] do, and nothing removes the lock or the lease directory.
+    /// blob pack `<name>.persia.blobs` (SPEC §9.3; ROADMAP 9.2.10): the temporary files of its creations and rewrites,
+    /// its writer lock file and its reader lease directory. Sorted by path. Removes none:
+    /// [`Container::sweep_stale_files`] and [`Container::remove_quarantine_files`] do, and nothing removes the lock or
+    /// the lease directory.
     ///
     /// A container's temporary file is in use while its create or compaction holds its lock; it is found by taking
     /// that lock for a moment, which a create racing with this call may find held, and fail with [`Error::Locked`]. On

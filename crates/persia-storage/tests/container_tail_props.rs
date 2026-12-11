@@ -19,7 +19,8 @@
 //!    `CorruptTail { offset: o, acknowledged: Some(first such offset) }` and changes nothing (same bytes, no new file).
 //! 3. (b) Only zeros and stale frames: the container is truncated at `o`, durably; no quarantine file.
 //! 4. (c) Otherwise: exactly one quarantine file, named `<name>.persia.quarantine.<o as 16 hex digits>.*`, holding
-//!    exactly the bytes `o..end`; the container is truncated at `o`; both survive a crash that loses every unsynced write.
+//!    exactly the bytes `o..end`; the container is truncated at `o`; both survive a crash that loses every unsynced
+//!    write.
 //! 5. `Repair::Quarantine` always opens (unless the frame at the stop is unsupported): as (c) for (a), else as Safe.
 //! 6. A read-only open never changes anything and reports the reference scan end; an `open_on` (no path) read-write
 //!    open behaves as Safe except that (c) fails with `CorruptTail { acknowledged: None }` and changes nothing.
