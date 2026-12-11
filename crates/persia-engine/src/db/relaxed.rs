@@ -105,7 +105,9 @@ pub struct Relaxation {
     /// cursor's page only excluded. Without `fill`, every page of one query on one snapshot states the same, unless the
     /// budget truncated it; with `fill`, a deeper page may build, and state, more steps.
     pub level: RelaxLevel,
-    /// What each step after L0 applied, in the order they were built (`"applied"`): `"drop_terms:75%"`, `"fuzzy"`.
+    /// What each step after L0 applied, in the order they were built (`"applied"`): for SPEC §7.6's example,
+    /// `zapatilas rojs` under the default levels over a document holding `zapatillas rojas`,
+    /// `["drop_terms:75%", "prefix", "fuzzy:1"]`.
     /// Empty when no level built a step. A step held to the limits (SPEC §7.1.3, [`RelaxPlan::with_limits`]) states
     /// it: [`Self::CUT`] after one whose expansions were cut to fit (`"prefix:cut"`), [`Self::SKIPPED`] after one that
     /// fits no cut, which was not searched (`"prefix:skipped"`).

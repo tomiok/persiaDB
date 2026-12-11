@@ -2213,11 +2213,17 @@ stopping at the first level that satisfies `min_results` (or continuing to fill 
 Rules:
 - Results from a stricter level always rank above results from a looser level: the level (its step) leads the rank
   key, before the sort (ROADMAP 8.1.3, below).
-- The response MUST state what happened:
+- The response MUST state what happened. For `zapatilas rojs` over a collection with one `standard` text field
+  whose only document holds `zapatillas rojas`, no synonyms and the default relaxation (the default levels,
+  `min_results` 1, `fallback` `static_rank`, no `fill`), L1 builds no step, L2's one rung (`drop_terms:75%`, one of
+  the two words) and L3's `prefix` step find nothing, and L4, since `zapatilas` may take two edits, first searches
+  every word within one edit (`fuzzy:1`, ROADMAP 8.2.7), which finds the document
+  (`crates/persia-engine/tests/relax_spec_example.rs` runs it):
 ```jsonc
-"relaxation": { "level": "fuzzy", "applied": ["drop_terms:75%","fuzzy"],
+"relaxation": { "level": "fuzzy", "applied": ["drop_terms:75%","prefix","fuzzy:1"],
                 "original": "zapatilas rojs", "effective": "zapatillas rojas",
-                "corrected": {"zapatilas":"zapatillas","rojs":"rojas"}, "truncated": false }
+                "corrected": {"zapatilas":"zapatillas","rojs":"rojas"}, "truncated": false,
+                "filters_dropped": false }
 // when L5 found the hits:  "level": "fallback", "applied": [..., "fallback"], "fallback": "static_rank"
 // when the filter step found hits: "level": "filters", "applied": [..., "filters"], "filters_dropped": true
 ```
