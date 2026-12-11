@@ -9,6 +9,7 @@
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)] // Tests: inputs are fixed.
 
 use std::future::Future;
+use std::io::Write as _;
 use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -386,6 +387,89 @@ fn handles_say_what_they_are() {
     assert!(format!("{future:?}").starts_with("JobFuture"), "{future:?}");
     block_on(future).unwrap();
     block_on(db.close()).unwrap();
+}
+
+/// `AsyncDb::quarantined` (ROADMAP 10.1.77; ADR-0064, amended 2026-11-27, item 13): an `AsyncDb` opened past a corrupt
+/// tail names the quarantine file its open made, as `Db::quarantined` does. Two copies of one damaged file are opened,
+/// one by each API: each names the one quarantine file beside it, holding the damaged bytes, and the two names differ
+/// only in their nonce and counter (`app.persia.quarantine.<offset>.<nonce>.<n>`, SPEC §4.4). A clean open, the reopen
+/// after the truncation and a read-only open of a damaged copy name none.
+#[test]
+fn an_async_open_past_a_corrupt_tail_names_its_quarantine_file_as_db_does() {
+    /// The quarantine files beside `path`, resolved: the open names its copy under the resolved directory (on macOS
+    /// the temporary directory is under `/var`, a link to `/private/var`).
+    fn quarantine_files(path: &std::path::Path) -> Vec<std::path::PathBuf> {
+        let mut found: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|entry| std::fs::canonicalize(entry.unwrap().path()).unwrap())
+            .filter(|p| {
+                let name = p.file_name().unwrap().to_str().unwrap();
+                name.starts_with("app.persia.quarantine.")
+            })
+            .collect();
+        found.sort();
+        found
+    }
+    /// The file name without its nonce and counter: `app.persia.quarantine.<offset>`.
+    fn stem(path: &std::path::Path) -> String {
+        let name = path.file_name().unwrap().to_str().unwrap();
+        name.rsplitn(3, '.').last().unwrap().to_owned()
+    }
+
+    let damage = [0xab_u8; 64];
+    let dirs: Vec<_> = (0..3).map(|_| tempfile::tempdir().unwrap()).collect();
+    let paths: Vec<_> = dirs.iter().map(|d| d.path().join("app.persia")).collect();
+    seeded(&paths[0]);
+    let db = block_on(AsyncDb::open(&paths[0])).unwrap();
+    assert_eq!(db.quarantined(), None);
+    block_on(db.close()).unwrap();
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&paths[0])
+        .unwrap()
+        .write_all(&damage)
+        .unwrap();
+    std::fs::copy(&paths[0], &paths[1]).unwrap();
+    std::fs::copy(&paths[0], &paths[2]).unwrap();
+
+    let sync_db = Db::open(&paths[0]).unwrap();
+    let async_db = block_on(AsyncDb::open(&paths[1])).unwrap();
+    let by_db = std::fs::canonicalize(sync_db.quarantined().unwrap()).unwrap();
+    let by_async = std::fs::canonicalize(async_db.quarantined().unwrap()).unwrap();
+    assert_eq!(quarantine_files(&paths[0]), std::slice::from_ref(&by_db));
+    assert_eq!(quarantine_files(&paths[1]), std::slice::from_ref(&by_async));
+    assert_eq!(std::fs::read(&by_db).unwrap(), damage);
+    assert_eq!(std::fs::read(&by_async).unwrap(), damage);
+    assert!(
+        stem(&by_async).starts_with("app.persia.quarantine.") && stem(&by_async) == stem(&by_db),
+        "{} vs {}",
+        by_async.display(),
+        by_db.display()
+    );
+    // The handle still answers: the tail was cut, the documents are there.
+    assert!(
+        block_on(async_db.collection("notes").unwrap().get("seed"))
+            .unwrap()
+            .is_some()
+    );
+    sync_db.close().unwrap();
+    block_on(async_db.close()).unwrap();
+
+    // The tail is gone: the next open copies nothing.
+    let reopened = block_on(AsyncDb::open(&paths[1])).unwrap();
+    assert_eq!(reopened.quarantined(), None);
+    block_on(reopened.close()).unwrap();
+    assert_eq!(quarantine_files(&paths[1]), [by_async]);
+
+    // A read-only open never quarantines.
+    let options = OpenOptions::new().read_only(true);
+    let reader = block_on(AsyncDb::open_with(options, &paths[2])).unwrap();
+    assert_eq!(reader.quarantined(), None);
+    block_on(reader.close()).unwrap();
+    assert_eq!(
+        quarantine_files(&paths[2]),
+        Vec::<std::path::PathBuf>::new()
+    );
 }
 
 /// Handles cross threads, and a future can be stored and moved without pinning.

@@ -210,16 +210,20 @@ returns the best results so far and sets `truncated`. A query can turn the whole
 | L5 | `fallback` | A collection-defined last resort: the top documents the filters keep, by static rank, then recency, flagged in the response; or nothing (`fallback: "none"`). |
 | L6 | `filters` | Only with `relax.filters: "last_resort"`: L0's words without the request's `soft_filter` (the hard `filter` stays), excluded words still excluded, when every level before found fewer than `min_results` hits. A query with no `soft_filter`, or one that searches no word (an empty `q`, stopwords only, exclusions alone, a filter-only `bool`, or `match_all` with no term) does not build it. Never built just to fill a page. `"filters_dropped": true` only when this step found the hits. |
 
-The response says what happened. This JSON is the shape in SPEC §7.6. It is illustrative: its `applied` list
-predates L3 and the typo tiers, so the default plan does not reach it (ROADMAP 10.1.81 corrects the SPEC example):
+The response says what happened. This JSON is SPEC §7.6's example: `zapatilas rojs` under the default levels and
+`min_results` 1, over a `standard` text field whose only document holds `zapatillas rojas`, with no synonyms. L2's
+one rung and L3's `prefix` step find nothing; `zapatilas` may take two edits, so L4 first tries one edit per word
+(`fuzzy:1`), and that step finds the hit:
 
 ```jsonc
 "relaxation": {
   "level": "fuzzy",
-  "applied": ["drop_terms:75%", "fuzzy"],
+  "applied": ["drop_terms:75%", "prefix", "fuzzy:1"],
   "original": "zapatilas rojs",
   "effective": "zapatillas rojas",
-  "corrected": { "zapatilas": "zapatillas", "rojs": "rojas" }
+  "corrected": { "zapatilas": "zapatillas", "rojs": "rojas" },
+  "truncated": false,
+  "filters_dropped": false
 }
 ```
 

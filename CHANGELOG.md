@@ -29,6 +29,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   truncating it, or `None` (SPEC §4.4, ADR-0014). Such a copy is now an ordinary outcome of some crashes (ROADMAP
   15.2.27), and `persia-storage` also logs a warning with the container's path, the offset and the bytes copied.
   Nothing removes the files yet (ROADMAP 15.2.29).
+- `AsyncDb::quarantined` (`persia`, feature `async`; ROADMAP 10.1.77): `Db::quarantined` on the async handle, a
+  synchronous method since the open records the file and the call reads none (ADR-0064, amended 2026-11-27, item 13).
+  `AsyncDb` and `AsyncCollection` now lack only `get_blob` among the calls of `Db` and `Collection`.
 - Four examples of the `persia` crate, `crates/persia/examples/` (ROADMAP 10.3.2), each a whole program over a
   temporary directory that asserts what it shows and exits non-zero otherwise, run by CI's test job and `just test`:
   `quickstart` (the README program over a temporary directory, its outcome asserted), `products_search` (a catalog

@@ -72,6 +72,48 @@ impl AsyncDb {
         self.shared.is_read_only()
     }
 
+    /// The file this open copied a corrupt tail of the database file to before truncating it, or `None` if it did not
+    /// ([`Db::quarantined`](crate::Db::quarantined); SPEC §4.4, ADR-0014): the open records it, so this reads no file.
+    /// A read-only open never quarantines.
+    ///
+    /// ```
+    /// # use std::future::Future;
+    /// # fn block_on<F: Future>(future: F) -> F::Output {
+    /// #     struct Unpark(std::thread::Thread);
+    /// #     impl std::task::Wake for Unpark {
+    /// #         fn wake(self: std::sync::Arc<Self>) { self.0.unpark(); }
+    /// #     }
+    /// #     let waker = std::sync::Arc::new(Unpark(std::thread::current())).into();
+    /// #     let mut cx = std::task::Context::from_waker(&waker);
+    /// #     let mut future = std::pin::pin!(future);
+    /// #     loop {
+    /// #         match future.as_mut().poll(&mut cx) {
+    /// #             std::task::Poll::Ready(output) => return output,
+    /// #             std::task::Poll::Pending => std::thread::park(),
+    /// #         }
+    /// #     }
+    /// # }
+    /// # if cfg!(miri) { return Ok(()); } // real files: Miri's isolation has no filesystem
+    /// use std::io::Write as _;
+    /// # let dir = tempfile::tempdir()?;
+    /// let path = dir.path().join("app.persia");
+    /// let db = block_on(persia::AsyncDb::open(&path))?;
+    /// assert_eq!(db.quarantined(), None);
+    /// block_on(db.close())?;
+    ///
+    /// // Damaged bytes after the last commit: copied aside, then truncated.
+    /// std::fs::OpenOptions::new().append(true).open(&path)?.write_all(&[0xab; 64])?;
+    /// let db = block_on(persia::AsyncDb::open(&path))?;
+    /// let copy = db.quarantined().unwrap();
+    /// assert_eq!(std::fs::read(copy)?, [0xab; 64]);
+    /// # block_on(db.close())?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn quarantined(&self) -> Option<&Path> {
+        self.shared.quarantined()
+    }
+
     /// How the database's block cache is used ([`Db::block_cache_stats`](crate::Db::block_cache_stats)): counters read
     /// on the caller's thread.
     ///

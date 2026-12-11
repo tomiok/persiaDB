@@ -95,11 +95,13 @@ off or the budget runs out. Facets, sort, and cursors on the engine are [Faceted
 
 Go methods take `context.Context` and return `error` values with `errors.Is` sentinels. TypeScript
 methods return promises and throw `PersiaError` with a `code`; `get` of a missing id returns `null`.
-The engine reads a search deadline and a cancellation token (SPEC §7.3). The `persia` facade takes the deadline as
-`SearchRequest::timeout` (`"timeout_ms"` in the request JSON), and an async search (`AsyncCollection::search`)
-dropped before it ends is cancelled. These planned bindings do not wire `context.Context` or `AbortSignal` to
-them yet. The cascade budget is `relax.budget_ms` on the query,
-separate from the search deadline. [Faceted search](/guide/faceted-search/) is that split.
+The engine reads a search deadline and a cancellation token (SPEC §7.3). The `persia` facade takes
+the deadline as `SearchRequest::timeout` (`"timeout_ms"` in the request JSON), and an async search
+(`AsyncCollection::search`) dropped before it ends is cancelled. The Go design proposes passing the time
+left of a `context.Context` deadline as that timeout, and TypeScript a `timeoutMs` (an `AbortSignal`
+does not carry its deadline). A cancel that is not a deadline does not stop a native call that has
+started. The cascade budget is `relax.budget_ms` on the query, separate from the search deadline. [Faceted
+search](/guide/faceted-search/) is that split.
 
 Pagination is a page per call (`limit` / `offset`, or a `search_after` cursor, SPEC §7.4). There is no
 iterator that borrows the index across the language boundary.
@@ -110,8 +112,9 @@ TypeScript objects are encoded by the language package. The core stores CBOR (SP
 A fault on a mapped page kills the process (ADR-0010). A read-only open maps the container and its blob
 pack by default when they are on a local disk, except on Windows; a read-write open maps neither (SPEC §4.7,
 ADR-0017 as amended). A caller who cannot accept that opens read-only with mapped reads off
-(`OpenOptions::mapped_reads(false)` in Rust). A Rust panic is caught at the boundary and becomes an error;
-the handle is then poisoned.
+(`OpenOptions::mapped_reads(false)` in Rust). The planned bindings open with mapped reads off unless the
+caller asks for them ([design](https://github.com/tomiok/persiaDB/blob/main/docs/sdk/README.md)).
+A Rust panic is caught at the boundary and becomes an error; the handle is then poisoned.
 
 ## What has to exist first
 

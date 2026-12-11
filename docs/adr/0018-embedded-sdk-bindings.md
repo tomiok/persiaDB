@@ -1,6 +1,8 @@
 # ADR-0018: Embedded Go and TypeScript bindings share one C ABI
 
-- Status: proposed; amended 2026-11-13 (optional `persia_purego` tag: cgo and the static library stay the default; the C ABI stays purego-friendly; wazero stays rejected); amended 2026-11-16 (the in-process core is v1.0, ROADMAP 14.6; it depends on M10, not on M11)
+- Status: proposed; amended 2026-11-13 (optional `persia_purego` tag: cgo and the static library stay the default; the C ABI stays purego-friendly; wazero stays rejected); amended 2026-11-16 (the in-process core is v1.0, ROADMAP 14.6; it depends on M10, not on M11); noted 2026-12-11 (ROADMAP 14.6.12: the facade exists, read-only opens map by default
+  on a local disk except on Windows, blobs are unblocked, `SearchRequest::timeout` is the deadline a binding passes
+  through; the Decision is unchanged)
 - Date: 2026-10-17
 - Related: SPEC §1.1, §3, §8.1, §8.4, §13, §15; ADR-0001, ADR-0003, ADR-0010, ADR-0017; ROADMAP M10, M14, 14.6, 16.2.6
 
@@ -9,7 +11,9 @@
 Persia is an embedded database: `Db::open` on a file, no daemon (SPEC §1.1, §14). The public Rust crate that
 will expose `Db` and `Collection` is still a stub — [`crates/persia/src/lib.rs`](../../crates/persia/src/lib.rs)
 exports no types — and the first release that is supposed to is `v0.1` (ROADMAP M10), blocked on the write
-path, query, relaxation, and blobs.
+path, query, relaxation, and blobs. (Noted 2026-12-11, ROADMAP 14.6.12: this paragraph is the state of
+2026-10-17; the facade now exposes `Db` and `Collection`, and the write path, query, relaxation and blobs
+exist. See the note at the end.)
 
 SPEC §13 and ROADMAP M14 already name two **network** clients, `sdk/rust` (`persia-client`) and `sdk/go`
 (`persia-go`), which speak gRPC to `persia-server`. Those do not help a Go or TypeScript program that wants
@@ -118,12 +122,15 @@ workspace so napi's build script does not enter a workspace that forbids `build.
   embedded engine do not run that matrix.
 - Host processes inherit ADR-0010: a fault on a mapped page kills the process, Go runtime and libuv included.
   Callers who cannot accept that use the core's ordinary reads, once `Db::open` exposes the choice the
-  container already has (`enable_mapped_reads` is opt-in; pread is the default, ADR-0017).
+  container already has (`enable_mapped_reads` is opt-in; pread is the default, ADR-0017; noted 2026-12-11,
+  ROADMAP 14.6.12: no longer so. `OpenOptions::mapped_reads` is the choice; a read-only open maps on a local
+  disk by default, except on Windows, and `mapped_reads(false)` reads with `pread`; SPEC §4.7, ADR-0017 amended).
 - The C ABI will need `unsafe` and, later, cbindgen on the allowed list. Both are justified here so the
   implementation PR only has to add them, not re-argue them.
 - TypeScript in the browser is explicitly out of the first release. Edge and browser hosts need the
   portable storage backend M28 builds.
-- SPEC §1.1 and §13 now distinguish the two SDK products. The embedded API they wrap still does not exist.
+- SPEC §1.1 and §13 now distinguish the two SDK products. The embedded API they wrap
+  still does not exist (noted 2026-12-11, ROADMAP 14.6.12: it exists now, in the `persia` crate).
 
 ## Alternatives considered
 
@@ -153,3 +160,30 @@ workspace so napi's build script does not enter a workspace that forbids `build.
   The network clients remain the right answer for a remote cluster (M13, M14).
 - **Putting the embedded Go module at `sdk/go`.** Rejected. SPEC §13.2 and ROADMAP 14.3 already assign that
   path to the gRPC client. Reusing it would make the two products impossible to tell apart in import paths.
+
+## Note (2026-12-11, ROADMAP 14.6.12): the facade, mapped reads, blobs and deadlines today
+
+This note records facts that changed under the ADR. Nothing in the Decision changes.
+
+1. **The facade exists.** Context's "still a stub" is the state of 2026-10-17. The `persia` crate now has `Db`,
+   `OpenOptions`, `Collection`, `SearchRequest`, the blob calls, and `Error` / `ErrorCode`, whose numbers are the C
+   ABI's codes (ROADMAP 10.1.5). Its surface is `crates/persia/public-api.txt`. Nothing is published
+   (`publish = false`). `persia-ffi` and `sdk/` are still not created.
+2. **Mapped reads are on by default for a read-only open on a local disk, except on Windows** (SPEC §4.7; ADR-0017,
+   amended 2026-11-23 and 2026-11-26). `OpenOptions::mapped_reads(false)` always reads with `pread`. A read-write
+   `Db` maps neither its container nor its blob pack. The Consequences bullet that calls mapping opt-in, with
+   `pread` the default, no longer holds as written. Its point stands: a fault on a mapped page still ends the host
+   process (ADR-0010), and a caller who cannot accept that passes `mapped_reads(false)`. The bindings do not take
+   the core's default: the SDK docs (`docs/sdk/`) open read-only with `mapped_reads(false)` unless the caller asks
+   for mapping, which is tested in each host on each OS first.
+3. **Blobs are unblocked.** M9 is done, and SPEC §18 item 8 (upload staging and the expected id) is resolved by
+   ADR-0034: chunks are staged under an upload id and bound by a blob manifest, so the id (the SHA-256 of the bytes,
+   ADR-0002) need not be known before the last byte. The facade has `Db::put_blob`, `get_blob`, `get_blob_range`
+   and `Collection::put_with_blob`.
+4. **A search takes a deadline.** `SearchRequest::timeout` (`"timeout_ms"` in the request JSON, SPEC §7.1.4, §7.3;
+   ROADMAP 10.1.44) runs from when the search starts to run. Past it the search stops at its next check and fails
+   with `ErrorCode::Cancelled` (`PERSIA_CANCELLED`, 15), with no hits. A binding can pass a host deadline (a Go
+   `context` deadline, a JavaScript timeout) through as this timeout; the SDK docs propose it (`timeoutMs` in
+   TypeScript), and whether the Go error for it also matches `context.DeadlineExceeded` is open. The synchronous
+   API still takes no cancel flag, so a cancel that arrives while a C call runs does not stop it. The async API
+   of ADR-0064 (feature `async`) is not exposed by the bindings (ADR-0064, amended 2026-11-27).

@@ -681,7 +681,8 @@ struct RelaxedStep {
 pub struct Relaxation {
     /// The level of the last step built (`"level"`).
     pub level: RelaxLevel,
-    /// What each step after L0 applied, in order (`"applied"`): `"drop_terms:75%"`, `"fuzzy"`.
+    /// What each step after L0 applied, in order (`"applied"`): for SPEC §7.6's example, `zapatilas rojs` under the
+    /// default levels over a document holding `zapatillas rojas`, `["drop_terms:75%", "prefix", "fuzzy:1"]`.
     pub applied: Vec<String>,
     /// The user text, as read (`"original"`).
     pub original: Option<String>,
