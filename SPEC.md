@@ -2338,8 +2338,9 @@ and L0's root `must_not` and `filter` clauses, so excluded clauses stay excluded
 one step, `drop_terms:75%`, of count 1). The terms are ordered by *importance* (ROADMAP 8.2.2.1), compared
 lexicographically with no weight to tune: a term no document holds is less important than any other (ROADMAP
 8.2.2.5, ADR-0042: no hit of a step holds it, so `effective` must not name it), then a stopword (§7.1.1) is less
-important than any other term, then a lower IDF, then a later position in the query (a user's last word tends to
-qualify the first ones). A term holds no document when the `df`s its IDF reads say so: a `term` or every field of a
+important than any other term, then a lower IDF, then a later position in the query (of two terms as rare, the
+earlier is kept: `red running shoes` keeps `red` over `shoes`). A term holds no document when the `df`s its IDF
+reads say so: a `term` or every field of a
 `combined` of `df` 0, a `phrase` with a term of `df` 0, a `bool` with such a `must` clause or with fewer other
 `should` clauses than it requires (its `minimum_should_match`, and at least one with no `must` or `filter` clause),
 and a `boost` or `constant_score` around such a query. A term's IDF is about
