@@ -3190,8 +3190,11 @@ mod nested {
 }
 
 /// SPEC §6.3.2, §7.6 L3 (ROADMAP 8.2.3): a field whose analyzer stacks tokens (`edge_ngram`) already holds each word's
-/// prefixes, so L3 leaves its terms exact. No schema names such an analyzer yet (built-in ones only, none stacking),
-/// so the collection's memtable is given one.
+/// prefixes, so L3 leaves its terms exact. `tests/relax_stacking.rs` (ROADMAP 8.1.23) checks L3 and L4 through a schema
+/// that names a registered stacking analyzer (ROADMAP 6.6.8), where the schema and the memtable agree. This test pins
+/// which of the two the search asks: the analyzer the memtable indexes the field with
+/// (`MemtableView::stacks_tokens`), not the name in the schema. The schema here names `standard`, and giving the
+/// memtable a stacking analyzer alone takes the step away.
 #[test]
 fn l3_does_not_expand_a_field_whose_analyzer_stacks_tokens() {
     use std::num::NonZeroUsize;
