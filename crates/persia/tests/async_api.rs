@@ -396,11 +396,12 @@ fn handles_say_what_they_are() {
 /// after the truncation and a read-only open of a damaged copy name none.
 #[test]
 fn an_async_open_past_a_corrupt_tail_names_its_quarantine_file_as_db_does() {
-    /// The quarantine files beside `path`.
+    /// The quarantine files beside `path`, resolved: the open names its copy under the resolved directory (on macOS
+    /// the temporary directory is under `/var`, a link to `/private/var`).
     fn quarantine_files(path: &std::path::Path) -> Vec<std::path::PathBuf> {
         let mut found: Vec<_> = std::fs::read_dir(path.parent().unwrap())
             .unwrap()
-            .map(|entry| entry.unwrap().path())
+            .map(|entry| std::fs::canonicalize(entry.unwrap().path()).unwrap())
             .filter(|p| {
                 let name = p.file_name().unwrap().to_str().unwrap();
                 name.starts_with("app.persia.quarantine.")
@@ -433,8 +434,8 @@ fn an_async_open_past_a_corrupt_tail_names_its_quarantine_file_as_db_does() {
 
     let sync_db = Db::open(&paths[0]).unwrap();
     let async_db = block_on(AsyncDb::open(&paths[1])).unwrap();
-    let by_db = sync_db.quarantined().unwrap().to_owned();
-    let by_async = async_db.quarantined().unwrap().to_owned();
+    let by_db = std::fs::canonicalize(sync_db.quarantined().unwrap()).unwrap();
+    let by_async = std::fs::canonicalize(async_db.quarantined().unwrap()).unwrap();
     assert_eq!(quarantine_files(&paths[0]), std::slice::from_ref(&by_db));
     assert_eq!(quarantine_files(&paths[1]), std::slice::from_ref(&by_async));
     assert_eq!(std::fs::read(&by_db).unwrap(), damage);
