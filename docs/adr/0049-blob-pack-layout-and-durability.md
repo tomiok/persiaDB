@@ -151,8 +151,8 @@ named by the slot, a WAL range, frames after `log_end` that may hold acknowledge
   the blob bytes. Very many small blobs make open slower; an index checkpoint frame could fix that later, behind an
   `incompat_flags` bit.
 - Staged chunks of a crashed process, and duplicates' chunks, stay in the pack below `log_end` until the pack
-  rewrite reclaims them (SPEC §9.2; amended below); a local upload does not survive a reopen of the pack (local uploads are not
-  resumable; resume is remote, §9.4).
+  rewrite reclaims them (SPEC §9.2; amended below); a local upload does not survive a reopen of the pack
+  (local uploads are not resumable; resume is remote, §9.4).
   Amended 2026-12-11 (ROADMAP 10.1.83): staged chunks a crashed process or a duplicate left lie past `log_end`, not
   below it, so the next read-write open truncates them (item 9), unless a bind committed after them, or rolled
   forward at that open, covers them, which leaves them to the pack rewrite (SPEC §9.2, §9.3).
