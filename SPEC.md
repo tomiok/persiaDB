@@ -2984,7 +2984,10 @@ Order does not matter for lookups: a commit leaves at most one live copy of each
 returns that copy wherever it is, passing deleted ones. The newest segment holding an id may hold it deleted: a
 merge that caught up with an upsert (below) keeps the old copy, deleted, in the merged segment, which goes after
 the segment of the new copy (ROADMAP 6.5.13).
-Merges run in background threads, are crash-safe (new segment + new manifest commit), and never block reads or writes.
+Merges are crash-safe (new segment + new manifest commit) and never block reads. With `merge_threads` 1 or more (§14)
+they run on background threads: the writer only plans them and commits their results (Scheduling, below), so
+writes do not wait for the merge itself.
+With `merge_threads` 0 a merge runs on the writer's thread, and writes wait for it.
 **Scheduling** (ADR-0032, ROADMAP 6.5.3). The writer plans, a pool of `merge_threads` worker threads (§14, default 1)
 merges, and the writer commits. Each plan becomes a job holding its inputs as the writer's open segments and their
 deletions at the plan's sidecar versions; a worker merges them (§5.5), writes the merged segment, opens it and runs
