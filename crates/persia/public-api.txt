@@ -802,6 +802,7 @@ pub fn persia::AsyncDb::open(location: impl core::convert::AsRef<std::path::Path
 pub fn persia::AsyncDb::open_with(options: persia::OpenOptions, location: impl core::convert::AsRef<std::path::Path>) -> persia::JobFuture<Self>
 pub fn persia::AsyncDb::path(&self) -> &std::path::Path
 pub fn persia::AsyncDb::put_blob<R>(&self, reader: R, options: persia::PutBlobOptions) -> persia::JobFuture<persia::BlobRef> where R: alloc::io::read::Read + core::marker::Send + 'static
+pub fn persia::AsyncDb::quarantined(&self) -> core::option::Option<&std::path::Path>
 pub fn persia::AsyncDb::refresh(&self) -> persia::JobFuture<()>
 pub fn persia::Blob::from_path(path: impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn persia::Blob::from_reader(reader: impl alloc::io::read::Read + 'r) -> Self

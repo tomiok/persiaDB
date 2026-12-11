@@ -275,9 +275,9 @@ trailer, and which records a segment holds is not the container's to read. Zeros
 `frame_seq`, of any kind, ADR-0013) are truncated like a torn tail. Anything else is first copied to
 `<name>.quarantine.<o as 16 hex digits>.<nonce>.<n>` next to the container (file and directory synced), then
 truncated. Without a path there is nowhere to copy to, and the open fails. A quarantine is logged as a warning with
-the container's path, `o` and the bytes copied, and the embedded API reports the file (`Db::quarantined`). The
-search reads at most four times the tail's length; past that budget (many bogus frame candidates) nothing is known
-and the open fails as in the first case.
+the container's path, `o` and the bytes copied, and the embedded API reports the file (`Db::quarantined`,
+`AsyncDb::quarantined`). The search reads at most four times the tail's length; past that budget (many bogus frame
+candidates) nothing is known and the open fails as in the first case.
 
 ### 4.5 Commit protocol (local)
 1. Append Segment / WalChunk frames. `fdatasync`.

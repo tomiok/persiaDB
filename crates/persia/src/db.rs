@@ -245,7 +245,7 @@ impl Db {
     /// ```
     #[must_use]
     pub fn quarantined(&self) -> Option<&Path> {
-        self.inner.quarantined.as_deref()
+        self.inner.quarantined()
     }
 
     /// Brings a read-only database up to what its writer has made durable since the open or the last refresh: its
@@ -562,6 +562,11 @@ impl Inner {
     /// [`Db::is_read_only`].
     pub(crate) fn is_read_only(&self) -> bool {
         matches!(self.mode, Mode::ReadOnly(_))
+    }
+
+    /// [`Db::quarantined`]: set by the open, so it reads no file.
+    pub(crate) fn quarantined(&self) -> Option<&Path> {
+        self.quarantined.as_deref()
     }
 
     /// [`Db::block_cache_stats`].
