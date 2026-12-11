@@ -57,9 +57,9 @@ try {
   // The typo is the query. Relaxation is on by default (SPEC §7.6).
   const results = await products.search("runing");
   for (const hit of results.hits) {
-    console.log(hit.id, hit.score);
+    console.log(hit.document.id, hit.score);
   }
-  if (results.relaxation) {
+  if (results.relaxation.level !== "exact") {
     console.log(results.relaxation.level, results.relaxation.corrected);
   }
 } finally {
@@ -151,8 +151,9 @@ integer of microseconds since the Unix epoch or an RFC 3339 string, and reads ba
 `putBatch` sends one JSON array and one native call, the core's `Collection::put_batch`. A batch that
 resolves is seen whole, and none of it before, except a prefix that a flush inside it publishes once it
 is durable. A rejected document ends the batch: the ones before it stay, it and the ones after do not.
-A blob reference the store does not hold rejects the whole batch before anything is logged (SPEC §8.4,
-§8.2.1).
+A blob reference the store does not hold (`"not_found"`), or holds with another size or chunk size
+(`"invalid"`), rejects the whole batch before anything is logged (SPEC §9.6, `Collection::put_batch`).
+The visibility rules above are SPEC §8.2.1 and §8.4.
 
 `get` returns `null` when the id is absent. That is the normal outcome, and throwing would make every
 lookup a `try`. Corruption, I/O, `"poisoned"` and `"panic"` still throw. Go uses a sentinel instead
@@ -176,41 +177,66 @@ export interface SearchRequest {
   facets?: string[];
   relax?: RelaxOptions | false;  // false turns the cascade off
   explain?: boolean;
-  timeoutMs?: number;            // "timeout_ms" (SPEC §7.1.4); past it: "cancelled", no hits
+  timeoutMs?: number;            // proposed: "timeout_ms" (SPEC §7.1.4); past it: "cancelled", no hits
   signal?: AbortSignal;
 }
 
+// The response JSON of SPEC §7.5.2, the text the C ABI returns (c-abi.md). A key in two words is
+// camelCase here, as the request's are; the comment names its JSON spelling.
 export interface SearchResponse {
   hits: Hit[];
-  facets: Record<string, FacetBucket[]>;
-  relaxation: Relaxation | null;
-  manifestSeq: bigint;
+  facets: Facet[];               // in request order (SPEC §7.5)
+  relaxation: Relaxation;        // present on every response (SPEC §7.6)
+  queryTruncated: boolean;       // "query_truncated" (SPEC §7.1.1)
 }
 
 export interface Hit {
-  id: string;
+  document: Document;            // SPEC §6.4.1's output form: id, then blob when it has one, then the projected fields
   score: number;
-  fields: Record<string, unknown>;
-  blob: BlobRef | null;
-  cursor: Cursor;
+  sort: SortValue[];             // one per sort key (SPEC §7.4)
+  cursor: Cursor;                // the cursor token of the page after this hit
+  explanation?: unknown;         // only with explain: true (SPEC §7.7); its type is not designed here
+  level?: RelaxLevel;            // level, step and rankScore: a relaxed search's hits only (SPEC §7.6)
+  step?: number;
+  rankScore?: number;            // "rank_score"
 }
 
+export type Cursor = string;     // a cursor token: opaque base64url text (SPEC §7.4)
+
+// A keyword's bytes: a string when they are UTF-8, else this object (SPEC §7.5.2).
+export type KeywordValue = string | { base64url: string };
+
+// Typed by its key: the score and an f64 as numbers, an i64 as an integer, a datetime as RFC 3339
+// text, a bool, a keyword, and null for a document without a value.
+export type SortValue = number | string | boolean | KeywordValue | null;
+
+export interface Facet {
+  field: string;
+  values: { value: KeywordValue; count: number }[];
+}
+
+export type RelaxLevel =
+  "exact" | "synonyms" | "drop_terms" | "prefix" | "fuzzy" | "fallback" | "filters";
+
 export interface Relaxation {
-  level: "exact" | "synonyms" | "drop_terms" | "prefix" | "fuzzy" | "fallback";
+  level: RelaxLevel;
   applied: string[];
-  original: string;
-  effective: string;
+  original?: string;             // original and effective: when the query was compiled from q
+  effective?: string;
   corrected: Record<string, string>;
   truncated: boolean;
+  fallback?: "static_rank" | "recency";  // when L5 found the hits
+  filtersDropped: boolean;       // "filters_dropped"
 }
 ```
 
 `search("runing")` is `search({ q: "runing" })`. Ranking is BM25F plus the collection's static rank
 (SPEC §7.2), computed in the core. The addon does not rescore.
 
-`relaxation` is `null` when the query matched at L0 (`exact`) and the cascade did not change the query.
-When it is present, `level` is the level that supplied the hits, `corrected` maps the tokens the fuzzy
-level rewrote, and `original` / `effective` are the query text before and after (SPEC §7.6). Results
+`relaxation` is on every response. A search that stopped at L0, and a plain one (`relax: false`), state
+`level: "exact"` and `applied: []`. `level` is the level that supplied the hits, `corrected` maps the
+tokens the fuzzy level rewrote, and `original` / `effective` are the query text before and after (SPEC
+§7.6). `fallback` says how L5 ranked its hits, and `filtersDropped` that L6 found them. Results
 from a stricter level rank above results from a looser one. `truncated` means the time budget
 (`relax.budget_ms`, default 50 ms) stopped the cascade and the response is the best so far.
 
@@ -238,12 +264,13 @@ for (;;) {
 }
 ```
 
-`cursor` is the SPEC §7.4 triple `(score, segment_gen, docid)`. Each iteration is a new call and can
-observe a commit that happened since the previous page. A cursor a merge has invalidated rejects with
-the core's error. `offset` is for a shallow page, not for walking the collection.
+`cursor` is the SPEC §7.4 cursor token: the hit's sort values, its location, and the snapshot,
+collection and memtable view that produced it. Each iteration is a new call. A cursor used on another
+snapshot or memtable view than the one that produced it, including one a merge has invalidated, rejects
+with the core's error. `offset` is for a shallow page, not for walking the collection.
 
-`manifestSeq` is a `bigint` because a manifest sequence is a `u64` and `number` cannot hold every one.
-Hit scores stay `number` (f64).
+Hit scores are `number` (f64). An `i64` sort value or field beyond 2^53 does not fit a `number`; how
+the package reads one is not designed here.
 
 ### Blobs
 

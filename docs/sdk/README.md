@@ -147,8 +147,9 @@ Collected here. The language docs repeat one only when the answer changes that l
    (SPEC §2, §8.2). The bindings follow Rust: `Collection.Commit` publishes the database manifest.
 3. **Is `put_batch` atomic?** Resolved: no. A batch that returns `Ok` is seen whole from then on, and none
    of it before, except a prefix that a flush commit inside it publishes once it is durable; one that fails
-   keeps the documents before the rejected one; a blob reference the store does not hold rejects the whole
-   batch before anything is logged (SPEC §8.2.1, §8.4). The SDK methods state the same.
+   keeps the documents before the rejected one (SPEC §8.2.1, §8.4). A blob reference the store does not hold
+   (`NotFound`), or holds with another size or chunk size (`InvalidArgument`), rejects the whole batch before
+   anything is logged (SPEC §9.6, the `Collection::put_batch` rustdoc). The SDK methods state the same.
 4. **JSON spelling of `datetime`.** Resolved by SPEC §6.4.1: JSON reads an integer of microseconds or an
    RFC 3339 string with an offset, and writes RFC 3339 in UTC. The SDK keeps no private spelling.
 5. **Missing `get`.** Rust's `Collection::get` returns `Result<Option<Document>>`: a missing id is
