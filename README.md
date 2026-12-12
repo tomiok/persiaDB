@@ -30,7 +30,7 @@
 </p>
 
 <!-- BEGIN GENERATED progress:summary by `cargo xtask progress`. Do not edit by hand. -->
-**Pre-alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **554 of 730** MVP leaves done (76%), 1 in progress (last snapshot 2026-12-12). Post-MVP work is 0 of 294 and sits outside that percentage.
+**Pre-alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **554 of 733** MVP leaves done (76%), 2 in progress (last snapshot 2026-12-12). Post-MVP work is 0 of 295 and sits outside that percentage.
 <!-- END GENERATED progress:summary -->
 
 On `main` today, the [`persia`](./crates/persia/src/lib.rs) crate opens a single-file database, stores documents and blobs, and runs a ranked search (BM25F, filters, sorts, facets, cursors) that relaxes by default when a query finds too few hits. Writes go through a checksummed WAL with crash recovery, and commits, merges, and compaction run on the database's own thread. Nothing is published yet, and format 1.0 is unstable until the v1.0 release ([SPEC §15](./SPEC.md#15-versioning-and-compatibility)); the internals are in [`SPEC.md`](./SPEC.md).
@@ -233,7 +233,7 @@ flowchart TD
 | `persia-cli` | The `persia` binary. | Implemented: stats, verify, compact, gc, import, search, dump, inspect, file sweeps, and bench. See [CLI](#cli). |
 | `persia-proto`, `persia-server` | gRPC and HTTP. The server depends on `persia` and `persia-proto`. | Placeholders for M11. The server binary exits with "not implemented". |
 
-`persia-server` is drawn in [`docs/architecture.md`](./docs/architecture.md) above `persia`. Today it is a placeholder binary that prints "not implemented (M11)" and exits with status 1, so it stays out of the figure.
+`persia-server` is drawn in [`docs/architecture.md`](./docs/architecture.md) above `persia`. Today it is a placeholder binary that prints "not implemented (M11)" and exits with status 1 (it answers only `--version`), so it stays out of the figure.
 
 <details>
 <summary>One layer down: the same search on <code>persia-engine</code> (not a stable API)</summary>
@@ -313,7 +313,7 @@ MVP (M0–M15) is the v1.0 release. The live graph, the burn-up, and the ready-n
 | **M7** Query engine & ranking | ✅ done | 51/51 |
 | **M8** Zero-results avoidance | 🔨 in progress | 56/60 |
 | **M9** Blob store | ✅ done | 44/44 |
-| **M10** Embedded API | 🔨 in progress | 78/88 |
+| **M10** Embedded API | 🔨 in progress | 78/91 |
 | **M11** Server | ⏳ blocked | 0/25 |
 | **M12** Cloud storage backends | ⏳ blocked | 0/29 |
 | **M13** Distribution & Kubernetes | ⏳ blocked | 0/34 |

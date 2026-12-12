@@ -12,6 +12,19 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 ## [Unreleased]
 
 ### Added
+- Prebuilt binaries are built, not yet published (ROADMAP 10.5.3). A `release` workflow
+  (`.github/workflows/release.yml`) builds `persia` (the `persia-cli` crate) and `persia-server` with the pinned
+  toolchain (the script refuses any other) on a GitHub-hosted runner of each target (`x86_64-unknown-linux-gnu`,
+  `aarch64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin`, `x86_64-pc-windows-msvc`) and archives
+  each with `LICENSE` and `NOTICE`: ten archives named `<binary>-vX.Y.Z-<target>.tar.gz` (`.zip` for Windows). A
+  version tag runs it and must be `v` + the workspace's version; a pull request that changes the workflow,
+  `scripts/dist.sh`, `Cargo.toml`, `Cargo.lock` or `rust-toolchain.toml`, or a manual run, is a dry run of the
+  workspace's version. Each binary is unpacked from its archive and run on its runner, and must print the version.
+  Nothing is published: the archives are artifacts of the run (the GitHub Release is ROADMAP 10.5.4). For
+  contributors, `just dist` makes this machine's two archives with the same script, and `cargo test -p xtask` holds
+  the workflow to the script's targets and to a read-only token, and every workflow's actions to commit SHAs.
+- `persia-server --version` (or `-V`) prints `persia-server X.Y.Z` and exits 0 (ROADMAP 10.5.3). The server is still a
+  placeholder until M11: every other invocation prints `persia-server: not implemented (M11)` and exits 1.
 - `docs/stability.md`, what a version number promises (ROADMAP 10.5.8; SPEC §15): the release version, shared by every
   crate, follows Semantic Versioning for the Rust API of `persia` (the surface `crates/persia/public-api.txt` records)
   and the server's HTTP API, and the on-disk format keeps a version of its own (SPEC §15). For each, what a major, a

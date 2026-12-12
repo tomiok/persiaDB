@@ -37,11 +37,50 @@ No crates.io token lives in the repository or in CI: the maintainer publishes, i
 6. **Run the checks.** `just check`, `just publish-dry-run` (every package builds on its own) and `just msrv`, then
    open the release PR. CI runs the same jobs; merge when they pass. The website's status text reads the version: on
    the first release it stops calling the crates unpublished (`website/src/status.mjs`), so check its build too.
-7. **Tag.** Tag the merge commit `vX.Y.Z` (annotated) and push the tag. The release workflow of ROADMAP 10.5.3 and
-   the signed GitHub Release of 10.5.4 hang off that tag once they exist.
+   The PR changes `Cargo.toml` and `Cargo.lock`, so the `release` workflow runs on it as a dry run
+   ([Prebuilt binaries](#prebuilt-binaries)): the ten archives of the new version build, and each binary runs on a
+   runner of its target.
+7. **Tag.** Tag the merge commit `vX.Y.Z` (annotated) and push the tag. The tag runs the `release` workflow
+   ([`.github/workflows/release.yml`](../.github/workflows/release.yml), ROADMAP 10.5.3; see
+   [Prebuilt binaries](#prebuilt-binaries)), which fails before it builds anything unless the tag is `v` + the
+   workspace's version. It publishes nothing yet: its archives are artifacts of the run, and the signed GitHub Release
+   of ROADMAP 10.5.4 will publish them once it exists.
 8. **Publish.** From a clean checkout of the tag, with the maintainer's crates.io token:
    `cargo publish --workspace --locked --exclude persia-server --exclude persia-proto`. The server and its protocol
    crate stay off crates.io until they do something (M11; the server binary exits with an error until then), and
    stay in the dry run so their packages keep building. Cargo publishes the crates in dependency order and waits for
    each to be available before the next. A crate that fails stops the run; fix forward with a patch release, since a
    published version cannot be replaced.
+
+## Prebuilt binaries
+
+The `release` workflow builds `persia` (the `persia-cli` crate) and `persia-server` with the pinned toolchain, each on
+a GitHub-hosted runner of its target, never cross-compiled:
+
+| Target | Runner | Archive |
+|---|---|---|
+| `x86_64-unknown-linux-gnu` | `ubuntu-24.04` | `.tar.gz` |
+| `aarch64-unknown-linux-gnu` | `ubuntu-24.04-arm` | `.tar.gz` |
+| `x86_64-apple-darwin` | `macos-26-intel` | `.tar.gz` |
+| `aarch64-apple-darwin` | `macos-26` | `.tar.gz` |
+| `x86_64-pc-windows-msvc` | `windows-2025` | `.zip` |
+
+One archive per binary and target, ten in all, named `<binary>-vX.Y.Z-<target>.tar.gz` (`.zip` for Windows): for
+example `persia-v0.1.0-aarch64-apple-darwin.tar.gz`. Each holds one directory named like the archive, with the binary,
+`LICENSE` and `NOTICE`. Each build job unpacks its archives and runs the binaries: `persia --version` must print
+`persia X.Y.Z` and `persia-server --version` `persia-server X.Y.Z`. A last job checks that the ten archives are there,
+with those three files each and nothing else. The Linux binaries link the system's glibc; the build job prints the
+oldest glibc each needs (2.34 for `x86_64`, built on Ubuntu 24.04).
+
+The workflow runs on a version tag (step 7), and as a **dry run** of the workspace's version, with no tag: on a pull
+request that changes the workflow, `scripts/dist.sh`, `Cargo.toml`, `Cargo.lock` or `rust-toolchain.toml` (so on every
+release PR, step 6), and by hand on any branch (Actions, `release`, "Run workflow"). Tag or dry run, it publishes
+nothing: its token only reads the repository, and the archives stay with the run for 7 days.
+
+`just dist` builds and checks the two archives of your machine's target the same way, with the same script
+(`scripts/dist.sh`), under `target/dist/`.
+
+Known limits of these archives, each a ROADMAP leaf: the Linux binaries need the glibc the build job prints or a
+newer one, and there is no static musl archive (10.5.15); the Windows binaries link the Visual C++ runtime the
+runner's compiler ships, dynamically (10.5.16); the macOS binaries are not signed or notarized (10.5.17); and two
+runs do not produce the same bytes (10.5.18).

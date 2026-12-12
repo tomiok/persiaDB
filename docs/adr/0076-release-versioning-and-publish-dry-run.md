@@ -2,8 +2,8 @@
 
 - Status: proposed
 - Date: 2026-12-12
-- Related: SPEC §15; ROADMAP 10.1.42, 10.1.53, 10.1.55, 10.5.1, 10.5.2, 10.5.8, 10.5.10, 10.5.12, 10.5.14; ADR-0003,
-  ADR-0063, ADR-0075
+- Related: SPEC §15; ROADMAP 10.1.42, 10.1.53, 10.1.55, 10.5.1, 10.5.2, 10.5.3, 10.5.8, 10.5.10, 10.5.12, 10.5.14;
+  ADR-0003, ADR-0063, ADR-0075
 
 ## Context
 
@@ -74,3 +74,35 @@ The crate names `persia`, `persia-format`, `persia-storage`, `persia-analysis`, 
 - `persia-server` and `persia-proto` are placeholders until M11 (the server binary exits with an error). They are in
   the dry run so their packages stay valid, and the release checklist (`docs/releasing.md`, step 8) leaves them out of
   `cargo publish` until M11.
+
+## Amendment (2026-12-12, ROADMAP 10.5.3): prebuilt binaries
+
+The release also builds archives of the two binaries, `persia` (the `persia-cli` crate) and `persia-server`
+(`.github/workflows/release.yml`, `scripts/dist.sh`, `docs/releasing.md` "Prebuilt binaries").
+
+1. **A runner of each target, no cross-compilation.** `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`,
+   `x86_64-apple-darwin`, `aarch64-apple-darwin` and `x86_64-pc-windows-msvc` are each built on a GitHub-hosted runner
+   of that target, named by its version (never `-latest`), with the pinned toolchain and `--locked`: the script runs
+   every binary it packages, unpacked from its archive, and compares its `--version` line with the version.
+2. **Names.** One archive per binary and target, `<binary>-v<version>-<target>.tar.gz` (`.zip` for Windows), holding
+   one directory of that name with the binary, `LICENSE` and `NOTICE`. It is a form `cargo binstall` finds
+   by default for a crate named like its binary (`persia-server`); `persia-cli` will name it in its metadata (ROADMAP
+   10.5.5).
+3. **The tag is the version.** On a tag the workflow fails before it builds anything unless the tag is `v` + the
+   workspace's version (item 2 of the decision: one release version).
+4. **A dry run, and nothing published.** Without a tag the workflow is a dry run of the workspace's version: on a
+   pull request that changes the workflow, the script, `Cargo.toml`, `Cargo.lock` or `rust-toolchain.toml`, and on a
+   manual run. Tag or dry run, its token only reads (`contents: read`, no job asks for more), it uses no secret, and
+   the archives are artifacts of the run. ROADMAP 10.5.4 adds the GitHub Release, and relaxes that rule
+   (`xtask/src/repo_checks/dist.rs`) in the same change.
+5. **No build cache.** A release is built from the checkout and the registry alone.
+6. **Linux archives are glibc builds** on `ubuntu-24.04`; the build job prints the oldest glibc each binary needs
+   (2.34 on `x86_64`). No musl archive.
+7. **`persia-server --version` answers** (`-V` too), std only, while the server is a placeholder: the workflow needs
+   a line to compare, and every other invocation still fails with "not implemented (M11)" (ROADMAP 0.6.4).
+8. **A bash script, not an xtask command.** The packaging is `scripts/dist.sh`, an exception to ADR-0003's "repo
+   tooling lives in xtask": tar and 7z write the archives either way, a release runner then builds nothing but the
+   two binaries, and xtask is not built on Windows in CI. `cargo test -p xtask` runs the script's pure commands and
+   its refusals, and holds its targets and binaries to the workflow's matrix and to the two crates.
+9. **What the archives do not promise yet**, each a ROADMAP leaf: a declared glibc floor or musl archives (10.5.15),
+   the Windows C runtime (10.5.16), macOS signing and notarization (10.5.17), reproducible bytes (10.5.18).

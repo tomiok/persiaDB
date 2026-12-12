@@ -74,6 +74,12 @@ repo-checks:
 publish-dry-run:
     cargo publish --dry-run --workspace --locked
 
+# Release archives of this machine's target (ROADMAP 10.5.3). scripts/dist.sh builds `persia` and `persia-server`,
+# archives each with LICENSE and NOTICE under target/dist/, and runs each from its archive to compare its `--version`
+# line with the workspace's version. .github/workflows/release.yml runs it on a runner of each target; nothing is published
+dist:
+    bash scripts/dist.sh package
+
 # Check every target of the workspace with the MSRV toolchain (`rust-version` in Cargo.toml), and run the tests with it
 # when it is not the pinned toolchain (ROADMAP 10.5.10, ADR-0075: while they are equal, `test` already runs them on it).
 # CI's `msrv` job runs this recipe.
