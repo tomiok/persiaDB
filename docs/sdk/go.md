@@ -254,7 +254,9 @@ rounded through a `float64`.
 its score adds up. The Go type of that explanation on `Hit` is not designed yet.
 
 An empty `Hits` with a nil error is a real answer. It happens when relaxation is off, the fallback is
-`none`, or the budget stops the cascade (`Truncated: true`).
+`none`, or the budget stops the cascade (`Truncated: true`) where L5 cannot run past it: once L5 was
+already built, or on a cursor's page before the cursor's step is searched again. Otherwise a budget
+that would leave the page empty still runs L5 (SPEC §7.6 "Budget").
 
 ### Pagination
 

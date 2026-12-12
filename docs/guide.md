@@ -32,7 +32,7 @@ allowed libraries.
 
 ### What works today
 
-M1 to M7 and M9 are done; M0, M8, M10 and M15 are in progress (see [Roadmap](#roadmap)). What exists, by crate:
+M0 to M7 and M9 are done; M8, M10 and M15 are in progress (see [Roadmap](#roadmap)). What exists, by crate:
 
 - `persia-format` (M1): bounds-checked encodings, varints, integer and block codecs, CRC32C and xxh3, block
   framing, the container header and superblock, frames and the frame scanner, the memory-mapped reader, golden
@@ -744,7 +744,7 @@ have started is **ready** when its dependencies are done and **blocked** while o
 
 | Milestone | Delivers | Depends on | Snapshot |
 |---|---|---|---|
-| **M0** Bootstrap | Workspace, CI, tooling, docs scaffolding | — | In progress, 37/39 |
+| **M0** Bootstrap | Workspace, CI, tooling, docs scaffolding | — | Done, 40/40 |
 | **M1** Format primitives | Encodings, codecs, header, frames | M0 | Done, 53/53 |
 | **M2** Storage | `Storage`, memory, local file, container | M1 | Done, 48/48 |
 | **M3** Schema | Collections, documents, manifests | M1 | Done, 15/15 |
@@ -761,18 +761,19 @@ have started is **ready** when its dependencies are done and **blocked** while o
 | **M14** SDKs | Network clients after M11 and M13 (Rust and Go 14.2–14.3, compatibility 14.4, TypeScript 14.5); embedded SDKs after M10 (14.6) | M11 and M13 for the network clients; M10 for 14.6 | Blocked, 0/31 |
 | **M15** v1.0 | Benchmarks, hardening, format freeze | M1–M14 (benchmarks may start after M7) | In progress, 39/83 |
 
-M1 to M7 and M9 are done; M0, M8, M10 and M15 are in progress; M11 to M14 are blocked. The generated ready-next
+M0 to M7 and M9 are done; M8, M10 and M15 are in progress; M11 to M14 are blocked. The generated ready-next
 list is in [`PROGRESS.md`](../PROGRESS.md).
 
 ### M0 — Project bootstrap
 
-In progress (38 of 40). Done: the Cargo workspace and stub crates, the pinned toolchain, CI (fmt, clippy,
+Done (40 of 40): the Cargo workspace and stub crates, the pinned toolchain, CI (fmt, clippy,
 tests, `cargo deny`, Miri on `persia-format` and the pure parsers of `persia-engine`), the `justfile`, repo
 tooling in Rust (`cargo xtask`, ADR-0003), issue templates, the documentation scaffolding (this
 repository's rules, the ADR process, ADR-0001 and ADR-0002, and [`docs/architecture.md`](./architecture.md)),
-and the status checks of 0.6, including `persia-engine`'s `test-hooks` suites in CI and `just check` (0.6.14). Left:
-a per-test time budget in the `miri` CI job (0.6.10), and a repository check that keeps 0.6.14's line naming every
-suite gated on `test-hooks` (0.6.15). No dependencies.
+and the status checks of 0.6, including `persia-engine`'s `test-hooks` suites in CI and `just check` (0.6.14), a
+repository check that keeps that line naming every suite gated on `test-hooks` (`cargo xtask test-hooks`, 0.6.15),
+and a time budget per `just miri` line that fails the `miri` CI job and names the slowest tests (0.6.10). No
+dependencies.
 
 ### M1 — Format primitives
 

@@ -250,11 +250,11 @@ export interface Relaxation {
 (SPEC §7.2), computed in the core. The addon does not rescore.
 
 `relaxation` is on every response. A search that stopped at L0, and a plain one (`relax: false`), state
-`level: "exact"` and `applied: []`. `level` is the level of the last step the cascade built, and each
-hit's own `level` says which step found it. `original` is the query text as read. `effective` and
-`corrected` describe the hit step, the last step that found a hit: its query text, and the words the
-fuzzy level replaced in it (SPEC §7.6). `fallback`, how L5 ranked its hits, is present when L5 is the
-hit step, and `filtersDropped` is true when the filter step (L6) is. Results
+`level: "exact"` and `applied: []`. `level` is the level of the last step the cascade built and did
+not skip, and each hit's own `level` says which step found it. `original` is the query text as read.
+`effective` and `corrected` describe the hit step, the last step that found a hit: its query text,
+and the words the fuzzy level replaced in it (SPEC §7.6). `fallback`, how L5 ranked its hits, is
+present when L5 is the hit step, and `filtersDropped` is true when the filter step (L6) is. Results
 from a stricter level rank above results from a looser one. `truncated` means the time budget
 (`relax.budget_ms`, default 50 ms) stopped the cascade and the response is the best so far.
 
@@ -290,22 +290,28 @@ with the core's error. `offset` is for a shallow page, not for walking the colle
 ### Integers
 
 A value that comes from an `i64` field is a `bigint`: the field in a `document`, and its `SortValue`
-when the field is a sort key. A `number` holds integers exactly only up to 2^53, and an `i64` goes to
-2^63 − 1. The score, an `f64` value, and counts (a facet's `count`, a hit's `step`) stay `number`.
-Every `i64` value is a `bigint`, small or large, so a field's type does not depend on its value.
+when the field is a sort key. So is a blob reference's `size`, a u64 (SPEC §9.1). A `number` holds
+integers exactly only up to 2^53, and an `i64` goes to 2^63 − 1. The score, an `f64` value, and counts
+(a facet's `count`, a hit's `step`) stay `number`. Every `i64` value is a `bigint`, small or large, so
+a field's type does not depend on its value. An integer inside a `stored` or extra value is not
+converted: SPEC §6.4.1 keeps it exactly, but it reads back as a `number`, as `JSON.parse` gives it, so
+one past 2^53 loses precision. Store such a value as a string, or give it an `i64` field.
 
 The wire does not change: the response JSON writes an `i64` as a plain JSON integer
 ([`crates/persia/src/search/json.rs`](https://github.com/tomiok/persiaDB/blob/main/crates/persia/src/search/json.rs)),
 as SPEC §7.5.2 says, and the Go and Rust SDKs read it as they do today. Each client produces the
-`bigint` on its own side:
+`bigint` on its own side, from the same rule: the integers to convert are the values of the fields the
+collection's schema types as `i64` (in a `document` and in `sort`) and the `size` of a document's
+`blob` (SPEC §6.4.1), so a `number` field is not turned into a `bigint`.
 
-- The embedded addon (ADR-0018) builds the `bigint` directly from the core's `i64` through N-API. No
-  JavaScript text is parsed.
+- The embedded addon (ADR-0018) receives the response JSON `persia-ffi` returns ([c-abi.md](./c-abi.md))
+  and parses it on the Rust side of the addon, where the integers are exact, and builds each `bigint`
+  directly through N-API. No JavaScript `JSON.parse` is involved.
 - A network client of the server (SPEC §13.2, not designed here) parses the response JSON with each
   integer's source text kept: a `JSON.parse` reviver reading its third argument's `context.source`
   (the JSON source-text-access proposal; present in Node.js 24, where it was checked), or, on a
-  runtime without it, a source-preserving JSON parser. The integers to convert are the ones the
-  collection's schema types as `i64`, so a `number` field is not turned into a `bigint`.
+  runtime without it, a source-preserving JSON parser.
+
 
 Two consequences for callers. `JSON.stringify` throws a `TypeError` on a `bigint`, so a document or
 response logged or sent on as JSON needs a replacer (for example one that writes `value.toString()`).

@@ -679,7 +679,7 @@ struct RelaxedStep {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Relaxation {
-    /// The level of the last step built (`"level"`).
+    /// The level of the last step built and not skipped (`"level"`, SPEC §7.6).
     pub level: RelaxLevel,
     /// What each step after L0 applied, in order (`"applied"`): for SPEC §7.6's example, `zapatilas rojs` under the
     /// default levels over a document holding `zapatillas rojas`, `["drop_terms:75%", "prefix", "fuzzy:1"]`.

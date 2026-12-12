@@ -109,7 +109,7 @@ miri:
         if ((took > budget)); then
             over+=("$*")
             echo "just miri: over its budget; its slowest tests (libtest's times, on Miri's clock under isolation):"
-            sed -nE 's/^test (.*) \.\.\. ok <([0-9.]+)s>$/  \2 s  \1/p' "$log" | sort -rn | head -n 10
+            sed -nE 's/^test (.*) \.\.\. ok <([0-9.]+)s>$/  \2 s  \1/p' "$log" | sort -rn | sed -n '1,10p'
         fi
         rm -f "$log"
     }
