@@ -124,9 +124,22 @@ Servers use the promises. The sync entry point is the same rlib, called on the J
 ### Documents and types
 
 ```ts
+// SPEC §6.4.1's output form, what `get` returns and a hit's `document` holds: `id`, then `blob` when
+// the document has a blob reference, then its fields. An `i64` field reads back as a `bigint`
+// (Integers, below); a `datetime` as RFC 3339 text.
 export interface Document {
   id: string;
+  blob?: BlobRef;
   [field: string]: unknown;
+}
+
+// A blob reference (SPEC §9.1), its keys as the document JSON writes them (SPEC §6.4.1).
+export interface BlobRef {
+  blob_id: string;                   // SHA-256 of the bytes, 64 lowercase hex characters (ADR-0002)
+  chunk_size: number;                // u32, 1..=64 MiB
+  mime: string;
+  size: bigint;                      // u64 bytes, a bigint as blob offsets and lengths are
+  user_meta?: Record<string, string>; // absent when empty
 }
 
 export type DocumentInput = { id: string } & Record<string, unknown>;
@@ -134,7 +147,10 @@ export type DocumentInput = { id: string } & Record<string, unknown>;
 
 `put` accepts a plain object. The addon JSON-encodes it (the same UTF-8 the C ABI takes) and the core
 stores CBOR (SPEC §6.4). Class instances are not a supported input: methods and prototypes do not
-survive `JSON.stringify`, and the package rejects a value whose `toJSON` would hide `id`.
+survive `JSON.stringify`, and the package rejects a value whose `toJSON` would hide `id`. The addon
+writes the JSON itself rather than calling `JSON.stringify`, which throws on a `bigint`: an `i64` field
+(and a `BlobRef`'s `size`) may be given as a `bigint` or as a `number` that is a safe integer, and either
+is written as a JSON integer.
 
 TypeScript generics stop at the boundary. `get<Product>` checks nothing at runtime beyond the JSON the
 core returned. The schema is the authority (SPEC §6.2). A future codegen that emits an interface from a
@@ -206,9 +222,9 @@ export type Cursor = string;     // a cursor token: opaque base64url text (SPEC 
 // A keyword's bytes: a string when they are UTF-8, else this object (SPEC §7.5.2).
 export type KeywordValue = string | { base64url: string };
 
-// Typed by its key: the score and an f64 as numbers, an i64 as an integer, a datetime as RFC 3339
-// text, a bool, a keyword, and null for a document without a value.
-export type SortValue = number | string | boolean | KeywordValue | null;
+// Typed by its key: the score and an f64 as numbers, an i64 as a bigint (Integers, below), a datetime
+// as RFC 3339 text, a bool, a keyword, and null for a document without a value.
+export type SortValue = number | bigint | string | boolean | KeywordValue | null;
 
 export interface Facet {
   field: string;
@@ -271,8 +287,33 @@ collection and memtable view that produced it. Each iteration is a new call. A c
 snapshot or memtable view than the one that produced it, including one a merge has invalidated, rejects
 with the core's error. `offset` is for a shallow page, not for walking the collection.
 
-Hit scores are `number` (f64). An `i64` sort value or field beyond 2^53 does not fit a `number`; how
-the package reads one is not designed here.
+### Integers
+
+A value that comes from an `i64` field is a `bigint`: the field in a `document`, and its `SortValue`
+when the field is a sort key. A `number` holds integers exactly only up to 2^53, and an `i64` goes to
+2^63 − 1. The score, an `f64` value, and counts (a facet's `count`, a hit's `step`) stay `number`.
+Every `i64` value is a `bigint`, small or large, so a field's type does not depend on its value.
+
+The wire does not change: the response JSON writes an `i64` as a plain JSON integer
+([`crates/persia/src/search/json.rs`](https://github.com/tomiok/persiaDB/blob/main/crates/persia/src/search/json.rs)),
+as SPEC §7.5.2 says, and the Go and Rust SDKs read it as they do today. Each client produces the
+`bigint` on its own side:
+
+- The embedded addon (ADR-0018) builds the `bigint` directly from the core's `i64` through N-API. No
+  JavaScript text is parsed.
+- A network client of the server (SPEC §13.2, not designed here) parses the response JSON with each
+  integer's source text kept: a `JSON.parse` reviver reading its third argument's `context.source`
+  (the JSON source-text-access proposal; present in Node.js 24, where it was checked), or, on a
+  runtime without it, a source-preserving JSON parser. The integers to convert are the ones the
+  collection's schema types as `i64`, so a `number` field is not turned into a `bigint`.
+
+Two consequences for callers. `JSON.stringify` throws a `TypeError` on a `bigint`, so a document or
+response logged or sent on as JSON needs a replacer (for example one that writes `value.toString()`).
+And `bigint` and `number` do not mix in arithmetic (`1n + 1` throws): convert with `Number(value)`
+where 2^53 is enough, or `BigInt(value)` the other way.
+
+Paging never depends on this. The cursor token is opaque text (SPEC §7.4) that the core decodes, so a
+`searchAfter` carries the hit's `i64` sort values exactly, whatever JavaScript makes of them.
 
 ### Blobs
 

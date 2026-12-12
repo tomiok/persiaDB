@@ -324,7 +324,8 @@ mod tests {
             .filter(Synonyms)
             .build();
         assert!(stacking.stacks_tokens());
-        // A schema can only name a built-in analyzer, and none of them stacks tokens.
+        // No built-in analyzer stacks tokens. The builder's field gets `Synonyms` directly rather than through a
+        // registered analyzer (ROADMAP 6.6.8), which this test of the phrase scorer does not need.
         let index = usize::try_from(body.get()).unwrap();
         let FieldBuilder::Text { analyzer, .. } = &mut builder.fields[index] else {
             panic!("body is a text field");
