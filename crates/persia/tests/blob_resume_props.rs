@@ -16,6 +16,7 @@
 //! 3. A listing out of index order (outside SPEC §10.1's sorted contract) still resumes to the original blob.
 //!
 //! Seeds: fixed per proptest block (printed on failure); `PROPTEST_CASES` overrides the case count.
+#![cfg(feature = "internal")]
 #![allow(
     clippy::unwrap_used,
     clippy::panic,

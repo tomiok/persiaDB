@@ -195,7 +195,7 @@ persia stats app.persia
 
 ## What is not there yet
 
-- **Server.** `persia-server` is a placeholder binary: it prints "not implemented (M11)" and exits with status 1. No gRPC or HTTP server runs.
+- **Server.** `persia-server` is a placeholder binary: it prints "not implemented (M11)" and exits with status 1, whatever it is asked except `--version`. No gRPC or HTTP server runs.
 - **Object storage.** S3, GCS, and Azure Blob backends are M12. Kubernetes sharding and stateless query nodes are M13.
 - **SDKs.** Rust and Go network clients and a TypeScript network client follow the server. Embedded Go, TypeScript, and Python bindings that open a file in-process are planned for v1.0 ([Embedded SDKs](/guide/sdks/)).
 - **A release.** Nothing is on crates.io, and the on-disk format can change before v1.0.

@@ -8,7 +8,7 @@
 //! decided by the test, not by timing. Each test ends by closing the database, which joins the pool, and opening the
 //! file read-write again (the close released it); an owned blob reader holds a share of a counter, so a test sees that
 //! no job kept one. No test sleeps.
-#![cfg(feature = "async")]
+#![cfg(all(feature = "async", feature = "test-hooks"))]
 #![allow(
     clippy::unwrap_used,
     clippy::panic,

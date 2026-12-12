@@ -16,6 +16,7 @@
 //!
 //! Seeds: fixed (`RngSeed::Fixed`), printed by proptest on failure. Not run under Miri (SHA-256 of megabytes, real
 //! files for the pack).
+#![cfg(feature = "internal")]
 #![allow(
     clippy::unwrap_used,
     clippy::panic,

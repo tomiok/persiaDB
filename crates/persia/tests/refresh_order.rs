@@ -17,6 +17,7 @@
 //! Every open is of a byte snapshot of the container on its own simulated file, so the opens of one test share no
 //! path (`refresh` compares paths, and a container opened on a file has none). Seeds: fixed (`RngSeed::Fixed`),
 //! printed by proptest on failure.
+#![cfg(feature = "internal")]
 #![allow(
     clippy::unwrap_used,
     clippy::panic,

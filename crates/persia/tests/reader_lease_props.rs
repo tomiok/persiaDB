@@ -18,6 +18,7 @@
 //! 5. Documents older than the lease's taken seq are `OpenedBeforeLease`, and that refused open leaves no lease file.
 //!
 //! Seeds: fixed (`RngSeed::Fixed`), printed by proptest on failure. Not run under Miri (the engine's zstd is C).
+#![cfg(feature = "internal")]
 #![allow(
     clippy::unwrap_used,
     clippy::panic,

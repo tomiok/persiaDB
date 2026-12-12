@@ -54,7 +54,8 @@ impl RetryClock for SystemRetryClock {
 
 /// A clock that only moves when it is slept on, recording each wait: for deterministic tests.
 ///
-/// ```
+#[cfg_attr(feature = "internal", doc = " ```")]
+#[cfg_attr(not(feature = "internal"), doc = " ```ignore")]
 /// use std::time::Duration;
 /// use persia::internal::retry::{ManualRetryClock, RetryClock};
 ///

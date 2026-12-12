@@ -46,7 +46,8 @@ pub const MAX_BIND_BUDGET: Duration = Duration::from_hours(1);
 /// [`crate::PutBlobOptions`] converts to it (ROADMAP 10.1.15). Start from `PutBlobOptions::default()` and set the
 /// fields you need.
 ///
-/// ```
+#[cfg_attr(feature = "internal", doc = " ```")]
+#[cfg_attr(not(feature = "internal"), doc = " ```ignore")]
 /// use std::sync::Arc;
 /// use persia::internal::blob::{Blobs, PutBlobOptions};
 /// use persia_blob::MemoryBlobStore;
@@ -108,7 +109,8 @@ impl Default for PutBlobOptions {
 
 /// The writer's blob store with its pin set and upload ids (see the module docs).
 ///
-/// ```
+#[cfg_attr(feature = "internal", doc = " ```")]
+#[cfg_attr(not(feature = "internal"), doc = " ```ignore")]
 /// use std::sync::Arc;
 /// use persia::internal::blob::{Blobs, PutBlobOptions};
 /// use persia_blob::{BlobStore, MemoryBlobStore, blob_id_of};

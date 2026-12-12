@@ -18,6 +18,7 @@
 //! 4. The same after a second fault during the reopen, then a clean reopen.
 //!
 //! `CrashLoss::Seeded` runs only with the `slow` feature.
+#![cfg(feature = "internal")]
 #![allow(
     clippy::unwrap_used,
     clippy::panic,

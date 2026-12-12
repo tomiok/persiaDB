@@ -73,7 +73,8 @@ impl GcOptions {
     /// Checks these options as [`BlobDatabase::gc`] does before it reads anything: a caller such as `persia gc` calls
     /// it before opening the database, so options GC would refuse never cost an open (locks, recovery).
     ///
-    /// ```
+    #[cfg_attr(feature = "internal", doc = " ```")]
+    #[cfg_attr(not(feature = "internal"), doc = " ```ignore")]
     /// use std::time::Duration;
     ///
     /// use persia::internal::gc::{GcError, GcOptions};
@@ -229,7 +230,8 @@ impl<S: BlobStore + Sweep + ?Sized, L: BlobReferences> BlobDatabase<S, L> {
     /// while `put_blob` and reads may go on in other threads (a `put_blob` into the pack waits for a rewrite). Two
     /// calls at once are safe: rewrites take the pack's writer mutex in turn, and remote deletes are idempotent.
     ///
-    /// ```
+    #[cfg_attr(feature = "internal", doc = " ```")]
+    #[cfg_attr(not(feature = "internal"), doc = " ```ignore")]
     /// use std::sync::Arc;
     /// use persia::internal::blob::{Blobs, PutBlobOptions};
     /// use persia::internal::documents::{Blob, BlobDatabase};
@@ -323,7 +325,8 @@ impl<S: ?Sized, L> BlobDatabase<S, L> {
     /// and sweeps nothing and reports [`GcReport::held_by_copy`]. A GC already running when the hold is taken is not
     /// stopped: take it where no GC runs (`persia`'s `Db` takes it under its writer mutex, which GC also needs).
     ///
-    /// ```
+    #[cfg_attr(feature = "internal", doc = " ```")]
+    #[cfg_attr(not(feature = "internal"), doc = " ```ignore")]
     /// use persia::internal::documents::BlobDatabase;
     /// use persia::internal::gc::GcOptions;
     /// use persia_engine::db::DatabaseOptions;

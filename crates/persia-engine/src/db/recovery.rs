@@ -311,6 +311,7 @@ pub(super) fn load<F: ContainerFile + Sync + 'static>(
     cache: &Arc<BlockCache>,
     mut memtable: impl FnMut(&str, &CollectionSchema) -> Result<Memtable, DatabaseError>,
 ) -> Result<(Manifest, BTreeMap<String, Collection>), DatabaseError> {
+    super::unicode_tables::report_once();
     let manifest = read_manifest(container)?;
     let mut memtables = Vec::with_capacity(manifest.collections().len());
     for entry in manifest.collections() {

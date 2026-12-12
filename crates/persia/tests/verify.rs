@@ -9,6 +9,7 @@
 //!    put of the WAL from `wal_start` on counts, replaced since or not (what GC's mark keeps).
 //! 4. `Deep` finds a bound blob whose bytes, every CRC right, hash to another id; the default scan does not.
 //! 5. Every failure is a corruption (`VerifyError::is_corruption`).
+#![cfg(feature = "internal")]
 #![allow(
     clippy::unwrap_used,
     clippy::panic,

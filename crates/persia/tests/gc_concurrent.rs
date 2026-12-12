@@ -15,6 +15,7 @@
 //! only the interleaving varies, and the invariants hold for every one. No sleeps: a barrier starts the threads
 //! together, GC runs its rounds freely beside the writers' `put_blob`s and reads, and each writer waits on GC's
 //! round count, holding its pins, until one full round has run since its `put_blob`.
+#![cfg(feature = "internal")]
 #![allow(
     clippy::unwrap_used,
     clippy::panic,

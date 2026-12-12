@@ -25,7 +25,8 @@ pub mod verify;
 /// The blob pack path of the container at `container`, `<name>.persia.blobs` (SPEC §9.3): `persia_blob`'s own rule,
 /// for tools (`persia stats`) that name the pack without opening it.
 ///
-/// ```
+#[cfg_attr(feature = "internal", doc = " ```")]
+#[cfg_attr(not(feature = "internal"), doc = " ```ignore")]
 /// use std::path::Path;
 /// assert_eq!(
 ///     persia::internal::pack_path(Path::new("/data/app.persia")),

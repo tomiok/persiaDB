@@ -20,6 +20,7 @@
 //! 9. A resume that pins, lists, stages a new chunk under an old upload, binds and drops its pins between the sweep's
 //!    listing of the uploads and its locked check keeps its upload, and so does one whose new chunks a listing
 //!    without `strong_list` missed: the blob is referenced later by its `BlobRef` and reads back (ROADMAP 9.5.10).
+#![cfg(feature = "internal")]
 #![allow(
     clippy::unwrap_used,
     clippy::panic,

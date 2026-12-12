@@ -401,7 +401,15 @@ enum StoreCommand {
 }
 
 fn main() -> ExitCode {
-    match run(Cli::parse()) {
+    let cli = Cli::parse();
+    // A build whose Unicode tables are not at the version analysis is defined by says so before it reads or writes a
+    // database (ROADMAP 10.5.13, ADR-0025 decision 4): the engine logs it through `tracing`, which this binary does not
+    // subscribe to. After the arguments are parsed, so `--version` and `--help` print nothing else, and to standard
+    // error, which scripts do not read.
+    if let Some(warning) = persia_engine::analysis::unicode_tables_warning() {
+        eprintln!("persia: warning: {warning}");
+    }
+    match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("persia: {err:#}");

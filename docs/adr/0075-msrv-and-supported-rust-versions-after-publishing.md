@@ -2,7 +2,8 @@
 
 - Status: proposed
 - Date: 2026-12-12
-- Related: CLAUDE.md "Toolchain"; SPEC §6.3.1, §15; ROADMAP 0.1.2.1, 10.5.1, 10.5.8, 10.5.10; ADR-0003, ADR-0025
+- Related: CLAUDE.md "Toolchain"; SPEC §6.3.1, §15; ROADMAP 0.1.2.1, 10.5.1, 10.5.8, 10.5.10, 10.5.13; ADR-0003,
+  ADR-0025
 
 ## Context
 
@@ -61,6 +62,12 @@ At this ADR's date the pinned toolchain and the MSRV are Rust 1.99.0, and the ne
    (ADR-0025). Moving either is a deliberate change with its audit or its analyzer versions, released in a minor
    release. The cost, a downstream graph that needs `unicode-normalization ^0.1.26` failing to resolve beside
    `persia`, is accepted and stated in `docs/stability.md`.
+   Amended 2026-12-12 (ROADMAP 10.5.13, the maintainer's decision): `unicode-segmentation` joins them with a bound,
+   `~1.13.3` (`>=1.13.3, <1.14.0`) in place of `^1.13.3`. Its 1.14.0 is on Unicode 18.0.0 and moves seven of the
+   nine built-in analyzers, and a caret let every fresh build resolve it. A bound, not an exact pin: a `1.13.x` fix
+   still reaches a build. `persia-analysis` also fails to compile when either Unicode crate states another version
+   than `UNICODE_VERSION` (ADR-0025 decision 4). The cost is the same kind: a downstream graph that needs
+   `unicode-segmentation ^1.14` does not resolve beside `persia`.
 
 ## Consequences
 
@@ -69,8 +76,14 @@ At this ADR's date the pinned toolchain and the MSRV are Rust 1.99.0, and the ne
   second time on the MSRV. Raising the MSRV is a decision made in its own change, not a side effect of the pin.
 - The rule that toolchain changes are reviewed for analyzer output (ADR-0025) now covers two toolchains: the pin, by
   the fingerprint test of the test job, and the MSRV, by the Unicode-version unit test of the `msrv` job.
-- Open: a user who builds with a stable Rust newer than the pin gets std's tables of that Rust. When std moves to
-  another Unicode version, `to_lowercase` may differ from what the pin produced, and nothing in a user's build tells
-  them (the unit test runs in this repository only). ROADMAP 10.5.13 decides how a build or an open notices it.
+- A user who builds with a stable Rust newer than the pin gets std's tables of that Rust, and that has happened: on
+  2026-12-12 Rust 1.100.0 and later carry Unicode 18.0.0 in std, and 1.99.0 carries 17.0.0. Such a build compiles,
+  as decision 2 promises, and reports it (ROADMAP 10.5.13, ADR-0025 decision 4): `persia_analysis::UNICODE_TABLES`
+  states the versions, `persia-engine` logs one warning per process at the first open, and the `persia` command
+  prints it. Its case mappings and `char` properties are std's, so text can analyze differently from a build on
+  the pin wherever the two versions differ; measured on 18.0.0, no built-in analyzer's fingerprint moves. Failing
+  the build instead was rejected: every release would stop building on the stable Rust that moves std, which
+  decision 2 forbids, and a release on the new version would need an MSRV that N = 2 allows only one stable
+  release later. Moving the analyzers to Unicode 18.0.0 is ROADMAP 10.5.19.
 - CLAUDE.md "Toolchain", the comments of `Cargo.toml` and `rust-toolchain.toml`, README and `docs/stability.md`
   state the new rule.

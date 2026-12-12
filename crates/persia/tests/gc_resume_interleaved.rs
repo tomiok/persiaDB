@@ -34,6 +34,7 @@
 //!
 //! Seeds: `PERSIA_TEST_SEED` (printed) is the base; each run prints its seed and, on a failure, the scheduler's trace.
 //! The schedule, and so every outcome, is a function of the seed (repeated runs report the same coverage counts).
+#![cfg(feature = "internal")]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

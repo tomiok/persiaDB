@@ -2,7 +2,7 @@
 //! after it, separate from the maintenance thread, none left by a start the OS refused a thread of (ROADMAP
 //! 10.1.27), and none once `AsyncDb::close` resolved. One test in its own binary, so the process's threads are this
 //! test's alone.
-#![cfg(feature = "async")]
+#![cfg(all(feature = "async", feature = "test-hooks"))]
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)] // Tests: inputs are fixed.
 
 use std::future::Future;

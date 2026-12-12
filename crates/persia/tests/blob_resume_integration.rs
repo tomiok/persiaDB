@@ -24,6 +24,7 @@
 //!
 //! Seeds: [`base_seed`] (`PERSIA_TEST_SEED`, default fixed) is printed; replay a failure with
 //! `PERSIA_TEST_SEED=<seed> cargo test -p persia --test blob_resume_integration`.
+#![cfg(feature = "internal")]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

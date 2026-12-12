@@ -62,7 +62,10 @@ tokio = "1.53.2"
 tonic = "0.14.6"
 prost = "0.14.4"
 axum = "0.8.9"
-unicode-segmentation = "1.13.3"
+# Bounded to the 1.13 releases (`>=1.13.3, <1.14.0`): 1.14.0 moves to Unicode 18.0.0, and a fresh build would resolve it
+# under a caret (ROADMAP 10.5.13, ADR-0075 decision 5). persia-analysis also fails to compile when this crate or
+# unicode-normalization states another Unicode version than `UNICODE_VERSION` (a `[patch]`, say; ADR-0025 decision 4).
+unicode-segmentation = "~1.13.3"
 # Pinned: 0.1.26 moves to Unicode 18.0.0, and analyzer output is defined by one Unicode version
 # (`persia_analysis::UNICODE_VERSION`, SPEC §6.3.1). An exact pin stops a downstream graph that needs `^0.1.26` from
 # resolving: ADR-0075 keeps the pin for the published crates, and docs/stability.md states what it costs.

@@ -174,7 +174,8 @@ impl<F: ContainerFile + Sync + 'static> ReadOnlyBlobDatabase<F> {
     /// [`ReadOnlyDatabase::verify`](persia_engine::db::ReadOnlyDatabase::verify), which checks the documents
     /// themselves. Memory: one manifest per referenced blob, and one window of a blob while it is re-hashed.
     ///
-    /// ```
+    #[cfg_attr(feature = "internal", doc = " ```")]
+    #[cfg_attr(not(feature = "internal"), doc = " ```ignore")]
     /// use persia::internal::documents::{Blob, BlobDatabase, ReadOnlyBlobDatabase};
     /// use persia::internal::verify::{Scan, VerifyError};
     /// use persia_engine::db::DatabaseOptions;

@@ -12,6 +12,19 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 ## [Unreleased]
 
 ### Added
+- Prebuilt binaries are built, not yet published (ROADMAP 10.5.3). A `release` workflow
+  (`.github/workflows/release.yml`) builds `persia` (the `persia-cli` crate) and `persia-server` with the pinned
+  toolchain (the script refuses any other) on a GitHub-hosted runner of each target (`x86_64-unknown-linux-gnu`,
+  `aarch64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin`, `x86_64-pc-windows-msvc`) and archives
+  each with `LICENSE` and `NOTICE`: ten archives named `<binary>-vX.Y.Z-<target>.tar.gz` (`.zip` for Windows). A
+  version tag runs it and must be `v` + the workspace's version; a pull request that changes the workflow,
+  `scripts/dist.sh`, `Cargo.toml`, `Cargo.lock` or `rust-toolchain.toml`, or a manual run, is a dry run of the
+  workspace's version. Each binary is unpacked from its archive and run on its runner, and must print the version.
+  Nothing is published: the archives are artifacts of the run (the GitHub Release is ROADMAP 10.5.4). For
+  contributors, `just dist` makes this machine's two archives with the same script, and `cargo test -p xtask` holds
+  the workflow to the script's targets and to a read-only token, and every workflow's actions to commit SHAs.
+- `persia-server --version` (or `-V`) prints `persia-server X.Y.Z` and exits 0 (ROADMAP 10.5.3). The server is still a
+  placeholder until M11: every other invocation prints `persia-server: not implemented (M11)` and exits 1.
 - `docs/stability.md`, what a version number promises (ROADMAP 10.5.8; SPEC §15): the release version, shared by every
   crate, follows Semantic Versioning for the Rust API of `persia` (the surface `crates/persia/public-api.txt` records)
   and the server's HTTP API, and the on-disk format keeps a version of its own (SPEC §15). For each, what a major, a
@@ -610,6 +623,20 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   a filter.
 
 ### Changed
+- The Unicode tables a build analyzes with are checked, and reported where they cannot be (ROADMAP 10.5.13;
+  ADR-0025 decision 4, ADR-0075 amended; SPEC §6.3.1 is unchanged, and so is every analyzer's output).
+  `unicode-segmentation` is now required as `~1.13.3` (`>=1.13.3, <1.14.0`) instead of `^1.13.3`: its 1.14.0 is on
+  Unicode 18.0.0 and changes what seven of the nine built-in analyzers produce, and a fresh build resolved it. A
+  project that needs `unicode-segmentation` 1.14 or later in the same build cannot use this release of `persia`.
+  `persia-analysis` also fails to compile, with a message naming the crate, when `unicode-segmentation` or
+  `unicode-normalization` states another Unicode version than `persia_analysis::UNICODE_VERSION` (a `[patch]`).
+  The standard library's tables come with the compiler (Rust 1.100.0 and later carry Unicode 18.0.0; 1.99.0 carries
+  17.0.0), so a build on such a Rust compiles and reports it: `persia-engine` logs one `tracing` warning per process
+  the first time a database is created or opened, the `persia` command prints the same sentence to standard error,
+  and the new `persia_analysis::UNICODE_TABLES` and `persia_analysis::unicode_tables_warning()` state it. For
+  contributors, `cargo xtask unicode-tables` (in `just repo-checks` and CI) builds a probe against a copy of each
+  crate with its version rewritten and requires the compile error, and `just repo-checks` runs the report's tests
+  with the dated nightly, whose std is ahead.
 - The MSRV policy for published releases (ROADMAP 10.5.10, ADR-0075; `docs/stability.md`, Supported Rust versions):
   the MSRV is `rust-version` (Rust 1.99.0 today) and no longer has to equal the pinned toolchain, which may be newer,
   never older. A release builds with every stable Rust from its MSRV on, its MSRV is never newer than the second-newest
@@ -1210,6 +1237,15 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   skip like unknown kinds. Golden files in `tests/fixtures/blob-pack/v1/`.
 
 ### Fixed
+- `cargo test` builds and passes in `persia`'s package (ROADMAP 10.5.14, ADR-0076 amended). `cargo package` strips
+  the dev-dependency through which the workspace turns on `test-hooks` and `async` for the crate's tests, so the 34
+  suites that need `internal`, `test-hooks` or `async` (30 of them not gated until now), the unit test and the 18
+  doctests of the hidden layer are gated on the feature, and the `search` bench requires `test-hooks`; before,
+  `cargo test` in the unpacked crate did not build. The workspace's test runs are unchanged (the same 548 tests of
+  `persia`). For contributors, `just package-tests` (CI's new `package-tests` job) packages `persia` and the crates
+  it is built from, runs `cargo test` in the unpacked package and type-checks every target with each other set of
+  its features without `slow`, and `cargo test -p xtask` fails when a gate names a feature the workspace's test runs
+  leave off.
 - An FST node that holds no keys (other than an empty map's root) is corruption (ROADMAP 15.2.48, SPEC §5.3,
   ADR-0072 amended). `fst`'s stream walks every path, keyless ones too, and the structure check did not bound them: a
   few hundred bytes of such nodes behind valid checksums made the first query of a field (or the first `get`),

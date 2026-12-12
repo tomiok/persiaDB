@@ -58,7 +58,7 @@ PROGRESS.md         # GENERATED status graph — never edit by hand
 
 ## Commands
 
-`just check` runs what CI runs on every PR except its slower `miri`, `msrv` and `publish-dry-run` jobs (`just miri`, `just msrv`, `just publish-dry-run`); `just` lists all recipes. The underlying commands:
+`just check` runs what CI runs on every PR except its slower `miri`, `msrv`, `publish-dry-run` and `package-tests` jobs (`just miri`, `just msrv`, `just publish-dry-run`, `just package-tests`); `just` lists all recipes. The underlying commands:
 
 ```bash
 cargo fmt --all -- --check
@@ -74,6 +74,7 @@ just integration                             # docker-compose: MinIO, fake-gcs, 
 cargo xtask progress --record                # regenerate PROGRESS.md + append today's snapshot
 cargo xtask progress --check                 # CI: fail if PROGRESS.md is stale
 cargo xtask check-deps                       # crate dependency rules (direction, allowed list, no build.rs)
+cargo xtask unicode-tables                   # persia-analysis refuses a build on other Unicode tables (probe builds)
 cargo xtask fixtures [--check]               # regenerate golden fixtures / CI: fail if they are stale
 ```
 

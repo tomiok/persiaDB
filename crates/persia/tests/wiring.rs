@@ -22,6 +22,7 @@
 //!    from before ADR-0054) leaves a pack newer than the documents: a document whose blob is gone reads as
 //!    `BlobNotFound`, never a panic, and every other blob reads on. The reader lease itself is tested in
 //!    `reader_lease.rs`.
+#![cfg(feature = "internal")]
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)] // Tests: inputs are fixed.
 
 use std::io::Read;

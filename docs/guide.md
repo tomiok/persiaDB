@@ -3,7 +3,7 @@
 > **Status: pre-alpha.** The public `persia` API (M10) is in progress: `Db`, `OpenOptions` and `Collection` work, but
 > the crates are not published yet (version `0.0.0`), and the on-disk format is unstable until v1.0. There is no
 > compatibility promise (SPEC §15). Counts in this guide are the 2026-12-12 snapshot in
-> [`PROGRESS.md`](../PROGRESS.md): **554 of 730 MVP leaves done (76%)**. That file is regenerated from
+> [`PROGRESS.md`](../PROGRESS.md): **557 of 734 MVP leaves done (76%)**. That file is regenerated from
 > [`ROADMAP.md`](../ROADMAP.md) and is the live status.
 
 This guide is the narrative source for the project website. Each second-level heading is a page.
@@ -554,7 +554,7 @@ The crates are not published (version `0.0.0`); depend on the Git repository
 progress): `Db::open`, `create_collection` (or `create_collection_json`), `put`, `commit` and `Collection::search`
 are real functions, and the README quickstart, which CI runs, shows them. `persia-cli` inspects, verifies, dumps,
 compacts, collects blobs (`gc`), imports, searches, reports stats and runs benchmarks, and `persia-server` prints
-"not implemented (M11)" and exits (ROADMAP 0.6.4).
+"not implemented (M11)" and exits (ROADMAP 0.6.4; it answers only `--version`).
 
 The calls in [Embedded API](#embedded-api) (`Db::open`, `create_collection`, `put`, `commit`, `search`) are in
 `persia`. `Collection::search` takes a `SearchRequest` (`SearchRequest::new("runing")`), and `search_json` takes the
@@ -735,7 +735,7 @@ milestone, after the protocol exists.
 Work is a tree: milestone, then section, then leaf. Every leaf is one issue and one pull request.
 Status lives on the leaves only (`[ ]` todo, `[~]` in progress, `[x]` done). [`PROGRESS.md`](../PROGRESS.md)
 derives the rest, and it is the live status. The table below is the **2026-12-12** snapshot
-(554 / 730 MVP leaves, 76%; post-MVP milestones are not counted). The leaves marked `[~]` are listed in
+(557 / 734 MVP leaves, 76%; post-MVP milestones are not counted). The leaves marked `[~]` are listed in
 [`PROGRESS.md`](../PROGRESS.md).
 
 A milestone is **done** when every leaf is done, and **in progress** when some of its leaves are done or marked
@@ -754,7 +754,7 @@ have started is **ready** when its dependencies are done and **blocked** while o
 | **M7** Query | Parser, BM25F, top-k, facets | M5 (M6 for end-to-end) | Done, 51/51 |
 | **M8** Relaxation | The zero-results cascade | M7 | In progress, 56/60 |
 | **M9** Blobs | Pack file, remote blobs, GC | M1, M2 | Done, 44/44 |
-| **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1` | M6, M7, M8, M9 | In progress, 78/88 |
+| **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1` | M6, M7, M8, M9 | In progress, 81/92 |
 | **M11** Server | gRPC, HTTP, image | M10 | Blocked, 0/25 |
 | **M12** Cloud | S3, GCS, Azure, cache, replicate | M2, M6, M9, M11 | Blocked, 0/29 |
 | **M13** Kubernetes | Lease, shards, router, Helm | M11, M12 | Blocked, 0/34 |
@@ -862,13 +862,15 @@ handle holds a reader lease (13.7.7).
 
 ### M10 — Embedded API
 
-In progress (78 of 88). Depends on M6, M7, M8, and M9. The first user-facing release. Done: public `Db`,
+In progress (81 of 92). Depends on M6, M7, M8, and M9. The first user-facing release. Done: public `Db`,
 `OpenOptions` and `Collection` (with documents, search, blobs, `Db::backup`, and the `async` feature's `AsyncDb` and
 `AsyncCollection`), concurrency and shutdown semantics, rustdoc and examples, a README quickstart that CI actually
 runs, the `persia` CLI, and the release policy: versioning, a `cargo publish --dry-run` job, `docs/stability.md`
-(deprecation, MSRV, supported versions) and `docs/releasing.md`. Left for v1.0: the rest of release engineering (10.5:
-the `v0.1.0-alpha` tag that states the format is unstable, prebuilt binaries, `cargo-semver-checks`) and the open
-10.1 leaves, among them 10.1.70 in progress.
+(deprecation, MSRV, supported versions), `docs/releasing.md`, and a release workflow that builds the prebuilt
+binaries of `persia` and `persia-server` and has a dry run. Left for v1.0: the rest of release engineering (10.5:
+the `v0.1.0-alpha` tag that states the format is unstable, signed GitHub Releases and the install paths for the
+prebuilt binaries, their glibc floor, Windows C runtime and macOS signing, `cargo-semver-checks`, and the move of the
+analyzers to Unicode 18.0.0) and 10.1.70, in progress.
 See [Embedded API](#embedded-api).
 
 ### M11 — Server

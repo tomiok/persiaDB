@@ -1314,3 +1314,20 @@ fn verify_fails_with_the_corruption_status_on_any_damaged_pack_byte() {
     std::fs::write(&pack, &bytes).unwrap();
     report(&persia(&["verify", path_arg(&path)]));
 }
+
+/// `persia --version` (and `-V`) prints `persia <version>`: the line the release workflow compares with the
+/// release's version, run from each archive on a runner of its target (ROADMAP 10.5.3, `scripts/dist.sh`).
+#[test]
+fn version_prints_the_binary_name_and_the_package_version() {
+    let _serial = serial();
+    for flag in ["--version", "-V"] {
+        let out = persia(&[flag]);
+        assert_eq!(out.status.code(), Some(0), "{flag}");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            format!("persia {}\n", env!("CARGO_PKG_VERSION")),
+            "{flag}"
+        );
+        assert_eq!(out.stderr, b"", "{flag}");
+    }
+}

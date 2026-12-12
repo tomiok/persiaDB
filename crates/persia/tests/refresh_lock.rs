@@ -11,6 +11,7 @@
 //! 2. Two refreshes and a lookup racing a held refresh all complete, and the state at the end is the writer's.
 //! 3. A lookup during the reopen of the documents, before the lock, completes while the refresh is held there and
 //!    sees the old pair: the longer part of a refresh does not make lookups wait.
+#![cfg(feature = "test-hooks")]
 #![allow(clippy::unwrap_used, clippy::panic)] // Tests: inputs are fixed.
 
 use std::sync::atomic::{AtomicBool, Ordering};
