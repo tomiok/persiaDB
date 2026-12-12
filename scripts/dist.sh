@@ -205,8 +205,8 @@ $want"
                 *.zip) unzip -q "$archive" -d "$scratch" ;;
                 *) tar -xzf "$archive" -C "$scratch" ;;
             esac
-            cmp LICENSE "$scratch/$stem/LICENSE" || die "$archive: LICENSE is not the repository's"
-            cmp NOTICE "$scratch/$stem/NOTICE" || die "$archive: NOTICE is not the repository's"
+            cmp -s LICENSE "$scratch/$stem/LICENSE" || die "$archive: LICENSE is not the repository's"
+            cmp -s NOTICE "$scratch/$stem/NOTICE" || die "$archive: NOTICE is not the repository's"
             # The binary is an executable of the archive's target (`package` ran it on a machine of that target).
             kind="$(file -b "$scratch/$stem/$bin")"
             pattern="$(file_pattern "$target")"

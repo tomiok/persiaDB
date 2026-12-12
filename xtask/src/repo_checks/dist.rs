@@ -228,7 +228,8 @@ fn dist(args: &[&str], tag: Option<&str>) -> std::process::Output {
 }
 
 /// The script runs where its interpreter is: CI's Linux and macOS test jobs, and the release's Windows job through
-/// Git Bash. `cargo test -p xtask` on a Windows machine without bash skips nothing else of this module.
+/// Git Bash. The tests that run it are `cfg(unix)`: `cargo test -p xtask` on Windows skips them, with or without Git
+/// Bash, and nothing else of this module.
 #[cfg(unix)]
 #[test]
 fn the_script_names_ten_archives_by_version_and_target_and_a_tag_must_be_the_version() {
@@ -285,8 +286,9 @@ fn the_script_names_ten_archives_by_version_and_target_and_a_tag_must_be_the_ver
 }
 
 /// `verify` compares the set of names before it opens an archive, and an archive it cannot list is a failure with a
-/// message, so these cases need no real archive. What it checks inside one (the three files, the licence texts, the
-/// kind of executable) runs on the ten real archives in the release workflow's `archives` job.
+/// message, so those cases need no real archive. Inside one, a fourth file, a missing binary and a changed LICENSE
+/// are refused here with an archive this test writes; the kind of executable and its execute permission need a binary
+/// of the target and run on the ten real archives in the release workflow's `archives` job (the pass path only).
 #[cfg(unix)]
 #[test]
 fn verify_refuses_a_directory_that_is_not_the_ten_archives() {
@@ -315,6 +317,44 @@ fn verify_refuses_a_directory_that_is_not_the_ten_archives() {
     refused("ten files that are not archives", "cannot list it");
     std::fs::write(dir.join("SHA256SUMS"), "").unwrap();
     refused("a file that is not one of the ten", &not_the_set);
+    std::fs::remove_file(dir.join("SHA256SUMS")).unwrap();
+
+    // Inside an archive: one real archive under the first name, which `verify` opens first and stops at. Both checks
+    // come before the kind of executable, so its binary is any file.
+    let stem = names[0].strip_suffix(".tar.gz").unwrap();
+    let bin = BINS[0].split_once(':').unwrap().0;
+    let staging = dir.with_extension("staging");
+    let pack = |license: &str, files: &[&str]| {
+        let _ = std::fs::remove_dir_all(&staging);
+        std::fs::create_dir_all(staging.join(stem)).unwrap();
+        std::fs::write(staging.join(stem).join("LICENSE"), license).unwrap();
+        std::fs::write(staging.join(stem).join("NOTICE"), read("NOTICE")).unwrap();
+        for file in files {
+            std::fs::write(staging.join(stem).join(file), "not a binary\n").unwrap();
+        }
+        // As `package` writes it (macOS's tar would add `._<name>` entries).
+        let tar = std::process::Command::new("tar")
+            .env("COPYFILE_DISABLE", "1")
+            .args(["--no-xattrs", "-czf"])
+            .arg(dir.join(names[0]))
+            .arg("-C")
+            .arg(&staging)
+            .arg(stem)
+            .status()
+            .unwrap();
+        assert!(tar.success());
+    };
+    let license = read("LICENSE");
+    pack(&license, &[bin, "README"]);
+    refused("an archive with a fourth file", ".tar.gz holds:");
+    pack(&license, &["LICENSE.txt"]);
+    refused("an archive without its binary", ".tar.gz holds:");
+    pack(&license.replacen("Apache", "apache", 1), &[bin]);
+    refused(
+        "an archive with another LICENSE",
+        "LICENSE is not the repository's",
+    );
+    std::fs::remove_dir_all(&staging).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

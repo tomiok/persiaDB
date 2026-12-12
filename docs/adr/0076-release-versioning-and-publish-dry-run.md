@@ -65,15 +65,16 @@ The crate names `persia`, `persia-format`, `persia-storage`, `persia-analysis`, 
 - The website's status text (`website/src/status.mjs`) no longer reads "unpublished" from the flag: it counts the
   crates as published only with `publish = true` and a version other than `0.0.0`. The guides and the README say
   "not published (version `0.0.0`)" instead of `publish = false`.
-- The dry run builds the packages, not their tests. `persia`'s integration tests that need `test-hooks` or `async`
-  (34 suites: `persia::internal`, the maintenance hooks, `AsyncDb`) did not build from its package, since the
-  dev-dependency that turns those features on is stripped. ROADMAP 10.5.14 gated them on their features, and
-  `just package-tests` runs `cargo test` in the package: see the amendment below.
+- The dry run builds the packages, not their tests. `persia`'s integration tests that need `internal`, `test-hooks`
+  or `async` (34 suites: `persia::internal`, the maintenance hooks, `AsyncDb`) were not all gated on them: 30 did
+  not build from its package, since the dev-dependency that turns those features on is stripped (the other four
+  were already gated on `async`). ROADMAP 10.5.14 gated them on their features, and `just package-tests` runs
+  `cargo test` in the package: see the amendment below.
 - The exact pins mean a user cannot mix releases of the building blocks; that is the intent. `fst` and
   `unicode-normalization` keep their own exact pins (ADR-0075).
-- `persia-server` and `persia-proto` are placeholders until M11 (the server binary exits with an error). They are in
-  the dry run so their packages stay valid, and the release checklist (`docs/releasing.md`, step 8) leaves them out of
-  `cargo publish` until M11.
+- `persia-server` and `persia-proto` are placeholders until M11 (the server binary exits with an error; since ROADMAP
+  10.5.3 it answers `--version`, see the amendment below). They are in the dry run so their packages stay valid, and
+  the release checklist (`docs/releasing.md`, step 8) leaves them out of `cargo publish` until M11.
 
 ## Amendment (2026-12-12, ROADMAP 10.5.3): prebuilt binaries
 
@@ -122,10 +123,10 @@ items that exist only with `internal`, `test-hooks` or `async`.
    attributes, so they run with `internal` and read as `ignore` without it (the two `compile_fail` ones passed in the
    package only because the module is private there). The `search` bench has `required-features = ["test-hooks"]`.
 2. **The workspace still runs every suite.** The dev-dependency on itself turns `test-hooks` (and with it
-   `internal`) and `async` on, so `cargo test -p persia` lists the same 548 tests in the same 48 binaries as before
-   the gates. `cargo test -p xtask` (`repo_checks/gates.rs`) fails when a file of `crates/persia` or a target's
-   `required-features` names a feature that dev-dependency leaves off, since such a suite would compile to nothing
-   and still pass; `slow` is the one feature a command line turns on instead.
+   `internal`) and `async` on, so `cargo test -p persia` lists the same 548 tests as before the gates (70 unit tests,
+   315 in the 45 suites, 163 doctests). `cargo test -p xtask` (`repo_checks/gates.rs`) fails when a file of
+   `crates/persia` or a target's `required-features` names a feature that dev-dependency leaves off, since such a suite
+   would compile to nothing and still pass; `slow` is the one feature a command line turns on instead.
 3. **`just package-tests`, and CI's `package-tests` job.** The recipe packages `persia` and the five crates it is
    built from as committed (`--allow-dirty` packages the working tree), unpacks them under `target/package/tests/`
    (cargo looks for no workspace above a `target/package` directory, so a target directory inside the repository
@@ -134,7 +135,7 @@ items that exist only with `internal`, `test-hooks` or `async`.
    so `--locked` holds every other crate to the version the package ships, and extracts with `tar -m`, because
    `cargo package` gives every file one fixed time and cargo would take an older build for a fresh one. Then it runs
    `cargo test` with no feature (238 tests pass, 18 doctests ignored), and `cargo check --all-targets` with each
-   other set of features `[features]` allows (`async`, `internal`, `async,internal`, `test-hooks`,
+   other set of features `[features]` allows without `slow` (`async`, `internal`, `async,internal`, `test-hooks`,
    `test-hooks,async`): a gate that leaves out a feature its suite needs fails with exactly the gate's features on.
    The xtask check holds that list to `[features]`. The `publish-dry-run` job and recipe are unchanged.
 4. **What stays out.** From the package the gated suites are type-checked, not run (run once by hand with

@@ -13,7 +13,7 @@
 //!
 //! The probes build offline, with the toolchain that runs xtask, from the sources `cargo metadata` has fetched. The
 //! standard library's tables are not checked at build time but reported (`unicode_tables_warning`): the tests
-//! `unicode_tables_report` of persia-engine and `a_command_warns_of_unicode_tables...` of persia-cli show that, and
+//! `unicode_tables_report` of persia-engine and `unicode_tables_warning` of persia-cli show that, and
 //! `just repo-checks` runs them with the dated nightly as well.
 
 use std::path::{Path, PathBuf};
@@ -60,13 +60,19 @@ pub fn run(root: &Path) -> Result<bool> {
     let lock = std::fs::read_to_string(root.join("Cargo.lock")).context("reading Cargo.lock")?;
     let mut problems = Vec::new();
 
+    // Before any probe: `cargo metadata` fetches the locked sources, and the probes build offline.
+    let mut sources = Vec::new();
+    for source in &SOURCES {
+        sources.push((source, source_dir(root, source.name)?));
+    }
+
     let control = probe(root, &work, "control", None, &lock)?;
     let out = cargo(&work, &control, "run")?;
     problems.extend(control_problem(&out));
 
-    for source in &SOURCES {
+    for (source, fetched) in sources {
         let patched = work.join("patched").join(source.name);
-        copy_dir(&source_dir(root, source.name)?, &patched)?;
+        copy_dir(&fetched, &patched)?;
         let tables = patched.join("src/tables.rs");
         let text = std::fs::read_to_string(&tables)
             .with_context(|| format!("reading {}", tables.display()))?;

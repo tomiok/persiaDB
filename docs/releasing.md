@@ -51,7 +51,7 @@ No crates.io token lives in the repository or in CI: the maintainer publishes, i
    of ROADMAP 10.5.4 will publish them once it exists.
 8. **Publish.** From a clean checkout of the tag, with the maintainer's crates.io token:
    `cargo publish --workspace --locked --exclude persia-server --exclude persia-proto`. The server and its protocol
-   crate stay off crates.io until they do something (M11; the server binary exits with an error until then), and
+   crate stay off crates.io until they do something (M11; the server binary answers only `--version` until then), and
    stay in the dry run so their packages keep building. Cargo publishes the crates in dependency order and waits for
    each to be available before the next. A crate that fails stops the run; fix forward with a patch release, since a
    published version cannot be replaced.

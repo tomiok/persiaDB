@@ -81,8 +81,9 @@ build carries one set of Unicode tables and cannot reproduce the output of the p
 - `cargo xtask unicode-tables` (CI's `repo-checks` job) builds a probe against a copy of each crate with its stated
   version rewritten, and requires the build to fail in `persia-analysis` with that crate's message. The report is
   tested on both sides: with the pinned toolchain the tests show that nothing is reported, and `just repo-checks`
-  runs them again with the dated nightly, whose std is ahead, where they show the one warning. That second side
-  lapses while the nightly's std equals `UNICODE_VERSION`; the tests print which side they ran.
+  runs them again with the dated nightly, whose std is ahead, where they show the one warning. Those runs set
+  `PERSIA_EXPECT_UNICODE_REPORT`, so they fail, rather than pass on the other side, once the nightly's std equals
+  `UNICODE_VERSION` (ROADMAP 10.5.19 meets that).
 
 ## Alternatives considered
 

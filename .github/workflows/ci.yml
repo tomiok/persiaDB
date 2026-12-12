@@ -220,11 +220,15 @@ jobs:
       - name: An open and the CLI report the standard library's Unicode tables when they are at another version (ROADMAP 10.5.13)
         # The standard library's tables are reported, not checked (ADR-0025 decision 4). The dated nightly's std is
         # ahead of `persia_analysis::UNICODE_VERSION`, so here the tests show the one warning; the test job runs them
-        # with the pinned toolchain, where they show that nothing is reported. Each prints which side it ran.
+        # with the pinned toolchain, where they show that nothing is reported. Here PERSIA_EXPECT_UNICODE_REPORT
+        # makes them fail if this toolchain has nothing to report. The CLI test is alone in its target: a test-name
+        # filter that matches nothing passes.
+        env:
+          PERSIA_EXPECT_UNICODE_REPORT: "1"
         run: |
           nightly="$(cat .github/nightly-toolchain)"
           cargo "+$nightly" test -p persia-engine --no-fail-fast --test unicode_tables_report --test unicode_tables_report_open
-          cargo "+$nightly" test -p persia-cli --test cli a_command_warns_of_unicode_tables
+          cargo "+$nightly" test -p persia-cli --test unicode_tables_warning
       - name: Dev compose file is valid and its pinned images resolve
         # Manifests only, no layers: catches an image that was deleted upstream (as minio/minio was).
         run: |

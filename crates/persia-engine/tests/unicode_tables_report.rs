@@ -9,7 +9,8 @@
 //! Which side runs depends on the toolchain, since only the standard library's tables can be at another version
 //! (the two crates fail the build). With the pinned toolchain the tables agree and the test shows that a creation
 //! warns of nothing. `just repo-checks` and CI's `repo-checks` job run this file again with the dated nightly, whose
-//! standard library is ahead: there it shows the one warning. The test prints which side it ran.
+//! standard library is ahead: there it shows the one warning. Those runs set `PERSIA_EXPECT_UNICODE_REPORT`, which
+//! fails a build with nothing to report.
 
 #![allow(clippy::unwrap_used, missing_docs)] // Tests: inputs are fixed.
 

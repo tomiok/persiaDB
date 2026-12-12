@@ -1331,25 +1331,3 @@ fn version_prints_the_binary_name_and_the_package_version() {
         assert_eq!(out.stderr, b"", "{flag}");
     }
 }
-
-/// A command says on standard error that the build's Unicode tables are not at the version analysis is defined by,
-/// and says nothing of them otherwise (ROADMAP 10.5.13, ADR-0025 decision 4). Only the standard library's tables can
-/// differ, and this test is compiled with the binary's toolchain, so `unicode_tables_warning` here is the binary's:
-/// with the pinned toolchain it is `None`; `just repo-checks` runs this test again with the dated nightly, whose
-/// standard library is ahead. `--version` prints its line alone either way.
-#[test]
-fn a_command_warns_of_unicode_tables_at_another_version_and_of_nothing_otherwise() {
-    let _serial = serial();
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("db.persia");
-    drop(database(&path));
-    let out = persia(&["verify", path_arg(&path)]);
-    assert!(out.status.success(), "{out:?}");
-    let stderr = String::from_utf8(out.stderr).unwrap();
-    match persia_engine::analysis::unicode_tables_warning() {
-        None => assert!(!stderr.contains("Unicode tables"), "{stderr}"),
-        Some(warning) => assert_eq!(stderr, format!("persia: warning: {warning}\n")),
-    }
-    let out = persia(&["--version"]);
-    assert_eq!(out.stderr, b"");
-}

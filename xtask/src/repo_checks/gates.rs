@@ -11,8 +11,8 @@
 //! The other direction, a suite that uses a gated item without its gate, does not build from the package:
 //! `just package-tests` (CI's `package-tests` job) fails on it, with no feature or with one of the sets of features
 //! its `for features in ...; do` line lists. A gate that leaves out one of the features its suite needs only fails
-//! with exactly the gate's features on, so that line must list every set `[features]` allows, which the second
-//! check here holds it to.
+//! with exactly the gate's features on, so that line must list every set `[features]` allows outside [`OPT_IN`],
+//! which the second check here holds it to.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

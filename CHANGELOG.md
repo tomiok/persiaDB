@@ -1239,12 +1239,13 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 ### Fixed
 - `cargo test` builds and passes in `persia`'s package (ROADMAP 10.5.14, ADR-0076 amended). `cargo package` strips
   the dev-dependency through which the workspace turns on `test-hooks` and `async` for the crate's tests, so the 34
-  suites, the unit test and the 18 doctests of the hidden layer that need `internal`, `test-hooks` or `async` are
-  now gated on the feature, and the `search` bench requires `test-hooks`; before, `cargo test` in the unpacked crate
-  did not build. The workspace's test runs are unchanged (the same 548 tests of `persia`). For contributors,
-  `just package-tests` (CI's new `package-tests` job) packages `persia` and the crates it is built from, runs
-  `cargo test` in the unpacked package and type-checks every target with each other set of its features, and
-  `cargo test -p xtask` fails when a gate names a feature the workspace's test runs leave off.
+  suites that need `internal`, `test-hooks` or `async` (30 of them not gated until now), the unit test and the 18
+  doctests of the hidden layer are gated on the feature, and the `search` bench requires `test-hooks`; before,
+  `cargo test` in the unpacked crate did not build. The workspace's test runs are unchanged (the same 548 tests of
+  `persia`). For contributors, `just package-tests` (CI's new `package-tests` job) packages `persia` and the crates
+  it is built from, runs `cargo test` in the unpacked package and type-checks every target with each other set of
+  its features without `slow`, and `cargo test -p xtask` fails when a gate names a feature the workspace's test runs
+  leave off.
 - An FST node that holds no keys (other than an empty map's root) is corruption (ROADMAP 15.2.48, SPEC §5.3,
   ADR-0072 amended). `fst`'s stream walks every path, keyless ones too, and the structure check did not bound them: a
   few hundred bytes of such nodes behind valid checksums made the first query of a field (or the first `get`),

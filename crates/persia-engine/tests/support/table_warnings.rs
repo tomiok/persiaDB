@@ -38,7 +38,9 @@ impl tracing::Subscriber for Warnings {
 }
 
 /// Runs `opens` and checks what it logged about the tables: `persia_analysis::unicode_tables_warning()` as exactly
-/// one warning when it is `Some`, and nothing when it is `None`. Prints which side ran.
+/// one warning when it is `Some`, and nothing when it is `None`. A run that sets `PERSIA_EXPECT_UNICODE_REPORT` (the
+/// dated-nightly runs of `just repo-checks` and CI) must be on the `Some` side: without that, a toolchain whose
+/// tables agree would pass as a second "nothing reported" run. Prints which side ran (shown under `-- --nocapture`).
 pub fn assert_reported_once(opens: impl FnOnce()) {
     let expected = persia_analysis::unicode_tables_warning();
     let warnings = Arc::new(Warnings::default());
@@ -50,6 +52,11 @@ pub fn assert_reported_once(opens: impl FnOnce()) {
         .collect();
     match expected {
         None => {
+            assert!(
+                std::env::var_os("PERSIA_EXPECT_UNICODE_REPORT").is_none(),
+                "PERSIA_EXPECT_UNICODE_REPORT is set, and this build has nothing to report: the run that must show \
+                 the warning needs a toolchain whose std is at another Unicode version (ADR-0025 decision 4)"
+            );
             println!("the tables of this build are at the pinned version: no warning expected");
             assert!(about_tables.is_empty(), "{about_tables:?}");
         }

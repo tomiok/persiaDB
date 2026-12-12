@@ -59,9 +59,10 @@ repo-checks:
     cargo xtask public-api --check
     # The standard library's tables are reported, not checked: with the dated nightly, whose std is ahead of
     # `persia_analysis::UNICODE_VERSION`, an open logs the one warning and `persia` prints it (ROADMAP 10.5.13). With
-    # the pinned toolchain, `test` runs the same tests and they show that nothing is reported
-    cargo +{{ nightly }} test -p persia-engine --no-fail-fast --test unicode_tables_report --test unicode_tables_report_open
-    cargo +{{ nightly }} test -p persia-cli --test cli a_command_warns_of_unicode_tables
+    # the pinned toolchain, `test` runs the same tests and they show that nothing is reported. Here
+    # PERSIA_EXPECT_UNICODE_REPORT makes them fail if this toolchain has nothing to report
+    PERSIA_EXPECT_UNICODE_REPORT=1 cargo +{{ nightly }} test -p persia-engine --no-fail-fast --test unicode_tables_report --test unicode_tables_report_open
+    PERSIA_EXPECT_UNICODE_REPORT=1 cargo +{{ nightly }} test -p persia-cli --test unicode_tables_warning
 
 # Miri covers persia-format and the pure parsers of persia-engine (ROADMAP 0.6.6): documents (CBOR, datetimes),
 # tombstone sidecars, segment section kinds, norms, the FST check, the manifest codec, WAL chunks and the document
@@ -89,7 +90,7 @@ publish-dry-run:
 # `persia` and the crates it is built from, as committed (like `publish-dry-run`, `cargo package` refuses uncommitted
 # changes: `just package-tests --allow-dirty` packages the working tree), unpacks them under `target/package/tests/`,
 # and runs `cargo test` with the default features, then type-checks every target with each other set of `persia`'s
-# features a gate can name, so a gate that leaves out a feature its suite needs fails. The unpacked crates stand in
+# features but `slow`, so a gate that leaves out a feature its suite needs fails. The unpacked crates stand in
 # for crates.io, where none is yet (a `[patch]` passed with `--config`). Uploads nothing, needs no token. CI's
 # `package-tests` job runs this recipe.
 package-tests *package_args:
@@ -137,9 +138,9 @@ package-tests *package_args:
     }
     # What the package's user runs. The suites gated on a feature compile to nothing here.
     run test
-    # A gate names every feature its suite needs: with each other set of features (`test-hooks` implies `internal`),
-    # what is not gated out still builds, benches included; with the last, the set the workspace's test runs have,
-    # every suite builds from the package's files. A new feature of `persia` adds its sets here.
+    # A gate names every feature its suite needs: with each other set of features but `slow` (`test-hooks` implies
+    # `internal`), what is not gated out still builds, benches included; with the last, the set the workspace's test
+    # runs have, every suite builds from the package's files. A new feature of `persia` adds its sets here.
     for features in async internal async,internal test-hooks test-hooks,async; do
         run check --all-targets --features "$features"
     done
