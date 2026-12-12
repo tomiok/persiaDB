@@ -15,6 +15,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   minor and a patch release may change, what is not covered, and what holds before 1.0. README and `CONTRIBUTING.md`
   link it. For contributors, `cargo test -p xtask` checks the page's three sections, its link to SPEC §15 and the two
   links.
+- The deprecation policy, in `docs/stability.md` (ROADMAP 10.5.9): a public item carries
+  `#[deprecated(since = "X.Y.Z", note = "...")]` naming its replacement, a request field and a CLI flag keep working
+  with a warning from the server or the CLI, each has a **Deprecated** CHANGELOG entry, and only a major release removes
+  one, after at least one minor release that ships it deprecated; before 1.0 a `0.x` minor may remove an item without
+  a deprecation first; the on-disk format follows SPEC §15 instead. A worked example walks a rename through `1.4.0` to
+  `2.0.0`. For contributors, `cargo test -p xtask` refuses a `#[deprecated]` in a published crate without `since` (a
+  version) or a note.
 - Explicit `OR` in user text `q` (`persia-engine`, `persia`; SPEC §7.1.1, §7.6, ADR-0074, ROADMAP 10.1.70). `OR`
   between two clauses that are not excluded joins them into one required OR group that any one of them, its
   operands, satisfies: it binds tighter than the default AND and a chain is one group (`a b OR c` requires `a` and

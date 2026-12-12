@@ -86,3 +86,48 @@ notice (ROADMAP 10.5.2).
 The format's version is independent of the release version: a release may keep the format, and a format change
 comes with the release that writes it. The release notes name the format version a release writes under **Format**
 (`CHANGELOG.md`).
+
+## Deprecation
+
+An item is deprecated before it is removed, so a caller sees a warning for at least one release before a build or
+a request breaks.
+
+**How each surface deprecates.**
+
+- **A public item of the Rust API** carries `#[deprecated(since = "X.Y.Z", note = "...")]`: `since` is the first
+  release that ships the deprecation, and the note names the replacement (or says there is none, and why). Its doc
+  comment says the same. A repository check (`cargo test -p xtask`) refuses a `#[deprecated]` in a published crate
+  without `since` or without a note.
+- **A request field of the HTTP API** (or of the request JSON, SPEC §7.1.4) is still accepted with its meaning, and
+  the server logs a warning that names the field and its replacement each time a request uses it. The API reference
+  marks it deprecated.
+- **A CLI flag or command** still works, prints a warning naming the replacement to standard error (never to standard
+  output, which scripts read), and `--help` marks it deprecated.
+- Each deprecation has an entry under **Deprecated** in `CHANGELOG.md`, in the release that ships it.
+
+**How long it stays.** A deprecation ships in a minor release (or a major one), never a patch. A deprecated item, field
+or flag stays through at least **one minor release** that ships it deprecated, and only a major release removes it,
+with an entry under **Removed**. An item deprecated in `1.4.0` can go in `2.0.0`; an item deprecated in `2.0.0`
+itself stays through at least one `2.x` minor release and goes in `3.0.0` at the earliest.
+
+**Before 1.0**, an item may be removed in the next `0.x` minor release without a deprecation first. Where the
+replacement exists already, Persia deprecates in one `0.x` release and removes in a later one.
+
+**The on-disk format** does not deprecate: SPEC §15 governs it instead. A release may stop writing a format version
+or a feature flag, and it keeps reading it as [The on-disk format](#the-on-disk-format) states.
+
+**A worked example.** Suppose (hypothetically) that `SearchRequest::top(n)` is renamed `limit(n)` in `1.4.0`:
+
+1. `1.4.0` adds `limit` and marks the old method, so a caller's build warns:
+
+   ```rust,ignore
+   #[deprecated(since = "1.4.0", note = "use `SearchRequest::limit`, which it calls")]
+   pub fn top(self, n: usize) -> Self {
+       self.limit(n)
+   }
+   ```
+
+   The request JSON's `top` key is still read as `limit` and logs a warning, and `persia search --top` prints one to
+   standard error. `CHANGELOG.md` lists `limit` under **Added** and `top`, the key and the flag under **Deprecated**.
+2. `1.5.0` and every later `1.x` release keep all three working, with the warnings.
+3. `2.0.0` removes them, listed under **Removed**. A caller who fixed the warnings in `1.x` has nothing to change.

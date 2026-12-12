@@ -4,6 +4,8 @@
 //!   for ([`SURFACES`]: the Rust API, the server's HTTP API, the on-disk format), and links SPEC §15, where the
 //!   format's own version is defined.
 //! - **Linked from README and `CONTRIBUTING.md`.** Each links the page, so a user and a contributor find it.
+//! - **Deprecation (ROADMAP 10.5.9).** The page's `## Deprecation` section states how long a deprecated item stays
+//!   and shows a worked example; a `#[deprecated]` in a published crate names `since` (a version) and a note.
 
 use super::guides::read;
 
@@ -101,4 +103,249 @@ fn a_link_is_a_markdown_link_target() {
     assert!(links_the_page("[stability](docs/stability.md#the-rust-api)"));
     assert!(!links_the_page("see docs/stability.md"));
     assert!(!links_the_page("[x](./docs/stability.mdx)"));
+}
+
+// --- Deprecation (ROADMAP 10.5.9) ---
+
+/// The attribute text of every `#[deprecated...]` in `source`, from `#` to its closing `]`: an attribute line is one
+/// that starts (after indentation) with `#[deprecated`, as rustfmt writes it, so a doc comment or a string that
+/// mentions one is not read. The attribute may span lines; brackets inside string literals are skipped.
+fn deprecated_attributes(source: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let lines: Vec<&str> = source.lines().collect();
+    for (at, line) in lines.iter().enumerate() {
+        let trimmed = line.trim_start();
+        let Some(after) = trimmed.strip_prefix("#[deprecated") else {
+            continue;
+        };
+        if after.starts_with(|c: char| c.is_alphanumeric() || c == '_') {
+            continue; // `#[deprecated_something]`, another attribute
+        }
+        let mut text = String::new();
+        let (mut depth, mut in_string, mut escaped) = (0_i32, false, false);
+        'lines: for next in lines.iter().skip(at) {
+            let part = if text.is_empty() { trimmed } else { next.trim() };
+            if !text.is_empty() {
+                text.push(' ');
+            }
+            for c in part.chars() {
+                text.push(c);
+                if in_string {
+                    match (escaped, c) {
+                        (true, _) => escaped = false,
+                        (false, '\\') => escaped = true,
+                        (false, '"') => in_string = false,
+                        _ => {}
+                    }
+                    continue;
+                }
+                match c {
+                    '"' => in_string = true,
+                    '[' | '(' => depth += 1,
+                    ']' | ')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break 'lines;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        out.push(text);
+    }
+    out
+}
+
+/// What a `#[deprecated...]` attribute lacks: a `since = "X.Y.Z"` and a `note = "..."` that is not empty.
+fn deprecated_problems(attribute: &str) -> Vec<&'static str> {
+    let args = attribute
+        .strip_prefix("#[deprecated(")
+        .and_then(|rest| rest.strip_suffix(")]"));
+    let Some(args) = args else {
+        // `#[deprecated]` or `#[deprecated = "note"]`: no `since`.
+        return if attribute.contains('=') {
+            vec!["no `since`"]
+        } else {
+            vec!["no `since`", "no `note`"]
+        };
+    };
+    let pairs = key_string_pairs(args);
+    let value = |key: &str| {
+        pairs
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.clone())
+    };
+    let mut problems = Vec::new();
+    match value("since") {
+        None => problems.push("no `since`"),
+        Some(since) if !is_version(&since) => problems.push("`since` is not a version X.Y.Z"),
+        Some(_) => {}
+    }
+    if !value("note").is_some_and(|note| !note.trim().is_empty()) {
+        problems.push("no `note`");
+    }
+    problems
+}
+
+/// The `key = "value"` pairs of an attribute's arguments, in order, the values unescaped as far as `\"` and `\\`
+/// (enough to read a note): a comma, a `=` or a bracket inside a value is part of it. Stops at anything else.
+fn key_string_pairs(args: &str) -> Vec<(String, String)> {
+    let mut pairs = Vec::new();
+    let mut rest = args.trim_start_matches([' ', ',']);
+    while let Some((key, after)) = rest.split_once('=') {
+        let key = key.trim();
+        let Some(mut chars) = after.trim_start().strip_prefix('"').map(str::chars) else {
+            break;
+        };
+        let mut value = String::new();
+        let mut closed = false;
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' => value.extend(chars.next()),
+                '"' => {
+                    closed = true;
+                    break;
+                }
+                c => value.push(c),
+            }
+        }
+        if !closed || key.is_empty() || !key.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            break;
+        }
+        pairs.push((key.to_owned(), value));
+        rest = chars.as_str().trim_start_matches([' ', ',']);
+    }
+    pairs
+}
+
+/// Whether `text` is a release version `X.Y.Z` (no pre-release or build suffix).
+pub(super) fn is_version(text: &str) -> bool {
+    let parts: Vec<&str> = text.split('.').collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+#[test]
+fn deprecated_items_of_the_published_crates_name_since_and_a_note() {
+    let mut problems = Vec::new();
+    for dir in super::includes::published_crates() {
+        for file in super::includes::rust_files(&super::guides::root().join(&dir)) {
+            let text = std::fs::read_to_string(&file).unwrap();
+            for attribute in deprecated_attributes(&text) {
+                for problem in deprecated_problems(&attribute) {
+                    problems.push(format!("{}: {attribute}: {problem}", file.display()));
+                }
+            }
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "docs/stability.md (Deprecation) asks for `#[deprecated(since = \"X.Y.Z\", note = \"...\")]`:\n{problems:#?}"
+    );
+}
+
+#[test]
+fn a_deprecated_attribute_without_since_or_a_note_fails() {
+    let check = |source: &str| -> Vec<Vec<&'static str>> {
+        deprecated_attributes(source)
+            .iter()
+            .map(|a| deprecated_problems(a))
+            .collect()
+    };
+    let none: Vec<&str> = Vec::new();
+    assert_eq!(
+        check("#[deprecated(since = \"1.4.0\", note = \"use `limit`\")]\npub fn top() {}"),
+        [none.clone()]
+    );
+    // Spread over lines, with brackets and a comma inside the note.
+    assert_eq!(
+        check(
+            "    #[deprecated(\n        since = \"1.4.0\",\n        note = \"use `f(x)[0]`, not this\"\n    )]\n    fn f() {}"
+        ),
+        [none.clone()]
+    );
+    assert_eq!(check("#[deprecated]\nfn f() {}"), [vec!["no `since`", "no `note`"]]);
+    assert_eq!(check("#[deprecated = \"use g\"]\nfn f() {}"), [vec!["no `since`"]]);
+    assert_eq!(check("#[deprecated(note = \"use g\")]\nfn f() {}"), [vec!["no `since`"]]);
+    assert_eq!(check("#[deprecated(since = \"1.4.0\")]\nfn f() {}"), [vec!["no `note`"]]);
+    assert_eq!(
+        check("#[deprecated(since = \"1.4.0\", note = \"\")]\nfn f() {}"),
+        [vec!["no `note`"]]
+    );
+    assert_eq!(
+        check("#[deprecated(since = \"soon\", note = \"use g\")]\nfn f() {}"),
+        [vec!["`since` is not a version X.Y.Z"]]
+    );
+    // A `since` inside the note is the note's text, not the key.
+    assert_eq!(
+        check("#[deprecated(note = \"a, since = \\\"1.0.0\\\"\")]\nfn f() {}"),
+        [vec!["no `since`"]]
+    );
+    assert_eq!(
+        key_string_pairs("since = \"1.4.0\", note = \"use `f(x)[0]`, a = b\""),
+        [
+            ("since".to_owned(), "1.4.0".to_owned()),
+            ("note".to_owned(), "use `f(x)[0]`, a = b".to_owned())
+        ]
+    );
+    // A doc comment or a string that mentions the attribute is not one, nor is another attribute.
+    assert!(check("/// Use `#[deprecated]` here.\nconst S: &str = \"#[deprecated]\";\n#[deprecated_x]").is_empty());
+}
+
+/// The body of the `## {heading}` section of a Markdown text: the lines after it up to the next `## ` heading
+/// outside a fenced code block.
+pub(super) fn section<'a>(markdown: &'a str, heading: &str) -> Option<&'a str> {
+    let mut fenced = false;
+    let mut start = None;
+    let mut offset = 0;
+    for line in markdown.split_inclusive('\n') {
+        let at = offset;
+        offset += line.len();
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced {
+            continue;
+        }
+        if let Some(h) = line.strip_prefix("## ") {
+            if let Some(start) = start {
+                return markdown.get(start..at);
+            }
+            if h.trim() == heading {
+                start = Some(offset);
+            }
+        }
+    }
+    start.and_then(|start| markdown.get(start..))
+}
+
+#[test]
+fn the_deprecation_section_states_the_rule_with_a_worked_example() {
+    let page = read(PAGE);
+    let body = section(&page, "Deprecation").expect("docs/stability.md has no `## Deprecation` section");
+    for needed in [
+        "at least **one minor release**",
+        "only a major release removes it",
+        "SPEC §15",
+        "**A worked example.**",
+        "#[deprecated(since = \"",
+    ] {
+        assert!(
+            body.contains(needed),
+            "docs/stability.md, Deprecation: lacks {needed:?}"
+        );
+    }
+}
+
+#[test]
+fn a_section_ends_at_the_next_heading_outside_code() {
+    let md = "# T\n## A\na\n```\n## not\n```\n## B\nb\n";
+    assert_eq!(section(md, "A"), Some("a\n```\n## not\n```\n"));
+    assert_eq!(section(md, "B"), Some("b\n"));
+    assert_eq!(section(md, "C"), None);
 }
