@@ -205,6 +205,11 @@ type Cursor string // a cursor token: opaque base64url text (SPEC §7.4)
 // both decode to the bytes.
 type KeywordValue []byte
 
+// UnmarshalJSON takes a string as its UTF-8 bytes, and {"base64url": "..."} as base64url without
+// padding (RFC 4648 §5, base64.RawURLEncoding). encoding/json's own []byte form (padded standard
+// base64) is neither form, so the type needs this method.
+func (k *KeywordValue) UnmarshalJSON(b []byte) error
+
 type Facet struct {
     Field  string
     Values []FacetValue
@@ -225,6 +230,10 @@ type Relaxation struct {
     Fallback       string       // "static_rank" | "recency" when L5 found the hits, "" otherwise
     FiltersDropped bool         // "filters_dropped"
 }
+
+// UnmarshalJSON reads "corrected", a JSON object, with json.Decoder tokens, so Corrected keeps the
+// object's order: encoding/json cannot fill a slice from an object, and a map would lose the order.
+func (r *Relaxation) UnmarshalJSON(b []byte) error
 
 type Correction struct {
     Original  string // the word as the user wrote it: "Zapatilas"

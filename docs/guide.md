@@ -2,8 +2,8 @@
 
 > **Status: pre-alpha.** The public `persia` API (M10) is in progress: `Db`, `OpenOptions` and `Collection` work, but
 > the crates are not published yet (`publish = false`), and the on-disk format is unstable until v1.0. There is no
-> compatibility promise (SPEC §15). Counts in this guide are the 2026-12-10 snapshot in
-> [`PROGRESS.md`](../PROGRESS.md): **532 of 724 MVP leaves done (73%)**. That file is regenerated from
+> compatibility promise (SPEC §15). Counts in this guide are the 2026-12-12 snapshot in
+> [`PROGRESS.md`](../PROGRESS.md): **549 of 728 MVP leaves done (75%)**. That file is regenerated from
 > [`ROADMAP.md`](../ROADMAP.md) and is the live status.
 
 This guide is the narrative source for the project website. Each second-level heading is a page.
@@ -32,7 +32,7 @@ allowed libraries.
 
 ### What works today
 
-M0 to M7 and M9 are done; M8, M10 and M15 are in progress (see [Roadmap](#roadmap)). What exists, by crate:
+M0 to M7 and M9 are done; M8, M10, M14 and M15 are in progress (see [Roadmap](#roadmap)). What exists, by crate:
 
 - `persia-format` (M1): bounds-checked encodings, varints, integer and block codecs, CRC32C and xxh3, block
   framing, the container header and superblock, frames and the frame scanner, the memory-mapped reader, golden
@@ -734,8 +734,8 @@ milestone, after the protocol exists.
 
 Work is a tree: milestone, then section, then leaf. Every leaf is one issue and one pull request.
 Status lives on the leaves only (`[ ]` todo, `[~]` in progress, `[x]` done). [`PROGRESS.md`](../PROGRESS.md)
-derives the rest, and it is the live status. The table below is the **2026-12-10** snapshot
-(532 / 724 MVP leaves, 73%; post-MVP milestones are not counted). The leaves marked `[~]` are listed in
+derives the rest, and it is the live status. The table below is the **2026-12-12** snapshot
+(549 / 728 MVP leaves, 75%; post-MVP milestones are not counted). The leaves marked `[~]` are listed in
 [`PROGRESS.md`](../PROGRESS.md).
 
 A milestone is **done** when every leaf is done, and **in progress** when some of its leaves are done or marked
@@ -752,16 +752,16 @@ have started is **ready** when its dependencies are done and **blocked** while o
 | **M5** Segments | Segment writer and reader | M1, M3, M4 | Done, 48/48 |
 | **M6** Durability | WAL, commit, merge, recovery | M2, M5 | Done, 52/52 |
 | **M7** Query | Parser, BM25F, top-k, facets | M5 (M6 for end-to-end) | Done, 51/51 |
-| **M8** Relaxation | The zero-results cascade | M7 | In progress, 55/59 |
+| **M8** Relaxation | The zero-results cascade | M7 | In progress, 56/60 |
 | **M9** Blobs | Pack file, remote blobs, GC | M1, M2 | Done, 44/44 |
-| **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1` | M6, M7, M8, M9 | In progress, 61/85 |
+| **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1` | M6, M7, M8, M9 | In progress, 73/86 |
 | **M11** Server | gRPC, HTTP, image | M10 | Blocked, 0/25 |
 | **M12** Cloud | S3, GCS, Azure, cache, replicate | M2, M6, M9, M11 | Blocked, 0/29 |
-| **M13** Kubernetes | Lease, shards, router, Helm | M11, M12 | Blocked, 0/33 |
-| **M14** SDKs | Network clients after M11 and M13 (Rust and Go 14.2–14.3, compatibility 14.4, TypeScript 14.5); embedded SDKs after M10 (14.6) | M11 and M13 for the network clients; M10 for 14.6 | Blocked, 0/31 |
+| **M13** Kubernetes | Lease, shards, router, Helm | M11, M12 | Blocked, 0/34 |
+| **M14** SDKs | Network clients after M11 and M13 (Rust and Go 14.2–14.3, compatibility 14.4, TypeScript 14.5); embedded SDKs after M10 (14.6) | M11 and M13 for the network clients; M10 for 14.6 | In progress, 1/31 |
 | **M15** v1.0 | Benchmarks, hardening, format freeze | M1–M14 (benchmarks may start after M7) | In progress, 39/83 |
 
-M0 to M7 and M9 are done; M8, M10 and M15 are in progress; M11 to M14 are blocked. The generated ready-next
+M0 to M7 and M9 are done; M8, M10, M14 and M15 are in progress; M11 to M13 are blocked. The generated ready-next
 list is in [`PROGRESS.md`](../PROGRESS.md).
 
 ### M0 — Project bootstrap
@@ -835,7 +835,7 @@ performance work early (M15).
 
 ### M8 — Zero-results avoidance
 
-In progress (55 of 59). Depends on M7. The cascade in [Features](#features). Done: orchestration,
+In progress (56 of 60). Depends on M7. The cascade in [Features](#features). Done: orchestration,
 ordering across levels (ADR-0037), the time budget, the response metadata (8.1), synonyms (8.2.1,
 ADR-0039), dropping terms (8.2.2, ADR-0038), prefix (8.2.3, ADR-0040), and fuzzy with "did you mean" corrections
 (8.2.4, ADR-0042), the fallback (8.2.5, ADR-0044), the `last_resort` filter step (8.2.6), typo tiers (8.2.7),
@@ -862,7 +862,7 @@ handle holds a reader lease (13.7.7).
 
 ### M10 — Embedded API
 
-In progress (61 of 85). Depends on M6, M7, M8, and M9. The first user-facing release. Done: public `Db`,
+In progress (73 of 86). Depends on M6, M7, M8, and M9. The first user-facing release. Done: public `Db`,
 `OpenOptions` and `Collection` (with documents, search, blobs, `Db::backup`, and the `async` feature's `AsyncDb` and
 `AsyncCollection`), concurrency and shutdown semantics, rustdoc and examples, a README quickstart that CI actually
 runs, and the `persia` CLI. Left for v1.0: release engineering (10.5: versioning, the `v0.1.0-alpha` tag that states
@@ -890,7 +890,8 @@ behind a flag.
 
 ### M14 — SDKs
 
-Blocked on M11 for a stable protocol, and on M13 for shard-aware routing. A language-neutral
+In progress (1 of 31): the refresh of [`docs/sdk/`](./sdk/README.md) against the current facade (14.6.12) is
+done. The network clients are blocked on M11 for a stable protocol, and on M13 for shard-aware routing. A language-neutral
 conformance suite, then the Rust client and the Go client, then a compatibility matrix and release
 automation. Rust and Go network clients are 14.2 and 14.3, compatibility is 14.4, and the TypeScript network client is 14.5. Those still depend on M11 and M13. The in-process bindings are 14.6 (v1.0): they depend on M10, not on M11. The design is ADR-0018 and
 [`docs/sdk/`](./sdk/README.md). The same leaves stay listed under M16 and 21.1. 16.4.1 and 16.6 stay v1.1. The Python HTTP client (21.2) stays v1.2.

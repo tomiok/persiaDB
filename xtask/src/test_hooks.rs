@@ -11,11 +11,13 @@
 //! - a target of `crates/persia-engine/tests/` or `crates/persia-engine/benches/` whose code (not a comment) names
 //!   `feature = "test-hooks"` is not named on a line: `--test <name>` for a test, `--bench <name>` for a bench;
 //! - the two lines do not name the same targets;
-//! - a line names a target that has no file.
+//! - a line names a target that has no file;
+//! - a module file that targets include names `feature = "test-hooks"` in its code.
 //!
 //! A target is what Cargo discovers there: a top-level `<name>.rs`, or a directory `<name>/` with a `main.rs`, whose
 //! files are read whole (`tests/segment/`). Other directories (`support/`, `reference/`) hold modules that targets
-//! include, and the file that includes one is the target that runs it.
+//! include with `mod` or `#[path]`. The check does not follow those includes, so it cannot tell which suite a gate in
+//! a module belongs to: such a gate goes in the target that includes the module, and the last rule enforces that.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -66,6 +68,9 @@ pub struct Targets {
     pub all: BTreeSet<Target>,
     /// Those whose code names `feature = "test-hooks"`, with the file that names it, relative to the repository root.
     pub gated: BTreeMap<Target, String>,
+    /// The module files (under a directory without a `main.rs`) whose code names `feature = "test-hooks"`, relative
+    /// to the repository root.
+    pub gated_modules: Vec<String>,
 }
 
 pub fn run(root: &Path) -> Result<bool> {
@@ -95,27 +100,54 @@ fn engine_targets(root: &Path) -> Result<Targets> {
         ("tests", Target::Test as fn(String) -> Target),
         ("benches", Target::Bench),
     ] {
-        for (name, files) in target_files(&root.join(ENGINE).join(dir))? {
+        let found = target_files(&root.join(ENGINE).join(dir))?;
+        for (name, files) in found.targets {
             let t = target(name);
             for file in files {
-                let text = std::fs::read_to_string(&file)
-                    .with_context(|| format!("reading {}", file.display()))?;
-                if names_test_hooks(&text) {
-                    let shown = file.strip_prefix(root).unwrap_or(&file);
-                    targets.gated.insert(t.clone(), shown.display().to_string());
+                if gated_file(&file)? {
+                    targets.gated.insert(t.clone(), shown(root, &file));
                     break;
                 }
             }
             targets.all.insert(t);
         }
+        for file in found.modules {
+            if gated_file(&file)? {
+                targets.gated_modules.push(shown(root, &file));
+            }
+        }
     }
     Ok(targets)
 }
 
-/// The targets Cargo discovers in `dir`, by name, each with its `.rs` files in path order: a top-level `<name>.rs`,
-/// or every `.rs` file under a directory `<name>/` that has a `main.rs`.
-fn target_files(dir: &Path) -> Result<Vec<(String, Vec<PathBuf>)>> {
-    let mut out = Vec::new();
+/// Whether the source file at `path` names `feature = "test-hooks"` in its code.
+fn gated_file(path: &Path) -> Result<bool> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    Ok(names_test_hooks(&text))
+}
+
+/// `path` relative to the repository `root`, for a message.
+fn shown(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .display()
+        .to_string()
+}
+
+/// What [`target_files`] finds in a `tests/` or `benches/` directory.
+#[derive(Debug, Default)]
+struct Found {
+    /// The targets Cargo discovers, by name, each with its `.rs` files in path order.
+    targets: Vec<(String, Vec<PathBuf>)>,
+    /// The `.rs` files under the other directories: modules that targets include.
+    modules: Vec<PathBuf>,
+}
+
+/// The targets Cargo discovers in `dir` (a top-level `<name>.rs`, or every `.rs` file under a directory `<name>/` that
+/// has a `main.rs`), and the module files under its other directories.
+fn target_files(dir: &Path) -> Result<Found> {
+    let mut found = Found::default();
     for path in sorted_entries(dir)? {
         let Some(name) = path.file_stem().and_then(|s| s.to_str()).map(str::to_owned) else {
             continue;
@@ -124,13 +156,15 @@ fn target_files(dir: &Path) -> Result<Vec<(String, Vec<PathBuf>)>> {
             if path.join("main.rs").is_file() {
                 let mut files = Vec::new();
                 rs_files_under(&path, &mut files)?;
-                out.push((name, files));
+                found.targets.push((name, files));
+            } else {
+                rs_files_under(&path, &mut found.modules)?;
             }
         } else if path.extension().is_some_and(|e| e == "rs") {
-            out.push((name, vec![path]));
+            found.targets.push((name, vec![path]));
         }
     }
-    Ok(out)
+    Ok(found)
 }
 
 /// The `.rs` files under `dir`, at any depth, in path order.
@@ -154,8 +188,10 @@ fn sorted_entries(dir: &Path) -> Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-/// Whether Rust source `text` names `feature = "test-hooks"` in its code (in a `cfg`, a `cfg_attr`, a `cfg!`):
-/// whitespace is ignored, and a comment does not count.
+/// Whether Rust source `text` names `feature = "test-hooks"` in its code: whitespace is ignored, and a comment does
+/// not count. In practice that is a `cfg`, a `cfg_attr` or a `cfg!`. Literals are kept, since the feature's name in a
+/// `cfg` is one, so a raw string or `stringify!` with that text counts too. That makes the check fail with a message
+/// naming the file, never pass with a suite left out.
 pub fn names_test_hooks(text: &str) -> bool {
     let code: String = without_comments(text)
         .chars()
@@ -175,6 +211,13 @@ pub fn check(justfile: &str, ci: &str, targets: &Targets) -> Vec<String> {
         ),
         (format!("CI's {JOB} job"), hooks_lines(job_body(ci, JOB))),
     ];
+    for file in &targets.gated_modules {
+        problems.push(format!(
+            "{file} names `feature = \"test-hooks\"`, but it is a module that targets include, and this check does \
+             not follow includes to see which suites need the feature; put the gate in each target file that \
+             includes it"
+        ));
+    }
     let mut named = Vec::new();
     for (place, lines) in &places {
         match lines.as_slice() {
@@ -247,24 +290,37 @@ fn job_body<'a>(workflow: &'a str, name: &str) -> Vec<&'a str> {
 }
 
 /// The commands among `lines` (a recipe line, or a step's `run:` value) that run `cargo test` with persia-engine's
-/// `test-hooks` on: `-p persia-engine` (or `--package`) with `test-hooks`, or `persia-engine/test-hooks`. Comments are
-/// left out.
+/// `test-hooks` on: `-p persia-engine` (or `--package`) with `test-hooks`, or `persia-engine/test-hooks`. Comments,
+/// whole-line or trailing, are left out.
 fn hooks_lines(lines: Vec<&str>) -> Vec<String> {
     lines
         .into_iter()
         .map(|l| {
-            let l = l.trim();
+            let l = without_trailing_comment(l.trim());
             let l = l.strip_prefix("- ").unwrap_or(l).trim_start();
             let l = l.strip_prefix("run:").unwrap_or(l).trim();
             l.trim_matches(['"', '\'']).trim_start_matches('@')
         })
-        .filter(|l| !l.starts_with('#'))
+        .filter(|l| !l.is_empty())
         .filter(|l| {
             let words: Vec<&str> = l.split_whitespace().collect();
             words.windows(2).any(|w| w == ["cargo", "test"]) && engine_hooks(&words)
         })
         .map(str::to_owned)
         .collect()
+}
+
+/// `line` up to its comment: a `#` that starts the line or follows whitespace starts one, in sh and in YAML alike. A
+/// `#` inside quotes is not told apart; no cargo line has one.
+fn without_trailing_comment(line: &str) -> &str {
+    let mut prev = None;
+    for (i, c) in line.char_indices() {
+        if c == '#' && prev.is_none_or(char::is_whitespace) {
+            return line[..i].trim_end();
+        }
+        prev = Some(c);
+    }
+    line
 }
 
 /// Whether `words` turn on persia-engine's `test-hooks`: `persia-engine/test-hooks`, or `test-hooks` on a line that
@@ -366,6 +422,7 @@ test-slow:
                 (bench("c"), "crates/persia-engine/benches/c.rs".to_owned()),
             ]
             .into(),
+            gated_modules: Vec::new(),
         }
     }
 
@@ -482,6 +539,46 @@ test-slow:
     }
 
     #[test]
+    fn a_trailing_comment_names_no_target() {
+        for line in [
+            "cargo test -p persia-engine --features test-hooks --test a # --test b",
+            "cargo test -p persia-engine --features test-hooks --test a\t#--test b",
+            "- run: cargo test -p persia-engine --features test-hooks --test a  # --bench b",
+            "cargo test -p persia-engine --features test-hooks --test a#b",
+        ] {
+            let lines = hooks_lines(vec![line]);
+            assert_eq!(lines.len(), 1, "{line}");
+            let expected = if line.ends_with("a#b") { "a#b" } else { "a" };
+            assert_eq!(line_targets(&lines[0]), [test(expected)].into(), "{line}");
+        }
+        // A gated target named only in a trailing comment is not named.
+        let just = edit(JUSTFILE, " --test b --bench c\n", " --bench c # --test b\n");
+        let problems = check(&just, CI_YML, &targets());
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("`just test`") && p.contains("`--test b`")),
+            "{problems:#?}"
+        );
+    }
+
+    #[test]
+    fn a_gated_module_fails() {
+        let mut gated = targets();
+        gated
+            .gated_modules
+            .push("crates/persia-engine/tests/support/ahead.rs".to_owned());
+        let problems = check(JUSTFILE, CI_YML, &gated);
+        assert_eq!(problems.len(), 1, "{problems:#?}");
+        assert!(
+            problems[0].starts_with(
+                "crates/persia-engine/tests/support/ahead.rs names `feature = \"test-hooks\"`, but it is a module"
+            ),
+            "{problems:#?}"
+        );
+    }
+
+    #[test]
     fn a_target_without_a_file_fails() {
         let just = edit(JUSTFILE, "--bench c\n", "--bench c --test gone\n");
         let ci = edit(CI_YML, "--test a\n", "--test a --test gone\n");
@@ -547,8 +644,8 @@ test-slow:
         }
     }
 
-    /// A directory with a `main.rs` is a target whose files are read whole; another directory is a module, not a
-    /// target; benches are found as tests are.
+    /// A directory with a `main.rs` is a target whose files are read whole; another directory holds modules, not
+    /// targets, and a gated one is listed apart; benches are found as tests are.
     #[test]
     fn finds_file_and_directory_targets_and_their_gates() {
         let root =
@@ -568,7 +665,10 @@ test-slow:
         write("tests/nested/main.rs", "mod inner;\n");
         write("tests/nested/inner/deep.rs", gate);
         write("tests/support/mod.rs", gate);
+        write("tests/support/plain.rs", "pub fn f() {}\n");
+        write("tests/reference/model/deep.rs", gate);
         write("benches/timed.rs", gate);
+        write("benches/support/shared.rs", gate);
         let found = engine_targets(&root);
         std::fs::remove_dir_all(&root).unwrap();
         let found = found.unwrap();
@@ -593,6 +693,14 @@ test-slow:
                 ),
             ]
             .into()
+        );
+        assert_eq!(
+            found.gated_modules,
+            [
+                "crates/persia-engine/tests/reference/model/deep.rs",
+                "crates/persia-engine/tests/support/mod.rs",
+                "crates/persia-engine/benches/support/shared.rs",
+            ]
         );
     }
 
