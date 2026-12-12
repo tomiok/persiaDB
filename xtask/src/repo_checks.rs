@@ -102,16 +102,27 @@ mod tests {
     }
 
     #[test]
-    fn msrv_equals_pinned_toolchain() {
-        let channel = get(&read_toml("rust-toolchain.toml"), &["toolchain", "channel"]).clone();
-        let msrv = get(
+    fn msrv_is_not_newer_than_the_pinned_toolchain() {
+        // ADR-0075: the pin (development and CI) may be newer than the declared MSRV, never older, or CI would test
+        // nothing the MSRV promises.
+        let version = |v: &toml::Value| -> Vec<u64> {
+            v.as_str()
+                .unwrap()
+                .split('.')
+                .map(|p| p.parse().unwrap())
+                .collect()
+        };
+        let channel = version(get(
+            &read_toml("rust-toolchain.toml"),
+            &["toolchain", "channel"],
+        ));
+        let msrv = version(get(
             &read_toml("Cargo.toml"),
             &["workspace", "package", "rust-version"],
-        )
-        .clone();
-        assert_eq!(
-            msrv, channel,
-            "update rust-version and rust-toolchain.toml together"
+        ));
+        assert!(
+            msrv <= channel,
+            "rust-version {msrv:?} is newer than the pinned toolchain {channel:?} (ADR-0075)"
         );
     }
 

@@ -6,6 +6,8 @@
 //! - **Linked from README and `CONTRIBUTING.md`.** Each links the page, so a user and a contributor find it.
 //! - **Deprecation (ROADMAP 10.5.9).** The page's `## Deprecation` section states how long a deprecated item stays
 //!   and shows a worked example; a `#[deprecated]` in a published crate names `since` (a version) and a note.
+//! - **Supported Rust versions (ROADMAP 10.5.10, ADR-0075).** The page states the MSRV, and it is the workspace's
+//!   `rust-version`. (That the MSRV is not newer than the pinned toolchain is `repo_checks.rs`' toolchain check.)
 
 use super::guides::read;
 
@@ -348,4 +350,36 @@ fn a_section_ends_at_the_next_heading_outside_code() {
     assert_eq!(section(md, "A"), Some("a\n```\n## not\n```\n"));
     assert_eq!(section(md, "B"), Some("b\n"));
     assert_eq!(section(md, "C"), None);
+}
+
+// --- Supported Rust versions (ROADMAP 10.5.10, ADR-0075) ---
+
+/// The MSRV `docs/stability.md` states, from its sentence ``The MSRV is **Rust X.Y.Z**``.
+fn stated_msrv(page: &str) -> Option<&str> {
+    let (_, after) = page.split_once("The MSRV is **Rust ")?;
+    let (version, _) = after.split_once("**")?;
+    is_version(version).then_some(version)
+}
+
+#[test]
+fn the_stability_page_states_the_declared_msrv() {
+    let manifest: toml::Table = read("Cargo.toml").parse().unwrap();
+    let declared = manifest["workspace"]["package"]["rust-version"]
+        .as_str()
+        .unwrap();
+    let page = read(PAGE);
+    let body = section(&page, "Supported Rust versions")
+        .expect("docs/stability.md has no `## Supported Rust versions` section");
+    assert_eq!(
+        stated_msrv(body),
+        Some(declared),
+        "docs/stability.md states another MSRV than `rust-version` in Cargo.toml (ADR-0075): change both together"
+    );
+}
+
+#[test]
+fn the_stated_msrv_is_read_from_its_sentence() {
+    assert_eq!(stated_msrv("x The MSRV is **Rust 1.99.0**. y"), Some("1.99.0"));
+    assert_eq!(stated_msrv("The MSRV is **Rust 1.99**."), None);
+    assert_eq!(stated_msrv("The MSRV is Rust 1.99.0."), None);
 }

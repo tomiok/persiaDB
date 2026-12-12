@@ -131,3 +131,20 @@ or a feature flag, and it keeps reading it as [The on-disk format](#the-on-disk-
    standard error. `CHANGELOG.md` lists `limit` under **Added** and `top`, the key and the flag under **Deprecated**.
 2. `1.5.0` and every later `1.x` release keep all three working, with the warnings.
 3. `2.0.0` removes them, listed under **Removed**. A caller who fixed the warnings in `1.x` has nothing to change.
+
+## Supported Rust versions
+
+The MSRV is **Rust 1.99.0**. It is `rust-version` in the workspace's `Cargo.toml`, and a repository check fails when
+the two differ (ADR-0075).
+
+- A release builds with every stable Rust from its MSRV on. Its MSRV is never newer than the second-newest stable
+  Rust release on the day it is published: the latest stable and the one before it are always supported.
+- Raising the MSRV is a minor release, never a patch (before 1.0, a `0.x` minor), with an entry under **Changed** in
+  `CHANGELOG.md`. Cargo's MSRV-aware resolver (resolver 3) can then pick, for a user on an older Rust, the last
+  release that builds.
+- CI's `msrv` job checks every target of the workspace with the MSRV toolchain, and runs the test suite with it
+  whenever the MSRV differs from the toolchain the repository pins for development (`rust-toolchain.toml`, which may
+  be newer, never older).
+- Two dependencies are pinned exactly: `fst` (`=0.4.7`, whose parser the engine re-checks) and
+  `unicode-normalization` (`=0.1.25`, the analyzers' Unicode 17.0.0, SPEC §6.3.1). A project that needs another
+  version of either in the same build cannot use that release of `persia`; moving a pin is a minor release.

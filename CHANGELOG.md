@@ -590,6 +590,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   a filter.
 
 ### Changed
+- The MSRV policy for published releases (ROADMAP 10.5.10, ADR-0075; `docs/stability.md`, Supported Rust versions):
+  the MSRV is `rust-version` (Rust 1.99.0 today) and no longer has to equal the pinned toolchain, which may be newer,
+  never older. A release builds with every stable Rust from its MSRV on, its MSRV is never newer than the second-newest
+  stable release when it is published, and only a minor release raises it, never a patch. The exact pins of `fst` and
+  `unicode-normalization` stay, and the page says what they cost a downstream build. For contributors, CI's new `msrv`
+  job runs `just msrv`, which checks every target with the MSRV toolchain and runs the tests with it when it is not
+  the pin; `cargo test -p xtask` fails a `rust-version` newer than the pin or other than the MSRV the page states
+  (replacing the check that the two were equal), and CLAUDE.md "Toolchain" states the rule.
 - **Breaking** (`persia-engine`, `persia`): cursor tokens are version 3 (SPEC §7.4, ADR-0074 decision 10, ROADMAP
   10.1.70): the layout is version 2's, but version 2's search read `OR` in `q` as a word, so its request
   fingerprint could accept a page whose query now groups the words. Version-1 and version-2 tokens are refused as an
