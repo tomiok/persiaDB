@@ -623,6 +623,20 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   a filter.
 
 ### Changed
+- The Unicode tables a build analyzes with are checked, and reported where they cannot be (ROADMAP 10.5.13;
+  ADR-0025 decision 4, ADR-0075 amended; SPEC §6.3.1 is unchanged, and so is every analyzer's output).
+  `unicode-segmentation` is now required as `~1.13.3` (`>=1.13.3, <1.14.0`) instead of `^1.13.3`: its 1.14.0 is on
+  Unicode 18.0.0 and changes what seven of the nine built-in analyzers produce, and a fresh build resolved it. A
+  project that needs `unicode-segmentation` 1.14 or later in the same build cannot use this release of `persia`.
+  `persia-analysis` also fails to compile, with a message naming the crate, when `unicode-segmentation` or
+  `unicode-normalization` states another Unicode version than `persia_analysis::UNICODE_VERSION` (a `[patch]`).
+  The standard library's tables come with the compiler (Rust 1.100.0 and later carry Unicode 18.0.0; 1.99.0 carries
+  17.0.0), so a build on such a Rust compiles and reports it: `persia-engine` logs one `tracing` warning per process
+  the first time a database is created or opened, the `persia` command prints the same sentence to standard error,
+  and the new `persia_analysis::UNICODE_TABLES` and `persia_analysis::unicode_tables_warning()` state it. For
+  contributors, `cargo xtask unicode-tables` (in `just repo-checks` and CI) builds a probe against a copy of each
+  crate with its version rewritten and requires the compile error, and `just repo-checks` runs the report's tests
+  with the dated nightly, whose std is ahead.
 - The MSRV policy for published releases (ROADMAP 10.5.10, ADR-0075; `docs/stability.md`, Supported Rust versions):
   the MSRV is `rust-version` (Rust 1.99.0 today) and no longer has to equal the pinned toolchain, which may be newer,
   never older. A release builds with every stable Rust from its MSRV on, its MSRV is never newer than the second-newest

@@ -57,6 +57,7 @@ mod recovery;
 mod relaxed;
 mod search;
 mod snapshot;
+mod unicode_tables;
 mod verify;
 mod views;
 
@@ -750,6 +751,7 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
     }
 
     fn created(container: Container<F>, options: DatabaseOptions) -> Result<Self, DatabaseError> {
+        unicode_tables::report_once();
         let options = options.with_builtins();
         let wal = WalWriter::resume(container, BTreeMap::new())
             .with_chunk_target(options.wal_chunk_target);

@@ -45,14 +45,23 @@ test-slow:
     PROPTEST_CASES=10000 cargo test --workspace --features slow --release
 
 # Dependency direction/allowlist, script tests, PROGRESS.md and fixture freshness, `just miri` filters, the `test-hooks`
-# suites `test` names (ROADMAP 0.6.15), the public-API snapshot and every public item's doctest (ROADMAP 10.3.1)
+# suites `test` names (ROADMAP 0.6.15), the Unicode tables a build may analyze with (ROADMAP 10.5.13), the public-API
+# snapshot and every public item's doctest (ROADMAP 10.3.1)
 repo-checks:
     cargo xtask check-deps
     cargo xtask progress --check
     cargo xtask fixtures --check
     cargo xtask miri-filters
     cargo xtask test-hooks
+    # persia-analysis does not compile with a unicode-segmentation or unicode-normalization at another Unicode version
+    # (probe builds under target/unicode-tables/; ROADMAP 10.5.13, ADR-0025 decision 4)
+    cargo xtask unicode-tables
     cargo xtask public-api --check
+    # The standard library's tables are reported, not checked: with the dated nightly, whose std is ahead of
+    # `persia_analysis::UNICODE_VERSION`, an open logs the one warning and `persia` prints it (ROADMAP 10.5.13). With
+    # the pinned toolchain, `test` runs the same tests and they show that nothing is reported
+    cargo +{{ nightly }} test -p persia-engine --no-fail-fast --test unicode_tables_report --test unicode_tables_report_open
+    cargo +{{ nightly }} test -p persia-cli --test cli a_command_warns_of_unicode_tables
 
 # Miri covers persia-format and the pure parsers of persia-engine (ROADMAP 0.6.6): documents (CBOR, datetimes),
 # tombstone sidecars, segment section kinds, norms, the FST check, the manifest codec, WAL chunks and the document

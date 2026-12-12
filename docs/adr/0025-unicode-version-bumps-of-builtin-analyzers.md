@@ -2,7 +2,7 @@
 
 - Status: proposed
 - Date: 2026-10-26
-- Related: SPEC §6.3, §6.3.1, §6.3.3, §6.2.4; ROADMAP 4.1 (review), 4.4.6
+- Related: SPEC §6.3, §6.3.1, §6.3.3, §6.2.4; ROADMAP 4.1 (review), 4.4.6, 10.5.13; ADR-0075
 
 ## Context
 
@@ -36,6 +36,32 @@ build carries one set of Unicode tables and cannot reproduce the output of the p
    differently from when it was indexed. Reindexing into a collection at the
    new version (§6.2.4) restores exact agreement. SPEC §6.3 now says what is frozen: a version's chain and tables,
    and, for the current version of each analyzer, its output under the build's Unicode version.
+4. **A build checks its tables** (added 2026-12-12, ROADMAP 10.5.13). The comparison of the three table sources with
+   `UNICODE_VERSION` ran in this repository's tests only, and a program that depends on `persia` chooses two of the
+   sources itself: the Rust it compiles with, and the `unicode-segmentation` its lockfile resolves. On 2026-12-12
+   both had moved: Rust 1.100.0 and later carry Unicode 18.0.0 in std (1.99.0, the pin and the MSRV, carries
+   17.0.0), and `unicode-segmentation` 1.14.0 (2026-12-08) is on 18.0.0, which the requirement `^1.13.3` admitted,
+   so a fresh build resolved it. Measured with the fingerprints of decision 1: std on 18.0.0 with the locked crates
+   moves none of the nine built-in analyzers; `unicode-segmentation` 1.14.0 moves seven (`de`, `en`, `es`, `fr`,
+   `it`, `pt`, `standard`), on either std. So:
+   - **The two crates are held by the manifest, and a constant fails the build.** `unicode-segmentation` is required
+     as `~1.13.3` (the 1.13 releases from 1.13.3 on; today that one, on 17.0.0), beside the exact `unicode-normalization = "=0.1.25"`
+     (ADR-0075 decision 5), so a fresh build resolves the releases the fingerprints were recorded with. And
+     `persia-analysis` compares the version each crate states with `UNICODE_VERSION` in a constant
+     (`src/unicode.rs`): a build in which either differs (a `[patch]`, or a release that moves its tables within the
+     admitted range) does not compile, with a message that names the crate and its requirement. There is no way to
+     switch that off.
+   - **The standard library is reported, not checked.** Its tables come with the compiler, which a release cannot
+     pin, and failing the build would refuse every stable Rust from the one that moves std on (ADR-0075 decision
+     2). `persia_analysis::UNICODE_TABLES` states the version of each of the three sources, and
+     `persia_analysis::unicode_tables_warning()` is a sentence naming each source that is not at `UNICODE_VERSION`:
+     `persia-engine` logs it once per process, as a `tracing` warning, the first time a database is created or
+     opened, and the `persia` command prints it to standard error before it runs a command. In this repository the
+     unit test still fails when std moves, on the pinned toolchain and on the MSRV.
+   - **What the check cannot see.** It compares stated versions, not tables: a table fix within one Unicode version
+     passes it, and stays the business of the fingerprints, which run here and not in a user's build. A `1.13.x`
+     release of `unicode-segmentation` newer than the locked one reaches a user's fresh build before this
+     repository's lockfile.
 
 ## Consequences
 
@@ -47,6 +73,16 @@ build carries one set of Unicode tables and cannot reproduce the output of the p
 - The compatibility is one-way: a newer build runs a superseded `es@1` on its tables, but an older build refuses a
   collection at `es@2` (unsupported, §6.2.2) even when its chain is the same, since it cannot know that the only
   difference is Unicode data it lacks.
+- A build on a Rust whose std is on another Unicode version analyzes with those case mappings and `char` properties
+  (`LowercaseFilter`, the whitespace tokenizer, query-text splitting), and says so only through the warning: a host
+  that installs no `tracing` subscriber and never reads `UNICODE_TABLES` sees nothing. Moving the analyzers to the
+  Unicode version of the newest stable Rust (ROADMAP 10.5.19), or tables of their own for those properties
+  (ROADMAP 10.5.20), would end that.
+- `cargo xtask unicode-tables` (CI's `repo-checks` job) builds a probe against a copy of each crate with its stated
+  version rewritten, and requires the build to fail in `persia-analysis` with that crate's message. The report is
+  tested on both sides: with the pinned toolchain the tests show that nothing is reported, and `just repo-checks`
+  runs them again with the dated nightly, whose std is ahead, where they show the one warning. That second side
+  lapses while the nightly's std equals `UNICODE_VERSION`; the tests print which side they ran.
 
 ## Alternatives considered
 
@@ -57,3 +93,10 @@ build carries one set of Unicode tables and cannot reproduce the output of the p
   several copies of UAX #29, normalization and case tables, which the dependency policy avoids (CLAUDE.md).
 - **Fingerprint only assigned characters**: would need a General_Category table the crates do not expose; probing
   every scalar value is cheap enough and also covers newly assigned characters.
+- **Fail the build on std too** (decision 4), with a `--cfg` to opt out: the strict reading of "never silently", but
+  the newest stable Rust would then fail by default from the day it moves std, and std on 18.0.0 was measured to
+  move no built-in fingerprint. Rejected by the maintainer (2026-12-12) for the report.
+- **Leave `unicode-segmentation` on a caret and let the constant stop the build** (decision 4): no requirement is
+  tightened, but every new project's first build fails until its user runs `cargo update --precise`. Rejected by
+  the maintainer (2026-12-12) for the bound. An exact `=1.13.3` would also stop a table-changing `1.13.x`, at the
+  cost of refusing every other `1.13.x` in a downstream graph.

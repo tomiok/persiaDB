@@ -12,6 +12,7 @@ mod progress;
 mod public_api;
 mod repo_checks;
 mod test_hooks;
+mod unicode_tables;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -26,6 +27,8 @@ commands:
   fixtures     write the current format version's golden fixtures in crates/persia-format/tests/fixtures/format/ [--check]
   miri-filters check that `just miri`'s test filters and --skips match the tests they name
   test-hooks   check that `just test` and CI's test job name every persia-engine suite gated on `test-hooks`
+  unicode-tables check that persia-analysis does not compile with a unicode-segmentation or unicode-normalization at
+               another Unicode version than its tables are pinned to (probe builds under target/unicode-tables/)
   public-api   write crates/persia/public-api.txt, persia's public API from rustdoc JSON (dated nightly), and check
                that every listed item has a doctest [--check]
   github-setup create/update GitHub labels and milestones [--repo OWNER/NAME] [--apply]";
@@ -51,6 +54,7 @@ fn run() -> Result<bool> {
         Some("fixtures") => fixtures::run(&repo_root()?, rest),
         Some("miri-filters") => miri_filters::run(&repo_root()?),
         Some("test-hooks") => test_hooks::run(&repo_root()?),
+        Some("unicode-tables") => unicode_tables::run(&repo_root()?),
         Some("public-api") => public_api::run(&repo_root()?, rest),
         Some("github-setup") => github_setup::run(&repo_root()?, rest),
         _ => {

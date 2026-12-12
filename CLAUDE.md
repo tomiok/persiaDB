@@ -74,6 +74,7 @@ just integration                             # docker-compose: MinIO, fake-gcs, 
 cargo xtask progress --record                # regenerate PROGRESS.md + append today's snapshot
 cargo xtask progress --check                 # CI: fail if PROGRESS.md is stale
 cargo xtask check-deps                       # crate dependency rules (direction, allowed list, no build.rs)
+cargo xtask unicode-tables                   # persia-analysis refuses a build on other Unicode tables (probe builds)
 cargo xtask fixtures [--check]               # regenerate golden fixtures / CI: fail if they are stale
 ```
 
