@@ -182,9 +182,10 @@ jobs:
     # them and why the rest is left out).
     # The dated nightly lives in .github/nightly-toolchain (CLAUDE.md "Toolchain").
     runs-on: ubuntu-latest
-    # `just miri` takes about 10 min (locally: format lib 200 s, doc 9 s, engine lib 101 s, codecs 275 s), so a test that
-    # slows it down fails here early instead of at an hour.
-    timeout-minutes: 30
+    # `just miri` took 23 min here (main, 2026-12-11). Each of its lines has a time budget (ROADMAP 0.6.10; the rule is
+    # in the justfile's `miri` recipe): a line over its budget fails this job and names its slowest tests, and the step
+    # summary lists each line's time and budget. The budgets sum to 38 min; the timeout sits above them as a backstop.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
