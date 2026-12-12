@@ -316,7 +316,7 @@ fn without_trailing_comment(line: &str) -> &str {
     let mut prev = None;
     for (i, c) in line.char_indices() {
         if c == '#' && prev.is_none_or(char::is_whitespace) {
-            return line[..i].trim_end();
+            return line.get(..i).map_or(line, str::trim_end);
         }
         prev = Some(c);
     }
