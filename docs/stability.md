@@ -25,9 +25,9 @@ relaxation types), which the file lists in full.
 
 - Items marked `#[doc(hidden)]`, the `internal` and `test-hooks` features, and the `persia::internal` module
   (ADR-0051, ADR-0063): they exist for `persia-cli`, the fuzz targets and the tests.
-- The other published crates (`persia-engine`, `persia-format`, `persia-storage`, `persia-analysis`, `persia-blob`,
-  `persia-proto`): they are published because `persia` depends on them, at the same version, pinned exactly. Their
-  own APIs may change in any release. Depend on `persia`.
+- The other published library crates: `persia-engine`, `persia-format`, `persia-storage`, `persia-analysis` and
+  `persia-blob` are published because `persia` depends on them, and `persia-proto` because `persia-server` does,
+  each at the same version, pinned exactly. Their own APIs may change in any release. Depend on `persia`.
 - The text of `Display`, `Debug` and log output, and the order of fields in them.
 - Performance, and the relevance of results beyond what SPEC states (a ranking change is a release-note item, not a
   breaking change).
@@ -143,12 +143,17 @@ the two differ (ADR-0075).
 - Raising the MSRV is a minor release, never a patch (before 1.0, a `0.x` minor), with an entry under **Changed** in
   `CHANGELOG.md`. Cargo's MSRV-aware resolver (resolver 3) can then pick, for a user on an older Rust, the last
   release that builds.
-- CI's `msrv` job checks every target of the workspace with the MSRV toolchain, and runs the test suite with it
-  whenever the MSRV differs from the toolchain the repository pins for development (`rust-toolchain.toml`, which may
-  be newer, never older).
+- CI's `msrv` job checks every target and every feature of the workspace with the MSRV toolchain, and runs the test
+  suite with it whenever the MSRV differs from the toolchain the repository pins for development
+  (`rust-toolchain.toml`, which may be newer, never older).
+- Building is not the whole promise for text analysis: the analyzers read std's Unicode tables, and a Rust newer than
+  the pinned toolchain may carry another Unicode version than the 17.0.0 SPEC §6.3.1 defines analysis by. Until
+  ROADMAP 10.5.13 decides how a build notices that, analyzer output is the one SPEC §6.3.1 states only on a Rust
+  whose std is on Unicode 17.0.0 (ADR-0075).
 - Two dependencies are pinned exactly: `fst` (`=0.4.7`, whose parser the engine re-checks) and
   `unicode-normalization` (`=0.1.25`, the analyzers' Unicode 17.0.0, SPEC §6.3.1). A project that needs another
-  version of either in the same build cannot use that release of `persia`; moving a pin is a minor release.
+  `0.4.x` of `fst` or another `0.1.x` of `unicode-normalization` in the same build cannot use that release of
+  `persia` (a semver-incompatible version of either can sit beside it); moving a pin is a minor release.
 
 ## Supported versions
 

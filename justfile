@@ -82,13 +82,13 @@ msrv:
     set -euo pipefail
     msrv="$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)"
     pin="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
-    if [ -z "$msrv" ] || [ -z "$pin" ] || [ "$(printf '%s\n' "$msrv" | wc -l)" != 1 ]; then
+    if [ -z "$msrv" ] || [ -z "$pin" ] || [ "$(printf '%s\n' "$msrv" | wc -l | tr -d ' ')" != 1 ]; then
         echo "msrv: expected one rust-version in Cargo.toml and one channel in rust-toolchain.toml" >&2
         exit 1
     fi
     echo "MSRV $msrv, pinned toolchain $pin"
     rustup toolchain install "$msrv" --profile minimal
-    cargo "+$msrv" check --workspace --all-targets --locked
+    cargo "+$msrv" check --workspace --all-targets --all-features --locked
     if [ "$msrv" != "$pin" ]; then
         cargo "+$msrv" test --workspace --locked
     else
@@ -166,7 +166,8 @@ deny:
     cargo deny check
     cargo deny --manifest-path fuzz/Cargo.toml check
 
-# Everything CI runs, in CI order
+# What CI runs on every pull request, in CI order, except its `miri`, `msrv` and `publish-dry-run` jobs (`just miri`,
+# `just msrv`, `just publish-dry-run`), which take longer
 check: lint test repo-checks deny
 
 # Comparison datasets: fetch MS MARCO (pass --accept-msmarco-terms after reading datasets/MANIFEST.md), verify,

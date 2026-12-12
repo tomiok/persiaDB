@@ -204,7 +204,7 @@ still applies to `persia-ffi` because it is a workspace member. `sdk/node`'s npm
 reviewed when they are added; napi-rs is the expected one, and it is justified in that implementation
 PR against ADR-0001's allowed list (it is not a dependency of the workspace).
 
-No SDK release happens while the core version is `0.0.0` and `publish = false` without a tag. A
+No SDK release happens while the core version is `0.0.0` and has no tag. A
 design merge does not publish anything.
 
 ## Tests

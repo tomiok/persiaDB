@@ -49,9 +49,10 @@ At this ADR's date the pinned toolchain and the MSRV are Rust 1.99.0, and the ne
    release that supports it. It has an entry under **Changed** in `CHANGELOG.md`. A patch release never changes
    `rust-version`. Lowering it is allowed in any release once CI proves the lower version.
 4. **CI proves the MSRV.** A job, `msrv` in `.github/workflows/ci.yml`, installs the toolchain named by
-   `rust-version` and runs `just msrv`: `cargo +<msrv> check --workspace --all-targets --locked` always, and
-   `cargo +<msrv> test --workspace --locked` when the MSRV differs from the pin (while they are equal, the test job
-   already runs the suite on the MSRV, and the duplicate run would only spend runner time). A change that uses an
+   `rust-version` and runs `just msrv`: `cargo +<msrv> check --workspace --all-targets --all-features --locked`
+   always (every feature, so code behind one is checked too), and `cargo +<msrv> test --workspace --locked` when
+   the MSRV differs from the pin (while they are equal, the test job already runs the suite on the MSRV, and the
+   duplicate run would only spend runner time). A change that uses an
    item or a language feature newer than the MSRV fails that job. The persia-analysis unit test that compares
    `char::UNICODE_VERSION` with `persia_analysis::UNICODE_VERSION` runs in that suite, so an MSRV whose std carries
    another Unicode version fails too: the MSRV can only be lowered to a release on the same Unicode version.

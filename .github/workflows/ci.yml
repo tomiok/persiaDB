@@ -119,7 +119,7 @@ jobs:
 
   msrv:
     # ROADMAP 10.5.10, ADR-0075: the workspace builds with its declared MSRV (`rust-version` in Cargo.toml, stated in
-    # docs/stability.md), which may be older than the pinned toolchain. `just msrv` type-checks every target with that
+    # docs/stability.md), which may be older than the pinned toolchain. `just msrv` type-checks every target and feature with that
     # toolchain, so an item or a feature newer than the MSRV fails here, and runs the tests with it when it is not the
     # pin (while they are equal, the test job runs them on it).
     runs-on: ubuntu-latest

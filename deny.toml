@@ -35,7 +35,8 @@ exceptions = [
 ]
 
 [licenses.private]
-# Our own crates are `publish = false` until release; they are Apache-2.0 regardless.
+# The never-published members (`publish = false`: xtask, persia-testutil, persia-engine-tests, persia-docs) are
+# private and skipped; the published crates are checked like any dependency (Apache-2.0, ADR-0076).
 ignore = true
 
 [bans]

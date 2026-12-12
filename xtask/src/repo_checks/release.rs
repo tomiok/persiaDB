@@ -18,6 +18,7 @@ use std::path::PathBuf;
 
 use super::guides::read;
 use super::includes::{meant_to_publish, members};
+use super::stability::is_release_version;
 
 /// The `[package]` table and directory of every member, by name.
 fn member_packages() -> BTreeMap<String, (PathBuf, toml::Table)> {
@@ -182,20 +183,6 @@ const SUBSECTIONS: [&str; 7] = [
     "Format",
 ];
 
-/// Whether `text` is a release version `X.Y.Z`, with an optional pre-release suffix (`-alpha`, `-rc.1`).
-fn is_release_version(text: &str) -> bool {
-    match text.split_once('-') {
-        None => super::stability::is_version(text),
-        Some((core, pre)) => {
-            super::stability::is_version(core)
-                && !pre.is_empty()
-                && pre
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
-        }
-    }
-}
-
 /// Whether `text` is a date `YYYY-MM-DD`.
 fn is_date(text: &str) -> bool {
     let b = text.as_bytes();
@@ -209,16 +196,33 @@ fn is_date(text: &str) -> bool {
         })
 }
 
-/// The numeric core and the pre-release of a version, ordered as Semantic Versioning orders them (a pre-release before its
-/// release; pre-releases compared as text, enough for `alpha`, `beta`, `rc.1` in that order).
-fn version_key(version: &str) -> (Vec<u64>, bool, String) {
+/// One dot-separated identifier of a pre-release: a number sorts before text (Semantic Versioning 2.0.0, item 11).
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum PreIdentifier {
+    Number(u64),
+    Text(String),
+}
+
+/// A version's sort key, as Semantic Versioning orders versions: the numeric core, then a release after its
+/// pre-releases, then the pre-release identifiers one by one (numbers as numbers, so `rc.9` < `rc.10`; a shorter list
+/// first when the longer starts with it).
+fn version_key(version: &str) -> (Vec<u64>, bool, Vec<PreIdentifier>) {
     let (core, pre) = version
         .split_once('-')
         .map_or((version, None), |(c, p)| (c, Some(p)));
+    let identifiers = pre
+        .unwrap_or_default()
+        .split('.')
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            p.parse()
+                .map_or_else(|_| PreIdentifier::Text(p.to_owned()), PreIdentifier::Number)
+        })
+        .collect();
     (
         core.split('.').map(|p| p.parse().unwrap_or(0)).collect(),
         pre.is_none(),
-        pre.unwrap_or("").to_owned(),
+        identifiers,
     )
 }
 
@@ -260,8 +264,7 @@ fn changelog_problems(changelog: &str, version: &str) -> Vec<String> {
     for v in &released {
         let body =
             super::stability::section(changelog, headings_of(&headings, v)).unwrap_or_default();
-        let subsections: Vec<&str> = body
-            .lines()
+        let subsections: Vec<&str> = body_lines(body)
             .filter_map(|l| l.strip_prefix("### "))
             .map(str::trim)
             .collect();
@@ -306,7 +309,9 @@ fn a_changelog_out_of_shape_fails() {
     let good = "# Changelog\n\n## [Unreleased]\n\n### Added\n- a\n### Added\n- b\n\n\
                 ## [0.2.0] - 2027-02-01\n\n### Added\n- c\n### Fixed\n- d\n\n\
                 ## [0.1.0-alpha] - 2027-01-01\n\n### Format\n- e\n\n\
+                <!--\nSections, in order:\n### Added / ### Changed / ### Format\n-->\n\n\
                 [Unreleased]: u\n[0.2.0]: v2\n[0.1.0-alpha]: v1\n";
+    // The closing comment and the link references after the oldest section are not its subsections.
     // Unreleased may repeat a subsection while it collects entries; a released section may not.
     assert_eq!(changelog_problems(good, "0.2.0"), Vec::<String>::new());
     assert_eq!(changelog_problems(good, "0.0.0"), Vec::<String>::new());
@@ -330,4 +335,41 @@ fn a_changelog_out_of_shape_fails() {
     ] {
         assert_eq!(changelog_problems(&bad, "0.1.0-alpha").len(), 1, "{bad}");
     }
+}
+
+/// The lines of a released section's body that hold its entries: those outside `<!-- ... -->` comments, up to the
+/// first link reference (`[X.Y.Z]: <url>`). The file's closing comment, which names the subsections in order, and the
+/// link references follow the oldest section, the last one.
+fn body_lines(body: &str) -> impl Iterator<Item = &str> {
+    let mut in_comment = false;
+    body.lines()
+        .take_while(|l| !(l.starts_with('[') && l.contains("]: ")))
+        .filter(move |l| {
+            let starts = l.trim_start().starts_with("<!--");
+            let ends = l.contains("-->");
+            let inside = in_comment || starts;
+            in_comment = inside && !ends;
+            !inside
+        })
+}
+
+#[test]
+fn versions_sort_as_semantic_versioning_orders_them() {
+    let ordered = [
+        "0.1.0-alpha",
+        "0.1.0-alpha.1",
+        "0.1.0-alpha.beta",
+        "0.1.0-beta.2",
+        "0.1.0-beta.11",
+        "0.1.0-rc.1",
+        "0.1.0",
+        "0.2.0",
+        "0.10.0",
+    ];
+    for pair in ordered.windows(2) {
+        assert!(version_key(pair[0]) < version_key(pair[1]), "{pair:?}");
+    }
+    let rc = "# C\n\n## [Unreleased]\n\n## [0.1.0-rc.10] - 2027-01-02\n\n## [0.1.0-rc.9] - 2027-01-01\n\n\
+              [Unreleased]: u\n[0.1.0-rc.10]: b\n[0.1.0-rc.9]: a\n";
+    assert_eq!(changelog_problems(rc, "0.1.0-rc.10"), Vec::<String>::new());
 }

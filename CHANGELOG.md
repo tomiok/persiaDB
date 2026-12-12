@@ -615,7 +615,7 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   never older. A release builds with every stable Rust from its MSRV on, its MSRV is never newer than the second-newest
   stable release when it is published, and only a minor release raises it, never a patch. The exact pins of `fst` and
   `unicode-normalization` stay, and the page says what they cost a downstream build. For contributors, CI's new `msrv`
-  job runs `just msrv`, which checks every target with the MSRV toolchain and runs the tests with it when it is not
+  job runs `just msrv`, which checks every target and feature with the MSRV toolchain and runs the tests with it when it is not
   the pin; `cargo test -p xtask` fails a `rust-version` newer than the pin or other than the MSRV the page states
   (replacing the check that the two were equal), and CLAUDE.md "Toolchain" states the rule.
 - **Breaking** (`persia-engine`, `persia`): cursor tokens are version 3 (SPEC §7.4, ADR-0074 decision 10, ROADMAP

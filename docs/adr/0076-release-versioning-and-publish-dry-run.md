@@ -72,4 +72,5 @@ The crate names `persia`, `persia-format`, `persia-storage`, `persia-analysis`, 
 - The exact pins mean a user cannot mix releases of the building blocks; that is the intent. `fst` and
   `unicode-normalization` keep their own exact pins (ADR-0075).
 - `persia-server` and `persia-proto` are placeholders until M11 (the server binary exits with an error). They are in
-  the dry run so their packages stay valid; whether the first releases upload them is the release checklist's call.
+  the dry run so their packages stay valid, and the release checklist (`docs/releasing.md`, step 8) leaves them out of
+  `cargo publish` until M11.

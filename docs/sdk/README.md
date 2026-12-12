@@ -5,7 +5,7 @@
 Persia DB is pre-alpha. The bindings are not started. The public Rust API they will wrap exists: the
 `persia` crate has `Db`, `OpenOptions`, `Collection`, `SearchRequest`, blobs, and `Error` / `ErrorCode`. Its
 whole surface is [`crates/persia/public-api.txt`](../../crates/persia/public-api.txt). Nothing is published
-(`publish = false`). Live status is [`PROGRESS.md`](../../PROGRESS.md).
+(version `0.0.0`). Live status is [`PROGRESS.md`](../../PROGRESS.md).
 When this directory and [`SPEC.md`](../../SPEC.md) disagree, the SPEC wins.
 
 The decision this design follows is [ADR-0018](../adr/0018-embedded-sdk-bindings.md).

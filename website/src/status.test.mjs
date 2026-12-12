@@ -507,5 +507,4 @@ test('the crates count as published only with publish = true and a released vers
 	assert.deepEqual(workspacePackage(cargo('true', '0.0.0')), { published: false, version: '0.0.0' });
 	assert.deepEqual(workspacePackage(cargo('false', '0.1.0')), { published: false, version: '0.1.0' });
 	assert.deepEqual(workspacePackage(cargo('true', '0.1.0-alpha')), { published: true, version: '0.1.0-alpha' });
-	assert.deepEqual(workspacePackage(readFileSync(path.join(root, 'Cargo.toml'), 'utf8')).published, false);
 });

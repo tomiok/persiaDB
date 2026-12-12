@@ -185,7 +185,9 @@ fn deprecated_problems(attribute: &str) -> Vec<&'static str> {
     let mut problems = Vec::new();
     match value("since") {
         None => problems.push("no `since`"),
-        Some(since) if !is_version(&since) => problems.push("`since` is not a version X.Y.Z"),
+        Some(since) if !is_release_version(&since) => {
+            problems.push("`since` is not a version X.Y.Z");
+        }
         Some(_) => {}
     }
     if value("note").is_none_or(|note| note.trim().is_empty()) {
@@ -232,6 +234,20 @@ pub(super) fn is_version(text: &str) -> bool {
         && parts
             .iter()
             .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Whether `text` is a release version `X.Y.Z`, with an optional pre-release suffix (`-alpha`, `-rc.1`).
+pub(super) fn is_release_version(text: &str) -> bool {
+    match text.split_once('-') {
+        None => is_version(text),
+        Some((core, pre)) => {
+            is_version(core)
+                && !pre.is_empty()
+                && pre
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+        }
+    }
 }
 
 #[test]
@@ -293,6 +309,11 @@ fn a_deprecated_attribute_without_since_or_a_note_fails() {
     assert_eq!(
         check("#[deprecated(since = \"1.4.0\", note = \"\")]\nfn f() {}"),
         [vec!["no `note`"]]
+    );
+    // The first release is a pre-release, so `since` may name one.
+    assert_eq!(
+        check("#[deprecated(since = \"0.1.0-alpha\", note = \"use g\")]\nfn f() {}"),
+        ok()
     );
     assert_eq!(
         check("#[deprecated(since = \"soon\", note = \"use g\")]\nfn f() {}"),
