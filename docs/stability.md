@@ -1,0 +1,88 @@
+# Stability: what a version number promises
+
+Persia DB has three surfaces that a version number speaks for: the Rust API of the `persia` crate, the server's
+HTTP API, and the on-disk format. The first two follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html)
+through the release version, which every crate of the workspace shares. The on-disk format has a version number of its
+own, which a release names but does not share ([SPEC §15](../SPEC.md#15-versioning-and-compatibility)).
+
+A release version is `MAJOR.MINOR.PATCH`. Its **release line** is `MAJOR.MINOR`, written `MAJOR.MINOR.x` (for
+example `0.1.x`, `1.2.x`). What each part may change is below, surface by surface.
+
+**Before 1.0.** Nothing has been released yet, and no release before 1.0 promises compatibility the way 1.0 will.
+Cargo reads `0.MINOR.PATCH` with the minor in the place of the major: `0.3` to `0.4` may break anything, `0.3.1` to
+`0.3.2` may not break the Rust API. Persia keeps that rule for the Rust API and the HTTP API. The format makes no
+promise across releases until 1.0 (SPEC §15): a `0.x` release may refuse a file an earlier `0.x` release wrote.
+
+## The Rust API
+
+**What is covered.** The public API of the `persia` crate, as `crates/persia/public-api.txt` records it with the
+default features and `async` (ROADMAP 10.1.12; CI fails a change of the surface that does not regenerate the file).
+That includes the engine types `persia` re-exports (`Document`, `CollectionSchema`, the filter, sort, facet and
+relaxation types), which the file lists in full.
+
+**What is not covered.**
+
+- Items marked `#[doc(hidden)]`, the `internal` and `test-hooks` features, and the `persia::internal` module
+  (ADR-0051, ADR-0063): they exist for `persia-cli`, the fuzz targets and the tests.
+- The other published crates (`persia-engine`, `persia-format`, `persia-storage`, `persia-analysis`, `persia-blob`,
+  `persia-proto`): they are published because `persia` depends on them, at the same version, pinned exactly. Their
+  own APIs may change in any release. Depend on `persia`.
+- The text of `Display`, `Debug` and log output, and the order of fields in them.
+- Performance, and the relevance of results beyond what SPEC states (a ranking change is a release-note item, not a
+  breaking change).
+
+| Release | May change |
+|---|---|
+| Major (`1.x` to `2.0`) | Anything: remove or rename an item, change a signature, a default or the meaning of a call. |
+| Minor (`1.2` to `1.3`) | Add items (a function, a method, a type, an enum variant or a field of a `#[non_exhaustive]` type, a cargo feature); deprecate an item (see [Deprecation](#deprecation)); raise the MSRV (see [Supported Rust versions](#supported-rust-versions)); move a public dependency to a new compatible version. |
+| Patch (`1.2.3` to `1.2.4`) | Fix bugs without changing the surface. A fix may change behavior that contradicted SPEC or the docs. |
+
+A semver-incompatible bump of a dependency whose types appear in the surface (`serde_json::Value` through
+`Document::extra`, for example) is a major release.
+
+Before 1.0, a `0.x` minor release may do what a major does, and a patch release what a patch does.
+
+## The server's HTTP API
+
+**What is covered.** The HTTP/JSON API of `persia-server` (SPEC §12): its paths and methods, the request and
+response fields, the status codes, and the error codes. The gRPC API it mirrors (`persia.proto`, SPEC §12.1) follows
+the same rules. The server ships with the release version of the workspace, so the server's version is the API's.
+`persia-server` is not built yet (ROADMAP M11): this section is the rule it will follow.
+
+**What is not covered.** The text of error messages, log lines and metrics names (metrics follow the release
+notes), and the order of fields in a JSON object.
+
+| Release | May change |
+|---|---|
+| Major | Remove or rename a path, a field or a code; make an optional request field required; change a default or the meaning of a field. |
+| Minor | Add a path, an optional request field, a response field, or a value of a field documented as open; deprecate any of them. A client must ignore response fields it does not know. |
+| Patch | Fix bugs without changing the API. |
+
+Before 1.0, a `0.x` minor release may do what a major does.
+
+## The on-disk format
+
+**What is covered.** The bytes of a database file and of its blob pack, as SPEC §4, §5, §8 and §9 define them. The
+format has a version of its own, `format_major.format_minor` with feature flags, recorded in each file and in each
+segment, and its rules are [SPEC §15](../SPEC.md#15-versioning-and-compatibility): a `format_major` bump is breaking
+and older readers refuse it; a `format_minor` bump is additive; a feature an older reader cannot handle is an
+`incompat_flags` or `rocompat_flags` bit.
+
+How a release may move the format:
+
+| Release | May change |
+|---|---|
+| Major | Write a new `format_major`. A release still reads every format version released since 1.0. |
+| Minor | Write a new `format_minor` or set a new feature flag, so a file it wrote may be refused by an older release. Read every format version an earlier release of the same major wrote. |
+| Patch | Nothing in the format: a patch release reads and writes what the release line did. |
+
+Writing to a file with a newer release can make it unreadable by an older one: new segments are written in the newer
+format, and a database may mix segment versions while compaction upgrades the old ones (SPEC §15). Golden files for
+every released format version are opened by CI forever (SPEC §15).
+
+Before 1.0, a release may refuse any file an earlier release wrote: `v0.1.0-alpha` ships with a "format unstable"
+notice (ROADMAP 10.5.2).
+
+The format's version is independent of the release version: a release may keep the format, and a format change
+comes with the release that writes it. The release notes name the format version a release writes under **Format**
+(`CHANGELOG.md`).

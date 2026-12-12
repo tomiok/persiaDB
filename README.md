@@ -30,7 +30,7 @@
 </p>
 
 <!-- BEGIN GENERATED progress:summary by `cargo xtask progress`. Do not edit by hand. -->
-**Pre-alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **549 of 728** MVP leaves done (75%), 1 in progress (last snapshot 2026-12-12). Post-MVP work is 0 of 294 and sits outside that percentage.
+**Pre-alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **549 of 728** MVP leaves done (75%), 2 in progress (last snapshot 2026-12-12). Post-MVP work is 0 of 294 and sits outside that percentage.
 <!-- END GENERATED progress:summary -->
 
 On `main` today, the [`persia`](./crates/persia/src/lib.rs) crate opens a single-file database, stores documents and blobs, and runs a ranked search (BM25F, filters, sorts, facets, cursors) that relaxes by default when a query finds too few hits. Writes go through a checksummed WAL with crash recovery, and commits, merges, and compaction run on the database's own thread. Nothing is published yet, and format 1.0 is unstable until the v1.0 release ([SPEC §15](./SPEC.md#15-versioning-and-compatibility)); the internals are in [`SPEC.md`](./SPEC.md).
@@ -183,7 +183,7 @@ The golden segment above is format 1.0 and holds 300 documents (`doc_count` in t
 
 ## Format
 
-The on-disk layout is a versioned format of this repository, specified in [`SPEC.md`](./SPEC.md) (draft v0.1). Anything written is little-endian and covered by a checksum. A layout change updates the SPEC, bumps a version or a feature flag, adds an ADR under [`docs/adr/`](./docs/adr/), and adds a golden fixture. Segments are immutable once written.
+The on-disk layout is a versioned format of this repository, specified in [`SPEC.md`](./SPEC.md) (draft v0.1). Anything written is little-endian and covered by a checksum. A layout change updates the SPEC, bumps a version or a feature flag, adds an ADR under [`docs/adr/`](./docs/adr/), and adds a golden fixture. Segments are immutable once written. The format has a version of its own, apart from the release version; what each kind of release may change in it, in the Rust API and in the HTTP API is [`docs/stability.md`](./docs/stability.md).
 
 | Piece | Where | What it is |
 |---|---|---|
@@ -389,4 +389,5 @@ Commit messages follow [Conventional Commits](https://www.conventionalcommits.or
 | [llms.txt](https://tomiok.github.io/persiaDB/llms.txt) | Every docs page, for agents. [llms-full.txt](https://tomiok.github.io/persiaDB/llms-full.txt) is those pages in Markdown |
 | [`SPEC.md`](./SPEC.md) | The design contract |
 | [`docs/architecture.md`](./docs/architecture.md) | Crate map for contributors |
+| [`docs/stability.md`](./docs/stability.md) | What a version number promises: the Rust API, the HTTP API, the on-disk format |
 | [`docs/adr/`](./docs/adr/) | Architecture decision records |

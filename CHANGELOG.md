@@ -9,6 +9,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- `docs/stability.md`, what a version number promises (ROADMAP 10.5.8; SPEC §15): the release version, shared by every
+  crate, follows Semantic Versioning for the Rust API of `persia` (the surface `crates/persia/public-api.txt` records)
+  and the server's HTTP API, and the on-disk format keeps a version of its own (SPEC §15). For each, what a major, a
+  minor and a patch release may change, what is not covered, and what holds before 1.0. README and `CONTRIBUTING.md`
+  link it. For contributors, `cargo test -p xtask` checks the page's three sections, its link to SPEC §15 and the two
+  links.
 - Explicit `OR` in user text `q` (`persia-engine`, `persia`; SPEC §7.1.1, §7.6, ADR-0074, ROADMAP 10.1.70). `OR`
   between two clauses that are not excluded joins them into one required OR group that any one of them, its
   operands, satisfies: it binds tighter than the default AND and a chain is one group (`a b OR c` requires `a` and

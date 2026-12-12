@@ -4230,6 +4230,11 @@ Embedded only, with the cargo feature `async`: `async_threads`, the threads of a
 
 ## 15. Versioning and compatibility
 
+- Two version numbers. The **release version** (`MAJOR.MINOR.PATCH`, shared by every crate of the workspace, the
+  server and the CLI) follows Semantic Versioning for the Rust API of `persia` and the server's HTTP API. The
+  **format version** below is the on-disk format's own, and a release names the one it writes. What a major, a minor
+  and a patch release may change in each of the three, and what holds before 1.0, is `docs/stability.md`
+  (ROADMAP 10.5.8); the format rows there restate this section and never loosen it.
 - `format_major` bump = breaking; readers reject. `format_minor` bump = additive: a writer of an older minor may
   still write (and rewrite, SPEC §4.6) a newer-minor container, so anything an older writer could not maintain must
   be gated by a `rocompat_flags` bit instead. Readers never branch on `format_minor`, only on flags (ADR-0008).

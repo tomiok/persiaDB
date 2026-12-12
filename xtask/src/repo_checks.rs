@@ -3,8 +3,8 @@
 //! digest-pinned docker-compose images, dependencies pinned to the version a module was audited against, the
 //! website guides (`repo_checks/guides.rs`, `repo_checks/guide_api.rs`), the include paths of the published
 //! crates and the fuzz seed copies (`repo_checks/includes.rs`), what their tests read at run time, their
-//! dev-dependencies and the golden fixture copies (`repo_checks/packages.rs`), and the shown samples equal to a doctest
-//! (`repo_checks/samples.rs`).
+//! dev-dependencies and the golden fixture copies (`repo_checks/packages.rs`), the shown samples equal to a doctest
+//! (`repo_checks/samples.rs`), and the release policy pages (`repo_checks/stability.rs`).
 
 #[cfg(test)]
 mod guide_api;
@@ -16,6 +16,8 @@ mod includes;
 mod packages;
 #[cfg(test)]
 mod samples;
+#[cfg(test)]
+mod stability;
 
 #[cfg(test)]
 mod tests {

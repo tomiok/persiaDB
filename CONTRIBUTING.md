@@ -34,6 +34,8 @@ cargo xtask progress --check
 - Tests ship with the change, at the right layers (unit, property, golden, fuzz; see `CLAUDE.md`).
   A bug fix starts with a failing test.
 - On-disk format changes need a SPEC update, a version or flag bump, an ADR in `docs/adr/`, and a golden test.
+- A change to the public API of `persia`, the server's HTTP API or the on-disk format is a major, minor or patch
+  change as [`docs/stability.md`](./docs/stability.md) defines; say which in the PR and the CHANGELOG entry.
 - Tick the ROADMAP leaf (`[x]`) only when the Definition of Done in `CLAUDE.md` is met, then run
   `cargo xtask progress --record`.
 - Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/): `feat(engine): ...`,
