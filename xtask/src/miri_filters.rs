@@ -149,6 +149,18 @@ pub fn uses_miri_cfg(text: &str) -> bool {
 /// `text` with comments (line, nested block, doc) and string, raw string and char literals replaced by a space.
 /// A lexer only as deep as that needs: an unterminated comment or literal runs to the end of the text.
 fn code_only(text: &str) -> String {
+    strip(text, true)
+}
+
+/// `text` with its comments (line, nested block, doc) replaced by a space and its string, raw string and char literals
+/// kept, for a check that reads a literal in code (`feature = "test-hooks"`, ROADMAP 0.6.15) but not one in a comment.
+pub fn without_comments(text: &str) -> String {
+    strip(text, false)
+}
+
+/// `text` with its comments replaced by a space, and its literals too when `literals`: [`code_only`] and
+/// [`without_comments`].
+fn strip(text: &str, literals: bool) -> String {
     let chars: Vec<char> = text.chars().collect();
     let at = |i: usize| chars.get(i).copied();
     let n = chars.len();
@@ -212,8 +224,14 @@ fn code_only(text: &str) -> String {
             _ => None,
         };
         if let Some(end) = end {
-            out.push(' ');
-            i = end.max(i + 1);
+            let end = end.max(i + 1);
+            // Every arm above that is not a literal starts at `/`.
+            if literals || c == '/' {
+                out.push(' ');
+            } else {
+                out.extend(chars.get(i..end.min(n)).unwrap_or_default());
+            }
+            i = end;
         } else {
             out.push(c);
             i += 1;

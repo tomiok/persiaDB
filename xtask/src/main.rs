@@ -11,6 +11,7 @@ mod miri_filters;
 mod progress;
 mod public_api;
 mod repo_checks;
+mod test_hooks;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -24,6 +25,7 @@ commands:
   progress     regenerate PROGRESS.md from ROADMAP.md [--record [--date YYYY-MM-DD] | --check]
   fixtures     write the current format version's golden fixtures in crates/persia-format/tests/fixtures/format/ [--check]
   miri-filters check that `just miri`'s test filters and --skips match the tests they name
+  test-hooks   check that `just test` and CI's test job name every persia-engine suite gated on `test-hooks`
   public-api   write crates/persia/public-api.txt, persia's public API from rustdoc JSON (dated nightly), and check
                that every listed item has a doctest [--check]
   github-setup create/update GitHub labels and milestones [--repo OWNER/NAME] [--apply]";
@@ -48,6 +50,7 @@ fn run() -> Result<bool> {
         Some("progress") => progress::run(&repo_root()?, rest),
         Some("fixtures") => fixtures::run(&repo_root()?, rest),
         Some("miri-filters") => miri_filters::run(&repo_root()?),
+        Some("test-hooks") => test_hooks::run(&repo_root()?),
         Some("public-api") => public_api::run(&repo_root()?, rest),
         Some("github-setup") => github_setup::run(&repo_root()?, rest),
         _ => {
