@@ -122,9 +122,12 @@ pub struct Relaxation {
     /// the same, as a cursor records it ([`StepCursor::hit`](super::StepCursor::hit)); with `fill`, a deeper page may
     /// build a later step that finds a hit, and state its text. Rendered from its clauses' source text
     /// ([`crate::query::CompiledClause::span`]), so at L0 it is [`Compiled::effective`]: the clauses that compiled,
-    /// without stopwords or text past a limit. `None` when [`Self::original`] is, and when the hit step's level
-    /// renders no text for its query. At L2 `drop_terms` it is the clauses the step keeps: its count of the most
-    /// important terms and every excluded clause, in text order (`"purple -blue"`).
+    /// without stopwords or text past a limit. `None` exactly when [`Self::original`] is: every step a level builds
+    /// from a query compiled from `q` states its text, the tier steps included, whichever step is the hit step (SPEC
+    /// §7.6, ROADMAP 8.1.14). At L1, L3 and L6 it is L0's text; at L2 `drop_terms` the clauses the step keeps: its
+    /// count of the most important terms and every excluded clause, in text order (`"purple -blue"`); at L4 L0's with
+    /// each corrected word replaced by its correction; at L5 `fallback` its excluded clauses alone, `Some("")` when it
+    /// has none.
     pub effective: Option<String>,
     /// The words the fuzzy level replaced, in query order (`"corrected"`): when the hit step is L4's, each required
     /// word no document holds and the term it searched instead ("did you mean", ROADMAP 8.2.4.3), which

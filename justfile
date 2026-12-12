@@ -30,7 +30,7 @@ test:
     cargo test --workspace
     # persia-engine's search counters (ROADMAP 0.6.14): nothing in the workspace turns on its `test-hooks`, so these
     # suites (or their counter assertions) compile to nothing above. CI's test job runs the same line; a new suite
-    # gated on the feature joins it here and there.
+    # gated on the feature joins it here and there, which `cargo xtask test-hooks` checks (ROADMAP 0.6.15).
     cargo test -p persia-engine --features test-hooks --test fst_checks_counted --test search_counters --test read_ahead_errors
     # The guide doctests with persia's public features only; see the test job in .github/workflows/ci.yml
     cargo test -p persia-docs
@@ -44,13 +44,14 @@ test:
 test-slow:
     PROPTEST_CASES=10000 cargo test --workspace --features slow --release
 
-# Dependency direction/allowlist, script tests, PROGRESS.md and fixture freshness, `just miri` filters, the public-API snapshot
-# and every public item's doctest (ROADMAP 10.3.1)
+# Dependency direction/allowlist, script tests, PROGRESS.md and fixture freshness, `just miri` filters, the `test-hooks`
+# suites `test` names (ROADMAP 0.6.15), the public-API snapshot and every public item's doctest (ROADMAP 10.3.1)
 repo-checks:
     cargo xtask check-deps
     cargo xtask progress --check
     cargo xtask fixtures --check
     cargo xtask miri-filters
+    cargo xtask test-hooks
     cargo xtask public-api --check
 
 # Miri covers persia-format and the pure parsers of persia-engine (ROADMAP 0.6.6): documents (CBOR, datetimes),
@@ -74,12 +75,57 @@ public-api:
 
 # Undefined-behavior check under Miri: persia-format, the engine's pure parsers and persia-blob (needs the dated nightly)
 miri:
-    cargo +{{ nightly }} miri test -p persia-format --lib
-    cargo +{{ nightly }} miri test -p persia-format --doc
-    cargo +{{ nightly }} miri test -p persia-engine --lib -- document:: tombstone:: segment::kind segment::norms segment::read::fst_check {{ miri_engine_lib_skips }}
-    cargo +{{ nightly }} miri test -p persia-engine --test manifest --test wal --test document_encoding -- {{ miri_engine_codec_skips }}
-    cargo +{{ nightly }} miri test -p persia-blob --lib -- {{ miri_blob_lib_skips }}
-    cargo +{{ nightly }} miri test -p persia-blob --doc
+    #!/usr/bin/env bash
+    # Each line has a time budget in seconds (ROADMAP 0.6.10): the recipe prints each line's time against it, and a line
+    # over its budget fails the recipe once every line has run, naming its ten slowest tests by libtest's `--report-time`
+    # (Miri's clock under isolation, so a ranking, not wall seconds). Rule: 1.5 times the slower of the line's time on a
+    # developer machine and on CI's runner (main, 2026-12-11), rounded up to a whole minute, at least 60 s. Those times,
+    # local / CI: format lib 339 / 342 s, format doc 9 / 11 s, engine lib 465 / 551 s, codecs 293 / 290 s, blob lib
+    # 174 / 181 s, blob doc 1 / 3 s. A line that outgrows its budget is shrunk or skipped in its own PR, or its budget is
+    # raised there with the new times and the same rule.
+    set -euo pipefail
+    over=()
+    # `line <budget> <command>`: runs one `cargo miri test` line with libtest's per-test times (`--report-time`, a
+    # nightly flag), prints how long the line took against its budget in seconds, and, past the budget, names its ten
+    # slowest tests and fails the recipe once every line has run. A test failure stops the recipe at once.
+    line() {
+        local budget=$1 log start took status=0
+        shift
+        log=$(mktemp)
+        local cmd=("$@")
+        if [[ " $* " == *" -- "* ]]; then cmd+=(-Z unstable-options --report-time); else cmd+=(-- -Z unstable-options --report-time); fi
+        echo "${cmd[*]}"
+        start=$SECONDS
+        "${cmd[@]}" 2>&1 | tee "$log" || status=$?
+        took=$((SECONDS - start))
+        echo "just miri: ${took} s of its ${budget} s budget: $*"
+        if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+            echo "| ${took} s | ${budget} s | \`$*\` |" >> "$GITHUB_STEP_SUMMARY"
+        fi
+        if ((status != 0)); then
+            rm -f "$log"
+            exit "$status"
+        fi
+        if ((took > budget)); then
+            over+=("$*")
+            echo "just miri: over its budget; its slowest tests (libtest's times, on Miri's clock under isolation):"
+            sed -nE 's/^test (.*) \.\.\. ok <([0-9.]+)s>$/  \2 s  \1/p' "$log" | sort -rn | sed -n '1,10p'
+        fi
+        rm -f "$log"
+    }
+    if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+        printf '| took | budget | line |\n|--:|--:|---|\n' >> "$GITHUB_STEP_SUMMARY"
+    fi
+    line 540 cargo +{{ nightly }} miri test -p persia-format --lib
+    line 60 cargo +{{ nightly }} miri test -p persia-format --doc
+    line 840 cargo +{{ nightly }} miri test -p persia-engine --lib -- document:: tombstone:: segment::kind segment::norms segment::read::fst_check {{ miri_engine_lib_skips }}
+    line 480 cargo +{{ nightly }} miri test -p persia-engine --test manifest --test wal --test document_encoding -- {{ miri_engine_codec_skips }}
+    line 300 cargo +{{ nightly }} miri test -p persia-blob --lib -- {{ miri_blob_lib_skips }}
+    line 60 cargo +{{ nightly }} miri test -p persia-blob --doc
+    if ((${#over[@]} > 0)); then
+        printf 'just miri: over budget: %s\n' "${over[@]}"
+        exit 1
+    fi
 
 # Tests `just miri` leaves out of the engine parsers and persia-blob, by reason (see the recipe). `--skip` matches substrings, so each
 # names exactly one test, and each filter selects at least one: `cargo xtask miri-filters` checks both (ROADMAP 0.6.9).

@@ -129,8 +129,8 @@ workspace so napi's build script does not enter a workspace that forbids `build.
   implementation PR only has to add them, not re-argue them.
 - TypeScript in the browser is explicitly out of the first release. Edge and browser hosts need the
   portable storage backend M28 builds.
-- SPEC §1.1 and §13 now distinguish the two SDK products. When this ADR was accepted, the embedded API they
-  wrap did not exist yet (noted 2026-12-11, ROADMAP 14.6.12: it exists now, the `persia` crate's `Db`,
+- SPEC §1.1 and §13 now distinguish the two SDK products. When this ADR was written (2026-10-17), the embedded API
+  they wrap did not exist yet (noted 2026-12-11, ROADMAP 14.6.12: it exists now, the `persia` crate's `Db`,
   `Collection` and `AsyncDb`).
 
 ## Alternatives considered

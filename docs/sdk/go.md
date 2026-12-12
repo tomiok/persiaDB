@@ -84,9 +84,13 @@ func main() {
         log.Fatal(err)
     }
     for _, hit := range results.Hits {
-        fmt.Println(hit.ID, hit.Score)
+        var p Product
+        if err := hit.Decode(&p); err != nil {
+            log.Fatal(err)
+        }
+        fmt.Println(p.ID, hit.Score)
     }
-    if results.Relaxation != nil {
+    if results.Relaxation.Level != "exact" {
         fmt.Println(results.Relaxation.Level, results.Relaxation.Corrected)
     }
 }
@@ -172,27 +176,68 @@ type Query struct {
 
 func Text(q string) Query
 
+// The response JSON of SPEC §7.5.2, the text the C ABI returns (c-abi.md). The comment names a
+// field's JSON key where it is two words.
 type Results struct {
-    Hits         []Hit
-    Facets       map[string][]FacetBucket
-    Relaxation   *Relaxation // nil when the cascade did not run
+    Hits           []Hit
+    Facets         []Facet    // in request order (SPEC §7.5)
+    Relaxation     Relaxation // present on every response (SPEC §7.6)
+    QueryTruncated bool       // "query_truncated" (SPEC §7.1.1)
 }
 
 type Hit struct {
-    ID     string
-    Score  float64
-    Fields map[string]any
-    Blob   *BlobRef
-    Cursor *Cursor // search_after value for the next page (SPEC §7.4)
+    Document    json.RawMessage   // SPEC §6.4.1's output form: id, then blob when it has one, then the projected fields
+    Score       float64
+    Sort        []json.RawMessage // one per sort key (SPEC §7.4), typed as SPEC §7.5.2 writes it; null without a value
+    Cursor      Cursor            // the cursor token of the page after this hit
+    Explanation json.RawMessage   // only with Explain (SPEC §7.7); its Go type is not designed yet
+    Level       string            // Level, Step and RankScore: a relaxed search's hits only (SPEC §7.6)
+    Step        *int
+    RankScore   *float64          // "rank_score"
+}
+
+// Decode reads the hit's document into dest the way Get does (json.Unmarshal).
+func (h Hit) Decode(dest any) error
+
+type Cursor string // a cursor token: opaque base64url text (SPEC §7.4)
+
+// A keyword's bytes. The JSON is a string when they are UTF-8, else {"base64url": "..."} (SPEC §7.5.2);
+// both decode to the bytes.
+type KeywordValue []byte
+
+// UnmarshalJSON takes a string as its UTF-8 bytes, and {"base64url": "..."} as base64url without
+// padding (RFC 4648 §5, base64.RawURLEncoding). encoding/json's own []byte form (padded standard
+// base64) is neither form, so the type needs this method.
+func (k *KeywordValue) UnmarshalJSON(b []byte) error
+
+type Facet struct {
+    Field  string
+    Values []FacetValue
+}
+
+type FacetValue struct {
+    Value KeywordValue
+    Count int64
 }
 
 type Relaxation struct {
-    Level     string            // "exact" | "synonyms" | "drop_terms" | "prefix" | "fuzzy" | "fallback"
-    Applied   []string
-    Original  string
-    Effective string
-    Corrected map[string]string
-    Truncated bool
+    Level          string       // "exact" | "synonyms" | "drop_terms" | "prefix" | "fuzzy" | "fallback" | "filters"
+    Applied        []string
+    Original       *string      // Original and Effective: when the query was compiled from Q
+    Effective      *string
+    Corrected      []Correction // the JSON object's entries, in query order
+    Truncated      bool
+    Fallback       string       // "static_rank" | "recency" when L5 found the hits, "" otherwise
+    FiltersDropped bool         // "filters_dropped"
+}
+
+// UnmarshalJSON reads "corrected", a JSON object, with json.Decoder tokens, so Corrected keeps the
+// object's order: encoding/json cannot fill a slice from an object, and a map would lose the order.
+func (r *Relaxation) UnmarshalJSON(b []byte) error
+
+type Correction struct {
+    Original  string // the word as the user wrote it: "Zapatilas"
+    Corrected string // the term the fuzzy level searched for it, as the index holds it: "zapatillas"
 }
 ```
 
@@ -201,11 +246,26 @@ the core's job: exact, then synonyms, then dropping terms, then prefix, then edi
 collection fallback. The `Relaxation` value is how the caller sees what changed. Stricter levels rank
 above looser ones. Filters are not relaxed unless `Relax.Filters` is `"last_resort"`.
 
+`Relaxation` is on every response. A search that stopped at L0, and a plain one (`RelaxOff()`), state
+`Level: "exact"` and no `Applied`. `Level` is the level of the last step the cascade built and did not
+skip, and each hit's own `Level` says which step found it. `Original` is the query text as read.
+`Effective` and `Corrected` describe the hit step, the last step that found a hit: its query text, and
+the words the fuzzy level replaced in it (SPEC §7.6). `Fallback`, how L5 ranked its hits, is set when
+L5 is the hit step, and `FiltersDropped` is true when the filter step (L6) is. `Truncated` means the
+time budget (`relax.budget_ms`, default 50 ms) stopped the cascade and the response is the best so far.
+
+A hit's `Document` and `Sort` stay JSON text until the caller reads them: `Decode` into the caller's
+struct, as `Get` does, or a `json.Decoder` with `UseNumber` for a map, so an `i64` beyond 2^53 is not
+rounded through a `float64`.
+
+
 `Explain: true` is the request's `explain` (SPEC §7.7, `SearchRequest::explain`): each hit carries how
 its score adds up. The Go type of that explanation on `Hit` is not designed yet.
 
 An empty `Hits` with a nil error is a real answer. It happens when relaxation is off, the fallback is
-`none`, or the budget stops the cascade (`Truncated: true`).
+`none`, or the budget stops the cascade (`Truncated: true`) where L5 cannot run past it: once L5 was
+already built, or on a cursor's page before the cursor's step is searched again. Otherwise a budget
+that would leave the page empty still runs L5 (SPEC §7.6 "Budget").
 
 ### Pagination
 
@@ -225,14 +285,15 @@ for {
     }
     // ... use page.Hits ...
     last := page.Hits[len(page.Hits)-1]
-    q.SearchAfter = last.Cursor
+    q.SearchAfter = &last.Cursor
 }
 ```
 
-`Hit.Cursor` is the `search_after` value from SPEC §7.4 (the hit's sort values, its location, and the
-snapshot and memtable view that produced it). The loop above reissues the query. A cursor from another
-snapshot or memtable view, including one a merge has invalidated, returns the core's error. `Offset`
-exists for shallow pages and is the wrong tool for a deep walk, which is why the SPEC prefers the cursor.
+`Hit.Cursor` is the SPEC §7.4 cursor token, the `search_after` value: opaque text holding the hit's
+sort values, its location, and the snapshot, collection and memtable view that produced it. The loop
+above reissues the query. A cursor from another snapshot or memtable view, including one a merge has
+invalidated, returns the core's error. `Offset` exists for shallow pages and is the wrong tool for a
+deep walk, which is why the SPEC prefers the cursor.
 
 `Search` does not return a total hit count. The engine collects top-k (SPEC §7.3). A count API waits
 until the Rust API has one.
