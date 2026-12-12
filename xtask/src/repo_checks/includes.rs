@@ -1,11 +1,11 @@
 //! The files the published crates are compiled with (ROADMAP 10.1.42, 10.1.53).
 //!
 //! - **Which crates are published.** Every member of the root workspace (`[workspace] members`, `dir/*` expanded)
-//!   whose manifest does not write `publish = false` (or `publish = []`) itself ([`published_crates`]). Today the
-//!   workspace's `publish = false` holds every crate back; a crate that inherits it (`publish.workspace = true`) is
-//!   one meant to be published when it is flipped, and one that is never published says so in its own manifest:
-//!   `persia-docs` (it reads the website), `persia-testutil` (a dev-dependency only) and `xtask` (repo tooling).
-//!   `fuzz/` is its own workspace, not a member.
+//!   whose manifest does not write `publish = false` (or `publish = []`) itself ([`published_crates`]). The
+//!   workspace's `publish` is `true` since ROADMAP 10.5.1, so a crate that inherits it (`publish.workspace = true`) is
+//!   published, and one that is never published says so in its own manifest: `persia-docs` (it reads the website),
+//!   `persia-testutil` (a dev-dependency only), `persia-engine-tests` (it needs `persia-testutil`) and `xtask` (repo
+//!   tooling). `fuzz/` is its own workspace, not a member.
 //! - **Their includes stay in their directory.** No `include_str!`, `include_bytes!` or `include!` (with any of
 //!   `(`, `[`, `{`) and no `#[path = "..."]` module attribute in a source file under a published crate's directory
 //!   names a path outside that directory: `cargo package` ships the crate's directory only, so its first publish
@@ -124,7 +124,7 @@ pub(super) fn rust_files(dir: &Path) -> Vec<PathBuf> {
 
 /// Whether a member whose manifest's `[package]` is `package` is meant to be published: unless it writes
 /// `publish = false` or `publish = []` itself, as a crate that is never published does. An inherited
-/// `publish.workspace = true` is the workspace's `false` today, flipped for every such crate at once.
+/// `publish.workspace = true` is the workspace's `true` (ROADMAP 10.5.1).
 pub(super) fn meant_to_publish(package: &toml::Table) -> bool {
     match package.get("publish") {
         Some(toml::Value::Boolean(publish)) => *publish,

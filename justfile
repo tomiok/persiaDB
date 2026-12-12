@@ -68,6 +68,12 @@ repo-checks:
 # pack's codecs, `pack::layout`, run). Native runs cover all of those.
 # CI runs this recipe.
 
+# Package every published crate and build each package the way crates.io will (ROADMAP 10.5.1, ADR-0076): the
+# workspace's members resolve against each other locally, so no crate needs to be on crates.io first. Uploads nothing,
+# needs no token, and skips the members that write `publish = false`. CI's `publish-dry-run` job runs this recipe.
+publish-dry-run:
+    cargo publish --dry-run --workspace --locked
+
 # Check every target of the workspace with the MSRV toolchain (`rust-version` in Cargo.toml), and run the tests with it
 # when it is not the pinned toolchain (ROADMAP 10.5.10, ADR-0075: while they are equal, `test` already runs them on it).
 # CI's `msrv` job runs this recipe.

@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+description = "On-disk primitives of Persia DB: encodings, frames, the superblock and checksums. A building block of the `persia` crate; its own API is not stable."
+repository.workspace = true
+homepage.workspace = true
 
 [dependencies]
 crc32c.workspace = true

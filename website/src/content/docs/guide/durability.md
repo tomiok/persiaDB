@@ -16,7 +16,7 @@ head:
 
 Persia DB is an embedded search database in Rust. A local database is one container file, `<name>.persia`. Writes go to a write-ahead log first. A commit publishes a manifest. Opening the file again recovers the last commit and replays the log ([SPEC §4.5](https://github.com/tomiok/persiaDB/blob/main/SPEC.md#45-commit-protocol-local), [SPEC §8](https://github.com/tomiok/persiaDB/blob/main/SPEC.md#8-write-path-and-lifecycle)).
 
-The calls below are the embedded API, `persia::Db` and `persia::Collection` ([Embedded API](/guide/embedded-api/)), and the `persia` command. %%WRITE_PATH_NOW%% Live counts are [PROGRESS.md](https://github.com/tomiok/persiaDB/blob/main/PROGRESS.md). The crates are unpublished (`publish = false`). There is no `cargo add persia`.
+The calls below are the embedded API, `persia::Db` and `persia::Collection` ([Embedded API](/guide/embedded-api/)), and the `persia` command. %%WRITE_PATH_NOW%% Live counts are [PROGRESS.md](https://github.com/tomiok/persiaDB/blob/main/PROGRESS.md). The crates are unpublished (version `0.0.0`). There is no `cargo add persia`.
 
 [Key concepts](/guide/concepts/) defines WAL, manifest, and commit. [Crate architecture](/guide/architecture/) is where the engine sits. [File format and storage](/guide/file-format/) is the container layout. Client files such as a PDF live in a separate pack; [blob storage](/guide/blobs/) is that file and its own crash rules. Short answers are on the [FAQ](/guide/faq/).
 

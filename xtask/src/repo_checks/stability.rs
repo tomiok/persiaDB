@@ -104,7 +104,9 @@ fn a_page_without_a_surface_or_the_spec_link_fails() {
 #[test]
 fn a_link_is_a_markdown_link_target() {
     assert!(links_the_page("[stability](./docs/stability.md)"));
-    assert!(links_the_page("[stability](docs/stability.md#the-rust-api)"));
+    assert!(links_the_page(
+        "[stability](docs/stability.md#the-rust-api)"
+    ));
     assert!(!links_the_page("see docs/stability.md"));
     assert!(!links_the_page("[x](./docs/stability.mdx)"));
 }
@@ -128,7 +130,11 @@ fn deprecated_attributes(source: &str) -> Vec<String> {
         let mut text = String::new();
         let (mut depth, mut in_string, mut escaped) = (0_i32, false, false);
         'lines: for next in lines.iter().skip(at) {
-            let part = if text.is_empty() { trimmed } else { next.trim() };
+            let part = if text.is_empty() {
+                trimmed
+            } else {
+                next.trim()
+            };
             if !text.is_empty() {
                 text.push(' ');
             }
@@ -175,19 +181,14 @@ fn deprecated_problems(attribute: &str) -> Vec<&'static str> {
         };
     };
     let pairs = key_string_pairs(args);
-    let value = |key: &str| {
-        pairs
-            .iter()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| v.clone())
-    };
+    let value = |key: &str| pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
     let mut problems = Vec::new();
     match value("since") {
         None => problems.push("no `since`"),
         Some(since) if !is_version(&since) => problems.push("`since` is not a version X.Y.Z"),
         Some(_) => {}
     }
-    if !value("note").is_some_and(|note| !note.trim().is_empty()) {
+    if value("note").is_none_or(|note| note.trim().is_empty()) {
         problems.push("no `note`");
     }
     problems
@@ -261,21 +262,34 @@ fn a_deprecated_attribute_without_since_or_a_note_fails() {
             .collect()
     };
     let none: Vec<&str> = Vec::new();
+    let ok = || vec![none.clone()];
     assert_eq!(
         check("#[deprecated(since = \"1.4.0\", note = \"use `limit`\")]\npub fn top() {}"),
-        [none.clone()]
+        ok()
     );
     // Spread over lines, with brackets and a comma inside the note.
     assert_eq!(
         check(
             "    #[deprecated(\n        since = \"1.4.0\",\n        note = \"use `f(x)[0]`, not this\"\n    )]\n    fn f() {}"
         ),
-        [none.clone()]
+        ok()
     );
-    assert_eq!(check("#[deprecated]\nfn f() {}"), [vec!["no `since`", "no `note`"]]);
-    assert_eq!(check("#[deprecated = \"use g\"]\nfn f() {}"), [vec!["no `since`"]]);
-    assert_eq!(check("#[deprecated(note = \"use g\")]\nfn f() {}"), [vec!["no `since`"]]);
-    assert_eq!(check("#[deprecated(since = \"1.4.0\")]\nfn f() {}"), [vec!["no `note`"]]);
+    assert_eq!(
+        check("#[deprecated]\nfn f() {}"),
+        [vec!["no `since`", "no `note`"]]
+    );
+    assert_eq!(
+        check("#[deprecated = \"use g\"]\nfn f() {}"),
+        [vec!["no `since`"]]
+    );
+    assert_eq!(
+        check("#[deprecated(note = \"use g\")]\nfn f() {}"),
+        [vec!["no `since`"]]
+    );
+    assert_eq!(
+        check("#[deprecated(since = \"1.4.0\")]\nfn f() {}"),
+        [vec!["no `note`"]]
+    );
     assert_eq!(
         check("#[deprecated(since = \"1.4.0\", note = \"\")]\nfn f() {}"),
         [vec!["no `note`"]]
@@ -297,7 +311,10 @@ fn a_deprecated_attribute_without_since_or_a_note_fails() {
         ]
     );
     // A doc comment or a string that mentions the attribute is not one, nor is another attribute.
-    assert!(check("/// Use `#[deprecated]` here.\nconst S: &str = \"#[deprecated]\";\n#[deprecated_x]").is_empty());
+    assert_eq!(
+        check("/// Use `#[deprecated]` here.\nconst S: &str = \"#[deprecated]\";\n#[deprecated_x]"),
+        Vec::<Vec<&str>>::new()
+    );
 }
 
 /// The body of the `## {heading}` section of a Markdown text: the lines after it up to the next `## ` heading
@@ -331,7 +348,8 @@ pub(super) fn section<'a>(markdown: &'a str, heading: &str) -> Option<&'a str> {
 #[test]
 fn the_deprecation_section_states_the_rule_with_a_worked_example() {
     let page = read(PAGE);
-    let body = section(&page, "Deprecation").expect("docs/stability.md has no `## Deprecation` section");
+    let body =
+        section(&page, "Deprecation").expect("docs/stability.md has no `## Deprecation` section");
     for needed in [
         "at least **one minor release**",
         "only a major release removes it",
@@ -381,7 +399,10 @@ fn the_stability_page_states_the_declared_msrv() {
 
 #[test]
 fn the_stated_msrv_is_read_from_its_sentence() {
-    assert_eq!(stated_msrv("x The MSRV is **Rust 1.99.0**. y"), Some("1.99.0"));
+    assert_eq!(
+        stated_msrv("x The MSRV is **Rust 1.99.0**. y"),
+        Some("1.99.0")
+    );
     assert_eq!(stated_msrv("The MSRV is **Rust 1.99**."), None);
     assert_eq!(stated_msrv("The MSRV is Rust 1.99.0."), None);
 }
@@ -424,14 +445,18 @@ fn supported_versions_rows(markdown: &str) -> Option<Vec<Vec<String>>> {
 
 /// Whether the table's first column names `line` (as `` `0.1.x` `` or `0.1.x`).
 fn table_lists(rows: &[Vec<String>], line: &str) -> bool {
-    rows.iter()
-        .any(|row| row.first().is_some_and(|cell| cell.trim_matches('`') == line))
+    rows.iter().any(|row| {
+        row.first()
+            .is_some_and(|cell| cell.trim_matches('`') == line)
+    })
 }
 
 #[test]
 fn security_md_lists_the_release_line_of_the_workspace_version() {
     let manifest: toml::Table = read("Cargo.toml").parse().unwrap();
-    let version = manifest["workspace"]["package"]["version"].as_str().unwrap();
+    let version = manifest["workspace"]["package"]["version"]
+        .as_str()
+        .unwrap();
     let line = release_line(version).unwrap_or_else(|| panic!("workspace version {version:?}"));
     let security = read("SECURITY.md");
     let rows = supported_versions_rows(&security)

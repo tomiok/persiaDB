@@ -294,7 +294,9 @@ export function workspacePackage(cargo) {
 	if (!publish?.[1] || !version?.[1]) {
 		throw new Error('Cargo.toml: [workspace.package] is missing publish or version');
 	}
-	return { published: publish[1] === 'true', version: version[1] };
+	// `publish = true` makes the crates publishable (ROADMAP 10.5.1); a release also moves the version off 0.0.0
+	// (docs/releasing.md), so only both together mean the crates are on crates.io.
+	return { published: publish[1] === 'true' && version[1] !== '0.0.0', version: version[1] };
 }
 
 /**
@@ -710,7 +712,7 @@ export function buildStatus(ctx) {
 	const facade = ctx.persiaExports && ctx.hasSearch;
 	const facadeSentence = 'The persia crate is the embedded API: persia::Db and persia::Collection.';
 	const persia = ctx.persiaExports ? facadeSentence : 'The public persia crate exports no Db and no Collection.';
-	const unpublished = ctx.published ? '' : ` The crates are unpublished (publish = false, version ${ctx.version}).`;
+	const unpublished = ctx.published ? '' : ` The crates are unpublished (version ${ctx.version}).`;
 	const libraryNow = seal(
 		`persia-format implements the on-disk codecs (${countState(m1)}). persia-storage implements the Storage trait, memory and local-file backends, and the single-file container (${countState(m2)}). ${cloud} ${engineShort} persia-analysis implements tokenizers and the built-in analyzers ${englishList(ctx.analyzers)} (${countState(m4)}). It does not search. ${blobSentence} ${persia}${unpublished}`,
 	);

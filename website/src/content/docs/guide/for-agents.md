@@ -30,7 +30,7 @@ The on-disk format is unstable until v1.0 (SPEC §15).
 | Question | Answer |
 |---|---|
 | Usable database API? | Yes, as a Git dependency: the `persia` crate (`Db`, `Collection`, `SearchRequest`). Its surface is [`crates/persia/public-api.txt`](https://github.com/tomiok/persiaDB/blob/main/crates/persia/public-api.txt). |
-| Published on crates.io? | No. `publish = false`. Depend on the Git repository. |
+| Published on crates.io? | No (version `0.0.0`). Depend on the Git repository. |
 | CLI? | `persia import`, `search`, `gc`, `verify`, `stats`, `compact`, `inspect container` / `segment`, `dump segment` / `documents`, `container files` / `sweep`, `store files` / `sweep`, and `bench`. |
 | Working library code? | %%LIBRARY_NOW%% |
 | Next work? | The ready-next list in PROGRESS.md. |

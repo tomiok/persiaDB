@@ -31,7 +31,7 @@ head:
             "name": "Is Persia DB production ready?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "No. Persia DB is pre-alpha. Its public API (Db, Collection, search) is in the persia crate, with no stability promise yet. The crates are unpublished (publish = false, version 0.0.0). There is no crates.io release and no compatibility promise. The on-disk format stays unstable until v1.0 (roadmap M15, SPEC §15). %%M10_BLOCKED%%\n\nPROGRESS.md is the live counter: %%PROGRESS_SUMMARY%%. A number on this page is that snapshot. For a search feature in production today, use an existing engine. The comparison page says which one fits which job, and it is not a benchmark."
+              "text": "No. Persia DB is pre-alpha. Its public API (Db, Collection, search) is in the persia crate, with no stability promise yet. The crates are unpublished (version 0.0.0). There is no crates.io release and no compatibility promise. The on-disk format stays unstable until v1.0 (roadmap M15, SPEC §15). %%M10_BLOCKED%%\n\nPROGRESS.md is the live counter: %%PROGRESS_SUMMARY%%. A number on this page is that snapshot. For a search feature in production today, use an existing engine. The comparison page says which one fits which job, and it is not a benchmark."
             }
           },
           {
@@ -134,7 +134,7 @@ What an embedded search database is, and how embedded full-text search in Rust f
 
 ## Is Persia DB production ready?
 
-No. Persia DB is pre-alpha. Its public API (`Db`, `Collection`, `Collection::search`) is in the `persia` crate, with no stability promise yet. The crates are unpublished (`publish = false`, version 0.0.0). There is no crates.io release and no compatibility promise. The on-disk format stays unstable until v1.0 (roadmap M15, SPEC §15). %%M10_BLOCKED%%
+No. Persia DB is pre-alpha. Its public API (`Db`, `Collection`, `Collection::search`) is in the `persia` crate, with no stability promise yet. The crates are unpublished (version 0.0.0). There is no crates.io release and no compatibility promise. The on-disk format stays unstable until v1.0 (roadmap M15, SPEC §15). %%M10_BLOCKED%%
 
 [PROGRESS.md](https://github.com/tomiok/persiaDB/blob/main/PROGRESS.md) is the live counter: %%PROGRESS_SUMMARY%%. A number on this page is that snapshot. For a search feature in production today, use an existing engine. The [comparison page](/guide/comparison/) says which one fits which job, and it is not a benchmark.
 

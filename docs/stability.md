@@ -6,7 +6,8 @@ through the release version, which every crate of the workspace shares. The on-d
 own, which a release names but does not share ([SPEC §15](../SPEC.md#15-versioning-and-compatibility)).
 
 A release version is `MAJOR.MINOR.PATCH`. Its **release line** is `MAJOR.MINOR`, written `MAJOR.MINOR.x` (for
-example `0.1.x`, `1.2.x`). What each part may change is below, surface by surface.
+example `0.1.x`, `1.2.x`). What each part may change is below, surface by surface. How a release is made is
+[`docs/releasing.md`](./releasing.md).
 
 **Before 1.0.** Nothing has been released yet, and no release before 1.0 promises compatibility the way 1.0 will.
 Cargo reads `0.MINOR.PATCH` with the minor in the place of the major: `0.3` to `0.4` may break anything, `0.3.1` to

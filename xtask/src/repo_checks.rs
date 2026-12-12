@@ -4,7 +4,8 @@
 //! website guides (`repo_checks/guides.rs`, `repo_checks/guide_api.rs`), the include paths of the published
 //! crates and the fuzz seed copies (`repo_checks/includes.rs`), what their tests read at run time, their
 //! dev-dependencies and the golden fixture copies (`repo_checks/packages.rs`), the shown samples equal to a doctest
-//! (`repo_checks/samples.rs`), and the release policy pages (`repo_checks/stability.rs`).
+//! (`repo_checks/samples.rs`), the release policy pages (`repo_checks/stability.rs`), and versioning, the changelog and
+//! the published manifests (`repo_checks/release.rs`).
 
 #[cfg(test)]
 mod guide_api;
@@ -14,6 +15,8 @@ mod guides;
 mod includes;
 #[cfg(test)]
 mod packages;
+#[cfg(test)]
+mod release;
 #[cfg(test)]
 mod samples;
 #[cfg(test)]

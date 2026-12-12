@@ -139,6 +139,28 @@ jobs:
           tool: just
       - run: just msrv
 
+  publish-dry-run:
+    # ROADMAP 10.5.1, ADR-0076: every published crate packages and its package builds, as `cargo publish` would do it,
+    # with no upload and no token (`just publish-dry-run`). It fails on a file a package needs but does not ship or a
+    # dependency without a version before either can fail a release; the metadata crates.io requires (a description) is
+    # `cargo test -p xtask`'s, since cargo only warns.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          key: publish-dry-run
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8 # v2.87.28
+        with:
+          tool: just
+      - run: just publish-dry-run
+
   repo-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 20

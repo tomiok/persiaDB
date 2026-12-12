@@ -1,7 +1,7 @@
 # Persia DB
 
 > **Status: pre-alpha.** The public `persia` API (M10) is in progress: `Db`, `OpenOptions` and `Collection` work, but
-> the crates are not published yet (`publish = false`), and the on-disk format is unstable until v1.0. There is no
+> the crates are not published yet (version `0.0.0`), and the on-disk format is unstable until v1.0. There is no
 > compatibility promise (SPEC §15). Counts in this guide are the 2026-12-12 snapshot in
 > [`PROGRESS.md`](../PROGRESS.md): **549 of 728 MVP leaves done (75%)**. That file is regenerated from
 > [`ROADMAP.md`](../ROADMAP.md) and is the live status.
@@ -549,7 +549,7 @@ replica read-only and be eventually consistent; lag will be a metric. None of it
 
 ## Getting started
 
-The crates are not published (`publish = false`, version `0.0.0`); depend on the Git repository
+The crates are not published (version `0.0.0`); depend on the Git repository
 (`persia = { git = "https://github.com/tomiok/persiaDB" }`). The public crate `persia` works today (M10, in
 progress): `Db::open`, `create_collection` (or `create_collection_json`), `put`, `commit` and `Collection::search`
 are real functions, and the README quickstart, which CI runs, shows them. `persia-cli` inspects, verifies, dumps,

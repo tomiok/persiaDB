@@ -9,19 +9,28 @@ version = "0.0.0"
 edition = "2024"
 rust-version = "1.99.0"
 license = "Apache-2.0"
-publish = false
+# Published to crates.io (ROADMAP 10.5.1, ADR-0076): every member inherits this, and one that is never published
+# writes `publish = false` in its own manifest (xtask, persia-testutil, persia-engine-tests, persia-docs). Nothing is
+# published yet: CI runs `cargo publish --dry-run --workspace` (`just publish-dry-run`); a release follows
+# docs/releasing.md.
+publish = true
+repository = "https://github.com/tomiok/persiaDB"
+homepage = "https://tomiok.github.io/persiaDB/"
 
 # The only external crates allowed (CLAUDE.md "Dependencies"). Crates opt in with
 # `name.workspace = true`; adding anything here needs a justification in the PR.
 [workspace.dependencies]
-# Internal (direction rules: CLAUDE.md "Architecture")
-persia-format = { path = "crates/persia-format" }
-persia-storage = { path = "crates/persia-storage" }
-persia-analysis = { path = "crates/persia-analysis" }
-persia-engine = { path = "crates/persia-engine" }
-persia-blob = { path = "crates/persia-blob" }
-persia = { path = "crates/persia" }
-persia-proto = { path = "crates/persia-proto" }
+# Internal (direction rules: CLAUDE.md "Architecture"). Every published member is at the workspace's version and
+# requires the others at exactly that version (ADR-0076; `cargo test -p xtask` checks it): they are released together,
+# and `cargo package` needs a version beside the path. persia-testutil has none: it is never published, and a
+# path-only dev-dependency is stripped from a package.
+persia-format = { path = "crates/persia-format", version = "=0.0.0" }
+persia-storage = { path = "crates/persia-storage", version = "=0.0.0" }
+persia-analysis = { path = "crates/persia-analysis", version = "=0.0.0" }
+persia-engine = { path = "crates/persia-engine", version = "=0.0.0" }
+persia-blob = { path = "crates/persia-blob", version = "=0.0.0" }
+persia = { path = "crates/persia", version = "=0.0.0" }
+persia-proto = { path = "crates/persia-proto", version = "=0.0.0" }
 persia-testutil = { path = "crates/persia-testutil" }
 # Libraries
 # Exact: segment/read/fst_check.rs re-implements this version's node parser to prove `fst` cannot panic on a payload
@@ -56,7 +65,7 @@ axum = "0.8.9"
 unicode-segmentation = "1.13.3"
 # Pinned: 0.1.26 moves to Unicode 18.0.0, and analyzer output is defined by one Unicode version
 # (`persia_analysis::UNICODE_VERSION`, SPEC §6.3.1). An exact pin stops a downstream graph that needs `^0.1.26` from
-# resolving: the ADR due before the first crates.io publish (CLAUDE.md, Toolchain) must settle it.
+# resolving: ADR-0075 keeps the pin for the published crates, and docs/stability.md states what it costs.
 unicode-normalization = "=0.1.25"
 # Binaries only (persia-server, persia-cli)
 clap = { version = "4.6.7", features = ["derive"] }

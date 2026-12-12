@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+description = "persia, the Persia DB command line: inspect, dump, verify, compact and benchmark a database file."
+repository.workspace = true
+homepage.workspace = true
 
 [[bin]]
 name = "persia"

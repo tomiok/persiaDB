@@ -14,6 +14,7 @@ import {
 	publicModules,
 	statusTokenNames,
 	substituteStatusText,
+	workspacePackage,
 } from './status.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -497,4 +498,14 @@ test('implHasMethod looks inside the impl block only', () => {
 	assert.equal(implHasMethod(elsewhere, 'CollectionViews', 'search'), false);
 	assert.equal(implHasMethod("impl CollectionViews<'_> {\n    fn search(&self) {}\n}\n", 'CollectionViews', 'search'), false);
 	assert.equal(implHasMethod("impl CollectionViewsX {\n    pub fn search(&self) {}\n}\n", 'CollectionViews', 'search'), false);
+});
+
+test('the crates count as published only with publish = true and a released version', () => {
+	const cargo = (publish, version) =>
+		`[workspace]\nmembers = []\n\n[workspace.package]\nversion = "${version}"\n# a comment\npublish = ${publish}\n`;
+	// ROADMAP 10.5.1 flips `publish` before any release: the version still says nothing is on crates.io.
+	assert.deepEqual(workspacePackage(cargo('true', '0.0.0')), { published: false, version: '0.0.0' });
+	assert.deepEqual(workspacePackage(cargo('false', '0.1.0')), { published: false, version: '0.1.0' });
+	assert.deepEqual(workspacePackage(cargo('true', '0.1.0-alpha')), { published: true, version: '0.1.0-alpha' });
+	assert.deepEqual(workspacePackage(readFileSync(path.join(root, 'Cargo.toml'), 'utf8')).published, false);
 });

@@ -1,0 +1,75 @@
+# ADR-0076: One release version for every crate, exact internal pins, `publish = true` and a `cargo publish --dry-run` job
+
+- Status: proposed
+- Date: 2026-12-12
+- Related: SPEC §15; ROADMAP 10.1.42, 10.1.53, 10.1.55, 10.5.1, 10.5.2, 10.5.8, 10.5.10, 10.5.12, 10.5.14; ADR-0003,
+  ADR-0063, ADR-0075
+
+## Context
+
+ROADMAP 10.5.1 asks for versioning, a changelog and `cargo publish --dry-run` in CI before the first release
+(10.5.2). The workspace was `publish = false`, version `0.0.0`, and its internal dependencies were path-only. Trying
+the dry run on that tree (2026-12-12, cargo 1.99.0) showed:
+
+- `cargo publish --dry-run` refuses a crate whose `publish` is `false` before it packages anything.
+- `cargo package` packages such a crate, but a crate that depends on another member (all but `persia-format`,
+  `persia-analysis` and `persia-proto`) fails: "all dependencies must have a version requirement specified when
+  packaging", and with a version, "no matching package named `persia-format` found" on crates.io. Cargo resolves the
+  members of one packaging run against each other only when they can be published.
+- With `publish = true` and versions beside the paths, all nine crates package. `persia`'s dev-dependency on itself,
+  which turns on `test-hooks` and `async` for its tests, then fails the same way: with a version it has to resolve on
+  crates.io, where `persia` is not yet.
+
+So a real dry run needs the flag flipped. The maintainer chose that (2026-12-12) over a partial job that would build
+three packages and only list the files of the other six. CLAUDE.md asks for the MSRV ADR before any `publish = false`
+is flipped: ADR-0075 lands first, in the same change set.
+
+The crate names `persia`, `persia-format`, `persia-storage`, `persia-analysis`, `persia-engine`, `persia-blob`,
+`persia-proto`, `persia-server` and `persia-cli` were all free on crates.io that day.
+
+## Decision
+
+1. **`publish = true` in `[workspace.package]`.** Every member that inherits it (`publish.workspace = true`) is
+   published: `persia-format`, `persia-storage`, `persia-analysis`, `persia-engine`, `persia-blob`, `persia`,
+   `persia-proto`, `persia-server` and `persia-cli`. The four that are never published keep `publish = false` in their
+   own manifests (`xtask`, `persia-testutil`, `persia-engine-tests`, `persia-docs`), as ROADMAP 10.1.53 set them up
+   to. Nothing is published by this: no crates.io token is in the repository or in CI, and publishing is a step of the
+   release checklist (`docs/releasing.md`) that the maintainer runs.
+2. **One release version.** Every published crate has the workspace's `version` (`version.workspace = true`), and
+   they are released together. `docs/stability.md` says which of them carries the stable API (`persia`); the others
+   are its building blocks.
+3. **Exact internal pins.** Each internal entry of `[workspace.dependencies]` that names a published member carries
+   `version = "=X.Y.Z"`, the workspace's version: a user who depends on `persia` X.Y.Z gets exactly the engine it was
+   tested with, and `persia`'s use of hidden engine items (ADR-0063) cannot meet another engine release. `persia-testutil`
+   stays path-only (never published; `cargo package` strips a path-only dev-dependency). `persia`'s dev-dependency on
+   itself is `{ path = "." }`, not `workspace = true`, for the same reason; `cargo xtask check-deps` allows exactly
+   that spelling for a crate's dev-dependency on itself. A release bumps the version in `[workspace.package]` and the
+   pins together; `cargo test -p xtask` fails when they differ.
+4. **What crates.io requires.** Each published crate has a `description` of its own and inherits `license`,
+   `repository` (and `homepage`) from the workspace; `persia` has keywords and categories. Cargo only warns on a
+   missing description and crates.io refuses the upload, so `cargo test -p xtask` checks it.
+5. **The dry run.** CI's `publish-dry-run` job runs `just publish-dry-run`, `cargo publish --dry-run --workspace
+   --locked`: it packages the nine crates, resolves them against each other, builds each package (libraries and
+   binaries) and uploads nothing. It catches a file a package needs and does not ship, a dependency without a
+   version, and a package that does not build on its own, before a release.
+6. **The changelog.** `CHANGELOG.md` keeps the Keep a Changelog form it has: `## [Unreleased]` first, then one
+   `## [X.Y.Z] - YYYY-MM-DD` section per release, newest first, each with a link reference, its `### ` subsections
+   each once and in the order the file's closing comment gives. `[Unreleased]` may repeat a subsection while it
+   collects entries; the release merges them. Once the workspace's version is not `0.0.0`, it must have its section.
+   `cargo test -p xtask` checks all of that. The steps are in `docs/releasing.md`.
+
+## Consequences
+
+- A `cargo publish` run by someone with a crates.io token would now publish. The release checklist is the only path
+  that should; the first one is ROADMAP 10.5.2.
+- The website's status text (`website/src/status.mjs`) no longer reads "unpublished" from the flag: it counts the
+  crates as published only with `publish = true` and a version other than `0.0.0`. The guides and the README say
+  "not published (version `0.0.0`)" instead of `publish = false`.
+- The dry run builds the packages, not their tests. `persia`'s integration tests that need `test-hooks` or `async`
+  (about 32 of them: `persia::internal`, the maintenance hooks, `AsyncDb`) do not build from its package, since the
+  dev-dependency that turns those features on is stripped. ROADMAP 10.5.14 makes them build or leaves them out of the
+  package, as 10.1.55 did for the engine's relax suites.
+- The exact pins mean a user cannot mix releases of the building blocks; that is the intent. `fst` and
+  `unicode-normalization` keep their own exact pins (ADR-0075).
+- `persia-server` and `persia-proto` are placeholders until M11 (the server binary exits with an error). They are in
+  the dry run so their packages stay valid; whether the first releases upload them is the release checklist's call.

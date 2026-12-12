@@ -222,20 +222,37 @@ fn dependency_tables(manifest: &toml::Table) -> Vec<(String, &toml::Table)> {
     tables
 }
 
-/// Dependencies that do not use `.workspace = true` (versions and features must live in the root).
+/// Dependencies that do not use `.workspace = true` (versions and features must live in the root). One exception: a
+/// crate's dev-dependency on itself, `name = { path = ".", features = [...] }`, which turns on the features its own
+/// tests need. It must be path-only: `cargo package` strips a dev-dependency without a version, while one with a
+/// version would have to resolve on crates.io before the crate's first publish (ROADMAP 10.5.1).
 pub(crate) fn not_inherited(krate: &str, manifest: &toml::Table) -> Vec<String> {
     dependency_tables(manifest)
         .into_iter()
         .flat_map(|(table, deps)| {
+            let dev = table.ends_with("dev-dependencies");
             deps.iter()
-                .filter(|(_, spec)| {
+                .filter(move |(dep, spec)| {
                     spec.get("workspace").and_then(toml::Value::as_bool) != Some(true)
+                        && !(dev && is_self_path(krate, dep, spec))
                 })
                 .map(move |(dep, _)| {
                     format!("{krate} -> {dep} ([{table}]): must be `{dep}.workspace = true`")
                 })
         })
         .collect()
+}
+
+/// Whether `dep = spec` names the crate `krate` itself by `path = "."`, with no version, registry, rename or source.
+fn is_self_path(krate: &str, dep: &str, spec: &toml::Value) -> bool {
+    let Some(spec) = spec.as_table() else {
+        return false;
+    };
+    dep == krate
+        && spec.get("path").and_then(toml::Value::as_str) == Some(".")
+        && spec
+            .keys()
+            .all(|k| matches!(k.as_str(), "path" | "features" | "default-features"))
 }
 
 /// Names declared in the root `[workspace.dependencies]`.
@@ -657,6 +674,34 @@ mod tests {
                 "persia-format -> cc ([build-dependencies]): must be `cc.workspace = true`",
                 "persia-format -> libc ([target.'cfg(unix)'.dependencies]): must be `libc.workspace = true`",
             ]
+        );
+    }
+    #[test]
+    fn a_path_only_dev_dependency_on_the_crate_itself_passes() {
+        let manifest: toml::Table = r#"
+            [dev-dependencies]
+            persia = { path = ".", features = ["test-hooks"] }
+            [dependencies]
+            other = { path = "." }
+            [target.'cfg(unix)'.dev-dependencies]
+            persia = { path = ".", version = "=0.0.0" }
+        "#
+        .parse()
+        .unwrap();
+        // Only the crate itself, only as a dev-dependency, only by `path = "."` and with no version.
+        assert_eq!(
+            not_inherited("persia", &manifest),
+            [
+                "persia -> other ([dependencies]): must be `other.workspace = true`",
+                "persia -> persia ([target.'cfg(unix)'.dev-dependencies]): must be `persia.workspace = true`",
+            ]
+        );
+        assert_eq!(
+            not_inherited("persia-cli", &manifest)
+                .iter()
+                .filter(|e| e.starts_with("persia-cli -> persia "))
+                .count(),
+            2
         );
     }
 }

@@ -5,6 +5,9 @@ All notable, user-visible changes to Persia DB are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). On-disk format versions are tracked separately
 (SPEC §15) and are called out under **Format**, a project-specific section added to the standard ones.
+Each release has a section `## [X.Y.Z] - YYYY-MM-DD`, newest first, under `## [Unreleased]`; `docs/releasing.md`
+says how a release closes it, and `cargo test -p xtask` checks the shape. What a version number promises is
+`docs/stability.md`.
 
 ## [Unreleased]
 
@@ -22,6 +25,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   a deprecation first; the on-disk format follows SPEC §15 instead. A worked example walks a rename through `1.4.0` to
   `2.0.0`. For contributors, `cargo test -p xtask` refuses a `#[deprecated]` in a published crate without `since` (a
   version) or a note.
+- The crates are publishable, and CI proves it (ROADMAP 10.5.1, ADR-0076); nothing is published yet. The workspace's
+  `publish` is `true`, every published crate (`persia-format`, `persia-storage`, `persia-analysis`, `persia-engine`,
+  `persia-blob`, `persia`, `persia-proto`, `persia-server`, `persia-cli`) has the workspace's version and a description,
+  and each requires the others at exactly that version (`=0.0.0`), so they are released together. `docs/releasing.md`
+  is the release checklist: the version, the MSRV, the changelog section, the supported-versions table, the checks, the
+  tag and `cargo publish --workspace`. For contributors, CI's new `publish-dry-run` job runs `just publish-dry-run`
+  (`cargo publish --dry-run --workspace --locked`: every package built on its own, no upload); `cargo test -p xtask`
+  checks the pins, the crates.io metadata and the shape of this file (`[Unreleased]` first, released sections
+  `[X.Y.Z] - YYYY-MM-DD` newest first with their link references and their subsections once each, in order); and
+  `cargo xtask check-deps` allows a crate's path-only dev-dependency on itself, which `persia` now uses.
 - Supported versions, in `SECURITY.md` and `docs/stability.md` (ROADMAP 10.5.11): a release line is `MAJOR.MINOR.x`.
   Before 1.0 only the newest `0.x` line receives fixes; from 1.0 the newest minor line receives bug and security fixes,
   the line before it security fixes for 3 months after its successor ships, and the last line of a previous major
