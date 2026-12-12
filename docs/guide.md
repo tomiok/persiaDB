@@ -554,7 +554,7 @@ The crates are not published (version `0.0.0`); depend on the Git repository
 progress): `Db::open`, `create_collection` (or `create_collection_json`), `put`, `commit` and `Collection::search`
 are real functions, and the README quickstart, which CI runs, shows them. `persia-cli` inspects, verifies, dumps,
 compacts, collects blobs (`gc`), imports, searches, reports stats and runs benchmarks, and `persia-server` prints
-"not implemented (M11)" and exits (ROADMAP 0.6.4).
+"not implemented (M11)" and exits (ROADMAP 0.6.4; it answers only `--version`).
 
 The calls in [Embedded API](#embedded-api) (`Db::open`, `create_collection`, `put`, `commit`, `search`) are in
 `persia`. `Collection::search` takes a `SearchRequest` (`SearchRequest::new("runing")`), and `search_json` takes the

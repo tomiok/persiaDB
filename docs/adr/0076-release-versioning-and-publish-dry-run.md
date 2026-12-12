@@ -2,8 +2,8 @@
 
 - Status: proposed
 - Date: 2026-12-12
-- Related: SPEC §15; ROADMAP 10.1.42, 10.1.53, 10.1.55, 10.5.1, 10.5.2, 10.5.8, 10.5.10, 10.5.12, 10.5.14; ADR-0003,
-  ADR-0063, ADR-0075
+- Related: SPEC §15; ROADMAP 10.1.42, 10.1.53, 10.1.55, 10.5.1, 10.5.2, 10.5.3, 10.5.8, 10.5.10, 10.5.12, 10.5.14;
+  ADR-0003, ADR-0063, ADR-0075
 
 ## Context
 
@@ -66,11 +66,81 @@ The crate names `persia`, `persia-format`, `persia-storage`, `persia-analysis`, 
   crates as published only with `publish = true` and a version other than `0.0.0`. The guides and the README say
   "not published (version `0.0.0`)" instead of `publish = false`.
 - The dry run builds the packages, not their tests. `persia`'s integration tests that need `test-hooks` or `async`
-  (about 32 of them: `persia::internal`, the maintenance hooks, `AsyncDb`) do not build from its package, since the
-  dev-dependency that turns those features on is stripped. ROADMAP 10.5.14 makes them build or leaves them out of the
-  package, as 10.1.55 did for the engine's relax suites.
+  (34 suites: `persia::internal`, the maintenance hooks, `AsyncDb`) did not build from its package, since the
+  dev-dependency that turns those features on is stripped. ROADMAP 10.5.14 gated them on their features, and
+  `just package-tests` runs `cargo test` in the package: see the amendment below.
 - The exact pins mean a user cannot mix releases of the building blocks; that is the intent. `fst` and
   `unicode-normalization` keep their own exact pins (ADR-0075).
 - `persia-server` and `persia-proto` are placeholders until M11 (the server binary exits with an error). They are in
   the dry run so their packages stay valid, and the release checklist (`docs/releasing.md`, step 8) leaves them out of
   `cargo publish` until M11.
+
+## Amendment (2026-12-12, ROADMAP 10.5.3): prebuilt binaries
+
+The release also builds archives of the two binaries, `persia` (the `persia-cli` crate) and `persia-server`
+(`.github/workflows/release.yml`, `scripts/dist.sh`, `docs/releasing.md` "Prebuilt binaries").
+
+1. **A runner of each target, no cross-compilation.** `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`,
+   `x86_64-apple-darwin`, `aarch64-apple-darwin` and `x86_64-pc-windows-msvc` are each built on a GitHub-hosted runner
+   of that target, named by its version (never `-latest`), with the pinned toolchain and `--locked`: the script runs
+   every binary it packages, unpacked from its archive, and compares its `--version` line with the version.
+2. **Names.** One archive per binary and target, `<binary>-v<version>-<target>.tar.gz` (`.zip` for Windows), holding
+   one directory of that name with the binary, `LICENSE` and `NOTICE`. It is a form `cargo binstall` finds
+   by default for a crate named like its binary (`persia-server`); `persia-cli` will name it in its metadata (ROADMAP
+   10.5.5).
+3. **The tag is the version.** On a tag the workflow fails before it builds anything unless the tag is `v` + the
+   workspace's version (item 2 of the decision: one release version).
+4. **A dry run, and nothing published.** Without a tag the workflow is a dry run of the workspace's version: on a
+   pull request that changes the workflow, the script, `Cargo.toml`, `Cargo.lock` or `rust-toolchain.toml`, and on a
+   manual run. Tag or dry run, its token only reads (`contents: read`, no job asks for more), it uses no secret, and
+   the archives are artifacts of the run. ROADMAP 10.5.4 adds the GitHub Release, and relaxes that rule
+   (`xtask/src/repo_checks/dist.rs`) in the same change.
+5. **No build cache.** A release is built from the checkout and the registry alone.
+6. **Linux archives are glibc builds** on `ubuntu-24.04`; the build job prints the oldest glibc each binary needs
+   (2.34 on `x86_64`). No musl archive.
+7. **`persia-server --version` answers** (`-V` too), std only, while the server is a placeholder: the workflow needs
+   a line to compare, and every other invocation still fails with "not implemented (M11)" (ROADMAP 0.6.4).
+8. **A bash script, not an xtask command.** The packaging is `scripts/dist.sh`, an exception to ADR-0003's "repo
+   tooling lives in xtask": tar and 7z write the archives either way, a release runner then builds nothing but the
+   two binaries, and xtask is not built on Windows in CI. `cargo test -p xtask` runs the script's pure commands and
+   its refusals, and holds its targets and binaries to the workflow's matrix and to the two crates.
+9. **What the archives do not promise yet**, each a ROADMAP leaf: a declared glibc floor or musl archives (10.5.15),
+   the Windows C runtime (10.5.16), macOS signing and notarization (10.5.17), reproducible bytes (10.5.18).
+
+## Amendment (2026-12-12, ROADMAP 10.5.14): `persia`'s tests build and pass from its package
+
+`cargo package` strips `persia`'s dev-dependency on itself (decision 3), so in the package no feature is on, and
+`cargo test` there did not build: 30 integration targets, one unit test, 16 doctests and the `search` bench used
+items that exist only with `internal`, `test-hooks` or `async`.
+
+1. **Each one is gated on the features it needs**, in place. A suite carries one crate-level gate after its header:
+   `#![cfg(feature = "internal")]` (21 suites: `persia::internal`), `#![cfg(feature = "test-hooks")]` (8: the
+   maintenance, clock, backup and refresh hooks), `#![cfg(all(feature = "async", feature = "test-hooks"))]` (4: the
+   async API driven through the pool's hooks) or `#![cfg(feature = "async")]` (1); 11 suites need none. A gate lives
+   in the target's file, never in a module under `tests/support/`. The unit test of `options.rs` that sets the hooks
+   is `#[cfg(feature = "test-hooks")]`. The 18 doctests of `src/internal/` open with a pair of `cfg_attr` doc
+   attributes, so they run with `internal` and read as `ignore` without it (the two `compile_fail` ones passed in the
+   package only because the module is private there). The `search` bench has `required-features = ["test-hooks"]`.
+2. **The workspace still runs every suite.** The dev-dependency on itself turns `test-hooks` (and with it
+   `internal`) and `async` on, so `cargo test -p persia` lists the same 548 tests in the same 48 binaries as before
+   the gates. `cargo test -p xtask` (`repo_checks/gates.rs`) fails when a file of `crates/persia` or a target's
+   `required-features` names a feature that dev-dependency leaves off, since such a suite would compile to nothing
+   and still pass; `slow` is the one feature a command line turns on instead.
+3. **`just package-tests`, and CI's `package-tests` job.** The recipe packages `persia` and the five crates it is
+   built from as committed (`--allow-dirty` packages the working tree), unpacks them under `target/package/tests/`
+   (cargo looks for no workspace above a `target/package` directory, so a target directory inside the repository
+   must be named `target`), and resolves the siblings through a `[patch.crates-io]` file passed with `--config`,
+   since none is on crates.io. It removes the siblings' `source` and `checksum` lines from the unpacked `Cargo.lock`,
+   so `--locked` holds every other crate to the version the package ships, and extracts with `tar -m`, because
+   `cargo package` gives every file one fixed time and cargo would take an older build for a fresh one. Then it runs
+   `cargo test` with no feature (238 tests pass, 18 doctests ignored), and `cargo check --all-targets` with each
+   other set of features `[features]` allows (`async`, `internal`, `async,internal`, `test-hooks`,
+   `test-hooks,async`): a gate that leaves out a feature its suite needs fails with exactly the gate's features on.
+   The xtask check holds that list to `[features]`. The `publish-dry-run` job and recipe are unchanged.
+4. **What stays out.** From the package the gated suites are type-checked, not run (run once by hand with
+   `--features test-hooks,async`: 548 passed). The other eight packages' tests are not run from their packages.
+
+Rejected: `required-features` on 34 `[[test]]` entries (a list in the manifest that a new suite must join, and a
+skipped target says nothing); moving the suites to a never-published crate as 10.1.55 did for the engine's relax
+suites (34 files and their support modules, and it fixes neither the unit test, the doctests nor the bench);
+excluding the suites from the package; unpacking into a temporary directory (no build is reused between runs).

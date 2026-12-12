@@ -8,6 +8,7 @@
 //! 3. The public `put(doc, blob)` given a `BlobRef` its database never bound (with no pack yet, with a pack that lacks
 //!    it, or bound under the id with another size) is rejected and logs nothing: `wal_mark` is unchanged, and
 //!    `verify` still passes.
+#![cfg(feature = "internal")]
 #![allow(
     clippy::unwrap_used,
     clippy::panic,

@@ -8,6 +8,7 @@
 //! 3. A stored reference the store does not hold is `BlobNotStored` and logs nothing.
 //! 4. The blob's pins are held until the document's record is durable: released at once at `Fsync`, at the next
 //!    commit or `Fsync` operation at `Buffered` and `Async`, and never while the record may be on disk but not durable.
+#![cfg(feature = "internal")]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

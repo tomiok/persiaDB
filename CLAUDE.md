@@ -58,7 +58,7 @@ PROGRESS.md         # GENERATED status graph — never edit by hand
 
 ## Commands
 
-`just check` runs what CI runs on every PR except its slower `miri`, `msrv` and `publish-dry-run` jobs (`just miri`, `just msrv`, `just publish-dry-run`); `just` lists all recipes. The underlying commands:
+`just check` runs what CI runs on every PR except its slower `miri`, `msrv`, `publish-dry-run` and `package-tests` jobs (`just miri`, `just msrv`, `just publish-dry-run`, `just package-tests`); `just` lists all recipes. The underlying commands:
 
 ```bash
 cargo fmt --all -- --check

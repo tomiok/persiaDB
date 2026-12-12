@@ -14,6 +14,7 @@
 //! The crash points of the writing itself (every mutating call, every crash loss) are tested on `SimFs` in
 //! `persia-storage/tests/container_image.rs`; this file uses real files. Steps are ordered by the backup hook, which
 //! holds the backup with the writer mutex released; no test sleeps.
+#![cfg(feature = "test-hooks")]
 #![allow(
     clippy::unwrap_used,
     clippy::panic,

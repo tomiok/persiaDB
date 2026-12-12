@@ -12,6 +12,19 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 ## [Unreleased]
 
 ### Added
+- Prebuilt binaries are built, not yet published (ROADMAP 10.5.3). A `release` workflow
+  (`.github/workflows/release.yml`) builds `persia` (the `persia-cli` crate) and `persia-server` with the pinned
+  toolchain (the script refuses any other) on a GitHub-hosted runner of each target (`x86_64-unknown-linux-gnu`,
+  `aarch64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin`, `x86_64-pc-windows-msvc`) and archives
+  each with `LICENSE` and `NOTICE`: ten archives named `<binary>-vX.Y.Z-<target>.tar.gz` (`.zip` for Windows). A
+  version tag runs it and must be `v` + the workspace's version; a pull request that changes the workflow,
+  `scripts/dist.sh`, `Cargo.toml`, `Cargo.lock` or `rust-toolchain.toml`, or a manual run, is a dry run of the
+  workspace's version. Each binary is unpacked from its archive and run on its runner, and must print the version.
+  Nothing is published: the archives are artifacts of the run (the GitHub Release is ROADMAP 10.5.4). For
+  contributors, `just dist` makes this machine's two archives with the same script, and `cargo test -p xtask` holds
+  the workflow to the script's targets and to a read-only token, and every workflow's actions to commit SHAs.
+- `persia-server --version` (or `-V`) prints `persia-server X.Y.Z` and exits 0 (ROADMAP 10.5.3). The server is still a
+  placeholder until M11: every other invocation prints `persia-server: not implemented (M11)` and exits 1.
 - `docs/stability.md`, what a version number promises (ROADMAP 10.5.8; SPEC §15): the release version, shared by every
   crate, follows Semantic Versioning for the Rust API of `persia` (the surface `crates/persia/public-api.txt` records)
   and the server's HTTP API, and the on-disk format keeps a version of its own (SPEC §15). For each, what a major, a
@@ -1210,6 +1223,14 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   skip like unknown kinds. Golden files in `tests/fixtures/blob-pack/v1/`.
 
 ### Fixed
+- `cargo test` builds and passes in `persia`'s package (ROADMAP 10.5.14, ADR-0076 amended). `cargo package` strips
+  the dev-dependency through which the workspace turns on `test-hooks` and `async` for the crate's tests, so the 34
+  suites, the unit test and the 18 doctests of the hidden layer that need `internal`, `test-hooks` or `async` are
+  now gated on the feature, and the `search` bench requires `test-hooks`; before, `cargo test` in the unpacked crate
+  did not build. The workspace's test runs are unchanged (the same 548 tests of `persia`). For contributors,
+  `just package-tests` (CI's new `package-tests` job) packages `persia` and the crates it is built from, runs
+  `cargo test` in the unpacked package and type-checks every target with each other set of its features, and
+  `cargo test -p xtask` fails when a gate names a feature the workspace's test runs leave off.
 - An FST node that holds no keys (other than an empty map's root) is corruption (ROADMAP 15.2.48, SPEC §5.3,
   ADR-0072 amended). `fst`'s stream walks every path, keyless ones too, and the structure check did not bound them: a
   few hundred bytes of such nodes behind valid checksums made the first query of a field (or the first `get`),

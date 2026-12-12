@@ -19,6 +19,7 @@
 //! The reads are `get`s of committed documents, each a few blocks of its segment. Nothing here depends on time or on
 //! another thread: a read-only `Db` has no maintenance thread, and the read-write ones commit only when the test says
 //! (`merge_threads(0)`, and their maintenance held).
+#![cfg(feature = "test-hooks")]
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)] // Tests: inputs are fixed.
 
 use std::path::Path;

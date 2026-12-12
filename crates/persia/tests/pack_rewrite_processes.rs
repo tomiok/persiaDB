@@ -21,6 +21,7 @@
 //!
 //! Seeds: `PERSIA_TEST_SEED` (printed) sets the blob sizes and contents. On a failure the temp dir is kept and its
 //! path printed.
+#![cfg(feature = "internal")]
 #![cfg(unix)] // `flock` locks, SIGKILL.
 #![allow(
     clippy::unwrap_used,

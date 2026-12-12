@@ -31,6 +31,7 @@
 //!    next GC takes.
 //!
 //! Deterministic: fixed data, seeded upload ids, a manual clock, no sleeps.
+#![cfg(feature = "internal")]
 #![allow(
     clippy::unwrap_used,
     clippy::panic,

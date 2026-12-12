@@ -50,7 +50,8 @@ pub enum LineError {
 impl LineError {
     /// The 1-based number of the line the error is about.
     ///
-    /// ```
+    #[cfg_attr(feature = "internal", doc = " ```")]
+    #[cfg_attr(not(feature = "internal"), doc = " ```ignore")]
     /// use persia::internal::jsonl::Lines;
     ///
     /// let mut lines = Lines::new(&b"{}\n\xff\n"[..]);
@@ -91,7 +92,8 @@ pub struct Lines<R> {
 impl<R: BufRead> Lines<R> {
     /// The lines of `reader`, each at most [`MAX_DOCUMENT_JSON_LEN`] bytes.
     ///
-    /// ```
+    #[cfg_attr(feature = "internal", doc = " ```")]
+    #[cfg_attr(not(feature = "internal"), doc = " ```ignore")]
     /// use persia::internal::jsonl::Lines;
     ///
     /// let mut lines = Lines::new(&b"{\"id\": \"a\"}\r\n\n{\"id\": \"b\"}"[..]);
@@ -108,7 +110,8 @@ impl<R: BufRead> Lines<R> {
 
     /// The lines of `reader`, each at most `max` bytes, the line ending left out.
     ///
-    /// ```
+    #[cfg_attr(feature = "internal", doc = " ```")]
+    #[cfg_attr(not(feature = "internal"), doc = " ```ignore")]
     /// use persia::internal::jsonl::{LineError, Lines};
     ///
     /// let mut lines = Lines::with_max(&b"1234\n12345\n"[..], 4);

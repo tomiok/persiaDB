@@ -566,6 +566,7 @@ pub(crate) fn default_block_cache_bytes(container_len: u64) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "test-hooks")]
     use persia_engine::db::ManualClock;
 
     use super::*;
@@ -585,6 +586,8 @@ mod tests {
         assert_eq!(by_default.policy, engine.policy);
     }
 
+    // The hooks are methods of the `test-hooks` feature, which the tests' dev-dependency on this crate turns on.
+    #[cfg(feature = "test-hooks")]
     #[test]
     fn every_knob_reaches_the_engine() {
         let clock = Arc::new(ManualClock::new(1_000));

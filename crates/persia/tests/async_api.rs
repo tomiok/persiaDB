@@ -5,7 +5,7 @@
 //! Jobs are held where they start by the pool's test hook (`OpenOptions::async_hook`), on a pool of one thread
 //! (`OpenOptions::async_threads`), so which job is queued and which runs is decided by the test, not by timing. No
 //! test sleeps.
-#![cfg(feature = "async")]
+#![cfg(all(feature = "async", feature = "test-hooks"))]
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)] // Tests: inputs are fixed.
 
 use std::future::Future;

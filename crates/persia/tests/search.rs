@@ -1,5 +1,6 @@
 //! `Collection::search` and `search_json` (ROADMAP 10.1.3; SPEC §7; ADR-0062, ADR-0063): paging through the opaque
 //! cursor, refused cursors, proximity and relaxation, read-only and closed databases.
+#![cfg(feature = "test-hooks")]
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)] // Tests: inputs are fixed.
 
 use std::collections::BTreeSet;

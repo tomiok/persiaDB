@@ -47,6 +47,7 @@
 //!
 //! The children run this test binary from its path: rebuilding it while the test runs makes later children run other
 //! code than the parent.
+#![cfg(feature = "test-hooks")]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

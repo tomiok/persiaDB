@@ -11,6 +11,7 @@
 //! 6. A directory that refuses writes opens without a lease (`lease()` is `None`).
 //! 7. The mark-only open's GC (ROADMAP 10.4.7, ADR-0069) judges leases by its committed seq, as the writer's does,
 //!    a commit of its own recovery included.
+#![cfg(feature = "internal")]
 #![allow(
     clippy::unwrap_used,
     clippy::panic,

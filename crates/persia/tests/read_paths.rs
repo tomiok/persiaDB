@@ -1,6 +1,7 @@
 //! What a `Db` reads through (ROADMAP 10.2.4, 10.2.5; SPEC §4.7, §10.6; ADR-0017 amended): a read-only open maps its
 //! container on a local disk by default (not on Windows), `OpenOptions::mapped_reads` can force ordinary reads, a
 //! read-write `Db` never maps, and every `Db` reads its segments through a block cache of its own.
+#![cfg(feature = "test-hooks")]
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)] // Tests: inputs are fixed.
 
 use std::path::Path;
