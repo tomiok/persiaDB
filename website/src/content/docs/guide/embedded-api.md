@@ -14,7 +14,7 @@ head:
       content: "Embedded Rust API: Db::open, collections, and search | PersiaDB"
 ---
 
-The `persia` crate is the embedded API: open a file with `Db::open`, and it works, with no daemon and no configuration file (SPEC §8, §9.6, §14). The usage walkthrough, including the quickstart, is [Getting started](/guide/getting-started/); the short answers are the [FAQ](/guide/faq/). %%M10_BLOCKED%% The crates are unpublished (`publish = false`): depend on the Git repository. The API reference is `cargo doc -p persia --open` in a clone.
+The `persia` crate is the embedded API: open a file with `Db::open`, and it works, with no daemon and no configuration file (SPEC §8, §9.6, §14). The usage walkthrough, including the quickstart, is [Getting started](/guide/getting-started/); the short answers are the [FAQ](/guide/faq/). %%M10_BLOCKED%% The crates are unpublished (version `0.0.0`): depend on the Git repository. The API reference is `cargo doc -p persia --open` in a clone.
 
 ## A whole program
 

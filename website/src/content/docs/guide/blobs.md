@@ -16,7 +16,7 @@ head:
 
 Persia DB can store a file next to the document that describes it: a PDF, an image, or any other bytes. The search index keeps a reference. The bytes live in a content-addressed blob store beside the database file ([SPEC §9](https://github.com/tomiok/persiaDB/blob/main/SPEC.md#9-blobs)).
 
-The calls are on `persia::Db` and `persia::Collection` ([Embedded API](/guide/embedded-api/)). %%BLOB_NOW%% Live counts are [PROGRESS.md](https://github.com/tomiok/persiaDB/blob/main/PROGRESS.md). The crates are unpublished (`publish = false`). There is no `cargo add persia`.
+The calls are on `persia::Db` and `persia::Collection` ([Embedded API](/guide/embedded-api/)). %%BLOB_NOW%% Live counts are [PROGRESS.md](https://github.com/tomiok/persiaDB/blob/main/PROGRESS.md). The crates are unpublished (version `0.0.0`). There is no `cargo add persia`.
 
 ## What a blob is
 

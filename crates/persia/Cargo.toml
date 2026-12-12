@@ -5,6 +5,11 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+description = "Persia DB, an embedded search database in one file: index documents and blobs, and get ranked results that relax instead of coming back empty."
+repository.workspace = true
+homepage.workspace = true
+keywords = ["search", "full-text-search", "database", "embedded", "relevance"]
+categories = ["database-implementations", "text-processing"]
 
 [dependencies]
 persia-engine.workspace = true
@@ -15,8 +20,10 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-# This crate, with its test hooks, for its integration tests and doctests.
-persia = { workspace = true, features = ["test-hooks", "async"] }
+# This crate, with its test hooks, for its integration tests and doctests. Path-only, not `workspace = true`: a
+# dev-dependency with a version would have to resolve on crates.io, and `cargo package` strips one without (the one
+# exception `cargo xtask check-deps` allows; ROADMAP 10.5.1).
+persia = { path = ".", features = ["test-hooks", "async"] }
 persia-blob = { workspace = true, features = ["testing"] }
 persia-storage.workspace = true
 criterion.workspace = true

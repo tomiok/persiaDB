@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+description = "Text analysis of Persia DB: tokenizers, normalizers, stemmers and analyzers. A building block of the `persia` crate; its own API is not stable."
+repository.workspace = true
+homepage.workspace = true
 
 [dependencies]
 thiserror.workspace = true

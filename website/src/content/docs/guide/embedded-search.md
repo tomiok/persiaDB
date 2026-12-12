@@ -57,7 +57,7 @@ The design contract is [SPEC.md](https://github.com/tomiok/persiaDB/blob/main/SP
 | Optional gRPC and HTTP server. Embedded mode has no authentication. | SPEC §12, §14 | Planned (M11). |
 | Embedded Go, TypeScript, and Python bindings open the same file in-process. Rust, Go, and TypeScript network clients talk to the server. | SPEC §13 (Go, TypeScript, network clients), [ADR-0018](https://github.com/tomiok/persiaDB/blob/main/docs/adr/0018-embedded-sdk-bindings.md) (decision 11 adds Python) | Design only, scheduled for v1.0 (ROADMAP 14.6), over the `persia` facade. No Go module, no npm package, and no Python package. SPEC §13 does not name the Python package yet; adding it is ROADMAP 14.6.11. Rust and Go network clients are 14.2 and 14.3, compatibility is 14.4, and the TypeScript network client is 14.5, after M11 and M13. |
 
-%%M10_BLOCKED%% The on-disk format stays unstable until `v1.0` (M15, [SPEC §15](https://github.com/tomiok/persiaDB/blob/main/SPEC.md#15-versioning-and-compatibility)). The crates are unpublished (`publish = false`, version 0.0.0). There is no crates.io release.
+%%M10_BLOCKED%% The on-disk format stays unstable until `v1.0` (M15, [SPEC §15](https://github.com/tomiok/persiaDB/blob/main/SPEC.md#15-versioning-and-compatibility)). The crates are unpublished (version 0.0.0). There is no crates.io release.
 
 [SPEC §16.2](https://github.com/tomiok/persiaDB/blob/main/SPEC.md#162-performance-targets-to-be-validated-by-benchmarks--not-promises) lists latency and throughput figures and labels them as targets, not promises. This project does not publish search benchmarks. %%MATCHING_CELL%% How a hit is scored is [BM25F ranking](/guide/ranking/). Facets, sort, cursors, deadlines, and explain are [Faceted search](/guide/faceted-search/).
 

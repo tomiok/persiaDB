@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+description = "The search engine of Persia DB: segments, the write-ahead log, merging, queries, scoring and relaxation. A building block of the `persia` crate; its own API is not stable."
+repository.workspace = true
+homepage.workspace = true
 
 [dependencies]
 persia-format.workspace = true

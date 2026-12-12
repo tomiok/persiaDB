@@ -4,8 +4,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-# Never published (ROADMAP 10.1.53): repo tooling. `false` written here, not inherited, so it stays when the
-# workspace's `publish` is flipped; `xtask/src/repo_checks/includes.rs` reads it to pick the published crates.
+# Never published (ROADMAP 10.1.53): repo tooling. `false` written here, not inherited, so it holds while the
+# workspace's `publish` is `true`; `xtask/src/repo_checks/includes.rs` reads it to pick the published crates.
 publish = false
 
 [dependencies]

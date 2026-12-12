@@ -5,11 +5,26 @@ We treat memory-safety bugs, panics on hostile input, data loss and data corrupt
 
 ## Supported versions
 
-Persia DB is pre-alpha. Only the latest commit on `main` receives fixes. This table will grow with releases.
+Persia DB is pre-alpha: nothing has been released, and only `main` receives fixes. What each version promises is
+[`docs/stability.md`](./docs/stability.md).
 
-| Version | Supported |
-|---|---|
-| `main` | ✅ |
+A **release line** is `MAJOR.MINOR.x`: every patch release of one minor release. Fixes land on `main` first and are
+released as patches of the lines below.
+
+- **Before 1.0**, only the newest `0.x` line receives fixes, bug fixes and security fixes alike. A new `0.x` minor
+  release ends the support of the line before it on the day it ships: upgrade to the new line.
+- **From 1.0**, the newest minor line of the newest major receives bug fixes and security fixes. The minor line
+  before it receives security fixes for **3 months** after its successor ships. When a new major ships, the last minor
+  line of the previous major receives security fixes for **6 months**.
+
+The table names each line that receives fixes today. The release checklist
+([`docs/releasing.md`](./docs/releasing.md)) updates it at every release, and a repository check fails when the line of
+the workspace's version is missing from it.
+
+| Release line | Bug fixes | Security fixes | Until |
+|---|---|---|---|
+| `main` | ✅ | ✅ | always: every fix lands here first |
+| `0.0.x` | ✅ | ✅ | never released: the version `main` builds, until `0.1.0` |
 
 ## Reporting a vulnerability
 

@@ -25,7 +25,7 @@ When this page and the [SPEC](https://github.com/tomiok/persiaDB/blob/main/SPEC.
 
 ## Add Persia to a Rust project
 
-The crates are not published (`publish = false` in the workspace). There is no crates.io release and no `cargo add persia`. Depend on the Git repository:
+The crates are not published yet (version `0.0.0`). There is no crates.io release and no `cargo add persia`. Depend on the Git repository:
 
 ```toml
 [dependencies]

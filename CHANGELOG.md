@@ -5,10 +5,43 @@ All notable, user-visible changes to Persia DB are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). On-disk format versions are tracked separately
 (SPEC §15) and are called out under **Format**, a project-specific section added to the standard ones.
+Each release has a section `## [X.Y.Z] - YYYY-MM-DD`, newest first, under `## [Unreleased]`; `docs/releasing.md`
+says how a release closes it, and `cargo test -p xtask` checks the shape. What a version number promises is
+`docs/stability.md`.
 
 ## [Unreleased]
 
 ### Added
+- `docs/stability.md`, what a version number promises (ROADMAP 10.5.8; SPEC §15): the release version, shared by every
+  crate, follows Semantic Versioning for the Rust API of `persia` (the surface `crates/persia/public-api.txt` records)
+  and the server's HTTP API, and the on-disk format keeps a version of its own (SPEC §15). For each, what a major, a
+  minor and a patch release may change, what is not covered, and what holds before 1.0. README and `CONTRIBUTING.md`
+  link it. For contributors, `cargo test -p xtask` checks the page's three sections, its link to SPEC §15 and the two
+  links.
+- The deprecation policy, in `docs/stability.md` (ROADMAP 10.5.9): a public item carries
+  `#[deprecated(since = "X.Y.Z", note = "...")]` naming its replacement, a request field and a CLI flag keep working
+  with a warning from the server or the CLI, each has a **Deprecated** CHANGELOG entry, and only a major release removes
+  one, after at least one minor release that ships it deprecated; before 1.0 a `0.x` minor may remove an item without
+  a deprecation first; the on-disk format follows SPEC §15 instead. A worked example walks a rename through `1.4.0` to
+  `2.0.0`. For contributors, `cargo test -p xtask` refuses a `#[deprecated]` in a published crate without `since` (a
+  version) or a note.
+- The crates are publishable, and CI proves it (ROADMAP 10.5.1, ADR-0076); nothing is published yet. The workspace's
+  `publish` is `true`, every published crate (`persia-format`, `persia-storage`, `persia-analysis`, `persia-engine`,
+  `persia-blob`, `persia`, `persia-proto`, `persia-server`, `persia-cli`) has the workspace's version and a description,
+  and each requires the others at exactly that version (`=0.0.0`), so they are released together. `docs/releasing.md`
+  is the release checklist: the version, the MSRV, the changelog section, the supported-versions table, the checks, the
+  tag and `cargo publish --workspace`. For contributors, CI's new `publish-dry-run` job runs `just publish-dry-run`
+  (`cargo publish --dry-run --workspace --locked`: every package built on its own, no upload); `cargo test -p xtask`
+  checks the pins, the crates.io metadata and the shape of this file (`[Unreleased]` first, released sections
+  `[X.Y.Z] - YYYY-MM-DD` newest first with their link references and their subsections once each, in order); and
+  `cargo xtask check-deps` allows a crate's path-only dev-dependency on itself, which `persia` now uses.
+- Supported versions, in `SECURITY.md` and `docs/stability.md` (ROADMAP 10.5.11): a release line is `MAJOR.MINOR.x`.
+  Before 1.0 only the newest `0.x` line receives fixes; from 1.0 the newest minor line receives bug and security fixes,
+  the line before it security fixes for 3 months after its successor ships, and the last line of a previous major
+  security fixes for 6 months. A table lists the lines supported today (`main`, and `0.0.x`, the unreleased version
+  it builds); `docs/releasing.md`, the release checklist, updates it at each release. For contributors, `cargo test -p
+  xtask` fails when the line of the workspace's version is missing from `SECURITY.md`'s table, or when the two tables
+  differ.
 - Explicit `OR` in user text `q` (`persia-engine`, `persia`; SPEC §7.1.1, §7.6, ADR-0074, ROADMAP 10.1.70). `OR`
   between two clauses that are not excluded joins them into one required OR group that any one of them, its
   operands, satisfies: it binds tighter than the default AND and a chain is one group (`a b OR c` requires `a` and
@@ -577,6 +610,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   a filter.
 
 ### Changed
+- The MSRV policy for published releases (ROADMAP 10.5.10, ADR-0075; `docs/stability.md`, Supported Rust versions):
+  the MSRV is `rust-version` (Rust 1.99.0 today) and no longer has to equal the pinned toolchain, which may be newer,
+  never older. A release builds with every stable Rust from its MSRV on, its MSRV is never newer than the second-newest
+  stable release when it is published, and only a minor release raises it, never a patch. The exact pins of `fst` and
+  `unicode-normalization` stay, and the page says what they cost a downstream build. For contributors, CI's new `msrv`
+  job runs `just msrv`, which checks every target and feature with the MSRV toolchain and runs the tests with it when it is not
+  the pin; `cargo test -p xtask` fails a `rust-version` newer than the pin or other than the MSRV the page states
+  (replacing the check that the two were equal), and CLAUDE.md "Toolchain" states the rule.
 - **Breaking** (`persia-engine`, `persia`): cursor tokens are version 3 (SPEC §7.4, ADR-0074 decision 10, ROADMAP
   10.1.70): the layout is version 2's, but version 2's search read `OR` in `q` as a word, so its request
   fingerprint could accept a page whose query now groups the words. Version-1 and version-2 tokens are refused as an

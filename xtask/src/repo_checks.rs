@@ -3,8 +3,9 @@
 //! digest-pinned docker-compose images, dependencies pinned to the version a module was audited against, the
 //! website guides (`repo_checks/guides.rs`, `repo_checks/guide_api.rs`), the include paths of the published
 //! crates and the fuzz seed copies (`repo_checks/includes.rs`), what their tests read at run time, their
-//! dev-dependencies and the golden fixture copies (`repo_checks/packages.rs`), and the shown samples equal to a doctest
-//! (`repo_checks/samples.rs`).
+//! dev-dependencies and the golden fixture copies (`repo_checks/packages.rs`), the shown samples equal to a doctest
+//! (`repo_checks/samples.rs`), the release policy pages (`repo_checks/stability.rs`), and versioning, the changelog and
+//! the published manifests (`repo_checks/release.rs`).
 
 #[cfg(test)]
 mod guide_api;
@@ -15,7 +16,11 @@ mod includes;
 #[cfg(test)]
 mod packages;
 #[cfg(test)]
+mod release;
+#[cfg(test)]
 mod samples;
+#[cfg(test)]
+mod stability;
 
 #[cfg(test)]
 mod tests {
@@ -100,16 +105,27 @@ mod tests {
     }
 
     #[test]
-    fn msrv_equals_pinned_toolchain() {
-        let channel = get(&read_toml("rust-toolchain.toml"), &["toolchain", "channel"]).clone();
-        let msrv = get(
+    fn msrv_is_not_newer_than_the_pinned_toolchain() {
+        // ADR-0075: the pin (development and CI) may be newer than the declared MSRV, never older, or CI would test
+        // nothing the MSRV promises.
+        let version = |v: &toml::Value| -> Vec<u64> {
+            v.as_str()
+                .unwrap()
+                .split('.')
+                .map(|p| p.parse().unwrap())
+                .collect()
+        };
+        let channel = version(get(
+            &read_toml("rust-toolchain.toml"),
+            &["toolchain", "channel"],
+        ));
+        let msrv = version(get(
             &read_toml("Cargo.toml"),
             &["workspace", "package", "rust-version"],
-        )
-        .clone();
-        assert_eq!(
-            msrv, channel,
-            "update rust-version and rust-toolchain.toml together"
+        ));
+        assert!(
+            msrv <= channel,
+            "rust-version {msrv:?} is newer than the pinned toolchain {channel:?} (ADR-0075)"
         );
     }
 

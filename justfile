@@ -68,6 +68,33 @@ repo-checks:
 # pack's codecs, `pack::layout`, run). Native runs cover all of those.
 # CI runs this recipe.
 
+# Package every published crate and build each package the way crates.io will (ROADMAP 10.5.1, ADR-0076): the
+# workspace's members resolve against each other locally, so no crate needs to be on crates.io first. Uploads nothing,
+# needs no token, and skips the members that write `publish = false`. CI's `publish-dry-run` job runs this recipe.
+publish-dry-run:
+    cargo publish --dry-run --workspace --locked
+
+# Check every target of the workspace with the MSRV toolchain (`rust-version` in Cargo.toml), and run the tests with it
+# when it is not the pinned toolchain (ROADMAP 10.5.10, ADR-0075: while they are equal, `test` already runs them on it).
+# CI's `msrv` job runs this recipe.
+msrv:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    msrv="$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)"
+    pin="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+    if [ -z "$msrv" ] || [ -z "$pin" ] || [ "$(printf '%s\n' "$msrv" | wc -l | tr -d ' ')" != 1 ]; then
+        echo "msrv: expected one rust-version in Cargo.toml and one channel in rust-toolchain.toml" >&2
+        exit 1
+    fi
+    echo "MSRV $msrv, pinned toolchain $pin"
+    rustup toolchain install "$msrv" --profile minimal
+    cargo "+$msrv" check --workspace --all-targets --all-features --locked
+    if [ "$msrv" != "$pin" ]; then
+        cargo "+$msrv" test --workspace --locked
+    else
+        echo 'The MSRV is the pinned toolchain: `just test` (the test job in CI) runs the suite on it.'
+    fi
+
 # Regenerate crates/persia/public-api.txt, the public API of `persia` (ROADMAP 10.1.12; rustdoc JSON, needs the dated nightly);
 # also fails when a listed item lacks a doctest (ROADMAP 10.3.1, ADR-0063)
 public-api:
@@ -139,7 +166,8 @@ deny:
     cargo deny check
     cargo deny --manifest-path fuzz/Cargo.toml check
 
-# Everything CI runs, in CI order
+# What CI runs on every pull request, in CI order, except its `miri`, `msrv` and `publish-dry-run` jobs (`just miri`,
+# `just msrv`, `just publish-dry-run`), which take longer
 check: lint test repo-checks deny
 
 # Comparison datasets: fetch MS MARCO (pass --accept-msmarco-terms after reading datasets/MANIFEST.md), verify,

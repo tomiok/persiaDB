@@ -58,7 +58,7 @@ PROGRESS.md         # GENERATED status graph — never edit by hand
 
 ## Commands
 
-`just check` runs everything CI runs; `just` lists all recipes. The underlying commands:
+`just check` runs what CI runs on every PR except its slower `miri`, `msrv` and `publish-dry-run` jobs (`just miri`, `just msrv`, `just publish-dry-run`); `just` lists all recipes. The underlying commands:
 
 ```bash
 cargo fmt --all -- --check
@@ -82,10 +82,11 @@ Always run fmt, clippy and tests before declaring a task done.
 ## Toolchain
 
 - Pinned in `rust-toolchain.toml`; rustup picks it up automatically.
-- MSRV policy: until v1.0, MSRV equals the pinned toolchain (`rust-version` in `Cargo.toml`), so the MSRV is always
-  the tested version. Bump both together in one `chore(toolchain)` PR (tests in `xtask/src/repo_checks.rs` enforce this).
-  Write an ADR before the first crates.io publish (i.e. before any `publish = false` is flipped), e.g. support the last
-  N stable releases with a CI job on the MSRV.
+- MSRV policy (ADR-0075): the MSRV is `rust-version` in `Cargo.toml`, stated in `docs/stability.md`; it may be older
+  than the pin, never newer (tests in `xtask/src/repo_checks.rs` and `repo_checks/stability.rs` enforce both). It is
+  never newer than the second-newest stable Rust when a release is published, and only a minor release raises it,
+  never a patch. CI's `msrv` job (`just msrv`) checks every target and feature with it, and runs the tests with it once it is not
+  the pin. Bumping the pin does not move the MSRV; raising the MSRV is its own change, with a CHANGELOG entry.
 - Bump cadence: within ~6 weeks of each stable release, as a standalone PR that also fixes any new clippy lints.
 - Nightly-only tools (cargo-fuzz, Miri) use the **dated** nightly in `.github/nightly-toolchain` (CI and `just`
   read it from there), so they stay reproducible too. Bump it deliberately, like the stable pin.

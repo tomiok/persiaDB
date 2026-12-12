@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+description = "Protocol definitions of the Persia DB server. A building block of `persia-server`; its own API is not stable."
+repository.workspace = true
+homepage.workspace = true
 
 [dependencies]
 

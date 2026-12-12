@@ -1,0 +1,176 @@
+# Stability: what a version number promises
+
+Persia DB has three surfaces that a version number speaks for: the Rust API of the `persia` crate, the server's
+HTTP API, and the on-disk format. The first two follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html)
+through the release version, which every crate of the workspace shares. The on-disk format has a version number of its
+own, which a release names but does not share ([SPEC §15](../SPEC.md#15-versioning-and-compatibility)).
+
+A release version is `MAJOR.MINOR.PATCH`. Its **release line** is `MAJOR.MINOR`, written `MAJOR.MINOR.x` (for
+example `0.1.x`, `1.2.x`). What each part may change is below, surface by surface. How a release is made is
+[`docs/releasing.md`](./releasing.md).
+
+**Before 1.0.** Nothing has been released yet, and no release before 1.0 promises compatibility the way 1.0 will.
+Cargo reads `0.MINOR.PATCH` with the minor in the place of the major: `0.3` to `0.4` may break anything, `0.3.1` to
+`0.3.2` may not break the Rust API. Persia keeps that rule for the Rust API and the HTTP API. The format makes no
+promise across releases until 1.0 (SPEC §15): a `0.x` release may refuse a file an earlier `0.x` release wrote.
+
+## The Rust API
+
+**What is covered.** The public API of the `persia` crate, as `crates/persia/public-api.txt` records it with the
+default features and `async` (ROADMAP 10.1.12; CI fails a change of the surface that does not regenerate the file).
+That includes the engine types `persia` re-exports (`Document`, `CollectionSchema`, the filter, sort, facet and
+relaxation types), which the file lists in full.
+
+**What is not covered.**
+
+- Items marked `#[doc(hidden)]`, the `internal` and `test-hooks` features, and the `persia::internal` module
+  (ADR-0051, ADR-0063): they exist for `persia-cli`, the fuzz targets and the tests.
+- The other published library crates: `persia-engine`, `persia-format`, `persia-storage`, `persia-analysis` and
+  `persia-blob` are published because `persia` depends on them, and `persia-proto` because `persia-server` does,
+  each at the same version, pinned exactly. Their own APIs may change in any release. Depend on `persia`.
+- The text of `Display`, `Debug` and log output, and the order of fields in them.
+- Performance, and the relevance of results beyond what SPEC states (a ranking change is a release-note item, not a
+  breaking change).
+
+| Release | May change |
+|---|---|
+| Major (`1.x` to `2.0`) | Anything: remove or rename an item, change a signature, a default or the meaning of a call. |
+| Minor (`1.2` to `1.3`) | Add items (a function, a method, a type, an enum variant or a field of a `#[non_exhaustive]` type, a cargo feature); deprecate an item (see [Deprecation](#deprecation)); raise the MSRV (see [Supported Rust versions](#supported-rust-versions)); move a public dependency to a new compatible version. |
+| Patch (`1.2.3` to `1.2.4`) | Fix bugs without changing the surface. A fix may change behavior that contradicted SPEC or the docs. |
+
+A semver-incompatible bump of a dependency whose types appear in the surface (`serde_json::Value` through
+`Document::extra`, for example) is a major release.
+
+Before 1.0, a `0.x` minor release may do what a major does, and a patch release what a patch does.
+
+## The server's HTTP API
+
+**What is covered.** The HTTP/JSON API of `persia-server` (SPEC §12): its paths and methods, the request and
+response fields, the status codes, and the error codes. The gRPC API it mirrors (`persia.proto`, SPEC §12.1) follows
+the same rules. The server ships with the release version of the workspace, so the server's version is the API's.
+`persia-server` is not built yet (ROADMAP M11): this section is the rule it will follow.
+
+**What is not covered.** The text of error messages, log lines and metrics names (metrics follow the release
+notes), and the order of fields in a JSON object.
+
+| Release | May change |
+|---|---|
+| Major | Remove or rename a path, a field or a code; make an optional request field required; change a default or the meaning of a field. |
+| Minor | Add a path, an optional request field, a response field, or a value of a field documented as open; deprecate any of them. A client must ignore response fields it does not know. |
+| Patch | Fix bugs without changing the API. |
+
+Before 1.0, a `0.x` minor release may do what a major does.
+
+## The on-disk format
+
+**What is covered.** The bytes of a database file and of its blob pack, as SPEC §4, §5, §8 and §9 define them. The
+format has a version of its own, `format_major.format_minor` with feature flags, recorded in each file and in each
+segment, and its rules are [SPEC §15](../SPEC.md#15-versioning-and-compatibility): a `format_major` bump is breaking
+and older readers refuse it; a `format_minor` bump is additive; a feature an older reader cannot handle is an
+`incompat_flags` or `rocompat_flags` bit.
+
+How a release may move the format:
+
+| Release | May change |
+|---|---|
+| Major | Write a new `format_major`. A release still reads every format version released since 1.0. |
+| Minor | Write a new `format_minor` or set a new feature flag, so a file it wrote may be refused by an older release. Read every format version an earlier release of the same major wrote. |
+| Patch | Nothing in the format: a patch release reads and writes what the release line did. |
+
+Writing to a file with a newer release can make it unreadable by an older one: new segments are written in the newer
+format, and a database may mix segment versions while compaction upgrades the old ones (SPEC §15). Golden files for
+every released format version are opened by CI forever (SPEC §15).
+
+Before 1.0, a release may refuse any file an earlier release wrote: `v0.1.0-alpha` ships with a "format unstable"
+notice (ROADMAP 10.5.2).
+
+The format's version is independent of the release version: a release may keep the format, and a format change
+comes with the release that writes it. The release notes name the format version a release writes under **Format**
+(`CHANGELOG.md`).
+
+## Deprecation
+
+An item is deprecated before it is removed, so a caller sees a warning for at least one release before a build or
+a request breaks.
+
+**How each surface deprecates.**
+
+- **A public item of the Rust API** carries `#[deprecated(since = "X.Y.Z", note = "...")]`: `since` is the first
+  release that ships the deprecation, and the note names the replacement (or says there is none, and why). Its doc
+  comment says the same. A repository check (`cargo test -p xtask`) refuses a `#[deprecated]` in a published crate
+  without `since` or without a note.
+- **A request field of the HTTP API** (or of the request JSON, SPEC §7.1.4) is still accepted with its meaning, and
+  the server logs a warning that names the field and its replacement each time a request uses it. The API reference
+  marks it deprecated.
+- **A CLI flag or command** still works, prints a warning naming the replacement to standard error (never to standard
+  output, which scripts read), and `--help` marks it deprecated.
+- Each deprecation has an entry under **Deprecated** in `CHANGELOG.md`, in the release that ships it.
+
+**How long it stays.** A deprecation ships in a minor release (or a major one), never a patch. A deprecated item, field
+or flag stays through at least **one minor release** that ships it deprecated, and only a major release removes it,
+with an entry under **Removed**. An item deprecated in `1.4.0` can go in `2.0.0`; an item deprecated in `2.0.0`
+itself stays through at least one `2.x` minor release and goes in `3.0.0` at the earliest.
+
+**Before 1.0**, an item may be removed in the next `0.x` minor release without a deprecation first. Where the
+replacement exists already, Persia deprecates in one `0.x` release and removes in a later one.
+
+**The on-disk format** does not deprecate: SPEC §15 governs it instead. A release may stop writing a format version
+or a feature flag, and it keeps reading it as [The on-disk format](#the-on-disk-format) states.
+
+**A worked example.** Suppose (hypothetically) that `SearchRequest::top(n)` is renamed `limit(n)` in `1.4.0`:
+
+1. `1.4.0` adds `limit` and marks the old method, so a caller's build warns:
+
+   ```rust,ignore
+   #[deprecated(since = "1.4.0", note = "use `SearchRequest::limit`, which it calls")]
+   pub fn top(self, n: usize) -> Self {
+       self.limit(n)
+   }
+   ```
+
+   The request JSON's `top` key is still read as `limit` and logs a warning, and `persia search --top` prints one to
+   standard error. `CHANGELOG.md` lists `limit` under **Added** and `top`, the key and the flag under **Deprecated**.
+2. `1.5.0` and every later `1.x` release keep all three working, with the warnings.
+3. `2.0.0` removes them, listed under **Removed**. A caller who fixed the warnings in `1.x` has nothing to change.
+
+## Supported Rust versions
+
+The MSRV is **Rust 1.99.0**. It is `rust-version` in the workspace's `Cargo.toml`, and a repository check fails when
+the two differ (ADR-0075).
+
+- A release builds with every stable Rust from its MSRV on. Its MSRV is never newer than the second-newest stable
+  Rust release on the day it is published: the latest stable and the one before it are always supported.
+- Raising the MSRV is a minor release, never a patch (before 1.0, a `0.x` minor), with an entry under **Changed** in
+  `CHANGELOG.md`. Cargo's MSRV-aware resolver (resolver 3) can then pick, for a user on an older Rust, the last
+  release that builds.
+- CI's `msrv` job checks every target and every feature of the workspace with the MSRV toolchain, and runs the test
+  suite with it whenever the MSRV differs from the toolchain the repository pins for development
+  (`rust-toolchain.toml`, which may be newer, never older).
+- Building is not the whole promise for text analysis: the analyzers read std's Unicode tables, and a Rust newer than
+  the pinned toolchain may carry another Unicode version than the 17.0.0 SPEC §6.3.1 defines analysis by. Until
+  ROADMAP 10.5.13 decides how a build notices that, analyzer output is the one SPEC §6.3.1 states only on a Rust
+  whose std is on Unicode 17.0.0 (ADR-0075).
+- Two dependencies are pinned exactly: `fst` (`=0.4.7`, whose parser the engine re-checks) and
+  `unicode-normalization` (`=0.1.25`, the analyzers' Unicode 17.0.0, SPEC §6.3.1). A project that needs another
+  `0.4.x` of `fst` or another `0.1.x` of `unicode-normalization` in the same build cannot use that release of
+  `persia` (a semver-incompatible version of either can sit beside it); moving a pin is a minor release.
+
+## Supported versions
+
+A **release line** is `MAJOR.MINOR.x`: every patch release of one minor release. Fixes land on `main` first and are
+released as patches of the lines below.
+
+- **Before 1.0**, only the newest `0.x` line receives fixes, bug fixes and security fixes alike. A new `0.x` minor
+  release ends the support of the line before it on the day it ships: upgrade to the new line.
+- **From 1.0**, the newest minor line of the newest major receives bug fixes and security fixes. The minor line
+  before it receives security fixes for **3 months** after its successor ships. When a new major ships, the last minor
+  line of the previous major receives security fixes for **6 months**.
+
+The table names each line that receives fixes today. The release checklist ([`docs/releasing.md`](./releasing.md))
+updates it at every release, and a repository check fails when the line of the workspace's version is missing from
+it, or when this table and the one in [`SECURITY.md`](../SECURITY.md) differ.
+
+| Release line | Bug fixes | Security fixes | Until |
+|---|---|---|---|
+| `main` | ✅ | ✅ | always: every fix lands here first |
+| `0.0.x` | ✅ | ✅ | never released: the version `main` builds, until `0.1.0` |

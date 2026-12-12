@@ -181,8 +181,8 @@ itself rejects N-API.
 One core tag, then the bindings. Never the other way around: the bindings have nothing to wrap.
 
 1. Tag the core `v1.0.0` (ROADMAP M15). The earlier `v0.1.0-alpha` tag (ROADMAP 10.5.2) says the format is
-   unstable and is not the binding cut. The libraries are built in 14.6.10 (v1.0). Publishing them is 16.4.1, only after the v1.0 tag, once 14.6.1–14.6.10 exist. The core is not
-   published to crates.io until its own release-engineering leaf (10.5.1) says so. The bindings do not
+   unstable and is not the binding cut. The libraries are built in 14.6.10 (v1.0). Publishing them is 16.4.1, only after the v1.0 tag, once 14.6.1–14.6.10 exist. The core is
+   published to crates.io by its own release checklist (`docs/releasing.md`, ROADMAP 10.5.1). The bindings do not
    require the core to be on crates.io; they build from the git tag.
 2. CI on that tag builds `persia-ffi` staticlibs, the shared libraries for the `persia_purego` matrix
    (`libpersia.so`, `libpersia.dylib`, `persia.dll`, crate type `cdylib`), and the `.node` packages. The workflow lives in
@@ -204,7 +204,7 @@ still applies to `persia-ffi` because it is a workspace member. `sdk/node`'s npm
 reviewed when they are added; napi-rs is the expected one, and it is justified in that implementation
 PR against ADR-0001's allowed list (it is not a dependency of the workspace).
 
-No SDK release happens while the core version is `0.0.0` and `publish = false` without a tag. A
+No SDK release happens while the core version is `0.0.0` and has no tag. A
 design merge does not publish anything.
 
 ## Tests
