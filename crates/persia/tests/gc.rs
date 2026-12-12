@@ -4,6 +4,7 @@
 //! Invariants:
 //! 1. The mark holds every blob a document references (memtable, segments, held snapshots, the WAL), every pinned
 //!    blob and upload, and the upload each marked blob's manifest names; nothing else.
+#![cfg(feature = "internal")]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

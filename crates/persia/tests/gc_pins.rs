@@ -5,6 +5,7 @@
 //!    sweep; one taken after the rewrite's plan, at its pin check, defers the rewrite and leaves the pack unchanged.
 //! 2. A `get_blob` stream open across a rewrite reads on, byte for byte, from the new file; once it is dropped the
 //!    next GC collects the blob.
+#![cfg(feature = "internal")]
 #![allow(clippy::unwrap_used, clippy::panic, clippy::cast_possible_truncation)] // Tests: inputs are fixed.
 
 use std::io::Read;

@@ -7,7 +7,7 @@
 //! not), the response assembly and its JSON; and the engine's own `search_with` (statistics, plan, execution) and
 //! `search_relaxed` on that snapshot. Deterministic input (a fixed-seed generator), so runs compare. The test hooks
 //! `with_snapshot`, `lower_for`, `engine_run_options` and `from_engine` exist for this bench.
-//! Run: `cargo bench -p persia --bench search`.
+//! Run: `cargo bench -p persia --bench search` (from the crate's package, outside the workspace: `--features test-hooks`).
 
 // A bench: inputs are fixed. ADR-0026 (amended for ROADMAP 15.2.9): the counting allocator.
 #![allow(

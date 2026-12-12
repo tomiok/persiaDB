@@ -29,7 +29,8 @@ pub enum Pinned {
 /// The pin set of one writer (see the module docs). Shared by `Arc` between `put_blob`, the [`Pins`] guards it
 /// returns, and GC.
 ///
-/// ```
+#[cfg_attr(feature = "internal", doc = " ```")]
+#[cfg_attr(not(feature = "internal"), doc = " ```ignore")]
 /// use std::sync::Arc;
 /// use persia::internal::pins::{PinSet, Pinned};
 /// use persia_blob::UploadId;

@@ -20,6 +20,7 @@
 //!
 //! Seeds: [`base_seed`] (`PERSIA_TEST_SEED`, default fixed) is printed and picks the seeded losses and the data; every
 //! failure names the seed, the call, the fault and the loss.
+#![cfg(feature = "internal")]
 #![allow(
     clippy::unwrap_used,
     clippy::panic,

@@ -34,9 +34,10 @@ No crates.io token lives in the repository or in CI: the maintainer publishes, i
    `[Unreleased]: https://github.com/tomiok/persiaDB/compare/vX.Y.Z...HEAD` and
    `[X.Y.Z]: https://github.com/tomiok/persiaDB/releases/tag/vX.Y.Z`. `cargo test -p xtask` checks the shape and that
    the workspace's version has its section.
-6. **Run the checks.** `just check`, `just publish-dry-run` (every package builds on its own) and `just msrv`, then
-   open the release PR. CI runs the same jobs; merge when they pass. The website's status text reads the version: on
-   the first release it stops calling the crates unpublished (`website/src/status.mjs`), so check its build too.
+6. **Run the checks.** `just check`, `just publish-dry-run` (every package builds on its own), `just package-tests`
+   (`cargo test` passes in `persia`'s package) and `just msrv`, then open the release PR. CI runs the same jobs;
+   merge when they pass. The website's status text reads the version: on the first release it stops calling the
+   crates unpublished (`website/src/status.mjs`), so check its build too.
    The PR changes `Cargo.toml` and `Cargo.lock`, so the `release` workflow runs on it as a dry run
    ([Prebuilt binaries](#prebuilt-binaries)): the ten archives of the new version build, and each binary runs on a
    runner of its target.

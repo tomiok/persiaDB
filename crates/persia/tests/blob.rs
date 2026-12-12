@@ -12,6 +12,7 @@
 //! 8. A `get_blob` stream pins its blob and upload until it is dropped, so a GC sweep never takes it mid-stream.
 //! 9. A store that refuses every write until reopened (`Error::is_store_poisoned`) ends the bind retry at once, as an
 //!    unknown outcome that discards nothing, instead of at the end of `bind_budget` (ROADMAP 9.4.7).
+#![cfg(feature = "internal")]
 #![allow(
     clippy::unwrap_used,
     clippy::panic,

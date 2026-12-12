@@ -154,7 +154,8 @@ pub enum Error {
 /// stored before. The facade's [`crate::Blob`] converts to it (ROADMAP 10.1.15). Bytes are stored, and durable, before
 /// the document is logged; a stored blob must be in this database's store.
 ///
-/// ```
+#[cfg_attr(feature = "internal", doc = " ```")]
+#[cfg_attr(not(feature = "internal"), doc = " ```ignore")]
 /// use persia::internal::blob::PutBlobOptions;
 /// use persia::internal::documents::{Blob, BlobDatabase};
 /// use persia_engine::db::DatabaseOptions;
@@ -573,7 +574,8 @@ impl BlobDatabase<PackStore> {
     /// it, and a database that never stores a blob has none. Its writer lock file, `<name>.persia.blobs.lock`, is created
     /// here and never removed (ROADMAP 9.2.15).
     ///
-    /// ```
+    #[cfg_attr(feature = "internal", doc = " ```")]
+    #[cfg_attr(not(feature = "internal"), doc = " ```ignore")]
     /// use persia::internal::blob::PutBlobOptions;
     /// use persia::internal::documents::BlobDatabase;
     /// use persia_engine::db::DatabaseOptions;
@@ -661,7 +663,8 @@ impl BlobDatabase<PackStore, MarkOnlyDatabase> {
     /// does nothing else: a [`MarkOnlyDatabase`] is no [`DocumentLog`], so nothing can be put, stored or committed
     /// through it.
     ///
-    /// ```
+    #[cfg_attr(feature = "internal", doc = " ```")]
+    #[cfg_attr(not(feature = "internal"), doc = " ```ignore")]
     /// use persia::internal::documents::{Blob, BlobDatabase};
     /// use persia::internal::gc::GcOptions;
     /// use persia_engine::analysis::{Analyzer, AnalyzerRegistry, WhitespaceTokenizer};
@@ -698,7 +701,8 @@ impl BlobDatabase<PackStore, MarkOnlyDatabase> {
     ///
     /// The handle offers no blob store, which needs a [`DocumentLog`] (through it a blob could be stored):
     ///
-    /// ```compile_fail
+    #[cfg_attr(feature = "internal", doc = " ```compile_fail")]
+    #[cfg_attr(not(feature = "internal"), doc = " ```ignore")]
     /// use persia::internal::documents::BlobDatabase;
     /// use persia_engine::db::DatabaseOptions;
     ///
@@ -710,7 +714,8 @@ impl BlobDatabase<PackStore, MarkOnlyDatabase> {
     ///
     /// and nothing can be put through it:
     ///
-    /// ```compile_fail
+    #[cfg_attr(feature = "internal", doc = " ```compile_fail")]
+    #[cfg_attr(not(feature = "internal"), doc = " ```ignore")]
     /// use persia::internal::documents::{Blob, BlobDatabase};
     /// use persia_engine::db::DatabaseOptions;
     /// use persia_engine::document::Document;
@@ -801,7 +806,8 @@ impl<F: ContainerFile + Sync + 'static> BlobDatabase<PackStore<F>, Database<F>> 
 /// writes, and never creates the pack (SPEC §9.3, ROADMAP 9.4.5). With no pack file, a `get_blob` fails as not bound
 /// ([`persia_blob::Error::BlobNotFound`]); [`ReadOnlyBlobDatabase::refresh`] finds a pack the writer has created since.
 ///
-/// ```
+#[cfg_attr(feature = "internal", doc = " ```")]
+#[cfg_attr(not(feature = "internal"), doc = " ```ignore")]
 /// use persia::internal::blob::PutBlobOptions;
 /// use persia::internal::documents::{Blob, BlobDatabase, ReadOnlyBlobDatabase};
 /// use persia_engine::db::{DatabaseOptions, ReadOnlyDatabase};

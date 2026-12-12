@@ -9,6 +9,7 @@
 //!    blob; the next GC collects the orphan.
 //!
 //! Seeds: fixed (`RngSeed::Fixed`), printed by proptest on failure.
+#![cfg(feature = "internal")]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

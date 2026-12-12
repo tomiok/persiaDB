@@ -22,7 +22,9 @@ tracing.workspace = true
 [dev-dependencies]
 # This crate, with its test hooks, for its integration tests and doctests. Path-only, not `workspace = true`: a
 # dev-dependency with a version would have to resolve on crates.io, and `cargo package` strips one without (the one
-# exception `cargo xtask check-deps` allows; ROADMAP 10.5.1).
+# exception `cargo xtask check-deps` allows; ROADMAP 10.5.1). In the workspace it turns on the features the suites,
+# unit tests and doctests that need one are gated on; the package has none on, and `cargo test` builds and passes
+# there (`just package-tests`, ROADMAP 10.5.14). `cargo test -p xtask` holds this list to the gates.
 persia = { path = ".", features = ["test-hooks", "async"] }
 persia-blob = { workspace = true, features = ["testing"] }
 persia-storage.workspace = true
@@ -53,3 +55,5 @@ harness = false
 [[bench]]
 name = "search"
 harness = false
+# Its stage-by-stage calls are hooks of `test-hooks`, which the dev-dependency on this crate turns on in the workspace.
+required-features = ["test-hooks"]

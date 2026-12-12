@@ -161,6 +161,30 @@ jobs:
           tool: just
       - run: just publish-dry-run
 
+  package-tests:
+    # ROADMAP 10.5.14, ADR-0076: `cargo test` builds and passes in `persia`'s package, where the dev-dependency that
+    # turns on `test-hooks` and `async` in the workspace is stripped (`just package-tests`). A suite, unit test or
+    # doctest that uses `persia::internal`, a test hook or the async API without its feature gate fails to build
+    # here; `cargo test -p xtask` checks that the workspace's test runs turn every such gate on.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          key: package-tests
+          # The recipe builds the unpacked package in a target directory of its own.
+          workspaces: ". -> target/package/tests/target"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8 # v2.87.28
+        with:
+          tool: just
+      - run: just package-tests
+
   repo-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 20

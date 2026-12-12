@@ -5,11 +5,13 @@
 //! crates and the fuzz seed copies (`repo_checks/includes.rs`), what their tests read at run time, their
 //! dev-dependencies and the golden fixture copies (`repo_checks/packages.rs`), the shown samples equal to a doctest
 //! (`repo_checks/samples.rs`), the release policy pages (`repo_checks/stability.rs`), versioning, the changelog and
-//! the published manifests (`repo_checks/release.rs`), and the release workflow, its script and every workflow's
-//! pinned actions (`repo_checks/dist.rs`).
+//! the published manifests (`repo_checks/release.rs`), the release workflow, its script and every workflow's
+//! pinned actions (`repo_checks/dist.rs`), and the feature gates of `persia`'s tests (`repo_checks/gates.rs`).
 
 #[cfg(test)]
 mod dist;
+#[cfg(test)]
+mod gates;
 #[cfg(test)]
 mod guide_api;
 #[cfg(test)]

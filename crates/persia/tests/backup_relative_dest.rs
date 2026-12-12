@@ -7,6 +7,7 @@
 //! **Exactly one `#[test]` lives in this file**, and no other may be added: it calls `std::env::set_current_dir`,
 //! which is process-global, and the test harness runs a binary's tests on several threads. A guard restores the
 //! working directory at the end, also when an assertion fails.
+#![cfg(all(feature = "async", feature = "test-hooks"))]
 #![allow(clippy::unwrap_used, clippy::panic)] // Tests: inputs are fixed.
 
 use std::path::{Path, PathBuf};

@@ -74,6 +74,67 @@ repo-checks:
 publish-dry-run:
     cargo publish --dry-run --workspace --locked
 
+# `cargo test` in `persia`'s package, as someone who unpacks the published crate runs it (ROADMAP 10.5.14, ADR-0076):
+# `cargo package` strips the dev-dependency through which the workspace turns on `test-hooks` and `async` for
+# `persia`'s tests, so there every suite, unit test and doctest that needs a feature must be gated on it. Packages
+# `persia` and the crates it is built from, as committed (like `publish-dry-run`, `cargo package` refuses uncommitted
+# changes: `just package-tests --allow-dirty` packages the working tree), unpacks them under `target/package/tests/`,
+# and runs `cargo test` with the default features, then type-checks every target with each other set of `persia`'s
+# features a gate can name, so a gate that leaves out a feature its suite needs fails. The unpacked crates stand in
+# for crates.io, where none is yet (a `[patch]` passed with `--config`). Uploads nothing, needs no token. CI's
+# `package-tests` job runs this recipe.
+package-tests *package_args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # The published crates `persia` is built from, normal and dev-dependencies.
+    blocks=(persia-format persia-storage persia-analysis persia-engine persia-blob)
+    version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)"
+    pin="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+    if [ -z "$version" ] || [ -z "$pin" ] || [ "$(printf '%s\n' "$version" | wc -l | tr -d ' ')" != 1 ]; then
+        echo "package-tests: expected one version in Cargo.toml and one channel in rust-toolchain.toml" >&2
+        exit 1
+    fi
+    # The unpacked crate is outside the workspace, and may be outside the repository (CARGO_TARGET_DIR).
+    export RUSTUP_TOOLCHAIN="$pin"
+    target="$(cargo metadata --format-version 1 --no-deps --locked | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')"
+    test -n "$target"
+    packages=()
+    for name in persia "${blocks[@]}"; do packages+=(-p "$name"); done
+    cargo package "${packages[@]}" --no-verify --locked {{ package_args }}
+    # Under `target/package`, where `cargo package` unpacks what it verifies: cargo looks for no workspace above that
+    # directory, so the unpacked `persia` is a workspace of its own.
+    dir="$target/package/tests"
+    mkdir -p "$dir"
+    patch="$dir/patch.toml"
+    echo '[patch.crates-io]' > "$patch"
+    for name in persia "${blocks[@]}"; do
+        rm -rf "${dir:?}/$name-$version"
+        # `-m`: the files get the time of this run, not the fixed time `cargo package` gives every file, which would
+        # make cargo take a build of an older package in `$dir/target` for a fresh one.
+        tar -xzmf "$target/package/$name-$version.crate" -C "$dir"
+        if [ "$name" != persia ]; then
+            echo "$name = { path = \"$dir/$name-$version\" }" >> "$patch"
+            # A patched crate has no registry source in a lock file. Without these two lines the packaged Cargo.lock
+            # is the one cargo would write, so `--locked` holds every other crate to the version the package ships.
+            sed -i.bak "/^name = \"$name\"\$/,/^\$/ { /^source = /d; /^checksum = /d; }" "$dir/persia-$version/Cargo.lock"
+        fi
+    done
+    rm -f "$dir/persia-$version/Cargo.lock.bak"
+    export CARGO_TARGET_DIR="$dir/target"
+    cd "$dir/persia-$version"
+    run() {
+        echo "package-tests: cargo $*"
+        cargo "$@" --locked --config "$patch"
+    }
+    # What the package's user runs. The suites gated on a feature compile to nothing here.
+    run test
+    # A gate names every feature its suite needs: with each other set of features (`test-hooks` implies `internal`),
+    # what is not gated out still builds, benches included; with the last, the set the workspace's test runs have,
+    # every suite builds from the package's files. A new feature of `persia` adds its sets here.
+    for features in async internal async,internal test-hooks test-hooks,async; do
+        run check --all-targets --features "$features"
+    done
+
 # Release archives of this machine's target (ROADMAP 10.5.3). scripts/dist.sh builds `persia` and `persia-server`,
 # archives each with LICENSE and NOTICE under target/dist/, and runs each from its archive to compare its `--version`
 # line with the workspace's version. .github/workflows/release.yml runs it on a runner of each target; nothing is published
@@ -172,8 +233,8 @@ deny:
     cargo deny check
     cargo deny --manifest-path fuzz/Cargo.toml check
 
-# What CI runs on every pull request, in CI order, except its `miri`, `msrv` and `publish-dry-run` jobs (`just miri`,
-# `just msrv`, `just publish-dry-run`), which take longer
+# What CI runs on every pull request, in CI order, except its `miri`, `msrv`, `publish-dry-run` and `package-tests`
+# jobs (`just miri`, `just msrv`, `just publish-dry-run`, `just package-tests`), which take longer
 check: lint test repo-checks deny
 
 # Comparison datasets: fetch MS MARCO (pass --accept-msmarco-terms after reading datasets/MANIFEST.md), verify,
