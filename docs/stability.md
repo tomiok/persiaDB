@@ -148,3 +148,23 @@ the two differ (ADR-0075).
 - Two dependencies are pinned exactly: `fst` (`=0.4.7`, whose parser the engine re-checks) and
   `unicode-normalization` (`=0.1.25`, the analyzers' Unicode 17.0.0, SPEC §6.3.1). A project that needs another
   version of either in the same build cannot use that release of `persia`; moving a pin is a minor release.
+
+## Supported versions
+
+A **release line** is `MAJOR.MINOR.x`: every patch release of one minor release. Fixes land on `main` first and are
+released as patches of the lines below.
+
+- **Before 1.0**, only the newest `0.x` line receives fixes, bug fixes and security fixes alike. A new `0.x` minor
+  release ends the support of the line before it on the day it ships: upgrade to the new line.
+- **From 1.0**, the newest minor line of the newest major receives bug fixes and security fixes. The minor line
+  before it receives security fixes for **3 months** after its successor ships. When a new major ships, the last minor
+  line of the previous major receives security fixes for **6 months**.
+
+The table names each line that receives fixes today. The release checklist ([`docs/releasing.md`](./releasing.md))
+updates it at every release, and a repository check fails when the line of the workspace's version is missing from
+it, or when this table and the one in [`SECURITY.md`](../SECURITY.md) differ.
+
+| Release line | Bug fixes | Security fixes | Until |
+|---|---|---|---|
+| `main` | ✅ | ✅ | always: every fix lands here first |
+| `0.0.x` | ✅ | ✅ | never released: the version `main` builds, until `0.1.0` |

@@ -22,6 +22,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   a deprecation first; the on-disk format follows SPEC §15 instead. A worked example walks a rename through `1.4.0` to
   `2.0.0`. For contributors, `cargo test -p xtask` refuses a `#[deprecated]` in a published crate without `since` (a
   version) or a note.
+- Supported versions, in `SECURITY.md` and `docs/stability.md` (ROADMAP 10.5.11): a release line is `MAJOR.MINOR.x`.
+  Before 1.0 only the newest `0.x` line receives fixes; from 1.0 the newest minor line receives bug and security fixes,
+  the line before it security fixes for 3 months after its successor ships, and the last line of a previous major
+  security fixes for 6 months. A table lists the lines supported today (`main`, and `0.0.x`, the unreleased version
+  it builds); `docs/releasing.md`, the release checklist, updates it at each release. For contributors, `cargo test -p
+  xtask` fails when the line of the workspace's version is missing from `SECURITY.md`'s table, or when the two tables
+  differ.
 - Explicit `OR` in user text `q` (`persia-engine`, `persia`; SPEC §7.1.1, §7.6, ADR-0074, ROADMAP 10.1.70). `OR`
   between two clauses that are not excluded joins them into one required OR group that any one of them, its
   operands, satisfies: it binds tighter than the default AND and a chain is one group (`a b OR c` requires `a` and

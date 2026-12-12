@@ -8,6 +8,8 @@
 //!   and shows a worked example; a `#[deprecated]` in a published crate names `since` (a version) and a note.
 //! - **Supported Rust versions (ROADMAP 10.5.10, ADR-0075).** The page states the MSRV, and it is the workspace's
 //!   `rust-version`. (That the MSRV is not newer than the pinned toolchain is `repo_checks.rs`' toolchain check.)
+//! - **Supported versions (ROADMAP 10.5.11).** The table of release lines in `SECURITY.md` lists the line of the
+//!   workspace's version, and the page's `## Supported versions` table is the same table.
 
 use super::guides::read;
 
@@ -382,4 +384,84 @@ fn the_stated_msrv_is_read_from_its_sentence() {
     assert_eq!(stated_msrv("x The MSRV is **Rust 1.99.0**. y"), Some("1.99.0"));
     assert_eq!(stated_msrv("The MSRV is **Rust 1.99**."), None);
     assert_eq!(stated_msrv("The MSRV is Rust 1.99.0."), None);
+}
+
+// --- Supported versions (ROADMAP 10.5.11) ---
+
+/// The release line of a version: `MAJOR.MINOR.x` (`0.1.0-alpha` is on `0.1.x`), or `None` for text that is not a
+/// version `X.Y.Z`, with an optional pre-release or build suffix.
+fn release_line(version: &str) -> Option<String> {
+    let core = version.split(['-', '+']).next()?;
+    is_version(core).then(|| {
+        let mut parts = core.split('.');
+        let (major, minor) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+        format!("{major}.{minor}.x")
+    })
+}
+
+/// The rows of the first Markdown table in the `## Supported versions` section of `markdown`, each a list of its
+/// cells (trimmed), the header and the separator row left out.
+fn supported_versions_rows(markdown: &str) -> Option<Vec<Vec<String>>> {
+    let body = section(markdown, "Supported versions")?;
+    let table: Vec<&str> = body
+        .lines()
+        .skip_while(|l| !l.starts_with('|'))
+        .take_while(|l| l.starts_with('|'))
+        .collect();
+    let rows = table
+        .iter()
+        .skip(2)
+        .map(|row| {
+            row.trim()
+                .trim_matches('|')
+                .split('|')
+                .map(|cell| cell.trim().to_owned())
+                .collect()
+        })
+        .collect();
+    Some(rows)
+}
+
+/// Whether the table's first column names `line` (as `` `0.1.x` `` or `0.1.x`).
+fn table_lists(rows: &[Vec<String>], line: &str) -> bool {
+    rows.iter()
+        .any(|row| row.first().is_some_and(|cell| cell.trim_matches('`') == line))
+}
+
+#[test]
+fn security_md_lists_the_release_line_of_the_workspace_version() {
+    let manifest: toml::Table = read("Cargo.toml").parse().unwrap();
+    let version = manifest["workspace"]["package"]["version"].as_str().unwrap();
+    let line = release_line(version).unwrap_or_else(|| panic!("workspace version {version:?}"));
+    let security = read("SECURITY.md");
+    let rows = supported_versions_rows(&security)
+        .expect("SECURITY.md has no `## Supported versions` section");
+    assert!(
+        table_lists(&rows, &line),
+        "SECURITY.md's supported-versions table lacks `{line}`, the line of the workspace's version {version}: \
+         update it and docs/stability.md's (docs/releasing.md)"
+    );
+    let page = supported_versions_rows(&read(PAGE))
+        .expect("docs/stability.md has no `## Supported versions` section");
+    assert_eq!(
+        page, rows,
+        "the supported-versions tables of docs/stability.md and SECURITY.md differ"
+    );
+}
+
+#[test]
+fn a_table_without_the_release_line_fails() {
+    assert_eq!(release_line("0.0.0").as_deref(), Some("0.0.x"));
+    assert_eq!(release_line("0.1.0-alpha").as_deref(), Some("0.1.x"));
+    assert_eq!(release_line("1.12.3+build.5").as_deref(), Some("1.12.x"));
+    assert_eq!(release_line("1.2"), None);
+    let md = "# S\n\n## Supported versions\n\ntext\n\n| Release line | Bug fixes |\n|---|---|\n\
+              | `main` | ✅ |\n| `0.1.x` | ✅ |\n\n## Next\n\n| `0.2.x` | ✅ |\n";
+    let rows = supported_versions_rows(md).unwrap();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(table_lists(&rows, "0.1.x"));
+    // A line after the table, in another section or only in the header is not listed.
+    assert!(!table_lists(&rows, "0.2.x"));
+    assert!(!table_lists(&rows, "Release line"));
+    assert!(supported_versions_rows("# S\n## Other\n| `0.1.x` |\n").is_none());
 }
