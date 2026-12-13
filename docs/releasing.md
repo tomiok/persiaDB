@@ -42,13 +42,29 @@ No crates.io token lives in the repository or in CI: the maintainer publishes, i
    merge when they pass. The website's status text reads the version: on the first release it stops calling the
    crates unpublished (`website/src/status.mjs`), so check its build too.
    The PR changes `Cargo.toml` and `Cargo.lock`, so the `release` workflow runs on it as a dry run
-   ([Prebuilt binaries](#prebuilt-binaries)): the ten archives of the new version build, and each binary runs on a
-   runner of its target.
+   ([Prebuilt binaries](#prebuilt-binaries)): the ten archives of the new version build, each binary runs on a
+   runner of its target, `SHA256SUMS` is written and checked, and the release notes are read from the new section
+   of `CHANGELOG.md` (the first job's summary gives their size). A release PR signs nothing
+   ([Checksums and signatures](#checksums-and-signatures)).
 7. **Tag.** Tag the merge commit `vX.Y.Z` (annotated) and push the tag. The tag runs the `release` workflow
-   ([`.github/workflows/release.yml`](../.github/workflows/release.yml), ROADMAP 10.5.3; see
+   ([`.github/workflows/release.yml`](../.github/workflows/release.yml); see
    [Prebuilt binaries](#prebuilt-binaries)), which fails before it builds anything unless the tag is `v` + the
-   workspace's version. It publishes nothing yet: its archives are artifacts of the run, and the signed GitHub Release
-   of ROADMAP 10.5.4 will publish them once it exists.
+   workspace's version and `CHANGELOG.md` has that version's section. It builds the ten archives, writes
+   `SHA256SUMS`, signs it and each archive, and publishes them as the GitHub Release of the tag
+   ([Checksums and signatures](#checksums-and-signatures)): a draft first, whose files are downloaded again and
+   checked, then the Release. A version with a pre-release suffix (`-alpha`) is marked as a pre-release.
+   Its notes are the version's section of `CHANGELOG.md` (step 5). GitHub takes 125 000 characters of notes: a
+   section is cut before the first entry or heading that starts past 100 000 bytes (and in any case before
+   120 000), and ends with a link to the changelog at the tag. The section of everything unreleased today is
+   about twice that, so the first release's notes will be cut: today the cut falls inside the first
+   `### Changed`, and what follows it (`### Format` included) is in the changelog only. What a release must say
+   first belongs at the top of its section; where the format notice of `v0.1.0-alpha` goes is ROADMAP 10.5.2's to
+   decide.
+   The job stops when a Release or a draft of the tag exists, or when it cannot ask. If a run failed after it
+   made the draft, delete the draft (`gh release delete vX.Y.Z`, which leaves the tag) before running the job
+   again. Do not start the workflow by hand on a tag: it refuses, since that run would sign other archives as the
+   release. Then check a download yourself ([Verifying a download](#verifying-a-download)).
+   The `release` job has not run yet: see [What no dry run shows](#what-no-dry-run-shows) before the first tag.
 8. **Publish.** From a clean checkout of the tag, with the maintainer's crates.io token:
    `cargo publish --workspace --locked --exclude persia-server --exclude persia-proto`. The server and its protocol
    crate stay off crates.io until they do something (M11; the server binary answers only `--version` until then), and
@@ -63,8 +79,8 @@ a GitHub-hosted runner of its target, never cross-compiled:
 
 | Target | Runner | Archive |
 |---|---|---|
-| `x86_64-unknown-linux-gnu` | `ubuntu-24.04` | `.tar.gz` |
-| `aarch64-unknown-linux-gnu` | `ubuntu-24.04-arm` | `.tar.gz` |
+| `x86_64-unknown-linux-gnu` | `ubuntu-24.04`, in a glibc 2.28 container | `.tar.gz` |
+| `aarch64-unknown-linux-gnu` | `ubuntu-24.04-arm`, in a glibc 2.28 container | `.tar.gz` |
 | `x86_64-apple-darwin` | `macos-26-intel` | `.tar.gz` |
 | `aarch64-apple-darwin` | `macos-26` | `.tar.gz` |
 | `x86_64-pc-windows-msvc` | `windows-2025` | `.zip` |
@@ -72,19 +88,166 @@ a GitHub-hosted runner of its target, never cross-compiled:
 One archive per binary and target, ten in all, named `<binary>-vX.Y.Z-<target>.tar.gz` (`.zip` for Windows): for
 example `persia-v0.1.0-aarch64-apple-darwin.tar.gz`. Each holds one directory named like the archive, with the binary,
 `LICENSE` and `NOTICE`. Each build job unpacks its archives and runs the binaries: `persia --version` must print
-`persia X.Y.Z` and `persia-server --version` `persia-server X.Y.Z`. A last job checks that the ten archives are there,
-with those three files each and nothing else. The Linux binaries link the system's glibc; the build job prints the
-oldest glibc each needs (2.34 for `x86_64`, built on Ubuntu 24.04).
+`persia X.Y.Z` and `persia-server --version` `persia-server X.Y.Z`. The `archives` job checks that the ten archives are there,
+with those three files each and nothing else.
+
+### Linux: the glibc floor
+
+The Linux binaries need **glibc 2.28 or newer** (ROADMAP 10.5.15; `GLIBC_FLOOR` in `scripts/dist.sh`). That is the
+glibc of RHEL 8 and its rebuilds; Debian 11, Ubuntu 20.04, Amazon Linux 2023 and every later release of those have a
+newer one. Rust's targets also need Linux 3.2 (`x86_64`) or 4.1 (`aarch64`); no kernel older than the runners' was
+tried.
+
+- **How the build reaches it.** A binary needs the glibc it was linked against, or an older one. The two Linux jobs
+  therefore build in a container whose glibc is 2.28: pypa's `quay.io/pypa/manylinux_2_28_<arch>` (AlmaLinux 8, with
+  the C compiler the zstd library needs), pinned by digest in the workflow. The image has no rustup, so the job
+  downloads `rustup-init` of the version the workflow names and checks it against the SHA-256 the workflow holds for
+  its target, then installs the pinned toolchain as every other job does. Each binary's `--version` run happens in
+  that container, so on glibc 2.28 itself.
+- **How it is enforced.** `scripts/dist.sh` reads the dynamic symbols of each Linux binary (`objdump -T`), where it is
+  built and again in the `archives` job on the binary as packaged, and fails when one asks for a glibc newer than the
+  floor, or when `objdump` is missing. A weak reference counts: a binary whose only newer reference was weak did not
+  start on an older glibc. `scripts/dist.sh glibc` is that check alone, reading a symbol table on its input.
+- **Moving it.** Raising the floor is a change of `GLIBC_FLOOR`, of the two images and of this section, and belongs
+  in the release notes. A newer image of the same glibc is a new digest (and its tag in the comment beside it); a
+  newer rustup is `RUSTUP_VERSION` and the two checksums from
+  `https://static.rust-lang.org/rustup/archive/<version>/<target>/rustup-init.sha256`. `cargo test -p xtask` holds
+  the image's name to the floor and to each target's architecture, and the page to the number.
+- **What it leaves out.** The binaries are dynamically linked (`libc`, `libm`, `libgcc_s`, and `libpthread` and
+  `libdl`, which a link against a glibc older than 2.34 still names). They do not start on a musl system (Alpine) or
+  in an image without `libgcc_s` (`busybox`, distroless `base`). There is no static musl archive: a musl build of
+  both binaries was static and started everywhere it was tried, and was slower in `persia bench` (200 000 documents: indexing 11 % to
+  14 %, the median phrase query 57 % to 69 %, the median term query 3 % to 11 %), so it is a decision of its own
+  (ROADMAP 10.5.21).
+
+### Windows: the C runtime
+
+The Windows binaries link the C runtime **statically** (`+crt-static`, ROADMAP 10.5.16). They need no
+Visual C++ Redistributable, and import only DLLs that are parts of Windows (Rust's target supports Windows 10 and
+Windows Server 2016, and later): `kernel32.dll`, `ntdll.dll`, `bcryptprimitives.dll` and
+`api-ms-win-core-synch-l1-2-0.dll`.
+
+- **Where it is set.** `scripts/dist.sh` gives rustc `-C target-feature=+crt-static` for the Windows target, through
+  cargo's variable for a target's flags, for the release build only; the zstd C library follows it. CI's Windows
+  tests, a contributor's build and `cargo install persia-cli` keep Rust's default, the dynamic runtime. Cargo takes
+  rustc flags from `RUSTFLAGS` and its other variables before that one, so the script refuses to package, for any
+  target, while one of them is set.
+- **How it is enforced.** The script lists the DLLs each `.exe` imports (`objdump -p`) on the Windows runner, before
+  it archives anything, and again in the `archives` job on the `.exe` as packaged, and fails on a name outside the list
+  above (`WINDOWS_DLLS`), on a delay-loaded DLL, or without a tool to read them. `scripts/dist.sh imports` is that
+  check alone, reading the headers on its input. It sees what the program is linked against; a DLL a program loads
+  while it runs (std loads `dbghelp.dll` to print a backtrace) is not in that table.
+- **Adding a DLL.** A binary that starts to need another part of Windows (std's networking imports `ws2_32.dll`)
+  fails the build until its name is in `WINDOWS_DLLS` and in the list above. A C runtime DLL (`vcruntime140.dll`,
+  `api-ms-win-crt-*.dll`) is not added while this decision stands.
+- **What it costs.** The C runtime inside an `.exe` is the one of the Visual Studio the runner had on the day of the
+  build (the build job's log names the image; MSVC 14.52 on 2026-12-12), and a fix to it reaches users only in a new
+  release. Microsoft recommends the redistributable for that reason.
+- **What is not shown.** The runner has the redistributable installed, so the `--version` run there does not show a
+  start without it: the import table is the evidence (ROADMAP 10.5.22).
 
 The workflow runs on a version tag (step 7), and as a **dry run** of the workspace's version, with no tag: on a pull
 request that changes the workflow, `scripts/dist.sh`, `Cargo.toml`, `Cargo.lock` or `rust-toolchain.toml` (so on every
-release PR, step 6), and by hand on any branch (Actions, `release`, "Run workflow"). Tag or dry run, it publishes
-nothing: its token only reads the repository, and the archives stay with the run for 7 days.
+release PR, step 6), and by hand on any branch (Actions, `release`, "Run workflow"). A dry run publishes nothing: the
+archives, the checksum file and the signatures, when it signs, stay with the run for 7 days.
 
 `just dist` builds and checks the two archives of your machine's target the same way, with the same script
-(`scripts/dist.sh`), under `target/dist/`.
+(`scripts/dist.sh`), under `target/dist/`. On Linux it fails, before it archives anything, on a machine whose glibc is
+newer than the floor, since such a binary is not a release binary: run it in the image the workflow names to get one.
 
-Known limits of these archives, each a ROADMAP leaf: the Linux binaries need the glibc the build job prints or a
-newer one, and there is no static musl archive (10.5.15); the Windows binaries link the Visual C++ runtime the
-runner's compiler ships, dynamically (10.5.16); the macOS binaries are not signed or notarized (10.5.17); and two
-runs do not produce the same bytes (10.5.18).
+### Checksums and signatures
+
+A release is twenty-two files (ROADMAP 10.5.4;
+[ADR-0077](./adr/0077-release-checksums-and-keyless-signatures.md)): the ten archives, `SHA256SUMS`, which holds one
+`<sha256>  <archive>` line for each archive, and a signature `<file>.sigstore.json` of `SHA256SUMS` and of each
+archive.
+
+- **Keyless signatures.** The signatures are made by [cosign](https://docs.sigstore.dev/) in the workflow's `sign`
+  job with the identity GitHub gives that run, not with a key: there is no signing key, and no secret in the
+  repository or in its settings. What a user trusts is that identity, the release workflow of this repository run on
+  the release's tag:
+  `https://github.com/tomiok/persiaDB/.github/workflows/release.yml@refs/tags/vX.Y.Z`, issued by
+  `https://token.actions.githubusercontent.com`. A `.sigstore.json` file holds the signature, the short-lived
+  certificate that names the identity, and the proof that both are in Sigstore's public transparency log.
+- **What a signature says.** That the release workflow, as it is in the commit the tag points at, produced those
+  bytes. It says nothing about who pushed the tag: whoever can push a tag to the repository can make a release
+  (ROADMAP 10.5.23 is the decision to protect release tags and to turn on GitHub's immutable releases).
+- **Which runs sign.** Every signature is a permanent, public log entry that names the repository, the ref, the
+  commit and the run, eleven for a run. So only these sign (`scripts/dist.sh signing`): a pushed tag; a manual run
+  on a branch (on a tag it fails in the first job: GitHub would give it the tag's identity, and its archives are
+  not the release's); and a pull request of this repository that changes the workflow or `scripts/dist.sh`, since
+  that is a change to how releases are signed. A pull request that changes only `Cargo.toml`, `Cargo.lock` or
+  `rust-toolchain.toml` (a dependency bump, a release PR) writes and checks `SHA256SUMS` and signs nothing, and a
+  fork's pull request never signs. A dry run's signatures carry the identity of its own ref
+  (`...release.yml@refs/pull/<n>/merge`), which is no release's: they do not verify with the command below, which
+  names a tag. One limit: running the jobs of a tag's finished run again builds and signs again, as the release,
+  archives whose bytes differ from the published ones (ROADMAP 10.5.18); the `release` job then stops, because the
+  Release exists, and the published files stay what they were.
+- **What every signing run checks** (`scripts/dist.sh verify-release`): the directory holds the twenty-two files
+  and nothing else, each archive matches `SHA256SUMS`, each of the eleven signatures verifies with the command
+  below for the run's identity, and a copy of each archive with one byte changed fails both its checksum and its
+  signature, as a changed `SHA256SUMS` fails its signature. Every run, signing or not, checks the checksum half
+  (`scripts/dist.sh verify-checksums`).
+- **Who may publish.** The workflow's token only reads, in every job but two. `sign` has `id-token: write`, the
+  identity; `release` has `contents: write` and runs on a pushed tag only. It creates the Release as a draft with
+  the twenty-two files, downloads them again, compares them with what it uploaded, runs the checks above on the
+  download, and only then publishes. It stops before the draft when a Release or a draft of the tag exists. Both
+  jobs run GitHub's own actions (checkout and the download of artifacts; `sign` also their upload) and the script;
+  cosign is a download the script checks against a SHA-256 (cosign 3.1.6). `cargo test -p xtask` holds the
+  workflow to this: the two jobs are compared with their expected text line for line, and no other job may have
+  permissions of its own.
+
+### Verifying a download
+
+In a directory with the files of a release (for one archive: the archive, its `.sigstore.json`, `SHA256SUMS` and
+`SHA256SUMS.sigstore.json`):
+
+1. **The checksum.** Linux: `sha256sum --check --ignore-missing SHA256SUMS`. macOS:
+   `shasum -a 256 --check --ignore-missing SHA256SUMS` (the option needs the `shasum` of Perl 5.28 or newer;
+   with an older one, check the archive's own line: `grep <archive> SHA256SUMS | shasum -a 256 --check`). Each
+   archive present must be reported `OK`. Windows
+   (PowerShell): `(Get-FileHash <archive> -Algorithm SHA256).Hash` is the first field of the archive's line in
+   `SHA256SUMS`, in upper case.
+2. **The signature**, with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 3.1.3 or newer,
+   for `SHA256SUMS` (which then vouches for every archive that passed step 1) or for an archive itself:
+
+   ```sh
+   cosign verify-blob SHA256SUMS --bundle SHA256SUMS.sigstore.json \
+     --certificate-identity https://github.com/tomiok/persiaDB/.github/workflows/release.yml@refs/tags/vX.Y.Z \
+     --certificate-oidc-issuer https://token.actions.githubusercontent.com
+   ```
+
+   with the release's tag in place of `vX.Y.Z`. It prints `Verified OK`. Give the identity whole, never a pattern
+   that matches the repository alone: a dry run of a pull request also signs as this repository's workflow, on
+   another ref.
+
+A checksum alone shows that a download is complete; only the signature shows where it came from.
+
+### What no dry run shows
+
+A dry run on a branch shows, on that run's own files: the ten archives, `SHA256SUMS` matching them, the eleven
+signatures verifying with the command above for the run's identity, and one changed byte failing both. It cannot show
+what happens on a tag, and nothing has been tagged yet. Until the first tag (`v0.1.0-alpha`, ROADMAP 10.5.2) these are
+written and never run:
+
+- the `release` job as a whole: its `contents: write` token, `gh release view` finding no Release and no draft,
+  `gh release create --verify-tag --draft` with the twenty-two files, the download of a draft's files, their
+  comparison and checks, and `gh release edit --draft=false`;
+- the identity `...release.yml@refs/tags/vX.Y.Z` in a certificate (a dry run's ends in its own ref), so the
+  documented command with a real tag;
+- release notes from a version's own section of `CHANGELOG.md` as GitHub shows them, cut or not, and the
+  pre-release mark of a `-alpha` version (the dry run prints the command and reads `[Unreleased]`; a release PR's
+  dry run reads the version's section in its first job);
+- a download from the published Release verifying on a user's machine.
+
+`cargo test -p xtask` runs `sign`, `verify-release` and `publish` on a tag with stand-ins for `cosign` and `gh`. That
+shows what the script does with their answers: the order of the four `gh` calls and their arguments (for the
+workspace's version and, on a copy of the script, for `0.1.0-alpha` with its `--prerelease`), and that an existing
+draft, a signature that does not verify, a changed file that does, and a draft that differs from the upload each stop
+it before anything is published. It shows nothing of what the real `gh` and GitHub do.
+
+ROADMAP 10.5.4 stays open until the first tag's run has shown them.
+
+Known limits of these archives, each a ROADMAP leaf: there is no static musl archive for Linux (10.5.21); the Windows
+binaries were not started on a Windows without the Visual C++ runtime (10.5.22); the macOS binaries are not signed or
+notarized (10.5.17); and two runs do not produce the same bytes (10.5.18).

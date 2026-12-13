@@ -2,8 +2,8 @@
 
 - Status: proposed
 - Date: 2026-12-12
-- Related: SPEC §15; ROADMAP 10.1.42, 10.1.53, 10.1.55, 10.5.1, 10.5.2, 10.5.3, 10.5.8, 10.5.10, 10.5.12, 10.5.14;
-  ADR-0003, ADR-0063, ADR-0075
+- Related: SPEC §15; ROADMAP 10.1.42, 10.1.53, 10.1.55, 10.5.1, 10.5.2, 10.5.3, 10.5.8, 10.5.10, 10.5.12, 10.5.14,
+  10.5.15, 10.5.16; ADR-0003, ADR-0018, ADR-0063, ADR-0075, ADR-0077
 
 ## Context
 
@@ -94,19 +94,21 @@ The release also builds archives of the two binaries, `persia` (the `persia-cli`
 4. **A dry run, and nothing published.** Without a tag the workflow is a dry run of the workspace's version: on a
    pull request that changes the workflow, the script, `Cargo.toml`, `Cargo.lock` or `rust-toolchain.toml`, and on a
    manual run. Tag or dry run, its token only reads (`contents: read`, no job asks for more), it uses no secret, and
-   the archives are artifacts of the run. ROADMAP 10.5.4 adds the GitHub Release, and relaxes that rule
-   (`xtask/src/repo_checks/dist.rs`) in the same change.
+   the archives are artifacts of the run. That was the rule until ROADMAP 10.5.4: ADR-0077 adds the checksum file, the
+   signatures and the GitHub Release, gives two jobs one permission more each, and replaces the rule
+   (`xtask/src/repo_checks/dist.rs`).
 5. **No build cache.** A release is built from the checkout and the registry alone.
-6. **Linux archives are glibc builds** on `ubuntu-24.04`; the build job prints the oldest glibc each binary needs
-   (2.34 on `x86_64`). No musl archive.
+6. **Linux archives are glibc builds**, and there is no musl archive. They were built on `ubuntu-24.04` itself and
+   needed glibc 2.34, which the build job only printed; ROADMAP 10.5.15 declared a floor and moved the build into a
+   container of it: see the amendment below.
 7. **`persia-server --version` answers** (`-V` too), std only, while the server is a placeholder: the workflow needs
    a line to compare, and every other invocation still fails with "not implemented (M11)" (ROADMAP 0.6.4).
 8. **A bash script, not an xtask command.** The packaging is `scripts/dist.sh`, an exception to ADR-0003's "repo
    tooling lives in xtask": tar and 7z write the archives either way, a release runner then builds nothing but the
    two binaries, and xtask is not built on Windows in CI. `cargo test -p xtask` runs the script's pure commands and
    its refusals, and holds its targets and binaries to the workflow's matrix and to the two crates.
-9. **What the archives do not promise yet**, each a ROADMAP leaf: a declared glibc floor or musl archives (10.5.15),
-   the Windows C runtime (10.5.16), macOS signing and notarization (10.5.17), reproducible bytes (10.5.18).
+9. **What the archives do not promise yet**, each a ROADMAP leaf: a declared glibc floor or musl archives (10.5.15, see the amendment below; musl is 10.5.21),
+   the Windows C runtime (10.5.16, see the amendment below), macOS signing and notarization (10.5.17), reproducible bytes (10.5.18).
 
 ## Amendment (2026-12-12, ROADMAP 10.5.14): `persia`'s tests build and pass from its package
 
@@ -145,3 +147,98 @@ Rejected: `required-features` on 34 `[[test]]` entries (a list in the manifest t
 skipped target says nothing); moving the suites to a never-published crate as 10.1.55 did for the engine's relax
 suites (34 files and their support modules, and it fixes neither the unit test, the doctests nor the bench);
 excluding the suites from the package; unpacking into a temporary directory (no build is reused between runs).
+
+## Amendment (2026-12-12, ROADMAP 10.5.15): the glibc floor of the Linux archives
+
+The Linux binaries of 10.5.3 were built on the `ubuntu-24.04` runners and needed glibc 2.34, a number the build only
+printed. Measured for this amendment on `x86_64` (both binaries, built as `scripts/dist.sh` builds them, in
+containers on one machine; nothing was built for `aarch64` before the workflow's own dry run):
+
+| Built in a userland with glibc | The binary needs | Why |
+|---|---|---|
+| 2.39 (Ubuntu 24.04, the runner) or 2.35 (Ubuntu 22.04) | 2.34 | `pthread_create`, `dlsym` and the other symbols glibc 2.34 moved into `libc` |
+| 2.31 (Ubuntu 20.04) | 2.30 | a weak `gettid` |
+| 2.28 (AlmaLinux 8, manylinux_2_28) | 2.28 | a weak `statx` |
+| 2.17 (CentOS 7, manylinux2014) | 2.16 | |
+
+The userland the build links against sets the number, not Rust (whose own floor is 2.17). A weak reference counts:
+the binary built against 2.31 did not start on Debian 10 (glibc 2.28) or Ubuntu 18.04 (2.27), though its only
+references newer than 2.17 were weak, and the binary built against 2.28 did not start on 2.17, 2.26 or 2.27. The 2.34
+of the runner is not stable either: a program that spawns a process references `pidfd_spawnp` at `GLIBC_2.39` when
+built there (seen in `xtask` and `cargo-deny`), which neither binary does yet.
+
+1. **The floor is glibc 2.28** (maintainer's decision, 2026-12-12): `GLIBC_FLOOR` in `scripts/dist.sh`, stated in
+   `docs/releasing.md`. It is the glibc of the RHEL 8 family, supported until 2029, which 2.34 leaves out; 2.17 would
+   add only distributions past their end of support.
+2. **The Linux targets are built in a container of that glibc**: the job's `container:` is pypa's
+   `quay.io/pypa/manylinux_2_28_<arch>` (AlmaLinux 8, with gcc for the zstd C library), pinned by digest, on the
+   runner of the target. It is still a native build on a machine of the target (item 1 of the first amendment). The
+   build cannot ask for more than the floor, and the `--version` run of each binary happens on the floor. A job
+   container cannot go lower: the runner's Node 24, which runs the JavaScript actions inside it, needs glibc 2.28.
+3. **rustup comes from a pinned, checksummed `rustup-init`.** The image has none; the job downloads the version the
+   workflow names (`RUSTUP_VERSION`) for its target and checks its SHA-256 before running it. The toolchain is then
+   the pinned one, as everywhere.
+4. **The script enforces it.** `scripts/dist.sh glibc` reads `objdump -T` text and fails when the newest `GLIBC_`
+   version referenced, weakly or not, is newer than the floor, or when there is none; `package` runs it on each Linux
+   binary it builds and `verify` on each as packaged, and both fail without `objdump`. `cargo test -p xtask` feeds
+   the command symbol tables (the [T] of 10.5.15 without a second build) and holds the floor, the images and
+   `docs/releasing.md` to each other.
+5. **No musl archive yet** (maintainer's decision, 2026-12-12). A musl build of both binaries was static and started
+   on glibc 2.17 to 2.43, Alpine, `busybox` and distroless `base`, where the glibc binaries do not start. In
+   `persia bench` (200 000 documents, 5 000 queries, two sets of interleaved rounds) it was slower: indexing 11 % to
+   14 %, the median phrase query 57 % to 69 %, the median term query 3 % to 11 %; the cause was not profiled. It
+   needs a musl C compiler on the runner and a second rustup target, so the "no cross-compilation" rule would have
+   to admit it. ROADMAP 10.5.21 decides it with the server's image (11.5.1).
+
+Rejected: declaring 2.34 and building on the runner (leaves out the RHEL 8 family, and the number moves with the
+runner image and with what std links); the `ubuntu-22.04` runners (the same 2.34, and the label is retired on
+2027-04-17); `almalinux:8` with `dnf install gcc` (a package install that is not pinned, in the release build);
+glibc 2.17 through a `docker run` step in manylinux2014 (an end-of-life base for distributions past their end of
+support); cargo-zigbuild (a cross-compiling tool, and `zig cc` as the C compiler and the linker of the released
+binaries only); musl as the only Linux archives (every Linux user would get the slower binary).
+
+## Amendment (2026-12-12, ROADMAP 10.5.16): the C runtime of the Windows archives
+
+The Windows binaries of 10.5.3 linked the C runtime dynamically, Rust's default for `x86_64-pc-windows-msvc`. Read
+from the archives of the dry run of 2026-12-12 (`objdump -p`; linker 14.52, build 37029, on the `windows-2025`
+image with Visual Studio 2026 18.12): `persia.exe` imported 132 symbols from twelve import descriptors, 37 of them
+from the C runtime, which is `VCRUNTIME140.dll` (9 symbols; it comes with the Visual C++ Redistributable, not with
+Windows) and six `api-ms-win-crt-*-l1-1-0.dll` (the Universal CRT, a part of Windows 10 and later). The rest were
+`kernel32.dll` (under two spellings), `ntdll.dll`, `bcryptprimitives.dll` and `api-ms-win-core-synch-l1-2-0.dll`.
+`persia-server.exe` imported the same DLLs without `bcryptprimitives.dll`. Neither delay-loads a DLL.
+
+1. **The C runtime is linked statically** (maintainer's decision, 2026-12-12): `-C target-feature=+crt-static`. The
+   binaries need no redistributable, and a change of the runner's Visual Studio does not reach a user's machine. The
+   zstd C library follows the flag: the `cc` crate compiles with `/MT` when the target has `crt-static`.
+2. **`scripts/dist.sh` sets it, for the release build only** (maintainer's decision, 2026-12-12): as
+   `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS`, cargo's `target.<triple>.rustflags`. The script always passes
+   `--target`, so the flag reaches the target's crates and not the build scripts. CI's Windows tests, a contributor's
+   build, `cargo install` and a future `persia-ffi` DLL (ADR-0018; Microsoft advises against a static runtime in a
+   DLL) keep the dynamic runtime.
+3. **The script refuses rustc flags from the environment.** Cargo takes them from the first of
+   `CARGO_ENCODED_RUSTFLAGS`, `RUSTFLAGS`, a target's and the build's, so a caller's variable would replace the flag
+   or change another target's build without a word. `package` stops, for any target, while `RUSTFLAGS`,
+   `CARGO_ENCODED_RUSTFLAGS`, `CARGO_BUILD_RUSTFLAGS` or a `CARGO_TARGET_<TRIPLE>_RUSTFLAGS` is set. The
+   repository's `.cargo/config.toml` sets none (`cargo test -p xtask`).
+4. **The imports are an allow-list of exact names**: `WINDOWS_DLLS` in the script, the four DLLs above, compared in
+   lower case. `scripts/dist.sh imports` reads `objdump -p` text (GNU or LLVM) and fails on any other name, on a
+   delay import directory that is not empty, and on text that names no DLL. `package` runs it on the Windows runner
+   before it archives a binary, and `verify` on the Linux runner of the `archives` job, on the `.exe` as packaged; both
+   fail without an `objdump`. A new DLL is a deliberate edit of the list and of `docs/releasing.md`; std's own
+   networking (`ws2_32.dll`) will be the first.
+5. **What is not shown.** The runner has the redistributable installed, so its `--version` run cannot show a start
+   without it, and nothing was run on a Windows without it (ROADMAP 10.5.22). The list covers the import table: a
+   DLL loaded while the program runs (`dbghelp.dll`, by std, for a backtrace) is outside it.
+
+The leaf's premise, that the compiler changes under the `windows-2025` label, is weaker than it reads: the label has
+named the Visual Studio 2026 image since at least August 2026, and the move to "Visual Studio 2027" announced on
+2026-11-20 was a rename that was then paused. A static runtime makes the question moot for users either way; the
+runtime inside a release is the one of the build's day.
+
+Rejected: keeping the dynamic runtime and documenting the redistributable (a machine without it shows a missing-DLL
+dialog at the first run, installing it needs elevation, and the runner cannot prove the documented path);
+`.cargo/config.toml` (every Windows build of the repository would change, the future DLL included, and `RUSTFLAGS`
+replaces it without a word); `env:` in the workflow (`just dist` on a Windows machine would build another binary than
+the release); a static `vcruntime` with a dynamic Universal CRT (linker arguments no Rust documentation covers, not
+tried); shipping `vcruntime140.dll` in the archive (Microsoft limits that to licensed Visual Studio users and
+recommends against it, and an archive would no longer be the binary, `LICENSE` and `NOTICE`).
