@@ -12,6 +12,12 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 ## [Unreleased]
 
 ### Added
+- The Windows binaries are started on a Windows without the Visual C++ runtime in every run of the release workflow
+  (ROADMAP 10.5.22, ADR-0076 amended). The runner that builds them has the runtime, so the build job also runs both
+  binaries, unpacked from their archives, in Microsoft's Nano Server image (pinned by digest), where no
+  `vcruntime140.dll` is; a program built with the default, dynamic runtime must fail there, which shows the
+  container would not start a binary that needs it. `docs/releasing.md` ("Windows: the C runtime"). For
+  contributors, `scripts/dist.sh bare-windows` and `bare-report`.
 - For contributors: the shell scripts and the workflows are linted (ROADMAP 10.5.24, ADR-0003 amended).
   `scripts/lint.sh`, which CI's lint job and `just check` run, checks `scripts/*.sh` with shellcheck and
   `.github/workflows/` with actionlint, expressions, job conditions and `run:` blocks included, and fails on a

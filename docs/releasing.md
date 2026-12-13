@@ -143,8 +143,21 @@ Windows Server 2016, and later): `kernel32.dll`, `ntdll.dll`, `bcryptprimitives.
 - **What it costs.** The C runtime inside an `.exe` is the one of the Visual Studio the runner had on the day of the
   build (the build job's log names the image; MSVC 14.52 on 2026-12-12), and a fix to it reaches users only in a new
   release. Microsoft recommends the redistributable for that reason.
-- **What is not shown.** The runner has the redistributable installed, so the `--version` run there does not show a
-  start without it: the import table is the evidence (ROADMAP 10.5.22).
+- **A start without the redistributable.** The runner has the Visual C++ runtime (`vcruntime140.dll` is in its
+  System32 and in five more directories of its `PATH`), so the `--version` run there shows nothing about a machine
+  without it. The Windows build job therefore runs `scripts/dist.sh bare-windows` (ROADMAP 10.5.22). It unpacks the
+  two archives and runs each binary in Microsoft's Nano Server image of Windows Server 2025
+  (`mcr.microsoft.com/windows/nanoserver`, pinned by digest in the script: `WINDOWS_BARE_IMAGE`), after a search of
+  the container's drive for `vcruntime140*.dll` and `msvcp140*.dll` found none. Beside them it runs a control, a
+  one-line program it builds with Rust's default, the dynamic runtime: the control must import `vcruntime140.dll`,
+  start on the runner, and fail in the container with `0xC0000135` (a DLL was not found). The release binaries
+  import no runtime DLL, so they would start beside one too; the control is what shows that this Windows would not
+  start a binary that needs it. `scripts/dist.sh bare-report` is the judgement alone, reading what the container
+  printed.
+- **What that run leaves out.** Nano Server is the smallest Windows, and the image is one version of it, the
+  runner's (Windows Server 2025): nothing was started on Windows 10, on Windows 11 or on an older Windows Server.
+  A newer image of the same Windows is a new digest and its tag in the comment beside it; Docker pulls it on every
+  run (about half a minute), since the runner keeps no Windows image.
 
 The workflow runs on a version tag (step 7), and as a **dry run** of the workspace's version, with no tag: on a pull
 request that changes the workflow, `scripts/dist.sh`, `Cargo.toml`, `Cargo.lock` or `rust-toolchain.toml` (so on every
@@ -248,6 +261,5 @@ it before anything is published. It shows nothing of what the real `gh` and GitH
 
 ROADMAP 10.5.4 stays open until the first tag's run has shown them.
 
-Known limits of these archives, each a ROADMAP leaf: there is no static musl archive for Linux (10.5.21); the Windows
-binaries were not started on a Windows without the Visual C++ runtime (10.5.22); the macOS binaries are not signed or
-notarized (10.5.17); and two runs do not produce the same bytes (10.5.18).
+Known limits of these archives, each a ROADMAP leaf: there is no static musl archive for Linux (10.5.21); the macOS
+binaries are not signed or notarized (10.5.17); and two runs do not produce the same bytes (10.5.18).

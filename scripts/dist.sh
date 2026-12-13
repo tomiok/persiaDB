@@ -21,6 +21,13 @@
 #                                       binary needs, and fail when it is newer than the floor (GLIBC_FLOOR below)
 #   scripts/dist.sh imports             read `objdump -p <binary>` on stdin, print the DLLs a Windows binary imports,
 #                                       and fail on one that is not in WINDOWS_DLLS below, or on a delay-loaded one
+#   scripts/dist.sh bare-windows [<dir>]
+#                                       on Windows: unpack the two Windows archives of <dir>, start both binaries in a
+#                                       Windows container that has no Visual C++ runtime, and require of a program
+#                                       built there with the default, dynamic runtime that it does not start in it
+#   scripts/dist.sh bare-report         read what that container printed on stdin, and fail unless it found no
+#                                       runtime DLL, each binary printed its version line, and the program that
+#                                       needs the runtime failed for a DLL that is not there
 #   scripts/dist.sh checksums [<dir>]   write <dir>/SHA256SUMS for the ten archives <dir> holds
 #   scripts/dist.sh verify-checksums [<dir>]
 #                                       <dir> holds the archives and SHA256SUMS, they match, and a copy of each
@@ -50,9 +57,9 @@
 # exception): the archives are written by tar and 7z either way, and a release runner then builds nothing but the two
 # binaries. `cargo test -p xtask` (xtask/src/repo_checks/dist.rs) holds TARGETS and BINS to the release workflow's
 # matrix and to the binaries the two crates build, and runs the commands that need no build, no signing tool and no
-# network: `version`, `names`, `assets`, `glibc`, `imports`, `checksums`, `verify-checksums`, `signing`, `notes`, the
-# refusals of `package`, `verify`, `sign`, `verify-release` and `publish`, and those three with stand-ins for cosign
-# and gh. Written for bash 3.2 (macOS) and the tools every runner has: tar, and 7z and an objdump on Windows; `verify`
+# network: `version`, `names`, `assets`, `glibc`, `imports`, `bare-report`, `checksums`, `verify-checksums`, `signing`,
+# `notes`, the refusals of `package`, `verify`, `bare-windows`, `sign`, `verify-release` and `publish`, and those
+# three with stand-ins for cosign and gh. Written for bash 3.2 (macOS) and the tools every runner has: tar, and 7z and an objdump on Windows; `verify`
 # and the commands after it run on Linux (`checksums`, `verify-checksums` and `notes` on macOS too) and need unzip,
 # cmp, file, objdump and sha256sum or shasum; `sign` and `verify-release` need cosign, and `publish` gh.
 set -euo pipefail
@@ -87,6 +94,14 @@ WINDOWS_DLLS=(
     bcryptprimitives.dll
     api-ms-win-core-synch-l1-2-0.dll
 )
+# A Windows without the Visual C++ runtime (ROADMAP 10.5.22): Microsoft's Nano Server base image of Windows Server
+# 2025, the release runner's Windows, by digest. It has no `vcruntime140*.dll` and no `msvcp140*.dll` (the runner has
+# them in System32 and in five more directories of its PATH), and `bare-windows` looks before it runs anything.
+# The digest is the image index of the tag in the comment; a newer one of the same Windows is a new digest.
+WINDOWS_BARE_IMAGE=mcr.microsoft.com/windows/nanoserver@sha256:f29bdbc2a50e7c954c5514c24f94016446cf161906444cc007a1e0973ceb8065 # ltsc2025, 10.0.26100.34034
+# What Windows answers for a program that needs a DLL it cannot find (STATUS_DLL_NOT_FOUND, 0xC0000135), as cmd's
+# `%ERRORLEVEL%` prints it. Git Bash would show 127 for it, as for any failure of that kind.
+DLL_NOT_FOUND=-1073741515
 # The checksum file of a release and the suffix of a signature (ROADMAP 10.5.4): SHA256SUMS lists the ten archives,
 # and it and each archive have a Sigstore bundle `<file>.sigstore.json` beside them, made by `cosign sign-blob` with
 # the identity GitHub gives the release workflow's run (keyless: there is no key, and no secret in the repository).
@@ -230,6 +245,111 @@ headers() {
         fi
     done
     die "neither objdump nor llvm-objdump is installed: one reads the DLLs a Windows binary imports"
+}
+
+# The lines of the report $1 that follow its line `[$2]`, up to and with the next line that starts with `[`.
+part() {
+    printf '%s\n' "$1" | awk -v name="[$2]" '
+        on && /^\[/ { print; exit }
+        on { print }
+        $0 == name { on = 1 }
+    '
+}
+
+# Reads on stdin what the container of `bare-windows` printed, and fails unless it shows a start without the Visual
+# C++ runtime: the search for the runtime's DLLs found none, each binary printed its `--version` line and ended with
+# 0, and the control, a program that needs `vcruntime140.dll`, ended with DLL_NOT_FOUND and printed nothing. The
+# control is what makes the run evidence: the release binaries import no runtime DLL, so they would start beside
+# one too, and a Windows on which the control starts has the runtime somewhere the search did not look. The report
+# is sections, each a line `[<name>]` and what the command printed: `[runtime]` to `[end]`, then `[<binary>.exe]`
+# and `[control.exe]`, each to its `[exit] <code>`, then `[done]`.
+bare_report() {
+    local version text entry bin got
+    version="$(version)"
+    text="$(tr -d '\r')"
+    [ "$(printf '%s\n' "$text" | sed -n '$p')" = "[done]" ] \
+        || die "the report on stdin does not end with \`[done]\`: the container did not run to its end"
+    got="$(part "$text" runtime)"
+    [ -n "$got" ] || die "the report has no \`[runtime]\` section: nothing looked for the Visual C++ runtime"
+    if [ "$got" != "[end]" ]; then
+        die "this Windows has the Visual C++ runtime, so a start on it shows nothing (docs/releasing.md):
+$got"
+    fi
+    for entry in "${BINS[@]}"; do
+        bin="${entry%%:*}"
+        got="$(part "$text" "$bin.exe")"
+        if [ "$got" != "$bin $version
+[exit] 0" ]; then
+            die "$bin.exe did not print '$bin $version' and end with 0 on a Windows without the Visual C++ runtime:
+$got"
+        fi
+    done
+    got="$(part "$text" control.exe)"
+    if [ "$got" != "[exit] $DLL_NOT_FOUND" ]; then
+        die "the control, a program that needs vcruntime140.dll, did not fail for a missing DLL ($DLL_NOT_FOUND): this Windows would start a binary that needs the runtime, so the run shows nothing:
+$got"
+    fi
+    echo "dist: no Visual C++ runtime DLL in the container; the $(printf '%s\n' "${BINS[@]}" | wc -l | tr -d ' ') binaries printed their version; a program that needs vcruntime140.dll did not start ($DLL_NOT_FOUND)"
+}
+
+# Starts the Windows binaries where no Visual C++ runtime is (ROADMAP 10.5.22). The runner that builds them has the
+# redistributable, so their `--version` run in `package` shows nothing about a machine without it. Here the two
+# archives of <dir> are unpacked and each binary is run in a container of WINDOWS_BARE_IMAGE, with a control beside
+# them: a one-line program built by this machine's rustc with Rust's default, the dynamic runtime. The control must
+# import `vcruntime140.dll` and start on the runner, and must not start in the container. `bare-report` reads what
+# the container printed. Windows only: a Windows container runs on a Windows host (the release's Windows runner has
+# Docker, with process isolation).
+bare_windows() {
+    local version dir target entry bin stem work mount needs said report
+    version="$(version)"
+    dir="${1:-${DIST_DIR:-target/dist}}"
+    target=x86_64-pc-windows-msvc
+    case "$(uname -s)" in
+        MINGW* | MSYS*) ;;
+        *) die "bare-windows runs a Windows container, which needs Windows and Docker: this is $(uname -s)" ;;
+    esac
+    command -v docker > /dev/null || die "docker is not installed: it runs the Windows without the Visual C++ runtime"
+    [ -d "$dir" ] || die "$dir is not a directory"
+    work="$dir/bare-windows.check"
+    rm -rf "${work:?}"
+    mkdir "$work"
+    for entry in "${BINS[@]}"; do
+        stem="${entry%%:*}-v$version-$target"
+        [ -f "$dir/$stem.zip" ] || die "$dir/$stem.zip is not there (scripts/dist.sh package)"
+        # Relative paths only, as in `package`.
+        (cd "$work" && 7z x -bd "../$stem.zip" > /dev/null) || die "7z cannot unpack $dir/$stem.zip"
+    done
+    # The control: std's `println!` is enough to need the runtime, and no flag is given, so the runtime is dynamic.
+    printf '%s\n' 'fn main() {' '    println!("control");' '}' > "$work/control.rs"
+    (cd "$work" && rustc -o control.exe control.rs) || die "rustc cannot build the control"
+    needs="$(headers "$work/control.exe" | tr -d '\r' | grep -i -c 'DLL Name: vcruntime140\.dll' || true)"
+    [ "$needs" = 1 ] || die "the control does not import vcruntime140.dll: it would start anywhere, and shows nothing"
+    said="$("$work/control.exe" | tr -d '\r')" || die "the control does not start on this machine, which has the runtime"
+    [ "$said" = control ] || die "the control printed '$said' on this machine, not 'control'"
+    # What the container runs: cmd's own commands and the three programs, nothing the image may lack. `dir /s /b`
+    # prints the path of every file of the drive with such a name, and nothing for none; the directory of the
+    # binaries is on the same drive and holds no DLL.
+    {
+        printf '%s\r\n' '@echo off' 'echo [runtime]' \
+            'dir /s /b C:\vcruntime140*.dll C:\msvcp140*.dll 2>nul' 'echo [end]'
+        for entry in "${BINS[@]}"; do
+            bin="${entry%%:*}"
+            printf '%s\r\n' "echo [$bin.exe]" "C:\\bare\\$bin-v$version-$target\\$bin.exe --version" \
+                'echo [exit] %ERRORLEVEL%'
+        done
+        printf '%s\r\n' 'echo [control.exe]' 'C:\bare\control.exe' 'echo [exit] %ERRORLEVEL%' 'echo [done]'
+    } > "$work/run.cmd"
+    # The directory as Windows names it, for Docker. Git Bash would rewrite the arguments that look like POSIX
+    # paths (`/c`, the mount): MSYS_NO_PATHCONV turns that off for this one program.
+    mount="$(cd "$work" && pwd -W)"
+    mount="${mount//\//\\}"
+    echo "dist: starting v$version for $target in $WINDOWS_BARE_IMAGE"
+    docker pull --quiet "$WINDOWS_BARE_IMAGE" || die "docker cannot pull $WINDOWS_BARE_IMAGE"
+    report="$(MSYS_NO_PATHCONV=1 docker run --rm --volume "$mount:C:\\bare:ro" "$WINDOWS_BARE_IMAGE" \
+        cmd /c 'C:\bare\run.cmd')" || die "docker cannot run $work/run.cmd in $WINDOWS_BARE_IMAGE: $report"
+    printf '%s\n' "$report"
+    printf '%s\n' "$report" | bare_report
+    rm -rf "${work:?}" || echo "dist: could not remove $work" >&2
 }
 
 package() {
@@ -753,6 +873,8 @@ case "${1:-}" in
     verify) verify "${2:-}" ;;
     glibc) glibc ;;
     imports) imports ;;
+    bare-windows) bare_windows "${2:-}" ;;
+    bare-report) bare_report ;;
     assets) assets ;;
     checksums) checksums "${2:-}" ;;
     verify-checksums) verify_checksums "${2:-}" ;;
@@ -763,5 +885,5 @@ case "${1:-}" in
     verify-release) verify_release "${2:-}" ;;
     notes) notes "${2:-}" ;;
     publish) publish "${2:-}" "${3:-}" ;;
-    *) die "usage: scripts/dist.sh version | names | assets | package [<target>] | verify [<dir>] | glibc | imports | checksums [<dir>] | verify-checksums [<dir>] | signing | identity | cosign-install <dir> | sign [<dir>] | verify-release [<dir>] | notes [<changelog>] | publish [<dir>] [<changelog>]" ;;
+    *) die "usage: scripts/dist.sh version | names | assets | package [<target>] | verify [<dir>] | glibc | imports | bare-windows [<dir>] | bare-report | checksums [<dir>] | verify-checksums [<dir>] | signing | identity | cosign-install <dir> | sign [<dir>] | verify-release [<dir>] | notes [<changelog>] | publish [<dir>] [<changelog>]" ;;
 esac

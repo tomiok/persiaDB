@@ -12,6 +12,10 @@
 //! - **The Windows C runtime (ROADMAP 10.5.16).** The script builds the Windows target with `+crt-static`, refuses
 //!   rustc flags from the environment, and `scripts/dist.sh imports` fails on headers that name a DLL outside the
 //!   script's `WINDOWS_DLLS` (parts of Windows, no C runtime), a delay-loaded DLL, or none.
+//! - **A Windows without the Visual C++ runtime (ROADMAP 10.5.22).** The Windows build job runs `bare-windows`, which
+//!   starts both binaries in Microsoft's Nano Server image, pinned by digest, beside a control that needs the runtime;
+//!   `scripts/dist.sh bare-report` fails on a report in which the runtime is there, a binary did not print its
+//!   version, or the control did not fail for a missing DLL.
 //! - **Binaries and names.** The script's `BINS` are `persia` from `persia-cli` and `persia-server` from
 //!   `persia-server`, each a binary its crate builds; `scripts/dist.sh names` prints the ten archives
 //!   `<binary>-v<version>-<target>.tar.gz` (`.zip` on Windows) for the workspace's version; and on a tag
@@ -939,6 +943,246 @@ fn a_windows_binary_that_imports_another_dll_fails() {
     refused("", "no `DLL Name:` line");
 }
 
+// --- A start on a Windows without the Visual C++ runtime (ROADMAP 10.5.22) ---
+
+#[test]
+fn the_windows_binaries_are_started_in_a_container_without_the_visual_c_runtime() {
+    let script = read(SCRIPT);
+    // Microsoft's Nano Server, by digest, with the tag it was in a comment (`bash_constant` drops the comment).
+    let image = bash_constant(&script, "WINDOWS_BARE_IMAGE");
+    let digest = image
+        .strip_prefix("mcr.microsoft.com/windows/nanoserver@sha256:")
+        .unwrap_or_else(|| panic!("{SCRIPT}: `{image}` is not Nano Server by digest"));
+    assert!(
+        digest.len() == 64
+            && digest
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+        "{SCRIPT}: `{digest}` is not a digest"
+    );
+    assert!(
+        script
+            .lines()
+            .any(|l| l.starts_with("WINDOWS_BARE_IMAGE=") && l.contains(" # ltsc2025, 10.0.26100.")),
+        "{SCRIPT}: the image's tag and Windows version are not in a comment beside its digest"
+    );
+    // STATUS_DLL_NOT_FOUND (0xC0000135) as a signed 32-bit number, which is how cmd prints it.
+    assert_eq!(
+        bash_constant(&script, "DLL_NOT_FOUND").parse::<i32>().ok(),
+        Some(0xC000_0135_u32.cast_signed())
+    );
+    // The container looks for the runtime before it runs anything, runs each binary from its unpacked archive, and
+    // the control last; the control is built with no flag and must need the runtime and start on the runner.
+    for needle in [
+        "'dir /s /b C:\\vcruntime140*.dll C:\\msvcp140*.dll 2>nul' 'echo [end]'",
+        "printf '%s\\r\\n' \"echo [$bin.exe]\" \"C:\\\\bare\\\\$bin-v$version-$target\\\\$bin.exe --version\" \\",
+        "printf '%s\\r\\n' 'echo [control.exe]' 'C:\\bare\\control.exe' 'echo [exit] %ERRORLEVEL%' 'echo [done]'",
+        "(cd \"$work\" && rustc -o control.exe control.rs) || die \"rustc cannot build the control\"",
+        "needs=\"$(headers \"$work/control.exe\" | tr -d '\\r' | grep -i -c 'DLL Name: vcruntime140\\.dll' || true)\"",
+        "[ \"$needs\" = 1 ] || die \"the control does not import vcruntime140.dll: it would start anywhere, and shows nothing\"",
+        "[ \"$said\" = control ] || die \"the control printed '$said' on this machine, not 'control'\"",
+        "printf '%s\\n' \"$report\" | bare_report",
+    ] {
+        assert!(
+            script.lines().any(|l| code(l).trim() == needle),
+            "{SCRIPT}: no line `{needle}`"
+        );
+    }
+    // The Windows build runs it, after the archives are written, and no other target does.
+    let workflow = read(WORKFLOW);
+    let all = jobs(&workflow);
+    let (_, build) = all.iter().find(|(name, _)| *name == "build").unwrap();
+    let at = build
+        .iter()
+        .position(|l| l.trim() == format!("run: bash {SCRIPT} bare-windows"))
+        .unwrap_or_else(|| panic!("{WORKFLOW}: `build` does not run `bare-windows`"));
+    let package = build
+        .iter()
+        .position(|l| l.contains(&format!("bash {SCRIPT} package")))
+        .unwrap();
+    assert!(
+        package < at,
+        "{WORKFLOW}: `bare-windows` runs before `package`"
+    );
+    assert_eq!(
+        [build[at - 2].trim(), build[at - 1].trim()],
+        [
+            "if: endsWith(matrix.target, '-windows-msvc')",
+            "shell: bash"
+        ],
+        "{WORKFLOW}: the step that runs `bare-windows`"
+    );
+    let checklist = read("docs/releasing.md");
+    for needle in [
+        "Nano Server",
+        "`vcruntime140.dll`",
+        "0xC0000135",
+        "ROADMAP 10.5.22",
+    ] {
+        assert!(
+            checklist.contains(needle),
+            "docs/releasing.md: no `{needle}`"
+        );
+    }
+}
+
+/// What the container of `bare-windows` prints, as cmd prints it (CRLF): no runtime DLL found, each binary's
+/// `--version` line and exit code, and the control's exit code.
+#[cfg(unix)]
+fn bare_report(
+    runtime: &[&str],
+    binaries: &[(&str, &str, &str)],
+    control: &str,
+    done: bool,
+) -> String {
+    use std::fmt::Write as _;
+    let mut text = String::from("[runtime]\r\n");
+    for dll in runtime {
+        write!(text, "{dll}\r\n").unwrap();
+    }
+    text.push_str("[end]\r\n");
+    for (exe, said, exit) in binaries {
+        write!(text, "[{exe}]\r\n{said}[exit] {exit}\r\n").unwrap();
+    }
+    write!(text, "[control.exe]\r\n{control}\r\n").unwrap();
+    if done {
+        text.push_str("[done]\r\n");
+    }
+    text
+}
+
+/// The [T] of ROADMAP 10.5.22 where no Windows container runs: `bare-windows` pipes what its container printed to
+/// the command this test feeds. The dry run shows the passing report on the runner; these are the reports that
+/// must fail, each for what it does not show, and the first of them is what the runner itself would print.
+#[cfg(unix)]
+#[test]
+#[allow(clippy::too_many_lines)] // one list of reports, each refused for what it does not show
+fn a_report_that_does_not_show_a_start_without_the_runtime_fails() {
+    const MISSING: &str = "[exit] -1073741515";
+    let version = workspace_version();
+    let persia = format!("persia {version}\r\n");
+    let server = format!("persia-server {version}\r\n");
+    let both = [
+        ("persia.exe", persia.as_str(), "0"),
+        ("persia-server.exe", server.as_str(), "0"),
+    ];
+    let report = |text: &str| outcome(dist_reading(&["bare-report"], text));
+
+    let (code, stdout, stderr) = report(&bare_report(&[], &both, MISSING, true));
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(
+        stdout.starts_with("dist: no Visual C++ runtime DLL in the container; the 2 binaries"),
+        "{stdout}"
+    );
+
+    let refused = |why: &str, text: &str, needle: &str| {
+        let (code, stdout, stderr) = report(text);
+        assert_eq!((code, stdout.as_str()), (Some(1), ""), "{why}: {stderr}");
+        assert!(
+            stderr.starts_with("dist: ") && stderr.contains(needle),
+            "{why}: {stderr}"
+        );
+    };
+    refused(
+        "the runtime is there and the control starts (the runner)",
+        &bare_report(
+            &["C:\\Windows\\System32\\vcruntime140.dll"],
+            &both,
+            "control\r\n[exit] 0",
+            true,
+        ),
+        "this Windows has the Visual C++ runtime, so a start on it shows nothing",
+    );
+    refused(
+        "only the C++ library of the runtime is there",
+        &bare_report(
+            &["C:\\Windows\\System32\\msvcp140.dll"],
+            &both,
+            MISSING,
+            true,
+        ),
+        "this Windows has the Visual C++ runtime",
+    );
+    refused(
+        "no runtime found, yet the control starts (a copy the search did not see)",
+        &bare_report(&[], &both, "control\r\n[exit] 0", true),
+        "the control, a program that needs vcruntime140.dll, did not fail for a missing DLL",
+    );
+    refused(
+        "the control fails for another reason",
+        &bare_report(&[], &both, "[exit] 1", true),
+        "did not fail for a missing DLL (-1073741515)",
+    );
+    refused(
+        "a binary needs the runtime: it fails as the control does",
+        &bare_report(
+            &[],
+            &[("persia.exe", "", "-1073741515"), both[1]],
+            MISSING,
+            true,
+        ),
+        &format!("persia.exe did not print 'persia {version}' and end with 0"),
+    );
+    refused(
+        "the server prints another version",
+        &bare_report(
+            &[],
+            &[
+                both[0],
+                ("persia-server.exe", "persia-server 9.9.9\r\n", "0"),
+            ],
+            MISSING,
+            true,
+        ),
+        &format!("persia-server.exe did not print 'persia-server {version}' and end with 0"),
+    );
+    refused(
+        "a binary prints its line and fails",
+        &bare_report(
+            &[],
+            &[("persia.exe", persia.as_str(), "1"), both[1]],
+            MISSING,
+            true,
+        ),
+        "persia.exe did not print",
+    );
+    refused(
+        "a binary was not run",
+        &bare_report(&[], &both[..1], MISSING, true),
+        "persia-server.exe did not print",
+    );
+    refused(
+        "the container stopped before its end",
+        &bare_report(&[], &both, MISSING, false),
+        "does not end with `[done]`",
+    );
+    refused("nothing at all", "", "does not end with `[done]`");
+    refused(
+        "nothing looked for the runtime",
+        &bare_report(&[], &both, MISSING, true).replacen("[runtime]\r\n[end]\r\n", "", 1),
+        "no `[runtime]` section",
+    );
+}
+
+/// `bare-windows` itself needs Windows and Docker: anywhere else it stops before it looks at the directory.
+#[cfg(unix)]
+#[test]
+fn bare_windows_stops_on_a_machine_that_is_not_windows() {
+    let missing =
+        std::env::temp_dir().join(format!("persia-xtask-dist-none-{}", std::process::id()));
+    for args in [
+        &["bare-windows"][..],
+        &["bare-windows", missing.to_str().unwrap()],
+    ] {
+        let (code, stdout, stderr) = outcome(dist(args, None));
+        assert_eq!((code, stdout.as_str()), (Some(1), ""), "{stderr}");
+        assert!(
+            stderr.starts_with("dist: bare-windows runs a Windows container, which needs Windows and Docker: this is "),
+            "{stderr}"
+        );
+    }
+}
+
 /// `package` builds with the rustc flags the script sets: with one of cargo's variables for them in the environment
 /// it stops before it looks for a compiler.
 #[cfg(unix)]
@@ -1338,7 +1582,7 @@ fn only_the_sign_job_has_an_identity_and_only_the_release_job_on_a_tag_writes() 
     let expected: [(&str, &[&str]); 5] = [
         // `notes` in the first job: the notes a tag would publish are read by every run, before anything is built.
         ("version", &["version", "notes", "signing"]),
-        ("build", &["package"]),
+        ("build", &["package", "bare-windows"]),
         ("archives", &["verify", "checksums", "verify-checksums"]),
         // `identity` for the run's summary; `publish` without a tag only prints what a tag would run.
         (

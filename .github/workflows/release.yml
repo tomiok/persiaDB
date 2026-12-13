@@ -10,7 +10,9 @@
 # this file is on main: GitHub dispatches only a workflow that is on the default branch).
 #
 # The Linux targets are built in a container whose glibc is the floor the archives declare (ROADMAP 10.5.15), and the
-# Windows binaries link the C runtime statically and import only the DLLs the script lists (ROADMAP 10.5.16).
+# Windows binaries link the C runtime statically and import only the DLLs the script lists (ROADMAP 10.5.16). The
+# Windows runner has the Visual C++ runtime, so the build job also starts both binaries, unpacked from their archives,
+# in a Windows container that has none (ROADMAP 10.5.22).
 #
 # Who may do what. The token only reads (`contents: read`) in every job but two, and no secret is used:
 # - `sign` has `id-token: write`, the identity cosign signs with. It runs on a pushed tag, on a manual run on a branch
@@ -162,6 +164,16 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: bash scripts/dist.sh package "$TARGET"
+      - name: Start both Windows binaries where no Visual C++ runtime is
+        # The runner has the redistributable (in System32 and in five more directories of its PATH), so the run above
+        # shows nothing about a machine without it. The script unpacks the two archives and runs each binary in
+        # Microsoft's Nano Server image, pinned by digest, after it looked for the runtime's DLLs there; beside them
+        # it runs a program it builds with the default, dynamic runtime, which must fail for a missing DLL: without
+        # that, the container would not be known to differ from the runner. A job container is a Linux thing, so
+        # the script calls Docker, which the Windows runner has.
+        if: endsWith(matrix.target, '-windows-msvc')
+        shell: bash
+        run: bash scripts/dist.sh bare-windows
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-${{ matrix.target }}

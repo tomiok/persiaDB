@@ -3,7 +3,7 @@
 - Status: proposed
 - Date: 2026-12-12
 - Related: SPEC §15; ROADMAP 10.1.42, 10.1.53, 10.1.55, 10.5.1, 10.5.2, 10.5.3, 10.5.8, 10.5.10, 10.5.12, 10.5.14,
-  10.5.15, 10.5.16; ADR-0003, ADR-0018, ADR-0063, ADR-0075, ADR-0077
+  10.5.15, 10.5.16, 10.5.22; ADR-0003, ADR-0018, ADR-0063, ADR-0075, ADR-0077
 
 ## Context
 
@@ -227,7 +227,7 @@ Windows) and six `api-ms-win-crt-*-l1-1-0.dll` (the Universal CRT, a part of Win
    fail without an `objdump`. A new DLL is a deliberate edit of the list and of `docs/releasing.md`; std's own
    networking (`ws2_32.dll`) will be the first.
 5. **What is not shown.** The runner has the redistributable installed, so its `--version` run cannot show a start
-   without it, and nothing was run on a Windows without it (ROADMAP 10.5.22). The list covers the import table: a
+   without it, and nothing was run on a Windows without it (ROADMAP 10.5.22; see the amendment below). The list covers the import table: a
    DLL loaded while the program runs (`dbghelp.dll`, by std, for a backtrace) is outside it.
 
 The leaf's premise, that the compiler changes under the `windows-2025` label, is weaker than it reads: the label has
@@ -242,3 +242,46 @@ replaces it without a word); `env:` in the workflow (`just dist` on a Windows ma
 the release); a static `vcruntime` with a dynamic Universal CRT (linker arguments no Rust documentation covers, not
 tried); shipping `vcruntime140.dll` in the archive (Microsoft limits that to licensed Visual Studio users and
 recommends against it, and an archive would no longer be the binary, `LICENSE` and `NOTICE`).
+
+## Amendment (2026-12-13, ROADMAP 10.5.22): a start on a Windows without the Visual C++ runtime
+
+The Windows binaries import no C runtime DLL (the amendment above), and the runner that runs their `--version` has
+the Visual C++ runtime, so no run showed a start on a machine without it. Measured on `windows-2025` (image
+`windows-2025-vs2026`, Windows 10.0.26100.33828, Docker 29.7.2 with process isolation) on 2026-12-13, with the
+archives of a dry run and, as a control, the binaries of an earlier dry run that linked the runtime dynamically:
+
+| Where | Cost | The release binaries | The dynamic control |
+|---|---|---|---|
+| `mcr.microsoft.com/windows/nanoserver:ltsc2025` | pulled in 24 s, 489 MB | print the version | exit `0xC0000135` |
+| `mcr.microsoft.com/windows/servercore:ltsc2025` | pulled in 327 s, 5.6 GB | print the version | exit `0xC0000135` |
+| the runner, its System32 copies moved away | none | start | starts: five more directories of `PATH` hold `vcruntime140.dll` |
+| the runner, copies moved and `PATH` cut to System32 | none | start | exit `0xC0000135` |
+
+Nano Server holds no `vcruntime140*.dll` and no `msvcp140*.dll` at all (it has `ucrtbase.dll`, a part of Windows);
+Server Core holds the three `_clr0400` copies of the .NET Framework and no `vcruntime140.dll`. The image of the tag
+was newer (26100.34034) than the runner's Windows (26100.33828) and ran.
+
+1. **A Nano Server container, with a control** (maintainer's decision, 2026-12-13). `scripts/dist.sh bare-windows`,
+   a step of the Windows build job after `package`: it unpacks the two archives and runs each binary in the image,
+   and beside them a one-line program it builds with rustc and no flag, so with the dynamic runtime.
+2. **The image is pinned by digest** in the script (`WINDOWS_BARE_IMAGE`: the image index of `ltsc2025` on the day,
+   its tag and Windows version in a comment), as the manylinux images of the Linux builds are. The runner's Windows
+   only moves forward, so the image is never the newer of the two again.
+3. **What a passing run is** (`scripts/dist.sh bare-report`, which reads what the container printed): a search of the
+   container's drive for the runtime's DLLs found none; each binary printed `<binary> <version>` and ended with 0;
+   and the control ended with `-1073741515` (`0xC0000135`, a DLL was not found) and printed nothing. Before the
+   container runs, the control must import `vcruntime140.dll` and start on the runner. The exit codes are read as
+   text printed by `cmd` inside the container: Git Bash turns every such status into 127.
+4. **Why the control.** The binaries ask for no runtime DLL, so the loader never looks for one, and they would
+   start in every environment of the table. The run is evidence only where a program that does ask for it fails;
+   the control also catches a copy of the runtime the search did not see.
+5. **It gates the release**: a step of `build`, which every later job needs.
+
+What it does not show: a start on Windows 10 or 11, or on an older Windows Server; Nano Server is one small Windows
+of the runner's own version.
+
+Rejected: Server Core (five more minutes on every Windows build, dry runs included, for the same answer); moving
+the DLLs away on the runner (it changes System32, three files cannot be moved, and it is right only with `PATH` cut
+down as well); a check that `vcruntime140.dll` is absent, alone (on the runner it is present, and in a container
+it shows nothing without a program that needs it); the job's `container:` key (Linux only); a control taken from
+an older run's artifacts (they expire; rustc builds one in a second).
