@@ -108,7 +108,8 @@ The release also builds archives of the two binaries, `persia` (the `persia-cli`
    two binaries, and xtask is not built on Windows in CI. `cargo test -p xtask` runs the script's pure commands and
    its refusals, and holds its targets and binaries to the workflow's matrix and to the two crates.
 9. **What the archives do not promise yet**, each a ROADMAP leaf: a declared glibc floor or musl archives (10.5.15, see the amendment below; musl is 10.5.21),
-   the Windows C runtime (10.5.16, see the amendment below), macOS signing and notarization (10.5.17, see the amendment below; signing itself is now 10.5.25), reproducible bytes (10.5.18).
+   the Windows C runtime (10.5.16, see the amendment below), macOS signing and notarization (10.5.17, see the
+   amendment below; signing itself is now 10.5.25), reproducible bytes (10.5.18).
 
 ## Amendment (2026-12-12, ROADMAP 10.5.14): `persia`'s tests build and pass from its package
 
@@ -265,13 +266,20 @@ was newer (26100.34034) than the runner's Windows (26100.33828) and ran.
    a step of the Windows build job after `package`: it unpacks the two archives and runs each binary in the image,
    and beside them a one-line program it builds with rustc and no flag, so with the dynamic runtime.
 2. **The image is pinned by digest** in the script (`WINDOWS_BARE_IMAGE`: the image index of `ltsc2025` on the day,
-   its tag and Windows version in a comment), as the manylinux images of the Linux builds are. The runner's Windows
-   only moves forward, so the image is never the newer of the two again.
+   its tag and Windows version in a comment), as the manylinux images of the Linux builds are. The pinned image
+   (26100.34034) is newer than the runner's Windows that was measured (26100.33828), and ran; it becomes the older
+   of the two, the direction Microsoft documents, once the runner's image passes it.
 3. **What a passing run is** (`scripts/dist.sh bare-report`, which reads what the container printed): a search of the
-   container's drive for the runtime's DLLs found none; each binary printed `<binary> <version>` and ended with 0;
+   container's drive for the runtime's DLLs (`dir /a /s /b`: hidden and system files too, in the directories the
+   container's user may list) found none; each binary printed `<binary> <version>` and ended with 0;
    and the control ended with `-1073741515` (`0xC0000135`, a DLL was not found) and printed nothing. Before the
    container runs, the control must import `vcruntime140.dll` and start on the runner. The exit codes are read as
-   text printed by `cmd` inside the container: Git Bash turns every such status into 127.
+   text printed by `cmd` inside the container: Git Bash would show 127 for this status (read in the source of the
+   Git for Windows runtime, not measured). Before it asks for the image the script waits for Docker's engine, about
+   two minutes at most, and asks Windows for its service while it does not answer: on some runners of the image the
+   service (`AUTO_START`) was stopped when the job reached the step, having ended with an error (`sc query`:
+   STOPPED, exit 1066, service exit 1; three rehearsals, up to 40 s into the job; one failed at the pull, and
+   where `net start docker` was tried the engine answered within seconds). Why was not established.
 4. **Why the control.** The binaries ask for no runtime DLL, so the loader never looks for one, and they would
    start in every environment of the table. The run is evidence only where a program that does ask for it fails;
    the control also catches a copy of the runtime the search did not see.
@@ -289,8 +297,8 @@ an older run's artifacts (they expire; rustc builds one in a second).
 ## Amendment (2026-12-13, ROADMAP 10.5.17): the macOS archives without a Developer ID
 
 The macOS binaries are not signed with a Developer ID and not notarized. Measured on `macos-26` (arm64) and
-`macos-26-intel`, both macOS 26.7.3 with `spctl --status` reporting assessments enabled, on the archives of a dry
-run (2026-12-13):
+`macos-26-intel`, both macOS 26.7.3 with `spctl --status` reporting assessments enabled and `csrutil status`
+reporting System Integrity Protection disabled, on the archives of a dry run (2026-12-13):
 
 - The `aarch64` binary is signed ad hoc by the linker (`flags=0x20002(adhoc,linker-signed)`); the `x86_64` one is
   not signed at all. `spctl --assess --type execute` rejects both.
@@ -299,7 +307,8 @@ run (2026-12-13):
   both `tar -xzf` and the Finder's Archive Utility pass it on to the unpacked binary. A note of Apple's developer
   support says `tar` does not; Apple's published source of `tar` does, and the runs agree with the source.
 - The runners **started the binary with the attribute** (exit 0, both values, directly and through zsh). So no run
-  on a hosted runner can show Gatekeeper's refusal, or that a signature or a command lifts it.
+  on a hosted runner can show Gatekeeper's refusal, or that a signature or a command lifts it. Which of the
+  runner's differences from a user's Mac lets a marked binary start was not established.
 
 1. **A documented workaround, not a signature** (maintainer's decision, 2026-12-13). `docs/releasing.md` ("macOS:
    Gatekeeper and the quarantine mark") gives the paths: `curl` and `tar`, which leave no mark; and for a browser's
@@ -311,10 +320,12 @@ run (2026-12-13):
    which is what the page warns of, so a macOS whose `tar` stops passing it on fails the job; no mark after each
    `xattr` command; and the `--version` line each time. `archives` waits for it, so nothing is signed or published
    while a documented path fails.
-3. **The leaf stays open until the first tag** (maintainer's decision, 2026-12-13): a dry run has no Release to
-   download from, so its archives come from a directory (`file://`). `scripts/dist.sh macos-install` also takes the
-   `https://` address of a Release's files, and the leaf is ticked when that has run on a Mac for the first tag
-   (ROADMAP 10.5.2).
+3. **The leaf stays open until the first tag** (maintainer's decision, 2026-12-13). No run of the workflow, a
+   tag's included, downloads from a Release: the job runs before `release`, which waits for it, so its archives are
+   the run's own, from a directory (`file://`). `scripts/dist.sh macos-install` also takes the `https://` address
+   of a Release's files; that form is run by hand, on a Mac, after the first tag's Release is published
+   (`docs/releasing.md`, step 7), and the leaf is ticked when it has (ROADMAP 10.5.2). Until then the repo checks
+   run it against a stand-in `curl`, which shows what the script asks for and nothing of what GitHub serves.
 4. **Signing is its own leaf** (ROADMAP 10.5.25). A Developer ID needs an Apple Developer Program membership, a
    certificate that only the account holder can create, and three to five secrets in the repository, where the
    release's own signatures were decided to need none (ADR-0077). A notarization ticket cannot be stapled to a bare
@@ -327,3 +338,7 @@ Rejected: signing the `x86_64` binary ad hoc so that both carry a signature (it 
 and Intel Macs run unsigned code); a check of `spctl --assess` in the job (it rejects every binary without a
 Developer ID, so it would only ever fail); taking the leaf as done on the dry run's archives (the download step of
 the documented path cannot run before a Release exists).
+
+Not decided: a job after `release` that runs the `https://` form on the two macOS runners. It would put the leaf's
+"on a macOS runner" in the workflow and need no Mac at hand, but it cannot hold a publication back and would itself
+be unrun until the first tag.

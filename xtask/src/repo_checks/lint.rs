@@ -93,8 +93,9 @@ fn the_two_tools_are_pinned_by_version_and_sha256_for_four_machines() {
     for needle in [
         "https://github.com/koalaman/shellcheck/releases/download/v$SHELLCHECK_VERSION/shellcheck-v$SHELLCHECK_VERSION.$part.tar.gz",
         "https://github.com/rhysd/actionlint/releases/download/v$ACTIONLINT_VERSION/actionlint_${ACTIONLINT_VERSION}_$part.tar.gz",
-        "curl --proto '=https' --tlsv1.2 -fsSL -o \"$TOOLS/$archive.part\" \"$url\"",
-        "if ! matches \"$TOOLS/$archive.part\" \"$sum\"; then",
+        "if ! curl --proto '=https' --tlsv1.2 -fsSL -o \"$part\" \"$url\"; then",
+        "if ! matches \"$part\" \"$sum\"; then",
+        "mv -f \"$part\" \"$TOOLS/$archive\"",
     ] {
         assert!(script.contains(needle), "{SCRIPT}: no `{needle}`");
     }
@@ -409,6 +410,13 @@ fn the_lint_passes_a_clean_tree_and_downloads_each_tool_once() {
         );
         assert!(tree.root.join(path).is_file(), "{path}");
     }
+    // The tools directory holds the two archives and the two tools, and nothing a run unpacked on the way.
+    let held = || {
+        std::fs::read_dir(tree.root.join("target/tools"))
+            .unwrap()
+            .count()
+    };
+    assert_eq!(held(), 4);
     // A kept archive that is no longer the pinned one is downloaded again, and the run passes on the new copy.
     let kept = tree.urls[0].rsplit('/').next().unwrap();
     std::fs::write(tree.root.join("target/tools").join(kept), "damaged").unwrap();
@@ -423,10 +431,12 @@ fn the_lint_passes_a_clean_tree_and_downloads_each_tool_once() {
     let (code, stdout, stderr) = tree.run(&[], &[("FAKE_VERSION", "0.0.1")]);
     assert_eq!((code, stdout.as_str()), (Some(1), ""), "{stderr}");
     assert!(
-        stderr.starts_with("lint: target/tools/shellcheck-")
-            && stderr.contains("/shellcheck is not shellcheck "),
+        stderr.starts_with("lint: shellcheck-v")
+            && stderr.contains("/shellcheck of target/tools/shellcheck-v")
+            && stderr.contains(".tar.gz is not shellcheck "),
         "{stderr}"
     );
+    assert_eq!(held(), 4, "the refused binary was left under target/tools");
     let (code, stdout, stderr) = tree.run(&["all"], &[]);
     assert_eq!((code, stdout.as_str()), (Some(1), ""), "{stderr}");
     assert!(

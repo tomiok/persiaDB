@@ -32,7 +32,11 @@ cargo xtask progress --check
 bash scripts/lint.sh   # when a script under scripts/ or a workflow changed
 ```
 
-`just check` runs all of it, and what CI's other jobs run on every pull request. `scripts/lint.sh` runs shellcheck on
+`just check` runs all of it and what CI's `lint`, `test`, `repo-checks` and `deny` jobs run on every pull request,
+but for three steps only CI runs (the analyzer fingerprints of `test`, the dev compose check of `repo-checks`, and
+cargo-deny on `benches/compare`). CI alone also runs the slower `miri`, `msrv`, `publish-dry-run` and `package-tests`
+jobs (`just miri`, `just msrv`, `just publish-dry-run`, `just package-tests`) and the Windows job (`test-windows`).
+`scripts/lint.sh` runs shellcheck on
 `scripts/*.sh` and actionlint on `.github/workflows/`. It downloads the two tools once into `target/tools/` (the
 versions and SHA-256 it pins, for Linux and macOS on x86_64 and 64-bit Arm), so the first run needs the network and
 `curl`; nothing has to be installed by hand.

@@ -259,13 +259,33 @@ headers() {
     die "neither objdump nor llvm-objdump is installed: one reads the DLLs a Windows binary imports"
 }
 
-# The lines of the report $1 that follow its line `[$2]`, up to and with the next line that starts with `[`.
+# The lines of the report $1 that follow a line `[$2]`, up to and with the next line that starts with `[`. A report
+# has one such section; of a report with more, the lines of each are given, so it is not what `bare_report` expects
+# and fails there. awk reads to the end on purpose, as in `notes`: one that left at the section's end would break
+# the pipe under a long report, and `pipefail` would end the script there without a word.
 part() {
     printf '%s\n' "$1" | awk -v name="[$2]" '
-        on && /^\[/ { print; exit }
+        on && /^\[/ { print; on = 0; next }
         on { print }
         $0 == name { on = 1 }
     '
+}
+
+# Waits until Docker's engine answers, about two minutes at most, and asks Windows for its service while it does
+# not. On some runners of the image the service (`docker`, `AUTO_START`) is stopped when a job reaches this step,
+# having ended with an error (`sc query`: STOPPED, exit 1066, service exit 1): seen in three rehearsals of
+# `bare-windows`, up to 40 s into the job, and one of them failed at the pull. Why was not established.
+# `net start docker` brought the engine up within seconds where it was tried; it fails when the service runs or is
+# starting already, which is fine.
+docker_engine() {
+    local tries=0 said
+    until said="$(docker version --format '{{.Server.Version}}' 2>&1)"; do
+        [ "$tries" -lt 24 ] || die "the Docker engine does not answer after about two minutes: $said"
+        [ "$tries" -gt 0 ] || echo "dist: the Docker engine does not answer: asking Windows for its service, and waiting"
+        net start docker > /dev/null 2>&1 || true
+        tries=$((tries + 1))
+        sleep 5
+    done
 }
 
 # Reads on stdin what the container of `bare-windows` printed, and fails unless it shows a start without the Visual
@@ -338,12 +358,13 @@ bare_windows() {
     [ "$needs" = 1 ] || die "the control does not import vcruntime140.dll: it would start anywhere, and shows nothing"
     said="$("$work/control.exe" | tr -d '\r')" || die "the control does not start on this machine, which has the runtime"
     [ "$said" = control ] || die "the control printed '$said' on this machine, not 'control'"
-    # What the container runs: cmd's own commands and the three programs, nothing the image may lack. `dir /s /b`
-    # prints the path of every file of the drive with such a name, and nothing for none; the directory of the
-    # binaries is on the same drive and holds no DLL.
+    # What the container runs: cmd's own commands and the three programs, nothing the image may lack. `dir /a /s /b`
+    # prints the path of every file of the drive with such a name, hidden and system files included (`/a`), in the
+    # directories the container's user may list, and nothing for none; the directory of the binaries is on the same
+    # drive and holds no DLL.
     {
         printf '%s\r\n' '@echo off' 'echo [runtime]' \
-            'dir /s /b C:\vcruntime140*.dll C:\msvcp140*.dll 2>nul' 'echo [end]'
+            'dir /a /s /b C:\vcruntime140*.dll C:\msvcp140*.dll 2>nul' 'echo [end]'
         for entry in "${BINS[@]}"; do
             bin="${entry%%:*}"
             printf '%s\r\n' "echo [$bin.exe]" "C:\\bare\\$bin-v$version-$target\\$bin.exe --version" \
@@ -356,6 +377,7 @@ bare_windows() {
     mount="$(cd "$work" && pwd -W)"
     mount="${mount//\//\\}"
     echo "dist: starting v$version for $target in $WINDOWS_BARE_IMAGE"
+    docker_engine
     docker pull --quiet "$WINDOWS_BARE_IMAGE" || die "docker cannot pull $WINDOWS_BARE_IMAGE"
     report="$(MSYS_NO_PATHCONV=1 docker run --rm --volume "$mount:C:\\bare:ro" "$WINDOWS_BARE_IMAGE" \
         cmd /c 'C:\bare\run.cmd')" || die "docker cannot run $work/run.cmd in $WINDOWS_BARE_IMAGE: $report"
@@ -391,7 +413,9 @@ installed() {
 # - Then the page's two remedies: `xattr -d` on the archive before it is unpacked, and `xattr -dr` on a directory
 #   that is unpacked already. After each the binary carries no mark and runs.
 # What this cannot show: Gatekeeper's refusal itself. GitHub's macOS runners start a marked binary (measured, with
-# `spctl --status` saying assessments are enabled), so the mark is checked, never the dialog.
+# `spctl --status` saying assessments are enabled and `csrutil status` that System Integrity Protection is
+# disabled), so the mark is checked, never the dialog. Nor does any run of the workflow take the `https://` form:
+# the job runs before a Release exists, on the run's own archives.
 macos_install() {
     local version source target entry bin stem archive address proto
     version="$(version)"
@@ -410,7 +434,16 @@ macos_install() {
             ;;
         *)
             [ -d "$source" ] || die "$source is neither a directory nor an https:// address"
-            address="file://$(cd "$source" && pwd)"
+            address="$(cd "$source" && pwd)"
+            # curl reads the address as a URL, and globs in it: a space, `%`, `#`, `?`, a bracket or a brace in the
+            # path is read as something else, or refused with no word about why (measured with curl 8.5.0 on
+            # Linux, which reads every other printable ASCII character and letters outside ASCII as they are).
+            case "$address" in
+                *[[:space:]]* | *[[:cntrl:]]* | *%* | *\#* | *\?* | *\[* | *\]* | *\{* | *\}*)
+                    die "$address cannot be written as a file:// address: move the archives to a directory whose path has no space and none of % # ? [ ] { }"
+                    ;;
+            esac
+            address="file://$address"
             proto='=file'
             ;;
     esac

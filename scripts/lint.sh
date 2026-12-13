@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
 # The lint of the repository's shell scripts and workflows (ROADMAP 10.5.24): shellcheck on `scripts/*.sh`, and
 # actionlint on `.github/workflows/`, which checks each workflow's syntax, expressions and job conditions and gives
-# every `run:` block to shellcheck. CI's lint job and `just lint` (so `just check`) run this file with no argument.
+# each `run:` block it takes for bash or sh to shellcheck (less seven codes it always leaves out: SC1091, SC2194,
+# SC2050, SC2153, SC2154, SC2157, SC2043). It takes a block for PowerShell, and gives it to nothing, in a job whose
+# `runs-on` is a `windows-*` label and that names no `shell: bash` (ci.yml's `test-windows`); a job that runs on
+# `${{ matrix.os }}` is read as bash on every leg, whatever shell a leg runs it in, so a step written for a Windows
+# leg there names `shell: bash` (release.yml's `bare-windows` step does; the one step of `build` without a shell,
+# `rustup toolchain install`, is the same line in bash and in PowerShell). CI's lint job and `just lint` (so
+# `just check`) run this file with no argument.
 #
 #   scripts/lint.sh            all of the below, in this order
 #   scripts/lint.sh tools      download the pinned shellcheck and actionlint into target/tools (or $LINT_TOOLS), each
@@ -88,31 +94,54 @@ matches() {
 
 # Puts the tool $1 of version $2 under the tools directory and prints the path of its binary: the archive named $3
 # is downloaded from $4 unless a copy with the SHA-256 $5 is there already, checked against that number, and
-# unpacked afresh; the binary is the archive's member $6, and it must say its version when asked with $7.
+# unpacked afresh; the binary is the archive's member $6, and it must say its version when asked with $7. It is
+# unpacked beside its place and moved there in one step: another run in the same checkout that is using the binary
+# keeps the file it started, and finds no moment without one.
 fetch() {
-    local tool="$1" version="$2" archive="$3" url="$4" sum="$5" member="$6" ask="$7" dir said
+    local tool="$1" version="$2" archive="$3" url="$4" sum="$5" member="$6" ask="$7" dir part fresh said
     dir="$TOOLS/$tool-$version"
     mkdir -p "$TOOLS"
     if ! [ -f "$TOOLS/$archive" ] || ! matches "$TOOLS/$archive" "$sum"; then
         command -v curl > /dev/null || die "curl is not installed: it downloads $url"
-        rm -f "$TOOLS/$archive" "$TOOLS/$archive.part"
-        curl --proto '=https' --tlsv1.2 -fsSL -o "$TOOLS/$archive.part" "$url" \
-            || die "could not download $url"
-        if ! matches "$TOOLS/$archive.part" "$sum"; then
-            rm -f "$TOOLS/$archive.part"
+        # Into a file of this run's own, moved to the archive's name once it is the pinned one: two runs that
+        # download at once do not write into, or remove, each other's file.
+        part="$(mktemp "$TOOLS/$archive.XXXXXX")" || die "could not make a file beside $TOOLS/$archive"
+        if ! curl --proto '=https' --tlsv1.2 -fsSL -o "$part" "$url"; then
+            rm -f "$part"
+            die "could not download $url"
+        fi
+        if ! matches "$part" "$sum"; then
+            rm -f "$part"
             die "$url is not the $tool with SHA-256 $sum"
         fi
-        mv "$TOOLS/$archive.part" "$TOOLS/$archive"
+        mv -f "$part" "$TOOLS/$archive"
     fi
-    rm -rf "$dir"
-    mkdir "$dir"
-    tar -xzf "$TOOLS/$archive" -C "$dir" || die "could not unpack $TOOLS/$archive"
-    [ -x "$dir/$member" ] || die "$TOOLS/$archive holds no executable $member"
-    said="$("$dir/$member" "$ask" 2>&1)" || die "$dir/$member $ask failed: $said"
+    fresh="$(mktemp -d "$dir.XXXXXX")" || die "could not make a directory beside $dir"
+    if ! tar -xzf "$TOOLS/$archive" -C "$fresh"; then
+        rm -rf "$fresh"
+        die "could not unpack $TOOLS/$archive"
+    fi
+    if ! [ -x "$fresh/$member" ]; then
+        rm -rf "$fresh"
+        die "$TOOLS/$archive holds no executable $member"
+    fi
+    if ! said="$("$fresh/$member" "$ask" 2>&1)"; then
+        rm -rf "$fresh"
+        die "$member of $TOOLS/$archive $ask failed: $said"
+    fi
     case "$said" in
         *"$version"*) ;;
-        *) die "$dir/$member is not $tool $version: $said" ;;
+        *)
+            rm -rf "$fresh"
+            die "$member of $TOOLS/$archive is not $tool $version: $said"
+            ;;
     esac
+    mkdir -p "$(dirname "$dir/$member")"
+    if ! mv -f "$fresh/$member" "$dir/$member"; then
+        rm -rf "$fresh"
+        die "could not put $member at $dir/$member"
+    fi
+    rm -rf "$fresh"
     printf '%s\n' "$dir/$member"
 }
 

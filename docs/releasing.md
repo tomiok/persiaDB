@@ -150,12 +150,12 @@ Windows Server 2016, and later): `kernel32.dll`, `ntdll.dll`, `bcryptprimitives.
   without it. The Windows build job therefore runs `scripts/dist.sh bare-windows` (ROADMAP 10.5.22). It unpacks the
   two archives and runs each binary in Microsoft's Nano Server image of Windows Server 2025
   (`mcr.microsoft.com/windows/nanoserver`, pinned by digest in the script: `WINDOWS_BARE_IMAGE`), after a search of
-  the container's drive for `vcruntime140*.dll` and `msvcp140*.dll` found none. Beside them it runs a control, a
-  one-line program it builds with Rust's default, the dynamic runtime: the control must import `vcruntime140.dll`,
-  start on the runner, and fail in the container with `0xC0000135` (a DLL was not found). The release binaries
-  import no runtime DLL, so they would start beside one too; the control is what shows that this Windows would not
-  start a binary that needs it. `scripts/dist.sh bare-report` is the judgement alone, reading what the container
-  printed.
+  the container's drive for `vcruntime140*.dll` and `msvcp140*.dll`, hidden and system files included, found none.
+  Beside them it runs a control, a one-line program it builds with Rust's default, the dynamic runtime: the control
+  must import `vcruntime140.dll`, start on the runner, and fail in the container with `0xC0000135` (a DLL was not
+  found). The release binaries import no runtime DLL, so they would start beside one too; the control is what shows
+  that this Windows would not start a binary that needs it. `scripts/dist.sh bare-report` is the judgement alone,
+  reading what the container printed.
 - **What that run leaves out.** Nano Server is the smallest Windows, and the image is one version of it, the
   runner's (Windows Server 2025): nothing was started on Windows 10, on Windows 11 or on an older Windows Server.
   A newer image of the same Windows is a new digest and its tag in the comment beside it; Docker pulls it on every
@@ -206,12 +206,15 @@ browser puts on what it downloads and `curl` does not.
   job fails and this section is wrong. Last, each of the two `xattr` commands above must leave a binary without the
   mark that prints its version. `archives`, and so `sign` and `release`, wait for the job.
 - **What no run shows.** Gatekeeper's refusal, and so that these commands lift one: GitHub's macOS runners start a
-  binary that carries the mark (measured on both, with `spctl --status` reporting assessments enabled), so the job
-  checks the mark, never the dialog. A Mac with a screen was not used. And a download from a published Release:
-  until the first tag the archives are the run's own, fetched from a directory.
+  binary that carries the mark (measured on both, with `spctl --status` reporting assessments enabled and
+  `csrutil status` reporting System Integrity Protection disabled; which of their differences from a user's Mac
+  lets it start was not established), so the job checks the mark, never the dialog. A Mac with a screen was not
+  used. And a download from a published Release: no run of the workflow makes one, a tag's included, since the job
+  runs before `release` on the run's own archives, fetched from a directory.
   `bash scripts/dist.sh macos-install https://github.com/tomiok/persiaDB/releases/download/vX.Y.Z` runs the same
-  paths on a Mac against a Release's files; ROADMAP 10.5.17 stays open until that has run for the first tag
-  (ROADMAP 10.5.2).
+  paths on a Mac against a Release's files. It is run by hand after the first tag's Release is published (step 7),
+  and ROADMAP 10.5.17 stays open until it has (ROADMAP 10.5.2); until then only a stand-in `curl` of the repo
+  checks has answered that form.
 
 The workflow runs on a version tag (step 7), and as a **dry run** of the workspace's version, with no tag: on a pull
 request that changes the workflow, `scripts/dist.sh`, `Cargo.toml`, `Cargo.lock` or `rust-toolchain.toml` (so on every
@@ -306,7 +309,8 @@ written and never run:
   pre-release mark of a `-alpha` version (the dry run prints the command and reads `[Unreleased]`; a release PR's
   dry run reads the version's section in its first job);
 - a download from the published Release verifying on a user's machine;
-- the macOS install paths on a Release's own files: a dry run fetches the run's archives from a directory
+- the macOS install paths on a Release's own files: every run of the workflow, a tag's too, fetches the run's
+  archives from a directory, so this is shown by the command of step 7 alone, run by hand on a Mac
   ([macOS](#macos-gatekeeper-and-the-quarantine-mark)).
 
 `cargo test -p xtask` runs `sign`, `verify-release` and `publish` on a tag with stand-ins for `cosign` and `gh`. That
@@ -315,8 +319,10 @@ workspace's version and, on a copy of the script, for `0.1.0-alpha` with its `--
 draft, a signature that does not verify, a changed file that does, and a draft that differs from the upload each stop
 it before anything is published. It shows nothing of what the real `gh` and GitHub do.
 
-ROADMAP 10.5.4 stays open until the first tag's run has shown them. ROADMAP 10.5.17 stays open until
-`scripts/dist.sh macos-install` has run on a Mac against that Release's download address.
+ROADMAP 10.5.4 stays open until the first tag has shown the first four: its run the first three, and the
+maintainer's own check of a download from the published Release (step 7) the fourth. The last belongs to ROADMAP
+10.5.17, which stays open until `scripts/dist.sh macos-install` has run on a Mac against that Release's download
+address; no run of the workflow shows either of the last two.
 
 Known limits of these archives, each a ROADMAP leaf: there is no static musl archive for Linux (10.5.21); the macOS
 binaries are not signed with a Developer ID or notarized (10.5.25); and two runs do not produce the same bytes
