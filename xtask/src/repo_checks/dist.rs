@@ -16,6 +16,10 @@
 //!   starts both binaries in Microsoft's Nano Server image, pinned by digest, beside a control that needs the runtime;
 //!   `scripts/dist.sh bare-report` fails on a report in which the runtime is there, a binary did not print its
 //!   version, or the control did not fail for a missing DLL.
+//! - **macOS without a Developer ID (ROADMAP 10.5.17).** The job `macos-install` runs the install paths of
+//!   `docs/releasing.md` on a Mac of each architecture, from the archives the build uploaded, and `archives` waits for
+//!   it. `scripts/dist.sh macos-install` is run with stand-ins up to the step no other machine can take (a `tar` that
+//!   passes the quarantine mark on), and whole where the tests run on a Mac.
 //! - **Binaries and names.** The script's `BINS` are `persia` from `persia-cli` and `persia-server` from
 //!   `persia-server`, each a binary its crate builds; `scripts/dist.sh names` prints the ten archives
 //!   `<binary>-v<version>-<target>.tar.gz` (`.zip` on Windows) for the workspace's version; and on a tag
@@ -1183,6 +1187,400 @@ fn bare_windows_stops_on_a_machine_that_is_not_windows() {
     }
 }
 
+// --- macOS: the documented install paths (ROADMAP 10.5.17) ---
+
+#[test]
+fn the_macos_install_paths_run_on_a_mac_of_each_architecture_before_anything_is_signed() {
+    let workflow = read(WORKFLOW);
+    let all = jobs(&workflow);
+    let job = |name: &str| {
+        &all.iter()
+            .find(|(job, _)| *job == name)
+            .unwrap_or_else(|| panic!("{WORKFLOW}: no job `{name}`"))
+            .1
+    };
+    let install = job("macos-install");
+    let has = |line: &str| install.iter().any(|l| l.trim() == line);
+    assert_eq!(job_value(install, "needs"), Some("build"));
+    assert_eq!(job_value(install, "runs-on"), Some("${{ matrix.os }}"));
+    // A Mac of each architecture: the two runners the build matrix names for the macOS targets, and no other.
+    let mut built: Vec<&str> = matrix(&workflow)
+        .into_iter()
+        .filter(|(target, _)| target.ends_with("-apple-darwin"))
+        .map(|(_, os)| os)
+        .collect();
+    built.sort_unstable();
+    assert_eq!(built, ["macos-26", "macos-26-intel"]);
+    assert!(
+        has(&format!("os: [{}]", built.join(", "))),
+        "{WORKFLOW}: `macos-install` does not run on {built:?}"
+    );
+    // It takes the macOS archives the build uploaded and runs the script on them, with what a Mac has: no toolchain.
+    assert!(has("pattern: dist-*-apple-darwin"), "{install:#?}");
+    assert!(
+        has(&format!("run: bash {SCRIPT} macos-install target/dist")),
+        "{install:#?}"
+    );
+    assert!(
+        !install
+            .iter()
+            .any(|l| l.contains("rustup") || l.contains("cargo")),
+        "{WORKFLOW}: `macos-install` installs a toolchain"
+    );
+    // Nothing is checksummed, signed or published while an install path fails.
+    assert_eq!(
+        job_value(job("archives"), "needs"),
+        Some("[build, macos-install]")
+    );
+
+    let script = read(SCRIPT);
+    assert_eq!(bash_constant(&script, "QUARANTINE"), "com.apple.quarantine");
+    for needle in [
+        "xattr -p \"$QUARANTINE\" \"$1\" > /dev/null 2>&1",
+        "(cd \"$scratch/$bin/curl\" && curl --proto \"$proto\" --tlsv1.2 -fsSLO \"$address/$archive\") \\",
+        "xattr -w \"$QUARANTINE\" \"0083;$(printf '%x' \"$(date +%s)\");Safari;$(uuidgen)\" \"$scratch/$bin/browser/$archive\" \\",
+        "quarantined \"$scratch/$bin/browser/as-it-is/$stem/$bin\" \\",
+        "xattr -d \"$QUARANTINE\" \"$scratch/$bin/browser/$archive\" \\",
+        "xattr -dr \"$QUARANTINE\" \"$scratch/$bin/browser/as-it-is/$stem\" \\",
+    ] {
+        assert!(
+            script.lines().any(|l| code(l).trim() == needle),
+            "{SCRIPT}: no line `{needle}`"
+        );
+    }
+    // The page gives the commands the script runs, and says what is and is not shown.
+    let checklist = read("docs/releasing.md");
+    let heading = "### macOS: Gatekeeper and the quarantine mark\n";
+    let (_, rest) = checklist
+        .split_once(heading)
+        .unwrap_or_else(|| panic!("docs/releasing.md: no section `{}`", heading.trim()));
+    let section = rest.split("\n### ").next().unwrap_or_default();
+    for needle in [
+        "curl --proto '=https' --tlsv1.2 -fLO https://github.com/tomiok/persiaDB/releases/download/vX.Y.Z/persia-vX.Y.Z-aarch64-apple-darwin.tar.gz",
+        "tar -xzf persia-vX.Y.Z-aarch64-apple-darwin.tar.gz",
+        "xattr -d com.apple.quarantine persia-vX.Y.Z-aarch64-apple-darwin.tar.gz",
+        "xattr -dr com.apple.quarantine persia-vX.Y.Z-aarch64-apple-darwin",
+        "Developer ID",
+        "notarized",
+        "`macos-26`",
+        "`macos-26-intel`",
+        "ROADMAP 10.5.17",
+        "ROADMAP 10.5.25",
+    ] {
+        assert!(
+            section.contains(needle),
+            "docs/releasing.md, macOS: no `{needle}`"
+        );
+    }
+}
+
+/// A directory with the two macOS archives of `target` as `package` names them, each holding a stand-in binary: a
+/// shell script that prints what `says` gives for the binary's name.
+#[cfg(unix)]
+fn mac_archives(test: &str, target: &str, says: &dyn Fn(&str) -> String) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let version = workspace_version();
+    let dir = scratch(test);
+    let staging = dir.with_extension("staging");
+    let _ = std::fs::remove_dir_all(&staging);
+    for entry in BINS {
+        let bin = entry.split_once(':').unwrap().0;
+        let stem = format!("{bin}-v{version}-{target}");
+        std::fs::create_dir_all(staging.join(&stem)).unwrap();
+        let file = staging.join(&stem).join(bin);
+        std::fs::write(&file, format!("#!/bin/sh\necho '{}'\n", says(bin))).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for text in ["LICENSE", "NOTICE"] {
+            std::fs::write(staging.join(&stem).join(text), read(text)).unwrap();
+        }
+        let tar = std::process::Command::new("tar")
+            .env("COPYFILE_DISABLE", "1")
+            .args(["--no-xattrs", "-czf"])
+            .arg(dir.join(format!("{stem}.tar.gz")))
+            .arg("-C")
+            .arg(&staging)
+            .arg(&stem)
+            .status()
+            .unwrap();
+        assert!(tar.success());
+    }
+    std::fs::remove_dir_all(&staging).unwrap();
+    dir
+}
+
+/// A `uname`, an `xattr`, a `uuidgen` and a `tar` for a machine that is not a Mac: the script takes it for one (of
+/// the architecture `FAKE_MACHINE`, 64-bit Arm without it), and the mark of a file is a file `<name>.mark` beside
+/// it. Each mark `xattr -w` writes is also added to `$FAKE_MARKS`. The `tar` is the machine's own, and with
+/// `FAKE_TAR_PASSES` it does what the Mac's does: every file it unpacks from a marked archive gets the archive's mark.
+#[cfg(unix)]
+const FAKE_MAC: [(&str, &str); 4] = [
+    (
+        "tar",
+        "#!/bin/sh\nreal=/usr/bin/tar\n[ -x \"$real\" ] || real=/bin/tar\n\"$real\" \"$@\" || exit\n[ \"$1\" = -xzf ] && [ -n \"${FAKE_TAR_PASSES:-}\" ] && [ -f \"$2.mark\" ] || exit 0\n[ \"$3\" = -C ] || exit 64\nfind \"$4\" -type f ! -name '*.mark' | while read -r file; do\n    cp \"$2.mark\" \"$file.mark\" || exit\ndone\n",
+    ),
+    (
+        "uname",
+        "#!/bin/sh\ncase \"$1\" in\n    -s) echo Darwin ;;\n    -m) echo \"${FAKE_MACHINE:-arm64}\" ;;\n    *) exit 64 ;;\nesac\n",
+    ),
+    (
+        "xattr",
+        "#!/bin/sh\n[ \"$2\" = com.apple.quarantine ] || exit 64\ncase \"$1\" in\n    -p) cat \"$3.mark\" 2> /dev/null ;;\n    -w) printf '%s\\n' \"$3\" | tee -a \"$FAKE_MARKS\" > \"$4.mark\" ;;\n    -d) rm \"$3.mark\" ;;\n    -dr) find \"$3\" -name '*.mark' -exec rm {} + ;;\n    *) exit 64 ;;\nesac\n",
+    ),
+    (
+        "uuidgen",
+        "#!/bin/sh\necho 01234567-89AB-CDEF-0123-456789ABCDEF\n",
+    ),
+];
+
+/// `macos-install` on a machine that is not a Mac, with [`FAKE_MAC`]: which archive it asks for, the download with
+/// curl, the first run, the mark it gives the copy a browser would have left, and both remedies. With a `tar` that
+/// passes no mark on it must stop: the page says the Mac's does.
+#[cfg(unix)]
+#[test]
+#[allow(clippy::too_many_lines)] // one walk through the command: every step of it, then every way it stops
+fn macos_install_checks_each_step_and_stops_when_tar_passes_no_mark_on() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let version = workspace_version();
+    let bin = scratch("fake-mac");
+    for (name, text) in FAKE_MAC {
+        std::fs::write(bin.join(name), text).unwrap();
+        std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let marks = bin.join("marks");
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let run_with = |source: &str, machine: &str, passes: &str| {
+        let _ = std::fs::remove_file(&marks);
+        let env = [
+            ("PATH", path.as_str()),
+            ("FAKE_MACHINE", machine),
+            ("FAKE_MARKS", marks.to_str().unwrap()),
+            ("FAKE_TAR_PASSES", passes),
+        ];
+        outcome(dist_with(&["macos-install", source], &env, ""))
+    };
+    let run = |source: &str, machine: &str| run_with(source, machine, "");
+
+    // The directory by its real path, which is what the script prints (a Mac's temporary directory is a link).
+    let good = mac_archives("mac-good", "aarch64-apple-darwin", &|bin| {
+        format!("{bin} {version}")
+    })
+    .canonicalize()
+    .unwrap();
+    // With a `tar` that passes the mark on, as the Mac's does: every path, for both binaries.
+    let (code, stdout, stderr) = run_with(good.to_str().unwrap(), "arm64", "1");
+    assert_eq!((code, stderr.as_str()), (Some(0), ""), "{stdout}");
+    let address = format!("file://{}", good.display());
+    let said: Vec<String> = BINS
+        .iter()
+        .map(|entry| {
+            let bin = entry.split_once(':').unwrap().0;
+            format!(
+                "dist: {bin}-v{version}-aarch64-apple-darwin.tar.gz from {address}: '{bin} {version}' after curl and \
+                 tar, after xattr -d on a marked archive, and after xattr -dr on its unpacked directory; tar passes \
+                 the mark on"
+            )
+        })
+        .collect();
+    // (A Mac's `codesign` adds a line for each stand-in binary, which is a script and not signed.)
+    let lines: Vec<&str> = stdout.lines().filter(|l| l.starts_with("dist: ")).collect();
+    assert_eq!(lines, said);
+    assert_eq!(
+        std::fs::read_to_string(&marks).unwrap().lines().count(),
+        BINS.len(),
+        "one mark for each archive"
+    );
+    // A step that does not do what the page says stops the run: a `curl` that marks its download, and an `xattr -d`
+    // and an `xattr -dr` that take nothing off.
+    let odd = bin.join("odd");
+    let xattr = bin.join("xattr");
+    let deaf = |flag: &str| {
+        format!(
+            "#!/bin/sh\n[ \"$1\" = {flag} ] && exit 0\nexec \"{}\" \"$@\"\n",
+            xattr.display()
+        )
+    };
+    let marking =
+        "#!/bin/sh\n/usr/bin/curl \"$@\" || exit\nfor last; do :; done\n: > \"${last##*/}.mark\"\n";
+    for (tool, text, says) in [
+        (
+            "curl",
+            marking.to_owned(),
+            format!(
+                "dist: persia-v{version}-aarch64-apple-darwin.tar.gz, downloaded with curl, carries \
+                 com.apple.quarantine: docs/releasing.md says curl leaves none\n"
+            ),
+        ),
+        (
+            "xattr",
+            deaf("-d"),
+            "dist: xattr -d on the archive, then tar: ".to_owned(),
+        ),
+        (
+            "xattr",
+            deaf("-dr"),
+            "dist: tar, then xattr -dr on the directory: ".to_owned(),
+        ),
+    ] {
+        let _ = std::fs::remove_dir_all(&odd);
+        std::fs::create_dir_all(&odd).unwrap();
+        std::fs::write(odd.join(tool), text).unwrap();
+        std::fs::set_permissions(odd.join(tool), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let first = format!("{}:{path}", odd.display());
+        let env = [
+            ("PATH", first.as_str()),
+            ("FAKE_MARKS", marks.to_str().unwrap()),
+            ("FAKE_TAR_PASSES", "1"),
+        ];
+        let (code, stdout, stderr) = outcome(dist_with(
+            &["macos-install", good.to_str().unwrap()],
+            &env,
+            "",
+        ));
+        assert_eq!((code, stdout.as_str()), (Some(1), ""), "{stderr}");
+        let still = "/persia still carries com.apple.quarantine, and Gatekeeper refuses such a binary on a user's Mac\n";
+        assert!(
+            stderr == says || (stderr.starts_with(&says) && stderr.ends_with(still)),
+            "{stderr}"
+        );
+    }
+
+    let (code, stdout, stderr) = run(good.to_str().unwrap(), "arm64");
+    assert_eq!((code, stdout.as_str()), (Some(1), ""), "{stderr}");
+    assert_eq!(
+        stderr,
+        format!(
+            "dist: tar did not pass com.apple.quarantine from persia-v{version}-aarch64-apple-darwin.tar.gz on to \
+             persia: docs/releasing.md says it does\n"
+        )
+    );
+    // The copy was marked as Safari marks a download: flags, the time in hexadecimal, the browser, an identifier.
+    let mark = std::fs::read_to_string(&marks).unwrap();
+    let fields: Vec<&str> = mark.trim_end().split(';').collect();
+    assert_eq!(fields.len(), 4, "{mark}");
+    assert_eq!((fields[0], fields[2]), ("0083", "Safari"), "{mark}");
+    assert!(
+        u64::from_str_radix(fields[1], 16).is_ok_and(|seconds| seconds > 0x6000_0000),
+        "{mark}"
+    );
+    assert_eq!(fields[3], "01234567-89AB-CDEF-0123-456789ABCDEF");
+
+    // A Mac of the other architecture asks for the other archives, which this directory does not hold.
+    let (code, stdout, stderr) = run(good.to_str().unwrap(), "x86_64");
+    assert_eq!((code, stdout.as_str()), (Some(1), ""), "{stderr}");
+    assert!(
+        stderr.ends_with(&format!(
+            "dist: curl cannot download file://{}/persia-v{version}-x86_64-apple-darwin.tar.gz\n",
+            good.display()
+        )),
+        "{stderr}"
+    );
+    let (code, _, stderr) = run(good.to_str().unwrap(), "riscv64");
+    assert_eq!(
+        (code, stderr.as_str()),
+        (
+            Some(1),
+            "dist: no macOS archive is built for a riscv64 machine\n"
+        )
+    );
+    // A source that is neither a directory nor an https:// address, an http:// one included.
+    for source in [
+        "http://example.com/files",
+        good.join("none").to_str().unwrap(),
+    ] {
+        let (code, _, stderr) = run(source, "arm64");
+        assert_eq!(
+            (code, stderr.as_str()),
+            (
+                Some(1),
+                format!("dist: {source} is neither a directory nor an https:// address\n").as_str()
+            )
+        );
+    }
+    // A binary that prints another version stops the first path, before any mark is written.
+    let other = mac_archives("mac-other", "aarch64-apple-darwin", &|bin| {
+        format!("{bin} 9.9.9")
+    });
+    let (code, stdout, stderr) = run(other.to_str().unwrap(), "arm64");
+    assert_eq!((code, stdout.as_str()), (Some(1), ""), "{stderr}");
+    assert!(
+        stderr.starts_with("dist: curl and tar: ")
+            && stderr.ends_with(&format!(
+                "/persia --version printed 'persia 9.9.9', not 'persia {version}'\n"
+            )),
+        "{stderr}"
+    );
+    assert!(!marks.exists());
+    for dir in [bin, good, other] {
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+/// On a machine that is not a Mac, and without the stand-ins, `macos-install` stops at once.
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn macos_install_stops_on_a_machine_that_is_not_a_mac() {
+    let (code, stdout, stderr) = outcome(dist(&["macos-install"], None));
+    assert_eq!((code, stdout.as_str()), (Some(1), ""), "{stderr}");
+    assert!(
+        stderr.starts_with(
+            "dist: macos-install runs the install paths of docs/releasing.md for macOS: this is "
+        ),
+        "{stderr}"
+    );
+}
+
+/// The whole of `macos-install` where the tests run on a Mac (CI's macOS test job): the real `curl`, `xattr` and
+/// `tar` on stand-in archives of this machine's architecture. The release workflow's `macos-install` job runs it on
+/// the real ones.
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_install_runs_every_documented_path_on_a_mac() {
+    let version = workspace_version();
+    let target = if cfg!(target_arch = "aarch64") {
+        "aarch64-apple-darwin"
+    } else {
+        "x86_64-apple-darwin"
+    };
+    let good = mac_archives("mac-real", target, &|bin| format!("{bin} {version}"));
+    let (code, stdout, stderr) = outcome(dist(&["macos-install", good.to_str().unwrap()], None));
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    let said: Vec<&str> = stdout.lines().filter(|l| l.starts_with("dist: ")).collect();
+    assert_eq!(said.len(), BINS.len(), "{stdout}");
+    for (line, entry) in said.iter().zip(BINS) {
+        let bin = entry.split_once(':').unwrap().0;
+        assert!(
+            line.starts_with(&format!(
+                "dist: {bin}-v{version}-{target}.tar.gz from file://"
+            )) && line.ends_with("; tar passes the mark on"),
+            "{line}"
+        );
+    }
+    // The second binary prints another version: the first passes every path, and the run fails at the second.
+    let other = mac_archives("mac-real-other", target, &|bin| {
+        if bin == "persia" {
+            format!("{bin} {version}")
+        } else {
+            format!("{bin} 9.9.9")
+        }
+    });
+    let (code, stdout, stderr) = outcome(dist(&["macos-install", other.to_str().unwrap()], None));
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(
+        stdout.starts_with(&format!(
+            "dist: persia-v{version}-{target}.tar.gz from file://"
+        )),
+        "{stdout}"
+    );
+    assert!(
+        stderr.starts_with("dist: curl and tar: ")
+            && stderr.contains("printed 'persia-server 9.9.9'"),
+        "{stderr}"
+    );
+    for dir in [good, other] {
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
 /// `package` builds with the rustc flags the script sets: with one of cargo's variables for them in the environment
 /// it stops before it looks for a compiler.
 #[cfg(unix)]
@@ -1579,10 +1977,11 @@ fn only_the_sign_job_has_an_identity_and_only_the_release_job_on_a_tag_writes() 
         "{WORKFLOW}: `release`"
     );
     // Each job runs its commands of the script, and no other job signs or publishes.
-    let expected: [(&str, &[&str]); 5] = [
+    let expected: [(&str, &[&str]); 6] = [
         // `notes` in the first job: the notes a tag would publish are read by every run, before anything is built.
         ("version", &["version", "notes", "signing"]),
         ("build", &["package", "bare-windows"]),
+        ("macos-install", &["macos-install"]),
         ("archives", &["verify", "checksums", "verify-checksums"]),
         // `identity` for the run's summary; `publish` without a tag only prints what a tag would run.
         (
@@ -1618,7 +2017,7 @@ fn only_the_sign_job_has_an_identity_and_only_the_release_job_on_a_tag_writes() 
             "{WORKFLOW}: the script's commands in the job `{name}`"
         );
     }
-    let sign = &all[3].1;
+    let sign = &all.iter().find(|(name, _)| *name == "sign").unwrap().1;
     let plan = sign
         .iter()
         .position(|l| l.contains(&format!("bash {SCRIPT} publish")))

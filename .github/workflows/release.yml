@@ -12,7 +12,9 @@
 # The Linux targets are built in a container whose glibc is the floor the archives declare (ROADMAP 10.5.15), and the
 # Windows binaries link the C runtime statically and import only the DLLs the script lists (ROADMAP 10.5.16). The
 # Windows runner has the Visual C++ runtime, so the build job also starts both binaries, unpacked from their archives,
-# in a Windows container that has none (ROADMAP 10.5.22).
+# in a Windows container that has none (ROADMAP 10.5.22). The macOS binaries are not signed with a Developer ID and not
+# notarized: `macos-install` runs the install paths the page documents instead, on a Mac of each architecture
+# (ROADMAP 10.5.17).
 #
 # Who may do what. The token only reads (`contents: read`) in every job but two, and no secret is used:
 # - `sign` has `id-token: write`, the identity cosign signs with. It runs on a pushed tag, on a manual run on a branch
@@ -185,12 +187,41 @@ jobs:
           # The archives are compressed already.
           compression-level: 0
 
+  macos-install:
+    # The install paths docs/releasing.md gives for macOS (ROADMAP 10.5.17), run on a Mac of each architecture from
+    # the archives the build uploaded. The macOS binaries are not signed with a Developer ID and not notarized, so
+    # Gatekeeper refuses one that carries the quarantine mark of a browser's download. The script fetches each
+    # archive with curl and requires that the binary then carries no mark and prints its version; it marks a copy
+    # of the archive as a browser does, requires that tar passes the mark on to the binary (what the page warns
+    # of), and that each of the page's two `xattr` commands leaves a binary without the mark that prints its
+    # version. A hosted runner starts a marked binary, so no run here shows Gatekeeper's refusal: the mark is what
+    # is checked. No toolchain is installed: the job runs what a user's Mac has.
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-*-apple-darwin
+          path: target/dist
+          merge-multiple: true
+      - name: The documented install paths, from a download to `--version`
+        run: bash scripts/dist.sh macos-install target/dist
+
   archives:
     # The whole set: exactly the ten archives, each holding one directory with its target's binary, LICENSE and NOTICE.
     # Then the checksum file: SHA256SUMS is written, checked, and checked to fail for a copy of each archive with one
     # byte changed. Its runner is named by version too: the script reads the archives with this image's tar, unzip,
-    # file and objdump.
-    needs: build
+    # file and objdump. It waits for `macos-install` as well, so nothing is signed or published while a documented
+    # install path fails.
+    needs: [build, macos-install]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

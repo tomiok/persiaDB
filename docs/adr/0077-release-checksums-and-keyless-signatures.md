@@ -121,8 +121,9 @@ the first tag has run it.
   nothing of what GitHub answers.
 - For the leaves that follow: `cargo-binstall` (10.5.5) can name the `.sigstore.json` bundles and the identity;
   the Homebrew tap (10.5.6) and the install script (10.5.7) take their `sha256` from `SHA256SUMS`, and the script
-  can check a signature where cosign is present; macOS signing and notarization (10.5.17) are another signature,
-  inside the binary, and change the archives' bytes before these checksums are made. The container images of
+  can check a signature where cosign is present; macOS signing and notarization (10.5.25; 10.5.17 documented the
+  install paths without them) are another signature, inside the binary, and change the archives' bytes before these
+  checksums are made. The container images of
   11.5.3 can be signed by the same tool and identity, and an SBOM (15.4.2) is one more file in the list of item 1.
 - Not chosen: a project key (a key and a secret to create and keep, which this decision avoids); GitHub artifact
   attestations alone (not a signature of each file's bytes; they can be added beside the bundles later); Sigstore's

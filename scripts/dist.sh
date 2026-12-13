@@ -28,6 +28,11 @@
 #   scripts/dist.sh bare-report         read what that container printed on stdin, and fail unless it found no
 #                                       runtime DLL, each binary printed its version line, and the program that
 #                                       needs the runtime failed for a DLL that is not there
+#   scripts/dist.sh macos-install [<source>]
+#                                       on macOS: fetch this Mac's two archives with curl from <source> (a directory,
+#                                       the default target/dist, or the https:// address of a Release's files) and
+#                                       run the install paths of docs/releasing.md: curl and tar, and a download
+#                                       a browser marked, before and after the mark is taken off
 #   scripts/dist.sh checksums [<dir>]   write <dir>/SHA256SUMS for the ten archives <dir> holds
 #   scripts/dist.sh verify-checksums [<dir>]
 #                                       <dir> holds the archives and SHA256SUMS, they match, and a copy of each
@@ -58,10 +63,13 @@
 # binaries. `cargo test -p xtask` (xtask/src/repo_checks/dist.rs) holds TARGETS and BINS to the release workflow's
 # matrix and to the binaries the two crates build, and runs the commands that need no build, no signing tool and no
 # network: `version`, `names`, `assets`, `glibc`, `imports`, `bare-report`, `checksums`, `verify-checksums`, `signing`,
-# `notes`, the refusals of `package`, `verify`, `bare-windows`, `sign`, `verify-release` and `publish`, and those
-# three with stand-ins for cosign and gh. Written for bash 3.2 (macOS) and the tools every runner has: tar, and 7z and an objdump on Windows; `verify`
-# and the commands after it run on Linux (`checksums`, `verify-checksums` and `notes` on macOS too) and need unzip,
-# cmp, file, objdump and sha256sum or shasum; `sign` and `verify-release` need cosign, and `publish` gh.
+# `notes`, the refusals of `package`, `verify`, `bare-windows`, `macos-install`, `sign`, `verify-release` and
+# `publish`, the last three with stand-ins for cosign and gh, and `macos-install` itself where the tests run on a Mac.
+# Written for bash 3.2 (macOS) and the tools every runner has: tar, and 7z and an objdump on Windows. `bare-windows`
+# needs Docker and rustc on Windows, and `macos-install` curl, xattr and uuidgen, which macOS has. `verify`, the
+# checksum and signature commands and `publish` run on Linux (`checksums`, `verify-checksums` and `notes` on macOS
+# too) and need unzip, cmp, file, objdump and sha256sum or shasum; `sign` and `verify-release` need cosign, and
+# `publish` gh.
 set -euo pipefail
 
 # The targets a release is built for, each on a runner of that target (the build matrix of release.yml).
@@ -102,6 +110,10 @@ WINDOWS_BARE_IMAGE=mcr.microsoft.com/windows/nanoserver@sha256:f29bdbc2a50e7c954
 # What Windows answers for a program that needs a DLL it cannot find (STATUS_DLL_NOT_FOUND, 0xC0000135), as cmd's
 # `%ERRORLEVEL%` prints it. Git Bash would show 127 for it, as for any failure of that kind.
 DLL_NOT_FOUND=-1073741515
+# The mark macOS puts on a file a browser downloaded (ROADMAP 10.5.17): Gatekeeper refuses a binary that carries it
+# unless the binary is signed with a Developer ID and notarized, which a release's are not. docs/releasing.md names
+# the attribute in the commands that take it off.
+QUARANTINE=com.apple.quarantine
 # The checksum file of a release and the suffix of a signature (ROADMAP 10.5.4): SHA256SUMS lists the ten archives,
 # and it and each archive have a Sigstore bundle `<file>.sigstore.json` beside them, made by `cosign sign-blob` with
 # the identity GitHub gives the release workflow's run (keyless: there is no key, and no secret in the repository).
@@ -350,6 +362,99 @@ bare_windows() {
     printf '%s\n' "$report"
     printf '%s\n' "$report" | bare_report
     rm -rf "${work:?}" || echo "dist: could not remove $work" >&2
+}
+
+# Whether the file $1 carries the mark macOS puts on a download (QUARANTINE).
+quarantined() {
+    xattr -p "$QUARANTINE" "$1" > /dev/null 2>&1
+}
+
+# Runs the binary $2 of the unpacked archive in the directory $1, which must carry no quarantine mark, and requires
+# its `--version` line; $3 says which way of installing this is.
+installed() {
+    local binary="$1/$2" said
+    if quarantined "$binary"; then
+        die "$3: $binary still carries $QUARANTINE, and Gatekeeper refuses such a binary on a user's Mac"
+    fi
+    said="$("$binary" --version)" || die "$3: $binary --version failed"
+    [ "$said" = "$2 $(version)" ] || die "$3: $binary --version printed '$said', not '$2 $(version)'"
+}
+
+# Runs the install paths docs/releasing.md gives for macOS (ROADMAP 10.5.17), for this Mac's two archives. The
+# binaries are not signed with a Developer ID and not notarized, so Gatekeeper refuses one that carries the quarantine
+# mark of a download; what the page documents is how a binary ends up without the mark. <source> is a directory that
+# holds the archives, or the `https://` address they are published under (a Release's download address), and each
+# archive is fetched from it with curl, as the page says:
+# - curl leaves no mark, so neither has the binary `tar -xzf` unpacks: it runs.
+# - A browser marks the archive. A copy is marked as Safari does it, and `tar -xzf` must pass the mark on to the
+#   binary, which is the state the page warns of; if tar stops doing that, the page is wrong and this fails.
+# - Then the page's two remedies: `xattr -d` on the archive before it is unpacked, and `xattr -dr` on a directory
+#   that is unpacked already. After each the binary carries no mark and runs.
+# What this cannot show: Gatekeeper's refusal itself. GitHub's macOS runners start a marked binary (measured, with
+# `spctl --status` saying assessments are enabled), so the mark is checked, never the dialog.
+macos_install() {
+    local version source target entry bin stem archive address proto
+    version="$(version)"
+    source="${1:-${DIST_DIR:-target/dist}}"
+    [ "$(uname -s)" = Darwin ] \
+        || die "macos-install runs the install paths of docs/releasing.md for macOS: this is $(uname -s)"
+    case "$(uname -m)" in
+        arm64) target=aarch64-apple-darwin ;;
+        x86_64) target=x86_64-apple-darwin ;;
+        *) die "no macOS archive is built for a $(uname -m) machine" ;;
+    esac
+    case "$source" in
+        https://*)
+            address="${source%/}"
+            proto='=https'
+            ;;
+        *)
+            [ -d "$source" ] || die "$source is neither a directory nor an https:// address"
+            address="file://$(cd "$source" && pwd)"
+            proto='=file'
+            ;;
+    esac
+    # Not `local`: the EXIT trap reads it after this function has returned.
+    scratch="$(mktemp -d)"
+    trap 'rm -rf "$scratch"' EXIT
+    for entry in "${BINS[@]}"; do
+        bin="${entry%%:*}"
+        stem="$bin-v$version-$target"
+        archive="$stem.tar.gz"
+        mkdir -p "$scratch/$bin/curl" "$scratch/$bin/browser/as-it-is" "$scratch/$bin/browser/cleared"
+
+        # With curl, in a terminal: no mark on the archive, none on the binary.
+        (cd "$scratch/$bin/curl" && curl --proto "$proto" --tlsv1.2 -fsSLO "$address/$archive") \
+            || die "curl cannot download $address/$archive"
+        if quarantined "$scratch/$bin/curl/$archive"; then
+            die "$archive, downloaded with curl, carries $QUARANTINE: docs/releasing.md says curl leaves none"
+        fi
+        (cd "$scratch/$bin/curl" && tar -xzf "$archive") || die "tar cannot unpack $archive"
+        installed "$scratch/$bin/curl/$stem" "$bin" "curl and tar"
+
+        # With a browser: the archive is marked, and tar passes the mark on.
+        cp "$scratch/$bin/curl/$archive" "$scratch/$bin/browser/$archive"
+        xattr -w "$QUARANTINE" "0083;$(printf '%x' "$(date +%s)");Safari;$(uuidgen)" "$scratch/$bin/browser/$archive" \
+            || die "xattr cannot mark $archive as a browser does"
+        tar -xzf "$scratch/$bin/browser/$archive" -C "$scratch/$bin/browser/as-it-is"
+        quarantined "$scratch/$bin/browser/as-it-is/$stem/$bin" \
+            || die "tar did not pass $QUARANTINE from $archive on to $bin: docs/releasing.md says it does"
+
+        # The first remedy: the mark is taken off the archive, which is then unpacked.
+        xattr -d "$QUARANTINE" "$scratch/$bin/browser/$archive" \
+            || die "xattr -d cannot take $QUARANTINE off $archive"
+        tar -xzf "$scratch/$bin/browser/$archive" -C "$scratch/$bin/browser/cleared"
+        installed "$scratch/$bin/browser/cleared/$stem" "$bin" "xattr -d on the archive, then tar"
+
+        # The second: it is taken off a directory that was unpacked with it.
+        xattr -dr "$QUARANTINE" "$scratch/$bin/browser/as-it-is/$stem" \
+            || die "xattr -dr cannot take $QUARANTINE off the unpacked $stem"
+        installed "$scratch/$bin/browser/as-it-is/$stem" "$bin" "tar, then xattr -dr on the directory"
+
+        echo "dist: $archive from $address: '$bin $version' after curl and tar, after xattr -d on a marked archive, and after xattr -dr on its unpacked directory; tar passes the mark on"
+        # For the log: how the binary is signed (ad hoc by the linker on Apple silicon, not at all on Intel).
+        codesign -dv "$scratch/$bin/curl/$stem/$bin" 2>&1 | grep -E '^Signature=|not signed' || true
+    done
 }
 
 package() {
@@ -875,6 +980,7 @@ case "${1:-}" in
     imports) imports ;;
     bare-windows) bare_windows "${2:-}" ;;
     bare-report) bare_report ;;
+    macos-install) macos_install "${2:-}" ;;
     assets) assets ;;
     checksums) checksums "${2:-}" ;;
     verify-checksums) verify_checksums "${2:-}" ;;
@@ -885,5 +991,5 @@ case "${1:-}" in
     verify-release) verify_release "${2:-}" ;;
     notes) notes "${2:-}" ;;
     publish) publish "${2:-}" "${3:-}" ;;
-    *) die "usage: scripts/dist.sh version | names | assets | package [<target>] | verify [<dir>] | glibc | imports | bare-windows [<dir>] | bare-report | checksums [<dir>] | verify-checksums [<dir>] | signing | identity | cosign-install <dir> | sign [<dir>] | verify-release [<dir>] | notes [<changelog>] | publish [<dir>] [<changelog>]" ;;
+    *) die "usage: scripts/dist.sh version | names | assets | package [<target>] | verify [<dir>] | glibc | imports | bare-windows [<dir>] | bare-report | macos-install [<source>] | checksums [<dir>] | verify-checksums [<dir>] | signing | identity | cosign-install <dir> | sign [<dir>] | verify-release [<dir>] | notes [<changelog>] | publish [<dir>] [<changelog>]" ;;
 esac

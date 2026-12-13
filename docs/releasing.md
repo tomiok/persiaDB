@@ -63,7 +63,9 @@ No crates.io token lives in the repository or in CI: the maintainer publishes, i
    The job stops when a Release or a draft of the tag exists, or when it cannot ask. If a run failed after it
    made the draft, delete the draft (`gh release delete vX.Y.Z`, which leaves the tag) before running the job
    again. Do not start the workflow by hand on a tag: it refuses, since that run would sign other archives as the
-   release. Then check a download yourself ([Verifying a download](#verifying-a-download)).
+   release. Then check a download yourself ([Verifying a download](#verifying-a-download)), and on a Mac run
+   `bash scripts/dist.sh macos-install https://github.com/tomiok/persiaDB/releases/download/vX.Y.Z`
+   ([macOS](#macos-gatekeeper-and-the-quarantine-mark)).
    The `release` job has not run yet: see [What no dry run shows](#what-no-dry-run-shows) before the first tag.
 8. **Publish.** From a clean checkout of the tag, with the maintainer's crates.io token:
    `cargo publish --workspace --locked --exclude persia-server --exclude persia-proto`. The server and its protocol
@@ -159,6 +161,58 @@ Windows Server 2016, and later): `kernel32.dll`, `ntdll.dll`, `bcryptprimitives.
   A newer image of the same Windows is a new digest and its tag in the comment beside it; Docker pulls it on every
   run (about half a minute), since the runner keeps no Windows image.
 
+### macOS: Gatekeeper and the quarantine mark
+
+The macOS binaries are **not signed with a Developer ID and not notarized** (ROADMAP 10.5.17 decided to document the
+install paths instead; signing needs an Apple Developer Program membership, a certificate and secrets in the
+repository, and is ROADMAP 10.5.25). The `aarch64` binary carries the ad hoc signature the linker gives every Apple
+silicon binary, without which that architecture runs nothing; the `x86_64` one carries none. Gatekeeper's assessment
+rejects both (`spctl --assess --type execute`). What decides whether a binary starts is whether Gatekeeper looks at
+it: it looks at a file that carries the quarantine mark, the extended attribute `com.apple.quarantine`, which a
+browser puts on what it downloads and `curl` does not.
+
+- **With `curl`, in a terminal.** No mark, and nothing to take off. This is also what an install script does
+  (ROADMAP 10.5.7). Check the download before you run it ([Verifying a download](#verifying-a-download)).
+
+  ```sh
+  curl --proto '=https' --tlsv1.2 -fLO https://github.com/tomiok/persiaDB/releases/download/vX.Y.Z/persia-vX.Y.Z-aarch64-apple-darwin.tar.gz
+  tar -xzf persia-vX.Y.Z-aarch64-apple-darwin.tar.gz
+  ./persia-vX.Y.Z-aarch64-apple-darwin/persia --version
+  ```
+
+  On an Intel Mac the archive is `persia-vX.Y.Z-x86_64-apple-darwin.tar.gz`.
+- **With a browser.** The browser marks the archive, and both `tar` and the Finder (Archive Utility) pass the mark on
+  to every file they unpack (measured on macOS 26.7.3; a note of Apple's developer support says `tar` does not). Take
+  the mark off the archive before you unpack it:
+
+  ```sh
+  xattr -d com.apple.quarantine persia-vX.Y.Z-aarch64-apple-darwin.tar.gz
+  tar -xzf persia-vX.Y.Z-aarch64-apple-darwin.tar.gz
+  ```
+
+  or off a directory that is unpacked already:
+
+  ```sh
+  xattr -dr com.apple.quarantine persia-vX.Y.Z-aarch64-apple-darwin
+  ```
+
+  Apple documents that macOS refuses to open software with the mark that is not notarized, and that System Settings
+  (Privacy & Security, "Open Anyway") can allow it afterwards. Neither was tried here: see the last point.
+- **What every run of the workflow checks.** The job `macos-install` runs `scripts/dist.sh macos-install` on a Mac of
+  each architecture (`macos-26` and `macos-26-intel`), with nothing installed, on the archives the build jobs
+  uploaded. For each binary it fetches the archive with `curl`, requires that neither the archive nor the unpacked
+  binary carries the mark, and that `--version` prints the version. It then marks a copy of the archive as Safari
+  marks a download and requires that `tar` passes the mark on to the binary; if a later macOS stops doing that, the
+  job fails and this section is wrong. Last, each of the two `xattr` commands above must leave a binary without the
+  mark that prints its version. `archives`, and so `sign` and `release`, wait for the job.
+- **What no run shows.** Gatekeeper's refusal, and so that these commands lift one: GitHub's macOS runners start a
+  binary that carries the mark (measured on both, with `spctl --status` reporting assessments enabled), so the job
+  checks the mark, never the dialog. A Mac with a screen was not used. And a download from a published Release:
+  until the first tag the archives are the run's own, fetched from a directory.
+  `bash scripts/dist.sh macos-install https://github.com/tomiok/persiaDB/releases/download/vX.Y.Z` runs the same
+  paths on a Mac against a Release's files; ROADMAP 10.5.17 stays open until that has run for the first tag
+  (ROADMAP 10.5.2).
+
 The workflow runs on a version tag (step 7), and as a **dry run** of the workspace's version, with no tag: on a pull
 request that changes the workflow, `scripts/dist.sh`, `Cargo.toml`, `Cargo.lock` or `rust-toolchain.toml` (so on every
 release PR, step 6), and by hand on any branch (Actions, `release`, "Run workflow"). A dry run publishes nothing: the
@@ -251,7 +305,9 @@ written and never run:
 - release notes from a version's own section of `CHANGELOG.md` as GitHub shows them, cut or not, and the
   pre-release mark of a `-alpha` version (the dry run prints the command and reads `[Unreleased]`; a release PR's
   dry run reads the version's section in its first job);
-- a download from the published Release verifying on a user's machine.
+- a download from the published Release verifying on a user's machine;
+- the macOS install paths on a Release's own files: a dry run fetches the run's archives from a directory
+  ([macOS](#macos-gatekeeper-and-the-quarantine-mark)).
 
 `cargo test -p xtask` runs `sign`, `verify-release` and `publish` on a tag with stand-ins for `cosign` and `gh`. That
 shows what the script does with their answers: the order of the four `gh` calls and their arguments (for the
@@ -259,7 +315,9 @@ workspace's version and, on a copy of the script, for `0.1.0-alpha` with its `--
 draft, a signature that does not verify, a changed file that does, and a draft that differs from the upload each stop
 it before anything is published. It shows nothing of what the real `gh` and GitHub do.
 
-ROADMAP 10.5.4 stays open until the first tag's run has shown them.
+ROADMAP 10.5.4 stays open until the first tag's run has shown them. ROADMAP 10.5.17 stays open until
+`scripts/dist.sh macos-install` has run on a Mac against that Release's download address.
 
 Known limits of these archives, each a ROADMAP leaf: there is no static musl archive for Linux (10.5.21); the macOS
-binaries are not signed or notarized (10.5.17); and two runs do not produce the same bytes (10.5.18).
+binaries are not signed with a Developer ID or notarized (10.5.25); and two runs do not produce the same bytes
+(10.5.18).

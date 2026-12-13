@@ -3,7 +3,7 @@
 - Status: proposed
 - Date: 2026-12-12
 - Related: SPEC §15; ROADMAP 10.1.42, 10.1.53, 10.1.55, 10.5.1, 10.5.2, 10.5.3, 10.5.8, 10.5.10, 10.5.12, 10.5.14,
-  10.5.15, 10.5.16, 10.5.22; ADR-0003, ADR-0018, ADR-0063, ADR-0075, ADR-0077
+  10.5.15, 10.5.16, 10.5.17, 10.5.22, 10.5.25; ADR-0003, ADR-0018, ADR-0063, ADR-0075, ADR-0077
 
 ## Context
 
@@ -108,7 +108,7 @@ The release also builds archives of the two binaries, `persia` (the `persia-cli`
    two binaries, and xtask is not built on Windows in CI. `cargo test -p xtask` runs the script's pure commands and
    its refusals, and holds its targets and binaries to the workflow's matrix and to the two crates.
 9. **What the archives do not promise yet**, each a ROADMAP leaf: a declared glibc floor or musl archives (10.5.15, see the amendment below; musl is 10.5.21),
-   the Windows C runtime (10.5.16, see the amendment below), macOS signing and notarization (10.5.17), reproducible bytes (10.5.18).
+   the Windows C runtime (10.5.16, see the amendment below), macOS signing and notarization (10.5.17, see the amendment below; signing itself is now 10.5.25), reproducible bytes (10.5.18).
 
 ## Amendment (2026-12-12, ROADMAP 10.5.14): `persia`'s tests build and pass from its package
 
@@ -285,3 +285,45 @@ the DLLs away on the runner (it changes System32, three files cannot be moved, a
 down as well); a check that `vcruntime140.dll` is absent, alone (on the runner it is present, and in a container
 it shows nothing without a program that needs it); the job's `container:` key (Linux only); a control taken from
 an older run's artifacts (they expire; rustc builds one in a second).
+
+## Amendment (2026-12-13, ROADMAP 10.5.17): the macOS archives without a Developer ID
+
+The macOS binaries are not signed with a Developer ID and not notarized. Measured on `macos-26` (arm64) and
+`macos-26-intel`, both macOS 26.7.3 with `spctl --status` reporting assessments enabled, on the archives of a dry
+run (2026-12-13):
+
+- The `aarch64` binary is signed ad hoc by the linker (`flags=0x20002(adhoc,linker-signed)`); the `x86_64` one is
+  not signed at all. `spctl --assess --type execute` rejects both.
+- A file fetched with `curl` carries no `com.apple.quarantine` attribute, and neither does what `tar` unpacks from it.
+- From an archive that carries the attribute, as a browser's download does (`0083;<time>;Safari;<id>`, and `0081`),
+  both `tar -xzf` and the Finder's Archive Utility pass it on to the unpacked binary. A note of Apple's developer
+  support says `tar` does not; Apple's published source of `tar` does, and the runs agree with the source.
+- The runners **started the binary with the attribute** (exit 0, both values, directly and through zsh). So no run
+  on a hosted runner can show Gatekeeper's refusal, or that a signature or a command lifts it.
+
+1. **A documented workaround, not a signature** (maintainer's decision, 2026-12-13). `docs/releasing.md` ("macOS:
+   Gatekeeper and the quarantine mark") gives the paths: `curl` and `tar`, which leave no mark; and for a browser's
+   download, `xattr -d com.apple.quarantine` on the archive before it is unpacked, or `xattr -dr` on the unpacked
+   directory.
+2. **Every run of the workflow runs those paths**: the job `macos-install`, on a Mac of each architecture, with no
+   toolchain, from the archives the build uploaded (`scripts/dist.sh macos-install`). It checks the mark, since it
+   cannot see the dialog: no mark after `curl` and `tar`; the mark on the binary when a marked archive is unpacked,
+   which is what the page warns of, so a macOS whose `tar` stops passing it on fails the job; no mark after each
+   `xattr` command; and the `--version` line each time. `archives` waits for it, so nothing is signed or published
+   while a documented path fails.
+3. **The leaf stays open until the first tag** (maintainer's decision, 2026-12-13): a dry run has no Release to
+   download from, so its archives come from a directory (`file://`). `scripts/dist.sh macos-install` also takes the
+   `https://` address of a Release's files, and the leaf is ticked when that has run on a Mac for the first tag
+   (ROADMAP 10.5.2).
+4. **Signing is its own leaf** (ROADMAP 10.5.25). A Developer ID needs an Apple Developer Program membership, a
+   certificate that only the account holder can create, and three to five secrets in the repository, where the
+   release's own signatures were decided to need none (ADR-0077). A notarization ticket cannot be stapled to a bare
+   binary or to a `.tar.gz`, so Gatekeeper would still ask Apple at the first start.
+
+What it does not show: Gatekeeper refusing a marked binary and the same binary starting after the command, on a Mac
+with a screen; the "Open Anyway" button of System Settings for a command-line binary; macOS 15 or older.
+
+Rejected: signing the `x86_64` binary ad hoc so that both carry a signature (it changes nothing Gatekeeper decides,
+and Intel Macs run unsigned code); a check of `spctl --assess` in the job (it rejects every binary without a
+Developer ID, so it would only ever fail); taking the leaf as done on the dry run's archives (the download step of
+the documented path cannot run before a Release exists).
