@@ -754,7 +754,7 @@ have started is **ready** when its dependencies are done and **blocked** while o
 | **M7** Query | Parser, BM25F, top-k, facets | M5 (M6 for end-to-end) | Done, 51/51 |
 | **M8** Relaxation | The zero-results cascade | M7 | In progress, 56/60 |
 | **M9** Blobs | Pack file, remote blobs, GC | M1, M2 | Done, 44/44 |
-| **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1` | M6, M7, M8, M9 | In progress, 81/92 |
+| **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1` | M6, M7, M8, M9 | In progress, 83/95 |
 | **M11** Server | gRPC, HTTP, image | M10 | Blocked, 0/25 |
 | **M12** Cloud | S3, GCS, Azure, cache, replicate | M2, M6, M9, M11 | Blocked, 0/29 |
 | **M13** Kubernetes | Lease, shards, router, Helm | M11, M12 | Blocked, 0/34 |
@@ -862,15 +862,17 @@ handle holds a reader lease (13.7.7).
 
 ### M10 — Embedded API
 
-In progress (81 of 92). Depends on M6, M7, M8, and M9. The first user-facing release. Done: public `Db`,
+In progress (83 of 95). Depends on M6, M7, M8, and M9. The first user-facing release. Done: public `Db`,
 `OpenOptions` and `Collection` (with documents, search, blobs, `Db::backup`, and the `async` feature's `AsyncDb` and
 `AsyncCollection`), concurrency and shutdown semantics, rustdoc and examples, a README quickstart that CI actually
 runs, the `persia` CLI, and the release policy: versioning, a `cargo publish --dry-run` job, `docs/stability.md`
 (deprecation, MSRV, supported versions), `docs/releasing.md`, and a release workflow that builds the prebuilt
-binaries of `persia` and `persia-server` and has a dry run. Left for v1.0: the rest of release engineering (10.5:
-the `v0.1.0-alpha` tag that states the format is unstable, signed GitHub Releases and the install paths for the
-prebuilt binaries, their glibc floor, Windows C runtime and macOS signing, `cargo-semver-checks`, and the move of the
-analyzers to Unicode 18.0.0) and 10.1.70, in progress.
+binaries of `persia` and `persia-server` (Linux with a glibc floor of 2.28, Windows with a static C runtime) and has
+a dry run. In progress: signed GitHub Releases with checksums (10.5.4: the workflow writes the checksum file, signs
+and checks in its dry run; the job that publishes first runs on the first tag) and 10.1.70. Left for v1.0: the rest
+of release engineering (10.5: the `v0.1.0-alpha` tag that states the format is unstable, the install paths for the
+prebuilt binaries, static musl archives, a start on a Windows without the Visual C++ runtime, macOS signing, who may
+push a release tag, `cargo-semver-checks`, and the move of the analyzers to Unicode 18.0.0).
 See [Embedded API](#embedded-api).
 
 ### M11 — Server

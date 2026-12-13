@@ -25,9 +25,10 @@
 #   scripts/dist.sh verify-checksums [<dir>]
 #                                       <dir> holds the archives and SHA256SUMS, they match, and a copy of each
 #                                       archive with one byte changed does not
-#   scripts/dist.sh signing             print `true` or `false`: whether this run of the workflow signs (a tag, a
-#                                       manual run, or a pull request of this repository that changes the workflow or
-#                                       this file, read as a list of changed files on stdin)
+#   scripts/dist.sh signing             print `true` or `false`: whether this run of the workflow signs (a pushed tag,
+#                                       a manual run on a branch, or a pull request of this repository that changes
+#                                       the workflow or this file, read as a list of changed files on stdin); a
+#                                       manual run on a tag fails
 #   scripts/dist.sh identity            print the identity a signature of this run carries: the release workflow of the
 #                                       repository at `refs/tags/v<version>` on a tag, at the run's ref in a dry run
 #   scripts/dist.sh cosign-install <dir>
@@ -40,9 +41,10 @@
 #                                       with one byte changed fails both
 #   scripts/dist.sh notes [<changelog>] print the release notes: the version's section of CHANGELOG.md
 #   scripts/dist.sh publish [<dir>] [<changelog>]
-#                                       on the version's tag: create a draft GitHub Release with the files of <dir>
-#                                       and the notes of <changelog>, download the files again, check them as
-#                                       `verify-release` does, and publish it. Without a tag: print what it would run
+#                                       on the version's tag, unless it has a Release or a draft already: create a
+#                                       draft GitHub Release with the files of <dir> and the notes of <changelog>,
+#                                       download the files again, check them as `verify-release` does, and publish
+#                                       it. Without a tag: print what it would run
 #
 # A script, not a `cargo xtask` command (ADR-0003 keeps repo tooling in xtask; ADR-0076's amendment records this
 # exception): the archives are written by tar and 7z either way, and a release runner then builds nothing but the two
@@ -95,8 +97,11 @@ BUNDLE=.sigstore.json
 ISSUER=https://token.actions.githubusercontent.com
 COSIGN_VERSION=3.1.6
 COSIGN_SHA256=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
-# The most bytes of release notes `notes` prints: under the 125 000 characters GitHub takes.
+# Where `notes` cuts release notes, in bytes: before the first entry or heading that starts past NOTES_LIMIT, and
+# in any case before the line that would pass NOTES_MAX, so that what it prints, with its last line, stays under the
+# 125 000 characters GitHub takes.
 NOTES_LIMIT=100000
+NOTES_MAX=120000
 
 cd "$(dirname "$0")/.."
 
@@ -230,9 +235,10 @@ headers() {
 package() {
     local version pin rustc_vv host target out dir suffix entry bin package exe printed stem archive glibc flags dlls
     version="$(version)"
-    # A release is built with the rustc flags this script sets and no others. Cargo takes them from the first of
-    # these variables that is set, before any configuration file, so one from the caller would replace the flags
-    # below, or change a build that sets none, without a word.
+    # A release is built with the rustc flags this script sets and none from the caller's environment. Cargo takes
+    # them from the first of these variables that is set, before any configuration file, so one from the caller
+    # would replace the flags below, or change a build that sets none, without a word. (A configuration file of the
+    # machine, a rustc wrapper or a profile variable is not looked for: the release runners have none.)
     flags="$(env | { grep -E -o '^(CARGO_ENCODED_RUSTFLAGS|RUSTFLAGS|CARGO_BUILD_RUSTFLAGS|CARGO_TARGET_[A-Za-z0-9_]+_RUSTFLAGS)=' || true; })"
     if [ -n "$flags" ]; then
         die "$(printf '%s' "$flags" | tr '\n' ' ' | tr -d '=') is set: a release is built with the rustc flags of scripts/dist.sh alone"
@@ -434,13 +440,19 @@ checksums() {
     dir="${1:-${DIST_DIR:-target/dist}}"
     holds "$dir" "the archives" "$(names)"
     sorted="$(names | LC_ALL=C sort)"
-    # Hashed from inside the directory, so a line names a file and not a path; written once every archive is hashed.
+    # Hashed from inside the directory, so a line names a file and not a path; written beside the directory (its
+    # path without a last `/`) and moved in once every archive is hashed, so a run that fails leaves no file. A
+    # file that cannot be written there is a failure too (`||` sees the redirection's, `if !` would not).
+    dir="${dir%/}"
     (
         cd "$dir"
         for name in $sorted; do
-            sha256 "$name"
+            sha256 "$name" || exit 1
         done
-    ) > "$dir.$SUMS"
+    ) > "$dir.$SUMS" || {
+        rm -f "$dir.$SUMS" 2> /dev/null || true
+        die "could not hash the archives of $dir into $dir.$SUMS"
+    }
     mv "$dir.$SUMS" "$dir/$SUMS"
     echo "dist: $dir/$SUMS lists $(wc -l < "$dir/$SUMS" | tr -d ' ') archives"
 }
@@ -489,15 +501,16 @@ repository() {
 # docs/releasing.md gives a user. A dry run signs as the ref it runs on (`refs/pull/<n>/merge`, a branch), which no
 # release has: its signatures verify here and not with the documented command.
 identity() {
-    local version ref
+    local version ref repository
     version="$(version)"
+    repository="$(repository)"
     if [ "${GITHUB_REF_TYPE:-}" = tag ]; then
         ref="refs/tags/v$version"
     else
         ref="${GITHUB_REF:-}"
         [ -n "$ref" ] || die "no GITHUB_REF: a signature is checked against the ref of the release workflow's run"
     fi
-    printf '%s\n' "$(repository)/.github/workflows/release.yml@$ref"
+    printf '%s\n' "$repository/.github/workflows/release.yml@$ref"
 }
 
 # The command docs/releasing.md gives a user, for the file $1 and its bundle $2 (identity $3).
@@ -603,8 +616,10 @@ verify_release() {
 
 # The release notes: the section of the version in the changelog $1 (default CHANGELOG.md), without its heading. A
 # tag needs that section (docs/releasing.md, step 5). A dry run of a version without one prints `[Unreleased]`, so
-# the same lines are read. GitHub refuses release notes over 125 000 characters: a longer section is cut at the line
-# that passes NOTES_LIMIT bytes, with a last line that says where the rest is.
+# the same lines are read. GitHub refuses release notes over 125 000 characters: a section is cut before the first
+# entry (`- `) or heading (`#`) that starts past NOTES_LIMIT bytes, so that no entry is cut in two, or else before
+# the line that would pass NOTES_MAX (an entry of tens of thousands of bytes), with a last line that says where the
+# rest is. What a release must say first belongs at the top of its section.
 notes() {
     local file="${1:-CHANGELOG.md}" version heading text rest
     version="$(version)"
@@ -617,10 +632,13 @@ notes() {
             on { print }
         ' "$file")"
         if [ -n "$(printf '%s' "$text" | tr -d '[:space:]')" ]; then
-            printf '%s\n' "$text" | LC_ALL=C awk -v limit="$NOTES_LIMIT" -v rest="$rest" '
-                { size += length($0) + 1 }
-                size > limit { print ""; print rest; exit }
-                { print }
+            # awk reads the text to its end after the cut: a reader that left would break the pipe, and the
+            # writer's failure is this command's (pipefail; seen in the workflow's first signing run).
+            printf '%s\n' "$text" | LC_ALL=C awk -v limit="$NOTES_LIMIT" -v max="$NOTES_MAX" -v rest="$rest" '
+                cut { next }
+                (size > limit && /^(- |#)/) ||
+                size + length($0) + 1 > max { print ""; print rest; cut = 1; next }
+                { size += length($0) + 1; print }
             '
             return
         fi
@@ -636,7 +654,7 @@ notes() {
 # A failure before that leaves a draft (delete it before the job is run again). Without a tag this prints what it
 # would run and calls nothing. The notes are read from the changelog $2 (default CHANGELOG.md).
 publish() {
-    local version dir tag text name
+    local version dir tag text name found
     version="$(version)"
     dir="${1:-${DIST_DIR:-target/dist}}"
     holds "$dir" "the assets" "$(assets)"
@@ -650,6 +668,7 @@ publish() {
     esac
     if [ "${GITHUB_REF_TYPE:-}" != tag ]; then
         echo "dist: a dry run publishes nothing. On the tag $tag it would run:"
+        echo "  gh release view $tag, and stop if it finds a Release or a draft"
         echo "  gh $* <the $(assets | wc -l | tr -d ' ') assets>"
         echo "  gh release download $tag, the checks of verify-release on the download, gh release edit $tag --draft=false"
         echo "dist: with these release notes ($(wc -l < "$scratch/notes.md" | tr -d ' ') lines):"
@@ -657,6 +676,16 @@ publish() {
         return
     fi
     command -v gh > /dev/null || die "gh is not installed"
+    # `gh release create --draft` does not refuse a tag that has a Release or a draft already: a second draft
+    # would be made, and the download and the publication below name the tag, not one of the two. Only gh's own
+    # `release not found` says there is none: any other failure of the question stops here too.
+    if found="$(gh release view "$tag" 2>&1)"; then
+        die "a Release or a draft of $tag exists: delete it first, \`gh release delete $tag\` (docs/releasing.md)"
+    fi
+    case "$found" in
+        *"release not found"*) ;;
+        *) die "could not ask whether $tag has a Release or a draft: $found" ;;
+    esac
     for name in $(assets); do
         set -- "$@" "$dir/$name"
     done
@@ -673,19 +702,30 @@ publish() {
 }
 
 # Whether this run of the release workflow signs, `true` or `false`, from GitHub's variables and, for a pull
-# request, the files it changes (one per line on stdin) and the repository of its branch (PR_HEAD_REPOSITORY). A tag
-# and a manual run sign. A pull request signs when it changes the workflow or this script and comes from this
-# repository: every signature is a permanent public log entry, so a dependency bump or a release PR leaves none, and
-# a fork's pull request gets no identity token.
+# request, the files it changes (one per line on stdin) and the repository of its branch (PR_HEAD_REPOSITORY). A
+# pushed tag and a manual run on a branch sign; a manual run on a tag fails. A pull request signs when it changes the
+# workflow or this script and comes from this repository: every signature is a permanent public log entry, so a
+# dependency bump or a release PR leaves none, and a fork's pull request gets no identity token.
 signing() {
+    local ours
     case "${GITHUB_EVENT_NAME:-}" in
         push)
             if [ "${GITHUB_REF_TYPE:-}" = tag ]; then echo true; else echo false; fi
             ;;
-        workflow_dispatch) echo true ;;
+        workflow_dispatch)
+            # GitHub would give a manual run on a tag that tag's identity: its signatures, of archives that are not
+            # the release's, would verify with the documented command.
+            if [ "${GITHUB_REF_TYPE:-}" = tag ]; then
+                die "a manual run on the tag ${GITHUB_REF_NAME:-} would sign as that release: a release is the run its tag's push started (docs/releasing.md)"
+            fi
+            echo true
+            ;;
         pull_request)
+            # The list is read to its end (no `grep -q`): a reader that left at the first match would break the
+            # pipe of whoever writes a long one.
+            ours="$(grep -c -x -F -e .github/workflows/release.yml -e scripts/dist.sh || true)"
             if [ -n "${GITHUB_REPOSITORY:-}" ] && [ "${PR_HEAD_REPOSITORY:-}" = "$GITHUB_REPOSITORY" ] \
-                && grep -q -x -F -e .github/workflows/release.yml -e scripts/dist.sh; then
+                && [ "${ours:-0}" != 0 ]; then
                 echo true
             else
                 echo false

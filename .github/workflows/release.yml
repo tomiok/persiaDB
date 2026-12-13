@@ -13,7 +13,8 @@
 # Windows binaries link the C runtime statically and import only the DLLs the script lists (ROADMAP 10.5.16).
 #
 # Who may do what. The token only reads (`contents: read`) in every job but two, and no secret is used:
-# - `sign` has `id-token: write`, the identity cosign signs with. It runs on a tag, on a manual run, and on a pull
+# - `sign` has `id-token: write`, the identity cosign signs with. It runs on a pushed tag, on a manual run on a branch
+#   (a manual run on a tag fails in `version`: it would sign other archives as that tag's release), and on a pull
 #   request of this repository that changes this file or the script (`scripts/dist.sh signing`): every signature is a
 #   public, permanent entry in Sigstore's transparency log that names the repository, the ref and the commit, so a
 #   dependency bump or a release pull request signs nothing and only checks the checksums. A fork's pull request gets
@@ -58,9 +59,9 @@ env:
 
 jobs:
   version:
-    # On a tag, fails before anything is built unless the tag is `v` + the workspace's version. Every later job checks
-    # it again from its own checkout (scripts/dist.sh reads GITHUB_REF_TYPE and GITHUB_REF_NAME). Also decides whether
-    # this run signs.
+    # On a tag, fails before anything is built unless the tag is `v` + the workspace's version and CHANGELOG.md has
+    # that version's section, the release notes. Every later job checks the tag again from its own checkout
+    # (scripts/dist.sh reads GITHUB_REF_TYPE and GITHUB_REF_NAME). Also decides whether this run signs.
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -80,6 +81,12 @@ jobs:
           else
             echo "Dry run of version $version on $GITHUB_REF_NAME. Nothing is published." >> "$GITHUB_STEP_SUMMARY"
           fi
+      - name: The release notes
+        # Read here, by every run and before anything is built or signed: the `release` job publishes them, and no
+        # dry run reaches it. Without a tag they are `[Unreleased]` when the version has no section yet.
+        run: |
+          bash scripts/dist.sh notes > "$RUNNER_TEMP/notes.md"
+          echo "Release notes: $(wc -c < "$RUNNER_TEMP/notes.md") bytes, $(wc -l < "$RUNNER_TEMP/notes.md") lines of CHANGELOG.md." >> "$GITHUB_STEP_SUMMARY"
       - name: Whether this run signs
         id: signing
         env:

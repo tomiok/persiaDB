@@ -43,17 +43,27 @@ No crates.io token lives in the repository or in CI: the maintainer publishes, i
    crates unpublished (`website/src/status.mjs`), so check its build too.
    The PR changes `Cargo.toml` and `Cargo.lock`, so the `release` workflow runs on it as a dry run
    ([Prebuilt binaries](#prebuilt-binaries)): the ten archives of the new version build, each binary runs on a
-   runner of its target, and `SHA256SUMS` is written and checked. A release PR signs nothing
+   runner of its target, `SHA256SUMS` is written and checked, and the release notes are read from the new section
+   of `CHANGELOG.md` (the first job's summary gives their size). A release PR signs nothing
    ([Checksums and signatures](#checksums-and-signatures)).
 7. **Tag.** Tag the merge commit `vX.Y.Z` (annotated) and push the tag. The tag runs the `release` workflow
    ([`.github/workflows/release.yml`](../.github/workflows/release.yml); see
    [Prebuilt binaries](#prebuilt-binaries)), which fails before it builds anything unless the tag is `v` + the
-   workspace's version. It builds the ten archives, writes `SHA256SUMS`, signs it and each archive, and publishes
-   them as the GitHub Release of the tag ([Checksums and signatures](#checksums-and-signatures)): a draft first,
-   whose files are downloaded again and checked, then the Release. Its notes are the version's section of
-   `CHANGELOG.md` (step 5), and a version with a pre-release suffix (`-alpha`) is marked as a pre-release.
-   If the run fails after the draft exists, delete the draft (`gh release delete vX.Y.Z`, which leaves the tag)
-   before running the job again. Then check a download yourself ([Verifying a download](#verifying-a-download)).
+   workspace's version and `CHANGELOG.md` has that version's section. It builds the ten archives, writes
+   `SHA256SUMS`, signs it and each archive, and publishes them as the GitHub Release of the tag
+   ([Checksums and signatures](#checksums-and-signatures)): a draft first, whose files are downloaded again and
+   checked, then the Release. A version with a pre-release suffix (`-alpha`) is marked as a pre-release.
+   Its notes are the version's section of `CHANGELOG.md` (step 5). GitHub takes 125 000 characters of notes: a
+   section is cut before the first entry or heading that starts past 100 000 bytes (and in any case before
+   120 000), and ends with a link to the changelog at the tag. The section of everything unreleased today is
+   about twice that, so the first release's notes will be cut: today the cut falls inside the first
+   `### Changed`, and what follows it (`### Format` included) is in the changelog only. What a release must say
+   first belongs at the top of its section; where the format notice of `v0.1.0-alpha` goes is ROADMAP 10.5.2's to
+   decide.
+   The job stops when a Release or a draft of the tag exists, or when it cannot ask. If a run failed after it
+   made the draft, delete the draft (`gh release delete vX.Y.Z`, which leaves the tag) before running the job
+   again. Do not start the workflow by hand on a tag: it refuses, since that run would sign other archives as the
+   release. Then check a download yourself ([Verifying a download](#verifying-a-download)).
    The `release` job has not run yet: see [What no dry run shows](#what-no-dry-run-shows) before the first tag.
 8. **Publish.** From a clean checkout of the tag, with the maintainer's crates.io token:
    `cargo publish --workspace --locked --exclude persia-server --exclude persia-proto`. The server and its protocol
@@ -163,12 +173,16 @@ archive.
   bytes. It says nothing about who pushed the tag: whoever can push a tag to the repository can make a release
   (ROADMAP 10.5.23 is the decision to protect release tags and to turn on GitHub's immutable releases).
 - **Which runs sign.** Every signature is a permanent, public log entry that names the repository, the ref, the
-  commit and the run, eleven for a run. So only these sign (`scripts/dist.sh signing`): a tag; a manual run; and a
-  pull request of this repository that changes the workflow or `scripts/dist.sh`, since that is a change to how
-  releases are signed. A pull request that changes only `Cargo.toml`, `Cargo.lock` or `rust-toolchain.toml` (a
-  dependency bump, a release PR) writes and checks `SHA256SUMS` and signs nothing, and a fork's pull request never
-  signs. A dry run's signatures carry the identity of its own ref (`...release.yml@refs/pull/<n>/merge`), which is
-  no release's: they do not verify with the command below, which names a tag.
+  commit and the run, eleven for a run. So only these sign (`scripts/dist.sh signing`): a pushed tag; a manual run
+  on a branch (on a tag it fails in the first job: GitHub would give it the tag's identity, and its archives are
+  not the release's); and a pull request of this repository that changes the workflow or `scripts/dist.sh`, since
+  that is a change to how releases are signed. A pull request that changes only `Cargo.toml`, `Cargo.lock` or
+  `rust-toolchain.toml` (a dependency bump, a release PR) writes and checks `SHA256SUMS` and signs nothing, and a
+  fork's pull request never signs. A dry run's signatures carry the identity of its own ref
+  (`...release.yml@refs/pull/<n>/merge`), which is no release's: they do not verify with the command below, which
+  names a tag. One limit: running the jobs of a tag's finished run again builds and signs again, as the release,
+  archives whose bytes differ from the published ones (ROADMAP 10.5.18); the `release` job then stops, because the
+  Release exists, and the published files stay what they were.
 - **What every signing run checks** (`scripts/dist.sh verify-release`): the directory holds the twenty-two files
   and nothing else, each archive matches `SHA256SUMS`, each of the eleven signatures verifies with the command
   below for the run's identity, and a copy of each archive with one byte changed fails both its checksum and its
@@ -177,8 +191,11 @@ archive.
 - **Who may publish.** The workflow's token only reads, in every job but two. `sign` has `id-token: write`, the
   identity; `release` has `contents: write` and runs on a pushed tag only. It creates the Release as a draft with
   the twenty-two files, downloads them again, compares them with what it uploaded, runs the checks above on the
-  download, and only then publishes. Both jobs run GitHub's own actions and the script; cosign is a download the
-  script checks against a SHA-256 (cosign 3.1.6). `cargo test -p xtask` holds the workflow to this.
+  download, and only then publishes. It stops before the draft when a Release or a draft of the tag exists. Both
+  jobs run GitHub's own actions (checkout and the download of artifacts; `sign` also their upload) and the script;
+  cosign is a download the script checks against a SHA-256 (cosign 3.1.6). `cargo test -p xtask` holds the
+  workflow to this: the two jobs are compared with their expected text line for line, and no other job may have
+  permissions of its own.
 
 ### Verifying a download
 
@@ -186,7 +203,9 @@ In a directory with the files of a release (for one archive: the archive, its `.
 `SHA256SUMS.sigstore.json`):
 
 1. **The checksum.** Linux: `sha256sum --check --ignore-missing SHA256SUMS`. macOS:
-   `shasum -a 256 --check --ignore-missing SHA256SUMS`. Each archive present must be reported `OK`. Windows
+   `shasum -a 256 --check --ignore-missing SHA256SUMS` (the option needs the `shasum` of Perl 5.28 or newer;
+   with an older one, check the archive's own line: `grep <archive> SHA256SUMS | shasum -a 256 --check`). Each
+   archive present must be reported `OK`. Windows
    (PowerShell): `(Get-FileHash <archive> -Algorithm SHA256).Hash` is the first field of the archive's line in
    `SHA256SUMS`, in upper case.
 2. **The signature**, with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 3.1.3 or newer,
@@ -211,18 +230,21 @@ signatures verifying with the command above for the run's identity, and one chan
 what happens on a tag, and nothing has been tagged yet. Until the first tag (`v0.1.0-alpha`, ROADMAP 10.5.2) these are
 written and never run:
 
-- the `release` job as a whole: its `contents: write` token, `gh release create --verify-tag --draft` with the
-  twenty-two files, the download of a draft's files, their comparison and checks, and `gh release edit --draft=false`;
+- the `release` job as a whole: its `contents: write` token, `gh release view` finding no Release and no draft,
+  `gh release create --verify-tag --draft` with the twenty-two files, the download of a draft's files, their
+  comparison and checks, and `gh release edit --draft=false`;
 - the identity `...release.yml@refs/tags/vX.Y.Z` in a certificate (a dry run's ends in its own ref), so the
   documented command with a real tag;
-- release notes from a version's own section of `CHANGELOG.md`, and the pre-release mark of a `-alpha` version (the
-  dry run prints the command and reads `[Unreleased]`);
+- release notes from a version's own section of `CHANGELOG.md` as GitHub shows them, cut or not, and the
+  pre-release mark of a `-alpha` version (the dry run prints the command and reads `[Unreleased]`; a release PR's
+  dry run reads the version's section in its first job);
 - a download from the published Release verifying on a user's machine.
 
 `cargo test -p xtask` runs `sign`, `verify-release` and `publish` on a tag with stand-ins for `cosign` and `gh`. That
-shows what the script does with their answers: the order of the three `gh` calls and their arguments, and that a
-signature that does not verify, a changed file that does, and a draft that differs from the upload each stop it before
-anything is published. It shows nothing of what the real `gh` and GitHub do.
+shows what the script does with their answers: the order of the four `gh` calls and their arguments (for the
+workspace's version and, on a copy of the script, for `0.1.0-alpha` with its `--prerelease`), and that an existing
+draft, a signature that does not verify, a changed file that does, and a draft that differs from the upload each stop
+it before anything is published. It shows nothing of what the real `gh` and GitHub do.
 
 ROADMAP 10.5.4 stays open until the first tag's run has shown them.
 

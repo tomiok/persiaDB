@@ -20,9 +20,9 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   and `cosign verify-blob` with the identity `.../.github/workflows/release.yml@refs/tags/vX.Y.Z`. On a version tag
   the workflow creates the GitHub Release as a draft, downloads its files again, checks them, and only then publishes
   it, with the version's section of this file as its notes. Every run checks that each archive matches
-  `SHA256SUMS` and that a copy with one byte changed does not; a run that signs (a tag, a manual run, a pull request
-  that changes the workflow or `scripts/dist.sh`) also checks every signature with the documented command and that a
-  changed archive fails it. For contributors, `scripts/dist.sh` has the commands `assets`, `checksums`,
+  `SHA256SUMS` and that a copy with one byte changed does not; a run that signs (a pushed tag, a manual run on a
+  branch, a pull request of this repository that changes the workflow or `scripts/dist.sh`) also checks every
+  signature with the documented command and that a changed archive fails it. For contributors, `scripts/dist.sh` has the commands `assets`, `checksums`,
   `verify-checksums`, `signing`, `identity`, `cosign-install`, `sign`, `verify-release`, `notes` and `publish`, and
   `cargo test -p xtask` holds the workflow's permissions (`id-token: write` in `sign` only, `contents: write` in
   `release` only, on a tag only) and the page's commands to the script.

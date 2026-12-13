@@ -54,8 +54,10 @@ the first tag has run it.
    for the run's identity, and a copy of each archive with one byte changed fails its checksum and its signature, as
    a changed `SHA256SUMS` fails its signature. The checksum half (`verify-checksums`) runs on every run of the
    workflow, in the `archives` job, signing or not.
-6. **Which runs sign** (`scripts/dist.sh signing`): a version tag; a manual run; and a pull request of this
-   repository that changes `.github/workflows/release.yml` or `scripts/dist.sh`. A pull request that changes only
+6. **Which runs sign** (`scripts/dist.sh signing`): a pushed version tag; a manual run on a branch; and a pull
+   request of this repository that changes `.github/workflows/release.yml` or `scripts/dist.sh`. A manual run on a
+   tag fails in the first job: GitHub would give it the tag's identity, and it would sign, as the release,
+   archives that are not the release's. A pull request that changes only
    `Cargo.toml`, `Cargo.lock` or `rust-toolchain.toml` still builds, archives and checks the checksums, and signs
    nothing: a log entry cannot be taken back, and a dependency bump or a release PR does not change how a release
    is signed. A fork's pull request never signs (GitHub gives it no identity token, and the script says `false`
@@ -63,22 +65,31 @@ the first tag has run it.
 7. **Permissions.** The workflow's token reads (`contents: read`), and two jobs have one permission more: `sign`
    has `id-token: write`, and `release` has `contents: write` and the condition
    `github.event_name == 'push' && github.ref_type == 'tag'`. No job has both, no job has another permission, and
-   no secret is used. Both jobs run actions of `actions/` only, pinned to commit SHAs, and the script.
-   `cargo test -p xtask` (`xtask/src/repo_checks/dist.rs`) holds the workflow to each of these; it replaces
-   ADR-0076's rule that no job writes.
+   no secret is used. Both jobs run actions of `actions/` only (checkout and the download of artifacts; `sign`
+   also their upload), pinned to commit SHAs, and the script. `cargo test -p xtask`
+   (`xtask/src/repo_checks/dist.rs`)
+   holds the workflow to each of these, and compares the two jobs with their expected text, line for line, so that
+   a step added to either is a change to the check too; it replaces ADR-0076's rule that no job writes.
 8. **cosign is a pinned download**, not an action: `cosign-linux-amd64` of `COSIGN_VERSION` (3.1.6), checked against
    `COSIGN_SHA256` in the script (`scripts/dist.sh cosign-install`). The installer action would be a third-party
    action in the two jobs that hold a permission. Verifiers need cosign 3.1.3 or newer (GHSA-fx35-mq7g-6g98, a
    verification bypass, is fixed there).
-9. **On a tag: draft, check, publish** (`scripts/dist.sh publish`, the `release` job).
+9. **On a tag: draft, check, publish** (`scripts/dist.sh publish`, the `release` job). It stops when
+   `gh release view vX.Y.Z` finds a Release or a draft of the tag, or fails with anything but gh's
+   `release not found`. Then
    `gh release create vX.Y.Z --verify-tag --draft` with the twenty-two files and the release notes
    (`--prerelease` for a version with a `-`), then `gh release download` of the draft, a byte comparison of each
    file with what was uploaded, the checks of item 5 on the download, and only then `gh release edit --draft=false`.
    A failure leaves a draft, which the maintainer deletes before the job is run again. Without a tag `publish`
    prints the commands and calls nothing.
 10. **Release notes** are the version's section of `CHANGELOG.md` (`scripts/dist.sh notes`); a tag without one
-    fails. GitHub takes 125 000 characters: a longer section is cut at 100 000 bytes with a last line that links the
-    changelog at the tag. A dry run of a version with no section reads `[Unreleased]`.
+    fails, in the workflow's first job, before anything is built or signed. GitHub takes 125 000 characters: a
+    section is cut before the first entry or heading that starts past 100 000 bytes, and in any case before the
+    line that would pass 120 000, with a last line that links the changelog at the tag. A dry run of a version
+    with no section reads `[Unreleased]`. Every run reads the notes in its first job: the first signing dry run
+    (49056447431) failed in the step that prints what a tag would publish, on the 200 000 bytes of `[Unreleased]`
+    (a broken pipe at the cut), so its signed files were not kept; a tag would have met that only after it had
+    signed.
 11. **ROADMAP 10.5.4 stays open (`[~]`) until the first tag.** Its test names published checksums, and nothing is
     published until `v0.1.0-alpha` (ROADMAP 10.5.2).
 
@@ -92,8 +103,18 @@ the first tag has run it.
   with a ruleset, and GitHub's immutable releases, are repository settings for the maintainer (ROADMAP 10.5.23).
 - Each pull request that changes the workflow or the script leaves eleven public log entries per run, for good,
   naming the pull request's merge ref and commit. A cancelled run can leave some of the eleven.
-- **What no dry run shows.** A dry run proves, on its own files, items 1 to 6 and the printing half of 9 and 10. The
-  `release` job has never run: its `contents: write` token, the draft, the download of a draft's files, the
+- Running the jobs of a tag's finished run again builds and signs again with the release's identity, and two
+  builds do not give the same bytes (ROADMAP 10.5.18): signatures of archives that were never published would
+  then verify with the documented command. The `release` job stops (the Release exists), so the published files
+  do not change. Until the archives are reproducible, the files of the GitHub Release itself are what says which
+  bytes are the release.
+- The first release's notes will be cut: its section of the changelog is about 200 000 bytes today. What follows
+  the cut (`### Format` among it) is in the changelog only; where the format notice of `v0.1.0-alpha` goes is
+  ROADMAP 10.5.2's decision.
+- **What no dry run shows.** The dry run 49056447431 showed items 1 to 6 on its own files. The printing half of 9
+  and 10, the notes read in the first job, and the upload of the signed files as an artifact of the run (which the
+  `release` job downloads) are first run by the dry run of this batch's last commit: PR #183 says what it showed.
+  The `release` job has never run: its `contents: write` token, the draft, the download of a draft's files, the
   comparison, the publication, the `@refs/tags/vX.Y.Z` identity in a real certificate, notes from a version's own
   section, and a download verifying on a user's machine. The first tag is their first run. `cargo test -p xtask`
   runs the script's tag path with stand-ins for `cosign` and `gh`, which shows the script's own steps and stops, and

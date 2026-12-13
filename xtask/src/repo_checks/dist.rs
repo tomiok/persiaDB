@@ -25,14 +25,16 @@
 //!   notes are the version's section of the changelog. Signing needs the workflow's identity and publishing a tag: the
 //!   tests run the refusals of `sign`, `verify-release` and `publish`, and then all three with stand-ins for `cosign`
 //!   and `gh`, which shows what the script does with their answers (a signature that does not verify, a changed file
-//!   that does, a draft that differs from the upload: each stops it, and only a checked draft is published). What
-//!   cosign and Sigstore answer is the dry run's to show, and what GitHub does with a Release the first tag's.
+//!   that does, a draft that is there already or differs from the upload: each stops it, and only a checked draft is
+//!   published), for the workspace's version and, on a copy of the script, for a pre-release one. What cosign and
+//!   Sigstore answer is the dry run's to show, and what GitHub does with a Release the first tag's.
 //! - **Who may sign and who may publish.** The workflow runs on a version tag, on a pull request that changes the
 //!   files a release is built from, and on request, and on no other event. Its token only reads, but in two jobs:
-//!   `sign` has `id-token: write` and runs when `scripts/dist.sh signing` says so (a tag, a manual run, a pull request
-//!   of this repository that changes the workflow or the script), and `release` has `contents: write` and runs on a
-//!   pushed tag. Both run actions of `actions/` alone; no job reads a secret, and nothing but the script's `publish`
-//!   publishes, which stops without a tag.
+//!   `sign` has `id-token: write` and runs when `scripts/dist.sh signing` says so (a pushed tag, a manual run on a
+//!   branch, a pull request of this repository that changes the workflow or the script), and `release` has
+//!   `contents: write` and runs on a pushed tag. Each is compared with its expected text, line for line: actions of
+//!   `actions/` and the script, and no step more. No other job has permissions of its own, in any form;
+//!   no job reads a secret, and nothing but the script's `publish` publishes, which stops without a tag.
 //! - **Pinned actions (SPEC §17).** Every `uses:` of every workflow names a commit SHA with the release it is in a
 //!   trailing comment, and a repository's actions have one pin across the workflows.
 
@@ -72,12 +74,28 @@ fn workspace_version() -> String {
         .to_owned()
 }
 
-/// A line without its `#` comment (a whole-line one, or one after a space).
+/// A line without its `#` comment (a whole-line one, or one after a space). A ` #` inside quotes is not a comment:
+/// what follows it in a `run:` line is code.
 fn code(line: &str) -> &str {
     if line.trim_start().starts_with('#') {
         return "";
     }
-    line.split_once(" #").map_or(line, |(code, _)| code)
+    let (mut single, mut double, mut escaped, mut space) = (false, false, false, false);
+    for (at, c) in line.char_indices() {
+        if escaped {
+            escaped = false;
+        } else if c == '\\' && double {
+            escaped = true;
+        } else if c == '\'' && !double {
+            single = !single;
+        } else if c == '"' && !single {
+            double = !double;
+        } else if c == '#' && space && !single && !double {
+            return line.get(..at - 1).unwrap_or_default();
+        }
+        space = c == ' ';
+    }
+    line
 }
 
 /// The elements of the bash array `name=( ... )` of `script`, written one per line.
@@ -235,8 +253,14 @@ fn the_script_archives_the_binaries_the_two_crates_build() {
 /// runs these tests inside a workflow run, where most of them are set.
 #[cfg(unix)]
 fn script(args: &[&str]) -> std::process::Command {
+    script_at(&root().join(SCRIPT), args)
+}
+
+/// The same for a copy of the script at `file`: it works on the tree it is in (the directory above its own).
+#[cfg(unix)]
+fn script_at(file: &std::path::Path, args: &[&str]) -> std::process::Command {
     let mut bash = std::process::Command::new("bash");
-    bash.arg(root().join(SCRIPT)).args(args);
+    bash.arg(file).args(args);
     for name in [
         "GITHUB_REF_TYPE",
         "GITHUB_REF_NAME",
@@ -574,8 +598,19 @@ fn a_linux_target_outside_the_floor_s_container_fails() {
 /// Runs `bash scripts/dist.sh <args>` as a dry run with the variables `env`, and `input` on its standard input.
 #[cfg(unix)]
 fn dist_with(args: &[&str], env: &[(&str, &str)], input: &str) -> std::process::Output {
+    dist_at(&root().join(SCRIPT), args, env, input)
+}
+
+/// [`dist_with`] for a copy of the script at `file`.
+#[cfg(unix)]
+fn dist_at(
+    file: &std::path::Path,
+    args: &[&str],
+    env: &[(&str, &str)],
+    input: &str,
+) -> std::process::Output {
     use std::io::Write as _;
-    let mut bash = script(args);
+    let mut bash = script_at(file, args);
     for (name, value) in env {
         bash.env(name, value);
     }
@@ -1002,33 +1037,216 @@ fn job_block<'a>(lines: &[&'a str], key: &str) -> Option<Vec<&'a str>> {
     )
 }
 
-/// The two jobs with more than a reading token: their permissions, the condition they run on, and the jobs before.
-/// `sign` has the identity cosign signs with, and runs when the `version` job says so (`scripts/dist.sh signing`).
-/// `release` can write to the repository, and runs on a pushed tag.
-const PRIVILEGED: [(&str, &[&str], &str, &str); 2] = [
-    (
-        "sign",
-        &["contents: read", "id-token: write"],
-        "needs.version.outputs.sign == 'true'",
-        "[version, archives]",
-    ),
-    (
-        "release",
-        &["contents: write"],
-        "github.event_name == 'push' && github.ref_type == 'tag'",
-        "sign",
-    ),
+/// The two jobs with more than a reading token: their permissions, the condition they run on, the jobs before, and
+/// the actions they may run. `sign` has the identity cosign signs with, and runs when the `version` job says so
+/// (`scripts/dist.sh signing`). `release` can write to the repository, and runs on a pushed tag.
+const PRIVILEGED: [Privileged; 2] = [
+    Privileged {
+        job: "sign",
+        permissions: &["contents: read", "id-token: write"],
+        condition: "needs.version.outputs.sign == 'true'",
+        needs: "[version, archives]",
+        actions: &[
+            "actions/checkout",
+            "actions/download-artifact",
+            "actions/upload-artifact",
+        ],
+    },
+    Privileged {
+        job: "release",
+        permissions: &["contents: write"],
+        condition: "github.event_name == 'push' && github.ref_type == 'tag'",
+        needs: "sign",
+        actions: &["actions/checkout", "actions/download-artifact"],
+    },
 ];
 
+/// A job of [`PRIVILEGED`].
+struct Privileged {
+    job: &'static str,
+    permissions: &'static [&'static str],
+    condition: &'static str,
+    needs: &'static str,
+    actions: &'static [&'static str],
+}
+
+/// The keys a job with more than a reading token may have: no container, service, environment, variable, matrix
+/// or called workflow.
+const PRIVILEGED_KEYS: [&str; 6] = [
+    "needs",
+    "if",
+    "runs-on",
+    "timeout-minutes",
+    "permissions",
+    "steps",
+];
+
+/// The `sign` job, whole: its lines without comments and with each action's commit as `<pin>`. A job that holds the
+/// identity runs these steps and no other, so a change to it is a change to this text too.
+const SIGN_JOB: &str = r#"    needs: [version, archives]
+    if: needs.version.outputs.sign == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@<pin>
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@<pin>
+        with:
+          pattern: dist-*
+          path: target/dist
+          merge-multiple: true
+      - uses: actions/download-artifact@<pin>
+        with:
+          name: checksums
+          path: target/dist
+      - name: Install the pinned cosign
+        run: |
+          bash scripts/dist.sh cosign-install "$RUNNER_TEMP/cosign"
+          echo "$RUNNER_TEMP/cosign" >> "$GITHUB_PATH"
+      - name: Sign SHA256SUMS and each archive
+        run: bash scripts/dist.sh sign target/dist
+      - name: Every signature verifies, and no archive with one byte changed passes
+        run: |
+          bash scripts/dist.sh verify-release target/dist
+          {
+            echo '## Signed'
+            echo "Identity: \`$(bash scripts/dist.sh identity)\`"
+            echo '```'
+            (cd target/dist && ls -l)
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: What the tag would publish
+        if: github.ref_type != 'tag'
+        run: bash scripts/dist.sh publish target/dist
+      - uses: actions/upload-artifact@<pin>
+        with:
+          name: release-assets
+          path: target/dist/*
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+"#;
+
+/// The `release` job, whole, in the same form: the one job that can write to the repository runs the checkout, the
+/// download of the signed files and the script, and nothing else.
+const RELEASE_JOB: &str = r#"    needs: sign
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@<pin>
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@<pin>
+        with:
+          name: release-assets
+          path: target/dist
+      - name: Install the pinned cosign
+        run: |
+          bash scripts/dist.sh cosign-install "$RUNNER_TEMP/cosign"
+          echo "$RUNNER_TEMP/cosign" >> "$GITHUB_PATH"
+      - name: Draft the Release, check its assets as downloaded, publish it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: bash scripts/dist.sh publish target/dist
+"#;
+
+/// The lines of the job `name` as [`SIGN_JOB`] writes them: without comments and blank lines, an action's commit
+/// replaced by `<pin>` (the pins are held by `every_workflow_pins_its_actions_to_commits`).
+fn job_text(workflow: &str, name: &str) -> String {
+    let mut text = String::new();
+    for (_, lines) in jobs(workflow).iter().filter(|(job, _)| *job == name) {
+        for line in lines {
+            let line = match line.split_once('@') {
+                Some((action, commit))
+                    if line.trim_start().starts_with("- uses: ")
+                        && commit.len() == 40
+                        && commit.bytes().all(|b| b.is_ascii_hexdigit()) =>
+                {
+                    format!("{action}@<pin>")
+                }
+                _ => (*line).to_owned(),
+            };
+            text.push_str(&line);
+            text.push('\n');
+        }
+    }
+    text
+}
+
 /// What gives `workflow` more than ROADMAP 10.5.4 decided: a job other than `sign` and `release` with permissions of
-/// its own, either of those with other permissions, another condition, other jobs before it or an action from
-/// outside `actions/`, the token named outside `release`, a secret, an environment, or a step that publishes by
-/// itself (the script's `publish` is the one path, and it stops without a tag).
+/// its own, either of those with other permissions, another condition, other jobs before it, a key or an action
+/// outside its list, permissions written in another form than a block of the workflow or of a job, a YAML anchor or
+/// alias (which would bring lines these checks do not read), a checkout that keeps the token in the repository's
+/// configuration, the token named outside `release`, a secret, an environment, or a step that publishes by itself
+/// (the script's `publish` is the one path, and it stops without a tag).
 fn permission_problems(workflow: &str) -> Vec<String> {
     let mut problems = Vec::new();
     if block(workflow, "permissions") != ["contents: read"] {
         problems.push("the top-level `permissions` are not exactly `contents: read`".to_owned());
     }
+    form_problems(workflow, &mut problems);
+    job_problems(workflow, &mut problems);
+    let lines: Vec<&str> = workflow.lines().map(code).collect();
+    for forbidden in [
+        "secrets",
+        "gh release",
+        "gh api",
+        "cargo publish",
+        "git push",
+        "environment:",
+        "pull_request_target",
+        "write-all",
+    ] {
+        if lines.iter().any(|l| l.contains(forbidden)) {
+            problems.push(format!("`{forbidden}` in the release workflow"));
+        }
+    }
+    problems
+}
+
+/// The part of [`permission_problems`] that reads every line for a form the other parts do not read: permissions
+/// outside a block, an anchor or an alias, a checkout that keeps its token.
+fn form_problems(workflow: &str, problems: &mut Vec<String>) {
+    let mut checkouts = 0;
+    let mut kept = 0;
+    for line in workflow.lines().map(code) {
+        let text = line.trim().trim_start_matches("- ");
+        let depth = line.len() - line.trim_start().len();
+        if text.starts_with("permissions") && (text != "permissions:" || (depth != 0 && depth != 4))
+        {
+            problems.push(format!(
+                "`{text}`: permissions are a block of the workflow or of a job"
+            ));
+        }
+        if text.contains("<<:")
+            || text
+                .split_once(": ")
+                .is_some_and(|(_, value)| value.starts_with('&') || value.starts_with('*'))
+            || text.starts_with('*')
+            || text.starts_with('&')
+        {
+            problems.push(format!("`{text}`: a YAML anchor or alias"));
+        }
+        checkouts += usize::from(text.starts_with("uses: actions/checkout@"));
+        kept += usize::from(text == "persist-credentials: false");
+    }
+    if checkouts != kept {
+        problems.push(format!(
+            "{checkouts} checkouts and {kept} `persist-credentials: false`"
+        ));
+    }
+}
+
+/// The part of [`permission_problems`] that reads the jobs.
+fn job_problems(workflow: &str, problems: &mut Vec<String>) {
     let token = |l: &str| {
         ["github.token", "GITHUB_TOKEN", "GH_TOKEN"]
             .iter()
@@ -1044,7 +1262,13 @@ fn permission_problems(workflow: &str) -> Vec<String> {
     }
     for (name, lines) in jobs(workflow) {
         let permissions = job_block(&lines, "permissions");
-        let Some((_, allowed, condition, needs)) = PRIVILEGED.iter().find(|(job, ..)| *job == name)
+        let Some(Privileged {
+            permissions: allowed,
+            condition,
+            needs,
+            actions,
+            ..
+        }) = PRIVILEGED.iter().find(|p| p.job == name)
         else {
             if permissions.is_some() {
                 problems.push(format!("the job `{name}` has `permissions` of its own"));
@@ -1067,44 +1291,44 @@ fn permission_problems(workflow: &str) -> Vec<String> {
         }
         for line in &lines {
             let step = line.trim().trim_start_matches("- ");
-            if step
-                .strip_prefix("uses: ")
-                .is_some_and(|action| !action.starts_with("actions/"))
-            {
+            if step.strip_prefix("uses: ").is_some_and(|action| {
+                !actions.contains(&action.split('@').next().unwrap_or_default())
+            }) {
                 problems.push(format!(
-                    "the job `{name}` runs `{step}`, not an action of `actions/`"
+                    "the job `{name}` runs `{step}`, not one of {actions:?}"
                 ));
+            }
+            // A key of the job itself: four spaces deep.
+            if let Some(key) = line
+                .strip_prefix("    ")
+                .filter(|l| !l.starts_with(' '))
+                .and_then(|l| l.split(':').next())
+                && !PRIVILEGED_KEYS.contains(&key)
+            {
+                problems.push(format!("the job `{name}` has the key `{key}`"));
             }
         }
         if name != "release" && lines.iter().copied().any(token) {
             problems.push(format!("the job `{name}` names the token"));
         }
     }
-    let lines: Vec<&str> = workflow.lines().map(code).collect();
-    for forbidden in [
-        "secrets.",
-        "gh release",
-        "gh api",
-        "cargo publish",
-        "git push",
-        "environment:",
-        "pull_request_target",
-        "write-all",
-    ] {
-        if lines.iter().any(|l| l.contains(forbidden)) {
-            problems.push(format!("`{forbidden}` in the release workflow"));
-        }
-    }
-    problems
 }
 
 #[test]
 fn only_the_sign_job_has_an_identity_and_only_the_release_job_on_a_tag_writes() {
     let workflow = read(WORKFLOW);
     assert_eq!(permission_problems(&workflow), Vec::<String>::new());
+    // The two jobs with more than a reading token, line for line: nothing runs in them that is not written here.
+    assert_eq!(job_text(&workflow, "sign"), SIGN_JOB, "{WORKFLOW}: `sign`");
+    assert_eq!(
+        job_text(&workflow, "release"),
+        RELEASE_JOB,
+        "{WORKFLOW}: `release`"
+    );
     // Each job runs its commands of the script, and no other job signs or publishes.
     let expected: [(&str, &[&str]); 5] = [
-        ("version", &["version", "signing"]),
+        // `notes` in the first job: the notes a tag would publish are read by every run, before anything is built.
+        ("version", &["version", "notes", "signing"]),
         ("build", &["package"]),
         ("archives", &["verify", "checksums", "verify-checksums"]),
         // `identity` for the run's summary; `publish` without a tag only prints what a tag would run.
@@ -1185,7 +1409,8 @@ fn a_job_with_more_than_its_permissions_fails() {
                 steps:\n      # gh release create would publish\n      - run: bash scripts/dist.sh version\n\n  \
                 sign:\n    needs: [version, archives]\n    if: needs.version.outputs.sign == 'true'\n    \
                 runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n      id-token: write # the identity\n    \
-                steps:\n      - uses: actions/checkout@0123 # v1.0.0\n      - run: bash scripts/dist.sh sign\n\n  \
+                steps:\n      - uses: actions/checkout@0123 # v1.0.0\n        with:\n          \
+                persist-credentials: false\n      - run: bash scripts/dist.sh sign\n\n  \
                 release:\n    needs: sign\n    if: github.event_name == 'push' && github.ref_type == 'tag'\n    \
                 runs-on: ubuntu-24.04\n    permissions:\n      contents: write\n    steps:\n      \
                 - name: Publish\n        env:\n          GH_TOKEN: ${{ github.token }}\n        \
@@ -1220,6 +1445,44 @@ fn a_job_with_more_than_its_permissions_fails() {
         good.replace("needs.version.outputs.sign == 'true'", "always()"),
         good.replace("needs: [version, archives]", "needs: version"),
         good.replace("actions/checkout@0123", "sigstore/cosign-installer@0123"),
+        // An action of `actions/` that is not on the job's list, and one that runs a script with the job's token.
+        good.replace(
+            "      - run: bash scripts/dist.sh sign\n",
+            "      - uses: actions/github-script@0123 # v1.0.0\n      - run: bash scripts/dist.sh sign\n",
+        ),
+        good.replace(
+            "      - name: Publish\n",
+            "      - uses: actions/upload-artifact@0123 # v1.0.0\n      - name: Publish\n",
+        ),
+        // A checkout that leaves the token in the repository's configuration.
+        good.replace("        with:\n          persist-credentials: false\n", ""),
+        good.replace("persist-credentials: false", "persist-credentials: true"),
+        // Permissions in a form the checks above do not read: on one line, as a word, through an alias.
+        good.replace(
+            "  version:\n    runs-on:",
+            "  version:\n    permissions: { contents: write }\n    runs-on:",
+        ),
+        good.replace(
+            "  version:\n    runs-on:",
+            "  version:\n    permissions: write-all\n    runs-on:",
+        ),
+        good.replace(
+            "  version:\n    runs-on:",
+            "  version:\n    permissions: read-all\n    runs-on:",
+        ),
+        good.replace(
+            "  version:\n    runs-on:",
+            "  version:\n    <<: *writer\n    runs-on:",
+        ),
+        good.replace("    permissions:\n      contents: write\n", "    permissions: &writer\n      contents: write\n"),
+        good.replace("    permissions:\n      contents: write\n", "    permissions: *writer\n"),
+        // A job with the identity or the writing token that runs somewhere else, or with something else.
+        good.replace("    needs: sign\n", "    needs: sign\n    container: example.invalid/image\n"),
+        good.replace("    needs: sign\n", "    needs: sign\n    services:\n      helper:\n        image: example.invalid/image\n"),
+        good.replace("    needs: sign\n", "    needs: sign\n    env:\n      DIST_DIR: elsewhere\n"),
+        good.replace("    needs: [version, archives]\n", "    needs: [version, archives]\n    strategy:\n      matrix:\n        n: [1, 2]\n"),
+        good.replace("    needs: [version, archives]\n", "    needs: [version, archives]\n    defaults:\n      run:\n        shell: sh\n"),
+        good.replace("    needs: sign\n", "    needs: sign\n    secrets: inherit\n"),
         good.replace(
             "      - run: bash scripts/dist.sh sign\n",
             "      - run: bash scripts/dist.sh sign\n        env:\n          GH_TOKEN: ${{ github.token }}\n",
@@ -1330,6 +1593,22 @@ fn the_checksum_file_matches_the_archives_and_a_changed_byte_fails() {
         "no checksum file yet",
         "does not hold exactly the archives and SHA256SUMS",
     );
+
+    // The file is written beside the directory first: where that cannot be done, the command fails and writes
+    // nothing in the directory.
+    let beside = dir.with_file_name(format!(
+        "{}.SHA256SUMS",
+        dir.file_name().unwrap().to_string_lossy()
+    ));
+    std::fs::create_dir(&beside).unwrap();
+    let (code, stdout, stderr) = run("checksums");
+    assert_eq!((code, stdout.as_str()), (Some(1), ""), "{stderr}");
+    assert!(
+        stderr.contains("dist: could not hash the archives of"),
+        "{stderr}"
+    );
+    assert!(!dir.join("SHA256SUMS").exists());
+    std::fs::remove_dir(&beside).unwrap();
 
     let (code, stdout, stderr) = run("checksums");
     assert_eq!((code, stderr.as_str()), (Some(0), ""), "{stdout}");
@@ -1615,13 +1894,20 @@ esac
 
 /// A `gh` for the tests, which publish nothing: it records each call in the directory `FAKE_GH` (`log`, and the
 /// arguments of `release create` and `release edit`), keeps the files `release create` is given as the draft, and
-/// hands them back to `release download`. With `FAKE_DAMAGE` set, that file of the draft is not what was uploaded.
+/// hands them back to `release download`. `release view` finds a draft once there is one, and `release create`
+/// does not refuse a second (as the real one is understood to behave: the script must ask first). With
+/// `FAKE_DAMAGE` set, that file of the draft is not what was uploaded; with `FAKE_OUTAGE` set, `release view` fails
+/// without an answer.
 #[cfg(unix)]
 const FAKE_GH: &str = r#"#!/bin/sh
 echo "$1 $2 $3" >> "$FAKE_GH/log"
 case "$1 $2" in
+    "release view")
+        if [ -n "${FAKE_OUTAGE:-}" ]; then echo "HTTP 502: Bad Gateway" >&2; exit 1; fi
+        [ -d "$FAKE_GH/draft" ] || { echo "release not found" >&2; exit 1; }
+        ;;
     "release create")
-        mkdir "$FAKE_GH/draft" || exit 1
+        mkdir -p "$FAKE_GH/draft"
         printf '%s\n' "$@" > "$FAKE_GH/create"
         notes=
         for arg in "$@"; do
@@ -1644,6 +1930,170 @@ case "$1 $2" in
     *) exit 64 ;;
 esac
 "#;
+
+/// A tree of its own for a copy of the script: `scripts/dist.sh` and a `Cargo.toml` with `version` and, when one
+/// is given, `repository`. The script then works for that version, which the workspace's own is not.
+#[cfg(unix)]
+fn script_tree(test: &str, version: &str, repository: Option<&str>) -> std::path::PathBuf {
+    let tree = scratch(test);
+    std::fs::create_dir(tree.join("scripts")).unwrap();
+    std::fs::copy(root().join(SCRIPT), tree.join(SCRIPT)).unwrap();
+    let repository = repository.map_or(String::new(), |r| format!("repository = \"{r}\"\n"));
+    std::fs::write(
+        tree.join("Cargo.toml"),
+        format!("[workspace.package]\nversion = \"{version}\"\n{repository}"),
+    )
+    .unwrap();
+    tree
+}
+
+/// What the workspace's version (`0.0.0` until the first release) cannot show: a version with a `-` is published as
+/// a pre-release, from its own section of the changelog, under its own names and identity. Run on a copy of the
+/// script in a tree whose version is `0.1.0-alpha`, with the stand-ins for `cosign` and `gh`.
+#[cfg(unix)]
+#[test]
+#[allow(clippy::too_many_lines)] // one tree, taken from its archives to its published release
+fn a_pre_release_version_is_published_as_a_pre_release_from_its_own_section() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let repository = "https://github.com/owner/persia";
+    let tree = script_tree("prerelease", "0.1.0-alpha", Some(repository));
+    let tag = "v0.1.0-alpha";
+    let section = "The format is unstable.\n\n### Added\n- The first release.";
+    std::fs::write(
+        tree.join("CHANGELOG.md"),
+        format!(
+            "# Changelog\n\n## [Unreleased]\n\n### Added\n- Not released.\n\n## [0.1.0-alpha] - 2026-12-12\n\n\
+             {section}\n"
+        ),
+    )
+    .unwrap();
+    let dir = tree.join("target/dist");
+    std::fs::create_dir_all(&dir).unwrap();
+    let bin = scratch("prerelease-bin");
+    for (tool, text) in [("cosign", FAKE_COSIGN), ("gh", FAKE_GH)] {
+        std::fs::write(bin.join(tool), text).unwrap();
+        std::fs::set_permissions(bin.join(tool), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let gh = scratch("prerelease-gh");
+    let tools = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let run = |args: &[&str], env: &[(&str, &str)]| {
+        let mut env = env.to_vec();
+        env.push(("PATH", &tools));
+        env.push(("FAKE_GH", gh.to_str().unwrap()));
+        outcome(dist_at(&tree.join(SCRIPT), args, &env, ""))
+    };
+    let lines = |command: &str| -> Vec<String> {
+        let (code, stdout, stderr) = run(&[command], &[]);
+        assert_eq!(code, Some(0), "{command}: {stderr}");
+        stdout.lines().map(str::to_owned).collect()
+    };
+    let names = lines("names");
+    let assets = lines("assets");
+    assert_eq!(
+        names[0],
+        "persia-v0.1.0-alpha-x86_64-unknown-linux-gnu.tar.gz"
+    );
+    for (i, name) in names.iter().enumerate() {
+        std::fs::write(dir.join(name), format!("archive {i}\n")).unwrap();
+    }
+    let on_tag = [("GITHUB_REF_TYPE", "tag"), ("GITHUB_REF_NAME", tag)];
+    let released = format!("{repository}/{WORKFLOW}@refs/tags/{tag}");
+    assert_eq!(
+        run(&["identity"], &on_tag),
+        (Some(0), format!("{released}\n"), String::new())
+    );
+
+    // The directory given with a last `/`: the checksum file is written in it all the same, and nothing beside it.
+    let (code, stdout, stderr) = run(&["checksums", "target/dist/"], &[]);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""), "{stdout}");
+    let mut held: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    held.sort_unstable();
+    let mut want: Vec<String> = names.clone();
+    want.push("SHA256SUMS".to_owned());
+    want.sort_unstable();
+    assert_eq!(held, want);
+    assert_eq!(std::fs::read_dir(tree.join("target")).unwrap().count(), 1);
+
+    let mut signing = on_tag.to_vec();
+    signing.extend([
+        ("ACTIONS_ID_TOKEN_REQUEST_URL", "https://example.invalid/"),
+        ("FAKE_IDENTITY", released.as_str()),
+    ]);
+    assert_eq!(run(&["sign"], &signing).0, Some(0));
+
+    // Without the tag: the command of the tag, marked as a pre-release, and the head of the version's own notes.
+    let (code, stdout, stderr) = run(&["publish"], &[]);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""), "{stdout}");
+    assert!(
+        stdout.contains(&format!(
+            "  gh release create {tag} --verify-tag --draft --title {tag} --notes-file "
+        )),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(" --prerelease <the 22 assets>\n"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("\nThe format is unstable.\n"), "{stdout}");
+    assert!(!stdout.contains("Not released"), "{stdout}");
+    assert!(!gh.join("log").exists());
+
+    // On the tag.
+    let (code, stdout, stderr) = run(&["publish"], &on_tag);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""), "{stdout}");
+    assert!(
+        stdout.ends_with(&format!("dist: published {tag} with 22 assets\n")),
+        "{stdout}"
+    );
+    let created = std::fs::read_to_string(gh.join("create")).unwrap();
+    let created: Vec<&str> = created.lines().collect();
+    assert_eq!(
+        created[..8],
+        [
+            "release",
+            "create",
+            tag,
+            "--verify-tag",
+            "--draft",
+            "--title",
+            tag,
+            "--notes-file"
+        ]
+    );
+    assert_eq!(created[9], "--prerelease");
+    let files: Vec<String> = assets
+        .iter()
+        .map(|name| format!("target/dist/{name}"))
+        .collect();
+    assert_eq!(created[10..], files[..]);
+    assert_eq!(
+        std::fs::read_to_string(gh.join("notes")).unwrap().trim(),
+        section
+    );
+    assert_eq!(
+        std::fs::read_to_string(gh.join("log")).unwrap(),
+        format!(
+            "release view {tag}\nrelease create {tag}\nrelease download {tag}\nrelease edit {tag}\n"
+        )
+    );
+
+    // A tree whose manifest names no repository has no identity: the failure is the command's, not a line of it.
+    let bare = script_tree("no-repository", "1.2.3", None);
+    let (code, stdout, stderr) = outcome(dist_at(
+        &bare.join(SCRIPT),
+        &["identity"],
+        &[("GITHUB_REF", "refs/pull/1/merge")],
+        "",
+    ));
+    assert_eq!((code, stdout.as_str()), (Some(1), ""), "{stderr}");
+    assert!(stderr.contains("expected one `repository = "), "{stderr}");
+    for dir in [&tree, &bin, &gh, &bare] {
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
 
 /// The signed half of the [T] of ROADMAP 10.5.4 and the tag's path, as far as they can run without GitHub: with the
 /// fakes above in place of `cosign` and `gh`. It shows what the script does with their answers (which file is
@@ -1832,6 +2282,7 @@ fn a_release_is_checked_against_its_signatures_and_published_only_as_a_checked_d
     .unwrap();
     let publish = ["publish", path, changelog.to_str().unwrap()];
     refused(&publish, &on_tag, "has no section");
+    let asked = format!("release view {tag}\n");
     assert!(
         !gh.join("log").exists(),
         "a tag without notes calls nothing"
@@ -1845,6 +2296,17 @@ fn a_release_is_checked_against_its_signatures_and_published_only_as_a_checked_d
     )
     .unwrap();
 
+    // A question about the tag's Release that gets no answer is not "there is none": nothing is created.
+    let mut outage = on_tag.to_vec();
+    outage.push(("FAKE_OUTAGE", "1"));
+    refused(
+        &publish,
+        &outage,
+        &format!("could not ask whether {tag} has a Release or a draft: HTTP 502"),
+    );
+    assert_eq!(std::fs::read_to_string(gh.join("log")).unwrap(), asked);
+    std::fs::remove_file(gh.join("log")).unwrap();
+
     // A draft whose file is not the one uploaded stays a draft.
     let mut damaged = on_tag.to_vec();
     damaged.push(("FAKE_DAMAGE", names[3].as_str()));
@@ -1857,20 +2319,23 @@ fn a_release_is_checked_against_its_signatures_and_published_only_as_a_checked_d
         ),
     );
     let calls = |gh: &std::path::Path| std::fs::read_to_string(gh.join("log")).unwrap();
-    assert_eq!(
-        calls(&gh),
-        format!("release create {tag}\nrelease download {tag}\n")
+    let drafted = format!("{asked}release create {tag}\nrelease download {tag}\n");
+    assert_eq!(calls(&gh), drafted);
+    assert!(!gh.join("edit").exists());
+    // While that draft is there the job does not make a second one: it asks, and stops.
+    refused(
+        &publish,
+        &on_tag,
+        &format!("a Release or a draft of {tag} exists"),
     );
+    assert_eq!(calls(&gh), format!("{drafted}{asked}"));
     assert!(!gh.join("edit").exists());
     // A draft signed for another identity stays a draft too: the download is checked, not only compared.
     std::fs::remove_dir_all(gh.join("draft")).unwrap();
     std::fs::remove_file(gh.join("log")).unwrap();
     sign(&[pull], &signer);
     refused(&publish, &on_tag, not_verified);
-    assert_eq!(
-        calls(&gh),
-        format!("release create {tag}\nrelease download {tag}\n")
-    );
+    assert_eq!(calls(&gh), drafted);
     assert!(!gh.join("edit").exists());
     std::fs::remove_dir_all(gh.join("draft")).unwrap();
     std::fs::remove_file(gh.join("log")).unwrap();
@@ -1887,10 +2352,7 @@ fn a_release_is_checked_against_its_signatures_and_published_only_as_a_checked_d
         stdout.contains(&format!("are signed by {released}\n")),
         "{stdout}"
     );
-    assert_eq!(
-        calls(&gh),
-        format!("release create {tag}\nrelease download {tag}\nrelease edit {tag}\n")
-    );
+    assert_eq!(calls(&gh), format!("{drafted}release edit {tag}\n"));
     let created = std::fs::read_to_string(gh.join("create")).unwrap();
     let created: Vec<&str> = created.lines().collect();
     let mut want = vec![
@@ -2020,8 +2482,9 @@ fn a_release_s_identity_is_the_workflow_on_the_version_s_tag() {
     assert!(checklist.contains("\n### Verifying a download\n"));
 }
 
-/// Which runs sign: a tag, a manual run, and a pull request of this repository that changes the workflow or the
-/// script. Every signature is a permanent public log entry, so nothing else does.
+/// Which runs sign: a pushed tag, a manual run on a branch, and a pull request of this repository that changes the
+/// workflow or the script. Every signature is a permanent public log entry, so nothing else does, and a manual run
+/// on a tag fails.
 #[cfg(unix)]
 #[test]
 fn a_run_signs_on_a_tag_a_manual_run_or_a_pull_request_that_changes_the_workflow() {
@@ -2071,6 +2534,33 @@ fn a_run_signs_on_a_tag_a_manual_run_or_a_pull_request_that_changes_the_workflow
         ""
     ));
     assert!(signs(&[("GITHUB_EVENT_NAME", "workflow_dispatch")], ""));
+    assert!(signs(
+        &[
+            ("GITHUB_EVENT_NAME", "workflow_dispatch"),
+            ("GITHUB_REF_TYPE", "branch"),
+            ("GITHUB_REF_NAME", "main"),
+        ],
+        ""
+    ));
+    // A manual run on a tag would be given that tag's identity, for archives that are not its release's: it fails,
+    // and nothing after the first job runs.
+    let version = workspace_version();
+    let (code, stdout, stderr) = outcome(dist_with(
+        &["signing"],
+        &[
+            ("GITHUB_EVENT_NAME", "workflow_dispatch"),
+            ("GITHUB_REF_TYPE", "tag"),
+            ("GITHUB_REF_NAME", &format!("v{version}")),
+        ],
+        "",
+    ));
+    assert_eq!((code, stdout.as_str()), (Some(1), ""), "{stderr}");
+    assert!(
+        stderr.contains(&format!(
+            "a manual run on the tag v{version} would sign as that release"
+        )),
+        "{stderr}"
+    );
     // A push of a branch, another event, none.
     assert!(!signs(
         &[("GITHUB_EVENT_NAME", "push"), ("GITHUB_REF_TYPE", "branch")],
@@ -2083,10 +2573,11 @@ fn a_run_signs_on_a_tag_a_manual_run_or_a_pull_request_that_changes_the_workflow
     assert!(!signs(&[], "scripts/dist.sh\n"));
 }
 
-/// The release notes are the version's section of the changelog; a tag has no other source, and a section longer
-/// than GitHub takes is cut at a line with a pointer to the rest.
+/// The release notes are the version's section of the changelog; a tag has no other source, and a long section is
+/// cut before an entry, and always under what GitHub takes, with a pointer to the rest.
 #[cfg(unix)]
 #[test]
+#[allow(clippy::too_many_lines)] // one changelog after another, each a few lines
 fn the_release_notes_are_the_version_s_section_of_the_changelog() {
     let dir = scratch("notes");
     let file = dir.join("CHANGELOG.md");
@@ -2144,36 +2635,91 @@ fn the_release_notes_are_the_version_s_section_of_the_changelog() {
     assert_eq!(notes(&on_tag, &empty).0, Some(1));
     assert_eq!(notes(&[], &empty).0, Some(1));
 
-    // Longer than GitHub takes (125 000 characters): whole lines up to the script's limit, then where the rest is.
+    // Longer than GitHub takes (125 000 characters): whole entries up to the script's limit, then where the rest is.
     let script = read(SCRIPT);
     let limit: usize = bash_constant(&script, "NOTES_LIMIT").parse().unwrap();
     assert!(limit < 125_000 - 1_000, "{limit}");
     let line = format!("- {}\n", "entry ".repeat(16));
-    let long = format!(
-        "## [{version}] - 2026-12-12\n\n### Added\n{}",
-        line.repeat(limit / line.len() + 50)
-    );
-    let (code, stdout, stderr) = notes(&on_tag, &long);
-    assert_eq!((code, stderr.as_str()), (Some(0), ""));
-    assert!(
-        stdout.len() > limit - line.len() && stdout.len() < 125_000,
-        "{}",
-        stdout.len()
-    );
-    let (body, rest) = stdout.trim_end().rsplit_once("\n\n").unwrap();
-    assert!(
-        body.lines().skip(2).all(|l| format!("{l}\n") == line),
-        "a cut line"
-    );
     let manifest: toml::Table = read("Cargo.toml").parse().unwrap();
     let repository = manifest["workspace"]["package"]["repository"]
         .as_str()
         .unwrap();
+    // A little over the limit, and forty times it: the second is more than a pipe or a reader's buffer holds, so
+    // a reader that stopped at the cut would leave the writer with a broken pipe (the workflow's first signing run
+    // failed there, on the 200 000 bytes of `[Unreleased]`).
+    for lines in [limit / line.len() + 50, 40 * limit / line.len()] {
+        let long = format!(
+            "## [{version}] - 2026-12-12\n\n### Added\n{}",
+            line.repeat(lines)
+        );
+        let (code, stdout, stderr) = notes(&on_tag, &long);
+        assert_eq!((code, stderr.as_str()), (Some(0), ""), "{lines} lines");
+        assert!(
+            stdout.len() > limit - line.len() && stdout.len() < 125_000,
+            "{}",
+            stdout.len()
+        );
+        let (body, rest) = stdout.trim_end().rsplit_once("\n\n").unwrap();
+        assert!(
+            body.lines().skip(2).all(|l| format!("{l}\n") == line),
+            "a cut line"
+        );
+        assert!(rest.starts_with("(Cut here: "), "{rest}");
+        assert!(
+            rest.ends_with(&format!("{repository}/blob/{tag}/CHANGELOG.md)")),
+            "{rest}"
+        );
+    }
+    // No entry is cut in two: the cut comes before the first entry that starts past the limit.
+    let entry = format!("- {}\n  {}\n", "entry ".repeat(16), "more ".repeat(16));
+    let long = format!(
+        "## [{version}] - 2026-12-12\n\n### Added\n{}",
+        entry.repeat(limit / entry.len() + 50)
+    );
+    let (code, stdout, stderr) = notes(&on_tag, &long);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""));
+    let (body, rest) = stdout.trim_end().rsplit_once("\n\n").unwrap();
     assert!(rest.starts_with("(Cut here: "), "{rest}");
     assert!(
-        rest.ends_with(&format!("{repository}/blob/{tag}/CHANGELOG.md)")),
-        "{rest}"
+        body.ends_with(entry.trim_end_matches('\n')),
+        "an entry cut in two"
     );
+    assert!(
+        body.len() > limit - entry.len() && body.len() <= limit + entry.len(),
+        "{}",
+        body.len()
+    );
+    // Whatever the section is made of, the notes stay under what GitHub takes: an entry of tens of thousands of
+    // bytes that starts before the limit, entries the cut does not know (`* `), one line longer than everything.
+    let max: usize = bash_constant(&script, "NOTES_MAX").parse().unwrap();
+    assert!(limit < max && max + 1_000 < 125_000, "{limit} {max}");
+    let huge = format!("- first\n{}", "  more of the entry\n".repeat(3_000));
+    for (what, text) in [
+        (
+            "a huge entry",
+            format!(
+                "{}{huge}{}",
+                line.repeat((limit - 5_000) / line.len()),
+                line.repeat(100)
+            ),
+        ),
+        ("other bullets", "* entry entry entry\n".repeat(10_000)),
+        ("one long line", format!("{}\n", "x".repeat(200_000))),
+    ] {
+        let long = format!("## [{version}] - 2026-12-12\n\n### Added\n{text}");
+        let (code, stdout, stderr) = notes(&on_tag, &long);
+        assert_eq!((code, stderr.as_str()), (Some(0), ""), "{what}");
+        assert!(stdout.len() < 125_000, "{what}: {}", stdout.len());
+        assert!(
+            stdout
+                .trim_end()
+                .lines()
+                .last()
+                .unwrap()
+                .starts_with("(Cut here: "),
+            "{what}"
+        );
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
