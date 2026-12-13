@@ -12,6 +12,14 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 ## [Unreleased]
 
 ### Added
+- The Windows archives need no Visual C++ Redistributable (ROADMAP 10.5.16): `persia.exe` and `persia-server.exe` link
+  the C runtime statically (`+crt-static`, set by `scripts/dist.sh` for the release build only) and import only parts
+  of Windows (`kernel32.dll`, `ntdll.dll`, `bcryptprimitives.dll`, `api-ms-win-core-synch-l1-2-0.dll`). The release
+  workflow lists the DLLs each `.exe` imports, on the Windows runner and again on the packaged archive, and fails on
+  any other. A build from source (`cargo install persia-cli`) keeps Rust's default, the dynamic runtime.
+  `docs/releasing.md` ("Windows: the C runtime"). For contributors, `just dist` (`scripts/dist.sh package`) now
+  refuses to run while `RUSTFLAGS` or another of cargo's rustc-flag variables is set, `scripts/dist.sh imports` checks
+  the headers `objdump -p` prints, and `cargo test -p xtask` holds the list to the page.
 - The Linux archives declare a glibc floor: **glibc 2.28 or newer** (ROADMAP 10.5.15). The release workflow builds the
   two Linux targets in a container of that glibc (pypa's `manylinux_2_28` image, pinned by digest, with a
   checksummed rustup), so a binary cannot be linked against a newer one, and `scripts/dist.sh` fails a build whose

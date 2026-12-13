@@ -8,7 +8,8 @@
 # the version, the dependencies and the toolchain (a release PR changes them), and on a manual run on any branch (once
 # this file is on main: GitHub dispatches only a workflow that is on the default branch).
 #
-# The Linux targets are built in a container whose glibc is the floor the archives declare (ROADMAP 10.5.15).
+# The Linux targets are built in a container whose glibc is the floor the archives declare (ROADMAP 10.5.15), and the
+# Windows binaries link the C runtime statically and import only the DLLs the script lists (ROADMAP 10.5.16).
 #
 # Either way it publishes nothing. The archives are artifacts of the run, kept 7 days; the token only reads
 # (`contents: read`, no job asks for more) and no secret is used. The GitHub Release with checksums and signatures is

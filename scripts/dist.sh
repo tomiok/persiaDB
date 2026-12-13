@@ -12,9 +12,11 @@
 #   scripts/dist.sh verify [<dir>]      <dir> (default target/dist, relative to the repository) holds the archives
 #                                       `names` prints and nothing else, and each holds one directory with its
 #                                       target's binary, LICENSE and NOTICE and nothing else; a Linux binary needs
-#                                       no glibc newer than the floor
+#                                       no glibc newer than the floor, a Windows one imports only the DLLs listed
 #   scripts/dist.sh glibc               read `objdump -T <binary>` on stdin, print the newest glibc version the
 #                                       binary needs, and fail when it is newer than the floor (GLIBC_FLOOR below)
+#   scripts/dist.sh imports             read `objdump -p <binary>` on stdin, print the DLLs a Windows binary imports,
+#                                       and fail on one that is not in WINDOWS_DLLS below, or on a delay-loaded one
 #
 # A script, not a `cargo xtask` command (ADR-0003 keeps repo tooling in xtask; ADR-0076's amendment records this
 # exception): the archives are written by tar and 7z either way, and a release runner then builds nothing but the two
@@ -41,6 +43,19 @@ BINS=(
 # release workflow builds the Linux targets in a container whose glibc is this one, so a build reaches it, and
 # `package` and `verify` fail on a binary that needs a newer one. Dotted digits only.
 GLIBC_FLOOR=2.28
+# The Windows binaries link the C runtime statically (ROADMAP 10.5.16): they need no Visual C++ Redistributable, and
+# the runner's compiler can change without a user noticing. `package` passes these flags to rustc for a Windows
+# target, and the zstd C library follows them (the cc crate compiles with /MT when the target has `crt-static`).
+WINDOWS_RUSTFLAGS='-C target-feature=+crt-static'
+# The DLLs a Windows binary may then import, in lower case: parts of Windows itself, and no C runtime
+# (vcruntime140.dll, msvcp140.dll, api-ms-win-crt-*.dll, ucrtbase.dll). `package` and `verify` fail on any other, so
+# a binary that starts to need one is a decision, written here and in docs/releasing.md.
+WINDOWS_DLLS=(
+    kernel32.dll
+    ntdll.dll
+    bcryptprimitives.dll
+    api-ms-win-core-synch-l1-2-0.dll
+)
 
 cd "$(dirname "$0")/.."
 
@@ -131,9 +146,56 @@ symbols() {
     objdump -T "$1" || die "objdump cannot read the dynamic symbols of $1"
 }
 
+# Reads the headers of a Windows binary (`objdump -p <binary>`, GNU or LLVM) on stdin, prints the DLLs it imports,
+# in lower case and sorted, and fails when one is not in WINDOWS_DLLS, when the binary delay-loads a DLL (the import
+# table does not name those), or when the text names no DLL at all: every Windows program imports one, so that is
+# not the output of objdump for a Windows binary.
+imports() {
+    local what="${1:-the binary}" text names delay name allowed found refused=
+    text="$(tr -d '\r')"
+    names="$(printf '%s\n' "$text" | sed -n 's/^[[:space:]]*DLL Name: //p' | tr '[:upper:]' '[:lower:]' | LC_ALL=C sort -u)"
+    [ -n "$names" ] || die "$what: no \`DLL Name:\` line in the headers on stdin (\`objdump -p <binary>\`)"
+    delay="$(printf '%s\n' "$text" | sed -n 's/^Entry d \([0-9a-f]*\) \([0-9a-f]*\) Delay Import Directory.*$/\1\2/p')"
+    [ -n "$delay" ] || die "$what: no \`Delay Import Directory\` line in the headers on stdin (\`objdump -p <binary>\`)"
+    case "$delay" in
+        *[!0]*) die "$what delay-loads a DLL, which its import table does not name (docs/releasing.md)" ;;
+    esac
+    for name in $names; do
+        found=
+        for allowed in "${WINDOWS_DLLS[@]}"; do
+            if [ "$name" = "$allowed" ]; then found=1; fi
+        done
+        if [ -z "$found" ]; then refused="$refused $name"; fi
+    done
+    if [ -n "$refused" ]; then
+        die "$what imports$refused: not a DLL a release binary may import (docs/releasing.md; WINDOWS_DLLS)"
+    fi
+    printf '%s\n' "$names"
+}
+
+# The headers `imports` reads, from the first of GNU objdump and llvm-objdump this machine has. Neither is a failure:
+# the imports are checked, never skipped.
+headers() {
+    local tool
+    for tool in objdump llvm-objdump; do
+        if command -v "$tool" > /dev/null; then
+            "$tool" -p "$1" || die "$tool cannot read the headers of $1"
+            return
+        fi
+    done
+    die "neither objdump nor llvm-objdump is installed: one reads the DLLs a Windows binary imports"
+}
+
 package() {
-    local version pin rustc_vv host target out dir suffix entry bin package exe printed stem archive glibc
+    local version pin rustc_vv host target out dir suffix entry bin package exe printed stem archive glibc flags dlls
     version="$(version)"
+    # A release is built with the rustc flags this script sets and no others. Cargo takes them from the first of
+    # these variables that is set, before any configuration file, so one from the caller would replace the flags
+    # below, or change a build that sets none, without a word.
+    flags="$(env | { grep -E -o '^(CARGO_ENCODED_RUSTFLAGS|RUSTFLAGS|CARGO_BUILD_RUSTFLAGS|CARGO_TARGET_[A-Za-z0-9_]+_RUSTFLAGS)=' || true; })"
+    if [ -n "$flags" ]; then
+        die "$(printf '%s' "$flags" | tr '\n' ' ' | tr -d '=') is set: a release is built with the rustc flags of scripts/dist.sh alone"
+    fi
     # The pinned toolchain (rust-toolchain.toml), which rustup selects in this directory: a release is built with
     # no other, so an override (`RUSTUP_TOOLCHAIN`, `cargo +x`) or a rustc that is not rustup's fails here.
     pin="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
@@ -154,6 +216,15 @@ package() {
     dir="${CARGO_TARGET_DIR:-target}/$target/release"
     suffix="$(exe_suffix "$target")"
     mkdir -p "$out"
+    case "$target" in
+        *-windows-msvc)
+            # `target.<triple>.rustflags`, as an environment variable: the flags reach the target's crates and not
+            # the build scripts, and nothing was set above them (checked at the start).
+            flags="CARGO_TARGET_$(printf '%s' "$target" | tr '[:lower:]-' '[:upper:]_')_RUSTFLAGS"
+            export "$flags=$WINDOWS_RUSTFLAGS"
+            echo "dist: $flags=$WINDOWS_RUSTFLAGS"
+            ;;
+    esac
     for entry in "${BINS[@]}"; do
         bin="${entry%%:*}"
         package="${entry#*:}"
@@ -166,6 +237,11 @@ package() {
                 # The oldest glibc the binary starts on, held to the declared floor before anything is archived.
                 glibc="$(symbols "$exe" | glibc "$bin for $target")"
                 echo "dist: $bin for $target needs glibc $glibc or newer (the floor is $GLIBC_FLOOR)"
+                ;;
+            *-windows-msvc)
+                # The DLLs the binary imports, held to the list before anything is archived.
+                dlls="$(headers "$exe" | imports "$bin for $target")"
+                echo "dist: $bin for $target imports $(printf '%s' "$dlls" | tr '\n' ' ')"
                 ;;
         esac
         stem="$bin-v$version-$target"
@@ -213,7 +289,7 @@ file_pattern() {
 }
 
 verify() {
-    local version dir target entry bin stem archive members want kind pattern glibc
+    local version dir target entry bin stem archive members want kind pattern glibc dlls
     version="$(version)"
     dir="${1:-${DIST_DIR:-target/dist}}"
     [ -d "$dir" ] || die "$dir is not a directory"
@@ -272,6 +348,11 @@ $want"
                     glibc="$(symbols "$scratch/$stem/$bin" | glibc "$archive: $bin")"
                     echo "dist: $archive: $bin needs glibc $glibc or newer (the floor is $GLIBC_FLOOR)"
                     ;;
+                *-windows-msvc)
+                    # And the imports of a Windows binary as it is packaged: this machine's objdump reads them.
+                    dlls="$(headers "$scratch/$stem/$bin" | imports "$archive: $bin")"
+                    echo "dist: $archive: $bin imports $(printf '%s' "$dlls" | tr '\n' ' ')"
+                    ;;
             esac
             echo "dist: ok $archive"
         done
@@ -285,5 +366,6 @@ case "${1:-}" in
     package) package "${2:-}" ;;
     verify) verify "${2:-}" ;;
     glibc) glibc ;;
-    *) die "usage: scripts/dist.sh version | names | package [<target>] | verify [<dir>] | glibc" ;;
+    imports) imports ;;
+    *) die "usage: scripts/dist.sh version | names | package [<target>] | verify [<dir>] | glibc | imports" ;;
 esac

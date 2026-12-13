@@ -104,6 +104,32 @@ tried.
   14 %, the median phrase query 57 % to 69 %, the median term query 3 % to 11 %), so it is a decision of its own
   (ROADMAP 10.5.21).
 
+### Windows: the C runtime
+
+The Windows binaries link the C runtime **statically** (`+crt-static`, ROADMAP 10.5.16). They need no
+Visual C++ Redistributable, and import only DLLs that are parts of Windows (Rust's target supports Windows 10 and
+Windows Server 2016, and later): `kernel32.dll`, `ntdll.dll`, `bcryptprimitives.dll` and
+`api-ms-win-core-synch-l1-2-0.dll`.
+
+- **Where it is set.** `scripts/dist.sh` gives rustc `-C target-feature=+crt-static` for the Windows target, through
+  cargo's variable for a target's flags, for the release build only; the zstd C library follows it. CI's Windows
+  tests, a contributor's build and `cargo install persia-cli` keep Rust's default, the dynamic runtime. Cargo takes
+  rustc flags from `RUSTFLAGS` and its other variables before that one, so the script refuses to package, for any
+  target, while one of them is set.
+- **How it is enforced.** The script lists the DLLs each `.exe` imports (`objdump -p`) on the Windows runner, before
+  it archives anything, and again in the last job on the `.exe` as packaged, and fails on a name outside the list
+  above (`WINDOWS_DLLS`), on a delay-loaded DLL, or without a tool to read them. `scripts/dist.sh imports` is that
+  check alone, reading the headers on its input. It sees what the program is linked against; a DLL a program loads
+  while it runs (std loads `dbghelp.dll` to print a backtrace) is not in that table.
+- **Adding a DLL.** A binary that starts to need another part of Windows (std's networking imports `ws2_32.dll`)
+  fails the build until its name is in `WINDOWS_DLLS` and in the list above. A C runtime DLL (`vcruntime140.dll`,
+  `api-ms-win-crt-*.dll`) is not added while this decision stands.
+- **What it costs.** The C runtime inside an `.exe` is the one of the Visual Studio the runner had on the day of the
+  build (the build job's log names the image; MSVC 14.52 on 2026-12-12), and a fix to it reaches users only in a new
+  release. Microsoft recommends the redistributable for that reason.
+- **What is not shown.** The runner has the redistributable installed, so the `--version` run there does not show a
+  start without it: the import table is the evidence (ROADMAP 10.5.22).
+
 The workflow runs on a version tag (step 7), and as a **dry run** of the workspace's version, with no tag: on a pull
 request that changes the workflow, `scripts/dist.sh`, `Cargo.toml`, `Cargo.lock` or `rust-toolchain.toml` (so on every
 release PR, step 6), and by hand on any branch (Actions, `release`, "Run workflow"). Tag or dry run, it publishes
@@ -113,6 +139,6 @@ nothing: its token only reads the repository, and the archives stay with the run
 (`scripts/dist.sh`), under `target/dist/`. On Linux it fails, before it archives anything, on a machine whose glibc is
 newer than the floor, since such a binary is not a release binary: run it in the image the workflow names to get one.
 
-Known limits of these archives, each a ROADMAP leaf: there is no static musl archive for Linux (10.5.21); the Windows binaries link the Visual C++ runtime the
-runner's compiler ships, dynamically (10.5.16); the macOS binaries are not signed or notarized (10.5.17); and two
-runs do not produce the same bytes (10.5.18).
+Known limits of these archives, each a ROADMAP leaf: there is no static musl archive for Linux (10.5.21); the Windows
+binaries were not started on a Windows without the Visual C++ runtime (10.5.22); the macOS binaries are not signed or
+notarized (10.5.17); and two runs do not produce the same bytes (10.5.18).

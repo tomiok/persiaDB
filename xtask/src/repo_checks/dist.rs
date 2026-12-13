@@ -9,6 +9,9 @@
 //!   Linux target is built in the manylinux image of that glibc and of its architecture, pinned by digest, with a
 //!   checked rustup, and `scripts/dist.sh glibc` fails on a symbol table that asks for a newer glibc, weakly or not,
 //!   or for none.
+//! - **The Windows C runtime (ROADMAP 10.5.16).** The script builds the Windows target with `+crt-static`, refuses
+//!   rustc flags from the environment, and `scripts/dist.sh imports` fails on headers that name a DLL outside the
+//!   script's `WINDOWS_DLLS` (parts of Windows, no C runtime), a delay-loaded DLL, or none.
 //! - **Binaries and names.** The script's `BINS` are `persia` from `persia-cli` and `persia-server` from
 //!   `persia-server`, each a binary its crate builds; `scripts/dist.sh names` prints the ten archives
 //!   `<binary>-v<version>-<target>.tar.gz` (`.zip` on Windows) for the workspace's version; and on a tag
@@ -649,6 +652,251 @@ fn a_binary_that_needs_a_newer_glibc_than_the_floor_fails() {
         assert!(
             stderr.contains("no GLIBC_ version"),
             "{versions:?}: {stderr}"
+        );
+    }
+}
+
+// --- The C runtime of the Windows archives (ROADMAP 10.5.16) ---
+
+/// The DLLs a Windows binary of a release may import, as the script lists them: parts of Windows, lower case.
+const WINDOWS_DLLS: [&str; 4] = [
+    "kernel32.dll",
+    "ntdll.dll",
+    "bcryptprimitives.dll",
+    "api-ms-win-core-synch-l1-2-0.dll",
+];
+
+/// Whether `dll` (lower case) is a C or C++ runtime of Visual Studio or the Universal CRT.
+fn c_runtime(dll: &str) -> bool {
+    [
+        "vcruntime",
+        "msvcp",
+        "msvcr",
+        "ucrtbase",
+        "api-ms-win-crt-",
+        "concrt",
+        "vcomp",
+    ]
+    .iter()
+    .any(|prefix| dll.starts_with(prefix))
+}
+
+#[test]
+fn the_windows_binaries_link_the_c_runtime_statically_and_import_only_listed_dlls() {
+    let script = read(SCRIPT);
+    assert_eq!(
+        bash_constant(&script, "WINDOWS_RUSTFLAGS"),
+        "'-C target-feature=+crt-static'"
+    );
+    assert_eq!(bash_array(&script, "WINDOWS_DLLS"), WINDOWS_DLLS);
+    for dll in WINDOWS_DLLS {
+        assert_eq!(dll, dll.to_lowercase());
+        assert!(!c_runtime(dll), "{SCRIPT}: `{dll}` is a C runtime");
+    }
+    // `package` gives the flags to the Windows target and checks the binary it built; `verify` checks it as packaged.
+    for needle in [
+        "export \"$flags=$WINDOWS_RUSTFLAGS\"",
+        "dlls=\"$(headers \"$exe\" | imports \"$bin for $target\")\"",
+        "dlls=\"$(headers \"$scratch/$stem/$bin\" | imports \"$archive: $bin\")\"",
+    ] {
+        assert!(
+            script.lines().any(|l| code(l).contains(needle)),
+            "{SCRIPT}: no `{needle}`"
+        );
+    }
+    // No flag comes from the repository's cargo configuration either: the script's variable would hide a target's,
+    // and a release of another target is built with none.
+    let config = read(".cargo/config.toml");
+    assert!(
+        !config.lines().any(|l| code(l).contains("rustflags")),
+        ".cargo/config.toml sets rustflags: scripts/dist.sh sets the flags of a release"
+    );
+    let workflow = read(WORKFLOW);
+    assert!(
+        !workflow.lines().any(|l| code(l).contains("RUSTFLAGS")),
+        "{WORKFLOW} sets RUSTFLAGS: scripts/dist.sh sets the flags of a release, and refuses any other"
+    );
+    let checklist = read("docs/releasing.md");
+    for needle in ["+crt-static", "Visual C++ Redistributable"] {
+        assert!(
+            checklist.contains(needle),
+            "docs/releasing.md: no `{needle}`"
+        );
+    }
+    for dll in WINDOWS_DLLS {
+        assert!(
+            checklist.contains(&format!("`{dll}`")),
+            "docs/releasing.md does not name `{dll}`"
+        );
+    }
+}
+
+/// The headers of a Windows binary as `objdump -p` prints the parts the script reads: the data directory's entry for
+/// delay imports, and one `DLL Name:` line for each imported DLL.
+#[cfg(unix)]
+fn pe_headers(dlls: &[&str], delay: Option<(&str, &str)>, indent: &str) -> String {
+    let mut text = String::from(
+        "\npersia.exe:     file format pei-x86-64\n\nThe Data Directory\n\
+         Entry 1 00000000006ad2e4 00000104 Import Directory [parts of .idata]\n\
+         Entry c 0000000000567000 00000480 Import Address Table Directory\n",
+    );
+    if let Some((address, size)) = delay {
+        text.push_str(&format!(
+            "Entry d {address} {size} Delay Import Directory\n"
+        ));
+    }
+    text.push_str("Entry e 0000000000000000 00000000 CLR Runtime Header\n\nThe Import Tables\n");
+    for dll in dlls {
+        text.push_str(&format!(
+            " lookup 006ad4e8 time 00000000 fwd 00000000 name 006ad9d6 addr 00567000\n\n\
+             {indent}DLL Name: {dll}\n{indent}vma:  Hint/Ord Member-Name Bound-To\n{indent}6ad9e4\t    0  WaitOnAddress\n\n"
+        ));
+    }
+    text
+}
+
+/// The [T] of ROADMAP 10.5.16 where no Windows binary can be built: `package` (on the Windows runner) and `verify`
+/// pipe `objdump -p <binary>` to the command this test feeds, so a binary that imports a DLL outside the list fails
+/// both. The second table is what the binaries imported before the leaf, with the C runtime linked dynamically.
+#[cfg(unix)]
+#[test]
+fn a_windows_binary_that_imports_another_dll_fails() {
+    const NONE: Option<(&str, &str)> = Some(("0000000000000000", "00000000"));
+    let imports = |text: &str| {
+        let out = dist_reading(&["imports"], text);
+        (
+            out.status.code(),
+            String::from_utf8(out.stdout).unwrap(),
+            String::from_utf8(out.stderr).unwrap(),
+        )
+    };
+    // The static binary: the four DLLs, `kernel32.dll` under both spellings the linker writes. GNU objdump indents
+    // the names with a tab and llvm-objdump with spaces, and on Windows the lines end in CR LF.
+    let listed = [
+        "kernel32.dll",
+        "api-ms-win-core-synch-l1-2-0.dll",
+        "bcryptprimitives.dll",
+        "KERNEL32.dll",
+        "ntdll.dll",
+    ];
+    let sorted =
+        "api-ms-win-core-synch-l1-2-0.dll\nbcryptprimitives.dll\nkernel32.dll\nntdll.dll\n";
+    for indent in ["\t", "    "] {
+        let text = pe_headers(&listed, NONE, indent);
+        assert_eq!(imports(&text), (Some(0), sorted.to_owned(), String::new()));
+        assert_eq!(
+            imports(&text.replace('\n', "\r\n")),
+            (Some(0), sorted.to_owned(), String::new())
+        );
+    }
+    assert_eq!(
+        imports(&pe_headers(&["KERNEL32.dll", "ntdll.dll"], NONE, "\t")),
+        (
+            Some(0),
+            "kernel32.dll\nntdll.dll\n".to_owned(),
+            String::new()
+        )
+    );
+
+    let refused = |text: &str, needle: &str| {
+        let (code, stdout, stderr) = imports(text);
+        assert_eq!((code, stdout.as_str()), (Some(1), ""), "{needle}: {stderr}");
+        assert!(stderr.starts_with("dist: the binary"), "{stderr}");
+        assert!(stderr.contains(needle), "{needle}: {stderr}");
+    };
+    // The dynamic C runtime, as measured before the leaf: every one of its seven DLLs is named.
+    let dynamic = [
+        "VCRUNTIME140.dll",
+        "api-ms-win-crt-math-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "api-ms-win-crt-locale-l1-1-0.dll",
+    ];
+    let mut before: Vec<&str> = listed.to_vec();
+    before.extend(dynamic);
+    let mut names: Vec<String> = dynamic.iter().map(|d| d.to_lowercase()).collect();
+    names.sort();
+    refused(
+        &pe_headers(&before, NONE, "\t"),
+        &format!(
+            "imports {}: not a DLL a release binary may import",
+            names.join(" ")
+        ),
+    );
+    // One DLL outside the list is enough, a part of Windows or not.
+    for other in [
+        "ws2_32.dll",
+        "USERENV.dll",
+        "vcruntime140_1.dll",
+        "ucrtbase.dll",
+        "zstd.dll",
+    ] {
+        let mut dlls = listed.to_vec();
+        dlls.insert(2, other);
+        refused(
+            &pe_headers(&dlls, NONE, "    "),
+            &format!("imports {}: not a DLL", other.to_lowercase()),
+        );
+    }
+    // A delay-loaded DLL has no `DLL Name:` line: the directory entry that is not empty is refused.
+    for delay in [
+        ("00000000003cf73c", "00000040"),
+        ("0000000000000000", "00000040"),
+    ] {
+        refused(&pe_headers(&listed, Some(delay), "\t"), "delay-loads a DLL");
+    }
+    // Text that is not the headers of a Windows binary is not passed.
+    refused(
+        &pe_headers(&listed, None, "\t"),
+        "no `Delay Import Directory` line",
+    );
+    refused(&pe_headers(&[], NONE, "\t"), "no `DLL Name:` line");
+    refused("", "no `DLL Name:` line");
+}
+
+/// `package` builds with the rustc flags the script sets: with one of cargo's variables for them in the environment
+/// it stops before it looks for a compiler.
+#[cfg(unix)]
+#[test]
+fn package_refuses_rustc_flags_from_the_environment() {
+    for (name, value) in [
+        ("RUSTFLAGS", "-C target-cpu=native"),
+        ("RUSTFLAGS", ""),
+        ("CARGO_ENCODED_RUSTFLAGS", "-Ctarget-feature=-crt-static"),
+        ("CARGO_BUILD_RUSTFLAGS", "-C debuginfo=2"),
+        ("CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS", ""),
+        (
+            "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS",
+            "-C link-arg=-s",
+        ),
+    ] {
+        let mut bash = std::process::Command::new("bash");
+        bash.arg(root().join(SCRIPT)).arg("package");
+        for other in [
+            "GITHUB_REF_TYPE",
+            "GITHUB_REF_NAME",
+            "RUSTFLAGS",
+            "CARGO_ENCODED_RUSTFLAGS",
+        ] {
+            bash.env_remove(other);
+        }
+        // No compiler to find, should the refusal ever be gone: the test then fails without building a release.
+        let out = bash
+            .env(name, value)
+            .env("PATH", "/usr/bin:/bin")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(1), "{name}: {stderr}");
+        assert_eq!(out.stdout, b"", "{name}");
+        assert_eq!(
+            stderr,
+            format!(
+                "dist: {name} is set: a release is built with the rustc flags of scripts/dist.sh alone\n"
+            ),
+            "{name}"
         );
     }
 }

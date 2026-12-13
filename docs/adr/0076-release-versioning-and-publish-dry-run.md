@@ -3,7 +3,7 @@
 - Status: proposed
 - Date: 2026-12-12
 - Related: SPEC §15; ROADMAP 10.1.42, 10.1.53, 10.1.55, 10.5.1, 10.5.2, 10.5.3, 10.5.8, 10.5.10, 10.5.12, 10.5.14,
-  10.5.15; ADR-0003, ADR-0063, ADR-0075
+  10.5.15, 10.5.16; ADR-0003, ADR-0018, ADR-0063, ADR-0075
 
 ## Context
 
@@ -107,7 +107,7 @@ The release also builds archives of the two binaries, `persia` (the `persia-cli`
    two binaries, and xtask is not built on Windows in CI. `cargo test -p xtask` runs the script's pure commands and
    its refusals, and holds its targets and binaries to the workflow's matrix and to the two crates.
 9. **What the archives do not promise yet**, each a ROADMAP leaf: a declared glibc floor or musl archives (10.5.15, see the amendment below; musl is 10.5.21),
-   the Windows C runtime (10.5.16), macOS signing and notarization (10.5.17), reproducible bytes (10.5.18).
+   the Windows C runtime (10.5.16, see the amendment below), macOS signing and notarization (10.5.17), reproducible bytes (10.5.18).
 
 ## Amendment (2026-12-12, ROADMAP 10.5.14): `persia`'s tests build and pass from its package
 
@@ -195,3 +195,49 @@ runner image and with what std links); the `ubuntu-22.04` runners (the same 2.34
 glibc 2.17 through a `docker run` step in manylinux2014 (an end-of-life base for distributions past their end of
 support); cargo-zigbuild (a cross-compiling tool, and `zig cc` as the C compiler and the linker of the released
 binaries only); musl as the only Linux archives (every Linux user would get the slower binary).
+
+## Amendment (2026-12-12, ROADMAP 10.5.16): the C runtime of the Windows archives
+
+The Windows binaries of 10.5.3 linked the C runtime dynamically, Rust's default for `x86_64-pc-windows-msvc`. Read
+from the archives of the dry run of 2026-12-12 (`objdump -p`; linker 14.52, build 37029, on the `windows-2025`
+image with Visual Studio 2026 18.12): `persia.exe` imported 132 symbols from twelve import descriptors, 37 of them
+from the C runtime, which is `VCRUNTIME140.dll` (9 symbols; it comes with the Visual C++ Redistributable, not with
+Windows) and six `api-ms-win-crt-*-l1-1-0.dll` (the Universal CRT, a part of Windows 10 and later). The rest were
+`kernel32.dll` (under two spellings), `ntdll.dll`, `bcryptprimitives.dll` and `api-ms-win-core-synch-l1-2-0.dll`.
+`persia-server.exe` imported the same DLLs without `bcryptprimitives.dll`. Neither delay-loads a DLL.
+
+1. **The C runtime is linked statically** (maintainer's decision, 2026-12-12): `-C target-feature=+crt-static`. The
+   binaries need no redistributable, and a change of the runner's Visual Studio does not reach a user's machine. The
+   zstd C library follows the flag: the `cc` crate compiles with `/MT` when the target has `crt-static`.
+2. **`scripts/dist.sh` sets it, for the release build only** (maintainer's decision, 2026-12-12): as
+   `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS`, cargo's `target.<triple>.rustflags`. The script always passes
+   `--target`, so the flag reaches the target's crates and not the build scripts. CI's Windows tests, a contributor's
+   build, `cargo install` and a future `persia-ffi` DLL (ADR-0018; Microsoft advises against a static runtime in a
+   DLL) keep the dynamic runtime.
+3. **The script refuses rustc flags from the environment.** Cargo takes them from the first of
+   `CARGO_ENCODED_RUSTFLAGS`, `RUSTFLAGS`, a target's and the build's, so a caller's variable would replace the flag
+   or change another target's build without a word. `package` stops, for any target, while `RUSTFLAGS`,
+   `CARGO_ENCODED_RUSTFLAGS`, `CARGO_BUILD_RUSTFLAGS` or a `CARGO_TARGET_<TRIPLE>_RUSTFLAGS` is set. The
+   repository's `.cargo/config.toml` sets none (`cargo test -p xtask`).
+4. **The imports are an allow-list of exact names**: `WINDOWS_DLLS` in the script, the four DLLs above, compared in
+   lower case. `scripts/dist.sh imports` reads `objdump -p` text (GNU or LLVM) and fails on any other name, on a
+   delay import directory that is not empty, and on text that names no DLL. `package` runs it on the Windows runner
+   before it archives a binary, and `verify` on the Linux runner of the last job, on the `.exe` as packaged; both
+   fail without an `objdump`. A new DLL is a deliberate edit of the list and of `docs/releasing.md`; std's own
+   networking (`ws2_32.dll`) will be the first.
+5. **What is not shown.** The runner has the redistributable installed, so its `--version` run cannot show a start
+   without it, and nothing was run on a Windows without it (ROADMAP 10.5.22). The list covers the import table: a
+   DLL loaded while the program runs (`dbghelp.dll`, by std, for a backtrace) is outside it.
+
+The leaf's premise, that the compiler changes under the `windows-2025` label, is weaker than it reads: the label has
+named the Visual Studio 2026 image since at least August 2026, and the move to "Visual Studio 2027" announced on
+2026-11-20 was a rename that was then paused. A static runtime makes the question moot for users either way; the
+runtime inside a release is the one of the build's day.
+
+Rejected: keeping the dynamic runtime and documenting the redistributable (a machine without it shows a missing-DLL
+dialog at the first run, installing it needs elevation, and the runner cannot prove the documented path);
+`.cargo/config.toml` (every Windows build of the repository would change, the future DLL included, and `RUSTFLAGS`
+replaces it without a word); `env:` in the workflow (`just dist` on a Windows machine would build another binary than
+the release); a static `vcruntime` with a dynamic Universal CRT (linker arguments no Rust documentation covers, not
+tried); shipping `vcruntime140.dll` in the archive (Microsoft limits that to licensed Visual Studio users and
+recommends against it, and an archive would no longer be the binary, `LICENSE` and `NOTICE`).
