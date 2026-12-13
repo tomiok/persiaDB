@@ -76,7 +76,7 @@ fn workspace_version() -> String {
 
 /// A line without its `#` comment (a whole-line one, or one after a space). A ` #` inside quotes is not a comment:
 /// what follows it in a `run:` line is code.
-fn code(line: &str) -> &str {
+pub(super) fn code(line: &str) -> &str {
     if line.trim_start().starts_with('#') {
         return "";
     }
@@ -99,7 +99,7 @@ fn code(line: &str) -> &str {
 }
 
 /// The elements of the bash array `name=( ... )` of `script`, written one per line.
-fn bash_array<'a>(script: &'a str, name: &str) -> Vec<&'a str> {
+pub(super) fn bash_array<'a>(script: &'a str, name: &str) -> Vec<&'a str> {
     script
         .lines()
         .skip_while(|l| *l != format!("{name}=("))
@@ -379,6 +379,15 @@ fn verify_refuses_a_directory_that_is_not_the_ten_archives() {
     std::fs::write(dir.join("SHA256SUMS"), "").unwrap();
     refused("a file that is not one of the ten", &not_the_set);
     std::fs::remove_file(dir.join("SHA256SUMS")).unwrap();
+    // A name that starts with a dot is a file of the directory too, with one dot or two.
+    for hidden in [".hidden", "..hidden"] {
+        std::fs::write(dir.join(hidden), "").unwrap();
+        refused(
+            "a hidden file beside the ten",
+            &format!("It holds:\n{hidden}\n"),
+        );
+        std::fs::remove_file(dir.join(hidden)).unwrap();
+    }
 
     // Inside an archive: one real archive under the first name, which `verify` opens first and stops at. Both checks
     // come before the kind of executable, so its binary is any file.
@@ -991,7 +1000,7 @@ fn block<'a>(workflow: &'a str, key: &str) -> Vec<&'a str> {
 
 /// The jobs of a workflow, in order: each name with the lines of its block, without comments and blank lines, with
 /// their indentation.
-fn jobs(workflow: &str) -> Vec<(&str, Vec<&str>)> {
+pub(super) fn jobs(workflow: &str) -> Vec<(&str, Vec<&str>)> {
     let mut jobs: Vec<(&str, Vec<&str>)> = Vec::new();
     let mut inside = false;
     for line in workflow.lines() {

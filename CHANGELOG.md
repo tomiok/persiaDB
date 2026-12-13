@@ -12,6 +12,11 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 ## [Unreleased]
 
 ### Added
+- For contributors: the shell scripts and the workflows are linted (ROADMAP 10.5.24, ADR-0003 amended).
+  `scripts/lint.sh`, which CI's lint job and `just check` run, checks `scripts/*.sh` with shellcheck and
+  `.github/workflows/` with actionlint, expressions, job conditions and `run:` blocks included, and fails on a
+  finding of any severity. Both tools are downloads the script pins by version and SHA-256 (shellcheck 0.12.0,
+  actionlint 1.7.12) and keeps under `target/tools/`, so `just check` needs `curl` and, the first time, the network.
 - A release's files are checksummed and signed, and the release workflow can publish them (ROADMAP 10.5.4, ADR-0077;
   no release exists yet, and the publishing step first runs on the first tag). A release is the ten archives,
   `SHA256SUMS`, and a keyless Sigstore signature `<file>.sigstore.json` of the checksum file and of each archive,

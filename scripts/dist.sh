@@ -409,12 +409,23 @@ assets() {
     done
 }
 
+# The names of everything the directory $1 holds, one per line, a name that starts with a dot included. Read with
+# globs, not from `ls`: a pattern that matches nothing stays as it is written, and names no file.
+entries() {
+    local path
+    for path in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+        if [ -e "$path" ] || [ -L "$path" ]; then
+            printf '%s\n' "${path##*/}"
+        fi
+    done
+}
+
 # Fails unless the directory $1 holds exactly the files listed in $3, which $2 names in the message.
 holds() {
     local members want
     [ -d "$1" ] || die "$1 is not a directory"
     want="$(printf '%s\n' "$3" | LC_ALL=C sort)"
-    members="$(ls -A "$1" | LC_ALL=C sort)"
+    members="$(entries "$1" | LC_ALL=C sort)"
     if [ "$members" != "$want" ]; then
         die "$1 does not hold exactly $2 of v$(version). It holds:
 $members
@@ -558,7 +569,7 @@ changed() {
     dir="$(cd "$1" && pwd)"
     rm -rf "$scratch/changed"
     mkdir "$scratch/changed"
-    for name in $(ls -A "$dir"); do
+    for name in $(entries "$dir"); do
         if [ "$name" = "$2" ]; then
             tamper "$dir/$name" "$scratch/changed/$name"
         else
