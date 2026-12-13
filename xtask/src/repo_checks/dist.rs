@@ -3,8 +3,12 @@
 //!
 //! - **Targets.** The script's `TARGETS` are the five the roadmap names, the workflow's build matrix has one entry
 //!   for each and no other, and each entry's runner is a machine of its target, named by its version (`ubuntu-24.04`,
-//!   never `ubuntu-latest`): the script runs every binary it packages, and on Linux the runner sets the glibc the
-//!   binary needs. The jobs outside the matrix name their runner's version too.
+//!   never `ubuntu-latest`): the script runs every binary it packages. The jobs outside the matrix name their runner's
+//!   version too.
+//! - **The glibc floor (ROADMAP 10.5.15).** The script's `GLIBC_FLOOR` is the number `docs/releasing.md` states, each
+//!   Linux target is built in the manylinux image of that glibc and of its architecture, pinned by digest, with a
+//!   checked rustup, and `scripts/dist.sh glibc` fails on a symbol table that asks for a newer glibc, weakly or not,
+//!   or for none.
 //! - **Binaries and names.** The script's `BINS` are `persia` from `persia-cli` and `persia-server` from
 //!   `persia-server`, each a binary its crate builds; `scripts/dist.sh names` prints the ten archives
 //!   `<binary>-v<version>-<target>.tar.gz` (`.zip` on Windows) for the workspace's version; and on a tag
@@ -356,6 +360,297 @@ fn verify_refuses_a_directory_that_is_not_the_ten_archives() {
     );
     std::fs::remove_dir_all(&staging).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// --- The glibc floor of the Linux archives (ROADMAP 10.5.15) ---
+
+/// The value of the script's constant `name=<value>`, written at the start of a line.
+fn bash_constant<'a>(script: &'a str, name: &str) -> &'a str {
+    let prefix = format!("{name}=");
+    let mut values = script.lines().filter_map(|l| l.strip_prefix(&prefix));
+    let value = values
+        .next()
+        .unwrap_or_else(|| panic!("{SCRIPT}: no `{name}=`"));
+    assert!(values.next().is_none(), "{SCRIPT}: `{name}=` twice");
+    code(value).trim()
+}
+
+/// The entries of a workflow's matrix, each the `key: value` lines from its `- target: <triple>` line to the next
+/// entry or to the end of the list (a line indented less).
+fn matrix_entries(workflow: &str) -> Vec<BTreeMap<&str, &str>> {
+    let mut entries: Vec<BTreeMap<&str, &str>> = Vec::new();
+    let mut indent = None;
+    for line in workflow.lines() {
+        let text = code(line).trim_end();
+        let depth = text.len() - text.trim_start().len();
+        let text = text.trim_start();
+        if let Some(target) = text.strip_prefix("- target: ") {
+            entries.push(BTreeMap::from([("target", target)]));
+            indent = Some(depth);
+        } else if indent.is_some_and(|i| depth > i) {
+            if let (Some(entry), Some((key, value))) = (entries.last_mut(), text.split_once(": ")) {
+                entry.insert(key, value.trim());
+            }
+        } else if !text.is_empty() {
+            indent = None;
+        }
+    }
+    entries
+}
+
+/// Why a matrix entry does not build its target against the glibc `floor`, if it does not: a Linux target is built in
+/// the manylinux image of that glibc and of its architecture, pinned by digest, with the checksum of the rustup it
+/// installs there; any other target has no container.
+fn container_problem(entry: &BTreeMap<&str, &str>, floor: &str) -> Option<String> {
+    let target = entry.get("target").copied().unwrap_or_default();
+    let container = entry.get("container").copied();
+    if !target.ends_with("-linux-gnu") {
+        return container.map(|c| format!("{target} is built in a container (`{c}`)"));
+    }
+    let arch = target.split('-').next().unwrap_or_default();
+    let image = format!("quay.io/pypa/manylinux_{}_{arch}", floor.replace('.', "_"));
+    let hex = |s: &str| s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    let pinned = container
+        .and_then(|c| c.strip_prefix(&image))
+        .and_then(|c| c.strip_prefix("@sha256:"))
+        .is_some_and(hex);
+    if !pinned {
+        return Some(format!(
+            "{target} is not built in `{image}@sha256:<digest>` (glibc {floor}): `{}`",
+            container.unwrap_or_default()
+        ));
+    }
+    (!entry.get("rustup_sha256").copied().is_some_and(hex))
+        .then(|| format!("{target}: no `rustup_sha256` of 64 hex digits"))
+}
+
+#[test]
+fn the_linux_targets_are_built_against_the_declared_glibc_floor() {
+    let script = read(SCRIPT);
+    let floor = bash_constant(&script, "GLIBC_FLOOR");
+    assert!(
+        super::stability::is_version(&format!("{floor}.0")),
+        "{SCRIPT}: GLIBC_FLOOR is `{floor}`, not `<major>.<minor>`"
+    );
+    let workflow = read(WORKFLOW);
+    let entries = matrix_entries(&workflow);
+    assert_eq!(entries.len(), TARGETS.len(), "{entries:#?}");
+    let problems: Vec<String> = entries
+        .iter()
+        .filter_map(|e| container_problem(e, floor))
+        .collect();
+    assert!(problems.is_empty(), "{WORKFLOW}: {problems:#?}");
+    // The job runs in its entry's container, and installs there the rustup whose version the workflow names.
+    for needle in [
+        "container: ${{ matrix.container }}",
+        "RUSTUP_SHA256: ${{ matrix.rustup_sha256 }}",
+        "echo \"$RUSTUP_SHA256  rustup-init\" | sha256sum -c -",
+        "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/$TARGET/rustup-init",
+    ] {
+        assert!(
+            workflow.lines().any(|l| code(l).contains(needle)),
+            "{WORKFLOW}: no `{needle}`"
+        );
+    }
+    let rustup: Vec<&str> = workflow
+        .lines()
+        .filter_map(|l| code(l).trim().strip_prefix("RUSTUP_VERSION: "))
+        .collect();
+    assert!(
+        matches!(rustup[..], [v] if super::stability::is_version(v)),
+        "{WORKFLOW}: RUSTUP_VERSION is {rustup:?}"
+    );
+    // The page states the same number, and the script checks it where a Linux binary is built and where the ten
+    // archives are checked.
+    let checklist = read("docs/releasing.md");
+    assert!(
+        checklist.contains(&format!("glibc {floor} or newer")),
+        "docs/releasing.md does not say `glibc {floor} or newer`"
+    );
+    assert_eq!(
+        script
+            .lines()
+            .filter(|l| code(l).contains("| glibc \""))
+            .count(),
+        2,
+        "{SCRIPT}: `package` and `verify` each pipe a binary's symbols to `glibc`"
+    );
+}
+
+#[test]
+fn a_linux_target_outside_the_floor_s_container_fails() {
+    let digest = "a".repeat(64);
+    let entry = |target: &'static str, container: Option<String>, rustup: Option<&'static str>| {
+        let workflow = format!(
+            "matrix:\n  include:\n    - target: {target}\n      os: x-1 # the runner\n{}{}    - target: other\n      os: y-2\nruns-on: z\n",
+            container.map_or(String::new(), |c| format!("      container: {c} # a tag\n")),
+            rustup.map_or(String::new(), |r| format!("      rustup_sha256: {r}\n")),
+        );
+        let entries = matrix_entries(&workflow);
+        assert_eq!(entries.len(), 2, "{workflow}");
+        assert_eq!(entries[1].len(), 2, "{workflow}");
+        container_problem(&entries[0], "2.28")
+    };
+    let sum = "b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55";
+    let image = |name: &str| Some(format!("quay.io/pypa/{name}@sha256:{digest}"));
+    for (target, name) in [
+        ("x86_64-unknown-linux-gnu", "manylinux_2_28_x86_64"),
+        ("aarch64-unknown-linux-gnu", "manylinux_2_28_aarch64"),
+    ] {
+        assert_eq!(entry(target, image(name), Some(sum)), None);
+    }
+    assert_eq!(entry("aarch64-apple-darwin", None, None), None);
+    let linux = "x86_64-unknown-linux-gnu";
+    for (target, container, rustup) in [
+        // On the runner itself, whose glibc is newer than the floor.
+        (linux, None, Some(sum)),
+        // Another glibc, another architecture, a tag instead of a digest, a short digest.
+        (linux, image("manylinux_2_34_x86_64"), Some(sum)),
+        (linux, image("manylinux_2_28_aarch64"), Some(sum)),
+        (
+            linux,
+            Some("quay.io/pypa/manylinux_2_28_x86_64:latest".to_owned()),
+            Some(sum),
+        ),
+        (
+            linux,
+            Some(format!(
+                "quay.io/pypa/manylinux_2_28_x86_64@sha256:{}",
+                &digest[1..]
+            )),
+            Some(sum),
+        ),
+        // A rustup that is not checked.
+        (linux, image("manylinux_2_28_x86_64"), None),
+        (linux, image("manylinux_2_28_x86_64"), Some("b1c8")),
+        // A container where no floor is declared.
+        (
+            "x86_64-pc-windows-msvc",
+            image("manylinux_2_28_x86_64"),
+            None,
+        ),
+    ] {
+        assert!(
+            entry(target, container.clone(), rustup).is_some(),
+            "{target} in {container:?} with {rustup:?}"
+        );
+    }
+    assert_eq!(bash_constant("A=1 # one\nB=2.28\n", "B"), "2.28");
+}
+
+/// Runs `bash scripts/dist.sh <args>` as a dry run, with `input` on its standard input.
+#[cfg(unix)]
+fn dist_reading(args: &[&str], input: &str) -> std::process::Output {
+    use std::io::Write as _;
+    let mut bash = std::process::Command::new("bash");
+    bash.arg(root().join(SCRIPT)).args(args);
+    bash.env_remove("GITHUB_REF_TYPE")
+        .env_remove("GITHUB_REF_NAME");
+    let mut child = bash
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+/// The [T] of ROADMAP 10.5.15 without a second build: `package` and `verify` pipe `objdump -T <binary>` to the
+/// command this test feeds, so a binary that needs a newer glibc than the floor fails both. The lines are in the
+/// form objdump prints for an undefined dynamic symbol.
+#[cfg(unix)]
+#[test]
+fn a_binary_that_needs_a_newer_glibc_than_the_floor_fails() {
+    let script = read(SCRIPT);
+    let floor = bash_constant(&script, "GLIBC_FLOOR");
+    let (major, minor) = floor.split_once('.').unwrap();
+    let minor: u32 = minor.parse().unwrap();
+    let table = |versions: &[&str]| -> String {
+        let mut text = String::from(
+            "\npersia:     file format elf64-x86-64\n\nDYNAMIC SYMBOL TABLE:\n\
+             0000000000000000  w   D  *UND*\t0000000000000000 __gmon_start__\n",
+        );
+        for (i, version) in versions.iter().enumerate() {
+            let weak = if i % 2 == 0 { " " } else { "w" };
+            text.push_str(&format!(
+                "0000000000000000  {weak}   DF *UND*\t0000000000000000 ({version}) symbol_{i}\n"
+            ));
+        }
+        text
+    };
+    let needs = |versions: &[&str]| {
+        let out = dist_reading(&["glibc"], &table(versions));
+        (
+            out.status.code(),
+            String::from_utf8(out.stdout).unwrap(),
+            String::from_utf8(out.stderr).unwrap(),
+        )
+    };
+    let at_floor = format!("GLIBC_{floor}");
+    // At the floor or older: the newest version is printed. `2.4` is older than `2.28`, though it sorts after it.
+    for (versions, newest) in [
+        (vec![at_floor.as_str()], floor),
+        (
+            vec!["GLIBC_2.2.5", at_floor.as_str(), "GLIBC_2.4", "GLIBC_2.17"],
+            floor,
+        ),
+        (vec!["GLIBC_2.4", "GLIBC_2.2.5", "GLIBC_2.3.4"], "2.4"),
+        (vec!["GLIBC_2.17", "GLIBC_PRIVATE", "GCC_3.0"], "2.17"),
+    ] {
+        assert_eq!(
+            needs(&versions),
+            (Some(0), format!("{newest}\n"), String::new()),
+            "{versions:?}"
+        );
+    }
+    // Newer than the floor, by a minor or a major, strongly or weakly (the second symbol of a table is weak).
+    let next = format!("{major}.{}", minor + 1);
+    let far = format!("{major}.{}", minor * 10);
+    let next_major = format!("{}.0", major.parse::<u32>().unwrap() + 1);
+    for newer in [next.as_str(), far.as_str(), next_major.as_str()] {
+        let symbol = format!("GLIBC_{newer}");
+        for versions in [
+            vec![symbol.as_str(), "GLIBC_2.17"],
+            vec!["GLIBC_2.17", symbol.as_str(), at_floor.as_str()],
+        ] {
+            let (code, stdout, stderr) = needs(&versions);
+            assert_eq!(
+                (code, stdout.as_str()),
+                (Some(1), ""),
+                "{versions:?}: {stderr}"
+            );
+            assert_eq!(
+                stderr,
+                format!(
+                    "dist: the binary needs glibc {newer}, newer than the declared floor {floor} (docs/releasing.md)\n"
+                ),
+                "{versions:?}"
+            );
+        }
+    }
+    // A table that names no glibc version is not passed either.
+    for versions in [
+        vec![],
+        vec!["GLIBC_PRIVATE"],
+        vec!["GCC_3.0", "GLIBCXX_3.4"],
+    ] {
+        let (code, stdout, stderr) = needs(&versions);
+        assert_eq!(
+            (code, stdout.as_str()),
+            (Some(1), ""),
+            "{versions:?}: {stderr}"
+        );
+        assert!(
+            stderr.contains("no GLIBC_ version"),
+            "{versions:?}: {stderr}"
+        );
+    }
 }
 
 /// The lines of the top-level block `key:` of a workflow: after its line, up to the next line that is not indented.

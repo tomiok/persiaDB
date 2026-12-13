@@ -12,6 +12,14 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 ## [Unreleased]
 
 ### Added
+- The Linux archives declare a glibc floor: **glibc 2.28 or newer** (ROADMAP 10.5.15). The release workflow builds the
+  two Linux targets in a container of that glibc (pypa's `manylinux_2_28` image, pinned by digest, with a
+  checksummed rustup), so a binary cannot be linked against a newer one, and `scripts/dist.sh` fails a build whose
+  binary asks for a newer glibc, where it is built and again on the packaged archive. They were built on Ubuntu 24.04
+  before and needed 2.34. `docs/releasing.md` ("Linux: the glibc floor") says what the floor covers and how to move
+  it. There is no static musl archive (ROADMAP 10.5.21). For contributors, `scripts/dist.sh glibc` checks a symbol
+  table (`objdump -T`) against the floor, and `cargo test -p xtask` holds the floor, the images and the page to each
+  other.
 - Prebuilt binaries are built, not yet published (ROADMAP 10.5.3). A `release` workflow
   (`.github/workflows/release.yml`) builds `persia` (the `persia-cli` crate) and `persia-server` with the pinned
   toolchain (the script refuses any other) on a GitHub-hosted runner of each target (`x86_64-unknown-linux-gnu`,

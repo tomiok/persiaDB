@@ -63,8 +63,8 @@ a GitHub-hosted runner of its target, never cross-compiled:
 
 | Target | Runner | Archive |
 |---|---|---|
-| `x86_64-unknown-linux-gnu` | `ubuntu-24.04` | `.tar.gz` |
-| `aarch64-unknown-linux-gnu` | `ubuntu-24.04-arm` | `.tar.gz` |
+| `x86_64-unknown-linux-gnu` | `ubuntu-24.04`, in a glibc 2.28 container | `.tar.gz` |
+| `aarch64-unknown-linux-gnu` | `ubuntu-24.04-arm`, in a glibc 2.28 container | `.tar.gz` |
 | `x86_64-apple-darwin` | `macos-26-intel` | `.tar.gz` |
 | `aarch64-apple-darwin` | `macos-26` | `.tar.gz` |
 | `x86_64-pc-windows-msvc` | `windows-2025` | `.zip` |
@@ -73,8 +73,36 @@ One archive per binary and target, ten in all, named `<binary>-vX.Y.Z-<target>.t
 example `persia-v0.1.0-aarch64-apple-darwin.tar.gz`. Each holds one directory named like the archive, with the binary,
 `LICENSE` and `NOTICE`. Each build job unpacks its archives and runs the binaries: `persia --version` must print
 `persia X.Y.Z` and `persia-server --version` `persia-server X.Y.Z`. A last job checks that the ten archives are there,
-with those three files each and nothing else. The Linux binaries link the system's glibc; the build job prints the
-oldest glibc each needs (2.34 for `x86_64`, built on Ubuntu 24.04).
+with those three files each and nothing else.
+
+### Linux: the glibc floor
+
+The Linux binaries need **glibc 2.28 or newer** (ROADMAP 10.5.15; `GLIBC_FLOOR` in `scripts/dist.sh`). That is the
+glibc of RHEL 8 and its rebuilds; Debian 11, Ubuntu 20.04, Amazon Linux 2023 and every later release of those have a
+newer one. Rust's targets also need Linux 3.2 (`x86_64`) or 4.1 (`aarch64`); no kernel older than the runners' was
+tried.
+
+- **How the build reaches it.** A binary needs the glibc it was linked against, or an older one. The two Linux jobs
+  therefore build in a container whose glibc is 2.28: pypa's `quay.io/pypa/manylinux_2_28_<arch>` (AlmaLinux 8, with
+  the C compiler the zstd library needs), pinned by digest in the workflow. The image has no rustup, so the job
+  downloads `rustup-init` of the version the workflow names and checks it against the SHA-256 the workflow holds for
+  its target, then installs the pinned toolchain as every other job does. Each binary's `--version` run happens in
+  that container, so on glibc 2.28 itself.
+- **How it is enforced.** `scripts/dist.sh` reads the dynamic symbols of each Linux binary (`objdump -T`), where it is
+  built and again in the last job on the binary as packaged, and fails when one asks for a glibc newer than the
+  floor, or when `objdump` is missing. A weak reference counts: a binary whose only newer reference was weak did not
+  start on an older glibc. `scripts/dist.sh glibc` is that check alone, reading a symbol table on its input.
+- **Moving it.** Raising the floor is a change of `GLIBC_FLOOR`, of the two images and of this section, and belongs
+  in the release notes. A newer image of the same glibc is a new digest (and its tag in the comment beside it); a
+  newer rustup is `RUSTUP_VERSION` and the two checksums from
+  `https://static.rust-lang.org/rustup/archive/<version>/<target>/rustup-init.sha256`. `cargo test -p xtask` holds
+  the image's name to the floor and to each target's architecture, and the page to the number.
+- **What it leaves out.** The binaries are dynamically linked (`libc`, `libm`, `libgcc_s`, and `libpthread` and
+  `libdl`, which a link against a glibc older than 2.34 still names). They do not start on a musl system (Alpine) or
+  in an image without `libgcc_s` (`busybox`, distroless `base`). There is no static musl archive: a musl build of
+  both binaries was static and started everywhere it was tried, and was slower in `persia bench` (200 000 documents: indexing 11 % to
+  14 %, the median phrase query 57 % to 69 %, the median term query 3 % to 11 %), so it is a decision of its own
+  (ROADMAP 10.5.21).
 
 The workflow runs on a version tag (step 7), and as a **dry run** of the workspace's version, with no tag: on a pull
 request that changes the workflow, `scripts/dist.sh`, `Cargo.toml`, `Cargo.lock` or `rust-toolchain.toml` (so on every
@@ -82,9 +110,9 @@ release PR, step 6), and by hand on any branch (Actions, `release`, "Run workflo
 nothing: its token only reads the repository, and the archives stay with the run for 7 days.
 
 `just dist` builds and checks the two archives of your machine's target the same way, with the same script
-(`scripts/dist.sh`), under `target/dist/`.
+(`scripts/dist.sh`), under `target/dist/`. On Linux it fails, before it archives anything, on a machine whose glibc is
+newer than the floor, since such a binary is not a release binary: run it in the image the workflow names to get one.
 
-Known limits of these archives, each a ROADMAP leaf: the Linux binaries need the glibc the build job prints or a
-newer one, and there is no static musl archive (10.5.15); the Windows binaries link the Visual C++ runtime the
+Known limits of these archives, each a ROADMAP leaf: there is no static musl archive for Linux (10.5.21); the Windows binaries link the Visual C++ runtime the
 runner's compiler ships, dynamically (10.5.16); the macOS binaries are not signed or notarized (10.5.17); and two
 runs do not produce the same bytes (10.5.18).

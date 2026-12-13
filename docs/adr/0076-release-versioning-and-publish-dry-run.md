@@ -2,8 +2,8 @@
 
 - Status: proposed
 - Date: 2026-12-12
-- Related: SPEC §15; ROADMAP 10.1.42, 10.1.53, 10.1.55, 10.5.1, 10.5.2, 10.5.3, 10.5.8, 10.5.10, 10.5.12, 10.5.14;
-  ADR-0003, ADR-0063, ADR-0075
+- Related: SPEC §15; ROADMAP 10.1.42, 10.1.53, 10.1.55, 10.5.1, 10.5.2, 10.5.3, 10.5.8, 10.5.10, 10.5.12, 10.5.14,
+  10.5.15; ADR-0003, ADR-0063, ADR-0075
 
 ## Context
 
@@ -97,15 +97,16 @@ The release also builds archives of the two binaries, `persia` (the `persia-cli`
    the archives are artifacts of the run. ROADMAP 10.5.4 adds the GitHub Release, and relaxes that rule
    (`xtask/src/repo_checks/dist.rs`) in the same change.
 5. **No build cache.** A release is built from the checkout and the registry alone.
-6. **Linux archives are glibc builds** on `ubuntu-24.04`; the build job prints the oldest glibc each binary needs
-   (2.34 on `x86_64`). No musl archive.
+6. **Linux archives are glibc builds**, and there is no musl archive. They were built on `ubuntu-24.04` itself and
+   needed glibc 2.34, which the build job only printed; ROADMAP 10.5.15 declared a floor and moved the build into a
+   container of it: see the amendment below.
 7. **`persia-server --version` answers** (`-V` too), std only, while the server is a placeholder: the workflow needs
    a line to compare, and every other invocation still fails with "not implemented (M11)" (ROADMAP 0.6.4).
 8. **A bash script, not an xtask command.** The packaging is `scripts/dist.sh`, an exception to ADR-0003's "repo
    tooling lives in xtask": tar and 7z write the archives either way, a release runner then builds nothing but the
    two binaries, and xtask is not built on Windows in CI. `cargo test -p xtask` runs the script's pure commands and
    its refusals, and holds its targets and binaries to the workflow's matrix and to the two crates.
-9. **What the archives do not promise yet**, each a ROADMAP leaf: a declared glibc floor or musl archives (10.5.15),
+9. **What the archives do not promise yet**, each a ROADMAP leaf: a declared glibc floor or musl archives (10.5.15, see the amendment below; musl is 10.5.21),
    the Windows C runtime (10.5.16), macOS signing and notarization (10.5.17), reproducible bytes (10.5.18).
 
 ## Amendment (2026-12-12, ROADMAP 10.5.14): `persia`'s tests build and pass from its package
@@ -145,3 +146,52 @@ Rejected: `required-features` on 34 `[[test]]` entries (a list in the manifest t
 skipped target says nothing); moving the suites to a never-published crate as 10.1.55 did for the engine's relax
 suites (34 files and their support modules, and it fixes neither the unit test, the doctests nor the bench);
 excluding the suites from the package; unpacking into a temporary directory (no build is reused between runs).
+
+## Amendment (2026-12-12, ROADMAP 10.5.15): the glibc floor of the Linux archives
+
+The Linux binaries of 10.5.3 were built on the `ubuntu-24.04` runners and needed glibc 2.34, a number the build only
+printed. Measured for this amendment on `x86_64` (both binaries, built as `scripts/dist.sh` builds them, in
+containers on one machine; nothing was built for `aarch64` before the workflow's own dry run):
+
+| Built in a userland with glibc | The binary needs | Why |
+|---|---|---|
+| 2.39 (Ubuntu 24.04, the runner) or 2.35 (Ubuntu 22.04) | 2.34 | `pthread_create`, `dlsym` and the other symbols glibc 2.34 moved into `libc` |
+| 2.31 (Ubuntu 20.04) | 2.30 | a weak `gettid` |
+| 2.28 (AlmaLinux 8, manylinux_2_28) | 2.28 | a weak `statx` |
+| 2.17 (CentOS 7, manylinux2014) | 2.16 | |
+
+The userland the build links against sets the number, not Rust (whose own floor is 2.17). A weak reference counts:
+the binary built against 2.31 did not start on Debian 10 (glibc 2.28) or Ubuntu 18.04 (2.27), though its only
+references newer than 2.17 were weak, and the binary built against 2.28 did not start on 2.17, 2.26 or 2.27. The 2.34
+of the runner is not stable either: a program that spawns a process references `pidfd_spawnp` at `GLIBC_2.39` when
+built there (seen in `xtask` and `cargo-deny`), which neither binary does yet.
+
+1. **The floor is glibc 2.28** (maintainer's decision, 2026-12-12): `GLIBC_FLOOR` in `scripts/dist.sh`, stated in
+   `docs/releasing.md`. It is the glibc of the RHEL 8 family, supported until 2029, which 2.34 leaves out; 2.17 would
+   add only distributions past their end of support.
+2. **The Linux targets are built in a container of that glibc**: the job's `container:` is pypa's
+   `quay.io/pypa/manylinux_2_28_<arch>` (AlmaLinux 8, with gcc for the zstd C library), pinned by digest, on the
+   runner of the target. It is still a native build on a machine of the target (item 1 of the first amendment). The
+   build cannot ask for more than the floor, and the `--version` run of each binary happens on the floor. A job
+   container cannot go lower: the runner's Node 24, which runs the JavaScript actions inside it, needs glibc 2.28.
+3. **rustup comes from a pinned, checksummed `rustup-init`.** The image has none; the job downloads the version the
+   workflow names (`RUSTUP_VERSION`) for its target and checks its SHA-256 before running it. The toolchain is then
+   the pinned one, as everywhere.
+4. **The script enforces it.** `scripts/dist.sh glibc` reads `objdump -T` text and fails when the newest `GLIBC_`
+   version referenced, weakly or not, is newer than the floor, or when there is none; `package` runs it on each Linux
+   binary it builds and `verify` on each as packaged, and both fail without `objdump`. `cargo test -p xtask` feeds
+   the command symbol tables (the [T] of 10.5.15 without a second build) and holds the floor, the images and
+   `docs/releasing.md` to each other.
+5. **No musl archive yet** (maintainer's decision, 2026-12-12). A musl build of both binaries was static and started
+   on glibc 2.17 to 2.43, Alpine, `busybox` and distroless `base`, where the glibc binaries do not start. In
+   `persia bench` (200 000 documents, 5 000 queries, two sets of interleaved rounds) it was slower: indexing 11 % to
+   14 %, the median phrase query 57 % to 69 %, the median term query 3 % to 11 %; the cause was not profiled. It
+   needs a musl C compiler on the runner and a second rustup target, so the "no cross-compilation" rule would have
+   to admit it. ROADMAP 10.5.21 decides it with the server's image (11.5.1).
+
+Rejected: declaring 2.34 and building on the runner (leaves out the RHEL 8 family, and the number moves with the
+runner image and with what std links); the `ubuntu-22.04` runners (the same 2.34, and the label is retired on
+2027-04-17); `almalinux:8` with `dnf install gcc` (a package install that is not pinned, in the release build);
+glibc 2.17 through a `docker run` step in manylinux2014 (an end-of-life base for distributions past their end of
+support); cargo-zigbuild (a cross-compiling tool, and `zig cc` as the C compiler and the linker of the released
+binaries only); musl as the only Linux archives (every Linux user would get the slower binary).

@@ -11,7 +11,10 @@
 #                                       and compare its `--version` line with the version
 #   scripts/dist.sh verify [<dir>]      <dir> (default target/dist, relative to the repository) holds the archives
 #                                       `names` prints and nothing else, and each holds one directory with its
-#                                       target's binary, LICENSE and NOTICE and nothing else
+#                                       target's binary, LICENSE and NOTICE and nothing else; a Linux binary needs
+#                                       no glibc newer than the floor
+#   scripts/dist.sh glibc               read `objdump -T <binary>` on stdin, print the newest glibc version the
+#                                       binary needs, and fail when it is newer than the floor (GLIBC_FLOOR below)
 #
 # A script, not a `cargo xtask` command (ADR-0003 keeps repo tooling in xtask; ADR-0076's amendment records this
 # exception): the archives are written by tar and 7z either way, and a release runner then builds nothing but the two
@@ -34,6 +37,10 @@ BINS=(
     persia:persia-cli
     persia-server:persia-server
 )
+# The oldest glibc a Linux archive's binary may need (ROADMAP 10.5.15; docs/releasing.md states this number). The
+# release workflow builds the Linux targets in a container whose glibc is this one, so a build reaches it, and
+# `package` and `verify` fail on a binary that needs a newer one. Dotted digits only.
+GLIBC_FLOOR=2.28
 
 cd "$(dirname "$0")/.."
 
@@ -82,6 +89,48 @@ names() {
     done
 }
 
+# Whether the dotted version $1 is newer than $2, compared number by number: 2.34 is newer than 2.4.
+newer() {
+    local i a b x y
+    local IFS=.
+    # shellcheck disable=SC2206 # split on the dots
+    x=($1) y=($2)
+    for ((i = 0; i < ${#x[@]} || i < ${#y[@]}; i++)); do
+        a="${x[i]:-0}"
+        b="${y[i]:-0}"
+        if ((10#$a > 10#$b)); then return 0; fi
+        if ((10#$a < 10#$b)); then return 1; fi
+    done
+    return 1
+}
+
+# Reads the dynamic symbol table of a Linux binary (`objdump -T <binary>`) on stdin, prints the newest glibc version
+# one of its symbols asks for, which is the oldest glibc the binary starts on, and fails when that is newer than
+# GLIBC_FLOOR. Every reference counts, a weak one too: built against glibc 2.31 and run on 2.28, a binary whose only
+# newer reference was a weak `gettid@GLIBC_2.30` did not start (measured for ROADMAP 10.5.15). A table that names no
+# glibc version fails as well: it is not the table of a binary linked against glibc, or objdump printed something else.
+glibc() {
+    local what="${1:-the binary}" version needed=
+    [[ "$GLIBC_FLOOR" =~ ^[0-9]+(\.[0-9]+)+$ ]] || die "GLIBC_FLOOR is '$GLIBC_FLOOR', not a version"
+    while IFS= read -r version; do
+        version="${version#GLIBC_}"
+        if [ -z "$needed" ] || newer "$version" "$needed"; then
+            needed="$version"
+        fi
+    done < <(grep -E -o 'GLIBC_[0-9]+(\.[0-9]+)+' || true)
+    [ -n "$needed" ] || die "$what: no GLIBC_ version in the symbol table on stdin (\`objdump -T <binary>\`)"
+    if newer "$needed" "$GLIBC_FLOOR"; then
+        die "$what needs glibc $needed, newer than the declared floor $GLIBC_FLOOR (docs/releasing.md)"
+    fi
+    printf '%s\n' "$needed"
+}
+
+# The symbol table `glibc` reads. No objdump is a failure: the floor is checked, never skipped.
+symbols() {
+    command -v objdump > /dev/null || die "objdump (binutils) is not installed: it reads the glibc a Linux binary needs"
+    objdump -T "$1" || die "objdump cannot read the dynamic symbols of $1"
+}
+
 package() {
     local version pin rustc_vv host target out dir suffix entry bin package exe printed stem archive glibc
     version="$(version)"
@@ -112,6 +161,13 @@ package() {
         # either turns on in a common dependency (persia-cli's `persia/internal`).
         cargo build --release --locked --target "$target" -p "$package" --bin "$bin"
         exe="$dir/$bin$suffix"
+        case "$target" in
+            *-linux-gnu)
+                # The oldest glibc the binary starts on, held to the declared floor before anything is archived.
+                glibc="$(symbols "$exe" | glibc "$bin for $target")"
+                echo "dist: $bin for $target needs glibc $glibc or newer (the floor is $GLIBC_FLOOR)"
+                ;;
+        esac
         stem="$bin-v$version-$target"
         archive="$stem$(archive_suffix "$target")"
         rm -rf "${out:?}/$stem" "${out:?}/$stem.check" "${out:?}/$archive"
@@ -141,15 +197,6 @@ package() {
         rm -rf "${out:?}/$stem" "${out:?}/$stem.check" \
             || echo "dist: could not remove $out/$stem or $out/$stem.check" >&2
         echo "dist: $out/$archive holds '$printed'"
-        case "$target" in
-            *-linux-gnu)
-                # The newest glibc symbol version the binary asks for: the oldest glibc it starts on.
-                if command -v objdump > /dev/null; then
-                    glibc="$(objdump -T "$exe" | { grep -o 'GLIBC_[0-9.]*' || true; } | LC_ALL=C sort -u -V | tail -n 1)"
-                    echo "dist: $bin for $target needs glibc ${glibc#GLIBC_} or newer"
-                fi
-                ;;
-        esac
     done
 }
 
@@ -166,7 +213,7 @@ file_pattern() {
 }
 
 verify() {
-    local version dir target entry bin stem archive members want kind pattern
+    local version dir target entry bin stem archive members want kind pattern glibc
     version="$(version)"
     dir="${1:-${DIST_DIR:-target/dist}}"
     [ -d "$dir" ] || die "$dir is not a directory"
@@ -218,6 +265,14 @@ $want"
             case "$archive" in
                 *.tar.gz) [ -x "$scratch/$stem/$bin" ] || die "$archive: $bin has no execute permission" ;;
             esac
+            case "$target" in
+                *-linux-gnu)
+                    # Checked again on the binary as it is packaged, for both architectures: objdump reads the
+                    # symbol table of either.
+                    glibc="$(symbols "$scratch/$stem/$bin" | glibc "$archive: $bin")"
+                    echo "dist: $archive: $bin needs glibc $glibc or newer (the floor is $GLIBC_FLOOR)"
+                    ;;
+            esac
             echo "dist: ok $archive"
         done
     done
@@ -229,5 +284,6 @@ case "${1:-}" in
     names) names ;;
     package) package "${2:-}" ;;
     verify) verify "${2:-}" ;;
-    *) die "usage: scripts/dist.sh version | names | package [<target>] | verify [<dir>]" ;;
+    glibc) glibc ;;
+    *) die "usage: scripts/dist.sh version | names | package [<target>] | verify [<dir>] | glibc" ;;
 esac
