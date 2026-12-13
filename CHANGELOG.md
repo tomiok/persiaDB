@@ -12,6 +12,23 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 ## [Unreleased]
 
 ### Added
+- Installing the macOS binaries is documented and checked in every run of the release workflow (ROADMAP 10.5.17,
+  ADR-0076 amended; open until the first release can be downloaded). The macOS binaries are not signed with a
+  Developer ID and not notarized. Downloaded with `curl` they start as they are; a download a browser marked needs
+  `xattr -d com.apple.quarantine <archive>` before it is unpacked (`tar` and the Finder both pass the mark on).
+  `docs/releasing.md` ("macOS: Gatekeeper and the quarantine mark") has the commands, and what no run on a hosted
+  runner can show. For contributors, `scripts/dist.sh macos-install`.
+- The Windows binaries are started on a Windows without the Visual C++ runtime in every run of the release workflow
+  (ROADMAP 10.5.22, ADR-0076 amended). The runner that builds them has the runtime, so the build job also runs both
+  binaries, unpacked from their archives, in Microsoft's Nano Server image (pinned by digest), where no
+  `vcruntime140.dll` is; a program built with the default, dynamic runtime must fail there, which shows the
+  container would not start a binary that needs it. `docs/releasing.md` ("Windows: the C runtime"). For
+  contributors, `scripts/dist.sh bare-windows` and `bare-report`.
+- For contributors: the shell scripts and the workflows are linted (ROADMAP 10.5.24, ADR-0003 amended).
+  `scripts/lint.sh`, which CI's lint job and `just check` run, checks `scripts/*.sh` with shellcheck and
+  `.github/workflows/` with actionlint, expressions, job conditions and the `run:` blocks it reads as bash
+  included, and fails on a finding of any severity. Both tools are downloads the script pins by version and SHA-256 (shellcheck 0.12.0,
+  actionlint 1.7.12) and keeps under `target/tools/`, so `just check` needs `curl` and, the first time, the network.
 - A release's files are checksummed and signed, and the release workflow can publish them (ROADMAP 10.5.4, ADR-0077;
   no release exists yet, and the publishing step first runs on the first tag). A release is the ten archives,
   `SHA256SUMS`, and a keyless Sigstore signature `<file>.sigstore.json` of the checksum file and of each archive,

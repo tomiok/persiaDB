@@ -862,17 +862,19 @@ handle holds a reader lease (13.7.7).
 
 ### M10 — Embedded API
 
-In progress (83 of 95). Depends on M6, M7, M8, and M9. The first user-facing release. Done: public `Db`,
+In progress (84 of 95). Depends on M6, M7, M8, and M9. The first user-facing release. Done: public `Db`,
 `OpenOptions` and `Collection` (with documents, search, blobs, `Db::backup`, and the `async` feature's `AsyncDb` and
 `AsyncCollection`), concurrency and shutdown semantics, rustdoc and examples, a README quickstart that CI actually
 runs, the `persia` CLI, and the release policy: versioning, a `cargo publish --dry-run` job, `docs/stability.md`
 (deprecation, MSRV, supported versions), `docs/releasing.md`, and a release workflow that builds the prebuilt
-binaries of `persia` and `persia-server` (Linux with a glibc floor of 2.28, Windows with a static C runtime) and has
-a dry run. In progress: signed GitHub Releases with checksums (10.5.4: the workflow writes the checksum file, signs
-and checks in its dry run; the job that publishes first runs on the first tag) and 10.1.70. Left for v1.0: the rest
-of release engineering (10.5: the `v0.1.0-alpha` tag that states the format is unstable, the install paths for the
-prebuilt binaries, static musl archives, a start on a Windows without the Visual C++ runtime, macOS signing, who may
-push a release tag, `cargo-semver-checks`, and the move of the analyzers to Unicode 18.0.0).
+binaries of `persia` and `persia-server` (Linux with a glibc floor of 2.28, Windows with a static C runtime, started
+in every run on a Windows without the Visual C++ runtime) and has a dry run. In progress: signed GitHub Releases with
+checksums (10.5.4: the workflow writes the checksum file, signs and checks in its dry run; the job that publishes
+first runs on the first tag), the macOS install paths (10.5.17: the binaries carry no Developer ID signature, the
+documented paths run on a Mac of each architecture in every run, and a download from a published release is checked
+after the first tag) and 10.1.70. Left for v1.0: the rest of release engineering (10.5: the `v0.1.0-alpha` tag that
+states the format is unstable, the install paths for the prebuilt binaries, static musl archives, who may push a
+release tag, `cargo-semver-checks`, and the move of the analyzers to Unicode 18.0.0).
 See [Embedded API](#embedded-api).
 
 ### M11 — Server

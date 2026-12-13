@@ -3,7 +3,7 @@
 - Status: proposed
 - Date: 2026-12-12
 - Related: SPEC §15; ROADMAP 10.1.42, 10.1.53, 10.1.55, 10.5.1, 10.5.2, 10.5.3, 10.5.8, 10.5.10, 10.5.12, 10.5.14,
-  10.5.15, 10.5.16; ADR-0003, ADR-0018, ADR-0063, ADR-0075, ADR-0077
+  10.5.15, 10.5.16, 10.5.17, 10.5.22, 10.5.25; ADR-0003, ADR-0018, ADR-0063, ADR-0075, ADR-0077
 
 ## Context
 
@@ -108,7 +108,8 @@ The release also builds archives of the two binaries, `persia` (the `persia-cli`
    two binaries, and xtask is not built on Windows in CI. `cargo test -p xtask` runs the script's pure commands and
    its refusals, and holds its targets and binaries to the workflow's matrix and to the two crates.
 9. **What the archives do not promise yet**, each a ROADMAP leaf: a declared glibc floor or musl archives (10.5.15, see the amendment below; musl is 10.5.21),
-   the Windows C runtime (10.5.16, see the amendment below), macOS signing and notarization (10.5.17), reproducible bytes (10.5.18).
+   the Windows C runtime (10.5.16, see the amendment below), macOS signing and notarization (10.5.17, see the
+   amendment below; signing itself is now 10.5.25), reproducible bytes (10.5.18).
 
 ## Amendment (2026-12-12, ROADMAP 10.5.14): `persia`'s tests build and pass from its package
 
@@ -227,7 +228,7 @@ Windows) and six `api-ms-win-crt-*-l1-1-0.dll` (the Universal CRT, a part of Win
    fail without an `objdump`. A new DLL is a deliberate edit of the list and of `docs/releasing.md`; std's own
    networking (`ws2_32.dll`) will be the first.
 5. **What is not shown.** The runner has the redistributable installed, so its `--version` run cannot show a start
-   without it, and nothing was run on a Windows without it (ROADMAP 10.5.22). The list covers the import table: a
+   without it, and nothing was run on a Windows without it (ROADMAP 10.5.22; see the amendment below). The list covers the import table: a
    DLL loaded while the program runs (`dbghelp.dll`, by std, for a backtrace) is outside it.
 
 The leaf's premise, that the compiler changes under the `windows-2025` label, is weaker than it reads: the label has
@@ -242,3 +243,102 @@ replaces it without a word); `env:` in the workflow (`just dist` on a Windows ma
 the release); a static `vcruntime` with a dynamic Universal CRT (linker arguments no Rust documentation covers, not
 tried); shipping `vcruntime140.dll` in the archive (Microsoft limits that to licensed Visual Studio users and
 recommends against it, and an archive would no longer be the binary, `LICENSE` and `NOTICE`).
+
+## Amendment (2026-12-13, ROADMAP 10.5.22): a start on a Windows without the Visual C++ runtime
+
+The Windows binaries import no C runtime DLL (the amendment above), and the runner that runs their `--version` has
+the Visual C++ runtime, so no run showed a start on a machine without it. Measured on `windows-2025` (image
+`windows-2025-vs2026`, Windows 10.0.26100.33828, Docker 29.7.2 with process isolation) on 2026-12-13, with the
+archives of a dry run and, as a control, the binaries of an earlier dry run that linked the runtime dynamically:
+
+| Where | Cost | The release binaries | The dynamic control |
+|---|---|---|---|
+| `mcr.microsoft.com/windows/nanoserver:ltsc2025` | pulled in 24 s, 489 MB | print the version | exit `0xC0000135` |
+| `mcr.microsoft.com/windows/servercore:ltsc2025` | pulled in 327 s, 5.6 GB | print the version | exit `0xC0000135` |
+| the runner, its System32 copies moved away | none | start | starts: five more directories of `PATH` hold `vcruntime140.dll` |
+| the runner, copies moved and `PATH` cut to System32 | none | start | exit `0xC0000135` |
+
+Nano Server holds no `vcruntime140*.dll` and no `msvcp140*.dll` at all (it has `ucrtbase.dll`, a part of Windows);
+Server Core holds the three `_clr0400` copies of the .NET Framework and no `vcruntime140.dll`. The image of the tag
+was newer (26100.34034) than the runner's Windows (26100.33828) and ran.
+
+1. **A Nano Server container, with a control** (maintainer's decision, 2026-12-13). `scripts/dist.sh bare-windows`,
+   a step of the Windows build job after `package`: it unpacks the two archives and runs each binary in the image,
+   and beside them a one-line program it builds with rustc and no flag, so with the dynamic runtime.
+2. **The image is pinned by digest** in the script (`WINDOWS_BARE_IMAGE`: the image index of `ltsc2025` on the day,
+   its tag and Windows version in a comment), as the manylinux images of the Linux builds are. The pinned image
+   (26100.34034) is newer than the runner's Windows that was measured (26100.33828), and ran; it becomes the older
+   of the two, the direction Microsoft documents, once the runner's image passes it.
+3. **What a passing run is** (`scripts/dist.sh bare-report`, which reads what the container printed): a search of the
+   container's drive for the runtime's DLLs (`dir /a /s /b`: hidden and system files too, in the directories the
+   container's user may list) found none; each binary printed `<binary> <version>` and ended with 0;
+   and the control ended with `-1073741515` (`0xC0000135`, a DLL was not found) and printed nothing. Before the
+   container runs, the control must import `vcruntime140.dll` and start on the runner. The exit codes are read as
+   text printed by `cmd` inside the container: Git Bash would show 127 for this status (read in the source of the
+   Git for Windows runtime, not measured). Before it asks for the image the script waits for Docker's engine, about
+   two minutes at most, and asks Windows for its service while it does not answer: on some runners of the image the
+   service (`AUTO_START`) was stopped when the job reached the step, having ended with an error (`sc query`:
+   STOPPED, exit 1066, service exit 1; three rehearsals, up to 40 s into the job; one failed at the pull, and
+   where `net start docker` was tried the engine answered within seconds). Why was not established.
+4. **Why the control.** The binaries ask for no runtime DLL, so the loader never looks for one, and they would
+   start in every environment of the table. The run is evidence only where a program that does ask for it fails;
+   the control also catches a copy of the runtime the search did not see.
+5. **It gates the release**: a step of `build`, which every later job needs.
+
+What it does not show: a start on Windows 10 or 11, or on an older Windows Server; Nano Server is one small Windows
+of the runner's own version.
+
+Rejected: Server Core (five more minutes on every Windows build, dry runs included, for the same answer); moving
+the DLLs away on the runner (it changes System32, three files cannot be moved, and it is right only with `PATH` cut
+down as well); a check that `vcruntime140.dll` is absent, alone (on the runner it is present, and in a container
+it shows nothing without a program that needs it); the job's `container:` key (Linux only); a control taken from
+an older run's artifacts (they expire; rustc builds one in a second).
+
+## Amendment (2026-12-13, ROADMAP 10.5.17): the macOS archives without a Developer ID
+
+The macOS binaries are not signed with a Developer ID and not notarized. Measured on `macos-26` (arm64) and
+`macos-26-intel`, both macOS 26.7.3 with `spctl --status` reporting assessments enabled and `csrutil status`
+reporting System Integrity Protection disabled, on the archives of a dry run (2026-12-13):
+
+- The `aarch64` binary is signed ad hoc by the linker (`flags=0x20002(adhoc,linker-signed)`); the `x86_64` one is
+  not signed at all. `spctl --assess --type execute` rejects both.
+- A file fetched with `curl` carries no `com.apple.quarantine` attribute, and neither does what `tar` unpacks from it.
+- From an archive that carries the attribute, as a browser's download does (`0083;<time>;Safari;<id>`, and `0081`),
+  both `tar -xzf` and the Finder's Archive Utility pass it on to the unpacked binary. A note of Apple's developer
+  support says `tar` does not; Apple's published source of `tar` does, and the runs agree with the source.
+- The runners **started the binary with the attribute** (exit 0, both values, directly and through zsh). So no run
+  on a hosted runner can show Gatekeeper's refusal, or that a signature or a command lifts it. Which of the
+  runner's differences from a user's Mac lets a marked binary start was not established.
+
+1. **A documented workaround, not a signature** (maintainer's decision, 2026-12-13). `docs/releasing.md` ("macOS:
+   Gatekeeper and the quarantine mark") gives the paths: `curl` and `tar`, which leave no mark; and for a browser's
+   download, `xattr -d com.apple.quarantine` on the archive before it is unpacked, or `xattr -dr` on the unpacked
+   directory.
+2. **Every run of the workflow runs those paths**: the job `macos-install`, on a Mac of each architecture, with no
+   toolchain, from the archives the build uploaded (`scripts/dist.sh macos-install`). It checks the mark, since it
+   cannot see the dialog: no mark after `curl` and `tar`; the mark on the binary when a marked archive is unpacked,
+   which is what the page warns of, so a macOS whose `tar` stops passing it on fails the job; no mark after each
+   `xattr` command; and the `--version` line each time. `archives` waits for it, so nothing is signed or published
+   while a documented path fails.
+3. **The leaf stays open until the first tag** (maintainer's decision, 2026-12-13). No run of the workflow, a
+   tag's included, downloads from a Release: the job runs before `release`, which waits for it, so its archives are
+   the run's own, from a directory (`file://`). `scripts/dist.sh macos-install` also takes the `https://` address
+   of a Release's files; that form is run by hand, on a Mac, after the first tag's Release is published
+   (`docs/releasing.md`, step 7), and the leaf is ticked when it has (ROADMAP 10.5.2). Until then the repo checks
+   run it against a stand-in `curl`, which shows what the script asks for and nothing of what GitHub serves.
+4. **Signing is its own leaf** (ROADMAP 10.5.25). A Developer ID needs an Apple Developer Program membership, a
+   certificate that only the account holder can create, and three to five secrets in the repository, where the
+   release's own signatures were decided to need none (ADR-0077). A notarization ticket cannot be stapled to a bare
+   binary or to a `.tar.gz`, so Gatekeeper would still ask Apple at the first start.
+
+What it does not show: Gatekeeper refusing a marked binary and the same binary starting after the command, on a Mac
+with a screen; the "Open Anyway" button of System Settings for a command-line binary; macOS 15 or older.
+
+Rejected: signing the `x86_64` binary ad hoc so that both carry a signature (it changes nothing Gatekeeper decides,
+and Intel Macs run unsigned code); a check of `spctl --assess` in the job (it rejects every binary without a
+Developer ID, so it would only ever fail); taking the leaf as done on the dry run's archives (the download step of
+the documented path cannot run before a Release exists).
+
+Not decided: a job after `release` that runs the `https://` form on the two macOS runners. It would put the leaf's
+"on a macOS runner" in the workflow and need no Mac at hand, but it cannot hold a publication back and would itself
+be unrun until the first tag.

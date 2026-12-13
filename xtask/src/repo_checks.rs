@@ -6,7 +6,8 @@
 //! dev-dependencies and the golden fixture copies (`repo_checks/packages.rs`), the shown samples equal to a doctest
 //! (`repo_checks/samples.rs`), the release policy pages (`repo_checks/stability.rs`), versioning, the changelog and
 //! the published manifests (`repo_checks/release.rs`), the release workflow, its script and every workflow's
-//! pinned actions (`repo_checks/dist.rs`), and the feature gates of `persia`'s tests (`repo_checks/gates.rs`).
+//! pinned actions (`repo_checks/dist.rs`), the lint of the shell scripts and the workflows (`repo_checks/lint.rs`), and
+//! the feature gates of `persia`'s tests (`repo_checks/gates.rs`).
 
 #[cfg(test)]
 mod dist;
@@ -18,6 +19,8 @@ mod guide_api;
 mod guides;
 #[cfg(test)]
 mod includes;
+#[cfg(test)]
+mod lint;
 #[cfg(test)]
 mod packages;
 #[cfg(test)]

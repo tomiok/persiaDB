@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-10-09
-- Related: ADR-0001 (amends its enforcement details), CLAUDE.md "Dependencies"; ROADMAP 0.5, 11.1.3–11.1.4
+- Related: ADR-0001 (amends its enforcement details), CLAUDE.md "Dependencies"; ROADMAP 0.5, 11.1.3–11.1.4, 10.5.24
 
 ## Context
 
@@ -38,3 +38,37 @@ arbitrary code on every build.
 - **Bash scripts:** fine for small glue, fragile for the ROADMAP parser and graph renderer.
 - **`build.rs` codegen with a vendored `protoc`:** avoids the install step, but still runs codegen on every build
   and hides the generated API from review.
+
+## Amendment (2026-12-13, ROADMAP 10.5.24): shellcheck and actionlint, as pinned downloads
+
+`scripts/dist.sh` (ADR-0076's amendment for ROADMAP 10.5.3, item 8) is bash that no tool read, and nothing parsed the
+workflows' expressions and job conditions but GitHub, on a run. Decided by the maintainer (2026-12-13):
+
+1. **`scripts/lint.sh` lints both**, in CI's lint job and in `just lint` (so in `just check`): shellcheck on
+   `scripts/*.sh`, and actionlint on `.github/workflows/`, which also gives each `run:` block it takes for bash or
+   sh to shellcheck, less seven codes it always leaves out (SC1091, SC2194, SC2050, SC2153, SC2154, SC2157, SC2043).
+   It takes a block for PowerShell, and gives it to nothing, in a job whose `runs-on` is a `windows-*` label and
+   that names no `shell: bash` (`ci.yml`'s `test-windows`); a job on `${{ matrix.os }}` is read as bash on every
+   leg, whatever shell a leg runs it in, so a step written for a Windows leg there names `shell: bash`
+   (`release.yml`'s `bare-windows` step does; the one step of `build` without a shell, `rustup toolchain install`,
+   is the same line in bash and in PowerShell). A finding of any severity fails. The two findings shellcheck had
+   (`ls` read for file names, in `scripts/dist.sh`) were fixed, not suppressed; actionlint had none.
+2. **Both tools are downloads the script pins**, by version and by the SHA-256 of the archive of each of four
+   machines (Linux and macOS, `x86_64` and 64-bit Arm), kept under `target/tools/`: shellcheck 0.12.0 and actionlint
+   1.7.12. Not the runner image's shellcheck, which changes with the image (0.11.0 on `ubuntu-latest`, 0.9.0 on
+   `ubuntu-24.04` and in Ubuntu 24.04's packages, on the day of the decision), and no image has actionlint; a finding
+   should not depend on which machine looked. This is the second exception to decision 1's "the pinned Rust
+   toolchain is the only requirement": `just check` now needs `curl` and, the first time, the network. Nothing is
+   installed outside the repository's `target/`, and no crate is added.
+3. **A script, not an xtask command**, as `scripts/dist.sh` is: it downloads two programs and runs them, and xtask
+   has neither an HTTP client nor SHA-256. `cargo test -p xtask` (`xtask/src/repo_checks/lint.rs`) holds the pins to
+   their form and CI and the justfile to the script, and runs the script with stand-ins for `curl` and for the two
+   tools.
+4. **A green lint is checked to mean something.** Every run ends by adding a finding to a copy of each script and
+   to a workflow of its own, and fails unless shellcheck and actionlint fail on them, actionlint on an expression
+   and on a `run:` line both: actionlint drops its shellcheck rule without a word when it cannot run shellcheck.
+
+Moving a pin is a change of the version, of the four SHA-256 of its archives (GitHub's API gives each asset's digest;
+actionlint also publishes `actionlint_<version>_checksums.txt`) and, when the new version reports more, of the code it
+reports on. Scripts outside `scripts/` (`benches/compare/datasets/fetch.sh`, the measurement scripts kept under
+`docs/perf/data/`) are not linted.

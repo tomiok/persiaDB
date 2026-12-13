@@ -11,7 +11,7 @@
 
 ## Definition of Done (CLAUDE.md)
 - [ ] Behavior matches SPEC (cite section), or SPEC updated in this PR
-- [ ] `just check` passes (fmt, clippy `-D warnings`, tests, repo checks, cargo deny)
+- [ ] `just check` passes (shellcheck and actionlint, fmt, clippy `-D warnings`, tests, repo checks, cargo deny)
 - [ ] New tests at the right layers; fuzz target if bytes are parsed
 - [ ] No new `unsafe` without `SAFETY` + ADR; no `unwrap` on external data
 - [ ] Public API documented; CHANGELOG entry if user-visible
