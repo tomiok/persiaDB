@@ -1,0 +1,108 @@
+# ADR-0077: A release is ten archives, `SHA256SUMS` and a keyless Sigstore signature of each; a draft is checked before it is published
+
+- Status: proposed
+- Date: 2026-12-12
+- Related: SPEC §17; ROADMAP 10.5.2, 10.5.3, 10.5.4, 10.5.5, 10.5.6, 10.5.7, 10.5.17, 10.5.23, 11.5.3, 15.4.2; ADR-0003,
+  ADR-0076
+
+## Context
+
+ROADMAP 10.5.3 (ADR-0076, its first amendment) left the ten archives of a release as artifacts of a workflow run:
+nothing was published, the workflow's token only read, and a repository check failed any job that asked for more.
+ROADMAP 10.5.4 asks for the GitHub Release: the archives, a `SHA256SUMS` file, a signature over it and over each
+archive, the verifying commands in `docs/releasing.md`, and no signing secret in the repository.
+
+What was looked at before the decision (2026-12-12):
+
+- **A project key** (minisign, or `ssh-keygen -Y sign`) gives a small tool, an offline check and nothing in a public
+  log. The workflow can sign with it only when the private half is somewhere the workflow reaches: a repository
+  secret, or a cloud key store behind GitHub's OIDC. Either is a key to create, keep, rotate and lose.
+- **Keyless Sigstore** (`cosign sign-blob`) signs with a certificate that lives ten minutes and names the workflow
+  run GitHub vouches for. There is no key and no secret. Each signature is a certificate in a public certificate
+  log and an entry in Sigstore's public transparency log (Rekor), for good: they name the repository, the workflow,
+  the ref, the commit and the run.
+- **GitHub artifact attestations** (`actions/attest`) are keyless too and write one log entry for a run, but they
+  sign a statement that lists digests, not each file's bytes, and checking one without a GitHub login needs the
+  bundle shipped beside the files.
+- The repository has no secret today, and no release, draft or tag.
+
+The maintainer chose (2026-12-12): keyless Sigstore with cosign; a dry run signs only when the pull request changes
+how releases are signed; the Release is a draft that is checked before it is published; and the leaf stays open until
+the first tag has run it.
+
+## Decision
+
+1. **A release is twenty-two files**: the ten archives of ADR-0076, `SHA256SUMS`, and `<file>.sigstore.json` for
+   each of those eleven. `scripts/dist.sh assets` prints the list, and every command that reads a release directory
+   fails on a missing or an extra file.
+2. **`SHA256SUMS`** has one `<sha256>  <archive>` line for each archive, sorted by name: the format `sha256sum`
+   and `shasum -a 256` write and check. It lists the archives only, not itself and not the signatures.
+3. **The signatures are keyless.** `cosign sign-blob --yes --bundle <file>.sigstore.json <file>` in the workflow's
+   `sign` job, with the identity token GitHub gives that job (`id-token: write`). A bundle holds the signature, the
+   certificate and the log's proof. `SHA256SUMS` is signed, and so is each archive: one signature of the checksum
+   file would vouch for all ten, and the leaf asks for each, so that a user with one archive and its bundle needs
+   nothing else.
+4. **The public material is an identity, in `docs/releasing.md`**: the release workflow of this repository on the
+   release's tag, `https://github.com/tomiok/persiaDB/.github/workflows/release.yml@refs/tags/vX.Y.Z`, issued by
+   `https://token.actions.githubusercontent.com`. The documented command names it whole, with `--certificate-identity`
+   and never a pattern: a dry run signs as the same workflow on another ref. `scripts/dist.sh identity` builds the
+   string from `repository` in `Cargo.toml` and the version, so on a tag the workflow checks the string a user is
+   given and not one it read from its own run. Renaming the repository or the workflow file changes it for later
+   releases.
+5. **Every signing run checks what it signed, with the documented command** (`scripts/dist.sh verify-release`): the
+   directory holds the twenty-two files, each archive matches `SHA256SUMS`, each of the eleven signatures verifies
+   for the run's identity, and a copy of each archive with one byte changed fails its checksum and its signature, as
+   a changed `SHA256SUMS` fails its signature. The checksum half (`verify-checksums`) runs on every run of the
+   workflow, in the `archives` job, signing or not.
+6. **Which runs sign** (`scripts/dist.sh signing`): a version tag; a manual run; and a pull request of this
+   repository that changes `.github/workflows/release.yml` or `scripts/dist.sh`. A pull request that changes only
+   `Cargo.toml`, `Cargo.lock` or `rust-toolchain.toml` still builds, archives and checks the checksums, and signs
+   nothing: a log entry cannot be taken back, and a dependency bump or a release PR does not change how a release
+   is signed. A fork's pull request never signs (GitHub gives it no identity token, and the script says `false`
+   before that is tried). A signing run leaves eleven certificates and eleven Rekor entries.
+7. **Permissions.** The workflow's token reads (`contents: read`), and two jobs have one permission more: `sign`
+   has `id-token: write`, and `release` has `contents: write` and the condition
+   `github.event_name == 'push' && github.ref_type == 'tag'`. No job has both, no job has another permission, and
+   no secret is used. Both jobs run actions of `actions/` only, pinned to commit SHAs, and the script.
+   `cargo test -p xtask` (`xtask/src/repo_checks/dist.rs`) holds the workflow to each of these; it replaces
+   ADR-0076's rule that no job writes.
+8. **cosign is a pinned download**, not an action: `cosign-linux-amd64` of `COSIGN_VERSION` (3.1.6), checked against
+   `COSIGN_SHA256` in the script (`scripts/dist.sh cosign-install`). The installer action would be a third-party
+   action in the two jobs that hold a permission. Verifiers need cosign 3.1.3 or newer (GHSA-fx35-mq7g-6g98, a
+   verification bypass, is fixed there).
+9. **On a tag: draft, check, publish** (`scripts/dist.sh publish`, the `release` job).
+   `gh release create vX.Y.Z --verify-tag --draft` with the twenty-two files and the release notes
+   (`--prerelease` for a version with a `-`), then `gh release download` of the draft, a byte comparison of each
+   file with what was uploaded, the checks of item 5 on the download, and only then `gh release edit --draft=false`.
+   A failure leaves a draft, which the maintainer deletes before the job is run again. Without a tag `publish`
+   prints the commands and calls nothing.
+10. **Release notes** are the version's section of `CHANGELOG.md` (`scripts/dist.sh notes`); a tag without one
+    fails. GitHub takes 125 000 characters: a longer section is cut at 100 000 bytes with a last line that links the
+    changelog at the tag. A dry run of a version with no section reads `[Unreleased]`.
+11. **ROADMAP 10.5.4 stays open (`[~]`) until the first tag.** Its test names published checksums, and nothing is
+    published until `v0.1.0-alpha` (ROADMAP 10.5.2).
+
+## Consequences
+
+- No key to keep, rotate or leak, and nothing to configure in the repository's settings. In exchange, verifying
+  needs cosign (a download of 100 to 200 MB; no `apt` package on Ubuntu 24.04), which fetches Sigstore's
+  trust root over the network when it has none cached.
+- A signature says that the release workflow, as it is in the commit the tag points at, produced the bytes. It does
+  not say who pushed the tag: anyone who can push a tag to the repository can make a release. Protecting `v*` tags
+  with a ruleset, and GitHub's immutable releases, are repository settings for the maintainer (ROADMAP 10.5.23).
+- Each pull request that changes the workflow or the script leaves eleven public log entries per run, for good,
+  naming the pull request's merge ref and commit. A cancelled run can leave some of the eleven.
+- **What no dry run shows.** A dry run proves, on its own files, items 1 to 6 and the printing half of 9 and 10. The
+  `release` job has never run: its `contents: write` token, the draft, the download of a draft's files, the
+  comparison, the publication, the `@refs/tags/vX.Y.Z` identity in a real certificate, notes from a version's own
+  section, and a download verifying on a user's machine. The first tag is their first run. `cargo test -p xtask`
+  runs the script's tag path with stand-ins for `cosign` and `gh`, which shows the script's own steps and stops, and
+  nothing of what GitHub answers.
+- For the leaves that follow: `cargo-binstall` (10.5.5) can name the `.sigstore.json` bundles and the identity;
+  the Homebrew tap (10.5.6) and the install script (10.5.7) take their `sha256` from `SHA256SUMS`, and the script
+  can check a signature where cosign is present; macOS signing and notarization (10.5.17) are another signature,
+  inside the binary, and change the archives' bytes before these checksums are made. The container images of
+  11.5.3 can be signed by the same tool and identity, and an SBOM (15.4.2) is one more file in the list of item 1.
+- Not chosen: a project key (a key and a secret to create and keep, which this decision avoids); GitHub artifact
+  attestations alone (not a signature of each file's bytes; they can be added beside the bundles later); Sigstore's
+  staging instance for dry runs (it would not prove the documented command).

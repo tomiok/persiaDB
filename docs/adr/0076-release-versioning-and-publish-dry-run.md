@@ -3,7 +3,7 @@
 - Status: proposed
 - Date: 2026-12-12
 - Related: SPEC §15; ROADMAP 10.1.42, 10.1.53, 10.1.55, 10.5.1, 10.5.2, 10.5.3, 10.5.8, 10.5.10, 10.5.12, 10.5.14,
-  10.5.15, 10.5.16; ADR-0003, ADR-0018, ADR-0063, ADR-0075
+  10.5.15, 10.5.16; ADR-0003, ADR-0018, ADR-0063, ADR-0075, ADR-0077
 
 ## Context
 
@@ -94,8 +94,9 @@ The release also builds archives of the two binaries, `persia` (the `persia-cli`
 4. **A dry run, and nothing published.** Without a tag the workflow is a dry run of the workspace's version: on a
    pull request that changes the workflow, the script, `Cargo.toml`, `Cargo.lock` or `rust-toolchain.toml`, and on a
    manual run. Tag or dry run, its token only reads (`contents: read`, no job asks for more), it uses no secret, and
-   the archives are artifacts of the run. ROADMAP 10.5.4 adds the GitHub Release, and relaxes that rule
-   (`xtask/src/repo_checks/dist.rs`) in the same change.
+   the archives are artifacts of the run. That was the rule until ROADMAP 10.5.4: ADR-0077 adds the checksum file, the
+   signatures and the GitHub Release, gives two jobs one permission more each, and replaces the rule
+   (`xtask/src/repo_checks/dist.rs`).
 5. **No build cache.** A release is built from the checkout and the registry alone.
 6. **Linux archives are glibc builds**, and there is no musl archive. They were built on `ubuntu-24.04` itself and
    needed glibc 2.34, which the build job only printed; ROADMAP 10.5.15 declared a floor and moved the build into a
@@ -222,7 +223,7 @@ Windows) and six `api-ms-win-crt-*-l1-1-0.dll` (the Universal CRT, a part of Win
 4. **The imports are an allow-list of exact names**: `WINDOWS_DLLS` in the script, the four DLLs above, compared in
    lower case. `scripts/dist.sh imports` reads `objdump -p` text (GNU or LLVM) and fails on any other name, on a
    delay import directory that is not empty, and on text that names no DLL. `package` runs it on the Windows runner
-   before it archives a binary, and `verify` on the Linux runner of the last job, on the `.exe` as packaged; both
+   before it archives a binary, and `verify` on the Linux runner of the `archives` job, on the `.exe` as packaged; both
    fail without an `objdump`. A new DLL is a deliberate edit of the list and of `docs/releasing.md`; std's own
    networking (`ws2_32.dll`) will be the first.
 5. **What is not shown.** The runner has the redistributable installed, so its `--version` run cannot show a start

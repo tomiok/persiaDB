@@ -12,6 +12,20 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 ## [Unreleased]
 
 ### Added
+- A release's files are checksummed and signed, and the release workflow can publish them (ROADMAP 10.5.4, ADR-0077;
+  no release exists yet, and the publishing step first runs on the first tag). A release is the ten archives,
+  `SHA256SUMS`, and a keyless Sigstore signature `<file>.sigstore.json` of the checksum file and of each archive,
+  made by cosign in the workflow with the identity GitHub gives the run: there is no signing key and no secret.
+  `docs/releasing.md` ("Verifying a download") has the commands: `sha256sum --check` (or `shasum`, `Get-FileHash`),
+  and `cosign verify-blob` with the identity `.../.github/workflows/release.yml@refs/tags/vX.Y.Z`. On a version tag
+  the workflow creates the GitHub Release as a draft, downloads its files again, checks them, and only then publishes
+  it, with the version's section of this file as its notes. Every run checks that each archive matches
+  `SHA256SUMS` and that a copy with one byte changed does not; a run that signs (a tag, a manual run, a pull request
+  that changes the workflow or `scripts/dist.sh`) also checks every signature with the documented command and that a
+  changed archive fails it. For contributors, `scripts/dist.sh` has the commands `assets`, `checksums`,
+  `verify-checksums`, `signing`, `identity`, `cosign-install`, `sign`, `verify-release`, `notes` and `publish`, and
+  `cargo test -p xtask` holds the workflow's permissions (`id-token: write` in `sign` only, `contents: write` in
+  `release` only, on a tag only) and the page's commands to the script.
 - The Windows archives need no Visual C++ Redistributable (ROADMAP 10.5.16): `persia.exe` and `persia-server.exe` link
   the C runtime statically (`+crt-static`, set by `scripts/dist.sh` for the release build only) and import only parts
   of Windows (`kernel32.dll`, `ntdll.dll`, `bcryptprimitives.dll`, `api-ms-win-core-synch-l1-2-0.dll`). The release
@@ -36,9 +50,9 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   version tag runs it and must be `v` + the workspace's version; a pull request that changes the workflow,
   `scripts/dist.sh`, `Cargo.toml`, `Cargo.lock` or `rust-toolchain.toml`, or a manual run, is a dry run of the
   workspace's version. Each binary is unpacked from its archive and run on its runner, and must print the version.
-  Nothing is published: the archives are artifacts of the run (the GitHub Release is ROADMAP 10.5.4). For
+  That workflow published nothing: the archives were artifacts of the run (the GitHub Release is ROADMAP 10.5.4). For
   contributors, `just dist` makes this machine's two archives with the same script, and `cargo test -p xtask` holds
-  the workflow to the script's targets and to a read-only token, and every workflow's actions to commit SHAs.
+  the workflow to the script's targets and to its permissions, and every workflow's actions to commit SHAs.
 - `persia-server --version` (or `-V`) prints `persia-server X.Y.Z` and exits 0 (ROADMAP 10.5.3). The server is still a
   placeholder until M11: every other invocation prints `persia-server: not implemented (M11)` and exits 1.
 - `docs/stability.md`, what a version number promises (ROADMAP 10.5.8; SPEC §15): the release version, shared by every

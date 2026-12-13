@@ -39,6 +39,13 @@ and the impact you observed (panic, wrong results, data loss, corruption, resour
 We aim to acknowledge within 3 working days and to agree on a fix and disclosure timeline with you.
 Reporters are credited in the advisory unless they ask not to be.
 
+## Verifying a release download
+
+A release's archives come with a `SHA256SUMS` file and a keyless Sigstore signature of it and of each archive, made
+by the release workflow of this repository on the release's tag. The commands that check a download, and what a
+signature does and does not say, are in
+[`docs/releasing.md`](./docs/releasing.md#verifying-a-download). No release has been published yet.
+
 ## In scope
 
 - Panics, undefined behavior, or unbounded memory/CPU use when opening or reading a crafted database,

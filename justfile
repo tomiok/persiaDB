@@ -147,7 +147,8 @@ package-tests *package_args:
 
 # Release archives of this machine's target (ROADMAP 10.5.3). scripts/dist.sh builds `persia` and `persia-server`,
 # archives each with LICENSE and NOTICE under target/dist/, and runs each from its archive to compare its `--version`
-# line with the workspace's version. .github/workflows/release.yml runs it on a runner of each target; nothing is published
+# line with the workspace's version. .github/workflows/release.yml runs it on a runner of each target, then writes the
+# checksum file and the signatures (ROADMAP 10.5.4); only that workflow, on a version tag, publishes anything.
 # On Linux it fails on a machine whose glibc is newer than the floor the archives declare (docs/releasing.md).
 dist:
     bash scripts/dist.sh package

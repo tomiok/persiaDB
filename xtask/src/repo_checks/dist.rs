@@ -18,10 +18,21 @@
 //!   `scripts/dist.sh version` fails unless the tag is `v` + that version. `scripts/dist.sh verify` refuses a directory
 //!   that does not hold exactly those ten, or holds a file it cannot list. `docs/releasing.md` names the workflow, the
 //!   name form and every target.
-//! - **A dry run that publishes nothing.** The workflow runs on a version tag, on a pull request that changes the
-//!   files a release is built from, and on request, and on no other event. Its only `permissions` are the top-level
-//!   `contents: read`; it reads no secret and has no step that publishes. ROADMAP 10.5.4 (the GitHub Release) changes
-//!   that rule here, in the same change.
+//! - **Checksums and signatures (ROADMAP 10.5.4).** `scripts/dist.sh assets` prints the twenty-two files of a release;
+//!   `checksums` writes `SHA256SUMS` and `verify-checksums` fails on a changed byte, a line that is not an archive's
+//!   and a file that is not the release's; the identity a signature is checked against is the workflow on the
+//!   version's tag, and `docs/releasing.md` gives a user that identity in the command the script runs; the release
+//!   notes are the version's section of the changelog. Signing needs the workflow's identity and publishing a tag: the
+//!   tests run the refusals of `sign`, `verify-release` and `publish`, and then all three with stand-ins for `cosign`
+//!   and `gh`, which shows what the script does with their answers (a signature that does not verify, a changed file
+//!   that does, a draft that differs from the upload: each stops it, and only a checked draft is published). What
+//!   cosign and Sigstore answer is the dry run's to show, and what GitHub does with a Release the first tag's.
+//! - **Who may sign and who may publish.** The workflow runs on a version tag, on a pull request that changes the
+//!   files a release is built from, and on request, and on no other event. Its token only reads, but in two jobs:
+//!   `sign` has `id-token: write` and runs when `scripts/dist.sh signing` says so (a tag, a manual run, a pull request
+//!   of this repository that changes the workflow or the script), and `release` has `contents: write` and runs on a
+//!   pushed tag. Both run actions of `actions/` alone; no job reads a secret, and nothing but the script's `publish`
+//!   publishes, which stops without a tag.
 //! - **Pinned actions (SPEC §17).** Every `uses:` of every workflow names a commit SHA with the release it is in a
 //!   trailing comment, and a repository's actions have one pin across the workflows.
 
@@ -220,13 +231,32 @@ fn the_script_archives_the_binaries_the_two_crates_build() {
     }
 }
 
+/// `bash scripts/dist.sh <args>`, without the variables of a GitHub run or of a caller that the script reads: CI
+/// runs these tests inside a workflow run, where most of them are set.
+#[cfg(unix)]
+fn script(args: &[&str]) -> std::process::Command {
+    let mut bash = std::process::Command::new("bash");
+    bash.arg(root().join(SCRIPT)).args(args);
+    for name in [
+        "GITHUB_REF_TYPE",
+        "GITHUB_REF_NAME",
+        "GITHUB_REF",
+        "GITHUB_EVENT_NAME",
+        "GITHUB_REPOSITORY",
+        "PR_HEAD_REPOSITORY",
+        "ACTIONS_ID_TOKEN_REQUEST_URL",
+        "GH_TOKEN",
+        "DIST_DIR",
+    ] {
+        bash.env_remove(name);
+    }
+    bash
+}
+
 /// Runs `bash scripts/dist.sh <args>` as on a tag `tag`, or as a dry run without one.
 #[cfg(unix)]
 fn dist(args: &[&str], tag: Option<&str>) -> std::process::Output {
-    let mut bash = std::process::Command::new("bash");
-    bash.arg(root().join(SCRIPT)).args(args);
-    bash.env_remove("GITHUB_REF_TYPE")
-        .env_remove("GITHUB_REF_NAME");
+    let mut bash = script(args);
     if let Some(tag) = tag {
         bash.env("GITHUB_REF_TYPE", "tag")
             .env("GITHUB_REF_NAME", tag);
@@ -519,7 +549,7 @@ fn a_linux_target_outside_the_floor_s_container_fails() {
             linux,
             Some(format!(
                 "quay.io/pypa/manylinux_2_28_x86_64@sha256:{}",
-                &digest[1..]
+                digest.get(1..).unwrap_or_default()
             )),
             Some(sum),
         ),
@@ -541,27 +571,32 @@ fn a_linux_target_outside_the_floor_s_container_fails() {
     assert_eq!(bash_constant("A=1 # one\nB=2.28\n", "B"), "2.28");
 }
 
-/// Runs `bash scripts/dist.sh <args>` as a dry run, with `input` on its standard input.
+/// Runs `bash scripts/dist.sh <args>` as a dry run with the variables `env`, and `input` on its standard input.
 #[cfg(unix)]
-fn dist_reading(args: &[&str], input: &str) -> std::process::Output {
+fn dist_with(args: &[&str], env: &[(&str, &str)], input: &str) -> std::process::Output {
     use std::io::Write as _;
-    let mut bash = std::process::Command::new("bash");
-    bash.arg(root().join(SCRIPT)).args(args);
-    bash.env_remove("GITHUB_REF_TYPE")
-        .env_remove("GITHUB_REF_NAME");
+    let mut bash = script(args);
+    for (name, value) in env {
+        bash.env(name, value);
+    }
     let mut child = bash
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
+    // The script may stop before it reads its input: a closed pipe is not this test's failure.
+    match child.stdin.take().unwrap().write_all(input.as_bytes()) {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => panic!("{e}"),
+        _ => {}
+    }
     child.wait_with_output().unwrap()
+}
+
+/// Runs `bash scripts/dist.sh <args>` as a dry run, with `input` on its standard input.
+#[cfg(unix)]
+fn dist_reading(args: &[&str], input: &str) -> std::process::Output {
+    dist_with(args, &[], input)
 }
 
 /// The [T] of ROADMAP 10.5.15 without a second build: `package` and `verify` pipe `objdump -T <binary>` to the
@@ -570,6 +605,7 @@ fn dist_reading(args: &[&str], input: &str) -> std::process::Output {
 #[cfg(unix)]
 #[test]
 fn a_binary_that_needs_a_newer_glibc_than_the_floor_fails() {
+    use std::fmt::Write as _;
     let script = read(SCRIPT);
     let floor = bash_constant(&script, "GLIBC_FLOOR");
     let (major, minor) = floor.split_once('.').unwrap();
@@ -581,9 +617,11 @@ fn a_binary_that_needs_a_newer_glibc_than_the_floor_fails() {
         );
         for (i, version) in versions.iter().enumerate() {
             let weak = if i % 2 == 0 { " " } else { "w" };
-            text.push_str(&format!(
-                "0000000000000000  {weak}   DF *UND*\t0000000000000000 ({version}) symbol_{i}\n"
-            ));
+            writeln!(
+                text,
+                "0000000000000000  {weak}   DF *UND*\t0000000000000000 ({version}) symbol_{i}"
+            )
+            .unwrap();
         }
         text
     };
@@ -735,22 +773,23 @@ fn the_windows_binaries_link_the_c_runtime_statically_and_import_only_listed_dll
 /// delay imports, and one `DLL Name:` line for each imported DLL.
 #[cfg(unix)]
 fn pe_headers(dlls: &[&str], delay: Option<(&str, &str)>, indent: &str) -> String {
+    use std::fmt::Write as _;
     let mut text = String::from(
         "\npersia.exe:     file format pei-x86-64\n\nThe Data Directory\n\
          Entry 1 00000000006ad2e4 00000104 Import Directory [parts of .idata]\n\
          Entry c 0000000000567000 00000480 Import Address Table Directory\n",
     );
     if let Some((address, size)) = delay {
-        text.push_str(&format!(
-            "Entry d {address} {size} Delay Import Directory\n"
-        ));
+        writeln!(text, "Entry d {address} {size} Delay Import Directory").unwrap();
     }
     text.push_str("Entry e 0000000000000000 00000000 CLR Runtime Header\n\nThe Import Tables\n");
     for dll in dlls {
-        text.push_str(&format!(
+        write!(
+            text,
             " lookup 006ad4e8 time 00000000 fwd 00000000 name 006ad9d6 addr 00567000\n\n\
              {indent}DLL Name: {dll}\n{indent}vma:  Hint/Ord Member-Name Bound-To\n{indent}6ad9e4\t    0  WaitOnAddress\n\n"
-        ));
+        )
+        .unwrap();
     }
     text
 }
@@ -913,47 +952,206 @@ fn block<'a>(workflow: &'a str, key: &str) -> Vec<&'a str> {
         .collect()
 }
 
-/// What makes `workflow` more than a dry run: a permission beyond the top-level `contents: read`, a secret, or a
-/// step that publishes.
-fn publishing_problems(workflow: &str) -> Vec<String> {
+// --- Who may sign and who may publish (ROADMAP 10.5.4) ---
+
+/// The jobs of a workflow, in order: each name with the lines of its block, without comments and blank lines, with
+/// their indentation.
+fn jobs(workflow: &str) -> Vec<(&str, Vec<&str>)> {
+    let mut jobs: Vec<(&str, Vec<&str>)> = Vec::new();
+    let mut inside = false;
+    for line in workflow.lines() {
+        let text = code(line).trim_end();
+        if text.is_empty() {
+            continue;
+        }
+        let depth = text.len() - text.trim_start().len();
+        if depth == 0 {
+            inside = text == "jobs:";
+            continue;
+        }
+        if !inside {
+            continue;
+        }
+        if depth == 2 {
+            jobs.push((text.trim().trim_end_matches(':'), Vec::new()));
+        } else if let Some((_, lines)) = jobs.last_mut() {
+            lines.push(text);
+        }
+    }
+    jobs
+}
+
+/// The value of a job's own key `key: <value>` (a key of the job, not of a step), if it has one on its line.
+fn job_value<'a>(lines: &[&'a str], key: &str) -> Option<&'a str> {
+    let prefix = format!("    {key}: ");
+    lines
+        .iter()
+        .find_map(|l| l.strip_prefix(&prefix))
+        .map(str::trim)
+}
+
+/// The entries of a job's own block `key:`, trimmed: the lines indented under it.
+fn job_block<'a>(lines: &[&'a str], key: &str) -> Option<Vec<&'a str>> {
+    let start = lines.iter().position(|l| *l == format!("    {key}:"))?;
+    Some(
+        lines[start + 1..]
+            .iter()
+            .take_while(|l| l.starts_with("      "))
+            .map(|l| l.trim())
+            .collect(),
+    )
+}
+
+/// The two jobs with more than a reading token: their permissions, the condition they run on, and the jobs before.
+/// `sign` has the identity cosign signs with, and runs when the `version` job says so (`scripts/dist.sh signing`).
+/// `release` can write to the repository, and runs on a pushed tag.
+const PRIVILEGED: [(&str, &[&str], &str, &str); 2] = [
+    (
+        "sign",
+        &["contents: read", "id-token: write"],
+        "needs.version.outputs.sign == 'true'",
+        "[version, archives]",
+    ),
+    (
+        "release",
+        &["contents: write"],
+        "github.event_name == 'push' && github.ref_type == 'tag'",
+        "sign",
+    ),
+];
+
+/// What gives `workflow` more than ROADMAP 10.5.4 decided: a job other than `sign` and `release` with permissions of
+/// its own, either of those with other permissions, another condition, other jobs before it or an action from
+/// outside `actions/`, the token named outside `release`, a secret, an environment, or a step that publishes by
+/// itself (the script's `publish` is the one path, and it stops without a tag).
+fn permission_problems(workflow: &str) -> Vec<String> {
     let mut problems = Vec::new();
     if block(workflow, "permissions") != ["contents: read"] {
         problems.push("the top-level `permissions` are not exactly `contents: read`".to_owned());
     }
-    let lines: Vec<&str> = workflow.lines().map(code).collect();
-    if lines
-        .iter()
-        .filter(|l| l.trim_start().starts_with("permissions:"))
-        .count()
-        != 1
+    let token = |l: &str| {
+        ["github.token", "GITHUB_TOKEN", "GH_TOKEN"]
+            .iter()
+            .any(|t| l.contains(t))
+    };
+    if workflow
+        .lines()
+        .map(code)
+        .take_while(|l| l.trim_end() != "jobs:")
+        .any(token)
     {
-        problems.push("a job has `permissions` of its own".to_owned());
+        problems.push("the token is named outside the jobs".to_owned());
     }
+    for (name, lines) in jobs(workflow) {
+        let permissions = job_block(&lines, "permissions");
+        let Some((_, allowed, condition, needs)) = PRIVILEGED.iter().find(|(job, ..)| *job == name)
+        else {
+            if permissions.is_some() {
+                problems.push(format!("the job `{name}` has `permissions` of its own"));
+            }
+            if lines.iter().copied().any(token) {
+                problems.push(format!("the job `{name}` names the token"));
+            }
+            continue;
+        };
+        if permissions.as_deref() != Some(*allowed) {
+            problems.push(format!(
+                "the job `{name}` has the permissions {permissions:?}, not {allowed:?}"
+            ));
+        }
+        if job_value(&lines, "if") != Some(*condition) {
+            problems.push(format!("the job `{name}` does not run `if: {condition}`"));
+        }
+        if job_value(&lines, "needs") != Some(*needs) {
+            problems.push(format!("the job `{name}` does not have `needs: {needs}`"));
+        }
+        for line in &lines {
+            let step = line.trim().trim_start_matches("- ");
+            if step
+                .strip_prefix("uses: ")
+                .is_some_and(|action| !action.starts_with("actions/"))
+            {
+                problems.push(format!(
+                    "the job `{name}` runs `{step}`, not an action of `actions/`"
+                ));
+            }
+        }
+        if name != "release" && lines.iter().copied().any(token) {
+            problems.push(format!("the job `{name}` names the token"));
+        }
+    }
+    let lines: Vec<&str> = workflow.lines().map(code).collect();
     for forbidden in [
         "secrets.",
-        "github.token",
-        "GITHUB_TOKEN",
-        "GH_TOKEN",
-        "id-token",
-        ": write",
         "gh release",
+        "gh api",
         "cargo publish",
         "git push",
         "environment:",
+        "pull_request_target",
+        "write-all",
     ] {
         if lines.iter().any(|l| l.contains(forbidden)) {
-            problems.push(format!(
-                "`{forbidden}` in a workflow that publishes nothing"
-            ));
+            problems.push(format!("`{forbidden}` in the release workflow"));
         }
     }
     problems
 }
 
 #[test]
-fn the_release_workflow_publishes_nothing_and_has_its_dry_run() {
+fn only_the_sign_job_has_an_identity_and_only_the_release_job_on_a_tag_writes() {
     let workflow = read(WORKFLOW);
-    assert_eq!(publishing_problems(&workflow), Vec::<String>::new());
+    assert_eq!(permission_problems(&workflow), Vec::<String>::new());
+    // Each job runs its commands of the script, and no other job signs or publishes.
+    let expected: [(&str, &[&str]); 5] = [
+        ("version", &["version", "signing"]),
+        ("build", &["package"]),
+        ("archives", &["verify", "checksums", "verify-checksums"]),
+        // `identity` for the run's summary; `publish` without a tag only prints what a tag would run.
+        (
+            "sign",
+            &[
+                "cosign-install",
+                "sign",
+                "verify-release",
+                "identity",
+                "publish",
+            ],
+        ),
+        ("release", &["cosign-install", "publish"]),
+    ];
+    let call = format!("bash {SCRIPT} ");
+    let all = jobs(&workflow);
+    let names: Vec<&str> = all.iter().map(|(name, _)| *name).collect();
+    assert_eq!(
+        names,
+        expected.map(|(name, _)| name),
+        "{WORKFLOW}: the jobs"
+    );
+    for ((name, lines), (_, commands)) in all.iter().zip(expected) {
+        let mut run = Vec::new();
+        for line in lines {
+            for (at, found) in line.match_indices(call.as_str()) {
+                let rest = line.get(at + found.len()..).unwrap_or_default();
+                run.push(rest.split([' ', ')', '"']).next().unwrap_or_default());
+            }
+        }
+        assert_eq!(
+            run, commands,
+            "{WORKFLOW}: the script's commands in the job `{name}`"
+        );
+    }
+    let sign = &all[3].1;
+    let plan = sign
+        .iter()
+        .position(|l| l.contains(&format!("bash {SCRIPT} publish")))
+        .unwrap();
+    assert_eq!(
+        sign[plan - 1].trim(),
+        "if: github.ref_type != 'tag'",
+        "{WORKFLOW}: the `sign` job runs `publish` on a tag"
+    );
+
     let on = block(&workflow, "on");
     // A version tag and no branch push (`tags` alone under `push`), and the dry run: a pull request that changes
     // what a release is built from (never `pull_request_target`, which would run with the base's token), and a
@@ -981,27 +1179,67 @@ fn the_release_workflow_publishes_nothing_and_has_its_dry_run() {
 }
 
 #[test]
-fn a_workflow_that_could_publish_fails() {
-    let dry = "name: release\n\non:\n  push:\n    tags:\n      - 'v[0-9]+.[0-9]+.[0-9]+'\n\n\
-               permissions:\n  contents: read # only reads\n\njobs:\n  build:\n    runs-on: ubuntu-24.04\n    \
-               steps:\n      # gh release create would publish\n      - run: bash scripts/dist.sh package\n";
-    assert_eq!(publishing_problems(dry), Vec::<String>::new());
+fn a_job_with_more_than_its_permissions_fails() {
+    let good = "name: release\n\non:\n  push:\n    tags:\n      - 'v[0-9]+.[0-9]+.[0-9]+'\n\n\
+                permissions:\n  contents: read # only reads\n\njobs:\n  version:\n    runs-on: ubuntu-24.04\n    \
+                steps:\n      # gh release create would publish\n      - run: bash scripts/dist.sh version\n\n  \
+                sign:\n    needs: [version, archives]\n    if: needs.version.outputs.sign == 'true'\n    \
+                runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n      id-token: write # the identity\n    \
+                steps:\n      - uses: actions/checkout@0123 # v1.0.0\n      - run: bash scripts/dist.sh sign\n\n  \
+                release:\n    needs: sign\n    if: github.event_name == 'push' && github.ref_type == 'tag'\n    \
+                runs-on: ubuntu-24.04\n    permissions:\n      contents: write\n    steps:\n      \
+                - name: Publish\n        env:\n          GH_TOKEN: ${{ github.token }}\n        \
+                run: bash scripts/dist.sh publish\n";
+    assert_eq!(permission_problems(good), Vec::<String>::new());
+    let names: Vec<&str> = jobs(good).iter().map(|(name, _)| *name).collect();
+    assert_eq!(names, ["version", "sign", "release"]);
     for bad in [
-        dry.replace("contents: read", "contents: write"),
-        dry.replace("  contents: read", "  contents: read\n  id-token: write"),
-        dry.replace("permissions:\n  contents: read # only reads\n\n", ""),
-        dry.replace(
-            "    runs-on:",
-            "    permissions:\n      contents: read\n    runs-on:",
+        // The token of every job.
+        good.replace("contents: read # only reads", "contents: write"),
+        good.replace("  contents: read # only reads", "  contents: read\n  id-token: write"),
+        good.replace("permissions:\n  contents: read # only reads\n\n", ""),
+        good.replace("jobs:\n", "env:\n  GH_TOKEN: ${{ github.token }}\n\njobs:\n"),
+        // A job that only builds or checks.
+        good.replace(
+            "  version:\n    runs-on:",
+            "  version:\n    permissions:\n      contents: read\n    runs-on:",
         ),
-        dry.replace("bash scripts/dist.sh package", "gh release create v1"),
-        dry.replace("bash scripts/dist.sh package", "cargo publish --workspace"),
-        dry.replace(
-            "bash scripts/dist.sh package",
-            "echo ${{ secrets.CARGO_TOKEN }}",
+        good.replace(
+            "  version:\n    runs-on:",
+            "  version:\n    permissions:\n      id-token: write\n    runs-on:",
         ),
+        good.replace(
+            "- run: bash scripts/dist.sh version",
+            "- run: bash scripts/dist.sh version\n        env:\n          GH_TOKEN: ${{ github.token }}",
+        ),
+        // `sign`: more than the identity, on every run, before the archives are checked, with another's action,
+        // with the token.
+        good.replace("      id-token: write # the identity\n", "      id-token: write\n      contents: write\n"),
+        good.replace("      contents: read\n      id-token: write # the identity\n", "      contents: write\n      id-token: write\n"),
+        good.replace("    if: needs.version.outputs.sign == 'true'\n", ""),
+        good.replace("needs.version.outputs.sign == 'true'", "always()"),
+        good.replace("needs: [version, archives]", "needs: version"),
+        good.replace("actions/checkout@0123", "sigstore/cosign-installer@0123"),
+        good.replace(
+            "      - run: bash scripts/dist.sh sign\n",
+            "      - run: bash scripts/dist.sh sign\n        env:\n          GH_TOKEN: ${{ github.token }}\n",
+        ),
+        // `release`: without a tag, on a pull request, with an identity, before the signatures.
+        good.replace("    if: github.event_name == 'push' && github.ref_type == 'tag'\n", ""),
+        good.replace("github.event_name == 'push' && github.ref_type == 'tag'", "github.event_name == 'push'"),
+        good.replace("github.event_name == 'push' && github.ref_type == 'tag'", "github.event_name != 'pull_request'"),
+        good.replace("      contents: write\n", "      contents: write\n      id-token: write\n"),
+        good.replace("    needs: sign\n", "    needs: version\n"),
+        good.replace("      - name: Publish\n", "      - uses: softprops/action-gh-release@0123 # v1.0.0\n      - name: Publish\n"),
+        // Publishing without the script, a secret, an environment.
+        good.replace("bash scripts/dist.sh publish", "gh release create v1"),
+        good.replace("bash scripts/dist.sh publish", "cargo publish --workspace"),
+        good.replace("bash scripts/dist.sh sign", "echo ${{ secrets.CARGO_TOKEN }}"),
+        good.replace("    needs: sign\n", "    needs: sign\n    environment: release\n"),
+        good.replace("  push:\n", "  pull_request_target:\n  push:\n"),
     ] {
-        assert!(!publishing_problems(&bad).is_empty(), "{bad}");
+        assert_ne!(bad, good);
+        assert!(!permission_problems(&bad).is_empty(), "{bad}");
     }
 }
 
@@ -1020,6 +1258,923 @@ fn the_release_checklist_names_the_workflow_and_its_archives() {
             "docs/releasing.md does not name `{target}`"
         );
     }
+}
+
+// --- Checksums, signatures and the GitHub Release (ROADMAP 10.5.4) ---
+
+/// A fresh directory for a test that runs the script on files, named after the test and this process.
+#[cfg(unix)]
+fn scratch(test: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("persia-xtask-dist-{test}-{}", std::process::id()));
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// What a run of the script left: its exit code, standard output and standard error.
+#[cfg(unix)]
+fn outcome(out: std::process::Output) -> (Option<i32>, String, String) {
+    (
+        out.status.code(),
+        String::from_utf8(out.stdout).unwrap(),
+        String::from_utf8(out.stderr).unwrap(),
+    )
+}
+
+/// The names `scripts/dist.sh <command>` prints, one per line.
+#[cfg(unix)]
+fn listed(command: &str) -> Vec<String> {
+    let (code, stdout, stderr) = outcome(dist(&[command], None));
+    assert_eq!(code, Some(0), "{command}: {stderr}");
+    stdout.lines().map(str::to_owned).collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_release_is_the_archives_the_checksum_file_and_a_signature_of_each() {
+    let names = listed("names");
+    let assets = listed("assets");
+    let mut expected = names.clone();
+    expected.push("SHA256SUMS".to_owned());
+    for name in names.iter().map(String::as_str).chain(["SHA256SUMS"]) {
+        expected.push(format!("{name}.sigstore.json"));
+    }
+    assert_eq!(expected.len(), 22);
+    assert_eq!(assets, expected);
+}
+
+/// The checksum half of the [T] of ROADMAP 10.5.4, on ten files under the archives' names (the script hashes them
+/// and does not open them): the file `checksums` writes matches them, and a changed byte, a missing or foreign file
+/// and a line that is not theirs each fail `verify-checksums`.
+#[cfg(unix)]
+#[test]
+#[allow(clippy::too_many_lines)] // one directory, taken through every state in order
+fn the_checksum_file_matches_the_archives_and_a_changed_byte_fails() {
+    let dir = scratch("checksums");
+    let path = dir.to_str().unwrap();
+    let names = listed("names");
+    for (i, name) in names.iter().enumerate() {
+        std::fs::write(dir.join(name), format!("archive {i}\n").repeat(100)).unwrap();
+    }
+    let run = |command: &str| outcome(dist(&[command, path], None));
+    let refused = |command: &str, why: &str, needle: &str| {
+        let (code, stdout, stderr) = run(command);
+        assert_eq!((code, stdout.as_str()), (Some(1), ""), "{why}: {stderr}");
+        assert!(stderr.starts_with("dist: "), "{why}: {stderr}");
+        assert!(stderr.contains(needle), "{why}: {stderr}");
+    };
+    refused(
+        "verify-checksums",
+        "no checksum file yet",
+        "does not hold exactly the archives and SHA256SUMS",
+    );
+
+    let (code, stdout, stderr) = run("checksums");
+    assert_eq!((code, stderr.as_str()), (Some(0), ""), "{stdout}");
+    assert_eq!(
+        stdout,
+        format!("dist: {path}/SHA256SUMS lists 10 archives\n")
+    );
+    let sums = std::fs::read_to_string(dir.join("SHA256SUMS")).unwrap();
+    let mut sorted: Vec<&str> = names.iter().map(String::as_str).collect();
+    sorted.sort_unstable();
+    let lines: Vec<(&str, &str)> = sums.lines().map(|l| l.split_once("  ").unwrap()).collect();
+    assert_eq!(
+        lines.iter().map(|(_, name)| *name).collect::<Vec<_>>(),
+        sorted
+    );
+    for (sum, _) in &lines {
+        assert!(
+            sum.len() == 64 && sum.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+            "{sum}"
+        );
+    }
+    let sums_of: BTreeSet<&str> = lines.iter().map(|(sum, _)| *sum).collect();
+    assert_eq!(sums_of.len(), 10, "ten contents, ten checksums");
+    assert!(sums.ends_with('\n') && !sums.contains('\r'));
+    // The only file the command adds.
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 11);
+    assert_eq!(
+        std::fs::read_dir(dir.parent().unwrap())
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(&format!("{}.", dir.file_name().unwrap().to_string_lossy()))
+            })
+            .count(),
+        0
+    );
+
+    let (code, stdout, stderr) = run("verify-checksums");
+    assert_eq!((code, stderr.as_str()), (Some(0), ""), "{stdout}");
+    assert_eq!(
+        stdout,
+        format!(
+            "dist: {path}/SHA256SUMS matches the 10 archives, and none with one byte changed\n"
+        )
+    );
+    // Once written, the directory is no longer "exactly the archives": neither command reads a checksum file as one.
+    refused(
+        "checksums",
+        "a second run",
+        "does not hold exactly the archives of",
+    );
+    refused(
+        "verify",
+        "the checksum file among the archives",
+        "does not hold exactly the archives of",
+    );
+
+    // One byte of one archive, any of them, the size unchanged.
+    for name in [&names[0], &names[9], &names[4]] {
+        let original = std::fs::read(dir.join(name)).unwrap();
+        for at in [0, original.len() / 2, original.len() - 1] {
+            let mut changed = original.clone();
+            changed[at] ^= 0x01;
+            std::fs::write(dir.join(name), &changed).unwrap();
+            refused(
+                "verify-checksums",
+                "one byte changed",
+                "an archive does not match SHA256SUMS",
+            );
+        }
+        std::fs::write(dir.join(name), &original).unwrap();
+    }
+    assert_eq!(run("verify-checksums").0, Some(0));
+
+    // A checksum file that is not one line for each archive: a line less, a line more, the lines in another order,
+    // a path in place of a name, another checksum.
+    let rewritten = |why: &str, text: String, needle: &str| {
+        std::fs::write(dir.join("SHA256SUMS"), text).unwrap();
+        refused("verify-checksums", why, needle);
+    };
+    let not_the_lines = "is not one `<sha256>  <archive>` line for each archive";
+    let all: Vec<&str> = sums.lines().collect();
+    rewritten("a line less", all[1..].join("\n") + "\n", not_the_lines);
+    rewritten("a line twice", format!("{sums}{}\n", all[0]), not_the_lines);
+    rewritten(
+        "a line of another file",
+        format!("{sums}{}  README\n", "0".repeat(64)),
+        not_the_lines,
+    );
+    let mut reversed = all.clone();
+    reversed.reverse();
+    rewritten("another order", reversed.join("\n") + "\n", not_the_lines);
+    rewritten(
+        "a path",
+        sums.replacen("  persia", "  ./persia", 1),
+        not_the_lines,
+    );
+    rewritten("an empty file", String::new(), not_the_lines);
+    let (first, _) = lines[0];
+    let other = if first.starts_with('0') { "1" } else { "0" };
+    rewritten(
+        "another checksum",
+        sums.replacen(
+            first,
+            &format!("{other}{}", first.get(1..).unwrap_or_default()),
+            1,
+        ),
+        "an archive does not match SHA256SUMS",
+    );
+    std::fs::write(dir.join("SHA256SUMS"), &sums).unwrap();
+    assert_eq!(run("verify-checksums").0, Some(0));
+
+    // A tool that passes any file fails the run: the copies with one byte changed are what it is asked about.
+    let blind = blind_sha256sum("checksums-blind");
+    let tools = format!("{}:{}", blind.display(), std::env::var("PATH").unwrap());
+    let (code, _, stderr) = outcome(dist_with(
+        &["verify-checksums", path],
+        &[("PATH", &tools)],
+        "",
+    ));
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(
+        stderr.contains(&format!(
+            "{} with one byte changed still matches SHA256SUMS",
+            names[0]
+        )),
+        "{stderr}"
+    );
+    std::fs::remove_dir_all(blind).unwrap();
+
+    // The set of files: a foreign one, a missing archive.
+    std::fs::write(dir.join("notes.md"), "").unwrap();
+    refused(
+        "verify-checksums",
+        "a foreign file",
+        "does not hold exactly the archives and SHA256SUMS",
+    );
+    std::fs::remove_file(dir.join("notes.md")).unwrap();
+    std::fs::remove_file(dir.join(&names[3])).unwrap();
+    refused(
+        "verify-checksums",
+        "an archive less",
+        "does not hold exactly the archives and SHA256SUMS",
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Signing and publishing happen in the workflow alone. Here: `sign` stops without the job's identity token,
+/// `verify-release` and `publish` without the twenty-two files, `verify-release` without a ref to check against, and
+/// `publish` without a tag prints what it would run and runs no `gh`.
+#[cfg(unix)]
+#[test]
+fn signing_and_publishing_stop_outside_their_jobs() {
+    let dir = scratch("release");
+    let path = dir.to_str().unwrap();
+    for (i, name) in listed("names").iter().enumerate() {
+        std::fs::write(dir.join(name), format!("archive {i}\n")).unwrap();
+    }
+    // A `gh` and a `cosign` that record that they ran, first on the PATH: none of the commands below may reach one.
+    let bin = scratch("release-bin");
+    let ran = bin.join("ran");
+    for tool in ["gh", "cosign"] {
+        use std::os::unix::fs::PermissionsExt as _;
+        let file = bin.join(tool);
+        std::fs::write(
+            &file,
+            format!("#!/bin/sh\necho \"{tool} $*\" >> '{}'\n", ran.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let tools = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let run = |command: &str, env: &[(&str, &str)]| {
+        let mut env = env.to_vec();
+        env.push(("PATH", &tools));
+        outcome(dist_with(&[command, path], &env, ""))
+    };
+    let refused = |command: &str, env: &[(&str, &str)], needle: &str| {
+        let (code, stdout, stderr) = run(command, env);
+        assert_eq!(
+            (code, stdout.as_str()),
+            (Some(1), ""),
+            "{command} {env:?}: {stderr}"
+        );
+        assert!(stderr.starts_with("dist: "), "{command}: {stderr}");
+        assert!(stderr.contains(needle), "{command} {env:?}: {stderr}");
+    };
+    let version = workspace_version();
+    let tag = format!("v{version}");
+    let on_tag = [
+        ("GITHUB_REF_TYPE", "tag"),
+        ("GITHUB_REF_NAME", tag.as_str()),
+    ];
+
+    refused(
+        "sign",
+        &[],
+        "does not hold exactly the archives and SHA256SUMS",
+    );
+    assert_eq!(run("checksums", &[]).0, Some(0));
+    refused("sign", &[], "no identity token to sign with");
+    refused("sign", &on_tag, "no identity token to sign with");
+    for command in ["verify-release", "publish"] {
+        refused(command, &[], "does not hold exactly the assets of");
+        refused(command, &on_tag, "does not hold exactly the assets of");
+    }
+    for name in listed("assets") {
+        if name.ends_with(".sigstore.json") {
+            std::fs::write(dir.join(name), "{}\n").unwrap();
+        }
+    }
+    refused("verify-release", &[], "no GITHUB_REF");
+    // An archive changed after the checksums were written is refused before any signature is looked at.
+    let first = dir.join(&listed("names")[0]);
+    let original = std::fs::read(&first).unwrap();
+    std::fs::write(&first, "another archive\n").unwrap();
+    refused(
+        "verify-release",
+        &[("GITHUB_REF", "refs/pull/1/merge")],
+        "an archive does not match SHA256SUMS",
+    );
+    std::fs::write(&first, original).unwrap();
+
+    // Without a tag `publish` prints the command of the tag and the notes it would publish, and stops.
+    let (code, stdout, stderr) = run("publish", &[]);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""), "{stdout}");
+    assert!(
+        stdout.starts_with("dist: a dry run publishes nothing."),
+        "{stdout}"
+    );
+    let command =
+        format!("  gh release create {tag} --verify-tag --draft --title {tag} --notes-file ");
+    assert!(stdout.contains(&command), "{stdout}");
+    assert!(stdout.contains("<the 22 assets>"), "{stdout}");
+    assert!(
+        !ran.exists(),
+        "{}",
+        std::fs::read_to_string(&ran).unwrap_or_default()
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(&bin).unwrap();
+}
+
+/// A directory with a `sha256sum` that passes whatever it is asked to check, to put first on the PATH.
+#[cfg(unix)]
+fn blind_sha256sum(test: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = scratch(test);
+    let tool = dir.join("sha256sum");
+    std::fs::write(&tool, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    dir
+}
+
+/// A `cosign` for the tests, which cannot have the real one (it signs with GitHub's identity token and writes to a
+/// public log). It takes the two calls of the script and no other arguments: `sign-blob` writes a "bundle" that
+/// holds a checksum of the file and the identity `FAKE_IDENTITY`, and `verify-blob` passes when the bundle is that
+/// file's and names the identity asked for. With `FAKE_BLIND` set it does not look at the file.
+#[cfg(unix)]
+const FAKE_COSIGN: &str = r#"#!/bin/sh
+case "$1" in
+    sign-blob)
+        [ "$#" = 5 ] && [ "$2" = --yes ] && [ "$3" = --bundle ] || exit 64
+        printf '%s|%s\n' "$(cksum < "$5")" "$FAKE_IDENTITY" > "$4"
+        ;;
+    verify-blob)
+        [ "$#" = 8 ] && [ "$3" = --bundle ] && [ "$5" = --certificate-identity ] \
+            && [ "$7" = --certificate-oidc-issuer ] && [ "$8" = https://token.actions.githubusercontent.com ] \
+            || exit 64
+        if [ -n "${FAKE_BLIND:-}" ]; then
+            [ "$(sed 's/^[^|]*|//' "$4")" = "$6" ] || exit 1
+        else
+            [ "$(cat "$4")" = "$(cksum < "$2")|$6" ] || { echo "Error: the signature is not this file's" >&2; exit 1; }
+        fi
+        echo "Verified OK" >&2
+        ;;
+    *) exit 64 ;;
+esac
+"#;
+
+/// A `gh` for the tests, which publish nothing: it records each call in the directory `FAKE_GH` (`log`, and the
+/// arguments of `release create` and `release edit`), keeps the files `release create` is given as the draft, and
+/// hands them back to `release download`. With `FAKE_DAMAGE` set, that file of the draft is not what was uploaded.
+#[cfg(unix)]
+const FAKE_GH: &str = r#"#!/bin/sh
+echo "$1 $2 $3" >> "$FAKE_GH/log"
+case "$1 $2" in
+    "release create")
+        mkdir "$FAKE_GH/draft" || exit 1
+        printf '%s\n' "$@" > "$FAKE_GH/create"
+        notes=
+        for arg in "$@"; do
+            if [ -n "$notes" ]; then
+                cp "$arg" "$FAKE_GH/notes"
+                notes=
+            elif [ "$arg" = --notes-file ]; then
+                notes=next
+            elif [ -f "$arg" ]; then
+                cp "$arg" "$FAKE_GH/draft/"
+            fi
+        done
+        if [ -n "${FAKE_DAMAGE:-}" ]; then echo damaged >> "$FAKE_GH/draft/$FAKE_DAMAGE"; fi
+        ;;
+    "release download")
+        [ "$#" = 5 ] && [ "$4" = --dir ] || exit 64
+        cp "$FAKE_GH/draft/"* "$5/"
+        ;;
+    "release edit") printf '%s\n' "$@" > "$FAKE_GH/edit" ;;
+    *) exit 64 ;;
+esac
+"#;
+
+/// The signed half of the [T] of ROADMAP 10.5.4 and the tag's path, as far as they can run without GitHub: with the
+/// fakes above in place of `cosign` and `gh`. It shows what the script does with their answers (which file is
+/// checked against which signature and identity, that a signature that does not verify and a changed file that does
+/// both stop it, and that a draft is published only after its download was compared and checked); what cosign,
+/// Sigstore and GitHub answer is shown by the workflow's dry run and, for the Release, by the first tag.
+#[cfg(unix)]
+#[test]
+#[allow(clippy::too_many_lines)] // one release directory, taken through every state in order
+fn a_release_is_checked_against_its_signatures_and_published_only_as_a_checked_draft() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = scratch("signed");
+    let path = dir.to_str().unwrap();
+    let names = listed("names");
+    let assets = listed("assets");
+    for (i, name) in names.iter().enumerate() {
+        std::fs::write(dir.join(name), format!("archive {i}\n").repeat(50)).unwrap();
+    }
+    let bin = scratch("signed-bin");
+    for (tool, text) in [("cosign", FAKE_COSIGN), ("gh", FAKE_GH)] {
+        std::fs::write(bin.join(tool), text).unwrap();
+        std::fs::set_permissions(bin.join(tool), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let gh = scratch("signed-gh");
+    let tools = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let run = |args: &[&str], env: &[(&str, &str)]| {
+        let mut env = env.to_vec();
+        env.push(("PATH", &tools));
+        env.push(("FAKE_GH", gh.to_str().unwrap()));
+        outcome(dist_with(args, &env, ""))
+    };
+    let refused = |args: &[&str], env: &[(&str, &str)], needle: &str| {
+        let (code, _, stderr) = run(args, env);
+        assert_eq!(code, Some(1), "{args:?} {env:?}: {stderr}");
+        assert!(stderr.starts_with("dist: "), "{args:?}: {stderr}");
+        assert!(stderr.contains(needle), "{args:?} {env:?}: {stderr}");
+    };
+    let version = workspace_version();
+    let tag = format!("v{version}");
+    let pull = ("GITHUB_REF", "refs/pull/7/merge");
+    let token = ("ACTIONS_ID_TOKEN_REQUEST_URL", "https://example.invalid/");
+    let on_tag = [
+        ("GITHUB_REF_TYPE", "tag"),
+        ("GITHUB_REF_NAME", tag.as_str()),
+    ];
+    let identity = |env: &[(&str, &str)]| run(&["identity"], env).1.trim().to_owned();
+    let signer = identity(&[pull]);
+    let released = identity(&on_tag);
+    assert!(signer.ends_with("@refs/pull/7/merge"), "{signer}");
+    assert!(
+        released.ends_with(&format!("@refs/tags/{tag}")),
+        "{released}"
+    );
+    let bundles = || -> Vec<std::path::PathBuf> {
+        assets
+            .iter()
+            .filter(|name| name.ends_with(".sigstore.json"))
+            .map(|name| dir.join(name))
+            .collect()
+    };
+    let sign = |env: &[(&str, &str)], who: &str| {
+        for bundle in bundles() {
+            if bundle.exists() {
+                std::fs::remove_file(bundle).unwrap();
+            }
+        }
+        let mut env = env.to_vec();
+        env.extend([token, ("FAKE_IDENTITY", who)]);
+        let (code, stdout, stderr) = run(&["sign", path], &env);
+        assert_eq!((code, stderr.as_str()), (Some(0), ""), "{stdout}");
+        let lines: Vec<String> = names
+            .iter()
+            .map(String::as_str)
+            .chain(["SHA256SUMS"])
+            .map(|n| format!("dist: signed {n}"))
+            .collect();
+        assert_eq!(stdout.lines().collect::<Vec<_>>(), lines);
+    };
+
+    // A dry run: signed as the pull request's ref, and checked for it.
+    assert_eq!(run(&["checksums", path], &[]).0, Some(0));
+    sign(&[pull], &signer);
+    let mut held: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    held.sort_unstable();
+    let mut sorted = assets.clone();
+    sorted.sort_unstable();
+    assert_eq!(held, sorted, "the twenty-two files, and no other");
+    let checked = format!(
+        "dist: 10 archives and SHA256SUMS are signed by {signer}\n\
+         dist: no archive with one byte changed passes its checksum or its signature, and no changed SHA256SUMS \
+         its signature\n"
+    );
+    assert_eq!(
+        run(&["verify-release", path], &[pull]),
+        (Some(0), checked, String::new())
+    );
+
+    // Signed by another run, or by this one and asked for as a release's: the ref of a run does not name a release.
+    let not_verified = "its signature does not verify for";
+    refused(
+        &["verify-release", path],
+        &[("GITHUB_REF", "refs/pull/8/merge")],
+        &format!("{}: {not_verified}", names[0]),
+    );
+    let mut tagged_run = on_tag.to_vec();
+    tagged_run.push(pull);
+    refused(
+        &["verify-release", path],
+        &tagged_run,
+        &format!("{}: {not_verified} {released}", names[0]),
+    );
+    // A signature of another file: an archive's, then the checksum file's.
+    let swap = |a: &str, b: &str| {
+        let (a, b) = (
+            dir.join(format!("{a}.sigstore.json")),
+            dir.join(format!("{b}.sigstore.json")),
+        );
+        let held = std::fs::read(&a).unwrap();
+        std::fs::copy(&b, &a).unwrap();
+        std::fs::write(&b, held).unwrap();
+    };
+    swap(&names[0], &names[1]);
+    refused(
+        &["verify-release", path],
+        &[pull],
+        &format!("{}: {not_verified}", names[0]),
+    );
+    swap(&names[0], &names[1]);
+    swap(&names[9], "SHA256SUMS");
+    refused(
+        &["verify-release", path],
+        &[pull],
+        &format!("{}: {not_verified}", names[9]),
+    );
+    swap(&names[9], "SHA256SUMS");
+    assert_eq!(run(&["verify-release", path], &[pull]).0, Some(0));
+    // The checksum file's own signature is one of the eleven.
+    let of_sums = dir.join("SHA256SUMS.sigstore.json");
+    let good = std::fs::read(&of_sums).unwrap();
+    std::fs::write(&of_sums, "{}\n").unwrap();
+    refused(
+        &["verify-release", path],
+        &[pull],
+        &format!("SHA256SUMS: {not_verified}"),
+    );
+    std::fs::write(&of_sums, good).unwrap();
+    // A verifier that passes a changed archive fails the run: the changed copies are what it is asked about.
+    refused(
+        &["verify-release", path],
+        &[pull, ("FAKE_BLIND", "1")],
+        &format!(
+            "{} with one byte changed still verifies with its signature",
+            names[0]
+        ),
+    );
+    // And so does a checksum tool that passes one.
+    let blind = blind_sha256sum("signed-blind");
+    let blind_tools = format!("{}:{tools}", blind.display());
+    let (code, _, stderr) = outcome(dist_with(
+        &["verify-release", path],
+        &[pull, ("PATH", &blind_tools)],
+        "",
+    ));
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(
+        stderr.contains(&format!(
+            "{} with one byte changed still matches SHA256SUMS",
+            names[0]
+        )),
+        "{stderr}"
+    );
+    std::fs::remove_dir_all(blind).unwrap();
+    assert!(!gh.join("log").exists(), "no command above publishes");
+
+    // The tag: signed as the release, and published from a changelog that has the version's section.
+    sign(&on_tag, &released);
+    let changelog = gh.join("CHANGELOG.md");
+    let section = "### Added\n- The first release.";
+    std::fs::write(
+        &changelog,
+        "# Changelog\n\n## [Unreleased]\n\n### Added\n- Not released.\n\n",
+    )
+    .unwrap();
+    let publish = ["publish", path, changelog.to_str().unwrap()];
+    refused(&publish, &on_tag, "has no section");
+    assert!(
+        !gh.join("log").exists(),
+        "a tag without notes calls nothing"
+    );
+    std::fs::write(
+        &changelog,
+        format!(
+            "# Changelog\n\n## [Unreleased]\n\n### Added\n- Not released.\n\n## [{version}] - 2026-12-12\n\n\
+             {section}\n\n## [0.0.0-older] - 2026-01-01\n\n### Added\n- Older.\n"
+        ),
+    )
+    .unwrap();
+
+    // A draft whose file is not the one uploaded stays a draft.
+    let mut damaged = on_tag.to_vec();
+    damaged.push(("FAKE_DAMAGE", names[3].as_str()));
+    refused(
+        &publish,
+        &damaged,
+        &format!(
+            "{} of the draft is not the file that was uploaded",
+            names[3]
+        ),
+    );
+    let calls = |gh: &std::path::Path| std::fs::read_to_string(gh.join("log")).unwrap();
+    assert_eq!(
+        calls(&gh),
+        format!("release create {tag}\nrelease download {tag}\n")
+    );
+    assert!(!gh.join("edit").exists());
+    // A draft signed for another identity stays a draft too: the download is checked, not only compared.
+    std::fs::remove_dir_all(gh.join("draft")).unwrap();
+    std::fs::remove_file(gh.join("log")).unwrap();
+    sign(&[pull], &signer);
+    refused(&publish, &on_tag, not_verified);
+    assert_eq!(
+        calls(&gh),
+        format!("release create {tag}\nrelease download {tag}\n")
+    );
+    assert!(!gh.join("edit").exists());
+    std::fs::remove_dir_all(gh.join("draft")).unwrap();
+    std::fs::remove_file(gh.join("log")).unwrap();
+    sign(&on_tag, &released);
+
+    // The release: a draft with the twenty-two files and the version's notes, downloaded, checked, then published.
+    let (code, stdout, stderr) = run(&publish, &on_tag);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""), "{stdout}");
+    assert!(
+        stdout.ends_with(&format!("dist: published {tag} with 22 assets\n")),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(&format!("are signed by {released}\n")),
+        "{stdout}"
+    );
+    assert_eq!(
+        calls(&gh),
+        format!("release create {tag}\nrelease download {tag}\nrelease edit {tag}\n")
+    );
+    let created = std::fs::read_to_string(gh.join("create")).unwrap();
+    let created: Vec<&str> = created.lines().collect();
+    let mut want = vec![
+        "release",
+        "create",
+        tag.as_str(),
+        "--verify-tag",
+        "--draft",
+        "--title",
+        tag.as_str(),
+        "--notes-file",
+    ];
+    assert_eq!(created[..want.len()], want[..]);
+    let files: Vec<String> = assets.iter().map(|name| format!("{path}/{name}")).collect();
+    if version.contains('-') {
+        want.push("--prerelease");
+    }
+    // After the notes' path: the pre-release mark of a version that has one, then the files.
+    let rest: Vec<&str> = want[8..]
+        .iter()
+        .copied()
+        .chain(files.iter().map(String::as_str))
+        .collect();
+    assert_eq!(created[9..], rest[..]);
+    assert_eq!(
+        std::fs::read_to_string(gh.join("notes")).unwrap().trim(),
+        section
+    );
+    assert_eq!(
+        std::fs::read_to_string(gh.join("edit")).unwrap(),
+        format!("release\nedit\n{tag}\n--draft=false\n")
+    );
+    let mut drafted: Vec<String> = std::fs::read_dir(gh.join("draft"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    drafted.sort_unstable();
+    assert_eq!(drafted, sorted);
+    for dir in [&dir, &bin, &gh] {
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+/// A signature is checked against the release workflow of this repository on the release's tag, which the script
+/// writes from the version; only a dry run checks against the ref it runs on.
+#[cfg(unix)]
+#[test]
+fn a_release_s_identity_is_the_workflow_on_the_version_s_tag() {
+    let version = workspace_version();
+    let tag = format!("v{version}");
+    let manifest: toml::Table = read("Cargo.toml").parse().unwrap();
+    let repository = manifest["workspace"]["package"]["repository"]
+        .as_str()
+        .unwrap();
+    assert!(
+        repository.starts_with("https://github.com/"),
+        "{repository}"
+    );
+    let identity = |env: &[(&str, &str)]| outcome(dist_with(&["identity"], env, ""));
+    let on_tag = [
+        ("GITHUB_REF_TYPE", "tag"),
+        ("GITHUB_REF_NAME", tag.as_str()),
+    ];
+    let released = format!("{repository}/{WORKFLOW}@refs/tags/{tag}\n");
+    assert_eq!(
+        identity(&on_tag),
+        (Some(0), released.clone(), String::new())
+    );
+    // The ref of the run is not what names a release.
+    let mut elsewhere = on_tag.to_vec();
+    elsewhere.push(("GITHUB_REF", "refs/heads/main"));
+    assert_eq!(identity(&elsewhere), (Some(0), released, String::new()));
+    assert_eq!(
+        identity(&[("GITHUB_REF", "refs/pull/183/merge")]),
+        (
+            Some(0),
+            format!("{repository}/{WORKFLOW}@refs/pull/183/merge\n"),
+            String::new()
+        )
+    );
+    let (status, stdout, stderr) = identity(&[]);
+    assert_eq!((status, stdout.as_str()), (Some(1), ""), "{stderr}");
+    assert!(stderr.contains("no GITHUB_REF"), "{stderr}");
+
+    // The page gives a user that identity and the script's issuer, in the command the script runs.
+    let script = read(SCRIPT);
+    let issuer = bash_constant(&script, "ISSUER");
+    assert_eq!(issuer, "https://token.actions.githubusercontent.com");
+    let checklist = read("docs/releasing.md");
+    for needle in [
+        "cosign verify-blob".to_owned(),
+        format!("--certificate-identity {repository}/{WORKFLOW}@refs/tags/vX.Y.Z"),
+        format!("--certificate-oidc-issuer {issuer}"),
+        "--bundle".to_owned(),
+        "sha256sum --check".to_owned(),
+        "shasum -a 256 --check".to_owned(),
+        "Get-FileHash".to_owned(),
+        "`SHA256SUMS`".to_owned(),
+        "`<file>.sigstore.json`".to_owned(),
+        format!("cosign {}", bash_constant(&script, "COSIGN_VERSION")),
+        "ROADMAP 10.5.2".to_owned(),
+    ] {
+        assert!(
+            checklist.contains(&needle),
+            "docs/releasing.md: no `{needle}`"
+        );
+    }
+    assert!(
+        script.lines().any(|l| code(l).trim()
+            == "cosign verify-blob \"$1\" --bundle \"$2\" --certificate-identity \"$3\" --certificate-oidc-issuer \"$ISSUER\""),
+        "{SCRIPT}: the command of docs/releasing.md"
+    );
+    assert!(super::stability::is_version(bash_constant(
+        &script,
+        "COSIGN_VERSION"
+    )));
+    let sum = bash_constant(&script, "COSIGN_SHA256");
+    assert!(
+        sum.len() == 64 && sum.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+        "{sum}"
+    );
+    let security = read("SECURITY.md");
+    assert!(
+        security.contains("docs/releasing.md#verifying-a-download"),
+        "SECURITY.md does not link the page's `Verifying a download`"
+    );
+    assert!(checklist.contains("\n### Verifying a download\n"));
+}
+
+/// Which runs sign: a tag, a manual run, and a pull request of this repository that changes the workflow or the
+/// script. Every signature is a permanent public log entry, so nothing else does.
+#[cfg(unix)]
+#[test]
+fn a_run_signs_on_a_tag_a_manual_run_or_a_pull_request_that_changes_the_workflow() {
+    let signs = |env: &[(&str, &str)], changed: &str| {
+        let (code, stdout, stderr) = outcome(dist_with(&["signing"], env, changed));
+        assert_eq!((code, stderr.as_str()), (Some(0), ""), "{env:?}");
+        match stdout.as_str() {
+            "true\n" => true,
+            "false\n" => false,
+            other => panic!("{env:?}: {other:?}"),
+        }
+    };
+    let own = [
+        ("GITHUB_EVENT_NAME", "pull_request"),
+        ("GITHUB_REPOSITORY", "owner/persia"),
+        ("PR_HEAD_REPOSITORY", "owner/persia"),
+    ];
+    assert!(signs(&own, ".github/workflows/release.yml\n"));
+    assert!(signs(
+        &own,
+        "Cargo.lock\nscripts/dist.sh\ndocs/releasing.md\n"
+    ));
+    // A dependency bump, a release pull request, a file that only resembles one of the two.
+    for changed in [
+        "",
+        "Cargo.lock\n",
+        "Cargo.toml\nCargo.lock\nCHANGELOG.md\nrust-toolchain.toml\n",
+        "scripts/dist.sh.orig\nscripts/dist\nother/scripts/dist.sh\n.github/workflows/release.yml.bak\n",
+    ] {
+        assert!(!signs(&own, changed), "{changed:?}");
+    }
+    // A fork's pull request, whatever it changes; and a pull request whose repositories are not known.
+    for (base, head) in [
+        ("owner/persia", "fork/persia"),
+        ("owner/persia", ""),
+        ("", ""),
+    ] {
+        let fork = [
+            ("GITHUB_EVENT_NAME", "pull_request"),
+            ("GITHUB_REPOSITORY", base),
+            ("PR_HEAD_REPOSITORY", head),
+        ];
+        assert!(!signs(&fork, "scripts/dist.sh\n"), "{base:?} from {head:?}");
+    }
+    assert!(signs(
+        &[("GITHUB_EVENT_NAME", "push"), ("GITHUB_REF_TYPE", "tag")],
+        ""
+    ));
+    assert!(signs(&[("GITHUB_EVENT_NAME", "workflow_dispatch")], ""));
+    // A push of a branch, another event, none.
+    assert!(!signs(
+        &[("GITHUB_EVENT_NAME", "push"), ("GITHUB_REF_TYPE", "branch")],
+        ""
+    ));
+    assert!(!signs(
+        &[("GITHUB_EVENT_NAME", "schedule")],
+        "scripts/dist.sh\n"
+    ));
+    assert!(!signs(&[], "scripts/dist.sh\n"));
+}
+
+/// The release notes are the version's section of the changelog; a tag has no other source, and a section longer
+/// than GitHub takes is cut at a line with a pointer to the rest.
+#[cfg(unix)]
+#[test]
+fn the_release_notes_are_the_version_s_section_of_the_changelog() {
+    let dir = scratch("notes");
+    let file = dir.join("CHANGELOG.md");
+    let path = file.to_str().unwrap();
+    let version = workspace_version();
+    let tag = format!("v{version}");
+    let on_tag = [
+        ("GITHUB_REF_TYPE", "tag"),
+        ("GITHUB_REF_NAME", tag.as_str()),
+    ];
+    let notes = |env: &[(&str, &str)], text: &str| {
+        std::fs::write(&file, text).unwrap();
+        outcome(dist_with(&["notes", path], env, ""))
+    };
+    let section = "\n### Added\n- One thing.\n\n### Fixed\n- [Another] thing: with a colon.\n";
+    let closing =
+        "\n<!--\nSections per release\n-->\n\n[Unreleased]: https://example.org/compare\n";
+    let released = format!(
+        "# Changelog\n\n## [Unreleased]\n\n### Added\n- Not released.\n\n## [{version}] - 2026-12-12\n{section}\n\
+         ## [{version}-rc.1] - 2026-12-01\n\n### Added\n- Earlier.\n{closing}"
+    );
+    for env in [&on_tag[..], &[]] {
+        assert_eq!(
+            notes(env, &released),
+            (Some(0), section.to_owned(), String::new())
+        );
+    }
+    // The last section ends at the file's closing comment and link references.
+    let last = format!(
+        "# Changelog\n\n## [Unreleased]\n\n## [{version}] - 2026-12-12\n{section}{closing}"
+    );
+    assert_eq!(
+        notes(&on_tag, &last),
+        (Some(0), section.to_owned(), String::new())
+    );
+
+    // No section for the version: a tag fails, a dry run reads `[Unreleased]`.
+    let unreleased = format!(
+        "# Changelog\n\n## [Unreleased]\n{section}\n## [9.9.9] - 2026-01-01\n\n- Old.\n{closing}"
+    );
+    let (code, stdout, stderr) = notes(&on_tag, &unreleased);
+    assert_eq!((code, stdout.as_str()), (Some(1), ""), "{stderr}");
+    assert!(
+        stderr.contains(&format!("has no section `## [{version}]` with text")),
+        "{stderr}"
+    );
+    assert_eq!(
+        notes(&[], &unreleased),
+        (Some(0), section.to_owned(), String::new())
+    );
+    // A heading with nothing under it is not release notes either.
+    let empty = format!(
+        "# Changelog\n\n## [Unreleased]\n\n## [{version}] - 2026-12-12\n\n## [9.9.9] - 2026-01-01\n\n- Old.\n"
+    );
+    assert_eq!(notes(&on_tag, &empty).0, Some(1));
+    assert_eq!(notes(&[], &empty).0, Some(1));
+
+    // Longer than GitHub takes (125 000 characters): whole lines up to the script's limit, then where the rest is.
+    let script = read(SCRIPT);
+    let limit: usize = bash_constant(&script, "NOTES_LIMIT").parse().unwrap();
+    assert!(limit < 125_000 - 1_000, "{limit}");
+    let line = format!("- {}\n", "entry ".repeat(16));
+    let long = format!(
+        "## [{version}] - 2026-12-12\n\n### Added\n{}",
+        line.repeat(limit / line.len() + 50)
+    );
+    let (code, stdout, stderr) = notes(&on_tag, &long);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""));
+    assert!(
+        stdout.len() > limit - line.len() && stdout.len() < 125_000,
+        "{}",
+        stdout.len()
+    );
+    let (body, rest) = stdout.trim_end().rsplit_once("\n\n").unwrap();
+    assert!(
+        body.lines().skip(2).all(|l| format!("{l}\n") == line),
+        "a cut line"
+    );
+    let manifest: toml::Table = read("Cargo.toml").parse().unwrap();
+    let repository = manifest["workspace"]["package"]["repository"]
+        .as_str()
+        .unwrap();
+    assert!(rest.starts_with("(Cut here: "), "{rest}");
+    assert!(
+        rest.ends_with(&format!("{repository}/blob/{tag}/CHANGELOG.md)")),
+        "{rest}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // --- Pinned actions (SPEC §17) ---

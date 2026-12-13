@@ -4339,7 +4339,9 @@ its output say so, and reproducible numbers, with their method, go in `docs/benc
   without panicking, and checked against the search it is given to.
 - Path traversal safe (collection/blob names validated); no shelling out.
 - Secrets never logged; redaction in debug output of storage config.
-- Supply chain: `cargo deny`, `cargo audit`, pinned toolchain, reproducible container builds, SBOM.
+- Supply chain: `cargo deny`, `cargo audit`, pinned toolchain, reproducible container builds, SBOM. A release's
+  prebuilt archives come with a checksum file and a keyless signature of it and of each archive, made by the release
+  workflow and checked with the commands of `docs/releasing.md` (ADR-0077).
 
 ---
 
