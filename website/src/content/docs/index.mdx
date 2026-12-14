@@ -1,6 +1,6 @@
 ---
 title: Persia DB
-description: An embedded, single-file search database for Rust, with relaxed queries that by default never come back empty. Pre-alpha. Think SQLite for search.
+description: An embedded, single-file search database for Rust, with relaxed queries that by default never come back empty. Alpha. Think SQLite for search.
 # The visible heading stays "Persia DB". This replaces Starlight's "<title> | Persia DB",
 # which would otherwise render as "Persia DB | Persia DB".
 head:
@@ -15,7 +15,7 @@ tableOfContents: false
 ---
 
 import HeroVideo from '../../components/HeroVideo.astro';
-import PreAlpha from '../../components/PreAlpha.astro';
+import StatusNotice from '../../components/StatusNotice.astro';
 import WinButton from '../../components/WinButton.astro';
 
 <div class="pitch home-pitch">
@@ -70,7 +70,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-<PreAlpha>
+<StatusNotice>
     The embedded `persia::Db` API, the engine, query relaxation, the blob store, and the `persia` CLI
     work on `main`. The first release is `v0.1.0-alpha`, an alpha, and the on-disk format is unstable until v1.0.
     There is no compatibility promise
@@ -78,7 +78,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     The live counter is [PROGRESS.md](https://github.com/tomiok/persiaDB/blob/main/PROGRESS.md):
     %%PROGRESS_SUMMARY%%.
     The [roadmap](/roadmap/) page breaks that snapshot down by milestone.
-</PreAlpha>
+</StatusNotice>
 
 <HeroVideo />
 

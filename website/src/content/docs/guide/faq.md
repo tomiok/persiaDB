@@ -23,7 +23,7 @@ head:
             "name": "What is Persia DB?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Persia DB is an embedded, single-file, cloud-native search database written in Rust. The design is “SQLite for search”: open a file, index documents, and get ranked results that, by default, never come back empty. The same segment bytes are specified to live in a local file or in object storage (S3, GCS, or Azure Blob), and to be served by stateless query nodes. It is pre-alpha. The design contract is SPEC.md. When this site and the SPEC disagree, the SPEC wins.\n\nThe public API is the persia crate: Db::open opens a file, a Collection takes documents, and Collection::search returns ranked hits. Its first release is 0.1.0-alpha on crates.io, a pre-release. %%LIBRARY_NOW%% Live status is PROGRESS.md.\n\nWhat an embedded search database is, and how embedded full-text search in Rust fits this design, is explained at https://tomiok.github.io/persiaDB/guide/embedded-search/."
+              "text": "Persia DB is an embedded, single-file, cloud-native search database written in Rust. The design is “SQLite for search”: open a file, index documents, and get ranked results that, by default, never come back empty. The same segment bytes are specified to live in a local file or in object storage (S3, GCS, or Azure Blob), and to be served by stateless query nodes. It is an alpha. The design contract is SPEC.md. When this site and the SPEC disagree, the SPEC wins.\n\nThe public API is the persia crate: Db::open opens a file, a Collection takes documents, and Collection::search returns ranked hits. Its first release is 0.1.0-alpha on crates.io, a pre-release. %%LIBRARY_NOW%% Live status is PROGRESS.md.\n\nWhat an embedded search database is, and how embedded full-text search in Rust fits this design, is explained at https://tomiok.github.io/persiaDB/guide/embedded-search/."
             }
           },
           {
@@ -118,7 +118,7 @@ head:
       }
 ---
 
-Persia DB is pre-alpha. These answers describe the repository as of
+Persia DB is an alpha. These answers describe the repository as of
 [PROGRESS.md](https://github.com/tomiok/persiaDB/blob/main/PROGRESS.md):
 %%PROGRESS_SUMMARY%%. That file is the live counter.
 [SPEC.md](https://github.com/tomiok/persiaDB/blob/main/SPEC.md) wins if a page disagrees with it.
@@ -126,7 +126,7 @@ Planned work is marked as planned. Nothing here is a benchmark.
 
 ## What is Persia DB?
 
-Persia DB is an embedded, single-file, cloud-native search database written in Rust. The design is "SQLite for search": open a file, index documents, and get ranked results that, by default, never come back empty. The same segment bytes are specified to live in a local file or in object storage (S3, GCS, or Azure Blob), and to be served by stateless query nodes. It is pre-alpha. The design contract is [SPEC.md](https://github.com/tomiok/persiaDB/blob/main/SPEC.md). When this site and the SPEC disagree, the SPEC wins.
+Persia DB is an embedded, single-file, cloud-native search database written in Rust. The design is "SQLite for search": open a file, index documents, and get ranked results that, by default, never come back empty. The same segment bytes are specified to live in a local file or in object storage (S3, GCS, or Azure Blob), and to be served by stateless query nodes. It is an alpha. The design contract is [SPEC.md](https://github.com/tomiok/persiaDB/blob/main/SPEC.md). When this site and the SPEC disagree, the SPEC wins.
 
 The public API is the persia crate: Db::open opens a file, a Collection takes documents, and Collection::search returns ranked hits. Its first release is 0.1.0-alpha on crates.io, a pre-release. %%LIBRARY_NOW%% Live status is [PROGRESS.md](https://github.com/tomiok/persiaDB/blob/main/PROGRESS.md).
 

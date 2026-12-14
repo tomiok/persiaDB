@@ -2,7 +2,7 @@
 
 **Design only. Nothing here is implemented, and nothing here opens a database.**
 
-Persia DB is pre-alpha. The bindings are not started. The public Rust API they will wrap exists: the
+Persia DB is an alpha. The bindings are not started. The public Rust API they will wrap exists: the
 `persia` crate has `Db`, `OpenOptions`, `Collection`, `SearchRequest`, blobs, and `Error` / `ErrorCode`. Its
 whole surface is [`crates/persia/public-api.txt`](../../crates/persia/public-api.txt). The core's first release is
 `v0.1.0-alpha`; no binding is published. Live status is [`PROGRESS.md`](../../PROGRESS.md).
@@ -38,7 +38,7 @@ Two other audiences are explicitly secondary:
 | Storage | `Storage` trait, memory and local backends, the single-file container, mapped reads. A read-only open maps its container and blob pack on a local disk by default, except on Windows; a read-write one maps neither (SPEC §4.7, ADR-0017 amended). | [persia-storage](../../crates/persia-storage/src/lib.rs), [`Storage`](../../crates/persia-storage/src/storage.rs) |
 | `persia-ffi`, `sdk/` | Not created. | SPEC §13, ADR-0018 |
 
-Format version is 1.0 and unstable until the v1.0 release (SPEC §15).
+Format version is 1.0, frozen since `v0.1.0-alpha`, with no compatibility promise until the v1.0 release (SPEC §15).
 [`FORMAT_MAJOR`](../../crates/persia-format/src/header.rs)
 is `1`, `FORMAT_MINOR` is `0`. There is no compatibility promise across releases until then.
 

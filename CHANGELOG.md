@@ -11,6 +11,19 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 
 ## [Unreleased]
 
+### Changed
+
+- Docs: the project's status label is "Alpha", not "Pre-alpha", now that its first release, `v0.1.0-alpha`, is out
+  (ROADMAP 10.5.27): the README's progress line, `docs/guide.md`, `docs/sdk/` and the website (its status notice, its
+  pages' status lines, `llms.txt`). The on-disk format is still unstable until 1.0, and the release's notice still
+  says what that means.
+- Docs (SPEC §15, ROADMAP 10.5.28): a format version is frozen once a release writes it, a release before 1.0
+  included, so `v0.1.0-alpha` froze format 1.0. A later change to the layout sets an `incompat_flags` or
+  `rocompat_flags` bit, or bumps `format_major` or the changed encoding's version, so an older release never
+  misreads a newer file: it refuses it, or for a `rocompat_flags` bit reads it without rewriting it. Before 1.0 a later
+  release may still stop reading an older file, and then refuses it. `cargo xtask fixtures` writes only the missing
+  golden files of a released format version and rewrites none. Nothing in the format changed.
+
 ## [0.1.0-alpha] - 2026-12-14
 
 **An alpha, with an unstable on-disk format.** `v0.1.0-alpha` is the first release of Persia DB, and a pre-release.

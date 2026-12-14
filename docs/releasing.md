@@ -2,8 +2,8 @@
 
 The checklist a release follows, in order. What a version number promises is [`docs/stability.md`](./stability.md);
 how the crates are versioned and published is [ADR-0076](./adr/0076-release-versioning-and-publish-dry-run.md).
-The first release is `v0.1.0-alpha` (ROADMAP 10.5.2). Its release PR is steps 1 to 6; nothing is tagged or published
-until the maintainer has done steps 7 and 8, and what only they can show is
+The first release is `v0.1.0-alpha` (ROADMAP 10.5.2), tagged, published as a GitHub Release and published to
+crates.io on 2026-12-14: what its tag showed that no dry run could, and what is still unshown, is
 [What no dry run shows](#what-no-dry-run-shows).
 
 Every crate with `publish = true` (`persia-format`, `persia-storage`, `persia-analysis`, `persia-engine`, `persia-blob`,
@@ -39,24 +39,27 @@ No crates.io token lives in the repository or in CI: the maintainer publishes, i
    name the format version the release writes under **Format**. What a reader of the GitHub Release must see goes
    first, as paragraphs between the section's heading and its first subsection: long notes are cut (step 7), so
    `[0.1.0-alpha]` starts there with its notice that the format is unstable. An entry that says "not released yet"
-   is reworded: the section is read as the release. Add an empty `## [Unreleased]` above it and the link
-   references at the end of the file:
+   is reworded: the section is read as the release. So is an entry whose sentence waits on a ROADMAP leaf that is
+   done by now ("until ROADMAP x", "stays open", "is planned", "not ... yet"): search the section for them and
+   reword each whose leaf is `[x]`, since a released section is not edited afterwards (`[0.1.0-alpha]` kept five
+   such sentences and a sixth already stale, one of the six within its notes). Add an empty `## [Unreleased]` above
+   it and the link references at the end of the file:
    `[Unreleased]: https://github.com/tomiok/persiaDB/compare/vX.Y.Z...HEAD` and
    `[X.Y.Z]: https://github.com/tomiok/persiaDB/releases/tag/vX.Y.Z`. `cargo test -p xtask` checks the shape and that
    the workspace's version has its section. If the tag will be pushed on another day than the section says, correct
    the date on `main` first, and tag the commit that has the correction (step 7).
 6. **Run the checks.** `just check`, `just publish-dry-run` (every package builds on its own), `just package-tests`
    (`cargo test` passes in `persia`'s package) and `just msrv`, then open the release PR. CI runs the same jobs;
-   merge when they pass. The website's status text reads the version: on the first release it stops calling the
-   crates unpublished (`website/src/status.mjs`), so check its build too.
+   merge when they pass. The website's status text reads the version (`website/src/status.mjs`), so check its build
+   too.
    The PR changes `Cargo.toml` and `Cargo.lock`, so the `release` workflow runs on it as a dry run
    ([Prebuilt binaries](#prebuilt-binaries)): the ten archives of the new version build, each binary runs on a
    runner of its target, `SHA256SUMS` is written and checked, and the release notes are read from the new section
    of `CHANGELOG.md` (the first job's summary gives their size). A release PR signs nothing
    ([Checksums and signatures](#checksums-and-signatures)).
 7. **Tag.** First read the repository's settings: `cargo xtask release-settings --check` must pass
-   ([Who may make a release](#who-may-make-a-release)); before the first tag, that is where the maintainer applies
-   them. Then tag the merge commit `vX.Y.Z` (annotated) and push the tag, one tag in a push. The tag runs the
+   ([Who may make a release](#who-may-make-a-release)), where the maintainer applied them before the first tag.
+   Then tag the merge commit `vX.Y.Z` (annotated) and push the tag, one tag in a push. The tag runs the
    `release` workflow ([`.github/workflows/release.yml`](../.github/workflows/release.yml); see
    [Prebuilt binaries](#prebuilt-binaries)), which fails before it builds anything unless the tag is `v` + the
    workspace's version and `CHANGELOG.md` has that version's section. It builds the ten archives, writes
@@ -66,9 +69,9 @@ No crates.io token lives in the repository or in CI: the maintainer publishes, i
    Its notes are the version's section of `CHANGELOG.md` (step 5). GitHub takes 125 000 characters of notes: a
    section is cut before the first entry or heading that starts past 100 000 bytes (and in any case before
    120 000), and ends with a link to the changelog at the tag. The section `[0.1.0-alpha]` is about twice that
-   (212 786 bytes), so the first release's notes are cut: as `scripts/dist.sh notes` prints them (100 599 bytes),
-   the cut falls inside `### Added`, after 156 of its 214 entries, and what follows it (`### Changed`, `### Fixed`
-   and `### Format`) is in the changelog only. What a release must say first is at the top of its section: the
+   (212 786 bytes), so the first release's notes are cut: GitHub shows the 100 599 bytes `scripts/dist.sh notes`
+   prints (100 414 characters), the cut falls inside `### Added`, after 156 of its 214 entries, and what follows it
+   (`### Changed`, `### Fixed` and `### Format`) is in the changelog only. What a release must say first is at the top of its section: the
    notice of `v0.1.0-alpha` (the format is unstable, what the release is, the placeholder `persia-server`, the
    Unicode tables, and that the list is cut) comes before `### Added`, and names the format version itself.
    The job stops when a Release or a draft of the tag exists, or when it cannot ask. If a run failed after it
@@ -84,13 +87,29 @@ No crates.io token lives in the repository or in CI: the maintainer publishes, i
    `bash scripts/dist.sh macos-install https://github.com/tomiok/persiaDB/releases/download/vX.Y.Z` on a Mac of each
    architecture ([macOS](#macos-gatekeeper-and-the-quarantine-mark)). With a Mac at hand, run that command on it
    too.
-   The `release` job has not run yet: see [What no dry run shows](#what-no-dry-run-shows) before the first tag.
+   What the first tag's run showed is in [What no dry run shows](#what-no-dry-run-shows).
 8. **Publish.** From a clean checkout of the tag, with the maintainer's crates.io token:
    `cargo publish --workspace --locked --exclude persia-server --exclude persia-proto`. The server and its protocol
    crate stay off crates.io until they do something (M11; the server binary answers only `--version` until then), and
    stay in the dry run so their packages keep building. Cargo publishes the crates in dependency order and waits for
    each to be available before the next. A crate that fails stops the run; fix forward with a patch release, since a
    published version cannot be replaced.
+   - **What a publish needs.** A crates.io API token of the maintainer's with the scopes `publish-new` (the first
+     version of a crate) and `publish-update` (every later one), given with `cargo login` or in
+     `CARGO_REGISTRY_TOKEN`, and a verified email address on the crates.io account. Without a token cargo stops
+     before it uploads anything; without a verified email crates.io refuses the first crate. Either way nothing is
+     uploaded.
+   - **Resuming after a refusal part way.** crates.io limits how many new crates an account publishes in a short time:
+     past it, it answers 429 with the time to wait, and the run stops after the crates it has uploaded. Once that time
+     has passed, publish only what is left, one crate at a time and in the same order, from the same checkout:
+     `cargo publish --locked -p <crate>`. Running the whole command again fails before it uploads anything, naming a
+     crate whose version is already in the index. `https://index.crates.io/pe/rs/persia` (one file per crate, under
+     the first two and the next two letters of its name) lists the versions that are up.
+   - **`v0.1.0-alpha`** (2026-12-14, by the maintainer, from a clean clone of the tag): the first try stopped for want
+     of a token and the second was refused for want of a verified email, with nothing uploaded; the third published
+     `persia-analysis`, `persia-format`, `persia-storage`, `persia-blob` and `persia-engine`, then met the new-crate
+     limit (429); `persia` and `persia-cli` followed with `cargo publish --locked -p`. The seven crates are on
+     crates.io at `0.1.0-alpha`; `persia-server` and `persia-proto` are not.
 
 ## Prebuilt binaries
 
@@ -235,10 +254,12 @@ browser puts on what it downloads and `curl` does not.
   (`.github/workflows/macos-install.yml`) is that command on `macos-26` and `macos-26-intel`: it is started by hand
   with the tag of a published Release (Actions, `macos-install`, "Run workflow", or
   `gh workflow run macos-install.yml -f tag=vX.Y.Z`), checks that tag out, and publishes and signs nothing. GitHub
-  starts it only once the file is on the default branch, and it needs a Release to download from, so it has never
-  run: its first run follows the first tag (step 7), and ROADMAP 10.5.17 stays open until that run has passed
-  (ROADMAP 10.5.2). Until then only a stand-in `curl` of the repo checks has answered the `https://` form. On a Mac
-  of your own the command shows the same on a user's machine; neither shows Gatekeeper's refusal.
+  starts it only once the file is on the default branch, and it needs a Release to download from. Its first run,
+  49216854234 on 2026-12-14, for `v0.1.0-alpha` (ROADMAP 10.5.17), passed on both runners: each fetched the two
+  macOS archives of its architecture from the Release's download address, and each binary printed its version after
+  `curl` and `tar`, after `xattr -d` on a marked archive and after `xattr -dr` on its unpacked directory, with `tar`
+  passing the mark on. On a Mac of your own the command shows the same on a user's machine; no Mac was used for the
+  first release, and neither shows Gatekeeper's refusal.
 
 The release workflow runs on a version tag (step 7), and as a **dry run** of the workspace's version, with no tag: on
 a pull request that changes `release.yml`, `scripts/dist.sh`, `Cargo.toml`, `Cargo.lock` or `rust-toolchain.toml` (so
@@ -254,7 +275,8 @@ newer than the floor, since such a binary is not a release binary: run it in the
 A release is twenty-two files (ROADMAP 10.5.4;
 [ADR-0077](./adr/0077-release-checksums-and-keyless-signatures.md)): the ten archives, `SHA256SUMS`, which holds one
 `<sha256>  <archive>` line for each archive, and a signature `<file>.sigstore.json` of `SHA256SUMS` and of each
-archive.
+archive. The first Release, `v0.1.0-alpha`, was published so on 2026-12-14 by run 49214253219 of the release
+workflow, and checked from a download ([What no dry run shows](#what-no-dry-run-shows)).
 
 - **Keyless signatures.** The signatures are made by [cosign](https://docs.sigstore.dev/) in the workflow's `sign`
   job with the identity GitHub gives that run, not with a key: there is no signing key, and no secret in the
@@ -265,8 +287,8 @@ archive.
   certificate that names the identity, and the proof that both are in Sigstore's public transparency log.
 - **What a signature says.** That the release workflow, as it is in the commit the tag points at, produced those
   bytes. It says nothing about who pushed the tag: that is decided by two settings of the repository, the rulesets for
-  release tags and GitHub's immutable releases ([Who may make a release](#who-may-make-a-release)). Until the
-  maintainer has applied them, whoever can push a tag to the repository can make a release.
+  release tags and GitHub's immutable releases ([Who may make a release](#who-may-make-a-release)), both on since
+  2026-12-14. Without them, whoever can push a tag to the repository could make a release.
 - **Which runs sign.** Every signature is a permanent, public log entry that names the repository, the ref, the
   commit and the run, eleven for a run. So only these sign (`scripts/dist.sh signing`): a pushed tag; a manual run
   on a branch (on a tag it fails in the first job: GitHub would give it the tag's identity, and its archives are
@@ -319,10 +341,21 @@ for a repository with the setting off; on 2026-12-13 the API answered 200 with `
      job (a draft with every file, a download, the checks, then the publication) is the one GitHub recommends with
      this setting.
 - **The settings as they are**, as `cargo xtask release-settings` printed them:
-  - 2026-12-13, before any tag: `immutable releases: off` and `tag rulesets: none`. The decision is not applied yet:
-    the maintainer applies it before the first tag (step 7).
-  - On the day `v0.1.0-alpha` is made: not read yet. This line takes that day's output of
-    `cargo xtask release-settings --check`, and ROADMAP 10.5.23 stays open until it has.
+  - 2026-12-13, before any tag: `immutable releases: off` and `tag rulesets: none`: not applied yet.
+  - 2026-12-14, the day `v0.1.0-alpha` was made: the maintainer applied the decision at 04:26 UTC with the commands
+    below, and `cargo xtask release-settings --check` printed this before the scratch tag, after it was taken away,
+    and again at 05:35 UTC, after the release:
+
+    ```text
+    tomiok/persiaDB, as GitHub's API answers:
+    immutable releases: on
+    tag ruleset 29450440 "release tags: no move, no delete": active, on refs/tags/v*; rules: deletion, non_fast_forward, update; bypass: nobody; the caller: never
+    tag ruleset 29450439 "release tags: who may create": active, on refs/tags/v*; rules: creation; bypass: RepositoryRole 5 (always); the caller: always
+    as decided (docs/releasing.md, "Who may make a release")
+    ```
+
+    GitHub's answers of that day, verbatim, are a test of the check (`xtask/src/release_settings.rs`), which prints
+    these lines from them.
 - **Applying them**, once, with `gh` logged in as the maintainer:
 
   ```sh
@@ -370,6 +403,13 @@ for a repository with the setting off; on 2026-12-13 the API answered 200 with `
   git push origin :refs/tags/vprobe                        # must be refused
   ```
 
+  On 2026-12-14, before the first release tag (rule-suites 5794898047, 5794899960 and 5794900652): the creation was
+  judged `bypass`, its rule `creation` failing and the admin role bypassing it, while the second ruleset's three
+  rules passed; the move was refused (`GH013`, "Cannot update this protected ref." and "Cannot force-push to this
+  tag": `update` and `non_fast_forward` failed), and so was the deletion (`GH013`, "Cannot delete this tag":
+  `deletion` failed). It was taken away as written below, the deletion with the second ruleset off judged `pass`
+  (rule-suite 5794904904), and it started no workflow.
+
   To take it away again, switch the second ruleset off (its page, the status "Disabled", "Save changes"), run the
   last command, delete the local tag (`git tag -d vprobe`), switch the ruleset back to "Active", and run `--check`.
   `gh api "repos/tomiok/persiaDB/rulesets/rule-suites?ref=refs/tags/vprobe"` lists how GitHub judged each of the
@@ -383,25 +423,29 @@ for a repository with the setting off; on 2026-12-13 the API answered 200 with `
   Release published while they were on stays immutable). Immutable releases do nothing for a tag before its Release
   is published: from the push of the tag to the last step of the `release` job, the rulesets alone hold it. And
   neither setting stops the jobs of a tag's finished run from being run again (Checksums and signatures, above).
-- **What GitHub's documentation leaves open** (read 2026-12-13), so the scratch tag and the first tag are the
-  first proof of each:
-  - that the admin role covers the owner of a repository of a personal account, and that its id is 5 (`--check`
-    reads GitHub's own answer for the caller);
-  - that the second ruleset lets through the push that creates a tag: creation and update are separate rules, and
-    a public repository was seen with those three rules and new tags every week (GitHub shows an outsider no
-    bypass list, so it was not seen that those pushes need no bypass);
+- **What GitHub's documentation leaves open** (read 2026-12-13), and what the scratch tag and the first tag showed
+  (2026-12-14):
+  - that the admin role covers the owner of a repository of a personal account, and that its id is 5: **shown.**
+    GitHub answers the maintainer `RepositoryRole` 5 on the first ruleset with `current_user_can_bypass: always`, and
+    the pushes that created `vprobe` and `v0.1.0-alpha` were judged `bypass`, their rule `creation` failing
+    (rule-suites 5794898047 and 5795121890);
+  - that the second ruleset lets through the push that creates a tag (creation and update are separate rules):
+    **shown.** In the same two rule-suites, `update`, `deletion` and `non_fast_forward` passed;
   - that making a draft of a Release for a tag that exists, and publishing it, is not a creation or an update of
-    the tag for the workflow's token, which is on no bypass list. If GitHub refused the publication, the job would
-    stop with its checked draft and nothing published;
+    the tag for the workflow's token, which is on no bypass list: **shown.** The `release` job of run 49214253219
+    made the draft, checked it and published it; the tag still points where it was pushed (tag object `7dc86072`,
+    commit `143d1ad7`), and GitHub's rule-suites of that day list no push to the tag but the one that created it;
   - that a draft deleted after a failed run (step 7) leaves the tag's name usable while immutable releases are on:
-    GitHub says the protection starts when a Release is published, and says nothing of a deleted draft. If the
-    second run's publication is refused, release the next version;
-  - that immutable releases can be turned on for a public repository of a personal account on the free plan: the
-    `PUT` above is the test;
+    **still unproven.** No run failed and no draft was deleted. GitHub says the protection starts when a Release is
+    published, and says nothing of a deleted draft. If the second run's publication is refused, release the next
+    version;
+  - that immutable releases can be turned on for a public repository of a personal account on the free plan:
+    **shown for this repository.** The `PUT` was accepted, GitHub answers `"enabled":true`, and the Release of
+    `v0.1.0-alpha` is immutable. The account's plan was not read: GitHub's API returned none to the maintainer's
+    token;
   - that GitHub answers an admin with `"bypass_actors": []` for the second ruleset, and does not leave the key out
-    as it does for an outsider: the check was tested on answers written by hand, not read from GitHub. If the key
-    is left out, `--check` fails with its sentence about admin access while the settings are right, and it is the
-    check that needs the fix.
+    as it does for an outsider: **shown.** It did, `--check` passed with no change, and the check is now tested on
+    GitHub's own answers of that day as well as on answers written by hand.
 
 ### Verifying a download
 
@@ -433,38 +477,48 @@ A checksum alone shows that a download is complete; only the signature shows whe
 
 A dry run on a branch shows, on that run's own files: the ten archives, `SHA256SUMS` matching them, the eleven
 signatures verifying with the command above for the run's identity, and one changed byte failing both. It cannot show
-what happens on a tag, and nothing has been tagged yet. Until the first tag (`v0.1.0-alpha`, ROADMAP 10.5.2) these are
-written and never run:
+what happens on a tag. Until the first tag these were written and never run; `v0.1.0-alpha` (ROADMAP 10.5.2), an
+annotated tag on `143d1ad7` (the merge commit of PR #186), pushed alone at 04:43 UTC on 2026-12-14 after `main`'s CI
+had passed on that commit, showed them:
 
-- the `release` job as a whole: its `contents: write` token, `gh release view` finding no Release and no draft,
-  `gh release create --verify-tag --draft` with the twenty-two files, the download of a draft's files, their
-  comparison and checks, and `gh release edit --draft=false`;
-- the identity `...release.yml@refs/tags/vX.Y.Z` in a certificate (a dry run's ends in its own ref), so the
-  documented command with a real tag;
-- release notes from a version's own section of `CHANGELOG.md` as GitHub shows them, cut or not, and the
-  pre-release mark of a `-alpha` version (a dry run that signs prints the command, and a release PR's signs nothing;
-  every run reads the notes in its first job, from the version's section once the changelog has it, as now, and
-  from `[Unreleased]` before);
-- a download from the published Release verifying on a user's machine;
-- the macOS install paths on a Release's own files: every run of the release workflow, a tag's too, fetches the
-  run's archives from a directory, so this is shown by the `macos-install` workflow of step 7 alone, started by hand
-  for the tag, or by its command on a Mac ([macOS](#macos-gatekeeper-and-the-quarantine-mark));
-- the `release` job under the two tag rulesets and immutable releases: the settings are not applied yet, and what
-  GitHub's documentation leaves open about them is listed in [Who may make a release](#who-may-make-a-release).
+- **The `release` job as a whole** (ROADMAP 10.5.4): run 49214253219 of the release workflow, its eleven jobs
+  passed. The `release` job, with its `contents: write` token, found no Release and no draft, created the draft with
+  the twenty-two files, downloaded them again, compared them with the upload, checked them, and published the Release
+  at 04:50:18 UTC.
+- **The identity `...release.yml@refs/tags/vX.Y.Z` in a certificate**: the run's own check verified the eleven
+  signatures as `https://github.com/tomiok/persiaDB/.github/workflows/release.yml@refs/tags/v0.1.0-alpha`, and so did
+  the documented command on a download of the published files (the fourth point).
+- **The notes as GitHub shows them, and the pre-release mark**: the Release is marked a pre-release, and its notes
+  are, byte for byte, the 100 599 bytes `scripts/dist.sh notes` prints from the section at the tag (100 414
+  characters): the notice first, then 156 of the 214 **Added** entries, and last the line that links the changelog at
+  the tag.
+- **A download from the published Release**, checked twice. The maintainer's check: after
+  `gh release download v0.1.0-alpha`, `sha256sum --check --ignore-missing SHA256SUMS` reported each of the ten
+  archives `OK` (cosign was not installed on that machine). The signatures were checked by Claude Code, an AI
+  assistant, not by the maintainer: on a download of the twenty-two files, with the pinned cosign 3.1.6, the
+  documented command printed `Verified OK` for `SHA256SUMS` and for each of the ten archives, an archive with one byte
+  changed was refused, and the Linux x86_64 `persia` printed `persia 0.1.0-alpha`; later the same day, on a new
+  download, `scripts/dist.sh verify-release` passed for the tag's identity (every archive with one byte changed
+  failing both its checksum and its signature).
+- **The macOS install paths on a Release's own files** (ROADMAP 10.5.17): run 49216854234 of the `macos-install`
+  workflow, started by hand with `v0.1.0-alpha` (on `143d1ad7`), ran
+  `bash scripts/dist.sh macos-install https://github.com/tomiok/persiaDB/releases/download/v0.1.0-alpha` on
+  `macos-26` and `macos-26-intel`, and both jobs passed. No Mac was used
+  ([macOS](#macos-gatekeeper-and-the-quarantine-mark)).
+- **The `release` job under the two tag rulesets and immutable releases** (ROADMAP 10.5.23): applied at 04:26 UTC,
+  before the tag; the job published with both on, and the Release is immutable. What the scratch tag and the first tag
+  showed of what GitHub's documentation leaves open is in [Who may make a release](#who-may-make-a-release).
+
+Still unshown: a failed run's draft deleted and the `release` job run again on the same tag (whether the tag's name
+stays usable, [Who may make a release](#who-may-make-a-release)); Gatekeeper's refusal, and a download checked on a
+Mac or on Windows (the checks of a download above were made with `sha256sum` and the Linux cosign).
 
 `cargo test -p xtask` runs `sign`, `verify-release` and `publish` on a tag with stand-ins for `cosign` and `gh`. That
 shows what the script does with their answers: the order of the four `gh` calls and their arguments (for the
 workspace's version and, on a copy of the script in a tree of its own, for `0.1.0-alpha`, each with `--prerelease`
 when the version has a `-`), and that an existing draft, a signature that does not verify, a changed file that does,
 and a draft that differs from the upload each stop it before anything is published. It shows nothing of what the real
-`gh` and GitHub do.
-
-ROADMAP 10.5.4 stays open until the first tag has shown the first four: its run the first three, and the
-maintainer's own check of a download from the published Release (step 7) the fourth. The fifth belongs to ROADMAP
-10.5.17, which stays open until the `macos-install` workflow has run `scripts/dist.sh macos-install` against that
-Release's download address on the two macOS runners (the same command on a Mac shows a user's machine, and does not
-close the leaf); no run of the release workflow shows the fourth or the fifth. The sixth belongs to ROADMAP 10.5.23:
-the first tag's run is the first to meet the settings.
+`gh` and GitHub do: the first tag's run is what showed that.
 
 Known limits of these archives, each a ROADMAP leaf: there is no static musl archive for Linux (10.5.21); the macOS
 binaries are not signed with a Developer ID or notarized (10.5.25); and two runs do not produce the same bytes

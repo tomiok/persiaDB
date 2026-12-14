@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::github_setup::DEFAULT_REPO;
-use crate::release_settings::tests::problems_of_bodies;
+use crate::release_settings::tests::{FIRST_RELEASE_DAY, problems_of_bodies};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
@@ -76,6 +76,28 @@ fn the_page_s_commands_create_the_rulesets_the_check_requires() {
         "{step}"
     );
     assert!(step.contains("never with `--cleanup-tag`"), "{step}");
+}
+
+/// "The settings as they are" records, in a `text` block, what the check printed on the day of the first release:
+/// the lines the check prints from GitHub's answers of that day (`release_settings::tests::ADMIN_ANSWERS`).
+#[test]
+fn the_page_records_what_the_check_printed_on_the_first_release_day() {
+    let page = read("docs/releasing.md");
+    let section = section(&page);
+    let (_, after) = section
+        .split_once("**The settings as they are**")
+        .expect("the section lacks **The settings as they are**");
+    let (_, block) = after
+        .split_once("```text\n")
+        .expect("no `text` block after **The settings as they are**");
+    let (block, _) = block.split_once("```").expect("an unclosed block");
+    let lines = block
+        .lines()
+        .map(str::trim_start)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let lines = lines.trim_end().to_owned() + "\n";
+    assert_eq!(lines, FIRST_RELEASE_DAY);
 }
 
 /// The scratch tag of the page is held by the rulesets and starts no workflow: it matches `v*` and none of the

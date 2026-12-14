@@ -10,7 +10,7 @@ head:
       content: "What is an embedded search database? Embedded full-text search in Rust"
 ---
 
-> **Status: pre-alpha.** %%PRE_ALPHA%%
+> **Status.** %%STATUS_NOW%%
 > The embedded API (`persia::Db::open`, `Collection::search`) is released as `0.1.0-alpha`, an alpha; the design contract is
 > [SPEC.md](https://github.com/tomiok/persiaDB/blob/main/SPEC.md).
 > Counts below are read from [PROGRESS.md](https://github.com/tomiok/persiaDB/blob/main/PROGRESS.md) when the site is built:
@@ -21,7 +21,7 @@ An **embedded search database** is a search library that runs in the same proces
 
 Some embedded libraries keep the index in one file, the way SQLite does. Others keep a directory of segment files. Persia DB's design is the single-file kind. A local database is `<name>.persia`, plus an optional `<name>.persia.blobs` pack ([SPEC §4](https://github.com/tomiok/persiaDB/blob/main/SPEC.md#4-local-file-container), [§9](https://github.com/tomiok/persiaDB/blob/main/SPEC.md#9-blobs)). [Blob storage](/guide/blobs/) is that pack. The call is `Db::open("app.persia")`, with no config file for the library ([SPEC §14](https://github.com/tomiok/persiaDB/blob/main/SPEC.md#14-configuration)).
 
-**Embedded full-text search in Rust** is that in-process shape, as a Rust crate. [Tantivy](https://github.com/quickwit-oss/tantivy) is a released library of that kind, and its index is a directory. Persia DB is a pre-alpha project aimed at one file, an engine written in this repository, and the same segment bytes in object storage. The design line is "SQLite for search": open a file, index documents, and get ranked results that, by default, never come back empty ([SPEC §1](https://github.com/tomiok/persiaDB/blob/main/SPEC.md#1-goals-and-non-goals)). `Collection::search` runs that search in the `persia` crate. How that empty-page rule is designed, and which levels run, is [Typo-tolerant search](/guide/typo-tolerant-search/).
+**Embedded full-text search in Rust** is that in-process shape, as a Rust crate. [Tantivy](https://github.com/quickwit-oss/tantivy) is a released library of that kind, and its index is a directory. Persia DB is an alpha project aimed at one file, an engine written in this repository, and the same segment bytes in object storage. The design line is "SQLite for search": open a file, index documents, and get ranked results that, by default, never come back empty ([SPEC §1](https://github.com/tomiok/persiaDB/blob/main/SPEC.md#1-goals-and-non-goals)). `Collection::search` runs that search in the `persia` crate. How that empty-page rule is designed, and which levels run, is [Typo-tolerant search](/guide/typo-tolerant-search/).
 
 A search server is a different way to run search. You start it as its own process, send documents and queries over the network, and operate that service. [Meilisearch](https://www.meilisearch.com/docs) and [Elasticsearch](https://www.elastic.co/elasticsearch) are servers. [SQLite FTS5](https://sqlite.org/fts5.html) and [Tantivy](https://github.com/quickwit-oss/tantivy) are libraries. Where Persia DB sits next to SQLite FTS5, Tantivy, and Meilisearch is the [comparison](/guide/comparison/). That page is not a benchmark.
 

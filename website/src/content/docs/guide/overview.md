@@ -1,6 +1,6 @@
 ---
 title: "Overview"
-description: "What Persia DB is: an embedded, single-file search database written in Rust, what already works in pre-alpha, and why it is built this way."
+description: "What Persia DB is: an embedded, single-file search database written in Rust, what already works in the alpha, and why it is built this way."
 head:
   - tag: title
     content: "Embedded single-file search database in Rust | PersiaDB"
@@ -14,13 +14,13 @@ head:
       content: "Embedded single-file search database in Rust | PersiaDB"
 ---
 
-> **Status: pre-alpha.** The embedded Rust API (`persia::Db`, `persia::Collection`) opens a local file, indexes, commits, and searches.
+> **Status: alpha.** The embedded Rust API (`persia::Db`, `persia::Collection`) opens a local file, indexes, commits, and searches.
 > The server, the cloud storage backends, and the SDKs are not built yet, and the on-disk format is unstable until v1.0.
 > There is no compatibility promise. Counts on the [milestones page](/guide/roadmap/) are read from
 > [PROGRESS.md](https://github.com/tomiok/persiaDB/blob/main/PROGRESS.md) when the site is built:
 > %%PROGRESS_SUMMARY%%.
 
-[SPEC.md](https://github.com/tomiok/persiaDB/blob/main/SPEC.md) is the design contract (draft v0.1, format version 1.0, unstable).
+[SPEC.md](https://github.com/tomiok/persiaDB/blob/main/SPEC.md) is the design contract (draft v0.1, format version 1.0, frozen since `v0.1.0-alpha`, with no compatibility promise until v1.0).
 When these pages and the SPEC disagree, the SPEC wins.
 [docs/architecture.md](https://github.com/tomiok/persiaDB/blob/main/docs/architecture.md) is the map of the code for contributors.
 
@@ -69,7 +69,8 @@ The workspace exists and CI runs (ROADMAP M0, the project bootstrap, done), and
 Those pieces are library code. %%LIBRARY_NOW%%
 See [Getting started](/guide/getting-started/) and [Milestones](/guide/roadmap/).
 
-The first release, `v0.1.0-alpha`, is ROADMAP M10. The format freezes at `v1.0` (M15).
+The first release, `v0.1.0-alpha`, is ROADMAP M10. Its format, 1.0, is frozen: a file a later layout change writes
+cannot be misread by an older release, and the promise to keep reading old files starts at `v1.0` (M15).
 
 ## Why
 

@@ -180,3 +180,31 @@ Not chosen: one ruleset with the four rules and the admin role on its bypass lis
 or delete a release tag without switching anything off); a narrower pattern such as `v[0-9]*` (the decision is
 every tag that starts with `v`); turning immutable releases on after the first release (that Release would stay
 changeable); and a bash script for the read-back (its checks would need `jq` or untested `gh --jq` expressions).
+
+## Amendment (2026-12-14, ROADMAP 10.5.23, 10.5.4): the first tag
+
+**The settings** (ROADMAP 10.5.23). The maintainer applied decisions 1 to 3 of the amendment above at 04:26 UTC on
+2026-12-14 with the commands of `docs/releasing.md` (rulesets 29450439 and 29450440, immutable releases on), and
+`cargo xtask release-settings --check` printed "as decided" before the scratch tag, after it, and after the release.
+The scratch tag `vprobe` was created (judged `bypass`) and refused a move and a deletion (`GH013`), and it was taken
+away with the second ruleset switched off and on again; the tag `v0.1.0-alpha` was created the same way, at 04:43
+UTC. Of the five inferences above, three held: the admin role (id 5) covers the owner of this personal account's
+repository; the second ruleset let the creating pushes through; and the `release` job made and published the
+Release of an existing tag. The fifth held for this repository: immutable releases could be turned on (its
+account's plan was not read). The fourth, a deleted draft leaving the tag's name usable, was not exercised: no run
+failed. GitHub also
+answered the admin with `"bypass_actors": []`, so `--check` needed no change; its tests now hold GitHub's answers of
+that day. Item 6 is met: ROADMAP 10.5.23 is ticked.
+
+**The release run** (ROADMAP 10.5.4). The tag's run, 49214253219, passed its eleven jobs: `sign` signed the eleven
+files, and `release` found no Release or draft, made the draft with the twenty-two files, downloaded and checked
+them (each signature verifying for
+`https://github.com/tomiok/persiaDB/.github/workflows/release.yml@refs/tags/v0.1.0-alpha`), and published the
+Release at 04:50:18 UTC, marked as a pre-release and immutable. Its notes are byte for byte what
+`scripts/dist.sh notes` prints from the section at the tag (100 599 bytes): the notice first, the cut inside
+`### Added`, and the link to the changelog at the tag last. A download of the published files was checked twice:
+by the maintainer with `sha256sum` (cosign was not installed there), and by Claude Code, an AI assistant, with the
+pinned cosign 3.1.6 and the documented command, every signature verifying for the tag's identity and every archive
+with one byte changed failing both its checksum and its signature. The maintainer set out that check on
+2026-12-14: their own checksums and Claude Code's signature checks. Item 11 is met: ROADMAP 10.5.4 is ticked. No Mac
+or Windows machine checked a download.

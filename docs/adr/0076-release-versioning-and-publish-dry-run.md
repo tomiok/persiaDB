@@ -395,3 +395,50 @@ date is the day the tag was planned for: if the tag is pushed on another day, th
 Not decided here: the status label "Pre-alpha" beside an alpha release (ROADMAP 10.5.27), and whether a pre-1.0 tag
 freezes the format version it writes, where SPEC §15 can be read both ways (ROADMAP 10.5.28). The notice claims only
 what holds either way: no release before 1.0 promises to read a file another release wrote.
+
+## Amendment (2026-12-14, ROADMAP 10.5.2): the first release, made
+
+`v0.1.0-alpha` was made on 2026-12-14, the date of its changelog section: the annotated tag on `143d1ad7`, the merge
+commit of the PR that dated the section, pushed at 04:43 UTC; the release workflow's run 49214253219 published the
+GitHub Release, marked as a pre-release, at 04:50:18 UTC (ADR-0077); and the maintainer published the seven crates
+to crates.io at `0.1.0-alpha` from a clean clone of the tag. `persia-server` and `persia-proto` are not published.
+The interval of item 5 above, in which the pages were ahead of the registry, is over.
+
+The publish met what the ADR had not written down: crates.io refuses a first publish without a token that may
+publish new crates and without a verified email address on the account (nothing was uploaded by those two tries),
+and it limits how many new crates an account publishes in a short time, so the run that published the first five
+crates stopped with a 429 and the last two were published one at a time with `cargo publish --locked -p` once the
+limit had passed. `docs/releasing.md`, step 8, now says both.
+
+## Amendment (2026-12-14, ROADMAP 10.5.17): the first run of `macos-install`
+
+Item 3 of the second macOS amendment is met. The maintainer started `macos-install` with `v0.1.0-alpha` after its
+Release was published (run 49216854234, on `143d1ad7`): on `macos-26` and `macos-26-intel` it checked the tag out and
+ran `scripts/dist.sh macos-install` against `https://github.com/tomiok/persiaDB/releases/download/v0.1.0-alpha`, and
+both jobs passed. ROADMAP 10.5.17 is ticked. No Mac was used, so a user's machine and Gatekeeper's refusal stay
+unshown; Developer ID signing stays ROADMAP 10.5.25.
+
+## Amendment (2026-12-14, ROADMAP 10.5.27, 10.5.28): the label after an alpha, and what a pre-1.0 tag freezes
+
+The two questions the first release left open (the amendment of 2026-12-13, "Not decided here"), decided by the
+maintainer on 2026-12-14:
+
+1. **The label is "Alpha"** (ROADMAP 10.5.27): the project's only release is an alpha, `v0.1.0-alpha`, so the README's
+   generated line, the website and the docs call it one, and a repo check keeps "pre-alpha" off the pages. The
+   instability is said separately: the format and the API make no promise until 1.0.
+2. **A tag before 1.0 freezes the format version it writes** (ROADMAP 10.5.28): `v0.1.0-alpha` froze format 1.0. A
+   later layout change never amends 1.0 in place: it sets an `incompat_flags` or `rocompat_flags` bit, or bumps
+   `format_major` or the changed encoding's version, so a release that does not know the change never misreads the
+   file (it refuses it, or for a `rocompat_flags` bit reads it without rewriting it), and the golden files of 1.0
+   stay as they are. What 1.0 does not bring before v1.0 is the promise to keep reading: a later `0.x` release may stop
+   reading a frozen layout, and then refuses it. SPEC §15, `docs/stability.md` and `cargo xtask fixtures` say this:
+   for a released format version the command writes only the files its directory lacks and rewrites none, and a
+   repo check holds its list of them to the format versions the changelog's released sections name. Read the other
+   way (nothing freezes before 1.0), an alpha binary could misread a newer file without a word; the release's notice
+   holds either way, since it promises no release before 1.0 reads another's file, but a silent misread is the
+   failure the format's flags and version fields exist to prevent.
+   The cost: a dependency upgrade that changes the bytes the generator writes for a frozen version (zstd's one
+   compressed frame) can no longer be regenerated; the generator keeps writing the frozen bytes or the change moves
+   to a new version or flag.
+
+Neither changes the format: no version bump and no fixture changed.

@@ -382,7 +382,7 @@ export function storageDiagramCaption(progress = loadProgress()) {
 export function llmsStatusParagraph() {
 	const view = layerDiagram();
 	return [
-		'Pre-alpha.',
+		'Alpha.',
 		view.caption,
 		loadStatus().engineCalls,
 		'SPEC.md wins if a page disagrees with it. PROGRESS.md is the live roadmap counter.',

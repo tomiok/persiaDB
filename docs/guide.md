@@ -1,6 +1,6 @@
 # Persia DB
 
-> **Status: pre-alpha.** The public `persia` API (M10) is in progress: `Db`, `OpenOptions` and `Collection` work. The
+> **Status: alpha.** The public `persia` API (M10) is in progress: `Db`, `OpenOptions` and `Collection` work. The
 > first release is `v0.1.0-alpha`, an alpha, and the on-disk format is unstable until v1.0. There is no
 > compatibility promise (SPEC §15). Counts in this guide are the 2026-12-12 snapshot in
 > [`PROGRESS.md`](../PROGRESS.md): **557 of 734 MVP leaves done (76%)**. That file is regenerated from
@@ -9,7 +9,7 @@
 This guide is the narrative source for the project website. Each second-level heading is a page.
 It describes the product as specified, and it marks every feature **done**, **in progress**, or **planned**.
 
-[`SPEC.md`](../SPEC.md) is the design contract (draft v0.1, format version 1.0, unstable).
+[`SPEC.md`](../SPEC.md) is the design contract (draft v0.1, format version 1.0, frozen since `v0.1.0-alpha`, with no compatibility promise until v1.0).
 When this guide and the SPEC disagree, the SPEC wins and this guide is a bug.
 [`docs/architecture.md`](./architecture.md) is the map of the code for contributors.
 
@@ -58,7 +58,9 @@ The public facade `persia` exports `Db`, `OpenOptions` and `Collection` over tha
 the local pack file (M10, in progress; released as `0.1.0-alpha`). `persia-server` is a placeholder (M11). Cloud storage and the
 server are still ahead.
 
-The first tagged release, `v0.1.0-alpha`, is ROADMAP M10. The format freezes at `v1.0` (M15).
+The first tagged release, `v0.1.0-alpha`, is ROADMAP M10. Its format, 1.0, is frozen (SPEC §15): a file a later
+layout change writes cannot be misread by an older release, and the promise to keep reading old files starts at
+`v1.0` (M15).
 
 ### Why
 
@@ -861,23 +863,22 @@ handle holds a reader lease (13.7.7).
 
 ### M10 — Embedded API
 
-In progress (84 of 98). Depends on M6, M7, M8, and M9. The first user-facing release. Done: public `Db`,
+In progress (90 of 98, 2026-12-14). Depends on M6, M7, M8, and M9. The first user-facing release, `v0.1.0-alpha`, was tagged and
+published on 2026-12-14 (10.5.2): a GitHub Release marked as a pre-release, and the crates `persia`, `persia-engine`,
+`persia-blob`, `persia-storage`, `persia-format`, `persia-analysis` and `persia-cli` on crates.io. Done: public `Db`,
 `OpenOptions` and `Collection` (with documents, search, blobs, `Db::backup`, and the `async` feature's `AsyncDb` and
 `AsyncCollection`), concurrency and shutdown semantics, rustdoc and examples, a README quickstart that CI actually
 runs, the `persia` CLI, and the release policy: versioning, a `cargo publish --dry-run` job, `docs/stability.md`
 (deprecation, MSRV, supported versions), `docs/releasing.md`, and a release workflow that builds the prebuilt
 binaries of `persia` and `persia-server` (Linux with a glibc floor of 2.28, Windows with a static C runtime, started
-in every run on a Windows without the Visual C++ runtime) and has a dry run. In progress: signed GitHub Releases with
-checksums (10.5.4: the workflow writes the checksum file, signs and checks in its dry run; the job that publishes
-first runs on the first tag), the macOS install paths (10.5.17: the binaries carry no Developer ID signature, the
-documented paths run on a Mac of each architecture in every run, and a download from a published release is checked
-after the first tag), the first release (10.5.2: the version is `0.1.0-alpha` and its changelog section starts by
-saying the format is unstable; the leaf closes once the tag, the GitHub Release and the crates on crates.io are
-checked), who may make a release (10.5.23: decided, documented and read from GitHub's API; the maintainer applies
-the settings before the first tag) and 10.1.70. Left for v1.0: the rest of release engineering (10.5: the install paths for the prebuilt binaries, static
-musl archives, `cargo-semver-checks`, the move of the analyzers to Unicode 18.0.0, asking the API for drafts before
-`publish` creates one (10.5.26), the status label after an alpha (10.5.27), and whether a tag before 1.0 freezes a
-format version (10.5.28)).
+in every run on a Windows without the Visual C++ runtime) and has a dry run, signed GitHub Releases with checksums
+(10.5.4: the tag's run published the twenty-two files of `v0.1.0-alpha`, checked from a download), the macOS install
+paths (10.5.17: the binaries carry no Developer ID signature; the documented paths ran on a Mac runner of each
+architecture against the published Release), who may make a release (10.5.23: two tag rulesets and immutable
+releases, applied before the first tag), the status label "Alpha" (10.5.27), and the rule that a tag before 1.0
+freezes the format version it writes (10.5.28). In progress: 10.1.70. Left for v1.0: the rest of release engineering
+(10.5: the install paths for the prebuilt binaries, static musl archives, `cargo-semver-checks`, the move of the
+analyzers to Unicode 18.0.0, and asking the API for drafts before `publish` creates one (10.5.26)).
 See [Embedded API](#embedded-api).
 
 ### M11 — Server

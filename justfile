@@ -273,7 +273,8 @@ compare tier="200k" engines="persia,tantivy" *args="":
     cargo build --release --manifest-path benches/compare/Cargo.toml --workspace
     cd benches/compare && ./target/release/compare run --tier {{ tier }} --engines {{ engines }} {{ args }}
 
-# Regenerate the golden container fixtures of the current format version (crates/persia-format/tests/fixtures/format/v<major>.<minor>/)
+# Regenerate the golden container fixtures of the current format version (crates/persia-format/tests/fixtures/format/v<major>.<minor>/);
+# a released version (RELEASED in xtask/src/fixtures.rs) only gets the files it lacks, never a rewrite
 fixtures:
     cargo xtask fixtures
 

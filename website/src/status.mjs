@@ -186,7 +186,7 @@ const FACADE_REQUEST = [
  * @property {string} durabilityCell
  * @property {string} engineCalls
  * @property {string} noPublicApi
- * @property {string} preAlpha
+ * @property {string} statusNow
  * @property {string} m10Blocked
  * @property {string} m5Cell
  * @property {string} pillarEngine
@@ -799,8 +799,8 @@ export function buildStatus(ctx) {
 				: ctx.hasQuery || bm25
 					? 'Query code is in the tree. Nothing runs a search.'
 					: 'Nothing runs a search.';
-	const preAlpha = seal(
-		`Persia DB is pre-alpha. ${ctx.persiaExports ? facadeSentence : 'The public persia crate has no Db::open.'} ${facade ? 'A Collection can put, delete, and commit a document.' : canWrite ? 'persia-engine can put, delete, and commit a document.' : 'The engine does not yet put documents.'} ${queryClause}`,
+	const statusNow = seal(
+		`Persia DB is an alpha. ${ctx.persiaExports ? facadeSentence : 'The public persia crate has no Db::open.'} ${facade ? 'A Collection can put, delete, and commit a document.' : canWrite ? 'persia-engine can put, delete, and commit a document.' : 'The engine does not yet put documents.'} ${queryClause}`,
 	);
 
 	const blocking = ['M6', 'M7', 'M8', 'M9']
@@ -951,7 +951,7 @@ export function buildStatus(ctx) {
 		'%%DURABILITY_CELL%%': durabilityCell,
 		'%%ENGINE_CALLS%%': engineCalls,
 		'%%NO_PUBLIC_API%%': noPublicApi,
-		'%%PRE_ALPHA%%': preAlpha,
+		'%%STATUS_NOW%%': statusNow,
 		'%%M10_BLOCKED%%': m10Blocked,
 		'%%M5_CELL%%': m5Cell,
 		'%%PILLAR_ENGINE%%': pillarEngine,
@@ -968,7 +968,7 @@ export function buildStatus(ctx) {
 		durabilityCell,
 		engineCalls,
 		noPublicApi,
-		preAlpha,
+		statusNow,
 		m10Blocked,
 		m5Cell,
 		pillarEngine,

@@ -30,7 +30,8 @@ const CREATE: [&str; 1] = ["creation"];
 /// force push (carried beside `update`, since GitHub does not document which of the two a moved tag falls under).
 const KEEP: [&str; 3] = ["deletion", "non_fast_forward", "update"];
 /// GitHub's id of the repository role "admin" in a bypass list. Its REST reference does not print the number: it
-/// is the one GitHub's own repositories send, and the read-back (`current_user_can_bypass`) is what checks it.
+/// is the one GitHub's own repositories send, and the read-back (`current_user_can_bypass`) is what checks it. GitHub
+/// answered this repository's admin with it on 2026-12-14 (`tests::ADMIN_ANSWERS`).
 const ADMIN_ROLE: u64 = 5;
 /// Where the decision is written, for the lines this command prints.
 const PAGE: &str = "docs/releasing.md, \"Who may make a release\"";
@@ -463,7 +464,8 @@ pub(crate) mod tests {
         "_links": {"self": {"href": "https://api.github.com/repos/tomiok/persiaDB/rulesets/101"}}
     }"#;
 
-    /// The ruleset that keeps a release tag where it is, in the order GitHub returns the rules.
+    /// The ruleset that keeps a release tag where it is. The order of its rules is not part of the decision: GitHub
+    /// returned them for the real one in the order they were created (`ADMIN_ANSWERS`).
     const KEEP_JSON: &str = r#"{
         "id": 102, "name": "release tags: no move, no delete", "target": "tag",
         "source_type": "Repository", "source": "tomiok/persiaDB", "enforcement": "active",
@@ -1086,4 +1088,68 @@ pub(crate) mod tests {
         assert!(error.contains("running gh, the GitHub CLI"), "{error}");
         std::fs::remove_dir_all(dir).unwrap();
     }
+
+    /// What GitHub answered the maintainer's `gh` login for this repository at 05:36 UTC on 2026-12-14, the day of
+    /// `v0.1.0-alpha`, after the release, verbatim: the immutable-releases setting, the list of tag rulesets, and the
+    /// two rulesets (path, answer). The maintainer's own capture that morning holds the two rulesets only, and they
+    /// differ from these only in ruleset 29450440's `updated_at`, which switching it off and on again for the scratch
+    /// tag moved.
+    /// An admin gets `"bypass_actors": []` for a ruleset nobody bypasses, not a missing key as an outsider does.
+    const ADMIN_ANSWERS: [(&str, &str); 4] = [
+        (
+            "repos/tomiok/persiaDB/immutable-releases",
+            r#"{"enabled":true,"enforced_by_owner":false}"#,
+        ),
+        (
+            "repos/tomiok/persiaDB/rulesets?targets=tag&per_page=100",
+            r#"[{"id":29450440,"name":"release tags: no move, no delete","target":"tag","source_type":"Repository","source":"tomiok/persiaDB","enforcement":"active","node_id":"RRS_lACqUmVwb3NpdG9yec5UKO7JzgHBYMg","_links":{"self":{"href":"https://api.github.com/repos/tomiok/persiaDB/rulesets/29450440"},"html":{"href":"https://github.com/tomiok/persiaDB/rules/29450440"}},"created_at":"2026-12-14T01:26:15.160-03:00","updated_at":"2026-12-14T01:26:57.657-03:00"},{"id":29450439,"name":"release tags: who may create","target":"tag","source_type":"Repository","source":"tomiok/persiaDB","enforcement":"active","node_id":"RRS_lACqUmVwb3NpdG9yec5UKO7JzgHBYMc","_links":{"self":{"href":"https://api.github.com/repos/tomiok/persiaDB/rulesets/29450439"},"html":{"href":"https://github.com/tomiok/persiaDB/rules/29450439"}},"created_at":"2026-12-14T01:26:14.569-03:00","updated_at":"2026-12-14T01:26:14.598-03:00"}]"#,
+        ),
+        (
+            "repos/tomiok/persiaDB/rulesets/29450439",
+            r#"{"id":29450439,"name":"release tags: who may create","target":"tag","source_type":"Repository","source":"tomiok/persiaDB","enforcement":"active","conditions":{"ref_name":{"exclude":[],"include":["refs/tags/v*"]}},"rules":[{"type":"creation"}],"node_id":"RRS_lACqUmVwb3NpdG9yec5UKO7JzgHBYMc","created_at":"2026-12-14T01:26:14.569-03:00","updated_at":"2026-12-14T01:26:14.598-03:00","bypass_actors":[{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"always"}],"current_user_can_bypass":"always","_links":{"self":{"href":"https://api.github.com/repos/tomiok/persiaDB/rulesets/29450439"},"html":{"href":"https://github.com/tomiok/persiaDB/rules/29450439"}}}"#,
+        ),
+        (
+            "repos/tomiok/persiaDB/rulesets/29450440",
+            r#"{"id":29450440,"name":"release tags: no move, no delete","target":"tag","source_type":"Repository","source":"tomiok/persiaDB","enforcement":"active","conditions":{"ref_name":{"exclude":[],"include":["refs/tags/v*"]}},"rules":[{"type":"update"},{"type":"deletion"},{"type":"non_fast_forward"}],"node_id":"RRS_lACqUmVwb3NpdG9yec5UKO7JzgHBYMg","created_at":"2026-12-14T01:26:15.160-03:00","updated_at":"2026-12-14T01:26:57.657-03:00","bypass_actors":[],"current_user_can_bypass":"never","_links":{"self":{"href":"https://api.github.com/repos/tomiok/persiaDB/rulesets/29450440"},"html":{"href":"https://github.com/tomiok/persiaDB/rules/29450440"}}}"#,
+        ),
+    ];
+
+    /// The settings as applied for the first release, parsed from GitHub's own answers as `read` parses them (no
+    /// stand-in `gh` here: `read`'s own calls are the test above): they are the decision, and the check prints what
+    /// `docs/releasing.md` ("The settings as they are") records for that day.
+    #[test]
+    fn the_settings_as_github_answered_its_admin_on_the_first_release_day_are_as_decided() {
+        let answer = |path: &str| {
+            let found = ADMIN_ANSWERS.iter().find(|(asked, _)| *asked == path);
+            json(found.unwrap().1)
+        };
+        let immutable = answer("repos/tomiok/persiaDB/immutable-releases");
+        let list = answer("repos/tomiok/persiaDB/rulesets?targets=tag&per_page=100");
+        let settings = Settings {
+            immutable: flag(&immutable, "enabled", "immutable releases").unwrap(),
+            enforced_by_owner: flag(&immutable, "enforced_by_owner", "immutable releases").unwrap(),
+            rulesets: ruleset_ids(&list)
+                .unwrap()
+                .into_iter()
+                .map(|id| {
+                    ruleset(&answer(&format!("repos/tomiok/persiaDB/rulesets/{id}"))).unwrap()
+                })
+                .collect(),
+        };
+        assert_eq!(settings.rulesets[0].bypass, Some(vec![]));
+        let (out, err, passed) = report("tomiok/persiaDB", &settings, true);
+        assert_eq!(err, "");
+        assert!(passed);
+        assert_eq!(out, FIRST_RELEASE_DAY);
+    }
+
+    /// What `cargo xtask release-settings --check` printed for this repository on 2026-12-14, the day of
+    /// `v0.1.0-alpha`: the test above prints it from `ADMIN_ANSWERS`, and `docs/releasing.md` records it.
+    pub(crate) const FIRST_RELEASE_DAY: &str = "tomiok/persiaDB, as GitHub's API answers:\n\
+             immutable releases: on\n\
+             tag ruleset 29450440 \"release tags: no move, no delete\": active, on refs/tags/v*; rules: deletion, \
+             non_fast_forward, update; bypass: nobody; the caller: never\n\
+             tag ruleset 29450439 \"release tags: who may create\": active, on refs/tags/v*; rules: creation; \
+             bypass: RepositoryRole 5 (always); the caller: always\n\
+             as decided (docs/releasing.md, \"Who may make a release\")\n";
 }

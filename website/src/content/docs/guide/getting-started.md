@@ -1,6 +1,6 @@
 ---
 title: "Getting started with PersiaDB"
-description: "Getting started with PersiaDB, a pre-alpha embedded search database for Rust: add the dependency, open a .persia file, index documents, search them, and use the persia CLI."
+description: "Getting started with PersiaDB, an alpha embedded search database for Rust: add the dependency, open a .persia file, index documents, search them, and use the persia CLI."
 head:
   - tag: title
     content: "Getting started with PersiaDB: a Rust search library"

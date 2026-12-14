@@ -50,7 +50,7 @@ head:
       }
 ---
 
-> **Status: pre-alpha.** %%PRE_ALPHA%%
+> **Status.** %%STATUS_NOW%%
 > Counts below are read from [PROGRESS.md](https://github.com/tomiok/persiaDB/blob/main/PROGRESS.md) when the site is built:
 > %%PROGRESS_SUMMARY%%.
 > When this page and [SPEC.md](https://github.com/tomiok/persiaDB/blob/main/SPEC.md) disagree, the SPEC wins.
