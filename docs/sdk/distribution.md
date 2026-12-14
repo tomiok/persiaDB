@@ -38,8 +38,8 @@ design). Rows look like:
 | `sdk/persia` v1.0.0 | same | 0.1 | 1 | 1 |
 
 The first published binding follows the core `v1.0.0` tag (ROADMAP M15 and 16.4.1). The libraries and CI are 14.6.10 (v1.0), which pulls 16.4.2 and 16.4.3. 16.4.1 is the rule that no binding is published before that tag.
-ROADMAP 10.5.2 still tags the core `v0.1.0-alpha` and that tag says the format is unstable; it is not the
-binding cut. Until v1.0 the honest content of a compatibility row, if one were published, would be "this
+ROADMAP 10.5.2 tagged the core `v0.1.0-alpha` (2026-12-14), and its notice says the format is unstable; it is not
+the binding cut. Until v1.0 the honest content of a compatibility row, if one were published, would be "this
 package opens files written by the core revision it was built with, and by nothing else we are willing to
 promise." A newer package may read an older pre-1.0 file only when the core it links still can. SPEC §15
 already says a released format version is frozen and an unreleased one may change in place. Pre-alpha tags

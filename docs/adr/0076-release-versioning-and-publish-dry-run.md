@@ -395,3 +395,17 @@ date is the day the tag was planned for: if the tag is pushed on another day, th
 Not decided here: the status label "Pre-alpha" beside an alpha release (ROADMAP 10.5.27), and whether a pre-1.0 tag
 freezes the format version it writes, where SPEC §15 can be read both ways (ROADMAP 10.5.28). The notice claims only
 what holds either way: no release before 1.0 promises to read a file another release wrote.
+
+## Amendment (2026-12-14, ROADMAP 10.5.2): the first release, made
+
+`v0.1.0-alpha` was made on 2026-12-14, the date of its changelog section: the annotated tag on `143d1ad7`, the merge
+commit of the PR that dated the section, pushed at 04:43 UTC; the release workflow's run 49214253219 published the
+GitHub Release, marked as a pre-release, at 04:50:18 UTC (ADR-0077); and the maintainer published the seven crates
+to crates.io at `0.1.0-alpha` from a clean clone of the tag. `persia-server` and `persia-proto` are not published.
+The interval of item 5 above, in which the pages were ahead of the registry, is over.
+
+The publish met what the ADR had not written down: crates.io refuses a first publish without a token that may
+publish new crates and without a verified email address on the account (nothing was uploaded by those two tries),
+and it limits how many new crates an account publishes in a short time, so the run that published the first five
+crates stopped with a 429 and the last two were published one at a time with `cargo publish --locked -p` once the
+limit had passed. `docs/releasing.md`, step 8, now says both.

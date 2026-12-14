@@ -861,23 +861,22 @@ handle holds a reader lease (13.7.7).
 
 ### M10 — Embedded API
 
-In progress (84 of 98). Depends on M6, M7, M8, and M9. The first user-facing release. Done: public `Db`,
+In progress (84 of 98). Depends on M6, M7, M8, and M9. The first user-facing release, `v0.1.0-alpha`, was tagged and
+published on 2026-12-14 (10.5.2): a GitHub Release marked as a pre-release, and the crates `persia`, `persia-engine`,
+`persia-blob`, `persia-storage`, `persia-format`, `persia-analysis` and `persia-cli` on crates.io. Done: public `Db`,
 `OpenOptions` and `Collection` (with documents, search, blobs, `Db::backup`, and the `async` feature's `AsyncDb` and
 `AsyncCollection`), concurrency and shutdown semantics, rustdoc and examples, a README quickstart that CI actually
 runs, the `persia` CLI, and the release policy: versioning, a `cargo publish --dry-run` job, `docs/stability.md`
 (deprecation, MSRV, supported versions), `docs/releasing.md`, and a release workflow that builds the prebuilt
 binaries of `persia` and `persia-server` (Linux with a glibc floor of 2.28, Windows with a static C runtime, started
 in every run on a Windows without the Visual C++ runtime) and has a dry run. In progress: signed GitHub Releases with
-checksums (10.5.4: the workflow writes the checksum file, signs and checks in its dry run; the job that publishes
-first runs on the first tag), the macOS install paths (10.5.17: the binaries carry no Developer ID signature, the
-documented paths run on a Mac of each architecture in every run, and a download from a published release is checked
-after the first tag), the first release (10.5.2: the version is `0.1.0-alpha` and its changelog section starts by
-saying the format is unstable; the leaf closes once the tag, the GitHub Release and the crates on crates.io are
-checked), who may make a release (10.5.23: decided, documented and read from GitHub's API; the maintainer applies
-the settings before the first tag) and 10.1.70. Left for v1.0: the rest of release engineering (10.5: the install paths for the prebuilt binaries, static
-musl archives, `cargo-semver-checks`, the move of the analyzers to Unicode 18.0.0, asking the API for drafts before
-`publish` creates one (10.5.26), the status label after an alpha (10.5.27), and whether a tag before 1.0 freezes a
-format version (10.5.28)).
+checksums (10.5.4: the tag's run published the twenty-two files of `v0.1.0-alpha`, checked from a download), the
+macOS install paths (10.5.17: the binaries carry no Developer ID signature; the documented paths ran on a Mac runner
+of each architecture against the published Release), who may make a release (10.5.23: the tag rulesets and
+immutable releases were applied before the first tag) and 10.1.70. Left for v1.0: the rest of release engineering
+(10.5: the install paths for the prebuilt binaries, static musl archives, `cargo-semver-checks`, the move of the
+analyzers to Unicode 18.0.0, asking the API for drafts before `publish` creates one (10.5.26), the status label after
+an alpha (10.5.27), and whether a tag before 1.0 freezes a format version (10.5.28)).
 See [Embedded API](#embedded-api).
 
 ### M11 — Server
