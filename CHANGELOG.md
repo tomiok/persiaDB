@@ -28,6 +28,12 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   it, and installs nothing when either fails; without cosign it stops unless `--no-signature` is given. On a machine
   with no archive (Windows, 32-bit, another system) it says so and exits non-zero. CI's `install` job runs it on
   Linux and macOS.
+- `cargo binstall` metadata in `persia-cli` and `persia-server` (ROADMAP 10.5.5; `docs/releasing.md`, "cargo
+  binstall"): `[package.metadata.binstall]` names the release archive of each target and the binary inside it, so
+  `cargo binstall persia-cli` installs the prebuilt `persia` from the release of its version, and builds from source
+  on any other target (binstall's `quick-install`, a third party's builds, is off). It reaches crates.io with the next
+  published release. binstall checks no Sigstore signature and no checksum. CI's `binstall` job resolves every
+  target against the Release and installs `persia` that way on Linux, macOS and Windows.
 
 ### Changed
 

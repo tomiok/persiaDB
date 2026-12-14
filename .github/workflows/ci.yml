@@ -244,6 +244,61 @@ jobs:
           fi
           test "$("$RUNNER_TEMP/bin/persia" --version)" = "persia ${tag#v}"
 
+  binstall:
+    # ROADMAP 10.5.5: the `[package.metadata.binstall]` tables of persia-cli and persia-server, read from the workspace
+    # (`--manifest-path`; crates.io has them from the next publish on). On Linux, binstall resolves every target of
+    # scripts/dist.sh for both binaries against the Release of the workspace's version (`--dry-run` downloads each
+    # archive); on each system it installs `persia` and runs it. `--strategies crate-meta-data`: no source build and no
+    # third party's binary hides a missing archive. A version with no Release yet (a release PR) has nothing to install.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8 # v2.87.28
+        with:
+          tool: cargo-binstall@1.25.3
+      - name: Install persia with cargo binstall from the workspace's Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # binstall asks GitHub's API about a release's files; with the job's token, not the address's limit.
+          GITHUB_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          OS: ${{ runner.os }}
+        run: |
+          version="$(bash scripts/dist.sh version)"
+          if ! said="$(gh api "repos/$REPOSITORY/releases/tags/v$version" --jq .tag_name 2>&1)"; then
+            case "$said" in
+              *"HTTP 404"*)
+                echo "::notice::v$version has no Release yet: nothing to install from"
+                exit 0
+                ;;
+              *) echo "$said" >&2; exit 1 ;;
+            esac
+          fi
+          if [ "$OS" = Linux ]; then
+            for name in $(bash scripts/dist.sh names); do
+              case "$name" in
+                persia-server-v*) package=persia-server ;;
+                *) package=persia-cli ;;
+              esac
+              target="${name#*-v"$version"-}"
+              target="${target%.tar.gz}"
+              target="${target%.zip}"
+              cargo binstall --manifest-path "crates/$package" --dry-run -y --no-track --install-path dry \
+                --targets "$target" --strategies crate-meta-data "$package"
+            done
+          fi
+          cargo binstall --manifest-path crates/persia-cli -y --no-track --install-path installed \
+            --strategies crate-meta-data persia-cli
+          test "$(./installed/persia --version)" = "persia $version"
+
   repo-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 20

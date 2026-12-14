@@ -131,6 +131,20 @@ binary, `LICENSE` and `NOTICE`. Each build job unpacks its archives and runs the
 `persia X.Y.Z` and `persia-server --version` `persia-server X.Y.Z`. The `archives` job checks that the ten archives are there,
 with those three files each and nothing else.
 
+### cargo binstall
+
+`persia-cli` and `persia-server` carry a `[package.metadata.binstall]` table (ROADMAP 10.5.5) that names, for each
+target above, the archive of the Release `vX.Y.Z` of the crate's version and the binary's path inside it, so
+`cargo binstall persia-cli` installs `persia` from the Release instead of building it. On any other target there is no
+archive and it builds from source, as `cargo install` does: the table turns off `quick-install`, binstall's fallback
+to builds a third party makes. crates.io serves a version's manifest as it was published, so the table reaches users
+from the first release published after it; `0.1.0-alpha` has none, and binstall falls back for it. `persia-server` is
+not on crates.io yet (ROADMAP M11). **`cargo binstall` checks neither the signatures nor `SHA256SUMS`**: it verifies
+minisign signatures only, which a release does not make. For a checked download, use [the install script](#the-install-script) or
+[Verifying a download](#verifying-a-download). `cargo test -p xtask` holds both tables to the names
+`scripts/dist.sh` writes, and CI's `binstall` job resolves every target against the Release of the workspace's
+version and installs `persia` that way on Linux, macOS and Windows.
+
 ### Linux: the glibc floor
 
 The Linux binaries need **glibc 2.28 or newer** (ROADMAP 10.5.15; `GLIBC_FLOOR` in `scripts/dist.sh`). That is the

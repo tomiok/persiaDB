@@ -12,6 +12,8 @@
 //! checks a Release's macOS downloads (`repo_checks/macos_release.rs`).
 
 #[cfg(test)]
+mod binstall;
+#[cfg(test)]
 mod dist;
 #[cfg(test)]
 mod gates;

@@ -173,6 +173,8 @@ curl --proto '=https' --tlsv1.2 -fsSLO https://raw.githubusercontent.com/tomiok/
 sh install.sh
 ```
 
+From the release after `0.1.0-alpha` on, `cargo binstall persia-cli` also installs the prebuilt binary, but checks no signature and no checksum.
+
 From a clone of the repository, run it as `cargo run -p persia-cli -- <command>`. Import a JSON Lines file into a new database, search it, and print its statistics:
 
 ```bash

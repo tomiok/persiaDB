@@ -119,7 +119,9 @@ the first tag has run it.
   section, and a download verifying on a user's machine. The first tag is their first run. `cargo test -p xtask`
   runs the script's tag path with stand-ins for `cosign` and `gh`, which shows the script's own steps and stops, and
   nothing of what GitHub answers.
-- For the leaves that follow: `cargo-binstall` (10.5.5) can name the `.sigstore.json` bundles and the identity;
+- For the leaves that follow: `cargo-binstall` (10.5.5) can name the `.sigstore.json` bundles and the identity
+  (amended by 10.5.5: it cannot; binstall verifies minisign signatures only, so it checks neither these signatures nor
+  `SHA256SUMS`, and `docs/releasing.md` says so);
   the Homebrew tap (10.5.6) and the install script (10.5.7) take their `sha256` from `SHA256SUMS`, and the script
   can check a signature where cosign is present; macOS signing and notarization (10.5.25; 10.5.17 documented the
   install paths without them) are another signature, inside the binary, and change the archives' bytes before these
