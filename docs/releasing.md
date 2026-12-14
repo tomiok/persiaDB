@@ -280,8 +280,8 @@ archive.
   certificate that names the identity, and the proof that both are in Sigstore's public transparency log.
 - **What a signature says.** That the release workflow, as it is in the commit the tag points at, produced those
   bytes. It says nothing about who pushed the tag: that is decided by two settings of the repository, the rulesets for
-  release tags and GitHub's immutable releases ([Who may make a release](#who-may-make-a-release)). Until the
-  maintainer has applied them, whoever can push a tag to the repository can make a release.
+  release tags and GitHub's immutable releases ([Who may make a release](#who-may-make-a-release)), both on since
+  2026-12-14. Without them, whoever can push a tag to the repository could make a release.
 - **Which runs sign.** Every signature is a permanent, public log entry that names the repository, the ref, the
   commit and the run, eleven for a run. So only these sign (`scripts/dist.sh signing`): a pushed tag; a manual run
   on a branch (on a tag it fails in the first job: GitHub would give it the tag's identity, and its archives are
@@ -334,10 +334,21 @@ for a repository with the setting off; on 2026-12-13 the API answered 200 with `
      job (a draft with every file, a download, the checks, then the publication) is the one GitHub recommends with
      this setting.
 - **The settings as they are**, as `cargo xtask release-settings` printed them:
-  - 2026-12-13, before any tag: `immutable releases: off` and `tag rulesets: none`. The decision is not applied yet:
-    the maintainer applies it before the first tag (step 7).
-  - On the day `v0.1.0-alpha` is made: not read yet. This line takes that day's output of
-    `cargo xtask release-settings --check`, and ROADMAP 10.5.23 stays open until it has.
+  - 2026-12-13, before any tag: `immutable releases: off` and `tag rulesets: none`: not applied yet.
+  - 2026-12-14, the day `v0.1.0-alpha` was made: the maintainer applied the decision at 04:26 UTC with the commands
+    below, and `cargo xtask release-settings --check` printed this before the scratch tag, after it was taken away,
+    and again at 05:35 UTC, after the release:
+
+    ```text
+    tomiok/persiaDB, as GitHub's API answers:
+    immutable releases: on
+    tag ruleset 29450440 "release tags: no move, no delete": active, on refs/tags/v*; rules: deletion, non_fast_forward, update; bypass: nobody; the caller: never
+    tag ruleset 29450439 "release tags: who may create": active, on refs/tags/v*; rules: creation; bypass: RepositoryRole 5 (always); the caller: always
+    as decided (docs/releasing.md, "Who may make a release")
+    ```
+
+    GitHub's answers of that day, verbatim, are a test of the check (`xtask/src/release_settings.rs`), which prints
+    these lines from them.
 - **Applying them**, once, with `gh` logged in as the maintainer:
 
   ```sh
@@ -385,6 +396,13 @@ for a repository with the setting off; on 2026-12-13 the API answered 200 with `
   git push origin :refs/tags/vprobe                        # must be refused
   ```
 
+  On 2026-12-14, before the first release tag (rule-suites 5794898047, 5794899960 and 5794900652): the creation was
+  judged `bypass`, its rule `creation` failing and the admin role bypassing it, while the second ruleset's three
+  rules passed; the move was refused (`GH013`, "Cannot update this protected ref" and "Cannot force-push to this
+  tag": `update` and `non_fast_forward` failed), and so was the deletion (`GH013`, "Cannot delete this tag":
+  `deletion` failed). It was taken away as written below, the deletion with the second ruleset off judged `pass`
+  (rule-suite 5794904904), and it started no workflow.
+
   To take it away again, switch the second ruleset off (its page, the status "Disabled", "Save changes"), run the
   last command, delete the local tag (`git tag -d vprobe`), switch the ruleset back to "Active", and run `--check`.
   `gh api "repos/tomiok/persiaDB/rulesets/rule-suites?ref=refs/tags/vprobe"` lists how GitHub judged each of the
@@ -398,25 +416,29 @@ for a repository with the setting off; on 2026-12-13 the API answered 200 with `
   Release published while they were on stays immutable). Immutable releases do nothing for a tag before its Release
   is published: from the push of the tag to the last step of the `release` job, the rulesets alone hold it. And
   neither setting stops the jobs of a tag's finished run from being run again (Checksums and signatures, above).
-- **What GitHub's documentation leaves open** (read 2026-12-13), so the scratch tag and the first tag are the
-  first proof of each:
-  - that the admin role covers the owner of a repository of a personal account, and that its id is 5 (`--check`
-    reads GitHub's own answer for the caller);
-  - that the second ruleset lets through the push that creates a tag: creation and update are separate rules, and
-    a public repository was seen with those three rules and new tags every week (GitHub shows an outsider no
-    bypass list, so it was not seen that those pushes need no bypass);
+- **What GitHub's documentation leaves open** (read 2026-12-13), and what the scratch tag and the first tag showed
+  (2026-12-14):
+  - that the admin role covers the owner of a repository of a personal account, and that its id is 5: **shown.**
+    GitHub answers the maintainer `RepositoryRole` 5 on the first ruleset with `current_user_can_bypass: always`, and
+    the pushes that created `vprobe` and `v0.1.0-alpha` were judged `bypass`, their rule `creation` failing
+    (rule-suites 5794898047 and 5795121890);
+  - that the second ruleset lets through the push that creates a tag (creation and update are separate rules):
+    **shown.** In the same two rule-suites, `update`, `deletion` and `non_fast_forward` passed;
   - that making a draft of a Release for a tag that exists, and publishing it, is not a creation or an update of
-    the tag for the workflow's token, which is on no bypass list. If GitHub refused the publication, the job would
-    stop with its checked draft and nothing published;
+    the tag for the workflow's token, which is on no bypass list: **shown.** The `release` job of run 49214253219
+    made the draft, checked it and published it; the tag still points where it was pushed (tag object `7dc86072`,
+    commit `143d1ad7`), and GitHub's rule-suites of that day list no push to the tag but the one that created it;
   - that a draft deleted after a failed run (step 7) leaves the tag's name usable while immutable releases are on:
-    GitHub says the protection starts when a Release is published, and says nothing of a deleted draft. If the
-    second run's publication is refused, release the next version;
-  - that immutable releases can be turned on for a public repository of a personal account on the free plan: the
-    `PUT` above is the test;
+    **still unproven.** No run failed and no draft was deleted. GitHub says the protection starts when a Release is
+    published, and says nothing of a deleted draft. If the second run's publication is refused, release the next
+    version;
+  - that immutable releases can be turned on for a public repository of a personal account on the free plan:
+    **shown for this repository.** The `PUT` was accepted, GitHub answers `"enabled":true`, and the Release of
+    `v0.1.0-alpha` is immutable. The account's plan was not read: GitHub's API returned none to the maintainer's
+    token;
   - that GitHub answers an admin with `"bypass_actors": []` for the second ruleset, and does not leave the key out
-    as it does for an outsider: the check was tested on answers written by hand, not read from GitHub. If the key
-    is left out, `--check` fails with its sentence about admin access while the settings are right, and it is the
-    check that needs the fix.
+    as it does for an outsider: **shown.** It did, `--check` passed with no change, and the check is now tested on
+    GitHub's own answers of that day as well as on answers written by hand.
 
 ### Verifying a download
 
