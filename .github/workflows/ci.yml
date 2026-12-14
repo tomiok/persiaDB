@@ -196,7 +196,8 @@ jobs:
     # `[Unreleased]` of CHANGELOG.md declares the break (an entry `- **Breaking** (`persia`): ...`); on a release PR,
     # unless its version carries the bump. scripts/semver.sh pins the tool (a download checked against its SHA-256, a
     # dependency of no crate) and names the surface (the default features and `async`); `just semver` runs it too. It
-    # does not see the items `persia` re-exports from its dependencies: the public-api snapshot of `repo-checks` does.
+    # does not see the items `persia` re-exports from its dependencies, so the script also compares the public-api
+    # snapshot (held to the source by `repo-checks`) with the one in the release's package (ROADMAP 10.5.29).
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

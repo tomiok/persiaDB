@@ -76,7 +76,9 @@ would freeze the engine's shape. The owner decided the surface on 2026-11-23 (wa
    review.)
 10. **The surface is guarded by a committed snapshot** (ROADMAP 10.1.12), recorded with that leaf. `cargo semver-checks`
     waits for the first publish (ROADMAP 10.5.1). (Since ROADMAP 10.5.12 CI's `semver` job runs it against the release
-    on crates.io; it does not follow the re-exports of item 4, which the snapshot alone guards: ROADMAP 10.5.29.)
+    on crates.io; it does not follow the re-exports of item 4, so since ROADMAP 10.5.29 the same job also compares
+    this snapshot with the one in the release's package and fails a line of the release that is gone or changed, and a
+    variant added where the release shows no `#[non_exhaustive]`, unless `[Unreleased]` declares a break of `persia`.)
 
 ## Consequences
 

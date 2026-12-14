@@ -68,8 +68,16 @@ covers:
   anyway): each later break needs its own entry, which review checks. The release PR is checked only when its
   `[Unreleased]` is empty, and a break declared after its merge is checked as one of the next release: nothing but
   the date fix of step 5 merges between the release PR and its tag ([`docs/releasing.md`](./releasing.md)).
-- The tool does not follow `persia`'s re-exports into the crates they come from, so a break in `Document`,
-  `CollectionSchema` or another re-exported type shows only in the snapshot's diff (ROADMAP 10.5.29).
+- The tool does not follow `persia`'s re-exports into the crates they come from (`Document`, `CollectionSchema`,
+  the query and relaxation types, `BlobRef`). For those, the job also compares the snapshot with the one in the
+  release's package on crates.io (ROADMAP 10.5.29): a line of the release's snapshot that is gone or changed (a
+  removed or changed item, field, variant, method, signature or trait impl, a dropped re-export), and a variant (or
+  a variant's field) added where the release's snapshot shows no `#[non_exhaustive]`, fail under the same rule as
+  the tool's findings. The snapshot does not show everything: a field added to a struct without
+  `#[non_exhaustive]` passes (it does not say whether a struct has private fields), and so do changes it does not
+  render (the associated types of a trait impl, the variants of the engine's error types, which it names only in
+  signatures). It also fails some changes that break nothing (a renamed parameter, an added `const`, a new rendering
+  of the same signature after a change of the renderer or of the nightly): those need the declaration too.
 - It passes an added item in a patch release, which the table does not allow.
 
 ## The server's HTTP API
