@@ -417,3 +417,25 @@ Release was published (run 49216854234, on `143d1ad7`): on `macos-26` and `macos
 ran `scripts/dist.sh macos-install` against `https://github.com/tomiok/persiaDB/releases/download/v0.1.0-alpha`, and
 both jobs passed. ROADMAP 10.5.17 is ticked. No Mac was used, so a user's machine and Gatekeeper's refusal stay
 unshown; Developer ID signing stays ROADMAP 10.5.25.
+
+## Amendment (2026-12-14, ROADMAP 10.5.27, 10.5.28): the label after an alpha, and what a pre-1.0 tag freezes
+
+The two questions the first release left open (the amendment of 2026-12-13, "Not decided here"), decided by the
+maintainer on 2026-12-14:
+
+1. **The label is "Alpha"** (ROADMAP 10.5.27): the project's only release is an alpha, `v0.1.0-alpha`, so the README's
+   generated line, the website and the docs call it one, and a repo check keeps "pre-alpha" off the pages. The
+   instability is said separately: the format and the API make no promise until 1.0.
+2. **A tag before 1.0 freezes the format version it writes** (ROADMAP 10.5.28): `v0.1.0-alpha` froze format 1.0. A
+   later layout change never amends 1.0 in place: it sets a feature flag or bumps a version, so a release that does
+   not know the change refuses the file (or opens it read-only) and never misreads it, and the golden files of 1.0
+   stay as they are. What 1.0 does not bring before v1.0 is the promise to keep reading: a later `0.x` release may stop
+   reading a frozen layout, and then refuses it. SPEC §15, `docs/stability.md` and `cargo xtask fixtures` say this:
+   the command refuses to rewrite the directory of a released format version, and a repo check holds its list of
+   them to the format versions the changelog's released sections name. Read the other way (nothing freezes before
+   1.0), an alpha binary could misread a newer file without a word, which the release's notice does not allow.
+   The cost: a dependency upgrade that changes the bytes the generator writes for a frozen version (zstd's one
+   compressed frame) can no longer be regenerated; the generator keeps writing the frozen bytes or the change moves
+   to a new version or flag.
+
+Neither changes the format: no version bump and no fixture changed.

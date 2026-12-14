@@ -18,8 +18,9 @@ import WinButton from '../../components/WinButton.astro';
 
 Persia DB is an open-source search database. The aim is a library you can embed the way you embed
 SQLite, with a file format that also works from object storage and from stateless query nodes.
-Its first release, `v0.1.0-alpha` (roadmap M10), is an alpha. The format freezes
-at `v1.0` (M15). Search in production today means an existing engine.
+Its first release, `v0.1.0-alpha` (roadmap M10), is an alpha. Its format, 1.0, is frozen:
+a later layout change makes an older release refuse a file, not misread it, and the promise to keep reading old
+files starts at `v1.0` (M15). Search in production today means an existing engine.
 [Comparison](/guide/comparison/) places this design next to SQLite FTS5, Tantivy, and Meilisearch.
 
 Copyright 2026 The Persia DB Authors. See

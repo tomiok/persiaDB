@@ -1,6 +1,6 @@
 # Persia DB — Specification
 
-Status: **Draft v0.1** · Format version: **1.0 (unstable until v1.0 release)**
+Status: **Draft v0.1** · Format version: **1.0** (frozen since `v0.1.0-alpha`, §15; no compatibility promise until the v1.0 release)
 
 Keywords: MUST, SHOULD, MAY follow RFC 2119.
 
@@ -4250,8 +4250,11 @@ Embedded only, with the cargo feature `async`: `async_threads`, the threads of a
   to equal the owner's file byte for byte, and no golden family at the repository root. `.gitattributes` marks every
   `tests/fixtures/` tree binary.
 - Golden files for every released format version live in `crates/persia-format/tests/fixtures/format/v<major>.<minor>/`
-  and are opened by CI forever. `cargo xtask fixtures` writes (and CI checks) only the directory of the version the
-  build writes; a released version's directory is never regenerated.
+  and are kept forever, and CI opens them: from 1.0 on every release reads them, and before 1.0 a release that no
+  longer reads one refuses it, which its test then checks (the last point below). `cargo xtask fixtures` writes (and
+  CI checks) only the directory of the version the build writes, and refuses to write the directory of a released
+  version (its list of them, `RELEASED` in `xtask/src/fixtures.rs`, is held by a repo check to the format versions the
+  changelog's released sections name).
 - Encodings that live inside frames or objects rather than in the container layout have their own version field and
   golden files under `<owner>/tests/fixtures/<encoding>/v<version>/` (manifests: `crates/persia-engine/tests/fixtures/manifest/v1/`, ADR-0024; tombstone sidecars: `crates/persia-engine/tests/fixtures/tombstones/v1/`, ADR-0030; blob manifests: `crates/persia-blob/tests/fixtures/blob-manifest/v1/`, ADR-0035),
   checked by the owning crate's tests; missing ones are written on request (`PERSIA_WRITE_MANIFEST_FIXTURES=1`, `PERSIA_WRITE_TOMBSTONE_FIXTURES=1`, `PERSIA_WRITE_BLOB_MANIFEST_FIXTURES=1`),
@@ -4270,9 +4273,17 @@ Embedded only, with the cargo feature `async`: `async_threads`, the threads of a
   `multiblock.pseg` (40-byte entries, flags 0) are kept and opened, and `basic-skip-pairs.pseg` and
   `multiblock-skip-pairs.pseg` pin today's writer. A flag, not a version: SPEC §15 reserves `format_minor` for
   additive changes, and a reader of the old layout cannot read the new one.
-- A format version is frozen once released (tagged). Until then its layout may be amended in place by an ADR
-  (e.g. ADR-0008); every change after release bumps the version and updates fixtures. Until v1.0 there is no
-  compatibility promise across released versions.
+- A format version is frozen once a release writes it, a release before 1.0 included: `v0.1.0-alpha` (2026-12-14)
+  froze format 1.0 (ROADMAP 10.5.28). Until then its layout may be amended in place by an ADR (e.g. ADR-0008). After
+  that, a layout change never reuses the frozen version and flags: it sets an `incompat_flags` (or `rocompat_flags`)
+  bit, bumps `format_major`, or bumps the version of the encoding it changes, so that a release that does not know
+  the change refuses the file (or opens it read-only) and never misreads it. A `format_minor` bump alone is no such
+  guard, since readers never branch on it. The frozen version's golden files stay byte for byte, and the change adds
+  its own beside them (as `skip_pairs` did, above).
+- Until v1.0 there is no compatibility promise across released versions: a later `0.x` release may stop reading a
+  frozen layout, and then refuses it as unsupported, never misreads it. From v1.0 on a release reads every format
+  version released since 1.0 (`docs/stability.md`); the format 1.0 freeze of ROADMAP 15.5.2 is when that promise
+  starts, not when the bytes of 1.0 stop changing.
 
 ---
 

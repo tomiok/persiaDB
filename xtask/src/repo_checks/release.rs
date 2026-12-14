@@ -409,3 +409,61 @@ fn no_page_calls_the_project_pre_alpha() {
         .collect();
     assert_eq!(found, Vec::<String>::new(), "a page still says pre-alpha");
 }
+
+/// The format versions the changelog's released sections say they write, `(format_major, format_minor)`: the
+/// "writes format X.Y" of each section's `### Format`.
+fn released_formats(changelog: &str) -> Vec<(String, (u16, u16))> {
+    let mut found = Vec::new();
+    for section in changelog.split("\n## [").skip(1) {
+        let Some((version, _)) = section.split_once(']') else {
+            continue;
+        };
+        if version == "Unreleased" {
+            continue;
+        }
+        let format = section
+            .split_once("\n### Format\n")
+            .map(|(_, rest)| rest.split("\n### ").next().unwrap_or(""))
+            .unwrap_or("");
+        let Some((_, after)) = format.split_once("writes format ") else {
+            panic!(
+                "the section [{version}] names no format version under ### Format (\"writes format X.Y\")"
+            );
+        };
+        let number: String = after
+            .chars()
+            .take_while(|c| c.is_ascii_digit() || *c == '.')
+            .collect();
+        let (major, minor) = number
+            .trim_end_matches('.')
+            .split_once('.')
+            .unwrap_or_else(|| panic!("[{version}]: `{number}` is not MAJOR.MINOR"));
+        found.push((
+            version.to_owned(),
+            (major.parse().unwrap(), minor.parse().unwrap()),
+        ));
+    }
+    found
+}
+
+/// A format version is frozen once a release writes it, a release before 1.0 included (SPEC §15, ROADMAP 10.5.28):
+/// `cargo xtask fixtures` refuses to rewrite the directory of every version in its list, and that list is exactly the
+/// format versions the changelog's released sections name, so a release cannot leave its format unfrozen.
+#[test]
+fn every_released_format_version_is_frozen() {
+    let changelog = read("CHANGELOG.md");
+    let named = released_formats(&changelog);
+    assert!(!named.is_empty(), "no released section");
+    let mut versions: Vec<(u16, u16)> = named.iter().map(|(_, format)| *format).collect();
+    versions.sort_unstable();
+    versions.dedup();
+    let mut frozen = crate::fixtures::RELEASED.to_vec();
+    frozen.sort_unstable();
+    assert_eq!(versions, frozen, "{named:?}");
+    let two = "# C\n\n## [Unreleased]\n\n## [0.2.0] - 2027-01-01\n\n### Format\n- **`0.2.0` writes format 1.1**, x\n\n\
+               ## [0.1.0] - 2026-01-01\n\n### Added\n- y\n\n### Format\n- `0.1.0` writes format 1.0.\n";
+    assert_eq!(
+        released_formats(two),
+        [("0.2.0".to_owned(), (1, 1)), ("0.1.0".to_owned(), (1, 0))]
+    );
+}

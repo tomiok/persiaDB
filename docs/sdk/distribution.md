@@ -11,7 +11,7 @@ an npm break, or the other way around.
 
 | Number | What it versions | Who bumps it | Stability today |
 |---|---|---|---|
-| File format `format_major.minor` | Bytes in a `.persia` file (SPEC §15) | A format change, with the four-step discipline: SPEC, version or flag, ADR, golden fixture | `1.0`, unstable until the v1.0 release. [`FORMAT_MAJOR` is 1 and `FORMAT_MINOR` is 0](https://github.com/tomiok/persiaDB/blob/main/crates/persia-format/src/header.rs). No compatibility promise across releases. |
+| File format `format_major.minor` | Bytes in a `.persia` file (SPEC §15) | A format change, with the four-step discipline: SPEC, version or flag, ADR, golden fixture | `1.0`, frozen since `v0.1.0-alpha` (SPEC §15); no compatibility promise until the v1.0 release. [`FORMAT_MAJOR` is 1 and `FORMAT_MINOR` is 0](https://github.com/tomiok/persiaDB/blob/main/crates/persia-format/src/header.rs). No compatibility promise across releases. |
 | C ABI `PERSIA_ABI_MAJOR.MINOR` | Symbols, struct layout, error code numbers, JSON fields the languages share | A breaking change to [c-abi.md](./c-abi.md) | Will start at `0.1` with the crate. Major may break on every pre-1.0 release. |
 | Language package | The Go module and the npm packages, semver | A breaking change to the Go or TypeScript API in [go.md](./go.md) / [typescript.md](./typescript.md) | `0.x` until the format is frozen and the API has shipped. `0.x` may break. |
 
@@ -42,8 +42,9 @@ ROADMAP 10.5.2 tagged the core `v0.1.0-alpha` (2026-12-14), and its notice says 
 the binding cut. Until v1.0 the honest content of a compatibility row, if one were published, would be "this
 package opens files written by the core revision it was built with, and by nothing else we are willing to
 promise." A newer package may read an older pre-1.0 file only when the core it links still can. SPEC §15
-already says a released format version is frozen and an unreleased one may change in place. Tags before 1.0
-are not that freeze.
+says a format version is frozen once a release writes it, a tag before 1.0 included (`v0.1.0-alpha` froze 1.0), so
+a later layout change makes an older core refuse a file rather than misread it; the promise to keep reading starts
+at v1.0, which is the binding cut.
 
 Network-client compatibility (SDK ↔ server, ROADMAP 14.4) is a different matrix. Do not merge the rows.
 

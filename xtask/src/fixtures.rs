@@ -6,15 +6,16 @@
 //!
 //! Each format version has its own directory, `crates/persia-format/tests/fixtures/format/v<major>.<minor>/` (SPEC §15:
 //! golden files live in the crate whose tests own them). This command writes and
-//! checks only the directory of the version this build writes ([`FORMAT_MAJOR`].[`FORMAT_MINOR`]). Once that
-//! version is released it is frozen (SPEC §15): its directory is never regenerated, the version bump moves the
-//! generator to a new directory, and the reader test keeps opening the old one.
+//! checks only the directory of the version this build writes ([`FORMAT_MAJOR`].[`FORMAT_MINOR`]). A format version
+//! is frozen once a release writes it, a release before 1.0 included ([`RELEASED`]; SPEC §15, ROADMAP 10.5.28): the
+//! command then refuses to write its directory, a layout change sets a flag or bumps a version and adds its own
+//! fixtures, and the reader test keeps opening the old ones.
 //!
 //! Every fixture is built from fixed inputs, so the bytes depend only on the format code and on zstd's output for
-//! the one compressed frame: a zstd upgrade may change that frame, which `--check` reports. That is harmless before
-//! release (regenerate) and impossible after it (the directory is no longer checked here). Frame payloads are
-//! opaque: the WAL, segment and manifest formats do not exist yet, so only the container layer (header, superblock
-//! slots, frames; SPEC §4.2–4.4) may read these files.
+//! the one compressed frame: a zstd upgrade may change that frame, which `--check` reports. Before the version is
+//! released that is harmless (regenerate); once it is, `--check` keeps failing until the generator writes the frozen
+//! bytes again or the change moves to a new version or flag, since a frozen directory is never rewritten. Frame
+//! payloads are opaque: only the container layer (header, superblock slots, frames; SPEC §4.2–4.4) reads these files.
 
 use std::path::{Path, PathBuf};
 
@@ -32,6 +33,10 @@ const DB_UUID: [u8; 16] = *b"persia-fixtures!";
 const ZSTD_LEVEL: i32 = 3;
 /// A kind byte no build assigns yet: readers must skip the frame (SPEC §4.4).
 const UNKNOWN_KIND: u8 = 0x7F;
+/// The format versions a release has written, `(format_major, format_minor)`: each is frozen (SPEC §15, ROADMAP
+/// 10.5.28), a release before 1.0 included. `v0.1.0-alpha` (2026-12-14) wrote 1.0. A repo check holds the list to the
+/// format versions the changelog's released sections name.
+pub(crate) const RELEASED: &[(u16, u16)] = &[(1, 0)];
 
 /// One fixture file: its name in [`dir`] and its bytes.
 #[derive(Debug)]
@@ -57,6 +62,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<bool> {
     if check {
         return check_dir(root, &fixtures);
     }
+    writable((FORMAT_MAJOR, FORMAT_MINOR))?;
     let rel = dir();
     let dir = root.join(&rel);
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", rel.display()))?;
@@ -66,6 +72,16 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<bool> {
     }
     println!("wrote {} fixtures to {}", fixtures.len(), rel.display());
     Ok(true)
+}
+
+/// Refuses a format version a release wrote: its directory is frozen (SPEC §15, ROADMAP 10.5.28).
+fn writable((major, minor): (u16, u16)) -> Result<()> {
+    ensure!(
+        !RELEASED.contains(&(major, minor)),
+        "format {major}.{minor} is frozen: a release wrote it, so its fixtures are never rewritten (SPEC §15). A layout \
+         change sets a feature flag or bumps a version, and adds its own fixtures"
+    );
+    Ok(())
 }
 
 /// Whether the current version's directory holds exactly `fixtures`, byte for byte. Reports every difference.
@@ -343,6 +359,30 @@ mod tests {
         for (a, b) in a.iter().zip(&b) {
             assert_eq!((a.name, &a.bytes), (b.name, &b.bytes));
         }
+    }
+
+    /// A released format version's directory is never rewritten (SPEC §15, ROADMAP 10.5.28): the command refuses
+    /// before it creates or writes anything, while `--check` still compares it with the generator.
+    #[test]
+    fn a_released_format_version_is_never_rewritten() {
+        let error = writable((1, 0)).unwrap_err().to_string();
+        assert!(error.starts_with("format 1.0 is frozen"), "{error}");
+        assert!(
+            writable((1, u16::MAX)).is_ok(),
+            "a version no release wrote"
+        );
+        if !RELEASED.contains(&(FORMAT_MAJOR, FORMAT_MINOR)) {
+            return;
+        }
+        let root =
+            std::env::temp_dir().join(format!("persia-xtask-fixtures-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let error = run(&root, &[]).unwrap_err().to_string();
+        assert!(error.contains(" is frozen: a release wrote it"), "{error}");
+        assert!(!root.join("crates").exists(), "the refusal wrote something");
+        assert!(run(&root, &["--check".to_owned()]).is_ok());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

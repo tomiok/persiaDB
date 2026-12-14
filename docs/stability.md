@@ -84,12 +84,15 @@ How a release may move the format:
 
 Writing to a file with a newer release can make it unreadable by an older one: new segments are written in the newer
 format, and a database may mix segment versions while compaction upgrades the old ones (SPEC §15). Golden files for
-every released format version are opened by CI forever (SPEC §15).
+every released format version are kept forever, and CI opens them (SPEC §15).
 
-Before 1.0, a release may refuse any file an earlier release wrote. `v0.1.0-alpha`, the first release, says so at the
-top of its release notes (the section `[0.1.0-alpha]` of `CHANGELOG.md`, ROADMAP 10.5.2): it writes format 1.0, a
-later `0.x` release may refuse a file it wrote, and a database may then have to be built again from the data it was
-indexed from.
+Before 1.0, a release may refuse any file an earlier release wrote, but it does not misread one: a format version is
+frozen once a release writes it, a release before 1.0 included, so a later change to the layout sets a feature flag or
+bumps a version, and a release that does not know the change refuses the file or opens it read-only (SPEC §15,
+ROADMAP 10.5.28).
+`v0.1.0-alpha`, the first release, says at the top of its release notes (the section `[0.1.0-alpha]` of
+`CHANGELOG.md`, ROADMAP 10.5.2) that it writes format 1.0, that a later `0.x` release may refuse a file it wrote, and
+that a database may then have to be built again from the data it was indexed from.
 
 The format's version is independent of the release version: a release may keep the format, and a format change
 comes with the release that writes it. The release notes name the format version a release writes under **Format**
