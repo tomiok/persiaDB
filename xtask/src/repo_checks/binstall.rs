@@ -157,6 +157,13 @@ fn binstall_problems(
     for target in targets {
         let mut merged = base.clone();
         if let Some(over) = overrides.get(*target).and_then(toml::Value::as_table) {
+            for key in over.keys() {
+                if !["pkg-url", "bin-dir", "pkg-fmt"].contains(&key.as_str()) {
+                    problems.push(format!(
+                        "{target}: `{key}` in its override, a key the check does not know"
+                    ));
+                }
+            }
             for (key, value) in fields(over) {
                 merged.retain(|(k, _)| *k != key);
                 merged.push((key, value));
@@ -198,6 +205,18 @@ fn the_binstall_metadata_names_the_archives_dist_sh_writes() {
     let targets: Vec<&str> = targets.iter().map(String::as_str).collect();
     let names = super::dist::listed("names");
     assert_eq!(bins.len(), 2);
+    // The path inside an archive the tables name, `<stem>/<binary><.exe on Windows>`, is the one dist.sh packs and
+    // then runs from the unpacked copy.
+    let dist = read("scripts/dist.sh");
+    for line in [
+        "cp \"$exe\" LICENSE NOTICE \"$out/$stem/\"",
+        "printed=\"$(\"$out/$stem.check/$stem/$bin$suffix\" --version | tr -d '\\r')\" \\",
+    ] {
+        assert!(
+            dist.lines().any(|l| l.trim() == line),
+            "scripts/dist.sh no longer has `{line}`: the binstall tables name that layout"
+        );
+    }
     for (binary, package) in &bins {
         let manifest: toml::Table = read(&format!("crates/{package}/Cargo.toml"))
             .parse()
@@ -296,6 +315,13 @@ fn a_table_that_does_not_match_the_archives_fails() {
             "a key the check does not know",
         ),
         (
+            good.replace(
+                "pkg-fmt = \"zip\"\n",
+                "pkg-fmt = \"zip\"\ndisabled-strategies = []\n",
+            ),
+            "`disabled-strategies` in its override",
+        ),
+        (
             "[package]\nname = \"x\"\n".to_owned(),
             "no [package.metadata.binstall]",
         ),
@@ -316,7 +342,7 @@ fn a_table_that_does_not_match_the_archives_fails() {
     );
 }
 
-/// The docs say what binstall does not check: it verifies minisign signatures only, so neither the release's
+/// The docs say what binstall does not check: the tables have no `signing` section, so neither the release's
 /// Sigstore signatures nor `SHA256SUMS`.
 #[test]
 fn the_docs_say_binstall_checks_no_signature() {

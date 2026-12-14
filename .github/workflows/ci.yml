@@ -233,8 +233,9 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           OS: ${{ runner.os }}
         run: |
-          # The newest Release, as the script's own default picks it, asked with the job's token: the API's
-          # limit without one is per address, and runners share theirs.
+          # The newest Release (the same question the script asks when no version is given), asked here with the
+          # job's token: the API's limit without one is per address, and runners share theirs. The script's own
+          # reading of the answer is tested on a copy of a real one (xtask/src/repo_checks/install.rs).
           tag="$(gh api "repos/$REPOSITORY/releases?per_page=1" --jq '.[0].tag_name')"
           if [ "$OS" = Linux ]; then
             bash scripts/dist.sh cosign-install "$RUNNER_TEMP/cosign"

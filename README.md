@@ -30,7 +30,7 @@
 </p>
 
 <!-- BEGIN GENERATED progress:summary by `cargo xtask progress`. Do not edit by hand. -->
-**Alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **566 of 741** MVP leaves done (76%), 5 in progress (last snapshot 2026-12-14). Post-MVP work is 1 of 299 and sits outside that percentage.
+**Alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **568 of 741** MVP leaves done (77%), 3 in progress (last snapshot 2026-12-14). Post-MVP work is 1 of 300 and sits outside that percentage.
 <!-- END GENERATED progress:summary -->
 
 On `main` today, the [`persia`](./crates/persia/src/lib.rs) crate opens a single-file database, stores documents and blobs, and runs a ranked search (BM25F, filters, sorts, facets, cursors) that relaxes by default when a query finds too few hits. Writes go through a checksummed WAL with crash recovery, and commits, merges, and compaction run on the database's own thread. The first release, `v0.1.0-alpha`, is an alpha. Format 1.0 is frozen, with no compatibility promise until the v1.0 release ([SPEC §15](./SPEC.md#15-versioning-and-compatibility)): a later `0.x` release may refuse a file this one wrote, so a database may have to be built again from the data it was indexed from ([`docs/stability.md`](./docs/stability.md#the-on-disk-format)). The internals are in [`SPEC.md`](./SPEC.md).
@@ -132,7 +132,7 @@ curl --proto '=https' --tlsv1.2 -fsSLO https://raw.githubusercontent.com/tomiok/
 sh install.sh
 ```
 
-From the release after `0.1.0-alpha` on, `cargo binstall persia-cli` also installs the prebuilt binary, but checks no signature and no checksum ([`docs/releasing.md`](./docs/releasing.md#cargo-binstall)).
+From the release after `0.1.0-alpha` on, `cargo binstall persia-cli@X.Y.Z` also installs the prebuilt binary (name the version: like Cargo, binstall picks a pre-release only then), but by default checks no signature and no checksum ([`docs/releasing.md`](./docs/releasing.md#cargo-binstall)).
 
 From a clone:
 
@@ -322,7 +322,7 @@ MVP (M0–M15) is the v1.0 release. The live graph, the burn-up, and the ready-n
 | **M7** Query engine & ranking | ✅ done | 51/51 |
 | **M8** Zero-results avoidance | 🔨 in progress | 56/60 |
 | **M9** Blob store | ✅ done | 44/44 |
-| **M10** Embedded API | 🔨 in progress | 90/99 |
+| **M10** Embedded API | 🔨 in progress | 92/99 |
 | **M11** Server | ⏳ blocked | 0/25 |
 | **M12** Cloud storage backends | ⏳ blocked | 0/29 |
 | **M13** Distribution & Kubernetes | ⏳ blocked | 0/34 |

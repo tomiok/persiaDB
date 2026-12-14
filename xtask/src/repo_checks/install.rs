@@ -199,10 +199,15 @@ esac
 "#;
 
 /// A cosign for the tests, which cannot use the real one (the signatures it checks are made by GitHub's identity
-/// token): it takes the script's call and no other, in the directory of the files, and passes when the bundle holds
+/// token): it says it is `FAKE_COSIGN_VERSION` (by default 3.1.6, in the form of the real one's `cosign version`), and
+/// takes the script's call and no other, in the directory of the files, and passes when the bundle holds
 /// the `cksum` of `SHA256SUMS` and the identity asked for, as the tree signs them.
 #[cfg(unix)]
 const FAKE_COSIGN: &str = r#"#!/bin/sh
+if [ "$#" = 1 ] && [ "$1" = version ]; then
+    printf 'cosign: A tool for Container Signing\n\nGitVersion:    %s\nGitCommit:     0\n' "${FAKE_COSIGN_VERSION:-v3.1.6}"
+    exit 0
+fi
 [ "$#" = 8 ] && [ "$1" = verify-blob ] && [ "$2" = SHA256SUMS ] && [ "$3" = --bundle ] \
     && [ "$4" = SHA256SUMS.sigstore.json ] && [ "$5" = --certificate-identity ] \
     && [ "$7" = --certificate-oidc-issuer ] && [ "$8" = https://token.actions.githubusercontent.com ] || exit 64
@@ -212,6 +217,69 @@ if [ "$(cat SHA256SUMS.sigstore.json)" != "$(cksum < SHA256SUMS)|$6" ]; then
     exit 1
 fi
 echo "Verified OK" >&2
+"#;
+
+/// An `ldd` that says it is glibc's, or musl's with `FAKE_MUSL` set, as each answers `--version`.
+#[cfg(unix)]
+const FAKE_LDD: &str = r#"#!/bin/sh
+[ "$#" = 1 ] && [ "$1" = --version ] || exit 64
+if [ -n "${FAKE_MUSL:-}" ]; then
+    echo "musl libc (x86_64)" >&2
+    exit 1
+fi
+echo "ldd (GNU libc) 2.39"
+"#;
+
+/// A `chmod` that fails with `FAKE_CHMOD_FAILS` set, after the copy it is asked about was written.
+#[cfg(unix)]
+const FAKE_CHMOD: &str = r#"#!/bin/sh
+[ -z "${FAKE_CHMOD_FAILS:-}" ] || exit 1
+exec /bin/chmod "$@"
+"#;
+
+/// The first lines of the API's answer to `releases?per_page=1` as GitHub gave it on 2026-12-14 (indented, the
+/// author's object before `tag_name`), closed after them, with the version as `@VERSION@`.
+#[cfg(unix)]
+const REAL_ANSWER: &str = r#"[
+  {
+    "url": "https://api.github.com/repos/tomiok/persiaDB/releases/481122915",
+    "assets_url": "https://api.github.com/repos/tomiok/persiaDB/releases/481122915/assets",
+    "upload_url": "https://uploads.github.com/repos/tomiok/persiaDB/releases/481122915/assets{?name,label}",
+    "html_url": "https://github.com/tomiok/persiaDB/releases/tag/v@VERSION@",
+    "id": 481122915,
+    "author": {
+      "login": "github-actions[bot]",
+      "id": 41898282,
+      "node_id": "MDM6Qm90NDE4OTgyODI=",
+      "avatar_url": "https://avatars.githubusercontent.com/in/15368?v=4",
+      "gravatar_id": "",
+      "url": "https://api.github.com/users/github-actions%5Bbot%5D",
+      "html_url": "https://github.com/apps/github-actions",
+      "followers_url": "https://api.github.com/users/github-actions%5Bbot%5D/followers",
+      "following_url": "https://api.github.com/users/github-actions%5Bbot%5D/following{/other_user}",
+      "gists_url": "https://api.github.com/users/github-actions%5Bbot%5D/gists{/gist_id}",
+      "starred_url": "https://api.github.com/users/github-actions%5Bbot%5D/starred{/owner}{/repo}",
+      "subscriptions_url": "https://api.github.com/users/github-actions%5Bbot%5D/subscriptions",
+      "organizations_url": "https://api.github.com/users/github-actions%5Bbot%5D/orgs",
+      "repos_url": "https://api.github.com/users/github-actions%5Bbot%5D/repos",
+      "events_url": "https://api.github.com/users/github-actions%5Bbot%5D/events{/privacy}",
+      "received_events_url": "https://api.github.com/users/github-actions%5Bbot%5D/received_events",
+      "type": "Bot",
+      "user_view_type": "public",
+      "site_admin": false
+    },
+    "node_id": "RE_kwDOVCjuyc4crVpj",
+    "tag_name": "v@VERSION@",
+    "target_commitish": "main",
+    "name": "v@VERSION@",
+    "draft": false,
+    "immutable": true,
+    "prerelease": true,
+    "created_at": "2026-12-14T04:43:07Z",
+    "updated_at": "2026-12-14T04:50:18Z",
+    "published_at": "2026-12-14T04:50:18Z"
+  }
+]
 "#;
 
 /// A tree of its own for a copy of the script, with stand-ins for what it reaches outside: `bin/` holds `curl` and
@@ -239,6 +307,8 @@ impl Tree {
         executable(&root.join(SCRIPT), &read(SCRIPT));
         executable(&root.join("bin/curl"), FAKE_CURL);
         executable(&root.join("bin/uname"), FAKE_UNAME);
+        executable(&root.join("bin/ldd"), FAKE_LDD);
+        executable(&root.join("bin/chmod"), FAKE_CHMOD);
         executable(&root.join("cosign/cosign"), FAKE_COSIGN);
         let tree = Self {
             root,
@@ -548,6 +618,12 @@ fn the_defaults_are_the_newest_release_and_the_user_s_bin_directory() {
     ));
     let (code, _, stderr) = tree.run(("Darwin", "arm64"), true, &[], &[]);
     assert_eq!(code, Some(0), "{stderr}");
+    // The answer as GitHub gives it.
+    tree.api(&REAL_ANSWER.replace("@VERSION@", &tree.version));
+    std::fs::remove_dir_all(tree.root.join("home")).unwrap();
+    let (code, _, stderr) = tree.run(("Darwin", "arm64"), true, &[], &[]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(tree.held("home/.local/bin"), ["persia"]);
     // No release, or no answer: nothing is downloaded but the question.
     tree.api("[]\n");
     let (code, stdout, stderr) = tree.run(("Darwin", "arm64"), true, &[], &[]);
@@ -709,29 +785,35 @@ fn without_cosign_it_installs_only_when_told_to() {
 #[test]
 fn an_unknown_machine_or_argument_downloads_nothing() {
     let tree = Tree::new("unknown");
-    for (machine, needle) in [
-        (
-            ("MINGW64_NT-10.0-26100", "x86_64"),
-            "no archive is built for the operating system MINGW64_NT-10.0-26100",
-        ),
+    for (machine, needle, env) in [
         (
             ("FreeBSD", "amd64"),
             "no archive is built for the operating system FreeBSD",
+            &[][..],
         ),
         (
             ("Linux", "armv7l"),
             "no archive is built for the architecture armv7l",
+            &[],
         ),
         (
             ("Linux", "i686"),
             "no archive is built for the architecture i686",
+            &[],
         ),
         (
             ("Darwin", "ppc"),
             "no archive is built for the architecture ppc",
+            &[],
+        ),
+        // The Linux archives link glibc: a musl system (Alpine) gets none.
+        (
+            ("Linux", "x86_64"),
+            "no archive is built for Linux with the musl C library",
+            &[("FAKE_MUSL", "1")],
         ),
     ] {
-        let (code, stdout, stderr) = tree.run(machine, true, &["--version", "1.2.3"], &[]);
+        let (code, stdout, stderr) = tree.run(machine, true, &["--version", "1.2.3"], env);
         assert_eq!(
             (code, stdout.as_str()),
             (Some(1), ""),
@@ -770,8 +852,113 @@ fn an_unknown_machine_or_argument_downloads_nothing() {
         );
         assert_eq!(tree.said("log"), Vec::<String>::new(), "{args:?}");
     }
+    // A missing release: the download that fails names its address, and nothing is installed.
+    let to = tree.root.join("to");
+    let (code, _, stderr) = tree.run(
+        ("Linux", "x86_64"),
+        true,
+        &["--version", "9.9.9", "--to", to.to_str().unwrap()],
+        &[],
+    );
+    assert_eq!(code, Some(1), "{stderr}");
+    assert_eq!(
+        stderr,
+        "install.sh: could not download https://github.com/tomiok/persiaDB/releases/download/v9.9.9/persia-v9.9.9-x86_64-unknown-linux-gnu.tar.gz\n"
+    );
+    assert!(!to.exists());
+}
+
+/// A cosign older than 3.1.3 (GHSA-fx35-mq7g-6g98: an older one can pass a bundle without checking its identity), or
+/// one whose version cannot be read, is not used, and nothing is downloaded; `--no-signature` does not ask it. A copy
+/// that fails after it was written leaves nothing beside the binary already there.
+#[cfg(unix)]
+#[test]
+fn an_old_cosign_or_a_failed_copy_installs_nothing() {
+    let tree = Tree::new("old-cosign");
+    let to = tree.root.join("to");
+    let version = tree.version.clone();
+    let run = |env: &[(&str, &str)], args: &[&str]| {
+        let mut all = vec!["--version", version.as_str(), "--to", to.to_str().unwrap()];
+        all.extend_from_slice(args);
+        tree.run(("Linux", "x86_64"), true, &all, env)
+    };
+    for old in ["v3.1.2", "v3.0.9", "v3.0.10", "v2.6.5", "2.4.1", "v0.9.0"] {
+        let (code, stdout, stderr) = run(&[("FAKE_COSIGN_VERSION", old)], &[]);
+        assert_eq!((code, stdout.as_str()), (Some(1), ""), "{old}: {stderr}");
+        assert!(
+            stderr.starts_with(&format!(
+                "install.sh: cosign {} is older than the 3.1.3 docs/releasing.md asks for",
+                old.trim_start_matches('v')
+            )),
+            "{old}: {stderr}"
+        );
+        assert_eq!(tree.said("log"), Vec::<String>::new(), "{old}");
+        assert_eq!(tree.said("cosign"), Vec::<String>::new(), "{old}");
+        assert!(!to.exists(), "{old}");
+    }
+    // A version it cannot read, or one too long for `[` to compare, is refused too.
+    for unread in ["devel", "v99999999999999999999.0.0"] {
+        let (code, _, stderr) = run(&[("FAKE_COSIGN_VERSION", unread)], &[]);
+        assert_eq!(code, Some(1), "{unread}: {stderr}");
+        assert!(
+            stderr.starts_with("install.sh: could not read the version of cosign")
+                && stderr.contains("run again with --no-signature"),
+            "{unread}: {stderr}"
+        );
+        assert_eq!(tree.said("log"), Vec::<String>::new(), "{unread}");
+    }
+    let (code, _, stderr) = run(&[("FAKE_COSIGN_VERSION", "v2.0.0")], &["--no-signature"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(tree.said("cosign"), Vec::<String>::new());
+    std::fs::remove_dir_all(&to).unwrap();
+    for new in [
+        "v3.1.3", "v3.1.10", "v3.2.0", "v3.10.0", "v4.0.0", "v10.0.0",
+    ] {
+        let (code, _, stderr) = run(&[("FAKE_COSIGN_VERSION", new)], &[]);
+        assert_eq!(code, Some(0), "{new}: {stderr}");
+        assert_eq!(tree.said("cosign").len(), 1, "{new}");
+    }
+    // The copy is written, then cannot be made executable: it goes, and the binary already there stays.
+    let before = std::fs::read(to.join("persia")).unwrap();
+    let (code, _, stderr) = run(&[("FAKE_CHMOD_FAILS", "1")], &[]);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(
+        stderr.starts_with("install.sh: could not make "),
+        "{stderr}"
+    );
+    assert_eq!(tree.held("to"), ["persia"]);
+    assert_eq!(std::fs::read(to.join("persia")).unwrap(), before);
+}
+
+/// Windows has an archive, a `.zip` this script does not install: it says where to get it, and downloads nothing.
+#[cfg(unix)]
+#[test]
+fn windows_is_sent_to_its_zip() {
+    let tree = Tree::new("windows");
+    for os in [
+        "MINGW64_NT-10.0-26100",
+        "MSYS_NT-10.0-26100",
+        "CYGWIN_NT-10.0-26100",
+    ] {
+        let (code, stdout, stderr) = tree.run((os, "x86_64"), true, &["--version", "1.2.3"], &[]);
+        assert_eq!((code, stdout.as_str()), (Some(1), ""), "{os}: {stderr}");
+        assert!(
+            stderr.starts_with(
+                "install.sh: this script installs the .tar.gz archives of Linux and macOS: on Windows, download the Release's .zip"
+            ),
+            "{os}: {stderr}"
+        );
+        assert_eq!(tree.said("log"), Vec::<String>::new(), "{os}");
+    }
+}
+
+/// A `--version` that is not one (empty, `v` alone, a path, a partial version) stops before any download.
+#[cfg(unix)]
+#[test]
+fn a_string_that_is_no_version_downloads_nothing() {
+    let tree = Tree::new("no-version");
     for version in [
-        "1.2", "1.2.x", "../1.2.3", "1.2.3/x", "-1.2.3", "1..2.3", ".1.2.3", "1.2.3 4",
+        "", "1.2", "1.2.x", "../1.2.3", "1.2.3/x", "-1.2.3", "1..2.3", ".1.2.3", "1.2.3 4",
     ] {
         let (code, stdout, stderr) =
             tree.run(("Linux", "x86_64"), true, &["--version", version], &[]);
@@ -790,18 +977,11 @@ fn an_unknown_machine_or_argument_downloads_nothing() {
         );
         assert_eq!(tree.said("log"), Vec::<String>::new(), "{version}");
     }
-    // A missing release: the download that fails names its address, and nothing is installed.
-    let to = tree.root.join("to");
-    let (code, _, stderr) = tree.run(
-        ("Linux", "x86_64"),
-        true,
-        &["--version", "9.9.9", "--to", to.to_str().unwrap()],
-        &[],
-    );
-    assert_eq!(code, Some(1), "{stderr}");
+    // `v` alone is no version either, and does not stand for the newest release.
+    let (code, stdout, stderr) = tree.run(("Linux", "x86_64"), true, &["--version", "v"], &[]);
     assert_eq!(
-        stderr,
-        "install.sh: could not download https://github.com/tomiok/persiaDB/releases/download/v9.9.9/persia-v9.9.9-x86_64-unknown-linux-gnu.tar.gz\n"
+        (code, stdout.as_str(), stderr.as_str()),
+        (Some(1), "", "install.sh: not a version: v\n")
     );
-    assert!(!to.exists());
+    assert_eq!(tree.said("log"), Vec::<String>::new());
 }

@@ -863,7 +863,7 @@ handle holds a reader lease (13.7.7).
 
 ### M10 — Embedded API
 
-In progress (90 of 98, 2026-12-14). Depends on M6, M7, M8, and M9. The first user-facing release, `v0.1.0-alpha`, was tagged and
+In progress (92 of 99, 2026-12-14). Depends on M6, M7, M8, and M9. The first user-facing release, `v0.1.0-alpha`, was tagged and
 published on 2026-12-14 (10.5.2): a GitHub Release marked as a pre-release, and the crates `persia`, `persia-engine`,
 `persia-blob`, `persia-storage`, `persia-format`, `persia-analysis` and `persia-cli` on crates.io. Done: public `Db`,
 `OpenOptions` and `Collection` (with documents, search, blobs, `Db::backup`, and the `async` feature's `AsyncDb` and
@@ -876,9 +876,11 @@ in every run on a Windows without the Visual C++ runtime) and has a dry run, sig
 paths (10.5.17: the binaries carry no Developer ID signature; the documented paths ran on a Mac runner of each
 architecture against the published Release), who may make a release (10.5.23: two tag rulesets and immutable
 releases, applied before the first tag), the status label "Alpha" (10.5.27), and the rule that a tag before 1.0
-freezes the format version it writes (10.5.28). In progress: 10.1.70. Left for v1.0: the rest of release engineering
-(10.5: the install paths for the prebuilt binaries, static musl archives, `cargo-semver-checks`, the move of the
-analyzers to Unicode 18.0.0, and asking the API for drafts before `publish` creates one (10.5.26)).
+freezes the format version it writes (10.5.28), a `cargo-semver-checks` job on `persia`'s API (10.5.12), and a
+`publish` that asks the API for drafts before it creates one (10.5.26). In progress: 10.1.70, the install script for
+Linux and macOS (10.5.7: a PowerShell script and the tap are left) and the `cargo binstall` metadata (10.5.5: its CI
+job has not run yet). Left for v1.0: the rest of release engineering (10.5: the Homebrew tap, static musl archives,
+the move of the analyzers to Unicode 18.0.0, and a semver check that follows `persia`'s re-exports, 10.5.29).
 See [Embedded API](#embedded-api).
 
 ### M11 — Server

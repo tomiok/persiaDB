@@ -261,7 +261,9 @@ deny:
     cargo deny --manifest-path fuzz/Cargo.toml check
 
 # What CI runs on every pull request, in CI order, except its `miri`, `msrv`, `publish-dry-run` and `package-tests`
-# jobs (`just miri`, `just msrv`, `just publish-dry-run`, `just package-tests`), which take longer
+# jobs (`just miri`, `just msrv`, `just publish-dry-run`, `just package-tests`), which take longer, `test-windows`, and
+# the `install` and `binstall` jobs, which install the newest Release and the Release of the workspace's version.
+# Needs the network (`semver` reads crates.io).
 check: lint test semver repo-checks deny
 
 # Comparison datasets: fetch MS MARCO (pass --accept-msmarco-terms after reading datasets/MANIFEST.md), verify,

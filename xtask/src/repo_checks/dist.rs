@@ -3264,8 +3264,10 @@ fn a_release_is_checked_against_its_signatures_and_published_only_as_a_checked_d
     sign(&on_tag, &released);
 
     // The release: a draft with the twenty-two files and the version's notes, downloaded, checked, then published.
-    // Other releases, and tags that only start or end like this one, are not this one's.
-    let others = format!("{tag}.1\nx{tag}\n{tag}-rc.1");
+    // Other releases, tags that only start or end like this one, and one that matches it read as a pattern (its dots
+    // as any character), are not this one's.
+    let pattern = tag.replace('.', "a");
+    let others = format!("{tag}.1\nx{tag}\n{tag}-rc.1\n{pattern}");
     let mut released_env = on_tag.to_vec();
     released_env.push(("FAKE_LISTED", others.as_str()));
     let (code, stdout, stderr) = run(&publish, &released_env);

@@ -7,8 +7,10 @@
 //!   archive and its SHA-256, and a dependency of no crate. A download that is not the pinned archive is refused and
 //!   leaves nothing behind.
 //! - **What is checked.** The surface `docs/stability.md` covers: `persia` with its default features and `async`. A
-//!   workspace version that is released (on crates.io, not yanked) is checked as a minor release of itself, so a
-//!   break fails until the version is raised; another version is left to the tool, which reads the bump from it.
+//!   workspace version that is released (on crates.io, not yanked) is checked as a minor release of itself, or as a
+//!   major one when the section `[Unreleased]` of `CHANGELOG.md` declares a break of `persia`, so a break fails until
+//!   its pull request declares it. Another version (the release PR's) is left to the tool, which reads the bump from
+//!   it, unless `[Unreleased]` declares a break of the release after it.
 //! - **What fails.** The tests run the script in a tree of its own with stand-ins for `curl` and for the tool, which
 //!   shows what it asks the tool for and what it does with the answer. What the real tool reports on `persia` is the
 //!   job's own run to show, in CI and in `just check`.
@@ -82,7 +84,7 @@ fn the_tool_is_pinned_by_version_and_sha256_for_four_machines() {
     for needle in [
         "url=\"https://github.com/obi1kenobi/cargo-semver-checks/releases/download/v$SEMVER_CHECKS_VERSION/$archive\"",
         "archive=\"cargo-semver-checks-$target.tar.gz\"",
-        "if ! curl --proto '=https' --tlsv1.2 -fsSL -o \"$part\" \"$url\"; then",
+        "if ! curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o \"$part\" \"$url\"; then",
         "if ! matches \"$part\" \"$sum\"; then",
         "mv -f \"$part\" \"$tools/$archive\"",
     ] {
@@ -162,20 +164,22 @@ fn ci_s_semver_job_and_just_check_run_the_script() {
     }
 }
 
-/// A `curl` for the tests, which downloads nothing: it takes the script's two calls, a download into a file (`-o`)
-/// and a read to standard output, writes the address to `$FAKE_SERVED/log`, and answers with the file of the
-/// address's last name in `$FAKE_SERVED`, or fails as a 404 makes `curl -f` fail when there is none.
+/// A `curl` for the tests, which downloads nothing: it takes the script's two calls (with three tries each), a
+/// download into a file (`-o`) and a read to standard output, writes the address to `$FAKE_SERVED/log`, and
+/// answers with the file of the address's last name in `$FAKE_SERVED`, or fails as a 404 makes `curl -f` fail when there is none.
 #[cfg(unix)]
 const FAKE_CURL: &str = r#"#!/bin/sh
-[ "$1" = --proto ] && [ "$2" = =https ] && [ "$3" = --tlsv1.2 ] && [ "$4" = -fsSL ] || exit 64
-if [ "$#" = 7 ] && [ "$5" = -o ]; then
-    echo "$7" >> "$FAKE_SERVED/log"
-    [ -f "$FAKE_SERVED/${7##*/}" ] || exit 22
-    cp "$FAKE_SERVED/${7##*/}" "$6"
-elif [ "$#" = 5 ]; then
-    echo "$5" >> "$FAKE_SERVED/log"
-    [ -f "$FAKE_SERVED/${5##*/}" ] || exit 22
-    cat "$FAKE_SERVED/${5##*/}"
+[ "$1" = --proto ] && [ "$2" = =https ] && [ "$3" = --tlsv1.2 ] && [ "$4" = -fsSL ] \
+    && [ "$5" = --retry ] && [ "$6" = 3 ] || exit 64
+shift 6
+if [ "$#" = 3 ] && [ "$1" = -o ]; then
+    echo "$3" >> "$FAKE_SERVED/log"
+    [ -f "$FAKE_SERVED/${3##*/}" ] || exit 22
+    cp "$FAKE_SERVED/${3##*/}" "$2"
+elif [ "$#" = 1 ]; then
+    echo "$1" >> "$FAKE_SERVED/log"
+    [ -f "$FAKE_SERVED/${1##*/}" ] || exit 22
+    cat "$FAKE_SERVED/${1##*/}"
 else
     exit 64
 fi
@@ -420,12 +424,24 @@ fn a_version_that_is_not_released_is_left_to_the_tool() {
     let Some(tree) = Tree::new("unreleased") else {
         return;
     };
+    // A break declared under the released section is not one of the next release.
+    std::fs::write(
+        tree.root.join("CHANGELOG.md"),
+        changelog("- An addition.\n"),
+    )
+    .unwrap();
     // Not on crates.io; then on it but yanked; then only a version whose name starts with it (`0.3.0-alpha`, `0.3.01`
     // is no version): none of them is a release of `0.3.0`.
-    for lines in [
-        vec![index_line("0.2.0", false)],
-        vec![index_line("0.2.0", false), index_line("0.3.0", true)],
-        vec![index_line("0.3.0-alpha", false)],
+    for (lines, said) in [
+        (vec![index_line("0.2.0", false)], "is not on crates.io"),
+        (
+            vec![index_line("0.2.0", false), index_line("0.3.0", true)],
+            "is yanked on crates.io",
+        ),
+        (
+            vec![index_line("0.3.0-alpha", false)],
+            "is not on crates.io",
+        ),
     ] {
         std::fs::remove_file(tree.root.join("served/ran")).ok();
         tree.index(&lines);
@@ -435,15 +451,41 @@ fn a_version_that_is_not_released_is_left_to_the_tool() {
             (Some(0), ""),
             "{lines:?}: {stdout}"
         );
-        assert!(
-            stdout.starts_with(
-                "semver: persia 0.3.0 is not on crates.io: cargo-semver-checks picks the release"
+        assert_eq!(
+            stdout,
+            format!(
+                "semver: persia 0.3.0 {said}: cargo-semver-checks picks the release it compares\n\
+                 semver: with, and reads the bump from the two versions\n"
             ),
-            "{lines:?}: {stdout}"
+            "{lines:?}"
         );
         assert_eq!(tree.said("ran"), [ASKED], "{lines:?}");
     }
-    // A failure of the tool fails the check: the release does not carry the bump its breaks need.
+    // Once the release PR is merged and before the release, `[Unreleased]` may declare a break of the next one: the
+    // change is checked as a major release.
+    std::fs::write(
+        tree.root.join("CHANGELOG.md"),
+        changelog("- **Breaking** (`persia`): a break of the release after.\n"),
+    )
+    .unwrap();
+    std::fs::remove_file(tree.root.join("served/ran")).ok();
+    let (code, stdout, stderr) = tree.run(&[], &[]);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""), "{stdout}");
+    assert!(
+        stdout.ends_with(
+            "semver: [Unreleased] of CHANGELOG.md declares a break of persia for the release after 0.3.0:\n\
+             semver: the change is checked as a major release\n"
+        ),
+        "{stdout}"
+    );
+    assert_eq!(tree.said("ran"), [format!("{ASKED} --release-type major")]);
+    // A failure of the tool fails the check: the release does not carry the bump its breaks need (with nothing
+    // declared in `[Unreleased]`, as in the release PR).
+    std::fs::write(
+        tree.root.join("CHANGELOG.md"),
+        changelog("- An addition.\n"),
+    )
+    .unwrap();
     let (code, _, stderr) = tree.run(&[], &[("FAKE_STATUS", "1")]);
     assert_eq!(code, Some(1), "{stderr}");
     assert_eq!(
