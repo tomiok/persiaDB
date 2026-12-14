@@ -13,11 +13,13 @@ fmt:
     cargo fmt --all
     cargo fmt --manifest-path fuzz/Cargo.toml --all
 
-# shellcheck + actionlint (scripts, workflows), fmt check, clippy with warnings as errors (workspace and fuzz/)
+# shellcheck + actionlint (scripts, workflows), PSScriptAnalyzer (PowerShell scripts), fmt check, clippy with warnings as errors (workspace and fuzz/)
 lint:
     # scripts/*.sh and .github/workflows/ with the pinned shellcheck and actionlint, downloaded once into
     # target/tools and checked against their SHA-256; see the lint job in .github/workflows/ci.yml (ROADMAP 10.5.24)
     bash scripts/lint.sh
+    # scripts/*.ps1 with PSScriptAnalyzer and the PowerShell it runs on, both pinned the same way (ROADMAP 10.5.7)
+    bash scripts/powershell.sh
     cargo fmt --all -- --check
     cargo clippy --workspace --all-targets --all-features -- -D warnings
     # persia's lib with the feature sets a user, the CLI and the fuzz targets build; see the lint job in

@@ -152,7 +152,7 @@ fn ci_s_install_job_runs_the_script_and_the_readme_names_it() {
         .expect("ci.yml: the job `install`");
     let text = job.join("\n");
     for needle in [
-        "os: [ubuntu-latest, macos-latest]",
+        "os: [ubuntu-latest, macos-latest, windows-latest]",
         "sh scripts/install.sh --version \"$tag\" --to \"$RUNNER_TEMP/bin\"",
         "bash scripts/dist.sh cosign-install \"$RUNNER_TEMP/cosign\"",
         "--no-signature",
@@ -203,7 +203,7 @@ esac
 /// takes the script's call and no other, in the directory of the files, and passes when the bundle holds
 /// the `cksum` of `SHA256SUMS` and the identity asked for, as the tree signs them.
 #[cfg(unix)]
-const FAKE_COSIGN: &str = r#"#!/bin/sh
+pub(super) const FAKE_COSIGN: &str = r#"#!/bin/sh
 if [ "$#" = 1 ] && [ "$1" = version ]; then
     printf 'cosign: A tool for Container Signing\n\nGitVersion:    %s\nGitCommit:     0\n' "${FAKE_COSIGN_VERSION:-v3.1.6}"
     exit 0
@@ -240,7 +240,7 @@ exec /bin/chmod "$@"
 /// The first lines of the API's answer to `releases?per_page=1` as GitHub gave it on 2026-12-14 (indented, the
 /// author's object before `tag_name`), closed after them, with the version as `@VERSION@`.
 #[cfg(unix)]
-const REAL_ANSWER: &str = r#"[
+pub(super) const REAL_ANSWER: &str = r#"[
   {
     "url": "https://api.github.com/repos/tomiok/persiaDB/releases/481122915",
     "assets_url": "https://api.github.com/repos/tomiok/persiaDB/releases/481122915/assets",
@@ -494,7 +494,7 @@ impl Drop for Tree {
 
 /// Whether a cosign is on this machine's own PATH, which a test of a machine without one cannot take away.
 #[cfg(unix)]
-fn cosign_installed() -> bool {
+pub(super) fn cosign_installed() -> bool {
     std::process::Command::new("sh")
         .args(["-c", "command -v cosign"])
         .output()
@@ -930,7 +930,7 @@ fn an_old_cosign_or_a_failed_copy_installs_nothing() {
     assert_eq!(std::fs::read(to.join("persia")).unwrap(), before);
 }
 
-/// Windows has an archive, a `.zip` this script does not install: it says where to get it, and downloads nothing.
+/// Windows has an archive, a `.zip` this script does not install: it names `scripts/install.ps1`, and downloads nothing.
 #[cfg(unix)]
 #[test]
 fn windows_is_sent_to_its_zip() {
@@ -944,7 +944,7 @@ fn windows_is_sent_to_its_zip() {
         assert_eq!((code, stdout.as_str()), (Some(1), ""), "{os}: {stderr}");
         assert!(
             stderr.starts_with(
-                "install.sh: this script installs the .tar.gz archives of Linux and macOS: on Windows, download the Release's .zip"
+                "install.sh: this script installs the .tar.gz archives of Linux and macOS: on Windows, run scripts/install.ps1 in PowerShell"
             ),
             "{os}: {stderr}"
         );

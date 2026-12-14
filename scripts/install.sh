@@ -14,7 +14,7 @@
 #
 # 1. Reads the operating system and the architecture (`uname -s`, `uname -m`) and picks the archive of that target:
 #    Linux with glibc and macOS, on x86_64 and on 64-bit Arm. On any other there is no archive: it says so and exits
-#    non-zero. (Windows has a `.zip` of its own, which this script does not install; on Linux with musl, or anywhere
+#    non-zero. (Windows has a `.zip` of its own, which scripts/install.ps1 installs; on Linux with musl, or anywhere
 #    else, build from source: `cargo install persia-cli`, with `--version X.Y.Z` for a pre-release.)
 # 2. Downloads, with curl over HTTPS only, the archive `persia-vX.Y.Z-<target>.tar.gz`, the release's checksum file
 #    `SHA256SUMS` and the signature of that file, `SHA256SUMS.sigstore.json`, into a directory of its own.
@@ -66,7 +66,7 @@ target() {
             ;;
         Darwin) os=apple-darwin ;;
         MINGW* | MSYS* | CYGWIN* | Windows_NT)
-            die "this script installs the .tar.gz archives of Linux and macOS: on Windows, download the Release's .zip and check it as docs/releasing.md (\"Verifying a download\") says, or build from source with \`cargo install persia-cli\` (with --version X.Y.Z for a pre-release)"
+            die "this script installs the .tar.gz archives of Linux and macOS: on Windows, run scripts/install.ps1 in PowerShell (docs/releasing.md, \"The install script\"), or build from source with \`cargo install persia-cli\` (with --version X.Y.Z for a pre-release)"
             ;;
         *) die "no archive is built for the operating system $os: build from source with \`cargo install persia-cli\` (with --version X.Y.Z for a pre-release)" ;;
     esac

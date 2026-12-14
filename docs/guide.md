@@ -881,7 +881,7 @@ compares the public-API snapshot with the release's, so a break in a type `persi
 (10.5.29), a `publish` that asks the API for drafts before it creates one (10.5.26), racing opens of a missing path
 on Windows that fail as a second writer, not as transient (10.2.9), and the `cargo binstall` metadata (10.5.5: its
 CI job installed `persia` from the Release on Linux, macOS and Windows). In progress: 10.1.70 and the install
-script for Linux and macOS (10.5.7: a PowerShell script and the tap are left). Left for v1.0: the rest of release
+scripts for Linux, macOS and Windows (10.5.7: the tap is left). Left for v1.0: the rest of release
 engineering (10.5: the Homebrew tap, static musl archives, and the move of the analyzers to Unicode 18.0.0).
 See [Embedded API](#embedded-api).
 

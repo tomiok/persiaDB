@@ -132,6 +132,13 @@ curl --proto '=https' --tlsv1.2 -fsSLO https://raw.githubusercontent.com/tomiok/
 sh install.sh
 ```
 
+On Windows (x86_64), [`scripts/install.ps1`](./scripts/install.ps1) does the same with the `.zip` of the Release, in Windows PowerShell 5.1 or PowerShell 7 (`-NoSignature`, `-Version X.Y.Z`, `-To <dir>`, `~\.local\bin` by default; it does not change the PATH). Read it before you run it:
+
+```powershell
+Invoke-WebRequest -UseBasicParsing -OutFile install.ps1 https://raw.githubusercontent.com/tomiok/persiaDB/main/scripts/install.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+```
+
 From the release after `0.1.0-alpha` on, `cargo binstall persia-cli@X.Y.Z` also installs the prebuilt binary (name the version: like Cargo, binstall picks a pre-release only then), but by default checks no signature and no checksum ([`docs/releasing.md`](./docs/releasing.md#cargo-binstall)).
 
 From a clone:
