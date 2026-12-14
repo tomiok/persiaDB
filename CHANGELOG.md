@@ -11,7 +11,7 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 
 ## [Unreleased]
 
-## [0.1.0-alpha] - 2026-12-13
+## [0.1.0-alpha] - 2026-12-14
 
 **An alpha, with an unstable on-disk format.** `v0.1.0-alpha` is the first release of Persia DB, and a pre-release.
 It writes format 1.0 (see **Format**), and no release before 1.0 promises to read a file another release wrote: a
