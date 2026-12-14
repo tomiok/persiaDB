@@ -373,3 +373,39 @@ fn versions_sort_as_semantic_versioning_orders_them() {
               [Unreleased]: u\n[0.1.0-rc.10]: b\n[0.1.0-rc.9]: a\n";
     assert_eq!(changelog_problems(rc, "0.1.0-rc.10"), Vec::<String>::new());
 }
+
+/// The status label of a project whose only release is an alpha is "Alpha" (ROADMAP 10.5.27, decided by the
+/// maintainer on 2026-12-14): no page, no website source and no generator of the README says "pre-alpha". The
+/// ROADMAP, `PROGRESS.md`, the changelog and the ADRs are records of what was said, and are not read.
+#[test]
+fn no_page_calls_the_project_pre_alpha() {
+    use super::includes::files_under;
+    let text = |f: &std::path::Path| {
+        f.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| ["md", "mdx", "mjs", "astro", "rs"].contains(&e))
+    };
+    let mut files: Vec<PathBuf> = [
+        "README.md",
+        "SECURITY.md",
+        "SPEC.md",
+        "website/astro.config.mjs",
+    ]
+    .into_iter()
+    .map(PathBuf::from)
+    .collect();
+    for dir in ["docs", "website/src", "xtask/src/progress"] {
+        files.extend(files_under(std::path::Path::new(dir), text));
+    }
+    files.retain(|f| !f.starts_with("docs/adr"));
+    assert!(files.len() > 100, "{} files read", files.len());
+    let found: Vec<String> = files
+        .iter()
+        .filter(|f| {
+            let page = read(f.to_str().unwrap()).to_lowercase();
+            page.contains("pre-alpha") || page.contains("prealpha") || page.contains("pre_alpha")
+        })
+        .map(|f| f.display().to_string())
+        .collect();
+    assert_eq!(found, Vec::<String>::new(), "a page still says pre-alpha");
+}

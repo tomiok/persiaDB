@@ -32,7 +32,7 @@ fn summary(milestones: &[Milestone], history: &[Snapshot]) -> String {
         |r| format!("last snapshot {}", r.date),
     );
     format!(
-        "**Pre-alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **{done} of {total}** MVP leaves done ({}), {doing} in progress ({snapshot}). Post-MVP work is {post_done} of {post_total} and sits outside that percentage.",
+        "**Alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **{done} of {total}** MVP leaves done ({}), {doing} in progress ({snapshot}). Post-MVP work is {post_done} of {post_total} and sits outside that percentage.",
         pct(done, total)
     )
 }
@@ -125,6 +125,8 @@ Deps: M1.
         assert!(out.starts_with("# Title\n\n"));
         assert!(out.ends_with("\n\ntail\n"));
         assert!(!out.contains("stale"));
+        // The status label of a project whose only release is an alpha (ROADMAP 10.5.27).
+        assert!(out.contains("\n**Alpha.** [`PROGRESS.md`]"), "{out}");
         assert!(out.contains(
             "[`PROGRESS.md`](./PROGRESS.md) counts **1 of 3** MVP leaves done (33%), 1 in progress (last snapshot 2026-11-02). Post-MVP work is 0 of 1"
         ));

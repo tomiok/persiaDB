@@ -14,7 +14,7 @@ head:
       content: "Source guide to the Rust crates that exist today | PersiaDB"
 ---
 
-This page quotes code that is on `main`. %%PRE_ALPHA%%
+This page quotes code that is on `main`. %%STATUS_NOW%%
 `persia` is the crate an application calls: the embedded API (`Db`, `Collection`, `SearchRequest`, blobs, and `ErrorCode`). The crates under it (`persia-engine`, `persia-blob`, `persia-storage`, `persia-format`, `persia-analysis`) are library code in the same repository and are not stable APIs. The second half of this page quotes the on-disk codecs of `persia-format`, as engine internals.
 
 ## The public API

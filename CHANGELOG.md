@@ -11,6 +11,13 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 
 ## [Unreleased]
 
+### Changed
+
+- Docs: the project's status label is "Alpha", not "Pre-alpha", now that its first release, `v0.1.0-alpha`, is out
+  (ROADMAP 10.5.27): the README's progress line, `docs/guide.md`, `docs/sdk/` and the website (its status notice, its
+  pages' status lines, `llms.txt`). The on-disk format is still unstable until 1.0, and the release's notice still
+  says what that means.
+
 ## [0.1.0-alpha] - 2026-12-14
 
 **An alpha, with an unstable on-disk format.** `v0.1.0-alpha` is the first release of Persia DB, and a pre-release.

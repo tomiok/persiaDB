@@ -42,7 +42,7 @@ ROADMAP 10.5.2 tagged the core `v0.1.0-alpha` (2026-12-14), and its notice says 
 the binding cut. Until v1.0 the honest content of a compatibility row, if one were published, would be "this
 package opens files written by the core revision it was built with, and by nothing else we are willing to
 promise." A newer package may read an older pre-1.0 file only when the core it links still can. SPEC §15
-already says a released format version is frozen and an unreleased one may change in place. Pre-alpha tags
+already says a released format version is frozen and an unreleased one may change in place. Tags before 1.0
 are not that freeze.
 
 Network-client compatibility (SDK ↔ server, ROADMAP 14.4) is a different matrix. Do not merge the rows.
@@ -318,7 +318,7 @@ When the packages exist, not before:
 | godoc on the Go package | The walkthrough from [go.md](./go.md), kept as a runnable example under `sdk/persia/example_test.go` so `go test` compiles it |
 | npm readme and the generated TypeScript docs | The walkthrough from [typescript.md](./typescript.md) |
 | `examples/go/` and `examples/node/` in this repository | Products search, including a typo and the relaxation printout. Parallel to the Rust examples ROADMAP 10.3.2 asks for (`quickstart`, `products-search`, `blobs`, `relaxation demo`) |
-| Website guide | The Embedded SDKs page stays the short version and links here. Snippets on the website are updated to match the shipped API, and keep the pre-alpha banner until a release exists |
+| Website guide | The Embedded SDKs page stays the short version and links here. Snippets on the website are updated to match the shipped API, and keep the status banner until a binding is released |
 
 Examples that cannot run are worse than no examples. They land in the same release as the binding, and
 CI runs them (`go test` on the example, `node examples/node/quickstart.mjs` against a temp file).

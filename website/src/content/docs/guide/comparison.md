@@ -3,7 +3,7 @@ title: "Persia DB vs SQLite FTS5, Tantivy, and Meilisearch"
 description: "Persia DB versus SQLite FTS5, Tantivy, and Meilisearch: embedded or server, single file or segments, language, and maturity. An alpha: an embedded Rust API on one file, with an unstable format."
 ---
 
-> **Status: pre-alpha.** %%PRE_ALPHA%%
+> **Status.** %%STATUS_NOW%%
 > The embedded API (`persia::Db::open`, `Collection::search`) is released as `0.1.0-alpha`, an alpha; the design contract is
 > [SPEC.md](https://github.com/tomiok/persiaDB/blob/main/SPEC.md).
 > Live status is [PROGRESS.md](https://github.com/tomiok/persiaDB/blob/main/PROGRESS.md).
@@ -23,14 +23,14 @@ When this page and the SPEC disagree, the SPEC wins.
 | What you store | A `<name>.persia` container and an optional `<name>.persia.blobs` pack for files. | The FTS5 index lives in the SQLite database file. | A directory of segment files. | The server's own data directory. |
 | How you query | `Collection::search` with a `SearchRequest`, or `Collection::search_json` with a request JSON: BM25F, filters, facets, and relaxation on by default. | SQL `MATCH`, with a `bm25()` ranking function. | Queries against a schema declared in code. | JSON over HTTP. Typo tolerance is on by default. |
 | Object storage | Planned (M12): the same segment bytes locally or in S3, GCS, or Azure Blob. | A local database file. | A directory the library writes. | You run the server. |
-| Today | %%PRE_ALPHA%% | Part of SQLite. | A released library. | A released server. |
+| Today | %%STATUS_NOW%% | Part of SQLite. | A released library. | A released server. |
 
 ## Persia DB
 
 The intended product is an embedded, single-file, cloud-native search database.
 Think "SQLite for search": open a file, index documents, and get ranked results that, by default,
 never come back empty. That is the design in [SPEC §1](https://github.com/tomiok/persiaDB/blob/main/SPEC.md#1-goals-and-non-goals)
-and on the [overview](/guide/overview/). The local half of it runs today, pre-alpha; object storage and the server are not built.
+and on the [overview](/guide/overview/). The local half of it runs today, as an alpha; object storage and the server are not built.
 [What is an embedded search database?](/guide/embedded-search/) defines that in-process, single-file shape,
 and separates it from running a search server.
 
@@ -82,7 +82,7 @@ The design then diverges. The local container is one `.persia` file (SPEC §4).
 The same segment bytes are specified for object storage (SPEC §10).
 Relaxation is specified to be on by default (SPEC §7.6).
 The engine is not Tantivy: ADR-0001 forbids depending on another search engine.
-Tantivy is a released library. Persia DB is pre-alpha, with no compatibility promise.
+Tantivy is a released library. Persia DB is an alpha, with no compatibility promise.
 
 ## Meilisearch
 
@@ -120,7 +120,7 @@ For a search feature in production today, use one of the established tools. Pers
 - **SQLite FTS5**, when the data is already in SQLite, or you want SQL and full-text in one database file and one process.
 - **Tantivy**, when you are writing Rust, you want a library, and you will own the schema, the index directory, and how results are served.
 - **Meilisearch**, when you want a separate search service, an HTTP API, and typo tolerance without building the engine.
-- **Persia DB**, when you want to try an embedded Rust search API on one local file, with relaxation on by default, and can follow a pre-alpha [roadmap](/roadmap/). Not when an application needs a stable release. The object-storage half of the SPEC (the same segment bytes in S3, GCS, or Azure Blob) is not built.
+- **Persia DB**, when you want to try an embedded Rust search API on one local file, with relaxation on by default, and can follow an alpha's [roadmap](/roadmap/). Not when an application needs a stable release. The object-storage half of the SPEC (the same segment bytes in S3, GCS, or Azure Blob) is not built.
 
 ## Read next
 

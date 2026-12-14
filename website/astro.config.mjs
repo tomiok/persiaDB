@@ -75,7 +75,7 @@ export default defineConfig({
         starlight({
             title: 'Persia DB',
             description:
-                'An embedded, single-file, cloud-native search database, written in Rust. Pre-alpha.',
+                'An embedded, single-file, cloud-native search database, written in Rust. Alpha.',
             // File paths are relative to this package, so the repo prefix is `website/`.
             editLink: {
                 baseUrl: 'https://github.com/tomiok/persiaDB/edit/main/website/',

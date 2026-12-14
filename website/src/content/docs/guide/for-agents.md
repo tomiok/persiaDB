@@ -21,10 +21,10 @@ Machine-readable copies of these pages: [llms.txt](/llms.txt) and [llms-full.txt
 
 ## Status
 
-Pre-alpha. %%PROGRESS_SUMMARY%%.
+Alpha. %%PROGRESS_SUMMARY%%.
 The live counter is [PROGRESS.md](https://github.com/tomiok/persiaDB/blob/main/PROGRESS.md). Do not treat a number on an older page as newer than that file.
 
-%%PRE_ALPHA%%
+%%STATUS_NOW%%
 The on-disk format is unstable until v1.0 (SPEC §15).
 
 | Question | Answer |

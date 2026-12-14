@@ -2,7 +2,7 @@
 
 **Design only. Nothing here is implemented, and nothing here opens a database.**
 
-Persia DB is pre-alpha. The bindings are not started. The public Rust API they will wrap exists: the
+Persia DB is an alpha. The bindings are not started. The public Rust API they will wrap exists: the
 `persia` crate has `Db`, `OpenOptions`, `Collection`, `SearchRequest`, blobs, and `Error` / `ErrorCode`. Its
 whole surface is [`crates/persia/public-api.txt`](../../crates/persia/public-api.txt). The core's first release is
 `v0.1.0-alpha`; no binding is published. Live status is [`PROGRESS.md`](../../PROGRESS.md).

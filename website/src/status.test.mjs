@@ -59,7 +59,9 @@ test('the live tree names the embedded API, not the engine', () => {
 		/^The embedded API is persia::Db \(open, create_collection, collection, put_blob, get_blob, commit, backup, and close\) and persia::Collection \(put, put_json, put_struct, get, delete, search, and search_json\)\./,
 	);
 	assert.match(status.libraryNow, /The persia crate is the embedded API: persia::Db and persia::Collection\./);
-	assert.match(status.preAlpha, /Collection::search runs a ranked search/);
+	// The status label of a project whose only release is an alpha (ROADMAP 10.5.27).
+	assert.match(status.statusNow, /^Persia DB is an alpha\. /);
+	assert.match(status.statusNow, /Collection::search runs a ranked search/);
 	assert.match(status.writePathNow, /Opening a database reloads the committed manifest/);
 	assert.match(status.tokens['%%QUERY_CELL%%'], /return ranked hits through Collection::search/);
 	// The facade's deadline is SearchRequest::timeout (ROADMAP 10.1.44): a token offers deadlines through the facade
@@ -238,8 +240,8 @@ test('an unstarted query milestone says there is no query engine', () => {
 	const next = buildStatus(input);
 	assert.match(next.engineShort, /There is no query engine/);
 	assert.match(next.engineShort, /Nothing searches/);
-	assert.match(next.preAlpha, /Nothing runs a search/);
-	assert.equal(next.preAlpha.includes('BM25F scorer'), false);
+	assert.match(next.statusNow, /Nothing runs a search/);
+	assert.equal(next.statusNow.includes('BM25F scorer'), false);
 });
 
 test('public modules follow lib.rs order', () => {

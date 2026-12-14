@@ -1,6 +1,6 @@
 ---
 title: "Overview"
-description: "What Persia DB is: an embedded, single-file search database written in Rust, what already works in pre-alpha, and why it is built this way."
+description: "What Persia DB is: an embedded, single-file search database written in Rust, what already works in the alpha, and why it is built this way."
 head:
   - tag: title
     content: "Embedded single-file search database in Rust | PersiaDB"
@@ -14,7 +14,7 @@ head:
       content: "Embedded single-file search database in Rust | PersiaDB"
 ---
 
-> **Status: pre-alpha.** The embedded Rust API (`persia::Db`, `persia::Collection`) opens a local file, indexes, commits, and searches.
+> **Status: alpha.** The embedded Rust API (`persia::Db`, `persia::Collection`) opens a local file, indexes, commits, and searches.
 > The server, the cloud storage backends, and the SDKs are not built yet, and the on-disk format is unstable until v1.0.
 > There is no compatibility promise. Counts on the [milestones page](/guide/roadmap/) are read from
 > [PROGRESS.md](https://github.com/tomiok/persiaDB/blob/main/PROGRESS.md) when the site is built:

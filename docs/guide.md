@@ -1,6 +1,6 @@
 # Persia DB
 
-> **Status: pre-alpha.** The public `persia` API (M10) is in progress: `Db`, `OpenOptions` and `Collection` work. The
+> **Status: alpha.** The public `persia` API (M10) is in progress: `Db`, `OpenOptions` and `Collection` work. The
 > first release is `v0.1.0-alpha`, an alpha, and the on-disk format is unstable until v1.0. There is no
 > compatibility promise (SPEC §15). Counts in this guide are the 2026-12-12 snapshot in
 > [`PROGRESS.md`](../PROGRESS.md): **557 of 734 MVP leaves done (76%)**. That file is regenerated from
@@ -873,10 +873,10 @@ in every run on a Windows without the Visual C++ runtime) and has a dry run, sig
 (10.5.4: the tag's run published the twenty-two files of `v0.1.0-alpha`, checked from a download), the macOS
 install paths (10.5.17: the binaries carry no Developer ID signature; the documented paths ran on a Mac runner of
 each architecture against the published Release), and who may make a release (10.5.23: two tag rulesets and
-immutable releases, applied before the first tag). In progress: 10.1.70. Left for v1.0: the rest of release engineering
+immutable releases, applied before the first tag), and the status label "Alpha" (10.5.27). In progress: 10.1.70. Left for v1.0: the rest of release engineering
 (10.5: the install paths for the prebuilt binaries, static musl archives, `cargo-semver-checks`, the move of the
-analyzers to Unicode 18.0.0, asking the API for drafts before `publish` creates one (10.5.26), the status label after
-an alpha (10.5.27), and whether a tag before 1.0 freezes a format version (10.5.28)).
+analyzers to Unicode 18.0.0, asking the API for drafts before `publish` creates one (10.5.26), and whether a tag before
+1.0 freezes a format version (10.5.28)).
 See [Embedded API](#embedded-api).
 
 ### M11 — Server

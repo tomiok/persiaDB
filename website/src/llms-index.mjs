@@ -18,9 +18,9 @@ const docsDir = path.join(here, 'content/docs');
 export const origin = 'https://tomiok.github.io';
 export const base = '/persiaDB';
 
-/** Blockquote in llms.txt. Short, and explicit that the project is pre-alpha. */
+/** Blockquote in llms.txt. Short, and explicit that the project is an alpha. */
 export const summary =
-	'embedded single-file search database in Rust, SQLite for search, pre-alpha';
+	'embedded single-file search database in Rust, SQLite for search, alpha';
 
 export const llmsTxtUrl = `${origin}${base}/llms.txt`;
 const llmsFullUrl = `${origin}${base}/llms-full.txt`;
