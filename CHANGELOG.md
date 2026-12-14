@@ -48,6 +48,13 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   release may still stop reading an older file, and then refuses it. `cargo xtask fixtures` writes only the missing
   golden files of a released format version and rewrites none. Nothing in the format changed.
 
+### Fixed
+
+- Release: `scripts/dist.sh publish` no longer takes gh's `release not found` as "no Release and no draft of the
+  tag" (ROADMAP 10.5.26). gh says that also when its own question about drafts failed, so a draft left by a failed run
+  could get a second one. The job now also asks GitHub for the list of releases, drafts included, and stops when it
+  holds the tag or when the list cannot be had.
+
 ## [0.1.0-alpha] - 2026-12-14
 
 **An alpha, with an unstable on-disk format.** `v0.1.0-alpha` is the first release of Persia DB, and a pre-release.

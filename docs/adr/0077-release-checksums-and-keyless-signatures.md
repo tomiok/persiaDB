@@ -76,7 +76,9 @@ the first tag has run it.
    verification bypass, is fixed there).
 9. **On a tag: draft, check, publish** (`scripts/dist.sh publish`, the `release` job). It stops when
    `gh release view vX.Y.Z` finds a Release or a draft of the tag, or fails with anything but gh's
-   `release not found`. Then
+   `release not found`, and then when the list of releases (`gh api`, drafts included for the job's token) holds
+   the tag or cannot be had: gh's `release not found` also comes when its own question about drafts failed
+   (amended for ROADMAP 10.5.26). Then
    `gh release create vX.Y.Z --verify-tag --draft` with the twenty-two files and the release notes
    (`--prerelease` for a version with a `-`), then `gh release download` of the draft, a byte comparison of each
    file with what was uploaded, the checks of item 5 on the download, and only then `gh release edit --draft=false`.
@@ -175,8 +177,8 @@ Consequences:
   leaves the tag's name usable with immutable releases on; and that the setting is offered to a personal account
   on the free plan. `docs/releasing.md` lists them.
 - Found on the way, not changed here because a change of `scripts/dist.sh` is a signing run: gh answers "release
-  not found" also when its own question about drafts failed, which `publish` reads as "no draft" (ROADMAP
-  10.5.26).
+  not found" also when its own question about drafts failed, which `publish` read as "no draft" (ROADMAP
+  10.5.26; `publish` asks the list of releases too since then, item 9).
 
 Not chosen: one ruleset with the four rules and the admin role on its bypass list (the maintainer could then move
 or delete a release tag without switching anything off); a narrower pattern such as `v[0-9]*` (the decision is

@@ -75,11 +75,12 @@ No crates.io token lives in the repository or in CI: the maintainer publishes, i
    (`### Changed`, `### Fixed` and `### Format`) is in the changelog only. What a release must say first is at the top of its section: the
    notice of `v0.1.0-alpha` (the format is unstable, what the release is, the placeholder `persia-server`, the
    Unicode tables, and that the list is cut) comes before `### Added`, and names the format version itself.
-   The job stops when a Release or a draft of the tag exists, or when it cannot ask. If a run failed after it
-   made the draft, delete the draft (`gh release delete vX.Y.Z`, which leaves the tag; never with `--cleanup-tag`,
-   which deletes the tag too) before running the job again, and first list what is there:
-   `gh api repos/tomiok/persiaDB/releases --jq '.[] | {id, tag_name, draft}'` shows drafts to the maintainer, where
-   gh's own "release not found" can also mean that its question about drafts failed (ROADMAP 10.5.26). With
+   The job stops when a Release or a draft of the tag exists, or when it cannot ask: it asks
+   `gh release view vX.Y.Z` and then the list of releases, which holds the drafts for its token (gh's own "release
+   not found" also comes when gh's question about drafts failed, ROADMAP 10.5.26). If a run failed after it made the
+   draft, delete the draft (`gh release delete vX.Y.Z`, which leaves the tag; never with `--cleanup-tag`, which
+   deletes the tag too) before running the job again, and first list what is there:
+   `gh api repos/tomiok/persiaDB/releases --jq '.[] | {id, tag_name, draft}'` shows drafts to the maintainer. With
    immutable releases on, whether a deleted draft leaves the tag's name usable is not documented
    ([Who may make a release](#who-may-make-a-release)). Do not start the workflow by hand on a tag: it refuses,
    since that run would sign other archives as the release. Then check a download yourself
