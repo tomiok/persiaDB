@@ -240,13 +240,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
-          OS: ${{ runner.os }}
         run: |
           # The newest Release (the same question the script asks when no version is given), asked here with the
           # job's token: the API's limit without one is per address, and runners share theirs. The script's own
           # reading of the answer is tested on a copy of a real one (xtask/src/repo_checks/install.rs).
           tag="$(gh api "repos/$REPOSITORY/releases?per_page=1" --jq '.[0].tag_name')"
-          case "$OS" in
+          # RUNNER_OS, not an `OS` variable of the step: Windows sets OS=Windows_NT, which install.ps1 reads.
+          case "$RUNNER_OS" in
             Linux)
               bash scripts/dist.sh cosign-install "$RUNNER_TEMP/cosign"
               PATH="$RUNNER_TEMP/cosign:$PATH" sh scripts/install.sh --version "$tag" --to "$RUNNER_TEMP/bin"
@@ -283,7 +283,7 @@ jobs:
               parsed="$(PERSIA_RELEASES="$RUNNER_TEMP\releases.json" powershell.exe -NoProfile -Command '$list = $env:PERSIA_RELEASES; $releases = @(Get-Content -Raw -LiteralPath $list | ConvertFrom-Json | ForEach-Object { $_ }); [string] $releases[0].tag_name')"
               test "${parsed%$'\r'}" = "$tag"
               ;;
-            *) echo "no install script for $OS" >&2; exit 1 ;;
+            *) echo "no install script for $RUNNER_OS" >&2; exit 1 ;;
           esac
 
   binstall:

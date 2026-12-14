@@ -152,6 +152,11 @@ fn ci_s_install_job_runs_the_script_on_windows_and_the_pages_name_it() {
             "ci.yml: the install job lacks `{needle}`"
         );
     }
+    // Windows sets `OS=Windows_NT`, which the script reads: a step's `OS` variable would hide it (it did, once).
+    assert!(
+        !text.contains("OS: ${{ runner.os }}"),
+        "ci.yml: the install job sets `OS`, which hides Windows' own from {SCRIPT}"
+    );
     for page in [
         "README.md",
         "website/src/content/docs/guide/getting-started.md",
