@@ -48,7 +48,7 @@ allowed libraries.
 
 ## What works today
 
-The workspace exists and CI runs (ROADMAP M0, the project bootstrap, still has a few open leaves), and
+The workspace exists and CI runs (ROADMAP M0, the project bootstrap, done), and
 `persia-format` implements the byte-level primitives that later layers build on (ROADMAP M1, done):
 
 - Bounds-checked little-endian readers and writers, canonical LEB128 varints, zigzag signed integers,
@@ -69,7 +69,7 @@ The workspace exists and CI runs (ROADMAP M0, the project bootstrap, still has a
 Those pieces are library code. %%LIBRARY_NOW%%
 See [Getting started](/guide/getting-started/) and [Milestones](/guide/roadmap/).
 
-The first release a caller can use, `v0.1`, is ROADMAP M10. The format freezes at `v1.0` (M15).
+The first release, `v0.1.0-alpha`, is ROADMAP M10. The format freezes at `v1.0` (M15).
 
 ## Why
 

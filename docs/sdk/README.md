@@ -4,8 +4,8 @@
 
 Persia DB is pre-alpha. The bindings are not started. The public Rust API they will wrap exists: the
 `persia` crate has `Db`, `OpenOptions`, `Collection`, `SearchRequest`, blobs, and `Error` / `ErrorCode`. Its
-whole surface is [`crates/persia/public-api.txt`](../../crates/persia/public-api.txt). Nothing is published
-(version `0.0.0`). Live status is [`PROGRESS.md`](../../PROGRESS.md).
+whole surface is [`crates/persia/public-api.txt`](../../crates/persia/public-api.txt). The core's first release is
+`v0.1.0-alpha`; no binding is published. Live status is [`PROGRESS.md`](../../PROGRESS.md).
 When this directory and [`SPEC.md`](../../SPEC.md) disagree, the SPEC wins.
 
 The decision this design follows is [ADR-0018](../adr/0018-embedded-sdk-bindings.md).
@@ -28,7 +28,7 @@ Two other audiences are explicitly secondary:
 
 | Piece | State | Where |
 |---|---|---|
-| Embedded facade `persia` | `Db` (open, close, collections, commit, refresh, backup, blobs), `OpenOptions`, `Collection` (put, `put_batch`, delete, get, search, JSON and `serde` forms), `SearchRequest`, `Error` / `ErrorCode`. With the cargo feature `async`: `AsyncDb`, `AsyncCollection` (ADR-0064). Not published. | [public-api.txt](../../crates/persia/public-api.txt), [src](../../crates/persia/src/) |
+| Embedded facade `persia` | `Db` (open, close, collections, commit, refresh, backup, blobs), `OpenOptions`, `Collection` (put, `put_batch`, delete, get, search, JSON and `serde` forms), `SearchRequest`, `Error` / `ErrorCode`. With the cargo feature `async`: `AsyncDb`, `AsyncCollection` (ADR-0064). Released as `0.1.0-alpha` on crates.io. | [public-api.txt](../../crates/persia/public-api.txt), [src](../../crates/persia/src/) |
 | Engine | Implemented in `persia-engine`: segments, WAL, commit and recovery, merges, query, scoring, relaxation. Synchronous; it reaches I/O only through `Storage`. | [persia-engine](../../crates/persia-engine/src/lib.rs) |
 | Analysis | Implemented in `persia-analysis`: tokenizers, normalizers, stemmers, analyzers (SPEC §6.3). | [persia-analysis](../../crates/persia-analysis/src/lib.rs) |
 | Blobs | Implemented in `persia-blob`: the content-addressed blob store, with upload staging (ADR-0034). The facade has `Db::put_blob`, `get_blob`, `get_blob_range` and `Collection::put_with_blob`. | [persia-blob](../../crates/persia-blob/src/lib.rs) |

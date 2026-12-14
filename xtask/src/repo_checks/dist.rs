@@ -2814,7 +2814,7 @@ esac
 "#;
 
 /// A tree of its own for a copy of the script: `scripts/dist.sh` and a `Cargo.toml` with `version` and, when one
-/// is given, `repository`. The script then works for that version, which the workspace's own is not.
+/// is given, `repository`. The script then works for that version, which need not be the workspace's own.
 #[cfg(unix)]
 fn script_tree(test: &str, version: &str, repository: Option<&str>) -> std::path::PathBuf {
     let tree = scratch(test);
@@ -2829,9 +2829,10 @@ fn script_tree(test: &str, version: &str, repository: Option<&str>) -> std::path
     tree
 }
 
-/// What the workspace's version (`0.0.0` until the first release) cannot show: a version with a `-` is published as
-/// a pre-release, from its own section of the changelog, under its own names and identity. Run on a copy of the
-/// script in a tree whose version is `0.1.0-alpha`, with the stand-ins for `cosign` and `gh`.
+/// What the workspace's version shows only while it has a `-` (it was `0.0.0` before the first release, and a later
+/// one may have none): a version with a `-` is published as a pre-release, from its own section of the changelog,
+/// under its own names and identity. Run on a copy of the script in a tree whose version is `0.1.0-alpha`, with the
+/// stand-ins for `cosign` and `gh`.
 #[cfg(unix)]
 #[test]
 #[allow(clippy::too_many_lines)] // one tree, taken from its archives to its published release

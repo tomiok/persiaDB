@@ -11,7 +11,7 @@ head:
 ---
 
 > **Status: pre-alpha.** %%PRE_ALPHA%%
-> The embedded API (`persia::Db::open`, `Collection::search`) runs as a Git dependency; the design contract is
+> The embedded API (`persia::Db::open`, `Collection::search`) is released as `0.1.0-alpha`, an alpha; the design contract is
 > [SPEC.md](https://github.com/tomiok/persiaDB/blob/main/SPEC.md).
 > Counts below are read from [PROGRESS.md](https://github.com/tomiok/persiaDB/blob/main/PROGRESS.md) when the site is built:
 > %%PROGRESS_SUMMARY%%. That file is the live counter.
@@ -40,7 +40,7 @@ A search server fits when many applications share one index, when callers should
 
 The Persia DB design is the library, with a server only as a later option. The planned gRPC and HTTP server embeds the same engine as the library ([SPEC §3](https://github.com/tomiok/persiaDB/blob/main/SPEC.md#3-architecture-overview), [§12](https://github.com/tomiok/persiaDB/blob/main/SPEC.md#12-server-and-api)). That server is milestone M11. `persia-server` is a placeholder binary that exits with "not implemented (M11)" (it answers only `--version`). See [Server, cloud, and Kubernetes](/guide/server/).
 
-For a search feature in production today, use a released engine. The [comparison](/guide/comparison/) says which established tool fits which job. Persia DB's embedded API works, but it is pre-alpha: unpublished, with an unstable format and no compatibility promise.
+For a search feature in production today, use a released engine. The [comparison](/guide/comparison/) says which established tool fits which job. Persia DB's embedded API works, but it is an alpha: a first pre-release, with an unstable format and no compatibility promise.
 
 ## How the Persia DB design approaches it
 
@@ -57,7 +57,7 @@ The design contract is [SPEC.md](https://github.com/tomiok/persiaDB/blob/main/SP
 | Optional gRPC and HTTP server. Embedded mode has no authentication. | SPEC §12, §14 | Planned (M11). |
 | Embedded Go, TypeScript, and Python bindings open the same file in-process. Rust, Go, and TypeScript network clients talk to the server. | SPEC §13 (Go, TypeScript, network clients), [ADR-0018](https://github.com/tomiok/persiaDB/blob/main/docs/adr/0018-embedded-sdk-bindings.md) (decision 11 adds Python) | Design only, scheduled for v1.0 (ROADMAP 14.6), over the `persia` facade. No Go module, no npm package, and no Python package. SPEC §13 does not name the Python package yet; adding it is ROADMAP 14.6.11. Rust and Go network clients are 14.2 and 14.3, compatibility is 14.4, and the TypeScript network client is 14.5, after M11 and M13. |
 
-%%M10_BLOCKED%% The on-disk format stays unstable until `v1.0` (M15, [SPEC §15](https://github.com/tomiok/persiaDB/blob/main/SPEC.md#15-versioning-and-compatibility)). The crates are unpublished (version 0.0.0). There is no crates.io release.
+%%M10_BLOCKED%% The on-disk format stays unstable until `v1.0` (M15, [SPEC §15](https://github.com/tomiok/persiaDB/blob/main/SPEC.md#15-versioning-and-compatibility)). The first release is 0.1.0-alpha on crates.io, a pre-release.
 
 [SPEC §16.2](https://github.com/tomiok/persiaDB/blob/main/SPEC.md#162-performance-targets-to-be-validated-by-benchmarks--not-promises) lists latency and throughput figures and labels them as targets, not promises. This project does not publish search benchmarks. %%MATCHING_CELL%% How a hit is scored is [BM25F ranking](/guide/ranking/). Facets, sort, cursors, deadlines, and explain are [Faceted search](/guide/faceted-search/).
 
@@ -67,7 +67,7 @@ Out of scope for v1 ([SPEC §1.2](https://github.com/tomiok/persiaDB/blob/main/S
 
 [PROGRESS.md](https://github.com/tomiok/persiaDB/blob/main/PROGRESS.md) is the live counter: %%PROGRESS_SUMMARY%%. Milestone states are on the [roadmap](/roadmap/) page, generated from that file. %%LIBRARY_NOW%%
 
-A Git dependency on the `persia` crate opens a file with `Db::open`, creates collections, puts documents (`Collection::put_json`, `put`, `put_struct`), searches them (`Collection::search`, `search_json`), and stores files with them (`Collection::put_with_blob`). [Getting started](/guide/getting-started/) is that walkthrough, and the [embedded API](/guide/embedded-api/) page is the surface. The engine crates under it are library code and not stable APIs.
+The `persia` crate opens a file with `Db::open`, creates collections, puts documents (`Collection::put_json`, `put`, `put_struct`), searches them (`Collection::search`, `search_json`), and stores files with them (`Collection::put_with_blob`). [Getting started](/guide/getting-started/) is that walkthrough, and the [embedded API](/guide/embedded-api/) page is the surface. The engine crates under it are library code and not stable APIs.
 
 The `persia` command works on the same files: `persia import` loads JSON Lines into a collection, `persia search` runs a request, `persia verify` checks a database read-only, `persia gc` collects unreferenced blobs, and `persia compact`, `persia stats`, `persia inspect`, `persia dump`, and `persia container files` and `sweep` maintain and print them. The file layout is [File format and storage](/guide/file-format/).
 

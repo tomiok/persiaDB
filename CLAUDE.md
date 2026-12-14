@@ -67,6 +67,7 @@ cargo test --workspace                       # unit + property tests (must be fa
 cargo test --workspace --features slow       # extended property tests (each crate has `slow = []`; gate with #[cfg(feature = "slow")])
 cargo nextest run --workspace                # preferred runner if installed
 cargo deny check                             # licenses + advisories
+bash scripts/lint.sh                         # shellcheck on scripts/*.sh, actionlint on the workflows (pinned downloads; first in `just lint`)
 just fuzz <target> [seconds]                 # dated nightly from .github/nightly-toolchain
 cargo bench -p persia-engine
 just miri                                    # Miri on persia-format and the engine's pure parsers (dated nightly)
@@ -76,6 +77,7 @@ cargo xtask progress --check                 # CI: fail if PROGRESS.md is stale
 cargo xtask check-deps                       # crate dependency rules (direction, allowed list, no build.rs)
 cargo xtask unicode-tables                   # persia-analysis refuses a build on other Unicode tables (probe builds)
 cargo xtask fixtures [--check]               # regenerate golden fixtures / CI: fail if they are stale
+just release-settings [--check]              # tag rulesets + immutable releases as GitHub's API answers (read-only); --check before a tag
 ```
 
 Always run fmt, clippy and tests before declaring a task done.

@@ -14,7 +14,7 @@ head:
       content: "Embedded Rust API: Db::open, collections, and search | PersiaDB"
 ---
 
-The `persia` crate is the embedded API: open a file with `Db::open`, and it works, with no daemon and no configuration file (SPEC §8, §9.6, §14). The usage walkthrough, including the quickstart, is [Getting started](/guide/getting-started/); the short answers are the [FAQ](/guide/faq/). %%M10_BLOCKED%% The crates are unpublished (version `0.0.0`): depend on the Git repository. The API reference is `cargo doc -p persia --open` in a clone.
+The `persia` crate is the embedded API: open a file with `Db::open`, and it works, with no daemon and no configuration file (SPEC §8, §9.6, §14). The usage walkthrough, including the quickstart, is [Getting started](/guide/getting-started/); the short answers are the [FAQ](/guide/faq/). %%M10_BLOCKED%% The first release is `0.1.0-alpha` on crates.io, a pre-release, which the requirement names: `persia = "=0.1.0-alpha"`. The API reference is `cargo doc -p persia --open`, in a project that depends on `persia` or in a clone.
 
 ## A whole program
 
@@ -140,4 +140,4 @@ Embedded mode has no authentication and no config file. Knobs are `OpenOptions` 
 
 ## Command line
 
-The `persia` binary (`persia-cli`) works on the same files: `stats`, `verify`, `compact`, `gc`, `import`, `search`, `dump documents`, `bench`, and the `inspect` and file-sweep commands. [Getting started](/guide/getting-started/#command-line) lists them. The `v0.1.0-alpha` tag is specified to say, in the release itself, that the format is still unstable (ROADMAP 10.5.2).
+The `persia` binary (`persia-cli`) works on the same files: `stats`, `verify`, `compact`, `gc`, `import`, `search`, `dump documents`, `bench`, and the `inspect` and file-sweep commands. [Getting started](/guide/getting-started/#command-line) lists them. The `v0.1.0-alpha` release says, at the top of its notes, that the format is still unstable (ROADMAP 10.5.2).

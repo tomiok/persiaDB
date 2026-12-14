@@ -594,7 +594,7 @@ dependencies = [
 
 [[package]]
 name = "persia"
-version = "0.0.0"
+version = "0.1.0-alpha"
 dependencies = [
  "anyhow",
  "criterion",
@@ -612,7 +612,7 @@ dependencies = [
 
 [[package]]
 name = "persia-analysis"
-version = "0.0.0"
+version = "0.1.0-alpha"
 dependencies = [
  "criterion",
  "proptest",
@@ -623,7 +623,7 @@ dependencies = [
 
 [[package]]
 name = "persia-blob"
-version = "0.0.0"
+version = "0.1.0-alpha"
 dependencies = [
  "bytes",
  "criterion",
@@ -638,7 +638,7 @@ dependencies = [
 
 [[package]]
 name = "persia-cli"
-version = "0.0.0"
+version = "0.1.0-alpha"
 dependencies = [
  "anyhow",
  "clap",
@@ -653,7 +653,7 @@ dependencies = [
 
 [[package]]
 name = "persia-docs"
-version = "0.0.0"
+version = "0.1.0-alpha"
 dependencies = [
  "persia",
  "tempfile",
@@ -661,7 +661,7 @@ dependencies = [
 
 [[package]]
 name = "persia-engine"
-version = "0.0.0"
+version = "0.1.0-alpha"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -682,7 +682,7 @@ dependencies = [
 
 [[package]]
 name = "persia-engine-tests"
-version = "0.0.0"
+version = "0.1.0-alpha"
 dependencies = [
  "persia-analysis",
  "persia-engine",
@@ -692,7 +692,7 @@ dependencies = [
 
 [[package]]
 name = "persia-format"
-version = "0.0.0"
+version = "0.1.0-alpha"
 dependencies = [
  "bytes",
  "crc32c",
@@ -707,11 +707,11 @@ dependencies = [
 
 [[package]]
 name = "persia-proto"
-version = "0.0.0"
+version = "0.1.0-alpha"
 
 [[package]]
 name = "persia-server"
-version = "0.0.0"
+version = "0.1.0-alpha"
 dependencies = [
  "persia",
  "persia-proto",
@@ -719,7 +719,7 @@ dependencies = [
 
 [[package]]
 name = "persia-storage"
-version = "0.0.0"
+version = "0.1.0-alpha"
 dependencies = [
  "bytes",
  "criterion",
@@ -734,7 +734,7 @@ dependencies = [
 
 [[package]]
 name = "persia-testutil"
-version = "0.0.0"
+version = "0.1.0-alpha"
 dependencies = [
  "proptest",
 ]
@@ -1399,7 +1399,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "xtask"
-version = "0.0.0"
+version = "0.1.0-alpha"
 dependencies = [
  "anyhow",
  "persia-format",

@@ -1,0 +1,51 @@
+# The macOS install paths of docs/releasing.md, run against a published Release (ROADMAP 10.5.17, ADR-0076).
+#
+# The release workflow runs the same paths on the archives a run built, before anything is published, so no run of
+# it downloads from a Release. This workflow does, on a Mac of each architecture: started by hand with the tag of a
+# published Release, it checks out that tag and runs `scripts/dist.sh macos-install` with the Release's download
+# address, which fetches each archive as a user's `curl` does.
+#
+# It publishes and signs nothing: its token only reads, no job has an identity token, and it is not the release
+# workflow, so nothing it does can be taken for a release. GitHub starts a manual workflow only from a file that is
+# on the default branch. A hosted runner starts a binary that carries the quarantine mark, so no run here shows
+# Gatekeeper's refusal: the mark is what is checked (docs/releasing.md, "macOS: Gatekeeper and the quarantine mark").
+#
+# Actions are pinned to commit SHAs (SPEC §17).
+name: macos-install
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The tag of a published Release (vX.Y.Z or vX.Y.Z-<pre>)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  macos-install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - name: The documented install paths, from the Release's download address to `--version`
+        env:
+          TAG: ${{ inputs.tag }}
+        # The script names the archives after the version of the checkout's Cargo.toml and fetches them from the
+        # address it is given: the two must be one release.
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)"
+          if [ "v$version" != "$TAG" ]; then
+            echo "the tag $TAG is not v$version, the version of the Cargo.toml it holds" >&2
+            exit 1
+          fi
+          bash scripts/dist.sh macos-install "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"

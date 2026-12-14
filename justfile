@@ -156,6 +156,12 @@ package-tests *package_args:
 dist:
     bash scripts/dist.sh package
 
+# The two repository settings that decide who may make a release (ROADMAP 10.5.23; docs/releasing.md, "Who may make a
+# release"): the tag rulesets and immutable releases, as GitHub's API answers the maintainer's `gh`. It only reads.
+# `just release-settings --check` fails unless they are the ones decided there: the checklist runs it before a tag.
+release-settings *args:
+    cargo xtask release-settings {{ args }}
+
 # Check every target of the workspace with the MSRV toolchain (`rust-version` in Cargo.toml), and run the tests with it
 # when it is not the pinned toolchain (ROADMAP 10.5.10, ADR-0075: while they are equal, `test` already runs them on it).
 # CI's `msrv` job runs this recipe.

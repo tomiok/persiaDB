@@ -30,10 +30,10 @@
 </p>
 
 <!-- BEGIN GENERATED progress:summary by `cargo xtask progress`. Do not edit by hand. -->
-**Pre-alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **560 of 737** MVP leaves done (76%), 3 in progress (last snapshot 2026-12-13). Post-MVP work is 1 of 298 and sits outside that percentage.
+**Pre-alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **560 of 740** MVP leaves done (76%), 5 in progress (last snapshot 2026-12-14). Post-MVP work is 1 of 298 and sits outside that percentage.
 <!-- END GENERATED progress:summary -->
 
-On `main` today, the [`persia`](./crates/persia/src/lib.rs) crate opens a single-file database, stores documents and blobs, and runs a ranked search (BM25F, filters, sorts, facets, cursors) that relaxes by default when a query finds too few hits. Writes go through a checksummed WAL with crash recovery, and commits, merges, and compaction run on the database's own thread. Nothing is published yet, and format 1.0 is unstable until the v1.0 release ([SPEC §15](./SPEC.md#15-versioning-and-compatibility)); the internals are in [`SPEC.md`](./SPEC.md).
+On `main` today, the [`persia`](./crates/persia/src/lib.rs) crate opens a single-file database, stores documents and blobs, and runs a ranked search (BM25F, filters, sorts, facets, cursors) that relaxes by default when a query finds too few hits. Writes go through a checksummed WAL with crash recovery, and commits, merges, and compaction run on the database's own thread. The first release, `v0.1.0-alpha`, is an alpha. Format 1.0 is unstable until the v1.0 release ([SPEC §15](./SPEC.md#15-versioning-and-compatibility)): a later `0.x` release may refuse a file this one wrote, so a database may have to be built again from the data it was indexed from ([`docs/stability.md`](./docs/stability.md#the-on-disk-format)). The internals are in [`SPEC.md`](./SPEC.md).
 
 ## Why Persia DB
 
@@ -50,11 +50,11 @@ Out of scope for v1, in the SPEC: SQL, joins, vector search, more than one write
 
 ## Quickstart
 
-The crates are unpublished (version `0.0.0`). There is no crates.io release and no `cargo add persia`; depend on the Git repository.
+The first release is `0.1.0-alpha` on crates.io, a pre-release. Cargo selects a pre-release only when the requirement names it, so write the version out.
 
 ```toml
 [dependencies]
-persia = { git = "https://github.com/tomiok/persiaDB" }
+persia = "=0.1.0-alpha"
 ```
 
 ```rust
@@ -119,13 +119,13 @@ Product shape, from [SPEC §1](./SPEC.md#1-goals-and-non-goals), the [comparison
 | How you run it | In-process: `Db::open` on a file. | A cluster. Clients use HTTP. | A separate process. Clients use HTTP. | In-process. You own the index directory and the serving code. | In-process. SQL `MATCH` on the SQLite file. |
 | What you store | One `<name>.persia` file and an optional blob pack. Object storage is planned, with the same segment bytes. | The cluster's data path. | The server's data directory. | A directory of segment files. | The FTS5 index lives in the SQLite database file. |
 | A mistyped query | Relaxed by default: a named cascade with "did you mean" corrections ([SPEC §7.6](./SPEC.md#76-zero-results-avoidance-default-on)). | Analyzers, fuzziness, and suggesters, configured on the query. | Typo tolerance is part of both products. | You compose the query. | `MATCH` returns the rows that match. `bm25()` ranks them. |
-| Today | Pre-alpha, unreleased. The embedded API, engine, relaxation, blob store, and CLI work on `main`. Server, cloud storage, distribution, and SDKs are planned. | A released server. | Released servers. | A released library. | Part of SQLite. |
+| Today | An alpha (`v0.1.0-alpha`), with an unstable on-disk format. The embedded API, engine, relaxation, blob store, and CLI work. Server, cloud storage, distribution, and SDKs are planned. | A released server. | Released servers. | A released library. | Part of SQLite. |
 
-For a search feature in production today, use one of the released tools. Persia DB has no release yet, and its on-disk format can still change before v1.0.
+For a search feature in production today, use one of the released tools. Persia DB's first release is an alpha, and its on-disk format can still change before v1.0.
 
 ## CLI
 
-The binary is `persia`, in [`persia-cli`](./crates/persia-cli/src/main.rs).
+The binary is `persia`, in [`persia-cli`](./crates/persia-cli/src/main.rs). `cargo install persia-cli --version 0.1.0-alpha` builds it from crates.io (Cargo installs a pre-release only when the version names it), and the [`v0.1.0-alpha` release](https://github.com/tomiok/persiaDB/releases/tag/v0.1.0-alpha) has prebuilt archives ([verifying a download](./docs/releasing.md#verifying-a-download)). From a clone:
 
 ```bash
 git clone https://github.com/tomiok/persiaDB.git
@@ -313,7 +313,7 @@ MVP (M0–M15) is the v1.0 release. The live graph, the burn-up, and the ready-n
 | **M7** Query engine & ranking | ✅ done | 51/51 |
 | **M8** Zero-results avoidance | 🔨 in progress | 56/60 |
 | **M9** Blob store | ✅ done | 44/44 |
-| **M10** Embedded API | 🔨 in progress | 84/95 |
+| **M10** Embedded API | 🔨 in progress | 84/98 |
 | **M11** Server | ⏳ blocked | 0/25 |
 | **M12** Cloud storage backends | ⏳ blocked | 0/29 |
 | **M13** Distribution & Kubernetes | ⏳ blocked | 0/34 |
@@ -367,7 +367,7 @@ cargo test --workspace
 
 rustup installs the pinned toolchain from [`rust-toolchain.toml`](./rust-toolchain.toml) (Rust 1.99.0). The MSRV, which may be older, and the Rust versions a release supports are in [`docs/stability.md`](./docs/stability.md#supported-rust-versions). Before a pull request: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace`, `cargo xtask check-deps`, and `cargo xtask progress --check`. The long form is [`CONTRIBUTING.md`](./CONTRIBUTING.md).
 
-By participating you agree to the [Code of Conduct](./CODE_OF_CONDUCT.md). Report security issues in private, as [`SECURITY.md`](./SECURITY.md) describes. Only the latest commit on `main` receives fixes. Treat a panic or unbounded memory use on a crafted database file as a security issue (SPEC §17).
+By participating you agree to the [Code of Conduct](./CODE_OF_CONDUCT.md). Report security issues in private, as [`SECURITY.md`](./SECURITY.md) describes. Fixes land on `main` and are released on the newest `0.x` line, `0.1.x` today. Treat a panic or unbounded memory use on a crafted database file as a security issue (SPEC §17).
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/): `feat(engine): ...`, `fix(format): ...`, `docs: ...`.
 

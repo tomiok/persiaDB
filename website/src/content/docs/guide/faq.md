@@ -23,7 +23,7 @@ head:
             "name": "What is Persia DB?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Persia DB is an embedded, single-file, cloud-native search database written in Rust. The design is “SQLite for search”: open a file, index documents, and get ranked results that, by default, never come back empty. The same segment bytes are specified to live in a local file or in object storage (S3, GCS, or Azure Blob), and to be served by stateless query nodes. It is pre-alpha. The design contract is SPEC.md. When this site and the SPEC disagree, the SPEC wins.\n\nThe public API is the persia crate: Db::open opens a file, a Collection takes documents, and Collection::search returns ranked hits. It is a Git dependency, not a crates.io release. %%LIBRARY_NOW%% Live status is PROGRESS.md.\n\nWhat an embedded search database is, and how embedded full-text search in Rust fits this design, is explained at https://tomiok.github.io/persiaDB/guide/embedded-search/."
+              "text": "Persia DB is an embedded, single-file, cloud-native search database written in Rust. The design is “SQLite for search”: open a file, index documents, and get ranked results that, by default, never come back empty. The same segment bytes are specified to live in a local file or in object storage (S3, GCS, or Azure Blob), and to be served by stateless query nodes. It is pre-alpha. The design contract is SPEC.md. When this site and the SPEC disagree, the SPEC wins.\n\nThe public API is the persia crate: Db::open opens a file, a Collection takes documents, and Collection::search returns ranked hits. Its first release is 0.1.0-alpha on crates.io, a pre-release. %%LIBRARY_NOW%% Live status is PROGRESS.md.\n\nWhat an embedded search database is, and how embedded full-text search in Rust fits this design, is explained at https://tomiok.github.io/persiaDB/guide/embedded-search/."
             }
           },
           {
@@ -31,7 +31,7 @@ head:
             "name": "Is Persia DB production ready?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "No. Persia DB is pre-alpha. Its public API (Db, Collection, search) is in the persia crate, with no stability promise yet. The crates are unpublished (version 0.0.0). There is no crates.io release and no compatibility promise. The on-disk format stays unstable until v1.0 (roadmap M15, SPEC §15). %%M10_BLOCKED%%\n\nPROGRESS.md is the live counter: %%PROGRESS_SUMMARY%%. A number on this page is that snapshot. For a search feature in production today, use an existing engine. The comparison page says which one fits which job, and it is not a benchmark."
+              "text": "No. Persia DB is an alpha. Its public API (Db, Collection, search) is in the persia crate, with no stability promise yet. The first release is 0.1.0-alpha on crates.io, a pre-release, and there is no compatibility promise. The on-disk format stays unstable until v1.0 (roadmap M15, SPEC §15). %%M10_BLOCKED%%\n\nPROGRESS.md is the live counter: %%PROGRESS_SUMMARY%%. A number on this page is that snapshot. For a search feature in production today, use an existing engine. The comparison page says which one fits which job, and it is not a benchmark."
             }
           },
           {
@@ -47,7 +47,7 @@ head:
             "name": "Is Persia DB embedded or a server?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "The design is an embedded library: in your process, open a file, with no daemon and no config file for the library (SPEC §14). An optional gRPC and HTTP server is planned (milestone M11) and is not implemented. See Server, cloud, and Kubernetes. The longer explanation of that shape is https://tomiok.github.io/persiaDB/guide/embedded-search/.\n\nWhat you can build against today is that library: the persia crate (Db::open, Collection::search), as a Git dependency. The persia command works on the same files: persia import loads JSON Lines into a collection, persia search runs a request, persia verify checks a database read-only, persia gc collects unreferenced blobs, and persia compact, persia stats, persia inspect, persia dump, and persia container files and sweep maintain and print them."
+              "text": "The design is an embedded library: in your process, open a file, with no daemon and no config file for the library (SPEC §14). An optional gRPC and HTTP server is planned (milestone M11) and is not implemented. See Server, cloud, and Kubernetes. The longer explanation of that shape is https://tomiok.github.io/persiaDB/guide/embedded-search/.\n\nWhat you can build against today is that library: the persia crate (Db::open, Collection::search), at 0.1.0-alpha on crates.io. The persia command works on the same files: persia import loads JSON Lines into a collection, persia search runs a request, persia verify checks a database read-only, persia gc collects unreferenced blobs, and persia compact, persia stats, persia inspect, persia dump, and persia container files and sweep maintain and print them."
             }
           },
           {
@@ -71,7 +71,7 @@ head:
             "name": "What languages and SDKs does Persia DB support?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "The implementation language is Rust. The Rust API is the persia crate (a Git dependency), and nothing is published for other languages.\n\nEmbedded bindings are a design only (ADR-0018, Embedded SDKs), scheduled for v1.0 as ROADMAP 14.6, over the persia facade. They share one C ABI, persia-ffi and persia.h. Go uses cgo (and an optional persia_purego tag), TypeScript uses N-API (@persiadb/node), and Python uses cffi or ctypes. There is no Go module, no npm package, and no Python package yet. The directories sdk/persia and sdk/node do not exist. Rust and Go network clients (persia-client, persia-go) are 14.2 and 14.3, compatibility is 14.4, and the TypeScript network client is 14.5, after the server (M11) and sharding (M13). Those directories do not exist either."
+              "text": "The implementation language is Rust. The Rust API is the persia crate (0.1.0-alpha on crates.io), and nothing is published for other languages.\n\nEmbedded bindings are a design only (ADR-0018, Embedded SDKs), scheduled for v1.0 as ROADMAP 14.6, over the persia facade. They share one C ABI, persia-ffi and persia.h. Go uses cgo (and an optional persia_purego tag), TypeScript uses N-API (@persiadb/node), and Python uses cffi or ctypes. There is no Go module, no npm package, and no Python package yet. The directories sdk/persia and sdk/node do not exist. Rust and Go network clients (persia-client, persia-go) are 14.2 and 14.3, compatibility is 14.4, and the TypeScript network client is 14.5, after the server (M11) and sharding (M13). Those directories do not exist either."
             }
           },
           {
@@ -103,7 +103,7 @@ head:
             "name": "How do I get started with Persia DB?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Add the persia crate as a Git dependency (there is no crates.io release and no cargo add persia), then open a file with Db::open, create a collection, put documents, and call Collection::search. Getting started is that walkthrough, at https://tomiok.github.io/persiaDB/guide/getting-started/.\n\n%%ENGINE_CALLS%% %%M10_BLOCKED%%"
+              "text": "Add the persia crate from crates.io, naming its pre-release version (=0.1.0-alpha), then open a file with Db::open, create a collection, put documents, and call Collection::search. Getting started is that walkthrough, at https://tomiok.github.io/persiaDB/guide/getting-started/.\n\n%%ENGINE_CALLS%% %%M10_BLOCKED%%"
             }
           },
           {
@@ -128,13 +128,13 @@ Planned work is marked as planned. Nothing here is a benchmark.
 
 Persia DB is an embedded, single-file, cloud-native search database written in Rust. The design is "SQLite for search": open a file, index documents, and get ranked results that, by default, never come back empty. The same segment bytes are specified to live in a local file or in object storage (S3, GCS, or Azure Blob), and to be served by stateless query nodes. It is pre-alpha. The design contract is [SPEC.md](https://github.com/tomiok/persiaDB/blob/main/SPEC.md). When this site and the SPEC disagree, the SPEC wins.
 
-The public API is the persia crate: Db::open opens a file, a Collection takes documents, and Collection::search returns ranked hits. It is a Git dependency, not a crates.io release. %%LIBRARY_NOW%% Live status is [PROGRESS.md](https://github.com/tomiok/persiaDB/blob/main/PROGRESS.md).
+The public API is the persia crate: Db::open opens a file, a Collection takes documents, and Collection::search returns ranked hits. Its first release is 0.1.0-alpha on crates.io, a pre-release. %%LIBRARY_NOW%% Live status is [PROGRESS.md](https://github.com/tomiok/persiaDB/blob/main/PROGRESS.md).
 
 What an embedded search database is, and how embedded full-text search in Rust fits this design, is [What is an embedded search database?](/guide/embedded-search/).
 
 ## Is Persia DB production ready?
 
-No. Persia DB is pre-alpha. Its public API (`Db`, `Collection`, `Collection::search`) is in the `persia` crate, with no stability promise yet. The crates are unpublished (version 0.0.0). There is no crates.io release and no compatibility promise. The on-disk format stays unstable until v1.0 (roadmap M15, SPEC §15). %%M10_BLOCKED%%
+No. Persia DB is an alpha. Its public API (`Db`, `Collection`, `Collection::search`) is in the `persia` crate, with no stability promise yet. The first release is 0.1.0-alpha on crates.io, a pre-release, and there is no compatibility promise. The on-disk format stays unstable until v1.0 (roadmap M15, SPEC §15). %%M10_BLOCKED%%
 
 [PROGRESS.md](https://github.com/tomiok/persiaDB/blob/main/PROGRESS.md) is the live counter: %%PROGRESS_SUMMARY%%. A number on this page is that snapshot. For a search feature in production today, use an existing engine. The [comparison page](/guide/comparison/) says which one fits which job, and it is not a benchmark.
 
@@ -162,11 +162,11 @@ With BM25F (SPEC §7.2). Each `text` field has a weight, `k1`, and `b`. The term
 
 The design is an embedded library: in your process, open a file, with no daemon and no config file for the library (SPEC §14). An optional gRPC and HTTP server is planned (milestone M11) and is not implemented. See [Server, cloud, and Kubernetes](/guide/server/). [What is an embedded search database?](/guide/embedded-search/) is the longer explanation of that shape.
 
-What you can build against today is that library: the `persia` crate (`Db::open`, `Collection::search`), as a Git dependency. The `persia` command works on the same files: `persia import` loads JSON Lines into a collection, `persia search` runs a request, `persia verify` checks a database read-only, `persia gc` collects unreferenced blobs, and `persia compact`, `persia stats`, `persia inspect`, `persia dump`, and `persia container files` and `sweep` maintain and print them.
+What you can build against today is that library: the `persia` crate (`Db::open`, `Collection::search`), at 0.1.0-alpha on crates.io. The `persia` command works on the same files: `persia import` loads JSON Lines into a collection, `persia search` runs a request, `persia verify` checks a database read-only, `persia gc` collects unreferenced blobs, and `persia compact`, `persia stats`, `persia inspect`, `persia dump`, and `persia container files` and `sweep` maintain and print them.
 
 ## What languages and SDKs does Persia DB support?
 
-The implementation language is Rust. The Rust API is the `persia` crate (a Git dependency), and nothing is published for other languages.
+The implementation language is Rust. The Rust API is the `persia` crate (0.1.0-alpha on crates.io), and nothing is published for other languages.
 
 Embedded bindings are a design only ([ADR-0018](https://github.com/tomiok/persiaDB/blob/main/docs/adr/0018-embedded-sdk-bindings.md), [Embedded SDKs](/guide/sdks/)), scheduled for v1.0 as ROADMAP 14.6, over the `persia` facade. They share one C ABI, `persia-ffi` and `persia.h`. Go uses cgo (and an optional `persia_purego` tag), TypeScript uses N-API (`@persiadb/node`), and Python uses cffi or ctypes. There is no Go module, no npm package, and no Python package yet. The directories `sdk/persia` and `sdk/node` do not exist. Rust and Go network clients (`persia-client`, `persia-go`) are 14.2 and 14.3, compatibility is 14.4, and the TypeScript network client is 14.5, after the server (M11) and sharding (M13). Those directories do not exist either.
 
@@ -188,7 +188,7 @@ Apache License, Version 2.0. The text is the [LICENSE](https://github.com/tomiok
 
 ## How do I get started with Persia DB?
 
-Add the `persia` crate as a Git dependency (there is no crates.io release and no `cargo add persia`), then open a file with `Db::open`, create a collection, put documents, and call `Collection::search`. [Getting started](/guide/getting-started/) is that walkthrough.
+Add the `persia` crate from crates.io, naming its pre-release version (`=0.1.0-alpha`), then open a file with `Db::open`, create a collection, put documents, and call `Collection::search`. [Getting started](/guide/getting-started/) is that walkthrough.
 
 %%ENGINE_CALLS%% %%M10_BLOCKED%%
 

@@ -1,4 +1,4 @@
-//! Storage trait and backends (memory, local file, object stores) for Persia DB (SPEC §10).
+//! Storage trait and backends (memory, local file) for Persia DB (SPEC §10). Object-store backends are ROADMAP M12.
 //!
 //! Objects are named by validated [`Key`]s; every failure is an [`Error`] with one [`ErrorKind`].
 // `deny`, not `forbid`: the container's mapped-read module must be able to `allow` it (ADR-0010, ADR-0017).

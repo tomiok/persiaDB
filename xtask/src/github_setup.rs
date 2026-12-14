@@ -11,7 +11,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::progress::parse_roadmap;
 
-const DEFAULT_REPO: &str = "tomiok/persiaDB";
+pub(crate) const DEFAULT_REPO: &str = "tomiok/persiaDB";
 const AREAS: [&str; 9] = [
     "format", "storage", "engine", "analysis", "blob", "server", "sdk", "ci", "docs",
 ];

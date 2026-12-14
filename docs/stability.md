@@ -9,10 +9,13 @@ A release version is `MAJOR.MINOR.PATCH`. Its **release line** is `MAJOR.MINOR`,
 example `0.1.x`, `1.2.x`). What each part may change is below, surface by surface. How a release is made is
 [`docs/releasing.md`](./releasing.md).
 
-**Before 1.0.** Nothing has been released yet, and no release before 1.0 promises compatibility the way 1.0 will.
+**Before 1.0.** The first release is `v0.1.0-alpha`, and no release before 1.0 promises compatibility the way 1.0 will.
 Cargo reads `0.MINOR.PATCH` with the minor in the place of the major: `0.3` to `0.4` may break anything, `0.3.1` to
 `0.3.2` may not break the Rust API. Persia keeps that rule for the Rust API and the HTTP API. The format makes no
 promise across releases until 1.0 (SPEC §15): a `0.x` release may refuse a file an earlier `0.x` release wrote.
+A version with a suffix, such as `0.1.0-alpha`, is a pre-release on its line (`0.1.x`). SemVer calls it unstable: it
+may not keep what its normal version (`0.1.0`) will promise, and Cargo selects it only when a requirement names it,
+as `persia = "=0.1.0-alpha"` does.
 
 ## The Rust API
 
@@ -26,8 +29,9 @@ relaxation types), which the file lists in full.
 - Items marked `#[doc(hidden)]`, the `internal` and `test-hooks` features, and the `persia::internal` module
   (ADR-0051, ADR-0063): they exist for `persia-cli`, the fuzz targets and the tests.
 - The other published library crates: `persia-engine`, `persia-format`, `persia-storage`, `persia-analysis` and
-  `persia-blob` are published because `persia` depends on them, and `persia-proto` because `persia-server` does,
-  each at the same version, pinned exactly. Their own APIs may change in any release. Depend on `persia`.
+  `persia-blob` are published because `persia` depends on them, each at the same version, pinned exactly. Their own
+  APIs may change in any release: depend on `persia`. `persia-proto` and `persia-server` have that version too and
+  stay off crates.io until the server exists (ROADMAP M11).
 - The text of `Display`, `Debug` and log output, and the order of fields in them.
 - Performance, and the relevance of results beyond what SPEC states (a ranking change is a release-note item, not a
   breaking change).
@@ -48,7 +52,8 @@ Before 1.0, a `0.x` minor release may do what a major does, and a patch release 
 **What is covered.** The HTTP/JSON API of `persia-server` (SPEC §12): its paths and methods, the request and
 response fields, the status codes, and the error codes. The gRPC API it mirrors (`persia.proto`, SPEC §12.1) follows
 the same rules. The server ships with the release version of the workspace, so the server's version is the API's.
-`persia-server` is not built yet (ROADMAP M11): this section is the rule it will follow.
+`persia-server` is not implemented yet (ROADMAP M11; the binary in a release's archives is a placeholder that answers
+only `--version`): this section is the rule it will follow.
 
 **What is not covered.** The text of error messages, log lines and metrics names (metrics follow the release
 notes), and the order of fields in a JSON object.
@@ -81,8 +86,10 @@ Writing to a file with a newer release can make it unreadable by an older one: n
 format, and a database may mix segment versions while compaction upgrades the old ones (SPEC §15). Golden files for
 every released format version are opened by CI forever (SPEC §15).
 
-Before 1.0, a release may refuse any file an earlier release wrote: `v0.1.0-alpha` ships with a "format unstable"
-notice (ROADMAP 10.5.2).
+Before 1.0, a release may refuse any file an earlier release wrote. `v0.1.0-alpha`, the first release, says so at the
+top of its release notes (the section `[0.1.0-alpha]` of `CHANGELOG.md`, ROADMAP 10.5.2): it writes format 1.0, a
+later `0.x` release may refuse a file it wrote, and a database may then have to be built again from the data it was
+indexed from.
 
 The format's version is independent of the release version: a release may keep the format, and a format change
 comes with the release that writes it. The release notes name the format version a release writes under **Format**
@@ -180,4 +187,4 @@ it, or when this table and the one in [`SECURITY.md`](../SECURITY.md) differ.
 | Release line | Bug fixes | Security fixes | Until |
 |---|---|---|---|
 | `main` | ✅ | ✅ | always: every fix lands here first |
-| `0.0.x` | ✅ | ✅ | never released: the version `main` builds, until `0.1.0` |
+| `0.1.x` | ✅ | ✅ | the day the next `0.x` minor release (`0.2.0`) ships |

@@ -18,7 +18,7 @@ import WinButton from '../../components/WinButton.astro';
 
 Persia DB is an open-source search database. The aim is a library you can embed the way you embed
 SQLite, with a file format that also works from object storage and from stateless query nodes.
-It is pre-alpha. The first release a caller can use is `v0.1` (roadmap M10). The format freezes
+Its first release, `v0.1.0-alpha` (roadmap M10), is an alpha. The format freezes
 at `v1.0` (M15). Search in production today means an existing engine.
 [Comparison](/guide/comparison/) places this design next to SQLite FTS5, Tantivy, and Meilisearch.
 
@@ -36,8 +36,8 @@ By participating you agree to the
 [Code of Conduct](https://github.com/tomiok/persiaDB/blob/main/CODE_OF_CONDUCT.md).
 Report security issues privately, as described in
 [SECURITY.md](https://github.com/tomiok/persiaDB/blob/main/SECURITY.md).
-Only the latest commit on `main` receives fixes. A panic or unbounded memory use on a crafted
-database file is a security issue.
+Fixes land on `main` and are released on the newest `0.x` line, `0.1.x` today. A panic or
+unbounded memory use on a crafted database file is a security issue.
 
 The repository also documents how AI-assisted changes follow the same rules, in
 [CONTRIBUTING.md](https://github.com/tomiok/persiaDB/blob/main/CONTRIBUTING.md).
