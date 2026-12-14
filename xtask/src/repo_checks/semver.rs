@@ -677,7 +677,7 @@ fn edited(line: &str, added: &[&str]) -> String {
         let at = text
             .find(&format!("\n{line}\n"))
             .unwrap_or_else(|| panic!("no line `{line}`"));
-        text.replace_range(at + 1..at + 1 + line.len() + 1, "");
+        text.replace_range(at + 1..=at + line.len() + 1, "");
     }
     for add in added {
         text.push_str(add);
@@ -690,6 +690,7 @@ fn edited(line: &str, added: &[&str]) -> String {
 /// of the release, and adds no variant where the release has no `#[non_exhaustive]`, passes; any other fails unless
 /// `[Unreleased]` declares a break of `persia`, and then passes with the same report. The tool runs either way.
 #[cfg(unix)]
+#[allow(clippy::too_many_lines)] // one table of passing changes, one of failing ones, each run the same way
 #[test]
 fn the_snapshot_fails_a_removed_or_changed_line_of_the_release_unless_a_break_is_declared() {
     let Some(tree) = Tree::new("snapshot") else {
@@ -737,8 +738,9 @@ fn the_snapshot_fails_a_removed_or_changed_line_of_the_release_unless_a_break_is
     }
     // Changes that break a caller, with the lines the check reports for each: a removed method, a changed signature,
     // a removed re-export (its lines are gone), a variant added to an exhaustive enum (plain, generic, or itself
-    // `#[non_exhaustive]`), and a field added to a variant without `#[non_exhaustive]`.
-    let failing: [(String, &[&str]); 6] = [
+    // `#[non_exhaustive]`), a field added to a variant without `#[non_exhaustive]`, and a variant and a variant's
+    // field of the release that changed (only their old lines: they are not added).
+    let failing: [(String, &[&str]); 8] = [
         (
             edited(
                 "pub fn persia::Document::insert_extra(&mut self, name: &str, value: persia::Value)",
@@ -786,6 +788,20 @@ fn the_snapshot_fails_a_removed_or_changed_line_of_the_release_unless_a_break_is
             ),
             &["+ pub variant field persia::SortKey::Field::missing: persia::Missing"],
         ),
+        (
+            edited(
+                "pub variant persia::Blob::Path(std::path::PathBuf)",
+                &["pub variant persia::Blob::Path(std::string::String)"],
+            ),
+            &["- pub variant persia::Blob::Path(std::path::PathBuf)"],
+        ),
+        (
+            edited(
+                "pub variant field persia::SortKey::Field::order: persia::Order",
+                &["pub variant field persia::SortKey::Field::order: u8"],
+            ),
+            &["- pub variant field persia::SortKey::Field::order: persia::Order"],
+        ),
     ];
     let failure = "semver: the public-API snapshot breaks persia's API (above), and [Unreleased] of CHANGELOG.md \
                    declares no break of persia. A break needs an entry `- **Breaking** (`persia`): ...` there, and \
@@ -797,7 +813,7 @@ fn the_snapshot_fails_a_removed_or_changed_line_of_the_release_unless_a_break_is
              #[non_exhaustive] (+):\n{}",
             lines
                 .iter()
-                .map(|l| format!("semver:   {l}\n"))
+                .flat_map(|l| ["semver:   ", l, "\n"])
                 .collect::<String>()
         );
         tree.snapshot(here);

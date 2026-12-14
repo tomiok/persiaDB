@@ -534,14 +534,19 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 [-Version X.Y.
 ```
 
 It reads the architecture from `PROCESSOR_ARCHITEW6432`, else `PROCESSOR_ARCHITECTURE` (on 64-bit Arm or 32-bit
-x86, which have no archive, and on a system that is not Windows, it installs nothing and exits non-zero), runs the
-same checks in the same order with the same cosign command and minimum (`-NoSignature`, or
-`PERSIA_NO_SIGNATURE=1`, goes on with the checksum alone), and puts `persia.exe` into `-To` (default:
-`$env:PERSIA_INSTALL_DIR`, or `~\.local\bin`). It does not change the PATH: it says when the directory is not on it.
-`-ExecutionPolicy Bypass` applies to that one run, where the machine's policy would refuse a downloaded script.
-CI's `install` job runs `install.sh` against the newest Release on Linux (with the pinned cosign of
-`scripts/dist.sh`) and on macOS (`--no-signature`), and `install.ps1` on Windows, in Windows PowerShell 5.1, with
-cosign of the same version, pinned in the job. `scripts/powershell.sh` lints `install.ps1` with PSScriptAnalyzer
+x86, which have no archive, and on a system that is not Windows, it installs nothing and exits non-zero; a
+PowerShell that runs as x86_64 under emulation on 64-bit Arm reads `AMD64` and installs the x86_64 build, which runs
+under the same emulation), runs the same checks in the same order with the same cosign command and minimum
+(`-NoSignature`, or `PERSIA_NO_SIGNATURE=1`, goes on with the checksum alone), and puts `persia.exe` into `-To`
+(default: `$env:PERSIA_INSTALL_DIR`, or `~\.local\bin`). It does not change the PATH: it says when the directory is
+not on it. `-ExecutionPolicy Bypass` applies to that one run, where the machine's policy would refuse a downloaded
+script. Where Windows PowerShell 5.1 offers no TLS 1.2 by default (an older .NET), run
+`[Net.ServicePointManager]::SecurityProtocol = 'Tls12'` before the `Invoke-WebRequest` above: GitHub refuses older
+versions (the script asks for TLS 1.2 itself). CI's `install` job runs `install.sh` against the newest Release on
+Linux (with the pinned cosign of `scripts/dist.sh`) and on macOS (`--no-signature`), and `install.ps1` on Windows, in
+Windows PowerShell 5.1, with cosign of the same version, pinned in the job: twice, the second time over the binary
+the first installed, and with `-Version` (the script's reading of the list of releases, which it asks for without
+one, runs there on the job's own answer). `scripts/powershell.sh` lints `install.ps1` with PSScriptAnalyzer
 (`just lint`), and the tests of `cargo test -p xtask` run both scripts with stand-ins for the downloads and for
 cosign.
 

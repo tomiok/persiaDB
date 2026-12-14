@@ -48,8 +48,8 @@
 # covers the whole snapshot, `persia`'s own items too (the snapshot does not say where an item is defined). What it
 # cannot show, docs/stability.md lists ("How a change is checked"): a field added to a struct without
 # `#[non_exhaustive]` (the snapshot does not say whether a struct has private fields), and changes the snapshot does
-# not render; and it fails some changes that break nothing (a renamed parameter, an added `const`, a new rendering of
-# the same signature after a change of the renderer or of the nightly), which then need the declaration.
+# not render; and it fails some changes that break nothing (a renamed parameter, a function made `const`, a new
+# rendering of the same signature after a change of the renderer or of the nightly), which then need the declaration.
 #
 # The tool is a download pinned here by version and SHA-256, as scripts/lint.sh pins its tools, and a dependency of no
 # crate. The SHA-256 of each archive is the digest GitHub's API gives for the release's asset (the release publishes
@@ -209,15 +209,22 @@ snapshot() {
     body "$SNAPSHOT" > "$scratch/here" || die "could not read $SNAPSHOT"
     # A line of the release that is gone (`-`), and an added line (`+`) that is a variant of an enum, or a field of a
     # variant, that the release lists without `#[non_exhaustive]` (`pub enum ...`, `pub variant ...`): a `match` or a
-    # constructor that listed them all no longer compiles. Variant fields have no attributes of their own.
+    # constructor that listed them all no longer compiles. A variant or field the release has already is not added (a
+    # changed line of it is a `-`). Variant fields have no attributes of their own.
     LC_ALL=C comm -23 "$scratch/released" "$scratch/here" | sed 's/^/- /' > "$scratch/breaks" \
         || die "could not compare the two snapshots"
     LC_ALL=C comm -13 "$scratch/released" "$scratch/here" | awk '
         FNR == NR {
             if (index($0, "pub enum ") == 1) {
                 path = substr($0, 10); sub(/<.*/, "", path); enums[path] = 1
-            } else if (index($0, "pub variant ") == 1 && index($0, "pub variant field ") != 1) {
-                path = substr($0, 13); sub(/[ (].*/, "", path); variants[path] = 1
+            }
+            line = $0
+            sub(/^#\[non_exhaustive\] /, "", line)
+            if (index(line, "pub variant field ") == 1) {
+                path = substr(line, 19); sub(/: .*/, "", path); fields[path] = 1
+            } else if (index(line, "pub variant ") == 1) {
+                path = substr(line, 13); sub(/[ (].*/, "", path); known[path] = 1
+                if (line == $0) variants[path] = 1
             }
             next
         }
@@ -225,10 +232,14 @@ snapshot() {
             line = $0
             sub(/^#\[non_exhaustive\] /, "", line)
             if (index(line, "pub variant field ") == 1) {
-                path = substr(line, 19); sub(/: .*/, "", path); sub(/::[^:]*$/, "", path)
+                path = substr(line, 19); sub(/: .*/, "", path)
+                if (path in fields) next
+                sub(/::[^:]*$/, "", path)
                 if (path in variants) print "+ " $0
             } else if (index(line, "pub variant ") == 1) {
-                path = substr(line, 13); sub(/[ (].*/, "", path); sub(/::[^:]*$/, "", path)
+                path = substr(line, 13); sub(/[ (].*/, "", path)
+                if (path in known) next
+                sub(/::[^:]*$/, "", path)
                 if (path in enums) print "+ " $0
             }
         }

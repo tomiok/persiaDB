@@ -8,12 +8,17 @@ Fetch it from main, read it, then run it:
     Invoke-WebRequest -UseBasicParsing -OutFile install.ps1 https://raw.githubusercontent.com/tomiok/persiaDB/main/scripts/install.ps1
     powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 [-Version X.Y.Z] [-To <dir>] [-NoSignature]
 
+On a Windows whose PowerShell 5.1 offers no TLS 1.2 by default (older .NET), run
+`[Net.ServicePointManager]::SecurityProtocol = 'Tls12'` first: GitHub accepts nothing older. The script asks for
+TLS 1.2 itself.
+
 What it does, in this order, and it stops at the first step that fails, with nothing installed:
 
 1. Reads the architecture (PROCESSOR_ARCHITEW6432, else PROCESSOR_ARCHITECTURE) and picks the archive of that target:
    x86_64 Windows. On another (64-bit Arm, 32-bit x86), or on a system that is not Windows, there is no archive for
    it: it says so and exits non-zero. (On Linux and macOS, scripts/install.sh installs; elsewhere, build from source:
-   `cargo install persia-cli`, with `--version X.Y.Z` for a pre-release.)
+   `cargo install persia-cli`, with `--version X.Y.Z` for a pre-release.) On 64-bit Arm, a PowerShell that runs as
+   x86_64 under emulation reads AMD64: it installs the x86_64 build, which runs under the same emulation.
 2. Downloads, over HTTPS, the archive `persia-vX.Y.Z-x86_64-pc-windows-msvc.zip`, the release's checksum file
    `SHA256SUMS` and the signature of that file, `SHA256SUMS.sigstore.json`, into a directory of its own.
 3. Checks the signature with cosign, with the command docs/releasing.md ("Verifying a download") gives a user:
@@ -70,8 +75,8 @@ function Show-Step([string] $Message) {
     Write-Host "install.ps1: $Message"
 }
 
-# Downloads the address $Url into the file $File. Windows PowerShell 5.1 may not offer TLS 1.2 unless asked; the
-# addresses are HTTPS, and neither PowerShell follows a redirect from HTTPS to HTTP.
+# Downloads the address $Url into the file $File. Windows PowerShell 5.1 may not offer TLS 1.2 unless asked (see below).
+# The addresses are HTTPS; what vouches for the files is not the transport but the signature and the checksum.
 function Save-Url([string] $Url, [string] $File) {
     try {
         Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $File
@@ -100,6 +105,8 @@ function Invoke-Program([string] $Program, [string[]] $Arguments) {
 if ($env:OS -ne 'Windows_NT') {
     Exit-Install "this script installs the .zip of Windows: on Linux and macOS, run scripts/install.sh; elsewhere, $FromSource"
 }
+# The machine's, not this process's: a 32-bit PowerShell on x86_64 Windows reads x86 in PROCESSOR_ARCHITECTURE. A
+# PowerShell emulated as x86_64 on 64-bit Arm reads AMD64 in both, and gets the x86_64 build, which runs emulated too.
 $arch = $env:PROCESSOR_ARCHITEW6432
 if (-not $arch) {
     $arch = $env:PROCESSOR_ARCHITECTURE
@@ -157,7 +164,7 @@ try {
     New-Item -ItemType Directory -Path $scratch | Out-Null
 
     $asked = $Version
-    $Version = "$Version" -replace '^v', ''
+    $Version = "$Version" -creplace '^v', ''
     if ($PSBoundParameters.ContainsKey('Version') -and -not $Version) {
         Exit-Install "not a version: $asked"
     }
@@ -174,7 +181,7 @@ try {
         try {
             # Windows PowerShell 5.1's ConvertFrom-Json passes an array on as one object: the script block's output
             # spreads it, in both PowerShells.
-            $releases = @(Get-Content -Raw -Path $list | ConvertFrom-Json | ForEach-Object { $_ })
+            $releases = @(Get-Content -Raw -LiteralPath $list | ConvertFrom-Json | ForEach-Object { $_ })
             if ($releases.Count -gt 0 -and $releases[0].PSObject.Properties['tag_name']) {
                 $tag = [string] $releases[0].tag_name
             }
@@ -186,7 +193,7 @@ try {
         }
         $Version = $tag.Substring(1)
     }
-    if ($Version -cnotmatch '^[0-9A-Za-z.-]+$' -or $Version.StartsWith('.') -or $Version.Contains('..') -or
+    if ($Version -cnotmatch '^[0-9A-Za-z.-]+\z' -or $Version.StartsWith('.') -or $Version.Contains('..') -or
         $Version -notlike '[0-9]*.[0-9]*.[0-9]*') {
         Exit-Install "not a version: $Version"
     }
@@ -202,7 +209,7 @@ try {
     $identity = "$Repository/.github/workflows/release.yml@refs/tags/$tag"
     if ($signature) {
         Save-Url "$url/SHA256SUMS.sigstore.json" (Join-Path $scratch 'SHA256SUMS.sigstore.json')
-        Push-Location $scratch
+        Push-Location -LiteralPath $scratch
         try {
             $ran = Invoke-Program $cosign.Source @('verify-blob', 'SHA256SUMS', '--bundle', 'SHA256SUMS.sigstore.json',
                 '--certificate-identity', $identity, '--certificate-oidc-issuer', $Issuer)
@@ -219,7 +226,7 @@ try {
 
     # The archive's own line, `<sha256>  <name>`: exactly one.
     $pattern = '^([0-9a-f]{64})  ' + [regex]::Escape($archive) + '$'
-    $lines = @(Get-Content -Path (Join-Path $scratch 'SHA256SUMS') | Where-Object { $_ -cmatch $pattern })
+    $lines = @(Get-Content -LiteralPath (Join-Path $scratch 'SHA256SUMS') | Where-Object { $_ -cmatch $pattern })
     if ($lines.Count -eq 0) {
         Exit-Install "SHA256SUMS of $tag has no line for $archive"
     }
@@ -227,7 +234,7 @@ try {
         Exit-Install "SHA256SUMS of $tag has more than one line for $archive"
     }
     $want = ([regex]::Match($lines[0], $pattern)).Groups[1].Value
-    $got = (Get-FileHash -Algorithm SHA256 -Path (Join-Path $scratch $archive)).Hash.ToLowerInvariant()
+    $got = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $scratch $archive)).Hash.ToLowerInvariant()
     if ($got -cne $want) {
         Exit-Install "$archive does not match SHA256SUMS (its SHA-256 is $got, the file lists $want): nothing is installed"
     }
@@ -235,7 +242,7 @@ try {
 
     $unpacked = Join-Path $scratch 'unpacked'
     try {
-        Expand-Archive -Path (Join-Path $scratch $archive) -DestinationPath $unpacked
+        Expand-Archive -LiteralPath (Join-Path $scratch $archive) -DestinationPath $unpacked
     } catch {
         Exit-Install "could not unpack ${archive}: $($_.Exception.Message)"
     }

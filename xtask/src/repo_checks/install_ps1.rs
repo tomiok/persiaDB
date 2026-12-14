@@ -13,13 +13,19 @@
 //!   the variables a Windows machine sets (`OS`, `PROCESSOR_ARCHITECTURE`): a machine with no archive, an archive that
 //!   does not match its checksum, a signature that does not verify, a binary that is not the version, and a missing
 //!   cosign each install nothing and exit non-zero. They are `cfg(unix)`: the stand-ins are `sh` scripts, and the
-//!   pinned PowerShell is Linux's and macOS's. CI's `install` job runs the script itself against the newest Release
-//!   on Windows, with Windows PowerShell 5.1.
+//!   pinned PowerShell is Linux's and macOS's. CI's `install` job runs the script itself (with `-Version`, twice)
+//!   against the newest Release on Windows, with Windows PowerShell 5.1, and its reading of the list of releases on
+//!   a real answer.
 
 use super::dist::{bash_array, jobs};
 use super::guides::read;
 
 const SCRIPT: &str = "scripts/install.ps1";
+
+/// How the script reads GitHub's list of releases, the same in CI's `install` job, which runs it in Windows
+/// PowerShell 5.1 on a real answer.
+const PARSE: &str =
+    "@(Get-Content -Raw -LiteralPath $list | ConvertFrom-Json | ForEach-Object { $_ })";
 
 /// The value of the script's variable `$name = '<value>'`, assigned once at the start of a line.
 fn constant<'a>(script: &'a str, name: &str) -> &'a str {
@@ -98,6 +104,10 @@ fn the_script_checks_the_signature_with_the_documented_command() {
     ] {
         assert!(lines.contains(&line), "{SCRIPT}: no line `{line}`");
     }
+    assert!(
+        script.contains(&format!("$releases = {PARSE}")),
+        "{SCRIPT}: no `$releases = {PARSE}`"
+    );
     let releasing = read("docs/releasing.md");
     let documented = format!(
         "cosign verify-blob SHA256SUMS --bundle SHA256SUMS.sigstore.json \\\n     \
@@ -132,6 +142,10 @@ fn ci_s_install_job_runs_the_script_on_windows_and_the_pages_name_it() {
         &format!(
             "https://github.com/sigstore/cosign/releases/download/v{version}/cosign-windows-amd64.exe"
         ),
+        // A second run over the binary installed, which leaves it alone in the directory.
+        "test \"$(ls -A \"$temp/bin\")\" = persia.exe",
+        // The script's reading of the newest Release, in Windows PowerShell 5.1.
+        PARSE,
     ] {
         assert!(
             text.contains(needle),
@@ -161,12 +175,19 @@ mod behavior {
     use super::SCRIPT;
     use std::path::{Path, PathBuf};
 
-    /// The PowerShell `scripts/powershell.sh tool` pins (downloaded once into `target/tools`, then checked and
-    /// unpacked again), once for all the tests of the run. `None` where it cannot be had (offline, say), which skips
-    /// the tests with a message, unless `CI` is set: there it is a failure.
+    /// The PowerShell `scripts/powershell.sh tool` pins (downloaded and unpacked once into `target/tools`, checked
+    /// again on each run), once for all the tests of the run. `None` where it cannot be had (offline, say), or where
+    /// `zip` is not installed (the tests pack their archives with it), which skips the tests with a message, unless
+    /// `CI` is set: there it is a failure.
     fn pwsh() -> Option<PathBuf> {
         static PWSH: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
         let got = PWSH.get_or_init(|| {
+            let zip = std::process::Command::new("zip").arg("-v").output();
+            if !zip.is_ok_and(|out| out.status.success()) {
+                return Err(
+                    "zip is not installed: the tests pack their archives with it".to_owned(),
+                );
+            }
             let out = std::process::Command::new("bash")
                 .arg(root().join("scripts/powershell.sh"))
                 .arg("tool")
@@ -371,7 +392,8 @@ exit $LASTEXITCODE
             // A parameter's name as it is, every other argument in single quotes (a quote in it doubled).
             let call = std::iter::once("& $env:FAKE_SCRIPT".to_owned())
                 .chain(args.iter().map(|a| {
-                    if a.starts_with('-') && a.len() > 1 && a[1..].chars().all(char::is_alphabetic)
+                    if a.strip_prefix('-')
+                        .is_some_and(|n| !n.is_empty() && n.chars().all(char::is_alphabetic))
                     {
                         (*a).to_owned()
                     } else {
@@ -397,6 +419,7 @@ exit $LASTEXITCODE
                 .env_remove("PROCESSOR_ARCHITEW6432")
                 .env("TMPDIR", self.root.join("tmp"))
                 .env("HOME", self.root.join("home"))
+                .env("POWERSHELL_TELEMETRY_OPTOUT", "1")
                 .env_remove("PERSIA_INSTALL_DIR")
                 .env_remove("PERSIA_NO_SIGNATURE")
                 .envs(env.iter().copied())
@@ -464,7 +487,7 @@ exit $LASTEXITCODE
         }
     }
 
-    /// On an x86_64 Windows the script downloads the archive, the checksum file and its signature, checks both, and
+    /// On an `x86_64` Windows the script downloads the archive, the checksum file and its signature, checks both, and
     /// installs `persia.exe` into the directory asked for; a second run replaces it. A 32-bit PowerShell on that
     /// Windows (which reads `x86` and has `PROCESSOR_ARCHITEW6432`) installs the same archive.
     #[test]
@@ -575,7 +598,7 @@ exit $LASTEXITCODE
                 "install.ps1: https://api.github.com/repos/tomiok/persiaDB/releases names no release\n",
                 "{answer}"
             );
-            assert_eq!(tree.said("log"), [api.clone()], "{answer}");
+            assert_eq!(tree.said("log"), std::slice::from_ref(&api), "{answer}");
         }
         std::fs::remove_file(
             tree.root
@@ -644,7 +667,7 @@ exit $LASTEXITCODE
                 original_sums
                     .lines()
                     .filter(|l| !l.ends_with(&name))
-                    .map(|l| format!("{l}\n"))
+                    .flat_map(|l| [l, "\n"])
                     .collect::<String>(),
                 format!("install.ps1: SHA256SUMS of v{version} has no line for {name}\n"),
             ),

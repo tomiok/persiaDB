@@ -272,6 +272,16 @@ jobs:
               fi
               PATH="$temp/cosign:$PATH" powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/install.ps1 -Version "$tag" -To "$RUNNER_TEMP\bin"
               test "$("$temp/bin/persia.exe" --version)" = "persia ${tag#v}"
+              # Again, over the binary now there (File.Replace in place of File.Move): one file is left, no copy.
+              PATH="$temp/cosign:$PATH" powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/install.ps1 -Version "$tag" -To "$RUNNER_TEMP\bin"
+              test "$(ls -A "$temp/bin")" = persia.exe
+              # The script's reading of the newest Release when no version is given, on the job's answer and in
+              # Windows PowerShell 5.1, whose ConvertFrom-Json does not spread an array (the script is not run without
+              # -Version here: the API's limit without a token is per address, and runners share theirs).
+              gh api "repos/$REPOSITORY/releases?per_page=1" > "$temp/releases.json"
+              # shellcheck disable=SC2016 # the command is PowerShell, read by powershell.exe, not expanded here
+              parsed="$(PERSIA_RELEASES="$RUNNER_TEMP\releases.json" powershell.exe -NoProfile -Command '$list = $env:PERSIA_RELEASES; $releases = @(Get-Content -Raw -LiteralPath $list | ConvertFrom-Json | ForEach-Object { $_ }); [string] $releases[0].tag_name')"
+              test "${parsed%$'\r'}" = "$tag"
               ;;
             *) echo "no install script for $OS" >&2; exit 1 ;;
           esac

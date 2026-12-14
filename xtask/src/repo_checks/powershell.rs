@@ -1,11 +1,11 @@
 //! The PowerShell of the repository's PowerShell scripts (ROADMAP 10.5.7): `scripts/powershell.sh`, which pins
-//! PowerShell and PSScriptAnalyzer, lints `scripts/*.ps1` with them, and gives the tests of `scripts/install.ps1`
+//! PowerShell and `PSScriptAnalyzer`, lints `scripts/*.ps1` with them, and gives the tests of `scripts/install.ps1`
 //! (`install_ps1.rs`) their `pwsh`.
 //!
 //! - **Where it runs.** CI's lint job and the justfile's `lint` recipe, which `just check` runs, each call the script
 //!   with no argument; `install_ps1.rs` calls it with `tool`.
 //! - **The tools.** PowerShell is a download the script pins, one version and for each of four machines an archive
-//!   and its SHA-256; PSScriptAnalyzer one package and its SHA-256. A download that is not the pinned file is refused
+//!   and its SHA-256; `PSScriptAnalyzer` one package and its SHA-256. A download that is not the pinned file is refused
 //!   and leaves nothing behind.
 //! - **What fails.** A finding of any severity, and an analyzer that passes a script with an `Invoke-Expression`
 //!   added: the script's own run shows both, in CI and in `just check`, on the real tools.
@@ -99,7 +99,9 @@ fn powershell_and_psscriptanalyzer_are_pinned_by_version_and_sha256() {
         "if ! matches \"$part\" \"$sum\"; then",
         "if [ \"$said\" != \"PowerShell $PWSH_VERSION\" ]; then",
         "if [ \"$said\" != \"$PSSA_VERSION\" ]; then",
-        "Invoke-ScriptAnalyzer -Path $file -Severity Information, Warning, Error, ParseError",
+        "Invoke-ScriptAnalyzer -Path $file -Settings @{} -Severity Information, Warning, Error, ParseError",
+        "export POWERSHELL_TELEMETRY_OPTOUT=1",
+        "stamp=\"$sum $PSSA_SHA256\"",
         "*PSAvoidUsingInvokeExpression*) ;;",
     ] {
         assert!(script.contains(needle), "{SCRIPT}: no `{needle}`");

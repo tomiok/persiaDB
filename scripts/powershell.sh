@@ -17,18 +17,17 @@
 # for the same reason: the runner images carry a PowerShell and a PSScriptAnalyzer that change with the image, a
 # developer's machine may have neither, and a finding should not depend on which machine looked. PowerShell is the
 # release archive of its own repository for each of four machines; PSScriptAnalyzer is the `.nupkg` (a zip) of its
-# release, the same bytes the PowerShell Gallery serves, unpacked with that PowerShell. An archive is downloaded once
-# and kept under the tools directory; every run checks its SHA-256 again and unpacks both again, into a directory
-# beside their place, then moves it there (a run that starts in the moment between two moves does not find
-# PowerShell, and says so). A bash script, not a `cargo xtask` command (ADR-0003's amendment): it downloads two
-# programs and runs them, and xtask has no HTTP client and no SHA-256. `cargo test -p xtask`
-# (xtask/src/repo_checks/powershell.rs) holds the pins to their form and CI and the justfile to this file. Written for
-# bash 3.2 (macOS); needs curl, tar, and sha256sum or shasum.
+# release, the same bytes the PowerShell Gallery serves, unpacked with that PowerShell. Each file is downloaded once and
+# kept under the tools directory, and every run checks its SHA-256 again; the two are unpacked once for each pair of
+# pins (see `tool`). pwsh runs with its telemetry off (POWERSHELL_TELEMETRY_OPTOUT). A bash script, not a `cargo xtask`
+# command (ADR-0003's amendment): it downloads two programs and runs them, and xtask has no HTTP client and no SHA-256.
+# `cargo test -p xtask` (xtask/src/repo_checks/powershell.rs) holds the pins to their form and CI and the justfile to
+# this file. Written for bash 3.2 (macOS); needs curl, tar, and sha256sum or shasum.
 set -euo pipefail
 
 # PowerShell, and for each machine (`uname -sm`) the part of its archive's name that names the machine and the
-# archive's SHA-256: `<system> <machine>|<part>|<sha256>`. Its release publishes no checksum file: the numbers are the
-# digests GitHub's API gives for the release's assets, which the downloads matched (2026-12-14). PSScriptAnalyzer's is
+# archive's SHA-256: `<system> <machine>|<part>|<sha256>`: the digests GitHub's API gives for the release's assets,
+# the same as its `hashes.sha256`, which the downloads matched (2026-12-14). PSScriptAnalyzer's is
 # its asset's digest too, the SHA-256 of the package the PowerShell Gallery serves for that version.
 PWSH_VERSION=7.7.1
 PWSH_ARCHIVES=(
@@ -41,6 +40,9 @@ PSSA_VERSION=1.25.0
 PSSA_SHA256=14e634c828eb98efb9f40b2918ba90f139ed5eccdf663a2a747736d996995d60
 
 cd "$(dirname "$0")/.."
+
+# PowerShell sends a report to Microsoft when it starts, unless told not to.
+export POWERSHELL_TELEMETRY_OPTOUT=1
 
 die() {
     echo "powershell: $*" >&2
@@ -89,7 +91,7 @@ download() {
 # Installs PowerShell and PSScriptAnalyzer under the tools directory and sets PWSH to `pwsh` and PSSA to the
 # module's manifest.
 tool() {
-    local machine entry part sum archive dir fresh said nupkg
+    local machine entry part sum archive dir fresh said nupkg stamp
     TOOLS="${LINT_TOOLS:-target/tools}"
     mkdir -p "$TOOLS"
     machine="$(uname -sm)"
@@ -108,48 +110,59 @@ tool() {
     nupkg="PSScriptAnalyzer.$PSSA_VERSION.nupkg"
     download "$nupkg" "https://github.com/PowerShell/PSScriptAnalyzer/releases/download/$PSSA_VERSION/$nupkg" \
         "$PSSA_SHA256"
-    dir="$TOOLS/pwsh-$PWSH_VERSION"
-    fresh="$(mktemp -d "$dir.XXXXXX")" || die "could not make a directory beside $dir"
-    if ! tar -xzf "$TOOLS/$archive" -C "$fresh/"; then
-        rm -rf "$fresh"
-        die "could not unpack $TOOLS/$archive"
+    # Unpacked once for these two pins (about 460 MB), into a directory named by their versions whose stamp, written
+    # last, names the two SHA-256 it was unpacked from: a directory without that stamp is unpacked afresh beside its
+    # place and moved there. Two runs that unpack at once each make their own; the first move wins and the other is
+    # removed. Every run still checks both downloads against their SHA-256 above.
+    dir="$TOOLS/pwsh-$PWSH_VERSION-pssa-$PSSA_VERSION"
+    stamp="$sum $PSSA_SHA256"
+    if ! [ -f "$dir/.pinned" ] || [ "$(cat "$dir/.pinned")" != "$stamp" ]; then
+        fresh="$(mktemp -d "$dir.XXXXXX")" || die "could not make a directory beside $dir"
+        if ! tar -xzf "$TOOLS/$archive" -C "$fresh/"; then
+            rm -rf "$fresh"
+            die "could not unpack $TOOLS/$archive"
+        fi
+        if ! [ -x "$fresh/pwsh" ]; then
+            rm -rf "$fresh"
+            die "$TOOLS/$archive holds no executable pwsh"
+        fi
+        if ! said="$("$fresh/pwsh" -NoLogo -NoProfile -NonInteractive -Version 2>&1)"; then
+            rm -rf "$fresh"
+            die "pwsh of $TOOLS/$archive -Version failed: $said"
+        fi
+        if [ "$said" != "PowerShell $PWSH_VERSION" ]; then
+            rm -rf "$fresh"
+            die "pwsh of $TOOLS/$archive is not PowerShell $PWSH_VERSION: $said"
+        fi
+        # The package is a zip: unpacked by the PowerShell just checked, whose .NET reads zip files.
+        # shellcheck disable=SC2016 # the command is PowerShell, read by pwsh, not expanded here
+        if ! said="$(PSSA_FROM="$TOOLS/$nupkg" PSSA_TO="$fresh/PSScriptAnalyzer" "$fresh/pwsh" -NoLogo -NoProfile \
+            -NonInteractive -Command '$ErrorActionPreference = "Stop"
+                [System.IO.Compression.ZipFile]::ExtractToDirectory($env:PSSA_FROM, $env:PSSA_TO)
+                (Import-PowerShellDataFile (Join-Path $env:PSSA_TO "PSScriptAnalyzer.psd1")).ModuleVersion' 2>&1)"; then
+            rm -rf "$fresh"
+            die "could not unpack $TOOLS/$nupkg: $said"
+        fi
+        if [ "$said" != "$PSSA_VERSION" ]; then
+            rm -rf "$fresh"
+            die "$TOOLS/$nupkg is not PSScriptAnalyzer $PSSA_VERSION: $said"
+        fi
+        printf '%s\n' "$stamp" > "$fresh/.pinned" || die "could not write $fresh/.pinned"
+        # A directory there without the stamp (an unpack cut short) is moved aside first.
+        if [ -d "$dir" ] && ! [ -f "$dir/.pinned" ]; then
+            mv "$dir" "$dir.old.$$" && rm -rf "$dir.old.$$"
+        fi
+        if [ -d "$dir" ]; then
+            rm -rf "$fresh"
+        elif ! mv "$fresh" "$dir"; then
+            rm -rf "$fresh"
+            die "could not put PowerShell at $dir"
+        fi
+        # Another run's directory appeared between the test and the move, which put this one inside it.
+        rm -rf "${dir:?}/${fresh##*/}"
+        [ "$(cat "$dir/.pinned" 2> /dev/null)" = "$stamp" ] \
+            || die "$dir is not PowerShell $PWSH_VERSION and PSScriptAnalyzer $PSSA_VERSION from the pinned files"
     fi
-    # The archive does not mark `pwsh` executable (its install notes say to).
-    if ! [ -f "$fresh/pwsh" ] || ! chmod +x "$fresh/pwsh"; then
-        rm -rf "$fresh"
-        die "$TOOLS/$archive holds no pwsh"
-    fi
-    if ! said="$("$fresh/pwsh" -NoLogo -NoProfile -NonInteractive -Version 2>&1)"; then
-        rm -rf "$fresh"
-        die "pwsh of $TOOLS/$archive -Version failed: $said"
-    fi
-    if [ "$said" != "PowerShell $PWSH_VERSION" ]; then
-        rm -rf "$fresh"
-        die "pwsh of $TOOLS/$archive is not PowerShell $PWSH_VERSION: $said"
-    fi
-    # The package is a zip: unpacked by the PowerShell just checked, whose .NET reads zip files.
-    # shellcheck disable=SC2016 # the command is PowerShell, read by pwsh, not expanded here
-    if ! said="$(PSSA_FROM="$TOOLS/$nupkg" PSSA_TO="$fresh/PSScriptAnalyzer" "$fresh/pwsh" -NoLogo -NoProfile \
-        -NonInteractive -Command '$ErrorActionPreference = "Stop"
-            [System.IO.Compression.ZipFile]::ExtractToDirectory($env:PSSA_FROM, $env:PSSA_TO)
-            (Import-PowerShellDataFile (Join-Path $env:PSSA_TO "PSScriptAnalyzer.psd1")).ModuleVersion' 2>&1)"; then
-        rm -rf "$fresh"
-        die "could not unpack $TOOLS/$nupkg: $said"
-    fi
-    if [ "$said" != "$PSSA_VERSION" ]; then
-        rm -rf "$fresh"
-        die "$TOOLS/$nupkg is not PSScriptAnalyzer $PSSA_VERSION: $said"
-    fi
-    rm -rf "$dir.old.$$"
-    if [ -d "$dir" ] && ! mv "$dir" "$dir.old.$$"; then
-        rm -rf "$fresh"
-        die "could not move $dir aside"
-    fi
-    if ! mv "$fresh" "$dir"; then
-        rm -rf "$fresh"
-        die "could not put PowerShell at $dir"
-    fi
-    rm -rf "$dir.old.$$"
     # Absolute: Import-Module looks a relative name up among the module directories.
     dir="$(cd "$dir" && pwd)" || die "could not read the directory $dir"
     PWSH="$dir/pwsh"
@@ -157,9 +170,9 @@ tool() {
 }
 
 # Runs PSScriptAnalyzer on the files given and prints each finding as `<file>:<line>:<column>: <rule> (<severity>):
-# <message>`; fails when there is one. Every rule of the default set, every severity (a parse error included), no
-# settings file of the caller's. The files go in a variable, one a line: words after `-Command` would be appended to
-# its text, and so run as commands.
+# <message>`; fails when there is one. Every rule of the default set, every severity (a parse error included), and no
+# settings file: `-Settings @{}`, as without it a PSScriptAnalyzerSettings.psd1 beside a script would choose the rules.
+# The files go in a variable, one a line: words after `-Command` would be appended to its text, and so run as commands.
 analyze() {
     local files
     files="$(printf '%s\n' "$@")"
@@ -169,7 +182,9 @@ analyze() {
         $PSStyle.OutputRendering = "PlainText"
         Import-Module $env:PSSA_MODULE
         $found = @(foreach ($file in ($env:PSSA_FILES -split "`n")) {
-            if ($file) { Invoke-ScriptAnalyzer -Path $file -Severity Information, Warning, Error, ParseError }
+            if ($file) {
+                Invoke-ScriptAnalyzer -Path $file -Settings @{} -Severity Information, Warning, Error, ParseError
+            }
         })
         foreach ($f in $found) {
             "{0}:{1}:{2}: {3} ({4}): {5}" -f $f.ScriptPath, $f.Line, $f.Column, $f.RuleName, $f.Severity, $f.Message

@@ -47,8 +47,8 @@ A semver-incompatible bump of a dependency whose types appear in the surface (`s
 
 Before 1.0, a `0.x` minor release may do what a major does, and a patch release what a patch does.
 
-**How a change is checked.** The snapshot shows every change of the surface; it does not say whether one breaks a
-caller. CI's `semver` job (`just semver`, ROADMAP 10.5.12) runs
+**How a change is checked.** The snapshot shows most changes of the surface (what it does not render is below); it
+does not say whether one breaks a caller. CI's `semver` job (`just semver`, ROADMAP 10.5.12) runs
 [cargo-semver-checks](https://github.com/obi1kenobi/cargo-semver-checks) on `persia`, with the default features and
 `async`, against a release of it on crates.io, and fails a change that breaks the API without the bump the table
 requires. Between two releases the workspace's version stays the last release's, and the bump the next release needs
@@ -70,14 +70,15 @@ covers:
   the date fix of step 5 merges between the release PR and its tag ([`docs/releasing.md`](./releasing.md)).
 - The tool does not follow `persia`'s re-exports into the crates they come from (`Document`, `CollectionSchema`,
   the query and relaxation types, `BlobRef`). For those, the job also compares the snapshot with the one in the
-  release's package on crates.io (ROADMAP 10.5.29): a line of the release's snapshot that is gone or changed (a
+  release's package on crates.io (ROADMAP 10.5.29), while the workspace's version is a release there (a release PR,
+  whose version is not yet, is left to the tool): a line of the release's snapshot that is gone or changed (a
   removed or changed item, field, variant, method, signature or trait impl, a dropped re-export), and a variant (or
   a variant's field) added where the release's snapshot shows no `#[non_exhaustive]`, fail under the same rule as
   the tool's findings. The snapshot does not show everything: a field added to a struct without
   `#[non_exhaustive]` passes (it does not say whether a struct has private fields), and so do changes it does not
   render (the associated types of a trait impl, the variants of the engine's error types, which it names only in
-  signatures). It also fails some changes that break nothing (a renamed parameter, an added `const`, a new rendering
-  of the same signature after a change of the renderer or of the nightly): those need the declaration too.
+  signatures). It also fails some changes that break nothing (a renamed parameter, a function made `const`, a new
+  rendering of the same signature after a change of the renderer or of the nightly): those need the declaration too.
 - It passes an added item in a patch release, which the table does not allow.
 
 ## The server's HTTP API

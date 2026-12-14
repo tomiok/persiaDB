@@ -23,9 +23,9 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   or a later pre-release as a major release. The tool is a download pinned by version and SHA-256, a dependency of no
   crate. The tool does not follow the types `persia` re-exports from its dependencies (`Document`, `CollectionSchema`,
   the query and relaxation types, `BlobRef`), so the job also compares `crates/persia/public-api.txt` with the one in
-  the release's package on crates.io (ROADMAP 10.5.29): a line of the release's that is gone or changed, or a
-  variant added where it shows no `#[non_exhaustive]`, fails under the same rule; `docs/stability.md` lists what
-  that comparison cannot see, and the changes it fails that break nothing.
+  the release's package on crates.io while the workspace's version is a release there (ROADMAP 10.5.29): a line of
+  the release's that is gone or changed, or a variant added where it shows no `#[non_exhaustive]`, fails under the
+  same rule; `docs/stability.md` lists what that comparison cannot see, and the changes it fails that break nothing.
 - An install script for Linux and macOS, `scripts/install.sh` (POSIX `sh`, ROADMAP 10.5.7; `docs/releasing.md`, "The
   install script"): fetched from `main`, it installs `persia` from the newest Release (a pre-release included) or the
   one `--version` names, into `--to` (default `$PERSIA_INSTALL_DIR`, or `~/.local/bin`). It verifies the signature
