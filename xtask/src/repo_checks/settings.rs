@@ -91,14 +91,12 @@ fn the_page_records_what_the_check_printed_on_the_first_release_day() {
         .split_once("```text\n")
         .expect("no `text` block after **The settings as they are**");
     let (block, _) = block.split_once("```").expect("an unclosed block");
-    let lines: String = block
+    let lines = block
         .lines()
-        .map(|line| format!("{}\n", line.trim_start()))
-        .collect();
-    let lines = lines
-        .trim_end_matches(|c: char| c.is_whitespace())
-        .to_owned()
-        + "\n";
+        .map(str::trim_start)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let lines = lines.trim_end().to_owned() + "\n";
     assert_eq!(lines, FIRST_RELEASE_DAY);
 }
 

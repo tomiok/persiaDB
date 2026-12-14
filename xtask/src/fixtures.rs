@@ -8,13 +8,13 @@
 //! golden files live in the crate whose tests own them). This command writes and
 //! checks only the directory of the version this build writes ([`FORMAT_MAJOR`].[`FORMAT_MINOR`]). A format version
 //! is frozen once a release writes it, a release before 1.0 included ([`RELEASED`]; SPEC §15, ROADMAP 10.5.28): the
-//! command then refuses to write its directory, a layout change sets a flag or bumps a version and adds its own
-//! fixtures, and the reader test keeps opening the old ones.
+//! command then writes only the files its directory lacks and rewrites none, so a change under a new flag adds its
+//! fixtures beside the old ones, and the reader test keeps opening those.
 //!
 //! Every fixture is built from fixed inputs, so the bytes depend only on the format code and on zstd's output for
 //! the one compressed frame: a zstd upgrade may change that frame, which `--check` reports. Before the version is
 //! released that is harmless (regenerate); once it is, `--check` keeps failing until the generator writes the frozen
-//! bytes again or the change moves to a new version or flag, since a frozen directory is never rewritten. Frame
+//! bytes again or the change moves to a new version or flag, since a frozen file is never rewritten. Frame
 //! payloads are opaque: only the container layer (header, superblock slots, frames; SPEC §4.2–4.4) reads these files.
 
 use std::path::{Path, PathBuf};
@@ -62,26 +62,51 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<bool> {
     if check {
         return check_dir(root, &fixtures);
     }
-    writable((FORMAT_MAJOR, FORMAT_MINOR))?;
-    let rel = dir();
-    let dir = root.join(&rel);
-    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", rel.display()))?;
-    for f in &fixtures {
-        std::fs::write(dir.join(f.name), &f.bytes)
-            .with_context(|| format!("writing {}/{}", rel.display(), f.name))?;
-    }
-    println!("wrote {} fixtures to {}", fixtures.len(), rel.display());
+    let frozen = RELEASED.contains(&(FORMAT_MAJOR, FORMAT_MINOR));
+    let written = write_dir(root, &fixtures, frozen)?;
+    let note = if frozen {
+        " (a released format version: only the missing ones)"
+    } else {
+        ""
+    };
+    println!("wrote {written} fixtures to {}{note}", dir().display());
     Ok(true)
 }
 
-/// Refuses a format version a release wrote: its directory is frozen (SPEC §15, ROADMAP 10.5.28).
-fn writable((major, minor): (u16, u16)) -> Result<()> {
-    ensure!(
-        !RELEASED.contains(&(major, minor)),
-        "format {major}.{minor} is frozen: a release wrote it, so its fixtures are never rewritten (SPEC §15). A layout \
-         change sets a feature flag or bumps a version, and adds its own fixtures"
-    );
-    Ok(())
+/// What a frozen version's fixtures say when one would change (SPEC §15, ROADMAP 10.5.28).
+fn frozen_message() -> String {
+    format!(
+        "format {FORMAT_MAJOR}.{FORMAT_MINOR} is frozen: a release wrote it, so its fixtures are never rewritten \
+         (SPEC §15). Make the generator write them again, or make the change under a feature flag or a new \
+         `format_major`, with fixtures of its own beside these"
+    )
+}
+
+/// Writes `fixtures` into the current version's directory and returns how many it wrote. When the version is
+/// `frozen` (a release wrote it), only missing files are written, and nothing at all when one that exists differs.
+fn write_dir(root: &Path, fixtures: &[Fixture], frozen: bool) -> Result<usize> {
+    let rel = dir();
+    let dir = root.join(&rel);
+    let mut todo = Vec::new();
+    for f in fixtures {
+        if frozen {
+            match std::fs::read(dir.join(f.name)) {
+                Ok(bytes) if bytes == f.bytes => continue,
+                Ok(_) => bail!("{}/{}: {}", rel.display(), f.name, frozen_message()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    return Err(e).with_context(|| format!("reading {}/{}", rel.display(), f.name));
+                }
+            }
+        }
+        todo.push(f);
+    }
+    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", rel.display()))?;
+    for f in &todo {
+        std::fs::write(dir.join(f.name), &f.bytes)
+            .with_context(|| format!("writing {}/{}", rel.display(), f.name))?;
+    }
+    Ok(todo.len())
 }
 
 /// Whether the current version's directory holds exactly `fixtures`, byte for byte. Reports every difference.
@@ -122,7 +147,15 @@ fn check_dir(root: &Path, fixtures: &[Fixture]) -> Result<bool> {
         Err(e) => return Err(e).with_context(|| format!("listing {rel}")),
     }
     if !ok {
-        eprintln!("run `{COMMAND}` and commit the result");
+        if RELEASED.contains(&(FORMAT_MAJOR, FORMAT_MINOR)) {
+            eprintln!(
+                "once no file differs, run `{COMMAND}` for the missing ones and commit them; it rewrites no file of a \
+                 released version, and while one differs it writes nothing: {}",
+                frozen_message()
+            );
+        } else {
+            eprintln!("run `{COMMAND}` and commit the result");
+        }
     }
     Ok(ok)
 }
@@ -361,27 +394,40 @@ mod tests {
         }
     }
 
-    /// A released format version's directory is never rewritten (SPEC §15, ROADMAP 10.5.28): the command refuses
-    /// before it creates or writes anything, while `--check` still compares it with the generator.
+    /// A released format version's files are never rewritten (SPEC §15, ROADMAP 10.5.28): the command writes the
+    /// missing ones only, and nothing when one that exists differs; an unreleased version is rewritten.
     #[test]
-    fn a_released_format_version_is_never_rewritten() {
-        let error = writable((1, 0)).unwrap_err().to_string();
-        assert!(error.starts_with("format 1.0 is frozen"), "{error}");
-        assert!(
-            writable((1, u16::MAX)).is_ok(),
-            "a version no release wrote"
-        );
-        if !RELEASED.contains(&(FORMAT_MAJOR, FORMAT_MINOR)) {
-            return;
-        }
+    fn a_released_format_version_gets_its_missing_files_and_no_rewrite() {
         let root =
             std::env::temp_dir().join(format!("persia-xtask-fixtures-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        let error = run(&root, &[]).unwrap_err().to_string();
+        let fixtures = generate().unwrap();
+        assert!(fixtures.len() > 2);
+        let dir = root.join(dir());
+        // One file there and right, the others missing: the missing ones are written.
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(fixtures[0].name), &fixtures[0].bytes).unwrap();
+        assert_eq!(
+            write_dir(&root, &fixtures, true).unwrap(),
+            fixtures.len() - 1
+        );
+        assert!(check_dir(&root, &fixtures).unwrap());
+        // One file changed: refused, and nothing written, not even a missing one.
+        std::fs::write(dir.join(fixtures[0].name), b"changed").unwrap();
+        std::fs::remove_file(dir.join(fixtures[1].name)).unwrap();
+        let error = format!("{:#}", write_dir(&root, &fixtures, true).unwrap_err());
+        assert!(error.contains(fixtures[0].name), "{error}");
         assert!(error.contains(" is frozen: a release wrote it"), "{error}");
-        assert!(!root.join("crates").exists(), "the refusal wrote something");
-        assert!(run(&root, &["--check".to_owned()]).is_ok());
+        assert_eq!(
+            std::fs::read(dir.join(fixtures[0].name)).unwrap(),
+            b"changed"
+        );
+        assert!(!dir.join(fixtures[1].name).exists());
+        // `--check` reports the difference rather than passing.
+        assert!(!check_dir(&root, &fixtures).unwrap());
+        // A version no release wrote is rewritten whole.
+        assert_eq!(write_dir(&root, &fixtures, false).unwrap(), fixtures.len());
+        assert!(check_dir(&root, &fixtures).unwrap());
         std::fs::remove_dir_all(&root).unwrap();
     }
 

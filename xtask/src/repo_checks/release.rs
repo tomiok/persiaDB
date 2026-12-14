@@ -375,27 +375,34 @@ fn versions_sort_as_semantic_versioning_orders_them() {
 }
 
 /// The status label of a project whose only release is an alpha is "Alpha" (ROADMAP 10.5.27, decided by the
-/// maintainer on 2026-12-14): no page, no website source and no generator of the README says "pre-alpha". The
-/// ROADMAP, `PROGRESS.md`, the changelog and the ADRs are records of what was said, and are not read.
+/// maintainer on 2026-12-14): no page of `docs/` or of the website, no website source under `website/src` (`.md`, `.mdx`, `.mjs`, `.ts`,
+/// `.astro`, `.json`), no generator of the README, and neither the README, `SECURITY.md`, `SPEC.md` nor the crate
+/// docs of `persia` says "pre-alpha" (or "pre alpha"). The ROADMAP, `PROGRESS.md`, the changelog and the ADRs are
+/// records of what was said, and are not read.
 #[test]
 fn no_page_calls_the_project_pre_alpha() {
     use super::includes::files_under;
     let text = |f: &std::path::Path| {
         f.extension()
             .and_then(|e| e.to_str())
-            .is_some_and(|e| ["md", "mdx", "mjs", "astro", "rs"].contains(&e))
+            .is_some_and(|e| ["md", "mdx", "mjs", "ts", "astro", "json", "rs"].contains(&e))
     };
     let mut files: Vec<PathBuf> = [
         "README.md",
         "SECURITY.md",
         "SPEC.md",
+        "website/README.md",
         "website/astro.config.mjs",
+        "crates/persia/src/lib.rs",
     ]
     .into_iter()
     .map(PathBuf::from)
     .collect();
-    for dir in ["docs", "website/src", "xtask/src/progress"] {
-        files.extend(files_under(std::path::Path::new(dir), text));
+    // Each directory with a floor well below what it holds today, so an empty scan cannot pass.
+    for (dir, least) in [("docs", 50), ("website/src", 50), ("xtask/src/progress", 1)] {
+        let found = files_under(std::path::Path::new(dir), text);
+        assert!(found.len() >= least, "{dir}: {} files read", found.len());
+        files.extend(found);
     }
     files.retain(|f| !f.starts_with("docs/adr"));
     assert!(files.len() > 100, "{} files read", files.len());
@@ -403,7 +410,9 @@ fn no_page_calls_the_project_pre_alpha() {
         .iter()
         .filter(|f| {
             let page = read(f.to_str().unwrap()).to_lowercase();
-            page.contains("pre-alpha") || page.contains("prealpha") || page.contains("pre_alpha")
+            ["pre-alpha", "pre alpha", "prealpha", "pre_alpha"]
+                .iter()
+                .any(|label| page.contains(label))
         })
         .map(|f| f.display().to_string())
         .collect();
@@ -423,8 +432,7 @@ fn released_formats(changelog: &str) -> Vec<(String, (u16, u16))> {
         }
         let format = section
             .split_once("\n### Format\n")
-            .map(|(_, rest)| rest.split("\n### ").next().unwrap_or(""))
-            .unwrap_or("");
+            .map_or("", |(_, rest)| rest.split("\n### ").next().unwrap_or(""));
         let Some((_, after)) = format.split_once("writes format ") else {
             panic!(
                 "the section [{version}] names no format version under ### Format (\"writes format X.Y\")"
@@ -460,7 +468,7 @@ fn every_released_format_version_is_frozen() {
     let mut frozen = crate::fixtures::RELEASED.to_vec();
     frozen.sort_unstable();
     assert_eq!(versions, frozen, "{named:?}");
-    let two = "# C\n\n## [Unreleased]\n\n## [0.2.0] - 2027-01-01\n\n### Format\n- **`0.2.0` writes format 1.1**, x\n\n\
+    let two = "# C\n\n## [Unreleased]\n\n## [0.2.0] - 2027-01-01\n\nIt writes format 9.9 in its notice.\n\n### Format\n- **`0.2.0` writes format 1.1**, x\n\n\
                ## [0.1.0] - 2026-01-01\n\n### Added\n- y\n\n### Format\n- `0.1.0` writes format 1.0.\n";
     assert_eq!(
         released_formats(two),

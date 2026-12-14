@@ -39,8 +39,11 @@ No crates.io token lives in the repository or in CI: the maintainer publishes, i
    name the format version the release writes under **Format**. What a reader of the GitHub Release must see goes
    first, as paragraphs between the section's heading and its first subsection: long notes are cut (step 7), so
    `[0.1.0-alpha]` starts there with its notice that the format is unstable. An entry that says "not released yet"
-   is reworded: the section is read as the release. Add an empty `## [Unreleased]` above it and the link
-   references at the end of the file:
+   is reworded: the section is read as the release. So is an entry whose sentence waits on a ROADMAP leaf that is
+   done by now ("until ROADMAP x", "stays open", "is planned", "not ... yet"): search the section for them and
+   reword each whose leaf is `[x]`, since a released section is not edited afterwards (`[0.1.0-alpha]` kept five
+   such sentences and a sixth already stale, one of the six within its notes). Add an empty `## [Unreleased]` above
+   it and the link references at the end of the file:
    `[Unreleased]: https://github.com/tomiok/persiaDB/compare/vX.Y.Z...HEAD` and
    `[X.Y.Z]: https://github.com/tomiok/persiaDB/releases/tag/vX.Y.Z`. `cargo test -p xtask` checks the shape and that
    the workspace's version has its section. If the tag will be pushed on another day than the section says, correct
@@ -93,17 +96,18 @@ No crates.io token lives in the repository or in CI: the maintainer publishes, i
    published version cannot be replaced.
    - **What a publish needs.** A crates.io API token of the maintainer's with the scopes `publish-new` (the first
      version of a crate) and `publish-update` (every later one), given with `cargo login` or in
-     `CARGO_REGISTRY_TOKEN`, and a verified email address on the crates.io account. Without either, crates.io refuses
-     the first crate and nothing is uploaded.
+     `CARGO_REGISTRY_TOKEN`, and a verified email address on the crates.io account. Without a token cargo stops
+     before it uploads anything; without a verified email crates.io refuses the first crate. Either way nothing is
+     uploaded.
    - **Resuming after a refusal part way.** crates.io limits how many new crates an account publishes in a short time:
      past it, it answers 429 with the time to wait, and the run stops after the crates it has uploaded. Once that time
      has passed, publish only what is left, one crate at a time and in the same order, from the same checkout:
-     `cargo publish --locked -p <crate>`. Running the whole command again would try to upload versions that already
-     exist, which crates.io refuses. `https://index.crates.io/pe/rs/persia` (one file per crate, under the first two
-     and the next two letters of its name) lists the versions that are up.
-   - **`v0.1.0-alpha`** (2026-12-14, by the maintainer, from a clean clone of the tag): the first try was refused for
-     want of a token and the second for want of a verified email, with nothing uploaded; the third published
-     `persia-format`, `persia-storage`, `persia-analysis`, `persia-engine` and `persia-blob`, then met the new-crate
+     `cargo publish --locked -p <crate>`. Running the whole command again fails before it uploads anything, naming a
+     crate whose version is already in the index. `https://index.crates.io/pe/rs/persia` (one file per crate, under
+     the first two and the next two letters of its name) lists the versions that are up.
+   - **`v0.1.0-alpha`** (2026-12-14, by the maintainer, from a clean clone of the tag): the first try stopped for want
+     of a token and the second was refused for want of a verified email, with nothing uploaded; the third published
+     `persia-analysis`, `persia-format`, `persia-storage`, `persia-blob` and `persia-engine`, then met the new-crate
      limit (429); `persia` and `persia-cli` followed with `cargo publish --locked -p`. The seven crates are on
      crates.io at `0.1.0-alpha`; `persia-server` and `persia-proto` are not.
 
@@ -401,7 +405,7 @@ for a repository with the setting off; on 2026-12-13 the API answered 200 with `
 
   On 2026-12-14, before the first release tag (rule-suites 5794898047, 5794899960 and 5794900652): the creation was
   judged `bypass`, its rule `creation` failing and the admin role bypassing it, while the second ruleset's three
-  rules passed; the move was refused (`GH013`, "Cannot update this protected ref" and "Cannot force-push to this
+  rules passed; the move was refused (`GH013`, "Cannot update this protected ref." and "Cannot force-push to this
   tag": `update` and `non_fast_forward` failed), and so was the deletion (`GH013`, "Cannot delete this tag":
   `deletion` failed). It was taken away as written below, the deletion with the second ruleset off judged `pass`
   (rule-suite 5794904904), and it started no workflow.

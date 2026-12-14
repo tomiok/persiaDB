@@ -11,9 +11,9 @@ an npm break, or the other way around.
 
 | Number | What it versions | Who bumps it | Stability today |
 |---|---|---|---|
-| File format `format_major.minor` | Bytes in a `.persia` file (SPEC §15) | A format change, with the four-step discipline: SPEC, version or flag, ADR, golden fixture | `1.0`, frozen since `v0.1.0-alpha` (SPEC §15); no compatibility promise until the v1.0 release. [`FORMAT_MAJOR` is 1 and `FORMAT_MINOR` is 0](https://github.com/tomiok/persiaDB/blob/main/crates/persia-format/src/header.rs). No compatibility promise across releases. |
+| File format `format_major.minor` | Bytes in a `.persia` file (SPEC §15) | A format change, with the four-step discipline: SPEC, version or flag, ADR, golden fixture | `1.0`, frozen since `v0.1.0-alpha` (SPEC §15); no compatibility promise until the v1.0 release. [`FORMAT_MAJOR` is 1 and `FORMAT_MINOR` is 0](https://github.com/tomiok/persiaDB/blob/main/crates/persia-format/src/header.rs). |
 | C ABI `PERSIA_ABI_MAJOR.MINOR` | Symbols, struct layout, error code numbers, JSON fields the languages share | A breaking change to [c-abi.md](./c-abi.md) | Will start at `0.1` with the crate. Major may break on every pre-1.0 release. |
-| Language package | The Go module and the npm packages, semver | A breaking change to the Go or TypeScript API in [go.md](./go.md) / [typescript.md](./typescript.md) | `0.x` until the format is frozen and the API has shipped. `0.x` may break. |
+| Language package | The Go module and the npm packages, semver | A breaking change to the Go or TypeScript API in [go.md](./go.md) / [typescript.md](./typescript.md) | `0.x` until the v1.0 release promises to keep reading the format and the API has shipped. `0.x` may break. |
 
 A binding release records the core git revision it was built from and the ABI major it exports. The
 file format it can open is exactly the format that core can open. The SDK does not carry its own

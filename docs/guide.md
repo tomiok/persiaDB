@@ -9,7 +9,7 @@
 This guide is the narrative source for the project website. Each second-level heading is a page.
 It describes the product as specified, and it marks every feature **done**, **in progress**, or **planned**.
 
-[`SPEC.md`](../SPEC.md) is the design contract (draft v0.1, format version 1.0, unstable).
+[`SPEC.md`](../SPEC.md) is the design contract (draft v0.1, format version 1.0, frozen since `v0.1.0-alpha`, with no compatibility promise until v1.0).
 When this guide and the SPEC disagree, the SPEC wins and this guide is a bug.
 [`docs/architecture.md`](./architecture.md) is the map of the code for contributors.
 
@@ -58,9 +58,9 @@ The public facade `persia` exports `Db`, `OpenOptions` and `Collection` over tha
 the local pack file (M10, in progress; released as `0.1.0-alpha`). `persia-server` is a placeholder (M11). Cloud storage and the
 server are still ahead.
 
-The first tagged release, `v0.1.0-alpha`, is ROADMAP M10. Its format, 1.0, is frozen (SPEC §15): a later layout change
-makes an older release refuse a file, not misread it, and the promise to keep reading old files starts at `v1.0`
-(M15).
+The first tagged release, `v0.1.0-alpha`, is ROADMAP M10. Its format, 1.0, is frozen (SPEC §15): a file a later
+layout change writes cannot be misread by an older release, and the promise to keep reading old files starts at
+`v1.0` (M15).
 
 ### Why
 
@@ -863,7 +863,7 @@ handle holds a reader lease (13.7.7).
 
 ### M10 — Embedded API
 
-In progress (90 of 98). Depends on M6, M7, M8, and M9. The first user-facing release, `v0.1.0-alpha`, was tagged and
+In progress (90 of 98, 2026-12-14). Depends on M6, M7, M8, and M9. The first user-facing release, `v0.1.0-alpha`, was tagged and
 published on 2026-12-14 (10.5.2): a GitHub Release marked as a pre-release, and the crates `persia`, `persia-engine`,
 `persia-blob`, `persia-storage`, `persia-format`, `persia-analysis` and `persia-cli` on crates.io. Done: public `Db`,
 `OpenOptions` and `Collection` (with documents, search, blobs, `Db::backup`, and the `async` feature's `AsyncDb` and

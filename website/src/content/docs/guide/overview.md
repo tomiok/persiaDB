@@ -20,7 +20,7 @@ head:
 > [PROGRESS.md](https://github.com/tomiok/persiaDB/blob/main/PROGRESS.md) when the site is built:
 > %%PROGRESS_SUMMARY%%.
 
-[SPEC.md](https://github.com/tomiok/persiaDB/blob/main/SPEC.md) is the design contract (draft v0.1, format version 1.0, unstable).
+[SPEC.md](https://github.com/tomiok/persiaDB/blob/main/SPEC.md) is the design contract (draft v0.1, format version 1.0, frozen since `v0.1.0-alpha`, with no compatibility promise until v1.0).
 When these pages and the SPEC disagree, the SPEC wins.
 [docs/architecture.md](https://github.com/tomiok/persiaDB/blob/main/docs/architecture.md) is the map of the code for contributors.
 
@@ -69,8 +69,8 @@ The workspace exists and CI runs (ROADMAP M0, the project bootstrap, done), and
 Those pieces are library code. %%LIBRARY_NOW%%
 See [Getting started](/guide/getting-started/) and [Milestones](/guide/roadmap/).
 
-The first release, `v0.1.0-alpha`, is ROADMAP M10. Its format, 1.0, is frozen: a later layout change makes an older
-release refuse a file, not misread it, and the promise to keep reading old files starts at `v1.0` (M15).
+The first release, `v0.1.0-alpha`, is ROADMAP M10. Its format, 1.0, is frozen: a file a later layout change writes
+cannot be misread by an older release, and the promise to keep reading old files starts at `v1.0` (M15).
 
 ## Why
 

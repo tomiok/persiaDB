@@ -18,10 +18,11 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   pages' status lines, `llms.txt`). The on-disk format is still unstable until 1.0, and the release's notice still
   says what that means.
 - Docs (SPEC §15, ROADMAP 10.5.28): a format version is frozen once a release writes it, a release before 1.0
-  included, so `v0.1.0-alpha` froze format 1.0. A later change to the layout sets a feature flag or bumps a version,
-  so an older release refuses a newer file (or opens it read-only) and never misreads it; before 1.0 a later release
-  may still stop reading an older file, and then refuses it. `cargo xtask fixtures` refuses to rewrite a released
-  format version's golden files. Nothing in the format changed.
+  included, so `v0.1.0-alpha` froze format 1.0. A later change to the layout sets an `incompat_flags` or
+  `rocompat_flags` bit, or bumps `format_major` or the changed encoding's version, so an older release never
+  misreads a newer file: it refuses it, or for a `rocompat_flags` bit reads it without rewriting it. Before 1.0 a later
+  release may still stop reading an older file, and then refuses it. `cargo xtask fixtures` writes only the missing
+  golden files of a released format version and rewrites none. Nothing in the format changed.
 
 ## [0.1.0-alpha] - 2026-12-14
 

@@ -427,13 +427,16 @@ maintainer on 2026-12-14:
    generated line, the website and the docs call it one, and a repo check keeps "pre-alpha" off the pages. The
    instability is said separately: the format and the API make no promise until 1.0.
 2. **A tag before 1.0 freezes the format version it writes** (ROADMAP 10.5.28): `v0.1.0-alpha` froze format 1.0. A
-   later layout change never amends 1.0 in place: it sets a feature flag or bumps a version, so a release that does
-   not know the change refuses the file (or opens it read-only) and never misreads it, and the golden files of 1.0
+   later layout change never amends 1.0 in place: it sets an `incompat_flags` or `rocompat_flags` bit, or bumps
+   `format_major` or the changed encoding's version, so a release that does not know the change never misreads the
+   file (it refuses it, or for a `rocompat_flags` bit reads it without rewriting it), and the golden files of 1.0
    stay as they are. What 1.0 does not bring before v1.0 is the promise to keep reading: a later `0.x` release may stop
    reading a frozen layout, and then refuses it. SPEC §15, `docs/stability.md` and `cargo xtask fixtures` say this:
-   the command refuses to rewrite the directory of a released format version, and a repo check holds its list of
-   them to the format versions the changelog's released sections name. Read the other way (nothing freezes before
-   1.0), an alpha binary could misread a newer file without a word, which the release's notice does not allow.
+   for a released format version the command writes only the files its directory lacks and rewrites none, and a
+   repo check holds its list of them to the format versions the changelog's released sections name. Read the other
+   way (nothing freezes before 1.0), an alpha binary could misread a newer file without a word; the release's notice
+   holds either way, since it promises no release before 1.0 reads another's file, but a silent misread is the
+   failure the format's flags and version fields exist to prevent.
    The cost: a dependency upgrade that changes the bytes the generator writes for a frozen version (zstd's one
    compressed frame) can no longer be regenerated; the generator keeps writing the frozen bytes or the change moves
    to a new version or flag.

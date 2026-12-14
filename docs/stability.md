@@ -79,7 +79,7 @@ How a release may move the format:
 | Release | May change |
 |---|---|
 | Major | Write a new `format_major`. A release still reads every format version released since 1.0. |
-| Minor | Write a new `format_minor` or set a new feature flag, so a file it wrote may be refused by an older release. Read every format version an earlier release of the same major wrote. |
+| Minor | Set a new `incompat_flags` or `rocompat_flags` bit or a new encoding version, so an older release may refuse a file it wrote, or read it without rewriting it. Read every format version an earlier release of the same major wrote. |
 | Patch | Nothing in the format: a patch release reads and writes what the release line did. |
 
 Writing to a file with a newer release can make it unreadable by an older one: new segments are written in the newer
@@ -87,8 +87,9 @@ format, and a database may mix segment versions while compaction upgrades the ol
 every released format version are kept forever, and CI opens them (SPEC §15).
 
 Before 1.0, a release may refuse any file an earlier release wrote, but it does not misread one: a format version is
-frozen once a release writes it, a release before 1.0 included, so a later change to the layout sets a feature flag or
-bumps a version, and a release that does not know the change refuses the file or opens it read-only (SPEC §15,
+frozen once a release writes it, a release before 1.0 included, so a later change to the layout sets an
+`incompat_flags` or `rocompat_flags` bit, or bumps `format_major` or the changed encoding's version, and a release that
+does not know the change refuses the file or, for a `rocompat_flags` bit, reads it without rewriting it (SPEC §15,
 ROADMAP 10.5.28).
 `v0.1.0-alpha`, the first release, says at the top of its release notes (the section `[0.1.0-alpha]` of
 `CHANGELOG.md`, ROADMAP 10.5.2) that it writes format 1.0, that a later `0.x` release may refuse a file it wrote, and

@@ -1089,8 +1089,11 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// What GitHub answered the maintainer's `gh` for this repository on 2026-12-14, the day of `v0.1.0-alpha`,
-    /// verbatim: the immutable-releases setting, the list of tag rulesets, and the two rulesets (path, answer).
+    /// What GitHub answered the maintainer's `gh` login for this repository at 05:36 UTC on 2026-12-14, the day of
+    /// `v0.1.0-alpha`, after the release, verbatim: the immutable-releases setting, the list of tag rulesets, and the
+    /// two rulesets (path, answer). The maintainer's own capture that morning holds the two rulesets only, and they
+    /// differ from these only in ruleset 29450440's `updated_at`, which switching it off and on again for the scratch
+    /// tag moved.
     /// An admin gets `"bypass_actors": []` for a ruleset nobody bypasses, not a missing key as an outsider does.
     const ADMIN_ANSWERS: [(&str, &str); 4] = [
         (
