@@ -289,6 +289,8 @@ fn child_create(path: &Path) {
             drop(c);
         }
         Err(Error::AlreadyExists { .. }) => report("exists"),
+        // Windows: the winner holds the lock beside the path and has not linked its container yet (ROADMAP 10.2.9).
+        Err(Error::Locked) if cfg!(windows) => report("locked"),
         Err(e) => report(&format!("error {e}")),
     }
 }
@@ -894,7 +896,10 @@ fn concurrent_creates_in_threads_yield_one_container() {
         let created = results.iter().filter(|r| r.is_ok()).count();
         for r in &results {
             assert!(
-                matches!(r, Ok(()) | Err(Error::AlreadyExists { .. })),
+                matches!(r, Ok(()) | Err(Error::AlreadyExists { .. }))
+                    // Windows: the winner holds the lock beside the path and has not linked its container yet
+                    // (ROADMAP 10.2.9).
+                    || (cfg!(windows) && matches!(r, Err(Error::Locked))),
                 "round {round}: {r:?}"
             );
         }
@@ -940,7 +945,10 @@ fn concurrent_creates_in_processes_yield_one_container() {
         "{outcomes:?}"
     );
     assert_eq!(
-        outcomes.iter().filter(|o| *o == "exists").count(),
+        outcomes
+            .iter()
+            .filter(|o| *o == "exists" || *o == "locked")
+            .count(),
         PROCESSES - 1,
         "{outcomes:?}"
     );

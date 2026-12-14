@@ -59,6 +59,11 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   tag" (ROADMAP 10.5.26). gh says that also when its own question about drafts failed, so a draft left by a failed run
   could get a second one. The job now also asks GitHub for the list of releases, drafts included, and stops when it
   holds the tag or when the list cannot be had.
+- `persia` on Windows: when several opens of one missing path race, the ones that lose fail at once with
+  `PERSIA_CONFLICT`, as SPEC §8.1 says, and no longer now and then with `PERSIA_TRANSIENT` while the winner is
+  still writing the new file (ROADMAP 10.2.9). `persia-storage`'s `Container::create` and `create_in` report
+  `Error::Locked`, not `Error::AlreadyExists`, when another handle holds the writer lock beside the path
+  (`<name>.persia.lock`) and nothing is at the path yet, or only a file that waits to be deleted. Unix is unchanged.
 
 ## [0.1.0-alpha] - 2026-12-14
 

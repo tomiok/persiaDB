@@ -493,8 +493,9 @@ impl<L: DocumentLog + ?Sized> Drop for LogMut<'_, L> {
 /// container file, on Windows `<name>.persia.lock` beside it), and at its path lookup once the name is removed
 /// (`NotFound`; on Windows also `PermissionDenied`, while a file the creator still has open waits to be deleted). On
 /// Unix an open that had the file before the removal finds it unlinked once it takes the lock, and opens the path
-/// again (`Container::open`). A racing create takes the lock beside the path first (Windows) or links its new file to
-/// the name (Unix) and gets `AlreadyExists` while the name, or that lock, is taken; so the file removed is the one
+/// again (`Container::open`). A racing create takes the lock beside the path first (Windows), and gets
+/// `AlreadyExists` while the name exists, or `Locked` once it is removed or waits to be deleted (ROADMAP 10.2.9), or
+/// links its new file to the name (Unix) and gets `AlreadyExists` while it is taken; so the file removed is the one
 /// `create` made. A removal or sync that fails is reported with the pack error: a retry would not work.
 fn remove_created_container<F: ContainerFile>(
     vfs: &dyn Vfs<File = F>,

@@ -2768,12 +2768,16 @@ directory is missing.
 
 **Racing opens.** The facade looks for the file, then opens or creates it, so the file can appear or vanish in
 between. A create that finds the name taken (another open created it first) starts over and opens the file; an
-open that finds the file gone starts over and decides again. So when several read-write opens of one missing path
-race, one of them creates the database and holds it, and each of the others either opens it once the holder
-closed or fails at once as a second writer (§8.4): none is told the file exists, is missing or is damaged, and
-the file is never replaced. A reader racing the create finds no file, or the database (empty until its first
-commit). After 8 starts the open fails as transient. A blob pack left at `<name>.persia.blobs` with no
-container beside it refuses the create (a conflict: the new database could not use it), and nothing is created.
+open that finds the file gone starts over and decides again. On Windows a create takes the writer lock beside the
+path (§4.5.1) before it writes the file, so a create that finds that lock taken and no file meets another writer
+(a create in progress, or one that removed what it created): it fails at once as a second writer, as it would
+once the file is there (ROADMAP 10.2.9).
+So when several read-write opens of one missing path race, one of them creates the database and holds it, and
+each of the others either opens it once the holder closed or fails at once as a second writer (§8.4): none is
+told the file exists, is missing or is damaged, and the file is never replaced. A reader racing the create finds
+no file, or the database (empty until its first commit). After 8 starts the open fails as transient. A blob pack
+left at `<name>.persia.blobs` with no container beside it refuses the create (a conflict: the new database could
+not use it), and nothing is created.
 
 **What a path is.** The argument of `Db::open` is a filesystem path, or a URL (§10.2). It is a URL only when it
 starts with `scheme://`, so `C:\data\app.persia` is a path, and a path is never percent-decoded. An empty
