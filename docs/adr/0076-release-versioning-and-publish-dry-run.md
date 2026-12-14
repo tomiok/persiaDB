@@ -342,3 +342,25 @@ the documented path cannot run before a Release exists).
 Not decided: a job after `release` that runs the `https://` form on the two macOS runners. It would put the leaf's
 "on a macOS runner" in the workflow and need no Mac at hand, but it cannot hold a publication back and would itself
 be unrun until the first tag.
+
+## Amendment (2026-12-13, ROADMAP 10.5.17, the second): a manual workflow checks a Release's macOS downloads
+
+The amendment above left one thing undecided, a job after `release` that runs the `https://` form of
+`scripts/dist.sh macos-install` on the two macOS runners, and gave the leaf's last step to a Mac. The maintainer has
+no Mac at hand for the first release (2026-12-13; one may follow).
+
+1. **A workflow of its own, started by hand**: `.github/workflows/macos-install.yml` takes the tag of a published
+   Release, checks that tag out and runs `bash scripts/dist.sh macos-install` with the Release's download address
+   on `macos-26` and `macos-26-intel`. It refuses a tag that is not `v` + the version of the tree it checked out,
+   since the script names the archives after that version.
+2. **Not a job of the release workflow.** A job after `release` there would make the pull request that adds it a
+   signing run, would run in a workflow whose jobs are held to their exact text, and could not hold a publication
+   back anyway. The new workflow has `contents: read` and nothing else: no identity token, no secret, no upload;
+   nothing it does can be taken for a release.
+3. **ROADMAP 10.5.17 is ticked by its run** for `v0.1.0-alpha`, the leaf's "on a macOS runner from a downloaded
+   archive". A run of the command on a Mac, when one is at hand, shows the same on a user's machine.
+
+What it does not show: GitHub starts a manual workflow only from a file on the default branch, and the command
+needs a published Release, so the workflow cannot run before the first tag; until then the repo checks hold its
+text, run its step with a stand-in for the script, and the `https://` form against a stand-in `curl`. And, as
+before, no hosted runner shows Gatekeeper's refusal: that needs a Mac with a screen, which was not used.

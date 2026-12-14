@@ -25,6 +25,8 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   `xattr -d com.apple.quarantine <archive>` before it is unpacked (`tar` and the Finder both pass the mark on).
   `docs/releasing.md` ("macOS: Gatekeeper and the quarantine mark") has the commands, and what no run on a hosted
   runner can show. For contributors, `scripts/dist.sh macos-install`.
+  A manual workflow, `macos-install`, runs the same paths against a published Release's download address on a Mac
+  of each architecture (`gh workflow run macos-install.yml -f tag=vX.Y.Z`); it reads only and signs nothing.
 - The Windows binaries are started on a Windows without the Visual C++ runtime in every run of the release workflow
   (ROADMAP 10.5.22, ADR-0076 amended). The runner that builds them has the runtime, so the build job also runs both
   binaries, unpacked from their archives, in Microsoft's Nano Server image (pinned by digest), where no

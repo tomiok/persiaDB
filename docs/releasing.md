@@ -69,9 +69,12 @@ No crates.io token lives in the repository or in CI: the maintainer publishes, i
    gh's own "release not found" can also mean that its question about drafts failed (ROADMAP 10.5.26). With
    immutable releases on, whether a deleted draft leaves the tag's name usable is not documented
    ([Who may make a release](#who-may-make-a-release)). Do not start the workflow by hand on a tag: it refuses,
-   since that run would sign other archives as the release. Then check a download yourself ([Verifying a download](#verifying-a-download)), and on a Mac run
-   `bash scripts/dist.sh macos-install https://github.com/tomiok/persiaDB/releases/download/vX.Y.Z`
-   ([macOS](#macos-gatekeeper-and-the-quarantine-mark)).
+   since that run would sign other archives as the release. Then check a download yourself
+   ([Verifying a download](#verifying-a-download)), and start the `macos-install` workflow with the tag
+   (`gh workflow run macos-install.yml -f tag=vX.Y.Z`): it runs
+   `bash scripts/dist.sh macos-install https://github.com/tomiok/persiaDB/releases/download/vX.Y.Z` on a Mac of each
+   architecture ([macOS](#macos-gatekeeper-and-the-quarantine-mark)). With a Mac at hand, run that command on it
+   too.
    The `release` job has not run yet: see [What no dry run shows](#what-no-dry-run-shows) before the first tag.
 8. **Publish.** From a clean checkout of the tag, with the maintainer's crates.io token:
    `cargo publish --workspace --locked --exclude persia-server --exclude persia-proto`. The server and its protocol
@@ -215,12 +218,18 @@ browser puts on what it downloads and `curl` does not.
   binary that carries the mark (measured on both, with `spctl --status` reporting assessments enabled and
   `csrutil status` reporting System Integrity Protection disabled; which of their differences from a user's Mac
   lets it start was not established), so the job checks the mark, never the dialog. A Mac with a screen was not
-  used. And a download from a published Release: no run of the workflow makes one, a tag's included, since the job
-  runs before `release` on the run's own archives, fetched from a directory.
+  used, and none was at hand for the first release (the maintainer, 2026-12-13).
+- **A download from a published Release.** No run of the release workflow makes one, a tag's included, since its
+  job runs before `release` on the run's own archives, fetched from a directory.
   `bash scripts/dist.sh macos-install https://github.com/tomiok/persiaDB/releases/download/vX.Y.Z` runs the same
-  paths on a Mac against a Release's files. It is run by hand after the first tag's Release is published (step 7),
-  and ROADMAP 10.5.17 stays open until it has (ROADMAP 10.5.2); until then only a stand-in `curl` of the repo
-  checks has answered that form.
+  paths against a Release's files, on a Mac. The workflow `macos-install`
+  (`.github/workflows/macos-install.yml`) is that command on `macos-26` and `macos-26-intel`: it is started by hand
+  with the tag of a published Release (Actions, `macos-install`, "Run workflow", or
+  `gh workflow run macos-install.yml -f tag=vX.Y.Z`), checks that tag out, and publishes and signs nothing. GitHub
+  starts it only once the file is on the default branch, and it needs a Release to download from, so it has never
+  run: its first run follows the first tag (step 7), and ROADMAP 10.5.17 stays open until that run has passed
+  (ROADMAP 10.5.2). Until then only a stand-in `curl` of the repo checks has answered the `https://` form. On a Mac
+  of your own the command shows the same on a user's machine; neither shows Gatekeeper's refusal.
 
 The workflow runs on a version tag (step 7), and as a **dry run** of the workspace's version, with no tag: on a pull
 request that changes the workflow, `scripts/dist.sh`, `Cargo.toml`, `Cargo.lock` or `rust-toolchain.toml` (so on every
@@ -419,9 +428,9 @@ written and never run:
   pre-release mark of a `-alpha` version (the dry run prints the command and reads `[Unreleased]`; a release PR's
   dry run reads the version's section in its first job);
 - a download from the published Release verifying on a user's machine;
-- the macOS install paths on a Release's own files: every run of the workflow, a tag's too, fetches the run's
-  archives from a directory, so this is shown by the command of step 7 alone, run by hand on a Mac
-  ([macOS](#macos-gatekeeper-and-the-quarantine-mark)).
+- the macOS install paths on a Release's own files: every run of the release workflow, a tag's too, fetches the
+  run's archives from a directory, so this is shown by the `macos-install` workflow of step 7 alone, started by hand
+  for the tag, or by its command on a Mac ([macOS](#macos-gatekeeper-and-the-quarantine-mark)).
 
 `cargo test -p xtask` runs `sign`, `verify-release` and `publish` on a tag with stand-ins for `cosign` and `gh`. That
 shows what the script does with their answers: the order of the four `gh` calls and their arguments (for the
@@ -431,8 +440,9 @@ it before anything is published. It shows nothing of what the real `gh` and GitH
 
 ROADMAP 10.5.4 stays open until the first tag has shown the first four: its run the first three, and the
 maintainer's own check of a download from the published Release (step 7) the fourth. The last belongs to ROADMAP
-10.5.17, which stays open until `scripts/dist.sh macos-install` has run on a Mac against that Release's download
-address; no run of the workflow shows either of the last two.
+10.5.17, which stays open until `scripts/dist.sh macos-install` has run against that Release's download address, on
+the two macOS runners (the `macos-install` workflow) or on a Mac; no run of the release workflow shows either of the
+last two.
 
 Known limits of these archives, each a ROADMAP leaf: there is no static musl archive for Linux (10.5.21); the macOS
 binaries are not signed with a Developer ID or notarized (10.5.25); and two runs do not produce the same bytes
