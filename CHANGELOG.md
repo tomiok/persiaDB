@@ -24,6 +24,14 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   release may still stop reading an older file, and then refuses it. `cargo xtask fixtures` writes only the missing
   golden files of a released format version and rewrites none. Nothing in the format changed.
 
+### Fixed
+
+- `persia` on Windows: when several opens of one missing path race, the ones that lose fail at once with
+  `PERSIA_CONFLICT`, as SPEC §8.1 says, and no longer now and then with `PERSIA_TRANSIENT` while the winner is
+  still writing the new file (ROADMAP 10.2.9). `persia-storage`'s `Container::create` and `create_in` report
+  `Error::Locked`, not `Error::AlreadyExists`, when another handle holds the writer lock beside the path
+  (`<name>.persia.lock`) and nothing is at the path yet, or only a file that waits to be deleted. Unix is unchanged.
+
 ## [0.1.0-alpha] - 2026-12-14
 
 **An alpha, with an unstable on-disk format.** `v0.1.0-alpha` is the first release of Persia DB, and a pre-release.

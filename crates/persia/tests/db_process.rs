@@ -1684,6 +1684,31 @@ fn race(round: u64, racers: usize, hold: bool) {
     assert_no_temporary_files(work.path(), &ctx);
 }
 
+/// Windows (ROADMAP 10.2.9): an open of a missing path while another create holds the writer lock beside it
+/// (`<name>.persia.lock`, SPEC §4.5.1) and has not linked its container yet fails at once as a second writer
+/// (SPEC §8.1 "Racing opens", §8.4), and creates nothing. It used to be told the name was taken, look for the file,
+/// not find it, and start over until it failed as transient: what `racing_creates_across_processes` met now and
+/// then on the Windows runners.
+#[cfg(windows)]
+#[test]
+fn an_open_racing_a_create_in_progress_is_a_second_writer() {
+    let work = Workdir::new();
+    let path = work.path().join("app.persia");
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(work.path().join("app.persia.lock"))
+        .unwrap();
+    lock.try_lock().unwrap();
+    let err = Db::open(&path).unwrap_err();
+    assert_eq!(err.code(), ErrorCode::Conflict, "{err}");
+    assert!(!path.exists(), "the open created {}", path.display());
+    drop(lock);
+    Db::open(&path).unwrap().close().unwrap();
+}
+
 #[test]
 fn racing_creates_across_processes() {
     for round in 0..RACE_ROUNDS {

@@ -31,8 +31,11 @@ lock, `LockFileEx` through `File::try_lock`, is mandatory on Windows, so it kept
    never removed (removing it would race with a writer taking it). Readers of the container are never blocked. A
    bare `File` cannot be locked (`ContainerFile::try_lock` is `Unsupported`), so `Container::open_on` read-write,
    `create_on` and `compact_into` on a `File` fail instead of running unlocked; the path API (`create`, `open`,
-   `compact`) holds the lock beside the container. A create that finds the lock held reports `AlreadyExists`:
-   a container is open, or being created, at that path.
+   `compact`) holds the lock beside the container. A create that finds the lock held reports `AlreadyExists` if
+   something is at the path (a container is open there), and `Locked` if nothing is, or only a file that waits to
+   be deleted (another writer is creating a container there, or removed the one it created). Amended 2026-12-14,
+   ROADMAP 10.2.9: this item said `AlreadyExists` for both, so a racing open of a missing path looked for a file
+   that was not there yet and, after 8 starts, failed as transient (SPEC §8.1 "Racing opens").
 4. **Readers racing a replace.** Opening an object that a concurrent `put` is replacing can briefly fail with
    `ERROR_ACCESS_DENIED` (the replaced file is pending deletion); the local backend retries the open.
 5. **No file identity.** The standard library exposes none on Windows, so the checks that a path still names the

@@ -93,9 +93,12 @@ impl<F: ContainerFile + 'static> Container<F> {
     /// stale temporary file, `<name>.persia.tmp.<nonce>.<n>`). The file system must support hard links.
     ///
     /// # Errors
-    /// [`Error::AlreadyExists`] if `path` exists, or [`Error::Io`]. An `Io` error from removing the temporary name,
-    /// syncing the directory or canonicalizing `path` comes after the link: the container then exists at `path`,
-    /// unlocked, and a retry gets `AlreadyExists`.
+    /// [`Error::AlreadyExists`] if `path` exists; [`Error::Locked`] if another handle holds the writer lock beside
+    /// `path` (Windows, SPEC §4.5.1) while nothing is at `path`, or only a file that waits to be deleted: another writer
+    /// is there, a create that has not linked its container yet or one that removed it (ROADMAP 10.2.7), and an open
+    /// would not find a file; or [`Error::Io`]. An `Io` error from removing the temporary name, syncing the directory
+    /// or canonicalizing `path` comes after the link: the container then exists at `path`, unlocked, and a retry gets
+    /// `AlreadyExists`.
     pub fn create_in(vfs: Arc<dyn Vfs<File = F>>, path: impl AsRef<Path>) -> Result<Self> {
         Self::create_located(vfs, path.as_ref(), false)
     }
@@ -104,10 +107,21 @@ impl<F: ContainerFile + 'static> Container<F> {
     fn create_located(vfs: Arc<dyn Vfs<File = F>>, path: &Path, own_file: bool) -> Result<Self> {
         let dir = parent_or_cwd(path);
         let mut beside = super::UnlockOnDrop::new(match lock_beside(&*vfs, path) {
-            // A writer holds the lock beside the path: a container is open there, or being created.
+            // A writer holds the lock beside the path: a container is open there (the name is taken), or another
+            // create has not linked its container yet or removed it (a second writer, ROADMAP 10.2.9). On Windows a
+            // file that waits to be deleted refuses the lookup, as in `LocalStorage`'s temporary-file check.
             Err(Error::Locked) => {
-                return Err(Error::AlreadyExists {
-                    path: path.to_owned(),
+                return Err(match vfs.entry_kind(path) {
+                    Err(err)
+                        if err.kind() == io::ErrorKind::NotFound
+                            || (cfg!(windows) && err.kind() == io::ErrorKind::PermissionDenied) =>
+                    {
+                        Error::Locked
+                    }
+                    Err(err) => Error::io("look for the container")(err),
+                    Ok(_) => Error::AlreadyExists {
+                        path: path.to_owned(),
+                    },
                 });
             }
             other => other?,
