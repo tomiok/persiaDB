@@ -209,8 +209,9 @@ rejects both (`spctl --assess --type execute`). What decides whether a binary st
 it: it looks at a file that carries the quarantine mark, the extended attribute `com.apple.quarantine`, which a
 browser puts on what it downloads and `curl` does not.
 
-- **With `curl`, in a terminal.** No mark, and nothing to take off. This is also what an install script does
-  (ROADMAP 10.5.7). Check the download before you run it ([Verifying a download](#verifying-a-download)).
+- **With `curl`, in a terminal.** No mark, and nothing to take off. This is also what the install script does
+  ([The install script](#the-install-script)). Check the download before you run it
+  ([Verifying a download](#verifying-a-download)).
 
   ```sh
   curl --proto '=https' --tlsv1.2 -fLO https://github.com/tomiok/persiaDB/releases/download/vX.Y.Z/persia-vX.Y.Z-aarch64-apple-darwin.tar.gz
@@ -473,6 +474,28 @@ In a directory with the files of a release (for one archive: the archive, its `.
    another ref.
 
 A checksum alone shows that a download is complete; only the signature shows where it came from.
+
+### The install script
+
+On Linux and macOS, `scripts/install.sh` (POSIX `sh`, ROADMAP 10.5.7) installs `persia` from a Release. A user
+fetches it from `main` and reads it before running it:
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSLO https://raw.githubusercontent.com/tomiok/persiaDB/main/scripts/install.sh
+sh install.sh [--version X.Y.Z] [--to <dir>] [--no-signature]
+```
+
+It picks the archive of the machine (`uname -s`, `uname -m`: the four Linux and macOS targets above; on any other
+machine it installs nothing and exits non-zero), downloads it with `SHA256SUMS` and `SHA256SUMS.sigstore.json` from
+the Release of `--version` (default: the newest Release the API lists, a pre-release included), checks the signature
+of `SHA256SUMS` with the command of [Verifying a download](#verifying-a-download), then the archive against its line,
+before anything is unpacked, runs the binary's `--version`, and moves it into `--to` (default: `$PERSIA_INSTALL_DIR`,
+or `~/.local/bin`). Without cosign it stops, unless `--no-signature` (or `PERSIA_NO_SIGNATURE=1`) says to go on with
+the checksum alone. A failed check installs nothing. The script is served from `main`, not from a Release, so it is
+neither in `SHA256SUMS` nor signed: reading it is the check (ROADMAP 10.5.30 attaches it to each Release). There is
+no PowerShell script for Windows yet (ROADMAP 10.5.7); there, `cargo install persia-cli` builds from source (with
+`--version X.Y.Z` for a pre-release). CI's `install` job runs the script against the newest Release on Linux (with the
+pinned cosign of `scripts/dist.sh`) and on macOS (`--no-signature`).
 
 ### What no dry run shows
 

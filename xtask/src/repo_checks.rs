@@ -22,6 +22,8 @@ mod guides;
 #[cfg(test)]
 mod includes;
 #[cfg(test)]
+mod install;
+#[cfg(test)]
 mod lint;
 #[cfg(test)]
 mod macos_release;

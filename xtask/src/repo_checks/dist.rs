@@ -74,7 +74,7 @@ const DRY_RUN_PATHS: [&str; 5] = [
     "rust-toolchain.toml",
 ];
 
-fn workspace_version() -> String {
+pub(super) fn workspace_version() -> String {
     let manifest: toml::Table = read("Cargo.toml").parse().unwrap();
     manifest["workspace"]["package"]["version"]
         .as_str()
@@ -2430,7 +2430,7 @@ fn outcome(out: std::process::Output) -> (Option<i32>, String, String) {
 
 /// The names `scripts/dist.sh <command>` prints, one per line.
 #[cfg(unix)]
-fn listed(command: &str) -> Vec<String> {
+pub(super) fn listed(command: &str) -> Vec<String> {
     let (code, stdout, stderr) = outcome(dist(&[command], None));
     assert_eq!(code, Some(0), "{command}: {stderr}");
     stdout.lines().map(str::to_owned).collect()

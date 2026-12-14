@@ -166,7 +166,14 @@ The response says what happened. In Rust, `SearchResponse::relaxation` has `leve
 
 ## Command line
 
-The binary is `persia`, in the `persia-cli` crate. `cargo install persia-cli --version 0.1.0-alpha` builds it from crates.io (Cargo installs a pre-release only when the version names it), and the [`v0.1.0-alpha` release](https://github.com/tomiok/persiaDB/releases/tag/v0.1.0-alpha) has prebuilt archives of it. From a clone of the repository, run it as `cargo run -p persia-cli -- <command>`. Import a JSON Lines file into a new database, search it, and print its statistics:
+The binary is `persia`, in the `persia-cli` crate. `cargo install persia-cli --version 0.1.0-alpha` builds it from crates.io (Cargo installs a pre-release only when the version names it), and the [`v0.1.0-alpha` release](https://github.com/tomiok/persiaDB/releases/tag/v0.1.0-alpha) has prebuilt archives of it. On Linux and macOS, the install script installs the archive of your machine from the newest Release, after checking the release's signature with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) and the archive's checksum (without cosign, `--no-signature` installs with the checksum alone; `--version X.Y.Z` picks a release, `--to <dir>` the directory, `~/.local/bin` by default). Read it before you run it:
+
+```bash
+curl --proto '=https' --tlsv1.2 -fsSLO https://raw.githubusercontent.com/tomiok/persiaDB/main/scripts/install.sh
+sh install.sh
+```
+
+From a clone of the repository, run it as `cargo run -p persia-cli -- <command>`. Import a JSON Lines file into a new database, search it, and print its statistics:
 
 ```bash
 echo '{"name": "notes", "fields": {"body": {"type": "text"}}}' > notes.schema.json

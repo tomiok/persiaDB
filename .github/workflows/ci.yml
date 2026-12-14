@@ -211,6 +211,39 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: bash scripts/semver.sh
 
+  install:
+    # ROADMAP 10.5.7: scripts/install.sh installs `persia` from the newest Release (a pre-release included) on Linux
+    # and macOS, as a user runs it. On Linux with the cosign scripts/dist.sh pins, so the release's real signature is
+    # checked with the documented command; on macOS, which has no pinned cosign, with `--no-signature` (the checksum
+    # alone). What it refuses (a changed archive, a bad signature, a machine without an archive) is tested with
+    # stand-ins in `cargo test -p xtask` (xtask/src/repo_checks/install.rs), which runs in the test job on both.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install from the newest Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          OS: ${{ runner.os }}
+        run: |
+          # The newest Release, as the script's own default picks it, asked with the job's token: the API's
+          # limit without one is per address, and runners share theirs.
+          tag="$(gh api "repos/$REPOSITORY/releases?per_page=1" --jq '.[0].tag_name')"
+          if [ "$OS" = Linux ]; then
+            bash scripts/dist.sh cosign-install "$RUNNER_TEMP/cosign"
+            PATH="$RUNNER_TEMP/cosign:$PATH" sh scripts/install.sh --version "$tag" --to "$RUNNER_TEMP/bin"
+          else
+            sh scripts/install.sh --version "$tag" --to "$RUNNER_TEMP/bin" --no-signature
+          fi
+          test "$("$RUNNER_TEMP/bin/persia" --version)" = "persia ${tag#v}"
+
   repo-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 20

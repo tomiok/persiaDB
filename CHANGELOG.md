@@ -21,6 +21,13 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   a release PR fails when its version does not carry the bump its breaks need. The tool is a download pinned by
   version and SHA-256, a dependency of no crate. It does not follow the types `persia` re-exports from
   `persia-engine` and `persia-blob`: their changes show in the public-API snapshot only (ROADMAP 10.5.29).
+- An install script for Linux and macOS, `scripts/install.sh` (POSIX `sh`, ROADMAP 10.5.7; `docs/releasing.md`, "The
+  install script"): fetched from `main`, it installs `persia` from the newest Release (a pre-release included) or the
+  one `--version` names, into `--to` (default `$PERSIA_INSTALL_DIR`, or `~/.local/bin`). It verifies the signature
+  of `SHA256SUMS` with cosign and the documented identity, then the archive against its checksum before unpacking
+  it, and installs nothing when either fails; without cosign it stops unless `--no-signature` is given. On a machine
+  with no archive (Windows, 32-bit, another system) it says so and exits non-zero. CI's `install` job runs it on
+  Linux and macOS.
 
 ### Changed
 
