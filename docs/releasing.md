@@ -18,7 +18,8 @@ No crates.io token lives in the repository or in CI: the maintainer publishes, i
    released format version needs a major release (before 1.0, a `0.x` minor). An addition, a deprecation, an MSRV
    raise, a new `format_minor` or feature flag the release writes, a move of a public dependency, of an exact pin
    (`fst`, `unicode-normalization`) or of the bound of `unicode-segmentation` each need at least a minor. Only fixes that change neither the surface nor the
-   format are a patch.
+   format are a patch. An entry `` - **Breaking** (...) `` that names `persia` is a break of its Rust API: CI's `semver`
+   job let it pass on that declaration, and fails the release PR whose version does not carry the bump it needs.
 2. **Check the MSRV.** `rust-version` in `Cargo.toml` is not newer than the second-newest stable Rust release today
    ([ADR-0075](./adr/0075-msrv-and-supported-rust-versions-after-publishing.md)). A patch release never changes it.
    Note the Unicode version of the newest stable Rust's std (`char::UNICODE_VERSION`): when it is not the analyzers'

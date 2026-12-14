@@ -47,6 +47,21 @@ A semver-incompatible bump of a dependency whose types appear in the surface (`s
 
 Before 1.0, a `0.x` minor release may do what a major does, and a patch release what a patch does.
 
+**How a change is checked.** The snapshot shows every change of the surface; it does not say whether one breaks a
+caller. CI's `semver` job (`just semver`, ROADMAP 10.5.12) runs
+[cargo-semver-checks](https://github.com/obi1kenobi/cargo-semver-checks) on `persia`, with the default features and
+`async`, against a release of it on crates.io, and fails a change that breaks the API without the bump the table
+requires. Between two releases the workspace's version stays the last release's, and the bump the next release needs
+is what the `[Unreleased]` section of [`CHANGELOG.md`](../CHANGELOG.md) declares: a pull request that breaks the API
+adds an entry `` - **Breaking** (`persia`): ... `` there (its list of crates names `persia`), and the job then lets the
+break pass; without one, an added item passes and a removed or changed one fails. The release PR reads that section
+to pick the version ([`docs/releasing.md`](./releasing.md), step 1), and the job checks the version it picks: a
+release after a break must raise the minor before 1.0 (`0.2.0`; or, from a pre-release such as `0.1.0-alpha`, its
+normal version `0.1.0`) and the major after. Two gaps remain, which review covers: the tool does not follow
+`persia`'s re-exports into the crates they come from, so a break in `Document`, `CollectionSchema` or another
+re-exported type shows only in the snapshot's diff (ROADMAP 10.5.29); and it passes an added item in a patch
+release, which the table does not allow.
+
 ## The server's HTTP API
 
 **What is covered.** The HTTP/JSON API of `persia-server` (SPEC §12): its paths and methods, the request and

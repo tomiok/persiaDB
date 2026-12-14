@@ -190,6 +190,27 @@ jobs:
           tool: just
       - run: just package-tests
 
+  semver:
+    # ROADMAP 10.5.12: cargo-semver-checks compares `persia`'s public API with a release of it on crates.io and
+    # fails a change that breaks it without the version bump docs/stability.md requires: between two releases, unless
+    # `[Unreleased]` of CHANGELOG.md declares the break (an entry `- **Breaking** (`persia`): ...`); on a release PR,
+    # unless its version carries the bump. scripts/semver.sh pins the tool (a download checked against its SHA-256, a
+    # dependency of no crate) and names the surface (the default features and `async`); `just semver` runs it too. It
+    # does not see the items `persia` re-exports from its dependencies: the public-api snapshot of `repo-checks` does.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          key: semver
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: bash scripts/semver.sh
+
   repo-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 20

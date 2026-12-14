@@ -68,6 +68,7 @@ cargo test --workspace --features slow       # extended property tests (each cra
 cargo nextest run --workspace                # preferred runner if installed
 cargo deny check                             # licenses + advisories
 bash scripts/lint.sh                         # shellcheck on scripts/*.sh, actionlint on the workflows (pinned downloads; first in `just lint`)
+bash scripts/semver.sh                       # cargo-semver-checks: persia's API vs its crates.io release (pinned download; `just semver`)
 just fuzz <target> [seconds]                 # dated nightly from .github/nightly-toolchain
 cargo bench -p persia-engine
 just miri                                    # Miri on persia-format and the engine's pure parsers (dated nightly)

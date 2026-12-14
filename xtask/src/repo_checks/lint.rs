@@ -17,7 +17,7 @@ use super::guides::read;
 const SCRIPT: &str = "scripts/lint.sh";
 
 /// The machines the tools are pinned for, as `uname -sm` prints them.
-const MACHINES: [&str; 4] = [
+pub(super) const MACHINES: [&str; 4] = [
     "Linux x86_64",
     "Linux aarch64",
     "Darwin arm64",
@@ -210,7 +210,7 @@ exit "$status"
 "#;
 
 #[cfg(unix)]
-fn executable(file: &std::path::Path, text: &str) {
+pub(super) fn executable(file: &std::path::Path, text: &str) {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(file, text).unwrap();
@@ -219,7 +219,7 @@ fn executable(file: &std::path::Path, text: &str) {
 
 /// The SHA-256 of a file, by the tool the script itself uses on this machine.
 #[cfg(unix)]
-fn sha256(file: &std::path::Path) -> String {
+pub(super) fn sha256(file: &std::path::Path) -> String {
     let out = std::process::Command::new("sha256sum")
         .arg(file)
         .output()

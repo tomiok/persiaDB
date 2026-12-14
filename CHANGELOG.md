@@ -7,9 +7,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 (SPEC §15) and are called out under **Format**, a project-specific section added to the standard ones.
 Each release has a section `## [X.Y.Z] - YYYY-MM-DD`, newest first, under `## [Unreleased]`; `docs/releasing.md`
 says how a release closes it, and `cargo test -p xtask` checks the shape. What a version number promises is
-`docs/stability.md`.
+`docs/stability.md`. An entry that breaks a crate's API starts `` - **Breaking** (`crate`, ...): ``; for `persia`, CI's
+`semver` job reads `[Unreleased]` for one (`docs/stability.md`, "How a change is checked").
 
 ## [Unreleased]
+
+### Added
+
+- CI checks `persia`'s public API with cargo-semver-checks (ROADMAP 10.5.12; `just semver`, `scripts/semver.sh`):
+  the `semver` job compares it with the release on crates.io (the default features and `async`, the surface
+  `docs/stability.md` covers) and fails a change that breaks it without the bump that page requires. Between two
+  releases a break passes when `[Unreleased]` of this file declares it, with an entry `` - **Breaking** (`persia`): ... ``;
+  a release PR fails when its version does not carry the bump its breaks need. The tool is a download pinned by
+  version and SHA-256, a dependency of no crate. It does not follow the types `persia` re-exports from
+  `persia-engine` and `persia-blob`: their changes show in the public-API snapshot only (ROADMAP 10.5.29).
 
 ### Changed
 

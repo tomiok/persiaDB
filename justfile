@@ -148,6 +148,12 @@ package-tests *package_args:
         run check --all-targets --features "$features"
     done
 
+# ROADMAP 10.5.12: the pinned cargo-semver-checks, downloaded once into target/tools, needs the network (crates.io); CI's
+# `semver` job runs the same line, and scripts/semver.sh says how the bump is read.
+# persia's API against its release on crates.io: fails a break without the bump docs/stability.md requires
+semver:
+    bash scripts/semver.sh
+
 # Release archives of this machine's target (ROADMAP 10.5.3). scripts/dist.sh builds `persia` and `persia-server`,
 # archives each with LICENSE and NOTICE under target/dist/, and runs each from its archive to compare its `--version`
 # line with the workspace's version. .github/workflows/release.yml runs it on a runner of each target, then writes the
@@ -256,7 +262,7 @@ deny:
 
 # What CI runs on every pull request, in CI order, except its `miri`, `msrv`, `publish-dry-run` and `package-tests`
 # jobs (`just miri`, `just msrv`, `just publish-dry-run`, `just package-tests`), which take longer
-check: lint test repo-checks deny
+check: lint test semver repo-checks deny
 
 # Comparison datasets: fetch MS MARCO (pass --accept-msmarco-terms after reading datasets/MANIFEST.md), verify,
 # split into the tiers and generate the queries; then check them against the committed pins
