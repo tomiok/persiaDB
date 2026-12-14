@@ -376,7 +376,7 @@ maintainer decided them (2026-12-13):
    (`persia = "=0.1.0-alpha"`): Cargo selects a pre-release only when a requirement names one.
 2. **The "format unstable" notice is the top of the release's changelog section**: plain paragraphs between
    `## [0.1.0-alpha]` and `### Added`. The notes of a GitHub Release are that section, cut near 100 000 bytes, and
-   the section has 212 485: a notice under **Format**, the last subsection, would not reach the Release. The repo
+   the section has 212 786: a notice under **Format**, the last subsection, would not reach the Release. The repo
    check of the changelog's shape allows text before the first subsection. The notice is also in `README.md` and
    `docs/stability.md`.
 3. **The release stays on Unicode 17.0.0** and says so in the notice. Rust 1.100.0 and later carry Unicode 18.0.0

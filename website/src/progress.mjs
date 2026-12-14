@@ -28,7 +28,7 @@ const DELIVERS = {
 	M7: 'Parser, BM25F, top-k, facets',
 	M8: 'The zero-results cascade',
 	M9: 'Pack file, remote blobs, GC',
-	M10: 'Db and Collection, CLI, v0.1',
+	M10: 'Db and Collection, CLI, v0.1.0-alpha',
 	M11: 'gRPC, HTTP, image',
 	M12: 'S3, GCS, Azure, cache, replicate',
 	M13: 'Lease, shards, router, Helm',

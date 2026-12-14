@@ -146,7 +146,7 @@ The maintainer's decisions (2026-12-13):
    ruleset off on purpose.
 3. **GitHub's immutable releases are on** before the first tag: the files and the tag of a published Release
    cannot be changed, and a deleted Release's tag name cannot be used again, so a bad release is fixed with the
-   next version. The `release` job already publishes the way GitHub recommends with this setting (item 7 above: a
+   next version. The `release` job already publishes the way GitHub recommends with this setting (item 9 above: a
    draft with every file, checked, then published), and neither `scripts/dist.sh` nor the workflow changes.
 4. **The maintainer applies the settings**, with the commands of `docs/releasing.md` ("Who may make a release"),
    and tries them on a scratch tag before the first release tag. No command, script or workflow of the repository
@@ -161,8 +161,9 @@ The maintainer's decisions (2026-12-13):
 
 Consequences:
 
-- "Nothing to configure in the repository's settings" (above) holds for signing. Who may release now is three
-  settings, kept by hand: `--check` before each tag is what notices one that was changed or lost.
+- "Nothing to configure in the repository's settings" (above) holds for signing. Who may release now is two
+  settings, the tag rulesets and immutable releases, kept by hand: `--check` before each tag is what notices one
+  that was changed or lost.
 - The settings do not hold the maintainer's own account, which can switch a ruleset off or turn immutable releases
   off again; a Release published while they were on stays immutable.
 - From GitHub's documentation as read on 2026-12-13, these are inferences, and the scratch tag or the first tag is

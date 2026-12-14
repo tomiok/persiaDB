@@ -125,7 +125,7 @@ For a search feature in production today, use one of the released tools. Persia 
 
 ## CLI
 
-The binary is `persia`, in [`persia-cli`](./crates/persia-cli/src/main.rs).
+The binary is `persia`, in [`persia-cli`](./crates/persia-cli/src/main.rs). `cargo install persia-cli --version 0.1.0-alpha` builds it from crates.io (Cargo installs a pre-release only when the version names it), and the [`v0.1.0-alpha` release](https://github.com/tomiok/persiaDB/releases/tag/v0.1.0-alpha) has prebuilt archives ([verifying a download](./docs/releasing.md#verifying-a-download)). From a clone:
 
 ```bash
 git clone https://github.com/tomiok/persiaDB.git
@@ -367,7 +367,7 @@ cargo test --workspace
 
 rustup installs the pinned toolchain from [`rust-toolchain.toml`](./rust-toolchain.toml) (Rust 1.99.0). The MSRV, which may be older, and the Rust versions a release supports are in [`docs/stability.md`](./docs/stability.md#supported-rust-versions). Before a pull request: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace`, `cargo xtask check-deps`, and `cargo xtask progress --check`. The long form is [`CONTRIBUTING.md`](./CONTRIBUTING.md).
 
-By participating you agree to the [Code of Conduct](./CODE_OF_CONDUCT.md). Report security issues in private, as [`SECURITY.md`](./SECURITY.md) describes. Only the latest commit on `main` receives fixes. Treat a panic or unbounded memory use on a crafted database file as a security issue (SPEC §17).
+By participating you agree to the [Code of Conduct](./CODE_OF_CONDUCT.md). Report security issues in private, as [`SECURITY.md`](./SECURITY.md) describes. Fixes land on `main` and are released on the newest `0.x` line, `0.1.x` today. Treat a panic or unbounded memory use on a crafted database file as a security issue (SPEC §17).
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/): `feat(engine): ...`, `fix(format): ...`, `docs: ...`.
 

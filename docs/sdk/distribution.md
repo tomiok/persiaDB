@@ -1,6 +1,6 @@
 # Distribution, versions, and tests
 
-**Design only.** No package is published, no CI job builds an SDK, and the compatibility table does not
+**Design only.** No SDK package is published, no CI job builds an SDK, and the compatibility table does not
 exist yet. This file is the policy those jobs will follow. The binding decision is
 [ADR-0018](../adr/0018-embedded-sdk-bindings.md).
 
@@ -37,7 +37,7 @@ design). Rows look like:
 | `@persiadb/node` 1.0.0 | `v1.0.0` | 0.1 | 1 | 1 |
 | `sdk/persia` v1.0.0 | same | 0.1 | 1 | 1 |
 
-The first published binding follows the core `v1.0.0` tag (ROADMAP M15 and 16.4.1). The libraries and CI are 14.6.10 (v1.0), which pulls 16.4.2 and 16.4.3. 16.4.1 is the rule that nothing is published before that tag.
+The first published binding follows the core `v1.0.0` tag (ROADMAP M15 and 16.4.1). The libraries and CI are 14.6.10 (v1.0), which pulls 16.4.2 and 16.4.3. 16.4.1 is the rule that no binding is published before that tag.
 ROADMAP 10.5.2 still tags the core `v0.1.0-alpha` and that tag says the format is unstable; it is not the
 binding cut. Until v1.0 the honest content of a compatibility row, if one were published, would be "this
 package opens files written by the core revision it was built with, and by nothing else we are willing to

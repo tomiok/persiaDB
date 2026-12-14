@@ -390,7 +390,8 @@ fn get(gh: &OsStr, repo: &str, rest: &str) -> Result<Value> {
 fn read(gh: &OsStr, repo: &str) -> Result<Settings> {
     let immutable = get(gh, repo, "immutable-releases").context(
         "reading the immutable-releases setting (GitHub answers 404 to a token without admin access to the \
-         repository)",
+         repository; its REST reference also documents 404 where the setting is off, and the API answered 200 \
+         with `enabled: false` there on 2026-12-13)",
     )?;
     // A repository holds at most 75 rulesets, so one page of 100 is all of them.
     let list = get(gh, repo, "rulesets?targets=tag&per_page=100")?;
@@ -805,7 +806,8 @@ pub(crate) mod tests {
     }
 
     /// Two tag rulesets of public repositories as GitHub answered an outsider's token on 2026-12-13, verbatim
-    /// but for the `_links`: no `bypass_actors` key, and rules in GitHub's own order.
+    /// but for the `_links` and, in the second, `created_at` and `updated_at`: no `bypass_actors` key, and rules in
+    /// GitHub's own order.
     #[test]
     fn a_ruleset_is_read_as_github_returns_it() {
         let cargo = ruleset(&json(

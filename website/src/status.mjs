@@ -811,7 +811,7 @@ export function buildStatus(ctx) {
 			? 'The embedded API milestone (M10) is done.'
 			: blocking.length === 0
 				? `The embedded API is ${isState(m10)}.`
-				: `The first release a caller is supposed to use is v0.1 (M10). That milestone is blocked on ${englishList(blocking.map((ms) => `${ms.id} (${ms.state === 'in progress' ? 'in progress' : 'not started'})`))}.`,
+				: `The embedded API milestone is ${isState(m10)}. It depends on ${englishList(blocking.map((ms) => `${ms.id} (${ms.state === 'in progress' ? 'in progress' : 'not started'})`))}.`,
 	);
 
 	const segmentSearch = facade

@@ -48,7 +48,7 @@ allowed libraries.
 
 ## What works today
 
-The workspace exists and CI runs (ROADMAP M0, the project bootstrap, still has a few open leaves), and
+The workspace exists and CI runs (ROADMAP M0, the project bootstrap, done), and
 `persia-format` implements the byte-level primitives that later layers build on (ROADMAP M1, done):
 
 - Bounds-checked little-endian readers and writers, canonical LEB128 varints, zigzag signed integers,

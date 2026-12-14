@@ -14,10 +14,11 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 ## [0.1.0-alpha] - 2026-12-13
 
 **An alpha, with an unstable on-disk format.** `v0.1.0-alpha` is the first release of Persia DB, and a pre-release.
-It writes format 1.0 (**Format**, below), and no release before 1.0 promises to read a file another release wrote: a
+It writes format 1.0 (see **Format**), and no release before 1.0 promises to read a file another release wrote: a
 later `0.x` release may refuse a file this one wrote, so a database may have to be built again from the data it was
 indexed from (SPEC §15; `docs/stability.md`, "The on-disk format"). The Rust API follows Cargo's rule for `0.x`
-versions: `0.1` to `0.2` may break anything.
+versions: `0.1` to `0.2` may break anything, and as a pre-release `0.1.0-alpha` may not keep what `0.1.0` will
+promise (`docs/stability.md`, "Before 1.0").
 
 **What the release is.** The crates `persia` (the embedded API), `persia-engine`, `persia-blob`, `persia-storage`,
 `persia-format`, `persia-analysis` and `persia-cli` (the `persia` command) at `0.1.0-alpha`, published to crates.io
@@ -42,22 +43,23 @@ moves on 18.0.0, but text can analyze differently wherever the two versions diff
 same build (`docs/stability.md`, "Supported Rust versions"). A program that installs no `tracing` subscriber and
 does not read `UNICODE_TABLES` sees no report.
 
-**On the GitHub Release this list is cut**, inside **Added**: a Release's notes hold 125 000 characters, and this
-first section is longer. **Changed**, **Fixed** and **Format** are in `CHANGELOG.md` at the tag.
+**On the GitHub Release this list is cut**, inside **Added**: a Release's notes hold 125 000 characters, and the
+whole list is about 212 000. The rest of **Added**, and **Changed**, **Fixed** and **Format**, are in `CHANGELOG.md`
+at the tag; the last line of the Release's notes links it.
 
 ### Added
-- Who may make a release is decided, and the repository can read it (ROADMAP 10.5.23, ADR-0077 amended; open until
-  the first tag). Two settings of the repository, which the maintainer applies before the first tag: tag rulesets for
+- Who may make a release is decided, and the repository can read it (ROADMAP 10.5.23, ADR-0077 amended). Two
+  settings of the repository, the maintainer's to apply before a release tag: tag rulesets for
   `v*` (only the maintainer creates a release tag, and nobody moves or deletes one) and GitHub's immutable releases
   (the files and the tag of a published Release cannot be changed). `docs/releasing.md` ("Who may make a release")
-  has the decision, the commands, and what the settings do not hold. For contributors,
+  has the decision, the commands, and what the settings do not hold. For the maintainer,
   `cargo xtask release-settings [--check]` (`just release-settings`) prints both settings as GitHub's API answers
-  them, and changes nothing.
+  them to a token with admin access to the repository, and changes nothing.
 - Installing the macOS binaries is documented and checked in every run of the release workflow (ROADMAP 10.5.17,
-  ADR-0076 amended; the leaf stays open until a published Release's downloads are checked). The macOS binaries are not signed with a
-  Developer ID and not notarized. Downloaded with `curl` they start as they are; a download a browser marked needs
-  `xattr -d com.apple.quarantine <archive>` before it is unpacked (`tar` and the Finder both pass the mark on).
-  `docs/releasing.md` ("macOS: Gatekeeper and the quarantine mark") has the commands, and what no run on a hosted
+  ADR-0076 amended; the leaf stays open until a published Release's downloads are checked). The macOS binaries are not
+  signed with a Developer ID and not notarized. Downloaded with `curl` they start as they are; a download a browser
+  marked needs `xattr -d com.apple.quarantine <archive>` before it is unpacked (`tar` and the Finder both pass the mark
+  on). `docs/releasing.md` ("macOS: Gatekeeper and the quarantine mark") has the commands, and what no run on a hosted
   runner can show. For contributors, `scripts/dist.sh macos-install`.
   A manual workflow, `macos-install`, runs the same paths against a published Release's download address on a Mac
   of each architecture (`gh workflow run macos-install.yml -f tag=vX.Y.Z`); it reads only and signs nothing.
@@ -79,7 +81,7 @@ first section is longer. **Changed**, **Fixed** and **Format** are in `CHANGELOG
   `docs/releasing.md` ("Verifying a download") has the commands: `sha256sum --check` (or `shasum`, `Get-FileHash`),
   and `cosign verify-blob` with the identity `.../.github/workflows/release.yml@refs/tags/vX.Y.Z`. On a version tag
   the workflow creates the GitHub Release as a draft, downloads its files again, checks them, and only then publishes
-  it, with the version's section of this file as its notes. Every run checks that each archive matches
+  it, with the version's section of `CHANGELOG.md` as its notes. Every run checks that each archive matches
   `SHA256SUMS` and that a copy with one byte changed does not; a run that signs (a pushed tag, a manual run on a
   branch, a pull request of this repository that changes the workflow or `scripts/dist.sh`) also checks every
   signature with the documented command and that a changed archive fails it. For contributors, `scripts/dist.sh` has the commands `assets`, `checksums`,
@@ -90,7 +92,8 @@ first section is longer. **Changed**, **Fixed** and **Format** are in `CHANGELOG
   the C runtime statically (`+crt-static`, set by `scripts/dist.sh` for the release build only) and import only parts
   of Windows (`kernel32.dll`, `ntdll.dll`, `bcryptprimitives.dll`, `api-ms-win-core-synch-l1-2-0.dll`). The release
   workflow lists the DLLs each `.exe` imports, on the Windows runner and again on the packaged archive, and fails on
-  any other. A build from source (`cargo install persia-cli`) keeps Rust's default, the dynamic runtime.
+  any other. A build from source (`cargo install persia-cli --version 0.1.0-alpha`) keeps Rust's default, the
+  dynamic runtime.
   `docs/releasing.md` ("Windows: the C runtime"). For contributors, `just dist` (`scripts/dist.sh package`) now
   refuses to run while `RUSTFLAGS` or another of cargo's rustc-flag variables is set, `scripts/dist.sh imports` checks
   the headers `objdump -p` prints, and `cargo test -p xtask` holds the list to the page.
@@ -129,20 +132,20 @@ first section is longer. **Changed**, **Fixed** and **Format** are in `CHANGELOG
   `2.0.0`. For contributors, `cargo test -p xtask` refuses a `#[deprecated]` in a published crate without `since` (a
   version) or a note.
 - The crates are publishable, and CI proves it (ROADMAP 10.5.1, ADR-0076). The workspace's
-  `publish` is `true`, every published crate (`persia-format`, `persia-storage`, `persia-analysis`, `persia-engine`,
+  `publish` is `true`, every publishable crate (`persia-format`, `persia-storage`, `persia-analysis`, `persia-engine`,
   `persia-blob`, `persia`, `persia-proto`, `persia-server`, `persia-cli`) has the workspace's version and a description,
   and each requires the others at exactly that version (`=X.Y.Z`), so they are released together. `docs/releasing.md`
   is the release checklist: the version, the MSRV, the changelog section, the supported-versions table, the checks, the
-  tag and `cargo publish --workspace`. For contributors, CI's new `publish-dry-run` job runs `just publish-dry-run`
+  tag and `cargo publish`. For contributors, CI's new `publish-dry-run` job runs `just publish-dry-run`
   (`cargo publish --dry-run --workspace --locked`: every package built on its own, no upload); `cargo test -p xtask`
-  checks the pins, the crates.io metadata and the shape of this file (`[Unreleased]` first, released sections
+  checks the pins, the crates.io metadata and the shape of `CHANGELOG.md` (`[Unreleased]` first, released sections
   `[X.Y.Z] - YYYY-MM-DD` newest first with their link references and their subsections once each, in order); and
   `cargo xtask check-deps` allows a crate's path-only dev-dependency on itself, which `persia` now uses.
 - Supported versions, in `SECURITY.md` and `docs/stability.md` (ROADMAP 10.5.11): a release line is `MAJOR.MINOR.x`.
   Before 1.0 only the newest `0.x` line receives fixes; from 1.0 the newest minor line receives bug and security fixes,
   the line before it security fixes for 3 months after its successor ships, and the last line of a previous major
-  security fixes for 6 months. A table lists the lines supported today (`main`, and `0.0.x`, the unreleased version
-  it builds); `docs/releasing.md`, the release checklist, updates it at each release. For contributors, `cargo test -p
+  security fixes for 6 months. A table lists the lines supported today (`main`, and `0.1.x`, the line of this
+  release); `docs/releasing.md`, the release checklist, updates it at each release. For contributors, `cargo test -p
   xtask` fails when the line of the workspace's version is missing from `SECURITY.md`'s table, or when the two tables
   differ.
 - Explicit `OR` in user text `q` (`persia-engine`, `persia`; SPEC §7.1.1, §7.6, ADR-0074, ROADMAP 10.1.70). `OR`
@@ -540,7 +543,7 @@ first section is longer. **Changed**, **Fixed** and **Format** are in `CHANGELOG
   (exit 3) naming the collection, document id and `blob_id`. Document checks run before the pack is opened. By default
   it scans every pack frame's checksum and every chunk's CRC32C; `--quick` skips that scan, and `--deep` also
   re-hashes every referenced blob. The scan bounds each frame's length before reading it, and that bound applies
-  after the pack is opened (the open itself is ROADMAP 9.2.14).
+  after the pack is opened (the open itself is bounded since ROADMAP 9.2.14, under Fixed).
 - `persia-blob`: `PackStore::scan_checksums`; `persia-engine`: `ReadOnlyDatabase::blob_references`;
   `persia-storage`: `WriterProof` and `Container::writer_proof` (ROADMAP 9.2.7, 9.5.3).
 - `persia-blob`: the blob pack takes its own writer lock; a second writer fails with `PackLocked` (ROADMAP 9.2.7).
@@ -722,8 +725,8 @@ first section is longer. **Changed**, **Fixed** and **Format** are in `CHANGELOG
   (`SearchError::Query`).
 - `persia-engine`: the relaxation response metadata (ROADMAP 8.1.5; SPEC §7.6). `db::Relaxation` states `level`,
   `applied`, `original`, `effective`, `corrected` (`db::Correction`) and `truncated`, with `Relaxation::relaxed()`;
-  each `RelaxedHit` states its `level`, `step` and `rank_score`. `original` and `effective` are `None` until ROADMAP
-  8.1.7 (clause spans), and `corrected` is empty until ROADMAP 8.2.4.3 (did you mean).
+  each `RelaxedHit` states its `level`, `step` and `rank_score`. `original` and `effective` were `None` until ROADMAP
+  8.1.7 (clause spans) and `corrected` was empty until ROADMAP 8.2.4.3 (did you mean); this release fills all three.
 - `persia-engine`: the relaxation budget (ROADMAP 8.1.4; SPEC §7.6; ADR-0037). `budget_ms` runs from the moment L0
   finishes, on the clock given by `Execution::budget_clock` (else the deadline's, else the system clock). It is checked
   before each level and step and inside each step's search, so a step it passes is dropped whole. The response then
@@ -746,8 +749,8 @@ first section is longer. **Changed**, **Fixed** and **Format** are in `CHANGELOG
 - `persia-engine`: the relaxation cascade's plan (ROADMAP 8.1.1; SPEC §7.6). `persia_engine::relax::RelaxPlan` lists
   the levels a search may run, L0 (`exact`) first, each with the transform that builds its queries (its steps). It is
   built from the collection's `relaxation` settings and a query's `RelaxOptions`, which override each setting they
-  give (`RelaxOptions::disabled()` is `relax: false`, L0 only). An override out of range is `RelaxError`. Only L0
-  builds a query so far; L1–L5 build none until ROADMAP 8.2, so the cascade skips them.
+  give (`RelaxOptions::disabled()` is `relax: false`, L0 only). An override out of range is `RelaxError`. In this
+  change only L0 built a query; L1 to L5 build theirs since ROADMAP 8.2 (the entries above).
 - `persia-blob`: the blob manifest, a blob's chunk list (ROADMAP 9.1.3; SPEC §9.1.1; ADR-0034, ADR-0035).
   `BlobManifest` (`blob_id`, size, chunk size, `UploadId`, chunk CRCs) with `encode`, `decode` (corrupt input is
   `Error::Corrupt`, a newer version or flag `UnsupportedVersion` / `UnsupportedFlags`) and `encoded_len_for`, which
@@ -807,8 +810,9 @@ first section is longer. **Changed**, **Fixed** and **Format** are in `CHANGELOG
   §7.3). The readers a collection search opens on a view (postings lists, term streams, column scans, column
   readers, live-document scans) share one count and read them every 1024 steps. So a phrase whose terms never line
   up, a conjunction or a pruning disjunction that skips, a filter scan, a facet count, a column sort and explaining
-  a hit stop too. Explain still selects a `bool`'s filters once more per view (ROADMAP 7.7.3). Not interrupted: one block decode, set operations on bitmaps, the memtable's copy of a field's
-  terms or column keys, and reading the page's documents. `Execution::terms(&views)` gives the terms for
+  a hit stop too. Explain selected a `bool`'s filters once more per view until ROADMAP 7.7.3 (under Changed). Not
+  interrupted: one block decode, set operations on bitmaps, the memtable's copy of a field's terms or column keys,
+  and reading the page's documents. `Execution::terms(&views)` gives the terms for
   `SearchPlan::with_terms` under the same deadline and token, so planning a `prefix` or `fuzzy` returns
   `SearchError::Interrupted`.
 - `persia-engine`: per-hit score breakdowns (ROADMAP 7.7.1, SPEC §7.7). `SearchRequest::explain` makes each hit of
@@ -897,7 +901,7 @@ first section is longer. **Changed**, **Fixed** and **Format** are in `CHANGELOG
   checks positions on the documents holding every term and scores the phrase frequency (its `idf` is the sum of its
   terms', as Lucene; a one-term phrase scores as a `term`). A `bool` adds its clauses' scores in query order.
   `search::TopK` keeps the best `k` hits by score descending, then docid ascending (`SearchPlan::top_k`). `prefix`,
-  `fuzzy` and `bool` filters return `SearchError::Unsupported` until ROADMAP 6.1.5 and 7.4.5; a phrase on a field
+  `fuzzy` and `bool` filters returned `SearchError::Unsupported` until ROADMAP 6.1.5 and 7.4.5; a phrase on a field
   without positions, decreasing phrase positions and an out-of-range boost or constant score are `SearchError::Query`. Checked
   differentially against a reference evaluator (`tests/reference/search.rs`).
 - `persia-engine`: collection statistics and BM25F scoring (ROADMAP 7.2, 7.3, SPEC §7.2). `stats::StatisticsProvider`
@@ -921,8 +925,8 @@ first section is longer. **Changed**, **Fixed** and **Format** are in `CHANGELOG
   that lost its closing quote. A single clause fits `max_depth` 1; the clause budget still counts a root bool.
   `DefaultFields` carries the schema it was built for (debug builds reject another schema's field ids). An empty range
   is rejected. An integer filter value that is not an `i64` reports a fraction or exponent, or a number out of `i64`
-  range. Fuzz targets `query_text` and `filter_json`. Holding relaxed queries to these limits is pending
-  (ROADMAP 8.1.8).
+  range. Fuzz targets `query_text` and `filter_json`. Relaxed queries are held to these limits by ROADMAP
+  8.1.8 (above).
 - Roadmap: M31 Persia Studio (target v1.1), a read-only browser inspector. The core is a WASM build shared with the TypeScript SDK work (M16). M0–M15 stay the MVP. The progress percentage still counts only those leaves.
 - `persia-engine`: a commit that deletes a segment's last live document removes the segment from the manifest
   instead of writing a sidecar that deletes every document (ROADMAP 6.4.6, SPEC §8.3, ADR-0030 item 8); the segment

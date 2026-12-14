@@ -70,7 +70,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 `OpenOptions` sets how a database opens: `read_only`, `create_if_missing`, `durability` (`Fsync` by default), `memtable_bytes`, `block_cache_bytes`, and more. `Db::open` accepts a path or a `file://` URL. `s3://`, `gs://`, and `az://` return `ErrorCode::Unsupported` in this build: object storage is planned (M12).
 
-Every call returns `persia::Result`. Its `Error` carries a stable `ErrorCode` (`NotFound`, `AlreadyExists`, `Conflict`, `InvalidArgument`, `Corrupt`, `Unsupported`, `ReadOnly`, and others). The API reference is `cargo doc -p persia --open` in a clone of the repository.
+Every call returns `persia::Result`. Its `Error` carries a stable `ErrorCode` (`NotFound`, `AlreadyExists`, `Conflict`, `InvalidArgument`, `Corrupt`, `Unsupported`, `ReadOnly`, and others). The API reference is `cargo doc -p persia --open`, in a project that depends on `persia` or in a clone of the repository.
 
 ## Collections and schemas
 
@@ -166,7 +166,7 @@ The response says what happened. In Rust, `SearchResponse::relaxation` has `leve
 
 ## Command line
 
-The binary is `persia`, in the `persia-cli` crate. From a clone of the repository, run it as `cargo run -p persia-cli -- <command>`. Import a JSON Lines file into a new database, search it, and print its statistics:
+The binary is `persia`, in the `persia-cli` crate. `cargo install persia-cli --version 0.1.0-alpha` builds it from crates.io (Cargo installs a pre-release only when the version names it), and the [`v0.1.0-alpha` release](https://github.com/tomiok/persiaDB/releases/tag/v0.1.0-alpha) has prebuilt archives of it. From a clone of the repository, run it as `cargo run -p persia-cli -- <command>`. Import a JSON Lines file into a new database, search it, and print its statistics:
 
 ```bash
 echo '{"name": "notes", "fields": {"body": {"type": "text"}}}' > notes.schema.json
@@ -202,7 +202,7 @@ persia stats app.persia
 
 ## The crates underneath
 
-`persia` is the stable surface. The engine crates below it are in the same repository and are published at the same version; they are not stable APIs. `persia-format` holds the on-disk codecs, `persia-storage` the `Storage` trait and the single-file container, `persia-analysis` the tokenizers and analyzers, `persia-engine` segments, the WAL, query execution, and relaxation, and `persia-blob` the blob pack. [Crate architecture](/guide/architecture/) shows the layers, and the [code](/guide/code/) page quotes their exports.
+`persia` is the crate an application calls. The engine crates below it are in the same repository and are published at the same version; they are not stable APIs. `persia-format` holds the on-disk codecs, `persia-storage` the `Storage` trait and the single-file container, `persia-analysis` the tokenizers and analyzers, `persia-engine` segments, the WAL, query execution, and relaxation, and `persia-blob` the blob pack. [Crate architecture](/guide/architecture/) shows the layers, and the [code](/guide/code/) page quotes their exports.
 
 ## Common questions
 

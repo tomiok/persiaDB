@@ -753,7 +753,7 @@ have started is **ready** when its dependencies are done and **blocked** while o
 | **M7** Query | Parser, BM25F, top-k, facets | M5 (M6 for end-to-end) | Done, 51/51 |
 | **M8** Relaxation | The zero-results cascade | M7 | In progress, 56/60 |
 | **M9** Blobs | Pack file, remote blobs, GC | M1, M2 | Done, 44/44 |
-| **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1` | M6, M7, M8, M9 | In progress, 83/95 |
+| **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1.0-alpha` | M6, M7, M8, M9 | In progress, 83/95 |
 | **M11** Server | gRPC, HTTP, image | M10 | Blocked, 0/25 |
 | **M12** Cloud | S3, GCS, Azure, cache, replicate | M2, M6, M9, M11 | Blocked, 0/29 |
 | **M13** Kubernetes | Lease, shards, router, Helm | M11, M12 | Blocked, 0/34 |
@@ -843,7 +843,7 @@ hit (8.1.22, ADR-0043), metrics (8.3.3), a synthetic typo suite with a regressio
 a tuning guide (8.4.1–8.4.4), facets under relaxation (8.1.9), and L1, L3 and L4 in the differential suite (8.1.18,
 8.1.19, 8.1.21). Next, for v1.0: a spike on correcting a zero-`df` term before dropping it, and the cascade-order
 decision based on it (8.2.17, 8.2.18), and investigating the nDCG@10 gap on the MS MARCO tier, then the ranking
-changes it justifies (8.4.7, 8.4.8). The embedded `v0.1` release depends on this milestone (M10 depends on M8).
+changes it justifies (8.4.7, 8.4.8). M10, the embedded API, depends on this milestone.
 
 ### M9 — Blob store
 
@@ -861,7 +861,7 @@ handle holds a reader lease (13.7.7).
 
 ### M10 — Embedded API
 
-In progress (84 of 95). Depends on M6, M7, M8, and M9. The first user-facing release. Done: public `Db`,
+In progress (84 of 98). Depends on M6, M7, M8, and M9. The first user-facing release. Done: public `Db`,
 `OpenOptions` and `Collection` (with documents, search, blobs, `Db::backup`, and the `async` feature's `AsyncDb` and
 `AsyncCollection`), concurrency and shutdown semantics, rustdoc and examples, a README quickstart that CI actually
 runs, the `persia` CLI, and the release policy: versioning, a `cargo publish --dry-run` job, `docs/stability.md`
@@ -872,10 +872,12 @@ checksums (10.5.4: the workflow writes the checksum file, signs and checks in it
 first runs on the first tag), the macOS install paths (10.5.17: the binaries carry no Developer ID signature, the
 documented paths run on a Mac of each architecture in every run, and a download from a published release is checked
 after the first tag), the first release (10.5.2: the version is `0.1.0-alpha` and its changelog section starts by
-saying the format is unstable; the tag, the GitHub Release and crates.io follow), who may make a release (10.5.23:
-decided, documented and read from GitHub's API; the maintainer applies the settings before the first tag) and
-10.1.70. Left for v1.0: the rest of release engineering (10.5: the install paths for the prebuilt binaries, static
-musl archives, `cargo-semver-checks`, and the move of the analyzers to Unicode 18.0.0).
+saying the format is unstable; the leaf closes once the tag, the GitHub Release and the crates on crates.io are
+checked), who may make a release (10.5.23: decided, documented and read from GitHub's API; the maintainer applies
+the settings before the first tag) and 10.1.70. Left for v1.0: the rest of release engineering (10.5: the install paths for the prebuilt binaries, static
+musl archives, `cargo-semver-checks`, the move of the analyzers to Unicode 18.0.0, asking the API for drafts before
+`publish` creates one (10.5.26), the status label after an alpha (10.5.27), and whether a tag before 1.0 freezes a
+format version (10.5.28)).
 See [Embedded API](#embedded-api).
 
 ### M11 — Server

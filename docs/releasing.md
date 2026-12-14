@@ -6,7 +6,7 @@ The first release is `v0.1.0-alpha` (ROADMAP 10.5.2). Its release PR is steps 1 
 until the maintainer has done steps 7 and 8, and what only they can show is
 [What no dry run shows](#what-no-dry-run-shows).
 
-Every published crate (`persia-format`, `persia-storage`, `persia-analysis`, `persia-engine`, `persia-blob`,
+Every crate with `publish = true` (`persia-format`, `persia-storage`, `persia-analysis`, `persia-engine`, `persia-blob`,
 `persia`, `persia-proto`, `persia-server`, `persia-cli`) has the workspace's version and is released with the others;
 `persia-server` and `persia-proto` stay off crates.io until M11 (step 8).
 No crates.io token lives in the repository or in CI: the maintainer publishes, in step 8.
@@ -25,8 +25,10 @@ No crates.io token lives in the repository or in CI: the maintainer publishes, i
    (`persia_analysis::UNICODE_VERSION`), a build on that Rust reports it at the first open, and the release notes
    say so ([`docs/stability.md`](./stability.md#supported-rust-versions)).
 3. **Bump the version.** Set `version` in `[workspace.package]` and the `=X.Y.Z` requirement of every internal entry of
-   `[workspace.dependencies]` to the new version, then run `cargo update --workspace` so `Cargo.lock` follows.
-   `cargo test -p xtask` fails while a pin and the version differ.
+   `[workspace.dependencies]` to the new version, then run `cargo update --workspace` so `Cargo.lock` follows, and
+   the same with `--manifest-path fuzz/Cargo.toml` and with `--manifest-path benches/compare/Cargo.toml`: those two
+   workspaces have lock files of their own that name the crates' version. `cargo test -p xtask` fails while a pin
+   and the version differ; nothing checks the two other lock files.
 4. **Supported versions.** Update the table in [`SECURITY.md`](../SECURITY.md) and the same table in
    [`docs/stability.md`](./stability.md#supported-versions), following the policy above it: add the new release
    line (`MAJOR.MINOR.x`) when the release starts one, and remove or date the lines whose support ends with it.
@@ -41,7 +43,8 @@ No crates.io token lives in the repository or in CI: the maintainer publishes, i
    references at the end of the file:
    `[Unreleased]: https://github.com/tomiok/persiaDB/compare/vX.Y.Z...HEAD` and
    `[X.Y.Z]: https://github.com/tomiok/persiaDB/releases/tag/vX.Y.Z`. `cargo test -p xtask` checks the shape and that
-   the workspace's version has its section.
+   the workspace's version has its section. If the tag will be pushed on another day than the section says, correct
+   the date on `main` first, and tag the commit that has the correction (step 7).
 6. **Run the checks.** `just check`, `just publish-dry-run` (every package builds on its own), `just package-tests`
    (`cargo test` passes in `persia`'s package) and `just msrv`, then open the release PR. CI runs the same jobs;
    merge when they pass. The website's status text reads the version: on the first release it stops calling the
@@ -63,7 +66,7 @@ No crates.io token lives in the repository or in CI: the maintainer publishes, i
    Its notes are the version's section of `CHANGELOG.md` (step 5). GitHub takes 125 000 characters of notes: a
    section is cut before the first entry or heading that starts past 100 000 bytes (and in any case before
    120 000), and ends with a link to the changelog at the tag. The section `[0.1.0-alpha]` is about twice that
-   (212 485 bytes), so the first release's notes are cut: as `scripts/dist.sh notes` prints them (100 298 bytes),
+   (212 786 bytes), so the first release's notes are cut: as `scripts/dist.sh notes` prints them (100 599 bytes),
    the cut falls inside `### Added`, after 156 of its 214 entries, and what follows it (`### Changed`, `### Fixed`
    and `### Format`) is in the changelog only. What a release must say first is at the top of its section: the
    notice of `v0.1.0-alpha` (the format is unstable, what the release is, the placeholder `persia-server`, the
@@ -103,8 +106,8 @@ a GitHub-hosted runner of its target, never cross-compiled:
 | `x86_64-pc-windows-msvc` | `windows-2025` | `.zip` |
 
 One archive per binary and target, ten in all, named `<binary>-vX.Y.Z-<target>.tar.gz` (`.zip` for Windows): for
-example `persia-v0.1.0-aarch64-apple-darwin.tar.gz`. Each holds one directory named like the archive, with the binary,
-`LICENSE` and `NOTICE`. Each build job unpacks its archives and runs the binaries: `persia --version` must print
+example `persia-v0.1.0-alpha-aarch64-apple-darwin.tar.gz`. Each holds one directory named like the archive, with the
+binary, `LICENSE` and `NOTICE`. Each build job unpacks its archives and runs the binaries: `persia --version` must print
 `persia X.Y.Z` and `persia-server --version` `persia-server X.Y.Z`. The `archives` job checks that the ten archives are there,
 with those three files each and nothing else.
 
@@ -146,9 +149,9 @@ Windows Server 2016, and later): `kernel32.dll`, `ntdll.dll`, `bcryptprimitives.
 
 - **Where it is set.** `scripts/dist.sh` gives rustc `-C target-feature=+crt-static` for the Windows target, through
   cargo's variable for a target's flags, for the release build only; the zstd C library follows it. CI's Windows
-  tests, a contributor's build and `cargo install persia-cli` keep Rust's default, the dynamic runtime. Cargo takes
-  rustc flags from `RUSTFLAGS` and its other variables before that one, so the script refuses to package, for any
-  target, while one of them is set.
+  tests, a contributor's build and `cargo install persia-cli` (with `--version` for a pre-release) keep Rust's
+  default, the dynamic runtime. Cargo takes rustc flags from `RUSTFLAGS` and its other variables before that one, so
+  the script refuses to package, for any target, while one of them is set.
 - **How it is enforced.** The script lists the DLLs each `.exe` imports (`objdump -p`) on the Windows runner, before
   it archives anything, and again in the `archives` job on the `.exe` as packaged, and fails on a name outside the list
   above (`WINDOWS_DLLS`), on a delay-loaded DLL, or without a tool to read them. `scripts/dist.sh imports` is that
@@ -237,10 +240,10 @@ browser puts on what it downloads and `curl` does not.
   (ROADMAP 10.5.2). Until then only a stand-in `curl` of the repo checks has answered the `https://` form. On a Mac
   of your own the command shows the same on a user's machine; neither shows Gatekeeper's refusal.
 
-The workflow runs on a version tag (step 7), and as a **dry run** of the workspace's version, with no tag: on a pull
-request that changes the workflow, `scripts/dist.sh`, `Cargo.toml`, `Cargo.lock` or `rust-toolchain.toml` (so on every
-release PR, step 6), and by hand on any branch (Actions, `release`, "Run workflow"). A dry run publishes nothing: the
-archives, the checksum file and the signatures, when it signs, stay with the run for 7 days.
+The release workflow runs on a version tag (step 7), and as a **dry run** of the workspace's version, with no tag: on
+a pull request that changes `release.yml`, `scripts/dist.sh`, `Cargo.toml`, `Cargo.lock` or `rust-toolchain.toml` (so
+on every release PR, step 6), and by hand on any branch (Actions, `release`, "Run workflow"). A dry run publishes
+nothing: the archives, the checksum file and the signatures, when it signs, stay with the run for 7 days.
 
 `just dist` builds and checks the two archives of your machine's target the same way, with the same script
 (`scripts/dist.sh`), under `target/dist/`. On Linux it fails, before it archives anything, on a machine whose glibc is
@@ -261,7 +264,7 @@ archive.
   `https://token.actions.githubusercontent.com`. A `.sigstore.json` file holds the signature, the short-lived
   certificate that names the identity, and the proof that both are in Sigstore's public transparency log.
 - **What a signature says.** That the release workflow, as it is in the commit the tag points at, produced those
-  bytes. It says nothing about who pushed the tag: that is decided by two settings of the repository, a ruleset for
+  bytes. It says nothing about who pushed the tag: that is decided by two settings of the repository, the rulesets for
   release tags and GitHub's immutable releases ([Who may make a release](#who-may-make-a-release)). Until the
   maintainer has applied them, whoever can push a tag to the repository can make a release.
 - **Which runs sign.** Every signature is a permanent, public log entry that names the repository, the ref, the
@@ -298,7 +301,8 @@ not files: only the maintainer can change them, no command, script or workflow o
 the repository can hold them to anything. `cargo xtask release-settings` (`just release-settings`) reads them from
 GitHub's API and prints them; with `--check` it fails unless they are the ones decided here. It only reads, and it
 needs the maintainer's `gh`: GitHub returns a ruleset's bypass list, and answers the question about immutable
-releases at all, only to a token with admin access to the repository.
+releases at all, only to a token with admin access to the repository. (GitHub's REST reference also documents a 404
+for a repository with the setting off; on 2026-12-13 the API answered 200 with `enabled: false`, the `off` below.)
 
 - **The decision** (the maintainer's, 2026-12-13).
   1. **Only the maintainer creates a release tag.** A tag ruleset on `refs/tags/v*` with the rule "Restrict
@@ -346,6 +350,8 @@ releases at all, only to a token with admin access to the repository.
   cargo xtask release-settings --check
   ```
 
+  The block is indented with its list item: copy it from the rendered page, or without the two leading spaces, since
+  each here-document ends only at a line that is exactly `JSON`.
   Each `POST` answers with the ruleset and its `id`; the `PUT` answers nothing (204). In the web interface the same
   is: Settings, Rules, Rulesets, "New ruleset", "New tag ruleset", the status set to "Active" (a new ruleset is
   "Disabled"), the pattern `v*` under "Target tags", and under "Tag protections" either "Restrict creations" alone,
@@ -382,7 +388,8 @@ releases at all, only to a token with admin access to the repository.
   - that the admin role covers the owner of a repository of a personal account, and that its id is 5 (`--check`
     reads GitHub's own answer for the caller);
   - that the second ruleset lets through the push that creates a tag: creation and update are separate rules, and
-    a public repository was seen with those three rules, nobody on the bypass list, and new tags every week;
+    a public repository was seen with those three rules and new tags every week (GitHub shows an outsider no
+    bypass list, so it was not seen that those pushes need no bypass);
   - that making a draft of a Release for a tag that exists, and publishing it, is not a creation or an update of
     the tag for the workflow's token, which is on no bypass list. If GitHub refused the publication, the job would
     stop with its checked draft and nothing published;
@@ -390,7 +397,11 @@ releases at all, only to a token with admin access to the repository.
     GitHub says the protection starts when a Release is published, and says nothing of a deleted draft. If the
     second run's publication is refused, release the next version;
   - that immutable releases can be turned on for a public repository of a personal account on the free plan: the
-    `PUT` above is the test.
+    `PUT` above is the test;
+  - that GitHub answers an admin with `"bypass_actors": []` for the second ruleset, and does not leave the key out
+    as it does for an outsider: the check was tested on answers written by hand, not read from GitHub. If the key
+    is left out, `--check` fails with its sentence about admin access while the settings are right, and it is the
+    check that needs the fix.
 
 ### Verifying a download
 
@@ -431,24 +442,29 @@ written and never run:
 - the identity `...release.yml@refs/tags/vX.Y.Z` in a certificate (a dry run's ends in its own ref), so the
   documented command with a real tag;
 - release notes from a version's own section of `CHANGELOG.md` as GitHub shows them, cut or not, and the
-  pre-release mark of a `-alpha` version (the dry run prints the command and reads `[Unreleased]`; a release PR's
-  dry run reads the version's section in its first job);
+  pre-release mark of a `-alpha` version (a dry run that signs prints the command, and a release PR's signs nothing;
+  every run reads the notes in its first job, from the version's section once the changelog has it, as now, and
+  from `[Unreleased]` before);
 - a download from the published Release verifying on a user's machine;
 - the macOS install paths on a Release's own files: every run of the release workflow, a tag's too, fetches the
   run's archives from a directory, so this is shown by the `macos-install` workflow of step 7 alone, started by hand
-  for the tag, or by its command on a Mac ([macOS](#macos-gatekeeper-and-the-quarantine-mark)).
+  for the tag, or by its command on a Mac ([macOS](#macos-gatekeeper-and-the-quarantine-mark));
+- the `release` job under the two tag rulesets and immutable releases: the settings are not applied yet, and what
+  GitHub's documentation leaves open about them is listed in [Who may make a release](#who-may-make-a-release).
 
 `cargo test -p xtask` runs `sign`, `verify-release` and `publish` on a tag with stand-ins for `cosign` and `gh`. That
 shows what the script does with their answers: the order of the four `gh` calls and their arguments (for the
-workspace's version and, on a copy of the script, for `0.1.0-alpha` with its `--prerelease`), and that an existing
-draft, a signature that does not verify, a changed file that does, and a draft that differs from the upload each stop
-it before anything is published. It shows nothing of what the real `gh` and GitHub do.
+workspace's version and, on a copy of the script in a tree of its own, for `0.1.0-alpha`, each with `--prerelease`
+when the version has a `-`), and that an existing draft, a signature that does not verify, a changed file that does,
+and a draft that differs from the upload each stop it before anything is published. It shows nothing of what the real
+`gh` and GitHub do.
 
 ROADMAP 10.5.4 stays open until the first tag has shown the first four: its run the first three, and the
-maintainer's own check of a download from the published Release (step 7) the fourth. The last belongs to ROADMAP
-10.5.17, which stays open until `scripts/dist.sh macos-install` has run against that Release's download address, on
-the two macOS runners (the `macos-install` workflow) or on a Mac; no run of the release workflow shows either of the
-last two.
+maintainer's own check of a download from the published Release (step 7) the fourth. The fifth belongs to ROADMAP
+10.5.17, which stays open until the `macos-install` workflow has run `scripts/dist.sh macos-install` against that
+Release's download address on the two macOS runners (the same command on a Mac shows a user's machine, and does not
+close the leaf); no run of the release workflow shows the fourth or the fifth. The sixth belongs to ROADMAP 10.5.23:
+the first tag's run is the first to meet the settings.
 
 Known limits of these archives, each a ROADMAP leaf: there is no static musl archive for Linux (10.5.21); the macOS
 binaries are not signed with a Developer ID or notarized (10.5.25); and two runs do not produce the same bytes
