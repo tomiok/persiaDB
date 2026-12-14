@@ -38,7 +38,7 @@ import WinButton from '../../components/WinButton.astro';
 
 ```toml title="Cargo.toml"
 [dependencies]
-persia = { git = "https://github.com/tomiok/persiaDB" }
+persia = "=0.1.0-alpha"
 ```
 
 ```rust title="src/main.rs"
@@ -72,7 +72,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 <PreAlpha>
     The embedded `persia::Db` API, the engine, query relaxation, the blob store, and the `persia` CLI
-    work on `main`. There is no release yet, and the on-disk format is unstable until v1.0.
+    work on `main`. The first release is `v0.1.0-alpha`, an alpha, and the on-disk format is unstable until v1.0.
     There is no compatibility promise
     ([SPEC §15](https://github.com/tomiok/persiaDB/blob/main/SPEC.md#15-versioning-and-compatibility)).
     The live counter is [PROGRESS.md](https://github.com/tomiok/persiaDB/blob/main/PROGRESS.md):

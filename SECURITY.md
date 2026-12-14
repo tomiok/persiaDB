@@ -5,8 +5,8 @@ We treat memory-safety bugs, panics on hostile input, data loss and data corrupt
 
 ## Supported versions
 
-Persia DB is pre-alpha: nothing has been released, and only `main` receives fixes. What each version promises is
-[`docs/stability.md`](./docs/stability.md).
+The first release is `v0.1.0-alpha`, a pre-release with an unstable on-disk format: its line, `0.1.x`, and `main`
+receive fixes. What each version promises is [`docs/stability.md`](./docs/stability.md).
 
 A **release line** is `MAJOR.MINOR.x`: every patch release of one minor release. Fixes land on `main` first and are
 released as patches of the lines below.
@@ -24,7 +24,7 @@ the workspace's version is missing from it.
 | Release line | Bug fixes | Security fixes | Until |
 |---|---|---|---|
 | `main` | ✅ | ✅ | always: every fix lands here first |
-| `0.0.x` | ✅ | ✅ | never released: the version `main` builds, until `0.1.0` |
+| `0.1.x` | ✅ | ✅ | the day the next `0.x` minor release (`0.2.0`) ships |
 
 ## Reporting a vulnerability
 
@@ -44,7 +44,7 @@ Reporters are credited in the advisory unless they ask not to be.
 A release's archives come with a `SHA256SUMS` file and a keyless Sigstore signature of it and of each archive, made
 by the release workflow of this repository on the release's tag. The commands that check a download, and what a
 signature does and does not say, are in
-[`docs/releasing.md`](./docs/releasing.md#verifying-a-download). No release has been published yet.
+[`docs/releasing.md`](./docs/releasing.md#verifying-a-download). The first release with them is `v0.1.0-alpha`.
 
 ## In scope
 

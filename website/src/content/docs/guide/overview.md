@@ -69,7 +69,7 @@ The workspace exists and CI runs (ROADMAP M0, the project bootstrap, still has a
 Those pieces are library code. %%LIBRARY_NOW%%
 See [Getting started](/guide/getting-started/) and [Milestones](/guide/roadmap/).
 
-The first release a caller can use, `v0.1`, is ROADMAP M10. The format freezes at `v1.0` (M15).
+The first release, `v0.1.0-alpha`, is ROADMAP M10. The format freezes at `v1.0` (M15).
 
 ## Why
 

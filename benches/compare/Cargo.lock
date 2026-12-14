@@ -1034,7 +1034,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "persia"
-version = "0.0.0"
+version = "0.1.0-alpha"
 dependencies = [
  "persia-blob",
  "persia-engine",
@@ -1046,7 +1046,7 @@ dependencies = [
 
 [[package]]
 name = "persia-analysis"
-version = "0.0.0"
+version = "0.1.0-alpha"
 dependencies = [
  "thiserror",
  "unicode-normalization",
@@ -1055,7 +1055,7 @@ dependencies = [
 
 [[package]]
 name = "persia-blob"
-version = "0.0.0"
+version = "0.1.0-alpha"
 dependencies = [
  "bytes",
  "persia-format",
@@ -1067,7 +1067,7 @@ dependencies = [
 
 [[package]]
 name = "persia-engine"
-version = "0.0.0"
+version = "0.1.0-alpha"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -1085,7 +1085,7 @@ dependencies = [
 
 [[package]]
 name = "persia-format"
-version = "0.0.0"
+version = "0.1.0-alpha"
 dependencies = [
  "bytes",
  "crc32c",
@@ -1097,7 +1097,7 @@ dependencies = [
 
 [[package]]
 name = "persia-storage"
-version = "0.0.0"
+version = "0.1.0-alpha"
 dependencies = [
  "bytes",
  "libc",

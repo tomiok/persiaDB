@@ -364,3 +364,34 @@ What it does not show: GitHub starts a manual workflow only from a file on the d
 needs a published Release, so the workflow cannot run before the first tag; until then the repo checks hold its
 text, run its step with a stand-in for the script, and the `https://` form against a stand-in `curl`. And, as
 before, no hosted runner shows Gatekeeper's refusal: that needs a Mac with a screen, which was not used.
+
+## Amendment (2026-12-13, ROADMAP 10.5.2): the first release, `v0.1.0-alpha`
+
+The release PR of the first release (steps 1 to 6 of `docs/releasing.md`) met questions the ADR had left to it. The
+maintainer decided them (2026-12-13):
+
+1. **The version is `0.1.0-alpha`**, as the ROADMAP names the tag, not `0.1.0-alpha.1`. SemVer orders
+   `0.1.0-alpha < 0.1.0-alpha.1 < 0.1.0-beta < 0.1.0`, so a later alpha of the line can be numbered. The seven
+   internal requirements are `=0.1.0-alpha`, and a user's requirement names the pre-release too
+   (`persia = "=0.1.0-alpha"`): Cargo selects a pre-release only when a requirement names one.
+2. **The "format unstable" notice is the top of the release's changelog section**: plain paragraphs between
+   `## [0.1.0-alpha]` and `### Added`. The notes of a GitHub Release are that section, cut near 100 000 bytes, and
+   the section has 212 485: a notice under **Format**, the last subsection, would not reach the Release. The repo
+   check of the changelog's shape allows text before the first subsection. The notice is also in `README.md` and
+   `docs/stability.md`.
+3. **The release stays on Unicode 17.0.0** and says so in the notice. Rust 1.100.0 and later carry Unicode 18.0.0
+   in std; the analyzers move with ROADMAP 10.5.19, which the release does not wait for. The prebuilt binaries are
+   built with the pinned toolchain, 1.99.0, whose std is on 17.0.0.
+4. **The `persia-server` archives ship**, and the notice calls the binary a placeholder. The release workflow builds
+   both binaries, and leaving one out would change `scripts/dist.sh` and `release.yml`, which a release PR must not
+   (it would make the PR a signing run). The crates `persia-server` and `persia-proto` stay off crates.io (step 8).
+5. **Pages state the release as made.** `README.md`, `docs/` and the website say that `0.1.0-alpha` is on crates.io
+   and give its install line, from the release PR on. Between the merge and step 8 they are ahead of the registry;
+   `docs/releasing.md` and the ROADMAP leaf say what is not done yet.
+
+Entries of the closed section that said "not released yet" were reworded (step 5 now says so), and the section's
+date is the day the tag was planned for: if the tag is pushed on another day, the date is corrected first.
+
+Not decided here: the status label "Pre-alpha" beside an alpha release (ROADMAP 10.5.27), and whether a pre-1.0 tag
+freezes the format version it writes, where SPEC §15 can be read both ways (ROADMAP 10.5.28). The notice claims only
+what holds either way: no release before 1.0 promises to read a file another release wrote.

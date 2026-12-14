@@ -16,7 +16,7 @@ head:
 
 Persia DB is an embedded search database in Rust. A local database is one container file, `<name>.persia`. Writes go to a write-ahead log first. A commit publishes a manifest. Opening the file again recovers the last commit and replays the log ([SPEC §4.5](https://github.com/tomiok/persiaDB/blob/main/SPEC.md#45-commit-protocol-local), [SPEC §8](https://github.com/tomiok/persiaDB/blob/main/SPEC.md#8-write-path-and-lifecycle)).
 
-The calls below are the embedded API, `persia::Db` and `persia::Collection` ([Embedded API](/guide/embedded-api/)), and the `persia` command. %%WRITE_PATH_NOW%% Live counts are [PROGRESS.md](https://github.com/tomiok/persiaDB/blob/main/PROGRESS.md). The crates are unpublished (version `0.0.0`). There is no `cargo add persia`.
+The calls below are the embedded API, `persia::Db` and `persia::Collection` ([Embedded API](/guide/embedded-api/)), and the `persia` command. %%WRITE_PATH_NOW%% Live counts are [PROGRESS.md](https://github.com/tomiok/persiaDB/blob/main/PROGRESS.md). The first release is `0.1.0-alpha` on crates.io, a pre-release.
 
 [Key concepts](/guide/concepts/) defines WAL, manifest, and commit. [Crate architecture](/guide/architecture/) is where the engine sits. [File format and storage](/guide/file-format/) is the container layout. Client files such as a PDF live in a separate pack; [blob storage](/guide/blobs/) is that file and its own crash rules. Short answers are on the [FAQ](/guide/faq/).
 
@@ -172,11 +172,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-A git dependency, not a crates.io release:
+The first release is a pre-release, so the requirement names it:
 
 ```toml
 [dependencies]
-persia = { git = "https://github.com/tomiok/persiaDB" }
+persia = "=0.1.0-alpha"
 ```
 
 An `Fsync` put is on disk when `put` returns, even if the process dies before a commit. The next open replays it. A `Buffered` put that has not been written out is gone.
@@ -191,7 +191,7 @@ An `Fsync` put is on disk when `put` returns, even if the process dies before a 
 
 ### Is Persia DB a crash-safe embedded database in Rust?
 
-The local container is. `Db::open` recovers the last committed manifest and replays the WAL. An `Fsync` write is synced before the call returns. A crash before a commit's superblock slot is durable leaves the previous commit. The crates are unpublished, so this is code on `main`, not a release you can `cargo add`.
+The local container is. `Db::open` recovers the last committed manifest and replays the WAL. An `Fsync` write is synced before the call returns. A crash before a commit's superblock slot is durable leaves the previous commit. It ships in `0.1.0-alpha`, an alpha: the on-disk format is unstable until v1.0.
 
 ### Does a put survive a crash before commit?
 

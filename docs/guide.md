@@ -1,7 +1,7 @@
 # Persia DB
 
-> **Status: pre-alpha.** The public `persia` API (M10) is in progress: `Db`, `OpenOptions` and `Collection` work, but
-> the crates are not published yet (version `0.0.0`), and the on-disk format is unstable until v1.0. There is no
+> **Status: pre-alpha.** The public `persia` API (M10) is in progress: `Db`, `OpenOptions` and `Collection` work. The
+> first release is `v0.1.0-alpha`, an alpha, and the on-disk format is unstable until v1.0. There is no
 > compatibility promise (SPEC §15). Counts in this guide are the 2026-12-12 snapshot in
 > [`PROGRESS.md`](../PROGRESS.md): **557 of 734 MVP leaves done (76%)**. That file is regenerated from
 > [`ROADMAP.md`](../ROADMAP.md) and is the live status.
@@ -55,10 +55,10 @@ M0 to M7 and M9 are done; M8, M10, M14 and M15 are in progress (see [Roadmap](#r
   `bench`, a local micro-benchmark (10.4.1–10.4.5, 10.4.7).
 
 The public facade `persia` exports `Db`, `OpenOptions` and `Collection` over that library code, with blobs stored in
-the local pack file (M10, in progress, unpublished). `persia-server` is a placeholder (M11). Cloud storage and the
+the local pack file (M10, in progress; released as `0.1.0-alpha`). `persia-server` is a placeholder (M11). Cloud storage and the
 server are still ahead.
 
-The first tagged release, `v0.1`, is ROADMAP M10. The format freezes at `v1.0` (M15).
+The first tagged release, `v0.1.0-alpha`, is ROADMAP M10. The format freezes at `v1.0` (M15).
 
 ### Why
 
@@ -67,7 +67,7 @@ Five properties the design does not trade away:
 1. **Zero friction.** `Db::open("app.persia")` just works. No daemon and no config file for the embedded
    library. The open creates the container and any missing parent directories; `OpenOptions` can require the
    file to exist or open it read-only (SPEC §8.1, §14). Done for the embedded library (M10, ROADMAP 10.1.1
-   and 10.1.9; unpublished until `v0.1`). Server configuration, when it exists, is flags, then `PERSIA_*`
+   and 10.1.9; released in `v0.1.0-alpha`). Server configuration, when it exists, is flags, then `PERSIA_*`
    environment variables, then an optional TOML file, with production-safe defaults (SPEC §14). Planned: M11.
 2. **Own engine.** Index format, analysis, BM25F scoring, and query execution live in this repository,
    behind a small allowed-dependency list (ADR-0001).
@@ -549,8 +549,8 @@ replica read-only and be eventually consistent; lag will be a metric. None of it
 
 ## Getting started
 
-The crates are not published (version `0.0.0`); depend on the Git repository
-(`persia = { git = "https://github.com/tomiok/persiaDB" }`). The public crate `persia` works today (M10, in
+The first release is `0.1.0-alpha` on crates.io, a pre-release, which Cargo selects only when the requirement
+names it (`persia = "=0.1.0-alpha"`). The public crate `persia` works today (M10, in
 progress): `Db::open`, `create_collection` (or `create_collection_json`), `put`, `commit` and `Collection::search`
 are real functions, and the README quickstart, which CI runs, shows them. `persia-cli` inspects, verifies, dumps,
 compacts, collects blobs (`gc`), imports, searches, reports stats and runs benchmarks, and `persia-server` prints
@@ -569,9 +569,8 @@ Agents should start from [llms.txt](https://tomiok.github.io/persiaDB/llms.txt) 
 ## Embedded API
 
 **In progress (M10).** The public crate `persia` works: `Db`, `OpenOptions`, `Collection`, and, with the cargo
-feature `async`, `AsyncDb` and `AsyncCollection`. The crates are not published yet; depend on the Git repository,
-as the README does. The first tagged release is `v0.1` (ROADMAP 10.5.2), and the remaining API work is in ROADMAP
-10.1. A condensed sketch (the README quickstart is the full sample, run in CI):
+feature `async`, `AsyncDb` and `AsyncCollection`. The first release is `v0.1.0-alpha` (ROADMAP 10.5.2): depend on
+`persia = "=0.1.0-alpha"`, as the README does. The remaining API work is in ROADMAP 10.1. A condensed sketch (the README quickstart is the full sample, run in CI):
 
 ```rust,ignore
 let db = persia::Db::open("app.persia")?;
@@ -628,7 +627,7 @@ size and the caches of remote reads have no option yet.
 The `persia` command-line tool is in the tree (ROADMAP 10.4): `container` and `store` (temporary files),
 `inspect`, `dump` (a segment, or a collection's documents as JSON Lines), `verify`, `compact`, `gc` (blob garbage
 collection), `stats`, `import` (JSON Lines), a one-shot `search`, and a small `bench` (ROADMAP 5.4.2, 5.4.3, 6.6.3,
-10.4.1–10.4.5, 10.4.7). The `v0.1.0-alpha` tag is specified to say, in the release itself, that the format is still
+10.4.1–10.4.5, 10.4.7). The `v0.1.0-alpha` release says, at the top of its notes, that the format is still
 unstable (ROADMAP 10.5.2).
 
 ## Server, cloud, and Kubernetes
@@ -872,9 +871,11 @@ in every run on a Windows without the Visual C++ runtime) and has a dry run. In 
 checksums (10.5.4: the workflow writes the checksum file, signs and checks in its dry run; the job that publishes
 first runs on the first tag), the macOS install paths (10.5.17: the binaries carry no Developer ID signature, the
 documented paths run on a Mac of each architecture in every run, and a download from a published release is checked
-after the first tag) and 10.1.70. Left for v1.0: the rest of release engineering (10.5: the `v0.1.0-alpha` tag that
-states the format is unstable, the install paths for the prebuilt binaries, static musl archives, who may push a
-release tag, `cargo-semver-checks`, and the move of the analyzers to Unicode 18.0.0).
+after the first tag), the first release (10.5.2: the version is `0.1.0-alpha` and its changelog section starts by
+saying the format is unstable; the tag, the GitHub Release and crates.io follow), who may make a release (10.5.23:
+decided, documented and read from GitHub's API; the maintainer applies the settings before the first tag) and
+10.1.70. Left for v1.0: the rest of release engineering (10.5: the install paths for the prebuilt binaries, static
+musl archives, `cargo-semver-checks`, and the move of the analyzers to Unicode 18.0.0).
 See [Embedded API](#embedded-api).
 
 ### M11 — Server
@@ -940,8 +941,8 @@ Commit messages follow [Conventional Commits](https://www.conventionalcommits.or
 `feat(engine): ...`, `fix(format): ...`, `docs: ...`.
 
 By participating you agree to the [Code of Conduct](../CODE_OF_CONDUCT.md).
-Report security issues privately, as described in [`SECURITY.md`](../SECURITY.md). The project is
-pre-alpha: only the latest commit on `main` receives fixes. Treat a panic or unbounded memory use
+Report security issues privately, as described in [`SECURITY.md`](../SECURITY.md). Fixes land on
+`main` and are released on the newest `0.x` line, `0.1.x` today. Treat a panic or unbounded memory use
 on a crafted database file as a security issue (SPEC §17).
 
 ## License

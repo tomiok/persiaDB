@@ -1,10 +1,10 @@
 ---
 title: "Persia DB vs SQLite FTS5, Tantivy, and Meilisearch"
-description: "Persia DB versus SQLite FTS5, Tantivy, and Meilisearch: embedded or server, single file or segments, language, and maturity. Pre-alpha: an embedded Rust API on one file, unpublished."
+description: "Persia DB versus SQLite FTS5, Tantivy, and Meilisearch: embedded or server, single file or segments, language, and maturity. An alpha: an embedded Rust API on one file, with an unstable format."
 ---
 
 > **Status: pre-alpha.** %%PRE_ALPHA%%
-> The embedded API (`persia::Db::open`, `Collection::search`) runs as a Git dependency; the design contract is
+> The embedded API (`persia::Db::open`, `Collection::search`) is released as `0.1.0-alpha`, an alpha; the design contract is
 > [SPEC.md](https://github.com/tomiok/persiaDB/blob/main/SPEC.md).
 > Live status is [PROGRESS.md](https://github.com/tomiok/persiaDB/blob/main/PROGRESS.md).
 
@@ -35,8 +35,8 @@ and on the [overview](/guide/overview/). The local half of it runs today, pre-al
 and separates it from running a search server.
 
 %%LIBRARY_NOW%%
-The API an application calls is the `persia` crate (`Db`, `Collection`, `SearchRequest`), a Git dependency. %%ENGINE_CALLS%%
-[Getting started](/guide/getting-started/) is the walkthrough. There is no crates.io release yet. The format stays unstable until `v1.0` (M15).
+The API an application calls is the `persia` crate (`Db`, `Collection`, `SearchRequest`). %%ENGINE_CALLS%%
+[Getting started](/guide/getting-started/) is the walkthrough. The first release is `0.1.0-alpha` on crates.io, a pre-release. The format stays unstable until `v1.0` (M15).
 Counts on the [roadmap](/roadmap/) are read from PROGRESS.md when the site is built.
 
 What the design specifies, and what runs today:
@@ -115,7 +115,7 @@ would stay the same in object storage. That server is not written.
 
 ## When to pick which today
 
-For a search feature in production today, use one of the established tools. Persia DB has a working embedded API (`Db::open`, `Collection::search`), but it is pre-alpha: unpublished, with an unstable format and no compatibility promise.
+For a search feature in production today, use one of the established tools. Persia DB has a working embedded API (`Db::open`, `Collection::search`), but it is an alpha: a first pre-release, with an unstable format and no compatibility promise.
 
 - **SQLite FTS5**, when the data is already in SQLite, or you want SQL and full-text in one database file and one process.
 - **Tantivy**, when you are writing Rust, you want a library, and you will own the schema, the index directory, and how results are served.

@@ -13,7 +13,7 @@ head:
 PersiaDB is embedded full-text search in Rust: a library in your process, one `.persia` file, ranked results, and no search daemon.
 This page shows the public API of the `persia` crate as it is on `main`, and the `persia` command-line tool.
 
-Persia DB is pre-alpha. There is no release, and the on-disk format is unstable until v1.0, with no compatibility promise (SPEC §15).
+Persia DB's first release, `v0.1.0-alpha`, is an alpha: the on-disk format is unstable until v1.0, with no compatibility promise (SPEC §15).
 %%M10_BLOCKED%%
 Live status is [PROGRESS.md](https://github.com/tomiok/persiaDB/blob/main/PROGRESS.md): %%PROGRESS_SUMMARY%%.
 The same snapshot, by milestone, is the [roadmap](/roadmap/).
@@ -25,11 +25,11 @@ When this page and the [SPEC](https://github.com/tomiok/persiaDB/blob/main/SPEC.
 
 ## Add Persia to a Rust project
 
-The crates are not published yet (version `0.0.0`). There is no crates.io release and no `cargo add persia`. Depend on the Git repository:
+The first release is `0.1.0-alpha` on crates.io, a pre-release. Cargo selects a pre-release only when the requirement names it, so write the version out:
 
 ```toml
 [dependencies]
-persia = { git = "https://github.com/tomiok/persiaDB" }
+persia = "=0.1.0-alpha"
 ```
 
 ## Open a database, index, and search
@@ -198,11 +198,11 @@ persia stats app.persia
 - **Server.** `persia-server` is a placeholder binary: it prints "not implemented (M11)" and exits with status 1, whatever it is asked except `--version`. No gRPC or HTTP server runs.
 - **Object storage.** S3, GCS, and Azure Blob backends are M12. Kubernetes sharding and stateless query nodes are M13.
 - **SDKs.** Rust and Go network clients and a TypeScript network client follow the server. Embedded Go, TypeScript, and Python bindings that open a file in-process are planned for v1.0 ([Embedded SDKs](/guide/sdks/)).
-- **A release.** Nothing is on crates.io, and the on-disk format can change before v1.0.
+- **A stable release.** `0.1.0-alpha` is a pre-release, and the on-disk format can change before v1.0.
 
 ## The crates underneath
 
-`persia` is the stable surface. The engine crates below it are in the same repository and are unpublished the same way; they are not stable APIs. `persia-format` holds the on-disk codecs, `persia-storage` the `Storage` trait and the single-file container, `persia-analysis` the tokenizers and analyzers, `persia-engine` segments, the WAL, query execution, and relaxation, and `persia-blob` the blob pack. [Crate architecture](/guide/architecture/) shows the layers, and the [code](/guide/code/) page quotes their exports.
+`persia` is the stable surface. The engine crates below it are in the same repository and are published at the same version; they are not stable APIs. `persia-format` holds the on-disk codecs, `persia-storage` the `Storage` trait and the single-file container, `persia-analysis` the tokenizers and analyzers, `persia-engine` segments, the WAL, query execution, and relaxation, and `persia-blob` the blob pack. [Crate architecture](/guide/architecture/) shows the layers, and the [code](/guide/code/) page quotes their exports.
 
 ## Common questions
 
@@ -210,7 +210,7 @@ The [FAQ](/guide/faq/) answers the same kind of question for status, how this di
 
 ### Can I add Persia to a Rust project today?
 
-Yes, as a Git dependency, with the pre-alpha caveats above: no release, and a format that can still change. See [Add Persia to a Rust project](#add-persia-to-a-rust-project).
+Yes, as `persia = "=0.1.0-alpha"`, with the alpha's caveats above: no compatibility promise, and a format that can still change. See [Add Persia to a Rust project](#add-persia-to-a-rust-project).
 
 ### How do I read which relaxation was applied?
 

@@ -41,6 +41,6 @@ Commit messages follow [Conventional Commits](https://www.conventionalcommits.or
 `feat(engine): ...`, `fix(format): ...`, `docs: ...`.
 
 By participating you agree to the [Code of Conduct](https://github.com/tomiok/persiaDB/blob/main/CODE_OF_CONDUCT.md).
-Report security issues privately, as described in [`SECURITY.md`](https://github.com/tomiok/persiaDB/blob/main/SECURITY.md). The project is
-pre-alpha: only the latest commit on `main` receives fixes. Treat a panic or unbounded memory use
+Report security issues privately, as described in [`SECURITY.md`](https://github.com/tomiok/persiaDB/blob/main/SECURITY.md). Fixes land on
+`main` and are released on the newest `0.x` line, `0.1.x` today. Treat a panic or unbounded memory use
 on a crafted database file as a security issue (SPEC §17).

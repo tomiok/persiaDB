@@ -2,7 +2,9 @@
 
 The checklist a release follows, in order. What a version number promises is [`docs/stability.md`](./stability.md);
 how the crates are versioned and published is [ADR-0076](./adr/0076-release-versioning-and-publish-dry-run.md).
-Nothing is released yet: the first release is `v0.1.0-alpha` (ROADMAP 10.5.2).
+The first release is `v0.1.0-alpha` (ROADMAP 10.5.2). Its release PR is steps 1 to 6; nothing is tagged or published
+until the maintainer has done steps 7 and 8, and what only they can show is
+[What no dry run shows](#what-no-dry-run-shows).
 
 Every published crate (`persia-format`, `persia-storage`, `persia-analysis`, `persia-engine`, `persia-blob`,
 `persia`, `persia-proto`, `persia-server`, `persia-cli`) has the workspace's version and is released with the others;
@@ -32,7 +34,10 @@ No crates.io token lives in the repository or in CI: the maintainer publishes, i
    when the two tables differ.
 5. **Close the changelog section.** In `CHANGELOG.md`, turn `## [Unreleased]` into `## [X.Y.Z] - YYYY-MM-DD` (the
    day of the tag), merge its repeated subsections into one each, in the order of the file's closing comment, and
-   name the format version the release writes under **Format**. Add an empty `## [Unreleased]` above it and the link
+   name the format version the release writes under **Format**. What a reader of the GitHub Release must see goes
+   first, as paragraphs between the section's heading and its first subsection: long notes are cut (step 7), so
+   `[0.1.0-alpha]` starts there with its notice that the format is unstable. An entry that says "not released yet"
+   is reworded: the section is read as the release. Add an empty `## [Unreleased]` above it and the link
    references at the end of the file:
    `[Unreleased]: https://github.com/tomiok/persiaDB/compare/vX.Y.Z...HEAD` and
    `[X.Y.Z]: https://github.com/tomiok/persiaDB/releases/tag/vX.Y.Z`. `cargo test -p xtask` checks the shape and that
@@ -57,11 +62,12 @@ No crates.io token lives in the repository or in CI: the maintainer publishes, i
    checked, then the Release. A version with a pre-release suffix (`-alpha`) is marked as a pre-release.
    Its notes are the version's section of `CHANGELOG.md` (step 5). GitHub takes 125 000 characters of notes: a
    section is cut before the first entry or heading that starts past 100 000 bytes (and in any case before
-   120 000), and ends with a link to the changelog at the tag. The section of everything unreleased today is
-   about twice that, so the first release's notes will be cut: today the cut falls inside the first
-   `### Changed`, and what follows it (`### Format` included) is in the changelog only. What a release must say
-   first belongs at the top of its section; where the format notice of `v0.1.0-alpha` goes is ROADMAP 10.5.2's to
-   decide.
+   120 000), and ends with a link to the changelog at the tag. The section `[0.1.0-alpha]` is about twice that
+   (212 485 bytes), so the first release's notes are cut: as `scripts/dist.sh notes` prints them (100 298 bytes),
+   the cut falls inside `### Added`, after 156 of its 214 entries, and what follows it (`### Changed`, `### Fixed`
+   and `### Format`) is in the changelog only. What a release must say first is at the top of its section: the
+   notice of `v0.1.0-alpha` (the format is unstable, what the release is, the placeholder `persia-server`, the
+   Unicode tables, and that the list is cut) comes before `### Added`, and names the format version itself.
    The job stops when a Release or a draft of the tag exists, or when it cannot ask. If a run failed after it
    made the draft, delete the draft (`gh release delete vX.Y.Z`, which leaves the tag; never with `--cleanup-tag`,
    which deletes the tag too) before running the job again, and first list what is there:

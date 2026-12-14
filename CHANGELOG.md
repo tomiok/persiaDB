@@ -11,6 +11,40 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 
 ## [Unreleased]
 
+## [0.1.0-alpha] - 2026-12-13
+
+**An alpha, with an unstable on-disk format.** `v0.1.0-alpha` is the first release of Persia DB, and a pre-release.
+It writes format 1.0 (**Format**, below), and no release before 1.0 promises to read a file another release wrote: a
+later `0.x` release may refuse a file this one wrote, so a database may have to be built again from the data it was
+indexed from (SPEC §15; `docs/stability.md`, "The on-disk format"). The Rust API follows Cargo's rule for `0.x`
+versions: `0.1` to `0.2` may break anything.
+
+**What the release is.** The crates `persia` (the embedded API), `persia-engine`, `persia-blob`, `persia-storage`,
+`persia-format`, `persia-analysis` and `persia-cli` (the `persia` command) at `0.1.0-alpha`, published to crates.io
+by hand after this Release is made (`docs/releasing.md`, step 8); each requires the others at exactly that version,
+and Cargo selects a pre-release only when a requirement names one: `persia = "=0.1.0-alpha"`. And prebuilt archives
+of `persia` and `persia-server` for Linux (x86_64 and aarch64, glibc 2.28 or newer), macOS (x86_64 and arm64, not
+signed with a Developer ID and not notarized) and Windows (x86_64), with `SHA256SUMS` and a keyless Sigstore
+signature of it and of each archive; `docs/releasing.md` has the commands that verify a download and the macOS
+install paths.
+
+**`persia-server` is a placeholder.** There is no server yet (ROADMAP M11): the binary in its archives answers
+`--version` and nothing else (`persia-server: not implemented (M11)`, exit status 1). The archives are in the
+release because the release workflow builds both binaries; the crates `persia-server` and `persia-proto` are not
+published to crates.io.
+
+**Unicode tables.** Text analysis is defined by Unicode 17.0.0 (`persia_analysis::UNICODE_VERSION`, SPEC §6.3.1),
+the version std carries in Rust 1.99.0, which is the MSRV and the toolchain the prebuilt binaries are built with.
+Rust 1.100.0 and later carry Unicode 18.0.0 in std: a build on such a Rust compiles and reports it, with one
+`tracing` warning per process the first time a database is created or opened, the same sentence on standard error
+from the `persia` command, and `persia_analysis::UNICODE_TABLES`. As measured, no built-in analyzer's fingerprint
+moves on 18.0.0, but text can analyze differently wherever the two versions differ, so index and query with the
+same build (`docs/stability.md`, "Supported Rust versions"). A program that installs no `tracing` subscriber and
+does not read `UNICODE_TABLES` sees no report.
+
+**On the GitHub Release this list is cut**, inside **Added**: a Release's notes hold 125 000 characters, and this
+first section is longer. **Changed**, **Fixed** and **Format** are in `CHANGELOG.md` at the tag.
+
 ### Added
 - Who may make a release is decided, and the repository can read it (ROADMAP 10.5.23, ADR-0077 amended; open until
   the first tag). Two settings of the repository, which the maintainer applies before the first tag: tag rulesets for
@@ -20,7 +54,7 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   `cargo xtask release-settings [--check]` (`just release-settings`) prints both settings as GitHub's API answers
   them, and changes nothing.
 - Installing the macOS binaries is documented and checked in every run of the release workflow (ROADMAP 10.5.17,
-  ADR-0076 amended; open until the first release can be downloaded). The macOS binaries are not signed with a
+  ADR-0076 amended; the leaf stays open until a published Release's downloads are checked). The macOS binaries are not signed with a
   Developer ID and not notarized. Downloaded with `curl` they start as they are; a download a browser marked needs
   `xattr -d com.apple.quarantine <archive>` before it is unpacked (`tar` and the Finder both pass the mark on).
   `docs/releasing.md` ("macOS: Gatekeeper and the quarantine mark") has the commands, and what no run on a hosted
@@ -39,7 +73,7 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   included, and fails on a finding of any severity. Both tools are downloads the script pins by version and SHA-256 (shellcheck 0.12.0,
   actionlint 1.7.12) and keeps under `target/tools/`, so `just check` needs `curl` and, the first time, the network.
 - A release's files are checksummed and signed, and the release workflow can publish them (ROADMAP 10.5.4, ADR-0077;
-  no release exists yet, and the publishing step first runs on the first tag). A release is the ten archives,
+  the publishing step runs for the first time on this release's tag). A release is the ten archives,
   `SHA256SUMS`, and a keyless Sigstore signature `<file>.sigstore.json` of the checksum file and of each archive,
   made by cosign in the workflow with the identity GitHub gives the run: there is no signing key and no secret.
   `docs/releasing.md` ("Verifying a download") has the commands: `sha256sum --check` (or `shasum`, `Get-FileHash`),
@@ -68,7 +102,7 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   it. There is no static musl archive (ROADMAP 10.5.21). For contributors, `scripts/dist.sh glibc` checks a symbol
   table (`objdump -T`) against the floor, and `cargo test -p xtask` holds the floor, the images and the page to each
   other.
-- Prebuilt binaries are built, not yet published (ROADMAP 10.5.3). A `release` workflow
+- Prebuilt binaries are built by a workflow (ROADMAP 10.5.3). A `release` workflow
   (`.github/workflows/release.yml`) builds `persia` (the `persia-cli` crate) and `persia-server` with the pinned
   toolchain (the script refuses any other) on a GitHub-hosted runner of each target (`x86_64-unknown-linux-gnu`,
   `aarch64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin`, `x86_64-pc-windows-msvc`) and archives
@@ -94,10 +128,10 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   a deprecation first; the on-disk format follows SPEC §15 instead. A worked example walks a rename through `1.4.0` to
   `2.0.0`. For contributors, `cargo test -p xtask` refuses a `#[deprecated]` in a published crate without `since` (a
   version) or a note.
-- The crates are publishable, and CI proves it (ROADMAP 10.5.1, ADR-0076); nothing is published yet. The workspace's
+- The crates are publishable, and CI proves it (ROADMAP 10.5.1, ADR-0076). The workspace's
   `publish` is `true`, every published crate (`persia-format`, `persia-storage`, `persia-analysis`, `persia-engine`,
   `persia-blob`, `persia`, `persia-proto`, `persia-server`, `persia-cli`) has the workspace's version and a description,
-  and each requires the others at exactly that version (`=0.0.0`), so they are released together. `docs/releasing.md`
+  and each requires the others at exactly that version (`=X.Y.Z`), so they are released together. `docs/releasing.md`
   is the release checklist: the version, the MSRV, the changelog section, the supported-versions table, the checks, the
   tag and `cargo publish --workspace`. For contributors, CI's new `publish-dry-run` job runs `just publish-dry-run`
   (`cargo publish --dry-run --workspace --locked`: every package built on its own, no upload); `cargo test -p xtask`
@@ -677,6 +711,457 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 - `persia-analysis`: `Analyzer::analyze_query_stopwords` analyzes as `analyze_query` and reports whether a stopword
   filter removed a token. `TokenFilter::removes_stopwords` (default `false`, `true` for `StopwordFilter`) marks such
   a filter.
+- `persia-engine`: relaxed queries stay within `QueryLimits` (ROADMAP 8.1.8; SPEC §7.1.3, §7.6). The limits are those
+  of `RelaxPlan::with_limits` (`RelaxPlan::limits`), else the ones a `Compiled` query was compiled with (its new
+  `limits` field), else the defaults. Each step after L0 is checked as the query it runs, with the earlier steps it
+  excludes. A step over them has its `prefix` and `fuzzy` `max_expansions` cut to what is left, the largest first and
+  none below 1, those under its own `must_not` counted but not cut (`applied`: `"prefix:cut"`); one no cut fits is not
+  searched and excludes nothing from later steps (`"prefix:skipped"`, `Relaxation::CUT` and `Relaxation::SKIPPED`).
+  `Relaxation::level` is now the level of the last step built and not skipped, and `Relaxation::relaxed` is false when
+  every step after L0 was skipped. A step, or an L0, that is invalid for another reason fails the search
+  (`SearchError::Query`).
+- `persia-engine`: the relaxation response metadata (ROADMAP 8.1.5; SPEC §7.6). `db::Relaxation` states `level`,
+  `applied`, `original`, `effective`, `corrected` (`db::Correction`) and `truncated`, with `Relaxation::relaxed()`;
+  each `RelaxedHit` states its `level`, `step` and `rank_score`. `original` and `effective` are `None` until ROADMAP
+  8.1.7 (clause spans), and `corrected` is empty until ROADMAP 8.2.4.3 (did you mean).
+- `persia-engine`: the relaxation budget (ROADMAP 8.1.4; SPEC §7.6; ADR-0037). `budget_ms` runs from the moment L0
+  finishes, on the clock given by `Execution::budget_clock` (else the deadline's, else the system clock). It is checked
+  before each level and step and inside each step's search, so a step it passes is dropped whole. The response then
+  holds the completed steps' hits with `Relaxation::truncated` set. L0 is never cut by it; the request's own deadline and
+  token remain errors.
+- `persia-engine`: relaxed hits rank by step, then by the sort, and page across steps (ROADMAP 8.1.3; SPEC §7.4,
+  §7.6; ADR-0037). Every hit of a stricter step ranks above every hit of a looser one, whatever their scores; each
+  keeps its step's own score. `RelaxedHit::rank_score` (`relax::rank_score`) gives one number that never increases
+  down a page sorted by score. `Cursor::relaxed` (`StepCursor`: the hit's step, the cascade's last step), set by
+  the cursor of a relaxed hit (`RelaxedHit::cursor`, or its inner `SearchHit::cursor`), lets `search_relaxed` page after any hit; offset and cursor pages are slices of one ranking.
+  A plain search given a cursor from a later step, or a cursor whose step is after its last, is
+  `RequestError::CursorStep`.
+- `persia-engine`: the relaxation cascade (ROADMAP 8.1.2; SPEC §7.6; ADR-0037). `CollectionViews::search_relaxed`
+  plans and searches a query, then each step of a `RelaxPlan` in turn while the hits found from the top are fewer
+  than `min_results` (with `fill`, until the page is full). Each step excludes the earlier steps' matches, so a
+  document appears once, at its first step and that step's score. It returns `RelaxedResults`: each `RelaxedHit` with
+  its step and level, the facets over every step run, and a `Relaxation` (`level`, `applied`). When L0 already has
+  `min_results` hits (with `fill`, a full page as well) it costs what planning and `search_with` cost, with a window
+  of `min_results` when that is larger than the page's (`search_relaxed/*`).
+- `persia-engine`: the relaxation cascade's plan (ROADMAP 8.1.1; SPEC §7.6). `persia_engine::relax::RelaxPlan` lists
+  the levels a search may run, L0 (`exact`) first, each with the transform that builds its queries (its steps). It is
+  built from the collection's `relaxation` settings and a query's `RelaxOptions`, which override each setting they
+  give (`RelaxOptions::disabled()` is `relax: false`, L0 only). An override out of range is `RelaxError`. Only L0
+  builds a query so far; L1–L5 build none until ROADMAP 8.2, so the cascade skips them.
+- `persia-blob`: the blob manifest, a blob's chunk list (ROADMAP 9.1.3; SPEC §9.1.1; ADR-0034, ADR-0035).
+  `BlobManifest` (`blob_id`, size, chunk size, `UploadId`, chunk CRCs) with `encode`, `decode` (corrupt input is
+  `Error::Corrupt`, a newer version or flag `UnsupportedVersion` / `UnsupportedFlags`) and `encoded_len_for`, which
+  gives the version-1 length for a blob; `check_blob_id` and `check_ref` check a manifest against what it was looked up
+  by (SPEC §9.3, §9.4). Fuzz target `blob_manifest`.
+- `persia-blob`: the streaming chunker (ROADMAP 9.1.2; SPEC §9.2; ADR-0034). `Chunker` cuts the bytes of any `Read`
+  into fixed-size `Chunk`s (index, offset, bytes, CRC32C) while hashing them, and once the reader ends `summary()` gives
+  the `ChunkedBlob` (`blob_id`, size, chunk count); `chunk_all` drives it with a sink. The chunks do not depend on how
+  the reader delivers its bytes, and a reader that returns more bytes after its end is not read again. Chunking runs
+  at 1.31 GiB/s on one core (`cargo bench -p persia-blob --bench blob`).
+- `persia-blob`: the content hash and chunking parameters of the blob store (ROADMAP 9.1.1; SPEC §9.1, §9.2; ADR-0002,
+  ADR-0034). `ContentHasher` and `blob_id_of` compute a `BlobId` (SHA-256, `sha2` without default features, hardware
+  backends detected at runtime); `ChunkSize` (`1..=64 MiB`, default 4 MiB) gives a blob's chunk count and each chunk's
+  byte range (fixed-size chunks, ADR-0034). SHA-256 measured 1.87 GiB/s on one core with SHA extensions
+  (`cargo bench -p persia-blob --bench blob`, `docs/benchmarks.md`).
+- `persia inspect container <file> [--id <id>]` (ROADMAP 6.6.10): read-only, without the writer lock, prints the
+  active superblock (`seq`, `wal_start`, `log_end`), every frame from `wal_start` (offset, length, `frame_seq`, kind,
+  whether after `log_end`) with the `seq` of each Manifest frame, and with `--id` the WAL records that put or delete
+  that document id.
+- `persia-engine`: `Document::encoded_id` reads a document encoding's id without its schema (SPEC §6.4.2).
+- `persia-engine`: the database compacts its container (ROADMAP 6.5.8, SPEC §4.6). `Database::compact` rewrites
+  the file without its dead frames, keeping the obsolete ones a reader still holds; `Database::compact_if_due` and
+  every `merge_step` compact when dead bytes reach `CompactionOptions::dead_space_percent` (40) of the file and
+  `min_dead_bytes` (1 MiB); `DatabaseOptions::compaction` configures it (`automatic: false` turns it off).
+  `Database::create_container` creates a database in a container created on a `Vfs` path.
+- `persia-engine`: merges catch up with deletes (ROADMAP 6.5.9, SPEC §8.5). Documents deleted from a merge's inputs
+  while it ran are deleted from the merged segment (its first sidecar) instead of the merge being discarded, so
+  steady deletes no longer make the segment count grow. `MergeOutcome::Committed` has a `reapplied` count,
+  `MergeStats` a `caught_up` count, and `merge::MergedSegment::docid_map` returns where each input document went
+  (`merge::DocidMap`).
+- `persia-engine`: `Database::compaction_stats` (`CompactionStats`) counts compactions and failures. A compaction
+  `merge_step` starts on its own and that fails before its rename (without poisoning) is counted there and does not
+  fail the step. `persia-storage`: `Relocation::wal_start` gives a compaction's manifest builder the `wal_start` the
+  container decided, and `Container::is_poisoned` tells whether a failed write stopped the handle.
+- `persia-format`: `widen::usize_from_u32` and `widen::u64_from_usize`, the lossless widenings `From` lacks, with
+  a compile-time check that pointers are 32 or 64 bits. `persia-format`, `persia-storage` and `persia-engine` deny
+  `clippy::as_conversions` outside tests: every numeric conversion is `From`, a `widen` helper, `try_from`, a
+  same-width `cast_signed`/`cast_unsigned`, or an `as` with an annotated reason (intended truncation to low bits,
+  int-to-float, a `repr(u8)` discriminant) (ROADMAP 0.6.5).
+- `persia-engine`: `segment::scored_length(len)`, the length a field of `len` tokens is scored with (its norm,
+  decoded; SPEC §5.3.4), as an explanation reports it. The differential suite checks it against the reference
+  model's own statement of the rounding (ROADMAP 7.8.5).
+- `persia-storage`: `Container::is_mapped` and `Container::mapping_failures` report a fallback from mapped reads to
+  `pread` (ROADMAP 0.6.7).
+- `persia-engine`: `Database::merge_stats` counts merges committed, discarded (an input changed meanwhile), failed
+  and cancelled since open (`db::MergeStats`, ROADMAP 6.5.11).
+- `persia-engine`: `Database::space_usage` reports a database file's live and dead bytes (SPEC §4.6, ROADMAP
+  6.5.10); compaction reclaims the dead ones (`Database::compact`, ROADMAP 6.5.8).
+- `persia-engine`: views of a collection search share a threshold merged over the views finished so far, once those
+  are a prefix of the view order (ROADMAP 7.6.4, SPEC §7.3): on `Threads::Current` each view prunes from the `k`-th
+  best of every earlier hit, as a single sequential search would, instead of the best single earlier view's.
+- `persia-engine`: `SearchPlan::explain_all(view, docids)` explains many documents of a view in one pass (ROADMAP
+  7.7.2, SPEC §7.7): the tree is built once and advanced in docid order, each `bool` selecting its filters once. A
+  search with `explain: true` explains its page that way, one pass per view holding hits, and reads the deadline and
+  the token before each view instead of before each hit.
+- `persia-engine`: a deadline or a cancellation now also stops a search between two matches (ROADMAP 7.6.3, SPEC
+  §7.3). The readers a collection search opens on a view (postings lists, term streams, column scans, column
+  readers, live-document scans) share one count and read them every 1024 steps. So a phrase whose terms never line
+  up, a conjunction or a pruning disjunction that skips, a filter scan, a facet count, a column sort and explaining
+  a hit stop too. Explain still selects a `bool`'s filters once more per view (ROADMAP 7.7.3). Not interrupted: one block decode, set operations on bitmaps, the memtable's copy of a field's
+  terms or column keys, and reading the page's documents. `Execution::terms(&views)` gives the terms for
+  `SearchPlan::with_terms` under the same deadline and token, so planning a `prefix` or `fuzzy` returns
+  `SearchError::Interrupted`.
+- `persia-engine`: per-hit score breakdowns (ROADMAP 7.7.1, SPEC §7.7). `SearchRequest::explain` makes each hit of
+  the page return `SearchHit::explanation`, a `search::Explanation` tree; `SearchPlan::explain(view, docid)` explains
+  one document. A word gives its `idf`, `k1`, `tf~` and, per field holding it, the term, frequency, norm byte, length,
+  factor and contribution; a phrase its frequency; a `bool` its `must` clauses and the `should` clauses that matched;
+  a `boost` its factor; a `constant_score` its score. The explanation's score is the hit's, bit for bit. A deadline or
+  a cancellation is read before each hit is explained.
+  `score::TermScorer::factor` returns a field's length-normalization factor for a norm byte.
+- `persia-engine`: a collection search runs its views in parallel (ROADMAP 7.6.1, SPEC §7.3). `CollectionViews::top_k`
+  and `search` run on rayon's global pool (or, called from a thread of another rayon pool, on that pool);
+  `top_k_with` and `search_with` take a `db::Execution` with the pruning, the threads (`Threads::Current`,
+  `Threads::Global`, or `Threads::Pool(SearchPool::new(n)?)`), a deadline and a `CancelToken` (ROADMAP 7.6.2). Hits,
+  scores and facet counts are the same on any thread. On a pool, whether a search over a corrupt segment fails can
+  depend on the timing: pruning may skip a corrupt block unread, by a threshold from another view. A cancelled or
+  expired search returns `search::ExecError::Interrupted` (from `top_k_with`) or `RequestError::Interrupted` (from
+  `search_with`) and no hits; it is checked before the search, as each view's collector starts, every 256 matches,
+  before each facet of a view, and before the page's documents are read.
+- `persia-engine`: `prefix` and `fuzzy` queries run (ROADMAP 7.4.12, SPEC §7.1). `SearchPlan::with_terms` expands
+  each over the terms of the views it will run on (`search::TermSource`: a view, or `db::CollectionViews`), once, so
+  every view scores the same terms. The prefix and the fuzzy term are raw bytes: the field analyzer is not run
+  (`Run` does not match indexed `running`). A `fuzzy` takes the terms within its distance (optimal string alignment
+  over characters: a swap of two adjacent characters is one edit). At most `max_expansions` terms are kept, the
+  highest collection `df` first, then byte order. Every kept term scores with that largest `df` (one shared `idf`);
+  a `fuzzy` term is then multiplied by `(distance + 1 − d) / (distance + 1)`. The scores add in byte order.
+  `SearchPlan::new` still cannot expand and returns `SearchError::NeedsTerms` (was `SearchError::Unsupported`).
+  An empty prefix or a distance other than 1 or 2 is `SearchError::Query`; an unreadable term dictionary is the new
+  `SearchError::Read`.
+- `persia-engine`: faster disjunctions with many clauses (ROADMAP 7.4.7): an OR of 50 terms takes 24 ms instead of
+  55 ms on `search_top10/or50` (block-max WAND), with the same hits.
+- `persia-engine`: search requests over a collection (ROADMAP 7.5, SPEC §7.4, §7.5, §7.5.1).
+  `db::CollectionViews::search` takes a `SearchPlan` and a `db::SearchRequest` and returns `db::SearchResults`.
+  - **Sort.** A `search::Sort` is the score or up to 16 `SortKey`s, each the score or a `keyword`, `i64`, `f64`,
+    `datetime` or `bool` field, ascending or descending, missing values `Last` (the default) or `First`. A
+    multi-valued keyword sorts by its smallest value ascending and its largest descending. Ties go by segment order,
+    the memtable last, then docid.
+  - **Pages.** A page is `offset` and `limit` (default 20), with `offset + limit` at most `MAX_WINDOW` (10 000). A
+    `db::Cursor` from `SearchHit::cursor` starts the next page after a hit. It records the snapshot
+    commit (`CursorOrigin::seq`), the collection and the memtable view version; a search on another
+    one returns `RequestError::CursorView` instead of skipping or repeating a tied hit.
+  - **Facets.** A `search::FacetRequest` counts the values of a `keyword` field with `facet: true` over every match,
+    exactly. It returns the `size` most frequent values (1 to 1 000, default 10), then ascending bytes. A request has
+    at most 16 facets (`MAX_FACETS`).
+  - **Hits.** Each hit carries its location, score, sort values and document (id, blob reference, stored fields),
+    projected by `search::Projection` (`All`, `None`, or named stored or extra fields).
+  - **Errors and pruning.** Bad requests are `search::RequestError`s. Pruning still applies to a plain score sort
+    without facets; every other request visits every match.
+  - **Views.** `view::SearchView` gains `keys` and `keywords`, per-document readers of a column's keys and of a
+    keyword field's ordinals (`view::KeyReader`, `view::KeywordReader`). `NumericColumn::into_keys` and
+    `KeywordColumn::into_ords` own their column, and `Document::retain` drops fields.
+  - **Benchmarks.** New `search_request` benchmarks.
+- `persia-engine`: `bool` filters execute (ROADMAP 7.4.5, SPEC §7.1.2, §7.3). `SearchPlan::new` no longer rejects a
+  `BoolQuery::filter`. It checks each filter against the schema (`Filter::validate`, size limits aside). Each view then
+  evaluates the filters to a roaring bitmap of its live documents before any document is scored: `term` and
+  `terms` on a `keyword` field from the postings, on other fields and for `range` from the column's order-preserving
+  keys, `exists` from which documents have a value, `not` as the complement. Filters score 0 and leave scores
+  unchanged; with a filter, `should` clauses are optional. A threshold still reaches a `bool`'s one `must` clause and,
+  when there is no `must`, its `should` clauses (a filter scores 0). `should` beside `must` stays exhaustive.
+  Pruned and exhaustive top-k stay identical. A `doc_count` above `2^31` is rejected before a filter builds the
+  `0..doc_count` range. New `search_top10_filtered` benchmarks.
+- `persia-engine`: term enumeration and column access on every search view (ROADMAP 6.1.5). `view::SearchView`
+  gains `terms` (a field's terms between two bounds that an `fst::Automaton` accepts, in byte order, each with its
+  `df`, as a `view::TermEnum`), `deleted`, `present` (the documents with a value in a field), `trues` (the documents
+  whose `bool` field is true) and `column_keys` (each document's order-preserving key in an `i64`, `f64`, `datetime`
+  or `bool` field). The memtable keeps its column values as it indexes, and lists the same terms and values as the
+  segment its live documents flush to. `Segment` gains `present`, `trues` and `column_keys`; `NumericColumn` and
+  `BoolColumn` gain `present`.
+- `persia-engine`: search over a whole collection (ROADMAP 7.4.6, SPEC §7.3, §8.3). `db::CollectionSnapshot::views`
+  gives a memtable view's `db::CollectionViews`: each segment without its tombstoned documents nor the copies of ids
+  the memtable has a put or a delete of (not tombstoned until the commit that flushes it), then the memtable as one
+  more segment. `CollectionViews::top_k` returns `db::CollectionHit`s (a `Located` and a score) by score, then segment
+  order with the memtable last, then docid; each view starts from the threshold of the hits kept, and pruned and
+  exhaustive results stay identical. `memtable::MemtableView::ids_first_named_after` lists the ids a view's
+  operations first name.
+- Roadmap only: TypeScript network client `@persiadb/client` (14.5, v1.0); term proximity (7.3.5), typo and exactness ranking (8.2.7), and a configurable tie-break (7.4.11); an nDCG@10 CI gate (7.8.4); ranking rules (M32, v1.1, with a v1.2 BM25+/BM25L leaf); search features (M33, v1.1); backup, export, and zero-result analytics (M34, v1.2); a read-only WASM build (16.6) for Persia Studio. M0–M15 stay the MVP. The progress percentage still counts only those leaves.
+- `persia-engine`: top-k pruning with `MaxScore` and block-max WAND (ROADMAP 7.4.4, SPEC §7.3).
+  `SearchPlan::top_k` now prunes with block-max WAND by default; `SearchPlan::top_k_with` and `matcher_with` take a
+  `search::Pruning` (`Exhaustive`, `MaxScore`, `BlockMaxWand`). Every strategy returns the same hits as exhaustive
+  evaluation, scores bit for bit: bounds are summed in query order, as scores are, so they hold exactly. `Matcher`
+  gains `max_score`, `block_bound` and `set_min_competitive`; `TopK::threshold` gives the score a hit must beat, and
+  `search::collect` passes it down. `view::PostingsIterator::term_bound` gives a list's `max_tf` and `min_norm`.
+- `persia-engine`: query execution over a segment or the memtable (ROADMAP 7.4.1–7.4.3, SPEC §7.2, §7.3).
+  `search::SearchPlan::new` builds a query's scorers once from the collection statistics; `SearchPlan::matcher`
+  gives a `search::Matcher` per view: `term` and `combined` postings, AND (leapfrogging from the cheapest clause),
+  OR, NOT, `should` beside `must`, `boost`, `constant_score` and `match_all`, all skipping with `advance`; `phrase`
+  checks positions on the documents holding every term and scores the phrase frequency (its `idf` is the sum of its
+  terms', as Lucene; a one-term phrase scores as a `term`). A `bool` adds its clauses' scores in query order.
+  `search::TopK` keeps the best `k` hits by score descending, then docid ascending (`SearchPlan::top_k`). `prefix`,
+  `fuzzy` and `bool` filters return `SearchError::Unsupported` until ROADMAP 6.1.5 and 7.4.5; a phrase on a field
+  without positions, decreasing phrase positions and an out-of-range boost or constant score are `SearchError::Query`. Checked
+  differentially against a reference evaluator (`tests/reference/search.rs`).
+- `persia-engine`: collection statistics and BM25F scoring (ROADMAP 7.2, 7.3, SPEC §7.2). `stats::StatisticsProvider`
+  gives `N`, `df` and field totals (`avglen`); `SegmentStatistics` sums a snapshot's segments once
+  (`CollectionSnapshot::statistics`, deleted documents counted until a merge drops them) and caches `df`;
+  `SearchStatistics` adds a memtable view's live documents (`CollectionSnapshot::search_statistics`).
+  `score::TermScorer` scores a `term` or `combined` query word per document from its frequency and norm byte in each
+  field, with per-field weights, `k1` and `b` (a `combined` saturates with the weighted mean of its fields' `k1`; a
+  `keyword` term scores its `idf`). Given a term's or a block's `max_tf` and `min_norm` it gives an exact upper
+  bound for WAND. A match whose weight is tiny enough can score `0.0`; `TermScorer::matches` reports the hit, and
+  a positive score is not how a match is detected. `score::static_rank` is the `log1p`/`linear` static rank
+  contribution. Checked differentially against a reference scorer (`tests/reference`) within `1e-9` of the word's
+  largest score.
+- `persia-engine`: queries (ROADMAP 7.1, SPEC §7.1). `query::Query`, the programmatic AST (term, combined, phrase,
+  prefix, fuzzy, bool, boost, constant score, match all), checked against a schema with `Query::validate`.
+  `QueryCompiler::compile` turns user text into a query and never fails: default AND, `"phrases"`, `-` exclusion and
+  `field:`, analyzed per field over `DefaultFields` (`"title^3"`); syntax that does not parse is plain text.
+  `Filter::from_json` parses and validates the filter DSL (`term`, `terms`, `range`, `exists`, `and`, `or`, `not`).
+  `QueryLimits` bounds terms, clauses, expansions, depth and text length, with explicit `QueryError`s (user text is cut
+  instead, `Compiled::truncated`). A text cut stops at a clause boundary, so it does not keep a split word or a phrase
+  that lost its closing quote. A single clause fits `max_depth` 1; the clause budget still counts a root bool.
+  `DefaultFields` carries the schema it was built for (debug builds reject another schema's field ids). An empty range
+  is rejected. An integer filter value that is not an `i64` reports a fraction or exponent, or a number out of `i64`
+  range. Fuzz targets `query_text` and `filter_json`. Holding relaxed queries to these limits is pending
+  (ROADMAP 8.1.8).
+- Roadmap: M31 Persia Studio (target v1.1), a read-only browser inspector. The core is a WASM build shared with the TypeScript SDK work (M16). M0–M15 stay the MVP. The progress percentage still counts only those leaves.
+- `persia-engine`: a commit that deletes a segment's last live document removes the segment from the manifest
+  instead of writing a sidecar that deletes every document (ROADMAP 6.4.6, SPEC §8.3, ADR-0030 item 8); the segment
+  and its sidecar become obsolete objects. Golden database `emptied.persia`.
+- `persia-engine`: `Database::evolve_collection` and `drop_collection` (ROADMAP 6.3.10, SPEC §8.2.1, §8.7.2). Both
+  commit at once and flush every memtable in that commit, so no WAL record of an earlier schema or of a dropped
+  collection is replayed; an evolved collection's segments are reopened with its new schema (`Segment::reopen`), and
+  a dropped one's segments and sidecars become obsolete objects. `DatabaseError::Evolution`.
+- `persia-engine`: the open sequence and read-only opens (ROADMAP 6.6, SPEC §8.4, §8.6, ADR-0033). A read-write open
+  now flushes a replayed memtable that reaches its size threshold or runs out of docids, instead of failing the open.
+  `db::ReadOnlyDatabase` opens a database beside its writer (no lock, no writes) at the snapshot it finds, and
+  `verify` checks it whole: every segment's bytes, one live copy per id, the bytes after the last commit
+  (`VerifyReport`, `Tail`; `DatabaseError::LiveTwice`, `CorruptTail`). `persia-storage`: `Recovery::stale_tail`.
+- `persia-cli`: `persia verify <path>` checks a database read-only, also while its writer has it open. Every
+  `persia` command exits with status 3 when it fails on corrupt stored bytes (`verify`, `inspect segment --verify`),
+  4 when the file is not a Persia container, 1 on any other failure and 2 on a usage error.
+- `persia-engine`: background merges (ROADMAP 6.5.3–6.5.5, SPEC §8.5, ADR-0032). `Database::merge_step`,
+  `finish_merges`, `cancel_merges` and `merges_running` run the merge policy over every collection on a pool of
+  `MergeOptions::threads` workers (default 1; 0 merges inline), which verify each merged segment before the writer
+  commits it as a merge commit; a merge whose inputs lost documents meanwhile is discarded and replanned, a failed one
+  is not retried until reopen. `MergeOutcome`. `DatabaseOptions::merge`; `DatabaseError::MergeThread`;
+  `MergeError::Verify`, `Cancelled`, `Internal`; `merge::merge_until` (cancellable merge). Obsolete segments and
+  sidecars are tracked until no reader holds them: `Database::obsolete`, `take_unreferenced`, `ObsoleteObject`,
+  `ObsoleteKind`.
+- `persia-engine`: tiered merge policy (ROADMAP 6.5.1, SPEC §8.5, ADR-0031). `merge::MergePolicy::plan` turns a
+  collection's manifest entries into disjoint `MergePlan`s: drops of fully deleted segments, tier merges of the
+  smallest segments of a size tier, and rewrites of segments with more than 20% deleted. Knobs `merge.*` (SPEC §14).
+- `persia-engine`: segment merger (ROADMAP 6.5.2, SPEC §5.5, ADR-0031). `merge::merge` copies the live documents of
+  several segments (postings, positions, columns, rows, ids, blob refs; docids remapped, nothing analyzed again) into a
+  `MergedSegment`, whose `write` gives the segment a flush of the same documents would. `MergeSource`, `MergeError`
+  (`DuplicateLiveId`, `SchemaMismatch`, `Unsupported`, `Corrupt`, `Read`, `Build`).
+  Bench `segment_merge`; the `segment` fuzz target also merges what it opens.
+- `persia-engine`: upserts and deletes across segments (ROADMAP 6.4, SPEC §8.3, ADR-0030). A flush commit tombstones
+  every live copy, in every committed segment, of each id its memtables touched, by writing the next version of each
+  affected segment's tombstone sidecar (`tombstone::TombstoneSidecar`, checked to keep every earlier deletion before
+  it is committed). `delete` of a committed document now works, and replacing one hides the older copy; opening a
+  database decodes and checks each sidecar. `CollectionSnapshot::lookup` (memtable first, then segments newest
+  first, deleted documents left out), `get`, `segment_views` and `tombstones`; `Located`. Removed
+  `DatabaseError::NeedsTombstones`; added `DatabaseError::ReadSegment`, `Sidecar`, `SidecarMismatch`. Fuzz target
+  `tombstone_sidecar`; golden database `tombstones.persia`. Benches `commit_upserts` and `commit_inserts_{4,64}_segments`
+  (internal snapshot in `docs/benchmarks.md`).
+- `persia-engine`: the local write path (ROADMAP 6.3, SPEC §4.5, §8.2, §8.4, ADR-0029). `db::Database` creates or
+  opens a database on a container, creates collections, and takes `put`, `put_batch` and `delete` with a
+  `Durability`. `commit()` flushes every memtable into a `Segment` frame and commits a manifest naming them; `tick()`
+  applies `CommitPolicy` (memtable size, 10 s idle, `commit_interval` 60 s from a memtable's first unflushed write;
+  `MemtableState`) with an injected `Clock`; every flush commit flushes all collections. After each commit
+  a `Snapshot` (segments plus a read handle on each memtable) is published atomically; `DatabaseReader` loads it from
+  any thread. Opening checks the manifest against the superblock and every frame location (`Manifest::check_layout`,
+  `Layout`), opens the segments and replays the WAL; `open_container` takes a container opened with
+  `Repair::Quarantine`. `ContainerObjects` presents the committed manifest, segments, sidecars and WAL chunks as a
+  read-only `Storage` under the remote layout's keys. `Memtable::put_logged`/`delete_logged` stage an operation, log
+  it, then publish it, so a rejected operation is never logged (6.3.9); `Memtable::reader` gives a `MemtableReader`.
+  Fuzz target `database_open`; bench `database` (internal snapshot in `docs/benchmarks.md`).
+- `persia-format`: `Corruption::WrongFrame`, for a manifest location that names a frame of another kind or length.
+- `persia-engine`: the write-ahead log (ROADMAP 6.2, SPEC §8.2.1, ADR-0028). `WalWriter` encodes `put` and `delete`
+  records into chunks (`WalChunk` frames of the container), with per-call `Durability` (`Buffered`, `Async`, `Fsync`,
+  the default): one sync covers every record written since the last (group commit), chunks rotate at 1 MiB, and a
+  failed write or sync poisons the writer. It tracks `wal_start`, the oldest chunk holding a record of a collection not
+  flushed since. `replay_container` (or `Replay`, chunk by chunk) applies the chunks from `wal_start` to the
+  collections' memtables; replay is idempotent, and an invalid chunk or record fails it. Fuzz target `wal_replay`.
+- `persia-engine`: the memtable (ROADMAP 6.1, SPEC §8.2–§8.4). `Memtable` indexes `put`s and `delete`s in memory
+  with the segment builder's analysis, so it has the terms, positions and norms of the segment it will flush to. An
+  upsert replaces the earlier version inside the memtable; a delete is recorded even for an id the memtable lacks
+  (`IdState::Deleted`). `Memtable::view` gives a `MemtableView`: one writer, any number of readers, each view seeing
+  exactly the writes before it (MVCC), never holding the lock across a search. `FlushPolicy` is the size/idle trigger
+  (64 MiB / 10 s, SPEC §8.2) as a pure function of the size, the last write and an injected `now`. Bench:
+  `memtable/put` 78.9 K documents/s, `memtable/postings_freq` 45.4 M postings/s (docs/benchmarks.md).
+- `persia-engine`: the `view` module's `PostingsIterator` and `SearchView` traits (ROADMAP 6.1.2): postings, norms,
+  field statistics, documents and id lookup over a `SegmentView` (a segment and its tombstones) or a `MemtableView`;
+  norms come through a `NormReader` (a segment's `NormsCursor`, or the memtable's norms copied once per view),
+  deleted documents left out, so the query engine treats the memtable as one more segment. `FieldStats` is `Default`.
+- `persia-format`: `postings::block_len` and `postings::tail_len` give the length of a postings block's encoding
+  without encoding it, and `BlockWriter::drain_output_into` moves the encoded blocks into a `Writer` without
+  allocating a buffer per call (ROADMAP 5.1.7).
+- `persia-engine`: `BlockCache` and `Segment::open_with_cache` (ROADMAP 5.3.11, SPEC §10.6). A segment reads every
+  block-framed section through an LRU cache of decoded blocks, bounded in bytes, which several segments may share
+  (`BlockCache::DEFAULT_CAPACITY`, 8 MiB, for all the segments opened with `Segment::open`, ROADMAP 5.3.15). Term
+  lookups, posting lists and document fetches no longer decode and re-check the CRC of a block another reader
+  decoded; `BlockCache::stats` reports hits and misses. A dropped segment's blocks leave the cache. When blocks are
+  re-read (docs/benchmarks.md, rows measured together), `segment_read` runs postings with frequencies 6.4x, `advance` 4.4x, document fetches 2.6x and term lookups
+  1.3x faster, and `segment_records/id_of_1000` 5.8x; positions 13.5x, together with the per-document decoding of
+  ROADMAP 5.3.13 (the benchmark does not separate the two). The record cache it replaces kept 8 blocks per segment.
+- `persia-format`: `BlockReader::validated` and `BlockReader::reopen` (ROADMAP 5.3.10): a reader keeps what `open`
+  validated (a `Copy` `ValidatedTable`) and rebuilds the reader of the same, immutable section bytes in O(1), without
+  checking the table CRC and block ends again (blocks are still checked when decoded, so other bytes cannot cause a
+  panic). `Segment::open` validates every block table once; lookups no longer cost a pass over the table (record
+  lookups in a 50k-document segment of 1 KiB blocks: 2x faster, bench `segment_records/id_of_1000`).
+- `persia` CLI: `persia inspect segment <file> --schema <schema.json> [--verify]` prints a segment's footer, its
+  sections with their sizes (on disk, uncompressed, blocks) and per-field statistics, and with `--verify` runs
+  `Segment::verify` and fails if the segment is corrupt (see its entry for what it checks and its memory cost; ROADMAP
+  5.4.2). `persia dump segment <file> --schema <schema.json> --field <f> [--term <t>]` lists a field's terms with
+  `df`, `ttf` and `max_tf`, or one term's postings block by block: docid, id, frequency and positions (ROADMAP 5.4.3). The CLI now depends on `persia-engine` and `persia-format` (ADR-0020, amended).
+- `persia-engine`: `Segment::verify` (ROADMAP 5.4.1) reads a whole segment and checks what no lookup can: every block
+  and raw CRC; each term's `df`, `ttf`, `max_tf` and `min_norm` against its list and each Skip entry's bounds against
+  its block; the `skip_off` chain and the end of the Skip section; minimal bit widths and FOR minimums; norms and field
+  statistics against the term frequencies; keyword columns against the postings; stored values against the columns;
+  the `IdList`, `IdMap`, `BlobRefs` and `DocStore` against each other; `min_id`/`max_id`; sections that hold nothing;
+  and column values no document can hold (a NaN, infinite or `-0.0` `f64`, a `datetime` out of range, ROADMAP 5.4.4).
+  Not checked: stored `text` values against the postings (that needs re-analysis). It decodes every block; it reads
+  numeric keys from their FOR blocks as it checks them, and decodes each keyword column's starts and ords once (8
+  bytes per document and per ord), so its memory grows with the segment size times the number of keyword fields.
+  `Segment::sections` lists the section table with each block-framed section's stream size.
+- `persia-engine`: the segment reader (SPEC §5, ROADMAP 5.3). `Segment::open` checks the footer, section table, padding,
+  section presence, every block table and raw CRC, and the schema hash at the field count the segment records, so a
+  segment written before fields were added opens with the evolved schema. `Segment::terms` gives a `TermIndex` (term
+  lookup, `range`, `prefix` and automaton `search` enumeration); `Postings` iterates a term's documents with
+  `next`, `advance` (skipping blocks through the Skip entries), `freq`, `positions`, `block_max` and
+  `shallow_advance` (block-max WAND), and leaves out deleted documents when given the segment's `Tombstones`
+  (`Segment::tombstones`, then `Postings::with_tombstones`). `norms`, `numeric_column`, `bool_column` and
+  `keyword_column` are typed doc-value readers. `docid_of` finds a docid through the `IdMap` FST; `document`,
+  `document_by_id`, `id_of` and `blob_ref` read records through a small block cache. Corrupt bytes are a `ReadError`, never a panic.
+- `persia-engine`: segments (SPEC §5, ADR-0027). `SegmentBuilder` indexes documents in memory (interned terms, one
+  posting log per field, columns, `DocStore` rows and ids; `size_in_bytes` for flush thresholds) and `SegmentWriter`
+  writes a deterministic segment: term dictionary (FST), term info, postings, frequencies, skip entries, positions,
+  norms, columns, `DocStore`, `IdMap`, `IdList`, `BlobRefs` and the footer. A Criterion benchmark (`segment`).
+- `persia-analysis`: `TokenStream::size_in_bytes`, the heap bytes a stream keeps between uses (for memory accounting).
+- `persia-analysis`: allocation-free analysis for every built-in analyzer once its `TokenStream` has grown: `Scratch`
+  buffers lent by `TokenStream::rewrite_with_scratch`, and `Stemmer::stem_into`, which the built-in stemmers implement
+  in them (its default goes through `stem`). A counting-allocator test checks it (ADR-0026). Still allocating: tokens
+  longer than 1020 bytes (their strings are not kept), tokens holding `Σ` (lowercased with `str::to_lowercase`), long
+  runs of combining marks (buffered by the normalization iterators), and char filters.
+- `persia-analysis`: built-in `fr`, `de` and `it` analyzers at version 1 (SPEC §6.3.3): `ElisionFilter` (`FRENCH_ELISIONS`, `ITALIAN_ELISIONS`), `FrenchStemmer`, `GermanStemmer`
+  and `ItalianStemmer` (Snowball 3.1.1, checked against the full Snowball vocabularies; French and Italian remove
+  elisions such as `l'` and `nell'`) and `FRENCH_STOPWORDS`, `GERMAN_STOPWORDS`, `ITALIAN_STOPWORDS`. Schemas may name them.
+- `persia-analysis`: `FoldingFilter` skips the allocation for non-ASCII tokens with nothing to fold (a pre-scan, about
+  3× faster on such text, same output).
+- `persia-analysis`: a Criterion benchmark of every built-in analyzer and of folding (tokens per second, baselines in
+  `docs/benchmarks.md`), and an `analyzers` fuzz target over the built-ins and char filters.
+- `persia-engine`: a stored schema naming an analyzer version this build lacks (written by a newer build, e.g.
+  `es@2`) is `ManifestError::UnsupportedAnalyzer` (`SchemaError::UnsupportedAnalyzer`), not corruption (SPEC §6.2.2).
+- `persia-analysis`: a Unicode version bump gives a new version to exactly the built-in analyzers whose output it
+  changes, found by fingerprints of their output over every Unicode scalar value; superseded versions keep working
+  (SPEC §6.3.1, ADR-0025).
+- `persia-analysis`: char filters (`CharFilter`, `CharFilterOutput`, `AnalyzerBuilder::char_filter`; SPEC §6.3.1). A
+  filter keeps or replaces pieces of the value, and the analyzer maps token spans back to the original value, so
+  highlighting with them works whatever the filters did.
+- Roadmap: post-MVP milestones M16–M30 (v1.1 through v3.0). M0–M15 stay the MVP and v1.0. The progress percentage and burn-up still count only those leaves.
+- Docs: the first embedded binding release follows the v1.0 tag (M15, then M16). ROADMAP 10.5.2's `v0.1.0-alpha` tag stays the core's notice that the format is unstable.
+- Website: `llms.txt` lists every documentation page for agents, and each HTML page links to it. `llms-full.txt` is those pages in Markdown. URLs include the `/persiaDB/` base.
+- Website: looping hero video on the landing page, with a pause control. Visitors who prefer reduced motion, and browsers without JavaScript, see the poster still.
+- `persia-analysis`: analyzers (SPEC §6.3). `Analyzer::builder` chains char filters, a tokenizer and token filters. `analyze` gives index-time tokens and
+  `analyze_query` query-time tokens, without filters that stack tokens such as edge n-grams (§6.3.4), and
+  `SynonymMap::analyzed` analyzes synonym terms the same way. The built-ins `standard`, `keyword`, `whitespace`,
+  `en`, `es` and `pt` at version 1 (`builtin_analyzer`, `BUILTIN_ANALYZERS`; chains in
+  §6.3.3), and `AnalyzerRegistry` to look analyzers up by name and version. `ApostropheFilter` maps `‘` and `’` to
+  `'` for the English stemmer.
+- `persia-engine`: an `analyzer` given without a version binds to the field's current version on schema evolution
+  (SPEC §6.2.4); `AnalyzerRef::is_pinned` tells whether a definition named the version.
+- `persia-analysis`: tokenizers (SPEC §6.3.1). `Token` carries its text, byte span and position; `StandardTokenizer`
+  splits at Unicode word boundaries (UAX #29: numbers, apostrophes, emails and URLs as specified, one token per
+  character for Han, Hiragana and Thai), `WhitespaceTokenizer` at Unicode white space, and `KeywordTokenizer` keeps
+  the whole value. `TokenLengthGuard` truncates (default) or drops tokens longer than a limit (255 bytes by default).
+- `persia-analysis`: token filters (SPEC §6.3.2) behind a `TokenFilter` trait: `NfkcFilter`, `LowercaseFilter`
+  (Unicode default mapping, no Turkish tailoring), `FoldingFilter` (accents and diacritics, with a preserved set such
+  as `ñ`), `StopwordFilter` with embedded English, Spanish and Portuguese lists, and `EdgeNgramFilter` for prefix
+  indexing. `SynonymMap` finds the longest synonym terms in an analyzed query and lists their alternatives (§7.6 L1).
+- `persia-analysis`: stemmers (SPEC §6.3.2) behind a `Stemmer` trait: `EnglishStemmer` (Porter2), `SpanishStemmer` and
+  `PortugueseStemmer`, the Snowball 3 algorithms checked against the full Snowball test vocabularies, and
+  `StemmerFilter` to stem a token stream, removing tokens whose stem is empty.
+- `persia-engine`: the manifest (`manifest::Manifest`, SPEC §8.7; ADR-0024): per collection its schema and live
+  segments with their tombstone sidecars, plus `seq`, `fence_token` and `wal_start`. A checksummed, versioned binary
+  encoding (`encode`/`decode`, corrupt input is an error naming the offset) and `ManifestHash`. Commits are planned
+  as diffs (`ManifestDiff`): `apply` checks the transition (no fence, WAL or tombstone regression, schema changes
+  only through evolution, fresh segment ids) and `diff` recovers the diff between two manifests.
+- `persia-engine`: documents (`document::Document`, SPEC §6.4; ADR-0023). Values per field type (strings or lists of
+  strings for `text`/`keyword`, one value for numerics, `bool` and `datetime`, any JSON for `stored`), validation
+  against a schema with precise errors (field and list index), and limits (id, keyword length, field and value counts, nesting,
+  size). JSON input rejects duplicate keys; `datetime` takes integer microseconds or RFC 3339 and is written as RFC
+  3339 UTC. Non-strict collections keep unknown keys as extra stored fields. `f64` values are finite and `-0.0` is
+  stored as `0.0`, so range filters never miss zero.
+- `persia-engine`: collection schemas (`schema::CollectionSchema`, SPEC §6.2; ADR-0022). Field types and per-type options
+  (analyzer, boost, positions, `k1`, `b`, facet, stored), ranking (`static_rank`) and relaxation defaults, and synonyms.
+  The JSON definition is parsed strictly: unknown or duplicate keys and options foreign to a field's type are errors.
+  Names, limits and ranges are validated. A definition may give explicit field ids; missing ones are assigned in byte
+  order of the field names, and evolution keeps existing ids and gives added fields the next ones. A schema hash (XXH3-128 of a canonical
+  encoding of what is indexed) ignores query-time settings. Evolution accepts added fields and rejects changes to a
+  field's type, analyzer, positions, facet or stored flag.
+- Website: homepage title no longer repeats the site name; share image, JSON-LD, edit links, and last-updated dates; distinct titles for the feature, roadmap, and architecture pairs; longer meta descriptions.
+- Development environment: `docker-compose.dev.yml` runs MinIO (the community `pgsty/minio` build), fake-gcs-server and Azurite on localhost, every image pinned by digest; `just dev-up` / `just dev-down`. CI checks the pins resolve.
+- Design for embedded Go and TypeScript SDKs (ADR-0018, `docs/sdk/`). Nothing is implemented. Go links a future C ABI with cgo; TypeScript's first package is an N-API addon, with WASM for the browser and edge deferred. The network clients in SPEC §13.2 are unchanged.
+- Workspace skeleton (stub crates).
+- Apache-2.0 license.
+- Project website under `website/` (Astro Starlight), for GitHub Pages at `https://tomiok.github.io/persiaDB/`.
+- Website: a Getting started page (what works today versus the illustrative `Db` API) and a For AI agents page. `llms.txt` and `llms-full.txt` follow the llms.txt convention and are linked from the README and the site footer.
+- `persia-format`: read-only memory mapping of immutable file ranges (`MmapFile`) and `ByteSource`, one buffer type for
+  mapped, heap and cached remote bytes that keeps error offsets absolute (SPEC §4.7; ADR-0010).
+- `persia-format`: `FrameEncoder` streams a frame whose payload is too large to buffer (declared length, incremental
+  CRC, length verified on finish), and `FrameHeader` parses a frame's 24-byte header so range readers can size reads
+  (SPEC §4.4).
+- `persia-format`: `BlobId` (SHA-256, lowercase hex text form) and `BlobRef { blob_id, size, mime, chunk_size, user_meta }`
+  with validated limits and a canonical binary encoding (SPEC §9.1; ADR-0011).
+- `persia-storage`: the `Storage` trait with validated `Key`/`KeyPrefix`, `ObjectMeta`, `PutOutcome`, `Capabilities`,
+  an error taxonomy (`ErrorKind`: not found, conflict, transient, corrupt, I/O, invalid input, unsupported), length-checked
+  ranged reads returning `ByteSource` (`ByteSource::for_range`), and a retry policy for transient errors (exponential
+  backoff with full jitter, injectable clock) (SPEC §10.1).
+- `persia-storage`: `MemoryStorage`, the in-memory backend with atomic `put_if_absent`, and `FaultyStorage`, a wrapper
+  that injects errors, latency, torn and dropped writes, lost responses and crashes (optionally losing unsynced writes,
+  in order or per object) on a scripted or seeded schedule; a shared conformance
+  suite checks every backend against SPEC §10.1.
+- `persia-storage`: `LocalStorage`, the local filesystem backend (one file per object): atomic, durable `put` (temp file,
+  fsync, rename, directory fsync) and `put_if_absent` (hard link), positioned reads, and file names encoded so every key
+  round-trips on case-insensitive and normalizing filesystems and `a` and `a/b` can coexist (SPEC §10.1.1; ADR-0012).
+- `persia-storage`: `Container`, the single-file container (SPEC §4): creation that never replaces a file, an
+  exclusive writer lock, read-only opens, frame appends with group `fdatasync`, commits that write the inactive
+  superblock slot, and recovery on open (superblock checks, validation of the committed WAL frames, torn-tail
+  truncation; a corrupt tail is truncated, quarantined first, or refused, per ADR-0014 below). A failed write or sync poisons the handle.
+  `SimFile` simulates crashes (lost, kept or sector-torn unsynced writes) for crash tests.
+- `persia-storage`: container compaction (SPEC §4.6): `space_usage` reports live and dead bytes against the default
+  40% dead-space ratio, and `compact` rewrites the live frames, the WAL range and the uncommitted tail into a new
+  file (renumbered, payloads copied as stored, a new Manifest built from where the committed frames moved; the returned
+  `Relocation` also covers the uncommitted tail) that is synced
+  and renamed over the container; the old file is never written. `persia-format`: `Frame::reframe`.
+- `persia-storage`: recovery reads the container in bounded 64 KiB chunks (`persia-format`: `StreamScanner`), so
+  opening a container with a large uncommitted Segment frame or a long torn tail no longer needs that much memory.
+- `persia-storage`: `LocalStorage::sweep_temporaries` removes the `@tmp.*` files that crashed `put`s left, skipping
+  those a live `put` holds (each `put` now locks its temporary file); `temporaries` lists them. Never automatic
+  (ADR-0019).
+- `persia-storage`: `Container::side_files` lists a container's temporary and quarantine files by path, and
+  `remove_quarantine_files` removes the quarantine copies through a read-write handle.
+- `persia` CLI: `persia container files|sweep [--quarantine] <path>` and `persia store files|sweep [--force] <dir>`
+  list and remove those files, one tab-separated line per file. `--quarantine` removes copies that may hold acknowledged
+  writes, and `--force` (where locks cannot be checked, Windows) can make a racing `put` fail: inspect the listing first.
+- `persia-storage`: compaction copies each frame in bounded 64 KiB chunks, validating it on the way, so compacting a
+  container with a large Segment frame no longer needs that much memory, and a small frame is copied with one write
+  (`benches/compaction.rs`). `persia-format`: `StreamScanner::reframe`.
+- `persia-storage`: `Container::append_stream` appends a frame whose payload is written in chunks (`FrameWriter`).
+- `persia-storage`: a read-write open whose frames after the last commit end in corruption no longer always fails
+  (ADR-0014): zeros and stale frames are truncated, other bytes are copied to a `<name>.quarantine.*` file first, and
+  only frames that may hold acknowledged writes still fail the open, unless `Container::open_with(.., Repair::Quarantine)`.
+- `persia-storage`: `vfs::Vfs`, the file-system operations of `LocalStorage` and the container's path API, with
+  `RealFs` and `SimFs`, a simulated file system that loses unsynced data and directory entries in a crash;
+  `LocalStorage::open_in` and `Container::create_in` / `open_in` run on any of them.
+- `persia-storage`: `Container::sweep_stale_files` removes the temporary files a crashed create or compaction left next
+  to the container.
+- `persia-storage`: opt-in mapped reads of a container's committed frames (`Container::enable_mapped_reads`, one
+  window over `12288..log_end` remapped after each commit and compaction, `pread` for everything else), and
+  `Container::read_frame_source`, which returns a payload as a `ByteSource`: without copying it for an uncompressed
+  frame the mapping covers; read into a buffer for other uncompressed frames, decompressed into one for compressed
+  frames (SPEC §4.7; ADR-0017).
 
 ### Changed
 - The Unicode tables a build analyzes with are checked, and reported where they cannot be (ROADMAP 10.5.13;
@@ -1270,27 +1755,56 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   a `MemtableView` copies a field's keyword column and column keys once and shares the copy, as its norms. New
   benchmark `keyword_columns`: a sort and a facet over a 10 000-value `keyword` field in 4 segments and a memtable,
   7.67 ms → 5.84 ms on the calling thread (ROADMAP 7.5.5). Results are unchanged.
-
-### Format
-- Segment `Skip` entries carry the block's **bounding pairs** (SPEC §5.3.2, §7.2, §7.3; ADR-0071; ROADMAP 15.2.33):
-  a 48-byte entry with up to four `(tf, norm)` pairs that together cover every document of the block (the frontier,
-  merged when longer), in place of the 40-byte entry's one `max_tf`, `min_norm` pair taken from different documents.
-  The largest of the pairs' scores is the block's bound for block-max WAND, exact under any statistics and tight
-  (the score a document of the block has) where the old bound was not. The segment footer's `incompat_flags` gets
-  its first bit, 0 `skip_pairs` (SPEC §5.1), set on every segment this build writes; builds before this one refuse
-  such a segment as unsupported, and this build reads both layouts (the frozen `segment/v1.0/basic.pseg`,
-  `multiblock.pseg` and the `database/v1.0` files written before are kept and opened; `basic-skip-pairs.pseg`,
-  `multiblock-skip-pairs.pseg`, `blob-ref-skip-pairs.persia` and `emptied-skip-pairs.persia` pin today's writer).
-  SPEC §7.3's corruption rule gains a check: a scored document above its block's pairs fails the search. The
-  TermInfo record is unchanged. `persia segment inspect` prints `incompat_flags` and each block's pairs.
-- Reader lease record (SPEC §9.3, ADR-0054): a new file kind `<name>.persia.blobs.leases/<id>.lease`, magic `PRLS`,
-  version 1, 64 bytes with a CRC32C. Golden files in `tests/fixtures/blob-lease/v1/` (ROADMAP 9.2.16).
-- Blob manifest (SPEC §9.1.1): `flags` bit 0, `INLINE`, is now set on an inline blob's manifest, which holds the
-  one-chunk blob's bytes: `80 + size` bytes, `upload_id` 0 (ROADMAP 9.3.3, ADR-0050). Readers built before this
-  change reject such a manifest with `UnsupportedFlags`.
-- Blob pack file `<name>.persia.blobs` v1 (SPEC §9.3, ADR-0049): magic `"PERSIAB\x01"`, superblock slots with a pack
-  `generation` and `pack_id`, and frame kinds 6 `BlobChunk` and 7 `BlobIndex` (SPEC §4.4), which container readers
-  skip like unknown kinds. Golden files in `tests/fixtures/blob-pack/v1/`.
+- `persia-engine`: `SegmentWriter::finish` writes every section straight into the segment buffer as it encodes it,
+  instead of holding each section and copying it in (ROADMAP 5.1.6): postings are grouped by term as 4-byte indices,
+  term lists are measured in one pass from their bit widths and varint lengths, without encoding them (writing the
+  `TermInfo` records, ROADMAP 5.1.7), and encoded in one pass per stream that writes them, FOR columns and FSTs are
+  generated into the output. Its documentation states the memory a flush needs beyond the builder, for the flush
+  threshold of M6; on a 20 000-document segment of 9.6 MB the heap peak above the builder (counting both buffers of
+  each reallocation) drops from 43.0 MB to 21.0 MB (`tests/flush_memory.rs`, a counting allocator, ADR-0026).
+  `segment/finish`, single runs measured together: 99.0 K documents/s, against 100.3 K before 5.1.6 and 96.2 K when
+  the lists were encoded twice. Output is byte for byte the same.
+- `persia-format`: `Writer::clear` empties a writer and keeps its buffer.
+- `persia-engine` (breaking: new `SegmentError::TermTooLong` variant): a `text` field's tokens are limited to
+  `MAX_TERM_LEN` (32 KiB, the `keyword` value limit) whatever the analyzer (ROADMAP 5.4.5, SPEC §5.3.1):
+  `SegmentBuilder::add` rejects a document whose analyzer yields a longer token with `SegmentError::TermTooLong`, and
+  `Segment::open` treats a `TermDict` path longer than that as corruption in a `text` field as in a `keyword` one, so
+  the cost of walking any term dictionary at open is bounded. The built-in analyzers cut tokens at 255 bytes, so no
+  segment they wrote changes. ADR-0027 records the rule (decision 12).
+- `persia-engine`: `Segment::open` reads through one process-wide cache, `BlockCache::shared` (8 MiB), instead of an
+  8 MiB cache per segment, so however many segments a process opens, the cache keeps at most 8 MiB of decoded blocks
+  for all of them (ROADMAP 5.3.15; a block a reader is reading outlives its eviction: up to four per posting list,
+  one per norms cursor); `Segment::open_with_cache` still takes any cache, and `Segment::cache` returns the one in use.
+- `persia-engine` (breaking): `Segment::norms` returns `Norms<'_>`, which reads the `Norms` section a framed block at a
+  time through the segment's block cache (ROADMAP 5.3.14) instead of copying and re-checking all `doc_count` bytes on
+  each call. `Norms::get` and `Norms::length` return a `Result`: a corrupt block is reported when a norm in it is read.
+- `persia-engine`: `NumericColumn::cursor`, `KeywordColumn::cursor` and `Norms::cursor` (ROADMAP 5.3.16) return
+  readers for scans (`NumericCursor`, `KeywordCursor`, `NormsCursor`) that keep the block they last decoded to
+  themselves: no lock and no allocation per value, and `KeywordCursor::ords` returns a slice of a buffer it reuses.
+  Scanning every document of `segment_columns` (docs/benchmarks.md): 214 M numeric keys/s (`NumericColumn::key`: 32 M)
+  and 59.5 M keyword ord lists/s (`KeywordColumn::ords`: 10.8 M); `NormsCursor` 1.2 G norms/s, where `Norms::get`, one
+  cache lookup per call, reads 9.8 M/s (`segment_read/norms_*`): scoring should read norms through a cursor.
+- `persia-format`: `ForBlock::decode_into` unpacks a whole FOR block into a `Vec`, about twice as fast as `iter`
+  (`for_block/decode_into`), and `read_for_block` checks a block whose values may overflow with the same unpacker.
+- `persia-engine`: `Postings::positions` decodes only the current document's positions (ROADMAP 5.3.13), reading its
+  block's positions run forward and skipping the packed groups of documents passed over by their width byte, instead
+  of decoding the whole run. Memory now follows one document's term frequency, and the 2^26-positions-per-block limit
+  (a resource error beyond it) is gone.
+- `persia-engine` (breaking): `NumericColumn` and `KeywordColumn` borrow their segment (`NumericColumn<'s>`,
+  `KeywordColumn<'s>`) and read numeric keys and keyword ords from their FOR blocks on demand, through the block cache,
+  instead of decoding a whole column (8 bytes per document) when opened (ROADMAP 5.3.12). Opening one decodes its
+  presence bitmap and, for a keyword column, its dictionary. So `NumericColumn::key`/`get` and `KeywordColumn::ords`/
+  `values` return a `Result` (a corrupt FOR block is reported when one of its values is read), and `ords`/`values`
+  return a `Vec`. Each FOR stream keeps its last decoded block (a numeric column has one stream, a keyword column
+  two: starts and ords), so a scan decodes each block once; a full scan is still slower than indexing the old `Vec` (30 M against 491 M numeric keys/s, `segment_columns`; ROADMAP 5.3.16).
+- `persia-analysis` (breaking): `Tokenizer::tokenize`, `TokenFilter::apply`, `Analyzer::analyze`/`analyze_query` and
+  `TokenLengthGuard::apply` take a `TokenStream` instead of `Vec<Token>`, and `SynonymMap::new` takes any term that
+  converts into `Vec<Token>`. `TokenStream` keeps the strings of dropped and rewritten tokens, within bounds (at most
+  4096 spare strings of up to 1020 bytes, and 4096 token slots once cleared), so analyzing value after value stops
+  growing its buffers once it has grown; values beyond those bounds allocate again.
+- `persia-engine`: the built-in analyzer list now comes from `persia-analysis` (`BUILTIN_ANALYZERS` lists name and
+  version). `fr@1`, `de@1` and `it@1` now name the analyzers of ROADMAP 4.4.10 (see Added); files an earlier
+  development build wrote with those names meant other chains (nothing was released with them) and must be reindexed.
 
 ### Fixed
 - `cargo test` builds and passes in `persia`'s package (ROADMAP 10.5.14, ADR-0076 amended). `cargo package` strips
@@ -1374,515 +1888,6 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   Sort values of a type the key did not produce are `RequestError::MismatchedSortValue`, not a tie.
   A `search_after` cursor from another snapshot, collection or memtable view is
   `RequestError::CursorView`.
-
-### Added
-- `persia-engine`: relaxed queries stay within `QueryLimits` (ROADMAP 8.1.8; SPEC §7.1.3, §7.6). The limits are those
-  of `RelaxPlan::with_limits` (`RelaxPlan::limits`), else the ones a `Compiled` query was compiled with (its new
-  `limits` field), else the defaults. Each step after L0 is checked as the query it runs, with the earlier steps it
-  excludes. A step over them has its `prefix` and `fuzzy` `max_expansions` cut to what is left, the largest first and
-  none below 1, those under its own `must_not` counted but not cut (`applied`: `"prefix:cut"`); one no cut fits is not
-  searched and excludes nothing from later steps (`"prefix:skipped"`, `Relaxation::CUT` and `Relaxation::SKIPPED`).
-  `Relaxation::level` is now the level of the last step built and not skipped, and `Relaxation::relaxed` is false when
-  every step after L0 was skipped. A step, or an L0, that is invalid for another reason fails the search
-  (`SearchError::Query`).
-- `persia-engine`: the relaxation response metadata (ROADMAP 8.1.5; SPEC §7.6). `db::Relaxation` states `level`,
-  `applied`, `original`, `effective`, `corrected` (`db::Correction`) and `truncated`, with `Relaxation::relaxed()`;
-  each `RelaxedHit` states its `level`, `step` and `rank_score`. `original` and `effective` are `None` until ROADMAP
-  8.1.7 (clause spans), and `corrected` is empty until ROADMAP 8.2.4.3 (did you mean).
-- `persia-engine`: the relaxation budget (ROADMAP 8.1.4; SPEC §7.6; ADR-0037). `budget_ms` runs from the moment L0
-  finishes, on the clock given by `Execution::budget_clock` (else the deadline's, else the system clock). It is checked
-  before each level and step and inside each step's search, so a step it passes is dropped whole. The response then
-  holds the completed steps' hits with `Relaxation::truncated` set. L0 is never cut by it; the request's own deadline and
-  token remain errors.
-- `persia-engine`: relaxed hits rank by step, then by the sort, and page across steps (ROADMAP 8.1.3; SPEC §7.4,
-  §7.6; ADR-0037). Every hit of a stricter step ranks above every hit of a looser one, whatever their scores; each
-  keeps its step's own score. `RelaxedHit::rank_score` (`relax::rank_score`) gives one number that never increases
-  down a page sorted by score. `Cursor::relaxed` (`StepCursor`: the hit's step, the cascade's last step), set by
-  the cursor of a relaxed hit (`RelaxedHit::cursor`, or its inner `SearchHit::cursor`), lets `search_relaxed` page after any hit; offset and cursor pages are slices of one ranking.
-  A plain search given a cursor from a later step, or a cursor whose step is after its last, is
-  `RequestError::CursorStep`.
-- `persia-engine`: the relaxation cascade (ROADMAP 8.1.2; SPEC §7.6; ADR-0037). `CollectionViews::search_relaxed`
-  plans and searches a query, then each step of a `RelaxPlan` in turn while the hits found from the top are fewer
-  than `min_results` (with `fill`, until the page is full). Each step excludes the earlier steps' matches, so a
-  document appears once, at its first step and that step's score. It returns `RelaxedResults`: each `RelaxedHit` with
-  its step and level, the facets over every step run, and a `Relaxation` (`level`, `applied`). When L0 already has
-  `min_results` hits (with `fill`, a full page as well) it costs what planning and `search_with` cost, with a window
-  of `min_results` when that is larger than the page's (`search_relaxed/*`).
-- `persia-engine`: the relaxation cascade's plan (ROADMAP 8.1.1; SPEC §7.6). `persia_engine::relax::RelaxPlan` lists
-  the levels a search may run, L0 (`exact`) first, each with the transform that builds its queries (its steps). It is
-  built from the collection's `relaxation` settings and a query's `RelaxOptions`, which override each setting they
-  give (`RelaxOptions::disabled()` is `relax: false`, L0 only). An override out of range is `RelaxError`. Only L0
-  builds a query so far; L1–L5 build none until ROADMAP 8.2, so the cascade skips them.
-- `persia-blob`: the blob manifest, a blob's chunk list (ROADMAP 9.1.3; SPEC §9.1.1; ADR-0034, ADR-0035).
-  `BlobManifest` (`blob_id`, size, chunk size, `UploadId`, chunk CRCs) with `encode`, `decode` (corrupt input is
-  `Error::Corrupt`, a newer version or flag `UnsupportedVersion` / `UnsupportedFlags`) and `encoded_len_for`, which
-  gives the version-1 length for a blob; `check_blob_id` and `check_ref` check a manifest against what it was looked up
-  by (SPEC §9.3, §9.4). Fuzz target `blob_manifest`.
-- `persia-blob`: the streaming chunker (ROADMAP 9.1.2; SPEC §9.2; ADR-0034). `Chunker` cuts the bytes of any `Read`
-  into fixed-size `Chunk`s (index, offset, bytes, CRC32C) while hashing them, and once the reader ends `summary()` gives
-  the `ChunkedBlob` (`blob_id`, size, chunk count); `chunk_all` drives it with a sink. The chunks do not depend on how
-  the reader delivers its bytes, and a reader that returns more bytes after its end is not read again. Chunking runs
-  at 1.31 GiB/s on one core (`cargo bench -p persia-blob --bench blob`).
-- `persia-blob`: the content hash and chunking parameters of the blob store (ROADMAP 9.1.1; SPEC §9.1, §9.2; ADR-0002,
-  ADR-0034). `ContentHasher` and `blob_id_of` compute a `BlobId` (SHA-256, `sha2` without default features, hardware
-  backends detected at runtime); `ChunkSize` (`1..=64 MiB`, default 4 MiB) gives a blob's chunk count and each chunk's
-  byte range (fixed-size chunks, ADR-0034). SHA-256 measured 1.87 GiB/s on one core with SHA extensions
-  (`cargo bench -p persia-blob --bench blob`, `docs/benchmarks.md`).
-- `persia inspect container <file> [--id <id>]` (ROADMAP 6.6.10): read-only, without the writer lock, prints the
-  active superblock (`seq`, `wal_start`, `log_end`), every frame from `wal_start` (offset, length, `frame_seq`, kind,
-  whether after `log_end`) with the `seq` of each Manifest frame, and with `--id` the WAL records that put or delete
-  that document id.
-- `persia-engine`: `Document::encoded_id` reads a document encoding's id without its schema (SPEC §6.4.2).
-- `persia-engine`: the database compacts its container (ROADMAP 6.5.8, SPEC §4.6). `Database::compact` rewrites
-  the file without its dead frames, keeping the obsolete ones a reader still holds; `Database::compact_if_due` and
-  every `merge_step` compact when dead bytes reach `CompactionOptions::dead_space_percent` (40) of the file and
-  `min_dead_bytes` (1 MiB); `DatabaseOptions::compaction` configures it (`automatic: false` turns it off).
-  `Database::create_container` creates a database in a container created on a `Vfs` path.
-- `persia-engine`: merges catch up with deletes (ROADMAP 6.5.9, SPEC §8.5). Documents deleted from a merge's inputs
-  while it ran are deleted from the merged segment (its first sidecar) instead of the merge being discarded, so
-  steady deletes no longer make the segment count grow. `MergeOutcome::Committed` has a `reapplied` count,
-  `MergeStats` a `caught_up` count, and `merge::MergedSegment::docid_map` returns where each input document went
-  (`merge::DocidMap`).
-- `persia-engine`: `Database::compaction_stats` (`CompactionStats`) counts compactions and failures. A compaction
-  `merge_step` starts on its own and that fails before its rename (without poisoning) is counted there and does not
-  fail the step. `persia-storage`: `Relocation::wal_start` gives a compaction's manifest builder the `wal_start` the
-  container decided, and `Container::is_poisoned` tells whether a failed write stopped the handle.
-- `persia-format`: `widen::usize_from_u32` and `widen::u64_from_usize`, the lossless widenings `From` lacks, with
-  a compile-time check that pointers are 32 or 64 bits. `persia-format`, `persia-storage` and `persia-engine` deny
-  `clippy::as_conversions` outside tests: every numeric conversion is `From`, a `widen` helper, `try_from`, a
-  same-width `cast_signed`/`cast_unsigned`, or an `as` with an annotated reason (intended truncation to low bits,
-  int-to-float, a `repr(u8)` discriminant) (ROADMAP 0.6.5).
-- `persia-engine`: `segment::scored_length(len)`, the length a field of `len` tokens is scored with (its norm,
-  decoded; SPEC §5.3.4), as an explanation reports it. The differential suite checks it against the reference
-  model's own statement of the rounding (ROADMAP 7.8.5).
-- `persia-storage`: `Container::is_mapped` and `Container::mapping_failures` report a fallback from mapped reads to
-  `pread` (ROADMAP 0.6.7).
-- `persia-engine`: `Database::merge_stats` counts merges committed, discarded (an input changed meanwhile), failed
-  and cancelled since open (`db::MergeStats`, ROADMAP 6.5.11).
-- `persia-engine`: `Database::space_usage` reports a database file's live and dead bytes (SPEC §4.6, ROADMAP
-  6.5.10); compaction reclaims the dead ones (`Database::compact`, ROADMAP 6.5.8).
-- `persia-engine`: views of a collection search share a threshold merged over the views finished so far, once those
-  are a prefix of the view order (ROADMAP 7.6.4, SPEC §7.3): on `Threads::Current` each view prunes from the `k`-th
-  best of every earlier hit, as a single sequential search would, instead of the best single earlier view's.
-- `persia-engine`: `SearchPlan::explain_all(view, docids)` explains many documents of a view in one pass (ROADMAP
-  7.7.2, SPEC §7.7): the tree is built once and advanced in docid order, each `bool` selecting its filters once. A
-  search with `explain: true` explains its page that way, one pass per view holding hits, and reads the deadline and
-  the token before each view instead of before each hit.
-- `persia-engine`: a deadline or a cancellation now also stops a search between two matches (ROADMAP 7.6.3, SPEC
-  §7.3). The readers a collection search opens on a view (postings lists, term streams, column scans, column
-  readers, live-document scans) share one count and read them every 1024 steps. So a phrase whose terms never line
-  up, a conjunction or a pruning disjunction that skips, a filter scan, a facet count, a column sort and explaining
-+  a hit stop too. Explain still selects a `bool`'s filters once more per view (ROADMAP 7.7.3). Not interrupted: one block decode, set operations on bitmaps, the memtable's copy of a field's
-  terms or column keys, and reading the page's documents. `Execution::terms(&views)` gives the terms for
-  `SearchPlan::with_terms` under the same deadline and token, so planning a `prefix` or `fuzzy` returns
-  `SearchError::Interrupted`.
-- `persia-engine`: per-hit score breakdowns (ROADMAP 7.7.1, SPEC §7.7). `SearchRequest::explain` makes each hit of
-  the page return `SearchHit::explanation`, a `search::Explanation` tree; `SearchPlan::explain(view, docid)` explains
-  one document. A word gives its `idf`, `k1`, `tf~` and, per field holding it, the term, frequency, norm byte, length,
-  factor and contribution; a phrase its frequency; a `bool` its `must` clauses and the `should` clauses that matched;
-  a `boost` its factor; a `constant_score` its score. The explanation's score is the hit's, bit for bit. A deadline or
-  a cancellation is read before each hit is explained.
-  `score::TermScorer::factor` returns a field's length-normalization factor for a norm byte.
-- `persia-engine`: a collection search runs its views in parallel (ROADMAP 7.6.1, SPEC §7.3). `CollectionViews::top_k`
-  and `search` run on rayon's global pool (or, called from a thread of another rayon pool, on that pool);
-  `top_k_with` and `search_with` take a `db::Execution` with the pruning, the threads (`Threads::Current`,
-  `Threads::Global`, or `Threads::Pool(SearchPool::new(n)?)`), a deadline and a `CancelToken` (ROADMAP 7.6.2). Hits,
-  scores and facet counts are the same on any thread. On a pool, whether a search over a corrupt segment fails can
-  depend on the timing: pruning may skip a corrupt block unread, by a threshold from another view. A cancelled or
-  expired search returns `search::ExecError::Interrupted` (from `top_k_with`) or `RequestError::Interrupted` (from
-  `search_with`) and no hits; it is checked before the search, as each view's collector starts, every 256 matches,
-  before each facet of a view, and before the page's documents are read.
-
-
-- `persia-engine`: `prefix` and `fuzzy` queries run (ROADMAP 7.4.12, SPEC §7.1). `SearchPlan::with_terms` expands
-  each over the terms of the views it will run on (`search::TermSource`: a view, or `db::CollectionViews`), once, so
-  every view scores the same terms. The prefix and the fuzzy term are raw bytes: the field analyzer is not run
-  (`Run` does not match indexed `running`). A `fuzzy` takes the terms within its distance (optimal string alignment
-  over characters: a swap of two adjacent characters is one edit). At most `max_expansions` terms are kept, the
-  highest collection `df` first, then byte order. Every kept term scores with that largest `df` (one shared `idf`);
-  a `fuzzy` term is then multiplied by `(distance + 1 − d) / (distance + 1)`. The scores add in byte order.
-  `SearchPlan::new` still cannot expand and returns `SearchError::NeedsTerms` (was `SearchError::Unsupported`).
-  An empty prefix or a distance other than 1 or 2 is `SearchError::Query`; an unreadable term dictionary is the new
-  `SearchError::Read`.
-- `persia-engine`: faster disjunctions with many clauses (ROADMAP 7.4.7): an OR of 50 terms takes 24 ms instead of
-  55 ms on `search_top10/or50` (block-max WAND), with the same hits.
-- `persia-engine`: search requests over a collection (ROADMAP 7.5, SPEC §7.4, §7.5, §7.5.1).
-  `db::CollectionViews::search` takes a `SearchPlan` and a `db::SearchRequest` and returns `db::SearchResults`.
-  - **Sort.** A `search::Sort` is the score or up to 16 `SortKey`s, each the score or a `keyword`, `i64`, `f64`,
-    `datetime` or `bool` field, ascending or descending, missing values `Last` (the default) or `First`. A
-    multi-valued keyword sorts by its smallest value ascending and its largest descending. Ties go by segment order,
-    the memtable last, then docid.
-  - **Pages.** A page is `offset` and `limit` (default 20), with `offset + limit` at most `MAX_WINDOW` (10 000). A
-    `db::Cursor` from `SearchHit::cursor` starts the next page after a hit. It records the snapshot
-    commit (`CursorOrigin::seq`), the collection and the memtable view version; a search on another
-    one returns `RequestError::CursorView` instead of skipping or repeating a tied hit.
-  - **Facets.** A `search::FacetRequest` counts the values of a `keyword` field with `facet: true` over every match,
-    exactly. It returns the `size` most frequent values (1 to 1 000, default 10), then ascending bytes. A request has
-    at most 16 facets (`MAX_FACETS`).
-  - **Hits.** Each hit carries its location, score, sort values and document (id, blob reference, stored fields),
-    projected by `search::Projection` (`All`, `None`, or named stored or extra fields).
-  - **Errors and pruning.** Bad requests are `search::RequestError`s. Pruning still applies to a plain score sort
-    without facets; every other request visits every match.
-  - **Views.** `view::SearchView` gains `keys` and `keywords`, per-document readers of a column's keys and of a
-    keyword field's ordinals (`view::KeyReader`, `view::KeywordReader`). `NumericColumn::into_keys` and
-    `KeywordColumn::into_ords` own their column, and `Document::retain` drops fields.
-  - **Benchmarks.** New `search_request` benchmarks.
-- `persia-engine`: `bool` filters execute (ROADMAP 7.4.5, SPEC §7.1.2, §7.3). `SearchPlan::new` no longer rejects a
-  `BoolQuery::filter`. It checks each filter against the schema (`Filter::validate`, size limits aside). Each view then
-  evaluates the filters to a roaring bitmap of its live documents before any document is scored: `term` and
-  `terms` on a `keyword` field from the postings, on other fields and for `range` from the column's order-preserving
-  keys, `exists` from which documents have a value, `not` as the complement. Filters score 0 and leave scores
-  unchanged; with a filter, `should` clauses are optional. A threshold still reaches a `bool`'s one `must` clause and,
-  when there is no `must`, its `should` clauses (a filter scores 0). `should` beside `must` stays exhaustive.
-  Pruned and exhaustive top-k stay identical. A `doc_count` above `2^31` is rejected before a filter builds the
-  `0..doc_count` range. New `search_top10_filtered` benchmarks.
-- `persia-engine`: term enumeration and column access on every search view (ROADMAP 6.1.5). `view::SearchView`
-  gains `terms` (a field's terms between two bounds that an `fst::Automaton` accepts, in byte order, each with its
-  `df`, as a `view::TermEnum`), `deleted`, `present` (the documents with a value in a field), `trues` (the documents
-  whose `bool` field is true) and `column_keys` (each document's order-preserving key in an `i64`, `f64`, `datetime`
-  or `bool` field). The memtable keeps its column values as it indexes, and lists the same terms and values as the
-  segment its live documents flush to. `Segment` gains `present`, `trues` and `column_keys`; `NumericColumn` and
-  `BoolColumn` gain `present`.
-- `persia-engine`: search over a whole collection (ROADMAP 7.4.6, SPEC §7.3, §8.3). `db::CollectionSnapshot::views`
-  gives a memtable view's `db::CollectionViews`: each segment without its tombstoned documents nor the copies of ids
-  the memtable has a put or a delete of (not tombstoned until the commit that flushes it), then the memtable as one
-  more segment. `CollectionViews::top_k` returns `db::CollectionHit`s (a `Located` and a score) by score, then segment
-  order with the memtable last, then docid; each view starts from the threshold of the hits kept, and pruned and
-  exhaustive results stay identical. `memtable::MemtableView::ids_first_named_after` lists the ids a view's
-  operations first name.
-- Roadmap only: TypeScript network client `@persiadb/client` (14.5, v1.0); term proximity (7.3.5), typo and exactness ranking (8.2.7), and a configurable tie-break (7.4.11); an nDCG@10 CI gate (7.8.4); ranking rules (M32, v1.1, with a v1.2 BM25+/BM25L leaf); search features (M33, v1.1); backup, export, and zero-result analytics (M34, v1.2); a read-only WASM build (16.6) for Persia Studio. M0–M15 stay the MVP. The progress percentage still counts only those leaves.
-- `persia-engine`: top-k pruning with `MaxScore` and block-max WAND (ROADMAP 7.4.4, SPEC §7.3).
-  `SearchPlan::top_k` now prunes with block-max WAND by default; `SearchPlan::top_k_with` and `matcher_with` take a
-  `search::Pruning` (`Exhaustive`, `MaxScore`, `BlockMaxWand`). Every strategy returns the same hits as exhaustive
-  evaluation, scores bit for bit: bounds are summed in query order, as scores are, so they hold exactly. `Matcher`
-  gains `max_score`, `block_bound` and `set_min_competitive`; `TopK::threshold` gives the score a hit must beat, and
-  `search::collect` passes it down. `view::PostingsIterator::term_bound` gives a list's `max_tf` and `min_norm`.
-- `persia-engine`: query execution over a segment or the memtable (ROADMAP 7.4.1–7.4.3, SPEC §7.2, §7.3).
-  `search::SearchPlan::new` builds a query's scorers once from the collection statistics; `SearchPlan::matcher`
-  gives a `search::Matcher` per view: `term` and `combined` postings, AND (leapfrogging from the cheapest clause),
-  OR, NOT, `should` beside `must`, `boost`, `constant_score` and `match_all`, all skipping with `advance`; `phrase`
-  checks positions on the documents holding every term and scores the phrase frequency (its `idf` is the sum of its
-  terms', as Lucene; a one-term phrase scores as a `term`). A `bool` adds its clauses' scores in query order.
-  `search::TopK` keeps the best `k` hits by score descending, then docid ascending (`SearchPlan::top_k`). `prefix`,
-  `fuzzy` and `bool` filters return `SearchError::Unsupported` until ROADMAP 6.1.5 and 7.4.5; a phrase on a field
-  without positions, decreasing phrase positions and an out-of-range boost or constant score are `SearchError::Query`. Checked
-  differentially against a reference evaluator (`tests/reference/search.rs`).
-- `persia-engine`: collection statistics and BM25F scoring (ROADMAP 7.2, 7.3, SPEC §7.2). `stats::StatisticsProvider`
-  gives `N`, `df` and field totals (`avglen`); `SegmentStatistics` sums a snapshot's segments once
-  (`CollectionSnapshot::statistics`, deleted documents counted until a merge drops them) and caches `df`;
-  `SearchStatistics` adds a memtable view's live documents (`CollectionSnapshot::search_statistics`).
-  `score::TermScorer` scores a `term` or `combined` query word per document from its frequency and norm byte in each
-  field, with per-field weights, `k1` and `b` (a `combined` saturates with the weighted mean of its fields' `k1`; a
-  `keyword` term scores its `idf`). Given a term's or a block's `max_tf` and `min_norm` it gives an exact upper
-  bound for WAND. A match whose weight is tiny enough can score `0.0`; `TermScorer::matches` reports the hit, and
-  a positive score is not how a match is detected. `score::static_rank` is the `log1p`/`linear` static rank
-  contribution. Checked differentially against a reference scorer (`tests/reference`) within `1e-9` of the word's
-  largest score.
-- `persia-engine`: queries (ROADMAP 7.1, SPEC §7.1). `query::Query`, the programmatic AST (term, combined, phrase,
-  prefix, fuzzy, bool, boost, constant score, match all), checked against a schema with `Query::validate`.
-  `QueryCompiler::compile` turns user text into a query and never fails: default AND, `"phrases"`, `-` exclusion and
-  `field:`, analyzed per field over `DefaultFields` (`"title^3"`); syntax that does not parse is plain text.
-  `Filter::from_json` parses and validates the filter DSL (`term`, `terms`, `range`, `exists`, `and`, `or`, `not`).
-  `QueryLimits` bounds terms, clauses, expansions, depth and text length, with explicit `QueryError`s (user text is cut
-  instead, `Compiled::truncated`). A text cut stops at a clause boundary, so it does not keep a split word or a phrase
-  that lost its closing quote. A single clause fits `max_depth` 1; the clause budget still counts a root bool.
-  `DefaultFields` carries the schema it was built for (debug builds reject another schema's field ids). An empty range
-  is rejected. An integer filter value that is not an `i64` reports a fraction or exponent, or a number out of `i64`
-  range. Fuzz targets `query_text` and `filter_json`. Holding relaxed queries to these limits is pending
-  (ROADMAP 8.1.8).
-- Roadmap: M31 Persia Studio (target v1.1), a read-only browser inspector. The core is a WASM build shared with the TypeScript SDK work (M16). M0–M15 stay the MVP. The progress percentage still counts only those leaves.
-- `persia-engine`: a commit that deletes a segment's last live document removes the segment from the manifest
-  instead of writing a sidecar that deletes every document (ROADMAP 6.4.6, SPEC §8.3, ADR-0030 item 8); the segment
-  and its sidecar become obsolete objects. Golden database `emptied.persia`.
-- `persia-engine`: `Database::evolve_collection` and `drop_collection` (ROADMAP 6.3.10, SPEC §8.2.1, §8.7.2). Both
-  commit at once and flush every memtable in that commit, so no WAL record of an earlier schema or of a dropped
-  collection is replayed; an evolved collection's segments are reopened with its new schema (`Segment::reopen`), and
-  a dropped one's segments and sidecars become obsolete objects. `DatabaseError::Evolution`.
-- `persia-engine`: the open sequence and read-only opens (ROADMAP 6.6, SPEC §8.4, §8.6, ADR-0033). A read-write open
-  now flushes a replayed memtable that reaches its size threshold or runs out of docids, instead of failing the open.
-  `db::ReadOnlyDatabase` opens a database beside its writer (no lock, no writes) at the snapshot it finds, and
-  `verify` checks it whole: every segment's bytes, one live copy per id, the bytes after the last commit
-  (`VerifyReport`, `Tail`; `DatabaseError::LiveTwice`, `CorruptTail`). `persia-storage`: `Recovery::stale_tail`.
-- `persia-cli`: `persia verify <path>` checks a database read-only, also while its writer has it open. Every
-  `persia` command exits with status 3 when it fails on corrupt stored bytes (`verify`, `inspect segment --verify`),
-  4 when the file is not a Persia container, 1 on any other failure and 2 on a usage error.
-- `persia-engine`: background merges (ROADMAP 6.5.3–6.5.5, SPEC §8.5, ADR-0032). `Database::merge_step`,
-  `finish_merges`, `cancel_merges` and `merges_running` run the merge policy over every collection on a pool of
-  `MergeOptions::threads` workers (default 1; 0 merges inline), which verify each merged segment before the writer
-  commits it as a merge commit; a merge whose inputs lost documents meanwhile is discarded and replanned, a failed one
-  is not retried until reopen. `MergeOutcome`. `DatabaseOptions::merge`; `DatabaseError::MergeThread`;
-  `MergeError::Verify`, `Cancelled`, `Internal`; `merge::merge_until` (cancellable merge). Obsolete segments and
-  sidecars are tracked until no reader holds them: `Database::obsolete`, `take_unreferenced`, `ObsoleteObject`,
-  `ObsoleteKind`.
-- `persia-engine`: tiered merge policy (ROADMAP 6.5.1, SPEC §8.5, ADR-0031). `merge::MergePolicy::plan` turns a
-  collection's manifest entries into disjoint `MergePlan`s: drops of fully deleted segments, tier merges of the
-  smallest segments of a size tier, and rewrites of segments with more than 20% deleted. Knobs `merge.*` (SPEC §14).
-- `persia-engine`: segment merger (ROADMAP 6.5.2, SPEC §5.5, ADR-0031). `merge::merge` copies the live documents of
-  several segments (postings, positions, columns, rows, ids, blob refs; docids remapped, nothing analyzed again) into a
-  `MergedSegment`, whose `write` gives the segment a flush of the same documents would. `MergeSource`, `MergeError`
-  (`DuplicateLiveId`, `SchemaMismatch`, `Unsupported`, `Corrupt`, `Read`, `Build`).
-  Bench `segment_merge`; the `segment` fuzz target also merges what it opens.
-- `persia-engine`: upserts and deletes across segments (ROADMAP 6.4, SPEC §8.3, ADR-0030). A flush commit tombstones
-  every live copy, in every committed segment, of each id its memtables touched, by writing the next version of each
-  affected segment's tombstone sidecar (`tombstone::TombstoneSidecar`, checked to keep every earlier deletion before
-  it is committed). `delete` of a committed document now works, and replacing one hides the older copy; opening a
-  database decodes and checks each sidecar. `CollectionSnapshot::lookup` (memtable first, then segments newest
-  first, deleted documents left out), `get`, `segment_views` and `tombstones`; `Located`. Removed
-  `DatabaseError::NeedsTombstones`; added `DatabaseError::ReadSegment`, `Sidecar`, `SidecarMismatch`. Fuzz target
-  `tombstone_sidecar`; golden database `tombstones.persia`. Benches `commit_upserts` and `commit_inserts_{4,64}_segments`
-  (internal snapshot in `docs/benchmarks.md`).
-- `persia-engine`: the local write path (ROADMAP 6.3, SPEC §4.5, §8.2, §8.4, ADR-0029). `db::Database` creates or
-  opens a database on a container, creates collections, and takes `put`, `put_batch` and `delete` with a
-  `Durability`. `commit()` flushes every memtable into a `Segment` frame and commits a manifest naming them; `tick()`
-  applies `CommitPolicy` (memtable size, 10 s idle, `commit_interval` 60 s from a memtable's first unflushed write;
-  `MemtableState`) with an injected `Clock`; every flush commit flushes all collections. After each commit
-  a `Snapshot` (segments plus a read handle on each memtable) is published atomically; `DatabaseReader` loads it from
-  any thread. Opening checks the manifest against the superblock and every frame location (`Manifest::check_layout`,
-  `Layout`), opens the segments and replays the WAL; `open_container` takes a container opened with
-  `Repair::Quarantine`. `ContainerObjects` presents the committed manifest, segments, sidecars and WAL chunks as a
-  read-only `Storage` under the remote layout's keys. `Memtable::put_logged`/`delete_logged` stage an operation, log
-  it, then publish it, so a rejected operation is never logged (6.3.9); `Memtable::reader` gives a `MemtableReader`.
-  Fuzz target `database_open`; bench `database` (internal snapshot in `docs/benchmarks.md`).
-- `persia-format`: `Corruption::WrongFrame`, for a manifest location that names a frame of another kind or length.
-- `persia-engine`: the write-ahead log (ROADMAP 6.2, SPEC §8.2.1, ADR-0028). `WalWriter` encodes `put` and `delete`
-  records into chunks (`WalChunk` frames of the container), with per-call `Durability` (`Buffered`, `Async`, `Fsync`,
-  the default): one sync covers every record written since the last (group commit), chunks rotate at 1 MiB, and a
-  failed write or sync poisons the writer. It tracks `wal_start`, the oldest chunk holding a record of a collection not
-  flushed since. `replay_container` (or `Replay`, chunk by chunk) applies the chunks from `wal_start` to the
-  collections' memtables; replay is idempotent, and an invalid chunk or record fails it. Fuzz target `wal_replay`.
-- `persia-engine`: the memtable (ROADMAP 6.1, SPEC §8.2–§8.4). `Memtable` indexes `put`s and `delete`s in memory
-  with the segment builder's analysis, so it has the terms, positions and norms of the segment it will flush to. An
-  upsert replaces the earlier version inside the memtable; a delete is recorded even for an id the memtable lacks
-  (`IdState::Deleted`). `Memtable::view` gives a `MemtableView`: one writer, any number of readers, each view seeing
-  exactly the writes before it (MVCC), never holding the lock across a search. `FlushPolicy` is the size/idle trigger
-  (64 MiB / 10 s, SPEC §8.2) as a pure function of the size, the last write and an injected `now`. Bench:
-  `memtable/put` 78.9 K documents/s, `memtable/postings_freq` 45.4 M postings/s (docs/benchmarks.md).
-- `persia-engine`: the `view` module's `PostingsIterator` and `SearchView` traits (ROADMAP 6.1.2): postings, norms,
-  field statistics, documents and id lookup over a `SegmentView` (a segment and its tombstones) or a `MemtableView`;
-  norms come through a `NormReader` (a segment's `NormsCursor`, or the memtable's norms copied once per view),
-  deleted documents left out, so the query engine treats the memtable as one more segment. `FieldStats` is `Default`.
-- `persia-format`: `postings::block_len` and `postings::tail_len` give the length of a postings block's encoding
-  without encoding it, and `BlockWriter::drain_output_into` moves the encoded blocks into a `Writer` without
-  allocating a buffer per call (ROADMAP 5.1.7).
-- `persia-engine`: `BlockCache` and `Segment::open_with_cache` (ROADMAP 5.3.11, SPEC §10.6). A segment reads every
-  block-framed section through an LRU cache of decoded blocks, bounded in bytes, which several segments may share
-  (`BlockCache::DEFAULT_CAPACITY`, 8 MiB, for all the segments opened with `Segment::open`, ROADMAP 5.3.15). Term
-  lookups, posting lists and document fetches no longer decode and re-check the CRC of a block another reader
-  decoded; `BlockCache::stats` reports hits and misses. A dropped segment's blocks leave the cache. When blocks are
-  re-read (docs/benchmarks.md, rows measured together), `segment_read` runs postings with frequencies 6.4x, `advance` 4.4x, document fetches 2.6x and term lookups
-  1.3x faster, and `segment_records/id_of_1000` 5.8x; positions 13.5x, together with the per-document decoding of
-  ROADMAP 5.3.13 (the benchmark does not separate the two). The record cache it replaces kept 8 blocks per segment.
-- `persia-format`: `BlockReader::validated` and `BlockReader::reopen` (ROADMAP 5.3.10): a reader keeps what `open`
-  validated (a `Copy` `ValidatedTable`) and rebuilds the reader of the same, immutable section bytes in O(1), without
-  checking the table CRC and block ends again (blocks are still checked when decoded, so other bytes cannot cause a
-  panic). `Segment::open` validates every block table once; lookups no longer cost a pass over the table (record
-  lookups in a 50k-document segment of 1 KiB blocks: 2x faster, bench `segment_records/id_of_1000`).
-- `persia` CLI: `persia inspect segment <file> --schema <schema.json> [--verify]` prints a segment's footer, its
-  sections with their sizes (on disk, uncompressed, blocks) and per-field statistics, and with `--verify` runs
-  `Segment::verify` and fails if the segment is corrupt (see its entry for what it checks and its memory cost; ROADMAP
-  5.4.2). `persia dump segment <file> --schema <schema.json> --field <f> [--term <t>]` lists a field's terms with
-  `df`, `ttf` and `max_tf`, or one term's postings block by block: docid, id, frequency and positions (ROADMAP 5.4.3). The CLI now depends on `persia-engine` and `persia-format` (ADR-0020, amended).
-- `persia-engine`: `Segment::verify` (ROADMAP 5.4.1) reads a whole segment and checks what no lookup can: every block
-  and raw CRC; each term's `df`, `ttf`, `max_tf` and `min_norm` against its list and each Skip entry's bounds against
-  its block; the `skip_off` chain and the end of the Skip section; minimal bit widths and FOR minimums; norms and field
-  statistics against the term frequencies; keyword columns against the postings; stored values against the columns;
-  the `IdList`, `IdMap`, `BlobRefs` and `DocStore` against each other; `min_id`/`max_id`; sections that hold nothing;
-  and column values no document can hold (a NaN, infinite or `-0.0` `f64`, a `datetime` out of range, ROADMAP 5.4.4).
-  Not checked: stored `text` values against the postings (that needs re-analysis). It decodes every block; it reads
-  numeric keys from their FOR blocks as it checks them, and decodes each keyword column's starts and ords once (8
-  bytes per document and per ord), so its memory grows with the segment size times the number of keyword fields.
-  `Segment::sections` lists the section table with each block-framed section's stream size.
-- `persia-engine`: the segment reader (SPEC §5, ROADMAP 5.3). `Segment::open` checks the footer, section table, padding,
-  section presence, every block table and raw CRC, and the schema hash at the field count the segment records, so a
-  segment written before fields were added opens with the evolved schema. `Segment::terms` gives a `TermIndex` (term
-  lookup, `range`, `prefix` and automaton `search` enumeration); `Postings` iterates a term's documents with
-  `next`, `advance` (skipping blocks through the Skip entries), `freq`, `positions`, `block_max` and
-  `shallow_advance` (block-max WAND), and leaves out deleted documents when given the segment's `Tombstones`
-  (`Segment::tombstones`, then `Postings::with_tombstones`). `norms`, `numeric_column`, `bool_column` and
-  `keyword_column` are typed doc-value readers. `docid_of` finds a docid through the `IdMap` FST; `document`,
-  `document_by_id`, `id_of` and `blob_ref` read records through a small block cache. Corrupt bytes are a `ReadError`, never a panic.
-- `persia-engine`: segments (SPEC §5, ADR-0027). `SegmentBuilder` indexes documents in memory (interned terms, one
-  posting log per field, columns, `DocStore` rows and ids; `size_in_bytes` for flush thresholds) and `SegmentWriter`
-  writes a deterministic segment: term dictionary (FST), term info, postings, frequencies, skip entries, positions,
-  norms, columns, `DocStore`, `IdMap`, `IdList`, `BlobRefs` and the footer. A Criterion benchmark (`segment`).
-- `persia-analysis`: `TokenStream::size_in_bytes`, the heap bytes a stream keeps between uses (for memory accounting).
-- `persia-analysis`: allocation-free analysis for every built-in analyzer once its `TokenStream` has grown: `Scratch`
-  buffers lent by `TokenStream::rewrite_with_scratch`, and `Stemmer::stem_into`, which the built-in stemmers implement
-  in them (its default goes through `stem`). A counting-allocator test checks it (ADR-0026). Still allocating: tokens
-  longer than 1020 bytes (their strings are not kept), tokens holding `Σ` (lowercased with `str::to_lowercase`), long
-  runs of combining marks (buffered by the normalization iterators), and char filters.
-- `persia-analysis`: built-in `fr`, `de` and `it` analyzers at version 1 (SPEC §6.3.3): `ElisionFilter` (`FRENCH_ELISIONS`, `ITALIAN_ELISIONS`), `FrenchStemmer`, `GermanStemmer`
-  and `ItalianStemmer` (Snowball 3.1.1, checked against the full Snowball vocabularies; French and Italian remove
-  elisions such as `l'` and `nell'`) and `FRENCH_STOPWORDS`, `GERMAN_STOPWORDS`, `ITALIAN_STOPWORDS`. Schemas may name them.
-- `persia-analysis`: `FoldingFilter` skips the allocation for non-ASCII tokens with nothing to fold (a pre-scan, about
-  3× faster on such text, same output).
-- `persia-analysis`: a Criterion benchmark of every built-in analyzer and of folding (tokens per second, baselines in
-  `docs/benchmarks.md`), and an `analyzers` fuzz target over the built-ins and char filters.
-- `persia-engine`: a stored schema naming an analyzer version this build lacks (written by a newer build, e.g.
-  `es@2`) is `ManifestError::UnsupportedAnalyzer` (`SchemaError::UnsupportedAnalyzer`), not corruption (SPEC §6.2.2).
-- `persia-analysis`: a Unicode version bump gives a new version to exactly the built-in analyzers whose output it
-  changes, found by fingerprints of their output over every Unicode scalar value; superseded versions keep working
-  (SPEC §6.3.1, ADR-0025).
-- `persia-analysis`: char filters (`CharFilter`, `CharFilterOutput`, `AnalyzerBuilder::char_filter`; SPEC §6.3.1). A
-  filter keeps or replaces pieces of the value, and the analyzer maps token spans back to the original value, so
-  highlighting with them works whatever the filters did.
-- Roadmap: post-MVP milestones M16–M30 (v1.1 through v3.0). M0–M15 stay the MVP and v1.0. The progress percentage and burn-up still count only those leaves.
-- Docs: the first embedded binding release follows the v1.0 tag (M15, then M16). ROADMAP 10.5.2's `v0.1.0-alpha` tag stays the core's notice that the format is unstable.
-- Website: `llms.txt` lists every documentation page for agents, and each HTML page links to it. `llms-full.txt` is those pages in Markdown. URLs include the `/persiaDB/` base.
-- Website: looping hero video on the landing page, with a pause control. Visitors who prefer reduced motion, and browsers without JavaScript, see the poster still.
-- `persia-analysis`: analyzers (SPEC §6.3). `Analyzer::builder` chains char filters, a tokenizer and token filters. `analyze` gives index-time tokens and
-  `analyze_query` query-time tokens, without filters that stack tokens such as edge n-grams (§6.3.4), and
-  `SynonymMap::analyzed` analyzes synonym terms the same way. The built-ins `standard`, `keyword`, `whitespace`,
-  `en`, `es` and `pt` at version 1 (`builtin_analyzer`, `BUILTIN_ANALYZERS`; chains in
-  §6.3.3), and `AnalyzerRegistry` to look analyzers up by name and version. `ApostropheFilter` maps `‘` and `’` to
-  `'` for the English stemmer.
-- `persia-engine`: an `analyzer` given without a version binds to the field's current version on schema evolution
-  (SPEC §6.2.4); `AnalyzerRef::is_pinned` tells whether a definition named the version.
-- `persia-analysis`: tokenizers (SPEC §6.3.1). `Token` carries its text, byte span and position; `StandardTokenizer`
-  splits at Unicode word boundaries (UAX #29: numbers, apostrophes, emails and URLs as specified, one token per
-  character for Han, Hiragana and Thai), `WhitespaceTokenizer` at Unicode white space, and `KeywordTokenizer` keeps
-  the whole value. `TokenLengthGuard` truncates (default) or drops tokens longer than a limit (255 bytes by default).
-- `persia-analysis`: token filters (SPEC §6.3.2) behind a `TokenFilter` trait: `NfkcFilter`, `LowercaseFilter`
-  (Unicode default mapping, no Turkish tailoring), `FoldingFilter` (accents and diacritics, with a preserved set such
-  as `ñ`), `StopwordFilter` with embedded English, Spanish and Portuguese lists, and `EdgeNgramFilter` for prefix
-  indexing. `SynonymMap` finds the longest synonym terms in an analyzed query and lists their alternatives (§7.6 L1).
-- `persia-analysis`: stemmers (SPEC §6.3.2) behind a `Stemmer` trait: `EnglishStemmer` (Porter2), `SpanishStemmer` and
-  `PortugueseStemmer`, the Snowball 3 algorithms checked against the full Snowball test vocabularies, and
-  `StemmerFilter` to stem a token stream, removing tokens whose stem is empty.
-- `persia-engine`: the manifest (`manifest::Manifest`, SPEC §8.7; ADR-0024): per collection its schema and live
-  segments with their tombstone sidecars, plus `seq`, `fence_token` and `wal_start`. A checksummed, versioned binary
-  encoding (`encode`/`decode`, corrupt input is an error naming the offset) and `ManifestHash`. Commits are planned
-  as diffs (`ManifestDiff`): `apply` checks the transition (no fence, WAL or tombstone regression, schema changes
-  only through evolution, fresh segment ids) and `diff` recovers the diff between two manifests.
-- `persia-engine`: documents (`document::Document`, SPEC §6.4; ADR-0023). Values per field type (strings or lists of
-  strings for `text`/`keyword`, one value for numerics, `bool` and `datetime`, any JSON for `stored`), validation
-  against a schema with precise errors (field and list index), and limits (id, keyword length, field and value counts, nesting,
-  size). JSON input rejects duplicate keys; `datetime` takes integer microseconds or RFC 3339 and is written as RFC
-  3339 UTC. Non-strict collections keep unknown keys as extra stored fields. `f64` values are finite and `-0.0` is
-  stored as `0.0`, so range filters never miss zero.
-- `persia-engine`: collection schemas (`schema::CollectionSchema`, SPEC §6.2; ADR-0022). Field types and per-type options
-  (analyzer, boost, positions, `k1`, `b`, facet, stored), ranking (`static_rank`) and relaxation defaults, and synonyms.
-  The JSON definition is parsed strictly: unknown or duplicate keys and options foreign to a field's type are errors.
-  Names, limits and ranges are validated. A definition may give explicit field ids; missing ones are assigned in byte
-  order of the field names, and evolution keeps existing ids and gives added fields the next ones. A schema hash (XXH3-128 of a canonical
-  encoding of what is indexed) ignores query-time settings. Evolution accepts added fields and rejects changes to a
-  field's type, analyzer, positions, facet or stored flag.
-- Website: homepage title no longer repeats the site name; share image, JSON-LD, edit links, and last-updated dates; distinct titles for the feature, roadmap, and architecture pairs; longer meta descriptions.
-- Development environment: `docker-compose.dev.yml` runs MinIO (the community `pgsty/minio` build), fake-gcs-server and Azurite on localhost, every image pinned by digest; `just dev-up` / `just dev-down`. CI checks the pins resolve.
-- Design for embedded Go and TypeScript SDKs (ADR-0018, `docs/sdk/`). Nothing is implemented. Go links a future C ABI with cgo; TypeScript's first package is an N-API addon, with WASM for the browser and edge deferred. The network clients in SPEC §13.2 are unchanged.
-- Workspace skeleton (stub crates).
-- Apache-2.0 license.
-- Project website under `website/` (Astro Starlight), for GitHub Pages at `https://tomiok.github.io/persiaDB/`.
-- Website: a Getting started page (what works today versus the illustrative `Db` API) and a For AI agents page. `llms.txt` and `llms-full.txt` follow the llms.txt convention and are linked from the README and the site footer.
-- `persia-format`: read-only memory mapping of immutable file ranges (`MmapFile`) and `ByteSource`, one buffer type for
-  mapped, heap and cached remote bytes that keeps error offsets absolute (SPEC §4.7; ADR-0010).
-- `persia-format`: `FrameEncoder` streams a frame whose payload is too large to buffer (declared length, incremental
-  CRC, length verified on finish), and `FrameHeader` parses a frame's 24-byte header so range readers can size reads
-  (SPEC §4.4).
-- `persia-format`: `BlobId` (SHA-256, lowercase hex text form) and `BlobRef { blob_id, size, mime, chunk_size, user_meta }`
-  with validated limits and a canonical binary encoding (SPEC §9.1; ADR-0011).
-- `persia-storage`: the `Storage` trait with validated `Key`/`KeyPrefix`, `ObjectMeta`, `PutOutcome`, `Capabilities`,
-  an error taxonomy (`ErrorKind`: not found, conflict, transient, corrupt, I/O, invalid input, unsupported), length-checked
-  ranged reads returning `ByteSource` (`ByteSource::for_range`), and a retry policy for transient errors (exponential
-  backoff with full jitter, injectable clock) (SPEC §10.1).
-- `persia-storage`: `MemoryStorage`, the in-memory backend with atomic `put_if_absent`, and `FaultyStorage`, a wrapper
-  that injects errors, latency, torn and dropped writes, lost responses and crashes (optionally losing unsynced writes,
-  in order or per object) on a scripted or seeded schedule; a shared conformance
-  suite checks every backend against SPEC §10.1.
-- `persia-storage`: `LocalStorage`, the local filesystem backend (one file per object): atomic, durable `put` (temp file,
-  fsync, rename, directory fsync) and `put_if_absent` (hard link), positioned reads, and file names encoded so every key
-  round-trips on case-insensitive and normalizing filesystems and `a` and `a/b` can coexist (SPEC §10.1.1; ADR-0012).
-- `persia-storage`: `Container`, the single-file container (SPEC §4): creation that never replaces a file, an
-  exclusive writer lock, read-only opens, frame appends with group `fdatasync`, commits that write the inactive
-  superblock slot, and recovery on open (superblock checks, validation of the committed WAL frames, torn-tail
-  truncation; a corrupt tail is truncated, quarantined first, or refused, per ADR-0014 below). A failed write or sync poisons the handle.
-  `SimFile` simulates crashes (lost, kept or sector-torn unsynced writes) for crash tests.
-- `persia-storage`: container compaction (SPEC §4.6): `space_usage` reports live and dead bytes against the default
-  40% dead-space ratio, and `compact` rewrites the live frames, the WAL range and the uncommitted tail into a new
-  file (renumbered, payloads copied as stored, a new Manifest built from where the committed frames moved; the returned
-  `Relocation` also covers the uncommitted tail) that is synced
-  and renamed over the container; the old file is never written. `persia-format`: `Frame::reframe`.
-- `persia-storage`: recovery reads the container in bounded 64 KiB chunks (`persia-format`: `StreamScanner`), so
-  opening a container with a large uncommitted Segment frame or a long torn tail no longer needs that much memory.
-- `persia-storage`: `LocalStorage::sweep_temporaries` removes the `@tmp.*` files that crashed `put`s left, skipping
-  those a live `put` holds (each `put` now locks its temporary file); `temporaries` lists them. Never automatic
-  (ADR-0019).
-- `persia-storage`: `Container::side_files` lists a container's temporary and quarantine files by path, and
-  `remove_quarantine_files` removes the quarantine copies through a read-write handle.
-- `persia` CLI: `persia container files|sweep [--quarantine] <path>` and `persia store files|sweep [--force] <dir>`
-  list and remove those files, one tab-separated line per file. `--quarantine` removes copies that may hold acknowledged
-  writes, and `--force` (where locks cannot be checked, Windows) can make a racing `put` fail: inspect the listing first.
-- `persia-storage`: compaction copies each frame in bounded 64 KiB chunks, validating it on the way, so compacting a
-  container with a large Segment frame no longer needs that much memory, and a small frame is copied with one write
-  (`benches/compaction.rs`). `persia-format`: `StreamScanner::reframe`.
-- `persia-storage`: `Container::append_stream` appends a frame whose payload is written in chunks (`FrameWriter`).
-- `persia-storage`: a read-write open whose frames after the last commit end in corruption no longer always fails
-  (ADR-0014): zeros and stale frames are truncated, other bytes are copied to a `<name>.quarantine.*` file first, and
-  only frames that may hold acknowledged writes still fail the open, unless `Container::open_with(.., Repair::Quarantine)`.
-- `persia-storage`: `vfs::Vfs`, the file-system operations of `LocalStorage` and the container's path API, with
-  `RealFs` and `SimFs`, a simulated file system that loses unsynced data and directory entries in a crash;
-  `LocalStorage::open_in` and `Container::create_in` / `open_in` run on any of them.
-- `persia-storage`: `Container::sweep_stale_files` removes the temporary files a crashed create or compaction left next
-  to the container.
-- `persia-storage`: opt-in mapped reads of a container's committed frames (`Container::enable_mapped_reads`, one
-  window over `12288..log_end` remapped after each commit and compaction, `pread` for everything else), and
-  `Container::read_frame_source`, which returns a payload as a `ByteSource`: without copying it for an uncompressed
-  frame the mapping covers; read into a buffer for other uncompressed frames, decompressed into one for compressed
-  frames (SPEC §4.7; ADR-0017).
-
-### Changed
-- `persia-engine`: `SegmentWriter::finish` writes every section straight into the segment buffer as it encodes it,
-  instead of holding each section and copying it in (ROADMAP 5.1.6): postings are grouped by term as 4-byte indices,
-  term lists are measured in one pass from their bit widths and varint lengths, without encoding them (writing the
-  `TermInfo` records, ROADMAP 5.1.7), and encoded in one pass per stream that writes them, FOR columns and FSTs are
-  generated into the output. Its documentation states the memory a flush needs beyond the builder, for the flush
-  threshold of M6; on a 20 000-document segment of 9.6 MB the heap peak above the builder (counting both buffers of
-  each reallocation) drops from 43.0 MB to 21.0 MB (`tests/flush_memory.rs`, a counting allocator, ADR-0026).
-  `segment/finish`, single runs measured together: 99.0 K documents/s, against 100.3 K before 5.1.6 and 96.2 K when
-  the lists were encoded twice. Output is byte for byte the same.
-- `persia-format`: `Writer::clear` empties a writer and keeps its buffer.
-- `persia-engine` (breaking: new `SegmentError::TermTooLong` variant): a `text` field's tokens are limited to
-  `MAX_TERM_LEN` (32 KiB, the `keyword` value limit) whatever the analyzer (ROADMAP 5.4.5, SPEC §5.3.1):
-  `SegmentBuilder::add` rejects a document whose analyzer yields a longer token with `SegmentError::TermTooLong`, and
-  `Segment::open` treats a `TermDict` path longer than that as corruption in a `text` field as in a `keyword` one, so
-  the cost of walking any term dictionary at open is bounded. The built-in analyzers cut tokens at 255 bytes, so no
-  segment they wrote changes. ADR-0027 records the rule (decision 12).
-- `persia-engine`: `Segment::open` reads through one process-wide cache, `BlockCache::shared` (8 MiB), instead of an
-  8 MiB cache per segment, so however many segments a process opens, the cache keeps at most 8 MiB of decoded blocks
-  for all of them (ROADMAP 5.3.15; a block a reader is reading outlives its eviction: up to four per posting list,
-  one per norms cursor); `Segment::open_with_cache` still takes any cache, and `Segment::cache` returns the one in use.
-- `persia-engine` (breaking): `Segment::norms` returns `Norms<'_>`, which reads the `Norms` section a framed block at a
-  time through the segment's block cache (ROADMAP 5.3.14) instead of copying and re-checking all `doc_count` bytes on
-  each call. `Norms::get` and `Norms::length` return a `Result`: a corrupt block is reported when a norm in it is read.
-- `persia-engine`: `NumericColumn::cursor`, `KeywordColumn::cursor` and `Norms::cursor` (ROADMAP 5.3.16) return
-  readers for scans (`NumericCursor`, `KeywordCursor`, `NormsCursor`) that keep the block they last decoded to
-  themselves: no lock and no allocation per value, and `KeywordCursor::ords` returns a slice of a buffer it reuses.
-  Scanning every document of `segment_columns` (docs/benchmarks.md): 214 M numeric keys/s (`NumericColumn::key`: 32 M)
-  and 59.5 M keyword ord lists/s (`KeywordColumn::ords`: 10.8 M); `NormsCursor` 1.2 G norms/s, where `Norms::get`, one
-  cache lookup per call, reads 9.8 M/s (`segment_read/norms_*`): scoring should read norms through a cursor.
-- `persia-format`: `ForBlock::decode_into` unpacks a whole FOR block into a `Vec`, about twice as fast as `iter`
-  (`for_block/decode_into`), and `read_for_block` checks a block whose values may overflow with the same unpacker.
-- `persia-engine`: `Postings::positions` decodes only the current document's positions (ROADMAP 5.3.13), reading its
-  block's positions run forward and skipping the packed groups of documents passed over by their width byte, instead
-  of decoding the whole run. Memory now follows one document's term frequency, and the 2^26-positions-per-block limit
-  (a resource error beyond it) is gone.
-- `persia-engine` (breaking): `NumericColumn` and `KeywordColumn` borrow their segment (`NumericColumn<'s>`,
-  `KeywordColumn<'s>`) and read numeric keys and keyword ords from their FOR blocks on demand, through the block cache,
-  instead of decoding a whole column (8 bytes per document) when opened (ROADMAP 5.3.12). Opening one decodes its
-  presence bitmap and, for a keyword column, its dictionary. So `NumericColumn::key`/`get` and `KeywordColumn::ords`/
-  `values` return a `Result` (a corrupt FOR block is reported when one of its values is read), and `ords`/`values`
-  return a `Vec`. Each FOR stream keeps its last decoded block (a numeric column has one stream, a keyword column
-  two: starts and ords), so a scan decodes each block once; a full scan is still slower than indexing the old `Vec` (30 M against 491 M numeric keys/s, `segment_columns`; ROADMAP 5.3.16).
-- `persia-analysis` (breaking): `Tokenizer::tokenize`, `TokenFilter::apply`, `Analyzer::analyze`/`analyze_query` and
-  `TokenLengthGuard::apply` take a `TokenStream` instead of `Vec<Token>`, and `SynonymMap::new` takes any term that
-  converts into `Vec<Token>`. `TokenStream` keeps the strings of dropped and rewritten tokens, within bounds (at most
-  4096 spare strings of up to 1020 bytes, and 4096 token slots once cleared), so analyzing value after value stops
-  growing its buffers once it has grown; values beyond those bounds allocate again.
-- `persia-engine`: the built-in analyzer list now comes from `persia-analysis` (`BUILTIN_ANALYZERS` lists name and
-  version). `fr@1`, `de@1` and `it@1` now name the analyzers of ROADMAP 4.4.10 (see Added); files an earlier
-  development build wrote with those names meant other chains (nothing was released with them) and must be reindexed.
-
-### Fixed
 - `persia-storage`: dropping a writer releases the container's writer lock before the file is closed (ROADMAP 6.6.11,
   SPEC §4.5.1). `flock` stays held after `close` while any duplicated or inherited descriptor is open, so a second
   `Database::open` in the same process could fail with `container is locked by another writer` for as long as
@@ -1926,6 +1931,31 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 - Website: the "On this page" rail is a fixed width at the viewport edge, and long headings wrap inside it.
 
 ### Format
+- **`0.1.0-alpha` writes format 1.0, which is unstable until Persia DB 1.0** (SPEC §15; `docs/stability.md`): the
+  container header's `format_major` 1 and `format_minor` 0 (SPEC §4.2), segments of format 1.0 with the footer's
+  `incompat_flags` bit 0, `skip_pairs`, set (SPEC §5.1), and version 1 of the manifest, the WAL chunk, the
+  tombstone sidecar, the blob manifest, the blob pack file and the reader lease record. The entries below describe
+  each layout; all of it is new in this release. No release before 1.0 promises to read a file another release
+  wrote.
+- Segment `Skip` entries carry the block's **bounding pairs** (SPEC §5.3.2, §7.2, §7.3; ADR-0071; ROADMAP 15.2.33):
+  a 48-byte entry with up to four `(tf, norm)` pairs that together cover every document of the block (the frontier,
+  merged when longer), in place of the 40-byte entry's one `max_tf`, `min_norm` pair taken from different documents.
+  The largest of the pairs' scores is the block's bound for block-max WAND, exact under any statistics and tight
+  (the score a document of the block has) where the old bound was not. The segment footer's `incompat_flags` gets
+  its first bit, 0 `skip_pairs` (SPEC §5.1), set on every segment this build writes; builds before this one refuse
+  such a segment as unsupported, and this build reads both layouts (the frozen `segment/v1.0/basic.pseg`,
+  `multiblock.pseg` and the `database/v1.0` files written before are kept and opened; `basic-skip-pairs.pseg`,
+  `multiblock-skip-pairs.pseg`, `blob-ref-skip-pairs.persia` and `emptied-skip-pairs.persia` pin today's writer).
+  SPEC §7.3's corruption rule gains a check: a scored document above its block's pairs fails the search. The
+  TermInfo record is unchanged. `persia segment inspect` prints `incompat_flags` and each block's pairs.
+- Reader lease record (SPEC §9.3, ADR-0054): a new file kind `<name>.persia.blobs.leases/<id>.lease`, magic `PRLS`,
+  version 1, 64 bytes with a CRC32C. Golden files in `tests/fixtures/blob-lease/v1/` (ROADMAP 9.2.16).
+- Blob manifest (SPEC §9.1.1): `flags` bit 0, `INLINE`, is now set on an inline blob's manifest, which holds the
+  one-chunk blob's bytes: `80 + size` bytes, `upload_id` 0 (ROADMAP 9.3.3, ADR-0050). Readers built before this
+  change reject such a manifest with `UnsupportedFlags`.
+- Blob pack file `<name>.persia.blobs` v1 (SPEC §9.3, ADR-0049): magic `"PERSIAB\x01"`, superblock slots with a pack
+  `generation` and `pack_id`, and frame kinds 6 `BlobChunk` and 7 `BlobIndex` (SPEC §4.4), which container readers
+  skip like unknown kinds. Golden files in `tests/fixtures/blob-pack/v1/`.
 - Blob manifest encoding 1 (SPEC §9.1.1; ADR-0035): `PBLM` magic, encoding version, `flags` (reserved), `blob_id`,
   `size`, `chunk_size`, `upload_id`, one CRC32C per chunk, CRC32C trailer; `76 + 4·n` bytes. Golden files in
   `tests/fixtures/blob-manifest/v1/`.
@@ -1981,4 +2011,5 @@ Sections per release, in this order, only when non-empty:
 ### Added / ### Changed / ### Deprecated / ### Removed / ### Fixed / ### Security / ### Format
 -->
 
-[Unreleased]: https://github.com/tomiok/persiaDB/commits/main
+[Unreleased]: https://github.com/tomiok/persiaDB/compare/v0.1.0-alpha...HEAD
+[0.1.0-alpha]: https://github.com/tomiok/persiaDB/releases/tag/v0.1.0-alpha
