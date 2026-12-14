@@ -269,7 +269,8 @@ newer than the floor, since such a binary is not a release binary: run it in the
 A release is twenty-two files (ROADMAP 10.5.4;
 [ADR-0077](./adr/0077-release-checksums-and-keyless-signatures.md)): the ten archives, `SHA256SUMS`, which holds one
 `<sha256>  <archive>` line for each archive, and a signature `<file>.sigstore.json` of `SHA256SUMS` and of each
-archive.
+archive. The first Release, `v0.1.0-alpha`, was published so on 2026-12-14 by run 49214253219 of the release
+workflow, and checked from a download ([What no dry run shows](#what-no-dry-run-shows)).
 
 - **Keyless signatures.** The signatures are made by [cosign](https://docs.sigstore.dev/) in the workflow's `sign`
   job with the identity GitHub gives that run, not with a key: there is no signing key, and no secret in the

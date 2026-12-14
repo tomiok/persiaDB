@@ -194,3 +194,15 @@ of an existing tag; and immutable releases could be turned on for this repositor
 read). The fifth, a deleted draft leaving the tag's name usable, was not exercised: no run failed. GitHub also
 answered the admin with `"bypass_actors": []`, so `--check` needed no change; its tests now hold GitHub's answers of
 that day. Item 6 is met: ROADMAP 10.5.23 is ticked.
+
+**The release run** (ROADMAP 10.5.4). The tag's run, 49214253219, passed its eleven jobs: `sign` signed the eleven
+files, and `release` found no Release or draft, made the draft with the twenty-two files, downloaded and checked
+them (each signature verifying for
+`https://github.com/tomiok/persiaDB/.github/workflows/release.yml@refs/tags/v0.1.0-alpha`), and published the
+Release at 04:50:18 UTC, marked as a pre-release and immutable. Its notes are byte for byte what
+`scripts/dist.sh notes` prints from the section at the tag (100 599 bytes): the notice first, the cut inside
+`### Added`, and the link to the changelog at the tag last. A download of the published files was checked twice:
+by the maintainer with `sha256sum` (cosign was not installed there), and by Claude Code, an AI assistant, with the
+pinned cosign 3.1.6 and the documented command, every signature verifying for the tag's identity and every archive
+with one byte changed failing both its checksum and its signature. Item 11 is met: ROADMAP 10.5.4 is ticked. No Mac
+or Windows machine checked a download.
