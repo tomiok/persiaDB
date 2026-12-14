@@ -2,8 +2,8 @@
 
 - Status: proposed
 - Date: 2026-12-12
-- Related: SPEC §17; ROADMAP 10.5.2, 10.5.3, 10.5.4, 10.5.5, 10.5.6, 10.5.7, 10.5.17, 10.5.23, 10.5.25, 11.5.3, 15.4.2; ADR-0003,
-  ADR-0076
+- Related: SPEC §17; ROADMAP 10.5.2, 10.5.3, 10.5.4, 10.5.5, 10.5.6, 10.5.7, 10.5.17, 10.5.23, 10.5.25, 10.5.26, 11.5.3, 15.4.2;
+  ADR-0003, ADR-0076
 
 ## Context
 
@@ -128,3 +128,54 @@ the first tag has run it.
 - Not chosen: a project key (a key and a secret to create and keep, which this decision avoids); GitHub artifact
   attestations alone (not a signature of each file's bytes; they can be added beside the bundles later); Sigstore's
   staging instance for dry runs (it would not prove the documented command).
+
+## Amendment (2026-12-13, ROADMAP 10.5.23): who may make a release
+
+A signature of this ADR says which workflow produced a release's files and nothing about who pushed its tag, and
+nothing here keeps a published Release's files or its tag from being changed afterwards. Both are settings of the
+repository, which only the maintainer can change. Read from the API on 2026-12-13: no ruleset, immutable releases
+off, no tag and no release.
+
+The maintainer's decisions (2026-12-13):
+
+1. **Only the maintainer creates a release tag**: a tag ruleset on `refs/tags/v*` with the rule `creation` and the
+   repository's admin role alone on its bypass list.
+2. **Nobody moves or deletes one**: a second tag ruleset on the same pattern with `update`, `deletion` and
+   `non_fast_forward` and an empty bypass list, which holds the maintainer too. Two rulesets, because a bypass list
+   belongs to a ruleset and not to a rule. Redoing a tag before its Release is published means switching that
+   ruleset off on purpose.
+3. **GitHub's immutable releases are on** before the first tag: the files and the tag of a published Release
+   cannot be changed, and a deleted Release's tag name cannot be used again, so a bad release is fixed with the
+   next version. The `release` job already publishes the way GitHub recommends with this setting (item 7 above: a
+   draft with every file, checked, then published), and neither `scripts/dist.sh` nor the workflow changes.
+4. **The maintainer applies the settings**, with the commands of `docs/releasing.md` ("Who may make a release"),
+   and tries them on a scratch tag before the first release tag. No command, script or workflow of the repository
+   changes a setting.
+5. **The repository reads them**: `cargo xtask release-settings` (`just release-settings`) prints both as GitHub's
+   API answers, with `gh api` GETs only, and with `--check` fails unless they are decisions 1 to 3. It is a
+   `cargo xtask` command and not a script like `scripts/dist.sh`: it runs on the maintainer's machine, where the
+   toolchain is, and reads JSON, which xtask already does (`serde_json`). The checklist's step 7 runs it before a
+   tag.
+6. **ROADMAP 10.5.23 stays open (`[~]`) until the first tag**: its test is the page stating the settings as they
+   are when the first release is made, and on 2026-12-13 they are not applied.
+
+Consequences:
+
+- "Nothing to configure in the repository's settings" (above) holds for signing. Who may release now is three
+  settings, kept by hand: `--check` before each tag is what notices one that was changed or lost.
+- The settings do not hold the maintainer's own account, which can switch a ruleset off or turn immutable releases
+  off again; a Release published while they were on stays immutable.
+- From GitHub's documentation as read on 2026-12-13, these are inferences, and the scratch tag or the first tag is
+  their first proof: that the admin role's id is 5 and covers the owner of a personal account's repository; that
+  the second ruleset lets the push that creates a tag through; that a draft made and published for an existing
+  tag is not a creation or an update of the tag for the workflow's token; that a draft deleted after a failed run
+  leaves the tag's name usable with immutable releases on; and that the setting is offered to a personal account
+  on the free plan. `docs/releasing.md` lists them.
+- Found on the way, not changed here because a change of `scripts/dist.sh` is a signing run: gh answers "release
+  not found" also when its own question about drafts failed, which `publish` reads as "no draft" (ROADMAP
+  10.5.26).
+
+Not chosen: one ruleset with the four rules and the admin role on its bypass list (the maintainer could then move
+or delete a release tag without switching anything off); a narrower pattern such as `v[0-9]*` (the decision is
+every tag that starts with `v`); turning immutable releases on after the first release (that Release would stay
+changeable); and a bash script for the read-back (its checks would need `jq` or untested `gh --jq` expressions).

@@ -46,8 +46,10 @@ No crates.io token lives in the repository or in CI: the maintainer publishes, i
    runner of its target, `SHA256SUMS` is written and checked, and the release notes are read from the new section
    of `CHANGELOG.md` (the first job's summary gives their size). A release PR signs nothing
    ([Checksums and signatures](#checksums-and-signatures)).
-7. **Tag.** Tag the merge commit `vX.Y.Z` (annotated) and push the tag. The tag runs the `release` workflow
-   ([`.github/workflows/release.yml`](../.github/workflows/release.yml); see
+7. **Tag.** First read the repository's settings: `cargo xtask release-settings --check` must pass
+   ([Who may make a release](#who-may-make-a-release)); before the first tag, that is where the maintainer applies
+   them. Then tag the merge commit `vX.Y.Z` (annotated) and push the tag, one tag in a push. The tag runs the
+   `release` workflow ([`.github/workflows/release.yml`](../.github/workflows/release.yml); see
    [Prebuilt binaries](#prebuilt-binaries)), which fails before it builds anything unless the tag is `v` + the
    workspace's version and `CHANGELOG.md` has that version's section. It builds the ten archives, writes
    `SHA256SUMS`, signs it and each archive, and publishes them as the GitHub Release of the tag
@@ -61,9 +63,13 @@ No crates.io token lives in the repository or in CI: the maintainer publishes, i
    first belongs at the top of its section; where the format notice of `v0.1.0-alpha` goes is ROADMAP 10.5.2's to
    decide.
    The job stops when a Release or a draft of the tag exists, or when it cannot ask. If a run failed after it
-   made the draft, delete the draft (`gh release delete vX.Y.Z`, which leaves the tag) before running the job
-   again. Do not start the workflow by hand on a tag: it refuses, since that run would sign other archives as the
-   release. Then check a download yourself ([Verifying a download](#verifying-a-download)), and on a Mac run
+   made the draft, delete the draft (`gh release delete vX.Y.Z`, which leaves the tag; never with `--cleanup-tag`,
+   which deletes the tag too) before running the job again, and first list what is there:
+   `gh api repos/tomiok/persiaDB/releases --jq '.[] | {id, tag_name, draft}'` shows drafts to the maintainer, where
+   gh's own "release not found" can also mean that its question about drafts failed (ROADMAP 10.5.26). With
+   immutable releases on, whether a deleted draft leaves the tag's name usable is not documented
+   ([Who may make a release](#who-may-make-a-release)). Do not start the workflow by hand on a tag: it refuses,
+   since that run would sign other archives as the release. Then check a download yourself ([Verifying a download](#verifying-a-download)), and on a Mac run
    `bash scripts/dist.sh macos-install https://github.com/tomiok/persiaDB/releases/download/vX.Y.Z`
    ([macOS](#macos-gatekeeper-and-the-quarantine-mark)).
    The `release` job has not run yet: see [What no dry run shows](#what-no-dry-run-shows) before the first tag.
@@ -240,8 +246,9 @@ archive.
   `https://token.actions.githubusercontent.com`. A `.sigstore.json` file holds the signature, the short-lived
   certificate that names the identity, and the proof that both are in Sigstore's public transparency log.
 - **What a signature says.** That the release workflow, as it is in the commit the tag points at, produced those
-  bytes. It says nothing about who pushed the tag: whoever can push a tag to the repository can make a release
-  (ROADMAP 10.5.23 is the decision to protect release tags and to turn on GitHub's immutable releases).
+  bytes. It says nothing about who pushed the tag: that is decided by two settings of the repository, a ruleset for
+  release tags and GitHub's immutable releases ([Who may make a release](#who-may-make-a-release)). Until the
+  maintainer has applied them, whoever can push a tag to the repository can make a release.
 - **Which runs sign.** Every signature is a permanent, public log entry that names the repository, the ref, the
   commit and the run, eleven for a run. So only these sign (`scripts/dist.sh signing`): a pushed tag; a manual run
   on a branch (on a tag it fails in the first job: GitHub would give it the tag's identity, and its archives are
@@ -266,6 +273,109 @@ archive.
   cosign is a download the script checks against a SHA-256 (cosign 3.1.6). `cargo test -p xtask` holds the
   workflow to this: the two jobs are compared with their expected text line for line, and no other job may have
   permissions of its own.
+
+### Who may make a release
+
+A signature says which workflow produced the files, not who pushed the tag. Two settings of the repository decide
+that, and what can be done to a release once it is published (ROADMAP 10.5.23;
+[ADR-0077](./adr/0077-release-checksums-and-keyless-signatures.md), the amendment of 2026-12-13). They are settings,
+not files: only the maintainer can change them, no command, script or workflow of this repository does, and nothing in
+the repository can hold them to anything. `cargo xtask release-settings` (`just release-settings`) reads them from
+GitHub's API and prints them; with `--check` it fails unless they are the ones decided here. It only reads, and it
+needs the maintainer's `gh`: GitHub returns a ruleset's bypass list, and answers the question about immutable
+releases at all, only to a token with admin access to the repository.
+
+- **The decision** (the maintainer's, 2026-12-13).
+  1. **Only the maintainer creates a release tag.** A tag ruleset on `refs/tags/v*` with the rule "Restrict
+     creations" (`creation`) and the repository's admin role alone on its bypass list. The pattern is every tag that
+     starts with `v` (`*` does not cross a `/`): wider than the two patterns the workflow runs on. A workflow's
+     token, an app or a deploy key with write access cannot create such a tag.
+  2. **Nobody moves or deletes one.** A second tag ruleset on the same pattern with "Restrict updates" (`update`),
+     "Restrict deletions" (`deletion`) and "Block force pushes" (`non_fast_forward`), and an empty bypass list, so
+     it holds the maintainer too. It is a second ruleset because a bypass list belongs to a ruleset, not to a rule;
+     GitHub applies the rules of every ruleset that matches a ref.
+  3. **A published Release is immutable.** GitHub's immutable releases, on: once a Release is published, no file of
+     it can be added, replaced or deleted, and its tag cannot be moved, or deleted while the Release exists. Its
+     title, its notes and its pre-release mark stay editable. A draft is not held, and the order of the `release`
+     job (a draft with every file, a download, the checks, then the publication) is the one GitHub recommends with
+     this setting.
+- **The settings as they are**, as `cargo xtask release-settings` printed them:
+  - 2026-12-13, before any tag: `immutable releases: off` and `tag rulesets: none`. The decision is not applied yet:
+    the maintainer applies it before the first tag (step 7).
+  - On the day `v0.1.0-alpha` is made: not read yet. This line takes that day's output of
+    `cargo xtask release-settings --check`, and ROADMAP 10.5.23 stays open until it has.
+- **Applying them**, once, with `gh` logged in as the maintainer:
+
+  ```sh
+  gh api --method POST repos/tomiok/persiaDB/rulesets --input - <<'JSON'
+  {
+    "name": "release tags: who may create",
+    "target": "tag",
+    "enforcement": "active",
+    "bypass_actors": [{ "actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always" }],
+    "conditions": { "ref_name": { "include": ["refs/tags/v*"], "exclude": [] } },
+    "rules": [{ "type": "creation" }]
+  }
+  JSON
+  gh api --method POST repos/tomiok/persiaDB/rulesets --input - <<'JSON'
+  {
+    "name": "release tags: no move, no delete",
+    "target": "tag",
+    "enforcement": "active",
+    "bypass_actors": [],
+    "conditions": { "ref_name": { "include": ["refs/tags/v*"], "exclude": [] } },
+    "rules": [{ "type": "update" }, { "type": "deletion" }, { "type": "non_fast_forward" }]
+  }
+  JSON
+  gh api --method PUT repos/tomiok/persiaDB/immutable-releases
+  cargo xtask release-settings --check
+  ```
+
+  Each `POST` answers with the ruleset and its `id`; the `PUT` answers nothing (204). In the web interface the same
+  is: Settings, Rules, Rulesets, "New ruleset", "New tag ruleset", the status set to "Active" (a new ruleset is
+  "Disabled"), the pattern `v*` under "Target tags", and under "Tag protections" either "Restrict creations" alone,
+  with the repository admin role added under "Bypass list", or "Restrict updates", "Restrict deletions" and "Block
+  force pushes" with nobody on the list ("Restrict deletions" and "Block force pushes" are ticked on a new ruleset:
+  untick them in the first). Immutable releases are Settings, the section "Releases", "Enable release immutability".
+  Whichever way, `--check` is what says the result is the decision. `5` is the id of the admin role: GitHub's REST
+  reference does not print the number, so the check also reads what GitHub says of the caller
+  (`current_user_can_bypass`), which must be `always` for the first ruleset and `never` for the second.
+- **A scratch tag first.** Before the first release tag, a tag that matches `v*` and neither of the workflow's
+  patterns shows the two rulesets at work and starts nothing:
+
+  ```sh
+  git tag vprobe && git push origin vprobe                 # accepted: the admin role bypasses "Restrict creations"
+  git tag -f vprobe HEAD~1 && git push -f origin vprobe    # must be refused
+  git push origin :refs/tags/vprobe                        # must be refused
+  ```
+
+  To take it away again, switch the second ruleset off (its page, the status "Disabled", "Save changes"), run the
+  last command, delete the local tag (`git tag -d vprobe`), switch the ruleset back to "Active", and run `--check`.
+  `gh api "repos/tomiok/persiaDB/rulesets/rule-suites?ref=refs/tags/vprobe"` lists how GitHub judged each of the
+  pushes (`pass`, `fail` or `bypass`).
+- **Redoing a tag.** Before its Release is published, a release tag on the wrong commit can be deleted only that
+  way: the second ruleset switched off on purpose, and on again afterwards. Once the Release is published, nothing
+  redoes it: deleting an immutable Release does not free its tag's name, so a bad release is fixed with the next
+  version (step 8 says the same of a crate).
+- **What the settings do not do.** They hold every other account, app, key and token; they do not hold the
+  maintainer's own account, which can edit, switch off or delete a ruleset and turn immutable releases off (a
+  Release published while they were on stays immutable). Immutable releases do nothing for a tag before its Release
+  is published: from the push of the tag to the last step of the `release` job, the rulesets alone hold it. And
+  neither setting stops the jobs of a tag's finished run from being run again (Checksums and signatures, above).
+- **What GitHub's documentation leaves open** (read 2026-12-13), so the scratch tag and the first tag are the
+  first proof of each:
+  - that the admin role covers the owner of a repository of a personal account, and that its id is 5 (`--check`
+    reads GitHub's own answer for the caller);
+  - that the second ruleset lets through the push that creates a tag: creation and update are separate rules, and
+    a public repository was seen with those three rules, nobody on the bypass list, and new tags every week;
+  - that making a draft of a Release for a tag that exists, and publishing it, is not a creation or an update of
+    the tag for the workflow's token, which is on no bypass list. If GitHub refused the publication, the job would
+    stop with its checked draft and nothing published;
+  - that a draft deleted after a failed run (step 7) leaves the tag's name usable while immutable releases are on:
+    GitHub says the protection starts when a Release is published, and says nothing of a deleted draft. If the
+    second run's publication is refused, release the next version;
+  - that immutable releases can be turned on for a public repository of a personal account on the free plan: the
+    `PUT` above is the test.
 
 ### Verifying a download
 

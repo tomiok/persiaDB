@@ -12,6 +12,13 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 ## [Unreleased]
 
 ### Added
+- Who may make a release is decided, and the repository can read it (ROADMAP 10.5.23, ADR-0077 amended; open until
+  the first tag). Two settings of the repository, which the maintainer applies before the first tag: tag rulesets for
+  `v*` (only the maintainer creates a release tag, and nobody moves or deletes one) and GitHub's immutable releases
+  (the files and the tag of a published Release cannot be changed). `docs/releasing.md` ("Who may make a release")
+  has the decision, the commands, and what the settings do not hold. For contributors,
+  `cargo xtask release-settings [--check]` (`just release-settings`) prints both settings as GitHub's API answers
+  them, and changes nothing.
 - Installing the macOS binaries is documented and checked in every run of the release workflow (ROADMAP 10.5.17,
   ADR-0076 amended; open until the first release can be downloaded). The macOS binaries are not signed with a
   Developer ID and not notarized. Downloaded with `curl` they start as they are; a download a browser marked needs

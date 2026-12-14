@@ -10,6 +10,7 @@ mod github_setup;
 mod miri_filters;
 mod progress;
 mod public_api;
+mod release_settings;
 mod repo_checks;
 mod test_hooks;
 mod unicode_tables;
@@ -31,7 +32,9 @@ commands:
                another Unicode version than its tables are pinned to (probe builds under target/unicode-tables/)
   public-api   write crates/persia/public-api.txt, persia's public API from rustdoc JSON (dated nightly), and check
                that every listed item has a doctest [--check]
-  github-setup create/update GitHub labels and milestones [--repo OWNER/NAME] [--apply]";
+  github-setup create/update GitHub labels and milestones [--repo OWNER/NAME] [--apply]
+  release-settings print the tag rulesets and the immutable-releases setting as GitHub's API answers (read-only);
+               with --check, fail unless they are the ones docs/releasing.md decides [--repo OWNER/NAME] [--check]";
 
 fn main() -> ExitCode {
     match run() {
@@ -57,6 +60,7 @@ fn run() -> Result<bool> {
         Some("unicode-tables") => unicode_tables::run(&repo_root()?),
         Some("public-api") => public_api::run(&repo_root()?, rest),
         Some("github-setup") => github_setup::run(&repo_root()?, rest),
+        Some("release-settings") => release_settings::run(rest),
         _ => {
             eprintln!("{USAGE}");
             Ok(false)
