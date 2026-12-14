@@ -18,7 +18,11 @@ No crates.io token lives in the repository or in CI: the maintainer publishes, i
    released format version needs a major release (before 1.0, a `0.x` minor). An addition, a deprecation, an MSRV
    raise, a new `format_minor` or feature flag the release writes, a move of a public dependency, of an exact pin
    (`fst`, `unicode-normalization`) or of the bound of `unicode-segmentation` each need at least a minor. Only fixes that change neither the surface nor the
-   format are a patch.
+   format are a patch. An entry `` - **Breaking** (...) `` that names `persia` is a break of its Rust API (a break of
+   the format or of a wire encoding names the crate that owns it, such as `persia-engine`): CI's `semver` job let it
+   pass on that declaration, and fails the release PR whose version does not carry the bump it needs, except after a
+   pre-release, when the tool reads `0.1.0` or a later pre-release of `0.1.0-alpha` as a major release
+   ([docs/stability.md](./stability.md#the-rust-api)): then the bump is this step's alone to get right.
 2. **Check the MSRV.** `rust-version` in `Cargo.toml` is not newer than the second-newest stable Rust release today
    ([ADR-0075](./adr/0075-msrv-and-supported-rust-versions-after-publishing.md)). A patch release never changes it.
    Note the Unicode version of the newest stable Rust's std (`char::UNICODE_VERSION`): when it is not the analyzers'
@@ -47,7 +51,10 @@ No crates.io token lives in the repository or in CI: the maintainer publishes, i
    `[Unreleased]: https://github.com/tomiok/persiaDB/compare/vX.Y.Z...HEAD` and
    `[X.Y.Z]: https://github.com/tomiok/persiaDB/releases/tag/vX.Y.Z`. `cargo test -p xtask` checks the shape and that
    the workspace's version has its section. If the tag will be pushed on another day than the section says, correct
-   the date on `main` first, and tag the commit that has the correction (step 7).
+   the date on `main` first, and tag the commit that has the correction (step 7). The `[Unreleased]` the release PR
+   leaves is empty, and nothing else merges between it and the tag: CI's `semver` job checks the release PR only
+   while `[Unreleased]` declares no break, and reads a break declared after the merge as one of the next release
+   ([docs/stability.md](./stability.md#the-rust-api)).
 6. **Run the checks.** `just check`, `just publish-dry-run` (every package builds on its own), `just package-tests`
    (`cargo test` passes in `persia`'s package) and `just msrv`, then open the release PR. CI runs the same jobs;
    merge when they pass. The website's status text reads the version (`website/src/status.mjs`), so check its build
@@ -74,14 +81,16 @@ No crates.io token lives in the repository or in CI: the maintainer publishes, i
    (`### Changed`, `### Fixed` and `### Format`) is in the changelog only. What a release must say first is at the top of its section: the
    notice of `v0.1.0-alpha` (the format is unstable, what the release is, the placeholder `persia-server`, the
    Unicode tables, and that the list is cut) comes before `### Added`, and names the format version itself.
-   The job stops when a Release or a draft of the tag exists, or when it cannot ask. If a run failed after it
-   made the draft, delete the draft (`gh release delete vX.Y.Z`, which leaves the tag; never with `--cleanup-tag`,
-   which deletes the tag too) before running the job again, and first list what is there:
-   `gh api repos/tomiok/persiaDB/releases --jq '.[] | {id, tag_name, draft}'` shows drafts to the maintainer, where
-   gh's own "release not found" can also mean that its question about drafts failed (ROADMAP 10.5.26). With
-   immutable releases on, whether a deleted draft leaves the tag's name usable is not documented
-   ([Who may make a release](#who-may-make-a-release)). Do not start the workflow by hand on a tag: it refuses,
-   since that run would sign other archives as the release. Then check a download yourself
+   The job stops when a Release or a draft of the tag exists, or when it cannot ask: it asks
+   `gh release view vX.Y.Z` and then the list of releases, whose drafts GitHub documents as shown to "users with push
+   access" (that the job's `contents: write` token counts is an inference, not yet seen in a run; gh's own "release
+   not found" also comes when gh's question about drafts failed, ROADMAP 10.5.26). If a run failed after it made the
+   draft, delete the draft (`gh release delete vX.Y.Z`, which leaves the tag; never with `--cleanup-tag`, which
+   deletes the tag too) before running the job again, and first list what is there:
+   `gh api --paginate 'repos/tomiok/persiaDB/releases?per_page=100' --jq '.[] | {id, tag_name, draft}'` shows
+   drafts to the maintainer. With immutable releases on, whether a deleted draft leaves the tag's name usable is not
+   documented ([Who may make a release](#who-may-make-a-release)). Do not start the workflow by hand on a tag: it
+   refuses, since that run would sign other archives as the release. Then check a download yourself
    ([Verifying a download](#verifying-a-download)), and start the `macos-install` workflow with the tag
    (`gh workflow run macos-install.yml -f tag=vX.Y.Z`): it runs
    `bash scripts/dist.sh macos-install https://github.com/tomiok/persiaDB/releases/download/vX.Y.Z` on a Mac of each
@@ -129,6 +138,27 @@ example `persia-v0.1.0-alpha-aarch64-apple-darwin.tar.gz`. Each holds one direct
 binary, `LICENSE` and `NOTICE`. Each build job unpacks its archives and runs the binaries: `persia --version` must print
 `persia X.Y.Z` and `persia-server --version` `persia-server X.Y.Z`. The `archives` job checks that the ten archives are there,
 with those three files each and nothing else.
+
+### cargo binstall
+
+`persia-cli` and `persia-server` carry a `[package.metadata.binstall]` table (ROADMAP 10.5.5) that names, for each
+target above, the archive of the Release `vX.Y.Z` of the crate's version and the binary's path inside it, so
+`cargo binstall persia-cli@X.Y.Z` installs `persia` from the Release instead of building it. Like Cargo, binstall
+picks a pre-release only when the version names it, so a pre-release is installed with its version written out. On a
+target with no archive binstall may take the archive of a target the machine can run (Windows 11 on Arm takes the
+x86_64 one), and otherwise builds from source, as `cargo install` does: the table turns off `quick-install`,
+binstall's fallback to builds a third party makes. crates.io serves a version's manifest as it was published, so the
+table reaches users from the first release published after it: `0.1.0-alpha` has none, and for it binstall finds no
+archive under its own default names, tries `quick-install`, and then builds from source. `persia-server` is not on
+crates.io yet (ROADMAP M11). **`cargo binstall` checks neither the signatures nor `SHA256SUMS`**: the table has no
+`signing` section. cargo-binstall 1.30 (2026-12-12) can check a Sigstore bundle against an identity and an issuer,
+and older versions know minisign signatures only; a section
+for the newer ones alone is ROADMAP 10.5.31. Its release notes also say that with `--only-signed` it accepts a crate
+without the section when GitHub's attestation of the Release's assets verifies, which an immutable Release has;
+that was not tried here. For a checked download, use
+[the install script](#the-install-script) or [Verifying a download](#verifying-a-download). `cargo test -p xtask`
+holds both tables to the names `scripts/dist.sh` writes, and CI's `binstall` job resolves every target against the
+Release of the workspace's version and installs `persia` that way on Linux, macOS and Windows.
 
 ### Linux: the glibc floor
 
@@ -208,8 +238,9 @@ rejects both (`spctl --assess --type execute`). What decides whether a binary st
 it: it looks at a file that carries the quarantine mark, the extended attribute `com.apple.quarantine`, which a
 browser puts on what it downloads and `curl` does not.
 
-- **With `curl`, in a terminal.** No mark, and nothing to take off. This is also what an install script does
-  (ROADMAP 10.5.7). Check the download before you run it ([Verifying a download](#verifying-a-download)).
+- **With `curl`, in a terminal.** No mark, and nothing to take off. This is also what the install script does
+  ([The install script](#the-install-script)). Check the download before you run it
+  ([Verifying a download](#verifying-a-download)).
 
   ```sh
   curl --proto '=https' --tlsv1.2 -fLO https://github.com/tomiok/persiaDB/releases/download/vX.Y.Z/persia-vX.Y.Z-aarch64-apple-darwin.tar.gz
@@ -473,6 +504,31 @@ In a directory with the files of a release (for one archive: the archive, its `.
 
 A checksum alone shows that a download is complete; only the signature shows where it came from.
 
+### The install script
+
+On Linux and macOS, `scripts/install.sh` (POSIX `sh`, ROADMAP 10.5.7) installs `persia` from a Release. A user
+fetches it from `main` and reads it before running it:
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSLO https://raw.githubusercontent.com/tomiok/persiaDB/main/scripts/install.sh
+sh install.sh [--version X.Y.Z] [--to <dir>] [--no-signature]
+```
+
+It picks the archive of the machine (`uname -s`, `uname -m`: the four Linux and macOS targets above; on any other
+machine, Linux with musl included, it installs nothing and exits non-zero), downloads it with `SHA256SUMS` and
+`SHA256SUMS.sigstore.json` from the Release of `--version` (default: the newest Release the API lists, a pre-release
+included), checks the signature of `SHA256SUMS` with the command of [Verifying a download](#verifying-a-download),
+then the archive against its line, before anything is unpacked, runs the binary's `--version`, and moves it into
+`--to` (default: `$PERSIA_INSTALL_DIR`, or `~/.local/bin`). Without cosign, with a cosign older than the 3.1.3 this
+page asks for, or with one whose version it cannot read, it stops before any download, unless `--no-signature` (or
+`PERSIA_NO_SIGNATURE=1`) says to go on with the checksum alone. A failed check installs nothing. The script is served
+from `main`, not from a Release, so it is neither in `SHA256SUMS` nor signed: reading it is the check (ROADMAP 10.5.30
+attaches it to each Release).
+There is no PowerShell script for Windows yet (ROADMAP 10.5.7); there, download the `.zip` and check it as
+[Verifying a download](#verifying-a-download) says, or build from source with `cargo install persia-cli` (with
+`--version X.Y.Z` for a pre-release). CI's `install` job runs the script against the newest Release on Linux (with
+the pinned cosign of `scripts/dist.sh`) and on macOS (`--no-signature`).
+
 ### What no dry run shows
 
 A dry run on a branch shows, on that run's own files: the ten archives, `SHA256SUMS` matching them, the eleven
@@ -511,10 +567,12 @@ had passed on that commit, showed them:
 
 Still unshown: a failed run's draft deleted and the `release` job run again on the same tag (whether the tag's name
 stays usable, [Who may make a release](#who-may-make-a-release)); Gatekeeper's refusal, and a download checked on a
-Mac or on Windows (the checks of a download above were made with `sha256sum` and the Linux cosign).
+Mac or on Windows (the checks of a download above were made with `sha256sum` and the Linux cosign); and the list of
+releases that `publish` asks for (ROADMAP 10.5.26) holding a draft for the `release` job's token, which GitHub
+documents for "users with push access" and no run has shown.
 
 `cargo test -p xtask` runs `sign`, `verify-release` and `publish` on a tag with stand-ins for `cosign` and `gh`. That
-shows what the script does with their answers: the order of the four `gh` calls and their arguments (for the
+shows what the script does with their answers: the order of the five `gh` calls and their arguments (for the
 workspace's version and, on a copy of the script in a tree of its own, for `0.1.0-alpha`, each with `--prerelease`
 when the version has a `-`), and that an existing draft, a signature that does not verify, a changed file that does,
 and a draft that differs from the upload each stop it before anything is published. It shows nothing of what the real

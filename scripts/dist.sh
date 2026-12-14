@@ -937,7 +937,7 @@ publish() {
     esac
     if [ "${GITHUB_REF_TYPE:-}" != tag ]; then
         echo "dist: a dry run publishes nothing. On the tag $tag it would run:"
-        echo "  gh release view $tag, and stop if it finds a Release or a draft"
+        echo "  gh release view $tag and gh api of the list of releases, and stop if either finds a Release or a draft"
         echo "  gh $* <the $(assets | wc -l | tr -d ' ') assets>"
         echo "  gh release download $tag, the checks of verify-release on the download, gh release edit $tag --draft=false"
         echo "dist: with these release notes ($(wc -l < "$scratch/notes.md" | tr -d ' ') lines):"
@@ -955,6 +955,16 @@ publish() {
         *"release not found"*) ;;
         *) die "could not ask whether $tag has a Release or a draft: $found" ;;
     esac
+    # gh says `release not found` also when the Release is not found and its own question about drafts failed
+    # (ROADMAP 10.5.26), so the list of releases is asked too: it holds the drafts for a token with push access, as
+    # the release job's is. `{owner}/{repo}` is the repository `gh release create` uses (GH_REPO in the workflow).
+    # The list is read to its end (no `grep -q`).
+    if ! found="$(gh api --paginate 'repos/{owner}/{repo}/releases?per_page=100' --jq '.[].tag_name' 2> "$scratch/asked")"; then
+        die "could not ask GitHub for the releases and drafts of $tag: $(cat "$scratch/asked")"
+    fi
+    if [ "$(printf '%s\n' "$found" | grep -c -x -F -e "$tag" || true)" != 0 ]; then
+        die "a Release or a draft of $tag exists: delete it first, \`gh release delete $tag\` (docs/releasing.md)"
+    fi
     for name in $(assets); do
         set -- "$@" "$dir/$name"
     done

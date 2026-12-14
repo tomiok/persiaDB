@@ -58,7 +58,7 @@ PROGRESS.md         # GENERATED status graph — never edit by hand
 
 ## Commands
 
-`just check` runs what CI runs on every PR except its slower `miri`, `msrv`, `publish-dry-run` and `package-tests` jobs (`just miri`, `just msrv`, `just publish-dry-run`, `just package-tests`); `just` lists all recipes. The underlying commands:
+`just check` runs what CI runs on every PR except its slower `miri`, `msrv`, `publish-dry-run` and `package-tests` jobs (`just miri`, `just msrv`, `just publish-dry-run`, `just package-tests`), `test-windows`, and the `install` and `binstall` jobs (they install the newest Release, and the Release of the workspace's version); it needs the network (`scripts/semver.sh` reads crates.io's index); `just` lists all recipes. The underlying commands:
 
 ```bash
 cargo fmt --all -- --check
@@ -68,6 +68,7 @@ cargo test --workspace --features slow       # extended property tests (each cra
 cargo nextest run --workspace                # preferred runner if installed
 cargo deny check                             # licenses + advisories
 bash scripts/lint.sh                         # shellcheck on scripts/*.sh, actionlint on the workflows (pinned downloads; first in `just lint`)
+bash scripts/semver.sh                       # cargo-semver-checks: persia's API vs its crates.io release (pinned download; `just semver`)
 just fuzz <target> [seconds]                 # dated nightly from .github/nightly-toolchain
 cargo bench -p persia-engine
 just miri                                    # Miri on persia-format and the engine's pure parsers (dated nightly)

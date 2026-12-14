@@ -47,6 +47,31 @@ A semver-incompatible bump of a dependency whose types appear in the surface (`s
 
 Before 1.0, a `0.x` minor release may do what a major does, and a patch release what a patch does.
 
+**How a change is checked.** The snapshot shows every change of the surface; it does not say whether one breaks a
+caller. CI's `semver` job (`just semver`, ROADMAP 10.5.12) runs
+[cargo-semver-checks](https://github.com/obi1kenobi/cargo-semver-checks) on `persia`, with the default features and
+`async`, against a release of it on crates.io, and fails a change that breaks the API without the bump the table
+requires. Between two releases the workspace's version stays the last release's, and the bump the next release needs
+is what the `[Unreleased]` section of [`CHANGELOG.md`](../CHANGELOG.md) declares: a pull request that breaks the API
+adds an entry `` - **Breaking** (`persia`): ... `` there (its list of crates names `persia`), and the job then lets the
+break pass; without one, an added item passes and a break the tool has a lint for fails. The release PR reads that
+section to pick the version ([`docs/releasing.md`](./releasing.md), step 1), and the job checks the version it
+picks: a release after a break must raise the minor before 1.0 (`0.2.0`) and the major after; from a pre-release such
+as `0.1.0-alpha`, which promises nothing, its normal version `0.1.0` may break it too. Gaps remain, which review
+covers:
+
+- From a pre-release, the tool reads the normal version and a later pre-release of it (`0.1.0`, `0.1.0-alpha.2`
+  after `0.1.0-alpha`) as a major release, since a pre-release promises nothing: that release PR is checked by
+  nothing but the maintainer's reading of the changelog. Cargo's default requirement `persia = "0.1.0-alpha"` also
+  accepts `0.1.0` and a later pre-release such as `0.1.0-alpha.2`: pin a pre-release with `=`.
+- Once `[Unreleased]` declares a break of `persia`, the job checks nothing until the release (it will be a major one
+  anyway): each later break needs its own entry, which review checks. The release PR is checked only when its
+  `[Unreleased]` is empty, and a break declared after its merge is checked as one of the next release: nothing but
+  the date fix of step 5 merges between the release PR and its tag ([`docs/releasing.md`](./releasing.md)).
+- The tool does not follow `persia`'s re-exports into the crates they come from, so a break in `Document`,
+  `CollectionSchema` or another re-exported type shows only in the snapshot's diff (ROADMAP 10.5.29).
+- It passes an added item in a patch release, which the table does not allow.
+
 ## The server's HTTP API
 
 **What is covered.** The HTTP/JSON API of `persia-server` (SPEC §12): its paths and methods, the request and

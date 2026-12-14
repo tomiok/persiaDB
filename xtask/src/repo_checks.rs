@@ -7,10 +7,12 @@
 //! (`repo_checks/samples.rs`), the release policy pages (`repo_checks/stability.rs`), versioning, the changelog and
 //! the published manifests (`repo_checks/release.rs`), the release workflow, its script and every workflow's
 //! pinned actions (`repo_checks/dist.rs`), the lint of the shell scripts and the workflows (`repo_checks/lint.rs`),
-//! the feature gates of `persia`'s tests (`repo_checks/gates.rs`), who may make a release
-//! (`repo_checks/settings.rs`), and the manual workflow that checks a Release's macOS downloads
-//! (`repo_checks/macos_release.rs`).
+//! the semver check of `persia`'s API (`repo_checks/semver.rs`), the feature gates of `persia`'s tests
+//! (`repo_checks/gates.rs`), who may make a release (`repo_checks/settings.rs`), and the manual workflow that
+//! checks a Release's macOS downloads (`repo_checks/macos_release.rs`).
 
+#[cfg(test)]
+mod binstall;
 #[cfg(test)]
 mod dist;
 #[cfg(test)]
@@ -22,6 +24,8 @@ mod guides;
 #[cfg(test)]
 mod includes;
 #[cfg(test)]
+mod install;
+#[cfg(test)]
 mod lint;
 #[cfg(test)]
 mod macos_release;
@@ -31,6 +35,8 @@ mod packages;
 mod release;
 #[cfg(test)]
 mod samples;
+#[cfg(test)]
+mod semver;
 #[cfg(test)]
 mod settings;
 #[cfg(test)]
