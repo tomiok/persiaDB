@@ -250,10 +250,12 @@ browser puts on what it downloads and `curl` does not.
   (`.github/workflows/macos-install.yml`) is that command on `macos-26` and `macos-26-intel`: it is started by hand
   with the tag of a published Release (Actions, `macos-install`, "Run workflow", or
   `gh workflow run macos-install.yml -f tag=vX.Y.Z`), checks that tag out, and publishes and signs nothing. GitHub
-  starts it only once the file is on the default branch, and it needs a Release to download from, so it has never
-  run: its first run follows the first tag (step 7), and ROADMAP 10.5.17 stays open until that run has passed
-  (ROADMAP 10.5.2). Until then only a stand-in `curl` of the repo checks has answered the `https://` form. On a Mac
-  of your own the command shows the same on a user's machine; neither shows Gatekeeper's refusal.
+  starts it only once the file is on the default branch, and it needs a Release to download from. Its first run,
+  49216854234 on 2026-12-14, for `v0.1.0-alpha` (ROADMAP 10.5.17), passed on both runners: each fetched the two
+  macOS archives of its architecture from the Release's download address, and each binary printed its version after
+  `curl` and `tar`, after `xattr -d` on a marked archive and after `xattr -dr` on its unpacked directory, with `tar`
+  passing the mark on. On a Mac of your own the command shows the same on a user's machine; no Mac was used for the
+  first release, and neither shows Gatekeeper's refusal.
 
 The release workflow runs on a version tag (step 7), and as a **dry run** of the workspace's version, with no tag: on
 a pull request that changes `release.yml`, `scripts/dist.sh`, `Cargo.toml`, `Cargo.lock` or `rust-toolchain.toml` (so

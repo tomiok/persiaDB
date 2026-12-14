@@ -869,11 +869,11 @@ published on 2026-12-14 (10.5.2): a GitHub Release marked as a pre-release, and 
 runs, the `persia` CLI, and the release policy: versioning, a `cargo publish --dry-run` job, `docs/stability.md`
 (deprecation, MSRV, supported versions), `docs/releasing.md`, and a release workflow that builds the prebuilt
 binaries of `persia` and `persia-server` (Linux with a glibc floor of 2.28, Windows with a static C runtime, started
-in every run on a Windows without the Visual C++ runtime) and has a dry run. In progress: signed GitHub Releases with
-checksums (10.5.4: the tag's run published the twenty-two files of `v0.1.0-alpha`, checked from a download), the
-macOS install paths (10.5.17: the binaries carry no Developer ID signature; the documented paths ran on a Mac runner
-of each architecture against the published Release), who may make a release (10.5.23: the tag rulesets and
-immutable releases were applied before the first tag) and 10.1.70. Left for v1.0: the rest of release engineering
+in every run on a Windows without the Visual C++ runtime) and has a dry run, signed GitHub Releases with checksums
+(10.5.4: the tag's run published the twenty-two files of `v0.1.0-alpha`, checked from a download), the macOS
+install paths (10.5.17: the binaries carry no Developer ID signature; the documented paths ran on a Mac runner of
+each architecture against the published Release), and who may make a release (10.5.23: two tag rulesets and
+immutable releases, applied before the first tag). In progress: 10.1.70. Left for v1.0: the rest of release engineering
 (10.5: the install paths for the prebuilt binaries, static musl archives, `cargo-semver-checks`, the move of the
 analyzers to Unicode 18.0.0, asking the API for drafts before `publish` creates one (10.5.26), the status label after
 an alpha (10.5.27), and whether a tag before 1.0 freezes a format version (10.5.28)).

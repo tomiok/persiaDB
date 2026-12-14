@@ -409,3 +409,11 @@ publish new crates and without a verified email address on the account (nothing 
 and it limits how many new crates an account publishes in a short time, so the run that published the first five
 crates stopped with a 429 and the last two were published one at a time with `cargo publish --locked -p` once the
 limit had passed. `docs/releasing.md`, step 8, now says both.
+
+## Amendment (2026-12-14, ROADMAP 10.5.17): the first run of `macos-install`
+
+Item 3 of the second macOS amendment is met. The maintainer started `macos-install` with `v0.1.0-alpha` after its
+Release was published (run 49216854234, on `143d1ad7`): on `macos-26` and `macos-26-intel` it checked the tag out and
+ran `scripts/dist.sh macos-install` against `https://github.com/tomiok/persiaDB/releases/download/v0.1.0-alpha`, and
+both jobs passed. ROADMAP 10.5.17 is ticked. No Mac was used, so a user's machine and Gatekeeper's refusal stay
+unshown; Developer ID signing stays ROADMAP 10.5.25.
