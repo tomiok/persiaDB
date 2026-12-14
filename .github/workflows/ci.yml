@@ -190,6 +190,166 @@ jobs:
           tool: just
       - run: just package-tests
 
+  semver:
+    # ROADMAP 10.5.12: cargo-semver-checks compares `persia`'s public API with a release of it on crates.io and
+    # fails a change that breaks it without the version bump docs/stability.md requires: between two releases, unless
+    # `[Unreleased]` of CHANGELOG.md declares the break (an entry `- **Breaking** (`persia`): ...`); on a release PR,
+    # unless its version carries the bump. scripts/semver.sh pins the tool (a download checked against its SHA-256, a
+    # dependency of no crate) and names the surface (the default features and `async`); `just semver` runs it too. It
+    # does not see the items `persia` re-exports from its dependencies: the public-api snapshot of `repo-checks` does.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          key: semver
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: bash scripts/semver.sh
+
+  install:
+    # ROADMAP 10.5.7: scripts/install.sh installs `persia` from the newest Release (a pre-release included) on Linux
+    # and macOS, as a user runs it. On Linux with the cosign scripts/dist.sh pins, so the release's real signature is
+    # checked with the documented command; on macOS, which has no pinned cosign, with `--no-signature` (the checksum
+    # alone). What it refuses (a changed archive, a bad signature, a machine without an archive) is tested with
+    # stand-ins in `cargo test -p xtask` (xtask/src/repo_checks/install.rs), which runs in the test job on both.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install from the newest Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          OS: ${{ runner.os }}
+        run: |
+          # The newest Release (the same question the script asks when no version is given), asked here with the
+          # job's token: the API's limit without one is per address, and runners share theirs. The script's own
+          # reading of the answer is tested on a copy of a real one (xtask/src/repo_checks/install.rs).
+          tag="$(gh api "repos/$REPOSITORY/releases?per_page=1" --jq '.[0].tag_name')"
+          if [ "$OS" = Linux ]; then
+            bash scripts/dist.sh cosign-install "$RUNNER_TEMP/cosign"
+            PATH="$RUNNER_TEMP/cosign:$PATH" sh scripts/install.sh --version "$tag" --to "$RUNNER_TEMP/bin"
+          else
+            sh scripts/install.sh --version "$tag" --to "$RUNNER_TEMP/bin" --no-signature
+          fi
+          test "$("$RUNNER_TEMP/bin/persia" --version)" = "persia ${tag#v}"
+
+  binstall:
+    # ROADMAP 10.5.5: the `[package.metadata.binstall]` tables of persia-cli and persia-server, read from the workspace
+    # (`--manifest-path`; crates.io has them from the next publish on). On Linux, binstall resolves every target of
+    # scripts/dist.sh for both binaries against the Release of the workspace's version (`--dry-run` downloads each
+    # archive); on each system it installs `persia` and runs it. `--strategies crate-meta-data`: no source build and no
+    # third party's binary hides a missing archive. A version with no Release yet (a release PR) has nothing to install.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install cargo-binstall 1.30.0 (pinned download, SHA-256 checked)
+        # Not taiki-e/install-action: it installs the newest cargo-binstall its manifest knows, whatever version is
+        # asked for, and on Windows it unpacks with `unzip`, which windows-latest does not always have
+        # (actions/runner-images#15504). The sums are GitHub's digests of the v1.30.0 assets.
+        shell: bash
+        env:
+          OS: ${{ runner.os }}
+        run: |
+          case "$OS" in
+            Linux)
+              asset=cargo-binstall-x86_64-unknown-linux-musl.tgz
+              sum=228d7123924318c2c1d86dbdac773660d8234e2c3de72f3f364de470b1f79467
+              ;;
+            macOS)
+              asset=cargo-binstall-universal-apple-darwin.zip
+              sum=eec7c2bd2fd1199ffd0f8e4e9e22cf0624b3aea6dea614b34b855bee969804b0
+              ;;
+            Windows)
+              asset=cargo-binstall-x86_64-pc-windows-msvc.zip
+              sum=3e70541bcd136ad02c9391e87d385c475ada606940e86c49761ec00c6e7cfe4b
+              ;;
+            *) echo "no cargo-binstall is pinned for $OS" >&2; exit 1 ;;
+          esac
+          temp="$RUNNER_TEMP"
+          if [ "$OS" = Windows ]; then
+            temp="$(cygpath -u "$temp")"
+          fi
+          dir="$temp/cargo-binstall"
+          mkdir -p "$dir"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$dir/$asset" \
+            "https://github.com/cargo-bins/cargo-binstall/releases/download/v1.30.0/$asset"
+          if command -v sha256sum > /dev/null; then
+            got="$(sha256sum "$dir/$asset")"
+          else
+            got="$(shasum -a 256 "$dir/$asset")"
+          fi
+          if [ "${got%% *}" != "$sum" ]; then
+            echo "$asset: SHA-256 ${got%% *}, expected $sum" >&2
+            exit 1
+          fi
+          case "$OS" in
+            Linux) tar -xzf "$dir/$asset" -C "$dir" ;;
+            macOS) unzip -q -o "$dir/$asset" -d "$dir" ;;
+            Windows)
+              pwsh -NoProfile -Command "Expand-Archive -LiteralPath '$(cygpath -w "$dir/$asset")' -DestinationPath '$(cygpath -w "$dir")' -Force"
+              ;;
+          esac
+          test "$("$dir/cargo-binstall" -V)" = 1.30.0
+          if [ "$OS" = Windows ]; then
+            cygpath -w "$dir" >> "$GITHUB_PATH"
+          else
+            echo "$dir" >> "$GITHUB_PATH"
+          fi
+      - name: Install persia with cargo binstall from the workspace's Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # binstall asks GitHub's API about a release's files; with the job's token, not the address's limit.
+          GITHUB_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          OS: ${{ runner.os }}
+        run: |
+          version="$(bash scripts/dist.sh version)"
+          if ! said="$(gh api "repos/$REPOSITORY/releases/tags/v$version" --jq .tag_name 2>&1)"; then
+            case "$said" in
+              *"HTTP 404"*)
+                echo "::notice::v$version has no Release yet: nothing to install from"
+                exit 0
+                ;;
+              *) echo "$said" >&2; exit 1 ;;
+            esac
+          fi
+          if [ "$OS" = Linux ]; then
+            for name in $(bash scripts/dist.sh names); do
+              case "$name" in
+                persia-server-v*) package=persia-server ;;
+                *) package=persia-cli ;;
+              esac
+              target="${name#*-v"$version"-}"
+              target="${target%.tar.gz}"
+              target="${target%.zip}"
+              cargo binstall --manifest-path "crates/$package" --dry-run -y --no-track --install-path dry \
+                --targets "$target" --strategies crate-meta-data "$package"
+            done
+          fi
+          cargo binstall --manifest-path crates/persia-cli -y --no-track --install-path installed \
+            --strategies crate-meta-data persia-cli
+          test "$(./installed/persia --version)" = "persia $version"
+
   repo-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 20

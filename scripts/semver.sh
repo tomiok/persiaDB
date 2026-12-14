@@ -1,0 +1,233 @@
+#!/usr/bin/env bash
+# The semver check of `persia`'s public API (ROADMAP 10.5.12): cargo-semver-checks compares the API of the `persia`
+# crate in this tree with a release of `persia` on crates.io (the baseline), and fails a change that breaks it
+# without the version bump docs/stability.md requires. It complements the snapshot `crates/persia/public-api.txt`
+# (ROADMAP 10.1.12), which shows that the surface changed, not whether the change breaks a caller. CI's `semver` job
+# and `just semver` (so `just check`) run this file with no argument.
+#
+#   scripts/semver.sh          download the pinned cargo-semver-checks (as `tool` does) and run it on `persia`
+#   scripts/semver.sh tool     download the pinned cargo-semver-checks into target/tools (or $SEMVER_TOOLS), checked
+#                              against its SHA-256, unpack it and print its path
+#
+# Which bump the change needs (docs/stability.md, with Cargo's rule: before 1.0 the minor is in the place of the
+# major, and a pre-release such as `0.1.0-alpha` promises nothing to its normal version `0.1.0`) depends on the
+# workspace's version. Between two releases it stays the last release's (`cargo test -p xtask` holds it to a released
+# section of CHANGELOG.md), and the release PR raises it (docs/releasing.md, steps 1 and 3):
+#
+# - **The workspace's version is released** (on crates.io, not yanked), the case of every pull request between two
+#   releases. The bump the next release will carry is what the section `[Unreleased]` of CHANGELOG.md declares: with
+#   an entry `- **Breaking** (...)` whose list of crates names `persia`, a break (the next release raises the minor
+#   before 1.0, the major after), and the change is checked as a major release, which may break anything; without
+#   one, the change is checked as a minor release, which may add to the API and may not break it, so a change that
+#   breaks it fails until its pull request declares the break. Once one is declared, nothing more is checked until the
+#   release: each later break needs its own entry, which review sees. The bump is given with `--release-type`: of two
+#   equal versions the tool would assume the smallest next one, which from a pre-release such as `0.1.0-alpha` is a
+#   major release (nothing checked), from `0.y.z` a minor one and from `x.y.z` a patch.
+# - **It is not released**, the release PR: the tool picks the baseline itself, the newest version on crates.io not
+#   newer than the workspace's that is neither a pre-release nor yanked (when there is none, the newest not newer:
+#   today `0.1.0-alpha`), and reads the bump from the two versions, so a release whose version does not carry the
+#   bump its breaks need fails; a major one (`0.2.0` to `0.3.0`) checks nothing more. From a pre-release baseline
+#   (`0.1.0-alpha`, the only release today) the tool reads its normal version and a later pre-release of it
+#   (`0.1.0`, `0.1.0-alpha.2`) as a major release (SemVer: a pre-release promises nothing), so that release PR
+#   checks nothing, and its bump is the maintainer's to read from the changelog (docs/releasing.md, step 1). Between
+#   the merge of the release PR and the release, a pull request may declare a break of the next release in
+#   `[Unreleased]`: it is then checked as a major release. A yanked version is not a release here.
+#
+# Covered is the surface docs/stability.md covers: `persia` with its default features and `async`, never `internal`
+# or `test-hooks` (the tool would turn those on by default), and not items marked `#[doc(hidden)]`. Not covered: the
+# items `persia` re-exports from its own dependencies (`Document`, `CollectionSchema`, the query and relaxation
+# types): cargo-semver-checks does not follow a re-export into another crate (it passed a removed
+# `Document::insert_extra`, measured with 0.52.0). For those the snapshot of 10.1.12 shows the change, and ROADMAP
+# 10.5.29 is the check that would fail it.
+#
+# The tool is a download pinned here by version and SHA-256, as scripts/lint.sh pins its tools, and a dependency of no
+# crate. The SHA-256 of each archive is the digest GitHub's API gives for the release's asset (the release publishes
+# no checksum file), which the downloads matched (2026-12-14). A newer pinned toolchain may write rustdoc JSON this
+# version cannot read: the tool says so, and the pin moves with the toolchain then. `cargo test -p xtask`
+# (xtask/src/repo_checks/semver.rs) holds the pins to their form, CI and the justfile to this file, and runs it with
+# stand-ins for curl and for the tool. Written for bash 3.2 (macOS); needs curl, tar, and sha256sum or shasum, and
+# the network: crates.io's index and the published crate.
+set -euo pipefail
+
+# `<system> <machine>|<target of the archive>|<sha256>`, for each machine (`uname -sm`).
+SEMVER_CHECKS_VERSION=0.52.0
+SEMVER_CHECKS_ARCHIVES=(
+    'Linux x86_64|x86_64-unknown-linux-gnu|3240d156a489369b42e17dddced9cb4bb3e976dc4a84ab1d93e46e47115e0e4b'
+    'Linux aarch64|aarch64-unknown-linux-gnu|86fa1e039a2ae58b440cc13e509c1e0667eee53aa561bb1fc13a0854841c62d4'
+    'Darwin arm64|aarch64-apple-darwin|5fcfc7bdf38a7c123c0b423d94300814aefd4169cac330423bebcb5383fe8548'
+    'Darwin x86_64|x86_64-apple-darwin|c0ca4c5696b8ce3ec6ba1342cede0d91af3ef8884e0e0eec01910052a9f239b1'
+)
+# The crate checked, the features of the surface docs/stability.md covers (beside the default ones), and the crate's
+# file in crates.io's sparse index, which lists every version published with its `yanked` flag.
+PACKAGE=persia
+FEATURES=async
+INDEX=https://index.crates.io/pe/rs/persia
+
+cd "$(dirname "$0")/.."
+
+die() {
+    echo "semver: $*" >&2
+    exit 1
+}
+
+# `sha256sum`, or `shasum -a 256` where there is none (macOS).
+sha256() {
+    if command -v sha256sum > /dev/null; then
+        sha256sum "$@"
+    elif command -v shasum > /dev/null; then
+        shasum -a 256 "$@"
+    else
+        die "neither sha256sum nor shasum is installed"
+    fi
+}
+
+# Whether the file $1 has the SHA-256 $2.
+matches() {
+    local sum
+    sum="$(sha256 "$1")" || return 1
+    [ "${sum%% *}" = "$2" ]
+}
+
+# Puts the pinned cargo-semver-checks under the tools directory and prints the path of its binary. The archive is
+# downloaded unless a copy with the pinned SHA-256 is there already, checked against that number, and unpacked
+# afresh beside the binary's place, then moved there in one step, as scripts/lint.sh does with its tools.
+tool() {
+    local tools machine entry target sum archive url dir part fresh said
+    tools="${SEMVER_TOOLS:-target/tools}"
+    # Asked here, not in `matches`: a `die` inside its command substitution would leave that subshell alone.
+    command -v sha256sum > /dev/null || command -v shasum > /dev/null \
+        || die "neither sha256sum nor shasum is installed"
+    machine="$(uname -sm)"
+    target=
+    for entry in "${SEMVER_CHECKS_ARCHIVES[@]}"; do
+        if [ "${entry%%|*}" = "$machine" ]; then
+            entry="${entry#*|}"
+            target="${entry%%|*}"
+            sum="${entry#*|}"
+        fi
+    done
+    [ -n "$target" ] \
+        || die "no cargo-semver-checks is pinned for this machine ($machine): scripts/semver.sh runs on Linux and macOS, x86_64 and 64-bit Arm"
+    archive="cargo-semver-checks-$target.tar.gz"
+    url="https://github.com/obi1kenobi/cargo-semver-checks/releases/download/v$SEMVER_CHECKS_VERSION/$archive"
+    dir="$tools/cargo-semver-checks-$SEMVER_CHECKS_VERSION"
+    mkdir -p "$tools"
+    if ! [ -f "$tools/$archive" ] || ! matches "$tools/$archive" "$sum"; then
+        command -v curl > /dev/null || die "curl is not installed: it downloads $url"
+        part="$(mktemp "$tools/$archive.XXXXXX")" || die "could not make a file beside $tools/$archive"
+        if ! curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$part" "$url"; then
+            rm -f "$part"
+            die "could not download $url"
+        fi
+        if ! matches "$part" "$sum"; then
+            rm -f "$part"
+            die "$url is not the cargo-semver-checks with SHA-256 $sum"
+        fi
+        mv -f "$part" "$tools/$archive"
+    fi
+    fresh="$(mktemp -d "$dir.XXXXXX")" || die "could not make a directory beside $dir"
+    if ! tar -xzf "$tools/$archive" -C "$fresh"; then
+        rm -rf "$fresh"
+        die "could not unpack $tools/$archive"
+    fi
+    if ! [ -x "$fresh/cargo-semver-checks" ]; then
+        rm -rf "$fresh"
+        die "$tools/$archive holds no executable cargo-semver-checks"
+    fi
+    if ! said="$("$fresh/cargo-semver-checks" semver-checks --version 2>&1)"; then
+        rm -rf "$fresh"
+        die "cargo-semver-checks of $tools/$archive --version failed: $said"
+    fi
+    if [ "$said" != "cargo-semver-checks $SEMVER_CHECKS_VERSION" ]; then
+        rm -rf "$fresh"
+        die "cargo-semver-checks of $tools/$archive is not version $SEMVER_CHECKS_VERSION: $said"
+    fi
+    mkdir -p "$dir"
+    if ! mv -f "$fresh/cargo-semver-checks" "$dir/cargo-semver-checks"; then
+        rm -rf "$fresh"
+        die "could not put cargo-semver-checks at $dir/cargo-semver-checks"
+    fi
+    rm -rf "$fresh"
+    printf '%s\n' "$dir/cargo-semver-checks"
+}
+
+# The workspace's version: `version` of [workspace.package].
+version() {
+    local version
+    version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)"
+    if [ -z "$version" ] || [ "$(printf '%s\n' "$version" | wc -l | tr -d ' ')" != 1 ]; then
+        die "expected one \`version = \"...\"\` line in Cargo.toml ([workspace.package])"
+    fi
+    printf '%s\n' "$version"
+}
+
+# Whether the section `[Unreleased]` of CHANGELOG.md declares a break of `persia`: an entry `- **Breaking** (...)`
+# whose list of crates names `persia` (the changelog's convention; `persia-engine` alone is not `persia`).
+declared() {
+    [ -f CHANGELOG.md ] || die "CHANGELOG.md is not a file"
+    awk '
+        index($0, "## [Unreleased]") == 1 { on = 1; next }
+        on && /^## \[/ { exit }
+        on && /^- \*\*Breaking\*\* \([^)]*`persia`[^)]*\):/ { found = 1 }
+        END { exit !found }
+    ' CHANGELOG.md
+}
+
+check() {
+    local semver_checks version index line
+    semver_checks="$(tool)"
+    version="$(version)"
+    command -v curl > /dev/null || die "curl is not installed: it reads $INDEX"
+    index="$(curl --proto '=https' --tlsv1.2 -fsSL --retry 3 "$INDEX")" || die "could not read $INDEX"
+    # One JSON object a line, one line a version, with its `"vers"` and its `"yanked"` flag. Matched in the shell,
+    # not with `grep -q`: a reader that leaves early would break the pipe of its writer (pipefail).
+    case "$index" in
+        *"\"name\":\"$PACKAGE\""*) ;;
+        *) die "$INDEX does not list the crate $PACKAGE: $(printf '%s\n' "$index" | head -c 200)" ;;
+    esac
+    line="$(printf '%s\n' "$index" | grep -F "\"vers\":\"$version\"," || true)"
+    set -- semver-checks -p "$PACKAGE" --default-features --features "$FEATURES"
+    case "$line" in
+        *'"yanked":false'*)
+            if declared; then
+                echo "semver: $PACKAGE $version is released and [Unreleased] of CHANGELOG.md declares a break of"
+                echo "semver: $PACKAGE: the change is checked as a major release of $version, which may break the API"
+                set -- "$@" --baseline-version "$version" --release-type major
+            else
+                echo "semver: $PACKAGE $version is released and [Unreleased] of CHANGELOG.md declares no break of"
+                echo "semver: $PACKAGE: the change is checked as a minor release of $version, which may add to the API"
+                echo "semver: and may not break it"
+                set -- "$@" --baseline-version "$version" --release-type minor
+            fi
+            "$semver_checks" "$@" \
+                || die "cargo-semver-checks fails the change (above): it breaks $PACKAGE's API, and [Unreleased] of" \
+                    "CHANGELOG.md declares no break of $PACKAGE. A break needs an entry \`- **Breaking** (\`$PACKAGE\`): ...\`" \
+                    "there, and the release that ships it the version bump docs/stability.md requires"
+            ;;
+        *)
+            case "$line" in
+                *'"yanked":true'*)
+                    echo "semver: $PACKAGE $version is yanked on crates.io: cargo-semver-checks picks the release it compares"
+                    ;;
+                *)
+                    echo "semver: $PACKAGE $version is not on crates.io: cargo-semver-checks picks the release it compares"
+                    ;;
+            esac
+            echo "semver: with, and reads the bump from the two versions"
+            if declared; then
+                echo "semver: [Unreleased] of CHANGELOG.md declares a break of $PACKAGE for the release after $version:"
+                echo "semver: the change is checked as a major release"
+                set -- "$@" --release-type major
+            fi
+            "$semver_checks" "$@" \
+                || die "cargo-semver-checks fails the change (above): it breaks $PACKAGE's API without the version bump" \
+                    "docs/stability.md requires"
+            ;;
+    esac
+}
+
+case "${1:-}" in
+    "") check ;;
+    tool) tool ;;
+    *) die "usage: scripts/semver.sh [tool]" ;;
+esac

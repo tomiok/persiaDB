@@ -74,7 +74,7 @@ const DRY_RUN_PATHS: [&str; 5] = [
     "rust-toolchain.toml",
 ];
 
-fn workspace_version() -> String {
+pub(super) fn workspace_version() -> String {
     let manifest: toml::Table = read("Cargo.toml").parse().unwrap();
     manifest["workspace"]["package"]["version"]
         .as_str()
@@ -2430,7 +2430,7 @@ fn outcome(out: std::process::Output) -> (Option<i32>, String, String) {
 
 /// The names `scripts/dist.sh <command>` prints, one per line.
 #[cfg(unix)]
-fn listed(command: &str) -> Vec<String> {
+pub(super) fn listed(command: &str) -> Vec<String> {
     let (code, stdout, stderr) = outcome(dist(&[command], None));
     assert_eq!(code, Some(0), "{command}: {stderr}");
     stdout.lines().map(str::to_owned).collect()
@@ -2774,19 +2774,34 @@ case "$1" in
 esac
 "#;
 
+/// The list of releases `publish` asks for (drafts included), as the stand-in `gh` logs it.
+#[cfg(unix)]
+const LIST: &str = "repos/{owner}/{repo}/releases?per_page=100";
+
 /// A `gh` for the tests, which publish nothing: it records each call in the directory `FAKE_GH` (`log`, and the
 /// arguments of `release create` and `release edit`), keeps the files `release create` is given as the draft, and
 /// hands them back to `release download`. `release view` finds a draft once there is one, and `release create`
-/// does not refuse a second (as the real one is understood to behave: the script must ask first). With
-/// `FAKE_DAMAGE` set, that file of the draft is not what was uploaded; with `FAKE_OUTAGE` set, `release view` fails
-/// without an answer.
+/// does not refuse a second (as the real one is understood to behave: the script must ask first). The list of
+/// releases (`api`, the one command the script may send) holds an older tag, the lines of `FAKE_LISTED`, and the
+/// draft's tag once there is one. With `FAKE_DAMAGE` set, that file of the draft is not what was uploaded; with
+/// `FAKE_OUTAGE` set, `release view` fails without an answer, and with `FAKE_LIST_OUTAGE` the list does; with
+/// `FAKE_NOT_FOUND` set, `release view` says `release not found` even when there is a draft, as gh does when its own
+/// question about drafts fails (ROADMAP 10.5.26).
 #[cfg(unix)]
 const FAKE_GH: &str = r#"#!/bin/sh
 echo "$1 $2 $3" >> "$FAKE_GH/log"
 case "$1 $2" in
     "release view")
         if [ -n "${FAKE_OUTAGE:-}" ]; then echo "HTTP 502: Bad Gateway" >&2; exit 1; fi
+        if [ -n "${FAKE_NOT_FOUND:-}" ]; then echo "release not found" >&2; exit 1; fi
         [ -d "$FAKE_GH/draft" ] || { echo "release not found" >&2; exit 1; }
+        ;;
+    "api --paginate")
+        [ "$*" = "api --paginate repos/{owner}/{repo}/releases?per_page=100 --jq .[].tag_name" ] || exit 64
+        if [ -n "${FAKE_LIST_OUTAGE:-}" ]; then echo "HTTP 502: Bad Gateway" >&2; exit 1; fi
+        echo v0.0.0-older
+        if [ -n "${FAKE_LISTED:-}" ]; then printf '%s\n' "$FAKE_LISTED"; fi
+        if [ -d "$FAKE_GH/draft" ]; then sed -n 3p "$FAKE_GH/create"; fi
         ;;
     "release create")
         mkdir -p "$FAKE_GH/draft"
@@ -2959,7 +2974,7 @@ fn a_pre_release_version_is_published_as_a_pre_release_from_its_own_section() {
     assert_eq!(
         std::fs::read_to_string(gh.join("log")).unwrap(),
         format!(
-            "release view {tag}\nrelease create {tag}\nrelease download {tag}\nrelease edit {tag}\n"
+            "release view {tag}\napi --paginate {LIST}\nrelease create {tag}\nrelease download {tag}\nrelease edit {tag}\n"
         )
     );
 
@@ -3189,6 +3204,18 @@ fn a_release_is_checked_against_its_signatures_and_published_only_as_a_checked_d
     );
     assert_eq!(std::fs::read_to_string(gh.join("log")).unwrap(), asked);
     std::fs::remove_file(gh.join("log")).unwrap();
+    // gh's `release not found` is not the last word: a list of the releases that cannot be had stops it too.
+    let listed = format!("{asked}api --paginate {LIST}\n");
+    let mut unlisted = on_tag.to_vec();
+    unlisted.push(("FAKE_LIST_OUTAGE", "1"));
+    refused(
+        &publish,
+        &unlisted,
+        &format!("could not ask GitHub for the releases and drafts of {tag}: HTTP 502"),
+    );
+    assert_eq!(std::fs::read_to_string(gh.join("log")).unwrap(), listed);
+    assert!(!gh.join("create").exists());
+    std::fs::remove_file(gh.join("log")).unwrap();
 
     // A draft whose file is not the one uploaded stays a draft.
     let mut damaged = on_tag.to_vec();
@@ -3202,9 +3229,10 @@ fn a_release_is_checked_against_its_signatures_and_published_only_as_a_checked_d
         ),
     );
     let calls = |gh: &std::path::Path| std::fs::read_to_string(gh.join("log")).unwrap();
-    let drafted = format!("{asked}release create {tag}\nrelease download {tag}\n");
+    let drafted = format!("{listed}release create {tag}\nrelease download {tag}\n");
     assert_eq!(calls(&gh), drafted);
     assert!(!gh.join("edit").exists());
+    let created = std::fs::read_to_string(gh.join("create")).unwrap();
     // While that draft is there the job does not make a second one: it asks, and stops.
     refused(
         &publish,
@@ -3212,6 +3240,17 @@ fn a_release_is_checked_against_its_signatures_and_published_only_as_a_checked_d
         &format!("a Release or a draft of {tag} exists"),
     );
     assert_eq!(calls(&gh), format!("{drafted}{asked}"));
+    // Nor when gh says `release not found` of it, as it does when its own question about drafts failed (ROADMAP
+    // 10.5.26): the list holds the draft, and the job stops before `release create`.
+    let mut not_found = on_tag.to_vec();
+    not_found.push(("FAKE_NOT_FOUND", "1"));
+    refused(
+        &publish,
+        &not_found,
+        &format!("a Release or a draft of {tag} exists"),
+    );
+    assert_eq!(calls(&gh), format!("{drafted}{asked}{listed}"));
+    assert_eq!(std::fs::read_to_string(gh.join("create")).unwrap(), created);
     assert!(!gh.join("edit").exists());
     // A draft signed for another identity stays a draft too: the download is checked, not only compared.
     std::fs::remove_dir_all(gh.join("draft")).unwrap();
@@ -3225,7 +3264,13 @@ fn a_release_is_checked_against_its_signatures_and_published_only_as_a_checked_d
     sign(&on_tag, &released);
 
     // The release: a draft with the twenty-two files and the version's notes, downloaded, checked, then published.
-    let (code, stdout, stderr) = run(&publish, &on_tag);
+    // Other releases, tags that only start or end like this one, and one that matches it read as a pattern (its dots
+    // as any character), are not this one's.
+    let pattern = tag.replace('.', "a");
+    let others = format!("{tag}.1\nx{tag}\n{tag}-rc.1\n{pattern}");
+    let mut released_env = on_tag.to_vec();
+    released_env.push(("FAKE_LISTED", others.as_str()));
+    let (code, stdout, stderr) = run(&publish, &released_env);
     assert_eq!((code, stderr.as_str()), (Some(0), ""), "{stdout}");
     assert!(
         stdout.ends_with(&format!("dist: published {tag} with 22 assets\n")),

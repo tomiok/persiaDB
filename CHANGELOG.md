@@ -7,9 +7,38 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 (SPEC §15) and are called out under **Format**, a project-specific section added to the standard ones.
 Each release has a section `## [X.Y.Z] - YYYY-MM-DD`, newest first, under `## [Unreleased]`; `docs/releasing.md`
 says how a release closes it, and `cargo test -p xtask` checks the shape. What a version number promises is
-`docs/stability.md`.
+`docs/stability.md`. An entry that breaks a crate's API starts `` - **Breaking** (`crate`, ...): ``; for `persia`, CI's
+`semver` job reads `[Unreleased]` for one (`docs/stability.md`, "How a change is checked").
 
 ## [Unreleased]
+
+### Added
+
+- CI checks `persia`'s public API with cargo-semver-checks (ROADMAP 10.5.12; `just semver`, `scripts/semver.sh`):
+  the `semver` job compares it with the release on crates.io (the default features and `async`, the surface
+  `docs/stability.md` covers) and fails a change that breaks it without the bump that page requires. Between two
+  releases a break passes when `[Unreleased]` of this file declares it, with an entry `` - **Breaking** (`persia`): ... ``,
+  and after that declaration nothing more is checked until the release; a release PR fails when its version does not
+  carry the bump its breaks need, except from a pre-release such as `0.1.0-alpha`, after which the tool reads `0.1.0`
+  or a later pre-release as a major release. The tool is a download pinned by version and SHA-256, a dependency of no
+  crate. It does not follow the types `persia` re-exports from `persia-engine` and `persia-blob`: their changes show
+  in the public-API snapshot only (ROADMAP 10.5.29).
+- An install script for Linux and macOS, `scripts/install.sh` (POSIX `sh`, ROADMAP 10.5.7; `docs/releasing.md`, "The
+  install script"): fetched from `main`, it installs `persia` from the newest Release (a pre-release included) or the
+  one `--version` names, into `--to` (default `$PERSIA_INSTALL_DIR`, or `~/.local/bin`). It verifies the signature
+  of `SHA256SUMS` with cosign and the documented identity, then the archive against its checksum before unpacking
+  it, and installs nothing when either fails; without cosign, or with one older than 3.1.3, it stops unless
+  `--no-signature` is given. On a machine with no archive it installs (Windows, whose `.zip` it leaves to the user;
+  Linux with musl; 32-bit; another system) it says so and exits non-zero. CI's `install` job runs it on
+  Linux and macOS.
+- `cargo binstall` metadata in `persia-cli` and `persia-server` (ROADMAP 10.5.5; `docs/releasing.md`, "cargo
+  binstall"): `[package.metadata.binstall]` names the release archive of each target and the binary inside it, so
+  `cargo binstall persia-cli@X.Y.Z` installs the prebuilt `persia` from the release of that version (a pre-release
+  is picked only when named), and builds from source on a target with no archive it can run (binstall's
+  `quick-install`, a third party's builds, is off). It reaches crates.io with the next published release. binstall
+  checks no Sigstore signature and no checksum: the table has no `signing` section (ROADMAP 10.5.31). CI's
+  `binstall` job resolves every target against the Release and installs `persia` that way on Linux, macOS and
+  Windows.
 
 ### Changed
 
@@ -26,6 +55,10 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 
 ### Fixed
 
+- Release: `scripts/dist.sh publish` no longer takes gh's `release not found` as "no Release and no draft of the
+  tag" (ROADMAP 10.5.26). gh says that also when its own question about drafts failed, so a draft left by a failed run
+  could get a second one. The job now also asks GitHub for the list of releases, drafts included, and stops when it
+  holds the tag or when the list cannot be had.
 - `persia` on Windows: when several opens of one missing path race, the ones that lose fail at once with
   `PERSIA_CONFLICT`, as SPEC §8.1 says, and no longer now and then with `PERSIA_TRANSIENT` while the winner is
   still writing the new file (ROADMAP 10.2.9). `persia-storage`'s `Container::create` and `create_in` report

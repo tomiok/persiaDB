@@ -33,7 +33,7 @@ The design has to fit that invariant, or replace it everywhere.
 1. **The operator.** `OR` is the operator where a clause of the text (as the lexer splits it) is exactly the two
    ASCII capitals, with no `-` or `field:`: `"x"OR y` is `"x" OR y`. `or`, `Or`, `ＯＲ`, `OR,`, `-OR`, `title:OR` and `"OR"` stay text. This
    follows Google and Lucene's classic parser: lowercase `or` in natural text ("black or white") is a word, as before,
-   and a stopword under the language analyzers.
+   and a stopword under `en` only (`standard` and the other language analyzers keep it).
 2. **Precedence.** `OR` binds tighter than the default AND, and a chain is one flat group:
    - `a b OR c` is `a ∧ (b ∨ c)`;
    - `a OR b c OR d` is two groups;

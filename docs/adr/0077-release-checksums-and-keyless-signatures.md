@@ -76,7 +76,9 @@ the first tag has run it.
    verification bypass, is fixed there).
 9. **On a tag: draft, check, publish** (`scripts/dist.sh publish`, the `release` job). It stops when
    `gh release view vX.Y.Z` finds a Release or a draft of the tag, or fails with anything but gh's
-   `release not found`. Then
+   `release not found`, and then when the list of releases (`gh api`, drafts included for the job's token) holds
+   the tag or cannot be had: gh's `release not found` also comes when its own question about drafts failed
+   (amended for ROADMAP 10.5.26). Then
    `gh release create vX.Y.Z --verify-tag --draft` with the twenty-two files and the release notes
    (`--prerelease` for a version with a `-`), then `gh release download` of the draft, a byte comparison of each
    file with what was uploaded, the checks of item 5 on the download, and only then `gh release edit --draft=false`.
@@ -119,7 +121,10 @@ the first tag has run it.
   section, and a download verifying on a user's machine. The first tag is their first run. `cargo test -p xtask`
   runs the script's tag path with stand-ins for `cosign` and `gh`, which shows the script's own steps and stops, and
   nothing of what GitHub answers.
-- For the leaves that follow: `cargo-binstall` (10.5.5) can name the `.sigstore.json` bundles and the identity;
+- For the leaves that follow: `cargo-binstall` (10.5.5) can name the `.sigstore.json` bundles and the identity
+  (amended by 10.5.5: the table it added has no `signing` section, so binstall checks neither these signatures nor
+  `SHA256SUMS`, and `docs/releasing.md` says so; cargo-binstall 1.30, of 2026-12-12, can check a Sigstore bundle
+  against an identity and an issuer, older ones know minisign alone: a section for the newer ones is 10.5.31);
   the Homebrew tap (10.5.6) and the install script (10.5.7) take their `sha256` from `SHA256SUMS`, and the script
   can check a signature where cosign is present; macOS signing and notarization (10.5.25; 10.5.17 documented the
   install paths without them) are another signature, inside the binary, and change the archives' bytes before these
@@ -173,8 +178,8 @@ Consequences:
   leaves the tag's name usable with immutable releases on; and that the setting is offered to a personal account
   on the free plan. `docs/releasing.md` lists them.
 - Found on the way, not changed here because a change of `scripts/dist.sh` is a signing run: gh answers "release
-  not found" also when its own question about drafts failed, which `publish` reads as "no draft" (ROADMAP
-  10.5.26).
+  not found" also when its own question about drafts failed, which `publish` read as "no draft" (ROADMAP
+  10.5.26; `publish` asks the list of releases too since then, item 9).
 
 Not chosen: one ruleset with the four rules and the admin role on its bypass list (the maintainer could then move
 or delete a release tag without switching anything off); a narrower pattern such as `v[0-9]*` (the decision is

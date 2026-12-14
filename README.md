@@ -30,7 +30,7 @@
 </p>
 
 <!-- BEGIN GENERATED progress:summary by `cargo xtask progress`. Do not edit by hand. -->
-**Alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **567 of 741** MVP leaves done (77%), 1 in progress (last snapshot 2026-12-14). Post-MVP work is 1 of 298 and sits outside that percentage.
+**Alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **569 of 742** MVP leaves done (77%), 3 in progress (last snapshot 2026-12-14). Post-MVP work is 1 of 300 and sits outside that percentage.
 <!-- END GENERATED progress:summary -->
 
 On `main` today, the [`persia`](./crates/persia/src/lib.rs) crate opens a single-file database, stores documents and blobs, and runs a ranked search (BM25F, filters, sorts, facets, cursors) that relaxes by default when a query finds too few hits. Writes go through a checksummed WAL with crash recovery, and commits, merges, and compaction run on the database's own thread. The first release, `v0.1.0-alpha`, is an alpha. Format 1.0 is frozen, with no compatibility promise until the v1.0 release ([SPEC §15](./SPEC.md#15-versioning-and-compatibility)): a later `0.x` release may refuse a file this one wrote, so a database may have to be built again from the data it was indexed from ([`docs/stability.md`](./docs/stability.md#the-on-disk-format)). The internals are in [`SPEC.md`](./SPEC.md).
@@ -125,7 +125,16 @@ For a search feature in production today, use one of the released tools. Persia 
 
 ## CLI
 
-The binary is `persia`, in [`persia-cli`](./crates/persia-cli/src/main.rs). `cargo install persia-cli --version 0.1.0-alpha` builds it from crates.io (Cargo installs a pre-release only when the version names it), and the [`v0.1.0-alpha` release](https://github.com/tomiok/persiaDB/releases/tag/v0.1.0-alpha) has prebuilt archives ([verifying a download](./docs/releasing.md#verifying-a-download)). From a clone:
+The binary is `persia`, in [`persia-cli`](./crates/persia-cli/src/main.rs). `cargo install persia-cli --version 0.1.0-alpha` builds it from crates.io (Cargo installs a pre-release only when the version names it), and the [`v0.1.0-alpha` release](https://github.com/tomiok/persiaDB/releases/tag/v0.1.0-alpha) has prebuilt archives ([verifying a download](./docs/releasing.md#verifying-a-download)). On Linux and macOS, [`scripts/install.sh`](./scripts/install.sh) installs the archive of your machine from the newest Release, a pre-release included, after checking the release's signature with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) and the archive's checksum (without cosign, `--no-signature` installs with the checksum alone; `--version X.Y.Z` picks a release, `--to <dir>` the directory, `~/.local/bin` by default). Read it before you run it:
+
+```bash
+curl --proto '=https' --tlsv1.2 -fsSLO https://raw.githubusercontent.com/tomiok/persiaDB/main/scripts/install.sh
+sh install.sh
+```
+
+From the release after `0.1.0-alpha` on, `cargo binstall persia-cli@X.Y.Z` also installs the prebuilt binary (name the version: like Cargo, binstall picks a pre-release only then), but by default checks no signature and no checksum ([`docs/releasing.md`](./docs/releasing.md#cargo-binstall)).
+
+From a clone:
 
 ```bash
 git clone https://github.com/tomiok/persiaDB.git
@@ -313,7 +322,7 @@ MVP (M0–M15) is the v1.0 release. The live graph, the burn-up, and the ready-n
 | **M7** Query engine & ranking | ✅ done | 51/51 |
 | **M8** Zero-results avoidance | 🔨 in progress | 56/60 |
 | **M9** Blob store | ✅ done | 44/44 |
-| **M10** Embedded API | 🔨 in progress | 91/99 |
+| **M10** Embedded API | 🔨 in progress | 93/100 |
 | **M11** Server | ⏳ blocked | 0/25 |
 | **M12** Cloud storage backends | ⏳ blocked | 0/29 |
 | **M13** Distribution & Kubernetes | ⏳ blocked | 0/34 |
