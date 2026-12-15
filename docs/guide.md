@@ -863,7 +863,7 @@ handle holds a reader lease (13.7.7).
 
 ### M10 — Embedded API
 
-In progress (95 of 100, 2026-12-14). Depends on M6, M7, M8, and M9. The first user-facing release, `v0.1.0-alpha`, was tagged and
+In progress (95 of 102, 2026-12-15). Depends on M6, M7, M8, and M9. The first user-facing release, `v0.1.0-alpha`, was tagged and
 published on 2026-12-14 (10.5.2): a GitHub Release marked as a pre-release, and the crates `persia`, `persia-engine`,
 `persia-blob`, `persia-storage`, `persia-format`, `persia-analysis` and `persia-cli` on crates.io. Done: public `Db`,
 `OpenOptions` and `Collection` (with documents, search, blobs, `Db::backup`, and the `async` feature's `AsyncDb` and
@@ -882,7 +882,9 @@ compares the public-API snapshot with the release's, so a break in a type `persi
 on Windows that fail as a second writer, not as transient (10.2.9), and the `cargo binstall` metadata (10.5.5: its
 CI job installed `persia` from the Release on Linux, macOS and Windows). In progress: 10.1.70 and the install
 scripts for Linux, macOS and Windows (10.5.7: the tap is left). Left for v1.0: the rest of release
-engineering (10.5: the Homebrew tap, static musl archives, and the move of the analyzers to Unicode 18.0.0).
+engineering (10.5: the Homebrew tap, static musl archives, the move of the analyzers to Unicode 18.0.0, and two
+improvements to the snapshot check: accepted changes that break nothing, and structs that callers can build field by
+field).
 See [Embedded API](#embedded-api).
 
 ### M11 — Server
