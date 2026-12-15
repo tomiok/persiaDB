@@ -57,9 +57,10 @@
 # release's snapshot (`- <line>`) and, on the next line, the line of this tree's snapshot that replaces it
 # (`+ <line>`), added by the pull request that makes the change, where review sees it. The check then does not count
 # that release line as gone. An entry the change does not need fails the job, declared or not: its release line is
-# not gone, or its replacement is not a line this snapshot adds. Only a gone line can be accepted; an added variant
-# or field cannot. An entry that replaces a struct's line does tell the check how the release's struct renders, with
-# or without the mark of 10.5.33 (a snapshot older than the mark, such as 0.1.0-alpha's, has none). The release PR
+# not gone, or its replacement is not a line this snapshot adds. An entry accepts a gone line, never an added variant
+# or field. One that replaces the line of a struct with its marked line (10.5.33) does say that the release's struct
+# had a private field, which a snapshot older than the mark, such as 0.1.0-alpha's, does not show: a field added to
+# that struct then passes, so review checks that the entry only renders the struct anew. The release PR
 # empties the list (docs/releasing.md, step 5): its lines are in the release's snapshot from then on, so while the
 # workspace's version is not released the list must have no entry.
 #
@@ -210,7 +211,7 @@ body() {
 
 # The entries of $ACCEPTED, each a line `- <line of the release>` and a line `+ <line that replaces it>`, in the file's
 # order. A line that starts with `#`, and a blank one, is no entry. Stops on a line of another form, a `-` line without
-# its `+` line or a `+` line without its `-` line, and a release line accepted twice.
+# its `+` line on the next line or a `+` line without its `-` line, and a release line accepted twice.
 accepted() {
     [ -f "$ACCEPTED" ] || die "$ACCEPTED is not a file"
     awk -v file="$ACCEPTED" '
@@ -219,9 +220,12 @@ accepted() {
             bad = 1
             exit 1
         }
-        /^#/ || /^[ \t]*$/ { next }
+        /^#/ || /^[ \t]*$/ {
+            if (minus != "") fail(at, "a `-` line not followed by the `+` line that replaces it")
+            next
+        }
         /^- ./ {
-            if (minus != "") fail(at, "a `-` line without the `+` line that replaces it")
+            if (minus != "") fail(at, "a `-` line not followed by the `+` line that replaces it")
             minus = substr($0, 3)
             at = FNR
             if (minus in seen) fail(at, "the release line `" minus "` is accepted twice")
@@ -238,7 +242,7 @@ accepted() {
         { fail(FNR, "not `# ...`, `- <line of the release>` or `+ <line that replaces it>`") }
         END {
             if (bad) exit 1
-            if (minus != "") fail(at, "a `-` line without the `+` line that replaces it")
+            if (minus != "") fail(at, "a `-` line not followed by the `+` line that replaces it")
         }
     ' "$ACCEPTED"
 }
@@ -294,9 +298,9 @@ snapshot() {
     # `#[non_exhaustive]` nor marked `{ /* private fields */ }`, which breaks a struct literal or a pattern without
     # `..`. A unit struct counts as buildable; a tuple struct has no field lines (its fields are in its own line, so
     # an added one is a `-`). A variant or field the release has already is not added (a changed line of it is a
-    # `-`). Variant and struct fields have no attributes of their own. An accepted entry that replaces a struct's line
-    # of the release says how the release's struct renders now (a snapshot older than the marker shows none): its
-    # struct is buildable as that line shows it.
+    # `-`). Variant and struct fields have no attributes of their own. An accepted entry that replaces the line of a
+    # struct of the release with one that is marked or `#[non_exhaustive]` makes the struct unbuildable (a snapshot
+    # older than the mark shows none); no entry makes a struct buildable.
     LC_ALL=C sort "$scratch/taken" | LC_ALL=C comm -23 "$scratch/gone" - | sed 's/^/- /' > "$scratch/breaks" \
         || die "could not compare the two snapshots"
     awk '
@@ -335,12 +339,9 @@ snapshot() {
                 next
             }
             now = struct_of(substr($0, 3))
-            if (was != "" && now == was) {
-                if (buildable) structs[now] = 1
-                else delete structs[now]
-            } else if (was != "") {
-                delete structs[was]
-            }
+            # An entry only takes buildability away: the line of a release can overstate it (a snapshot older than
+            # the mark), never understate it, so a struct the release shows with a private field stays unbuildable.
+            if (was != "" && (now != was || !buildable)) delete structs[was]
             next
         }
         {
@@ -408,9 +409,10 @@ trap '[ -z "$SCRATCH" ] || rm -rf "$SCRATCH"' EXIT
 
 check() {
     local semver_checks version entries index line cksum state failed
+    # The list first: a malformed one stops the check before anything is downloaded or read from the network.
+    entries="$(accepted)"
     semver_checks="$(tool)"
     version="$(version)"
-    entries="$(accepted)"
     command -v curl > /dev/null || die "curl is not installed: it reads $INDEX"
     index="$(curl --proto '=https' --tlsv1.2 -fsSL --retry 3 "$INDEX")" || die "could not read $INDEX"
     # One JSON object a line, one line a version, with its `"vers"` and its `"yanked"` flag. Matched in the shell,

@@ -1085,6 +1085,34 @@ fn an_accepted_change_passes_without_a_declaration_and_a_stale_entry_fails() {
     assert_eq!((code, stderr.as_str()), (Some(0), ""), "{stdout}");
     assert_eq!(tree.said("ran"), [major.as_str()]);
 
+    // An entry accepts the gone line only, never an added variant or field: a variant of an exhaustive enum, and a
+    // field of a struct whose fields are all public, renamed with an entry each, still fail on the added line.
+    for (minus, plus) in [
+        (
+            "pub variant persia::Order::Asc",
+            "pub variant persia::Order::Ascending",
+        ),
+        (
+            "pub field persia::Correction::original: alloc::string::String",
+            "pub field persia::Correction::source: alloc::string::String",
+        ),
+    ] {
+        tree.snapshot(&edited(minus, &[plus]));
+        tree.accepted(&format!("- {minus}\n+ {plus}\n"));
+        let (code, stdout, stderr) = run(&undeclared);
+        assert_eq!(
+            (code, stderr.as_str()),
+            (Some(1), SNAPSHOT_FAILURE),
+            "{plus}: {stdout}"
+        );
+        assert!(
+            stdout.ends_with(&(accepts(&[(minus, plus)]) + &report(&[&format!("+ {plus}")]))),
+            "{plus}: {stdout}"
+        );
+        let (code, stdout, stderr) = run(&declared);
+        assert_eq!((code, stderr.as_str()), (Some(0), ""), "{plus}: {stdout}");
+    }
+
     // Stale entries: the release line is not gone (the change was undone, or the line is no line of the release),
     // or its replacement is not added (another one, or a line the release has already). Each fails, declared or not,
     // and the tool runs.
@@ -1158,8 +1186,8 @@ fn an_accepted_change_passes_without_a_declaration_and_a_stale_entry_fails() {
     assert_eq!(tree.scratch(), Vec::<String>::new());
 }
 
-/// ROADMAP 10.5.32: a list of accepted changes that is not one is refused before anything is read from the network,
-/// with the line that is wrong.
+/// ROADMAP 10.5.32: a list of accepted changes that is not one, or none, is refused before anything is downloaded or
+/// read from the network (not even the tool), with the line that is wrong.
 #[cfg(unix)]
 #[test]
 fn a_malformed_list_of_accepted_changes_stops_the_check() {
@@ -1173,7 +1201,7 @@ fn a_malformed_list_of_accepted_changes_stops_the_check() {
     )
     .unwrap();
     // The header of `Tree::accepted` is four lines: the first entry is line 5.
-    let without_plus = "a `-` line without the `+` line that replaces it";
+    let without_plus = "a `-` line not followed by the `+` line that replaces it";
     let other = "not `# ...`, `- <line of the release>` or `+ <line that replaces it>`";
     for (entries, line, why) in [
         (
@@ -1183,6 +1211,16 @@ fn a_malformed_list_of_accepted_changes_stops_the_check() {
         ),
         ("- pub fn persia::f()\n", 5, without_plus),
         ("- pub fn persia::f()\n\n# no `+`\n", 5, without_plus),
+        (
+            "- pub fn persia::f()\n# a comment inside the entry\n+ pub fn persia::g()\n",
+            5,
+            without_plus,
+        ),
+        (
+            "- pub fn persia::f()\n\n+ pub fn persia::g()\n",
+            5,
+            without_plus,
+        ),
         (
             "- pub fn persia::f()\n- pub fn persia::g()\n+ pub fn persia::h()\n",
             5,
@@ -1215,14 +1253,18 @@ fn a_malformed_list_of_accepted_changes_stops_the_check() {
             ),
             "{entries}"
         );
-        assert!(
-            !tree.said("log").iter().any(|l| l == INDEX),
-            "{entries}: the index was read"
+        assert_eq!(
+            tree.said("log"),
+            Vec::<String>::new(),
+            "{entries}: a download"
         );
         assert_eq!(tree.said("ran"), Vec::<String>::new(), "{entries}");
     }
     std::fs::remove_file(tree.root.join(ACCEPTED)).unwrap();
+    std::fs::remove_file(tree.root.join("served/log")).ok();
     let (code, stdout, stderr) = tree.run(&[], &[]);
+    assert_eq!(tree.said("log"), Vec::<String>::new(), "a download");
+    assert_eq!(tree.said("ran"), Vec::<String>::new());
     assert_eq!(
         (code, stdout.as_str(), stderr.as_str()),
         (
@@ -1444,6 +1486,21 @@ fn a_field_added_to_a_struct_the_release_shows_as_buildable_fails() {
             "{lines:?}: {stdout}"
         );
     }
+    // No entry makes a struct buildable: once the release shows `Document` with a private field, nobody can build it,
+    // so making its last private field public and adding a field passes, with the entry for its unmarked line.
+    tree.snapshot(&edited(
+        "pub struct persia::Document { /* private fields */ }",
+        &[
+            "pub struct persia::Document",
+            "pub field persia::Document::len: u64",
+        ],
+    ));
+    tree.accepted(
+        "- pub struct persia::Document { /* private fields */ }\n+ pub struct persia::Document\n",
+    );
+    let (code, stdout, stderr) = run(&undeclared);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""), "{stdout}");
+    assert!(stdout.ends_with(KEPT_OTHER), "{stdout}");
     // An entry that replaces a buildable struct's line with another buildable line keeps it buildable, and one that
     // makes it `#[non_exhaustive]` does not.
     tree.snapshot(&edited(
