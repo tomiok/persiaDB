@@ -34,11 +34,22 @@
 #   `[Unreleased]`: it is then checked as a major release. A yanked version is not a release here.
 #
 # Covered is the surface docs/stability.md covers: `persia` with its default features and `async`, never `internal`
-# or `test-hooks` (the tool would turn those on by default), and not items marked `#[doc(hidden)]`. Not covered: the
-# items `persia` re-exports from its own dependencies (`Document`, `CollectionSchema`, the query and relaxation
-# types): cargo-semver-checks does not follow a re-export into another crate (it passed a removed
-# `Document::insert_extra`, measured with 0.52.0). For those the snapshot of 10.1.12 shows the change, and ROADMAP
-# 10.5.29 is the check that would fail it.
+# or `test-hooks` (the tool would turn those on by default), and not items marked `#[doc(hidden)]`.
+#
+# The items `persia` re-exports from its own dependencies (`Document`, `CollectionSchema`, the query and relaxation
+# types, `BlobRef`; ADR-0063 item 4) are part of that surface, and cargo-semver-checks does not follow a re-export into
+# another crate (it passed a removed `Document::insert_extra`, measured with 0.52.0). So the released workspace
+# version is also checked a second way (ROADMAP 10.5.29): the snapshot `crates/persia/public-api.txt` of this tree
+# (which CI's `repo-checks` job holds to the source) is compared with the one inside the release's package on
+# crates.io, checked against the index's SHA-256 of that package. A line of the release's snapshot that this one no
+# longer has (an item, field, variant, method, trait impl or signature removed or changed, a re-export dropped) is a
+# break, as is a variant added to an enum, or a field added to a variant, that the release's snapshot shows without
+# `#[non_exhaustive]`: they fail unless `[Unreleased]` declares a break of `persia`, the same rule as the tool's. It
+# covers the whole snapshot, `persia`'s own items too (the snapshot does not say where an item is defined). What it
+# cannot show, docs/stability.md lists ("How a change is checked"): a field added to a struct without
+# `#[non_exhaustive]` (the snapshot does not say whether a struct has private fields), and changes the snapshot does
+# not render; and it fails some changes that break nothing (a renamed parameter, a function made `const`, a new
+# rendering of the same signature after a change of the renderer or of the nightly), which then need the declaration.
 #
 # The tool is a download pinned here by version and SHA-256, as scripts/lint.sh pins its tools, and a dependency of no
 # crate. The SHA-256 of each archive is the digest GitHub's API gives for the release's asset (the release publishes
@@ -62,6 +73,10 @@ SEMVER_CHECKS_ARCHIVES=(
 PACKAGE=persia
 FEATURES=async
 INDEX=https://index.crates.io/pe/rs/persia
+# The packages crates.io serves (`<crates>/<name>/<name>-<version>.crate`), and the snapshot of `persia`'s public API in
+# this tree, which its package carries at its root (ROADMAP 10.1.12, 10.5.29).
+CRATES=https://static.crates.io/crates
+SNAPSHOT=crates/persia/public-api.txt
 
 cd "$(dirname "$0")/.."
 
@@ -173,8 +188,86 @@ declared() {
     ' CHANGELOG.md
 }
 
+# The lines of the snapshot $1 without its header, in the byte order `comm` reads. A header line starts with `# `; a
+# line that starts with `#[non_exhaustive]` is an item.
+body() {
+    sed '/^# /d' "$1" | LC_ALL=C sort
+}
+
+# The snapshot check of ROADMAP 10.5.29 (see the top of this file): compares $SNAPSHOT with the one in the package of
+# the release $1 of `persia` on crates.io, whose SHA-256 the index gives as $2, in the empty directory $3, and lists
+# what breaks a caller. Fails on a break unless $4 is `declared` (`[Unreleased]` declares a break of `persia`).
+snapshot() {
+    local version="$1" cksum="$2" scratch="$3" state="$4" url
+    url="$CRATES/$PACKAGE/$PACKAGE-$version.crate"
+    [ -f "$SNAPSHOT" ] || die "$SNAPSHOT is not a file"
+    curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$scratch/package" "$url" || die "could not download $url"
+    matches "$scratch/package" "$cksum" || die "$url is not the package with the SHA-256 $cksum that $INDEX lists"
+    tar -xzf "$scratch/package" -C "$scratch" "$PACKAGE-$version/public-api.txt" 2> /dev/null \
+        || die "$url holds no $PACKAGE-$version/public-api.txt to compare $SNAPSHOT with"
+    body "$scratch/$PACKAGE-$version/public-api.txt" > "$scratch/released" || die "could not read the snapshot of $url"
+    body "$SNAPSHOT" > "$scratch/here" || die "could not read $SNAPSHOT"
+    # A line of the release that is gone (`-`), and an added line (`+`) that is a variant of an enum, or a field of a
+    # variant, that the release lists without `#[non_exhaustive]` (`pub enum ...`, `pub variant ...`): a `match` or a
+    # constructor that listed them all no longer compiles. A variant or field the release has already is not added (a
+    # changed line of it is a `-`). Variant fields have no attributes of their own.
+    LC_ALL=C comm -23 "$scratch/released" "$scratch/here" | sed 's/^/- /' > "$scratch/breaks" \
+        || die "could not compare the two snapshots"
+    LC_ALL=C comm -13 "$scratch/released" "$scratch/here" | awk '
+        FNR == NR {
+            if (index($0, "pub enum ") == 1) {
+                path = substr($0, 10); sub(/<.*/, "", path); enums[path] = 1
+            }
+            line = $0
+            sub(/^#\[non_exhaustive\] /, "", line)
+            if (index(line, "pub variant field ") == 1) {
+                path = substr(line, 19); sub(/: .*/, "", path); fields[path] = 1
+            } else if (index(line, "pub variant ") == 1) {
+                path = substr(line, 13); sub(/[ (].*/, "", path); known[path] = 1
+                if (line == $0) variants[path] = 1
+            }
+            next
+        }
+        {
+            line = $0
+            sub(/^#\[non_exhaustive\] /, "", line)
+            if (index(line, "pub variant field ") == 1) {
+                path = substr(line, 19); sub(/: .*/, "", path)
+                if (path in fields) next
+                sub(/::[^:]*$/, "", path)
+                if (path in variants) print "+ " $0
+            } else if (index(line, "pub variant ") == 1) {
+                path = substr(line, 13); sub(/[ (].*/, "", path)
+                if (path in known) next
+                sub(/::[^:]*$/, "", path)
+                if (path in enums) print "+ " $0
+            }
+        }
+    ' "$scratch/released" - >> "$scratch/breaks" || die "could not compare the two snapshots"
+    if ! [ -s "$scratch/breaks" ]; then
+        echo "semver: $SNAPSHOT keeps every line of the one of $PACKAGE $version on crates.io, and adds no variant"
+        echo "semver: where that one has no #[non_exhaustive]"
+        return 0
+    fi
+    echo "semver: $SNAPSHOT against the one of $PACKAGE $version on crates.io: lines of the release that are gone or"
+    echo "semver: changed (-), and variants or variant fields added where the release has no #[non_exhaustive] (+):"
+    sed 's/^/semver:   /' "$scratch/breaks"
+    if [ "$state" = declared ]; then
+        echo "semver: [Unreleased] of CHANGELOG.md declares a break of $PACKAGE: they pass"
+        return 0
+    fi
+    echo "semver: the public-API snapshot breaks $PACKAGE's API (above), and [Unreleased] of CHANGELOG.md declares no" \
+        "break of $PACKAGE. A break needs an entry \`- **Breaking** (\`$PACKAGE\`): ...\` there, and the release that" \
+        "ships it the version bump docs/stability.md requires" >&2
+    return 1
+}
+
+# The scratch directory of `check`, removed when the script exits.
+SCRATCH=
+trap '[ -z "$SCRATCH" ] || rm -rf "$SCRATCH"' EXIT
+
 check() {
-    local semver_checks version index line
+    local semver_checks version index line cksum state failed
     semver_checks="$(tool)"
     version="$(version)"
     command -v curl > /dev/null || die "curl is not installed: it reads $INDEX"
@@ -189,20 +282,31 @@ check() {
     set -- semver-checks -p "$PACKAGE" --default-features --features "$FEATURES"
     case "$line" in
         *'"yanked":false'*)
+            cksum="$(printf '%s\n' "$line" | sed -n 's/.*"cksum":"\([0-9a-f]\{64\}\)".*/\1/p')"
+            [ -n "$cksum" ] || die "$INDEX gives no SHA-256 (\`cksum\`) for the package of $PACKAGE $version"
             if declared; then
+                state=declared
                 echo "semver: $PACKAGE $version is released and [Unreleased] of CHANGELOG.md declares a break of"
                 echo "semver: $PACKAGE: the change is checked as a major release of $version, which may break the API"
                 set -- "$@" --baseline-version "$version" --release-type major
             else
+                state=undeclared
                 echo "semver: $PACKAGE $version is released and [Unreleased] of CHANGELOG.md declares no break of"
                 echo "semver: $PACKAGE: the change is checked as a minor release of $version, which may add to the API"
                 echo "semver: and may not break it"
                 set -- "$@" --baseline-version "$version" --release-type minor
             fi
-            "$semver_checks" "$@" \
-                || die "cargo-semver-checks fails the change (above): it breaks $PACKAGE's API, and [Unreleased] of" \
+            # Both checks run, so one run reports what each finds; either fails the change.
+            failed=
+            SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/persia-semver.XXXXXX")" || die "could not make a scratch directory"
+            snapshot "$version" "$cksum" "$SCRATCH" "$state" || failed=1
+            if ! "$semver_checks" "$@"; then
+                echo "semver: cargo-semver-checks fails the change (above): it breaks $PACKAGE's API, and [Unreleased] of" \
                     "CHANGELOG.md declares no break of $PACKAGE. A break needs an entry \`- **Breaking** (\`$PACKAGE\`): ...\`" \
-                    "there, and the release that ships it the version bump docs/stability.md requires"
+                    "there, and the release that ships it the version bump docs/stability.md requires" >&2
+                failed=1
+            fi
+            [ -z "$failed" ] || exit 1
             ;;
         *)
             case "$line" in
@@ -214,6 +318,7 @@ check() {
                     ;;
             esac
             echo "semver: with, and reads the bump from the two versions"
+            echo "semver: $SNAPSHOT is compared with the one of a release only while the workspace's version is released"
             if declared; then
                 echo "semver: [Unreleased] of CHANGELOG.md declares a break of $PACKAGE for the release after $version:"
                 echo "semver: the change is checked as a major release"

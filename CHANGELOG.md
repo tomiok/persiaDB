@@ -21,16 +21,26 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   and after that declaration nothing more is checked until the release; a release PR fails when its version does not
   carry the bump its breaks need, except from a pre-release such as `0.1.0-alpha`, after which the tool reads `0.1.0`
   or a later pre-release as a major release. The tool is a download pinned by version and SHA-256, a dependency of no
-  crate. It does not follow the types `persia` re-exports from `persia-engine` and `persia-blob`: their changes show
-  in the public-API snapshot only (ROADMAP 10.5.29).
+  crate. The tool does not follow the types `persia` re-exports from its dependencies (`Document`, `CollectionSchema`,
+  the query and relaxation types, `BlobRef`), so the job also compares `crates/persia/public-api.txt` with the one in
+  the release's package on crates.io while the workspace's version is a release there (ROADMAP 10.5.29): a line of
+  the release's that is gone or changed, or a variant added where it shows no `#[non_exhaustive]`, fails under the
+  same rule; `docs/stability.md` lists what that comparison cannot see, and the changes it fails that break nothing.
 - An install script for Linux and macOS, `scripts/install.sh` (POSIX `sh`, ROADMAP 10.5.7; `docs/releasing.md`, "The
   install script"): fetched from `main`, it installs `persia` from the newest Release (a pre-release included) or the
   one `--version` names, into `--to` (default `$PERSIA_INSTALL_DIR`, or `~/.local/bin`). It verifies the signature
   of `SHA256SUMS` with cosign and the documented identity, then the archive against its checksum before unpacking
   it, and installs nothing when either fails; without cosign, or with one older than 3.1.3, it stops unless
-  `--no-signature` is given. On a machine with no archive it installs (Windows, whose `.zip` it leaves to the user;
+  `--no-signature` is given. On a machine with no archive it installs (Windows, which it sends to `install.ps1`;
   Linux with musl; 32-bit; another system) it says so and exits non-zero. CI's `install` job runs it on
   Linux and macOS.
+- An install script for Windows, `scripts/install.ps1` (Windows PowerShell 5.1 or PowerShell 7, ROADMAP 10.5.7;
+  `docs/releasing.md`, "The install script"): the same contract as `install.sh` for the `.zip` of
+  `x86_64-pc-windows-msvc` (`-Version`, `-To`, default `$env:PERSIA_INSTALL_DIR` or `~\.local\bin`, and
+  `-NoSignature`), fetched from `main` and run with `powershell -ExecutionPolicy Bypass -File .\install.ps1`. It does
+  not change the PATH. On 64-bit Arm and 32-bit x86 Windows, which have no archive, it says so and exits non-zero.
+  CI's `install` job runs it on Windows with a pinned cosign; `just lint` lints it with PSScriptAnalyzer, pinned
+  with the PowerShell it runs on (`scripts/powershell.sh`).
 - `cargo binstall` metadata in `persia-cli` and `persia-server` (ROADMAP 10.5.5; `docs/releasing.md`, "cargo
   binstall"): `[package.metadata.binstall]` names the release archive of each target and the binary inside it, so
   `cargo binstall persia-cli@X.Y.Z` installs the prebuilt `persia` from the release of that version (a pre-release

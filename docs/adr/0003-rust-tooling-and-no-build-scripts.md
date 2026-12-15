@@ -72,3 +72,27 @@ Moving a pin is a change of the version, of the four SHA-256 of its archives (Gi
 actionlint also publishes `actionlint_<version>_checksums.txt`) and, when the new version reports more, of the code it
 reports on. Scripts outside `scripts/` (`benches/compare/datasets/fetch.sh`, the measurement scripts kept under
 `docs/perf/data/`) are not linted.
+
+## Amendment (2026-12-14, ROADMAP 10.5.7): PowerShell and PSScriptAnalyzer, as pinned downloads
+
+`scripts/install.ps1`, the install script for Windows, is PowerShell, which neither tool above reads, and its tests
+need a PowerShell to run it in, which a Linux or macOS machine does not have. Decided by the maintainer (2026-12-14):
+
+1. **`scripts/powershell.sh` lints `scripts/*.ps1`** with PSScriptAnalyzer, every rule of its default set, in CI's
+   lint job and in `just lint` (so in `just check`): a finding of any severity fails, and every run ends by adding
+   an `Invoke-Expression` to a copy of each script and failing unless the analyzer reports it.
+2. **PowerShell and the analyzer are downloads the script pins**, as decision 2 of the amendment above pins its
+   tools: PowerShell 7.7.1, by the SHA-256 of the archive of each of the four machines, and PSScriptAnalyzer 1.25.0,
+   by the SHA-256 of its package (the `.nupkg` of its release, the bytes the PowerShell Gallery serves), kept under
+   `target/tools/`, checked again on every run and unpacked once for each pair of pins. Not the runner image's
+   PowerShell and analyzer, which change with the image (PowerShell 7.6.10 and PSScriptAnalyzer 1.25.0 on the day of
+   the decision), and which a developer's machine may not have. This is the third exception to decision 1's "the
+   pinned Rust toolchain is the only requirement" (its downloads are some 75 MB of PowerShell for the machine and
+   15 MB of PSScriptAnalyzer, unpacked into some 460 MB); nothing is installed outside the repository's `target/`,
+   and no crate is added.
+3. **The tests of `install.ps1` run it in that PowerShell** (`scripts/powershell.sh tool` prints its path): the tests
+   of `cargo test -p xtask` (`xtask/src/repo_checks/install_ps1.rs`) download it the first time, skip with a message
+   where it cannot be had (offline), and fail there in CI. They pack their stand-in archives with `zip`, which keeps
+   the mode that lets a stand-in binary run on Linux and macOS.
+4. **A script, not an xtask command**, for decision 3's reason above. `xtask/src/repo_checks/powershell.rs` holds the
+   pins to their form and CI and the justfile to the script.

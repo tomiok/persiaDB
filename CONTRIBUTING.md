@@ -30,6 +30,7 @@ cargo test --workspace
 cargo xtask check-deps
 cargo xtask progress --check
 bash scripts/lint.sh   # when a script under scripts/ or a workflow changed
+bash scripts/powershell.sh   # when a PowerShell script under scripts/ changed
 bash scripts/semver.sh # cargo-semver-checks on persia's API against its release on crates.io
 ```
 
@@ -37,8 +38,11 @@ bash scripts/semver.sh # cargo-semver-checks on persia's API against its release
 pull request, but for three steps only CI runs (the analyzer fingerprints of `test`, the dev compose check of
 `repo-checks`, and cargo-deny on `benches/compare`). CI alone also runs the slower `miri`, `msrv`, `publish-dry-run`
 and `package-tests` jobs (`just miri`, `just msrv`, `just publish-dry-run`, `just package-tests`) and the Windows job
-(`test-windows`), and the `install` and `binstall` jobs, which install the newest Release with `scripts/install.sh` and
-the Release of the workspace's version with cargo-binstall. `scripts/lint.sh` runs shellcheck on `scripts/*.sh` and actionlint on `.github/workflows/`, and
+(`test-windows`), and the `install` and `binstall` jobs, which install the newest Release with `scripts/install.sh`
+(and `scripts/install.ps1` on Windows) and the Release of the workspace's version with cargo-binstall.
+`scripts/lint.sh` runs shellcheck on `scripts/*.sh` and actionlint on `.github/workflows/`, `scripts/powershell.sh`
+runs PSScriptAnalyzer on `scripts/*.ps1` (and gives the tests of `scripts/install.ps1` their PowerShell; those tests
+also need `zip`, and are skipped with a message without it or without the network, except in CI), and
 `scripts/semver.sh` runs cargo-semver-checks on `persia` ([docs/stability.md](./docs/stability.md#the-rust-api) says
 what it checks: a pull request that breaks the API declares the break in `CHANGELOG.md`). Each downloads its tools once
 into `target/tools/` (the versions and SHA-256 it pins, for Linux and macOS on x86_64 and 64-bit Arm), so the first run

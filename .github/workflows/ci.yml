@@ -41,6 +41,10 @@ jobs:
       # finding of any severity, and on a tool that passes a script or a workflow with a finding added. `just lint`
       # runs the same line.
       - run: bash scripts/lint.sh
+      # The PowerShell scripts (ROADMAP 10.5.7): PSScriptAnalyzer on scripts/*.ps1 with the PowerShell and the analyzer
+      # scripts/powershell.sh pins by version and SHA-256, not the image's; a finding of any severity fails, and so
+      # does an analyzer that passes a script with an `Invoke-Expression` added. `just lint` runs the same line.
+      - run: bash scripts/powershell.sh
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       # persia's lib with its default features and with `async` alone, the sets a user of the crate builds, and with
@@ -196,7 +200,8 @@ jobs:
     # `[Unreleased]` of CHANGELOG.md declares the break (an entry `- **Breaking** (`persia`): ...`); on a release PR,
     # unless its version carries the bump. scripts/semver.sh pins the tool (a download checked against its SHA-256, a
     # dependency of no crate) and names the surface (the default features and `async`); `just semver` runs it too. It
-    # does not see the items `persia` re-exports from its dependencies: the public-api snapshot of `repo-checks` does.
+    # does not see the items `persia` re-exports from its dependencies, so the script also compares the public-api
+    # snapshot (held to the source by `repo-checks`) with the one in the release's package (ROADMAP 10.5.29).
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -213,14 +218,17 @@ jobs:
 
   install:
     # ROADMAP 10.5.7: scripts/install.sh installs `persia` from the newest Release (a pre-release included) on Linux
-    # and macOS, as a user runs it. On Linux with the cosign scripts/dist.sh pins, so the release's real signature is
-    # checked with the documented command; on macOS, which has no pinned cosign, with `--no-signature` (the checksum
-    # alone). What it refuses (a changed archive, a bad signature, a machine without an archive) is tested with
-    # stand-ins in `cargo test -p xtask` (xtask/src/repo_checks/install.rs), which runs in the test job on both.
+    # and macOS, and scripts/install.ps1 on Windows, as a user runs them. On Linux with the cosign scripts/dist.sh
+    # pins, and on Windows with the same version of cosign pinned here (dist.sh pins Linux's alone), so the release's
+    # real signature is checked with the documented command; on macOS, which has no pinned cosign, with
+    # `--no-signature` (the checksum alone). install.ps1 runs in Windows PowerShell 5.1 (`powershell.exe`), the one
+    # every Windows has. What the scripts refuse (a changed archive, a bad signature, a machine without an archive) is
+    # tested with stand-ins in `cargo test -p xtask` (xtask/src/repo_checks/install.rs and install_ps1.rs), which runs
+    # in the test job on Linux and macOS.
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -228,22 +236,55 @@ jobs:
         with:
           persist-credentials: false
       - name: Install from the newest Release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
-          OS: ${{ runner.os }}
         run: |
           # The newest Release (the same question the script asks when no version is given), asked here with the
           # job's token: the API's limit without one is per address, and runners share theirs. The script's own
           # reading of the answer is tested on a copy of a real one (xtask/src/repo_checks/install.rs).
           tag="$(gh api "repos/$REPOSITORY/releases?per_page=1" --jq '.[0].tag_name')"
-          if [ "$OS" = Linux ]; then
-            bash scripts/dist.sh cosign-install "$RUNNER_TEMP/cosign"
-            PATH="$RUNNER_TEMP/cosign:$PATH" sh scripts/install.sh --version "$tag" --to "$RUNNER_TEMP/bin"
-          else
-            sh scripts/install.sh --version "$tag" --to "$RUNNER_TEMP/bin" --no-signature
-          fi
-          test "$("$RUNNER_TEMP/bin/persia" --version)" = "persia ${tag#v}"
+          # RUNNER_OS, not an `OS` variable of the step: Windows sets OS=Windows_NT, which install.ps1 reads.
+          case "$RUNNER_OS" in
+            Linux)
+              bash scripts/dist.sh cosign-install "$RUNNER_TEMP/cosign"
+              PATH="$RUNNER_TEMP/cosign:$PATH" sh scripts/install.sh --version "$tag" --to "$RUNNER_TEMP/bin"
+              test "$("$RUNNER_TEMP/bin/persia" --version)" = "persia ${tag#v}"
+              ;;
+            macOS)
+              sh scripts/install.sh --version "$tag" --to "$RUNNER_TEMP/bin" --no-signature
+              test "$("$RUNNER_TEMP/bin/persia" --version)" = "persia ${tag#v}"
+              ;;
+            Windows)
+              # cosign-windows-amd64.exe of the cosign release scripts/dist.sh pins (COSIGN_VERSION, which
+              # xtask/src/repo_checks/install_ps1.rs holds this address to); the sum is GitHub's digest of the asset,
+              # and the one in that release's cosign_checksums.txt.
+              temp="$(cygpath -u "$RUNNER_TEMP")"
+              mkdir -p "$temp/cosign"
+              curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$temp/cosign/cosign.exe" \
+                https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-windows-amd64.exe
+              got="$(sha256sum "$temp/cosign/cosign.exe")"
+              sum=0a5abb35f16b18266d6f3991cb69f8933c4449c1eafb475ae57bde554b273ddf
+              if [ "${got%% *}" != "$sum" ]; then
+                echo "cosign-windows-amd64.exe: SHA-256 ${got%% *}, expected $sum" >&2
+                exit 1
+              fi
+              PATH="$temp/cosign:$PATH" powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/install.ps1 -Version "$tag" -To "$RUNNER_TEMP\bin"
+              test "$("$temp/bin/persia.exe" --version)" = "persia ${tag#v}"
+              # Again, over the binary now there (File.Replace in place of File.Move): one file is left, no copy.
+              PATH="$temp/cosign:$PATH" powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/install.ps1 -Version "$tag" -To "$RUNNER_TEMP\bin"
+              test "$(ls -A "$temp/bin")" = persia.exe
+              # The script's reading of the newest Release when no version is given, on the job's answer and in
+              # Windows PowerShell 5.1, whose ConvertFrom-Json does not spread an array (the script is not run without
+              # -Version here: the API's limit without a token is per address, and runners share theirs).
+              gh api "repos/$REPOSITORY/releases?per_page=1" > "$temp/releases.json"
+              # shellcheck disable=SC2016 # the command is PowerShell, read by powershell.exe, not expanded here
+              parsed="$(PERSIA_RELEASES="$RUNNER_TEMP\releases.json" powershell.exe -NoProfile -Command '$list = $env:PERSIA_RELEASES; $releases = @(Get-Content -Raw -LiteralPath $list | ConvertFrom-Json | ForEach-Object { $_ }); [string] $releases[0].tag_name')"
+              test "${parsed%$'\r'}" = "$tag"
+              ;;
+            *) echo "no install script for $RUNNER_OS" >&2; exit 1 ;;
+          esac
 
   binstall:
     # ROADMAP 10.5.5: the `[package.metadata.binstall]` tables of persia-cli and persia-server, read from the workspace

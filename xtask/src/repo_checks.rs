@@ -26,11 +26,15 @@ mod includes;
 #[cfg(test)]
 mod install;
 #[cfg(test)]
+mod install_ps1;
+#[cfg(test)]
 mod lint;
 #[cfg(test)]
 mod macos_release;
 #[cfg(test)]
 mod packages;
+#[cfg(test)]
+mod powershell;
 #[cfg(test)]
 mod release;
 #[cfg(test)]

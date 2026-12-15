@@ -25,7 +25,7 @@ SPEC.md says *what* the system does; ADRs say *why* it is that way and what was 
 |---|---|---|
 | [0001](./0001-own-engine-and-allowed-dependencies.md) | Own search engine, and a closed list of allowed dependencies | accepted (amended by 0003) |
 | [0002](./0002-blob-hash-sha256.md) | Blobs are identified by SHA-256 | accepted |
-| [0003](./0003-rust-tooling-and-no-build-scripts.md) | Repo tooling in Rust (`xtask`), and no build scripts | accepted (amended 2026-12-13: shellcheck and actionlint as pinned downloads of `scripts/lint.sh`, ROADMAP 10.5.24) |
+| [0003](./0003-rust-tooling-and-no-build-scripts.md) | Repo tooling in Rust (`xtask`), and no build scripts | accepted (amended 2026-12-13: shellcheck and actionlint as pinned downloads of `scripts/lint.sh`, ROADMAP 10.5.24; 2026-12-14: PowerShell and PSScriptAnalyzer as pinned downloads of `scripts/powershell.sh`, ROADMAP 10.5.7) |
 | [0004](./0004-integer-block-codecs.md) | Integer block codecs (delta, bit-packing, postings blocks, FOR) | accepted |
 | [0005](./0005-block-compression-codecs.md) | Block compression codecs and the decompression-bomb guard | accepted |
 | [0006](./0006-block-framing.md) | Block framing of segment sections | accepted |
