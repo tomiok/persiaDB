@@ -44,11 +44,12 @@
 # crates.io, checked against the index's SHA-256 of that package. A line of the release's snapshot that this one no
 # longer has (an item, field, variant, method, trait impl or signature removed or changed, a re-export dropped) is a
 # break, as is a variant added to an enum, or a field added to a variant, that the release's snapshot shows without
-# `#[non_exhaustive]`: they fail unless `[Unreleased]` declares a break of `persia`, the same rule as the tool's. It
-# covers the whole snapshot, `persia`'s own items too (the snapshot does not say where an item is defined). What it
-# cannot show, docs/stability.md lists ("How a change is checked"): a field added to a struct without
-# `#[non_exhaustive]` (the snapshot does not say whether a struct has private fields), and changes the snapshot does
-# not render.
+# `#[non_exhaustive]`, and a field added to a struct the release's snapshot shows as buildable by a caller's struct
+# literal (ROADMAP 10.5.33): neither `#[non_exhaustive]` nor marked `{ /* private fields */ }`, the mark
+# `cargo xtask public-api` writes after a struct with a private field. They fail unless `[Unreleased]` declares a
+# break of `persia`, the same rule as the tool's. It covers the whole snapshot, `persia`'s own items too (the snapshot
+# does not say where an item is defined). What it cannot show, docs/stability.md lists ("How a change is checked"):
+# changes the snapshot does not render.
 #
 # It also fails some changes that break nothing: a renamed parameter, a function made `const`, a new rendering of the
 # same signature after a change of the renderer or of the nightly. Those pass through the committed list of accepted
@@ -57,8 +58,10 @@
 # (`+ <line>`), added by the pull request that makes the change, where review sees it. The check then does not count
 # that release line as gone. An entry the change does not need fails the job, declared or not: its release line is
 # not gone, or its replacement is not a line this snapshot adds. Only a gone line can be accepted; an added variant
-# or field cannot. The release PR empties the list (docs/releasing.md, step 5): its lines are in the release's
-# snapshot from then on, so while the workspace's version is not released the list must have no entry.
+# or field cannot. An entry that replaces a struct's line does tell the check how the release's struct renders, with
+# or without the mark of 10.5.33 (a snapshot older than the mark, such as 0.1.0-alpha's, has none). The release PR
+# empties the list (docs/releasing.md, step 5): its lines are in the release's snapshot from then on, so while the
+# workspace's version is not released the list must have no entry.
 #
 # The tool is a download pinned here by version and SHA-256, as scripts/lint.sh pins its tools, and a dependency of no
 # crate. The SHA-256 of each archive is the digest GitHub's API gives for the release's asset (the release publishes
@@ -284,16 +287,37 @@ snapshot() {
         }
     ' "$scratch/gone" "$scratch/added" "$scratch/accepted" || die "could not read $ACCEPTED's entries"
     touch "$scratch/taken" "$scratch/pairs" "$scratch/stale" || die "could not write to $scratch"
-    # A line of the release that is gone and not accepted (`-`), and an added line (`+`) that is a variant of an
-    # enum, or a field of a variant, that the release lists without `#[non_exhaustive]` (`pub enum ...`,
-    # `pub variant ...`): a `match` or a constructor that listed them all no longer compiles. A variant or field the
-    # release has already is not added (a changed line of it is a `-`). Variant fields have no attributes of their own.
+    # A line of the release that is gone and not accepted (`-`), and an added line (`+`) that a caller's code written
+    # against the release no longer compiles with: a variant of an enum, or a field of a variant, that the release
+    # lists without `#[non_exhaustive]` (`pub enum ...`, `pub variant ...`), which breaks a `match` or a constructor
+    # that listed them all; and a field of a struct the release shows as buildable (ROADMAP 10.5.33), neither
+    # `#[non_exhaustive]` nor marked `{ /* private fields */ }`, which breaks a struct literal or a pattern without
+    # `..`. A unit struct counts as buildable; a tuple struct has no field lines (its fields are in its own line, so
+    # an added one is a `-`). A variant or field the release has already is not added (a changed line of it is a
+    # `-`). Variant and struct fields have no attributes of their own. An accepted entry that replaces a struct's line
+    # of the release says how the release's struct renders now (a snapshot older than the marker shows none): its
+    # struct is buildable as that line shows it.
     LC_ALL=C sort "$scratch/taken" | LC_ALL=C comm -23 "$scratch/gone" - | sed 's/^/- /' > "$scratch/breaks" \
         || die "could not compare the two snapshots"
     awk '
-        FNR == NR {
+        # The path of the struct of the snapshot line `s`, or "" when it is no line of a struct without
+        # `#[non_exhaustive]`; `buildable` is then whether it has no private fields.
+        function struct_of(s) {
+            if (index(s, "pub struct ") != 1) return ""
+            buildable = !(length(s) > length(marker) && substr(s, length(s) - length(marker) + 1) == marker)
+            s = substr(s, 12)
+            sub(/[<( ].*/, "", s)
+            return s
+        }
+        BEGIN { marker = " { /* private fields */ }" }
+        FILENAME == ARGV[1] {
             if (index($0, "pub enum ") == 1) {
                 path = substr($0, 10); sub(/<.*/, "", path); enums[path] = 1
+            }
+            path = struct_of($0)
+            if (path != "" && buildable) structs[path] = 1
+            if (index($0, "pub field ") == 1) {
+                path = substr($0, 11); sub(/: .*/, "", path); members[path] = 1
             }
             line = $0
             sub(/^#\[non_exhaustive\] /, "", line)
@@ -305,10 +329,29 @@ snapshot() {
             }
             next
         }
+        FILENAME == ARGV[2] {
+            if (index($0, "- ") == 1) {
+                was = struct_of(substr($0, 3))
+                next
+            }
+            now = struct_of(substr($0, 3))
+            if (was != "" && now == was) {
+                if (buildable) structs[now] = 1
+                else delete structs[now]
+            } else if (was != "") {
+                delete structs[was]
+            }
+            next
+        }
         {
             line = $0
             sub(/^#\[non_exhaustive\] /, "", line)
-            if (index(line, "pub variant field ") == 1) {
+            if (index(line, "pub field ") == 1) {
+                path = substr(line, 11); sub(/: .*/, "", path)
+                if (path in members) next
+                sub(/::[^:]*$/, "", path)
+                if (path in structs) print "+ " $0
+            } else if (index(line, "pub variant field ") == 1) {
                 path = substr(line, 19); sub(/: .*/, "", path)
                 if (path in fields) next
                 sub(/::[^:]*$/, "", path)
@@ -320,7 +363,8 @@ snapshot() {
                 if (path in enums) print "+ " $0
             }
         }
-    ' "$scratch/released" "$scratch/added" >> "$scratch/breaks" || die "could not compare the two snapshots"
+    ' "$scratch/released" "$scratch/pairs" "$scratch/added" >> "$scratch/breaks" \
+        || die "could not compare the two snapshots"
     if [ -s "$scratch/pairs" ]; then
         echo "semver: $ACCEPTED accepts these lines of the release, each replaced by the line after it:"
         sed 's/^/semver:   /' "$scratch/pairs"
@@ -336,15 +380,16 @@ snapshot() {
     if ! [ -s "$scratch/breaks" ]; then
         if [ -s "$scratch/pairs" ]; then
             echo "semver: $SNAPSHOT keeps every other line of the one of $PACKAGE $version on crates.io, and adds no"
-            echo "semver: variant where that one has no #[non_exhaustive]"
+            echo "semver: variant or field where that one shows neither #[non_exhaustive] nor private fields"
         else
             echo "semver: $SNAPSHOT keeps every line of the one of $PACKAGE $version on crates.io, and adds no variant"
-            echo "semver: where that one has no #[non_exhaustive]"
+            echo "semver: or field where that one shows neither #[non_exhaustive] nor private fields"
         fi
         return "$status"
     fi
     echo "semver: $SNAPSHOT against the one of $PACKAGE $version on crates.io: lines of the release that are gone or"
-    echo "semver: changed (-), and variants or variant fields added where the release has no #[non_exhaustive] (+):"
+    echo "semver: changed (-), and variants or fields added where the release shows neither #[non_exhaustive] nor"
+    echo "semver: private fields (+):"
     sed 's/^/semver:   /' "$scratch/breaks"
     if [ "$state" = declared ]; then
         echo "semver: [Unreleased] of CHANGELOG.md declares a break of $PACKAGE: they pass"

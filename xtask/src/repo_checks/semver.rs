@@ -209,7 +209,9 @@ fn index_line(version: &str, yanked: bool, cksum: &str) -> String {
 }
 
 /// The public-API snapshot of the release `0.3.0` of the tests' trees: header lines, exhaustive and `#[non_exhaustive]`
-/// enums (one generic), unit, tuple and struct variants (one `#[non_exhaustive]`), variant fields, a struct, methods.
+/// enums (one generic), unit, tuple and struct variants (one `#[non_exhaustive]`), variant fields, methods, and structs
+/// (ROADMAP 10.5.33): with private fields, buildable (one generic), `#[non_exhaustive]` with and without private
+/// fields, a unit struct, a tuple struct, and one rendered before the private-fields marker existed (`Legacy`).
 /// Unsorted, as a snapshot need not be for the check.
 #[cfg(unix)]
 const RELEASED: &str = "\
@@ -223,7 +225,18 @@ pub enum persia::Order
 pub enum persia::SortKey
 pub fn persia::Document::insert_extra(&mut self, name: &str, value: persia::Value)
 pub fn persia::Document::new() -> persia::Document
-pub struct persia::Document
+#[non_exhaustive] pub struct persia::Hit
+#[non_exhaustive] pub struct persia::Stats { /* private fields */ }
+pub field persia::Correction::original: alloc::string::String
+pub field persia::Hit::score: f64
+pub field persia::Pair::left: T
+pub field persia::Stats::hits: u64
+pub struct persia::BlobId(_)
+pub struct persia::Correction
+pub struct persia::Document { /* private fields */ }
+pub struct persia::Legacy
+pub struct persia::Pair<T>
+pub struct persia::Unit
 pub variant field persia::Filter::Range::field: persia::FieldId
 pub variant field persia::SortKey::Field::order: persia::Order
 pub variant persia::Blob::Path(std::path::PathBuf)
@@ -700,6 +713,16 @@ fn edited(line: &str, added: &[&str]) -> String {
     text
 }
 
+/// What the script says when the snapshot check finds nothing that breaks.
+#[cfg(unix)]
+const KEPT: &str = "semver: crates/persia/public-api.txt keeps every line of the one of persia 0.3.0 on crates.io, and adds \
+     no variant\nsemver: or field where that one shows neither #[non_exhaustive] nor private fields\n";
+
+/// What the script says when the snapshot check finds nothing that breaks besides the lines the list accepted.
+#[cfg(unix)]
+const KEPT_OTHER: &str = "semver: crates/persia/public-api.txt keeps every other line of the one of persia 0.3.0 on \
+     crates.io, and adds no\nsemver: variant or field where that one shows neither #[non_exhaustive] nor private fields\n";
+
 /// What the script says on standard error when the snapshot check fails a change nothing declares.
 #[cfg(unix)]
 const SNAPSHOT_FAILURE: &str = "semver: the public-API snapshot breaks persia's API (above), and [Unreleased] of \
@@ -713,8 +736,8 @@ const SNAPSHOT_FAILURE: &str = "semver: the public-API snapshot breaks persia's 
 fn report(lines: &[&str]) -> String {
     format!(
         "semver: crates/persia/public-api.txt against the one of persia 0.3.0 on crates.io: lines of the release \
-         that are gone or\nsemver: changed (-), and variants or variant fields added where the release has no \
-         #[non_exhaustive] (+):\n{}",
+         that are gone or\nsemver: changed (-), and variants or fields added where the release shows neither \
+         #[non_exhaustive] nor\nsemver: private fields (+):\n{}",
         lines
             .iter()
             .flat_map(|l| ["semver:   ", l, "\n"])
@@ -737,11 +760,10 @@ fn the_snapshot_fails_a_removed_or_changed_line_of_the_release_unless_a_break_is
     let declared = changelog("- **Breaking** (`persia`): a break.\n");
     let minor = format!("{ASKED} --baseline-version 0.3.0 --release-type minor");
     let major = format!("{ASKED} --baseline-version 0.3.0 --release-type major");
-    let kept = "semver: crates/persia/public-api.txt keeps every line of the one of persia 0.3.0 on crates.io, and \
-                adds no variant\nsemver: where that one has no #[non_exhaustive]\n";
+    let kept = KEPT;
     // Changes that break no caller: the same lines in another order, another header, an added method, a variant
     // added to a `#[non_exhaustive]` enum, a field added to a `#[non_exhaustive]` variant, a new enum with its
-    // variants, a new field of a struct (the snapshot cannot tell whether that one breaks).
+    // variants, a new field of a struct with private fields (more in ROADMAP 10.5.33's test).
     let mut shuffled: Vec<&str> = RELEASED.lines().collect();
     shuffled.reverse();
     let passing = [
@@ -993,8 +1015,7 @@ fn an_accepted_change_passes_without_a_declaration_and_a_stale_entry_fails() {
         );
         said
     };
-    let kept = "semver: crates/persia/public-api.txt keeps every other line of the one of persia 0.3.0 on crates.io, \
-                and adds no\nsemver: variant where that one has no #[non_exhaustive]\n";
+    let kept = KEPT_OTHER;
     let run = |changelog: &str| {
         std::fs::write(tree.root.join("CHANGELOG.md"), changelog).unwrap();
         std::fs::remove_file(tree.root.join("served/ran")).ok();
@@ -1028,8 +1049,8 @@ fn an_accepted_change_passes_without_a_declaration_and_a_stale_entry_fails() {
     // new rendering of a line.
     let new = "pub fn persia::Document::new() -> persia::Document";
     let constant = "pub const fn persia::Document::new() -> persia::Document";
-    let plain = "pub struct persia::Document";
-    let rendered = "pub struct persia::Document { /* private fields */ }";
+    let plain = "pub struct persia::Legacy";
+    let rendered = "pub struct persia::Legacy { /* private fields */ }";
     tree.snapshot(
         &RELEASED
             .replace(old, renamed)
@@ -1291,4 +1312,165 @@ fn the_committed_list_of_accepted_changes_agrees_with_the_snapshot() {
         minus.is_none(),
         "{ACCEPTED}: a `-` line without its `+` line at the end"
     );
+}
+
+/// ROADMAP 10.5.33: a field added to a struct the release shows as buildable (no `#[non_exhaustive]`, no
+/// `{ /* private fields */ }`: all its fields public, or a unit struct) fails unless a break is declared; one added to
+/// a struct with a private field, or with `#[non_exhaustive]`, passes. A struct of the release rendered before the
+/// marker existed counts as buildable, unless an accepted entry replaces its line with the marked one.
+#[cfg(unix)]
+#[allow(clippy::too_many_lines)] // one table of passing changes, one of failing ones, each run the same way
+#[test]
+fn a_field_added_to_a_struct_the_release_shows_as_buildable_fails() {
+    let Some(tree) = Tree::new("buildable") else {
+        return;
+    };
+    tree.index(&[tree.line("0.3.0", false)]);
+    let undeclared = changelog("- An addition.\n");
+    let declared = changelog("- **Breaking** (`persia`): a break.\n");
+    let run = |changelog: &str| {
+        std::fs::write(tree.root.join("CHANGELOG.md"), changelog).unwrap();
+        tree.run(&[], &[])
+    };
+    let legacy = "pub struct persia::Legacy";
+    let marked = "pub struct persia::Legacy { /* private fields */ }";
+    // Fields that break no caller: added to a struct with private fields, to a `#[non_exhaustive]` one with or
+    // without private fields, a new struct with its fields; and a field of `Legacy` once an accepted entry shows that
+    // the release's `Legacy` had private fields.
+    let passing: [(String, String); 5] = [
+        (
+            edited("", &["pub field persia::Document::len: u64"]),
+            String::new(),
+        ),
+        (
+            edited("", &["pub field persia::Hit::rank: u32"]),
+            String::new(),
+        ),
+        (
+            edited("", &["pub field persia::Stats::misses: u64"]),
+            String::new(),
+        ),
+        (
+            edited(
+                "",
+                &[
+                    "pub struct persia::Span",
+                    "pub field persia::Span::start: u64",
+                ],
+            ),
+            String::new(),
+        ),
+        (
+            edited(legacy, &[marked, "pub field persia::Legacy::id: u64"]),
+            format!("- {legacy}\n+ {marked}\n"),
+        ),
+    ];
+    for (here, entries) in &passing {
+        tree.snapshot(here);
+        tree.accepted(entries);
+        let (code, stdout, stderr) = run(&undeclared);
+        assert_eq!((code, stderr.as_str()), (Some(0), ""), "{here}: {stdout}");
+        assert!(
+            stdout.ends_with(if entries.is_empty() { KEPT } else { KEPT_OTHER }),
+            "{here}: {stdout}"
+        );
+    }
+    tree.accepted("");
+    // Fields that break a struct literal: added to a struct whose fields are all public (plain or generic), to a unit
+    // struct, to `Legacy` without an entry (the release shows it buildable; its line is gone too), and a field of
+    // a buildable struct renamed (the old one is gone, the new one added), or retyped (only its old line: it is not
+    // added). A field added to a tuple struct changes its line.
+    let failing: [(String, &[&str]); 7] = [
+        (
+            edited(
+                "",
+                &["pub field persia::Correction::corrected: alloc::string::String"],
+            ),
+            &["+ pub field persia::Correction::corrected: alloc::string::String"],
+        ),
+        (
+            edited("", &["pub field persia::Pair::right: T"]),
+            &["+ pub field persia::Pair::right: T"],
+        ),
+        (
+            edited("", &["pub field persia::Unit::id: u64"]),
+            &["+ pub field persia::Unit::id: u64"],
+        ),
+        (
+            edited(legacy, &[marked, "pub field persia::Legacy::id: u64"]),
+            &[
+                "- pub struct persia::Legacy",
+                "+ pub field persia::Legacy::id: u64",
+            ],
+        ),
+        (
+            edited(
+                "pub field persia::Correction::original: alloc::string::String",
+                &["pub field persia::Correction::source: alloc::string::String"],
+            ),
+            &[
+                "- pub field persia::Correction::original: alloc::string::String",
+                "+ pub field persia::Correction::source: alloc::string::String",
+            ],
+        ),
+        (
+            edited(
+                "pub field persia::Correction::original: alloc::string::String",
+                &["pub field persia::Correction::original: u8"],
+            ),
+            &["- pub field persia::Correction::original: alloc::string::String"],
+        ),
+        (
+            edited(
+                "pub struct persia::BlobId(_)",
+                &["pub struct persia::BlobId(_, u8)"],
+            ),
+            &["- pub struct persia::BlobId(_)"],
+        ),
+    ];
+    for (here, lines) in &failing {
+        tree.snapshot(here);
+        let (code, stdout, stderr) = run(&undeclared);
+        assert_eq!(
+            (code, stderr.as_str()),
+            (Some(1), SNAPSHOT_FAILURE),
+            "{lines:?}: {stdout}"
+        );
+        assert!(stdout.ends_with(&report(lines)), "{lines:?}: {stdout}");
+        let (code, stdout, stderr) = run(&declared);
+        assert_eq!(
+            (code, stderr.as_str()),
+            (Some(0), ""),
+            "{lines:?}: {stdout}"
+        );
+    }
+    // An entry that replaces a buildable struct's line with another buildable line keeps it buildable, and one that
+    // makes it `#[non_exhaustive]` does not.
+    tree.snapshot(&edited(
+        legacy,
+        &[
+            "pub struct persia::Legacy<T>",
+            "pub field persia::Legacy::id: u64",
+        ],
+    ));
+    tree.accepted(&format!("- {legacy}\n+ pub struct persia::Legacy<T>\n"));
+    let (code, stdout, _) = run(&undeclared);
+    assert_eq!(code, Some(1), "{stdout}");
+    assert!(
+        stdout.ends_with(&report(&["+ pub field persia::Legacy::id: u64"])),
+        "{stdout}"
+    );
+    tree.snapshot(&edited(
+        legacy,
+        &[
+            "#[non_exhaustive] pub struct persia::Legacy",
+            "pub field persia::Legacy::id: u64",
+        ],
+    ));
+    tree.accepted(&format!(
+        "- {legacy}\n+ #[non_exhaustive] pub struct persia::Legacy\n"
+    ));
+    let (code, stdout, stderr) = run(&undeclared);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""), "{stdout}");
+    assert_eq!(tree.scratch(), Vec::<String>::new());
 }

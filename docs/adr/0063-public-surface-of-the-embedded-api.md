@@ -81,7 +81,9 @@ would freeze the engine's shape. The owner decided the surface on 2026-11-23 (wa
     variant added where the release shows no `#[non_exhaustive]`, unless `[Unreleased]` declares a break of `persia`.
     Since ROADMAP 10.5.32 a changed line that breaks no caller, such as a renamed parameter, passes without that
     declaration when `scripts/semver-accepted.txt` pairs it with the line that replaces it; an entry the change does
-    not need fails, and the release PR empties the list.)
+    not need fails, and the release PR empties the list. Since ROADMAP 10.5.33 the snapshot marks a struct with a
+    private field `{ /* private fields */ }`, and the job also fails a field added to a struct the release shows as
+    buildable, neither marked nor `#[non_exhaustive]`.)
 
 ## Consequences
 

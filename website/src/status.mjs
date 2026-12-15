@@ -1026,6 +1026,8 @@ function readInput() {
 	// The embedded API as rustdoc sees it (ROADMAP 10.1.12): the committed public-API snapshot.
 	const facade = read('crates/persia/public-api.txt');
 	const facadeFn = (path) => new RegExp(`^pub (?:const )?fn persia::${path}[(<]`, 'm').test(facade);
+	// A struct line, with the mark `cargo xtask public-api` writes after a struct with a private field (ROADMAP 10.5.33).
+	const facadeStruct = (name) => new RegExp(`^pub struct persia::${name}(?: \\{ /\\* private fields \\*/ \\})?$`, 'm').test(facade);
 	const persiaBlob = read('crates/persia/src/internal/blob.rs');
 	const blobLib = read('crates/persia-blob/src/lib.rs');
 	const modules = publicModules(engineLib).filter((name) => name.length > 0);
@@ -1040,12 +1042,12 @@ function readInput() {
 		dbFns,
 		snapshotFns: exportedFns(snapshotRs),
 		// `pub mod internal` is doc(hidden). It is not the embedded API (M10).
-		persiaExports: visibleExports(persiaLib) && /^pub struct persia::Db$/m.test(facade),
+		persiaExports: visibleExports(persiaLib) && facadeStruct('Db'),
 		dbCalls: FACADE_DB.filter((name) => facadeFn(`Db::${name}`)),
 		collectionCalls: FACADE_COLLECTION.filter((name) => facadeFn(`Collection::${name}`)),
 		requestSetters: FACADE_REQUEST.map(([setter]) => setter).filter((name) => facadeFn(`SearchRequest::${name}`)),
 		blobExports: exports(blobLib),
-		hasOpenOptions: /^pub struct persia::OpenOptions$/m.test(facade) || /pub struct OpenOptions\b/.test(dbRs),
+		hasOpenOptions: facadeStruct('OpenOptions') || /pub struct OpenOptions\b/.test(dbRs),
 		hasPutStruct: facadeFn('Collection::put_struct') || dbFns.has('put_struct') || /pub fn put_struct\b/.test(persiaLib),
 		hasPutBlob: facadeFn('Db::put_blob') || dbFns.has('put_blob') || /pub fn put_blob\b/.test(persiaLib) || /pub fn put_blob\b/.test(persiaBlob),
 		hasGetBlob: facadeFn('Db::get_blob') || dbFns.has('get_blob') || /pub fn get_blob\b/.test(persiaLib) || /pub fn get_blob\b/.test(persiaBlob),
