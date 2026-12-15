@@ -1,0 +1,11 @@
+# Changes of crates/persia/public-api.txt that break no caller, accepted by the semver check without a
+# `**Breaking** (`persia`)` declaration (ROADMAP 10.5.32; scripts/semver.sh, docs/stability.md "How a change is
+# checked"). The check compares the snapshot with the one of the release on crates.io and fails a line of the release
+# that is gone or changed: a renamed parameter, a function made `const` or a new rendering of the same signature after
+# a change of the renderer or of the nightly does that too, without breaking anything.
+#
+# An entry is two lines: `- ` and a line of the release's snapshot, then `+ ` and the line of this tree's snapshot that
+# replaces it, byte for byte. The pull request that makes the change adds its entries, and says why each breaks
+# nothing. A line that starts with `#` and a blank line are no entry. An entry the change does not need (its release
+# line is not gone, or its replacement is not added) fails the check, declared or not. The release PR empties the
+# list (docs/releasing.md, step 5).

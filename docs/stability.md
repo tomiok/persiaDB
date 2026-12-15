@@ -78,7 +78,13 @@ covers:
   `#[non_exhaustive]` passes (it does not say whether a struct has private fields), and so do changes it does not
   render (the associated types of a trait impl, the variants of the engine's error types, which it names only in
   signatures). It also fails some changes that break nothing (a renamed parameter, a function made `const`, a new
-  rendering of the same signature after a change of the renderer or of the nightly): those need the declaration too.
+  rendering of the same signature after a change of the renderer or of the nightly). Those pass without the
+  declaration through [`scripts/semver-accepted.txt`](../scripts/semver-accepted.txt) (ROADMAP 10.5.32): the pull
+  request that makes such a change adds an entry for each line it changes, the release's line (`- ...`) and the line
+  that replaces it (`+ ...`), and says why it breaks nothing; review checks that claim, which the job takes on trust.
+  An entry the change does not need (its release line is not gone, or its replacement is not added) fails the job,
+  declared or not. Only a gone line can be accepted, never an added variant or field. The release PR empties the
+  list ([`docs/releasing.md`](./releasing.md), step 5), and the job fails it while the list has an entry.
 - It passes an added item in a patch release, which the table does not allow.
 
 ## The server's HTTP API
