@@ -119,7 +119,7 @@ fn rendered(fix: &J) -> String {
 fn a_fixture_crate_renders_its_public_items_sorted_with_its_re_exports_expanded() {
     assert_eq!(
         rendered(&fix(&[])),
-        "#[non_exhaustive] pub struct fix::Foo\n\
+        "#[non_exhaustive] pub struct fix::Foo { /* private fields */ }\n\
          impl core::clone::Clone for fix::Foo\n\
          pub field fix::Foo::x: u32\n\
          pub field fix::Foo::y: fix::Bar\n\
@@ -663,4 +663,79 @@ fn the_recorded_items_are_as_many_as_the_listing_lines_that_name_one() {
         .unwrap_err()
         .to_string();
     assert!(err.contains("6 lines") && err.contains("7 items"), "{err}");
+}
+
+/// A plain struct item `name` with the fields `fields` (ids), whether rustdoc stripped some, and its attributes.
+fn plain_struct(name: &str, fields: &[u64], stripped: bool, attrs: &J) -> J {
+    json!({"name": name, "visibility": "public", "attrs": attrs,
+           "inner": {"struct": {"kind": {"plain": {"fields": fields, "has_stripped_fields": stripped}},
+                                "generics": {"params": [], "where_predicates": []}, "impls": []}}})
+}
+
+/// A field item `name: u8`, public or not.
+fn field(name: &str, public: bool) -> J {
+    json!({"name": name, "visibility": if public { "public" } else { "default" }, "attrs": [],
+           "inner": {"struct_field": {"primitive": "u8"}}})
+}
+
+/// ROADMAP 10.5.33: a plain struct with a private field (one rustdoc stripped, or one it lists that is not public) is
+/// marked `{ /* private fields */ }`, with or without `#[non_exhaustive]`; one whose fields are all public, a unit
+/// struct and a tuple struct (which shows a private field as `_`) are not.
+#[test]
+fn a_struct_with_a_private_field_is_marked() {
+    let mut index = json!({
+        "0": {"id": 0, "name": "st", "visibility": "public", "attrs": [],
+              "inner": {"module": {"is_crate": true, "items": [1, 2, 3, 4, 5, 6, 7, 8], "is_stripped": false}}},
+        "1": plain_struct("Open", &[11, 12], false, &json!([])),
+        "2": plain_struct("Stripped", &[21], true, &json!([])),
+        "3": plain_struct("Listed", &[31, 32], false, &json!([])),
+        "4": plain_struct("Closed", &[41], true, &json!(["non_exhaustive"])),
+        "5": plain_struct("Wide", &[51], false, &json!(["non_exhaustive"])),
+        "6": plain_struct("Empty", &[], false, &json!([])),
+        "7": {"name": "Unit", "visibility": "public", "attrs": [],
+              "inner": {"struct": {"kind": "unit", "generics": {"params": [], "where_predicates": []}, "impls": []}}},
+        "8": {"name": "Pair", "visibility": "public", "attrs": [],
+              "inner": {"struct": {"kind": {"tuple": [81, null]},
+                                   "generics": {"params": [], "where_predicates": []}, "impls": []}}},
+        "11": field("a", true),
+        "12": field("b", true),
+        "21": field("c", true),
+        "31": field("d", true),
+        "32": field("e", false),
+        "41": field("f", true),
+        "51": field("g", true),
+        "81": field("0", true),
+    });
+    let mut paths = serde_json::Map::new();
+    for (id, item) in index.as_object_mut().unwrap() {
+        item["id"] = json!(id.parse::<u64>().unwrap());
+        if let Some(name) = item["name"].as_str()
+            && item["inner"].get("struct").is_some()
+        {
+            paths.insert(
+                id.clone(),
+                json!({"crate_id": 0, "path": ["st", name], "kind": "struct"}),
+            );
+        }
+    }
+    let krate = json!({"root": 0, "format_version": FORMAT_VERSION, "index": index, "paths": paths,
+                       "external_crates": {}});
+    let crates = Crates::new(Crate::parse(&krate.to_string()).unwrap(), vec![]).unwrap();
+    assert_eq!(
+        render(&crates).unwrap(),
+        "#[non_exhaustive] pub struct st::Closed { /* private fields */ }\n\
+         #[non_exhaustive] pub struct st::Wide\n\
+         pub field st::Closed::f: u8\n\
+         pub field st::Listed::d: u8\n\
+         pub field st::Open::a: u8\n\
+         pub field st::Open::b: u8\n\
+         pub field st::Stripped::c: u8\n\
+         pub field st::Wide::g: u8\n\
+         pub struct st::Empty\n\
+         pub struct st::Listed { /* private fields */ }\n\
+         pub struct st::Open\n\
+         pub struct st::Pair(u8, _)\n\
+         pub struct st::Stripped { /* private fields */ }\n\
+         pub struct st::Unit\n"
+    );
 }

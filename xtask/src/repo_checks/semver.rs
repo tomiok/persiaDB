@@ -21,6 +21,8 @@ use super::guides::read;
 use super::lint::{executable, sha256};
 
 const SCRIPT: &str = "scripts/semver.sh";
+/// The list of accepted snapshot changes the script reads (ROADMAP 10.5.32).
+const ACCEPTED: &str = "scripts/semver-accepted.txt";
 
 /// The machines the tool is pinned for, as `uname -sm` prints them, with the target of the archive each gets.
 const MACHINES: [(&str, &str); 4] = [
@@ -207,7 +209,9 @@ fn index_line(version: &str, yanked: bool, cksum: &str) -> String {
 }
 
 /// The public-API snapshot of the release `0.3.0` of the tests' trees: header lines, exhaustive and `#[non_exhaustive]`
-/// enums (one generic), unit, tuple and struct variants (one `#[non_exhaustive]`), variant fields, a struct, methods.
+/// enums (one generic), unit, tuple and struct variants (one `#[non_exhaustive]`), variant fields, methods, and structs
+/// (ROADMAP 10.5.33): with private fields, buildable (one generic), `#[non_exhaustive]` with and without private
+/// fields, a unit struct, a tuple struct, and one rendered before the private-fields marker existed (`Legacy`).
 /// Unsorted, as a snapshot need not be for the check.
 #[cfg(unix)]
 const RELEASED: &str = "\
@@ -221,7 +225,18 @@ pub enum persia::Order
 pub enum persia::SortKey
 pub fn persia::Document::insert_extra(&mut self, name: &str, value: persia::Value)
 pub fn persia::Document::new() -> persia::Document
-pub struct persia::Document
+#[non_exhaustive] pub struct persia::Hit
+#[non_exhaustive] pub struct persia::Stats { /* private fields */ }
+pub field persia::Correction::original: alloc::string::String
+pub field persia::Hit::score: f64
+pub field persia::Pair::left: T
+pub field persia::Stats::hits: u64
+pub struct persia::BlobId(_)
+pub struct persia::Correction
+pub struct persia::Document { /* private fields */ }
+pub struct persia::Legacy
+pub struct persia::Pair<T>
+pub struct persia::Unit
 pub variant field persia::Filter::Range::field: persia::FieldId
 pub variant field persia::SortKey::Field::order: persia::Order
 pub variant persia::Blob::Path(std::path::PathBuf)
@@ -309,7 +324,19 @@ impl Tree {
             ),
         };
         tree.snapshot(RELEASED);
+        tree.accepted("");
         Some(tree)
+    }
+
+    /// Writes the tree's list of accepted changes, `scripts/semver-accepted.txt`: a header, then `entries`.
+    fn accepted(&self, entries: &str) {
+        std::fs::write(
+            self.root.join(ACCEPTED),
+            format!(
+                "# Accepted changes of the snapshot.\n#\n# - a comment is no entry\n\n{entries}"
+            ),
+        )
+        .unwrap();
     }
 
     /// A line of the index for `persia` at `version`: the package of `0.3.0` has the SHA-256 of the one served.
@@ -686,6 +713,38 @@ fn edited(line: &str, added: &[&str]) -> String {
     text
 }
 
+/// What the script says when the snapshot check finds nothing that breaks.
+#[cfg(unix)]
+const KEPT: &str = "semver: crates/persia/public-api.txt keeps every line of the one of persia 0.3.0 on crates.io, and adds \
+     no variant\nsemver: or field where that one shows neither #[non_exhaustive] nor private fields\n";
+
+/// What the script says when the snapshot check finds nothing that breaks besides the lines the list accepted.
+#[cfg(unix)]
+const KEPT_OTHER: &str = "semver: crates/persia/public-api.txt keeps every other line of the one of persia 0.3.0 on \
+     crates.io, and adds no\nsemver: variant or field where that one shows neither #[non_exhaustive] nor private fields\n";
+
+/// What the script says on standard error when the snapshot check fails a change nothing declares.
+#[cfg(unix)]
+const SNAPSHOT_FAILURE: &str = "semver: the public-API snapshot breaks persia's API (above), and [Unreleased] of \
+     CHANGELOG.md declares no break of persia. A break needs an entry `- **Breaking** (`persia`): ...` there, and the \
+     release that ships it the version bump docs/stability.md requires. A change that breaks no caller (a renamed \
+     parameter, a function made `const`, a new rendering) is accepted instead by an entry in \
+     scripts/semver-accepted.txt\n";
+
+/// The snapshot check's report of the breaking `lines` (`- ...`, `+ ...`).
+#[cfg(unix)]
+fn report(lines: &[&str]) -> String {
+    format!(
+        "semver: crates/persia/public-api.txt against the one of persia 0.3.0 on crates.io: lines of the release \
+         that are gone or\nsemver: changed (-), and variants or fields added where the release shows neither \
+         #[non_exhaustive] nor\nsemver: private fields (+):\n{}",
+        lines
+            .iter()
+            .flat_map(|l| ["semver:   ", l, "\n"])
+            .collect::<String>()
+    )
+}
+
 /// ROADMAP 10.5.29: the snapshot of the tree against the one in the release's package. A change that keeps every line
 /// of the release, and adds no variant where the release has no `#[non_exhaustive]`, passes; any other fails unless
 /// `[Unreleased]` declares a break of `persia`, and then passes with the same report. The tool runs either way.
@@ -701,11 +760,10 @@ fn the_snapshot_fails_a_removed_or_changed_line_of_the_release_unless_a_break_is
     let declared = changelog("- **Breaking** (`persia`): a break.\n");
     let minor = format!("{ASKED} --baseline-version 0.3.0 --release-type minor");
     let major = format!("{ASKED} --baseline-version 0.3.0 --release-type major");
-    let kept = "semver: crates/persia/public-api.txt keeps every line of the one of persia 0.3.0 on crates.io, and \
-                adds no variant\nsemver: where that one has no #[non_exhaustive]\n";
+    let kept = KEPT;
     // Changes that break no caller: the same lines in another order, another header, an added method, a variant
     // added to a `#[non_exhaustive]` enum, a field added to a `#[non_exhaustive]` variant, a new enum with its
-    // variants, a new field of a struct (the snapshot cannot tell whether that one breaks).
+    // variants, a new field of a struct with private fields (more in ROADMAP 10.5.33's test).
     let mut shuffled: Vec<&str> = RELEASED.lines().collect();
     shuffled.reverse();
     let passing = [
@@ -803,19 +861,9 @@ fn the_snapshot_fails_a_removed_or_changed_line_of_the_release_unless_a_break_is
             &["- pub variant field persia::SortKey::Field::order: persia::Order"],
         ),
     ];
-    let failure = "semver: the public-API snapshot breaks persia's API (above), and [Unreleased] of CHANGELOG.md \
-                   declares no break of persia. A break needs an entry `- **Breaking** (`persia`): ...` there, and \
-                   the release that ships it the version bump docs/stability.md requires\n";
+    let failure = SNAPSHOT_FAILURE;
     for (here, lines) in &failing {
-        let report = format!(
-            "semver: crates/persia/public-api.txt against the one of persia 0.3.0 on crates.io: lines of the release \
-             that are gone or\nsemver: changed (-), and variants or variant fields added where the release has no \
-             #[non_exhaustive] (+):\n{}",
-            lines
-                .iter()
-                .flat_map(|l| ["semver:   ", l, "\n"])
-                .collect::<String>()
-        );
+        let report = report(lines);
         tree.snapshot(here);
         // Not declared: the check fails, after the tool has run too.
         std::fs::write(tree.root.join("CHANGELOG.md"), &undeclared).unwrap();
@@ -929,4 +977,557 @@ fn the_snapshot_is_part_of_the_package_of_persia() {
         constant(&script, "CRATES"),
         "https://static.crates.io/crates"
     );
+}
+
+/// The stale-entry report's first two lines (standard error).
+#[cfg(unix)]
+const STALE: &str = "semver: scripts/semver-accepted.txt has entries this change does not need (below): an entry is \
+     a line the change\nsemver: removes from the release's snapshot and the line it adds in its place. Remove them\n";
+
+/// ROADMAP 10.5.32: a change of the snapshot that breaks no caller (a renamed parameter, a function made `const`, a
+/// new rendering) passes with its entry in `scripts/semver-accepted.txt` and no declaration; the same change without
+/// the entry fails; and an entry the change does not need fails, declared or not.
+#[cfg(unix)]
+#[allow(clippy::too_many_lines)] // one change after another, each run the same way
+#[test]
+fn an_accepted_change_passes_without_a_declaration_and_a_stale_entry_fails() {
+    let Some(tree) = Tree::new("accepted") else {
+        return;
+    };
+    tree.index(&[tree.line("0.3.0", false)]);
+    let undeclared = changelog("- An addition.\n");
+    let declared = changelog("- **Breaking** (`persia`): a break.\n");
+    let minor = format!("{ASKED} --baseline-version 0.3.0 --release-type minor");
+    let major = format!("{ASKED} --baseline-version 0.3.0 --release-type major");
+    let old = "pub fn persia::Document::insert_extra(&mut self, name: &str, value: persia::Value)";
+    let renamed =
+        "pub fn persia::Document::insert_extra(&mut self, key: &str, value: persia::Value)";
+    let entry = format!("- {old}\n+ {renamed}\n");
+    let accepts = |pairs: &[(&str, &str)]| {
+        let mut said = String::from(
+            "semver: scripts/semver-accepted.txt accepts these lines of the release, each replaced by the line \
+             after it:\n",
+        );
+        said.extend(
+            pairs
+                .iter()
+                .map(|(minus, plus)| format!("semver:   - {minus}\nsemver:   + {plus}\n")),
+        );
+        said
+    };
+    let kept = KEPT_OTHER;
+    let run = |changelog: &str| {
+        std::fs::write(tree.root.join("CHANGELOG.md"), changelog).unwrap();
+        std::fs::remove_file(tree.root.join("served/ran")).ok();
+        tree.run(&[], &[])
+    };
+
+    // A renamed parameter without its entry fails.
+    tree.snapshot(&edited(old, &[renamed]));
+    let (code, stdout, stderr) = run(&undeclared);
+    assert_eq!(
+        (code, stderr.as_str()),
+        (Some(1), SNAPSHOT_FAILURE),
+        "{stdout}"
+    );
+    assert!(
+        stdout.ends_with(&report(&[&format!("- {old}")])),
+        "{stdout}"
+    );
+    assert_eq!(tree.said("ran"), [minor.as_str()]);
+    // With its entry it passes, without a declaration, and the run says what the list accepted.
+    tree.accepted(&entry);
+    let (code, stdout, stderr) = run(&undeclared);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""), "{stdout}");
+    assert!(
+        stdout.ends_with(&(accepts(&[(old, renamed)]) + kept)),
+        "{stdout}"
+    );
+    assert_eq!(tree.said("ran"), [minor.as_str()]);
+
+    // Several entries, with comments and blank lines between them: a renamed parameter, a function made `const`, a
+    // new rendering of a line.
+    let new = "pub fn persia::Document::new() -> persia::Document";
+    let constant = "pub const fn persia::Document::new() -> persia::Document";
+    let plain = "pub struct persia::Legacy";
+    let rendered = "pub struct persia::Legacy { /* private fields */ }";
+    tree.snapshot(
+        &RELEASED
+            .replace(old, renamed)
+            .replace(new, constant)
+            .replace(&format!("{plain}\n"), &format!("{rendered}\n")),
+    );
+    tree.accepted(&format!(
+        "# A renamed parameter.\n{entry}\n# Made `const`.\n- {new}\n+ {constant}\n\n# A new rendering.\n- {plain}\n\
+         + {rendered}\n# The end.\n"
+    ));
+    let (code, stdout, stderr) = run(&undeclared);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""), "{stdout}");
+    assert!(
+        stdout.ends_with(&(accepts(&[(old, renamed), (new, constant), (plain, rendered)]) + kept)),
+        "{stdout}"
+    );
+
+    // An accepted change beside a break: the break alone is reported, and fails until it is declared.
+    tree.snapshot(&edited(new, &[]).replace(old, renamed));
+    tree.accepted(&entry);
+    let (code, stdout, stderr) = run(&undeclared);
+    assert_eq!(
+        (code, stderr.as_str()),
+        (Some(1), SNAPSHOT_FAILURE),
+        "{stdout}"
+    );
+    assert!(
+        stdout.ends_with(&(accepts(&[(old, renamed)]) + &report(&[&format!("- {new}")]))),
+        "{stdout}"
+    );
+    let (code, stdout, stderr) = run(&declared);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""), "{stdout}");
+    assert_eq!(tree.said("ran"), [major.as_str()]);
+
+    // An entry accepts the gone line only, never an added variant or field: a variant of an exhaustive enum, and a
+    // field of a struct whose fields are all public, renamed with an entry each, still fail on the added line.
+    for (minus, plus) in [
+        (
+            "pub variant persia::Order::Asc",
+            "pub variant persia::Order::Ascending",
+        ),
+        (
+            "pub field persia::Correction::original: alloc::string::String",
+            "pub field persia::Correction::source: alloc::string::String",
+        ),
+    ] {
+        tree.snapshot(&edited(minus, &[plus]));
+        tree.accepted(&format!("- {minus}\n+ {plus}\n"));
+        let (code, stdout, stderr) = run(&undeclared);
+        assert_eq!(
+            (code, stderr.as_str()),
+            (Some(1), SNAPSHOT_FAILURE),
+            "{plus}: {stdout}"
+        );
+        assert!(
+            stdout.ends_with(&(accepts(&[(minus, plus)]) + &report(&[&format!("+ {plus}")]))),
+            "{plus}: {stdout}"
+        );
+        let (code, stdout, stderr) = run(&declared);
+        assert_eq!((code, stderr.as_str()), (Some(0), ""), "{plus}: {stdout}");
+    }
+
+    // Stale entries: the release line is not gone (the change was undone, or the line is no line of the release),
+    // or its replacement is not added (another one, or a line the release has already). Each fails, declared or not,
+    // and the tool runs.
+    let not_removed = "semver:     (the change does not remove this line of the release)\n";
+    let not_added = "semver:     (the change does not add this line)\n";
+    let other = "pub fn persia::Document::insert_extra(&mut self, k: &str, value: persia::Value)";
+    let stale: [(String, String, String, &str); 5] = [
+        // The change undone: the tree is the release.
+        (
+            RELEASED.to_owned(),
+            entry.clone(),
+            format!("semver:   - {old}\nsemver:   + {renamed}\n{not_removed}{not_added}"),
+            "",
+        ),
+        // A release line that is no line of the release, beside a needed entry.
+        (
+            edited(old, &[renamed]),
+            format!("{entry}- pub fn persia::Gone()\n+ {renamed}\n"),
+            format!("semver:   - pub fn persia::Gone()\nsemver:   + {renamed}\n{not_removed}"),
+            "",
+        ),
+        // Another replacement than the tree's: its release line is a break too.
+        (
+            edited(old, &[renamed]),
+            format!("- {old}\n+ {other}\n"),
+            format!("semver:   - {old}\nsemver:   + {other}\n{not_added}"),
+            old,
+        ),
+        // A replacement the release has already.
+        (
+            edited(old, &[renamed]),
+            format!("- {old}\n+ {new}\n"),
+            format!("semver:   - {old}\nsemver:   + {new}\n{not_added}"),
+            old,
+        ),
+        // A release line with its `- ` and the same line as its replacement.
+        (
+            edited(old, &[renamed]),
+            format!("{entry}- {new}\n+ {new}\n"),
+            format!("semver:   - {new}\nsemver:   + {new}\n{not_removed}{not_added}"),
+            "",
+        ),
+    ];
+    for (here, entries, said, broken) in &stale {
+        tree.snapshot(here);
+        tree.accepted(entries);
+        let (code, stdout, stderr) = run(&undeclared);
+        let failure = if broken.is_empty() {
+            String::new()
+        } else {
+            assert!(
+                stdout.ends_with(&report(&[&format!("- {broken}")])),
+                "{entries}: {stdout}"
+            );
+            SNAPSHOT_FAILURE.to_owned()
+        };
+        assert_eq!(
+            (code, stderr.as_str()),
+            (Some(1), format!("{STALE}{said}{failure}").as_str()),
+            "{entries}: {stdout}"
+        );
+        assert_eq!(tree.said("ran"), [minor.as_str()], "{entries}");
+        let (code, stdout, stderr) = run(&declared);
+        assert_eq!(
+            (code, stderr.as_str()),
+            (Some(1), format!("{STALE}{said}").as_str()),
+            "{entries}: {stdout}"
+        );
+        assert_eq!(tree.said("ran"), [major.as_str()], "{entries}");
+    }
+    assert_eq!(tree.scratch(), Vec::<String>::new());
+}
+
+/// ROADMAP 10.5.32: a list of accepted changes that is not one, or none, is refused before anything is downloaded or
+/// read from the network (not even the tool), with the line that is wrong.
+#[cfg(unix)]
+#[test]
+fn a_malformed_list_of_accepted_changes_stops_the_check() {
+    let Some(tree) = Tree::new("malformed") else {
+        return;
+    };
+    tree.index(&[tree.line("0.3.0", false)]);
+    std::fs::write(
+        tree.root.join("CHANGELOG.md"),
+        changelog("- An addition.\n"),
+    )
+    .unwrap();
+    // The header of `Tree::accepted` is four lines: the first entry is line 5.
+    let without_plus = "a `-` line not followed by the `+` line that replaces it";
+    let other = "not `# ...`, `- <line of the release>` or `+ <line that replaces it>`";
+    for (entries, line, why) in [
+        (
+            "+ pub fn persia::f()\n",
+            5,
+            "a `+` line without the `-` line of the release it replaces",
+        ),
+        ("- pub fn persia::f()\n", 5, without_plus),
+        ("- pub fn persia::f()\n\n# no `+`\n", 5, without_plus),
+        (
+            "- pub fn persia::f()\n# a comment inside the entry\n+ pub fn persia::g()\n",
+            5,
+            without_plus,
+        ),
+        (
+            "- pub fn persia::f()\n\n+ pub fn persia::g()\n",
+            5,
+            without_plus,
+        ),
+        (
+            "- pub fn persia::f()\n- pub fn persia::g()\n+ pub fn persia::h()\n",
+            5,
+            without_plus,
+        ),
+        (
+            "- pub fn persia::f()\n+ pub fn persia::g()\n+ pub fn persia::h()\n",
+            7,
+            "a `+` line without the `-` line of the release it replaces",
+        ),
+        ("pub fn persia::f()\n", 5, other),
+        ("- \n+ pub fn persia::f()\n", 5, other),
+        ("-pub fn persia::f()\n", 5, other),
+        (" - pub fn persia::f()\n", 5, other),
+        (
+            "- pub fn persia::f()\n+ pub fn persia::g()\n- pub fn persia::f()\n+ pub fn persia::h()\n",
+            7,
+            "the release line `pub fn persia::f()` is accepted twice",
+        ),
+    ] {
+        tree.accepted(entries);
+        std::fs::remove_file(tree.root.join("served/log")).ok();
+        let (code, stdout, stderr) = tree.run(&[], &[]);
+        assert_eq!(
+            (code, stdout.as_str(), stderr.as_str()),
+            (
+                Some(1),
+                "",
+                format!("semver: scripts/semver-accepted.txt:{line}: {why}\n").as_str()
+            ),
+            "{entries}"
+        );
+        assert_eq!(
+            tree.said("log"),
+            Vec::<String>::new(),
+            "{entries}: a download"
+        );
+        assert_eq!(tree.said("ran"), Vec::<String>::new(), "{entries}");
+    }
+    std::fs::remove_file(tree.root.join(ACCEPTED)).unwrap();
+    std::fs::remove_file(tree.root.join("served/log")).ok();
+    let (code, stdout, stderr) = tree.run(&[], &[]);
+    assert_eq!(tree.said("log"), Vec::<String>::new(), "a download");
+    assert_eq!(tree.said("ran"), Vec::<String>::new());
+    assert_eq!(
+        (code, stdout.as_str(), stderr.as_str()),
+        (
+            Some(1),
+            "",
+            "semver: scripts/semver-accepted.txt is not a file\n"
+        )
+    );
+}
+
+/// ROADMAP 10.5.32: the release PR, whose version is not released yet, empties the list: the release's snapshot will
+/// have the lines its entries accept. The tool runs first.
+#[cfg(unix)]
+#[test]
+fn a_version_that_is_not_released_needs_an_empty_list_of_accepted_changes() {
+    let Some(tree) = Tree::new("release-pr") else {
+        return;
+    };
+    tree.index(&[tree.line("0.2.0", false)]);
+    std::fs::write(
+        tree.root.join("CHANGELOG.md"),
+        changelog("- An addition.\n"),
+    )
+    .unwrap();
+    tree.accepted("- pub fn persia::f(a: u8)\n+ pub fn persia::f(b: u8)\n");
+    let (code, _, stderr) = tree.run(&[], &[]);
+    assert_eq!(
+        (code, stderr.as_str()),
+        (
+            Some(1),
+            "semver: scripts/semver-accepted.txt has entries, and persia 0.3.0 is not a release on crates.io: the \
+             release PR empties the list (docs/releasing.md, step 5), since the release's snapshot has the lines \
+             they accept\n"
+        )
+    );
+    assert_eq!(tree.said("ran"), [ASKED]);
+    // Comments alone are no entry.
+    tree.accepted("# Nothing accepted.\n");
+    let (code, _, stderr) = tree.run(&[], &[]);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""));
+}
+
+/// The committed list of accepted changes is in the form the script reads, and agrees with the committed snapshot:
+/// each release line it accepts is gone from it, and each replacement is a line of it. (Whether the release has those
+/// lines is the `semver` job's to check, with the network.)
+#[test]
+fn the_committed_list_of_accepted_changes_agrees_with_the_snapshot() {
+    let script = read(SCRIPT);
+    assert_eq!(constant(&script, "ACCEPTED"), ACCEPTED);
+    let list = read(ACCEPTED);
+    let snapshot = read(crate::public_api::SNAPSHOT);
+    let lines: std::collections::HashSet<&str> = snapshot.lines().collect();
+    let mut minus: Option<&str> = None;
+    let mut seen = std::collections::HashSet::new();
+    for (n, line) in list.lines().enumerate() {
+        let at = n + 1;
+        if line.starts_with('#') || line.trim().is_empty() {
+            continue;
+        }
+        if let Some(m) = line.strip_prefix("- ") {
+            assert!(
+                minus.is_none(),
+                "{ACCEPTED}:{at}: a `-` line after a `-` line"
+            );
+            assert!(seen.insert(m), "{ACCEPTED}:{at}: `{m}` twice");
+            assert!(
+                !lines.contains(m),
+                "{ACCEPTED}:{at}: `{m}` is still a line of {}: the entry is stale",
+                crate::public_api::SNAPSHOT
+            );
+            minus = Some(m);
+        } else if let Some(p) = line.strip_prefix("+ ") {
+            assert!(
+                minus.take().is_some(),
+                "{ACCEPTED}:{at}: a `+` line without its `-` line"
+            );
+            assert!(
+                lines.contains(p),
+                "{ACCEPTED}:{at}: `{p}` is no line of {}: the entry is stale",
+                crate::public_api::SNAPSHOT
+            );
+        } else {
+            panic!("{ACCEPTED}:{at}: `{line}` is not `# ...`, `- ...` or `+ ...`");
+        }
+    }
+    assert!(
+        minus.is_none(),
+        "{ACCEPTED}: a `-` line without its `+` line at the end"
+    );
+}
+
+/// ROADMAP 10.5.33: a field added to a struct the release shows as buildable (no `#[non_exhaustive]`, no
+/// `{ /* private fields */ }`: all its fields public, or a unit struct) fails unless a break is declared; one added to
+/// a struct with a private field, or with `#[non_exhaustive]`, passes. A struct of the release rendered before the
+/// marker existed counts as buildable, unless an accepted entry replaces its line with the marked one.
+#[cfg(unix)]
+#[allow(clippy::too_many_lines)] // one table of passing changes, one of failing ones, each run the same way
+#[test]
+fn a_field_added_to_a_struct_the_release_shows_as_buildable_fails() {
+    let Some(tree) = Tree::new("buildable") else {
+        return;
+    };
+    tree.index(&[tree.line("0.3.0", false)]);
+    let undeclared = changelog("- An addition.\n");
+    let declared = changelog("- **Breaking** (`persia`): a break.\n");
+    let run = |changelog: &str| {
+        std::fs::write(tree.root.join("CHANGELOG.md"), changelog).unwrap();
+        tree.run(&[], &[])
+    };
+    let legacy = "pub struct persia::Legacy";
+    let marked = "pub struct persia::Legacy { /* private fields */ }";
+    // Fields that break no caller: added to a struct with private fields, to a `#[non_exhaustive]` one with or
+    // without private fields, a new struct with its fields; and a field of `Legacy` once an accepted entry shows that
+    // the release's `Legacy` had private fields.
+    let passing: [(String, String); 5] = [
+        (
+            edited("", &["pub field persia::Document::len: u64"]),
+            String::new(),
+        ),
+        (
+            edited("", &["pub field persia::Hit::rank: u32"]),
+            String::new(),
+        ),
+        (
+            edited("", &["pub field persia::Stats::misses: u64"]),
+            String::new(),
+        ),
+        (
+            edited(
+                "",
+                &[
+                    "pub struct persia::Span",
+                    "pub field persia::Span::start: u64",
+                ],
+            ),
+            String::new(),
+        ),
+        (
+            edited(legacy, &[marked, "pub field persia::Legacy::id: u64"]),
+            format!("- {legacy}\n+ {marked}\n"),
+        ),
+    ];
+    for (here, entries) in &passing {
+        tree.snapshot(here);
+        tree.accepted(entries);
+        let (code, stdout, stderr) = run(&undeclared);
+        assert_eq!((code, stderr.as_str()), (Some(0), ""), "{here}: {stdout}");
+        assert!(
+            stdout.ends_with(if entries.is_empty() { KEPT } else { KEPT_OTHER }),
+            "{here}: {stdout}"
+        );
+    }
+    tree.accepted("");
+    // Fields that break a struct literal: added to a struct whose fields are all public (plain or generic), to a unit
+    // struct, to `Legacy` without an entry (the release shows it buildable; its line is gone too), and a field of
+    // a buildable struct renamed (the old one is gone, the new one added), or retyped (only its old line: it is not
+    // added). A field added to a tuple struct changes its line.
+    let failing: [(String, &[&str]); 7] = [
+        (
+            edited(
+                "",
+                &["pub field persia::Correction::corrected: alloc::string::String"],
+            ),
+            &["+ pub field persia::Correction::corrected: alloc::string::String"],
+        ),
+        (
+            edited("", &["pub field persia::Pair::right: T"]),
+            &["+ pub field persia::Pair::right: T"],
+        ),
+        (
+            edited("", &["pub field persia::Unit::id: u64"]),
+            &["+ pub field persia::Unit::id: u64"],
+        ),
+        (
+            edited(legacy, &[marked, "pub field persia::Legacy::id: u64"]),
+            &[
+                "- pub struct persia::Legacy",
+                "+ pub field persia::Legacy::id: u64",
+            ],
+        ),
+        (
+            edited(
+                "pub field persia::Correction::original: alloc::string::String",
+                &["pub field persia::Correction::source: alloc::string::String"],
+            ),
+            &[
+                "- pub field persia::Correction::original: alloc::string::String",
+                "+ pub field persia::Correction::source: alloc::string::String",
+            ],
+        ),
+        (
+            edited(
+                "pub field persia::Correction::original: alloc::string::String",
+                &["pub field persia::Correction::original: u8"],
+            ),
+            &["- pub field persia::Correction::original: alloc::string::String"],
+        ),
+        (
+            edited(
+                "pub struct persia::BlobId(_)",
+                &["pub struct persia::BlobId(_, u8)"],
+            ),
+            &["- pub struct persia::BlobId(_)"],
+        ),
+    ];
+    for (here, lines) in &failing {
+        tree.snapshot(here);
+        let (code, stdout, stderr) = run(&undeclared);
+        assert_eq!(
+            (code, stderr.as_str()),
+            (Some(1), SNAPSHOT_FAILURE),
+            "{lines:?}: {stdout}"
+        );
+        assert!(stdout.ends_with(&report(lines)), "{lines:?}: {stdout}");
+        let (code, stdout, stderr) = run(&declared);
+        assert_eq!(
+            (code, stderr.as_str()),
+            (Some(0), ""),
+            "{lines:?}: {stdout}"
+        );
+    }
+    // No entry makes a struct buildable: once the release shows `Document` with a private field, nobody can build it,
+    // so making its last private field public and adding a field passes, with the entry for its unmarked line.
+    tree.snapshot(&edited(
+        "pub struct persia::Document { /* private fields */ }",
+        &[
+            "pub struct persia::Document",
+            "pub field persia::Document::len: u64",
+        ],
+    ));
+    tree.accepted(
+        "- pub struct persia::Document { /* private fields */ }\n+ pub struct persia::Document\n",
+    );
+    let (code, stdout, stderr) = run(&undeclared);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""), "{stdout}");
+    assert!(stdout.ends_with(KEPT_OTHER), "{stdout}");
+    // An entry that replaces a buildable struct's line with another buildable line keeps it buildable, and one that
+    // makes it `#[non_exhaustive]` does not.
+    tree.snapshot(&edited(
+        legacy,
+        &[
+            "pub struct persia::Legacy<T>",
+            "pub field persia::Legacy::id: u64",
+        ],
+    ));
+    tree.accepted(&format!("- {legacy}\n+ pub struct persia::Legacy<T>\n"));
+    let (code, stdout, _) = run(&undeclared);
+    assert_eq!(code, Some(1), "{stdout}");
+    assert!(
+        stdout.ends_with(&report(&["+ pub field persia::Legacy::id: u64"])),
+        "{stdout}"
+    );
+    tree.snapshot(&edited(
+        legacy,
+        &[
+            "#[non_exhaustive] pub struct persia::Legacy",
+            "pub field persia::Legacy::id: u64",
+        ],
+    ));
+    tree.accepted(&format!(
+        "- {legacy}\n+ #[non_exhaustive] pub struct persia::Legacy\n"
+    ));
+    let (code, stdout, stderr) = run(&undeclared);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""), "{stdout}");
+    assert_eq!(tree.scratch(), Vec::<String>::new());
 }

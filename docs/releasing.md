@@ -54,7 +54,10 @@ No crates.io token lives in the repository or in CI: the maintainer publishes, i
    the date on `main` first, and tag the commit that has the correction (step 7). The `[Unreleased]` the release PR
    leaves is empty, and nothing else merges between it and the tag: CI's `semver` job checks the release PR only
    while `[Unreleased]` declares no break, and reads a break declared after the merge as one of the next release
-   ([docs/stability.md](./stability.md#the-rust-api)).
+   ([docs/stability.md](./stability.md#the-rust-api)). Empty the list of accepted snapshot changes too,
+   `scripts/semver-accepted.txt` (ROADMAP 10.5.32): remove its entries and keep its header. The release's snapshot
+   has the lines they accepted, so after the release they would be stale; the `semver` job fails the release PR while
+   the list has an entry.
 6. **Run the checks.** `just check`, `just publish-dry-run` (every package builds on its own), `just package-tests`
    (`cargo test` passes in `persia`'s package) and `just msrv`, then open the release PR. CI runs the same jobs;
    merge when they pass. The website's status text reads the version (`website/src/status.mjs`), so check its build

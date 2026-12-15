@@ -16,17 +16,17 @@
 #[non_exhaustive] pub struct persia::BlockCacheStats
 #[non_exhaustive] pub struct persia::Correction
 #[non_exhaustive] pub struct persia::FieldExplanation
-#[non_exhaustive] pub struct persia::Hit
+#[non_exhaustive] pub struct persia::Hit { /* private fields */ }
 #[non_exhaustive] pub struct persia::KeywordOptions
 #[non_exhaustive] pub struct persia::PairExplanation
 #[non_exhaustive] pub struct persia::PhraseExplanation
 #[non_exhaustive] pub struct persia::ProximityExplanation
-#[non_exhaustive] pub struct persia::PutBlobOptions
+#[non_exhaustive] pub struct persia::PutBlobOptions { /* private fields */ }
 #[non_exhaustive] pub struct persia::RankingConfig
-#[non_exhaustive] pub struct persia::Relaxation
+#[non_exhaustive] pub struct persia::Relaxation { /* private fields */ }
 #[non_exhaustive] pub struct persia::RelaxationConfig
 #[non_exhaustive] pub struct persia::RelaxedExplanation
-#[non_exhaustive] pub struct persia::SearchResponse
+#[non_exhaustive] pub struct persia::SearchResponse { /* private fields */ }
 #[non_exhaustive] pub struct persia::StaticRank
 #[non_exhaustive] pub struct persia::TextOptions
 #[non_exhaustive] pub struct persia::WordExplanation
@@ -947,30 +947,30 @@ pub fn persia::Sort::score() -> Self
 pub fn persia::StaticRank::new(field: impl core::convert::Into<alloc::string::String>) -> Self
 pub fn persia::TextOptions::analyzer(self, analyzer: persia::AnalyzerRef) -> Self
 pub fn persia::blob_ref(blob_id: persia::BlobId, size: u64, mime: impl core::convert::Into<alloc::string::String>, chunk_size: u32, user_meta: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> persia::Result<persia::BlobRef>
-pub struct persia::AnalyzerRef
-pub struct persia::AsyncCollection
-pub struct persia::AsyncDb
+pub struct persia::AnalyzerRef { /* private fields */ }
+pub struct persia::AsyncCollection { /* private fields */ }
+pub struct persia::AsyncDb { /* private fields */ }
 pub struct persia::BlobId(_)
-pub struct persia::BlobReader
-pub struct persia::BlobRef
+pub struct persia::BlobReader { /* private fields */ }
+pub struct persia::BlobRef { /* private fields */ }
 pub struct persia::BuiltinAnalyzer
-pub struct persia::Collection
-pub struct persia::CollectionSchema
-pub struct persia::Db
-pub struct persia::Document
-pub struct persia::Error
+pub struct persia::Collection { /* private fields */ }
+pub struct persia::CollectionSchema { /* private fields */ }
+pub struct persia::Db { /* private fields */ }
+pub struct persia::Document { /* private fields */ }
+pub struct persia::Error { /* private fields */ }
 pub struct persia::FacetCounts
-pub struct persia::FacetRequest
+pub struct persia::FacetRequest { /* private fields */ }
 pub struct persia::FacetValue
-pub struct persia::Field
+pub struct persia::Field { /* private fields */ }
 pub struct persia::FieldId(_)
-pub struct persia::JobFuture<T>
-pub struct persia::OpenOptions
+pub struct persia::JobFuture<T> { /* private fields */ }
+pub struct persia::OpenOptions { /* private fields */ }
 pub struct persia::RelaxOptions
-pub struct persia::ResumeToken
-pub struct persia::SchemaBuilder
-pub struct persia::SearchRequest
-pub struct persia::Sort
+pub struct persia::ResumeToken { /* private fields */ }
+pub struct persia::SchemaBuilder { /* private fields */ }
+pub struct persia::SearchRequest { /* private fields */ }
+pub struct persia::Sort { /* private fields */ }
 pub type persia::Result<T> = core::result::Result<T, persia::Error>
 pub variant field persia::Explanation::Bool::must: alloc::vec::Vec<persia::Explanation>
 pub variant field persia::Explanation::Bool::proximity: core::option::Option<persia::ProximityExplanation>

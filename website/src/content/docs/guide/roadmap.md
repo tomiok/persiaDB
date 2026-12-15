@@ -119,6 +119,10 @@ The calls, the pack file, and the remote keys are [Blob storage](/guide/blobs/).
 Depends on M6, M7, M8, and M9. The first user-facing release. Public `Db` and `Collection`,
 concurrency and shutdown semantics, rustdoc and examples, a README quickstart that CI actually
 runs, the `persia` CLI, and a `v0.1.0-alpha` tag that states the format is unstable.
+CI compares the API of `persia` with its release on crates.io in two ways: cargo-semver-checks, and the committed
+snapshot `crates/persia/public-api.txt`, which also shows which structs a caller can build by their fields. A break
+must be declared in the changelog. A snapshot change that breaks nothing, such as a renamed parameter, goes in a
+reviewed list of accepted changes instead ([Stability](https://github.com/tomiok/persiaDB/blob/main/docs/stability.md#the-rust-api)).
 See [Embedded API](/guide/embedded-api/).
 
 ## M11 — Server

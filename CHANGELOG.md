@@ -25,7 +25,19 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   the query and relaxation types, `BlobRef`), so the job also compares `crates/persia/public-api.txt` with the one in
   the release's package on crates.io while the workspace's version is a release there (ROADMAP 10.5.29): a line of
   the release's that is gone or changed, or a variant added where it shows no `#[non_exhaustive]`, fails under the
-  same rule; `docs/stability.md` lists what that comparison cannot see, and the changes it fails that break nothing.
+  same rule; `docs/stability.md` lists what that comparison cannot see.
+- A list of accepted snapshot changes, `scripts/semver-accepted.txt` (ROADMAP 10.5.32): the snapshot comparison also
+  fails changes that break no caller (a renamed parameter, a function made `const`, a new rendering of the same
+  signature after a change of the renderer or of the nightly). Such a change now passes without a `**Breaking**`
+  declaration when its pull request adds an entry to the list: the release's line (`- ...`) and the line that
+  replaces it (`+ ...`), where review sees them. An entry the change does not need fails the job, declared or not,
+  and while the workspace's version is not released (the release PR, which empties the list) any entry fails it.
+- The snapshot `crates/persia/public-api.txt` shows whether a struct can be built by its fields (ROADMAP 10.5.33): a
+  struct with a private field ends with `{ /* private fields */ }`, as a tuple struct shows one as `_`. The `semver`
+  job now also fails a field added to a struct the release shows as buildable (neither `#[non_exhaustive]` nor
+  marked), which breaks a caller's struct literal, unless the break is declared. The new mark rewrote 22 lines of
+  the snapshot, accepted in `scripts/semver-accepted.txt`; the structs themselves did not change. Four structs of
+  `persia`'s surface can be built by a caller: `BuiltinAnalyzer`, `FacetCounts`, `FacetValue` and `RelaxOptions`.
 - An install script for Linux and macOS, `scripts/install.sh` (POSIX `sh`, ROADMAP 10.5.7; `docs/releasing.md`, "The
   install script"): fetched from `main`, it installs `persia` from the newest Release (a pre-release included) or the
   one `--version` names, into `--to` (default `$PERSIA_INSTALL_DIR`, or `~/.local/bin`). It verifies the signature

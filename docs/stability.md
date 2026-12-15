@@ -74,11 +74,23 @@ covers:
   whose version is not yet, is left to the tool): a line of the release's snapshot that is gone or changed (a
   removed or changed item, field, variant, method, signature or trait impl, a dropped re-export), and a variant (or
   a variant's field) added where the release's snapshot shows no `#[non_exhaustive]`, fail under the same rule as
-  the tool's findings. The snapshot does not show everything: a field added to a struct without
-  `#[non_exhaustive]` passes (it does not say whether a struct has private fields), and so do changes it does not
-  render (the associated types of a trait impl, the variants of the engine's error types, which it names only in
-  signatures). It also fails some changes that break nothing (a renamed parameter, a function made `const`, a new
-  rendering of the same signature after a change of the renderer or of the nightly): those need the declaration too.
+  the tool's findings. So does a field added to a struct the release's snapshot shows as buildable by a caller's
+  struct literal (ROADMAP 10.5.33): one without `#[non_exhaustive]` and without the mark `{ /* private fields */ }`,
+  which the snapshot writes after a struct with a private field (a unit struct counts as buildable; a tuple struct
+  shows a private field as `_`, and a field added to it changes its line). The snapshot does not show everything:
+  changes it does not render pass (the associated types of a trait impl, the variants of the engine's error types,
+  which it names only in signatures, and a unit struct turned into an empty braced struct `{}` or back, since both
+  render as `pub struct ...`). It also fails some changes that break nothing (a renamed parameter, a function made
+  `const`, a new rendering of the same signature after a change of the renderer or of the nightly). Those pass
+  without the declaration through [`scripts/semver-accepted.txt`](../scripts/semver-accepted.txt) (ROADMAP 10.5.32):
+  the pull request that makes such a change adds an entry for each line it changes, the release's line (`- ...`)
+  and the line that replaces it (`+ ...`), and says why it breaks nothing; review checks that claim, which the job
+  takes on trust. An entry the change does not need (its release line is not gone, or its replacement is not
+  added) fails the job, declared or not. An entry accepts a gone line, never an added variant or field. One that
+  replaces the line of a struct with its marked line does say that the release's struct had a private field
+  (0.1.0-alpha's snapshot predates the mark), so a field added to that struct then passes: review checks that such
+  an entry only renders the struct anew. No entry makes a struct buildable. The release PR empties the list
+  ([`docs/releasing.md`](./releasing.md), step 5), and the job fails it while the list has an entry.
 - It passes an added item in a patch release, which the table does not allow.
 
 ## The server's HTTP API

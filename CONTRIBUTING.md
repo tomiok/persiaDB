@@ -44,7 +44,9 @@ and `package-tests` jobs (`just miri`, `just msrv`, `just publish-dry-run`, `jus
 runs PSScriptAnalyzer on `scripts/*.ps1` (and gives the tests of `scripts/install.ps1` their PowerShell; those tests
 also need `zip`, and are skipped with a message without it or without the network, except in CI), and
 `scripts/semver.sh` runs cargo-semver-checks on `persia` ([docs/stability.md](./docs/stability.md#the-rust-api) says
-what it checks: a pull request that breaks the API declares the break in `CHANGELOG.md`). Each downloads its tools once
+what it checks: a pull request that breaks the API declares the break in `CHANGELOG.md`, and one whose change of
+`crates/persia/public-api.txt` breaks no caller, such as a renamed parameter, adds the changed lines to
+`scripts/semver-accepted.txt` instead and says why in its description). Each downloads its tools once
 into `target/tools/` (the versions and SHA-256 it pins, for Linux and macOS on x86_64 and 64-bit Arm), so the first run
 needs the network and `curl`; nothing has to be installed by hand. `scripts/semver.sh` needs the network on every run
 (it reads crates.io's index), and so does `just check`.

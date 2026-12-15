@@ -878,13 +878,13 @@ architecture against the published Release), who may make a release (10.5.23: tw
 releases, applied before the first tag), the status label "Alpha" (10.5.27), and the rule that a tag before 1.0
 freezes the format version it writes (10.5.28), a `cargo-semver-checks` job on `persia`'s API (10.5.12) that also
 compares the public-API snapshot with the release's, so a break in a type `persia` re-exports fails it too
-(10.5.29), a `publish` that asks the API for drafts before it creates one (10.5.26), racing opens of a missing path
-on Windows that fail as a second writer, not as transient (10.2.9), and the `cargo binstall` metadata (10.5.5: its
-CI job installed `persia` from the Release on Linux, macOS and Windows). In progress: 10.1.70 and the install
+(10.5.29), a committed list of accepted snapshot changes that break nothing (10.5.32), a mark in the snapshot on
+the structs callers cannot build field by field (10.5.33), a `publish` that asks the API for drafts before it
+creates one (10.5.26), racing opens of a missing path on Windows that fail as a second writer, not as transient
+(10.2.9), and the `cargo binstall` metadata (10.5.5: its CI job installed `persia` from the Release on Linux, macOS
+and Windows). In progress: 10.1.70 and the install
 scripts for Linux, macOS and Windows (10.5.7: the tap is left). Left for v1.0: the rest of release
-engineering (10.5: the Homebrew tap, static musl archives, the move of the analyzers to Unicode 18.0.0, and two
-improvements to the snapshot check: accepted changes that break nothing, and structs that callers can build field by
-field).
+engineering (10.5: the Homebrew tap, static musl archives, and the move of the analyzers to Unicode 18.0.0).
 See [Embedded API](#embedded-api).
 
 ### M11 — Server

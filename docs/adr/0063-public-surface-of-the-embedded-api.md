@@ -78,7 +78,12 @@ would freeze the engine's shape. The owner decided the surface on 2026-11-23 (wa
     waits for the first publish (ROADMAP 10.5.1). (Since ROADMAP 10.5.12 CI's `semver` job runs it against the release
     on crates.io; it does not follow the re-exports of item 4, so since ROADMAP 10.5.29 the same job also compares,
     while the workspace's version is a release there, this snapshot with the one in the release's package and fails a line of the release that is gone or changed, and a
-    variant added where the release shows no `#[non_exhaustive]`, unless `[Unreleased]` declares a break of `persia`.)
+    variant added where the release shows no `#[non_exhaustive]`, unless `[Unreleased]` declares a break of `persia`.
+    Since ROADMAP 10.5.32 a changed line that breaks no caller, such as a renamed parameter, passes without that
+    declaration when `scripts/semver-accepted.txt` pairs it with the line that replaces it; an entry the change does
+    not need fails, and the release PR empties the list. Since ROADMAP 10.5.33 the snapshot marks a plain struct
+    with a private field `{ /* private fields */ }`, and the job also fails a field added to a struct the release
+    shows as buildable, neither marked nor `#[non_exhaustive]`.)
 
 ## Consequences
 

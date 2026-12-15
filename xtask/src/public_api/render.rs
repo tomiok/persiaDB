@@ -3,6 +3,11 @@
 //! (`persia::TextOptions::boost`). Items another crate defines and the root re-exports (`pub use persia_engine::...`)
 //! are expanded from that crate's JSON, as if defined at the re-export.
 //!
+//! A plain struct with a private field (or a `#[doc(hidden)]` one) ends with `{ /* private fields */ }`
+//! (ROADMAP 10.5.33), as a tuple struct shows such a field as `_`: whether a caller can build the struct by its
+//! fields, which decides whether an added field breaks them, is part of the surface. A unit struct and a plain struct
+//! whose fields are all public have no mark.
+//!
 //! Left out on purpose, so the listing changes only when the surface does: blanket impls (`impl<T> From<T> for T`),
 //! auto-trait impls other than `Send`, `Sync`, `Unpin`, `UnwindSafe` and `RefUnwindSafe`, the unstable
 //! `StructuralPartialEq` marker, doc comments, spans and attributes other than `#[non_exhaustive]`. Items hidden with
@@ -488,11 +493,37 @@ impl<'a> Renderer<'a> {
                         pass,
                         format!("{attrs}pub struct {path}{generics}({})", types.join(", ")),
                     );
-                } else {
-                    self.line(pass, format!("{attrs}pub struct {path}{generics}"));
-                    if let Some(fields) = kind.pointer("/plain/fields").and_then(J::as_array) {
-                        self.fields(at.krate, fields, path, "field", pass)?;
+                } else if let Some(plain) = kind.get("plain") {
+                    // ROADMAP 10.5.33: a struct with a private field cannot be built by a caller's struct literal, so
+                    // a field added to it breaks nobody; one without can, so an added field breaks that literal. The
+                    // JSON leaves private (and `#[doc(hidden)]`) fields out and says so; a listed field that is not
+                    // public is private as well.
+                    let fields = plain
+                        .get("fields")
+                        .and_then(J::as_array)
+                        .context("a plain struct without fields")?;
+                    let stripped = plain
+                        .get("has_stripped_fields")
+                        .and_then(J::as_bool)
+                        .context("a plain struct without has_stripped_fields")?;
+                    let mut private = stripped;
+                    for id in fields {
+                        let f = self.item(&At {
+                            krate: at.krate,
+                            id: id.clone(),
+                        })?;
+                        private |= !is_public(f);
                     }
+                    let marker = if private {
+                        " { /* private fields */ }"
+                    } else {
+                        ""
+                    };
+                    self.line(pass, format!("{attrs}pub struct {path}{generics}{marker}"));
+                    self.fields(at.krate, fields, path, "field", pass)?;
+                } else {
+                    // A unit struct: a caller builds it by its name, so it counts as buildable.
+                    self.line(pass, format!("{attrs}pub struct {path}{generics}"));
                 }
                 self.impls(at, body, path, pass)?;
             }

@@ -1,0 +1,58 @@
+# Changes of crates/persia/public-api.txt that break no caller, accepted by the semver check without a
+# `**Breaking** (`persia`)` declaration (ROADMAP 10.5.32; scripts/semver.sh, docs/stability.md "How a change is
+# checked"). The check compares the snapshot with the one of the release on crates.io and fails a line of the release
+# that is gone or changed: a renamed parameter, a function made `const` or a new rendering of the same signature after
+# a change of the renderer or of the nightly does that too, without breaking anything.
+#
+# An entry is two lines, with nothing between them: `- ` and a line of the release's snapshot, then `+ ` and the line
+# of this tree's snapshot that replaces it, byte for byte. The pull request that makes the change adds its entries,
+# and says why each breaks nothing. A line that starts with `#` and a blank line are no entry. An entry the change
+# does not need (its release line is not gone, or its replacement is not added) fails the check, declared or not.
+# The release PR empties the list (docs/releasing.md, step 5).
+
+# ROADMAP 10.5.33: `cargo xtask public-api` marks a plain struct with a private field `{ /* private fields */ }`. The
+# structs and their fields are unchanged; only their lines render differently.
+- #[non_exhaustive] pub struct persia::Hit
++ #[non_exhaustive] pub struct persia::Hit { /* private fields */ }
+- #[non_exhaustive] pub struct persia::PutBlobOptions
++ #[non_exhaustive] pub struct persia::PutBlobOptions { /* private fields */ }
+- #[non_exhaustive] pub struct persia::Relaxation
++ #[non_exhaustive] pub struct persia::Relaxation { /* private fields */ }
+- #[non_exhaustive] pub struct persia::SearchResponse
++ #[non_exhaustive] pub struct persia::SearchResponse { /* private fields */ }
+- pub struct persia::AnalyzerRef
++ pub struct persia::AnalyzerRef { /* private fields */ }
+- pub struct persia::AsyncCollection
++ pub struct persia::AsyncCollection { /* private fields */ }
+- pub struct persia::AsyncDb
++ pub struct persia::AsyncDb { /* private fields */ }
+- pub struct persia::BlobReader
++ pub struct persia::BlobReader { /* private fields */ }
+- pub struct persia::BlobRef
++ pub struct persia::BlobRef { /* private fields */ }
+- pub struct persia::Collection
++ pub struct persia::Collection { /* private fields */ }
+- pub struct persia::CollectionSchema
++ pub struct persia::CollectionSchema { /* private fields */ }
+- pub struct persia::Db
++ pub struct persia::Db { /* private fields */ }
+- pub struct persia::Document
++ pub struct persia::Document { /* private fields */ }
+- pub struct persia::Error
++ pub struct persia::Error { /* private fields */ }
+- pub struct persia::FacetRequest
++ pub struct persia::FacetRequest { /* private fields */ }
+- pub struct persia::Field
++ pub struct persia::Field { /* private fields */ }
+- pub struct persia::JobFuture<T>
++ pub struct persia::JobFuture<T> { /* private fields */ }
+- pub struct persia::OpenOptions
++ pub struct persia::OpenOptions { /* private fields */ }
+- pub struct persia::ResumeToken
++ pub struct persia::ResumeToken { /* private fields */ }
+- pub struct persia::SchemaBuilder
++ pub struct persia::SchemaBuilder { /* private fields */ }
+- pub struct persia::SearchRequest
++ pub struct persia::SearchRequest { /* private fields */ }
+- pub struct persia::Sort
++ pub struct persia::Sort { /* private fields */ }
