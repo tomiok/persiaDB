@@ -71,7 +71,7 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   builds them outside `persia-engine`: `RelaxOptions { enabled: Some(false), ..RelaxOptions::default() }` is now
   `RelaxOptions::default().enabled(false)` (or `RelaxOptions::disabled()`). `RelaxOptions` has one setter per
   setting, each taking the plain value and setting it to `Some`: `enabled`, `min_results`, `levels`, `fallback`,
-  `fill`, `filters` and `budget_ms` (none checks a range; `validate` does). `FacetValue::new(value, count)` and
+  `fill`, `filters` and `budget_ms` (none checks its value; `validate` checks the ranges and the levels). `FacetValue::new(value, count)` and
   `FacetCounts::new(field, values)` build the values a caller expects of a search. A pattern that names their fields
   needs `..`. `BuiltinAnalyzer` stays buildable by its fields.
 - Docs: the project's status label is "Alpha", not "Pre-alpha", now that its first release, `v0.1.0-alpha`, is out

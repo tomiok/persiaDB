@@ -214,7 +214,8 @@ pub struct FacetCounts {
 
 impl FacetCounts {
     /// `field`'s `values`, in the order given: for a caller that builds the counts it expects of a search, which
-    /// returns at most the request's `size` values, every count above 0, highest counts first.
+    /// returns at most the request's `size` values, every count above 0, highest counts first, then ascending bytes
+    /// (SPEC §7.5).
     ///
     /// ```
     /// use persia_engine::schema::{FieldKind, KeywordOptions, SchemaBuilder};

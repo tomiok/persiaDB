@@ -259,7 +259,8 @@ fn the_settings_a_cursor_records_are_those_that_decide_the_ranking() {
 }
 
 /// Every setting `None`, written out field by field (no `..`): a setting added to [`RelaxOptions`] fails to compile
-/// here until it has its setter and its case below (ROADMAP 10.5.35).
+/// here until it is written out, and the exhaustive pattern of
+/// `a_setter_keeps_the_other_settings_and_the_last_call_wins` fails until a setter sets it (ROADMAP 10.5.35).
 const fn nothing_set() -> RelaxOptions {
     RelaxOptions {
         enabled: None,
@@ -363,6 +364,26 @@ fn a_setter_keeps_the_other_settings_and_the_last_call_wins() {
         budget_ms: Some(10),
     };
     assert_eq!(every, expected);
+    // An exhaustive pattern: a new setting must be bound here, and stays `None` until a setter of the chain above
+    // sets it.
+    let RelaxOptions {
+        enabled,
+        min_results,
+        levels,
+        fallback,
+        fill,
+        filters,
+        budget_ms,
+    } = every.clone();
+    assert!(
+        enabled.is_some()
+            && min_results.is_some()
+            && levels.is_some()
+            && fallback.is_some()
+            && fill.is_some()
+            && filters.is_some()
+            && budget_ms.is_some()
+    );
     assert_eq!(
         every.clone().min_results(9).budget_ms(30),
         RelaxOptions {
