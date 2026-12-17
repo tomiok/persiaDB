@@ -37,7 +37,8 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   job now also fails a field added to a struct the release shows as buildable (neither `#[non_exhaustive]` nor
   marked), which breaks a caller's struct literal, unless the break is declared. The new mark rewrote 22 lines of
   the snapshot, accepted in `scripts/semver-accepted.txt`; the structs themselves did not change. Four structs of
-  `persia`'s surface can be built by a caller: `BuiltinAnalyzer`, `FacetCounts`, `FacetValue` and `RelaxOptions`.
+  `persia`'s surface could then be built by a caller: `BuiltinAnalyzer`, `FacetCounts`, `FacetValue` and
+  `RelaxOptions`; since ROADMAP 10.5.35 only `BuiltinAnalyzer` can (see Changed).
 - An install script for Linux and macOS, `scripts/install.sh` (POSIX `sh`, ROADMAP 10.5.7; `docs/releasing.md`, "The
   install script"): fetched from `main`, it installs `persia` from the newest Release (a pre-release included) or the
   one `--version` names, into `--to` (default `$PERSIA_INSTALL_DIR`, or `~/.local/bin`). It verifies the signature
@@ -64,6 +65,15 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 
 ### Changed
 
+- **Breaking** (`persia`): `RelaxOptions`, `FacetCounts` and `FacetValue` are `#[non_exhaustive]` (ROADMAP 10.5.35,
+  ADR-0063 amendment of 2026-12-15), so a relaxation setting (SPEC §6.2.3) or a facet result can be added without
+  another break once 1.0 is out. Their fields stay public to read and to assign, but a struct literal no longer
+  builds them outside `persia-engine`: `RelaxOptions { enabled: Some(false), ..RelaxOptions::default() }` is now
+  `RelaxOptions::default().enabled(false)` (or `RelaxOptions::disabled()`). `RelaxOptions` has one setter per
+  setting, each taking the plain value and setting it to `Some`: `enabled`, `min_results`, `levels`, `fallback`,
+  `fill`, `filters` and `budget_ms` (none checks a range; `validate` does). `FacetValue::new(value, count)` and
+  `FacetCounts::new(field, values)` build the values a caller expects of a search. A pattern that names their fields
+  needs `..`. `BuiltinAnalyzer` stays buildable by its fields.
 - Docs: the project's status label is "Alpha", not "Pre-alpha", now that its first release, `v0.1.0-alpha`, is out
   (ROADMAP 10.5.27): the README's progress line, `docs/guide.md`, `docs/sdk/` and the website (its status notice, its
   pages' status lines, `llms.txt`). The on-disk format is still unstable until 1.0, and the release's notice still

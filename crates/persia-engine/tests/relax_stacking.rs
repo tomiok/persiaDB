@@ -92,12 +92,10 @@ fn database(analyzer: &str, docs: &[(Vec<String>, Vec<String>)]) -> Database<Sim
 
 /// L0, then `level` alone, without a fallback, with every hit wanted.
 fn plan(level: Level) -> RelaxPlan {
-    let options = RelaxOptions {
-        min_results: Some(*RelaxationConfig::MIN_RESULTS.end()),
-        levels: Some(Levels::Custom(vec![level])),
-        fallback: Some(Fallback::None),
-        ..RelaxOptions::default()
-    };
+    let options = RelaxOptions::default()
+        .min_results(*RelaxationConfig::MIN_RESULTS.end())
+        .levels(Levels::Custom(vec![level]))
+        .fallback(Fallback::None);
     RelaxPlan::new(&RelaxationConfig::default(), &options).unwrap()
 }
 

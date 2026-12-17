@@ -570,14 +570,9 @@ fn run_relaxed(snapshot: &Snapshot, relaxed: &Relaxed, exec: &Execution) -> Rela
         &DefaultFields::all(c.schema()),
         &QueryLimits::default(),
     );
-    let plan = RelaxPlan::new(
-        c.schema().relaxation(),
-        &RelaxOptions {
-            min_results: relaxed.min_results,
-            ..RelaxOptions::default()
-        },
-    )
-    .map_err(debug)?;
+    let mut options = RelaxOptions::default();
+    options.min_results = relaxed.min_results;
+    let plan = RelaxPlan::new(c.schema().relaxation(), &options).map_err(debug)?;
     let request = SearchRequest {
         limit: relaxed.limit,
         projection: if relaxed.none {

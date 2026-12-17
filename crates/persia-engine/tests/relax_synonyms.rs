@@ -347,12 +347,10 @@ fn exec() -> Execution {
 /// L0, L1 and L2, relaxing until `min_results` hits: L3 `prefix` (ROADMAP 8.2.3) would add a step to every query they
 /// leave short.
 fn plan(min_results: u32) -> RelaxPlan {
-    let options = RelaxOptions {
-        min_results: Some(min_results),
-        levels: Some(Levels::Custom(vec![Level::Synonyms, Level::DropTerms])),
-        fallback: Some(Fallback::None),
-        ..RelaxOptions::default()
-    };
+    let options = RelaxOptions::default()
+        .min_results(min_results)
+        .levels(Levels::Custom(vec![Level::Synonyms, Level::DropTerms]))
+        .fallback(Fallback::None);
     RelaxPlan::new(&RelaxationConfig::default(), &options).unwrap()
 }
 

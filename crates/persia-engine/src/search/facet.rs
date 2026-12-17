@@ -115,17 +115,46 @@ impl FacetRequest {
 /// ```
 /// use persia_engine::search::FacetValue;
 ///
-/// let acme = FacetValue { value: b"acme".to_vec(), count: 2 };
+/// let acme = FacetValue::new(b"acme", 2);
 /// assert_eq!(String::from_utf8(acme.value.clone())?, "acme");
-/// assert_eq!(acme, FacetValue { value: "acme".into(), count: 2 });
+/// assert_eq!(acme.count, 2);
+/// assert_eq!(acme, FacetValue::new("acme", 2));
 /// # Ok::<(), std::string::FromUtf8Error>(())
 /// ```
+///
+/// It is `#[non_exhaustive]`, so a facet's value may carry more without breaking a caller (ROADMAP 10.5.35): outside
+/// `persia-engine` it is built with [`Self::new`], not a struct literal.
+///
+/// ```compile_fail,E0639
+/// use persia_engine::search::FacetValue;
+///
+/// let acme = FacetValue { value: b"acme".to_vec(), count: 2 };
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FacetValue {
     /// The keyword value.
     pub value: Vec<u8>,
     /// The live matching documents that hold it.
     pub count: u64,
+}
+
+impl FacetValue {
+    /// `value`, held by `count` live matching documents: for a caller that builds the values it expects of a search.
+    ///
+    /// ```
+    /// use persia_engine::search::FacetValue;
+    ///
+    /// let acme = FacetValue::new("acme", 2);
+    /// assert_eq!((acme.value.as_slice(), acme.count), (&b"acme"[..], 2));
+    /// assert_eq!(FacetValue::new(b"acme".to_vec(), 2), acme);
+    /// ```
+    pub fn new(value: impl Into<Vec<u8>>, count: u64) -> Self {
+        Self {
+            value: value.into(),
+            count,
+        }
+    }
 }
 
 /// A facet's counts: its values with the highest counts, then ascending bytes (SPEC §7.5).
@@ -155,19 +184,55 @@ pub struct FacetValue {
 /// let request = QueryRequest::new("").with_facets([FacetRequest::new(brand, 10, &schema)?]);
 /// let response = request.run(shoes, &RunOptions::default())?;
 /// let QueryResults::Relaxed(found) = &response.results else { return Err("not relaxed".into()) };
-/// let expected = FacetCounts {
-///     field: brand,
-///     values: vec![FacetValue { value: b"acme".to_vec(), count: 2 }, FacetValue { value: b"zeta".to_vec(), count: 1 }],
-/// };
+/// let expected = FacetCounts::new(brand, [FacetValue::new("acme", 2), FacetValue::new("zeta", 1)]);
+/// assert_eq!((expected.field, expected.values.len()), (brand, 2));
 /// assert_eq!(found.facets, [expected]);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// It is `#[non_exhaustive]`, so a facet's results may grow (range facets, a count of the other values, a truncation
+/// flag) without breaking a caller (ROADMAP 10.5.35): outside `persia-engine` it is built with [`Self::new`], not a
+/// struct literal.
+///
+/// ```compile_fail,E0639
+/// use persia_engine::schema::{FieldKind, KeywordOptions, SchemaBuilder};
+/// use persia_engine::search::FacetCounts;
+///
+/// let schema = SchemaBuilder::new("shoes").field("brand", FieldKind::Keyword(KeywordOptions::default())).build()?;
+/// let brand = schema.field("brand").ok_or("no field")?.id();
+/// let none = FacetCounts { field: brand, values: Vec::new() };
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FacetCounts {
     /// The field.
     pub field: FieldId,
     /// At most the request's `size` values, every count above 0.
     pub values: Vec<FacetValue>,
+}
+
+impl FacetCounts {
+    /// `field`'s `values`, in the order given: for a caller that builds the counts it expects of a search, which
+    /// returns at most the request's `size` values, every count above 0, highest counts first.
+    ///
+    /// ```
+    /// use persia_engine::schema::{FieldKind, KeywordOptions, SchemaBuilder};
+    /// use persia_engine::search::{FacetCounts, FacetValue};
+    ///
+    /// let schema = SchemaBuilder::new("shoes").field("brand", FieldKind::Keyword(KeywordOptions::default())).build()?;
+    /// let brand = schema.field("brand").ok_or("no field")?.id();
+    /// let counts = FacetCounts::new(brand, vec![FacetValue::new("zeta", 1), FacetValue::new("acme", 2)]);
+    /// assert_eq!(counts.field, brand);
+    /// assert_eq!(counts.values, [FacetValue::new("zeta", 1), FacetValue::new("acme", 2)]); // as given
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn new(field: FieldId, values: impl IntoIterator<Item = FacetValue>) -> Self {
+        Self {
+            field,
+            values: values.into_iter().collect(),
+        }
+    }
 }
 
 /// One facet's counts, summed over the views added so far.

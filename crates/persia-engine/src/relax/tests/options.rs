@@ -257,3 +257,125 @@ fn the_settings_a_cursor_records_are_those_that_decide_the_ranking() {
         settings(&restated, &RelaxOptions::default())
     );
 }
+
+/// Every setting `None`, written out field by field (no `..`): a setting added to [`RelaxOptions`] fails to compile
+/// here until it has its setter and its case below (ROADMAP 10.5.35).
+const fn nothing_set() -> RelaxOptions {
+    RelaxOptions {
+        enabled: None,
+        min_results: None,
+        levels: None,
+        fallback: None,
+        fill: None,
+        filters: None,
+        budget_ms: None,
+    }
+}
+
+#[test]
+fn each_setter_sets_its_one_setting_and_leaves_the_rest_none() {
+    assert_eq!(RelaxOptions::default(), nothing_set());
+    let levels = Levels::Custom(vec![Level::DropTerms, Level::Fuzzy]);
+    let cases = [
+        (
+            RelaxOptions::default().enabled(false),
+            RelaxOptions {
+                enabled: Some(false),
+                ..nothing_set()
+            },
+        ),
+        (
+            RelaxOptions::default().enabled(true),
+            RelaxOptions {
+                enabled: Some(true),
+                ..nothing_set()
+            },
+        ),
+        (
+            RelaxOptions::default().min_results(7),
+            RelaxOptions {
+                min_results: Some(7),
+                ..nothing_set()
+            },
+        ),
+        (
+            RelaxOptions::default().levels(levels.clone()),
+            RelaxOptions {
+                levels: Some(levels.clone()),
+                ..nothing_set()
+            },
+        ),
+        (
+            RelaxOptions::default().fallback(Fallback::None),
+            RelaxOptions {
+                fallback: Some(Fallback::None),
+                ..nothing_set()
+            },
+        ),
+        (
+            RelaxOptions::default().fill(true),
+            RelaxOptions {
+                fill: Some(true),
+                ..nothing_set()
+            },
+        ),
+        (
+            RelaxOptions::default().filters(FilterRelaxation::LastResort),
+            RelaxOptions {
+                filters: Some(FilterRelaxation::LastResort),
+                ..nothing_set()
+            },
+        ),
+        (
+            RelaxOptions::default().budget_ms(20),
+            RelaxOptions {
+                budget_ms: Some(20),
+                ..nothing_set()
+            },
+        ),
+    ];
+    for (built, expected) in cases {
+        assert_eq!(built, expected);
+    }
+    assert_eq!(
+        RelaxOptions::default().enabled(false),
+        RelaxOptions::disabled()
+    );
+}
+
+#[test]
+fn a_setter_keeps_the_other_settings_and_the_last_call_wins() {
+    let every = RelaxOptions::default()
+        .enabled(true)
+        .min_results(5)
+        .levels(Levels::Default)
+        .fallback(Fallback::StaticRank)
+        .fill(false)
+        .filters(FilterRelaxation::Never)
+        .budget_ms(10);
+    let expected = RelaxOptions {
+        enabled: Some(true),
+        min_results: Some(5),
+        levels: Some(Levels::Default),
+        fallback: Some(Fallback::StaticRank),
+        fill: Some(false),
+        filters: Some(FilterRelaxation::Never),
+        budget_ms: Some(10),
+    };
+    assert_eq!(every, expected);
+    assert_eq!(
+        every.clone().min_results(9).budget_ms(30),
+        RelaxOptions {
+            min_results: Some(9),
+            budget_ms: Some(30),
+            ..expected
+        }
+    );
+    // The setters check nothing: `validate` does.
+    let out_of_range = RelaxOptions::default().min_results(0);
+    assert_eq!(out_of_range.min_results, Some(0));
+    assert!(matches!(
+        out_of_range.validate(),
+        Err(RelaxError::OutOfRange { .. })
+    ));
+}

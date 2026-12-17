@@ -4662,17 +4662,13 @@ fn check_relaxed(
             continue;
         }
         let levels = levels.map(|()| Levels::Custom(words.iter().map(|&l| level_of(l)).collect()));
-        let relax = RelaxPlan::new(
-            schema.relaxation(),
-            &RelaxOptions {
-                min_results: Some(min_results),
-                levels,
-                filters: Some(filters),
-                ..RelaxOptions::default()
-            },
-        )
-        .unwrap()
-        .with_limits(limits);
+        let mut options = RelaxOptions::default()
+            .min_results(min_results)
+            .filters(filters);
+        options.levels = levels;
+        let relax = RelaxPlan::new(schema.relaxation(), &options)
+            .unwrap()
+            .with_limits(limits);
         let relaxed = search_relaxed(views, engine, &request, &relax, &exec);
         let last_resort = filters == FilterRelaxation::LastResort;
         let steps = reference.cascade(root, text, words, min_results as usize, last_resort);

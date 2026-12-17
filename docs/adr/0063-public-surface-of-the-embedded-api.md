@@ -610,3 +610,23 @@ check can apply it, and the check:
    doctests under Miri; `persia-blob` needed none. The engine's response-type doctests open a `Database` on a
    `SimFile`, in memory. No doc was shortened or weakened to pass, and `public-api.txt` did not change: docs are not
    in the listing.
+
+## Amendment (2026-12-15): `RelaxOptions`, `FacetCounts` and `FacetValue` are `#[non_exhaustive]` (ROADMAP 10.5.35)
+
+The amendment of ROADMAP 10.1.16 made the re-exported schema types `#[non_exhaustive]` with a setter per field. Three
+re-exported search types of item 2 were left buildable by a caller's struct literal, as the snapshot's mark of
+ROADMAP 10.5.33 showed: `RelaxOptions`, `FacetCounts` and `FacetValue` (item 5 of the doctest amendment listed
+`FacetCounts` among the `#[non_exhaustive]` response types; it was not, until now). SPEC §6.2.3 may add a relaxation
+setting, and facet results may grow (range facets, a count of the other values, a truncation flag); after 1.0 each
+new field of a buildable struct would be a major release. Decided before 1.0, as one declared break of `persia`:
+
+| Item | Decision |
+|---|---|
+| `RelaxOptions` | **`#[non_exhaustive]`**, with one consuming setter per setting, named after its field and taking the plain value, which it sets to `Some`: `RelaxOptions::default().enabled(false).fill(true)`. A setter checks nothing (`validate` does, as `RelaxPlan::new` does). The fields stay public to read and to assign, so `None` clears a setting. `RelaxOptions::disabled()` stays. |
+| `FacetValue` | **`#[non_exhaustive]`**, with `FacetValue::new(value: impl Into<Vec<u8>>, count: u64)`, for a caller that builds the values it expects of a search. |
+| `FacetCounts` | **`#[non_exhaustive]`**, with `FacetCounts::new(field: FieldId, values: impl IntoIterator<Item = FacetValue>)`, in the order given. Neither constructor checks the invariants a search's counts hold. |
+| `BuiltinAnalyzer` (`persia-analysis`) | **Kept** buildable: its name and version are what it is, and the semver check of ROADMAP 10.5.33 fails a field added to it unless the break is declared. |
+
+A `compile_fail` doctest on each of the three shows a struct literal failing outside `persia-engine` (error
+`E0639`). The snapshot `crates/persia/public-api.txt` shows the three as `#[non_exhaustive]` and lists the setters
+and constructors. The maintainer chose the setter form and the constructor signatures on 2026-12-15.

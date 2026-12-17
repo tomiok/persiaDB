@@ -58,12 +58,10 @@ fn database(docs: &[&str]) -> Database<SimFile> {
 
 /// L0, then L3 alone: no other level runs first.
 fn plan() -> RelaxPlan {
-    let options = RelaxOptions {
-        min_results: Some(*RelaxationConfig::MIN_RESULTS.end()),
-        levels: Some(Levels::Custom(vec![Level::Prefix])),
-        fallback: Some(Fallback::None),
-        ..RelaxOptions::default()
-    };
+    let options = RelaxOptions::default()
+        .min_results(*RelaxationConfig::MIN_RESULTS.end())
+        .levels(Levels::Custom(vec![Level::Prefix]))
+        .fallback(Fallback::None);
     RelaxPlan::new(&RelaxationConfig::default(), &options).unwrap()
 }
 
@@ -183,12 +181,10 @@ fn over_the_limits_the_prefixes_are_cut_or_the_step_skipped() {
     let docs = ["abc1 abd1", "abc2 abd2", "abc3 abd3"];
     let db = database(&docs);
     let registry = AnalyzerRegistry::builtin();
-    let options = RelaxOptions {
-        min_results: Some(*RelaxationConfig::MIN_RESULTS.end()),
-        levels: Some(Levels::Custom(vec![Level::DropTerms, Level::Prefix])),
-        fallback: Some(Fallback::None),
-        ..RelaxOptions::default()
-    };
+    let options = RelaxOptions::default()
+        .min_results(*RelaxationConfig::MIN_RESULTS.end())
+        .levels(Levels::Custom(vec![Level::DropTerms, Level::Prefix]))
+        .fallback(Fallback::None);
     let search = |db: &Database<SimFile>, registry, text, limits: Option<QueryLimits>| {
         let relax = RelaxPlan::new(&RelaxationConfig::default(), &options).unwrap();
         search_by(db, registry, text, &relax.with_limits(limits.unwrap()))
@@ -357,11 +353,9 @@ fn a_split_word_gets_the_tier_step_under_the_default_levels() {
     let db = database(&["spider man", "spiders mask", "other words"]);
     let every = RelaxPlan::new(
         &RelaxationConfig::default(),
-        &RelaxOptions {
-            min_results: Some(*RelaxationConfig::MIN_RESULTS.end()),
-            fallback: Some(Fallback::None),
-            ..RelaxOptions::default()
-        },
+        &RelaxOptions::default()
+            .min_results(*RelaxationConfig::MIN_RESULTS.end())
+            .fallback(Fallback::None),
     )
     .unwrap();
     let out = search_by(&db, &AnalyzerRegistry::builtin(), "spider-ma", &every);

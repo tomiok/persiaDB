@@ -33,10 +33,7 @@ fn items(db: &Db, n: usize) -> Collection {
 }
 
 fn exact() -> RelaxOptions {
-    RelaxOptions {
-        enabled: Some(false),
-        ..RelaxOptions::default()
-    }
+    RelaxOptions::default().enabled(false)
 }
 
 fn by_rank(c: &Collection) -> Sort {
@@ -350,10 +347,7 @@ fn a_search_past_its_timeout_fails_at_the_next_check() {
     // In the memtable alone: one view, searched on the calling thread, so the reads come in one order.
     let c = items(&db, 12);
     // "zebra" is in no document: the relaxed search finds its hits after L0, and the budget never passes here.
-    let generous = RelaxOptions {
-        budget_ms: Some(60_000),
-        ..RelaxOptions::default()
-    };
+    let generous = RelaxOptions::default().budget_ms(60_000);
     for (relax, q, relax_json) in [
         (exact(), "red shoe", "false"),
         (generous, "red zebra", r#"{"budget_ms": 60000}"#),

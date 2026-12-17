@@ -244,11 +244,7 @@ fn every_key_parses_to_its_typed_value() {
             FacetRequest::new(id("brand"), 10, &schema).unwrap(),
             FacetRequest::new(id("brand"), 3, &schema).unwrap(),
         ])
-        .with_relax(RelaxOptions {
-            min_results: Some(4),
-            fill: Some(true),
-            ..RelaxOptions::default()
-        })
+        .with_relax(RelaxOptions::default().min_results(4).fill(true))
         .with_explain(true)
         .with_proximity(true)
         .with_timeout(Duration::from_millis(250));
@@ -1424,10 +1420,7 @@ fn a_request_built_for_another_schema_is_refused() {
         Err(QueryRequestError::Query(_))
     ));
     // A `relax` that breaks its rule, set in code, is found when the request runs.
-    let relax = RelaxOptions {
-        min_results: Some(0),
-        ..RelaxOptions::default()
-    };
+    let relax = RelaxOptions::default().min_results(0);
     assert!(matches!(
         QueryRequest::new("red")
             .with_relax(relax)
@@ -1530,10 +1523,7 @@ fn the_setters_join_filters_as_the_json_does() {
     let built = QueryRequest::new("red")
         .with_filter(keyword("tenant", "t2"))
         .with_soft_filter(keyword("brand", "acme"))
-        .with_relax(RelaxOptions {
-            filters: Some(FilterRelaxation::LastResort),
-            ..RelaxOptions::default()
-        });
+        .with_relax(RelaxOptions::default().filters(FilterRelaxation::LastResort));
     let json = r#"{"q": "red", "filter": {"term": ["tenant", "t2"]}, "soft_filter": {"term": ["brand", "acme"]},
                    "relax": {"filters": "last_resort"}}"#;
     assert_eq!(parse(json).unwrap(), built);
@@ -2092,10 +2082,7 @@ impl Relax {
 
     fn typed(&self) -> RelaxOptions {
         match self {
-            Self::Bool(enabled) => RelaxOptions {
-                enabled: Some(*enabled),
-                ..RelaxOptions::default()
-            },
+            Self::Bool(enabled) => RelaxOptions::default().enabled(*enabled),
             Self::Object {
                 enabled,
                 min_results,
@@ -2104,10 +2091,12 @@ impl Relax {
                 fill,
                 last_resort,
                 budget_ms,
-            } => RelaxOptions {
-                enabled: *enabled,
-                min_results: *min_results,
-                levels: levels.as_ref().map(|levels| match levels {
+            } => {
+                // Each setting is an `Option` here, `None` when the JSON leaves it out: assigned, not set.
+                let mut options = RelaxOptions::default();
+                options.enabled = *enabled;
+                options.min_results = *min_results;
+                options.levels = levels.as_ref().map(|levels| match levels {
                     None => Levels::Default,
                     Some(kept) => Levels::Custom(
                         Level::ALL
@@ -2116,24 +2105,25 @@ impl Relax {
                             .filter_map(|(l, k)| k.then_some(l))
                             .collect(),
                     ),
-                }),
-                fallback: fallback.map(|v| {
+                });
+                options.fallback = fallback.map(|v| {
                     if v {
                         Fallback::StaticRank
                     } else {
                         Fallback::None
                     }
-                }),
-                fill: *fill,
-                filters: last_resort.map(|v| {
+                });
+                options.fill = *fill;
+                options.filters = last_resort.map(|v| {
                     if v {
                         FilterRelaxation::LastResort
                     } else {
                         FilterRelaxation::Never
                     }
-                }),
-                budget_ms: *budget_ms,
-            },
+                });
+                options.budget_ms = *budget_ms;
+                options
+            }
         }
     }
 }

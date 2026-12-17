@@ -311,13 +311,13 @@ impl SearchRequest {
         self
     }
 
-    /// How this request relaxes, over the collection's settings (SPEC §7.6): `RelaxOptions { enabled: Some(false),
-    /// ..}` runs L0 alone.
+    /// How this request relaxes, over the collection's settings (SPEC §7.6): built from [`RelaxOptions::default`]
+    /// and a setter per setting, and `RelaxOptions::default().enabled(false)` runs L0 alone.
     ///
     /// ```
     /// use persia::{RelaxOptions, SearchRequest};
     ///
-    /// let exact = SearchRequest::new("shoes").relax(RelaxOptions { enabled: Some(false), ..RelaxOptions::default() });
+    /// let exact = SearchRequest::new("shoes").relax(RelaxOptions::default().enabled(false));
     /// # let _ = exact;
     /// ```
     #[must_use]
@@ -328,13 +328,13 @@ impl SearchRequest {
 
     /// Whether the score adds the proximity bonus (SPEC §7.2). Only a search that does not relax takes it: with
     /// relaxation on (the default), `true` is [`ErrorCode::InvalidArgument`](crate::ErrorCode::InvalidArgument);
-    /// set [`Self::relax`] to `enabled: Some(false)`.
+    /// set [`Self::relax`] to `RelaxOptions::default().enabled(false)`.
     ///
     /// ```
     /// use persia::{RelaxOptions, SearchRequest};
     ///
     /// let request = SearchRequest::new("running shoes")
-    ///     .relax(RelaxOptions { enabled: Some(false), ..RelaxOptions::default() })
+    ///     .relax(RelaxOptions::default().enabled(false))
     ///     .proximity(true);
     /// # let _ = request;
     /// ```
