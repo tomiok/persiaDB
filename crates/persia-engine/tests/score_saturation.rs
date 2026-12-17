@@ -500,12 +500,10 @@ fn a_saturated_relaxed_hit_has_its_steps_top_rank_score_and_the_cascade_order_ho
     );
     let relax = RelaxPlan::new(
         &RelaxationConfig::default(),
-        &RelaxOptions {
-            min_results: Some(*RelaxationConfig::MIN_RESULTS.end()),
-            levels: Some(Levels::Custom(vec![Level::DropTerms])),
-            fallback: Some(Fallback::None),
-            ..RelaxOptions::default()
-        },
+        &RelaxOptions::default()
+            .min_results(*RelaxationConfig::MIN_RESULTS.end())
+            .levels(Levels::Custom(vec![Level::DropTerms]))
+            .fallback(Fallback::None),
     )
     .unwrap();
     let snapshot = db.snapshot();

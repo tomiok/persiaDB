@@ -15,6 +15,8 @@
 #[non_exhaustive] pub enum persia::SortValue
 #[non_exhaustive] pub struct persia::BlockCacheStats
 #[non_exhaustive] pub struct persia::Correction
+#[non_exhaustive] pub struct persia::FacetCounts
+#[non_exhaustive] pub struct persia::FacetValue
 #[non_exhaustive] pub struct persia::FieldExplanation
 #[non_exhaustive] pub struct persia::Hit { /* private fields */ }
 #[non_exhaustive] pub struct persia::KeywordOptions
@@ -23,6 +25,7 @@
 #[non_exhaustive] pub struct persia::ProximityExplanation
 #[non_exhaustive] pub struct persia::PutBlobOptions { /* private fields */ }
 #[non_exhaustive] pub struct persia::RankingConfig
+#[non_exhaustive] pub struct persia::RelaxOptions
 #[non_exhaustive] pub struct persia::Relaxation { /* private fields */ }
 #[non_exhaustive] pub struct persia::RelaxationConfig
 #[non_exhaustive] pub struct persia::RelaxedExplanation
@@ -638,6 +641,12 @@ pub const fn persia::KeywordOptions::stored(self, stored: bool) -> Self
 pub const fn persia::Level::name(self) -> &'static str
 pub const fn persia::RankFn::name(self) -> &'static str
 pub const fn persia::RelaxLevel::name(self) -> &'static str
+pub const fn persia::RelaxOptions::budget_ms(self, budget_ms: u32) -> Self
+pub const fn persia::RelaxOptions::enabled(self, enabled: bool) -> Self
+pub const fn persia::RelaxOptions::fallback(self, fallback: persia::Fallback) -> Self
+pub const fn persia::RelaxOptions::fill(self, fill: bool) -> Self
+pub const fn persia::RelaxOptions::filters(self, filters: persia::FilterRelaxation) -> Self
+pub const fn persia::RelaxOptions::min_results(self, min_results: u32) -> Self
 pub const fn persia::RelaxationConfig::budget_ms(self, budget_ms: u32) -> Self
 pub const fn persia::RelaxationConfig::enabled(self, enabled: bool) -> Self
 pub const fn persia::RelaxationConfig::fallback(self, fallback: persia::Fallback) -> Self
@@ -876,9 +885,11 @@ pub fn persia::Error::resume_token(&self) -> core::option::Option<persia::Resume
 pub fn persia::ErrorCode::from_number(number: i32) -> core::option::Option<Self>
 pub fn persia::Explanation::score(&self) -> f64
 pub fn persia::Explanation::scoring(&self) -> &Self
+pub fn persia::FacetCounts::new(field: persia::FieldId, values: impl core::iter::traits::collect::IntoIterator<Item = persia::FacetValue>) -> Self
 pub fn persia::FacetRequest::field(&self) -> persia::FieldId
 pub fn persia::FacetRequest::new(field: persia::FieldId, size: usize, schema: &persia::CollectionSchema) -> core::result::Result<Self, persia_engine::search::request::RequestError>
 pub fn persia::FacetRequest::size(&self) -> usize
+pub fn persia::FacetValue::new(value: impl core::convert::Into<alloc::vec::Vec<u8>>, count: u64) -> Self
 pub fn persia::FallbackOrder::of(ranking: &persia::RankingConfig) -> Self
 pub fn persia::Field::field_type(&self) -> persia::FieldType
 pub fn persia::Field::id(&self) -> persia::FieldId
@@ -911,6 +922,7 @@ pub fn persia::PutBlobOptions::user_meta(self, key: impl core::convert::Into<all
 pub fn persia::RankingConfig::static_rank(self, static_rank: core::option::Option<persia::StaticRank>) -> Self
 pub fn persia::RelaxOptions::disabled() -> Self
 pub fn persia::RelaxOptions::from_json(json: &str) -> core::result::Result<Self, persia_engine::relax::options::RelaxError>
+pub fn persia::RelaxOptions::levels(self, levels: persia::Levels) -> Self
 pub fn persia::RelaxOptions::validate(&self) -> core::result::Result<(), persia_engine::relax::options::RelaxError>
 pub fn persia::Relaxation::corrected(&self) -> &[persia::Correction]
 pub fn persia::Relaxation::fallback(&self) -> core::option::Option<persia::FallbackOrder>
@@ -959,14 +971,11 @@ pub struct persia::CollectionSchema { /* private fields */ }
 pub struct persia::Db { /* private fields */ }
 pub struct persia::Document { /* private fields */ }
 pub struct persia::Error { /* private fields */ }
-pub struct persia::FacetCounts
 pub struct persia::FacetRequest { /* private fields */ }
-pub struct persia::FacetValue
 pub struct persia::Field { /* private fields */ }
 pub struct persia::FieldId(_)
 pub struct persia::JobFuture<T> { /* private fields */ }
 pub struct persia::OpenOptions { /* private fields */ }
-pub struct persia::RelaxOptions
 pub struct persia::ResumeToken { /* private fields */ }
 pub struct persia::SchemaBuilder { /* private fields */ }
 pub struct persia::SearchRequest { /* private fields */ }

@@ -60,12 +60,10 @@ fn database(docs: &[&str]) -> Database<SimFile> {
 
 /// L0, then L4 alone: no other level runs first.
 fn plan() -> RelaxPlan {
-    let options = RelaxOptions {
-        min_results: Some(*RelaxationConfig::MIN_RESULTS.end()),
-        levels: Some(Levels::Custom(vec![Level::Fuzzy])),
-        fallback: Some(Fallback::None),
-        ..RelaxOptions::default()
-    };
+    let options = RelaxOptions::default()
+        .min_results(*RelaxationConfig::MIN_RESULTS.end())
+        .levels(Levels::Custom(vec![Level::Fuzzy]))
+        .fallback(Fallback::None);
     RelaxPlan::new(&RelaxationConfig::default(), &options).unwrap()
 }
 
@@ -489,11 +487,9 @@ fn over_fields_the_correction_of_highest_df_wins() {
 fn every_level() -> RelaxPlan {
     RelaxPlan::new(
         &RelaxationConfig::default(),
-        &RelaxOptions {
-            min_results: Some(10),
-            fallback: Some(Fallback::None),
-            ..RelaxOptions::default()
-        },
+        &RelaxOptions::default()
+            .min_results(10)
+            .fallback(Fallback::None),
     )
     .unwrap()
 }
@@ -638,11 +634,9 @@ fn tier_steps_page_by_cursor_as_one_ranking() {
             &DefaultFields::all(c.schema()),
             &QueryLimits::default(),
         );
-    let first = RelaxOptions {
-        levels: Some(Levels::Custom(vec![Level::Fuzzy])),
-        fallback: Some(Fallback::None),
-        ..RelaxOptions::default()
-    };
+    let first = RelaxOptions::default()
+        .levels(Levels::Custom(vec![Level::Fuzzy]))
+        .fallback(Fallback::None);
     let relax = RelaxPlan::new(&RelaxationConfig::default(), &first).unwrap();
     let out = views
         .search_relaxed(&compiled, &request(10), &relax, &exec())
@@ -716,11 +710,9 @@ fn tier_steps_nest_so_many_long_words_are_not_cut_sooner() {
             &DefaultFields::all(c.schema()),
             &QueryLimits::default(),
         );
-    let options = RelaxOptions {
-        levels: Some(Levels::Custom(vec![Level::Fuzzy])),
-        fallback: Some(Fallback::StaticRank),
-        ..RelaxOptions::default()
-    };
+    let options = RelaxOptions::default()
+        .levels(Levels::Custom(vec![Level::Fuzzy]))
+        .fallback(Fallback::StaticRank);
     let at = |max_expansions| {
         RelaxPlan::new(&RelaxationConfig::default(), &options)
             .unwrap()

@@ -24,18 +24,16 @@
 //! ]);
 //!
 //! // A query asks for more hits, and only the fuzzy level, without the fallback.
-//! let options = RelaxOptions {
-//!     min_results: Some(5),
-//!     levels: Some(Levels::Custom(vec![Level::Fuzzy])),
-//!     fallback: Some(Fallback::None),
-//!     ..RelaxOptions::default()
-//! };
+//! let options = RelaxOptions::default()
+//!     .min_results(5)
+//!     .levels(Levels::Custom(vec![Level::Fuzzy]))
+//!     .fallback(Fallback::None);
 //! let plan = RelaxPlan::new(&collection, &options)?;
 //! assert_eq!(plan.min_results(), 5);
 //! assert_eq!(plan.levels().collect::<Vec<_>>(), [RelaxLevel::Exact, RelaxLevel::Fuzzy]);
 //!
 //! // `filters: "last_resort"` is the explicit opt-in to one last step without the filters.
-//! let options = RelaxOptions { filters: Some(FilterRelaxation::LastResort), ..RelaxOptions::default() };
+//! let options = RelaxOptions::default().filters(FilterRelaxation::LastResort);
 //! let plan = RelaxPlan::new(&collection, &options)?;
 //! assert_eq!(plan.levels().last(), Some(RelaxLevel::Filters));
 //!
@@ -343,7 +341,7 @@ pub(crate) struct Step {
 /// let shoes = snapshot.collection("shoes").ok_or("no collection")?;
 ///
 /// // Only the fuzzy level: a typo in "sandals" is corrected rather than dropped.
-/// let fuzzy = RelaxOptions { levels: Some(Levels::Custom(vec![Level::Fuzzy])), ..RelaxOptions::default() };
+/// let fuzzy = RelaxOptions::default().levels(Levels::Custom(vec![Level::Fuzzy]));
 /// let response = QueryRequest::new("red snadals").with_relax(fuzzy).run(shoes, &RunOptions::default())?;
 /// let QueryResults::Relaxed(found) = &response.results else { return Err("not relaxed".into()) };
 /// assert_eq!(found.relaxation.level, RelaxLevel::Fuzzy);

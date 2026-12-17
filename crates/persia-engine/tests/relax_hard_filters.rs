@@ -782,30 +782,29 @@ fn build(
 }
 
 fn plan(schema: &CollectionSchema, s: &Search) -> RelaxPlan {
-    let options = RelaxOptions {
-        min_results: Some(s.min_results),
-        fill: Some(s.fill),
-        levels: s.levels.as_ref().map(|keep| {
-            Levels::Custom(
-                Level::ALL
-                    .into_iter()
-                    .zip(keep)
-                    .filter_map(|(l, &k)| k.then_some(l))
-                    .collect(),
-            )
-        }),
-        fallback: Some(if s.fallback {
+    let mut options = RelaxOptions::default()
+        .min_results(s.min_results)
+        .fill(s.fill)
+        .fallback(if s.fallback {
             Fallback::StaticRank
         } else {
             Fallback::None
-        }),
-        filters: Some(if s.last_resort {
+        })
+        .filters(if s.last_resort {
             FilterRelaxation::LastResort
         } else {
             FilterRelaxation::Never
-        }),
-        ..RelaxOptions::default()
-    };
+        });
+    // `None` keeps the collection's levels (`"default"`).
+    options.levels = s.levels.as_ref().map(|keep| {
+        Levels::Custom(
+            Level::ALL
+                .into_iter()
+                .zip(keep)
+                .filter_map(|(l, &k)| k.then_some(l))
+                .collect(),
+        )
+    });
     RelaxPlan::new(schema.relaxation(), &options).unwrap()
 }
 

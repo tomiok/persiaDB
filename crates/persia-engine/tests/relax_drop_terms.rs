@@ -80,12 +80,10 @@ fn exec() -> Execution {
 /// L0 and L2 alone, relaxing until `min_results` hits: the levels after it (L3 `prefix`, ROADMAP 8.2.3) would add steps
 /// to every query that L2 leaves short. L1 builds none here: the collection has no synonyms.
 fn plan(min_results: u32) -> RelaxPlan {
-    let options = RelaxOptions {
-        min_results: Some(min_results),
-        levels: Some(Levels::Custom(vec![Level::DropTerms])),
-        fallback: Some(Fallback::None),
-        ..RelaxOptions::default()
-    };
+    let options = RelaxOptions::default()
+        .min_results(min_results)
+        .levels(Levels::Custom(vec![Level::DropTerms]))
+        .fallback(Fallback::None);
     RelaxPlan::new(&RelaxationConfig::default(), &options).unwrap()
 }
 

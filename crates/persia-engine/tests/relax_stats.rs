@@ -126,10 +126,7 @@ fn each_query_counts_once_at_its_hit_level_or_as_empty() {
     // L5: `zebra` matches nothing, the fallback ranks the collection.
     search(a, "zebra", &request, &defaults);
     // Still empty: no fallback, and nothing near `zebra`. The cascade built L3 and L4, so it relaxed.
-    let no_fallback = RelaxOptions {
-        fallback: Some(Fallback::None),
-        ..RelaxOptions::default()
-    };
+    let no_fallback = RelaxOptions::default().fallback(Fallback::None);
     let out = search(a, "zebra", &request, &no_fallback);
     assert_eq!(out.hits.len(), 0);
     assert_ne!(out.relaxation.level, RelaxLevel::Exact);
@@ -166,10 +163,7 @@ fn the_hit_step_is_the_last_step_that_found_a_hit_whatever_the_page_shows() {
     let a = snapshot.collection("a").unwrap();
     // `red` has 2 hits at L0; at `min_results` 3 the cascade goes on to L5, which adds the third document. A page of
     // one holds an L0 hit only, but the query's hit step is L5's.
-    let options = RelaxOptions {
-        min_results: Some(3),
-        ..RelaxOptions::default()
-    };
+    let options = RelaxOptions::default().min_results(3);
     let page = SearchRequest {
         limit: 1,
         ..SearchRequest::default()
@@ -217,11 +211,7 @@ fn a_cascade_the_budget_truncates_counts_by_the_steps_it_ran() {
     let a = snapshot.collection("a").unwrap();
     let request = SearchRequest::default();
     // `min_results` above the collection's 3 documents: only the budget ends a cascade before its last level.
-    let budget = |ms| RelaxOptions {
-        budget_ms: Some(ms),
-        min_results: Some(10),
-        ..RelaxOptions::default()
-    };
+    let budget = |ms| RelaxOptions::default().budget_ms(ms).min_results(10);
     // 10 ms a read, 1 ms of budget: past it at the first read after L0, so no later step is built.
     let exec = Execution::default().budget_clock(Advancing::new(10));
     let red = search_on(a, "red", &request, &budget(1), &exec);
@@ -253,10 +243,8 @@ fn a_cascade_the_budget_truncates_counts_by_the_steps_it_ran() {
     for (ms, fallback) in (1..=60).flat_map(|ms| [(ms, None), (ms, Some(Fallback::None))]) {
         for text in ["sneakers", "red purple", "shoez", "zebra"] {
             let exec = Execution::default().budget_clock(Advancing::new(1));
-            let options = RelaxOptions {
-                fallback,
-                ..budget(ms)
-            };
+            let mut options = budget(ms);
+            options.fallback = fallback;
             let out = search_on(a, text, &request, &options, &exec);
             assert!(
                 fallback.is_some() || !truncated_empty(&out),

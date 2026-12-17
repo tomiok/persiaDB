@@ -77,21 +77,19 @@ fn database(schema: CollectionSchema, docs: &[(&str, &str)]) -> Database<SimFile
 /// A plan of L0, then `levels`, then L5 when `fallback`, then L6 when `last_resort`; every step runs (the most
 /// `min_results` there is).
 fn plan(levels: Vec<Level>, fallback: bool, last_resort: bool) -> RelaxPlan {
-    let options = RelaxOptions {
-        min_results: Some(*RelaxationConfig::MIN_RESULTS.end()),
-        levels: Some(Levels::Custom(levels)),
-        fallback: Some(if fallback {
+    let options = RelaxOptions::default()
+        .min_results(*RelaxationConfig::MIN_RESULTS.end())
+        .levels(Levels::Custom(levels))
+        .fallback(if fallback {
             Fallback::StaticRank
         } else {
             Fallback::None
-        }),
-        filters: Some(if last_resort {
+        })
+        .filters(if last_resort {
             FilterRelaxation::LastResort
         } else {
             FilterRelaxation::Never
-        }),
-        ..RelaxOptions::default()
-    };
+        });
     RelaxPlan::new(&RelaxationConfig::default(), &options).unwrap()
 }
 

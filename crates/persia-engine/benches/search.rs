@@ -1116,10 +1116,7 @@ fn relaxed(c: &mut Criterion) {
     );
     let every = RelaxPlan::new(
         schema.relaxation(),
-        &RelaxOptions {
-            min_results: Some(*RelaxationConfig::MIN_RESULTS.end()),
-            ..RelaxOptions::default()
-        },
+        &RelaxOptions::default().min_results(*RelaxationConfig::MIN_RESULTS.end()),
     )
     .unwrap();
     for (name, relax) in [("l2", &relax), ("l2_every_step", &every)] {
@@ -1162,10 +1159,7 @@ fn relaxed(c: &mut Criterion) {
     ] {
         let alone = RelaxPlan::new(
             schema.relaxation(),
-            &RelaxOptions {
-                levels: Some(Levels::Custom(vec![level])),
-                ..RelaxOptions::default()
-            },
+            &RelaxOptions::default().levels(Levels::Custom(vec![level])),
         )
         .unwrap();
         let query = compiler.compile(text, &DefaultFields::all(schema), &QueryLimits::default());
@@ -1202,12 +1196,10 @@ fn relaxed_two_letters(c: &mut Criterion) {
     let mut group = c.benchmark_group("search_relaxed");
     let two_letters = RelaxPlan::new(
         schema.relaxation(),
-        &RelaxOptions {
-            levels: Some(Levels::Custom(vec![Level::Prefix])),
-            min_results: Some(*RelaxationConfig::MIN_RESULTS.end()),
-            fallback: Some(Fallback::None),
-            ..RelaxOptions::default()
-        },
+        &RelaxOptions::default()
+            .levels(Levels::Custom(vec![Level::Prefix]))
+            .min_results(*RelaxationConfig::MIN_RESULTS.end())
+            .fallback(Fallback::None),
     )
     .unwrap();
     let query = compiler.compile(
@@ -1254,11 +1246,9 @@ fn relaxed_tiers(c: &mut Criterion) {
     ] {
         let alone = RelaxPlan::new(
             schema.relaxation(),
-            &RelaxOptions {
-                levels: Some(Levels::Custom(vec![level])),
-                fallback: Some(Fallback::None),
-                ..RelaxOptions::default()
-            },
+            &RelaxOptions::default()
+                .levels(Levels::Custom(vec![level]))
+                .fallback(Fallback::None),
         )
         .unwrap();
         let query = compiler.compile(text, &DefaultFields::all(schema), &QueryLimits::default());
@@ -1295,10 +1285,7 @@ fn relaxed_fallback(c: &mut Criterion) {
     let mut group = c.benchmark_group("search_relaxed");
     let fallback = RelaxPlan::new(
         schema.relaxation(),
-        &RelaxOptions {
-            levels: Some(Levels::Custom(Vec::new())),
-            ..RelaxOptions::default()
-        },
+        &RelaxOptions::default().levels(Levels::Custom(Vec::new())),
     )
     .unwrap();
     let nosuch = compiler.compile(
@@ -1370,10 +1357,7 @@ fn relaxed_filters(c: &mut Criterion) {
     ] {
         let relax = RelaxPlan::new(
             schema.relaxation(),
-            &RelaxOptions {
-                filters: Some(filters),
-                ..RelaxOptions::default()
-            },
+            &RelaxOptions::default().filters(filters),
         )
         .unwrap();
         group.bench_function(name, |b| {
@@ -1489,10 +1473,7 @@ fn relaxed_facets(c: &mut Criterion) {
         );
     let every = RelaxPlan::new(
         schema.relaxation(),
-        &RelaxOptions {
-            min_results: Some(*RelaxationConfig::MIN_RESULTS.end()),
-            ..RelaxOptions::default()
-        },
+        &RelaxOptions::default().min_results(*RelaxationConfig::MIN_RESULTS.end()),
     )
     .unwrap();
     let request = SearchRequest {
@@ -1520,14 +1501,7 @@ fn relaxed_facets(c: &mut Criterion) {
     // nothing, `zz`; L2's rungs fill the page). Since 8.1.9 it also searches every step past its own only to count it.
     // Each iteration asks another facet `size` (more sizes than the cache holds counts), so none reads counts an
     // earlier one kept: each pays a first page. `facets/fill/plain` is the same page without facets.
-    let fill = RelaxPlan::new(
-        schema.relaxation(),
-        &RelaxOptions {
-            fill: Some(true),
-            ..RelaxOptions::default()
-        },
-    )
-    .unwrap();
+    let fill = RelaxPlan::new(schema.relaxation(), &RelaxOptions::default().fill(true)).unwrap();
     let sized: Vec<SearchRequest> = (10..10 + 2 * 32)
         .map(|size| SearchRequest {
             facets: vec![FacetRequest::new(tag, size, schema).unwrap()],

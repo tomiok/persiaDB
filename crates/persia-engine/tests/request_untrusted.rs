@@ -205,12 +205,10 @@ fn plain_cursor() -> Cursor {
 
 /// Every field set, each kind of sort value among them.
 fn full_cursor() -> Cursor {
-    let options = RelaxOptions {
-        min_results: Some(5),
-        fill: Some(true),
-        filters: Some(FilterRelaxation::LastResort),
-        ..RelaxOptions::default()
-    };
+    let options = RelaxOptions::default()
+        .min_results(5)
+        .fill(true)
+        .filters(FilterRelaxation::LastResort);
     Cursor {
         sort: vec![
             SortKey::Field {
@@ -316,16 +314,14 @@ fn any_cursor() -> impl Strategy<Value = Cursor> {
     let relax =
         proptest::option::of((1..=1_000_u32, any::<bool>(), any::<bool>())).prop_map(|settings| {
             let (min_results, fill, last_resort) = settings?;
-            let options = RelaxOptions {
-                min_results: Some(min_results),
-                fill: Some(fill),
-                filters: Some(if last_resort {
+            let options = RelaxOptions::default()
+                .min_results(min_results)
+                .fill(fill)
+                .filters(if last_resort {
                     FilterRelaxation::LastResort
                 } else {
                     FilterRelaxation::Never
-                }),
-                ..RelaxOptions::default()
-            };
+                });
             RelaxPlan::new(&RelaxationConfig::default(), &options)
                 .unwrap()
                 .settings()

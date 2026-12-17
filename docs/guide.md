@@ -863,7 +863,7 @@ handle holds a reader lease (13.7.7).
 
 ### M10 — Embedded API
 
-In progress (95 of 102, 2026-12-15). Depends on M6, M7, M8, and M9. The first user-facing release, `v0.1.0-alpha`, was tagged and
+In progress (98 of 103, 2026-12-17). Depends on M6, M7, M8, and M9. The first user-facing release, `v0.1.0-alpha`, was tagged and
 published on 2026-12-14 (10.5.2): a GitHub Release marked as a pre-release, and the crates `persia`, `persia-engine`,
 `persia-blob`, `persia-storage`, `persia-format`, `persia-analysis` and `persia-cli` on crates.io. Done: public `Db`,
 `OpenOptions` and `Collection` (with documents, search, blobs, `Db::backup`, and the `async` feature's `AsyncDb` and
@@ -879,7 +879,8 @@ releases, applied before the first tag), the status label "Alpha" (10.5.27), and
 freezes the format version it writes (10.5.28), a `cargo-semver-checks` job on `persia`'s API (10.5.12) that also
 compares the public-API snapshot with the release's, so a break in a type `persia` re-exports fails it too
 (10.5.29), a committed list of accepted snapshot changes that break nothing (10.5.32), a mark in the snapshot on
-the structs callers cannot build field by field (10.5.33), a `publish` that asks the API for drafts before it
+the structs callers cannot build field by field (10.5.33), `#[non_exhaustive]` on `RelaxOptions`, `FacetCounts` and
+`FacetValue`, built with setters and constructors (10.5.35), a `publish` that asks the API for drafts before it
 creates one (10.5.26), racing opens of a missing path on Windows that fail as a second writer, not as transient
 (10.2.9), and the `cargo binstall` metadata (10.5.5: its CI job installed `persia` from the Release on Linux, macOS
 and Windows). In progress: 10.1.70 and the install

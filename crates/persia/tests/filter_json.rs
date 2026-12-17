@@ -133,10 +133,7 @@ fn both(
     let mut json = json!({"q": q, "limit": 100});
     json[if soft { "soft_filter" } else { "filter" }] = filter.clone();
     if !relax {
-        request = request.relax(persia::RelaxOptions {
-            enabled: Some(false),
-            ..persia::RelaxOptions::default()
-        });
+        request = request.relax(persia::RelaxOptions::default().enabled(false));
         json["relax"] = json!(false);
     }
     [
@@ -192,10 +189,7 @@ fn ids(c: &Collection, request: &SearchRequest) -> Vec<String> {
 }
 
 fn exact() -> persia::RelaxOptions {
-    persia::RelaxOptions {
-        enabled: Some(false),
-        ..persia::RelaxOptions::default()
-    }
+    persia::RelaxOptions::default().enabled(false)
 }
 
 #[test]

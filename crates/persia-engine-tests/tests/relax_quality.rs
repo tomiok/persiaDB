@@ -510,10 +510,7 @@ struct Verdict {
 fn evaluate(name: &str, suite: &Suite, settings: &RelaxOptions, baseline: &[Row]) -> Verdict {
     let seed = suite.seed;
     let (defaults, _) = suite.measure(settings);
-    let none = RelaxOptions {
-        fallback: Some(Fallback::None),
-        ..settings.clone()
-    };
+    let none = settings.clone().fallback(Fallback::None);
     let (no_fallback, _) = suite.measure(&none);
     let row = Row {
         suite: name.to_owned(),
@@ -541,12 +538,9 @@ fn evaluate(name: &str, suite: &Suite, settings: &RelaxOptions, baseline: &[Row]
 
 /// The default levels without `left_out`.
 fn levels_without(left_out: Level) -> RelaxOptions {
-    RelaxOptions {
-        levels: Some(Levels::Custom(
-            Level::ALL.into_iter().filter(|l| *l != left_out).collect(),
-        )),
-        ..RelaxOptions::default()
-    }
+    RelaxOptions::default().levels(Levels::Custom(
+        Level::ALL.into_iter().filter(|l| *l != left_out).collect(),
+    ))
 }
 
 /// Runs the gate on the suite `name` over each of `seeds` with the default settings, printing each run's measure,
@@ -693,11 +687,9 @@ fn the_gate_fails_on_the_suite_without_a_level_or_below_its_baseline() {
         );
     }
     // Both, and the fallback with them: queries are left with no hit at all (a).
-    let bare = RelaxOptions {
-        levels: Some(Levels::Custom(vec![Level::Synonyms, Level::Prefix])),
-        fallback: Some(Fallback::None),
-        ..RelaxOptions::default()
-    };
+    let bare = RelaxOptions::default()
+        .levels(Levels::Custom(vec![Level::Synonyms, Level::Prefix]))
+        .fallback(Fallback::None);
     let v = evaluate("fast", &suite, &bare, &committed);
     assert!(
         v.result.as_ref().unwrap_err().starts_with("(a) "),

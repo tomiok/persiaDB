@@ -169,12 +169,10 @@ fn case() -> impl Strategy<Value = Case> {
 fn plan() -> RelaxPlan {
     RelaxPlan::new(
         &RelaxationConfig::default(),
-        &RelaxOptions {
-            min_results: Some(*RelaxationConfig::MIN_RESULTS.end()),
-            levels: Some(Levels::Custom(vec![Level::DropTerms])),
-            fallback: Some(Fallback::StaticRank),
-            ..RelaxOptions::default()
-        },
+        &RelaxOptions::default()
+            .min_results(*RelaxationConfig::MIN_RESULTS.end())
+            .levels(Levels::Custom(vec![Level::DropTerms]))
+            .fallback(Fallback::StaticRank),
     )
     .unwrap()
 }

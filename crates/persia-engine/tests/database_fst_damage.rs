@@ -282,12 +282,10 @@ fn relaxed(snapshot: &Snapshot, text: &str) -> Result<Vec<String>, ReadError> {
         );
     let relax = RelaxPlan::new(
         &RelaxationConfig::default(),
-        &RelaxOptions {
-            min_results: Some(*RelaxationConfig::MIN_RESULTS.end()),
-            levels: Some(Levels::Default),
-            fallback: Some(Fallback::StaticRank),
-            ..RelaxOptions::default()
-        },
+        &RelaxOptions::default()
+            .min_results(*RelaxationConfig::MIN_RESULTS.end())
+            .levels(Levels::Default)
+            .fallback(Fallback::StaticRank),
     )
     .unwrap();
     let exec = Execution::new(Pruning::default())

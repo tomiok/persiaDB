@@ -123,6 +123,8 @@ CI compares the API of `persia` with its release on crates.io in two ways: cargo
 snapshot `crates/persia/public-api.txt`, which also shows which structs a caller can build by their fields. A break
 must be declared in the changelog. A snapshot change that breaks nothing, such as a renamed parameter, goes in a
 reviewed list of accepted changes instead ([Stability](https://github.com/tomiok/persiaDB/blob/main/docs/stability.md#the-rust-api)).
+`RelaxOptions`, `FacetCounts` and `FacetValue` are `#[non_exhaustive]`, built with setters and constructors, so
+they can grow after 1.0 without a breaking change.
 See [Embedded API](/guide/embedded-api/).
 
 ## M11 — Server

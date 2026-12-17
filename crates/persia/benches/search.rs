@@ -319,10 +319,7 @@ fn facade_vs_engine(c: &mut Criterion) {
     let (_dir, _db, coll) = fixture();
     let segments = coll.with_snapshot(|s| s.segments().len()).unwrap();
     assert_eq!(segments, usize::try_from(SEGMENTS).unwrap());
-    let off = RelaxOptions {
-        enabled: Some(false),
-        ..RelaxOptions::default()
-    };
+    let off = RelaxOptions::default().enabled(false);
     let mut group = c.benchmark_group("facade_vs_engine");
     for (row, text) in ROWS {
         let relaxed = SearchRequest::new(text).limit(10);

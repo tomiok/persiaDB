@@ -231,11 +231,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(page.relaxation.fallback(), Some(FallbackOrder::Recency));
 
     // No fallback, and the soft filter as a last resort: L6 drops the soft filter no document passes.
-    let last_resort = RelaxOptions {
-        fallback: Some(Fallback::None),
-        filters: Some(FilterRelaxation::LastResort),
-        ..RelaxOptions::default()
-    };
+    let last_resort = RelaxOptions::default()
+        .fallback(Fallback::None)
+        .filters(FilterRelaxation::LastResort);
     let nike = r#"{"term": ["brand", "nike"]}"#;
     let page = products.search(
         &SearchRequest::new("sandals").soft_filter_json(nike).relax(last_resort.clone()),
@@ -255,7 +253,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Relax options
 
-A request's `relax` is `false`, `true`, or an object of the collection's relaxation keys: `enabled`, `min_results`, `levels`, `fallback`, `fill`, `filters`, and `budget_ms` (ROADMAP 8.3.1, [ADR-0045](https://github.com/tomiok/persiaDB/blob/main/docs/adr/0045-request-relax-options-and-cursor-settings.md)). In code it is a `RelaxOptions` (`SearchRequest::relax`), whose fields are those keys, each `None` to keep the collection's setting; `RelaxOptions::from_json` reads the JSON object strictly. The search merges it over the collection's `relaxation` (`CollectionSchema::relaxation`, a `RelaxationConfig`), one key at a time. `relax: false` (`RelaxOptions::disabled()`) runs L0 only. `fill` keeps walking until the page window is full (ROADMAP 8.3.2). L6 still does not fill. A cursor records the settings, and a page under other settings is refused with `ErrorCode::InvalidArgument`.
+A request's `relax` is `false`, `true`, or an object of the collection's relaxation keys: `enabled`, `min_results`, `levels`, `fallback`, `fill`, `filters`, and `budget_ms` (ROADMAP 8.3.1, [ADR-0045](https://github.com/tomiok/persiaDB/blob/main/docs/adr/0045-request-relax-options-and-cursor-settings.md)). In code it is a `RelaxOptions` (`SearchRequest::relax`), whose fields are those keys, each `None` to keep the collection's setting. It is built from `RelaxOptions::default()` with one setter per key, such as `.fallback(Fallback::None)`, and not from a struct literal (ROADMAP 10.5.35); `RelaxOptions::from_json` reads the JSON object strictly. The search merges it over the collection's `relaxation` (`CollectionSchema::relaxation`, a `RelaxationConfig`), one key at a time. `relax: false` (`RelaxOptions::disabled()`) runs L0 only. `fill` keeps walking until the page window is full (ROADMAP 8.3.2). L6 still does not fill. A cursor records the settings, and a page under other settings is refused with `ErrorCode::InvalidArgument`.
 
 `levels` lists levels after L0 (`Levels::Custom` of `Level::Synonyms`, `DropTerms`, `Prefix`, `Fuzzy`, in cascade order, or `Levels::Default`). L5 is `fallback`, not an entry of that list. `[]` with the default fallback runs L0 and then L5. The limits a step is held to are the database's query limits (SPEC §7.1.3), not a key of `relax`.
 
@@ -269,11 +267,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     notes.put_json(r#"{"id": "n1", "body": "hello world"}"#)?;
 
     // L0, then L4 alone, no fallback: the typo is corrected.
-    let fuzzy_only = RelaxOptions {
-        levels: Some(Levels::Custom(vec![Level::Fuzzy])),
-        fallback: Some(Fallback::None),
-        ..RelaxOptions::default()
-    };
+    let fuzzy_only = RelaxOptions::default()
+        .levels(Levels::Custom(vec![Level::Fuzzy]))
+        .fallback(Fallback::None);
     let page = notes.search(&SearchRequest::new("helo").relax(fuzzy_only))?;
     assert_eq!(page.relaxation.level, RelaxLevel::Fuzzy);
     assert_eq!(page.hits[0].document.id(), "n1");

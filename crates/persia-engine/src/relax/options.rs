@@ -26,7 +26,27 @@ use crate::schema::{
 /// assert!(matches!(RelaxOptions::from_json(r#"{"minimum": 5}"#), Err(RelaxError::Json(_))));
 /// # Ok::<(), RelaxError>(())
 /// ```
+///
+/// It is `#[non_exhaustive]`, so SPEC §6.2.3 may add a setting without breaking a caller (ROADMAP 10.5.35): outside
+/// `persia-engine` it is built from [`Self::default`] or [`Self::disabled`] and a setter per setting
+/// ([`Self::enabled`] and the rest), not from a struct literal. Its fields stay public to read and to assign (`None`
+/// clears a setting).
+///
+/// ```
+/// use persia_engine::relax::RelaxOptions;
+///
+/// let mut options = RelaxOptions::default().enabled(false).fill(true);
+/// options.fill = None;
+/// assert_eq!(options, RelaxOptions::disabled());
+/// ```
+///
+/// ```compile_fail,E0639
+/// use persia_engine::relax::RelaxOptions;
+///
+/// let exact = RelaxOptions { enabled: Some(false), ..RelaxOptions::default() };
+/// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct RelaxOptions {
     /// `false` runs L0 only (`relax: false`).
     pub enabled: Option<bool>,
@@ -56,13 +76,148 @@ impl RelaxOptions {
     ///
     /// let exact = RelaxOptions::disabled();
     /// assert_eq!(exact.enabled, Some(false));
-    /// assert_eq!(RelaxOptions { enabled: None, ..exact }, RelaxOptions::default()); // nothing else is set
+    /// let mut rest = exact;
+    /// rest.enabled = None;
+    /// assert_eq!(rest, RelaxOptions::default()); // nothing else is set
     /// ```
     pub fn disabled() -> Self {
         Self {
             enabled: Some(false),
             ..Self::default()
         }
+    }
+
+    /// Sets `enabled`: `false` runs L0 only, as [`Self::disabled`] does. Each setter sets its one setting and leaves
+    /// the others as they are; none checks a range ([`Self::validate`] does).
+    ///
+    /// ```
+    /// use persia_engine::relax::RelaxOptions;
+    /// use persia_engine::schema::{Fallback, FilterRelaxation, Level, Levels};
+    ///
+    /// let options = RelaxOptions::default()
+    ///     .enabled(true)
+    ///     .min_results(5)
+    ///     .levels(Levels::Custom(vec![Level::Prefix, Level::Fuzzy]))
+    ///     .fallback(Fallback::None)
+    ///     .fill(true)
+    ///     .filters(FilterRelaxation::LastResort)
+    ///     .budget_ms(20);
+    /// assert_eq!(options, RelaxOptions::from_json(
+    ///     r#"{"enabled": true, "min_results": 5, "levels": ["prefix", "fuzzy"], "fallback": "none",
+    ///         "fill": true, "filters": "last_resort", "budget_ms": 20}"#,
+    /// )?);
+    /// assert_eq!(RelaxOptions::default().enabled(false), RelaxOptions::disabled());
+    /// # Ok::<(), persia_engine::relax::RelaxError>(())
+    /// ```
+    #[must_use]
+    pub const fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = Some(enabled);
+        self
+    }
+
+    /// Sets `min_results`, which [`Self::validate`] holds to [`RelaxationConfig::MIN_RESULTS`].
+    ///
+    /// ```
+    /// use persia_engine::relax::RelaxOptions;
+    ///
+    /// let options = RelaxOptions::default().min_results(5);
+    /// assert_eq!(options.min_results, Some(5));
+    /// let mut rest = options;
+    /// rest.min_results = None;
+    /// assert_eq!(rest, RelaxOptions::default()); // nothing else is set
+    /// ```
+    #[must_use]
+    pub const fn min_results(mut self, min_results: u32) -> Self {
+        self.min_results = Some(min_results);
+        self
+    }
+
+    /// Sets `levels`, the levels after L0, before the fallback.
+    ///
+    /// ```
+    /// use persia_engine::relax::RelaxOptions;
+    /// use persia_engine::schema::{Level, Levels};
+    ///
+    /// let options = RelaxOptions::default().levels(Levels::Custom(vec![Level::Fuzzy]));
+    /// assert_eq!(options.levels, Some(Levels::Custom(vec![Level::Fuzzy])));
+    /// let mut rest = options;
+    /// rest.levels = None;
+    /// assert_eq!(rest, RelaxOptions::default()); // nothing else is set
+    /// ```
+    #[must_use]
+    pub fn levels(mut self, levels: Levels) -> Self {
+        self.levels = Some(levels);
+        self
+    }
+
+    /// Sets `fallback`, what L5 does.
+    ///
+    /// ```
+    /// use persia_engine::relax::RelaxOptions;
+    /// use persia_engine::schema::Fallback;
+    ///
+    /// let options = RelaxOptions::default().fallback(Fallback::None);
+    /// assert_eq!(options.fallback, Some(Fallback::None));
+    /// let mut rest = options;
+    /// rest.fallback = None;
+    /// assert_eq!(rest, RelaxOptions::default()); // nothing else is set
+    /// ```
+    #[must_use]
+    pub const fn fallback(mut self, fallback: Fallback) -> Self {
+        self.fallback = Some(fallback);
+        self
+    }
+
+    /// Sets `fill`: keep relaxing to fill the page once `min_results` is reached (SPEC §7.6).
+    ///
+    /// ```
+    /// use persia_engine::relax::RelaxOptions;
+    ///
+    /// let options = RelaxOptions::default().fill(true);
+    /// assert_eq!(options.fill, Some(true));
+    /// let mut rest = options;
+    /// rest.fill = None;
+    /// assert_eq!(rest, RelaxOptions::default()); // nothing else is set
+    /// ```
+    #[must_use]
+    pub const fn fill(mut self, fill: bool) -> Self {
+        self.fill = Some(fill);
+        self
+    }
+
+    /// Sets `filters`, whether filters may be relaxed (ADR-0047).
+    ///
+    /// ```
+    /// use persia_engine::relax::RelaxOptions;
+    /// use persia_engine::schema::FilterRelaxation;
+    ///
+    /// let options = RelaxOptions::default().filters(FilterRelaxation::LastResort);
+    /// assert_eq!(options.filters, Some(FilterRelaxation::LastResort));
+    /// let mut rest = options;
+    /// rest.filters = None;
+    /// assert_eq!(rest, RelaxOptions::default()); // nothing else is set
+    /// ```
+    #[must_use]
+    pub const fn filters(mut self, filters: FilterRelaxation) -> Self {
+        self.filters = Some(filters);
+        self
+    }
+
+    /// Sets `budget_ms`, which [`Self::validate`] holds to [`RelaxationConfig::BUDGET_MS`].
+    ///
+    /// ```
+    /// use persia_engine::relax::RelaxOptions;
+    ///
+    /// let options = RelaxOptions::default().budget_ms(20);
+    /// assert_eq!(options.budget_ms, Some(20));
+    /// let mut rest = options;
+    /// rest.budget_ms = None;
+    /// assert_eq!(rest, RelaxOptions::default()); // nothing else is set
+    /// ```
+    #[must_use]
+    pub const fn budget_ms(mut self, budget_ms: u32) -> Self {
+        self.budget_ms = Some(budget_ms);
+        self
     }
 
     /// Parses a query's `relax` (SPEC §7.6): `false` (`enabled: false`), `true` (`enabled: true`), or an object of
@@ -76,7 +231,7 @@ impl RelaxOptions {
     /// let options = RelaxOptions::from_json(r#"{"levels": ["prefix", "fuzzy"], "fallback": "none", "budget_ms": 20}"#)?;
     /// assert_eq!(options.levels, Some(Levels::Custom(vec![Level::Prefix, Level::Fuzzy])));
     /// assert_eq!((options.fallback, options.budget_ms, options.enabled), (Some(Fallback::None), Some(20), None));
-    /// assert_eq!(RelaxOptions::from_json("true")?, RelaxOptions { enabled: Some(true), ..RelaxOptions::default() });
+    /// assert_eq!(RelaxOptions::from_json("true")?, RelaxOptions::default().enabled(true));
     /// // Levels out of cascade order break a rule of SPEC §6.2.3.
     /// let out_of_order = RelaxOptions::from_json(r#"{"levels": ["fuzzy", "prefix"]}"#);
     /// assert!(matches!(out_of_order, Err(RelaxError::Levels { .. })));
@@ -134,9 +289,9 @@ impl RelaxOptions {
     /// use persia_engine::relax::{RelaxError, RelaxOptions};
     /// use persia_engine::schema::RelaxationConfig;
     ///
-    /// let options = RelaxOptions { min_results: Some(5), ..RelaxOptions::default() };
+    /// let options = RelaxOptions::default().min_results(5);
     /// options.validate()?;
-    /// let too_many = RelaxOptions { min_results: Some(RelaxationConfig::MIN_RESULTS.end() + 1), ..RelaxOptions::default() };
+    /// let too_many = RelaxOptions::default().min_results(RelaxationConfig::MIN_RESULTS.end() + 1);
     /// assert!(matches!(too_many.validate(), Err(RelaxError::OutOfRange { .. })));
     /// # Ok::<(), RelaxError>(())
     /// ```
@@ -222,8 +377,8 @@ pub(super) fn check(
 ///
 /// let collection = RelaxationConfig::default();
 /// let plan = RelaxPlan::new(&collection, &RelaxOptions::default())?;
-/// let more = RelaxPlan::new(&collection, &RelaxOptions { min_results: Some(5), ..RelaxOptions::default() })?;
-/// let slower = RelaxPlan::new(&collection, &RelaxOptions { budget_ms: Some(500), ..RelaxOptions::default() })?;
+/// let more = RelaxPlan::new(&collection, &RelaxOptions::default().min_results(5))?;
+/// let slower = RelaxPlan::new(&collection, &RelaxOptions::default().budget_ms(500))?;
 /// assert_ne!(plan.settings(), more.settings());
 /// assert_eq!(plan.settings(), slower.settings());
 /// assert_eq!(RelaxPlan::new(&collection, &RelaxOptions::disabled())?.settings(), None);
