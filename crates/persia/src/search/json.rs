@@ -598,7 +598,9 @@ mod tests {
     ];
 
     /// A database whose collection `shoes` has a field of every type, three documents in a segment and three in the
-    /// memtable, one with a blob.
+    /// memtable, one with a blob. Its budget is one no run reaches (ROADMAP 10.5.40): the tests compare two searches of
+    /// one request, and past the default 50 ms after L0 a loaded machine could stop one cascade and not the other
+    /// (SPEC §7.6 "Budget"), so their `truncated`, `applied`, corrections and hits would differ.
     fn shoes() -> (tempfile::TempDir, Db, Collection) {
         let dir = tempfile::tempdir().unwrap();
         let db = Db::open(dir.path().join("app.persia")).unwrap();
@@ -616,6 +618,7 @@ mod tests {
             .field("active", FieldKind::Bool { stored: true })
             .field("at", FieldKind::Datetime { stored: true })
             .field("notes", FieldKind::Stored)
+            .relaxation(persia_engine::schema::RelaxationConfig::default().budget_ms(60_000))
             .build()
             .unwrap();
         let shoes = db.create_collection(schema).unwrap();
@@ -635,14 +638,15 @@ mod tests {
     }
 
     /// The facade's JSON of `request` and the engine's (`QueryResponse::to_json`) for the same request on the same
-    /// snapshot, as text.
+    /// snapshot, as text. The engine's run reads its budget on the facade's clock, the database's (ROADMAP 10.5.40).
     fn both(shoes: &Collection, request: &str) -> (String, String) {
         let facade = shoes.search_json(request).unwrap().to_json().unwrap();
+        let run = shoes.run_options(RunOptions::new());
         let engine = shoes
             .read(|c| {
                 let parsed = QueryRequest::from_json(request, c.schema(), &QueryLimits::default())
                     .map_err(Error::wrap)?;
-                let ran = parsed.run(c, &RunOptions::new()).map_err(Error::wrap)?;
+                let ran = parsed.run(c, &run).map_err(Error::wrap)?;
                 Ok(ran.to_json(c.schema()).unwrap())
             })
             .unwrap();
