@@ -769,7 +769,9 @@ mod tests {
     }
 
     /// `Relaxation`'s getters state what the JSON states (ROADMAP 10.1.25 review): for a collection that lets the last
-    /// resort drop filters, an L5 search and one whose filters were dropped.
+    /// resort drop filters, an L5 search, one whose filters were dropped, and one with a correction. The collection's
+    /// budget is one no run reaches (ROADMAP 10.5.38): past the default 50 ms, a loaded machine answers every request
+    /// from L5 (SPEC §7.6 "Budget"), and none drops its filters or corrects a word.
     #[test]
     fn the_relaxation_getters_match_the_json() {
         use persia_engine::schema::{FilterRelaxation, RelaxationConfig};
@@ -779,14 +781,18 @@ mod tests {
         let schema = SchemaBuilder::new("shoes")
             .field("title", FieldKind::Text(TextOptions::default()))
             .field("brand", FieldKind::Keyword(KeywordOptions::default()))
-            .relaxation(RelaxationConfig::default().filters(FilterRelaxation::LastResort))
+            .relaxation(
+                RelaxationConfig::default()
+                    .filters(FilterRelaxation::LastResort)
+                    .budget_ms(60_000),
+            )
             .build()
             .unwrap();
         let shoes = db.create_collection(schema).unwrap();
         shoes
             .put_json(r#"{"id": "a", "title": "red sandals", "brand": "nike"}"#)
             .unwrap();
-        let mut seen = (false, false);
+        let mut seen = (false, false, false);
         for request in [
             r#"{"q": "purple"}"#,
             r#"{"q": "red", "soft_filter": {"term": ["brand", "zeta"]}}"#,
@@ -822,11 +828,12 @@ mod tests {
             );
             seen.0 |= r.fallback().is_some();
             seen.1 |= r.filters_dropped();
+            seen.2 |= !r.corrected().is_empty();
         }
         assert_eq!(
             seen,
-            (true, true),
-            "an L5 search and one whose filters were dropped"
+            (true, true, true),
+            "an L5 search, one whose filters were dropped, and one with a correction"
         );
     }
 
