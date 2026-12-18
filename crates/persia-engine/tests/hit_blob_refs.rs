@@ -138,8 +138,8 @@ fn check_hits(db: &Database<SimFile>, expected: &Expected, stage: &str) {
         limit: 100,
         ..SearchRequest::default()
     };
-    // On a clock that does not move, the budget (SPEC §7.6) never cuts the cascade before dropping a term, so the hits
-    // are the red documents, not the fallback's (ROADMAP 10.5.39). The database's clock does not reach the budget.
+    // On a clock that does not move, the budget (SPEC §7.6) never ends the cascade, so the step that answers does not
+    // depend on how loaded the machine is (ROADMAP 10.5.39). The database's clock does not reach the budget.
     let exec = Execution::default().budget_clock(Arc::new(ManualClock::new(0)));
     let relaxed = views
         .search_relaxed(&query, &request, &relax, &exec)

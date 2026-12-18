@@ -139,8 +139,8 @@ fn store(corpus: &str) -> Database<SimFile> {
     db
 }
 
-/// A relaxed search's execution: its budget (SPEC §7.6) reads a clock that does not move, so the cascade runs every step
-/// it plans however loaded the machine (ROADMAP 10.5.39). The store's own clock does not reach the budget.
+/// A relaxed search's execution: its budget (SPEC §7.6) reads a clock that does not move, so the budget never ends the
+/// cascade, however loaded the machine (ROADMAP 10.5.39). The store's own clock does not reach the budget.
 fn exec() -> Execution {
     Execution::default().budget_clock(Arc::new(ManualClock::new(0)))
 }

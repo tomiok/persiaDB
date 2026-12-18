@@ -64,7 +64,7 @@ fn database_on(file: SimFile) -> Database<SimFile> {
 
 /// `text` searched relaxed in collection `c` of the current snapshot, with `options` over the collection's settings. On
 /// the calling thread, where a test's `tracing` subscriber is. Its budget (SPEC §7.6) reads a clock that does not move,
-/// so the cascade runs every step it plans however loaded the machine (ROADMAP 10.5.39): the database's clock does not
+/// so the budget never ends the cascade, however loaded the machine (ROADMAP 10.5.39): the database's clock does not
 /// reach the budget.
 fn search(
     c: &CollectionSnapshot,

@@ -578,7 +578,9 @@ impl Serialize for RelaxedJson<'_, '_> {
 #[cfg(test)]
 mod tests {
     use persia_engine::query::QueryLimits;
-    use persia_engine::schema::{FieldKind, KeywordOptions, SchemaBuilder, TextOptions};
+    use persia_engine::schema::{
+        FieldKind, KeywordOptions, RelaxationConfig, SchemaBuilder, TextOptions,
+    };
     use persia_engine::search::request::{QueryRequest, RunOptions};
     use proptest::prelude::*;
     use proptest::test_runner::{RngSeed, TestRunner};
@@ -598,9 +600,9 @@ mod tests {
     ];
 
     /// A database whose collection `shoes` has a field of every type, three documents in a segment and three in the
-    /// memtable, one with a blob. Its budget is one no run reaches (ROADMAP 10.5.40): the tests compare two searches of
-    /// one request, and past the default 50 ms after L0 a loaded machine could stop one cascade and not the other
-    /// (SPEC §7.6 "Budget"), so their `truncated`, `applied`, corrections and hits would differ.
+    /// memtable, one with a blob. Its budget is one no run reaches (ROADMAP 10.5.40): in the tests that compare two
+    /// searches of one request, past the default 50 ms after L0 a loaded machine could stop one cascade and not the
+    /// other (SPEC §7.6 "Budget"), so their `truncated`, `applied`, corrections and hits would differ.
     fn shoes() -> (tempfile::TempDir, Db, Collection) {
         let dir = tempfile::tempdir().unwrap();
         let db = Db::open(dir.path().join("app.persia")).unwrap();
@@ -618,7 +620,7 @@ mod tests {
             .field("active", FieldKind::Bool { stored: true })
             .field("at", FieldKind::Datetime { stored: true })
             .field("notes", FieldKind::Stored)
-            .relaxation(persia_engine::schema::RelaxationConfig::default().budget_ms(60_000))
+            .relaxation(RelaxationConfig::default().budget_ms(60_000))
             .build()
             .unwrap();
         let shoes = db.create_collection(schema).unwrap();
@@ -779,7 +781,7 @@ mod tests {
     /// corrects a word.
     #[test]
     fn the_relaxation_getters_match_the_json() {
-        use persia_engine::schema::{FilterRelaxation, RelaxationConfig};
+        use persia_engine::schema::FilterRelaxation;
 
         let dir = tempfile::tempdir().unwrap();
         let db = Db::open(dir.path().join("app.persia")).unwrap();
