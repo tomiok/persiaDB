@@ -88,25 +88,67 @@ fn sentence(states: &[(&Milestone, State)]) -> String {
     clauses.join("; ")
 }
 
-/// The length of the status sentence that `line` starts with: clauses `<milestones> is|are <state>`, joined by `; `.
-fn sentence_len(line: &str) -> Option<usize> {
-    let mut pos = 0;
+/// The length of the leading digits of `s` (none: 0).
+fn digits_len(s: &str) -> usize {
+    s.bytes().take_while(u8::is_ascii_digit).count()
+}
+
+/// The length of the milestone key (`M12`) or range (`M0 to M7`) `s` starts with.
+fn item_len(s: &str) -> Option<usize> {
+    let key = |s: &str| {
+        let n = digits_len(s.strip_prefix('M')?);
+        (n > 0).then_some(n + 1)
+    };
+    let first = key(s)?;
+    let range = s
+        .get(first..)
+        .and_then(|rest| rest.strip_prefix(" to "))
+        .and_then(key);
+    Some(range.map_or(first, |second| first + " to ".len() + second))
+}
+
+/// The length of the list of milestones `s` starts with: items joined by `, ` and ` and ` (`M0 to M7 and M9`).
+fn list_len(s: &str) -> Option<usize> {
+    let mut pos = item_len(s)?;
     loop {
-        let rest = line.get(pos..)?;
-        if !rest.starts_with('M') {
-            return None;
-        }
-        let end = SENTENCE_STATES
-            .iter()
-            .flat_map(|(_, word)| [format!(" is {word}"), format!(" are {word}")])
-            .filter_map(|tail| rest.find(&tail).map(|at| at + tail.len()))
-            .min()?;
-        pos += end;
-        match line.get(pos..) {
-            Some(after) if after.starts_with("; ") => pos += 2,
-            _ => return Some(pos),
+        let rest = s.get(pos..)?;
+        let next = [", ", " and "].iter().find_map(|sep| {
+            let item = rest.strip_prefix(sep).and_then(item_len)?;
+            Some(sep.len() + item)
+        });
+        match next {
+            Some(n) => pos += n,
+            None => return Some(pos),
         }
     }
+}
+
+/// The length of `<milestones> is|are <word>` at the start of `s`, for any of `words`.
+fn clause_len<'a>(s: &str, words: impl IntoIterator<Item = &'a str>) -> Option<usize> {
+    let list = list_len(s)?;
+    let rest = s.get(list..)?;
+    let verb = [" is ", " are "]
+        .iter()
+        .find(|v| rest.starts_with(**v))?
+        .len();
+    let rest = rest.get(verb..)?;
+    let word = words.into_iter().find(|w| rest.starts_with(w))?;
+    Some(list + verb + word.len())
+}
+
+/// The length of the status sentence that `line` starts with: clauses `<milestones> is|are <state>`, joined by `; `.
+/// What follows the last clause (` (see ...)`, `. `, a `; ` and anything else) is not part of it.
+fn sentence_len(line: &str) -> Option<usize> {
+    let words = || SENTENCE_STATES.iter().map(|(_, w)| *w);
+    let mut pos = clause_len(line, words())?;
+    while let Some(n) = line
+        .get(pos..)
+        .and_then(|rest| rest.strip_prefix("; "))
+        .and_then(|rest| clause_len(rest, words()))
+    {
+        pos += "; ".len() + n;
+    }
+    Some(pos)
 }
 
 /// `Done (40 of 40)`, `In progress (56 of 60)`, `Ready (0 of 25)`, or `Blocked on M11 (M2, M6 and M9 are done)`.
@@ -132,18 +174,52 @@ fn opening(ms: &Milestone, state: State, states: &BTreeMap<&str, State>) -> Stri
     }
 }
 
-/// The length of the status clause that `line` opens with, whichever state it was written for.
+/// The length of `(n of m)` or `(n of m, YYYY-MM-DD)` at the start of `s`.
+fn count_len(s: &str) -> Option<usize> {
+    let mut pos = "(".len();
+    let rest = s.strip_prefix('(')?;
+    let done = digits_len(rest);
+    let rest = rest.get(done..)?.strip_prefix(" of ")?;
+    let total = digits_len(rest);
+    if done == 0 || total == 0 {
+        return None;
+    }
+    pos += done + " of ".len() + total;
+    let mut rest = rest.get(total..)?;
+    if let Some(date) = rest.strip_prefix(", ") {
+        let date = date.get(..10).filter(|d| super::is_iso_date(d))?;
+        pos += ", ".len() + date.len();
+        rest = rest.get(", ".len() + date.len()..)?;
+    }
+    rest.starts_with(')').then_some(pos + ")".len())
+}
+
+/// The length of the status clause that `line` opens with, whichever state it was written for: `Done`,
+/// `In progress` or `Ready` and a count, or `Blocked on <milestones>` and an optional `(<milestones> is|are done)`.
+/// The clause must end the line or be followed by `.`, `:` or `;`, so prose run into it is an error, not deleted.
 fn opening_len(line: &str) -> Option<usize> {
-    if ["Done (", "In progress (", "Ready ("]
-        .iter()
-        .any(|p| line.starts_with(p))
-    {
-        return line.find(')').map(|at| at + 1);
-    }
-    if line.starts_with("Blocked on ") {
-        return line.find(['.', ':', ';']);
-    }
-    None
+    let len = if let Some(rest) = line.strip_prefix("Blocked on ") {
+        let open = list_len(rest)?;
+        let done = rest
+            .get(open..)
+            .and_then(|r| r.strip_prefix(" ("))
+            .and_then(|r| Some((clause_len(r, ["done"])?, r)))
+            .and_then(|(n, r)| {
+                r.get(n..)?
+                    .starts_with(')')
+                    .then_some(" (".len() + n + ")".len())
+            });
+        "Blocked on ".len() + open + done.unwrap_or(0)
+    } else {
+        ["Done ", "In progress ", "Ready "]
+            .iter()
+            .find_map(|word| {
+                let rest = line.strip_prefix(word)?;
+                Some(word.len() + count_len(rest)?)
+            })?
+    };
+    let after = line.get(len..)?;
+    (after.is_empty() || after.starts_with(['.', ':', ';'])).then_some(len)
 }
 
 /// The index of the only line `matches` accepts.
@@ -232,6 +308,15 @@ pub(crate) fn apply(guide: &str, milestones: &[Milestone]) -> Result<String> {
     // `split('\n')` keeps a final newline (and a `\r`) as they were.
     let mut lines: Vec<String> = guide.split('\n').map(str::to_owned).collect();
 
+    let header = only_line(&lines, "the milestone table's header", |l| {
+        l.starts_with("| Milestone |")
+    })?;
+    if !lines
+        .get(header)
+        .is_some_and(|l| l.trim_end().ends_with(" | Snapshot |"))
+    {
+        bail!("{GUIDE}: the milestone table's last column is not Snapshot");
+    }
     let mut last_row = None;
     for &(ms, state) in &mvp {
         let row = format!("| **{}** ", ms.key);
@@ -264,7 +349,15 @@ pub(crate) fn apply(guide: &str, milestones: &[Milestone]) -> Result<String> {
 
     let status = sentence(&mvp);
     let works = only_line(&lines, WORKS_TODAY, |l| l.trim_end() == WORKS_TODAY)?;
-    let after_table = last_row.context("the ROADMAP has no MVP milestone")?;
+    // The table ends at the first line after its last MVP row that is not a row (a later row may follow).
+    let last_row = last_row.context("the ROADMAP has no MVP milestone")?;
+    let after_table = lines
+        .iter()
+        .enumerate()
+        .skip(last_row)
+        .take_while(|(_, l)| l.starts_with('|'))
+        .last()
+        .map_or(last_row, |(i, _)| i);
     for (at, after) in [(works, WORKS_TODAY), (after_table, "the milestone table")] {
         let first = next_text_line(&lines, at, after)?;
         let what =
@@ -446,10 +539,81 @@ Blocked on M2 and M3. S3 and GCS; the remote commit.
         assert!(apply(&twice, &ms).is_err());
     }
 
+    #[test]
+    fn crlf_lines_keep_their_endings() {
+        let ms = parse_roadmap(ROADMAP).unwrap();
+        let out = apply(&STALE.replace('\n', "\r\n"), &ms).unwrap();
+        assert_eq!(out, FRESH.replace('\n', "\r\n"));
+    }
+
+    #[test]
+    fn a_blocked_section_opens_in_progress_once_a_leaf_starts_and_keeps_its_prose() {
+        let ms = parse_roadmap(&ROADMAP.replace("- [ ] 3.1 Todo", "- [~] 3.1 Todo")).unwrap();
+        let out = apply(FRESH, &ms).unwrap();
+        assert!(
+            out.contains("### M3 — Server\n\nIn progress (0 of 1). `persia.proto`.\n"),
+            "{out}"
+        );
+        assert!(
+            out.contains("| **M3** Server | gRPC, HTTP | M0, M1 | In progress, 0/1 |"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn prose_run_into_a_status_is_an_error_not_deleted() {
+        let ms = parse_roadmap(ROADMAP).unwrap();
+        for (from, to) in [
+            (
+                "Blocked on M2 and M3. S3",
+                "Blocked on M2 and M3, then S3. More",
+            ),
+            (
+                "Blocked on M1 (M0 is done).",
+                "Blocked on M1 (M0 is nearly done).",
+            ),
+            ("Ready (0 of 1).", "Ready (0 of 1) soon."),
+            ("In progress (1 of 2).", "In progress (1 of two)."),
+            ("Done (2 of 2):", "Done (2 of 2, someday):"),
+            (
+                "M0 is done; M1 is in progress; M2 is ready; M3 and M4 are blocked (see",
+                "Most of M0 is done (see",
+            ),
+        ] {
+            assert!(FRESH.contains(from), "{from}");
+            assert!(apply(&FRESH.replacen(from, to, 1), &ms).is_err(), "{to}");
+        }
+        // A clause the sentence does not know ends it; the rest of the line stays as written.
+        let extra = FRESH.replacen("are blocked (see", "are blocked; M16 is post-MVP (see", 1);
+        assert_eq!(apply(&extra, &ms).unwrap(), extra);
+    }
+
+    #[test]
+    fn the_table_may_go_on_past_its_mvp_rows_but_must_end_in_snapshot() {
+        let ms = parse_roadmap(ROADMAP).unwrap();
+        let longer = FRESH.replace(
+            "| **M4** Cloud | S3 | M2, M3 | Blocked, 0/1 |\n",
+            "| **M4** Cloud | S3 | M2, M3 | Blocked, 0/1 |\n| **M16** Later | x | M1 | planned |\n",
+        );
+        assert_eq!(apply(&longer, &ms).unwrap(), longer);
+        let renamed = FRESH.replace("| Depends on | Snapshot |", "| Snapshot | Depends on |");
+        assert!(apply(&renamed, &ms).is_err());
+    }
+
     /// `--check` fails on a stale guide, `--record` rewrites it and nothing else in it, then `--check` passes.
     #[test]
     fn check_fails_on_a_stale_guide_until_record_rewrites_it() {
-        let root = std::env::temp_dir().join(format!("xtask-guide-{}", std::process::id()));
+        /// Removes the directory even when an assert fails.
+        struct Dir(std::path::PathBuf);
+        impl Drop for Dir {
+            fn drop(&mut self) {
+                if let Err(e) = std::fs::remove_dir_all(&self.0) {
+                    eprintln!("leaving {}: {e}", self.0.display());
+                }
+            }
+        }
+        let dir = Dir(std::env::temp_dir().join(format!("xtask-guide-{}", std::process::id())));
+        let root = dir.0.clone();
         std::fs::create_dir_all(root.join("docs")).unwrap();
         std::fs::write(root.join("ROADMAP.md"), ROADMAP).unwrap();
         let readme = [
@@ -479,6 +643,8 @@ Blocked on M2 and M3. S3 and GCS; the remote commit.
             ("Done (2 of 2):", "Done (1 of 2):"),
             ("In progress (1 of 2).", "In progress (0 of 2)."),
             ("M4 are blocked (see", "M4 are ready (see"),
+            ("M4 are blocked. The", "M4 are ready. The"),
+            ("(M0 is done)", "(M0 and M1 are done)"),
         ] {
             assert!(FRESH.contains(fresh), "{fresh}");
             std::fs::write(root.join("docs/guide.md"), FRESH.replacen(fresh, stale, 1)).unwrap();
@@ -486,6 +652,5 @@ Blocked on M2 and M3. S3 and GCS; the remote commit.
         }
         std::fs::write(root.join("docs/guide.md"), STALE).unwrap();
         assert!(!run(&["--check"]));
-        std::fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -306,9 +306,10 @@ mod tests {
         // claimed after the panicking one waits until `failed` is stored: a worker holding one cannot claim another,
         // and sees `failed` as soon as its job returns. Indices 0 to 10 all start (claims are in order), and each of
         // the other `p - 1` workers starts at most one index past 10, so `11 <= started <= 10 + p` under any
-        // scheduling. A wait that times out means the panic stored `failed` nowhere: it fails the run, which then
-        // stops, and the test fails instead of hanging. The waits poll a wall-clock deadline, so `just miri` skips
-        // this test.
+        // scheduling. A wait that times out (2 s; a whole test run took 4 ms on one core, 112 ms with
+        // `RUST_BACKTRACE=full`) means the panic stored `failed` nowhere: it fails the run, which then stops, and the
+        // test fails instead of hanging. `just miri` skips this test: interpreted, the hook and up to 15 spinning
+        // waiters run on Miri's virtual clock, which could pass the deadline before the panic is recorded.
         const COUNT: usize = 1000;
         const PANICS: usize = 10;
         for p in [1, 2, 4, 16] {

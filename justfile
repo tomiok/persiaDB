@@ -78,7 +78,7 @@ repo-checks:
 # build `MAX_DOCUMENT_LEN` (16 MiB) inputs (filling one takes over 15 min interpreted), and a test that needs a thread
 # spawn to fail (it asks for a 2^62-byte stack, a size Miri does not apply), the bound on how many parallel jobs start
 # after a failure (it depends on scheduling, and Miri pauses threads anywhere; ROADMAP 35.3.3 (v1.1) will check it), the
-# bound after a panic (its jobs wait on a wall-clock deadline), and
+# bound after a panic (its jobs spin on a 2 s `Instant` deadline, which Miri's virtual clock could pass first), and
 # the pack store's tests (a `PackStore` draws its `pack_id` from the real-time clock, which Miri's isolation lacks; the
 # pack's codecs, `pack::layout`, run). Native runs cover all of those.
 # CI runs this recipe.
