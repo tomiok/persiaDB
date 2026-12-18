@@ -63,14 +63,17 @@ fn database_on(file: SimFile) -> Database<SimFile> {
 }
 
 /// `text` searched relaxed in collection `c` of the current snapshot, with `options` over the collection's settings. On
-/// the calling thread, where a test's `tracing` subscriber is.
+/// the calling thread, where a test's `tracing` subscriber is. Its budget (SPEC §7.6) reads a clock that does not move,
+/// so the cascade runs every step it plans however loaded the machine (ROADMAP 10.5.39): the database's clock does not
+/// reach the budget.
 fn search(
     c: &CollectionSnapshot,
     text: &str,
     request: &SearchRequest,
     options: &RelaxOptions,
 ) -> RelaxedResults {
-    search_on(c, text, request, options, &Execution::default())
+    let frozen = Execution::default().budget_clock(Arc::new(ManualClock::new(0)));
+    search_on(c, text, request, options, &frozen)
 }
 
 /// [`search`] under `exec`, on the calling thread.
