@@ -2,9 +2,8 @@
 
 > **Status: alpha.** The public `persia` API (M10) is in progress: `Db`, `OpenOptions` and `Collection` work. The
 > first release is `v0.1.0-alpha`, an alpha, and the on-disk format is unstable until v1.0. There is no
-> compatibility promise (SPEC §15). Counts in this guide are the 2026-12-12 snapshot in
-> [`PROGRESS.md`](../PROGRESS.md): **557 of 734 MVP leaves done (76%)**. That file is regenerated from
-> [`ROADMAP.md`](../ROADMAP.md) and is the live status.
+> compatibility promise (SPEC §15). The milestone counts in this guide are regenerated from
+> [`ROADMAP.md`](../ROADMAP.md) with [`PROGRESS.md`](../PROGRESS.md), the live status.
 
 This guide is the narrative source for the project website. Each second-level heading is a page.
 It describes the product as specified, and it marks every feature **done**, **in progress**, or **planned**.
@@ -32,7 +31,7 @@ allowed libraries.
 
 ### What works today
 
-M0 to M7 and M9 are done; M8, M10, M14 and M15 are in progress (see [Roadmap](#roadmap)). What exists, by crate:
+M0 to M7 and M9 are done; M8, M10, M14 and M15 are in progress; M11 to M13 are blocked (see [Roadmap](#roadmap)). What exists, by crate:
 
 - `persia-format` (M1): bounds-checked encodings, varints, integer and block codecs, CRC32C and xxh3, block
   framing, the container header and superblock, frames and the frame scanner, the memory-mapped reader, golden
@@ -46,7 +45,7 @@ M0 to M7 and M9 are done; M8, M10, M14 and M15 are in progress (see [Roadmap](#r
   the memtable, WAL, commit, deletes, merges, and open and recovery (M6, done); query compilation,
   BM25F, top-k, filters, sort, facets, pages, and explain (M7, done); and the relaxation cascade with
   levels L1–L5 and the opt-in L6 `filters` step (`relax.filters = "last_resort"`), typo tiers, and per-request
-  `relax` options (M8, 55 of 59).
+  `relax` options (M8, in progress; counts in [Roadmap](#roadmap)).
 - `persia-blob` (M9, done): the content hasher, the chunker, the blob manifest codec, the blob pack
   `<name>.persia.blobs` with dedup, the remote key layout, and garbage collection with reader leases (SPEC §9).
 - `persia-cli`: `inspect`, `dump`, and `verify` for containers, segments and databases (ROADMAP 5.4.2, 5.4.3, 6.6.3,
@@ -269,7 +268,7 @@ the analyzer splits), L3 first expands the last word alone, keeping the others a
 the cascade, so a near match ranks above a far one whatever their scores. On a judged typo suite beside the
 relevance gate, the mean nDCG@10 goes from 0.6786 to 0.9835. Stemmed matches are not tiered yet (8.2.10).
 
-Done so far (M8, 55 of 59): the cascade (ROADMAP 8.1: steps, ordering across levels, the time budget,
+Done so far (M8; counts in [Roadmap](#roadmap)): the cascade (ROADMAP 8.1: steps, ordering across levels, the time budget,
 the response metadata) and levels L1 `synonyms`, L2 `drop_terms`, L3 `prefix`, L4 `fuzzy` and L5 `fallback` (ROADMAP
 8.2.1–8.2.5), and the `last_resort` filter step (8.2.6), as library code in `persia-engine`. L4 matches each word of 4 characters or more within one
 edit (two from 8 characters), and reports the words no document holds in `corrected` ("did you mean",
@@ -735,13 +734,15 @@ milestone, after the protocol exists.
 
 Work is a tree: milestone, then section, then leaf. Every leaf is one issue and one pull request.
 Status lives on the leaves only (`[ ]` todo, `[~]` in progress, `[x]` done). [`PROGRESS.md`](../PROGRESS.md)
-derives the rest, and it is the live status. The table below is the **2026-12-12** snapshot
-(557 / 734 MVP leaves, 76%; post-MVP milestones are not counted). The leaves marked `[~]` are listed in
-[`PROGRESS.md`](../PROGRESS.md).
+derives the rest, and it is the live status. The table below counts the MVP milestones (M0 to M15; post-MVP
+milestones are not in it). The leaves marked `[~]` are listed in [`PROGRESS.md`](../PROGRESS.md).
 
 A milestone is **done** when every leaf is done, and **in progress** when some of its leaves are done or marked
 `[~]`, even while a dependency is unfinished (M15's benchmarks started early). A milestone none of whose leaves
 have started is **ready** when its dependencies are done and **blocked** while one is unfinished.
+`cargo xtask progress` writes the Snapshot column, the sentence after the table, the one under
+[What works today](#what-works-today), and the status that opens each section below: change them in `ROADMAP.md`,
+not here.
 
 | Milestone | Delivers | Depends on | Snapshot |
 |---|---|---|---|
@@ -755,7 +756,7 @@ have started is **ready** when its dependencies are done and **blocked** while o
 | **M7** Query | Parser, BM25F, top-k, facets | M5 (M6 for end-to-end) | Done, 51/51 |
 | **M8** Relaxation | The zero-results cascade | M7 | In progress, 56/60 |
 | **M9** Blobs | Pack file, remote blobs, GC | M1, M2 | Done, 44/44 |
-| **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1.0-alpha` | M6, M7, M8, M9 | In progress, 98/105 |
+| **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1.0-alpha` | M6, M7, M8, M9 | In progress, 100/106 |
 | **M11** Server | gRPC, HTTP, image | M10 | Blocked, 0/25 |
 | **M12** Cloud | S3, GCS, Azure, cache, replicate | M2, M6, M9, M11 | Blocked, 0/29 |
 | **M13** Kubernetes | Lease, shards, router, Helm | M11, M12 | Blocked, 0/34 |
@@ -863,7 +864,7 @@ handle holds a reader lease (13.7.7).
 
 ### M10 — Embedded API
 
-In progress (98 of 105, 2026-12-17). Depends on M6, M7, M8, and M9. The first user-facing release, `v0.1.0-alpha`, was tagged and
+In progress (100 of 106). Depends on M6, M7, M8, and M9. The first user-facing release, `v0.1.0-alpha`, was tagged and
 published on 2026-12-14 (10.5.2): a GitHub Release marked as a pre-release, and the crates `persia`, `persia-engine`,
 `persia-blob`, `persia-storage`, `persia-format`, `persia-analysis` and `persia-cli` on crates.io. Done: public `Db`,
 `OpenOptions` and `Collection` (with documents, search, blobs, `Db::backup`, and the `async` feature's `AsyncDb` and
@@ -882,10 +883,11 @@ compares the public-API snapshot with the release's, so a break in a type `persi
 the structs callers cannot build field by field (10.5.33), `#[non_exhaustive]` on `RelaxOptions`, `FacetCounts` and
 `FacetValue`, built with setters and constructors (10.5.35), a `publish` that asks the API for drafts before it
 creates one (10.5.26), racing opens of a missing path on Windows that fail as a second writer, not as transient
-(10.2.9), and the `cargo binstall` metadata (10.5.5: its CI job installed `persia` from the Release on Linux, macOS
-and Windows). In progress: 10.1.70 and the install
-scripts for Linux, macOS and Windows (10.5.7: the tap is left). Left for v1.0: the rest of release
-engineering (10.5: the Homebrew tap, static musl archives, and the move of the analyzers to Unicode 18.0.0).
+(10.2.9), the `cargo binstall` metadata (10.5.5: its CI job installed `persia` from the Release on Linux, macOS
+and Windows), this guide's milestone status kept by `cargo xtask progress` (10.5.36), and a scheduling-independent
+bound for the blob store's stop-after-a-panic test (10.5.37). In progress: 10.1.70 and the install scripts for
+Linux, macOS and Windows (10.5.7: the tap is left). Left for v1.0: the rest of release engineering (10.5: the
+Homebrew tap, static musl archives, and the move of the analyzers to Unicode 18.0.0).
 See [Embedded API](#embedded-api).
 
 ### M11 — Server

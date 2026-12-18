@@ -18,11 +18,12 @@ where
     T: Send,
     F: Fn(usize) -> Result<T> + Sync,
 {
-    run_with(count, parallelism, None, job)
+    run_with(count, parallelism, None, &AtomicBool::new(false), job)
 }
 
-/// Publishes a failure when a job unwinds. A panic never returns `Err`, so without this the other workers keep
-/// claiming every remaining index until the scope joins.
+/// Publishes a failure as the job unwinds. It only moves the store earlier: the `Err` arm of `run_with` stores `failed`
+/// too, once `catch_unwind` returns the panic a few frames later. Both come after the panic hook has run, and the
+/// other workers keep claiming until then.
 struct StopOnPanic<'a>(&'a AtomicBool);
 
 impl Drop for StopOnPanic<'_> {
@@ -33,13 +34,15 @@ impl Drop for StopOnPanic<'_> {
     }
 }
 
-/// [`run`], with the spawned threads' stack size (`None`: the default). A thread that fails to spawn (no memory, a
+/// [`run`], with the spawned threads' stack size (`None`: the default) and the run's failure flag (`run` passes a fresh
+/// one; a test passes its own, so its jobs can wait until a failure is recorded). A thread that fails to spawn (no memory, a
 /// thread limit) is skipped: the jobs run on the threads that did start, the caller's at least. Tests ask for an
 /// impossible stack size to make every spawn fail.
 fn run_with<T, F>(
     count: usize,
     parallelism: NonZeroUsize,
     stack_size: Option<usize>,
+    failed: &AtomicBool,
     job: F,
 ) -> Result<Vec<T>>
 where
@@ -51,7 +54,6 @@ where
         return (0..count).map(job).collect();
     }
     let next = AtomicUsize::new(0);
-    let failed = AtomicBool::new(false);
     // Caught here, then resumed on the caller after the scope. Letting it escape the worker would make
     // `thread::scope` wait until every other worker finished the remaining indices, and replace the payload
     // with "a scoped thread panicked".
@@ -64,7 +66,7 @@ where
                 break;
             };
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let _stop = StopOnPanic(&failed);
+                let _stop = StopOnPanic(failed);
                 job(index)
             }));
             match outcome {
@@ -139,7 +141,7 @@ mod tests {
         // No 64-bit platform maps a 2^62-byte stack, so every spawn fails, deterministically.
         let caller = format!("{:?}", std::thread::current().id());
         let threads = Mutex::new(std::collections::BTreeSet::new());
-        let out = run_with(50, n(8), Some(1 << 62), |i| {
+        let out = run_with(50, n(8), Some(1 << 62), &AtomicBool::new(false), |i| {
             threads
                 .lock()
                 .unwrap()
@@ -156,7 +158,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [caller]
         );
-        let err = run_with(50, n(8), Some(1 << 62), |i| {
+        let err = run_with(50, n(8), Some(1 << 62), &AtomicBool::new(false), |i| {
             if i == 7 {
                 Err(Error::InvalidResume { what: "seven" })
             } else {
@@ -280,33 +282,68 @@ mod tests {
         }
     }
 
+    /// Waits until `failed` is set, yielding. After `WAIT_LIMIT`, or once another job has timed out, sets
+    /// `timed_out` and fails the job, so a run whose panic stores `failed` nowhere stops instead of hanging.
+    fn wait_for_failure(failed: &AtomicBool, timed_out: &AtomicBool) -> Result<()> {
+        const WAIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
+        let deadline = std::time::Instant::now() + WAIT_LIMIT;
+        while !failed.load(Ordering::Acquire) {
+            if timed_out.load(Ordering::Acquire) || std::time::Instant::now() >= deadline {
+                timed_out.store(true, Ordering::Release);
+                return Err(Error::InvalidResume {
+                    what: "no failure was recorded",
+                });
+            }
+            std::thread::yield_now();
+        }
+        Ok(())
+    }
+
     #[test]
     fn few_jobs_start_after_a_panic_under_native_scheduling() {
-        // `failed` is stored from `StopOnPanic` while the job unwinds. The default panic hook runs first and
-        // prints the panic — a `RUST_BACKTRACE` walks the stack there too — and the other workers keep claiming
-        // through that gap. It is wider than the nanoseconds after a returned `Err`, so this is not the `11 + p`
-        // bound. Index 10 of `COUNT` panics. Stopping inside the first quarter means the workers did stop;
-        // running the whole window, which is what a panic used to do, does not. How many start depends on
-        // scheduling, so `just miri` skips this test. The scheduling-independent proof will be checked by
-        // ROADMAP 35.3.3 (v1.1).
-        const COUNT: usize = 65_536;
+        // Index 10 panics. The default panic hook prints before the job unwinds and `failed` is stored, and without
+        // help the other workers keep claiming through that gap, as far as the scheduler lets them. So every job
+        // claimed after the panicking one waits until `failed` is stored: a worker holding one cannot claim another,
+        // and sees `failed` as soon as its job returns. Indices 0 to 10 all start (claims are in order), and each of
+        // the other `p - 1` workers starts at most one index past 10, so `11 <= started <= 10 + p` under any
+        // scheduling. A wait that times out (2 s; a whole test run took 4 ms on one core, 112 ms with
+        // `RUST_BACKTRACE=full`) means the panic stored `failed` nowhere: it fails the run, which then stops, and the
+        // test fails instead of hanging. `just miri` skips this test: interpreted, the hook and up to 15 spinning
+        // waiters run on Miri's virtual clock, which could pass the deadline before the panic is recorded.
+        const COUNT: usize = 1000;
+        const PANICS: usize = 10;
         for p in [1, 2, 4, 16] {
-            let (text, started) = finish_within(std::time::Duration::from_secs(5), move || {
-                let started = AtomicUsize::new(0);
-                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    run(COUNT, n(p), |i| {
-                        started.fetch_add(1, Ordering::Relaxed);
-                        assert!(i != 10, "job ten panics");
-                        Ok(i)
-                    })
-                }));
-                let text = outcome
-                    .err()
-                    .map(|payload| panic_text(payload.as_ref()).to_owned());
-                (text, started.load(Ordering::Relaxed))
-            });
-            assert_eq!(text.as_deref(), Some("job ten panics"), "{p}: {text:?}");
-            assert!(started <= COUNT / 4, "{p}: {started} of {COUNT} started");
+            let (text, started, timed_out) =
+                finish_within(std::time::Duration::from_secs(10), move || {
+                    let failed = AtomicBool::new(false);
+                    let timed_out = AtomicBool::new(false);
+                    let started = AtomicUsize::new(0);
+                    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        run_with(COUNT, n(p), None, &failed, |i| {
+                            started.fetch_add(1, Ordering::Relaxed);
+                            assert!(i != PANICS, "job ten panics");
+                            if i > PANICS {
+                                wait_for_failure(&failed, &timed_out)?;
+                            }
+                            Ok(i)
+                        })
+                    }));
+                    let text = match outcome {
+                        Ok(result) => format!("no panic: {:?}", result.map(|v| v.len())),
+                        Err(payload) => panic_text(payload.as_ref()).to_owned(),
+                    };
+                    (
+                        text,
+                        started.load(Ordering::Relaxed),
+                        timed_out.load(Ordering::Relaxed),
+                    )
+                });
+            assert!(!timed_out, "{p}: the panic did not record a failure");
+            assert_eq!(text, "job ten panics", "{p}");
+            assert!(
+                (PANICS + 1..=PANICS + p).contains(&started),
+                "{p}: {started} of {COUNT} started"
+            );
         }
     }
 

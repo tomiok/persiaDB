@@ -5,8 +5,8 @@
 //! one snapshot per day for the burn-up chart.
 //!
 //! `--record` upserts today's snapshot (UTC date, or `--date YYYY-MM-DD`); `--check` fails if `PROGRESS.md`
-//! or the latest snapshot is stale (CI). The same run rewrites the progress blocks in `README.md` (`readme`),
-//! and `--check` fails when they are stale too.
+//! or the latest snapshot is stale (CI). The same run rewrites the progress blocks in `README.md` (`readme`)
+//! and the milestone status in `docs/guide.md` (`guide`), and `--check` fails when they are stale too.
 //!
 //! The headline percentage, the burn-up, and `docs/progress-history.csv` count milestones M0–M15 only.
 //! Those are the MVP and ship as v1.0. Later milestones render in their own section, so adding them does
@@ -23,6 +23,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 
+pub(crate) mod guide;
 pub(crate) mod readme;
 
 const READY_NEXT_LIMIT: usize = 15;
@@ -1050,6 +1051,9 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<bool> {
     let readme_path = root.join("README.md");
     let readme_text = std::fs::read_to_string(&readme_path).context("reading README.md")?;
     let readme_rendered = readme::apply(&readme_text, &milestones, &history)?;
+    let guide_path = root.join("docs/guide.md");
+    let guide_text = std::fs::read_to_string(&guide_path).context("reading docs/guide.md")?;
+    let guide_rendered = guide::apply(&guide_text, &milestones)?;
     if check {
         let mut stale = Vec::new();
         let current = history
@@ -1063,6 +1067,9 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<bool> {
         }
         if readme_rendered != readme_text {
             stale.push("README.md's progress blocks are out of date");
+        }
+        if guide_rendered != guide_text {
+            stale.push("docs/guide.md's milestone status is out of date");
         }
         if !stale.is_empty() {
             eprintln!("{}\nRun: {COMMAND} --record", stale.join("\n"));
@@ -1080,6 +1087,9 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<bool> {
     }
     if readme_rendered != readme_text {
         outputs.push((readme_path, readme_rendered));
+    }
+    if guide_rendered != guide_text {
+        outputs.push((guide_path, guide_rendered));
     }
     write_all(&outputs)?;
     println!(
