@@ -45,7 +45,7 @@ M0 to M7 and M9 are done; M8, M10, M14 and M15 are in progress; M11 to M13 are b
   the memtable, WAL, commit, deletes, merges, and open and recovery (M6, done); query compilation,
   BM25F, top-k, filters, sort, facets, pages, and explain (M7, done); and the relaxation cascade with
   levels L1–L5 and the opt-in L6 `filters` step (`relax.filters = "last_resort"`), typo tiers, and per-request
-  `relax` options (M8, 55 of 59).
+  `relax` options (M8, in progress; counts in [Roadmap](#roadmap)).
 - `persia-blob` (M9, done): the content hasher, the chunker, the blob manifest codec, the blob pack
   `<name>.persia.blobs` with dedup, the remote key layout, and garbage collection with reader leases (SPEC §9).
 - `persia-cli`: `inspect`, `dump`, and `verify` for containers, segments and databases (ROADMAP 5.4.2, 5.4.3, 6.6.3,
@@ -268,7 +268,7 @@ the analyzer splits), L3 first expands the last word alone, keeping the others a
 the cascade, so a near match ranks above a far one whatever their scores. On a judged typo suite beside the
 relevance gate, the mean nDCG@10 goes from 0.6786 to 0.9835. Stemmed matches are not tiered yet (8.2.10).
 
-Done so far (M8, 55 of 59): the cascade (ROADMAP 8.1: steps, ordering across levels, the time budget,
+Done so far (M8; counts in [Roadmap](#roadmap)): the cascade (ROADMAP 8.1: steps, ordering across levels, the time budget,
 the response metadata) and levels L1 `synonyms`, L2 `drop_terms`, L3 `prefix`, L4 `fuzzy` and L5 `fallback` (ROADMAP
 8.2.1–8.2.5), and the `last_resort` filter step (8.2.6), as library code in `persia-engine`. L4 matches each word of 4 characters or more within one
 edit (two from 8 characters), and reports the words no document holds in `corrected` ("did you mean",
