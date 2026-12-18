@@ -32,7 +32,7 @@ allowed libraries.
 
 ### What works today
 
-M0 to M7 and M9 are done; M8, M10, M14 and M15 are in progress (see [Roadmap](#roadmap)). What exists, by crate:
+M0 to M7 and M9 are done; M8, M10, M14 and M15 are in progress; M11 to M13 are blocked (see [Roadmap](#roadmap)). What exists, by crate:
 
 - `persia-format` (M1): bounds-checked encodings, varints, integer and block codecs, CRC32C and xxh3, block
   framing, the container header and superblock, frames and the frame scanner, the memory-mapped reader, golden
@@ -742,6 +742,9 @@ derives the rest, and it is the live status. The table below is the **2026-12-12
 A milestone is **done** when every leaf is done, and **in progress** when some of its leaves are done or marked
 `[~]`, even while a dependency is unfinished (M15's benchmarks started early). A milestone none of whose leaves
 have started is **ready** when its dependencies are done and **blocked** while one is unfinished.
+`cargo xtask progress` writes the Snapshot column, the sentence after the table, the one under
+[What works today](#what-works-today), and the status that opens each section below: change them in `ROADMAP.md`,
+not here.
 
 | Milestone | Delivers | Depends on | Snapshot |
 |---|---|---|---|
@@ -863,7 +866,7 @@ handle holds a reader lease (13.7.7).
 
 ### M10 — Embedded API
 
-In progress (98 of 105, 2026-12-17). Depends on M6, M7, M8, and M9. The first user-facing release, `v0.1.0-alpha`, was tagged and
+In progress (98 of 105). Depends on M6, M7, M8, and M9. The first user-facing release, `v0.1.0-alpha`, was tagged and
 published on 2026-12-14 (10.5.2): a GitHub Release marked as a pre-release, and the crates `persia`, `persia-engine`,
 `persia-blob`, `persia-storage`, `persia-format`, `persia-analysis` and `persia-cli` on crates.io. Done: public `Db`,
 `OpenOptions` and `Collection` (with documents, search, blobs, `Db::backup`, and the `async` feature's `AsyncDb` and
