@@ -342,6 +342,8 @@ pub(crate) struct Step {
 ///
 /// // Only the fuzzy level: a typo in "sandals" is corrected rather than dropped.
 /// let fuzzy = RelaxOptions::default().levels(Levels::Custom(vec![Level::Fuzzy]));
+/// # // The largest budget_ms, so a slow machine does not cut the cascade before L4 (ROADMAP 10.5.41).
+/// # let fuzzy = fuzzy.budget_ms(60_000);
 /// let response = QueryRequest::new("red snadals").with_relax(fuzzy).run(shoes, &RunOptions::default())?;
 /// let QueryResults::Relaxed(found) = &response.results else { return Err("not relaxed".into()) };
 /// assert_eq!(found.relaxation.level, RelaxLevel::Fuzzy);

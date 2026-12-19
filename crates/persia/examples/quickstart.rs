@@ -1,6 +1,7 @@
 //! The README quickstart as a whole program (ROADMAP 10.3.2): open a database, create a collection, put three
 //! documents, commit, run a ranked search and a search with a typo, and check what came back. The README opens
-//! `app.persia` in the working directory; this program opens it in a temporary directory, so it leaves nothing behind.
+//! `app.persia` in the working directory; this program opens it in a temporary directory, so it leaves nothing behind,
+//! and sets the collection's relaxation budget (below), which the README leaves at its default.
 //!
 //! ```sh
 //! cargo run -p persia --example quickstart
@@ -14,8 +15,12 @@ fn main() -> anyhow::Result<()> {
     let db = Db::open(&path)?; // creates app.persia: it did not exist
     println!("opened {}", path.display());
 
-    let notes =
-        db.create_collection_json(r#"{"name": "notes", "fields": {"body": {"type": "text"}}}"#)?;
+    // `budget_ms` is the relaxation time budget, raised from its default (50 ms) to the largest it allows, so a slow
+    // or busy machine does not cut the typo search below short of the fuzzy step it checks. An application keeps the
+    // default, or what its latency allows: past the budget the cascade stops, and `Relaxation::truncated` is true.
+    let notes = db.create_collection_json(
+        r#"{"name": "notes", "fields": {"body": {"type": "text"}}, "relaxation": {"budget_ms": 60000}}"#,
+    )?;
     notes.put_json(r#"{"id": "n1", "body": "Hello, world"}"#)?;
     notes.put_json(r#"{"id": "n2", "body": "hello, hello again"}"#)?;
     notes.put_json(r#"{"id": "n3", "body": "goodbye"}"#)?;

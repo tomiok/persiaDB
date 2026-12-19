@@ -659,6 +659,7 @@ struct RelaxedStep {
 ///
 /// ```
 /// use persia::{RelaxLevel, SearchRequest};
+/// # use persia::RelaxOptions;
 ///
 /// # if cfg!(miri) { return Ok(()); } // real files: Miri's isolation has no filesystem
 /// # let dir = tempfile::tempdir()?;
@@ -666,7 +667,10 @@ struct RelaxedStep {
 /// let notes = db.create_collection_json(r#"{"name": "notes", "fields": {"body": {"type": "text"}}}"#)?;
 /// notes.put_json(r#"{"id": "n1", "body": "hello world"}"#)?;
 /// // No document holds "zebra": L0 finds nothing, L2 drops the term.
-/// let relaxation = notes.search(&SearchRequest::new("hello zebra"))?.relaxation;
+/// let request = SearchRequest::new("hello zebra");
+/// # // The largest budget_ms, so a slow machine does not cut the cascade before L2 (ROADMAP 10.5.41).
+/// # let request = request.relax(RelaxOptions::default().budget_ms(60_000));
+/// let relaxation = notes.search(&request)?.relaxation;
 /// assert_eq!((relaxation.level, relaxation.truncated), (RelaxLevel::DropTerms, false));
 /// assert_eq!(relaxation.applied, ["drop_terms:75%"]); // 1 of the 2 terms
 /// assert_eq!(relaxation.original.as_deref(), Some("hello zebra"));
@@ -710,7 +714,11 @@ impl Relaxation {
     /// # let db = persia::Db::open(dir.path().join("app.persia"))?;
     /// let shoes = db.create_collection_json(r#"{"name": "shoes", "fields": {"title": {"type": "text"}}}"#)?;
     /// shoes.put_json(r#"{"id": "a", "title": "red sandals"}"#)?;
-    /// let response = shoes.search_json(r#"{"q": "red snadals", "relax": {"levels": ["fuzzy"]}}"#)?;
+    /// # // A hidden key: the largest budget_ms, so a slow machine does not cut L4 (ROADMAP 10.5.41).
+    /// let response = shoes.search_json(r#"{"q": "red snadals", "relax": {
+    ///     "levels": ["fuzzy"]
+    ///     # , "budget_ms": 60000
+    /// }}"#)?;
     /// let corrected = response.relaxation.corrected();
     /// assert_eq!((corrected[0].original.as_str(), corrected[0].corrected.as_str()), ("snadals", "sandals"));
     /// # Ok::<(), Box<dyn std::error::Error>>(())
