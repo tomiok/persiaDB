@@ -171,6 +171,8 @@ When the first key is the score descending, the search skips a document that can
 
 `SearchRequest::timeout(Duration)` (`"timeout_ms"` in the request JSON) bounds how long a search may run, counted from when the request starts to run (SPEC §7.1.4, §7.3, ROADMAP 10.1.44): after the request is read, so parsing a `search_json` request and a `filter_json` filter happens before and is not counted. The engine checks the database's monotonic clock as it searches: before each view, every 256 matches, every 1024 steps of its readers, before each facet and before the page's documents are read. At the first check past the timeout, the search fails with `ErrorCode::Cancelled` and returns no hits, at every relaxation level. A page cut short is never returned. A timeout of 0 has passed at the first check. A timeout too large for the clock is no limit. `timeout_ms` is an integer of at least 0, and any other value, or a misspelt key, is `ErrorCode::InvalidArgument`. An `AsyncCollection::search` takes the same timeout, counted from when its job starts on the pool, and a dropped future cancels it at the next check (feature `async`).
 
+The sample's first two searches set 5 seconds, far more than they need, so that a slow or busy machine does not fail them (the sample runs as a test). An application sets what its caller can wait for.
+
 ```rust
 use std::time::Duration;
 
@@ -182,10 +184,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let notes = db.create_collection_json(r#"{"name": "notes", "fields": {"body": {"type": "text"}}}"#)?;
     notes.put_json(r#"{"id": "n1", "body": "hello world"}"#)?;
 
-    let page = notes.search(&SearchRequest::new("hello").timeout(Duration::from_millis(200)))?;
+    let page = notes.search(&SearchRequest::new("hello").timeout(Duration::from_secs(5)))?;
     assert_eq!(page.hits.len(), 1);
     // The same timeout in the request JSON.
-    let page = notes.search_json(r#"{"q": "hello", "timeout_ms": 200}"#)?;
+    let page = notes.search_json(r#"{"q": "hello", "timeout_ms": 5000}"#)?;
     assert_eq!(page.hits.len(), 1);
 
     // A timeout that has already passed fails at the first check, with no page.
