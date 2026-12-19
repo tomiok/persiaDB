@@ -8,6 +8,9 @@ use proptest::prelude::*;
 use proptest::test_runner::{RngSeed, TestRunner};
 use serde_json::{Value as J, json};
 
+/// The collection's budget is one no search reaches (ROADMAP 10.5.40): the test that compares a filter given alone with
+/// the same filter inside a request JSON runs both relaxed, and past the default 50 ms after L0 a loaded machine could
+/// stop one cascade and not the other (SPEC §7.6 "Budget"), so their `truncated`, `applied` and hits would differ.
 const SCHEMA: &str = r#"{"name": "items", "fields": {
     "title": {"type": "text"},
     "brand": {"type": "keyword", "stored": true},
@@ -16,7 +19,7 @@ const SCHEMA: &str = r#"{"name": "items", "fields": {
     "active": {"type": "bool", "stored": true},
     "at": {"type": "datetime", "stored": true},
     "notes": {"type": "stored"}
-}}"#;
+}, "relaxation": {"budget_ms": 60000}}"#;
 
 const BRANDS: [&str; 3] = ["acme", "zeta", "nova"];
 const WORDS: [&str; 4] = ["red", "shoes", "blue", "coat"];

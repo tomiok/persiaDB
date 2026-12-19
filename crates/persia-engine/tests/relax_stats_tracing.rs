@@ -9,7 +9,9 @@
 use std::sync::{Arc, Mutex};
 
 use persia_analysis::AnalyzerRegistry;
-use persia_engine::db::{Database, DatabaseOptions, Execution, SearchRequest, Threads};
+use persia_engine::db::{
+    Database, DatabaseOptions, Execution, ManualClock, SearchRequest, Threads,
+};
 use persia_engine::document::{Document, Value};
 use persia_engine::query::{DefaultFields, QueryCompiler, QueryLimits};
 use persia_engine::relax::{RelaxOptions, RelaxPlan};
@@ -72,8 +74,11 @@ fn a_relaxed_search_states_what_it_did_as_one_debug_event() {
     let memtable = a.memtable();
     let views = a.views(&memtable).unwrap();
     let relax = RelaxPlan::new(a.schema().relaxation(), &RelaxOptions::default()).unwrap();
-    // On the calling thread, where the scoped subscriber is.
-    let exec = Execution::default().threads(Threads::Current);
+    // On the calling thread, where the scoped subscriber is. The budget (SPEC §7.6) reads a clock that does not move, so
+    // the cascade reaches the step the event states however loaded the machine (ROADMAP 10.5.39).
+    let exec = Execution::default()
+        .threads(Threads::Current)
+        .budget_clock(Arc::new(ManualClock::new(0)));
     let search = |text: &str| {
         let fields = DefaultFields::all(a.schema());
         let query = compiler.compile(text, &fields, &QueryLimits::default());

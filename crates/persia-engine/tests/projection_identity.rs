@@ -270,13 +270,16 @@ fn a_relaxed_search_reads_the_same_hits_under_none_and_all() {
     let memtable = c.memtable();
     let views = c.views(&memtable).unwrap();
     let relax = RelaxPlan::new(c.schema().relaxation(), &RelaxOptions::default()).unwrap();
+    // Both searches read one clock that does not move: the budget (SPEC §7.6) cuts neither, however loaded the machine
+    // (ROADMAP 10.5.39). The database's clock does not reach the budget.
+    let exec = Execution::default().budget_clock(Arc::new(ManualClock::new(0)));
     let relaxed = |projection: Projection| {
         views
             .search_relaxed(
                 &compile(c, "red purple"),
                 &request(projection, None, 100),
                 &relax,
-                &Execution::default(),
+                &exec,
             )
             .unwrap()
     };

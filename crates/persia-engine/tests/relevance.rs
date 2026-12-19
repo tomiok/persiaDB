@@ -139,6 +139,12 @@ fn store(corpus: &str) -> Database<SimFile> {
     db
 }
 
+/// A relaxed search's execution: its budget (SPEC §7.6) reads a clock that does not move, so the budget never ends the
+/// cascade, however loaded the machine (ROADMAP 10.5.39). The store's own clock does not reach the budget.
+fn exec() -> Execution {
+    Execution::default().budget_clock(Arc::new(ManualClock::new(0)))
+}
+
 /// The ranked ids of each judged query, and its judgments.
 fn run() -> Vec<(String, Vec<String>, BTreeMap<String, u32>)> {
     let db = store(CORPUS);
@@ -172,7 +178,7 @@ fn run() -> Vec<(String, Vec<String>, BTreeMap<String, u32>)> {
             // leaves it there and ranks it the same: the gate does not move with relaxation (ROADMAP 8.1.2).
             let relax = RelaxPlan::new(c.schema().relaxation(), &RelaxOptions::default()).unwrap();
             let relaxed = views
-                .search_relaxed(&text, &request, &relax, &Execution::default())
+                .search_relaxed(&text, &request, &relax, &exec())
                 .unwrap();
             assert_eq!(relaxed.relaxation.level, RelaxLevel::Exact, "{q:?} relaxed");
             // The response states the user text, and at L0 the text of the clauses that compiled (SPEC §7.6).
@@ -415,7 +421,7 @@ fn run_typos() -> Vec<(String, Vec<String>, BTreeMap<String, u32>)> {
             let relax = RelaxPlan::new(c.schema().relaxation(), &options).unwrap();
             let text = compiler.compile(q, &fields, &QueryLimits::default());
             let out = views
-                .search_relaxed(&text, &request, &relax, &Execution::default())
+                .search_relaxed(&text, &request, &relax, &exec())
                 .unwrap();
             // No judged typo query has a hit at L0: the cascade decides its ranking.
             assert!(out.hits.iter().all(|h| h.step > 0), "{q:?} has hits at L0");
