@@ -80,6 +80,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(!page.hits.is_empty());
     println!("{:?} {:?}", page.relaxation.level, page.relaxation.corrected());
     // Fuzzy [Correction { original: "helo", corrected: "hello" }]
+    // (when the fuzzy step ran within the relaxation budget, 50 ms by default; else: Fallback [])
 
     db.close()?;
     Ok(())

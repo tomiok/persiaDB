@@ -96,6 +96,12 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   reads too): when a slow or busy machine stalls a search past the timeout, the search fails with
   `ErrorCode::Cancelled` and returns no page. An application sets the timeout its caller can wait for; the engine
   did not change.
+- Docs (ROADMAP 10.5.44): the quickstart in the README, on the website's landing page and in the getting-started
+  guide says when its printed line holds. Its typo search prints
+  `Fuzzy [Correction { original: "helo", corrected: "hello" }]` when the fuzzy step ran within the relaxation
+  budget (50 ms by default), and `Fallback []` when a slow or busy machine stalls past the budget first: the L5
+  fallback then fills the page. The guide's response JSON for the same query says the same, with what the object
+  reads past the budget. The sample's code, its budget and the engine did not change.
 
 ### Fixed
 

@@ -60,6 +60,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(!page.hits.is_empty());
     println!("{:?} {:?}", page.relaxation.level, page.relaxation.corrected());
     // Fuzzy [Correction { original: "helo", corrected: "hello" }]
+    // (when the fuzzy step ran within the relaxation budget, 50 ms by default; else: Fallback [])
 
     db.close()?;
     Ok(())
@@ -150,7 +151,7 @@ A `SearchResponse` has `hits` (each with `document`, `score`, the relaxation `le
 
 The request's `filter` is never relaxed; its `soft_filter` is dropped only by L6, when `relax.filters` is `"last_resort"`. `relax: false` on a request turns the cascade off.
 
-The response says what happened. In Rust, `SearchResponse::relaxation` has `level`, `applied`, `original`, `effective`, and `truncated`, and the accessors `corrected()`, `fallback()`, and `filters_dropped()`. In the response JSON (SPEC §7.5.2) the same object reads, for the query `helo` above:
+The response says what happened. In Rust, `SearchResponse::relaxation` has `level`, `applied`, `original`, `effective`, and `truncated`, and the accessors `corrected()`, `fallback()`, and `filters_dropped()`. In the response JSON (SPEC §7.5.2) the same object reads, for the query `helo` above, when the fuzzy step ran within the relaxation budget:
 
 ```json
 {
@@ -163,6 +164,8 @@ The response says what happened. In Rust, `SearchResponse::relaxation` has `leve
   "filters_dropped": false
 }
 ```
+
+The relaxation budget (`budget_ms`, 50 ms by default) starts after the exact level. On a machine that stalls past it before the fuzzy step finishes, L5 `fallback` fills the page instead, and the object reads `"level": "fallback"`, `"applied": ["fallback"]`, an empty `"corrected"`, and `"truncated": true`.
 
 ## Command line
 
