@@ -27,10 +27,10 @@
 //!
 //! **The relaxation rule** ([`names_outcome`], [`sets_budget`]). A sample with a line that names a relaxation
 //! outcome (the text `relaxation.`, `.relaxation` or `RelaxLevel::`) sets the largest budget somewhere,
-//! [`BUDGET_MS`]: `"budget_ms": 60000` in a JSON string, or `budget_ms(60_000)`, outside a comment. Without it, each
-//! such line of the sample is in [`EXCUSED`], by its file and its text, with its [`Reason`]. An entry excuses one
-//! line: a line added to a sample needs its own entry, also when its text is already listed for another line of the
-//! file, and an entry no line needs fails the check.
+//! [`BUDGET_MS`]: `"budget_ms": 60000` in a JSON string, or `budget_ms(60_000)`, on a line that is not a comment.
+//! Without it, each such line of the sample is in [`EXCUSED`], by its file and its text, with its [`Reason`]. An
+//! entry excuses one line: a line added to a sample needs its own entry, also when its text is already listed for
+//! another line of the file, and an entry no line needs fails the check.
 //!
 //! **Not covered.** The probe stays the manual check for these:
 //!
@@ -39,7 +39,7 @@
 //! - a sample no line of which names an outcome as above: one that asserts only hits which a step past L0 gives,
 //!   or that reads the outcome another way (`hit.level`, `Hit::step`, a local variable, the response JSON);
 //! - where the budget is set: one `budget_ms` 60000 passes the whole sample, also when it is on another collection
-//!   or another request than the one a line asserts;
+//!   or another request than the one a line asserts, or in a comment that follows code on its line;
 //! - whether an entry's reason is true: review reads it;
 //! - blocks that are not Rust (a response JSON a page shows), the SPEC's examples, and the README's and the landing
 //!   page's quickstart, which `samples.rs` holds equal to the getting-started guide's first sample, read here;
@@ -283,7 +283,8 @@ fn names_outcome(line: &str) -> bool {
 }
 
 /// Whether `line` sets the relaxation budget to [`BUDGET_MS`]: `"budget_ms": 60000` or `budget_ms(60_000)`. A
-/// comment line sets nothing (a `//` line, also a hidden one); a doctest's hidden line of code does.
+/// comment line sets nothing (a `//` line, also a hidden one); a doctest's hidden line of code does. A comment that
+/// follows code on a line is not told apart from the code.
 fn sets_budget(line: &str) -> bool {
     let code = line.trim_start();
     let code = code.strip_prefix('#').map_or(code, str::trim_start);
