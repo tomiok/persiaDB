@@ -92,9 +92,10 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   that would be empty). An application keeps the default, 50 ms, which did not change.
 - Docs (ROADMAP 10.5.42): the `## Deadlines` sample of the website's faceted-search guide searches under a timeout
   of 5 seconds, not 200 ms (`SearchRequest::timeout(Duration::from_secs(5))` and `"timeout_ms": 5000`), and says
-  why. A timeout is a hard limit read on the database's monotonic clock: a search that a slow or busy machine
-  stalls past it fails with `ErrorCode::Cancelled` and returns no page. An application sets the timeout its
-  caller can wait for; the engine did not change.
+  why. A timeout is a hard limit read on the database's monotonic clock (the system's, which the relaxation budget
+  reads too): when a slow or busy machine stalls a search past the timeout, the search fails with
+  `ErrorCode::Cancelled` and returns no page. An application sets the timeout its caller can wait for; the engine
+  did not change.
 
 ### Fixed
 
