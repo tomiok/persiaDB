@@ -2,8 +2,8 @@
 
 - Status: proposed
 - Date: 2026-12-12
-- Related: SPEC §17; ROADMAP 10.5.2, 10.5.3, 10.5.4, 10.5.5, 10.5.6, 10.5.7, 10.5.17, 10.5.23, 10.5.25, 10.5.26, 11.5.3, 15.4.2;
-  ADR-0003, ADR-0076
+- Related: SPEC §17; ROADMAP 10.5.2, 10.5.3, 10.5.4, 10.5.5, 10.5.6, 10.5.7, 10.5.17, 10.5.23, 10.5.25, 10.5.26, 10.5.46,
+  10.5.47, 11.5.3, 15.4.2; ADR-0003, ADR-0076
 
 ## Context
 
@@ -227,7 +227,7 @@ and a change of `release.yml`, whose pull request signs (item 6). Decided by the
    and Linux, on x86_64 and on 64-bit Arm: the address and the `sha256` of each target's archive in `on_macos` and
    `on_linux` blocks with `on_arm` and `on_intel` inside, `bin.install`, a test that requires `<binary> <version>`,
    and no `version` line (Homebrew reads it from the address, and its audit refuses a line that repeats it). The
-   tap follows the newest Release, a pre-release included.
+   tap follows the newest Release, a pre-release included: it holds it once decision 3's workflow has run for it.
 2. **`scripts/tap.sh` writes both formulae from a Release's `SHA256SUMS`**, after checking that file's signature
    with the documented command for item 4's identity, as `scripts/install.sh` does (`--no-signature` goes on
    without the check). A formula's `sha256` is so a line of a file the release workflow signed on the tag. Homebrew
@@ -236,13 +236,17 @@ and a change of `release.yml`, whose pull request signs (item 6). Decided by the
    `docs/releasing.md`), and commits the formulae that changed with its own token, which reaches the tap alone. No
    secret is stored in either repository, item 7 stands as it is, and `release.yml` and `scripts/dist.sh` are byte
    for byte what they were: the change made no signing run. The leaf's "updated by the release workflow" is
-   reworded to what was built, as ROADMAP 10.5.17's job was when `macos-install` became a workflow of its own
-   (ADR-0076, the second amendment of 2026-12-13). The workflow takes the ref of this repository whose script it
-   runs (default `main`), so a change of the script can be run from its pull request's branch before the merge.
+   reworded to what was built. ROADMAP 10.5.17 is the precedent for a workflow started by hand and not a job of the
+   release workflow: the job ADR-0076 had left undecided became `macos-install`, a workflow of its own (ADR-0076,
+   the amendment "ROADMAP 10.5.17, the second" of 2026-12-13). The workflow takes the ref of this repository
+   whose script it runs (default `main`), so a change of the script can be run from its pull request's branch
+   before the merge. Such a run is no dry run: what that script writes is committed to the tap when it differs
+   from what the tap holds. The one such run (10.5.6) wrote the formulae the tap held, and committed nothing.
 4. **CI installs from the tap**: the `brew` job of `ci.yml`, on a Mac of each architecture and on Linux on x86_64 and
    on 64-bit Arm, requires `persia <version of the newest Release>` of the installed binary and audits both
    formulae (`brew audit --strict --online`; `brew style` on all but the Intel Mac). It fails between a release and
-   the tap's update, which is what the hand-started step costs and how a forgotten one shows.
+   the tap's update, which is what the hand-started step costs and how a forgotten one shows. It installs `persia`
+   only: no CI run downloads `persia-server`'s archive.
 5. **The tap ships before the macOS binaries are signed** (ROADMAP 10.5.25): `docs/releasing.md` says what a
    Homebrew install showed on the runners and what no runner shows.
 6. **The release workflow starting the update itself** is ROADMAP 10.5.46 (v1.1): the credential it needs, and the
@@ -253,12 +257,17 @@ What this leaves:
 - A user of the tap trusts the tap's repository: a formula is Ruby that Homebrew runs, and whoever can push to the
   tap decides what it installs. The tag rulesets and immutable releases of this repository (the amendment of
   2026-12-13) do not reach the tap, whose settings are the maintainer's.
-- The script that runs in the tap's workflow is this repository's, at the ref the run names: the job that runs it
-  can write to the tap. The workflow hands the token to its last step alone, which commits; the step that runs the
-  script has none.
-- Not shown by any run: the workflow's commit and push. The tap's first formulae were written with the script and
-  pushed by hand, so its first run found nothing to commit; the next release is the first run that commits
-  (ROADMAP 10.5.47).
+- The script that runs in the tap's workflow is this repository's, at the ref the run names, and it is trusted with
+  the tap: the job that runs it can write to the tap. The workflow's two checkouts take the token to fetch and do
+  not keep it (`persist-credentials: false`), and of its two steps that run commands only the last, which commits,
+  is given it. That keeps the token out of the script's environment and is no wall: the script runs before that
+  step in the same job and checkout, where a git hook or a `PATH` entry it left would run with the token.
+- Whoever can start the tap's workflow picks the `ref`, and so the script: a run with a ref other than `main`
+  commits to the tap what an unmerged commit of this repository writes. Making such a run a dry run is a change of
+  the tap's workflow, which is the maintainer's (the tap changes through its workflow or by the maintainer's hand).
+- Not shown by any run: the workflow's commit and push, and a run with the default `ref`. The tap's first formulae
+  were written with the script and pushed by hand, so its first run, which named the pull request's branch, found
+  nothing to commit; the next release is the first run that commits (ROADMAP 10.5.47).
 
 Not chosen: a job of `release.yml` with a credential for the tap, or a second workflow here that a release run
 starts (both need the secret, and the first signs on every push of its pull request); formulae edited by hand from

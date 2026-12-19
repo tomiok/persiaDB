@@ -6,15 +6,16 @@
 #   bash scripts/tap.sh <tag> <tap directory> [--no-signature]
 #
 #   <tag>             the tag of a published Release: `vX.Y.Z`, or `vX.Y.Z-<pre>` (the tap follows the newest
-#                     Release, a pre-release included)
+#                     Release, a pre-release included, once it has been run for it)
 #   <tap directory>   a checkout of the tap: the two formulae are written under its `Formula/`, and nothing else is
 #   --no-signature    write the formulae without checking the release's signature, when cosign is not installed.
 #                     What they hold then rests on the download alone
 #
-# What it does, in this order, and it stops at the first step that fails, with no file of the tap written:
+# What it does, in this order. It stops at the first step that fails. Until both formulae are whole (steps 1 to 3)
+# no file of the tap is written; step 4 can stop between its two moves:
 #
-# 1. Downloads, with curl over HTTPS only, the release's checksum file `SHA256SUMS` and the signature of that file,
-#    `SHA256SUMS.sigstore.json`, into a directory of its own. It downloads no archive.
+# 1. Downloads, with curl over HTTPS only, the release's checksum file `SHA256SUMS` and, unless `--no-signature`,
+#    the signature of that file, `SHA256SUMS.sigstore.json`, into a directory of its own. It downloads no archive.
 # 2. Checks the signature with cosign, with the command docs/releasing.md ("Verifying a download") gives a user and
 #    scripts/install.sh runs: `SHA256SUMS` was signed by the release workflow of the repository, run on the tag.
 #    Without cosign on the PATH, with one older than 3.1.3 (GHSA-fx35-mq7g-6g98), or with one whose version it
@@ -22,7 +23,9 @@
 #    then reports.
 # 3. Reads the line of each of the eight archives a formula names (the two binaries, on macOS and Linux, x86_64 and
 #    64-bit Arm; Homebrew does not run on Windows): exactly one line each, or it stops.
-# 4. Writes both formulae beside their places and moves them there, the second only after the first.
+# 4. Writes both formulae beside their places and moves them there, the second only after the first. The two moves
+#    are not one step: when the second fails, `persia.rb` is the new one and `persia-server.rb` is as it was, no
+#    copy is left beside them, and the script fails (the tap's workflow then stops before its commit step).
 #
 # A formula holds no `version` line: Homebrew reads the version from the archive's address, and its audit refuses a
 # line that repeats it. `persia-server` is a placeholder until M11 (it answers only `--version`), and its formula's
@@ -32,7 +35,7 @@
 # checkout of this repository that builds nothing, and xtask has neither an HTTP client nor a cosign. No workflow of
 # this repository runs it, and it is not scripts/dist.sh, so a change to it signs nothing (docs/releasing.md,
 # "Homebrew"). `cargo test -p xtask` (xtask/src/repo_checks/tap.rs) holds its targets and binaries to scripts/dist.sh,
-# its cosign command to scripts/install.sh, and runs it with stand-ins for curl and cosign: what it writes for the
+# its cosign command to scripts/install.sh, and runs it with stand-ins for curl, cosign and mv: what it writes for the
 # `SHA256SUMS` of v0.1.0-alpha is held there byte for byte. Written for bash 3.2 (macOS, where those tests also run);
 # it needs curl, sed and mktemp, and cosign for the signature.
 set -euo pipefail
@@ -179,7 +182,10 @@ fi
 if [ "$signature" = yes ]; then
     # docs/releasing.md asks for cosign 3.1.3 or newer: a 3.x before it can be made to pass a bundle without checking
     # its identity (GHSA-fx35-mq7g-6g98), the check this script relies on. Asked as "new enough", so that a version
-    # `[` cannot compare refuses too. The same lines as scripts/install.sh.
+    # `[` cannot compare refuses too. The same lines as scripts/install.sh, after one of this script's own: with
+    # `pipefail`, a cosign whose `version` fails would end the script at the assignment below, with no message.
+    cosign version > /dev/null 2>&1 \
+        || die "could not read the version of cosign (\`cosign version\` failed): install cosign 3.1.3 or newer, or run again with --no-signature"
     cosign="$(cosign version 2>&1 | sed -n 's/^GitVersion: *v\{0,1\}\([0-9]\{1,6\}\)\.\([0-9]\{1,6\}\)\.\([0-9]\{1,6\}\).*$/\1.\2.\3/p' | head -n 1)"
     [ -n "$cosign" ] || die "could not read the version of cosign (\`cosign version\`): install cosign 3.1.3 or newer, or run again with --no-signature"
     major="${cosign%%.*}"

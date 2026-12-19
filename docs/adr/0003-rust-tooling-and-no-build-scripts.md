@@ -2,7 +2,8 @@
 
 - Status: accepted
 - Date: 2026-10-09
-- Related: ADR-0001 (amends its enforcement details), CLAUDE.md "Dependencies"; ROADMAP 0.5, 11.1.3–11.1.4, 10.5.24
+- Related: ADR-0001 (amends its enforcement details), CLAUDE.md "Dependencies"; ROADMAP 0.5, 11.1.3–11.1.4, 10.5.24,
+  10.5.6; ADR-0077
 
 ## Context
 
@@ -100,8 +101,9 @@ need a PowerShell to run it in, which a Linux or macOS machine does not have. De
 ## Amendment (2026-12-19, ROADMAP 10.5.6): `scripts/tap.sh`, which another repository's workflow runs
 
 `scripts/tap.sh` writes the two formulae of the Homebrew tap `tomiok/homebrew-persia` from the `SHA256SUMS` of a
-Release, after checking that file's signature (ADR-0077's amendment of the same day). Decided by the maintainer
-(2026-12-19):
+Release, after checking that file's signature (ADR-0077's amendment of the same day). The maintainer decided
+(2026-12-19) a script that checks the signature as `scripts/install.sh` does, with an amendment here and a repo
+check that runs it with stand-ins and holds its output for `v0.1.0-alpha`. As built:
 
 1. **A script, not an xtask command.** It runs in the tap's own workflow, on a checkout of this repository in which
    nothing is built: an xtask command would compile xtask there, and with it `persia-format` and its zstd C
@@ -113,8 +115,9 @@ Release, after checking that file's signature (ADR-0077's amendment of the same 
    exception to decision 1's "the pinned Rust toolchain is the only requirement".
 3. **It is read and run like its siblings.** shellcheck reads it (`scripts/lint.sh` reads every `scripts/*.sh`), and
    `cargo test -p xtask` (`xtask/src/repo_checks/tap.rs`) holds its targets and binaries to `scripts/dist.sh`, its
-   signature check to the lines of `scripts/install.sh`, and runs it with stand-ins for `curl` and cosign.
+   signature check to the lines of `scripts/install.sh`, and runs it with stand-ins for `curl`, cosign and `mv`.
 4. **The formulae are not files of this repository**, so the rule for generated files (produced by `cargo xtask`,
    committed, CI fails when regenerating changes them) does not reach them: they are committed in the tap, by the
-   tap's workflow. What stands for that rule here is the text the test holds, byte for byte, for the `SHA256SUMS` of
+   tap's workflow, and the first ones by hand, as the script wrote them (no run of the workflow has committed yet,
+   ROADMAP 10.5.47). What stands for that rule here is the text the test holds, byte for byte, for the `SHA256SUMS` of
    `v0.1.0-alpha`, which is what the tap holds, and CI's `brew` job, which installs from the tap as it is.

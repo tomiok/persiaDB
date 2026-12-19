@@ -888,7 +888,8 @@ and Windows), this guide's milestone status kept by `cargo xtask progress` (10.5
 bound for the blob store's stop-after-a-panic test (10.5.37), the install scripts for Linux, macOS and Windows
 (10.5.7), and a Homebrew tap whose formulae a script writes from a Release's signed checksum file (10.5.6: its CI
 job installs `persia` from the tap on macOS and Linux). In progress: 10.1.70. Left for v1.0: the rest of release
-engineering (10.5: static musl archives, and the move of the analyzers to Unicode 18.0.0).
+engineering (10.5: static musl archives, the move of the analyzers to Unicode 18.0.0, and the first commit by the
+tap's `update` workflow, at the next Release).
 See [Embedded API](#embedded-api).
 
 ### M11 — Server

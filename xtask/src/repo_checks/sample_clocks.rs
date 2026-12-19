@@ -39,8 +39,10 @@
 //! - a sample no line of which names an outcome as above: one that asserts only hits which a step past L0 gives,
 //!   or that reads the outcome another way (`hit.level`, `Hit::step`, a local variable, the response JSON);
 //! - where the budget is set: one `budget_ms` 60000 passes the whole sample, also when it is on another collection
-//!   or another request than the one a line asserts, or in a comment on a line that closes a string literal begun
-//!   on a line before (a line is read on its own, as if it began in code);
+//!   or another request than the one a line asserts, in a string literal that is no request (the text
+//!   `budget_ms(60_000)` in a printed message), or in a comment that a line read on its own does not show to be one
+//!   (a line is read as if it began in code): on a line that closes a string literal begun on a line before, or on
+//!   a line of a block comment (`/* */`) begun on a line before;
 //! - whether an entry's reason is true: review reads it;
 //! - blocks that are not Rust (a response JSON a page shows), the SPEC's examples, and the README's and the landing
 //!   page's quickstart, which `samples.rs` holds equal to the getting-started guide's first sample, read here;
@@ -285,10 +287,12 @@ fn names_outcome(line: &str) -> bool {
 }
 
 /// Whether `line` sets the relaxation budget to [`BUDGET_MS`]: `"budget_ms": 60000` or `budget_ms(60_000)`. A
-/// comment sets nothing: the line is read without its comments ([`without_comments`], which keeps a `//` inside a
-/// string literal), so neither a comment line, also a hidden one, nor a comment that follows code on the line
-/// (ROADMAP 10.5.45). A doctest's hidden line of code does set it. Each line is read on its own, as if it began in
-/// code: on a line that closes a string literal begun on a line before, a comment is not told apart from the string.
+/// comment that begins on the line sets nothing: the line is read without its comments ([`without_comments`], which
+/// keeps a `//` inside a string literal that begins on the line), so neither a comment line, also a hidden one, nor
+/// a comment that follows code on the line (ROADMAP 10.5.45). A doctest's hidden line of code does set it. Each
+/// line is read on its own, as if it began in code: on a line that closes a string literal begun on a line before,
+/// a comment is not told apart from the string, and a line of a block comment begun on a line before is read as
+/// code.
 fn sets_budget(line: &str) -> bool {
     let line = without_comments(line);
     let line = line.as_str();

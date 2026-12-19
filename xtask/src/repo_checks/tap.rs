@@ -8,8 +8,9 @@
 //!   each of its targets but Windows. The two formulae of `v0.1.0-alpha`, written from that Release's own
 //!   `SHA256SUMS`, are held here byte for byte: they are what the tap holds.
 //! - **What fails.** The tests run the script with `bash` in a tree of its own, with stand-ins for `curl` (which
-//!   serves a release made here) and cosign: a signature that does not verify, a missing cosign, a checksum file
-//!   without exactly one line for an archive, and a tag that is no release's each write nothing and exit non-zero.
+//!   serves a release made here), cosign and `mv`: a signature that does not verify, a missing or old cosign, a
+//!   checksum file without exactly one line for an archive, and a tag that is no release's each write nothing and
+//!   exit non-zero; a move that fails leaves no copy, and the second one leaves the first formula written.
 //! - **Not covered.** The tap's own workflow and README are files of the tap, which nothing here reads; and what
 //!   `brew` makes of a formula is shown by CI's `brew` job alone, on the tap as it is.
 
@@ -279,9 +280,10 @@ fn the_formulae_cover_what_dist_sh_builds_but_windows() {
     );
 }
 
-/// CI's `brew` job installs from the tap by the full name and audits both formulae, and the pages name the tap.
+/// CI's `brew` job installs from the tap by the full name, requires the newest Release's version of the binary, and
+/// audits both formulae, with no token in the step that runs them.
 #[test]
-fn ci_s_brew_job_installs_from_the_tap_and_the_pages_name_it() {
+fn ci_s_brew_job_installs_from_the_tap_and_audits_both_formulae() {
     let ci = read(".github/workflows/ci.yml");
     let all = jobs(&ci);
     let (_, job) = all
@@ -305,9 +307,57 @@ fn ci_s_brew_job_installs_from_the_tap_and_the_pages_name_it() {
             "ci.yml: the brew job lacks `{needle}`"
         );
     }
-    // `brew style` builds shellcheck from source on the Intel Mac (it hung a job for 30 minutes): one `brew style`
-    // line, in the step that leaves that runner out.
     let lines: Vec<&str> = job.iter().copied().map(code).collect();
+    // The comparison fails the step: `exit 1` before the `fi` that closes it. The annotation alone would let the
+    // job pass with another version installed.
+    let check = lines
+        .iter()
+        .position(|l| l.trim() == "if [ \"$said\" != \"persia ${tag#v}\" ]; then")
+        .expect("ci.yml: the brew job's version check");
+    let closed = lines[check..]
+        .iter()
+        .position(|l| l.trim() == "fi")
+        .expect("ci.yml: the end of the brew job's version check");
+    assert!(
+        lines[check..check + closed]
+            .iter()
+            .any(|l| l.trim() == "exit 1"),
+        "ci.yml: the brew job's version check does not fail the step"
+    );
+    // The step that runs the tap's formulae is given no token: the job names one only in the step before it, which
+    // reads the tag. Read over the whole job and in any case, so the job's `env`, an `env` written under the step's
+    // `run`, and `secrets.GITHUB_TOKEN` or a `HOMEBREW_GITHUB_API_TOKEN` are refused too.
+    let install = lines
+        .iter()
+        .position(|l| l.trim() == "brew install tomiok/persia/persia")
+        .unwrap();
+    let step = lines[..install]
+        .iter()
+        .rposition(|l| l.trim_start().starts_with("- "))
+        .unwrap();
+    let reads = lines[..step]
+        .iter()
+        .rposition(|l| l.trim_start().starts_with("- "))
+        .expect("ci.yml: the brew job's step that reads the tag");
+    let named = |l: &str| {
+        let l = l.to_lowercase();
+        l.contains("token") || l.contains("secrets.")
+    };
+    assert!(
+        lines
+            .iter()
+            .enumerate()
+            .all(|(at, l)| !named(l) || (reads..step).contains(&at)),
+        "ci.yml: the brew job names a token outside the step that reads the tag"
+    );
+    assert!(
+        lines[..step]
+            .iter()
+            .any(|l| l.trim() == "echo \"tag=$tag\" >> \"$GITHUB_ENV\""),
+        "ci.yml: the brew job does not keep the tag for the step that installs"
+    );
+    // `brew style` builds shellcheck from source on the Intel Mac (a probe stopped it after 10 minutes, still
+    // building cmake): one `brew style` line, in the step that leaves that runner out.
     let style = lines.iter().position(|l| l.contains("brew style")).unwrap();
     assert_eq!(lines.iter().filter(|l| l.contains("brew style")).count(), 1);
     let step = lines[..style]
@@ -320,6 +370,12 @@ fn ci_s_brew_job_installs_from_the_tap_and_the_pages_name_it() {
             .any(|l| l.trim() == "if: matrix.os != 'macos-26-intel'"),
         "ci.yml: `brew style` runs on macos-26-intel"
     );
+}
+
+/// The pages give the commands of the tap: the install by the full name, and the tap and the trust the short name
+/// needs. `docs/releasing.md` also gives the checklist's step for the tap and the script's usage.
+#[test]
+fn the_pages_give_the_commands_of_the_tap() {
     for page in [
         "README.md",
         "website/src/content/docs/guide/getting-started.md",
@@ -328,6 +384,7 @@ fn ci_s_brew_job_installs_from_the_tap_and_the_pages_name_it() {
         let text = read(page);
         for needle in [
             "brew install tomiok/persia/persia",
+            "brew tap tomiok/persia",
             "brew trust tomiok/persia",
         ] {
             assert!(text.contains(needle), "{page} does not give `{needle}`");
@@ -347,11 +404,29 @@ fn ci_s_brew_job_installs_from_the_tap_and_the_pages_name_it() {
     ));
 }
 
-/// A `mv` that fails with `FAKE_MV_FAILS` set, after the copies it is asked to move were written.
+/// A `mv` that fails with `FAKE_MV_FAILS` set, after the copies it is asked to move were written: every move with
+/// `1`, and with a file's name only the move to that file.
 #[cfg(unix)]
 const FAKE_MV: &str = r#"#!/bin/sh
-[ -z "${FAKE_MV_FAILS:-}" ] || exit 1
+case "${FAKE_MV_FAILS:-}" in
+    "") ;;
+    1) exit 1 ;;
+    *)
+        for argument in "$@"; do
+            case "$argument" in
+                */"$FAKE_MV_FAILS") exit 1 ;;
+            esac
+        done
+        ;;
+esac
 exec /bin/mv "$@"
+"#;
+
+/// A cosign whose `version` fails, as a binary of another machine does.
+#[cfg(unix)]
+const BROKEN_COSIGN: &str = r#"#!/bin/sh
+echo "cosign: cannot execute binary file" >&2
+exit 126
 "#;
 
 /// A tree of its own for a copy of the script, with stand-ins for what it reaches outside: `bin/` holds `curl`
@@ -673,8 +748,9 @@ fn a_signature_that_does_not_verify_writes_nothing() {
     );
 }
 
-/// Without cosign, with one older than the 3.1.3 the page asks for, or with one whose version it cannot read, it
-/// stops before downloading anything, unless `--no-signature` tells it to go on, which it then says.
+/// Without cosign, with one older than the 3.1.3 the page asks for, or with one whose version it cannot read (or
+/// whose `version` fails), it stops before downloading anything, unless `--no-signature` tells it to go on, which
+/// it then says: run here with a cosign that is too old, and with none on a machine that has none of its own.
 #[cfg(unix)]
 #[test]
 fn without_a_cosign_that_checks_the_identity_it_writes_only_when_told_to() {
@@ -705,6 +781,31 @@ fn without_a_cosign_that_checks_the_identity_it_writes_only_when_told_to() {
         assert_eq!((code, stderr.as_str()), (Some(0), ""), "{version}");
     }
     std::fs::remove_dir_all(tree.root.join("tap/Formula")).unwrap();
+    // With the flag, a cosign too old to check the identity is not refused and verifies nothing: the script goes on.
+    let old = [("FAKE_COSIGN_VERSION", "v3.1.2")];
+    let (code, stdout, stderr) = tree.run(true, &[TAG, "tap", "--no-signature"], &old);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""), "{stdout}");
+    assert!(
+        stdout.contains("tap.sh: the signature is not checked (--no-signature)"),
+        "{stdout}"
+    );
+    assert_eq!(tree.said("cosign"), Vec::<String>::new());
+    assert_eq!(tree.said("log"), [Tree::url(TAG, "SHA256SUMS")]);
+    assert_eq!(tree.formula("persia.rb"), PERSIA);
+    std::fs::remove_dir_all(tree.root.join("tap/Formula")).unwrap();
+    // A cosign whose `version` fails is refused with the message, not with a silent exit (the script runs with
+    // `pipefail`).
+    executable(&tree.root.join("cosign/cosign"), BROKEN_COSIGN);
+    let (code, stdout, stderr) = tree.run(true, &[TAG, "tap"], &[]);
+    assert_eq!((code, stdout.as_str()), (Some(1), ""), "{stderr}");
+    assert!(
+        stderr.starts_with("tap.sh: could not read the version of cosign")
+            && stderr.contains("run again with --no-signature"),
+        "{stderr}"
+    );
+    assert_eq!(tree.said("log"), Vec::<String>::new());
+    assert_eq!(tree.held("tap"), Vec::<String>::new());
+    executable(&tree.root.join("cosign/cosign"), FAKE_COSIGN);
     if cosign_installed() {
         eprintln!("skipped: this machine has a cosign of its own on the PATH");
         return;
@@ -868,7 +969,8 @@ fn a_tag_that_is_no_release_s_or_a_bad_argument_downloads_nothing() {
     assert_eq!(tree.held("tap"), Vec::<String>::new());
 }
 
-/// A formula that cannot be moved to its place leaves no copy beside it, and the tap's own formulae as they were.
+/// A formula that cannot be moved to its place leaves no copy beside it: the tap's own formulae are as they were
+/// when it is the first, and when it is the second the first is the new one.
 #[cfg(unix)]
 #[test]
 fn a_formula_that_cannot_be_put_in_place_leaves_no_copy() {
@@ -889,4 +991,22 @@ fn a_formula_that_cannot_be_put_in_place_leaves_no_copy() {
     assert_eq!(tree.held("tap/Formula"), ["persia-server.rb", "persia.rb"]);
     assert_eq!(tree.formula("persia.rb"), "as it was\n");
     assert_eq!(tree.formula("persia-server.rb"), PERSIA_SERVER);
+    // The two moves are not one step, and the script's header says so: when the second fails, the first formula is
+    // the new one, the second is as it was, no copy is left, and the script fails.
+    let server = tree.root.join("tap/Formula/persia-server.rb");
+    std::fs::write(&server, "as it was\n").unwrap();
+    let second = [("FAKE_MV_FAILS", "persia-server.rb")];
+    let (code, stdout, stderr) = tree.run(true, &[TAG, "tap"], &second);
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert_eq!(
+        stderr,
+        "tap.sh: could not put persia-server.rb at tap/Formula\n"
+    );
+    assert!(
+        stdout.ends_with("tap.sh: wrote tap/Formula/persia.rb\n"),
+        "{stdout}"
+    );
+    assert_eq!(tree.held("tap/Formula"), ["persia-server.rb", "persia.rb"]);
+    assert_eq!(tree.formula("persia.rb"), PERSIA);
+    assert_eq!(tree.formula("persia-server.rb"), "as it was\n");
 }
