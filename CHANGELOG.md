@@ -62,6 +62,15 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   checks no Sigstore signature and no checksum: the table has no `signing` section (ROADMAP 10.5.31). CI's
   `binstall` job resolves every target against the Release and installs `persia` that way on Linux, macOS and
   Windows.
+- For contributors: a repo check reads the samples for the two limits a search reads on the database's monotonic
+  clock (ROADMAP 10.5.43; `xtask/src/repo_checks/sample_clocks.rs`, run by `cargo test -p xtask`). In the Rust
+  samples of the website guides, in `persia`'s examples and in `persia`'s doctests, a search timeout is zero or at
+  least 5 seconds, written as `Duration::ZERO`, `Duration::from_secs(N)`, `Duration::from_millis(N)` or
+  `"timeout_ms": N`; and a sample with a line that names a relaxation outcome (`relaxation.`, `.relaxation` or
+  `RelaxLevel::`) sets `budget_ms` 60000, or has each such line in the check's list with its reason (it states what
+  L0 or the L5 fallback returns, or only prints). An entry of the list that no line needs fails the check. Not
+  covered: `persia-engine`'s doctests, a sample that states an outcome without those words (one that asserts only
+  hits), and on which collection or request of a sample the budget is set; the module's docs list the rest.
 
 ### Changed
 
@@ -87,15 +96,21 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 - Docs (ROADMAP 10.5.41): the samples of four website guides (filtered, fuzzy, typo-tolerant, and synonym and
   prefix search) and the examples `quickstart` and `relaxation_demo` that assert what a relaxation step other than
   the L5 fallback returns (a level, `applied`, `corrected`, a hit) set their collection's relaxation budget to the
-  largest allowed, `budget_ms` 60000, and say why. The default 50 ms budget, read on the system clock from the end
-  of L0, could skip those steps on a slow or busy machine (only the L5 fallback runs past it, and only for a page
-  that would be empty). An application keeps the default, 50 ms, which did not change.
+  largest allowed, `budget_ms` 60000, and say why. The default 50 ms budget, read on the database's monotonic clock
+  from the end of L0, could skip those steps on a slow or busy machine (only the L5 fallback runs past it, and only
+  for a page that would be empty). An application keeps the default, 50 ms, which did not change.
 - Docs (ROADMAP 10.5.42): the `## Deadlines` sample of the website's faceted-search guide searches under a timeout
   of 5 seconds, not 200 ms (`SearchRequest::timeout(Duration::from_secs(5))` and `"timeout_ms": 5000`), and says
   why. A timeout is a hard limit read on the database's monotonic clock (the system's, which the relaxation budget
   reads too): when a slow or busy machine stalls a search past the timeout, the search fails with
   `ErrorCode::Cancelled` and returns no page. An application sets the timeout its caller can wait for; the engine
   did not change.
+- Docs (ROADMAP 10.5.44): the quickstart in the README, on the website's landing page and in the getting-started
+  guide says when its printed line holds. Its typo search prints
+  `Fuzzy [Correction { original: "helo", corrected: "hello" }]` when the fuzzy step ran within the relaxation
+  budget (50 ms by default), and `Fallback []` when a slow or busy machine stalls past the budget first: the L5
+  fallback then fills the page. The guide's response JSON for the same query says the same, with what the object
+  reads past the budget. The sample's code, its budget and the engine did not change.
 
 ### Fixed
 
