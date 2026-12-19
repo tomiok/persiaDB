@@ -4,10 +4,11 @@
 //! website guides (`repo_checks/guides.rs`, `repo_checks/guide_api.rs`), the include paths of the published
 //! crates and the fuzz seed copies (`repo_checks/includes.rs`), what their tests read at run time, their
 //! dev-dependencies and the golden fixture copies (`repo_checks/packages.rs`), the shown samples equal to a doctest
-//! (`repo_checks/samples.rs`), the release policy pages (`repo_checks/stability.rs`), versioning, the changelog and
-//! the published manifests (`repo_checks/release.rs`), the release workflow, its script and every workflow's
-//! pinned actions (`repo_checks/dist.rs`), the lint of the shell scripts and the workflows (`repo_checks/lint.rs`),
-//! the semver check of `persia`'s API (`repo_checks/semver.rs`), the feature gates of `persia`'s tests
+//! (`repo_checks/samples.rs`), the samples' timeouts and relaxation budgets (`repo_checks/sample_clocks.rs`), the
+//! release policy pages (`repo_checks/stability.rs`), versioning, the changelog and the published manifests
+//! (`repo_checks/release.rs`), the release workflow, its script and every workflow's pinned actions
+//! (`repo_checks/dist.rs`), the lint of the shell scripts and the workflows (`repo_checks/lint.rs`), the semver
+//! check of `persia`'s API (`repo_checks/semver.rs`), the feature gates of `persia`'s tests
 //! (`repo_checks/gates.rs`), who may make a release (`repo_checks/settings.rs`), and the manual workflow that
 //! checks a Release's macOS downloads (`repo_checks/macos_release.rs`).
 
@@ -37,6 +38,8 @@ mod packages;
 mod powershell;
 #[cfg(test)]
 mod release;
+#[cfg(test)]
+mod sample_clocks;
 #[cfg(test)]
 mod samples;
 #[cfg(test)]
