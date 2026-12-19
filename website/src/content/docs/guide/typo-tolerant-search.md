@@ -80,7 +80,7 @@ A user types `runing shoes` and expects shoes, not an empty page. The behavior i
 
 Filters stay as the caller wrote them. The hard `filter` is never dropped; the `soft_filter` only as a last resort the search opts into ([Filtered search](/guide/filtered-search/#relaxation)). A request turns the cascade off with `relax: false`.
 
-The sample opens a database in a temporary directory (the `tempfile` crate); any path works.
+The sample opens a database in a temporary directory (the `tempfile` crate); any path works. Its collection, and the one of the sample under [OR](#or), set `budget_ms` to 60000, the largest the relaxation time budget allows, so a slow or busy machine does not cut short the steps the samples assert (they run as tests). An application keeps the default, 50 ms, or what its latency allows: past the budget the cascade stops (L5 `fallback` still fills a page that would be empty), and `Relaxation::truncated` is true ([Settings](#settings)).
 
 ```rust
 use persia::{Db, RelaxLevel, RelaxOptions, SearchRequest};
@@ -88,7 +88,10 @@ use persia::{Db, RelaxLevel, RelaxOptions, SearchRequest};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
     let db = Db::open(dir.path().join("shop.persia"))?;
-    let products = db.create_collection_json(r#"{"name": "products", "fields": {"title": {"type": "text"}}}"#)?;
+    let products = db.create_collection_json(
+        r#"{"name": "products", "fields": {"title": {"type": "text"}},
+            "relaxation": {"budget_ms": 60000}}"#,
+    )?;
     products.put_json(r#"{"id": "p1", "title": "red sandals"}"#)?;
     products.put_json(r#"{"id": "p2", "title": "blue rain boots"}"#)?;
 
@@ -252,7 +255,11 @@ use persia::{Db, RelaxLevel, RelaxOptions, SearchRequest};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
     let db = Db::open(dir.path().join("shop.persia"))?;
-    let products = db.create_collection_json(r#"{"name": "products", "fields": {"title": {"type": "text"}}}"#)?;
+    // The largest relaxation budget, as explained above the first sample.
+    let products = db.create_collection_json(
+        r#"{"name": "products", "fields": {"title": {"type": "text"}},
+            "relaxation": {"budget_ms": 60000}}"#,
+    )?;
     products.put_json(r#"{"id": "p1", "title": "red sandals"}"#)?;
     products.put_json(r#"{"id": "p2", "title": "blue rain boots"}"#)?;
     products.put_json(r#"{"id": "p3", "title": "green hat"}"#)?;

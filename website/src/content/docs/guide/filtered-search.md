@@ -234,13 +234,15 @@ Relaxation is on by default: a query with too few hits is loosened one level at 
 
 L6 comes after every other enabled level. It is L0's query without the soft filter; excluded words stay excluded, and the hard filter stays. It is built only when every earlier level found fewer than `min_results` hits (default 1), when the request has a soft filter, and when the query searches a word: empty text, stopwords only, or exclusions alone build none. `fill` does not build it to pad a page. When L6 found the hits, the response's `relaxation.level` is `filters`, `Relaxation::filters_dropped()` is true, and each of those hits has level `filters`. They do not pass the soft filter; they all pass the hard one.
 
+The sample's collection also sets `budget_ms` to 60000, the largest the relaxation time budget allows, so a slow or busy machine does not cut short the step the sample asserts (it runs as a test). An application keeps the default, 50 ms, or what its latency allows: past the budget the cascade stops (L5 `fallback` still fills a page that would be empty), and `Relaxation::truncated` is true ([Settings](/guide/typo-tolerant-search/#settings)).
+
 ```rust
 use persia::{Db, RelaxLevel, SearchRequest};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
     let db = Db::open(dir.path().join("shop.persia"))?;
-    // This collection lets the last resort drop a soft filter.
+    // This collection lets the last resort drop a soft filter, with the largest relaxation budget (above).
     let products = db.create_collection_json(
         r#"{"name": "products",
             "fields": {
@@ -248,7 +250,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "brand": {"type": "keyword"},
                 "price": {"type": "i64"}
             },
-            "relaxation": {"filters": "last_resort"}}"#,
+            "relaxation": {"filters": "last_resort", "budget_ms": 60000}}"#,
     )?;
     products.put_json(r#"{"id": "p1", "title": "red running shoes", "brand": "nike", "price": 80}"#)?;
     products.put_json(r#"{"id": "p2", "title": "red running shoes", "brand": "acme", "price": 60}"#)?;

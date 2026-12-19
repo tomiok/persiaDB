@@ -756,7 +756,7 @@ not here.
 | **M7** Query | Parser, BM25F, top-k, facets | M5 (M6 for end-to-end) | Done, 51/51 |
 | **M8** Relaxation | The zero-results cascade | M7 | In progress, 56/60 |
 | **M9** Blobs | Pack file, remote blobs, GC | M1, M2 | Done, 44/44 |
-| **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1.0-alpha` | M6, M7, M8, M9 | In progress, 103/109 |
+| **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1.0-alpha` | M6, M7, M8, M9 | In progress, 104/110 |
 | **M11** Server | gRPC, HTTP, image | M10 | Blocked, 0/25 |
 | **M12** Cloud | S3, GCS, Azure, cache, replicate | M2, M6, M9, M11 | Blocked, 0/29 |
 | **M13** Kubernetes | Lease, shards, router, Helm | M11, M12 | Blocked, 0/34 |
@@ -864,7 +864,7 @@ handle holds a reader lease (13.7.7).
 
 ### M10 — Embedded API
 
-In progress (103 of 109). Depends on M6, M7, M8, and M9. The first user-facing release, `v0.1.0-alpha`, was tagged and
+In progress (104 of 110). Depends on M6, M7, M8, and M9. The first user-facing release, `v0.1.0-alpha`, was tagged and
 published on 2026-12-14 (10.5.2): a GitHub Release marked as a pre-release, and the crates `persia`, `persia-engine`,
 `persia-blob`, `persia-storage`, `persia-format`, `persia-analysis` and `persia-cli` on crates.io. Done: public `Db`,
 `OpenOptions` and `Collection` (with documents, search, blobs, `Db::backup`, and the `async` feature's `AsyncDb` and

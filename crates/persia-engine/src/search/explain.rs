@@ -147,6 +147,7 @@ impl Explanation {
 /// use persia_engine::db::{Database, DatabaseOptions};
 /// use persia_engine::document::{Document, Value};
 /// use persia_engine::relax::RelaxLevel;
+/// # use persia_engine::relax::RelaxOptions;
 /// use persia_engine::schema::{FieldKind, SchemaBuilder, TextOptions};
 /// use persia_engine::search::Explanation;
 /// use persia_engine::search::request::{QueryRequest, QueryResults, RunOptions};
@@ -163,6 +164,8 @@ impl Explanation {
 ///
 /// // No document holds "zebra": L0 finds nothing, L2 drops the term.
 /// let request = QueryRequest::new("red zebra").with_explain(true);
+/// # // The largest budget_ms, so a slow machine does not cut the cascade before L2 (ROADMAP 10.5.41).
+/// # let request = request.with_relax(RelaxOptions::default().budget_ms(60_000));
 /// let response = request.run(shoes, &RunOptions::default())?;
 /// let QueryResults::Relaxed(found) = &response.results else { return Err("not relaxed".into()) };
 /// let hit = &found.hits[0];
