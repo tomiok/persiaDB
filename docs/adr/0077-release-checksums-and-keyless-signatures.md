@@ -213,3 +213,56 @@ pinned cosign 3.1.6 and the documented command, every signature verifying for th
 with one byte changed failing both its checksum and its signature. The maintainer set out that check on
 2026-12-14: their own checksums and Claude Code's signature checks. Item 11 is met: ROADMAP 10.5.4 is ticked. No Mac
 or Windows machine checked a download.
+
+## Amendment (2026-12-19, ROADMAP 10.5.6): the Homebrew tap takes its `sha256` from the signed `SHA256SUMS`, with no secret
+
+ROADMAP 10.5.6 asked for a tap whose formulae take their `sha256` "from the release's checksum file" and are
+"updated by the release workflow". The release workflow's token reaches this repository alone. A job of it that
+writes to another repository needs a stored credential (a personal access token, a deploy key or an app's key): the
+first secret of this repository, against item 7 ("no secret is used") and the check that holds `release.yml` to it,
+and a change of `release.yml`, whose pull request signs (item 6). Decided by the maintainer (2026-12-19):
+
+1. **The tap is `tomiok/homebrew-persia`**, a public repository: `brew install tomiok/persia/persia`. It holds a
+   formula for `persia` and one for `persia-server` (a placeholder until M11, which its description says), for macOS
+   and Linux, on x86_64 and on 64-bit Arm: the address and the `sha256` of each target's archive in `on_macos` and
+   `on_linux` blocks with `on_arm` and `on_intel` inside, `bin.install`, a test that requires `<binary> <version>`,
+   and no `version` line (Homebrew reads it from the address, and its audit refuses a line that repeats it). The
+   tap follows the newest Release, a pre-release included.
+2. **`scripts/tap.sh` writes both formulae from a Release's `SHA256SUMS`**, after checking that file's signature
+   with the documented command for item 4's identity, as `scripts/install.sh` does (`--no-signature` goes on
+   without the check). A formula's `sha256` is so a line of a file the release workflow signed on the tag. Homebrew
+   checks its download against that `sha256`, and checks no signature itself.
+3. **The tap's own workflow runs the script**, started by hand with the tag (step 7 of the checklist in
+   `docs/releasing.md`), and commits the formulae that changed with its own token, which reaches the tap alone. No
+   secret is stored in either repository, item 7 stands as it is, and `release.yml` and `scripts/dist.sh` are byte
+   for byte what they were: the change made no signing run. The leaf's "updated by the release workflow" is
+   reworded to what was built, as ROADMAP 10.5.17's job was when `macos-install` became a workflow of its own
+   (ADR-0076, the second amendment of 2026-12-13). The workflow takes the ref of this repository whose script it
+   runs (default `main`), so a change of the script can be run from its pull request's branch before the merge.
+4. **CI installs from the tap**: the `brew` job of `ci.yml`, on a Mac of each architecture and on Linux on x86_64 and
+   on 64-bit Arm, requires `persia <version of the newest Release>` of the installed binary and audits both
+   formulae (`brew audit --strict --online`; `brew style` on all but the Intel Mac). It fails between a release and
+   the tap's update, which is what the hand-started step costs and how a forgotten one shows.
+5. **The tap ships before the macOS binaries are signed** (ROADMAP 10.5.25): `docs/releasing.md` says what a
+   Homebrew install showed on the runners and what no runner shows.
+6. **The release workflow starting the update itself** is ROADMAP 10.5.46 (v1.1): the credential it needs, and the
+   one signing run of the pull request that changes `release.yml`, are decided there.
+
+What this leaves:
+
+- A user of the tap trusts the tap's repository: a formula is Ruby that Homebrew runs, and whoever can push to the
+  tap decides what it installs. The tag rulesets and immutable releases of this repository (the amendment of
+  2026-12-13) do not reach the tap, whose settings are the maintainer's.
+- The script that runs in the tap's workflow is this repository's, at the ref the run names: the job that runs it
+  can write to the tap. The workflow hands the token to its last step alone, which commits; the step that runs the
+  script has none.
+- Not shown by any run: the workflow's commit and push. The tap's first formulae were written with the script and
+  pushed by hand, so its first run found nothing to commit; the next release is the first run that commits
+  (ROADMAP 10.5.47).
+
+Not chosen: a job of `release.yml` with a credential for the tap, or a second workflow here that a release run
+starts (both need the secret, and the first signs on every push of its pull request); formulae edited by hand from
+a printed list of sums (no signature check, and a step that can be half done); `brew bump-formula-pr` and the
+actions that wrap it, which replace one `url` and one `sha256` and do not reach the four pairs inside the `on_`
+blocks (read in Homebrew's source, not run); a `version` line; and a cask, whose download Homebrew marks with the
+quarantine attribute.

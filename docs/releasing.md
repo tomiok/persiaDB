@@ -98,7 +98,10 @@ No crates.io token lives in the repository or in CI: the maintainer publishes, i
    (`gh workflow run macos-install.yml -f tag=vX.Y.Z`): it runs
    `bash scripts/dist.sh macos-install https://github.com/tomiok/persiaDB/releases/download/vX.Y.Z` on a Mac of each
    architecture ([macOS](#macos-gatekeeper-and-the-quarantine-mark)). With a Mac at hand, run that command on it
-   too.
+   too. Last, start the Homebrew tap's `update` workflow with the tag
+   (`gh workflow run update.yml -R tomiok/homebrew-persia -f tag=vX.Y.Z`): it writes the tap's formulae from the
+   Release's `SHA256SUMS` ([Homebrew](#homebrew)). Until it has run, the tap installs the release before, and CI's
+   `brew` job fails on `main` and on every pull request.
    What the first tag's run showed is in [What no dry run shows](#what-no-dry-run-shows).
 8. **Publish.** From a clean checkout of the tag, with the maintainer's crates.io token:
    `cargo publish --workspace --locked --exclude persia-server --exclude persia-proto`. The server and its protocol
@@ -269,6 +272,18 @@ browser puts on what it downloads and `curl` does not.
 
   Apple documents that macOS refuses to open software with the mark that is not notarized, and that System Settings
   (Privacy & Security, "Open Anyway") can allow it afterwards. Neither was tried here: see the last point.
+- **With Homebrew.** `brew install tomiok/persia/persia` ([Homebrew](#homebrew)) is the first path with nothing
+  added: Homebrew downloads the same archive with `curl` and moves its binary into place. What the runners showed
+  (`macos-26` and `macos-26-intel`, Homebrew 7.0.21, run 50532909601 of a scratch branch on 2026-12-19, with
+  formulae for the `v0.1.0-alpha` archives in a tap made on the runner): neither the archive in Homebrew's cache
+  nor the installed binary carried the mark, or any other extended attribute; the installed `persia` had the
+  SHA-256 of the one in the archive, so Homebrew signed nothing and changed nothing (still the linker's ad hoc
+  signature on Apple silicon, still none on Intel); `spctl --assess --type execute` rejected it, as it rejects the
+  archive's; and it printed its version. What they cannot show: Gatekeeper's refusal, or that there is none (the
+  same runners started a copy of the installed binary that carried the mark); and a Mac without developer tools.
+  Homebrew builds a formula that has no bottle "from source", and these have none: it installs them only on a Mac
+  that has Xcode or the Command Line Tools (`xcode-select --install`). That is read in Homebrew's source, not run:
+  every runner has Xcode.
 - **What every run of the workflow checks.** The job `macos-install` runs `scripts/dist.sh macos-install` on a Mac of
   each architecture (`macos-26` and `macos-26-intel`), with nothing installed, on the archives the build jobs
   uploaded. For each binary it fetches the archive with `curl`, requires that neither the archive nor the unpacked
@@ -552,6 +567,68 @@ the first installed, and with `-Version` (the script's reading of the list of re
 one, runs there on the job's own answer). `scripts/powershell.sh` lints `install.ps1` with PSScriptAnalyzer
 (`just lint`), and the tests of `cargo test -p xtask` run both scripts with stand-ins for the downloads and for
 cosign.
+
+### Homebrew
+
+`brew install tomiok/persia/persia` installs `persia` from the tap
+[`tomiok/homebrew-persia`](https://github.com/tomiok/homebrew-persia) (ROADMAP 10.5.6;
+[ADR-0077](./adr/0077-release-checksums-and-keyless-signatures.md), the amendment of 2026-12-19), on macOS (Apple
+silicon and Intel) and on Linux (x86_64 and 64-bit Arm). The formula downloads the release archive of the machine,
+the file the install script installs, checks it against the `sha256` it holds for it, and puts the binary into
+Homebrew's `bin`; it builds nothing and has no dependency. The tap follows the newest Release, a pre-release
+included. It also has a formula for `persia-server`, whose description says that it is a placeholder until M11.
+
+- **Trust.** Since Homebrew 6.0.0 a tap that is not Homebrew's own is loaded only once the user trusts it. The
+  full name `tomiok/persia/persia` taps the repository and trusts that one formula; in a terminal Homebrew asks
+  for a confirmation first (read in Homebrew's source: a runner has no terminal, and is not asked). The short name
+  (`brew install persia`), `brew info` and `brew audit` are refused until the tap is trusted:
+  `brew trust tomiok/persia`. Both were seen on the runners, with Homebrew 7.0.17 to 7.0.21.
+- **What a formula holds.** For macOS and for Linux (`on_macos`, `on_linux`), and in each for 64-bit Arm and x86_64
+  (`on_arm`, `on_intel`), the address of that target's archive and its `sha256`; `bin.install` of the binary; and a
+  test that requires `<binary> <version>` of `<binary> --version`. It has no `version` line: Homebrew reads the
+  version from the archive's address (`0.1.0-alpha` from `v0.1.0-alpha`), and `brew audit` refuses a line that
+  repeats it. Homebrew does not run on Windows, so the `.zip` is in no formula.
+- **Where the `sha256` come from.** `scripts/tap.sh` writes both formulae:
+
+  ```sh
+  bash scripts/tap.sh <tag> <tap directory> [--no-signature]
+  ```
+
+  It downloads `SHA256SUMS` and `SHA256SUMS.sigstore.json` of the Release of `<tag>`, checks the signature with the
+  command of [Verifying a download](#verifying-a-download), as the install script does (the same lines; cosign
+  3.1.3 or newer, and `--no-signature` goes on without the check), reads the line of each of the eight archives,
+  and writes `Formula/persia.rb` and `Formula/persia-server.rb` into the directory. A signature that does not
+  verify, or a file that does not hold exactly one line for each archive, writes nothing. It downloads no archive:
+  a formula's `sha256` is a line of the signed `SHA256SUMS`, and Homebrew checks its own download against it.
+  Homebrew itself checks no signature. `cargo test -p xtask` (`xtask/src/repo_checks/tap.rs`) runs the script with
+  stand-ins for `curl` and cosign, and holds what it writes for the `SHA256SUMS` of `v0.1.0-alpha` byte for byte.
+- **How the tap is updated.** By the tap's own workflow, `update` (`.github/workflows/update.yml` of the tap),
+  started by hand with the tag of the Release (step 7):
+  `gh workflow run update.yml -R tomiok/homebrew-persia -f tag=vX.Y.Z`. It checks out this repository (its input
+  `ref`, by default `main`, so a change of the script can be run from its pull request's branch), installs the cosign `scripts/dist.sh` pins, runs `scripts/tap.sh`, and, when
+  the formulae differ from the tap's, commits them and pushes the commit with the run's own token, which reaches
+  the tap alone. There is no secret, in either repository: the release workflow does not write to the tap, since
+  its token reaches this repository only and a credential for the tap would be this repository's first secret. So
+  `release.yml` and `scripts/dist.sh` are as they were, and the change signed nothing. The release workflow starting
+  the update itself is ROADMAP 10.5.46.
+- **What a user of the tap trusts.** The tap's repository: a formula is Ruby that Homebrew runs, and whoever can
+  push to the tap decides what it installs. That is the maintainer's account and the tap's own workflow. Past its
+  first commit, the tap changes through that workflow or by the maintainer's hand.
+- **What CI runs.** The `brew` job, on `macos-26`, `macos-26-intel`, `ubuntu-latest` and `ubuntu-24.04-arm`, with
+  the Homebrew of the runner's image: `brew install tomiok/persia/persia` from the tap as it is, the installed
+  `persia` must print the version of the newest Release, and after `brew trust tomiok/persia` both formulae must
+  pass `brew audit --strict --online`. `brew style tomiok/persia` runs on the three other runners and not on the
+  Intel Mac, where Homebrew has no bottle of shellcheck and builds it from source (a probe's `brew style` there was
+  cancelled after 30 minutes). Between a release and the tap's update the job fails, on purpose: it is what says
+  that step 7 is not finished.
+- **What no run shows.** The workflow's commit: the tap's first formulae were written with the script and pushed by
+  hand, so the run for `v0.1.0-alpha` found nothing to commit, and the step that pushes with the run's token runs
+  for the first time at the next release (its lines were run against a local repository, where they committed and
+  pushed once and then found nothing to commit). The confirmation in a terminal. A Mac without the Command Line
+  Tools, and Gatekeeper ([macOS](#macos-gatekeeper-and-the-quarantine-mark), "With Homebrew"). And a Linux older
+  than the runners': on a glibc before 2.39 Homebrew first installs a glibc and a gcc of its own for any formula
+  (twelve bottles for a formula with no dependency, on AlmaLinux 8 with another project's archive), and the
+  binary still runs against the system's glibc, whose floor is the one above (2.28).
 
 ### What no dry run shows
 
