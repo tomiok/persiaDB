@@ -183,7 +183,7 @@ fn difference(shown: &Fence<'_>, want: &[String]) -> Option<String> {
 }
 
 /// The pages `crates/persia-docs` runs, relative to the root: those [`DOC_MODULE`] lists, which must be wired.
-fn doctested_pages() -> Vec<std::path::PathBuf> {
+pub(super) fn doctested_pages() -> Vec<std::path::PathBuf> {
     let src = Path::new("crates/persia-docs/src");
     let lib = read("crates/persia-docs/src/lib.rs");
     assert!(

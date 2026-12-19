@@ -62,6 +62,14 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   checks no Sigstore signature and no checksum: the table has no `signing` section (ROADMAP 10.5.31). CI's
   `binstall` job resolves every target against the Release and installs `persia` that way on Linux, macOS and
   Windows.
+- For contributors: a repo check reads the samples for the two limits a search reads on the system's clock (ROADMAP
+  10.5.43; `xtask/src/repo_checks/sample_clocks.rs`, run by `cargo test -p xtask`). In the Rust samples of the
+  website guides, in `persia`'s examples and in `persia`'s doctests, a search timeout is zero or at least 5 seconds,
+  written as `Duration::ZERO`, `Duration::from_secs(N)`, `Duration::from_millis(N)` or `"timeout_ms": N`; and a
+  sample with a line that names a relaxation outcome (`relaxation.`, `.relaxation` or `RelaxLevel::`) sets
+  `budget_ms` 60000, or has each such line in the check's list with the reason no clock changes it. An entry of the
+  list that no sample needs fails the check. Not covered: `persia-engine`'s doctests, and a sample that states an
+  outcome without those words (one that asserts only hits).
 
 ### Changed
 
