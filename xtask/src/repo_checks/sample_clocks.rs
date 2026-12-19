@@ -1,13 +1,14 @@
-//! Samples keep to the two limits a search reads on the system's clock (ROADMAP 10.5.43).
+//! Samples keep to the two limits a search reads on the database's clock (ROADMAP 10.5.43).
 //!
 //! A search reads two limits on the database's monotonic clock, which is the system's unless a test injects one: a
 //! request's timeout (`SearchRequest::timeout`, `"timeout_ms"`), a hard limit past which the search fails with
 //! `ErrorCode::Cancelled`, and the relaxation budget (`budget_ms`, 50 ms by default), past which the cascade stops
 //! and only L5 `fallback` still fills a page that would be empty. The samples run as tests on that clock, so on a
-//! machine that stalls, a sample with a short timeout fails, and one that states what a step between L0 and L5
+//! machine that stalls, a sample with a short timeout fails, and one that states what a step from L1 to L4, or L6,
 //! returns fails or prints something else. ROADMAP 10.5.41 and 10.5.42 found the samples that did, by hand, with a
 //! probe that is not in the repository (the fallback clocks advancing 51 ms on every read). This check reads the
-//! samples' text instead, so a new sample cannot bring the same dependence back unseen.
+//! samples' text instead: a new sample that sets a timeout other than zero under 5 seconds, or that names a
+//! relaxation outcome without the largest budget or an entry, fails it (what it does not read is listed below).
 //!
 //! **Samples read** ([`tree_samples`]):
 //!
@@ -26,10 +27,10 @@
 //!
 //! **The relaxation rule** ([`names_outcome`], [`sets_budget`]). A sample with a line that names a relaxation
 //! outcome (the text `relaxation.`, `.relaxation` or `RelaxLevel::`) sets the largest budget somewhere,
-//! [`BUDGET_MS`]: `"budget_ms": 60000` in a JSON string, or `budget_ms(60_000)`. Without it, each such line of the
-//! sample is in [`EXCUSED`], by its file and its text, with the [`Reason`] no clock changes what it states. A line
-//! added to a sample needs its own entry, and an entry no sample needs fails the check, as does a second copy of
-//! one.
+//! [`BUDGET_MS`]: `"budget_ms": 60000` in a JSON string, or `budget_ms(60_000)`, outside a comment. Without it, each
+//! such line of the sample is in [`EXCUSED`], by its file and its text, with its [`Reason`]. An entry excuses one
+//! line: a line added to a sample needs its own entry, also when its text is already listed for another line of the
+//! file, and an entry no line needs fails the check.
 //!
 //! **Not covered.** The probe stays the manual check for these:
 //!
@@ -41,7 +42,11 @@
 //!   or another request than the one a line asserts;
 //! - whether an entry's reason is true: review reads it;
 //! - blocks that are not Rust (a response JSON a page shows), the SPEC's examples, and the README's and the landing
-//!   page's quickstart, which `samples.rs` holds equal to the getting-started guide's first sample, read here.
+//!   page's quickstart, which `samples.rs` holds equal to the getting-started guide's first sample, read here;
+//! - forms this reader does not see: an example in a directory of its own (`examples/<name>/main.rs`), the doctests
+//!   of the other crates, a doc attribute that is not one plain string on a line (`doc = concat!(...)`), a timeout
+//!   set without the text `.timeout(` (`SearchRequest::timeout(request, limit)`), and a JSON key whose colon is on
+//!   another line.
 
 use std::path::Path;
 
@@ -61,7 +66,7 @@ enum Reason {
     /// It states what L0, the exact level, returns. The budget starts when L0 ends, so L0 is never cut by it.
     ExactLevel,
     /// It states that L5 `fallback` answered a query no earlier step matches. Past the budget, L5 still runs for a
-    /// page that would be empty (ROADMAP 8.1.33), so it answers on any clock.
+    /// page that would be empty (ROADMAP 8.1.33), so it answers whether or not the budget has passed.
     Fallback,
     /// It prints the outcome and asserts nothing about it. The sample says when the printed line holds.
     Prints,
@@ -142,8 +147,10 @@ struct Sample {
 struct Report {
     /// The lines that break a rule and the entries nothing needs, as messages.
     found: Vec<String>,
-    /// The timeouts read, allowed or not.
-    timeouts: usize,
+    /// The timeouts read from typed calls, allowed or not.
+    typed_timeouts: usize,
+    /// The timeouts read from request JSON, allowed or not.
+    json_timeouts: usize,
     /// The samples that name a relaxation outcome and set the budget.
     budgeted: usize,
 }
@@ -231,20 +238,33 @@ fn duration_ms(argument: &str) -> Option<u64> {
     })
 }
 
-/// The timeouts `line` sets, in milliseconds: each `.timeout(<argument>)` and each `"timeout_ms": N`. `Err` holds
-/// the text of one the check cannot read. `.timeout()` without an argument sets nothing.
-fn timeouts(line: &str) -> Vec<Result<u64, String>> {
-    let calls = call_arguments(line, ".timeout")
+/// The timeouts the typed call sets on `line`, in milliseconds: each `.timeout(<argument>)`. `Err` holds the text
+/// of one the check cannot read. `.timeout()` without an argument sets nothing.
+fn typed_timeouts(line: &str) -> Vec<Result<u64, String>> {
+    call_arguments(line, ".timeout")
         .into_iter()
         .filter(|argument| argument.is_none_or(|a| !a.trim().is_empty()))
         .map(|argument| {
             let text = argument.unwrap_or("an argument that does not end on the line");
             argument.and_then(duration_ms).ok_or(text.trim().to_owned())
-        });
-    let keys = json_values(line, "timeout_ms")
+        })
+        .collect()
+}
+
+/// The timeouts a request JSON sets on `line`, in milliseconds: each `"timeout_ms": N`. `Err` holds the text of a
+/// value that is no plain integer.
+fn json_timeouts(line: &str) -> Vec<Result<u64, String>> {
+    json_values(line, "timeout_ms")
         .into_iter()
-        .map(|value| value.map_err(str::to_owned));
-    calls.chain(keys).collect()
+        .map(|value| value.map_err(str::to_owned))
+        .collect()
+}
+
+/// The timeouts `line` sets, in both forms: [`typed_timeouts`], then [`json_timeouts`].
+fn timeouts(line: &str) -> Vec<Result<u64, String>> {
+    let mut timeouts = typed_timeouts(line);
+    timeouts.extend(json_timeouts(line));
+    timeouts
 }
 
 /// Whether a sample may set a timeout of `ms`: zero (the sample shows the search failing) or the floor and above.
@@ -252,16 +272,24 @@ fn allowed(ms: u64) -> bool {
     ms == 0 || ms >= TIMEOUT_FLOOR_MS
 }
 
-/// Whether `line` names a relaxation outcome: the response's `relaxation` (read, or reached through a chain that
-/// continues on the next line) or a `RelaxLevel`.
+/// Whether `line` names a relaxation outcome, by its text: `relaxation.`, `.relaxation` (the response's field, read
+/// or reached through a chain that continues on the next line) or `RelaxLevel::`. A comment that holds one counts.
+/// The text also matches a schema builder's `.relaxation(...)` and a schema's `.relaxation()`: a sample with such a
+/// line and no budget is refused, and the first one adds a [`Reason`] for a line that states no outcome.
 fn names_outcome(line: &str) -> bool {
     ["relaxation.", ".relaxation", "RelaxLevel::"]
         .iter()
         .any(|name| line.contains(name))
 }
 
-/// Whether `line` sets the relaxation budget to [`BUDGET_MS`]: `"budget_ms": 60000` or `budget_ms(60_000)`.
+/// Whether `line` sets the relaxation budget to [`BUDGET_MS`]: `"budget_ms": 60000` or `budget_ms(60_000)`. A
+/// comment line sets nothing (a `//` line, also a hidden one); a doctest's hidden line of code does.
 fn sets_budget(line: &str) -> bool {
+    let code = line.trim_start();
+    let code = code.strip_prefix('#').map_or(code, str::trim_start);
+    if code.starts_with("//") {
+        return false;
+    }
     let call = |argument: Option<&str>| {
         argument
             .and_then(|a| number(a.trim()))
@@ -272,20 +300,22 @@ fn sets_budget(line: &str) -> bool {
 }
 
 /// The two rules over `samples`, with `excused` as the list: every line that breaks one, and every entry of the
-/// list that no sample needs.
+/// list that no line needs. An entry excuses one line, so two lines with one text need two entries.
 fn check(samples: &[Sample], excused: &[Excused]) -> Report {
     let mut report = Report::default();
-    let mut needed = vec![false; excused.len()];
+    let mut used = vec![false; excused.len()];
     for sample in samples {
         let file = &sample.file;
         for (n, line) in &sample.lines {
-            for timeout in timeouts(line) {
-                report.timeouts += 1;
+            let (typed, json) = (typed_timeouts(line), json_timeouts(line));
+            report.typed_timeouts += typed.len();
+            report.json_timeouts += json.len();
+            for timeout in typed.into_iter().chain(json) {
                 match timeout {
                     Ok(ms) if allowed(ms) => {}
                     Ok(ms) => report.found.push(format!(
                         "{file}:{n}: a timeout of {ms} ms: a sample's timeout is 0 or at least {TIMEOUT_FLOOR_MS} ms, \
-                         so that a slow machine does not fail it (ROADMAP 10.5.42)"
+                         the floor ROADMAP 10.5.42 chose"
                     )),
                     Err(text) => report.found.push(format!(
                         "{file}:{n}: the timeout `{text}` is not one this check reads: write `Duration::ZERO`, \
@@ -303,25 +333,29 @@ fn check(samples: &[Sample], excused: &[Excused]) -> Report {
             continue;
         }
         for (n, line) in naming() {
+            // The first entry for this line that no earlier line took.
             let entry = excused
                 .iter()
-                .position(|e| e.file == file && e.line == line.trim());
+                .zip(&used)
+                .position(|(e, used)| !used && e.file == file && e.line == line.trim());
             match entry {
-                Some(at) => needed[at] = true,
+                Some(at) => used[at] = true,
                 None => report.found.push(format!(
                     "{file}:{n}: `{}` names a relaxation outcome in a sample that does not set `budget_ms` to \
-                     {BUDGET_MS}: on a slow machine the default budget skips the steps after L0 (ROADMAP 10.5.41). \
-                     Set the budget and say why, or list the line in EXCUSED with the reason no clock changes it",
+                     {BUDGET_MS}: on a machine that stalls past the default budget after L0, the cascade skips the \
+                     steps left from L1 to L4 and L6, and L5 `fallback` fills a page that would be empty (ROADMAP \
+                     10.5.41). Set the budget and say why, or list the line in EXCUSED with its reason (an entry \
+                     excuses one line)",
                     line.trim()
                 )),
             }
         }
     }
-    for (entry, needed) in excused.iter().zip(needed) {
-        if !needed {
+    for (entry, used) in excused.iter().zip(used) {
+        if !used {
             report.found.push(format!(
-                "EXCUSED lists `{}` of {} ({:?}), which no sample without the budget has (or it is listed twice): \
-                 remove the entry",
+                "EXCUSED lists `{}` of {} ({:?}), which no line of a sample without the budget needs: remove the \
+                 entry",
                 entry.line, entry.file, entry.reason
             ));
         }
@@ -470,9 +504,9 @@ fn tree_samples() -> ([Vec<Sample>; 3], Vec<String>) {
     ([guides, examples, doctests], unread)
 }
 
-/// No sample of the guides, of `persia`'s examples or of `persia`'s doctests sets a timeout a slow machine runs
-/// past, or names a relaxation outcome under the default budget without an entry in [`EXCUSED`] (the module docs
-/// have the rules and what they do not cover).
+/// No sample of the guides, of `persia`'s examples or of `persia`'s doctests sets a timeout other than zero under
+/// 5 seconds, or names a relaxation outcome under the default budget without an entry in [`EXCUSED`] (the module
+/// docs have the rules and what they do not cover).
 #[test]
 fn samples_keep_to_the_clock_limits() {
     let (sources, mut found) = tree_samples();
@@ -487,11 +521,15 @@ fn samples_keep_to_the_clock_limits() {
     }
     let samples: Vec<Sample> = sources.into_iter().flatten().collect();
     let report = check(&samples, EXCUSED);
-    // The texts the rules look for are still what the samples write: a renamed builder would leave a rule with
-    // nothing to read.
+    // Each form the rules look for is still one the samples write: after a renamed builder or key, a rule would
+    // have nothing to read and would pass.
     assert!(
-        report.timeouts > 0,
-        "no sample sets a timeout the check reads"
+        report.typed_timeouts > 0,
+        "no sample sets a timeout with `.timeout(...)`"
+    );
+    assert!(
+        report.json_timeouts > 0,
+        "no sample sets a timeout with `\"timeout_ms\"`"
     );
     assert!(
         report.budgeted > 0,
@@ -606,7 +644,7 @@ fn timeouts_are_zero_or_at_least_five_seconds() {
         ],
     )];
     let report = check(&samples, &[]);
-    assert_eq!(report.timeouts, 6);
+    assert_eq!((report.typed_timeouts, report.json_timeouts), (4, 2));
     assert_eq!(report.found.len(), 3, "{:#?}", report.found);
     assert!(
         report.found[0].starts_with("page.md:4: a timeout of 200 ms"),
@@ -626,8 +664,7 @@ fn timeouts_are_zero_or_at_least_five_seconds() {
 }
 
 #[test]
-fn relaxation_outcomes_need_the_budget_or_an_entry() {
-    const NONE: [String; 0] = [];
+fn outcomes_and_budgets_are_read_by_their_text() {
     assert_eq!(BUDGET_MS, 60_000);
     for line in [
         "assert_eq!(page.relaxation.level, level);",
@@ -635,6 +672,8 @@ fn relaxation_outcomes_need_the_budget_or_an_entry() {
         "    .relaxation",
         "assert_eq!(relaxation.applied, [\"prefix\"]);",
         "assert_eq!(hit.level, RelaxLevel::Fuzzy);",
+        // A comment that holds one counts.
+        "// page.relaxation.level is the fuzzy level here",
     ] {
         assert!(names_outcome(line), "{line}");
     }
@@ -655,7 +694,7 @@ fn relaxation_outcomes_need_the_budget_or_an_entry() {
     ] {
         assert!(sets_budget(line), "{line}");
     }
-    // Only the largest budget counts, written as a number.
+    // Only the largest budget counts, written as a number, and not in a comment line (also a hidden one).
     for line in [
         r#""relaxation": {"budget_ms": 6000}}"#,
         r#""relaxation": {"budget_ms": 600000}}"#,
@@ -664,10 +703,17 @@ fn relaxation_outcomes_need_the_budget_or_an_entry() {
         "RelaxOptions::default().budget_ms(60_000 - 1)",
         "RelaxOptions::default().budget_ms(budget)",
         "// The largest budget_ms, so a slow machine does not cut the cascade",
+        r#"    // "relaxation": {"budget_ms": 60000}}"#,
+        "// let request = request.relax(RelaxOptions::default().budget_ms(60_000));",
+        r#" # // "budget_ms": 60000"#,
     ] {
         assert!(!sets_budget(line), "{line}");
     }
+}
 
+#[test]
+fn relaxation_outcomes_need_the_budget_or_an_entry() {
+    const NONE: [String; 0] = [];
     let fuzzy = "assert_eq!(page.relaxation.level, RelaxLevel::Fuzzy);";
     let exact = "assert_eq!(page.relaxation.level, RelaxLevel::Exact);";
     let schema = r##"r#"{"name": "notes", "relaxation": {"budget_ms": 60000}}"#,"##;
@@ -705,13 +751,35 @@ fn relaxation_outcomes_need_the_budget_or_an_entry() {
     let more = found(&[sample("a.md", &[exact, fuzzy])], &listed);
     assert_eq!(more.len(), 1, "{more:#?}");
     assert!(more[0].starts_with("a.md:2: "), "{more:#?}");
+    // Another line of the file is not excused by it, and the entry is then one no line needs.
+    let wrong = found(&[sample("a.md", &[fuzzy])], &listed);
+    assert_eq!(wrong.len(), 2, "{wrong:#?}");
+    assert!(wrong[0].starts_with("a.md:1: "), "{wrong:#?}");
+    assert!(wrong[1].starts_with("EXCUSED lists "), "{wrong:#?}");
     // The same text in another file is not excused, and its entry is then one nothing needs.
     let other = found(&[sample("b.md", &[exact])], &listed);
     assert_eq!(other.len(), 2, "{other:#?}");
     assert!(other[0].starts_with("b.md:1: "), "{other:#?}");
     assert!(other[1].starts_with("EXCUSED lists "), "{other:#?}");
 
-    // An entry nothing needs fails: no such line, the line in a sample that sets the budget, or a second copy.
+    // An entry excuses one line: the same text on a second line, of the sample or of another sample of the file,
+    // needs a second entry.
+    let twice = [
+        sample("a.md", &[exact]),
+        sample("a.md", &["let x = 1;", exact]),
+    ];
+    let second = found(&twice, &listed);
+    assert_eq!(second.len(), 1, "{second:#?}");
+    assert!(second[0].starts_with("a.md:2: "), "{second:#?}");
+    let second = found(&[sample("a.md", &[exact, exact])], &listed);
+    assert_eq!(second.len(), 1, "{second:#?}");
+    assert!(second[0].starts_with("a.md:2: "), "{second:#?}");
+    let both = [entry("a.md", exact), entry("a.md", exact)];
+    assert_eq!(found(&twice, &both), NONE);
+    assert_eq!(found(&[sample("a.md", &[exact, exact])], &both), NONE);
+
+    // An entry no line needs fails: no such line, the line in a sample that sets the budget, or one entry more
+    // than the lines with its text.
     let unneeded = |samples: &[Sample], excused: &[Excused]| {
         let found = found(samples, excused);
         assert_eq!(found.len(), 1, "{found:#?}");
@@ -726,10 +794,7 @@ fn relaxation_outcomes_need_the_budget_or_an_entry() {
         &listed,
     );
     unneeded(&[sample("a.md", &[schema, exact])], &listed);
-    unneeded(
-        &[sample("a.md", &[exact])],
-        &[entry("a.md", exact), entry("a.md", exact)],
-    );
+    unneeded(&[sample("a.md", &[exact])], &both);
 }
 
 #[test]

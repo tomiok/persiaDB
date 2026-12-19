@@ -165,7 +165,7 @@ The response says what happened. In Rust, `SearchResponse::relaxation` has `leve
 }
 ```
 
-The relaxation budget (`budget_ms`, 50 ms by default) starts after the exact level. On a machine that stalls past it before the fuzzy step finishes, L5 `fallback` fills the page instead, and the object reads `"level": "fallback"`, `"applied": ["fallback"]`, an empty `"corrected"`, and `"truncated": true`.
+The relaxation budget (`budget_ms`, 50 ms by default) starts after the exact level. On a machine that stalls past it before the fuzzy step finishes, L5 `fallback` fills the page instead: the object reads `"level": "fallback"`, `"fallback": "recency"`, an empty `"effective"` and `"corrected"`, and `"truncated": true`, and `"applied"` lists the steps that finished before the budget passed, then `"fallback"` (`["fallback"]`, or `["prefix", "fallback"]`).
 
 ## Command line
 
