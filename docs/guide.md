@@ -884,10 +884,11 @@ the structs callers cannot build field by field (10.5.33), `#[non_exhaustive]` o
 `FacetValue`, built with setters and constructors (10.5.35), a `publish` that asks the API for drafts before it
 creates one (10.5.26), racing opens of a missing path on Windows that fail as a second writer, not as transient
 (10.2.9), the `cargo binstall` metadata (10.5.5: its CI job installed `persia` from the Release on Linux, macOS
-and Windows), this guide's milestone status kept by `cargo xtask progress` (10.5.36), and a scheduling-independent
-bound for the blob store's stop-after-a-panic test (10.5.37). In progress: 10.1.70 and the install scripts for
-Linux, macOS and Windows (10.5.7: the tap is left). Left for v1.0: the rest of release engineering (10.5: the
-Homebrew tap, static musl archives, and the move of the analyzers to Unicode 18.0.0).
+and Windows), this guide's milestone status kept by `cargo xtask progress` (10.5.36), a scheduling-independent
+bound for the blob store's stop-after-a-panic test (10.5.37), the install scripts for Linux, macOS and Windows
+(10.5.7), and a Homebrew tap whose formulae a script writes from a Release's signed checksum file (10.5.6: its CI
+job installs `persia` from the tap on macOS and Linux). In progress: 10.1.70. Left for v1.0: the rest of release
+engineering (10.5: static musl archives, and the move of the analyzers to Unicode 18.0.0).
 See [Embedded API](#embedded-api).
 
 ### M11 — Server

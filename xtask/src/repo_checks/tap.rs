@@ -320,7 +320,11 @@ fn ci_s_brew_job_installs_from_the_tap_and_the_pages_name_it() {
             .any(|l| l.trim() == "if: matrix.os != 'macos-26-intel'"),
         "ci.yml: `brew style` runs on macos-26-intel"
     );
-    for page in ["docs/releasing.md"] {
+    for page in [
+        "README.md",
+        "website/src/content/docs/guide/getting-started.md",
+        "docs/releasing.md",
+    ] {
         let text = read(page);
         for needle in [
             "brew install tomiok/persia/persia",
