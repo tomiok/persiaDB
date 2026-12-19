@@ -91,6 +91,11 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   of L0, could skip those steps on a slow or busy machine (only the L5 fallback runs past it, and only for a page
   that would be empty); the samples would then fail as tests, and the examples would fail in CI. An application
   keeps the default, 50 ms, which did not change.
+- Docs (ROADMAP 10.5.42): the `## Deadlines` sample of the website's faceted-search guide searches under a timeout
+  of 5 seconds, not 200 ms (`SearchRequest::timeout(Duration::from_secs(5))` and `"timeout_ms": 5000`), and says
+  why. A timeout is a hard limit read on the database's monotonic clock: a search that a slow or busy machine
+  stalls past it fails with `ErrorCode::Cancelled` and returns no page. An application sets the timeout its
+  caller can wait for; the engine did not change.
 
 ### Fixed
 
