@@ -14,7 +14,8 @@ fn main() -> anyhow::Result<()> {
     let db = Db::open(dir.path().join("notes.persia"))?;
     // `budget_ms` is the relaxation time budget, raised from its default (50 ms) to the largest it allows, so a slow
     // or busy machine does not cut the cascade short of the steps this program checks. An application keeps the
-    // default, or what its latency allows: past the budget the cascade stops, and `Relaxation::truncated` is true.
+    // default, or what its latency allows: past the budget the cascade stops (L5 `fallback` still fills a page that
+    // would be empty), and `Relaxation::truncated` is true.
     let notes = db.create_collection_json(
         r#"{"name": "notes", "fields": {"body": {"type": "text"}}, "relaxation": {"budget_ms": 60000}}"#,
     )?;

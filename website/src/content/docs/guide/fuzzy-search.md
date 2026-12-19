@@ -78,7 +78,7 @@ The same cascade can then rank a [fallback](#fallback-when-nothing-matches) and,
 
 %%RELAXATION_NOW%%
 
-The samples open a database in a temporary directory (the `tempfile` crate); any path works. Their collections set `budget_ms` to 60000, the largest the relaxation time budget allows, so a slow or busy machine does not cut short the steps the samples assert (they run as tests). An application keeps the default, 50 ms, or what its latency allows: past the budget the cascade stops, and `Relaxation::truncated` is true ([Settings](/guide/typo-tolerant-search/#settings)).
+The samples open a database in a temporary directory (the `tempfile` crate); any path works. Their collections set `budget_ms` to 60000, the largest the relaxation time budget allows, so a slow or busy machine does not cut short the steps the samples assert (they run as tests). An application keeps the default, 50 ms, or what its latency allows: past the budget the cascade stops (L5 `fallback` still fills a page that would be empty), and `Relaxation::truncated` is true ([Settings](/guide/typo-tolerant-search/#settings)).
 
 ```rust
 use persia::{Db, Explanation, RelaxLevel};
@@ -222,6 +222,7 @@ use persia::{Db, Fallback, FallbackOrder, FilterRelaxation, RelaxLevel, RelaxOpt
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
     let db = Db::open(dir.path().join("shop.persia"))?;
+    // The largest relaxation budget, as explained above the first sample.
     let products = db.create_collection_json(
         r#"{"name": "products", "fields": {"title": {"type": "text"}, "brand": {"type": "keyword"}},
             "relaxation": {"budget_ms": 60000}}"#,
@@ -267,6 +268,7 @@ use persia::{Db, Fallback, Level, Levels, RelaxLevel, RelaxOptions, SearchReques
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
     let db = Db::open(dir.path().join("notes.persia"))?;
+    // The largest relaxation budget, as explained above the first sample.
     let notes = db.create_collection_json(
         r#"{"name": "notes", "fields": {"body": {"type": "text"}}, "relaxation": {"budget_ms": 60000}}"#,
     )?;

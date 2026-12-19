@@ -60,7 +60,7 @@ Synonym search and prefix search, in this engine, are two steps of [query relaxa
 
 %%RELAXATION_NOW%%
 
-The sample opens a database in a temporary directory (the `tempfile` crate); any path works. Its collection sets `budget_ms` to 60000, the largest the relaxation time budget allows, so a slow or busy machine does not cut short the steps the sample asserts (it runs as a test). An application keeps the default, 50 ms, or what its latency allows: past the budget the cascade stops, and `Relaxation::truncated` is true ([Settings](/guide/typo-tolerant-search/#settings)).
+The sample opens a database in a temporary directory (the `tempfile` crate); any path works. Its collection sets `budget_ms` to 60000, the largest the relaxation time budget allows, so a slow or busy machine does not cut short the steps the sample asserts (it runs as a test). An application keeps the default, 50 ms, or what its latency allows: past the budget the cascade stops (L5 `fallback` still fills a page that would be empty), and `Relaxation::truncated` is true ([Settings](/guide/typo-tolerant-search/#settings)).
 
 ```rust
 use persia::{Db, RelaxLevel};

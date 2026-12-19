@@ -84,12 +84,13 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   misreads a newer file: it refuses it, or for a `rocompat_flags` bit reads it without rewriting it. Before 1.0 a later
   release may still stop reading an older file, and then refuses it. `cargo xtask fixtures` writes only the missing
   golden files of a released format version and rewrites none. Nothing in the format changed.
-- Docs (ROADMAP 10.5.41): the relaxation samples of four website guides (filtered, fuzzy, typo-tolerant, and
-  synonym and prefix search) and the examples `quickstart` and `relaxation_demo` set their collection's relaxation
-  budget to the largest allowed, `"relaxation": {"budget_ms": 60000}`, and say why. What they assert (a level,
-  `applied`, `corrected`, a hit) comes from a step after L0, which the default 50 ms budget, read on the system
-  clock, could cut short on a slow or busy machine; the samples then failed as tests, and the examples failed in
-  CI. An application keeps the default, 50 ms, which did not change.
+- Docs (ROADMAP 10.5.41): the samples of four website guides (filtered, fuzzy, typo-tolerant, and synonym and
+  prefix search) and the examples `quickstart` and `relaxation_demo` that assert what a relaxation step other than
+  the L5 fallback returns (a level, `applied`, `corrected`, a hit) set their collection's relaxation budget to the
+  largest allowed, `budget_ms` 60000, and say why. The default 50 ms budget, read on the system clock from the end
+  of L0, could skip those steps on a slow or busy machine (only the L5 fallback runs past it, and only for a page
+  that would be empty); the samples would then fail as tests, and the examples would fail in CI. An application
+  keeps the default, 50 ms, which did not change.
 
 ### Fixed
 
