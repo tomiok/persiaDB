@@ -34,9 +34,31 @@ fn spec_value() -> Value {
     serde_json::from_str(SPEC_EXAMPLE).unwrap()
 }
 
+/// `SPEC_EXAMPLE` with the version of its analyzer written out: `"es@1"` where the SPEC writes `"es"`.
+///
+/// The golden hash of the example (`GOLDEN_SPEC_EXAMPLE`) was written at version 1, as was the stored schema the
+/// evolution tests start from, and an unversioned `"es"` is whatever version the build has as its current one. Naming
+/// version 1 keeps them the same on every build: a superseded version stays available, and a build runs it on its own
+/// tables (SPEC §6.3.1, ADR-0025 decision 3).
+fn spec_example_v1() -> String {
+    let pinned = SPEC_EXAMPLE.replace(r#""analyzer": "es""#, r#""analyzer": "es@1""#);
+    // Both text fields of the example: one left unversioned would follow the current version again.
+    assert_eq!(pinned.matches(r#""analyzer": "es@1""#).count(), 2);
+    pinned
+}
+
+/// `spec_example_v1()` as a JSON value.
+fn spec_value_v1() -> Value {
+    serde_json::from_str(&spec_example_v1()).unwrap()
+}
+
 /// `spec_value()` with `patch` applied at the JSON pointer `path` (`None` removes the key).
 fn patched(path: &str, value: Option<Value>) -> Value {
-    let mut v = spec_value();
+    patch(spec_value(), path, value)
+}
+
+/// `v` with `value` at the JSON pointer `path` (`None` removes the key).
+fn patch(mut v: Value, path: &str, value: Option<Value>) -> Value {
     let (parent, key) = path.rsplit_once('/').unwrap();
     let parent = v.pointer_mut(parent).unwrap().as_object_mut().unwrap();
     match value {
@@ -412,8 +434,9 @@ fn analyzers() {
     ] {
         parse(&patched("/fields/title/analyzer", Some(json!(name)))).unwrap();
     }
+    // 999 stands for a version of a built-in no build has: a low number becomes a real version one day.
     for name in [
-        "", "ES", "klingon", "es@2", "es@01", "es@", "nl", "zh", "fr@2",
+        "", "ES", "klingon", "es@999", "es@01", "es@", "nl", "zh", "fr@999",
     ] {
         assert_eq!(
             parse(&patched("/fields/title/analyzer", Some(json!(name)))),
@@ -576,10 +599,20 @@ fn to_json_writes_every_option() {
 }
 
 /// Golden vectors (SPEC §6.2.5): these bytes and hashes are persisted in segments and must never change.
+///
+/// They were written at version 1 of `standard` and `es`, so the schemas name that version instead of taking the
+/// build's current one; a build runs a superseded version on its own tables (SPEC §6.3.1, ADR-0025 decision 3).
 #[test]
 fn canonical_encoding_golden() {
     let s = SchemaBuilder::new("c")
-        .field("t", FieldKind::Text(TextOptions::default().positions(true)))
+        .field(
+            "t",
+            FieldKind::Text(
+                TextOptions::default()
+                    .analyzer(AnalyzerRef::new("standard", 1).unwrap())
+                    .positions(true),
+            ),
+        )
         .field(
             "k",
             FieldKind::Keyword(KeywordOptions::default().facet(true).stored(false)),
@@ -604,7 +637,7 @@ fn canonical_encoding_golden() {
     assert_eq!(s.canonical_index_definition(), expected);
     assert_eq!(s.hash().to_string(), GOLDEN_SMALL);
     assert_eq!(
-        CollectionSchema::from_json(SPEC_EXAMPLE)
+        CollectionSchema::from_json(&spec_example_v1())
             .unwrap()
             .hash()
             .to_string(),
@@ -665,9 +698,11 @@ fn evolve(current: &Value, proposed: &Value) -> Result<CollectionSchema, Evoluti
     parse(current).unwrap().evolve(&parse(proposed).unwrap())
 }
 
+/// The collection's text fields were indexed with `es@1`, written out (`spec_value_v1`), and each case changes one
+/// thing of that definition: what a field was indexed with does not move with the build's current version of `es`.
 #[test]
 fn evolution_rules() {
-    let current = spec_value();
+    let current = spec_value_v1();
     let changed = |field: &str, property: &'static str, current: &str, proposed: &str| {
         Err(EvolutionError::FieldChanged {
             field: field.to_owned(),
@@ -681,6 +716,7 @@ fn evolution_rules() {
         ("/fields/title/boost", Some(json!(5)), Ok(())),
         ("/fields/title/k1", Some(json!(0.5)), Ok(())),
         ("/fields/title/b", Some(json!(0.1)), Ok(())),
+        // Naming again the version the field has.
         ("/fields/title/analyzer", Some(json!("es@1")), Ok(())),
         ("/ranking", None, Ok(())),
         ("/relaxation", Some(json!({"min_results": 10})), Ok(())),
@@ -743,8 +779,12 @@ fn evolution_rules() {
         ),
     ];
     for (path, value, expected) in cases {
-        let proposed = patched(path, value);
+        // The same case in the SPEC's own spelling, `"es"` without a version on both text fields: it binds to the
+        // stored `es@1` (SPEC §6.2.4), so the change beside it is judged, and kept, as with the version written out.
+        let unversioned = patched(path, value.clone());
+        let proposed = patch(current.clone(), path, value);
         let result = evolve(&current, &proposed);
+        assert_eq!(evolve(&current, &unversioned), result, "{path}");
         assert_eq!(
             result.as_ref().map(|_| ()).map_err(Clone::clone),
             expected,
@@ -1354,6 +1394,9 @@ fn boundary_floats_round_trip_bit_exactly() {
 
 /// H2. Golden bytes for the types and options the first golden vector does not reach, derived by hand from the
 /// SPEC §6.2.5 table (not from the encoder's output).
+///
+/// The bytes were written at version 1 of `es`, so the schema names that version instead of taking the build's
+/// current one; a build runs a superseded version on its own tables (SPEC §6.3.1, ADR-0025 decision 3).
 #[test]
 fn canonical_encoding_golden_remaining_types() {
     let s = SchemaBuilder::new("g")
@@ -1361,7 +1404,7 @@ fn canonical_encoding_golden_remaining_types() {
             "x",
             FieldKind::Text(
                 TextOptions::default()
-                    .analyzer(AnalyzerRef::builtin("es").unwrap())
+                    .analyzer(AnalyzerRef::new("es", 1).unwrap())
                     .boost(2.0) // query-time: not encoded
                     .positions(false)
                     .stored(false),
@@ -1453,7 +1496,8 @@ fn canonical_encoding_golden_registered_analyzer() {
     let first = CollectionSchema::from_json_in(&first, &registry).unwrap();
     assert_ne!(first.hash(), s.hash());
     // Unknown names and versions are rejected as for built-ins; built-in names never resolve to a registry's.
-    for analyzer in ["my-tags_2@2", "other", "es@2"] {
+    // `es@999` stands for a built-in version no build has; `my-tags_2@2` is a version nobody registered.
+    for analyzer in ["my-tags_2@2", "other", "es@999"] {
         let text = json.replace("my-tags_2", analyzer);
         assert_eq!(
             CollectionSchema::from_json_in(&text, &registry),
@@ -1560,14 +1604,15 @@ fn collect_pointers(v: &Value, at: &str, out: &mut Vec<String>) {
 }
 
 /// H1. Every object of the SPEC example written in ascending key order (which puts `type` last in every field)
-/// and in descending key order (`type` first, every other level reversed).
+/// and in descending key order (`type` first, every other level reversed). The example names `es@1`, the version
+/// `GOLDEN_SPEC_EXAMPLE` was written at (see `spec_example_v1`).
 #[test]
 fn sorted_and_reversed_key_order_keep_schema_and_hash() {
-    let base = CollectionSchema::from_json(SPEC_EXAMPLE).unwrap();
+    let base = CollectionSchema::from_json(&spec_example_v1()).unwrap();
     for descending in [false, true] {
         let mut text = String::new();
         write_ordered(
-            &spec_value(),
+            &spec_value_v1(),
             &mut |len| {
                 let mut order: Vec<usize> = (0..len).collect();
                 if descending {
@@ -1785,7 +1830,8 @@ fn json_scalar() -> impl Strategy<Value = Value> {
             "stored",
             "es",
             "es@1",
-            "es@2",
+            // A version of a built-in no build has.
+            "es@999",
             "standard@0",
             "default",
             "synonyms",
@@ -2008,11 +2054,14 @@ proptest! {
 
 /// SPEC §6.2.4 (ROADMAP 4.4.3): a stored schema pins its versions, and re-applying the unversioned definition binds to
 /// them; the binding is visible in the evolved schema's JSON and keeps the hash.
+///
+/// The stored schema is the one a build wrote while version 1 was the current version of `es`: `es@1`, written out
+/// (`spec_value_v1`). The unversioned definition binds to it on a build whose current version is a newer one too.
 #[test]
 fn unversioned_analyzer_rebinds_to_the_stored_version() {
     let definition = spec_value();
     let stored =
-        CollectionSchema::from_json(&parse(&definition).unwrap().to_json().unwrap()).unwrap();
+        CollectionSchema::from_json(&parse(&spec_value_v1()).unwrap().to_json().unwrap()).unwrap();
     let evolved = stored.evolve(&parse(&definition).unwrap()).unwrap();
     assert_eq!(evolved.hash(), stored.hash());
     let json: Value = serde_json::from_str(&evolved.to_json().unwrap()).unwrap();
@@ -2023,6 +2072,10 @@ fn unversioned_analyzer_rebinds_to_the_stored_version() {
     };
     assert!(text(&stored).is_pinned());
     assert!(!text(&parse(&definition).unwrap()).is_pinned());
+    // What a build stores for the unversioned definition pins its version as well, whichever version that is.
+    let restored =
+        CollectionSchema::from_json(&parse(&definition).unwrap().to_json().unwrap()).unwrap();
+    assert!(text(&restored).is_pinned());
 }
 
 /// An added field with an unversioned analyzer gets the current version, and the stored form pins it.

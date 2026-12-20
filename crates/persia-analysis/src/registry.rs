@@ -189,7 +189,7 @@ pub fn builtin_analyzer(name: &str, version: u32) -> Option<Analyzer> {
 /// let registry = AnalyzerRegistry::builtin();
 /// assert_eq!(registry.current_version("en"), Some(1));
 /// assert!(registry.get("en", 1).is_some());
-/// assert!(registry.get("en", 2).is_none());
+/// assert!(registry.get("en", 999).is_none());
 /// ```
 #[derive(Debug, Clone, Default)]
 pub struct AnalyzerRegistry {

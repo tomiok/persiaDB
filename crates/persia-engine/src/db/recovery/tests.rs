@@ -305,9 +305,16 @@ fn only_a_replayed_memtable_counts_as_written_at_the_open() {
 #[test]
 fn the_flush_guard_refuses_a_skipped_collections_memtable_before_writing() {
     use crate::db::{DatabaseError, SkippedAnalysis};
+    use crate::schema::AnalyzerRef;
+    // `body` names its analyzer version, `standard@1`: the skipped fields below say the field's analyzer, and an
+    // unversioned `standard` is the build's current version, not always 1.
     let schema = |name: &str| {
+        let standard = AnalyzerRef::new("standard", 1).unwrap();
         SchemaBuilder::new(name)
-            .field("body", FieldKind::Text(TextOptions::default()))
+            .field(
+                "body",
+                FieldKind::Text(TextOptions::default().analyzer(standard)),
+            )
             .build()
             .unwrap()
     };

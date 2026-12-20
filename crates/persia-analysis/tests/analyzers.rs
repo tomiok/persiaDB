@@ -235,7 +235,8 @@ fn builtin_list_is_sorted_unique_and_constructible() {
         assert!(builtin_analyzer(missing, 1).is_none(), "{missing:?}");
     }
     assert!(builtin_analyzer("en", 0).is_none());
-    assert!(builtin_analyzer("en", 2).is_none());
+    // 999 stands for a version no build ships: a built-in's next version is one a later release may add.
+    assert!(builtin_analyzer("en", 999).is_none());
 }
 
 #[test]
@@ -254,7 +255,8 @@ fn registry_resolves_builtins_by_name_and_version() {
             current_builtin_version(a.name)
         );
     }
-    assert!(registry.get("en", 2).is_none());
+    // 999 stands for a version no build ships: a built-in's next version is one a later release may add.
+    assert!(registry.get("en", 999).is_none());
     assert!(registry.get("nl", 1).is_none());
     assert_eq!(registry.current_version("nl"), None);
 }
@@ -313,15 +315,16 @@ fn registry_register_rules() {
         Err(RegisterError::InvalidVersion("zero".to_owned()))
     );
     assert!(registry.get("zero", 0).is_none());
-    // A built-in name is reserved at every version, released or not.
+    // A built-in name is reserved at every version, released or not. 999 stands for a version no build ships (a
+    // built-in's next version is one a later release may add), so the refused registration leaves nothing there.
     let mut builtins = AnalyzerRegistry::builtin();
-    for (name, version) in [("en", 1), ("en", 2), ("standard", 7)] {
+    for (name, version) in [("en", 1), ("en", 999), ("standard", 7)] {
         assert_eq!(
             builtins.register(name, version, custom()),
             Err(RegisterError::Reserved(name.to_owned()))
         );
     }
-    assert!(builtins.get("en", 2).is_none());
+    assert!(builtins.get("en", 999).is_none());
     // `with_builtins` adds every built-in version and keeps what was registered.
     let all = registry.with_builtins();
     assert_eq!(all.versions("mine").collect::<Vec<_>>(), [1, 2, 10]);

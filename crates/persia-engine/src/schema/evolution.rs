@@ -184,25 +184,27 @@ mod tests {
         }
     }
 
-    /// SPEC §6.2.4: a field indexed with `es@2` (a version this build does not ship, standing in for an older or
-    /// newer one) accepts an unversioned `es`, and keeps `es@2`; a pinned different version or another analyzer is a
-    /// change.
+    /// SPEC §6.2.4: a field indexed with `es@999` (a version no build ships, standing in for an older or newer one
+    /// than the current version) accepts an unversioned `es`, and keeps `es@999`; a pinned different version or
+    /// another analyzer is a change.
     #[test]
     fn unversioned_analyzer_binds_to_the_field_version() {
         let es = AnalyzerRef::parse("es").unwrap();
         let mut current = with_analyzer(es.clone());
-        // Build with a valid analyzer, then move the field to version 2 as a stored schema of another build would.
+        // Build with a valid analyzer, then move the field to version 999 as a stored schema of another build would.
         if let Some(Field {
             kind: FieldKind::Text(o),
             ..
         }) = current.fields.first_mut()
         {
-            o.analyzer = es.at_unchecked(2);
+            o.analyzer = es.at_unchecked(999);
         }
         let evolved = current.evolve(&with_analyzer(es.clone())).unwrap();
-        assert_eq!(analyzer_of(&evolved), es.at_unchecked(2));
+        assert_eq!(analyzer_of(&evolved), es.at_unchecked(999));
         assert_eq!(evolved.hash(), current.hash());
 
+        // The unversioned `en` is not bound to the field's version: it is shown at the version a new definition
+        // resolves it to, the current version of `en`.
         for (proposed, shown) in [("es@1", "es@1"), ("en", "en@1"), ("en@1", "en@1")] {
             let proposed = with_analyzer(AnalyzerRef::parse(proposed).unwrap());
             assert_eq!(
@@ -210,7 +212,7 @@ mod tests {
                 Err(EvolutionError::FieldChanged {
                     field: "title".to_owned(),
                     property: "analyzer",
-                    current: "es@2".to_owned(),
+                    current: "es@999".to_owned(),
                     proposed: shown.to_owned(),
                 })
             );

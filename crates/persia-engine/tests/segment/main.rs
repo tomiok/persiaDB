@@ -55,17 +55,26 @@ use persia_engine::segment::{
 use persia_format::{BlobId, BlobRef, Reader};
 use proptest::prelude::*;
 
+/// The schema of the golden files, and of the tests here that write their own segments. Its analyzers name version 1,
+/// not the current version: the golden files were written at version 1 (`basic.schema.json` says `standard@1` and
+/// `en@1`), and a segment opens only with a schema of the hash it records, which covers each analyzer's version.
+/// A build runs a superseded version on its own tables (SPEC §6.3.1, ADR-0025 decision 3), so this schema stays
+/// buildable, and still opens the golden files, once a build ships a newer `standard` or `en`.
 fn schema() -> CollectionSchema {
     SchemaBuilder::new("things")
         .field(
             "title",
-            FieldKind::Text(TextOptions::default().positions(true)),
+            FieldKind::Text(
+                TextOptions::default()
+                    .analyzer(AnalyzerRef::new("standard", 1).unwrap())
+                    .positions(true),
+            ),
         )
         .field(
             "body",
             FieldKind::Text(
                 TextOptions::default()
-                    .analyzer(AnalyzerRef::builtin("en").unwrap())
+                    .analyzer(AnalyzerRef::new("en", 1).unwrap())
                     .stored(false),
             ),
         )
