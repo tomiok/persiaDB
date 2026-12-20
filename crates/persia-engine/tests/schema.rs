@@ -597,6 +597,16 @@ fn to_json_writes_every_option() {
         CollectionSchema::from_json(&s.to_json().unwrap()).unwrap(),
         s
     );
+    // A field at a superseded version is written at that version, not at the current one: the stored schema keeps the
+    // version the field was indexed with (SPEC §6.2.2).
+    let v1 =
+        parse(&json!({"name": "a", "fields": {"t": {"type": "text", "analyzer": "standard@1"}}}))
+            .unwrap();
+    let out: Value = serde_json::from_str(&v1.to_json().unwrap()).unwrap();
+    assert_eq!(
+        out.pointer("/fields/t/analyzer"),
+        Some(&json!("standard@1"))
+    );
 }
 
 /// Golden vectors (SPEC §6.2.5): these bytes and hashes are persisted in segments and must never change.
@@ -648,6 +658,63 @@ fn canonical_encoding_golden() {
 
 const GOLDEN_SMALL: &str = "0706f435496649b303ccb69d6a3bb1a8";
 const GOLDEN_SPEC_EXAMPLE: &str = "29425d3be8aa36bd85f8f15cdf734469";
+
+/// The same two schemas as a new definition gives them since the analyzers moved to Unicode 18.0.0 (ROADMAP 10.5.19):
+/// no version named, so version 2 of `standard` and `es`, which is what a new collection records. Against the
+/// version-1 vector one byte of the encoding differs, the varint of the analyzer's version (SPEC §6.2.5), and so the
+/// hash does: a segment written at one version does not open with the schema at the other.
+#[test]
+fn canonical_encoding_golden_at_version_2() {
+    let schema = |text: TextOptions| {
+        SchemaBuilder::new("c")
+            .field("t", FieldKind::Text(text.positions(true)))
+            .field(
+                "k",
+                FieldKind::Keyword(KeywordOptions::default().facet(true).stored(false)),
+            )
+            .field("s", FieldKind::Stored)
+            .field("n", FieldKind::I64 { stored: true })
+            .build()
+            .unwrap()
+    };
+    let s = schema(TextOptions::default());
+    #[rustfmt::skip]
+    let expected: &[u8] = &[
+        1,                                   // encoding_version
+        1, b'c',                             // name
+        4,                                   // field_count
+        1, b'k', 2, 2, 3, 1, 4, 0,           // k: keyword, facet, !stored
+        1, b'n', 3, 1, 4, 1,                 // n: i64, stored
+        1, b's', 7, 0,                       // s: stored
+        1, b't', 1, 3,                       // t: text, 3 options
+        1, 8, b's', b't', b'a', b'n', b'd', b'a', b'r', b'd', 2, // analyzer standard@2
+        2, 1,                                // positions
+        4, 1,                                // stored
+    ];
+    assert_eq!(s.canonical_index_definition(), expected);
+    assert_eq!(s.hash().to_string(), GOLDEN_SMALL_V2);
+    // The version written out is the same schema.
+    let named = schema(TextOptions::default().analyzer(AnalyzerRef::new("standard", 2).unwrap()));
+    assert_eq!(named.hash().to_string(), GOLDEN_SMALL_V2);
+    let spec = CollectionSchema::from_json(SPEC_EXAMPLE).unwrap();
+    assert_eq!(spec.hash().to_string(), GOLDEN_SPEC_EXAMPLE_V2);
+    // The SPEC's example against its version-1 encoding (`GOLDEN_SPEC_EXAMPLE`): the same bytes but the version of
+    // `es` after each of its two names, 1 there and 2 here.
+    let at_1 = CollectionSchema::from_json(&spec_example_v1())
+        .unwrap()
+        .canonical_index_definition();
+    let at_2 = spec.canonical_index_definition();
+    assert_eq!(at_1.len(), at_2.len());
+    let differing: Vec<usize> = (0..at_1.len()).filter(|&i| at_1[i] != at_2[i]).collect();
+    assert_eq!(differing.len(), 2, "{differing:?}");
+    for i in differing {
+        assert_eq!((at_1[i], at_2[i]), (1, 2), "byte {i}");
+        assert_eq!(&at_2[i - 3..i], [2, b'e', b's'], "byte {i}");
+    }
+}
+
+const GOLDEN_SMALL_V2: &str = "b5da51057512b66aa4665cf0cd13f752";
+const GOLDEN_SPEC_EXAMPLE_V2: &str = "4435c2a1d840c12ee0035c60c0fda1e4";
 
 #[test]
 fn hash_ignores_query_time_settings() {

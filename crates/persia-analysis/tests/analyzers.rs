@@ -25,15 +25,37 @@ fn texts(tokens: &[Token]) -> Vec<&str> {
     tokens.iter().map(|t| t.text.as_str()).collect()
 }
 
+/// The current version of built-in `name`.
 fn builtin(name: &str) -> Analyzer {
-    builtin_analyzer(name, 1).unwrap()
+    at(name, current_builtin_version(name).unwrap())
 }
 
+/// Version `version` of built-in `name`, which the list has.
+fn at(name: &str, version: u32) -> Analyzer {
+    builtin_analyzer(name, version).unwrap()
+}
+
+/// What built-in `name` gives for `text`, at every version the list has of it, the current one and the ones it
+/// supersedes: so far a new version has come only from a move of the Unicode tables and has the chain of the one before
+/// it (ADR-0025 decision 2), so one expected output pins each of them (SPEC §6.3.3). A version with another chain
+/// will need expectations of its own.
 fn builtin_texts(name: &str, text: &str) -> Vec<String> {
-    texts(&analyze(&builtin(name), text))
-        .into_iter()
-        .map(str::to_owned)
-        .collect()
+    let mut outputs = BUILTIN_ANALYZERS
+        .iter()
+        .filter(|a| a.name == name)
+        .map(|a| {
+            let tokens = analyze(&at(a.name, a.version), text);
+            let texts: Vec<String> = texts(&tokens).into_iter().map(str::to_owned).collect();
+            (a.version, texts)
+        });
+    let (first, output) = outputs.next().unwrap();
+    for (version, other) in outputs {
+        assert_eq!(
+            other, output,
+            "{name}@{version} and {name}@{first} on {text:?}"
+        );
+    }
+    output
 }
 
 /// Pins every built-in analyzer's output on a sentence that exercises each filter of its chain: changing a chain
@@ -198,12 +220,12 @@ fn pt_folds_every_accent() {
 fn every_builtin_guards_token_length() {
     let long = "é".repeat(300);
     for a in BUILTIN_ANALYZERS {
-        let tokens = analyze(&builtin(a.name), &long);
-        assert_eq!(tokens.len(), 1, "{}", a.name);
+        let tokens = analyze(&at(a.name, a.version), &long);
+        assert_eq!(tokens.len(), 1, "{a:?}");
         let token = tokens.first().unwrap();
-        assert!(token.text.len() <= 255, "{}: {}", a.name, token.text.len());
-        assert!(token.text.len() > 250, "{}: truncated, not dropped", a.name);
-        assert_eq!((token.start, token.end), (0, long.len()), "{}", a.name);
+        assert!(token.text.len() <= 255, "{a:?}: {}", token.text.len());
+        assert!(token.text.len() > 250, "{a:?}: truncated, not dropped");
+        assert_eq!((token.start, token.end), (0, long.len()), "{a:?}");
     }
 }
 
@@ -247,7 +269,7 @@ fn registry_resolves_builtins_by_name_and_version() {
         let text = "Ｃafé’s años, naïve RUNNING";
         assert_eq!(
             analyze(analyzer, text),
-            analyze(&builtin(a.name), text),
+            analyze(&at(a.name, a.version), text),
             "{a:?}"
         );
         assert_eq!(
@@ -369,7 +391,7 @@ fn query_analysis_leaves_out_stacking_filters() {
     assert_eq!(texts(&query), ["lapt", "x"]);
     assert_eq!(query.iter().map(|t| t.position).collect::<Vec<_>>(), [0, 1]);
     for a in BUILTIN_ANALYZERS {
-        assert!(!builtin(a.name).stacks_tokens(), "{a:?}");
+        assert!(!at(a.name, a.version).stacks_tokens(), "{a:?}");
     }
 }
 
@@ -411,7 +433,7 @@ proptest! {
     #[test]
     fn builtins_hold_the_token_invariants(text in text()) {
         for a in BUILTIN_ANALYZERS {
-            let analyzer = builtin(a.name);
+            let analyzer = at(a.name, a.version);
             let tokens = analyze(&analyzer, &text);
             for token in &tokens {
                 prop_assert!(!token.text.is_empty() && token.text.len() <= 255, "{}: {token:?}", a.name);
