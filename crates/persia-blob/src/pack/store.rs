@@ -383,8 +383,7 @@ impl<F: ContainerFile + 'static> PackStore<F> {
         self.read()
             .pack
             .as_ref()
-            .map(|p| p.index.keys().copied().collect())
-            .unwrap_or_default()
+            .map_or_default(|p| p.index.keys().copied().collect())
     }
 
     /// Whether a failed write or sync stopped this handle from writing (SPEC §4.5): reopen to recover.

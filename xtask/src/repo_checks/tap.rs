@@ -610,12 +610,10 @@ impl Tree {
 
     /// What the directory `dir` of the tree holds, by name.
     fn held(&self, dir: &str) -> Vec<String> {
-        let mut names: Vec<String> = std::fs::read_dir(self.root.join(dir))
-            .map(|d| {
-                d.map(|e| e.unwrap().file_name().into_string().unwrap())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let mut names: Vec<String> = std::fs::read_dir(self.root.join(dir)).map_or_default(|d| {
+            d.map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect()
+        });
         names.sort();
         names
     }

@@ -185,9 +185,8 @@ fn check(schema: &CollectionSchema, docs: &[Document], bytes: &[u8]) {
                     "{}",
                     field.name()
                 );
-                let column = section(8)
-                    .map(|s| decode::keyword_column(&decode::stream(s), n))
-                    .unwrap_or_default();
+                let column =
+                    section(8).map_or_default(|s| decode::keyword_column(&decode::stream(s), n));
                 let mut expected: BTreeMap<u32, Vec<Vec<u8>>> = BTreeMap::new();
                 for (term, occ) in &index.terms {
                     for o in occ {

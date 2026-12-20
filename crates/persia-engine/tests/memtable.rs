@@ -267,10 +267,7 @@ fn assert_matches(schema: &CollectionSchema, f: &Fields, view: &MemtableView, mo
             .and_then(|s| s.field_stats(field))
             .unwrap_or_default();
         assert_eq!(view.field_stats(field), Some(expected_stats), "{field:?}");
-        let mut terms: Vec<Vec<u8>> = seg
-            .as_ref()
-            .map(|s| all_terms(s, field))
-            .unwrap_or_default();
+        let mut terms: Vec<Vec<u8>> = seg.as_ref().map_or_default(|s| all_terms(s, field));
         terms.extend(WORDS.iter().chain(&TAGS).map(|w| w.as_bytes().to_vec()));
         terms.push(b"absent".to_vec());
         for term in terms {
@@ -305,8 +302,7 @@ fn assert_matches(schema: &CollectionSchema, f: &Fields, view: &MemtableView, mo
     for field in [f.body, f.title, f.tag, f.n, f.flag] {
         let expected: Vec<u32> = seg_view
             .as_ref()
-            .map(|s| s.present(field).unwrap().iter().collect())
-            .unwrap_or_default();
+            .map_or_default(|s| s.present(field).unwrap().iter().collect());
         let present = view.present(field).unwrap();
         assert!(
             present.max().is_none_or(|d| d < view.doc_count()),

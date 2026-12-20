@@ -804,10 +804,7 @@ impl SearchView for SegmentView<'_> {
     }
 
     fn deleted(&self) -> Result<RoaringBitmap, ReadError> {
-        Ok(self
-            .tombstones
-            .map(|t| t.docids().clone())
-            .unwrap_or_default())
+        Ok(self.tombstones.map_or_default(|t| t.docids().clone()))
     }
 
     fn present(&self, field: FieldId) -> Result<RoaringBitmap, ReadError> {

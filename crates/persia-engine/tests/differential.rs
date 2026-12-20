@@ -804,8 +804,7 @@ fn cased(text: &str, all: bool) -> String {
     let mut chars = text.chars();
     chars
         .next()
-        .map(|first| first.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
+        .map_or_default(|first| first.to_uppercase().chain(chars).collect())
 }
 
 /// A prefix of a query word, of 1 character or more.

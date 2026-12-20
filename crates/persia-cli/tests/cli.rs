@@ -631,15 +631,12 @@ fn inspected(out: &Output) -> Inspected {
             (n(0), n(1), n(2), f[3].into(), f[4].into(), f[5..].join(" "))
         })
         .collect();
-    let records = sections
-        .next()
-        .map(|s| {
-            s.lines()
-                .skip(2)
-                .map(|l| l.split_whitespace().map(str::to_owned).collect())
-                .collect()
-        })
-        .unwrap_or_default();
+    let records = sections.next().map_or_default(|s| {
+        s.lines()
+            .skip(2)
+            .map(|l| l.split_whitespace().map(str::to_owned).collect())
+            .collect()
+    });
     (keys, frames, records)
 }
 

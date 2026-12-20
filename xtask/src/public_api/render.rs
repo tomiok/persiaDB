@@ -1035,8 +1035,7 @@ impl<'a> Renderer<'a> {
             let lt = r
                 .get("lifetime")
                 .and_then(J::as_str)
-                .map(|l| format!("{l} "))
-                .unwrap_or_default();
+                .map_or_default(|l| format!("{l} "));
             let m = if r.get("is_mutable").and_then(J::as_bool) == Some(true) {
                 "mut "
             } else {
@@ -1129,8 +1128,7 @@ fn self_arg(ty: Option<&J>) -> Option<String> {
     let lt = r
         .get("lifetime")
         .and_then(J::as_str)
-        .map(|l| format!("{l} "))
-        .unwrap_or_default();
+        .map_or_default(|l| format!("{l} "));
     let m = if r.get("is_mutable").and_then(J::as_bool) == Some(true) {
         "mut "
     } else {

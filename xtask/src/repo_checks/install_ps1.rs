@@ -473,12 +473,10 @@ exit $LASTEXITCODE
 
         /// The names in the directory `dir`, sorted; none when there is no directory.
         fn names(dir: &Path) -> Vec<String> {
-            let mut names: Vec<String> = std::fs::read_dir(dir)
-                .map(|d| {
-                    d.map(|e| e.unwrap().file_name().into_string().unwrap())
-                        .collect()
-                })
-                .unwrap_or_default();
+            let mut names: Vec<String> = std::fs::read_dir(dir).map_or_default(|d| {
+                d.map(|e| e.unwrap().file_name().into_string().unwrap())
+                    .collect()
+            });
             names.sort();
             names
         }
