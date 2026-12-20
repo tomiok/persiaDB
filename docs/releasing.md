@@ -640,8 +640,11 @@ run for: the newest, a pre-release included, once step 7 of the checklist is don
   Intel Mac, where Homebrew has no bottle of shellcheck and builds it from source (a probe's job there ran into its
   30-minute limit and lost its log; in the next probe, run 50532909601, `brew style` was still building cmake for
   shellcheck when the probe stopped it after 10 minutes). Between a release and the tap's update the job fails, on
-  purpose: it is what says that step 7 is not finished. The job installs `persia` only: `persia-server`'s formula
-  is audited, and no CI run downloads its archive (the probes installed both). It runs the Homebrew of the
+  purpose: it is what says that step 7 is not finished. The job installs `persia` only; of `persia-server` it
+  downloads the runner's archive with `brew fetch tomiok/persia/persia-server`, which fails when the formula's
+  `sha256` is not the archive's (ROADMAP 10.5.49: with every `sha256` of that formula changed, the command ended
+  with `reports different checksum` in scratch run 50560492596 on `macos-26` and `ubuntu-latest`; `brew audit`
+  asks only whether the address answers). It runs the Homebrew of the
   runner's image, unpinned, and `brew audit` installs Homebrew's gems from rubygems.org in every run: a failure
   with the tap at the newest Release's version is Homebrew's or the runner's, not the pull request's. Read the
   job's log and rerun it; when a new audit or style rule refuses a formula, change `scripts/tap.sh`, merge that

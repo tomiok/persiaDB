@@ -398,7 +398,9 @@ jobs:
     # what the tap holds once it has been updated. The tap's `update` workflow is started by hand after a release
     # (docs/releasing.md, step 7): between a release and that run this job fails, and says so. Installing by the full
     # name trusts that one formula; `brew audit` loads a formula only once it or its tap is trusted, and
-    # `persia-server` is neither, so the tap is trusted before both formulae are audited. `brew style` runs on every
+    # `persia-server` is neither, so the tap is trusted before both formulae are audited. `persia-server` is not
+    # installed: `brew fetch` downloads its archive for the runner and fails when the formula's `sha256` is not the
+    # archive's (ROADMAP 10.5.49; the audit only asks whether the address answers). `brew style` runs on every
     # runner but the Intel Mac, where Homebrew has no bottle of shellcheck and builds it with its compiler from source
     # (in a probe, run 50532909601, it was still building cmake for shellcheck after 10 minutes). The job reads no
     # file of the repository, so it checks nothing out, and the step that runs the tap's formulae has no token; what
@@ -447,6 +449,7 @@ jobs:
             exit 1
           fi
           brew trust tomiok/persia
+          brew fetch tomiok/persia/persia-server
           brew audit --strict --online tomiok/persia/persia tomiok/persia/persia-server
       - name: Style of the tap's files
         if: matrix.os != 'macos-26-intel'

@@ -356,6 +356,18 @@ fn ci_s_brew_job_installs_from_the_tap_and_audits_both_formulae() {
             .any(|l| l.trim() == "echo \"tag=$tag\" >> \"$GITHUB_ENV\""),
         "ci.yml: the brew job does not keep the tag for the step that installs"
     );
+    // The server's archive is downloaded against its formula's `sha256` (ROADMAP 10.5.49): a line of the job, not
+    // of its comment, and after the tap is trusted, since an untrusted formula is refused.
+    let trust = lines
+        .iter()
+        .position(|l| l.trim() == "brew trust tomiok/persia")
+        .expect("ci.yml: the brew job trusts the tap");
+    assert!(
+        lines[trust..]
+            .iter()
+            .any(|l| l.trim() == "brew fetch tomiok/persia/persia-server"),
+        "ci.yml: the brew job does not fetch persia-server after it trusts the tap"
+    );
     // `brew style` builds shellcheck from source on the Intel Mac (a probe stopped it after 10 minutes, still
     // building cmake): one `brew style` line, in the step that leaves that runner out.
     let style = lines.iter().position(|l| l.contains("brew style")).unwrap();
