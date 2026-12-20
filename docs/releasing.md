@@ -621,12 +621,15 @@ run for: the newest, a pre-release included, once step 7 of the checklist is don
   `gh workflow run update.yml -R tomiok/homebrew-persia -f tag=vX.Y.Z`. It checks out this repository at its input
   `ref` (by default `main`), installs the cosign `scripts/dist.sh` pins, runs `scripts/tap.sh`, and, when the
   formulae differ from the tap's, commits them and pushes the commit with the run's own token, which reaches the
-  tap alone. A run with another `ref` is no dry run: it commits what that commit's script writes, to the branch of
-  the tap the run was started on (`main` unless `gh workflow run --ref` names another: read in the workflow, not
-  run). The one run from a pull request's branch (10.5.6) left the tap as it was only because the script wrote the
-  formulae the tap held; a change of the script that changes the formulae is run with `ref` only on another branch
-  of the tap, or after its merge. The script runs in the job that holds the tap's token, in the same checkout as
-  the step that commits, so it is trusted as much as that token is. There is no secret, in either repository: the
+  tap alone. With another `ref`, a run started on the tap's `main` prints what the formulae would change and
+  commits nothing (ROADMAP 10.5.48, the tap's commit `35039f8`): a change of the script can so be run from its
+  pull request's branch first. Started on another branch of the tap (`gh workflow run --ref`), such a run commits
+  there (read in the workflow, not run). That dry run is a test in the workflow's last step, made after the
+  ref's script has run, and no run on GitHub has reached it: it holds for a script that is trusted. Before that
+  commit a run with another `ref` committed what its script wrote, and the one such run (10.5.6) left the tap as
+  it was only because the script wrote the formulae the tap held. The script runs in the job that holds the tap's
+  token, in the same checkout as the step that commits, so it is trusted as much as that token is. There is no
+  secret, in either repository: the
   release workflow does not write to the tap, since its token reaches this repository only and a credential for
   the tap would be this repository's first secret. So `release.yml` and `scripts/dist.sh` are as they were, and the
   change signed nothing. The release workflow starting the update itself is ROADMAP 10.5.46.
@@ -656,8 +659,9 @@ run for: the newest, a pre-release included, once step 7 of the checklist is don
   hand, so the run for `v0.1.0-alpha` found nothing to commit, and the step that pushes with the run's token runs
   for the first time at the next release (ROADMAP 10.5.47; its lines were run against a local repository, with the
   push pointed at a local bare repository and no token, where they committed and pushed once and then found
-  nothing to commit). The workflow with its default `ref`: its one run named the pull request's branch, since
-  `main` had no `scripts/tap.sh` yet. The confirmation in a terminal. An upgrade from one Release to the next:
+  nothing to commit). The workflow's dry run for another `ref`: its lines were run against a local repository
+  only, and the workflow's two runs on GitHub (the second with the default `ref`, run 50560411251) found the
+  tap's formulae unchanged and ended before it. The confirmation in a terminal. An upgrade from one Release to the next:
   `brew upgrade persia` was run only with the tap at the installed version, where it found the formula and
   answered `already installed`. A Mac without the Command Line Tools, and Gatekeeper
   ([macOS](#macos-gatekeeper-and-the-quarantine-mark), "With Homebrew"). A Linux where Homebrew finds neither a

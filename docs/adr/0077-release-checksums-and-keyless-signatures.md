@@ -3,7 +3,7 @@
 - Status: proposed
 - Date: 2026-12-12
 - Related: SPEC §17; ROADMAP 10.5.2, 10.5.3, 10.5.4, 10.5.5, 10.5.6, 10.5.7, 10.5.17, 10.5.23, 10.5.25, 10.5.26, 10.5.46,
-  10.5.47, 11.5.3, 15.4.2; ADR-0003, ADR-0076
+  10.5.47, 10.5.48, 10.5.49, 11.5.3, 15.4.2; ADR-0003, ADR-0076
 
 ## Context
 
@@ -275,3 +275,28 @@ a printed list of sums (no signature check, and a step that can be half done); `
 actions that wrap it, which replace one `url` and one `sha256` and do not reach the four pairs inside the `on_`
 blocks (read in Homebrew's source, not run); a `version` line; and a cask, whose download Homebrew marks with the
 quarantine attribute.
+
+## Amendment (2026-12-19, ROADMAP 10.5.48 and 10.5.49): a run with another `ref` commits nothing on the tap's `main`, and CI downloads `persia-server`'s archive
+
+The amendment above left three things with the maintainer, who took the review's proposals for them on the same
+day, after its pull request was merged:
+
+1. **A run of the tap's workflow with a `ref` other than `main`, started on the tap's `main`, commits nothing**: it
+   prints what the formulae would change and ends (the tap's commit `35039f8`). This replaces what decision 3 and
+   "What this leaves" say of such a run above: a change of the script can be run from its pull request's branch
+   without reaching what the tap's users install. Started on another branch of the tap, the run commits there. The
+   dry run is a test in the workflow's last step, made after the ref's script has run in the same job: it holds
+   for a script that is trusted, and the script stays trusted as much as the tap's token is. Its lines were run
+   against a local repository in both ways; no run on GitHub has reached it, since the workflow's two runs found
+   the formulae unchanged (the second with the default `ref`, run 50560411251 at the tap's `68f047c`).
+2. **The tap's README gives the three commands of the short name** (`brew tap`, `brew trust`, `brew install persia`:
+   the same commit), and the tap holds the license its formulae declare (Apache-2.0, the tap's commit `68f047c`).
+   Both commits were pushed by hand, with the maintainer's word: the tap still changes through its workflow or by
+   the maintainer's hand.
+3. **CI's `brew` job downloads `persia-server`'s archive** with `brew fetch tomiok/persia/persia-server`, which
+   fails when the formula's `sha256` is not the archive's (scratch run 50560492596, with every `sha256` of the
+   formula changed). This replaces the last sentence of decision 4: the audit asks only whether an address
+   answers, so a wrong sum in that formula passed CI.
+
+Unchanged: no secret in either repository, `release.yml` and `scripts/dist.sh` byte for byte, and the two open
+leaves (ROADMAP 10.5.46, the release workflow starting the update; 10.5.47, the workflow's first commit).

@@ -76,7 +76,8 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   10.5.47). Homebrew itself checks no signature, and on a Mac it installs these formulae only where Xcode or the
   Command Line Tools are. CI's `brew` job installs `persia` from the tap on `macos-26`, `macos-26-intel`,
   `ubuntu-latest` and `ubuntu-24.04-arm`, downloads `persia-server`'s archive against its formula's `sha256`
-  (ROADMAP 10.5.49), and audits both formulae.
+  (ROADMAP 10.5.49), and audits both formulae. A run of the tap's workflow with another `ref` of this repository,
+  started on the tap's `main`, prints what it would change and commits nothing (ROADMAP 10.5.48).
 - For contributors: a repo check reads the samples for the two limits a search reads on the database's monotonic
   clock (ROADMAP 10.5.43; `xtask/src/repo_checks/sample_clocks.rs`, run by `cargo test -p xtask`). In the Rust
   samples of the website guides, in `persia`'s examples and in `persia`'s doctests, a search timeout is zero or at
