@@ -11,7 +11,8 @@
 //! **The database.** It opens read-write, as any writer does, so it fails (status 1) while another writer has the
 //! database open, and recovery runs first (SPEC §8.6). The collection must exist, unless `--schema <FILE>` gives
 //! its schema (JSON, SPEC §6.2): then the database is created if no file is at the path, and the collection if the
-//! database lacks it; an existing collection must have exactly that schema, and the schema's `name` must be
+//! database lacks it; an existing collection must have exactly that schema (an analyzer the file names without a
+//! version being the field's stored version, as on evolution, SPEC §6.2.4), and the schema's `name` must be
 //! `--collection`. Without `--schema` a missing file is an error and nothing is created. The command has the built-in
 //! analyzers only: a schema that names a registered analyzer (SPEC §6.2.2) fails the open (status 1).
 //!
@@ -66,7 +67,8 @@ pub struct Options {
     #[arg(long)]
     pub input: Option<PathBuf>,
     /// The collection's schema (JSON): creates the database if no file is at the path, and the collection if the
-    /// database lacks it; an existing collection must have exactly this schema.
+    /// database lacks it; an existing collection must have exactly this schema (an analyzer named without a version
+    /// is the version the collection's field has).
     #[arg(long)]
     pub schema: Option<PathBuf>,
     /// Write one JSON object (its keys are listed in the README's command-line section) instead of text.
@@ -176,6 +178,16 @@ fn read_schema(file: &Path, collection: &str) -> Result<CollectionSchema> {
     Ok(schema)
 }
 
+/// Whether `given`, a definition read from a file, is the schema `stored` of an existing collection.
+///
+/// An analyzer the file names without a version is the field's stored version, as on evolution (SPEC §6.2.4), not
+/// this build's current one: the file that created a collection keeps naming it after the analyzer gets a newer
+/// version (ROADMAP 10.5.50). So `given` is `stored`'s schema when evolving `stored` to it is allowed and changes
+/// nothing; a version the file writes out, like every other difference, has to be the stored one.
+fn is_schema_of(stored: &CollectionSchema, given: &CollectionSchema) -> bool {
+    stored.evolve(given).is_ok_and(|evolved| evolved == *stored)
+}
+
 /// The collection `name` of `db`, created from `schema` when the database lacks it.
 fn collection(
     db: &Db,
@@ -188,7 +200,7 @@ fn collection(
     if names.iter().any(|n| n == name) {
         let found = db.collection(name)?;
         if let Some(wanted) = schema
-            && found.schema()? != wanted
+            && !is_schema_of(&found.schema()?, &wanted)
         {
             bail!(
                 "the collection {name:?} of {} has another schema than the one given",

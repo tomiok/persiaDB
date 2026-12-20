@@ -1006,3 +1006,83 @@ fn a_killed_import_leaves_a_prefix_of_its_lines_and_resumes() {
         "every line imported once, in order"
     );
 }
+
+/// ROADMAP 10.5.50, SPEC §6.2.4: a name without a version binds to the field's stored version, as on evolution, so
+/// the definition a collection was created from keeps naming it after its analyzers get a newer version. The
+/// collection here is at version 1 of `es` and of `standard`, as `0.1.0-alpha` created them; the current version
+/// of both is later.
+#[test]
+fn import_accepts_an_unversioned_schema_for_a_collection_at_a_superseded_analyzer_version() {
+    const AT_1: &str = r#"{"name": "notes", "fields": {"body": {"type": "text", "analyzer": "es@1"}, "title": {"type": "text", "analyzer": "standard@1"}}}"#;
+    const UNVERSIONED: &str = r#"{"name": "notes", "fields": {"body": {"type": "text", "analyzer": "es"}, "title": {"type": "text"}}}"#;
+    let stored = |path: &Path| {
+        let db = persia::Db::open(path).unwrap();
+        let schema = db.collection("notes").unwrap().schema().unwrap();
+        let analyzer = |field: &str| {
+            let persia::FieldKind::Text(options) = schema.field(field).unwrap().kind() else {
+                panic!("{field} is not a text field");
+            };
+            options.analyzer.to_string()
+        };
+        let found = [analyzer("body"), analyzer("title")];
+        db.close().unwrap();
+        found
+    };
+    let _serial = serial();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    {
+        let mut db = Database::create(&path, DatabaseOptions::default()).unwrap();
+        db.create_collection(CollectionSchema::from_json(AT_1).unwrap())
+            .unwrap();
+    }
+    // The premise: the unversioned names are a later version in a new definition, so equality would refuse them.
+    let fresh = CollectionSchema::from_json(UNVERSIONED).unwrap();
+    assert_ne!(fresh, CollectionSchema::from_json(AT_1).unwrap());
+
+    let input = input_file(dir.path(), b"{\"id\": \"a\", \"body\": \"primera nota\"}\n");
+    let unversioned = schema_file(dir.path(), UNVERSIONED);
+    let mut args = import_args(&path, &input);
+    args.extend(["--schema", arg(&unversioned), "--json"]);
+    let done = json(&persia(&args));
+    assert_eq!(
+        done,
+        serde_json::json!({"collection": "notes", "created": false, "lines": 1, "blank_lines": 0, "documents": 1})
+    );
+    assert_eq!(ids(&path), ["a"]);
+    // The import bound the names for the comparison only: the fields stay at version 1.
+    assert_eq!(stored(&path), ["es@1", "standard@1"]);
+
+    // The versions written out are the stored schema, accepted before and after.
+    let pinned = schema_file(dir.path(), AT_1);
+    let mut args = import_args(&path, &input);
+    args.extend(["--schema", arg(&pinned)]);
+    assert!(persia(&args).status.success());
+
+    // A file that pins another version than the stored one is still another schema, for either field.
+    for other in [
+        r#"{"name": "notes", "fields": {"body": {"type": "text", "analyzer": "es@2"}, "title": {"type": "text"}}}"#,
+        r#"{"name": "notes", "fields": {"body": {"type": "text", "analyzer": "es"}, "title": {"type": "text", "analyzer": "standard@2"}}}"#,
+        // So is another analyzer, a field the collection lacks, and one the file leaves out.
+        r#"{"name": "notes", "fields": {"body": {"type": "text", "analyzer": "en"}, "title": {"type": "text"}}}"#,
+        r#"{"name": "notes", "fields": {"body": {"type": "text", "analyzer": "es"}, "title": {"type": "text"}, "n": {"type": "i64"}}}"#,
+        r#"{"name": "notes", "fields": {"body": {"type": "text", "analyzer": "es"}}}"#,
+    ] {
+        let other_file = schema_file(dir.path(), other);
+        let more = input_file(dir.path(), b"{\"id\": \"b\", \"body\": \"otra\"}\n");
+        let mut args = import_args(&path, &more);
+        args.extend(["--schema", arg(&other_file)]);
+        let out = persia(&args);
+        assert_eq!(out.status.code(), Some(1), "{other}: {}", stderr(&out));
+        assert_eq!(
+            stderr(&out).trim_end(),
+            format!(
+                "persia: the collection \"notes\" of {} has another schema than the one given",
+                path.display()
+            ),
+            "{other}"
+        );
+        assert_eq!(ids(&path), ["a"], "{other}");
+    }
+    assert_eq!(stored(&path), ["es@1", "standard@1"]);
+}
