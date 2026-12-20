@@ -192,7 +192,7 @@ or a feature flag, and it keeps reading it as [The on-disk format](#the-on-disk-
 
 ## Supported Rust versions
 
-The MSRV is **Rust 1.99.0**. It is `rust-version` in the workspace's `Cargo.toml`, and a repository check fails when
+The MSRV is **Rust 1.100.0**. It is `rust-version` in the workspace's `Cargo.toml`, and a repository check fails when
 the two differ (ADR-0075).
 
 - A release builds with every stable Rust from its MSRV on. Its MSRV is never newer than the second-newest stable

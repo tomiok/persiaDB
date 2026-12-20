@@ -205,7 +205,7 @@ mod tests {
 
         // The unversioned `en` is not bound to the field's version: it is shown at the version a new definition
         // resolves it to, the current version of `en`.
-        for (proposed, shown) in [("es@1", "es@1"), ("en", "en@1"), ("en@1", "en@1")] {
+        for (proposed, shown) in [("es@1", "es@1"), ("en", "en@2"), ("en@1", "en@1")] {
             let proposed = with_analyzer(AnalyzerRef::parse(proposed).unwrap());
             assert_eq!(
                 current.evolve(&proposed),

@@ -34,26 +34,50 @@ pub struct BuiltinAnalyzer {
 /// its chain never changes: an index built with it must analyze queries the same way (SPEC §6.3). A Unicode version
 /// bump that changes an analyzer's output supersedes its version with a new one instead; each current version has
 /// a fingerprint in `tests/unicode_fingerprints.rs` (SPEC §6.3.1, ADR-0025).
+///
+/// Version 2 of `de`, `en`, `es`, `fr`, `it`, `pt` and `standard` is the move to Unicode 18.0.0 (ROADMAP 10.5.19):
+/// the chain of version 1, whose output the new tables change. Version 1 stays listed for the fields indexed with it,
+/// and runs on the tables this build has. `keyword` and `whitespace` did not move.
 pub const BUILTIN_ANALYZERS: &[BuiltinAnalyzer] = &[
     BuiltinAnalyzer {
         name: "de",
         version: 1,
     },
     BuiltinAnalyzer {
+        name: "de",
+        version: 2,
+    },
+    BuiltinAnalyzer {
         name: "en",
         version: 1,
+    },
+    BuiltinAnalyzer {
+        name: "en",
+        version: 2,
     },
     BuiltinAnalyzer {
         name: "es",
         version: 1,
     },
     BuiltinAnalyzer {
+        name: "es",
+        version: 2,
+    },
+    BuiltinAnalyzer {
         name: "fr",
         version: 1,
     },
     BuiltinAnalyzer {
+        name: "fr",
+        version: 2,
+    },
+    BuiltinAnalyzer {
         name: "it",
         version: 1,
+    },
+    BuiltinAnalyzer {
+        name: "it",
+        version: 2,
     },
     BuiltinAnalyzer {
         name: "keyword",
@@ -64,8 +88,16 @@ pub const BUILTIN_ANALYZERS: &[BuiltinAnalyzer] = &[
         version: 1,
     },
     BuiltinAnalyzer {
+        name: "pt",
+        version: 2,
+    },
+    BuiltinAnalyzer {
         name: "standard",
         version: 1,
+    },
+    BuiltinAnalyzer {
+        name: "standard",
+        version: 2,
     },
     BuiltinAnalyzer {
         name: "whitespace",
@@ -115,9 +147,11 @@ pub fn current_builtin_version(name: &str) -> Option<u32> {
 /// # Ok::<(), &str>(())
 /// ```
 pub fn builtin_analyzer(name: &str, version: u32) -> Option<Analyzer> {
-    // Each arm is one released version: never edit it, add a new version instead (SPEC §6.3).
+    // Each arm is the chain of the released versions it names: never edit a chain, add a version instead (SPEC §6.3).
+    // Versions that differ only by the Unicode tables their release was built on share an arm, as a build has one set
+    // of tables (ADR-0025 decisions 2 and 3).
     let analyzer = match (name, version) {
-        ("standard", 1) => Analyzer::builder(StandardTokenizer)
+        ("standard", 1 | 2) => Analyzer::builder(StandardTokenizer)
             .filter(NfkcFilter)
             .filter(LowercaseFilter)
             .filter(TokenLengthGuard::default()),
@@ -125,7 +159,7 @@ pub fn builtin_analyzer(name: &str, version: u32) -> Option<Analyzer> {
         ("whitespace", 1) => {
             Analyzer::builder(WhitespaceTokenizer).filter(TokenLengthGuard::default())
         }
-        ("en", 1) => Analyzer::builder(StandardTokenizer)
+        ("en", 1 | 2) => Analyzer::builder(StandardTokenizer)
             .filter(NfkcFilter)
             .filter(LowercaseFilter)
             .filter(ApostropheFilter)
@@ -133,21 +167,21 @@ pub fn builtin_analyzer(name: &str, version: u32) -> Option<Analyzer> {
             .filter(StemmerFilter::new(EnglishStemmer))
             .filter(FoldingFilter::default())
             .filter(TokenLengthGuard::default()),
-        ("es", 1) => Analyzer::builder(StandardTokenizer)
+        ("es", 1 | 2) => Analyzer::builder(StandardTokenizer)
             .filter(NfkcFilter)
             .filter(LowercaseFilter)
             .filter(StopwordFilter::spanish())
             .filter(StemmerFilter::new(SpanishStemmer))
             .filter(FoldingFilter::preserving(['ñ']))
             .filter(TokenLengthGuard::default()),
-        ("pt", 1) => Analyzer::builder(StandardTokenizer)
+        ("pt", 1 | 2) => Analyzer::builder(StandardTokenizer)
             .filter(NfkcFilter)
             .filter(LowercaseFilter)
             .filter(StopwordFilter::portuguese())
             .filter(StemmerFilter::new(PortugueseStemmer))
             .filter(FoldingFilter::default())
             .filter(TokenLengthGuard::default()),
-        ("fr", 1) => Analyzer::builder(StandardTokenizer)
+        ("fr", 1 | 2) => Analyzer::builder(StandardTokenizer)
             .filter(NfkcFilter)
             .filter(LowercaseFilter)
             .filter(ApostropheFilter)
@@ -156,7 +190,7 @@ pub fn builtin_analyzer(name: &str, version: u32) -> Option<Analyzer> {
             .filter(StemmerFilter::new(FrenchStemmer))
             .filter(FoldingFilter::default())
             .filter(TokenLengthGuard::default()),
-        ("de", 1) => Analyzer::builder(StandardTokenizer)
+        ("de", 1 | 2) => Analyzer::builder(StandardTokenizer)
             .filter(NfkcFilter)
             .filter(LowercaseFilter)
             .filter(ApostropheFilter)
@@ -164,7 +198,7 @@ pub fn builtin_analyzer(name: &str, version: u32) -> Option<Analyzer> {
             .filter(StemmerFilter::new(GermanStemmer))
             .filter(FoldingFilter::default())
             .filter(TokenLengthGuard::default()),
-        ("it", 1) => Analyzer::builder(StandardTokenizer)
+        ("it", 1 | 2) => Analyzer::builder(StandardTokenizer)
             .filter(NfkcFilter)
             .filter(LowercaseFilter)
             .filter(ApostropheFilter)
@@ -187,7 +221,7 @@ pub fn builtin_analyzer(name: &str, version: u32) -> Option<Analyzer> {
 /// use persia_analysis::{AnalyzerRegistry, TokenStream};
 ///
 /// let registry = AnalyzerRegistry::builtin();
-/// assert_eq!(registry.current_version("en"), Some(1));
+/// assert_eq!(registry.current_version("en"), Some(2));
 /// assert!(registry.get("en", 1).is_some());
 /// assert!(registry.get("en", 999).is_none());
 /// ```

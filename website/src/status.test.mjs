@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { loadProgress, parseProgress } from './progress.mjs';
 import {
 	buildStatus,
+	builtinAnalyzerNames,
 	exportedFns,
 	implHasMethod,
 	loadStatus,
@@ -509,4 +510,26 @@ test('the crates count as published only with publish = true and a released vers
 	assert.deepEqual(workspacePackage(cargo('true', '0.0.0')), { published: false, version: '0.0.0' });
 	assert.deepEqual(workspacePackage(cargo('false', '0.1.0')), { published: false, version: '0.1.0' });
 	assert.deepEqual(workspacePackage(cargo('true', '0.1.0-alpha')), { published: true, version: '0.1.0-alpha' });
+});
+
+test('builtinAnalyzerNames names an analyzer once, however many versions the list has', () => {
+	const registry = `pub const BUILTIN_ANALYZERS: &[BuiltinAnalyzer] = &[
+    BuiltinAnalyzer {
+        name: "en",
+        version: 1,
+    },
+    BuiltinAnalyzer {
+        name: "en",
+        version: 2,
+    },
+    BuiltinAnalyzer {
+        name: "keyword",
+        version: 1,
+    },
+];
+pub fn other() { let name: "not in the list"; }`;
+	assert.deepEqual(builtinAnalyzerNames(registry), ['en', 'keyword']);
+	// The repository's own list: nine analyzers, seven of them at two versions since the move to Unicode 18.0.0.
+	const live = builtinAnalyzerNames(readFileSync(path.join(root, 'crates/persia-analysis/src/registry.rs'), 'utf8'));
+	assert.deepEqual(live, ['de', 'en', 'es', 'fr', 'it', 'keyword', 'pt', 'standard', 'whitespace']);
 });

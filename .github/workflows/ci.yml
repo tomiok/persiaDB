@@ -494,18 +494,22 @@ jobs:
         # A change of the surface comes with the regenerated file (`just public-api`), so a reviewer sees it. rustdoc
         # runs with `-D warnings` on persia and the crates it re-exports from: this is their one docs build in CI.
         run: cargo xtask public-api --check
-      - name: An open and the CLI report the standard library's Unicode tables when they are at another version (ROADMAP 10.5.13)
-        # The standard library's tables are reported, not checked (ADR-0025 decision 4). The dated nightly's std is
-        # ahead of `persia_analysis::UNICODE_VERSION`, so here the tests show the one warning; the test job runs them
-        # with the pinned toolchain, where they show that nothing is reported. Here PERSIA_EXPECT_UNICODE_REPORT
-        # makes them fail if this toolchain has nothing to report. The CLI test is alone in its target: a test-name
-        # filter that matches nothing passes.
+      - name: An open and the CLI report the standard library's Unicode tables when they are at another version (ROADMAP 10.5.13; a probe build, 10.5.19)
+        # The standard library's tables are reported, not checked (ADR-0025 decision 4). The test job runs these
+        # tests with the pinned toolchain, where they show that nothing is reported. The warning side is a probe
+        # build (ROADMAP 10.5.19): no toolchain's std is at another Unicode version than
+        # `persia_analysis::UNICODE_VERSION` since the analyzers moved to 18.0.0, so `--cfg
+        # persia_unicode_report_probe` makes the report read std as at a version no Rust carries, and here the tests
+        # show the one warning. The flag rebuilds every crate, so the probe has its own target directory.
+        # PERSIA_EXPECT_UNICODE_REPORT makes the tests fail if the build has nothing to report, as when the flag did
+        # not reach it. The CLI test is alone in its target: a test-name filter that matches nothing passes.
         env:
           PERSIA_EXPECT_UNICODE_REPORT: "1"
+          RUSTFLAGS: --cfg persia_unicode_report_probe
+          CARGO_TARGET_DIR: target/unicode-report-probe
         run: |
-          nightly="$(cat .github/nightly-toolchain)"
-          cargo "+$nightly" test -p persia-engine --no-fail-fast --test unicode_tables_report --test unicode_tables_report_open
-          cargo "+$nightly" test -p persia-cli --test unicode_tables_warning
+          cargo test -p persia-engine --no-fail-fast --test unicode_tables_report --test unicode_tables_report_open
+          cargo test -p persia-cli --test unicode_tables_warning
       - name: Dev compose file is valid and its pinned images resolve
         # Manifests only, no layers: catches an image that was deleted upstream (as minio/minio was).
         run: |

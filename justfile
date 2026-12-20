@@ -62,12 +62,15 @@ repo-checks:
     # (probe builds under target/unicode-tables/; ROADMAP 10.5.13, ADR-0025 decision 4)
     cargo xtask unicode-tables
     cargo xtask public-api --check
-    # The standard library's tables are reported, not checked: with the dated nightly, whose std is ahead of
-    # `persia_analysis::UNICODE_VERSION`, an open logs the one warning and `persia` prints it (ROADMAP 10.5.13). With
-    # the pinned toolchain, `test` runs the same tests and they show that nothing is reported. Here
-    # PERSIA_EXPECT_UNICODE_REPORT makes them fail if this toolchain has nothing to report
-    PERSIA_EXPECT_UNICODE_REPORT=1 cargo +{{ nightly }} test -p persia-engine --no-fail-fast --test unicode_tables_report --test unicode_tables_report_open
-    PERSIA_EXPECT_UNICODE_REPORT=1 cargo +{{ nightly }} test -p persia-cli --test unicode_tables_warning
+    # The standard library's tables are reported, not checked (ROADMAP 10.5.13, ADR-0025 decision 4). With the pinned
+    # toolchain, `test` runs these tests and they show that nothing is reported. The warning side is a probe build
+    # (ROADMAP 10.5.19): no toolchain's std is at another Unicode version than `persia_analysis::UNICODE_VERSION` since
+    # the analyzers moved to 18.0.0, so `--cfg persia_unicode_report_probe` makes the report read std as at a version no
+    # Rust carries, and an open logs the one warning and `persia` prints it. The flag rebuilds every crate, so the
+    # probe has its own target directory. PERSIA_EXPECT_UNICODE_REPORT makes the tests fail if the build has nothing
+    # to report, as when the flag did not reach it
+    RUSTFLAGS='--cfg persia_unicode_report_probe' CARGO_TARGET_DIR=target/unicode-report-probe PERSIA_EXPECT_UNICODE_REPORT=1 cargo test -p persia-engine --no-fail-fast --test unicode_tables_report --test unicode_tables_report_open
+    RUSTFLAGS='--cfg persia_unicode_report_probe' CARGO_TARGET_DIR=target/unicode-report-probe PERSIA_EXPECT_UNICODE_REPORT=1 cargo test -p persia-cli --test unicode_tables_warning
 
 # Miri covers persia-format and the pure parsers of persia-engine (ROADMAP 0.6.6): documents (CBOR, datetimes),
 # tombstone sidecars, segment section kinds, norms, the FST check, the manifest codec, WAL chunks and the document

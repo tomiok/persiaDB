@@ -1,6 +1,6 @@
 //! Fenced code blocks of a Markdown text, read as rustdoc reads them (ROADMAP 10.1.43, 10.3.1): which blocks a page
 //! has ([`fences`]), and whether rustdoc collects one as a doctest and runs it ([`doctest`]). A port of rustdoc
-//! 1.99's info-string tokenizer (`TagIterator` in `src/librustdoc/html/markdown.rs`) and of `LangString::parse`'s
+//! 1.100's info-string tokenizer (`TagIterator` in `src/librustdoc/html/markdown.rs`) and of `LangString::parse`'s
 //! Rust rule on stable, unit-tested in `repo_checks/guides.rs` against what that rustdoc did with each of 67 info
 //! strings (`fences_are_rust_as_rustdoc_reads_them`), so `no_run`, `ignore`, `should_panic`, `compile_fail`,
 //! `edition20xx` or `{.class}` blocks are read as rustdoc reads them, and an Expressive Code `rust title="..."` is not
@@ -42,7 +42,7 @@ fn is_separator(c: char) -> bool {
 
 /// rustdoc's tokens of `info`, or `None` where its tokenizer reports an error ("unexpected character `=`" for an
 /// Expressive Code `title="..."` outside braces, an unclosed string, block or comment): rustdoc then runs no
-/// doctest of the block. A port of rustdoc 1.99's tokenizer: words of bareword characters split by ` `, `,` or tab,
+/// doctest of the block. A port of rustdoc 1.100's tokenizer: words of bareword characters split by ` `, `,` or tab,
 /// a quoted word, `(...)` comments skipped, and `{...}` attribute blocks of `.class` and `key=value` (either side
 /// quoted); a word that runs into `{` is dropped, as rustdoc drops it.
 fn info_tags(info: &str) -> Option<Vec<Tag<'_>>> {
@@ -180,7 +180,7 @@ impl<'a> Tokenizer<'a> {
     }
 }
 
-/// How rustdoc treats a fenced block, from its info string (`LangString::parse` in rustdoc 1.99, stable: no
+/// How rustdoc treats a fenced block, from its info string (`LangString::parse` in rustdoc 1.100, stable: no
 /// `custom` classes, no error-code check, no per-target ignores).
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub struct Doctest {
@@ -220,7 +220,7 @@ pub fn doctest(info: &str) -> Doctest {
             // Per-target ignores are unstable: rustdoc reads the word and does nothing with it. Not counted as
             // running, in case a toolchain turns them on.
             w if w.starts_with("ignore-") => runs = false,
-            // Sets the edition only: rustdoc 1.99 collects no `edition2021,json` block.
+            // Sets the edition only: rustdoc 1.100 collects no `edition2021,json` block.
             w if w.starts_with("edition") => {}
             w if w
                 .strip_prefix("rust")

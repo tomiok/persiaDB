@@ -7,7 +7,7 @@ members = ["crates/*", "xtask"]
 [workspace.package]
 version = "0.1.0-alpha"
 edition = "2024"
-rust-version = "1.99.0"
+rust-version = "1.100.0"
 license = "Apache-2.0"
 # Published to crates.io (ROADMAP 10.5.1, ADR-0076): every member inherits this, and one that is never published
 # writes `publish = false` in its own manifest (xtask, persia-testutil, persia-engine-tests, persia-docs). CI runs
@@ -61,14 +61,15 @@ tokio = "1.53.2"
 tonic = "0.14.6"
 prost = "0.14.4"
 axum = "0.8.9"
-# Bounded to the 1.13 releases (`>=1.13.3, <1.14.0`): 1.14.0 moves to Unicode 18.0.0, and a fresh build would resolve it
-# under a caret (ROADMAP 10.5.13, ADR-0075 decision 5). persia-analysis also fails to compile when this crate or
-# unicode-normalization states another Unicode version than `UNICODE_VERSION` (a `[patch]`, say; ADR-0025 decision 4).
-unicode-segmentation = "~1.13.3"
-# Pinned: 0.1.26 moves to Unicode 18.0.0, and analyzer output is defined by one Unicode version
-# (`persia_analysis::UNICODE_VERSION`, SPEC §6.3.1). An exact pin stops a downstream graph that needs `^0.1.26` from
-# resolving: ADR-0075 keeps the pin for the published crates, and docs/stability.md states what it costs.
-unicode-normalization = "=0.1.25"
+# Bounded to the 1.14 releases (`>=1.14.0, <1.15.0`), the ones on Unicode 18.0.0: a caret would let a fresh build
+# resolve a later minor that moves the tables (as 1.14.0 did under `^1.13.3`; ROADMAP 10.5.13, 10.5.19, ADR-0075
+# decision 5). persia-analysis also fails to compile when this crate or unicode-normalization states another Unicode
+# version than `UNICODE_VERSION` (a `[patch]`, say; ADR-0025 decision 4).
+unicode-segmentation = "~1.14.0"
+# Pinned: 0.1.26 is the release on Unicode 18.0.0 (0.1.25 is on 17.0.0), and analyzer output is defined by one Unicode
+# version (`persia_analysis::UNICODE_VERSION`, SPEC §6.3.1). An exact pin stops a downstream graph that needs another
+# `0.1.x` from resolving: ADR-0075 keeps the pin for the published crates, and docs/stability.md states what it costs.
+unicode-normalization = "=0.1.26"
 # Binaries only (persia-server, persia-cli)
 clap = { version = "4.6.7", features = ["derive"] }
 anyhow = "1.0.104"
@@ -94,6 +95,15 @@ missing_docs = "deny"
 rust_2018_idioms = { level = "warn", priority = -1 }
 missing_debug_implementations = "warn"
 unused_qualifications = "warn"
+# `--cfg persia_unicode_report_probe` is the probe build of the Unicode tables report's warning side (`just
+# repo-checks`, ROADMAP 10.5.19, ADR-0025 decision 4): a cfg, not a feature, so no dependent and no `--all-features`
+# can turn it on. Declared here so `unexpected_cfgs` knows the name.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(persia_unicode_report_probe)"] }
+
+# cargo's own lints (cargo 1.100). `[workspace.dependencies]` is the allowed list of CLAUDE.md "Dependencies"
+# (`cargo xtask check-deps` reads it), so an entry no member uses yet is meant to be there.
+[workspace.lints.cargo]
+unused_workspace_dependencies = "allow"
 
 [workspace.lints.clippy]
 # Data from disk, network or users must never panic (CLAUDE.md "Safety & errors").

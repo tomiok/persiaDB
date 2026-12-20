@@ -120,7 +120,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let schema = docs.schema()?;
     let title = schema.field("title").ok_or("no title field")?;
     let FieldKind::Text(options) = title.kind() else { return Err("not a text field".into()) };
-    assert_eq!(options.analyzer.to_string(), "en@1");
+    assert_eq!(options.analyzer.to_string(), "en@2");
 
     db.close()?;
     Ok(())

@@ -229,7 +229,7 @@ fn builtin_list_is_sorted_unique_and_constructible() {
             .any(|b| b.name == a.name && b.version == next);
         assert_eq!(builtin_analyzer(a.name, next).is_some(), listed, "{a:?}");
     }
-    assert_eq!(current_builtin_version(DEFAULT_ANALYZER), Some(1));
+    assert_eq!(current_builtin_version(DEFAULT_ANALYZER), Some(2));
     for missing in ["", "nl", "zh", "FR", "en@1"] {
         assert_eq!(current_builtin_version(missing), None, "{missing:?}");
         assert!(builtin_analyzer(missing, 1).is_none(), "{missing:?}");

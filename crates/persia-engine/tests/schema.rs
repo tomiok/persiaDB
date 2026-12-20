@@ -101,7 +101,8 @@ fn spec_example_parses_with_defaults_filled_in() {
     let FieldKind::Text(title) = s.field("title").unwrap().kind() else {
         panic!()
     };
-    assert_eq!(title.analyzer, AnalyzerRef::new("es", 1).unwrap());
+    // An analyzer named without a version is its current version (SPEC §6.2.2).
+    assert_eq!(title.analyzer, AnalyzerRef::new("es", 2).unwrap());
     assert_eq!(
         (
             title.boost,
@@ -583,7 +584,7 @@ fn to_json_writes_every_option() {
                 "k": {"type": "keyword", "id": 0, "facet": false, "stored": true},
                 "n": {"type": "i64", "id": 1, "stored": true},
                 "s": {"type": "stored", "id": 2},
-                "t": {"type": "text", "id": 3, "analyzer": "standard@1", "boost": 1.0, "positions": false,
+                "t": {"type": "text", "id": 3, "analyzer": "standard@2", "boost": 1.0, "positions": false,
                       "k1": 1.2, "b": 0.75, "stored": true}
             },
             "relaxation": {"enabled": true, "min_results": 1, "levels": "default", "fallback": "static_rank",
@@ -750,7 +751,7 @@ fn evolution_rules() {
         (
             "/fields/title/analyzer",
             Some(json!("en")),
-            changed("title", "analyzer", "es@1", "en@1"),
+            changed("title", "analyzer", "es@1", "en@2"),
         ),
         (
             "/fields/title/positions",

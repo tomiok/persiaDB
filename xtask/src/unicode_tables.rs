@@ -14,7 +14,7 @@
 //! The probes build offline, with the toolchain that runs xtask, from the sources `cargo metadata` has fetched. The
 //! standard library's tables are not checked at build time but reported (`unicode_tables_warning`): the tests
 //! `unicode_tables_report` of persia-engine and `unicode_tables_warning` of persia-cli show that, and
-//! `just repo-checks` runs them with the dated nightly as well.
+//! `just repo-checks` runs them in a probe build as well (`--cfg persia_unicode_report_probe`, ROADMAP 10.5.19).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

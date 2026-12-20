@@ -21,7 +21,7 @@
 /// ([`UNICODE_TABLES`], [`unicode_tables_warning`]). After moving it, the fingerprint test
 /// (`tests/unicode_fingerprints.rs`) lists the built-in analyzers whose output it changed in the probe contexts, and
 /// each gets a new version, added by hand to [`BUILTIN_ANALYZERS`](crate::BUILTIN_ANALYZERS) (SPEC §6.3.1, ADR-0025).
-pub const UNICODE_VERSION: (u8, u8, u8) = (17, 0, 0);
+pub const UNICODE_VERSION: (u8, u8, u8) = (18, 0, 0);
 
 /// The Unicode version of each set of tables this build analyzes with, by where the tables come from:
 /// `unicode-segmentation`, `unicode-normalization` and `std`, in that order.
@@ -74,7 +74,7 @@ const fn at_pinned(found: (u8, u8, u8)) -> bool {
 /// How both messages start. A literal, as a constant cannot format: a unit test holds it to [`UNICODE_VERSION`].
 macro_rules! pinned {
     () => {
-        "persia-analysis analyzes text by Unicode 17.0.0 (persia_analysis::UNICODE_VERSION, SPEC 6.3.1), and "
+        "persia-analysis analyzes text by Unicode 18.0.0 (persia_analysis::UNICODE_VERSION, SPEC 6.3.1), and "
     };
 }
 
@@ -82,13 +82,13 @@ macro_rules! pinned {
 const SEGMENTATION: &str = concat!(
     pinned!(),
     "the `unicode-segmentation` of this build carries the word-boundary tables of another Unicode version. This \
-     crate requires `~1.13.3`, the releases that carry them: look for a `[patch]` that replaces the crate."
+     crate requires `~1.14.0`, the releases that carry them: look for a `[patch]` that replaces the crate."
 );
 
 const NORMALIZATION: &str = concat!(
     pinned!(),
     "the `unicode-normalization` of this build carries the normalization tables of another Unicode version. This \
-     crate requires `=0.1.25`, the release that carries them: look for a `[patch]` that replaces the crate."
+     crate requires `=0.1.26`, the release that carries them: look for a `[patch]` that replaces the crate."
 );
 
 // The check of the two crates: a constant, so `cargo check` evaluates it too, in every build that compiles this
@@ -113,8 +113,30 @@ const _: () = {
 /// # }
 /// ```
 pub fn unicode_tables_warning() -> Option<String> {
-    warning_for(&UNICODE_TABLES)
+    warning_for(&reported_tables())
 }
+
+/// The tables the report reads: [`UNICODE_TABLES`].
+#[cfg(not(persia_unicode_report_probe))]
+const fn reported_tables() -> [(&'static str, (u8, u8, u8)); 3] {
+    UNICODE_TABLES
+}
+
+/// A probe build (`--cfg persia_unicode_report_probe`, the warning-side runs of `just repo-checks`; ROADMAP 10.5.19,
+/// ADR-0025 decision 4): the report reads the standard library as at a Unicode version no Rust carries, so an open
+/// and the `persia` command show the warning on a toolchain whose tables agree, as every toolchain's do once the
+/// analyzers are on the newest Unicode version. Analysis and [`UNICODE_TABLES`] are untouched: the switch can add a
+/// warning, never hide one. A cfg and not a feature, so no dependent and no `--all-features` can turn it on.
+#[cfg(persia_unicode_report_probe)]
+const fn reported_tables() -> [(&'static str, (u8, u8, u8)); 3] {
+    let [segmentation, normalization, (std, _)] = UNICODE_TABLES;
+    [segmentation, normalization, (std, PROBE_STD)]
+}
+
+/// What a probe build reports the standard library as: the stand-in `cargo xtask unicode-tables` writes into its
+/// copies of the two crates.
+#[cfg(persia_unicode_report_probe)]
+const PROBE_STD: (u8, u8, u8) = (99, 0, 0);
 
 /// [`unicode_tables_warning`] of `tables`, each a source and the Unicode version of its tables.
 fn warning_for(tables: &[(&str, (u8, u8, u8))]) -> Option<String> {
@@ -161,11 +183,11 @@ mod tests {
 
     #[test]
     fn narrowing_keeps_versions_and_saturates_past_u8() {
-        assert_eq!(narrow((17, 0, 0)), (17, 0, 0));
+        assert_eq!(narrow((18, 0, 0)), (18, 0, 0));
         assert_eq!(narrow((255, 1, 2)), (255, 1, 2));
         assert_eq!(narrow((256, u64::MAX, 0)), (255, 255, 0));
-        // 273 is 17 modulo 256: a truncating cast would read it as the pinned major.
-        assert!(!at_pinned(narrow((273, 0, 0))));
+        // 274 is 18 modulo 256: a truncating cast would read it as the pinned major.
+        assert!(!at_pinned(narrow((274, 0, 0))));
     }
 
     /// The tables are read from where they come from, in the order the check and the report assume.
@@ -225,7 +247,14 @@ mod tests {
         for (source, version) in UNICODE_TABLES {
             assert_eq!(version, UNICODE_VERSION, "{source} tables. {BUMP}");
         }
+        // A probe build reports the standard library as at another version, whatever it is at.
+        #[cfg(not(persia_unicode_report_probe))]
         assert_eq!(unicode_tables_warning(), None);
+        #[cfg(persia_unicode_report_probe)]
+        assert!(
+            unicode_tables_warning().is_some_and(|w| w.contains("std is on 99.0.0")),
+            "a probe build reports the standard library"
+        );
     }
 
     #[test]
