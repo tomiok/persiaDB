@@ -329,7 +329,7 @@ records the version, so an index keeps analyzing queries the way it was built. `
 language analyzers are at version 2 since the move to Unicode 18.0.0 (after `0.1.0-alpha`); `keyword`
 and `whitespace` are at version 1. Re-applying a definition with an unversioned `"es"` to a collection
 created at `es@1` leaves the field at `es@1` (SPEC §6.2.4), and `0.1.0-alpha` does not open a database
-with a collection at version 2. Fields that index edge n-grams analyze queries and synonyms without them
+with a field at version 2. Fields that index edge n-grams analyze queries and synonyms without them
 (SPEC §6.3.4).
 
 ### Durability

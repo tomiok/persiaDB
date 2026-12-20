@@ -1318,10 +1318,10 @@ bounded.
 (`persia_analysis::BUILTIN_ANALYZERS`; `builtin_analyzer(name, version)` builds one). Version 2 came with the move from
 Unicode 17.0.0 to 18.0.0 (§6.3.1, ADR-0025; ROADMAP 10.5.19): it has the chain of version 1, and in the probe
 contexts of §6.3.1 the new tables change its output only for text with characters first assigned in Unicode 18.0
-(12,860 code points; none assigned earlier). Version 1 of those seven is superseded and stays available: a field indexed with it
-keeps it (§6.2.4) and is analyzed with this build's tables, a name without a version is version 2 in a new
-definition (§6.2.2), and a build that has only version 1 refuses a database with a collection at version 2 as
-unsupported (§6.2.2). Built-in names are, and will stay, of the shape `[a-z][a-z0-9_-]*`
+(12,860 code points; none assigned earlier). Version 1 of those seven is superseded and stays available: a field
+indexed with it keeps it (§6.2.4) and is analyzed with this build's tables, a name without a version is version 2 in a
+new definition (§6.2.2: a new collection, or a field added to one), and a build that has only version 1 refuses a
+database with a field at version 2 as unsupported (§6.2.2). Built-in names are, and will stay, of the shape `[a-z][a-z0-9_-]*`
 (`persia_analysis::is_analyzer_name`), and so are registered ones (§6.2.2). A later release may make a name a
 caller registered a built-in: its `register` then fails (`RegisterError::Reserved`), before the caller's database
 opens with the built-in chain in place of its own. Each chain below is the whole definition of that version, with the tables and Unicode version its

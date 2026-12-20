@@ -139,8 +139,8 @@ at a version it lacks (SPEC §6.2.2). The release after `0.1.0-alpha` does that 
 `fr`, `it`, `pt` and `standard` are at version 2 (SPEC §6.3.3). It opens what `0.1.0-alpha` wrote and leaves those
 collections at version 1, which it analyzes on the 18.0.0 tables: in the contexts the fingerprint test probes (SPEC
 §6.3.1), only text with characters first assigned in Unicode 18.0 analyzes differently than when it was indexed.
-`0.1.0-alpha` cannot open a database in which the newer release created a collection with a text field on one of
-the seven.
+`0.1.0-alpha` cannot open a database with a text field at version 2 of one of the seven, which the newer release
+gives a new collection, or a field added to one, that names the analyzer without a version.
 
 Before 1.0, a release may refuse any file an earlier release wrote, but it does not misread one: a format version is
 frozen once a release writes it, a release before 1.0 included, so a later change to the layout sets an

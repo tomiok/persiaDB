@@ -100,18 +100,18 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   `FacetCounts::new(field, values)` build the values a caller expects of a search. A pattern that names their fields
   needs `..`. `BuiltinAnalyzer` stays buildable by its fields.
 - **Breaking** (`persia`): `de`, `en`, `es`, `fr`, `it`, `pt` and `standard` have version 2 (SPEC §6.3.3, ADR-0025
-  decision 5, ROADMAP 10.5.19): the chain of version 1 on the Unicode 18.0.0 tables (see the entries below on the MSRV and Unicode 18.0.0). `keyword` and
-  `whitespace` stay at version 1. A name without a version (`"analyzer": "en"`, `AnalyzerRef::builtin("en")`, the
-  default analyzer of a text field) is version 2 in a new collection, whose stored schema says `en@2`. A field of
-  an existing collection stays at version 1: the database opens with no message, and the field is indexed and
-  searched on the 18.0.0 tables, so text with characters first assigned in Unicode 18.0 can analyze differently
-  than when `0.1.0-alpha` indexed it; exact agreement needs the documents indexed again into a new collection
-  (SPEC §6.2.4). Version 1 stays listed and can be named (`"en@1"`), and `persia import --schema` still accepts
-  the file such a collection was created from: it reads an analyzer named without a version as the field's stored
-  version (ROADMAP 10.5.50). `0.1.0-alpha` has only version 1: it refuses,
-  as unsupported, a database in which this release created a collection with a text field on one of the seven,
-  including a database `0.1.0-alpha` wrote itself once this release has added such a collection to it (the
-  message names the field and the analyzer).
+  decision 5, ROADMAP 10.5.19): the chain of version 1 on the Unicode 18.0.0 tables (see the entries below on the
+  MSRV and Unicode 18.0.0). `keyword` and `whitespace` stay at version 1. A name without a version
+  (`"analyzer": "en"`, `AnalyzerRef::builtin("en")`, the default analyzer of a text field) is version 2 in a new
+  definition: a new collection, or a field added to an existing one, whose stored schema then says `en@2`. A field
+  that already exists stays at its version: the database opens with no message, and a field at version 1 is
+  indexed and searched on the 18.0.0 tables, so text with characters first assigned in Unicode 18.0 can analyze
+  differently than when `0.1.0-alpha` indexed it; exact agreement needs the documents indexed again into a new
+  collection (SPEC §6.2.4). Version 1 stays listed and can be named (`"en@1"`), and `persia import --schema` still
+  accepts the file a collection was created from: it reads an analyzer named without a version as the field's
+  stored version (ROADMAP 10.5.50). `0.1.0-alpha` has only version 1: it refuses, as unsupported, a database with a
+  text field at version 2 of one of the seven, also a database it wrote itself once this release has added such a
+  field or collection to it (the message names the field and the analyzer).
 - Docs: the project's status label is "Alpha", not "Pre-alpha", now that its first release, `v0.1.0-alpha`, is out
   (ROADMAP 10.5.27): the README's progress line, `docs/guide.md`, `docs/sdk/` and the website (its status notice, its
   pages' status lines, `llms.txt`). The on-disk format is still unstable until 1.0, and the release's notice still
@@ -148,14 +148,14 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 - Text analysis is defined by Unicode 18.0.0 (was 17.0.0; SPEC §6.3.1, `persia_analysis::UNICODE_VERSION`): the
   word boundaries of UAX #29, NFKC, and the case mappings and `char` properties of the standard library. In the
   contexts the fingerprint test probes, the output of `standard` and the six language analyzers differs on 12,860
-  code points, all first assigned in Unicode 18.0; no code point assigned earlier analyzes differently, and
-  `keyword` and `whitespace` do not change.
+  code points, all first assigned in Unicode 18.0, and none assigned earlier differs there; `keyword` and
+  `whitespace` do not change.
 - `unicode-segmentation` is required as `~1.14.0` (was `~1.13.3`) and `unicode-normalization` as `=0.1.26` (was
   `=0.1.25`), their releases on Unicode 18.0.0. A build that needs a `unicode-segmentation` below 1.14 or from
   1.15 on, or another `0.1.x` of `unicode-normalization`, cannot resolve with this `persia` (`docs/stability.md`).
-- A build with Rust 1.100.0 or 1.100.1 no longer reports its standard library's Unicode tables: they are at
-  18.0.0, the analyzers' version, so `persia_analysis::unicode_tables_warning()` is `None`, the engine logs no
-  warning at the first open and `persia` prints none. The report stays for a Rust whose standard library moves to
+- A build with Rust 1.100.0 or 1.100.1 no longer warns that its standard library's Unicode tables differ: they are
+  at 18.0.0, the analyzers' version, so `persia_analysis::unicode_tables_warning()` is `None`, the engine logs no
+  warning at the first create or open, and the `persia` command prints none. The report stays for a Rust whose standard library moves to
   another Unicode version. For contributors: no toolchain shows the warning any more, so `just repo-checks` and CI
   run its three tests a second time in a probe build on the pinned toolchain (`--cfg persia_unicode_report_probe`,
   in `target/unicode-report-probe`), where the report reads the standard library as at 99.0.0.

@@ -79,9 +79,9 @@ build carries one set of Unicode tables and cannot reproduce the output of the p
      are indexed and queried on the 18.0.0 tables: a query with a character new in 18.0 can miss text that
      `0.1.0-alpha` indexed around it, and the other way round, until the collection is rebuilt at version 2 (no
      command or API rebuilds one yet, ROADMAP 33.2.1; saying which fields are on a superseded version is ROADMAP
-     10.5.51). In the other direction `0.1.0-alpha` refuses, as unsupported, a database in which a newer build
-     created a collection with a text field on one of the seven, also one it wrote itself and a newer build added
-     such a collection to.
+     10.5.51). In the other direction `0.1.0-alpha` refuses, as unsupported, a database with a text field at version
+     2 of one of the seven, which a newer build gives a new collection, or a field added to one, that names the
+     analyzer without a version: also a database it wrote itself once a newer build added such a field to it.
    - **The warning side of the report is a probe build.** The dated nightly's std is on 18.0.0 too and no Rust
      carries a later version, so no toolchain shows the warning of decision 4 any more. `just repo-checks` and CI
      run the three tests in a build with `--cfg persia_unicode_report_probe`, on the pinned toolchain and in its
