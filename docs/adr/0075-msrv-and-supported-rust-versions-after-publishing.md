@@ -2,8 +2,8 @@
 
 - Status: proposed
 - Date: 2026-12-12
-- Related: CLAUDE.md "Toolchain"; SPEC §6.3.1, §15; ROADMAP 0.1.2.1, 10.5.1, 10.5.8, 10.5.10, 10.5.13; ADR-0003,
-  ADR-0025
+- Related: CLAUDE.md "Toolchain"; SPEC §6.3.1, §15; ROADMAP 0.1.2.1, 10.5.1, 10.5.8, 10.5.10, 10.5.13, 10.5.19;
+  ADR-0003, ADR-0025
 
 ## Context
 
@@ -49,6 +49,11 @@ At this ADR's date the pinned toolchain and the MSRV are Rust 1.99.0, and the ne
    minor. Cargo's MSRV-aware resolver (the default with resolver 3) then picks, for a user on an older Rust, the last
    release that supports it. It has an entry under **Changed** in `CHANGELOG.md`. A patch release never changes
    `rust-version`. Lowering it is allowed in any release once CI proves the lower version.
+   Amended 2026-12-20 (ROADMAP 10.5.19, the maintainer's decision): After a pre-release, its normal version or a
+   later pre-release of it may raise the MSRV, move the exact pin and the bound, and add analyzer versions. A
+   pre-release promises nothing, as `docs/stability.md` already says of the API. The first use is the move to
+   Unicode 18.0.0: the MSRV is Rust 1.100.0, the first Rust whose std carries it, and the release after
+   `0.1.0-alpha` is a later pre-release of `0.1.0`.
 4. **CI proves the MSRV.** A job, `msrv` in `.github/workflows/ci.yml`, installs the toolchain named by
    `rust-version` and runs `just msrv`: `cargo +<msrv> check --workspace --all-targets --all-features --locked`
    always (every feature, so code behind one is checked too), and `cargo +<msrv> test --workspace --locked` when
@@ -68,6 +73,11 @@ At this ADR's date the pinned toolchain and the MSRV are Rust 1.99.0, and the ne
    still reaches a build. `persia-analysis` also fails to compile when either Unicode crate states another version
    than `UNICODE_VERSION` (ADR-0025 decision 4). The cost is the same kind: a downstream graph that needs
    `unicode-segmentation ^1.14` does not resolve beside `persia`.
+   Amended 2026-12-20 (ROADMAP 10.5.19, ADR-0025 decision 5): the analyzers moved to Unicode 18.0.0, so the pin is
+   `unicode-normalization = "=0.1.26"` and the bound `unicode-segmentation = "~1.14.0"` (`>=1.14.0, <1.15.0`),
+   the releases on 18.0.0, with version 2 of the seven analyzers the move changes. The cost turns over: a
+   downstream graph that needs `unicode-normalization =0.1.25`, a `unicode-segmentation` below 1.14 or one from
+   1.15 on does not resolve beside `persia`. The sentence added to decision 3 covers this move too.
 
 ## Consequences
 
@@ -85,5 +95,15 @@ At this ADR's date the pinned toolchain and the MSRV are Rust 1.99.0, and the ne
   the build instead was rejected: every release would stop building on the stable Rust that moves std, which
   decision 2 forbids, and a release on the new version would need an MSRV that N = 2 allows only one stable
   release later. Moving the analyzers to Unicode 18.0.0 is ROADMAP 10.5.19.
+- Amended 2026-12-20 (ROADMAP 10.5.19): the move is made. The MSRV is Rust 1.100.0 and the pinned toolchain
+  1.100.1, so the two differ for the first time and the `msrv` job runs the suite on 1.100.0 as well. The pin bump,
+  the MSRV raise and the Unicode move landed as one change, against the consequence above that the MSRV is raised
+  in a change of its own and against CLAUDE.md's standalone pin bump: they cannot be separated. The pin alone fails
+  the unit test that holds std to `UNICODE_VERSION`, the MSRV cannot be newer than the pin, an MSRV left on 1.99
+  runs that test on a std at 17.0.0, and the two crates cannot move before std without a build whose tables
+  disagree. The maintainer approved the exception. By N = 2 (decision 2) a release with this MSRV can be published
+  only once Rust 1.101.0 is stable: on 2026-12-20 the newest stable is 1.100.1, so `main` cannot be released until
+  then. The Unicode sentence of the item above is history: every stable Rust from the MSRV on now carries the
+  analyzers' Unicode version, until one moves std again.
 - CLAUDE.md "Toolchain", the comments of `Cargo.toml` and `rust-toolchain.toml`, README and `docs/stability.md`
   state the new rule.

@@ -13,7 +13,7 @@
 <p align="center">
   <a href="https://github.com/tomiok/persiaDB/actions/workflows/ci.yml"><img src="https://github.com/tomiok/persiaDB/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/github/license/tomiok/persiaDB" alt="License: Apache-2.0"></a>
-  <a href="./rust-toolchain.toml"><img src="https://img.shields.io/badge/rust-1.99.0-000000?logo=rust&amp;logoColor=white" alt="Rust 1.99.0"></a>
+  <a href="./rust-toolchain.toml"><img src="https://img.shields.io/badge/rust-1.100.1-000000?logo=rust&amp;logoColor=white" alt="Rust 1.100.1"></a>
   <a href="https://tomiok.github.io/persiaDB/"><img src="https://img.shields.io/badge/docs-tomiok.github.io%2FpersiaDB-000000" alt="Documentation"></a>
 </p>
 
@@ -219,7 +219,7 @@ The on-disk layout is a versioned format of this repository, specified in [`SPEC
 | XXH3 | [`hash.rs`](./crates/persia-format/src/hash.rs) | XXH3-64 and XXH3-128, default secret, seed 0, for content and routing hashes. Integrity is CRC32C. Blob ids are SHA-256 ([ADR-0002](./docs/adr/0002-blob-hash-sha256.md)). |
 | mmap | [`mmap.rs`](./crates/persia-format/src/mmap.rs), [ADR-0010](./docs/adr/0010-mmap-unsafe-boundary-and-sigbus.md) | Read-only mapping of an immutable file range. A fault on a mapped page ends the process. Callers that cannot accept that use positioned reads. |
 | `ByteSource` | [`source.rs`](./crates/persia-format/src/source.rs) | One buffer type for mapped, heap, and cached bytes. Clone and `slice` share the underlying `bytes::Bytes` (or the mapping) without copying the payload. |
-| Unicode | [`persia-analysis`](./crates/persia-analysis/src/lib.rs), SPEC §6.3 | UAX #29 word boundaries and NFKC, pinned to Unicode **17.0.0**. Built-in analyzers: `standard`, `keyword`, `whitespace`, `en`, `es`, `pt`, `fr`, `de`, `it`. Stemmers for German, English, Spanish, French, Italian, and Portuguese. |
+| Unicode | [`persia-analysis`](./crates/persia-analysis/src/lib.rs), SPEC §6.3 | UAX #29 word boundaries and NFKC, pinned to Unicode **18.0.0**. Built-in analyzers: `standard`, `keyword`, `whitespace`, `en`, `es`, `pt`, `fr`, `de`, `it`. Stemmers for German, English, Spanish, French, Italian, and Portuguese. |
 | Fuzzing | [`fuzz/fuzz_targets`](./fuzz/fuzz_targets), [`.github/workflows/fuzz.yml`](./.github/workflows/fuzz.yml) | cargo-fuzz on every target. Pull requests lint the fuzz crate. The scheduled workflow runs the targets on a dated nightly. |
 | CI | [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) | `rustfmt`, clippy `-D warnings` on the workspace and the fuzz crate, `cargo test --workspace` on Linux and macOS, format and storage tests on Windows, Miri on `persia-format` and the pure parsers of `persia-engine`, `cargo deny` (bans, licenses, sources), dependency direction, golden fixtures, and a fresh `PROGRESS.md`. Advisories run daily. |
 
@@ -390,7 +390,7 @@ git clone https://github.com/tomiok/persiaDB.git && cd persiaDB
 cargo test --workspace
 ```
 
-rustup installs the pinned toolchain from [`rust-toolchain.toml`](./rust-toolchain.toml) (Rust 1.99.0). The MSRV, which may be older, and the Rust versions a release supports are in [`docs/stability.md`](./docs/stability.md#supported-rust-versions). Before a pull request: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace`, `cargo xtask check-deps`, and `cargo xtask progress --check`. The long form is [`CONTRIBUTING.md`](./CONTRIBUTING.md).
+rustup installs the pinned toolchain from [`rust-toolchain.toml`](./rust-toolchain.toml) (Rust 1.100.1). The MSRV, which may be older, and the Rust versions a release supports are in [`docs/stability.md`](./docs/stability.md#supported-rust-versions). Before a pull request: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace`, `cargo xtask check-deps`, and `cargo xtask progress --check`. The long form is [`CONTRIBUTING.md`](./CONTRIBUTING.md).
 
 By participating you agree to the [Code of Conduct](./CODE_OF_CONDUCT.md). Report security issues in private, as [`SECURITY.md`](./SECURITY.md) describes. Fixes land on `main` and are released on the newest `0.x` line, `0.1.x` today. Treat a panic or unbounded memory use on a crafted database file as a security issue (SPEC §17).
 

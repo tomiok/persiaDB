@@ -324,10 +324,12 @@ the language analyzers `en`, `es`, `pt`, `fr`, `de`, and `it` (stopwords, a Snow
 folding; `es` keeps `ñ`). SPEC §6.3.3 lists each one's full chain; `fr`, `de`, and `it` are ROADMAP 4.4.10.
 Positions, used for phrases, are opt-in per field (SPEC §18.4).
 
-A field names its analyzer as `"es"` (the current version) or `"es@1"`; the stored schema always
-records the version, so an index keeps analyzing queries the way it was built. Re-applying a
-definition with an unversioned `"es"`, after a release that adds `es@2`, leaves the field at `es@1`
-(SPEC §6.2.4). Fields that index edge n-grams analyze queries and synonyms without them
+A field names its analyzer as `"es"` (the current version) or `"es@2"`; the stored schema always
+records the version, so an index keeps analyzing queries the way it was built. `standard` and the
+language analyzers are at version 2 since the move to Unicode 18.0.0 (after `0.1.0-alpha`); `keyword`
+and `whitespace` are at version 1. Re-applying a definition with an unversioned `"es"` to a collection
+created at `es@1` leaves the field at `es@1` (SPEC §6.2.4), and `0.1.0-alpha` does not open a database
+with a collection at version 2. Fields that index edge n-grams analyze queries and synonyms without them
 (SPEC §6.3.4).
 
 ### Durability
@@ -888,8 +890,8 @@ and Windows), this guide's milestone status kept by `cargo xtask progress` (10.5
 bound for the blob store's stop-after-a-panic test (10.5.37), the install scripts for Linux, macOS and Windows
 (10.5.7), and a Homebrew tap whose formulae a script writes from a Release's signed checksum file (10.5.6: its CI
 job installs `persia` from the tap on macOS and Linux). In progress: 10.1.70. Left for v1.0: the rest of release
-engineering (10.5: static musl archives, the move of the analyzers to Unicode 18.0.0, and the first commit by the
-tap's `update` workflow, at the next Release).
+engineering (10.5: static musl archives, and the first commit by the tap's `update` workflow, at the next
+Release).
 See [Embedded API](#embedded-api).
 
 ### M11 — Server

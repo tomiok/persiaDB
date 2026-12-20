@@ -132,6 +132,15 @@ Writing to a file with a newer release can make it unreadable by an older one: n
 format, and a database may mix segment versions while compaction upgrades the old ones (SPEC §15). Golden files for
 every released format version are kept forever, and CI opens them (SPEC §15).
 
+A version of a built-in analyzer is not a format version, and acts like one in one direction. A release that moves
+the analyzers to another Unicode version gives a new version to each one whose output changes (SPEC §6.3.1) and
+writes it into the collections it creates; an older release refuses, as unsupported, a database with a collection
+at a version it lacks (SPEC §6.2.2). The release after `0.1.0-alpha` does that for Unicode 18.0.0: `de`, `en`, `es`,
+`fr`, `it`, `pt` and `standard` are at version 2 (SPEC §6.3.3). It opens what `0.1.0-alpha` wrote and leaves those
+collections at version 1, where only text with characters new in Unicode 18.0 can analyze differently than when it
+was indexed; `0.1.0-alpha` cannot open a database in which the newer release created a collection with a text
+field on one of the seven.
+
 Before 1.0, a release may refuse any file an earlier release wrote, but it does not misread one: a format version is
 frozen once a release writes it, a release before 1.0 included, so a later change to the layout sets an
 `incompat_flags` or `rocompat_flags` bit, or bumps `format_major` or the changed encoding's version, and a release that
@@ -199,25 +208,29 @@ the two differ (ADR-0075).
   Rust release on the day it is published: the latest stable and the one before it are always supported.
 - Raising the MSRV is a minor release, never a patch (before 1.0, a `0.x` minor), with an entry under **Changed** in
   `CHANGELOG.md`. Cargo's MSRV-aware resolver (resolver 3) can then pick, for a user on an older Rust, the last
-  release that builds.
+  release that builds. After a pre-release, its normal version or a later pre-release of it may raise the MSRV,
+  move the exact pin and the bound, and add analyzer versions (ADR-0075, amended 2026-12-20): the release after
+  `0.1.0-alpha` does all three.
 - CI's `msrv` job checks every target and every feature of the workspace with the MSRV toolchain, and runs the test
   suite with it whenever the MSRV differs from the toolchain the repository pins for development
   (`rust-toolchain.toml`, which may be newer, never older).
 - Building is not the whole promise for text analysis. The analyzers read std's Unicode tables (case mappings and
-  `char` properties), and a Rust newer than the pinned toolchain may carry another Unicode version than the 17.0.0
-  SPEC §6.3.1 defines analysis by: Rust 1.100.0 and later carry 18.0.0. Such a build compiles and says so
-  (ADR-0025 decision 4): the engine logs one `tracing` warning per process the first time a database is created or
-  opened, the `persia` command prints it to standard error, and `persia_analysis::UNICODE_TABLES` states the
-  version of each set of tables (reading it needs `persia-analysis` as a direct dependency, at `persia`'s version).
-  Text can then analyze differently from a build on 17.0.0 wherever the two versions differ, so index and query
-  with the same build; analyzer output is the one SPEC §6.3.1 states only on a Rust whose std is on Unicode 17.0.0.
+  `char` properties), and SPEC §6.3.1 defines analysis by Unicode 18.0.0, which the std of Rust 1.100.0 (the MSRV)
+  and of 1.100.1 carries: on those a build reports nothing. A later Rust may carry another Unicode version. Such a
+  build compiles and says so (ADR-0025 decision 4): the engine logs one `tracing` warning per process the first
+  time a database is created or opened, the `persia` command prints it to standard error, and
+  `persia_analysis::UNICODE_TABLES` states the version of each set of tables (reading it needs `persia-analysis`
+  as a direct dependency, at `persia`'s version). Text can then analyze differently from a build on 18.0.0
+  wherever the two versions differ, so index and query with the same build; analyzer output is the one SPEC §6.3.1
+  states only on a Rust whose std is on Unicode 18.0.0.
 - Two dependencies are pinned exactly: `fst` (`=0.4.7`, whose parser the engine re-checks) and
-  `unicode-normalization` (`=0.1.25`, the analyzers' Unicode 17.0.0, SPEC §6.3.1). A third is bounded:
-  `unicode-segmentation` (`~1.13.3`, the 1.13 releases; 1.14.0 moves to Unicode 18.0.0). A project that needs
-  another `0.4.x` of `fst`, another `0.1.x` of `unicode-normalization` or a `unicode-segmentation` from 1.14 on in
-  the same build cannot use that release of `persia` (a semver-incompatible version of any of them can sit beside
-  it); moving a pin or the bound is a minor release. A build that replaces either Unicode crate with one at another
-  Unicode version (a `[patch]`) does not compile: `persia-analysis` checks the version each states (ADR-0025).
+  `unicode-normalization` (`=0.1.26`, the analyzers' Unicode 18.0.0, SPEC §6.3.1). A third is bounded:
+  `unicode-segmentation` (`~1.14.0`, the 1.14 releases, on Unicode 18.0.0). A project that needs another `0.4.x` of
+  `fst`, another `0.1.x` of `unicode-normalization`, or a `unicode-segmentation` below 1.14 or from 1.15 on in the
+  same build cannot use that release of `persia` (a semver-incompatible version of any of them can sit beside it);
+  moving a pin or the bound is a minor release, or the release after a pre-release (above). A build that replaces
+  either Unicode crate with one at another Unicode version (a `[patch]`) does not compile: `persia-analysis`
+  checks the version each states (ADR-0025).
 
 ## Supported versions
 

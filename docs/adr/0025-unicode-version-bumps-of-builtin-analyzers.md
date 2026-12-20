@@ -2,7 +2,7 @@
 
 - Status: proposed
 - Date: 2026-10-26
-- Related: SPEC §6.3, §6.3.1, §6.3.3, §6.2.4; ROADMAP 4.1 (review), 4.4.6, 10.5.13; ADR-0075
+- Related: SPEC §6.3, §6.3.1, §6.3.3, §6.2.4; ROADMAP 4.1 (review), 4.4.6, 10.5.13, 10.5.19; ADR-0075
 
 ## Context
 
@@ -62,6 +62,34 @@ build carries one set of Unicode tables and cannot reproduce the output of the p
      passes it, and stays the business of the fingerprints, which run here and not in a user's build. A `1.13.x`
      release of `unicode-segmentation` newer than the locked one reaches a user's fresh build before this
      repository's lockfile.
+5. **The move to Unicode 18.0.0** (added 2026-12-20, ROADMAP 10.5.19, the maintainer's decisions). The release
+   after `0.1.0-alpha` ships on 18.0.0. The versions decision 4 names are those of its date; this decision moves
+   them:
+   - **The three sources move together.** `UNICODE_VERSION` is `(18, 0, 0)`, `unicode-segmentation` is required as
+     `~1.14.0` and `unicode-normalization` as `=0.1.26`, and the MSRV is Rust 1.100.0, the first whose std carries
+     18.0.0 (ADR-0075, amended the same day). Measured with the fingerprints of decision 1: with
+     `unicode-segmentation` on 18.0.0, `unicode-normalization` and std each change output too (four builds that
+     differ only in those two sources give four fingerprints for `de`), so no release can mix them.
+   - **Version 2 for the seven that move.** `de`, `en`, `es`, `fr`, `it`, `pt` and `standard` get version 2, with
+     the chain of version 1; `keyword` and `whitespace` move in no build and stay at 1 (decision 2). Version 1 of
+     the seven stays listed (decision 3). In the probe contexts the outputs differ on 12,860 code points, the same
+     set for each of the seven, all first assigned in Unicode 18.0 (it assigns 13,007); no code point assigned
+     earlier changes. 68 of them depend on the normalization tables and 20 on std's case mappings.
+   - **What a database of `0.1.0-alpha` meets.** It opens with no message, its fields stay at version 1, and they
+     are indexed and queried on the 18.0.0 tables: a query with a character new in 18.0 can miss text that
+     `0.1.0-alpha` indexed around it, and the other way round, until the collection is rebuilt at version 2 (no
+     command or API rebuilds one yet, ROADMAP 33.2.1; saying which fields are on a superseded version is ROADMAP
+     10.5.51). In the other direction `0.1.0-alpha` refuses, as unsupported, a database in which a newer build
+     created a collection with a text field on one of the seven, also one it wrote itself and a newer build added
+     such a collection to.
+   - **The warning side of the report is a probe build.** The dated nightly's std is on 18.0.0 too and no Rust
+     carries a later version, so no toolchain shows the warning of decision 4 any more. `just repo-checks` and CI
+     run the three tests in a build with `--cfg persia_unicode_report_probe`, on the pinned toolchain and in its
+     own target directory: under that cfg `unicode_tables_warning` reads the standard library as at 99.0.0.
+     `UNICODE_TABLES` and analysis are untouched, so the switch can add a warning and never hide one, and being a
+     cfg it is no feature a dependent or `--all-features` can turn on. What it gives up: the path from a std that
+     really differs is no longer run end to end, and rests on the unit tests of the sentence and on
+     `UNICODE_TABLES` reading `char::UNICODE_VERSION`.
 
 ## Consequences
 
@@ -77,13 +105,17 @@ build carries one set of Unicode tables and cannot reproduce the output of the p
   (`LowercaseFilter`, the whitespace tokenizer, query-text splitting), and says so only through the warning: a host
   that installs no `tracing` subscriber and never reads `UNICODE_TABLES` sees nothing. Moving the analyzers to the
   Unicode version of the newest stable Rust (ROADMAP 10.5.19), or tables of their own for those properties
-  (ROADMAP 10.5.20), would end that.
+  (ROADMAP 10.5.20), would end that. Amended 2026-12-20: decision 5 made that move, so every stable Rust from the
+  MSRV on agrees with `UNICODE_VERSION` until one moves std again.
 - `cargo xtask unicode-tables` (CI's `repo-checks` job) builds a probe against a copy of each crate with its stated
   version rewritten, and requires the build to fail in `persia-analysis` with that crate's message. The report is
   tested on both sides: with the pinned toolchain the tests show that nothing is reported, and `just repo-checks`
   runs them again with the dated nightly, whose std is ahead, where they show the one warning. Those runs set
   `PERSIA_EXPECT_UNICODE_REPORT`, so they fail, rather than pass on the other side, once the nightly's std equals
-  `UNICODE_VERSION` (ROADMAP 10.5.19 meets that).
+  `UNICODE_VERSION` (ROADMAP 10.5.19 meets that). Amended 2026-12-20: it did, and the second run is now the probe
+  build of decision 5, which sets the same variable.
+- The compatibility of decision 5 is one-way in practice too: a program on `0.1.0-alpha` cannot read what the next
+  release creates, and nothing in a newer build says that a collection is still at version 1.
 
 ## Alternatives considered
 
@@ -101,3 +133,14 @@ build carries one set of Unicode tables and cannot reproduce the output of the p
   tightened, but every new project's first build fails until its user runs `cargo update --precise`. Rejected by
   the maintainer (2026-12-12) for the bound. An exact `=1.13.3` would also stop a table-changing `1.13.x`, at the
   cost of refusing every other `1.13.x` in a downstream graph.
+- **Stay on 17.0.0** (decision 5): the pinned toolchain could then never leave 1.99, and every build from source on
+  Rust 1.100 or later would analyze with std's 18.0.0 tables and say so only through the warning.
+- **Keep version 1 and let its output change** (decision 5), since a pre-release promises nothing: fewer tests to
+  touch, but an older build would then open and write a newer build's database on its own tables with no refusal,
+  and nothing would tell which collections predate the move.
+- **Version 2 for all nine** (decision 5): uniform, but decision 2 gives a new version only to the analyzers whose
+  fingerprint moves.
+- **For the warning side** (decision 5): a dated nightly on the next Unicode version does not exist; running the
+  three tests on Rust 1.99.0 with `--ignore-rust-version` shows the real path but makes a Rust below the MSRV a
+  second, undeclared one for everything those tests build; a Cargo feature in place of the cfg follows the
+  `test-hooks` precedent but can be turned on by any dependent and by `--all-features`.
