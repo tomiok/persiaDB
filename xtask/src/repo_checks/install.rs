@@ -180,7 +180,7 @@ fn ci_s_install_job_runs_the_script_and_the_readme_names_it() {
 /// `$FAKE_SERVED/log`, and answers with the file at the address's path (without `https://`) under `$FAKE_SERVED`, or
 /// fails as a 404 makes `curl -f` fail when there is none.
 #[cfg(unix)]
-const FAKE_CURL: &str = r#"#!/bin/sh
+pub(super) const FAKE_CURL: &str = r#"#!/bin/sh
 [ "$#" = 7 ] && [ "$1" = --proto ] && [ "$2" = =https ] && [ "$3" = --tlsv1.2 ] && [ "$4" = -fsSL ] \
     && [ "$5" = -o ] || exit 64
 echo "$7" >> "$FAKE_SERVED/log"

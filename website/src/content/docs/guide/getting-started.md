@@ -183,6 +183,14 @@ Invoke-WebRequest -UseBasicParsing -OutFile install.ps1 https://raw.githubuserco
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
+With [Homebrew](https://brew.sh), on macOS and Linux, the tap [`tomiok/homebrew-persia`](https://github.com/tomiok/homebrew-persia) installs the archive the install script installs, of the Release the tap was last updated to (by hand, after each Release), checked against the `sha256` its formula took from the release's signed checksum file (Homebrew itself checks no signature):
+
+```bash
+brew install tomiok/persia/persia
+```
+
+The full name taps the repository and trusts that one formula of the tap, and in a terminal Homebrew asks you to confirm it; after it the short name works too (`brew upgrade persia`). To install by the short name, `brew install persia`, tap and trust the tap first: `brew tap tomiok/persia`, then `brew trust tomiok/persia`.
+
 From the release after `0.1.0-alpha` on, `cargo binstall persia-cli@X.Y.Z` also installs the prebuilt binary (name the version: like Cargo, binstall picks a pre-release only then), but by default checks no signature and no checksum.
 
 From a clone of the repository, run it as `cargo run -p persia-cli -- <command>`. Import a JSON Lines file into a new database, search it, and print its statistics:

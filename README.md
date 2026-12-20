@@ -30,7 +30,7 @@
 </p>
 
 <!-- BEGIN GENERATED progress:summary by `cargo xtask progress`. Do not edit by hand. -->
-**Alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **583 of 754** MVP leaves done (77%), 2 in progress (last snapshot 2026-12-19). Post-MVP work is 1 of 301 and sits outside that percentage.
+**Alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **586 of 756** MVP leaves done (78%), 1 in progress (last snapshot 2026-12-19). Post-MVP work is 1 of 302 and sits outside that percentage.
 <!-- END GENERATED progress:summary -->
 
 On `main` today, the [`persia`](./crates/persia/src/lib.rs) crate opens a single-file database, stores documents and blobs, and runs a ranked search (BM25F, filters, sorts, facets, cursors) that relaxes by default when a query finds too few hits. Writes go through a checksummed WAL with crash recovery, and commits, merges, and compaction run on the database's own thread. The first release, `v0.1.0-alpha`, is an alpha. Format 1.0 is frozen, with no compatibility promise until the v1.0 release ([SPEC §15](./SPEC.md#15-versioning-and-compatibility)): a later `0.x` release may refuse a file this one wrote, so a database may have to be built again from the data it was indexed from ([`docs/stability.md`](./docs/stability.md#the-on-disk-format)). The internals are in [`SPEC.md`](./SPEC.md).
@@ -139,6 +139,14 @@ On Windows (x86_64), [`scripts/install.ps1`](./scripts/install.ps1) does the sam
 Invoke-WebRequest -UseBasicParsing -OutFile install.ps1 https://raw.githubusercontent.com/tomiok/persiaDB/main/scripts/install.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
+
+With [Homebrew](https://brew.sh), on macOS and Linux, the tap [`tomiok/homebrew-persia`](https://github.com/tomiok/homebrew-persia) installs the archive the install script installs, of the Release the tap was last updated to (by hand, after each Release), checked against the `sha256` its formula took from the release's signed checksum file (Homebrew itself checks no signature; [`docs/releasing.md`](./docs/releasing.md#homebrew)):
+
+```bash
+brew install tomiok/persia/persia
+```
+
+The full name taps the repository and trusts that one formula of the tap, and in a terminal Homebrew asks you to confirm it; after it the short name works too (`brew upgrade persia`). To install by the short name, `brew install persia`, tap and trust the tap first: `brew tap tomiok/persia`, then `brew trust tomiok/persia`.
 
 From the release after `0.1.0-alpha` on, `cargo binstall persia-cli@X.Y.Z` also installs the prebuilt binary (name the version: like Cargo, binstall picks a pre-release only then), but by default checks no signature and no checksum ([`docs/releasing.md`](./docs/releasing.md#cargo-binstall)).
 
@@ -330,7 +338,7 @@ MVP (M0–M15) is the v1.0 release. The live graph, the burn-up, and the ready-n
 | **M7** Query engine & ranking | ✅ done | 51/51 |
 | **M8** Zero-results avoidance | 🔨 in progress | 56/60 |
 | **M9** Blob store | ✅ done | 44/44 |
-| **M10** Embedded API | 🔨 in progress | 107/112 |
+| **M10** Embedded API | 🔨 in progress | 110/114 |
 | **M11** Server | ⏳ blocked | 0/25 |
 | **M12** Cloud storage backends | ⏳ blocked | 0/29 |
 | **M13** Distribution & Kubernetes | ⏳ blocked | 0/34 |

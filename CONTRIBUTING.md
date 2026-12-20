@@ -39,7 +39,8 @@ pull request, but for three steps only CI runs (the analyzer fingerprints of `te
 `repo-checks`, and cargo-deny on `benches/compare`). CI alone also runs the slower `miri`, `msrv`, `publish-dry-run`
 and `package-tests` jobs (`just miri`, `just msrv`, `just publish-dry-run`, `just package-tests`) and the Windows job
 (`test-windows`), and the `install` and `binstall` jobs, which install the newest Release with `scripts/install.sh`
-(and `scripts/install.ps1` on Windows) and the Release of the workspace's version with cargo-binstall.
+(and `scripts/install.ps1` on Windows) and the Release of the workspace's version with cargo-binstall, and the `brew`
+job, which installs `persia` from the Homebrew tap and audits its formulae.
 `scripts/lint.sh` runs shellcheck on `scripts/*.sh` and actionlint on `.github/workflows/`, `scripts/powershell.sh`
 runs PSScriptAnalyzer on `scripts/*.ps1` (and gives the tests of `scripts/install.ps1` their PowerShell; those tests
 also need `zip`, and are skipped with a message without it or without the network, except in CI), and

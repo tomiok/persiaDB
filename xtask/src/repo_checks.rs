@@ -9,8 +9,9 @@
 //! (`repo_checks/release.rs`), the release workflow, its script and every workflow's pinned actions
 //! (`repo_checks/dist.rs`), the lint of the shell scripts and the workflows (`repo_checks/lint.rs`), the semver
 //! check of `persia`'s API (`repo_checks/semver.rs`), the feature gates of `persia`'s tests
-//! (`repo_checks/gates.rs`), who may make a release (`repo_checks/settings.rs`), and the manual workflow that
-//! checks a Release's macOS downloads (`repo_checks/macos_release.rs`).
+//! (`repo_checks/gates.rs`), who may make a release (`repo_checks/settings.rs`), the manual workflow that
+//! checks a Release's macOS downloads (`repo_checks/macos_release.rs`), and the script that writes the Homebrew
+//! tap's formulae (`repo_checks/tap.rs`).
 
 #[cfg(test)]
 mod binstall;
@@ -48,6 +49,8 @@ mod semver;
 mod settings;
 #[cfg(test)]
 mod stability;
+#[cfg(test)]
+mod tap;
 
 #[cfg(test)]
 mod tests {

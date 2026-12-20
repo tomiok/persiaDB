@@ -27,7 +27,7 @@
 //!
 //! **The relaxation rule** ([`names_outcome`], [`sets_budget`]). A sample with a line that names a relaxation
 //! outcome (the text `relaxation.`, `.relaxation` or `RelaxLevel::`) sets the largest budget somewhere,
-//! [`BUDGET_MS`]: `"budget_ms": 60000` in a JSON string, or `budget_ms(60_000)`, on a line that is not a comment.
+//! [`BUDGET_MS`]: `"budget_ms": 60000` in a JSON string, or `budget_ms(60_000)`, outside a comment.
 //! Without it, each such line of the sample is in [`EXCUSED`], by its file and its text, with its [`Reason`]. An
 //! entry excuses one line: a line added to a sample needs its own entry, also when its text is already listed for
 //! another line of the file, and an entry no line needs fails the check.
@@ -39,7 +39,10 @@
 //! - a sample no line of which names an outcome as above: one that asserts only hits which a step past L0 gives,
 //!   or that reads the outcome another way (`hit.level`, `Hit::step`, a local variable, the response JSON);
 //! - where the budget is set: one `budget_ms` 60000 passes the whole sample, also when it is on another collection
-//!   or another request than the one a line asserts, or in a comment that follows code on its line;
+//!   or another request than the one a line asserts, in a string literal that is no request (the text
+//!   `budget_ms(60_000)` in a printed message), or in a comment that a line read on its own does not show to be one
+//!   (a line is read as if it began in code): on a line that closes a string literal begun on a line before, or on
+//!   a line of a block comment (`/* */`) begun on a line before;
 //! - whether an entry's reason is true: review reads it;
 //! - blocks that are not Rust (a response JSON a page shows), the SPEC's examples, and the README's and the landing
 //!   page's quickstart, which `samples.rs` holds equal to the getting-started guide's first sample, read here;
@@ -52,6 +55,7 @@ use std::path::Path;
 
 use super::guides::{doctest, fences, read, root};
 use super::samples::doctested_pages;
+use crate::miri_filters::without_comments;
 
 /// The smallest timeout a sample may set, other than zero (ROADMAP 10.5.42 chose 5 seconds for the faceted-search
 /// guide's `## Deadlines` sample, the value the `SearchRequest::timeout` doctest had).
@@ -283,14 +287,15 @@ fn names_outcome(line: &str) -> bool {
 }
 
 /// Whether `line` sets the relaxation budget to [`BUDGET_MS`]: `"budget_ms": 60000` or `budget_ms(60_000)`. A
-/// comment line sets nothing (a `//` line, also a hidden one); a doctest's hidden line of code does. A comment that
-/// follows code on a line is not told apart from the code.
+/// comment that begins on the line sets nothing: the line is read without its comments ([`without_comments`], which
+/// keeps a `//` inside a string literal that begins on the line), so neither a comment line, also a hidden one, nor
+/// a comment that follows code on the line (ROADMAP 10.5.45). A doctest's hidden line of code does set it. Each
+/// line is read on its own, as if it began in code: on a line that closes a string literal begun on a line before,
+/// a comment is not told apart from the string, and a line of a block comment begun on a line before is read as
+/// code.
 fn sets_budget(line: &str) -> bool {
-    let code = line.trim_start();
-    let code = code.strip_prefix('#').map_or(code, str::trim_start);
-    if code.starts_with("//") {
-        return false;
-    }
+    let line = without_comments(line);
+    let line = line.as_str();
     let call = |argument: Option<&str>| {
         argument
             .and_then(|a| number(a.trim()))
@@ -695,7 +700,8 @@ fn outcomes_and_budgets_are_read_by_their_text() {
     ] {
         assert!(sets_budget(line), "{line}");
     }
-    // Only the largest budget counts, written as a number, and not in a comment line (also a hidden one).
+    // Only the largest budget counts, written as a number, and not in a comment: a comment line (also a hidden
+    // one), or a comment that follows code on its line.
     for line in [
         r#""relaxation": {"budget_ms": 6000}}"#,
         r#""relaxation": {"budget_ms": 600000}}"#,
@@ -707,6 +713,7 @@ fn outcomes_and_budgets_are_read_by_their_text() {
         r#"    // "relaxation": {"budget_ms": 60000}}"#,
         "// let request = request.relax(RelaxOptions::default().budget_ms(60_000));",
         r#" # // "budget_ms": 60000"#,
+        r#"let page = notes.search(&request)?; // "budget_ms": 60000"#,
     ] {
         assert!(!sets_budget(line), "{line}");
     }
