@@ -400,8 +400,8 @@ jobs:
     # name trusts that one formula; `brew audit` loads a formula only once it or its tap is trusted, and
     # `persia-server` is neither, so the tap is trusted before both formulae are audited. `persia-server` is not
     # installed: `brew fetch` downloads its archive for the runner and fails when the formula's `sha256` is not the
-    # archive's (ROADMAP 10.5.49; the audit only asks whether the address answers). `brew style` runs on every
-    # runner but the Intel Mac, where Homebrew has no bottle of shellcheck and builds it with its compiler from source
+    # archive's (ROADMAP 10.5.49; by Homebrew's source the audit only asks whether the address answers). `brew style`
+    # runs on every runner but the Intel Mac, where Homebrew has no bottle of shellcheck and builds it with its compiler from source
     # (in a probe, run 50532909601, it was still building cmake for shellcheck after 10 minutes). The job reads no
     # file of the repository, so it checks nothing out, and the step that runs the tap's formulae has no token; what
     # scripts/tap.sh writes is tested with stand-ins in `cargo test -p xtask` (xtask/src/repo_checks/tap.rs).

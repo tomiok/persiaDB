@@ -101,7 +101,7 @@ need a PowerShell to run it in, which a Linux or macOS machine does not have. De
 ## Amendment (2026-12-19, ROADMAP 10.5.6): `scripts/tap.sh`, which another repository's workflow runs
 
 `scripts/tap.sh` writes the two formulae of the Homebrew tap `tomiok/homebrew-persia` from the `SHA256SUMS` of a
-Release, after checking that file's signature (ADR-0077's amendment of the same day). The maintainer decided
+Release, after checking that file's signature (ADR-0077's amendment of the same day for ROADMAP 10.5.6). The maintainer decided
 (2026-12-19) a script that checks the signature as `scripts/install.sh` does, with an amendment here and a repo
 check that runs it with stand-ins and holds its output for `v0.1.0-alpha`. As built:
 

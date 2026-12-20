@@ -72,7 +72,7 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   from a Release's `SHA256SUMS` after verifying its signature with cosign, and the tap's own `update` workflow,
   started by hand with the tag after a release, commits them with its run's own token: no secret is stored, and
   the release workflow did not change. That commit has not been made yet: the first formulae were pushed by hand,
-  the run for `v0.1.0-alpha` found nothing to commit, and the next release's run is the first that commits (ROADMAP
+  both runs for `v0.1.0-alpha` found nothing to commit, and the next release's run is the first that commits (ROADMAP
   10.5.47). Homebrew itself checks no signature, and on a Mac it installs these formulae only where Xcode or the
   Command Line Tools are. CI's `brew` job installs `persia` from the tap on `macos-26`, `macos-26-intel`,
   `ubuntu-latest` and `ubuntu-24.04-arm`, downloads `persia-server`'s archive against its formula's `sha256`

@@ -356,18 +356,6 @@ fn ci_s_brew_job_installs_from_the_tap_and_audits_both_formulae() {
             .any(|l| l.trim() == "echo \"tag=$tag\" >> \"$GITHUB_ENV\""),
         "ci.yml: the brew job does not keep the tag for the step that installs"
     );
-    // The server's archive is downloaded against its formula's `sha256` (ROADMAP 10.5.49): a line of the job, not
-    // of its comment, and after the tap is trusted, since an untrusted formula is refused.
-    let trust = lines
-        .iter()
-        .position(|l| l.trim() == "brew trust tomiok/persia")
-        .expect("ci.yml: the brew job trusts the tap");
-    assert!(
-        lines[trust..]
-            .iter()
-            .any(|l| l.trim() == "brew fetch tomiok/persia/persia-server"),
-        "ci.yml: the brew job does not fetch persia-server after it trusts the tap"
-    );
     // `brew style` builds shellcheck from source on the Intel Mac (a probe stopped it after 10 minutes, still
     // building cmake): one `brew style` line, in the step that leaves that runner out.
     let style = lines.iter().position(|l| l.contains("brew style")).unwrap();
@@ -381,6 +369,45 @@ fn ci_s_brew_job_installs_from_the_tap_and_audits_both_formulae() {
             .iter()
             .any(|l| l.trim() == "if: matrix.os != 'macos-26-intel'"),
         "ci.yml: `brew style` runs on macos-26-intel"
+    );
+}
+
+/// CI's `brew` job downloads `persia-server`'s archive against its formula's `sha256` (ROADMAP 10.5.49): a line of the
+/// job, not of its comment, after the tap is trusted, since an untrusted formula is refused, and in a step with no
+/// `if:` and no `continue-on-error:`, so that it runs on the four runners (the style step leaves the Intel Mac out)
+/// and its failure fails the job.
+#[test]
+fn ci_s_brew_job_fetches_the_server_s_archive_on_every_runner() {
+    let ci = read(".github/workflows/ci.yml");
+    let all = jobs(&ci);
+    let (_, job) = all
+        .iter()
+        .find(|(name, _)| *name == "brew")
+        .expect("ci.yml: the job `brew`");
+    let lines: Vec<&str> = job.iter().copied().map(code).collect();
+    let trust = lines
+        .iter()
+        .position(|l| l.trim() == "brew trust tomiok/persia")
+        .expect("ci.yml: the brew job trusts the tap");
+    let fetch = trust
+        + lines[trust..]
+            .iter()
+            .position(|l| l.trim() == "brew fetch tomiok/persia/persia-server")
+            .expect("ci.yml: the brew job does not fetch persia-server after it trusts the tap");
+    let fetch_step = lines[..fetch]
+        .iter()
+        .rposition(|l| l.trim_start().starts_with("- "))
+        .expect("ci.yml: the step of the brew job that fetches persia-server");
+    let fetch_end = lines[fetch..]
+        .iter()
+        .position(|l| l.trim_start().starts_with("- "))
+        .map_or(lines.len(), |next| fetch + next);
+    assert!(
+        lines[fetch_step..fetch_end].iter().all(|l| {
+            let key = l.trim_start().trim_start_matches("- ");
+            !key.starts_with("if:") && !key.starts_with("continue-on-error:")
+        }),
+        "ci.yml: the step that fetches persia-server has an `if:` or a `continue-on-error:`"
     );
 }
 

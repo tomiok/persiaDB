@@ -571,8 +571,8 @@ cosign.
 ### Homebrew
 
 `brew install tomiok/persia/persia` installs `persia` from the tap
-[`tomiok/homebrew-persia`](https://github.com/tomiok/homebrew-persia) (ROADMAP 10.5.6;
-[ADR-0077](./adr/0077-release-checksums-and-keyless-signatures.md), the amendment of 2026-12-19), on macOS (Apple
+[`tomiok/homebrew-persia`](https://github.com/tomiok/homebrew-persia) (ROADMAP 10.5.6, 10.5.48, 10.5.49;
+[ADR-0077](./adr/0077-release-checksums-and-keyless-signatures.md), the two amendments of 2026-12-19), on macOS (Apple
 silicon and Intel) and on Linux (x86_64 and 64-bit Arm). The formula downloads the release archive of the machine,
 the file the install script installs, checks it against the `sha256` it holds for it, and puts the binary into
 Homebrew's `bin`; it builds nothing and has no dependency. The tap holds the Release its `update` workflow was last
@@ -621,9 +621,10 @@ run for: the newest, a pre-release included, once step 7 of the checklist is don
   `gh workflow run update.yml -R tomiok/homebrew-persia -f tag=vX.Y.Z`. It checks out this repository at its input
   `ref` (by default `main`), installs the cosign `scripts/dist.sh` pins, runs `scripts/tap.sh`, and, when the
   formulae differ from the tap's, commits them and pushes the commit with the run's own token, which reaches the
-  tap alone. With another `ref`, a run started on the tap's `main` prints what the formulae would change and
-  commits nothing (ROADMAP 10.5.48, the tap's commit `35039f8`): a change of the script can so be run from its
-  pull request's branch first. Started on another branch of the tap (`gh workflow run --ref`), such a run commits
+  tap alone. With any other value of `ref`, a run started on the tap's `main` prints what the formulae would
+  change and commits nothing (ROADMAP 10.5.48, the tap's commit `35039f8`): a change of the script can so be run
+  from its pull request's branch first. The workflow compares the input with the word `main`, so
+  `refs/heads/main` or a commit of `main` is another value too (read in the workflow). Started on another branch of the tap (`gh workflow run --ref`), such a run commits
   there (read in the workflow, not run). That dry run is a test in the workflow's last step, made after the
   ref's script has run, and no run on GitHub has reached it: it holds for a script that is trusted. Before that
   commit a run with another `ref` committed what its script wrote, and the one such run (10.5.6) left the tap as
@@ -646,22 +647,24 @@ run for: the newest, a pre-release included, once step 7 of the checklist is don
   purpose: it is what says that step 7 is not finished. The job installs `persia` only; of `persia-server` it
   downloads the runner's archive with `brew fetch tomiok/persia/persia-server`, which fails when the formula's
   `sha256` is not the archive's (ROADMAP 10.5.49: with every `sha256` of that formula changed, the command ended
-  with `reports different checksum` in scratch run 50560492596 on `macos-26` and `ubuntu-latest`; `brew audit`
-  asks only whether the address answers). It runs the Homebrew of the
-  runner's image, unpinned, and `brew audit` installs Homebrew's gems from rubygems.org in every run: a failure
-  with the tap at the newest Release's version is Homebrew's or the runner's, not the pull request's. Read the
-  job's log and rerun it; when a new audit or style rule refuses a formula, change `scripts/tap.sh`, merge that
+  with `reports different checksum` in scratch run 50560492596 on `macos-26` and `ubuntu-latest`; by Homebrew's source,
+  read and not run with a changed sum, `brew audit` asks only whether the address answers). It runs the Homebrew
+  of the runner's image, unpinned, and `brew audit` installs Homebrew's gems from rubygems.org in every run: a
+  failure with the tap at the newest Release's version is Homebrew's or the runner's, not the pull request's, but
+  for one: `brew fetch` ending with `reports different checksum`, when a rerun ends the same, is a `sha256` of the
+  tap's `persia-server.rb` that is not its archive's, and the tap's to fix. Read the job's log and rerun it; when a new audit or style rule refuses a formula, change `scripts/tap.sh`, merge that
   change with this job still failing (it reads the tap, which no pull request moves), and then run the tap's
   workflow again, with the newest Release's tag and the default `ref`. The Intel Mac is a Tier 3 configuration of
   Homebrew, whose log says that GitHub drops its Intel runners in 2027: that runner leaves the matrix when it
   goes.
 - **What no run shows.** The workflow's commit: the tap's first formulae were written with the script and pushed by
-  hand, so the run for `v0.1.0-alpha` found nothing to commit, and the step that pushes with the run's token runs
+  hand, so both runs for `v0.1.0-alpha` found nothing to commit, and the step that pushes with the run's token runs
   for the first time at the next release (ROADMAP 10.5.47; its lines were run against a local repository, with the
   push pointed at a local bare repository and no token, where they committed and pushed once and then found
   nothing to commit). The workflow's dry run for another `ref`: its lines were run against a local repository
-  only, and the workflow's two runs on GitHub (the second with the default `ref`, run 50560411251) found the
-  tap's formulae unchanged and ended before it. The confirmation in a terminal. An upgrade from one Release to the next:
+  only. On GitHub the one run with another `ref` (10.5.6) was of the workflow before that test was added, and the
+  one run since (run 50560411251) named the default `ref`; both found the tap's formulae unchanged. The
+  confirmation in a terminal. An upgrade from one Release to the next:
   `brew upgrade persia` was run only with the tap at the installed version, where it found the formula and
   answered `already installed`. A Mac without the Command Line Tools, and Gatekeeper
   ([macOS](#macos-gatekeeper-and-the-quarantine-mark), "With Homebrew"). A Linux where Homebrew finds neither a
