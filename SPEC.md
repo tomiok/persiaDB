@@ -1112,7 +1112,8 @@ A new definition replaces the current schema when, matching fields **by name**:
   collection (§6.3);
 - added fields are allowed: they get the next ids in ascending byte order of their names, and documents indexed earlier
   read as missing them. Ids in the new definition are ignored (they are internal): existing fields keep theirs.
-- an `analyzer` given without a version binds to the field's current version when it names the same analyzer, so
+- an `analyzer` given without a version binds to the version the field has (its stored version, which may be
+  superseded) when it names the same analyzer, so
   re-applying an unchanged definition after a release adds a newer analyzer version is not a change (the field keeps
   its version); a pinned different version (`"es@2"` for a field at `es@1`) or another analyzer still is.
 
@@ -1315,9 +1316,9 @@ bounded.
 #### 6.3.3 Built-in analyzers
 `standard` and the six language analyzers are at version 2, `keyword` and `whitespace` at version 1
 (`persia_analysis::BUILTIN_ANALYZERS`; `builtin_analyzer(name, version)` builds one). Version 2 came with the move from
-Unicode 17.0.0 to 18.0.0 (§6.3.1, ADR-0025; ROADMAP 10.5.19): it has the chain of version 1, and the new tables change
-its output only for text with characters first assigned in Unicode 18.0 (12,860 code points in the probe contexts of
-§6.3.1; none assigned earlier). Version 1 of those seven is superseded and stays available: a field indexed with it
+Unicode 17.0.0 to 18.0.0 (§6.3.1, ADR-0025; ROADMAP 10.5.19): it has the chain of version 1, and in the probe
+contexts of §6.3.1 the new tables change its output only for text with characters first assigned in Unicode 18.0
+(12,860 code points; none assigned earlier). Version 1 of those seven is superseded and stays available: a field indexed with it
 keeps it (§6.2.4) and is analyzed with this build's tables, a name without a version is version 2 in a new
 definition (§6.2.2), and a build that has only version 1 refuses a database with a collection at version 2 as
 unsupported (§6.2.2). Built-in names are, and will stay, of the shape `[a-z][a-z0-9_-]*`

@@ -1067,6 +1067,10 @@ fn import_accepts_an_unversioned_schema_for_a_collection_at_a_superseded_analyze
         r#"{"name": "notes", "fields": {"body": {"type": "text", "analyzer": "en"}, "title": {"type": "text"}}}"#,
         r#"{"name": "notes", "fields": {"body": {"type": "text", "analyzer": "es"}, "title": {"type": "text"}, "n": {"type": "i64"}}}"#,
         r#"{"name": "notes", "fields": {"body": {"type": "text", "analyzer": "es"}}}"#,
+        // And a query-time setting, which evolution would take from the file: the collection keeps the stored one,
+        // so the file is not its schema.
+        r#"{"name": "notes", "fields": {"body": {"type": "text", "analyzer": "es", "boost": 2.0}, "title": {"type": "text"}}}"#,
+        r#"{"name": "notes", "strict": false, "fields": {"body": {"type": "text", "analyzer": "es"}, "title": {"type": "text"}}}"#,
     ] {
         let other_file = schema_file(dir.path(), other);
         let more = input_file(dir.path(), b"{\"id\": \"b\", \"body\": \"otra\"}\n");

@@ -63,6 +63,14 @@ pub fn assert_reported_once(opens: impl FnOnce()) {
             assert!(about_tables.is_empty(), "{about_tables:?}");
         }
         Some(warning) => {
+            // The other way round: a probe build outside the probe run (the flag leaked into RUSTFLAGS) would pass
+            // here and never run the "nothing reported" side.
+            assert!(
+                !cfg!(persia_unicode_report_probe)
+                    || std::env::var_os("PERSIA_EXPECT_UNICODE_REPORT").is_some(),
+                "a probe build (`--cfg persia_unicode_report_probe`) outside the probe run, which sets \
+                 PERSIA_EXPECT_UNICODE_REPORT: the flag reached a normal run"
+            );
             println!("the tables of this build moved: one warning expected: {warning}");
             assert_eq!(about_tables, [&warning], "{warnings:?}");
         }

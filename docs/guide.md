@@ -889,9 +889,12 @@ creates one (10.5.26), racing opens of a missing path on Windows that fail as a 
 and Windows), this guide's milestone status kept by `cargo xtask progress` (10.5.36), a scheduling-independent
 bound for the blob store's stop-after-a-panic test (10.5.37), the install scripts for Linux, macOS and Windows
 (10.5.7), and a Homebrew tap whose formulae a script writes from a Release's signed checksum file (10.5.6: its CI
-job installs `persia` from the tap on macOS and Linux). In progress: 10.1.70. Left for v1.0: the rest of release
-engineering (10.5: static musl archives, and the first commit by the tap's `update` workflow, at the next
-Release).
+job installs `persia` from the tap on macOS and Linux), the analyzers on Unicode 18.0.0, with version 2 of seven of
+them, MSRV 1.100.0 and the pinned toolchain 1.100.1 (10.5.19), and `persia import --schema` on a collection at a
+superseded analyzer version (10.5.50). In progress: 10.1.70. Left for v1.0: the rest of release engineering (10.5:
+static musl archives, the first commit by the tap's `update` workflow at the next Release, saying which fields are
+on a superseded analyzer version (10.5.51), and lockfiles of `fuzz/` and `benches/compare/` that cannot drift
+unseen (10.5.53)).
 See [Embedded API](#embedded-api).
 
 ### M11 — Server

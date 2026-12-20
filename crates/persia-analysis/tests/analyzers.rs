@@ -251,6 +251,43 @@ fn builtin_list_is_sorted_unique_and_constructible() {
             .any(|b| b.name == a.name && b.version == next);
         assert_eq!(builtin_analyzer(a.name, next).is_some(), listed, "{a:?}");
     }
+    // A superseded version stays listed (ADR-0025 decision 3): every version of a built-in from 1 to its current
+    // one, so a database indexed with any of them still opens. Pinned as the list of 10.5.19: seven at two versions.
+    for a in BUILTIN_ANALYZERS {
+        let current = current_builtin_version(a.name).unwrap();
+        for version in 1..=current {
+            assert!(
+                builtin_analyzer(a.name, version).is_some(),
+                "{}@{version}",
+                a.name
+            );
+        }
+    }
+    let listed: Vec<(&str, u32)> = BUILTIN_ANALYZERS
+        .iter()
+        .map(|a| (a.name, a.version))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("de", 1),
+            ("de", 2),
+            ("en", 1),
+            ("en", 2),
+            ("es", 1),
+            ("es", 2),
+            ("fr", 1),
+            ("fr", 2),
+            ("it", 1),
+            ("it", 2),
+            ("keyword", 1),
+            ("pt", 1),
+            ("pt", 2),
+            ("standard", 1),
+            ("standard", 2),
+            ("whitespace", 1),
+        ]
+    );
     assert_eq!(current_builtin_version(DEFAULT_ANALYZER), Some(2));
     for missing in ["", "nl", "zh", "FR", "en@1"] {
         assert_eq!(current_builtin_version(missing), None, "{missing:?}");

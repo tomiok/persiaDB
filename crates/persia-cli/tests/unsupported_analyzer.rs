@@ -3,9 +3,9 @@
 //!
 //! This is what a build released before an analyzer got a new version shows for a database a newer build wrote:
 //! `0.1.0-alpha`, which has `es@1` only, answers a database created after the move to Unicode 18.0.0 (`es@2`) with
-//! this message. No build can write a version it lacks, so the test writes a database at `es@2` and rewrites the
-//! stored version to `es@9`, a version no build has, sealing the manifest and its frame again: the file is then the
-//! one a later build would have written.
+//! this message. No build can write a version it lacks, so the test writes a database at `es@1` (a superseded version
+//! stays available, so the test names no current version) and rewrites the stored version to `es@9`, a version no
+//! build has, sealing the manifest and its frame again: the file is then the one a later build would have written.
 //!
 //! Invariant: `persia stats`, `verify` and `search` on such a file exit with status 1, write nothing to standard
 //! output, and say on standard error which field uses which analyzer; the engine's open fails with
@@ -87,15 +87,24 @@ fn a_database_at_an_analyzer_version_the_build_lacks_is_refused_as_unsupported()
     let path = dir.path().join("new.persia");
     let schema = dir.path().join("schema.json");
     let docs = dir.path().join("docs.jsonl");
-    // `body` names `es` without a version: the build's current one, `es@2`.
     std::fs::write(
         &schema,
         r#"{"name": "notes", "fields": {
             "title": {"type": "text", "positions": true},
-            "body": {"type": "text", "analyzer": "es"}
+            "body": {"type": "text", "analyzer": "es@1"}
         }}"#,
     )
     .unwrap();
+    // A second collection with no text field, which sorts after `notes` (so `notes` stays at offset 40): the whole
+    // database is refused, this collection too.
+    let other_schema = dir.path().join("other.json");
+    std::fs::write(
+        &other_schema,
+        r#"{"name": "other", "fields": {"sku": {"type": "keyword"}}}"#,
+    )
+    .unwrap();
+    let other_docs = dir.path().join("other.jsonl");
+    std::fs::write(&other_docs, "{\"id\": \"1\", \"sku\": \"AB-12\"}\n").unwrap();
     std::fs::write(
         &docs,
         "{\"id\": \"1\", \"title\": \"lamp\", \"body\": \"una lámpara\"}\n",
@@ -113,12 +122,23 @@ fn a_database_at_an_analyzer_version_the_build_lacks_is_refused_as_unsupported()
         docs.to_str().unwrap(),
     ]);
     assert!(import.status.success(), "{import:?}");
+    let import = persia(&[
+        "import",
+        file,
+        "--collection",
+        "other",
+        "--schema",
+        other_schema.to_str().unwrap(),
+        "--input",
+        other_docs.to_str().unwrap(),
+    ]);
+    assert!(import.status.success(), "{import:?}");
     let sound = persia(&["verify", file]);
     assert!(sound.status.success(), "{sound:?}");
 
     // `es@9` stands for a version no build has; one digit, so the manifest keeps its length.
-    let manifests = rewrite_stored_analyzer(&path, "es@2", "es@9");
-    assert!(manifests > 0, "no manifest stores es@2");
+    let manifests = rewrite_stored_analyzer(&path, "es@1", "es@9");
+    assert!(manifests > 0, "no manifest stores es@1");
     let written = std::fs::read(&path).unwrap();
 
     let refusal = r#"manifest: collection schema at offset 40: field "body" uses analyzer "es@9", which this build lacks"#;
@@ -126,6 +146,7 @@ fn a_database_at_an_analyzer_version_the_build_lacks_is_refused_as_unsupported()
         vec!["stats", file],
         vec!["verify", file],
         vec!["search", file, "--collection", "notes", "--query", "lamp"],
+        vec!["search", file, "--collection", "other", "--query", "AB-12"],
     ] {
         let out = persia(&command);
         let stderr = String::from_utf8(out.stderr).unwrap();

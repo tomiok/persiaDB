@@ -123,7 +123,7 @@ const fn reported_tables() -> [(&'static str, (u8, u8, u8)); 3] {
 }
 
 /// A probe build (`--cfg persia_unicode_report_probe`, the warning-side runs of `just repo-checks`; ROADMAP 10.5.19,
-/// ADR-0025 decision 4): the report reads the standard library as at a Unicode version no Rust carries, so an open
+/// ADR-0025 decision 5): the report reads the standard library as at a Unicode version no Rust carries, so an open
 /// and the `persia` command show the warning on a toolchain whose tables agree, as every toolchain's do once the
 /// analyzers are on the newest Unicode version. Analysis and [`UNICODE_TABLES`] are untouched: the switch can add a
 /// warning, never hide one. A cfg and not a feature, so no dependent and no `--all-features` can turn it on.

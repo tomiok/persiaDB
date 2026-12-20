@@ -100,7 +100,7 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   `FacetCounts::new(field, values)` build the values a caller expects of a search. A pattern that names their fields
   needs `..`. `BuiltinAnalyzer` stays buildable by its fields.
 - **Breaking** (`persia`): `de`, `en`, `es`, `fr`, `it`, `pt` and `standard` have version 2 (SPEC §6.3.3, ADR-0025
-  decision 5, ROADMAP 10.5.19): the chain of version 1 on the Unicode 18.0.0 tables (next entries). `keyword` and
+  decision 5, ROADMAP 10.5.19): the chain of version 1 on the Unicode 18.0.0 tables (see the entries below on the MSRV and Unicode 18.0.0). `keyword` and
   `whitespace` stay at version 1. A name without a version (`"analyzer": "en"`, `AnalyzerRef::builtin("en")`, the
   default analyzer of a text field) is version 2 in a new collection, whose stored schema says `en@2`. A field of
   an existing collection stays at version 1: the database opens with no message, and the field is indexed and
@@ -110,7 +110,8 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   the file such a collection was created from: it reads an analyzer named without a version as the field's stored
   version (ROADMAP 10.5.50). `0.1.0-alpha` has only version 1: it refuses,
   as unsupported, a database in which this release created a collection with a text field on one of the seven,
-  also a database it wrote itself (the message names the field and the analyzer).
+  including a database `0.1.0-alpha` wrote itself once this release has added such a collection to it (the
+  message names the field and the analyzer).
 - Docs: the project's status label is "Alpha", not "Pre-alpha", now that its first release, `v0.1.0-alpha`, is out
   (ROADMAP 10.5.27): the README's progress line, `docs/guide.md`, `docs/sdk/` and the website (its status notice, its
   pages' status lines, `llms.txt`). The on-disk format is still unstable until 1.0, and the release's notice still

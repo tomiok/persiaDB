@@ -12,8 +12,8 @@
 //! database open, and recovery runs first (SPEC §8.6). The collection must exist, unless `--schema <FILE>` gives
 //! its schema (JSON, SPEC §6.2): then the database is created if no file is at the path, and the collection if the
 //! database lacks it; an existing collection must have exactly that schema (an analyzer the file names without a
-//! version being the field's stored version, as on evolution, SPEC §6.2.4), and the schema's `name` must be
-//! `--collection`. Without `--schema` a missing file is an error and nothing is created. The command has the built-in
+//! version being the field's stored version, as on evolution, SPEC §6.2.4, which also ignores the file's field ids),
+//! and the schema's `name` must be `--collection`. Without `--schema` a missing file is an error and nothing is created. The command has the built-in
 //! analyzers only: a schema that names a registered analyzer (SPEC §6.2.2) fails the open (status 1).
 //!
 //! **Each line** is read with the collection's schema (`Document::from_json`) and put (`Collection::put`, an upsert

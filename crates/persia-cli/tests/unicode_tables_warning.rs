@@ -40,7 +40,17 @@ fn a_command_warns_of_unicode_tables_at_another_version_and_of_nothing_otherwise
             );
             assert!(!stderr.contains("Unicode tables"), "{stderr}");
         }
-        Some(warning) => assert_eq!(stderr, format!("persia: warning: {warning}\n")),
+        Some(warning) => {
+            // The other way round: a probe build outside the probe run (the flag leaked into RUSTFLAGS) would pass
+            // here and never run the "nothing reported" side.
+            assert!(
+                !cfg!(persia_unicode_report_probe)
+                    || std::env::var_os("PERSIA_EXPECT_UNICODE_REPORT").is_some(),
+                "a probe build (`--cfg persia_unicode_report_probe`) outside the probe run, which sets \
+                 PERSIA_EXPECT_UNICODE_REPORT: the flag reached a normal run"
+            );
+            assert_eq!(stderr, format!("persia: warning: {warning}\n"));
+        }
     }
     let out = persia(&["--version"]);
     assert_eq!(out.stderr, b"");

@@ -96,7 +96,7 @@ rust_2018_idioms = { level = "warn", priority = -1 }
 missing_debug_implementations = "warn"
 unused_qualifications = "warn"
 # `--cfg persia_unicode_report_probe` is the probe build of the Unicode tables report's warning side (`just
-# repo-checks`, ROADMAP 10.5.19, ADR-0025 decision 4): a cfg, not a feature, so no dependent and no `--all-features`
+# repo-checks`, ROADMAP 10.5.19, ADR-0025 decision 5): a cfg, not a feature, so no dependent and no `--all-features`
 # can turn it on. Declared here so `unexpected_cfgs` knows the name.
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(persia_unicode_report_probe)"] }
 
