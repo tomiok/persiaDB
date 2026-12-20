@@ -278,18 +278,19 @@ quarantine attribute.
 
 ## Amendment (2026-12-19, ROADMAP 10.5.48 and 10.5.49): a run with another `ref` commits nothing on the tap's `main`, and CI downloads `persia-server`'s archive
 
-The review of the pull request of the amendment above (#200) left four decisions with the maintainer: three about
-the tap (a run with another `ref`, the README's short-name lines, a license) and whether CI downloads
-`persia-server`'s archive. The maintainer took the proposals made for them on the same day (2026-12-19 in the
-maintainer's time zone, UTC-3; GitHub dates that merge and the runs named here 2026-12-20, in UTC), after that pull
-request was merged:
+Of the decisions that the review of the pull request of the amendment above (#200) left with the maintainer, four
+are taken here: three about the tap (a run with another `ref`, the README's short-name lines, a license) and
+whether CI downloads `persia-server`'s archive. The maintainer took the proposals made for them on the same day
+(2026-12-19 in the maintainer's time zone, UTC-3; GitHub dates that merge and the runs named here that came after
+it 2026-12-20, in UTC), after that pull request was merged:
 
 1. **A run of the tap's workflow with a `ref` other than `main`, started on the tap's `main`, commits nothing**: it
    prints what the formulae would change and ends (the tap's commit `35039f8`). This replaces decision 3's sentence
    "Such a run is no dry run: what that script writes is committed to the tap when it differs from what the tap
    holds" and, in "What this leaves", the third item from "a run with a ref other than `main` commits" to its end:
    a change of the script can be run from its pull request's branch without reaching what the tap's users install.
-   Started on another branch of the tap, the run commits there (read in the workflow, not run). The dry run is a test in the workflow's last step, made after the ref's script has run in the same job: it holds
+   Started on another branch of the tap, the run commits there (read in the workflow, not run). The dry run is a
+   test in the workflow's last step, made after the ref's script has run in the same job: it holds
    for a script that is trusted, and the script stays trusted as much as the tap's token is. Its lines were run
    against a local repository in both ways; no run on GitHub has reached it: the one run with another `ref`
    (50550373210, at the tap's `7001d8d`) was of the workflow before the change, and the workflow as changed has

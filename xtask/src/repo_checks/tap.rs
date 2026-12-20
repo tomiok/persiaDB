@@ -374,8 +374,8 @@ fn ci_s_brew_job_installs_from_the_tap_and_audits_both_formulae() {
 
 /// CI's `brew` job downloads `persia-server`'s archive against its formula's `sha256` (ROADMAP 10.5.49): a line of the
 /// job, not of its comment, after the tap is trusted, since an untrusted formula is refused, and in a step with no
-/// `if:` and no `continue-on-error:`, so that it runs on the four runners (the style step leaves the Intel Mac out)
-/// and its failure fails the job.
+/// `if:` and no `continue-on-error:`, of a job with neither as its own key, so that it runs on the four runners (the
+/// style step leaves the Intel Mac out) and its failure fails the job and the run.
 #[test]
 fn ci_s_brew_job_fetches_the_server_s_archive_on_every_runner() {
     let ci = read(".github/workflows/ci.yml");
@@ -408,6 +408,13 @@ fn ci_s_brew_job_fetches_the_server_s_archive_on_every_runner() {
             !key.starts_with("if:") && !key.starts_with("continue-on-error:")
         }),
         "ci.yml: the step that fetches persia-server has an `if:` or a `continue-on-error:`"
+    );
+    // The job's own keys: an `if:` skips the job, and a `continue-on-error:` lets the run pass when the fetch fails.
+    assert!(
+        lines
+            .iter()
+            .all(|l| !l.starts_with("    if:") && !l.starts_with("    continue-on-error:")),
+        "ci.yml: the brew job has an `if:` or a `continue-on-error:` of its own"
     );
 }
 
