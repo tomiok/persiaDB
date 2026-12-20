@@ -1152,8 +1152,8 @@ Built-ins (§6.3.3): `standard` (Unicode UAX#29 words, NFKC, lowercase), `keywor
 analyzers `en`, `es`, `pt`, `fr`, `de` and `it` (stopwords + Snowball stemmer + accent folding).
 Analyzers are looked up by name and version (`persia_analysis::AnalyzerRegistry`), which holds the built-ins and
 those a caller registers (`AnalyzerRegistry::register`, §6.2.2). Analyzer name+version is recorded
-in the schema (§6.2.2); a released version never changes its chain or tables, so any change to a built-in analyzer
-is a new version. A caller must keep the same promise for the versions it registers; the engine cannot check it. Only a change of the Unicode data or algorithms the build uses (a Unicode version bump, or a
+in the schema (§6.2.2); a released version never changes its chain or its own tables (stopword lists, stemmer
+rules), so any change to a built-in analyzer is a new version. A caller must keep the same promise for the versions it registers; the engine cannot check it. Only a change of the Unicode data or algorithms the build uses (a Unicode version bump, or a
 dependency or toolchain update that fixes them within one) can change a released version's output, and the analyzer
 then gets a new version that supersedes it (§6.3.1). This holds as far as the fingerprints of §6.3.1 see: a change visible only
 outside their probe contexts could move an output unversioned. Changing a field's analyzer requires a reindex into a new collection

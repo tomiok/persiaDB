@@ -31,13 +31,16 @@ pub struct BuiltinAnalyzer {
 }
 
 /// Every built-in analyzer version, ascending by name, then version. A version, once released, is never removed and
-/// its chain never changes: an index built with it must analyze queries the same way (SPEC §6.3). A Unicode version
-/// bump that changes an analyzer's output supersedes its version with a new one instead; each current version has
-/// a fingerprint in `tests/unicode_fingerprints.rs` (SPEC §6.3.1, ADR-0025).
+/// its chain (tokenizer and filters) never changes, so an index built with it analyzes queries the way it was built
+/// (SPEC §6.3). The Unicode tables are not part of the chain: every version runs on the tables of the build. A
+/// Unicode version bump that changes an analyzer's output gives it a new version, and the version it supersedes
+/// stays listed; each current version has a fingerprint in `tests/unicode_fingerprints.rs` (SPEC §6.3.1, ADR-0025).
 ///
 /// Version 2 of `de`, `en`, `es`, `fr`, `it`, `pt` and `standard` is the move to Unicode 18.0.0 (ROADMAP 10.5.19):
 /// the chain of version 1, whose output the new tables change. Version 1 stays listed for the fields indexed with it,
-/// and runs on the tables this build has. `keyword` and `whitespace` did not move.
+/// and in this build it runs on the 18.0.0 tables too, so for text with characters first assigned in Unicode 18.0 its
+/// output differs from a build on 17.0.0 until the collection is indexed again (SPEC §6.3.1). `keyword` and
+/// `whitespace` did not move.
 pub const BUILTIN_ANALYZERS: &[BuiltinAnalyzer] = &[
     BuiltinAnalyzer {
         name: "de",
