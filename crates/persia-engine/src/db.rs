@@ -1957,6 +1957,22 @@ mod tests {
     use crate::document::Value;
     use crate::schema::{FieldKind, SchemaBuilder, TextOptions};
 
+    /// A manifest error is in `DatabaseError::Manifest`'s message and not also its `source()` (ROADMAP 10.5.52):
+    /// a printer that joins the chain of causes shows it once.
+    #[test]
+    fn a_manifest_error_is_shown_by_the_message_alone() {
+        let manifest = ManifestError::UnsupportedAnalyzer {
+            offset: 40,
+            field: "body".into(),
+            analyzer: "es@9".into(),
+        };
+        let shown = manifest.to_string();
+        let error = DatabaseError::from(manifest);
+        assert!(matches!(error, DatabaseError::Manifest(_)), "{error:?}");
+        assert_eq!(error.to_string(), format!("manifest: {shown}"));
+        assert!(std::error::Error::source(&error).is_none(), "{error:?}");
+    }
+
     /// A memtable left held by a batch that unwound poisons the database at the next write to it, instead of taking
     /// writes no reader sees (ROADMAP 6.3.12).
     #[test]

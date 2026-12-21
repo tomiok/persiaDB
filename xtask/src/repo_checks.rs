@@ -1,17 +1,17 @@
 //! Repository invariants checked as tests (`cargo test -p xtask`): toolchain pinning (with the pin and the MSRV
 //! that README and `benches/compare` repeat), fuzz target naming, `.gitignore`/`.gitattributes` behavior
 //! (verified through git itself rather than by parsing the files), digest-pinned docker-compose images,
-//! dependencies pinned to the version a module was audited against, the website guides (`repo_checks/guides.rs`, `repo_checks/guide_api.rs`), the include paths of the published
-//! crates and the fuzz seed copies (`repo_checks/includes.rs`), what their tests read at run time, their
-//! dev-dependencies and the golden fixture copies (`repo_checks/packages.rs`), the shown samples equal to a doctest
-//! (`repo_checks/samples.rs`), the samples' timeouts and relaxation budgets (`repo_checks/sample_clocks.rs`), the
-//! release policy pages (`repo_checks/stability.rs`), versioning, the changelog and the published manifests
-//! (`repo_checks/release.rs`), the release workflow, its script and every workflow's pinned actions
-//! (`repo_checks/dist.rs`), the lint of the shell scripts and the workflows (`repo_checks/lint.rs`), the semver
-//! check of `persia`'s API (`repo_checks/semver.rs`), the feature gates of `persia`'s tests
-//! (`repo_checks/gates.rs`), who may make a release (`repo_checks/settings.rs`), the manual workflow that
-//! checks a Release's macOS downloads (`repo_checks/macos_release.rs`), and the script that writes the Homebrew
-//! tap's formulae (`repo_checks/tap.rs`).
+//! dependencies pinned to the version a module was audited against, the website guides (`repo_checks/guides.rs`,
+//! `repo_checks/guide_api.rs`), the include paths of the published crates and the fuzz seed copies
+//! (`repo_checks/includes.rs`), what their tests read at run time, their dev-dependencies and the golden fixture
+//! copies (`repo_checks/packages.rs`), the shown samples equal to a doctest (`repo_checks/samples.rs`), the
+//! samples' timeouts and relaxation budgets (`repo_checks/sample_clocks.rs`), the release policy pages
+//! (`repo_checks/stability.rs`), versioning, the changelog and the published manifests (`repo_checks/release.rs`),
+//! the release workflow, its script and every workflow's pinned actions (`repo_checks/dist.rs`), the lint of the
+//! shell scripts and the workflows (`repo_checks/lint.rs`), the semver check of `persia`'s API
+//! (`repo_checks/semver.rs`), the feature gates of `persia`'s tests (`repo_checks/gates.rs`), who may make a release
+//! (`repo_checks/settings.rs`), the manual workflow that checks a Release's macOS downloads
+//! (`repo_checks/macos_release.rs`), and the script that writes the Homebrew tap's formulae (`repo_checks/tap.rs`).
 
 #[cfg(test)]
 mod binstall;
@@ -201,6 +201,17 @@ mod tests {
             .unwrap()
             .to_owned();
         let readme = std::fs::read_to_string(root().join("README.md")).unwrap();
+        // `readme_pins` reads the first badge and the first sentence: a second copy would go unchecked.
+        for pattern in [
+            "img.shields.io/badge/rust-",
+            "rustup installs the pinned toolchain from",
+        ] {
+            let copies = readme.matches(pattern).count();
+            assert_eq!(
+                copies, 1,
+                "README has {copies} copies of {pattern:?}, not one: check every copy here"
+            );
+        }
         let stated = readme_pins(&readme);
         let names = ["badge image", "badge alt text", "pinned-toolchain sentence"];
         for (name, version) in names.iter().zip(stated) {
@@ -247,6 +258,26 @@ mod tests {
             compare, root_msrv,
             "benches/compare/Cargo.toml's rust-version differs from the root Cargo.toml's (ADR-0075): change them together"
         );
+        // And each of its members inherits it, as the root workspace's do (`every_member_inherits_msrv`).
+        let members = root().join("benches/compare/crates");
+        let mut count = 0;
+        for entry in std::fs::read_dir(&members).unwrap() {
+            let manifest = entry.unwrap().path().join("Cargo.toml");
+            if !manifest.exists() {
+                continue;
+            }
+            let table: toml::Table = std::fs::read_to_string(&manifest).unwrap().parse().unwrap();
+            assert_eq!(
+                table["package"]
+                    .get("rust-version")
+                    .and_then(|v| v.get("workspace")),
+                Some(&toml::Value::Boolean(true)),
+                "{}",
+                manifest.display()
+            );
+            count += 1;
+        }
+        assert!(count > 1, "{count}");
     }
 
     #[test]

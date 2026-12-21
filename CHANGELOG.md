@@ -170,8 +170,14 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   each step running even when an earlier one failed, and so does the `lint` job's clippy on `fuzz/`. A root
   requirement moved without re-locking `fuzz/Cargo.lock` or `benches/compare/Cargo.lock` now fails those jobs with
   `cannot update the lock file <path>`, where before cargo re-resolved the file in the runner and the committed one
-  stayed stale. The daily `audit` workflow and `fuzz.yml` still read `fuzz/Cargo.lock` without it. `just lint` and
-  `just deny` pass `--locked` as well, and `just deny` now also checks `benches/compare/` as CI does.
+  stayed stale. The daily `audit` workflow passes `--locked` too (ROADMAP 10.5.57), and `fuzz.yml` checks
+  `fuzz/Cargo.lock` with `cargo metadata --locked` before any fuzz job starts, since `cargo fuzz` has no `--locked`:
+  a stale file that reached `main` fails them, named, instead of being audited and fuzzed at versions never
+  committed. `just lint` and `just deny` pass `--locked` as well, and `just deny` now also checks `benches/compare/`
+  as CI does.
+- `persia-engine`: `DatabaseError::Manifest` no longer returns the `ManifestError` from `source()`; its message still
+  ends with that error's, and matching the variant reaches it (ROADMAP 10.5.52). A program that joins the chain of
+  causes, as `anyhow`'s `{:#}` does, printed the manifest error twice.
 
 ### Fixed
 
@@ -187,10 +193,11 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 - `persia` CLI: a failed command prints each cause once (ROADMAP 10.5.52). On a database with an analyzer version
   the build lacks, `persia stats`, `verify`, `dump documents`, `compact` and `gc` printed the sentence twice
   (`…which this build lacks: collection schema at offset 40: …which this build lacks`), and `search` and `import`
-  three times, with `opening <path>` twice; each now prints it once. `persia-engine`'s `DatabaseError::Manifest`
-  keeps the manifest error in its message and no longer also returns it from `source()` (match the variant to reach
-  it). The CLI ends the chain of causes it prints at the first `persia::Error`, whose message already holds them
-  (ADR-0063 item 6), and adds no `opening <path>` where that message starts with it. Exit statuses are unchanged.
+  three times, with `opening <path>` twice; each now prints it once. The engine's `DatabaseError::Manifest` no longer
+  returns its cause from `source()` (see Changed). A `persia::Error`'s message ends with its source's text, which its
+  `source()` also returns (ADR-0063 item 6), so under it the CLI prints a cause only when what it printed does not
+  already end with that cause: a reason the message lacks, such as the I/O error under `blob pack open failed`, is
+  still printed. It adds no `opening <path>` where that message starts with it. Exit statuses are unchanged.
 
 ## [0.1.0-alpha] - 2026-12-14
 

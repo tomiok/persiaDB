@@ -13,7 +13,7 @@
 //! 10.5.52); the engine's open fails with `ManifestError::UnsupportedAnalyzer`, never with corruption; `persia`'s
 //! open reports `ErrorCode::Unsupported`; and the file is left as it was.
 
-#![allow(clippy::unwrap_used, clippy::indexing_slicing)] // Tests: inputs are fixed.
+#![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::too_many_lines)] // Tests: inputs are fixed.
 
 use std::path::Path;
 use std::process::{Command, Output};
@@ -149,8 +149,8 @@ fn a_database_at_an_analyzer_version_the_build_lacks_is_refused_as_unsupported()
         "opening {file} (an analyzer version this build of persia gc lacks: collect it with a newer build)"
     );
     // Every command that opens a database: the read-only ones, those of the embedded API (`search`, `import`) and the
-    // writers (`compact`, `gc`). `inspect container` and `container sweep` open the container only, below the
-    // manifest's schemas, so the refusal does not reach them.
+    // writers (`compact`, `gc`). `inspect container` and `container sweep` open the container only and do not fail on
+    // the schemas (`inspect container` shows the refusal in the manifest frame's row: ROADMAP 10.5.59).
     for (command, context) in [
         (vec!["stats", file], &opening),
         (vec!["verify", file], &opening),
