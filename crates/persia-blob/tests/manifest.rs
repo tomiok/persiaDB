@@ -42,11 +42,12 @@
     missing_docs
 )] // Tests: inputs are generated or fixed.
 
-mod common;
+#[path = "common/chain.rs"]
+mod chain;
 
 use std::path::PathBuf;
 
-use common::chain;
+use chain::chain;
 use persia_blob::{BlobId, BlobManifest, ChunkSize, Error, UploadId, blob_id_of, chunk_all};
 use persia_format::blob::BlobRefDefect;
 use persia_format::checksum::crc32c;

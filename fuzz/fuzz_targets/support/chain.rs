@@ -1,6 +1,7 @@
 //! An error's text and its causes, for failure messages (ROADMAP 10.5.60). The engine's errors leave their cause to
-//! `source()` (ROADMAP 10.5.58), so `{e}` alone shows no cause. This is a copy of the `chain` of each crate's test
-//! support (`crates/persia-engine/tests/support/chain.rs` has its unit test): the targets are `test = false`.
+//! `source()` (ROADMAP 10.5.58), so `{e}` alone shows no cause. The same function as the `chain.rs` of the crates'
+//! test support, whose unit test covers it (the targets are `test = false`); `xtask`'s
+//! `chain_helper_copies_are_one_helper` keeps them equal.
 
 use std::error::Error;
 

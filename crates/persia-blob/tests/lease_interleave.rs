@@ -31,7 +31,8 @@
     missing_docs
 )] // Tests: inputs are generated or fixed.
 
-mod common;
+#[path = "common/chain.rs"]
+mod chain;
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -39,7 +40,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
-use common::chain;
+use chain::chain;
 use persia_blob::Error;
 use persia_blob::pack::lease::{
     LEASE_LEN, LeaseRecord, LeaseScan, LiveLease, ReaderLease, leases_dir, scan_leases,

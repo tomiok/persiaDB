@@ -17,6 +17,9 @@
 //!   under its `tests/fixtures/fuzz_seeds/<target>/<name>`; each must be byte for byte the file
 //!   `fuzz/corpus/<target>/<name>`, which stays the source (cargo-fuzz reads that directory). A seed changed or
 //!   removed in the corpus fails here until its copy follows.
+//! - **Copies of the test helper `chain` stay one helper.** Each `tests/**/chain.rs` of a member is byte for byte
+//!   `crates/persia-engine/tests/support/chain.rs`, and `fuzz/fuzz_targets/support/chain.rs` holds the same
+//!   function (ROADMAP 10.5.60).
 
 use std::path::{Component, Path, PathBuf};
 
@@ -258,6 +261,46 @@ fn fuzz_seed_copies_equal_the_corpus() {
     // The seed tests read 32 copies (the engine's 18, persia-format's 14): the check is not vacuous.
     assert!(copies >= 32, "{copies} copies found");
     assert!(differ.is_empty(), "{differ:#?}");
+}
+
+/// The helper that prints an error with its causes in test failure messages (ROADMAP 10.5.60) is one file, copied
+/// into each crate whose tests use it, since a published crate's tests include nothing outside its directory. Every
+/// copy is byte for byte the engine's, whose unit test runs in each crate; the fuzz targets' copy (`test = false`, so
+/// a test there could not run) holds the same function.
+#[test]
+fn chain_helper_copies_are_one_helper() {
+    const SOURCE: &str = "crates/persia-engine/tests/support/chain.rs";
+    let source = read(SOURCE);
+    let mut copies = Vec::new();
+    for member in members() {
+        let tests = member.join("tests");
+        if root().join(&tests).is_dir() {
+            copies.extend(files_under(&tests, |f| {
+                f.file_name().is_some_and(|n| n == "chain.rs")
+            }));
+        }
+    }
+    // persia-engine, persia-storage, persia, persia-blob and persia-cli: the check is not vacuous.
+    assert_eq!(copies.len(), 5, "{copies:#?}");
+    for copy in &copies {
+        assert_eq!(
+            read(copy.to_str().unwrap()),
+            source,
+            "{} differs from {SOURCE}",
+            copy.display()
+        );
+    }
+    // From the function's doc comment to its closing brace.
+    let function = |text: &str| {
+        let (_, from) = text.split_once("/// `error`'s text").unwrap();
+        from.split_once("\n}\n").unwrap().0.to_owned()
+    };
+    let fuzz = read("fuzz/fuzz_targets/support/chain.rs");
+    assert_eq!(
+        function(&fuzz),
+        function(&source),
+        "fuzz/fuzz_targets/support/chain.rs"
+    );
 }
 
 #[test]

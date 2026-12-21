@@ -22,14 +22,15 @@
     missing_docs
 )] // Tests: inputs are generated or fixed.
 
-mod common;
+#[path = "common/chain.rs"]
+mod chain;
 mod pack_support;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use common::chain;
+use chain::chain;
 use persia_blob::pack::layout::{FIRST_FRAME, PackSuperblock, decode_prefix};
 use persia_blob::{
     BindOutcome, BlobId, BlobManifest, BlobStore, ChunkSize, Error, PackMode, PackStore, UploadId,

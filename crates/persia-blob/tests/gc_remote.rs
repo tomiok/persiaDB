@@ -25,7 +25,8 @@
     missing_docs
 )] // Tests: inputs are generated or fixed.
 
-mod common;
+#[path = "common/chain.rs"]
+mod chain;
 mod gc_support;
 
 use std::collections::{BTreeSet, HashSet};
@@ -33,7 +34,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
-use common::chain;
+use chain::chain;
 use gc_support::{Pins, data_of, manifest_of, put, read_all, stage};
 use persia_blob::gc::{GcObject, Mark, Sweep, SweepOptions, SweepReport};
 use persia_blob::remote::{RemoteBlobStore, RemoteKey};

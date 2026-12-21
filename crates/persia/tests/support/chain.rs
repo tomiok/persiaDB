@@ -1,6 +1,11 @@
-//! An error's text and its causes, for failure messages (ROADMAP 10.5.60). This crate's errors leave their cause to
-//! `source()` (ROADMAP 10.5.58), so `{e}` alone shows no cause. One helper per crate: a shared one would be a
-//! dev-dependency the packaged tests cannot find (the `package-tests` job).
+//! An error's text and its causes, for test failure messages (ROADMAP 10.5.60). The errors of `persia-engine` and
+//! `persia-storage` leave their cause to `source()` since ROADMAP 10.5.58, as `persia-blob`'s did already, so `{e}`
+//! alone shows no cause. Not for a `persia::Error`: its message already holds its causes, so print it with `{e}`.
+//!
+//! One file, copied into each crate whose tests use it: a published crate's tests include nothing outside its
+//! directory, and a shared crate would be an unpublished dev-dependency, which a published package's tests cannot
+//! build with (ADR-0063, why `persia-engine-tests` exists). `xtask`'s `chain_helper_copies_are_one_helper` keeps
+//! the copies equal.
 
 use std::error::Error;
 

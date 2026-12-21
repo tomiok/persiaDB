@@ -15,13 +15,14 @@
     missing_docs
 )] // Tests: inputs are fixed.
 
-mod common;
+#[path = "common/chain.rs"]
+mod chain;
 mod pack_support;
 
 use std::path::Path;
 use std::sync::Arc;
 
-use common::chain;
+use chain::chain;
 use persia_blob::pack::layout::{FIRST_FRAME, chunk_frame_len};
 use persia_blob::{
     BindOutcome, BlobManifest, BlobStore, ChunkSize, PackMode, PackStore, UploadId, blob_id_of,

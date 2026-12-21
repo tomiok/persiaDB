@@ -27,7 +27,8 @@
     missing_docs
 )] // Tests: inputs are generated or fixed.
 
-mod common;
+#[path = "common/chain.rs"]
+mod chain;
 mod gc_support;
 mod pack_support;
 
@@ -36,7 +37,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use common::chain;
+use chain::chain;
 use gc_support::{Pins, data_of, put, read_all, stage};
 use persia_blob::gc::{GcObject, Mark, Rewrite, Sweep, SweepOptions, SweepReport};
 use persia_blob::{
