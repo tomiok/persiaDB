@@ -1321,7 +1321,8 @@ contexts of §6.3.1 the new tables change its output only for text with characte
 (12,860 code points; none assigned earlier). Version 1 of those seven is superseded and stays available: a field
 indexed with it keeps it (§6.2.4) and is analyzed with this build's tables, a name without a version is version 2 in a
 new definition (§6.2.2: a new collection, or a field added to one), and a build that has only version 1 refuses a
-database with a field at version 2 as unsupported (§6.2.2). Built-in names are, and will stay, of the shape `[a-z][a-z0-9_-]*`
+database with a field at version 2 as unsupported (§6.2.2). The open says nothing of a field on a superseded version;
+`persia stats` names each `text` field's analyzer and version and marks the superseded ones (§8.6). Built-in names are, and will stay, of the shape `[a-z][a-z0-9_-]*`
 (`persia_analysis::is_analyzer_name`), and so are registered ones (§6.2.2). A later release may make a name a
 caller registered a built-in: its `register` then fails (`RegisterError::Reserved`), before the caller's database
 opens with the built-in chain in place of its own. Each chain below is the whole definition of that version, with the tables and Unicode version its
@@ -3206,8 +3207,9 @@ lock, nothing written, and no reader lease, since neither reads a blob. Like `ve
 dead bytes (§4.6, counted from the manifest alone: a live writer may still hold obsolete frames for its readers,
 §8.5) and whether a compaction is due with the default thresholds (§14; an application's own thresholds are not
 stored, so the output says which it used), the valid frames and WAL chunks after `log_end`, the replayed WAL records, the blob pack's size if there is
-one (§9.3), and per collection its schema, its segments (documents, deleted, size) and its live documents as a
-reader sees them. `--json` writes one JSON object whose keys the README's command-line section lists (as for
+one (§9.3), and per collection its schema, with each `text` field's analyzer and version and a mark on a version
+that a newer built-in supersedes (§6.3.3; a name that is no built-in of this build is marked as such, as the command
+cannot load it: an analyzer the application registered, or a newer build's built-in, which the open cannot tell apart, §6.2.2), its segments (documents, deleted, size) and its live documents as a reader sees them. `--json` writes one JSON object whose keys the README's command-line section lists (as for
 `compact` and `bench`); keys are only ever added to it. `dump documents --collection <name>` writes the live documents of that snapshot as JSON Lines, each in
 the output form of §6.4.1 (what `get` returns: the stored fields, and a blob as its reference), so
 `Document::from_json` reads a line back. The order is storage order: the segments as the manifest lists them, each in

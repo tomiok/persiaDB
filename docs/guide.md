@@ -758,7 +758,7 @@ not here.
 | **M7** Query | Parser, BM25F, top-k, facets | M5 (M6 for end-to-end) | Done, 51/51 |
 | **M8** Relaxation | The zero-results cascade | M7 | In progress, 56/60 |
 | **M9** Blobs | Pack file, remote blobs, GC | M1, M2 | Done, 44/44 |
-| **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1.0-alpha` | M6, M7, M8, M9 | In progress, 114/119 |
+| **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1.0-alpha` | M6, M7, M8, M9 | In progress, 116/119 |
 | **M11** Server | gRPC, HTTP, image | M10 | Blocked, 0/25 |
 | **M12** Cloud | S3, GCS, Azure, cache, replicate | M2, M6, M9, M11 | Blocked, 0/29 |
 | **M13** Kubernetes | Lease, shards, router, Helm | M11, M12 | Blocked, 0/34 |
@@ -866,7 +866,7 @@ handle holds a reader lease (13.7.7).
 
 ### M10 — Embedded API
 
-In progress (114 of 119). Depends on M6, M7, M8, and M9. The first user-facing release, `v0.1.0-alpha`, was tagged and
+In progress (116 of 119). Depends on M6, M7, M8, and M9. The first user-facing release, `v0.1.0-alpha`, was tagged and
 published on 2026-12-14 (10.5.2): a GitHub Release marked as a pre-release, and the crates `persia`, `persia-engine`,
 `persia-blob`, `persia-storage`, `persia-format`, `persia-analysis` and `persia-cli` on crates.io. Done: public `Db`,
 `OpenOptions` and `Collection` (with documents, search, blobs, `Db::backup`, and the `async` feature's `AsyncDb` and
@@ -890,11 +890,11 @@ and Windows), this guide's milestone status kept by `cargo xtask progress` (10.5
 bound for the blob store's stop-after-a-panic test (10.5.37), the install scripts for Linux, macOS and Windows
 (10.5.7), and a Homebrew tap whose formulae a script writes from a Release's signed checksum file (10.5.6: its CI
 job installs `persia` from the tap on macOS and Linux), the analyzers on Unicode 18.0.0, with version 2 of seven of
-them, MSRV 1.100.0 and the pinned toolchain 1.100.1 (10.5.19), and `persia import --schema` on a collection at a
-superseded analyzer version (10.5.50). In progress: 10.1.70. Left for v1.0: the rest of release engineering (10.5:
-static musl archives, the first commit by the tap's `update` workflow at the next Release, saying which fields are
-on a superseded analyzer version (10.5.51), and lockfiles of `fuzz/` and `benches/compare/` that cannot drift
-unseen (10.5.53)).
+them, MSRV 1.100.0 and the pinned toolchain 1.100.1 (10.5.19), `persia import --schema` on a collection at a
+superseded analyzer version (10.5.50), `persia stats` naming each text field's analyzer and marking superseded
+versions (10.5.51), and CI reading the lockfiles of `fuzz/` and `benches/compare/` with `--locked` (10.5.53). In
+progress: 10.1.70. Left for v1.0: the rest of release engineering (10.5: static musl archives, and the first commit
+by the tap's `update` workflow at the next Release).
 See [Embedded API](#embedded-api).
 
 ### M11 — Server

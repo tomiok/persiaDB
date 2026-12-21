@@ -35,7 +35,9 @@ No crates.io token lives in the repository or in CI: the maintainer publishes, i
    `[workspace.dependencies]` to the new version, then run `cargo update --workspace` so `Cargo.lock` follows, and
    the same with `--manifest-path fuzz/Cargo.toml` and with `--manifest-path benches/compare/Cargo.toml`: those two
    workspaces have lock files of their own that name the crates' version. `cargo test -p xtask` fails while a pin
-   and the version differ; nothing checks the two other lock files.
+   and the version differ, and CI fails while either of the two other lock files is stale: the `deny` job reads both
+   with `--locked`, as the `lint` job's clippy reads `fuzz/Cargo.lock`, and each names the file it cannot update
+   (ROADMAP 10.5.53).
 4. **Supported versions.** Update the table in [`SECURITY.md`](../SECURITY.md) and the same table in
    [`docs/stability.md`](./stability.md#supported-versions), following the policy above it: add the new release
    line (`MAJOR.MINOR.x`) when the release starts one, and remove or date the lines whose support ends with it.

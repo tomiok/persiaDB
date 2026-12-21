@@ -87,6 +87,13 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   L0 or the L5 fallback returns, or only prints). An entry of the list that no line needs fails the check. Not
   covered: `persia-engine`'s doctests, a sample that states an outcome without those words (one that asserts only
   hits), and on which collection or request of a sample the budget is set; the module's docs list the rest.
+- `persia stats` names each `text` field's analyzer and version, and marks a version that a newer built-in supersedes
+  (ROADMAP 10.5.51; SPEC §8.6, ADR-0025). Each collection's block has an `analyzers` row, such as `"body" es@1
+  (superseded by es@2), "title" standard@1 (superseded by standard@2)` for a database `0.1.0-alpha` wrote. In
+  `--json`, the object of a `text` field gets the key `analyzer`, `{name, version, current, superseded}`. A name that
+  is no built-in of this build, an analyzer the application registered or a newer build's built-in, is marked `(not
+  a built-in of this build)`, and `current` and `superseded` are `null`: the command cannot load it or tell the two
+  apart. The open still says nothing, and the embedded API has no method for this.
 
 ### Changed
 
@@ -104,14 +111,14 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   MSRV and Unicode 18.0.0). `keyword` and `whitespace` stay at version 1. A name without a version
   (`"analyzer": "en"`, `AnalyzerRef::builtin("en")`, the default analyzer of a text field) is version 2 in a new
   definition: a new collection, or a field added to an existing one, whose stored schema then says `en@2`. A field
-  that already exists stays at its version: the database opens with no message, and a field at version 1 is
-  indexed and searched on the 18.0.0 tables, so text with characters first assigned in Unicode 18.0 can analyze
-  differently than when `0.1.0-alpha` indexed it; exact agreement needs the documents indexed again into a new
-  collection (SPEC §6.2.4). Version 1 stays listed and can be named (`"en@1"`), and `persia import --schema` still
-  accepts the file a collection was created from: it reads an analyzer named without a version as the field's
-  stored version (ROADMAP 10.5.50). `0.1.0-alpha` has only version 1: it refuses, as unsupported, a database with a
-  text field at version 2 of one of the seven, also a database it wrote itself once this release has added such a
-  field or collection to it (the message names the field and the analyzer).
+  that already exists stays at its version: the database opens with no message (`persia stats` marks such a field,
+  see Added), and a field at version 1 is indexed and searched on the 18.0.0 tables, so text with characters first
+  assigned in Unicode 18.0 can analyze differently than when `0.1.0-alpha` indexed it; exact agreement needs the
+  documents indexed again into a new collection (SPEC §6.2.4). Version 1 stays listed and can be named (`"en@1"`),
+  and `persia import --schema` still accepts the file a collection was created from: it reads an analyzer named
+  without a version as the field's stored version (ROADMAP 10.5.50). `0.1.0-alpha` has only version 1: it refuses,
+  as unsupported, a database with a text field at version 2 of one of the seven, also a database it wrote itself
+  once this release has added such a field or collection to it (the message names the field and the analyzer).
 - Docs: the project's status label is "Alpha", not "Pre-alpha", now that its first release, `v0.1.0-alpha`, is out
   (ROADMAP 10.5.27): the README's progress line, `docs/guide.md`, `docs/sdk/` and the website (its status notice, its
   pages' status lines, `llms.txt`). The on-disk format is still unstable until 1.0, and the release's notice still
@@ -159,6 +166,12 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   another Unicode version. For contributors: no toolchain shows the warning any more, so `just repo-checks` and CI
   run its three tests a second time in a probe build on the pinned toolchain (`--cfg persia_unicode_report_probe`,
   in `target/unicode-report-probe`), where the report reads the standard library as at 99.0.0.
+- For contributors: CI's `deny` job reads the lock files of all three workspaces with `--locked` (ROADMAP 10.5.53),
+  each step running even when an earlier one failed, and so does the `lint` job's clippy on `fuzz/`. A root
+  requirement moved without re-locking `fuzz/Cargo.lock` or `benches/compare/Cargo.lock` now fails those jobs with
+  `cannot update the lock file <path>`, where before cargo re-resolved the file in the runner and the committed one
+  stayed stale. The daily `audit` workflow and `fuzz.yml` still read `fuzz/Cargo.lock` without it. `just lint` and
+  `just deny` pass `--locked` as well, and `just deny` now also checks `benches/compare/` as CI does.
 
 ### Fixed
 

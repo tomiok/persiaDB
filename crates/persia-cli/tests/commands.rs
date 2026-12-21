@@ -17,7 +17,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use persia::internal::documents::{Blob, BlobDatabase};
-use persia_engine::analysis::{Analyzer, AnalyzerRegistry, WhitespaceTokenizer};
+use persia_engine::analysis::{
+    Analyzer, AnalyzerRegistry, WhitespaceTokenizer, current_builtin_version,
+};
 use persia_engine::db::{Database, DatabaseOptions, ReadOnlyDatabase, SearchRequest};
 use persia_engine::document::{Document, Value};
 use persia_engine::manifest::Location;
@@ -91,6 +93,21 @@ fn rows(text: &str) -> Vec<(String, String)> {
             (key.trim_end().to_owned(), value.to_owned())
         })
         .collect()
+}
+
+/// The value of row `key` in the first collection block of a `stats` text report.
+fn collection_row(text: &str, key: &str) -> String {
+    let block = text
+        .split("\n\n")
+        .nth(1)
+        .and_then(|block| block.split_once('\n'))
+        .unwrap_or_else(|| panic!("no collection block in {text}"))
+        .1;
+    let rows: Vec<(String, String)> = rows(block)
+        .into_iter()
+        .map(|(k, v)| (k.trim_start().to_owned(), v))
+        .collect();
+    row(&rows, key).to_owned()
 }
 
 fn row<'a>(rows: &'a [(String, String)], key: &str) -> &'a str {
@@ -295,7 +312,7 @@ fn stats_json_reports_a_database_beside_its_writer_in_its_documented_shape() {
     assert_eq!(collection["schema"]["strict"], true);
     assert_eq!(
         collection["schema"]["fields"],
-        serde_json::json!([{"name": "body", "type": "text"}])
+        serde_json::json!([{"name": "body", "type": "text", "analyzer": current("standard")}])
     );
     assert_eq!(collection["documents"], 2);
     assert_eq!(collection["segment_documents"], 1);
@@ -406,10 +423,17 @@ fn stats_text_has_a_row_per_number_and_a_block_per_collection() {
     );
     assert_eq!(
         block[2],
-        "  documents       4 live (2 in the WAL), 1 of 4 deleted in segments"
+        format!(
+            "  analyzers       \"body\" standard@{}",
+            current_builtin_version("standard").unwrap()
+        )
     );
     assert_eq!(
         block[3],
+        "  documents       4 live (2 in the WAL), 1 of 4 deleted in segments"
+    );
+    assert_eq!(
+        block[4],
         format!(
             "  segments        2 ({} bytes)",
             entries[0].size + entries[1].size
@@ -421,11 +445,11 @@ fn stats_text_has_a_row_per_number_and_a_block_per_collection() {
             .collect::<Vec<_>>()
     };
     assert_eq!(
-        segment(block[4]),
+        segment(block[5]),
         ["segment", "documents", "deleted", "bytes"]
     );
     assert_eq!(
-        segment(block[5]),
+        segment(block[6]),
         [
             entries[0].id.to_string(),
             "3".into(),
@@ -434,7 +458,7 @@ fn stats_text_has_a_row_per_number_and_a_block_per_collection() {
         ]
     );
     assert_eq!(
-        segment(block[6]),
+        segment(block[7]),
         [
             entries[1].id.to_string(),
             "1".into(),
@@ -442,7 +466,7 @@ fn stats_text_has_a_row_per_number_and_a_block_per_collection() {
             entries[1].size.to_string()
         ]
     );
-    assert_eq!(block.len(), 7);
+    assert_eq!(block.len(), 8);
 }
 
 #[test]
@@ -488,7 +512,133 @@ fn stats_and_dump_read_a_schema_naming_a_registered_analyzer() {
     registered_analyzer_database(&path);
     let stats = json(&persia(&["stats", path_arg(&path), "--json"]));
     assert_eq!(stats["collections"][0]["documents"], 2);
+    // The command has the built-ins only, so it cannot tell whether a version of `tags` supersedes the field's.
+    assert_eq!(
+        stats["collections"][0]["schema"]["fields"],
+        serde_json::json!([{"name": "tags", "type": "text", "analyzer":
+            {"name": "tags", "version": 1, "current": null, "superseded": null}}])
+    );
+    let text = stdout(&persia(&["stats", path_arg(&path)]));
+    assert!(
+        text.contains("\n  analyzers       \"tags\" tags@1 (not a built-in of this build)\n"),
+        "{text}"
+    );
     assert_eq!(ids(&path), ["n1", "n2"]);
+}
+
+/// The `analyzer` object `stats --json` gives a `text` field at this build's current version of built-in `name`.
+fn current(name: &str) -> Json {
+    let version = current_builtin_version(name).unwrap();
+    serde_json::json!({"name": name, "version": version, "current": version, "superseded": false})
+}
+
+/// The schema 0.1.0-alpha's databases were made with in ROADMAP 10.5.19's check of the move (`schema.json` there):
+/// two `text` fields that name their analyzers without a version.
+const ALPHA_SCHEMA: &str = r#"{"name": "notes", "fields": {
+    "title": {"type": "text", "positions": true, "stored": true},
+    "body": {"type": "text", "analyzer": "es", "stored": true}}}"#;
+
+/// The schema hash (SPEC §6.2.5) the `persia` of the `v0.1.0-alpha` Release reports for a collection it made from
+/// [`ALPHA_SCHEMA`], where both names resolved to version 1 (`persia stats --json`; ROADMAP 10.5.51's evidence). The
+/// hash covers the analyzers' names and versions but not whether a definition pinned them (SPEC §6.2.2).
+const ALPHA_NOTES_HASH: &str = "c43af8012f68f2686928a14739fcfba3";
+
+/// Imports one document into a new database at `path` with the schema `schema` (JSON), through `persia import`.
+fn imported(dir: &Path, path: &Path, schema: &str) {
+    let schema_file = dir.join("schema.json");
+    let input = dir.join("docs.jsonl");
+    std::fs::write(&schema_file, schema).unwrap();
+    std::fs::write(
+        &input,
+        "{\"id\": \"n1\", \"title\": \"Año\", \"body\": \"canciones\"}\n",
+    )
+    .unwrap();
+    let out = persia(&[
+        "import",
+        path_arg(path),
+        "--collection",
+        "notes",
+        "--schema",
+        path_arg(&schema_file),
+        "--input",
+        path_arg(&input),
+    ]);
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+/// ROADMAP 10.5.51: a database whose `text` fields are at version 1 of `es` and `standard`, as 0.1.0-alpha made them,
+/// is named field by field, with both versions marked superseded. This build makes version 1 only when a definition
+/// pins it, and the collection then has the hash the released build reports for its own, so its stored schema is
+/// that of 0.1.0-alpha's file (the released binary itself is run in the leaf's evidence, not here).
+#[test]
+fn stats_marks_the_text_fields_on_a_superseded_analyzer_version() {
+    let _serial = serial();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let pinned = ALPHA_SCHEMA
+        .replace(r#""positions""#, r#""analyzer": "standard@1", "positions""#)
+        .replace(r#""es""#, r#""es@1""#);
+    imported(dir.path(), &path, &pinned);
+
+    let stats = json(&persia(&["stats", path_arg(&path), "--json"]));
+    let schema = &stats["collections"][0]["schema"];
+    assert_eq!(schema["hash"], ALPHA_NOTES_HASH);
+    let superseded = |name: &str| {
+        serde_json::json!({"name": name, "version": 1, "current": current_builtin_version(name).unwrap(),
+            "superseded": true})
+    };
+    assert_eq!(
+        schema["fields"],
+        serde_json::json!([
+            {"name": "body", "type": "text", "analyzer": superseded("es")},
+            {"name": "title", "type": "text", "analyzer": superseded("standard")},
+        ])
+    );
+    let text = stdout(&persia(&["stats", path_arg(&path)]));
+    assert_eq!(
+        collection_row(&text, "analyzers"),
+        "\"body\" es@1 (superseded by es@2), \"title\" standard@1 (superseded by standard@2)"
+    );
+}
+
+/// The other half of ROADMAP 10.5.51's test: the same schema file in this build gives each field the current version
+/// of its analyzer, and `stats` marks none; nor does it mark `keyword@1` or `whitespace@1`, which are current though
+/// at version 1.
+#[test]
+fn stats_marks_no_field_of_a_database_at_the_current_versions() {
+    let _serial = serial();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let schema = ALPHA_SCHEMA.replace(
+        r#""body""#,
+        r#""tag": {"type": "text", "analyzer": "keyword"},
+    "word": {"type": "text", "analyzer": "whitespace"},
+    "body""#,
+    );
+    imported(dir.path(), &path, &schema);
+
+    let stats = json(&persia(&["stats", path_arg(&path), "--json"]));
+    let schema = &stats["collections"][0]["schema"];
+    assert_ne!(schema["hash"], ALPHA_NOTES_HASH);
+    assert_eq!(
+        schema["fields"],
+        serde_json::json!([
+            {"name": "body", "type": "text", "analyzer": current("es")},
+            {"name": "tag", "type": "text", "analyzer": current("keyword")},
+            {"name": "title", "type": "text", "analyzer": current("standard")},
+            {"name": "word", "type": "text", "analyzer": current("whitespace")},
+        ])
+    );
+    let text = stdout(&persia(&["stats", path_arg(&path)]));
+    assert!(!text.contains("superseded"), "{text}");
+    assert_eq!(
+        collection_row(&text, "analyzers"),
+        format!(
+            "\"body\" es@{}, \"tag\" keyword@1, \"title\" standard@{}, \"word\" whitespace@1",
+            current_builtin_version("es").unwrap(),
+            current_builtin_version("standard").unwrap()
+        )
+    );
 }
 
 /// A closed database whose schema names an analyzer the `persia` binary does not have, with one committed document

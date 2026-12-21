@@ -79,7 +79,7 @@ build carries one set of Unicode tables and cannot reproduce the output of the p
      are indexed and queried on the 18.0.0 tables: a query with a character new in 18.0 can miss text that
      `0.1.0-alpha` indexed around it, and the other way round, until the collection is rebuilt at version 2 (no
      command or API rebuilds one yet, ROADMAP 33.2.1; saying which fields are on a superseded version is ROADMAP
-     10.5.51). In the other direction `0.1.0-alpha` refuses, as unsupported, a database with a text field at version
+     10.5.51, amended below). In the other direction `0.1.0-alpha` refuses, as unsupported, a database with a text field at version
      2 of one of the seven, which a newer build gives a new collection, or a field added to one, that names the
      analyzer without a version: also a database it wrote itself once a newer build added such a field to it.
    - **The warning side of the report is a probe build.** The dated nightly's std is on 18.0.0 too and no Rust
@@ -96,7 +96,10 @@ build carries one set of Unicode tables and cannot reproduce the output of the p
 - Most bumps change few analyzers or none: Unicode keeps normalization stable for assigned characters, and many
   releases only assign new characters, which change output only for text that uses them.
 - The drift of a superseded version is bounded and detectable: the build knows which versions are superseded, so a
-  later layer can warn about fields still on one or offer a reindex.
+  later layer can warn about fields still on one or offer a reindex. Amended 2026-12-20 (ROADMAP 10.5.51): `persia
+  stats` is that layer for now. It names each `text` field's analyzer and version and marks a version that a newer
+  built-in supersedes, in its text report and in `--json` (SPEC §8.6). The open still says nothing, the embedded API
+  has no method for it, and nothing offers a reindex (ROADMAP 33.2.1).
 - The fingerprints also catch a chain or table change that skipped its version bump, in its own PR.
 - The compatibility is one-way: a newer build runs a superseded `es@1` on its tables, but an older build refuses a
   collection at `es@2` (unsupported, §6.2.2) even when its chain is the same, since it cannot know that the only
@@ -115,7 +118,8 @@ build carries one set of Unicode tables and cannot reproduce the output of the p
   `UNICODE_VERSION` (ROADMAP 10.5.19 meets that). Amended 2026-12-20: it did, and the second run is now the probe
   build of decision 5, which sets the same variable.
 - The compatibility of decision 5 is one-way in practice too: a program on `0.1.0-alpha` cannot read what the next
-  release creates, and nothing in a newer build says that a collection is still at version 1.
+  release creates, and nothing in a newer build says that a collection is still at version 1. Amended 2026-12-20:
+  `persia stats` now says it (ROADMAP 10.5.51, see above); the open and the embedded API still do not.
 
 ## Alternatives considered
 

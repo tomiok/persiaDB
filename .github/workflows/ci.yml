@@ -57,8 +57,11 @@ jobs:
       - run: cargo clippy -p persia --lib --features async -- -D warnings
       - run: cargo clippy -p persia --lib --features internal -- -D warnings
       # fuzz/ is its own workspace (ROADMAP 1.11.1); it builds on stable, only running it needs the nightly.
+      # `--locked` (ROADMAP 10.5.53): fuzz/Cargo.lock is a file of its own, which a root requirement can leave stale.
+      # Without it cargo re-resolves the lock file in the runner and the committed one drifts unseen; with it the step
+      # fails with "cannot update the lock file .../fuzz/Cargo.lock". `cargo fmt` neither resolves nor writes it.
       - run: cargo fmt --manifest-path fuzz/Cargo.toml --all -- --check
-      - run: cargo clippy --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
+      - run: cargo clippy --manifest-path fuzz/Cargo.toml --all-targets --locked -- -D warnings
 
   test:
     strategy:
@@ -574,19 +577,30 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Each step reads its workspace's lock file with `--locked` (ROADMAP 10.5.53; `--all-features` is the action's
+      # default `arguments`, kept): a lock file that no longer matches the manifests, such as fuzz/Cargo.lock or
+      # benches/compare/Cargo.lock after a root requirement moved without re-locking them, fails its step with "cannot
+      # update the lock file <path>" instead of being re-resolved in the runner and checked as it is not committed.
+      # This job is the only one that reads benches/compare/Cargo.lock. The later steps run when an earlier one
+      # failed, so every stale lock file is named in one run.
       - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
+          arguments: --all-features --locked
           # Advisories are checked daily in audit.yml, so a new RUSTSEC entry against an
           # existing dependency does not turn unrelated PRs red.
           command: check bans licenses sources
       - name: Fuzz workspace (fuzz/Cargo.lock)
+        if: ${{ !cancelled() }}
         uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
           manifest-path: fuzz/Cargo.toml
+          arguments: --all-features --locked
           command: check bans licenses sources
       # cargo-deny reads the deny.toml beside the manifest: benches/compare's allows Tantivy, the root one bans it.
       - name: Comparison harness workspace (benches/compare/Cargo.lock)
+        if: ${{ !cancelled() }}
         uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
           manifest-path: benches/compare/Cargo.toml
+          arguments: --all-features --locked
           command: check bans licenses sources
