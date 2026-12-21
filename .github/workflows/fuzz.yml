@@ -39,6 +39,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # `cargo fuzz` 0.13.2 has no `--locked` and resolves fuzz/Cargo.lock again when it no longer matches the
+      # manifests (a root requirement moved without re-locking it, and the change reached `main`), so the targets
+      # would be fuzzed at versions that were never committed. This step fails first, with "cannot update the lock
+      # file <path>/fuzz/Cargo.lock", and no fuzz job starts, so nothing is fuzzed and no corpus is restored or saved
+      # (ROADMAP 10.5.57). It runs on the pinned toolchain of rust-toolchain.toml, which rustup installs for it.
+      - name: Fuzz workspace lock file is current (fuzz/Cargo.lock)
+        run: cargo metadata --locked --manifest-path fuzz/Cargo.toml --format-version 1 > /dev/null
       - id: list
         run: |
           targets="$(find fuzz/fuzz_targets -maxdepth 1 -name '*.rs' -printf '%f\n' | sed 's/\.rs$//' | sort | jq -Rnc '[inputs]')"
