@@ -199,6 +199,11 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   printed does not already end with that cause: a reason the message lacks, such as the I/O error under `blob pack
   open failed`, is still printed. It adds no `opening <path>` where that message starts with it. Exit statuses are
   unchanged.
+- `persia inspect container`: the row of a manifest whose schema names an analyzer version the build lacks gives the
+  manifest's `seq` (with `, the slot's` when the superblock names it) and the refusal, which names the field and the
+  analyzer, as in `seq 5, the slot's: collection schema at offset 40: field "body" uses analyzer "es@9", which this
+  build lacks` (ROADMAP 10.5.59). Such a manifest is valid (SPEC §6.2.2), and the row called it `unreadable`. A
+  corrupt manifest, or one of an encoding version the build does not read, is still `unreadable`.
 
 ## [0.1.0-alpha] - 2026-12-14
 

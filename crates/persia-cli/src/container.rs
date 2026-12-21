@@ -4,7 +4,8 @@
 //! The output is for people: `key  value` lines for the active superblock slot and what the read-only recovery found,
 //! then one row per frame from `wal_start` to the end of the valid frames: its offset, length, `frame_seq`, kind, and
 //! whether it lies after `log_end` (not committed: WAL frames synced since the last commit, or a commit cut before its
-//! slot write, ROADMAP 6.6.9). A Manifest frame shows the `seq` it holds, and which one the slot names. With `--id`,
+//! slot write, ROADMAP 6.6.9). A Manifest frame shows the `seq` it holds, and which one the slot names; one whose
+//! schema names an analyzer version this build lacks also says which (ROADMAP 10.5.59). With `--id`,
 //! then every WAL record of those frames that puts or deletes that document id, and every put whose id cannot be read.
 //!
 //! A frame the container accepted (its CRC holds) whose payload does not decode is reported on its row, and the rest
@@ -15,7 +16,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use persia_engine::document::{DecodeError, Document};
-use persia_engine::manifest::{MAX_MANIFEST_LEN, Manifest};
+use persia_engine::manifest::{MAX_MANIFEST_LEN, Manifest, ManifestError};
 use persia_engine::wal::{MAX_CHUNK_LEN, WalOp, WalRecord, decode_chunk};
 use persia_format::frame::{FrameKind, ScanEnd};
 use persia_storage::container::{Container, FrameRef, Mode};
@@ -89,10 +90,7 @@ fn write_frames(out: &mut dyn Write, c: &Container) -> Result<()> {
             } else {
                 ""
             };
-            match manifest_seq(c, f) {
-                Ok(seq) => format!("seq {seq}{committed}"),
-                Err(e) => format!("unreadable{committed}: {}", crate::shown(&e)),
-            }
+            manifest_note(c, f, committed)
         } else {
             String::new()
         };
@@ -109,10 +107,36 @@ fn write_frames(out: &mut dyn Write, c: &Container) -> Result<()> {
     Ok(())
 }
 
-/// The `seq` of the Manifest frame `f`.
-fn manifest_seq(c: &Container, f: &FrameRef) -> Result<u64> {
-    let read = c.read_frame(f.offset, MAX_MANIFEST_LEN)?;
-    Ok(Manifest::decode(&read.payload)?.seq())
+/// Where a manifest stores its `seq`: after the magic and the `u32` version (SPEC §8.7).
+const MANIFEST_SEQ_AT: std::ops::Range<usize> = 8..16;
+
+/// The note of the Manifest frame `f`'s row: the `seq` it holds (and `committed`, which says whether the slot names
+/// it), or why it cannot be read. A manifest whose schema names an analyzer version this build lacks is valid (SPEC
+/// §6.2.2): the row gives its `seq` and that refusal, not "unreadable" (ROADMAP 10.5.59).
+fn manifest_note(c: &Container, f: &FrameRef, committed: &str) -> String {
+    let unreadable = |e: anyhow::Error| format!("unreadable{committed}: {}", crate::shown(&e));
+    let read = match c.read_frame(f.offset, MAX_MANIFEST_LEN) {
+        Ok(read) => read,
+        Err(e) => return unreadable(e.into()),
+    };
+    match Manifest::decode(&read.payload) {
+        Ok(manifest) => format!("seq {}{committed}", manifest.seq()),
+        Err(e @ ManifestError::UnsupportedAnalyzer { .. }) => {
+            // Decode refuses that analyzer only after it has checked the magic, the CRC and the version, and read the
+            // `seq` (SPEC §8.7): the bytes there are the manifest's `seq`.
+            match stored_seq(&read.payload) {
+                Some(seq) => format!("seq {seq}{committed}: {e}"),
+                None => unreadable(e.into()),
+            }
+        }
+        Err(e) => unreadable(e.into()),
+    }
+}
+
+/// The `seq` field of the manifest encoding `payload`, read without decoding the rest.
+fn stored_seq(payload: &[u8]) -> Option<u64> {
+    let bytes = payload.get(MANIFEST_SEQ_AT)?.try_into().ok()?;
+    Some(u64::from_le_bytes(bytes))
 }
 
 /// Every put or delete of `id` in the WAL frames from `wal_start` on, in log order.
