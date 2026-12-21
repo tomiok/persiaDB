@@ -194,10 +194,11 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   the build lacks, `persia stats`, `verify`, `dump documents`, `compact` and `gc` printed the sentence twice
   (`…which this build lacks: collection schema at offset 40: …which this build lacks`), and `search` and `import`
   three times, with `opening <path>` twice; each now prints it once. The engine's `DatabaseError::Manifest` no longer
-  returns its cause from `source()` (see Changed). A `persia::Error`'s message ends with its source's text, which its
-  `source()` also returns (ADR-0063 item 6), so under it the CLI prints a cause only when what it printed does not
-  already end with that cause: a reason the message lacks, such as the I/O error under `blob pack open failed`, is
-  still printed. It adds no `opening <path>` where that message starts with it. Exit statuses are unchanged.
+  returns its cause from `source()` (see Changed). A `persia::Error` returns the lower layer's error from `source()`
+  (ADR-0063 item 6) and its message ends with that error's text, so under it the CLI prints a cause only when what it
+  printed does not already end with that cause: a reason the message lacks, such as the I/O error under `blob pack
+  open failed`, is still printed. It adds no `opening <path>` where that message starts with it. Exit statuses are
+  unchanged.
 
 ## [0.1.0-alpha] - 2026-12-14
 
