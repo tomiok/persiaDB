@@ -89,7 +89,8 @@ Always run fmt, clippy and tests before declaring a task done.
 - MSRV policy (ADR-0075): the MSRV is `rust-version` in `Cargo.toml`, stated in `docs/stability.md`; it may be older
   than the pin, never newer (tests in `xtask/src/repo_checks.rs` and `repo_checks/stability.rs` enforce both). It is
   never newer than the second-newest stable Rust when a release is published, and only a minor release raises it,
-  never a patch. CI's `msrv` job (`just msrv`) checks every target and feature with it, and runs the tests with it once it is not
+  never a patch. After a pre-release, its normal version or a later pre-release of it may raise the MSRV, move the
+  exact pin and the bound, and add analyzer versions. CI's `msrv` job (`just msrv`) checks every target and feature with it, and runs the tests with it once it is not
   the pin. Bumping the pin does not move the MSRV; raising the MSRV is its own change, with a CHANGELOG entry.
 - Bump cadence: within ~6 weeks of each stable release, as a standalone PR that also fixes any new clippy lints.
 - Nightly-only tools (cargo-fuzz, Miri) use the **dated** nightly in `.github/nightly-toolchain` (CI and `just`
