@@ -30,7 +30,7 @@
 </p>
 
 <!-- BEGIN GENERATED progress:summary by `cargo xtask progress`. Do not edit by hand. -->
-**Alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **590 of 761** MVP leaves done (78%), 1 in progress (last snapshot 2026-12-20). Post-MVP work is 1 of 306 and sits outside that percentage.
+**Alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **590 of 761** MVP leaves done (78%), 3 in progress (last snapshot 2026-12-21). Post-MVP work is 1 of 307 and sits outside that percentage.
 <!-- END GENERATED progress:summary -->
 
 On `main` today, the [`persia`](./crates/persia/src/lib.rs) crate opens a single-file database, stores documents and blobs, and runs a ranked search (BM25F, filters, sorts, facets, cursors) that relaxes by default when a query finds too few hits. Writes go through a checksummed WAL with crash recovery, and commits, merges, and compaction run on the database's own thread. The first release, `v0.1.0-alpha`, is an alpha. Format 1.0 is frozen, with no compatibility promise until the v1.0 release ([SPEC §15](./SPEC.md#15-versioning-and-compatibility)): a later `0.x` release may refuse a file this one wrote, so a database may have to be built again from the data it was indexed from ([`docs/stability.md`](./docs/stability.md#the-on-disk-format)). The internals are in [`SPEC.md`](./SPEC.md).
@@ -188,7 +188,7 @@ Every command exits with status 0 on success, 1 on any other failure, 2 on a usa
   - `path` (canonical), `format` `{major, minor}`, `db_uuid` (32 hex digits), `seq` (the last commit's);
   - `container` `{bytes, live_bytes, dead_bytes, compaction_due, uncommitted_frames, uncommitted_bytes}`: `bytes` is the end of the valid frames, `compaction_due` whether a writer with the default thresholds (40% and 1 MiB dead) would compact, since an application's own `CompactionOptions` are not stored in the file, the `uncommitted_*` the valid frames after the last commit;
   - `wal` `{wal_start, log_end, replayed_records, frames_after_commit, bytes_after_commit}`;
-  - `collections`, by name: `{name, schema: {hash, strict, fields: [{name, type, analyzer}]}, documents, segment_documents, deleted, wal_documents, segment_bytes, segments: [{id, documents, deleted, bytes}]}`; `documents` counts the live documents a reader sees; `analyzer`, on a `text` field only, is `{name, version, current, superseded}`: `current` is this build's current version of that built-in and `superseded` whether it is newer than the field's, both `null` for an analyzer the application registered;
+  - `collections`, by name: `{name, schema: {hash, strict, fields: [{name, type, analyzer}]}, documents, segment_documents, deleted, wal_documents, segment_bytes, segments: [{id, documents, deleted, bytes}]}`; `documents` counts the live documents a reader sees; `analyzer`, on a `text` field only, is `{name, version, current, superseded}`: `current` is this build's current version of that built-in and `superseded` whether it is newer than the field's, both `null` for a name that is no built-in of this build (an analyzer the application registered, or a newer build's built-in: the command cannot tell them apart);
   - `blob_pack` `{present, bytes}`, `bytes` `null` without a pack.
 - `persia compact --json`: `seq` (the compacted file's), `before` and `after` `{bytes, live_bytes, dead_bytes}`, `reclaimed_bytes`.
 - `persia gc --json`:

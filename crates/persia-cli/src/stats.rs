@@ -35,8 +35,9 @@
 //!                            a `text` field's object also has "analyzer": {"name": .., "version": .., "current": ..,
 //!                            "superseded": ..}, the analyzer and version its stored schema names (SPEC §6.2.2):
 //!                            "current" is this build's current version of that built-in and "superseded" whether a
-//!                            newer one supersedes the field's (SPEC §6.3.3); both are null for an analyzer the
-//!                            application registered, which this command does not load,
+//!                            newer one supersedes the field's (SPEC §6.3.3); both are null for a name that is no
+//!                            built-in of this build: an analyzer the application registered, which this command does
+//!                            not load, or a newer build's built-in, which the open cannot tell apart (SPEC §6.2.2),
 //!       "documents":         live documents, as a reader sees them: the segments' without the deleted and the
 //!                            ones a WAL record replaces or deletes, plus the WAL's,
 //!       "segment_documents": documents in the segments, deleted ones included,
@@ -148,8 +149,9 @@ struct FieldStats {
 struct FieldAnalyzer {
     name: String,
     version: u32,
-    /// This build's current version of the built-in analyzer `name`; `None` when `name` is no built-in, so the
-    /// application registered it and this command, which opens with the built-ins only, cannot tell its versions.
+    /// This build's current version of the built-in analyzer `name`; `None` when `name` is no built-in of this build:
+    /// the application registered it, or a newer build made it a built-in (the open cannot tell which, SPEC §6.2.2), and
+    /// this command, which opens with the built-ins only, cannot tell its versions.
     current: Option<u32>,
 }
 
@@ -162,13 +164,14 @@ impl FieldAnalyzer {
         }
     }
 
-    /// Whether a newer version of this built-in supersedes the field's (SPEC §6.3.3); `None` for a registered one.
+    /// Whether a newer version of this built-in supersedes the field's (SPEC §6.3.3); `None` for a name that is no
+    /// built-in of this build.
     /// A stored version newer than the build's never gets here: the open refuses it as unsupported (SPEC §6.2.2).
     fn superseded(&self) -> Option<bool> {
         self.current.map(|current| current > self.version)
     }
 
-    /// `es@1`, then `(superseded by es@2)` or `(registered by the application)` where that applies.
+    /// `es@1`, then `(superseded by es@2)` or `(not a built-in of this build)` where that applies.
     fn text(&self) -> String {
         let (name, version) = (&self.name, self.version);
         match self.current {
@@ -176,7 +179,7 @@ impl FieldAnalyzer {
                 format!("{name}@{version} (superseded by {name}@{current})")
             }
             Some(_) => format!("{name}@{version}"),
-            None => format!("{name}@{version} (registered by the application)"),
+            None => format!("{name}@{version} (not a built-in of this build)"),
         }
     }
 }
@@ -550,7 +553,7 @@ mod tests {
 
     /// Against this build's own list (SPEC §6.3.3): a version is superseded exactly when the list has a newer one of
     /// the same analyzer, so `keyword@1` and `whitespace@1`, the only versions of theirs, are not, and a name that is
-    /// no built-in is the application's.
+    /// no built-in of this build is marked as such, with no claim on its versions.
     #[test]
     fn a_field_is_superseded_exactly_when_the_build_lists_a_newer_version() {
         use persia_engine::schema::BUILTIN_ANALYZERS;
@@ -594,7 +597,7 @@ mod tests {
             current: current_builtin_version("tags"),
         };
         assert_eq!(registered.superseded(), None);
-        assert_eq!(registered.text(), "tags@1 (registered by the application)");
+        assert_eq!(registered.text(), "tags@1 (not a built-in of this build)");
     }
 
     fn sample() -> Stats {
@@ -738,7 +741,7 @@ collection \"empty\"
 
 collection \"notes\"
   schema          4 fields (\"body\" text, \"tag\\n\" keyword, \"title\" text, \"labels\" text), strict, hash 0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f
-  analyzers       \"body\" es@1 (superseded by es@2), \"title\" keyword@1, \"labels\" labels@3 (registered by the application)
+  analyzers       \"body\" es@1 (superseded by es@2), \"title\" keyword@1, \"labels\" labels@3 (not a built-in of this build)
   documents       9 live (2 in the WAL), 3 of 12 deleted in segments
   segments        2 (1400 bytes)
   segment                           documents    deleted        bytes

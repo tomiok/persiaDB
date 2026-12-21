@@ -520,7 +520,7 @@ fn stats_and_dump_read_a_schema_naming_a_registered_analyzer() {
     );
     let text = stdout(&persia(&["stats", path_arg(&path)]));
     assert!(
-        text.contains("\n  analyzers       \"tags\" tags@1 (registered by the application)\n"),
+        text.contains("\n  analyzers       \"tags\" tags@1 (not a built-in of this build)\n"),
         "{text}"
     );
     assert_eq!(ids(&path), ["n1", "n2"]);

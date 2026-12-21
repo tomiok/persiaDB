@@ -90,9 +90,10 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 - `persia stats` names each `text` field's analyzer and version, and marks a version that a newer built-in supersedes
   (ROADMAP 10.5.51; SPEC §8.6, ADR-0025). Each collection's block has an `analyzers` row, such as `"body" es@1
   (superseded by es@2), "title" standard@1 (superseded by standard@2)` for a database `0.1.0-alpha` wrote. In
-  `--json`, the object of a `text` field gets the key `analyzer`, `{name, version, current, superseded}`. An analyzer
-  the application registered is named as such: the command cannot load it, so `current` and `superseded` are
-  `null`. The open still says nothing, and the embedded API has no method for this.
+  `--json`, the object of a `text` field gets the key `analyzer`, `{name, version, current, superseded}`. A name that
+  is no built-in of this build, an analyzer the application registered or a newer build's built-in, is marked `(not
+  a built-in of this build)`, and `current` and `superseded` are `null`: the command cannot load it or tell the two
+  apart. The open still says nothing, and the embedded API has no method for this.
 
 ### Changed
 
@@ -165,11 +166,12 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   another Unicode version. For contributors: no toolchain shows the warning any more, so `just repo-checks` and CI
   run its three tests a second time in a probe build on the pinned toolchain (`--cfg persia_unicode_report_probe`,
   in `target/unicode-report-probe`), where the report reads the standard library as at 99.0.0.
-- For contributors: CI reads the lock files of `fuzz/` and `benches/compare/` with `--locked` (ROADMAP 10.5.53).
-  The `deny` job checks all three workspaces that way, each step running even when an earlier one failed, and the
-  `lint` job's clippy on `fuzz/` too. A root requirement moved without re-locking them now fails the job with
+- For contributors: CI's `deny` job reads the lock files of all three workspaces with `--locked` (ROADMAP 10.5.53),
+  each step running even when an earlier one failed, and so does the `lint` job's clippy on `fuzz/`. A root
+  requirement moved without re-locking `fuzz/Cargo.lock` or `benches/compare/Cargo.lock` now fails those jobs with
   `cannot update the lock file <path>`, where before cargo re-resolved the file in the runner and the committed one
-  stayed stale. `just lint` and `just deny` pass `--locked` as well.
+  stayed stale. The daily `audit` workflow and `fuzz.yml` still read `fuzz/Cargo.lock` without it. `just lint` and
+  `just deny` pass `--locked` as well, and `just deny` now also checks `benches/compare/` as CI does.
 
 ### Fixed
 

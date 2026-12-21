@@ -3208,8 +3208,8 @@ dead bytes (§4.6, counted from the manifest alone: a live writer may still hold
 §8.5) and whether a compaction is due with the default thresholds (§14; an application's own thresholds are not
 stored, so the output says which it used), the valid frames and WAL chunks after `log_end`, the replayed WAL records, the blob pack's size if there is
 one (§9.3), and per collection its schema, with each `text` field's analyzer and version and a mark on a version
-that a newer built-in supersedes (§6.3.3; an analyzer the application registered is named as such, as the command
-cannot load it), its segments (documents, deleted, size) and its live documents as a reader sees them. `--json` writes one JSON object whose keys the README's command-line section lists (as for
+that a newer built-in supersedes (§6.3.3; a name that is no built-in of this build is marked as such, as the command
+cannot load it: an analyzer the application registered, or a newer build's built-in, which the open cannot tell apart, §6.2.2), its segments (documents, deleted, size) and its live documents as a reader sees them. `--json` writes one JSON object whose keys the README's command-line section lists (as for
 `compact` and `bench`); keys are only ever added to it. `dump documents --collection <name>` writes the live documents of that snapshot as JSON Lines, each in
 the output form of §6.4.1 (what `get` returns: the stored fields, and a blob as its reference), so
 `Document::from_json` reads a line back. The order is storage order: the segments as the manifest lists them, each in
