@@ -138,9 +138,12 @@ pub enum DatabaseError {
     /// Reading a committed object failed ([`ContainerObjects`]).
     #[error(transparent)]
     Storage(#[from] persia_storage::Error),
-    /// The committed manifest does not decode.
+    /// The committed manifest does not decode. Its message ends with the [`ManifestError`]'s, so `source()` does not
+    /// return that error as well: a printer that joins the chain of causes (`anyhow`'s `{:#}`) would repeat it (the
+    /// Rust API guideline: the cause goes in `Display` or in `source()`, not both; ROADMAP 10.5.52). Match the
+    /// variant to reach it.
     #[error("manifest: {0}")]
-    Manifest(#[from] ManifestError),
+    Manifest(ManifestError),
     /// The next manifest does not encode (it would exceed its size limit).
     #[error(transparent)]
     ManifestEncode(#[from] ManifestEncodeError),
@@ -355,6 +358,13 @@ pub enum DatabaseError {
     /// An earlier write, sync or commit failed, so what reached the disk is unknown: reopen the database.
     #[error("an earlier write failed; reopen the database to recover")]
     Poisoned,
+}
+
+/// What `#[from]` would generate, without the `source()` it implies ([`DatabaseError::Manifest`]).
+impl From<ManifestError> for DatabaseError {
+    fn from(error: ManifestError) -> Self {
+        Self::Manifest(error)
+    }
 }
 
 impl DatabaseError {

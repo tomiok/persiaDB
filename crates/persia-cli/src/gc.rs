@@ -139,7 +139,10 @@ fn run(path: &Path, grace: Duration) -> Result<Collected> {
     let pack_after = match pack_size(&pack) {
         Ok(size) => PackAfter::Read(size),
         Err(err) => {
-            eprintln!("persia: {err:#} (the report gives the pack's size after as unknown)");
+            eprintln!(
+                "persia: {} (the report gives the pack's size after as unknown)",
+                crate::shown(&err)
+            );
             PackAfter::Unknown
         }
     };

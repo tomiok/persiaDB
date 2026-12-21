@@ -61,7 +61,7 @@ pub fn search(
     let db = OpenOptions::new()
         .read_only(true)
         .open(path)
-        .with_context(|| format!("opening {}", path.display()))?;
+        .map_err(|err| crate::open::facade_opening(path, err))?;
     let found = find(&db, path, collection)?;
     let response = match query {
         Query::Text(text) => found.search(&SearchRequest::new(text.as_str())),

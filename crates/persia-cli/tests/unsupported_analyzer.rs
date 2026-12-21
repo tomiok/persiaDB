@@ -7,10 +7,11 @@
 //! stays available, so the test names no current version) and rewrites the stored version to `es@9`, a version no
 //! build has, sealing the manifest and its frame again: the file is then the one a later build would have written.
 //!
-//! Invariant: `persia stats`, `verify` and `search` on such a file exit with status 1, write nothing to standard
-//! output, and say on standard error which field uses which analyzer; the engine's open fails with
-//! `ManifestError::UnsupportedAnalyzer`, never with corruption; `persia`'s open reports `ErrorCode::Unsupported`;
-//! and the file is left as it was.
+//! Invariant: every command that opens a database (`persia stats`, `verify`, `search`, `dump documents`, `import`,
+//! `compact` and `gc`) exits with status 1 on such a file, writes nothing to standard output, and says on standard
+//! error which field uses which analyzer, once: the cause and each piece of context appear one time (ROADMAP
+//! 10.5.52); the engine's open fails with `ManifestError::UnsupportedAnalyzer`, never with corruption; `persia`'s
+//! open reports `ErrorCode::Unsupported`; and the file is left as it was.
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)] // Tests: inputs are fixed.
 
@@ -142,20 +143,51 @@ fn a_database_at_an_analyzer_version_the_build_lacks_is_refused_as_unsupported()
     let written = std::fs::read(&path).unwrap();
 
     let refusal = r#"manifest: collection schema at offset 40: field "body" uses analyzer "es@9", which this build lacks"#;
-    for command in [
-        vec!["stats", file],
-        vec!["verify", file],
-        vec!["search", file, "--collection", "notes", "--query", "lamp"],
-        vec!["search", file, "--collection", "other", "--query", "AB-12"],
+    let input = docs.to_str().unwrap();
+    let opening = format!("opening {file}");
+    let gc_opening = format!(
+        "opening {file} (an analyzer version this build of persia gc lacks: collect it with a newer build)"
+    );
+    // Every command that opens a database: the read-only ones, those of the embedded API (`search`, `import`) and the
+    // writers (`compact`, `gc`). `inspect container` and `container sweep` open the container only, below the
+    // manifest's schemas, so the refusal does not reach them.
+    for (command, context) in [
+        (vec!["stats", file], &opening),
+        (vec!["verify", file], &opening),
+        (
+            vec!["search", file, "--collection", "notes", "--query", "lamp"],
+            &opening,
+        ),
+        (
+            vec!["search", file, "--collection", "other", "--query", "AB-12"],
+            &opening,
+        ),
+        (
+            vec!["dump", "documents", file, "--collection", "notes"],
+            &opening,
+        ),
+        (
+            vec!["import", file, "--collection", "notes", "--input", input],
+            &opening,
+        ),
+        (vec!["compact", file], &opening),
+        (vec!["gc", file], &gc_opening),
     ] {
         let out = persia(&command);
         let stderr = String::from_utf8(out.stderr).unwrap();
         assert_eq!(out.status.code(), Some(1), "{command:?}: {stderr}");
         assert_eq!(out.stdout, b"", "{command:?}");
-        // The sentence is there; how often the chain of causes repeats it is ROADMAP 10.5.52's to settle.
-        assert!(
-            stderr.starts_with(&format!("persia: opening {file}: ")) && stderr.contains(refusal),
+        // The cause once, and each piece of context once (ROADMAP 10.5.52): before it, the chain of causes printed
+        // the sentence two or three times, and `opening <path>` twice for `search` and `import`.
+        assert_eq!(
+            stderr.matches("which this build lacks").count(),
+            1,
             "{command:?}: {stderr}"
+        );
+        assert_eq!(
+            stderr,
+            format!("persia: {context}: {refusal}\n"),
+            "{command:?}"
         );
         // Unsupported, not damage: the file is sound, and a newer build opens it.
         assert!(!stderr.contains("corrupt"), "{command:?}: {stderr}");
@@ -171,6 +203,9 @@ fn a_database_at_an_analyzer_version_the_build_lacks_is_refused_as_unsupported()
         ),
         "{engine:?}"
     );
+    // Its message ends with the cause, so the cause is not also its `source()` (ROADMAP 10.5.52).
+    assert_eq!(engine.to_string(), refusal);
+    assert!(std::error::Error::source(&engine).is_none(), "{engine:?}");
     let facade = persia::Db::open(&path).unwrap_err();
     assert_eq!(facade.code(), persia::ErrorCode::Unsupported, "{facade}");
     assert_eq!(facade.to_string(), format!("opening {file}: {refusal}"));

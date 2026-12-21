@@ -413,10 +413,28 @@ fn main() -> ExitCode {
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("persia: {err:#}");
+            eprintln!("persia: {}", shown(&err));
             ExitCode::from(status_of(&err))
         }
     }
+}
+
+/// `err` for people: what anyhow's `{:#}` prints (each cause after the one it explains, joined by `: `), except that
+/// the chain ends at the first [`persia::Error`]. That error's message already ends with its causes, which its
+/// `source()` also returns (ADR-0063 item 6), so `{:#}` would print them twice (ROADMAP 10.5.52). The exit status still
+/// reads the whole chain ([`status_of`]).
+pub(crate) fn shown(err: &anyhow::Error) -> String {
+    let mut text = String::new();
+    for (index, cause) in err.chain().enumerate() {
+        if index > 0 {
+            text.push_str(": ");
+        }
+        text.push_str(&cause.to_string());
+        if cause.downcast_ref::<persia::Error>().is_some() {
+            break;
+        }
+    }
+    text
 }
 
 /// The exit status of a command that failed on corrupt stored bytes (crate docs).
@@ -749,6 +767,26 @@ mod tests {
     use anyhow::Context;
 
     use super::*;
+
+    /// The chain ends at the first `persia::Error`, whose message already ends with its causes (ROADMAP 10.5.52);
+    /// any other chain is shown as `{:#}` shows it.
+    #[test]
+    fn a_persia_error_ends_the_shown_chain() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.txt");
+        std::fs::write(&path, "not a database").unwrap();
+        let err = persia::Db::open(&path).unwrap_err();
+        let source = std::error::Error::source(&err).unwrap().to_string();
+        let message = err.message().to_owned();
+        assert!(message.ends_with(&source), "{message}");
+        let err = anyhow::Error::new(err).context("searching");
+        assert_eq!(shown(&err), format!("searching: {message}"));
+        assert!(format!("{err:#}").matches(&source).count() >= 2, "{err:#}");
+
+        let plain = anyhow::anyhow!("inner").context("middle").context("outer");
+        assert_eq!(shown(&plain), "outer: middle: inner");
+        assert_eq!(shown(&plain), format!("{plain:#}"));
+    }
 
     fn wrapped(e: impl std::error::Error + Send + Sync + 'static) -> anyhow::Error {
         Err::<(), _>(e).context("verifying x").unwrap_err()

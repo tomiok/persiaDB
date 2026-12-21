@@ -184,6 +184,13 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   still writing the new file (ROADMAP 10.2.9). `persia-storage`'s `Container::create` and `create_in` report
   `Error::Locked`, not `Error::AlreadyExists`, when another handle holds the writer lock beside the path
   (`<name>.persia.lock`) and nothing is at the path yet, or only a file that waits to be deleted. Unix is unchanged.
+- `persia` CLI: a failed command prints each cause once (ROADMAP 10.5.52). On a database with an analyzer version
+  the build lacks, `persia stats`, `verify`, `dump documents`, `compact` and `gc` printed the sentence twice
+  (`…which this build lacks: collection schema at offset 40: …which this build lacks`), and `search` and `import`
+  three times, with `opening <path>` twice; each now prints it once. `persia-engine`'s `DatabaseError::Manifest`
+  keeps the manifest error in its message and no longer also returns it from `source()` (match the variant to reach
+  it). The CLI ends the chain of causes it prints at the first `persia::Error`, whose message already holds them
+  (ADR-0063 item 6), and adds no `opening <path>` where that message starts with it. Exit statuses are unchanged.
 
 ## [0.1.0-alpha] - 2026-12-14
 
