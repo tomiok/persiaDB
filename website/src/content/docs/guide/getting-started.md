@@ -207,7 +207,7 @@ persia stats app.persia
 |---|---|
 | `persia import <file> --collection <name> [--schema <schema.json>] [--input <jsonl>] [--json]` | Puts one document per JSON Lines line (standard input by default) and commits at the end. `--schema` names a file holding the collection's schema JSON; it creates the database and the collection if they are missing. The first bad line stops the import. |
 | `persia search <file> --collection <name> (--query <text> \| --request <json>) [--json]` | Runs one search, read-only. `--query` uses every default, relaxation included. `--request` takes a request JSON. `--json` prints the response JSON. |
-| `persia stats <file> [--json]` | What a read-only open reports: the last commit, live and dead space, the WAL, the blob pack, and each collection's schema, documents, and segments. |
+| `persia stats <file> [--json]` | What a read-only open reports: the last commit, live and dead space, the WAL, the blob pack, and each collection's schema, documents, and segments, with each `text` field's analyzer version and a mark on a superseded one. |
 | `persia dump documents <file> --collection <name>` | Writes a collection's live documents as JSON Lines, the form `import` reads. |
 | `persia verify <file> [--quick \| --deep]` | Checks a whole database read-only, including its blob pack. |
 | `persia compact <file> [--json]` | Rewrites the container without its dead frames. |

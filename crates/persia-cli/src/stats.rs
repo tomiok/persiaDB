@@ -32,6 +32,11 @@
 //!     {
 //!       "name":   the collection,
 //!       "schema": {"hash": 32 hex digits (SPEC §6.2.5), "strict": bool, "fields": [{"name": .., "type": ..}]},
+//!                            a `text` field's object also has "analyzer": {"name": .., "version": .., "current": ..,
+//!                            "superseded": ..}, the analyzer and version its stored schema names (SPEC §6.2.2):
+//!                            "current" is this build's current version of that built-in and "superseded" whether a
+//!                            newer one supersedes the field's (SPEC §6.3.3); both are null for an analyzer the
+//!                            application registered, which this command does not load,
 //!       "documents":         live documents, as a reader sees them: the segments' without the deleted and the
 //!                            ones a WAL record replaces or deletes, plus the WAL's,
 //!       "segment_documents": documents in the segments, deleted ones included,
@@ -47,6 +52,11 @@
 //! }
 //! ```
 //!
+//! A field on a superseded analyzer version keeps working: it is analyzed with this build's Unicode tables, and only
+//! text those tables changed can analyze differently than when it was indexed, until the collection is rebuilt at the
+//! current version (SPEC §6.3.1, ADR-0025). The text report marks such a field (ROADMAP 10.5.51); the open itself says
+//! nothing.
+//!
 //! The dead bytes are what the manifest does not list. A live writer may still keep some of them for its readers
 //! (obsolete segments a snapshot holds, SPEC §8.5), which only that writer knows.
 
@@ -54,8 +64,10 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
+use persia_engine::analysis::current_builtin_version;
 use persia_engine::db::{CollectionSnapshot, CompactionOptions};
 use persia_engine::manifest::{CollectionEntry, Location, Manifest};
+use persia_engine::schema::{AnalyzerRef, FieldKind};
 use persia_engine::view::SearchView;
 use persia_format::frame::FrameKind;
 use persia_format::header::FORMAT_MAJOR;
@@ -103,8 +115,7 @@ struct CollectionStats {
     name: String,
     schema_hash: String,
     strict: bool,
-    /// Each field's name and type name (SPEC §6.1).
-    fields: Vec<(String, &'static str)>,
+    fields: Vec<FieldStats>,
     documents: u64,
     wal_documents: u64,
     segments: Vec<SegmentStats>,
@@ -121,6 +132,52 @@ impl CollectionStats {
 
     fn segment_bytes(&self) -> u64 {
         sum(self.segments.iter().map(|s| s.bytes))
+    }
+}
+
+/// A field's name and type name (SPEC §6.1), and the analyzer of a `text` field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FieldStats {
+    name: String,
+    kind: &'static str,
+    analyzer: Option<FieldAnalyzer>,
+}
+
+/// The analyzer a `text` field's stored schema names, by name and version (SPEC §6.2.2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FieldAnalyzer {
+    name: String,
+    version: u32,
+    /// This build's current version of the built-in analyzer `name`; `None` when `name` is no built-in, so the
+    /// application registered it and this command, which opens with the built-ins only, cannot tell its versions.
+    current: Option<u32>,
+}
+
+impl FieldAnalyzer {
+    fn of(analyzer: &AnalyzerRef) -> Self {
+        Self {
+            name: analyzer.name().to_owned(),
+            version: analyzer.version(),
+            current: current_builtin_version(analyzer.name()),
+        }
+    }
+
+    /// Whether a newer version of this built-in supersedes the field's (SPEC §6.3.3); `None` for a registered one.
+    /// A stored version newer than the build's never gets here: the open refuses it as unsupported (SPEC §6.2.2).
+    fn superseded(&self) -> Option<bool> {
+        self.current.map(|current| current > self.version)
+    }
+
+    /// `es@1`, then `(superseded by es@2)` or `(registered by the application)` where that applies.
+    fn text(&self) -> String {
+        let (name, version) = (&self.name, self.version);
+        match self.current {
+            Some(current) if current > version => {
+                format!("{name}@{version} (superseded by {name}@{current})")
+            }
+            Some(_) => format!("{name}@{version}"),
+            None => format!("{name}@{version} (registered by the application)"),
+        }
     }
 }
 
@@ -231,7 +288,14 @@ fn collection_stats(
         fields: schema
             .fields()
             .iter()
-            .map(|f| (f.name().to_owned(), f.field_type().name()))
+            .map(|f| FieldStats {
+                name: f.name().to_owned(),
+                kind: f.field_type().name(),
+                analyzer: match f.kind() {
+                    FieldKind::Text(options) => Some(FieldAnalyzer::of(&options.analyzer)),
+                    _ => None,
+                },
+            })
             .collect(),
         documents: live,
         wal_documents: u64::from(memtable.live_count()),
@@ -361,6 +425,24 @@ impl Stats {
     }
 }
 
+impl FieldStats {
+    fn to_json(&self) -> Value {
+        let mut field = json!({"name": self.name, "type": self.kind});
+        if let (Some(analyzer), Some(object)) = (&self.analyzer, field.as_object_mut()) {
+            object.insert(
+                "analyzer".to_owned(),
+                json!({
+                    "name": analyzer.name,
+                    "version": analyzer.version,
+                    "current": analyzer.current,
+                    "superseded": analyzer.superseded(),
+                }),
+            );
+        }
+        field
+    }
+}
+
 impl CollectionStats {
     fn to_json(&self) -> Value {
         json!({
@@ -368,11 +450,7 @@ impl CollectionStats {
             "schema": {
                 "hash": self.schema_hash,
                 "strict": self.strict,
-                "fields": self
-                    .fields
-                    .iter()
-                    .map(|(name, kind)| json!({"name": name, "type": kind}))
-                    .collect::<Vec<_>>(),
+                "fields": self.fields.iter().map(FieldStats::to_json).collect::<Vec<_>>(),
             },
             "documents": self.documents,
             "segment_documents": self.segment_documents(),
@@ -391,7 +469,12 @@ impl CollectionStats {
         let fields: Vec<String> = self
             .fields
             .iter()
-            .map(|(name, kind)| format!("{name:?} {kind}"))
+            .map(|f| format!("{:?} {}", f.name, f.kind))
+            .collect();
+        let analyzers: Vec<String> = self
+            .fields
+            .iter()
+            .filter_map(|f| Some(format!("{:?} {}", f.name, f.analyzer.as_ref()?.text())))
             .collect();
         let rows = [
             (
@@ -403,6 +486,14 @@ impl CollectionStats {
                     if self.strict { "strict" } else { "not strict" },
                     self.schema_hash
                 ),
+            ),
+            (
+                "analyzers",
+                if analyzers.is_empty() {
+                    "none".to_owned()
+                } else {
+                    analyzers.join(", ")
+                },
             ),
             (
                 "documents",
@@ -445,6 +536,67 @@ impl CollectionStats {
 mod tests {
     use super::*;
 
+    fn text_field(name: &str, analyzer: &str, version: u32, current: Option<u32>) -> FieldStats {
+        FieldStats {
+            name: name.into(),
+            kind: "text",
+            analyzer: Some(FieldAnalyzer {
+                name: analyzer.into(),
+                version,
+                current,
+            }),
+        }
+    }
+
+    /// Against this build's own list (SPEC §6.3.3): a version is superseded exactly when the list has a newer one of
+    /// the same analyzer, so `keyword@1` and `whitespace@1`, the only versions of theirs, are not, and a name that is
+    /// no built-in is the application's.
+    #[test]
+    fn a_field_is_superseded_exactly_when_the_build_lists_a_newer_version() {
+        use persia_engine::schema::BUILTIN_ANALYZERS;
+
+        let mut superseded = Vec::new();
+        for builtin in BUILTIN_ANALYZERS {
+            let analyzer = AnalyzerRef::new(builtin.name, builtin.version).unwrap();
+            let field = FieldAnalyzer::of(&analyzer);
+            let newest = BUILTIN_ANALYZERS
+                .iter()
+                .filter(|b| b.name == builtin.name)
+                .map(|b| b.version)
+                .max();
+            assert_eq!(field.current, newest, "{analyzer}");
+            assert_eq!(
+                field.superseded(),
+                Some(newest > Some(builtin.version)),
+                "{analyzer}"
+            );
+            if field.superseded() == Some(true) {
+                superseded.push(field.text());
+            }
+        }
+        // This build's: the seven that moved to Unicode 18.0.0 in 10.5.19 (ADR-0025 decision 5).
+        let expected: Vec<String> = ["de", "en", "es", "fr", "it", "pt", "standard"]
+            .iter()
+            .map(|n| format!("{n}@1 (superseded by {n}@2)"))
+            .collect();
+        superseded.sort();
+        assert_eq!(superseded, expected);
+        for current in ["keyword@1", "whitespace@1", "es@2", "standard@2"] {
+            let field = FieldAnalyzer::of(&AnalyzerRef::parse(current).unwrap());
+            assert_eq!(
+                (field.superseded(), field.text()),
+                (Some(false), current.to_owned())
+            );
+        }
+        let registered = FieldAnalyzer {
+            name: "tags".into(),
+            version: 1,
+            current: current_builtin_version("tags"),
+        };
+        assert_eq!(registered.superseded(), None);
+        assert_eq!(registered.text(), "tags@1 (registered by the application)");
+    }
+
     fn sample() -> Stats {
         Stats {
             path: PathBuf::from("/data/app.persia"),
@@ -481,7 +633,16 @@ mod tests {
                     name: "notes".into(),
                     schema_hash: "0f".repeat(16),
                     strict: true,
-                    fields: vec![("body".into(), "text"), ("tag\n".into(), "keyword")],
+                    fields: vec![
+                        text_field("body", "es", 1, Some(2)),
+                        FieldStats {
+                            name: "tag\n".into(),
+                            kind: "keyword",
+                            analyzer: None,
+                        },
+                        text_field("title", "keyword", 1, Some(1)),
+                        text_field("labels", "labels", 3, None),
+                    ],
                     documents: 9,
                     wal_documents: 2,
                     segments: vec![
@@ -515,7 +676,11 @@ mod tests {
             r#""schema":{"fields":[],"hash":"00000000000000000000000000000000","strict":false},"#,
             r#""segment_bytes":0,"segment_documents":0,"segments":[],"wal_documents":0},"#,
             r#"{"deleted":3,"documents":9,"name":"notes","#,
-            r#""schema":{"fields":[{"name":"body","type":"text"},{"name":"tag\n","type":"keyword"}],"#,
+            r#""schema":{"fields":["#,
+            r#"{"analyzer":{"current":2,"name":"es","superseded":true,"version":1},"name":"body","type":"text"},"#,
+            r#"{"name":"tag\n","type":"keyword"},"#,
+            r#"{"analyzer":{"current":1,"name":"keyword","superseded":false,"version":1},"name":"title","type":"text"},"#,
+            r#"{"analyzer":{"current":null,"name":"labels","superseded":null,"version":3},"name":"labels","type":"text"}],"#,
             r#""hash":"0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f","strict":true},"#,
             r#""segment_bytes":1400,"segment_documents":12,"segments":["#,
             r#"{"bytes":900,"deleted":3,"documents":8,"id":"11111111111111111111111111111111"},"#,
@@ -567,11 +732,13 @@ collections       2
 
 collection \"empty\"
   schema          0 fields (), not strict, hash 00000000000000000000000000000000
+  analyzers       none
   documents       0 live (0 in the WAL), 0 of 0 deleted in segments
   segments        0 (0 bytes)
 
 collection \"notes\"
-  schema          2 fields (\"body\" text, \"tag\\n\" keyword), strict, hash 0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f
+  schema          4 fields (\"body\" text, \"tag\\n\" keyword, \"title\" text, \"labels\" text), strict, hash 0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f
+  analyzers       \"body\" es@1 (superseded by es@2), \"title\" keyword@1, \"labels\" labels@3 (registered by the application)
   documents       9 live (2 in the WAL), 3 of 12 deleted in segments
   segments        2 (1400 bytes)
   segment                           documents    deleted        bytes

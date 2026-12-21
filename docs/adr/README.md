@@ -47,7 +47,7 @@ SPEC.md says *what* the system does; ADRs say *why* it is that way and what was 
 | [0022](./0022-schema-model-and-hash.md) | Collection schema model, strict JSON and the schema hash | proposed |
 | [0023](./0023-document-model-and-encoding.md) | Document model, canonical floats and the CBOR document encoding | proposed |
 | [0024](./0024-manifest-encoding-and-commit-diffs.md) | Manifest encoding and commits as diffs | proposed |
-| [0025](./0025-unicode-version-bumps-of-builtin-analyzers.md) | Unicode version bumps give changed built-in analyzers new versions; superseded ones keep working | proposed (amended 2026-12-12: a build checks its tables, ROADMAP 10.5.13; 2026-12-20: the move to Unicode 18.0.0, version 2 of seven analyzers, the report's warning side as a probe build, ROADMAP 10.5.19) |
+| [0025](./0025-unicode-version-bumps-of-builtin-analyzers.md) | Unicode version bumps give changed built-in analyzers new versions; superseded ones keep working | proposed (amended 2026-12-12: a build checks its tables, ROADMAP 10.5.13; 2026-12-20: the move to Unicode 18.0.0, version 2 of seven analyzers, the report's warning side as a probe build, ROADMAP 10.5.19; `persia stats` marks fields on a superseded version, ROADMAP 10.5.51) |
 | [0026](./0026-counting-allocator-in-tests.md) | A counting global allocator in allocation tests | proposed |
 | [0027](./0027-segment-footer-and-sections.md) | Segment footer, section kinds and section encodings | proposed (amended 2026-12-01: `IdList` and `BlobRefs` blocks uncompressed, ROADMAP 15.2.26; 2026-12-05: FSTs checked at first use, ROADMAP 15.2.13, ADR-0072) |
 | [0028](./0028-wal-chunks-and-replay.md) | WAL chunks, durability levels and replay | proposed |

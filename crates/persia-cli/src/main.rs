@@ -22,8 +22,9 @@
 //!
 //! Database commands (ROADMAP 10.4.1) complete the tree. `persia stats` prints what a read-only open reports: the last
 //! commit, the container's live and dead space, the WAL after the last commit, the blob pack's size, and each
-//! collection's schema, documents and segments (module `stats`, which defines its `--json` shape; it is the
-//! whole-database inspection, so there is no `inspect database`). `persia dump documents` writes a collection's live
+//! collection's schema (each `text` field's analyzer and version, marked when a newer built-in supersedes it),
+//! documents and segments (module `stats`, which defines its `--json` shape; it is the whole-database inspection, so
+//! there is no `inspect database`). `persia dump documents` writes a collection's live
 //! documents as JSON Lines in the output form of SPEC §6.4.1, in storage order (module `documents`). `persia compact`
 //! rewrites the container without its dead frames (SPEC §4.6, module `compact`).
 //!
