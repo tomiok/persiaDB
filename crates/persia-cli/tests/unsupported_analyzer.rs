@@ -11,7 +11,9 @@
 //! `compact` and `gc`) exits with status 1 on such a file, writes nothing to standard output, and says on standard
 //! error which field uses which analyzer, once: the cause and each piece of context appear one time (ROADMAP
 //! 10.5.52); the engine's open fails with `ManifestError::UnsupportedAnalyzer`, never with corruption; `persia`'s
-//! open reports `ErrorCode::Unsupported`; and the file is left as it was.
+//! open reports `ErrorCode::Unsupported`; `persia inspect container`, which reads the container only, gives each
+//! manifest frame's `seq` and the analyzer the build lacks, without "unreadable" (ROADMAP 10.5.59); and the file is
+//! left as it was.
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::too_many_lines)] // Tests: inputs are fixed.
 
@@ -142,7 +144,8 @@ fn a_database_at_an_analyzer_version_the_build_lacks_is_refused_as_unsupported()
     assert!(manifests > 0, "no manifest stores es@1");
     let written = std::fs::read(&path).unwrap();
 
-    let refusal = r#"manifest: collection schema at offset 40: field "body" uses analyzer "es@9", which this build lacks"#;
+    let lacks = r#"collection schema at offset 40: field "body" uses analyzer "es@9", which this build lacks"#;
+    let refusal = format!("manifest: {lacks}");
     let input = docs.to_str().unwrap();
     let opening = format!("opening {file}");
     let gc_opening = format!(
@@ -150,7 +153,7 @@ fn a_database_at_an_analyzer_version_the_build_lacks_is_refused_as_unsupported()
     );
     // Every command that opens a database: the read-only ones, those of the embedded API (`search`, `import`) and the
     // writers (`compact`, `gc`). `inspect container` and `container sweep` open the container only and do not fail on
-    // the schemas (`inspect container` shows the refusal in the manifest frame's row: ROADMAP 10.5.59).
+    // the schemas (`inspect container` shows the refusal in the manifest frames' rows, below).
     for (command, context) in [
         (vec!["stats", file], &opening),
         (vec!["verify", file], &opening),
@@ -209,6 +212,38 @@ fn a_database_at_an_analyzer_version_the_build_lacks_is_refused_as_unsupported()
     let facade = persia::Db::open(&path).unwrap_err();
     assert_eq!(facade.code(), persia::ErrorCode::Unsupported, "{facade}");
     assert_eq!(facade.to_string(), format!("opening {file}: {refusal}"));
+
+    // `inspect container` opens the container only. The manifest is valid, from a newer build (SPEC §6.2.2): each
+    // manifest frame's row gives the `seq` it holds and the analyzer the build lacks, and none reads "unreadable"
+    // (ROADMAP 10.5.59). The slot's row holds the superblock's `seq`.
+    let inspect = persia(&["inspect", "container", file]);
+    assert!(inspect.status.success(), "{inspect:?}");
+    let stdout = String::from_utf8(inspect.stdout).unwrap();
+    let slot_seq = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("seq "))
+        .unwrap()
+        .trim();
+    // A row: offset, len, frame_seq, kind, state, then the note.
+    let notes: Vec<&str> = stdout
+        .lines()
+        .filter_map(|line| {
+            let mut columns = line.split_whitespace();
+            (columns.nth(3) == Some("manifest")).then(|| {
+                let state = columns.next().unwrap();
+                line.split_once(state).unwrap().1.trim_start()
+            })
+        })
+        .collect();
+    assert!(!notes.is_empty(), "{stdout}");
+    for note in &notes {
+        assert!(note.starts_with("seq "), "{stdout}");
+        assert!(!note.contains("unreadable"), "{stdout}");
+    }
+    assert!(
+        notes.contains(&format!("seq {slot_seq}, the slot's: {lacks}").as_str()),
+        "{stdout}"
+    );
 
     // A refused open writes nothing.
     assert_eq!(std::fs::read(&path).unwrap(), written);

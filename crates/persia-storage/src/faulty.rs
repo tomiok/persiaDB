@@ -19,6 +19,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockW
 use bytes::Bytes;
 use persia_format::ByteSource;
 
+use crate::causes::Causes;
 use crate::error::{Error, Op, Result};
 use crate::key::{Key, KeyPrefix};
 use crate::meta::{Capabilities, ObjectMeta, PutOutcome};
@@ -576,7 +577,10 @@ impl<S: Storage> FaultyStorage<S> {
 fn crashed(op: Op, target: &str, cause: Option<Error>) -> Error {
     let message = match cause {
         None => "storage crashed (injected)".to_owned(),
-        Some(err) => format!("storage crashed (injected); undoing lost writes failed: {err}"),
+        Some(err) => format!(
+            "storage crashed (injected); undoing lost writes failed: {}",
+            Causes(&err)
+        ),
     };
     Error::Io {
         op,
@@ -592,7 +596,8 @@ fn crashed_read(op: Op, key: &Key, err: &Error) -> Error {
         op,
         target: key.as_str().to_owned(),
         source: io::Error::other(format!(
-            "volatile write could not read its object back: {err}"
+            "volatile write could not read its object back: {}",
+            Causes(err)
         )),
     }
 }

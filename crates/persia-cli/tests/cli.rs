@@ -538,6 +538,51 @@ fn verify_reports_a_torn_tail_and_fails_on_a_corrupt_one() {
     assert_eq!(out.stdout, b"");
 }
 
+/// Every command that opens a file that is not a container says so once (ROADMAP 10.5.58): the engine's `container`
+/// error (`DatabaseError::Container`) leaves the format's `bad magic` to `source()`, and the CLI prints each cause
+/// once. Before, `stats`, `dump documents`, `compact` and `gc` printed it twice. The status stays 4.
+#[test]
+fn a_file_that_is_not_a_container_is_named_once() {
+    let _serial = serial();
+    let dir = tempfile::tempdir().unwrap();
+    let notes = dir.path().join("notes.txt");
+    std::fs::write(&notes, b"this is not a database").unwrap();
+    let input = dir.path().join("in.jsonl");
+    std::fs::write(&input, "{\"id\": \"1\", \"title\": \"x\"}\n").unwrap();
+    let (file, input) = (path_arg(&notes), path_arg(&input));
+    for args in [
+        vec!["stats", file],
+        vec!["verify", file],
+        vec!["search", file, "--collection", "c", "--query", "x"],
+        vec![
+            "search",
+            file,
+            "--collection",
+            "c",
+            "--query",
+            "x",
+            "--json",
+        ],
+        vec!["dump", "documents", file, "--collection", "c"],
+        vec!["import", file, "--collection", "c", "--input", input],
+        vec!["compact", file],
+        vec!["gc", file],
+        vec!["inspect", "container", file],
+        vec!["container", "sweep", file],
+    ] {
+        let out = persia(&args);
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(4), "{args:?}: {stderr}");
+        assert_eq!(out.stdout, b"", "{args:?}");
+        assert_eq!(
+            stderr.matches("bad magic: not a Persia container").count(),
+            1,
+            "{args:?}: {stderr}"
+        );
+    }
+    assert_eq!(std::fs::read(&notes).unwrap(), b"this is not a database");
+}
+
 #[test]
 fn a_file_that_is_not_a_container_exits_with_4() {
     let _serial = serial();
@@ -851,9 +896,12 @@ fn inspect_container_reports_an_undecodable_wal_chunk_and_lists_the_rest() {
     assert!(records.is_empty(), "{records:?}");
 }
 
-/// A Manifest frame whose payload does not decode says so on its row; the other rows are unaffected.
+/// A Manifest frame whose payload does not decode says so on its row; the other rows are unaffected. A manifest of an
+/// encoding version this build does not read is unreadable too, although its `seq` field is there: only a manifest
+/// that decodes, or one refused for an analyzer the build lacks, gets a `seq` on its row (ROADMAP 10.5.59).
 #[test]
 fn inspect_container_reports_an_undecodable_manifest() {
+    use persia_format::checksum::crc32c;
     use persia_format::frame::FrameKind;
 
     let _serial = serial();
@@ -861,6 +909,14 @@ fn inspect_container_reports_an_undecodable_manifest() {
     let path = dir.path().join("app.persia");
     drop(database(&path));
     let bad = append_raw(&path, FrameKind::Manifest, b"not a manifest");
+    // SPEC §8.7: the magic, version 2, seq 77, fence_token, wal_start, no collections, then the CRC-32C.
+    let mut newer = b"PMNF".to_vec();
+    newer.extend_from_slice(&2u32.to_le_bytes());
+    newer.extend_from_slice(&77u64.to_le_bytes());
+    newer.extend_from_slice(&[0; 20]);
+    let crc = crc32c(&newer);
+    newer.extend_from_slice(&crc.to_le_bytes());
+    let newer_at = append_raw(&path, FrameKind::Manifest, &newer);
 
     let (_, frames, _) = inspected(&inspect_container(&path, Some("n1")));
     assert_rows_are_the_frames(&path, &frames);
@@ -869,7 +925,7 @@ fn inspect_container_reports_an_undecodable_manifest() {
         .filter(|f| f.3 == "manifest")
         .map(|f| (f.0, f.4.as_str(), f.5.as_str()))
         .collect();
-    assert_eq!(manifests.len(), 2, "{manifests:?}");
+    assert_eq!(manifests.len(), 3, "{manifests:?}");
     assert!(
         manifests[0].1 == "committed" && manifests[0].2.ends_with(", the slot's"),
         "{manifests:?}"
@@ -877,6 +933,11 @@ fn inspect_container_reports_an_undecodable_manifest() {
     assert!(manifests[0].2.starts_with("seq "), "{manifests:?}");
     assert_eq!((manifests[1].0, manifests[1].1), (bad, "uncommitted"));
     assert!(manifests[1].2.starts_with("unreadable: "), "{manifests:?}");
+    assert_eq!((manifests[2].0, manifests[2].1), (newer_at, "uncommitted"));
+    assert_eq!(
+        manifests[2].2,
+        "unreadable: manifest encoding version 2 (this build reads 1)"
+    );
 }
 
 /// A torn tail (zeros after the last frame, as a crash mid-append leaves) is reported on the `tail` line, the
@@ -1329,9 +1390,10 @@ fn version_prints_the_binary_name_and_the_package_version() {
     }
 }
 
-/// A cause that a `persia::Error`'s message lacks is still printed, once (ROADMAP 10.5.52): the pack's open error
+/// A cause that the error's own text lacks is still printed, once (ROADMAP 10.5.52, 10.5.58): the pack's open error
 /// says `blob pack open failed` and leaves why to its `source()`. `persia search` and `persia import` print that
-/// reason after the message, and neither the message, the reason nor `opening <path>` twice.
+/// reason, which the `persia::Error`'s message holds since 10.5.58, and neither the message, the reason nor
+/// `opening <path>` twice.
 #[test]
 fn a_cause_under_the_facade_that_its_message_lacks_is_printed_once() {
     let _serial = serial();

@@ -317,7 +317,7 @@ fn read_error(offset: u64, len: u64, e: container::Error) -> ReadError {
             offset,
             len,
             kind: io::ErrorKind::Other,
-            message: other.to_string(),
+            message: crate::causes::Causes(&other).to_string(),
         },
     }
 }
@@ -359,7 +359,7 @@ fn container_error(key: &Key, op: Op, e: container::Error) -> Error {
         other => Error::Io {
             op,
             target: key.as_str().to_owned(),
-            source: io::Error::other(other.to_string()),
+            source: io::Error::other(crate::causes::Causes(&other).to_string()),
         },
     }
 }

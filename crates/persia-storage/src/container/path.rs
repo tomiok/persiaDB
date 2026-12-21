@@ -332,13 +332,7 @@ impl<F: ContainerFile + 'static> Container<F> {
             .map_err(Error::io("create compaction file"))?;
         let discard = |err: Error| match vfs.remove_file(&temp) {
             Ok(()) => err,
-            Err(cleanup) => Error::Io {
-                op: "compact",
-                source: io::Error::other(format!(
-                    "{err}; removing {} also failed: {cleanup}",
-                    temp.display()
-                )),
-            },
+            Err(cleanup) => err.removal_also_failed("compact", &temp, &cleanup),
         };
         let locked_by = match self.location.as_ref().and_then(|l| l.lock.as_ref()) {
             Some(_) => LockedBy::Beside,

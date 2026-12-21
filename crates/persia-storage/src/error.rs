@@ -69,7 +69,7 @@ pub enum Error {
     },
     /// A failure that may go away if the operation is repeated: throttling, a timeout, a 5xx response, a transfer
     /// cut off mid-body, or a conditional write that conflicts with one still in flight (S3's 409).
-    #[error("transient failure in {op} of {target:?}: {source}")]
+    #[error("transient failure in {op} of {target:?}")]
     Transient {
         /// The failed operation.
         op: Op,
@@ -79,7 +79,7 @@ pub enum Error {
         source: BoxError,
     },
     /// The bytes stored under `key` violate the format.
-    #[error("corrupt object {key}: {source}")]
+    #[error("corrupt object {key}")]
     Corrupt {
         /// The corrupt object.
         key: Key,
@@ -102,7 +102,7 @@ pub enum Error {
         returned: u64,
     },
     /// A local I/O failure.
-    #[error("I/O error in {op} of {target:?}: {source}")]
+    #[error("I/O error in {op} of {target:?}")]
     Io {
         /// The failed operation.
         op: Op,
@@ -254,13 +254,27 @@ mod tests {
             [
                 "object segments/c/1.seg not found",
                 "conflicting concurrent update of segments/c/1.seg",
-                r#"transient failure in get of "k": 503 slow down"#,
-                "corrupt object segments/c/1.seg: corrupt data at offset 7: overlong varint (non-canonical encoding)",
+                r#"transient failure in get of "k""#,
+                "corrupt object segments/c/1.seg",
                 "read of segments/c/1.seg 10..20 returned 4 bytes, expected 10",
-                r#"I/O error in put of "k": disk full"#,
+                r#"I/O error in put of "k""#,
                 r#"invalid key "../x": '.' or '..' segment"#,
                 "invalid range 5..4 of segments/c/1.seg",
                 "put_if_absent is not supported by this backend",
+            ]
+        );
+        // A cause is the source, and stays out of the message (ROADMAP 10.5.58): the chain joined holds it once.
+        let chains: Vec<String> = all()
+            .iter()
+            .filter(|(e, _)| std::error::Error::source(e).is_some())
+            .map(|(e, _)| crate::causes::Causes(e).to_string())
+            .collect();
+        assert_eq!(
+            chains,
+            [
+                r#"transient failure in get of "k": 503 slow down"#,
+                "corrupt object segments/c/1.seg: corrupt data at offset 7: overlong varint (non-canonical encoding)",
+                r#"I/O error in put of "k": disk full"#,
             ]
         );
     }

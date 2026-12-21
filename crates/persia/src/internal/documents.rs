@@ -527,8 +527,10 @@ fn remove_created_container<F: ContainerFile>(
         Err((op, cleanup)) => Error::Blob(persia_blob::Error::PackIo {
             op,
             source: io::Error::other(format!(
-                "{error}; then for {}: {op}: {cleanup}",
-                container.display()
+                "{}; then for {}: {op}: {}",
+                crate::error::causes(&error),
+                container.display(),
+                crate::error::causes(&cleanup)
             )),
         }),
     }

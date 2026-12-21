@@ -193,13 +193,7 @@ pub(super) fn quarantine<F: ContainerFile>(
         drop(copy);
         match vfs.remove_file(&target) {
             Ok(()) => err,
-            Err(cleanup) => Error::Io {
-                op: "quarantine",
-                source: io::Error::other(format!(
-                    "{err}; removing {} also failed: {cleanup}",
-                    target.display()
-                )),
-            },
+            Err(cleanup) => err.removal_also_failed("quarantine", &target, &cleanup),
         }
     })?;
     Ok(target)

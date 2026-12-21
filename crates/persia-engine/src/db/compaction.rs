@@ -314,7 +314,7 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
                     Err(e) => tracing::warn!(
                         collection = %name,
                         segment = %entry.id,
-                        error = %e,
+                        error = %crate::causes::Causes(&e),
                         "a segment keeps reading the file a compaction replaced"
                     ),
                 }

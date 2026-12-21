@@ -100,10 +100,10 @@ pub(crate) fn unlock_after<F: ContainerFile>(file: &F, error: io::Error) -> io::
     }
 }
 
-/// `error` with the failure of the step that followed it (`later`, from doing `step`) added. Both stay in the message.
-/// The returned `io::Error` has `error`'s kind, but it is a wrapper: its own `raw_os_error()` is `None`. `error` is
-/// its [`source`](std::error::Error::source), so the OS error code is read by downcasting that source to `io::Error`
-/// and calling `raw_os_error()` on it.
+/// `error` with the failure of the step that followed it (`later`, from doing `step`) added. The message names `step`
+/// and `later` with its causes; `error` is the [`source`](std::error::Error::source) and stays out of the message
+/// (ROADMAP 10.5.58). The returned `io::Error` has `error`'s kind, but it is a wrapper: its own `raw_os_error()` is
+/// `None`, so the OS error code is read by downcasting that source to `io::Error` and calling `raw_os_error()` on it.
 pub(crate) fn then_failed(
     error: io::Error,
     step: impl Into<Cow<'static, str>>,
@@ -121,7 +121,10 @@ pub(crate) fn then_failed(
 
 /// An error, and the failure of a step that followed it ([`then_failed`]).
 #[derive(Debug, thiserror::Error)]
-#[error("{error}; {step} then failed: {later}")]
+#[error(
+    "{step} then failed ({}), after the first error",
+    crate::causes::Causes(later)
+)]
 struct ThenFailed {
     #[source]
     error: io::Error,
@@ -161,7 +164,7 @@ mod unlock_tests {
     use std::io;
     use std::sync::atomic::{AtomicU32, Ordering};
 
-    use super::unlock_kept;
+    use super::{then_failed, unlock_kept};
     use crate::container::ContainerFile;
 
     /// A file whose only behaviour is `unlock`: it counts the calls and fails them if `fails`.
@@ -243,8 +246,13 @@ mod unlock_tests {
             (err.kind(), err.to_string()),
             (
                 io::ErrorKind::PermissionDenied,
-                "remove failed; unlocking the file then failed: unlock failed".into()
+                "unlocking the file then failed (unlock failed), after the first error".into()
             )
+        );
+        // The first failure is the source, out of the message (ROADMAP 10.5.58): the chain joined holds it once.
+        assert_eq!(
+            crate::causes::Causes(&err).to_string(),
+            "unlocking the file then failed (unlock failed), after the first error: remove failed"
         );
         assert_eq!(f.calls.load(Ordering::Relaxed), 1);
     }
@@ -261,5 +269,22 @@ mod unlock_tests {
             .expect("the caller's error is the source");
         assert_eq!(source.raw_os_error(), Some(13));
         assert_eq!(source.to_string(), text);
+    }
+
+    /// A later failure that is itself a double failure keeps its first failure in the message: `later` is no source,
+    /// so its causes are written out with it (ROADMAP 10.5.58).
+    #[test]
+    fn a_later_double_failure_keeps_its_causes() {
+        let later = then_failed(
+            io::Error::other("rename failed"),
+            "removing the temporary file",
+            io::Error::other("remove failed"),
+        );
+        let err = then_failed(io::Error::other("write failed"), "syncing", later);
+        assert_eq!(
+            crate::causes::Causes(&err).to_string(),
+            "syncing then failed (removing the temporary file then failed (remove failed), after the first error: \
+             rename failed), after the first error: write failed"
+        );
     }
 }

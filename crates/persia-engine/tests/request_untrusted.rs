@@ -540,9 +540,11 @@ fn a_token_of_version_2_is_refused_by_the_request() {
             ),
             "{old}: {err:?}"
         );
+        // The cursor's error is the source, out of the message (ROADMAP 10.5.58).
+        assert_eq!(err.to_string(), "search_after");
         assert_eq!(
-            err.to_string(),
-            "search_after: a cursor token of version 2; this build reads version 3"
+            std::error::Error::source(&err).map(ToString::to_string),
+            Some("a cursor token of version 2; this build reads version 3".to_owned())
         );
     }
     // Under version 3 the same bytes are this page's cursor, and the next page follows it: the version alone refused

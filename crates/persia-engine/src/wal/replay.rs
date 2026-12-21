@@ -55,7 +55,7 @@ pub enum ReplayError {
         error: MemtableError,
     },
     /// Reading a chunk from the container failed.
-    #[error("reading the WAL: {0}")]
+    #[error("reading the WAL")]
     Container(#[from] container::Error),
 }
 

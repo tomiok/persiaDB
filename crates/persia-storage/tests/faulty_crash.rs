@@ -519,9 +519,14 @@ fn a_failed_undo_crashes_anyway_and_keeps_the_rest_unsynced() {
             ErrorKind::Io,
             "a crash is never retryable, even if its undo was"
         );
+        // The undo's failure is in the I/O error under it (ROADMAP 10.5.58: `Error::Io` leaves it to `source()`),
+        // with its own cause: the inner store's transient error, whose text is its source's.
+        let cause = std::error::Error::source(&err).map(ToString::to_string);
         assert!(
-            err.to_string().contains("undoing lost writes failed"),
-            "{err}"
+            cause.as_ref().is_some_and(|c| c
+                .contains("undoing lost writes failed: transient failure in delete of")
+                && c.contains(": injected Transient at call")),
+            "{err:?}"
         );
         assert!(s.is_crashed());
         assert_eq!(s.lost(), [], "nothing was undone");

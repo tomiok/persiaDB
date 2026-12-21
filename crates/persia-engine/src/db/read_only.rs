@@ -253,7 +253,10 @@ fn map_reads<F>(map: Option<MapReads<F>>, container: &mut Container<F>) {
     if let Some(map) = map
         && let Err(error) = map(container)
     {
-        tracing::warn!(%error, "mapping the container failed; it is read with ordinary reads");
+        tracing::warn!(
+            error = %crate::causes::Causes(&error),
+            "mapping the container failed; it is read with ordinary reads"
+        );
     }
 }
 

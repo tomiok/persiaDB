@@ -229,7 +229,7 @@ fn a_sweep_whose_removal_failed_leaves_the_temporary_free() {
 
     fs.fail_removes.store(true, Ordering::Relaxed);
     let err = store.sweep_temporaries(false).unwrap_err();
-    assert!(err.to_string().contains("injected"), "{err}");
+    assert!(chain(&err).join(": ").contains("injected"), "{err:?}");
     assert!(stale.exists());
     fs.fail_removes.store(false, Ordering::Relaxed);
 
@@ -260,7 +260,7 @@ fn container_side_files_stay_free_after_a_listing_or_a_failed_sweep() {
     let c = Container::open_in(Arc::new(fs.clone()), &path, Mode::ReadWrite).unwrap();
     fs.fail_removes.store(true, Ordering::Relaxed);
     let err = c.sweep_stale_files().unwrap_err();
-    assert!(err.to_string().contains("injected"), "{err}");
+    assert!(chain(&err).join(": ").contains("injected"), "{err:?}");
     assert!(stale.exists());
     fs.fail_removes.store(false, Ordering::Relaxed);
 

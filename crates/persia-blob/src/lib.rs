@@ -12,6 +12,7 @@
 // Sizes convert with `From`, `persia_format::widen` or `try_from`, never a silent `as` (CLAUDE.md checked ops).
 #![cfg_attr(not(test), deny(clippy::as_conversions))]
 
+mod causes;
 pub mod chunker;
 pub mod chunking;
 pub mod error;

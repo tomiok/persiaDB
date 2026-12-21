@@ -412,8 +412,10 @@ impl<F: ContainerFile + 'static> PackStore<F> {
             Err(cleanup) => Error::PackIo {
                 op: "rewrite",
                 source: io::Error::other(format!(
-                    "{err}; removing {} also failed: {cleanup}",
-                    temp.display()
+                    "{}; removing {} also failed: {}",
+                    crate::causes::Causes(&err),
+                    temp.display(),
+                    crate::causes::Causes(&cleanup)
                 )),
             },
         }

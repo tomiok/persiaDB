@@ -419,7 +419,8 @@ fn every_kind_is_listed(
     );
 }
 
-/// Asserts each row's code, directly and behind `Error::wrap`, whose message is the source's.
+/// Asserts each row's code, directly and behind `Error::wrap`, whose message is the whole chain joined by `: `; and
+/// that no level of the chain writes its cause into its own text (ROADMAP 10.5.58).
 fn check<E>(rows: Vec<(ErrorCode, E)>)
 where
     E: Classified + std::error::Error + Send + Sync + 'static,
@@ -428,12 +429,23 @@ where
     for (expected, error) in rows {
         let shown = error.to_string();
         assert_eq!(error.code(), expected, "{shown}");
+        // Each error of the chain leaves its cause out of its own text (ROADMAP 10.5.58), and the message holds the
+        // whole chain.
+        let mut level: &(dyn std::error::Error + 'static) = &error;
+        while let Some(cause) = level.source() {
+            let (text, cause_text) = (level.to_string(), cause.to_string());
+            assert!(!text.contains(&cause_text), "{text} holds {cause_text}");
+            level = cause;
+        }
+        let joined = causes::joined(&error);
         let wrapped = Error::wrap(error);
         assert_eq!(wrapped.code(), expected, "{shown}");
-        assert_eq!(wrapped.message(), shown);
+        assert_eq!(wrapped.message(), joined);
         assert_eq!(wrapped.source().map(ToString::to_string), Some(shown));
     }
 }
+
+mod causes;
 
 fn document_rows() -> Vec<(ErrorCode, DocumentError)> {
     let field = || "f".to_owned();

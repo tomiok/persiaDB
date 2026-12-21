@@ -20,6 +20,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use bytes::Bytes;
 use persia_format::ByteSource;
 
+use crate::causes::Causes;
 use crate::container::ContainerFile;
 use crate::error::{Error, Op, Result};
 use crate::key::{InvalidKey, Key, KeyPrefix};
@@ -856,12 +857,33 @@ fn is_temp_name(name: &str) -> bool {
 /// `err` with `path` in its message, keeping its kind.
 #[allow(clippy::needless_pass_by_value)] // Used as `map_err(|err| with_path(err, ..))`: the error is replaced.
 fn with_path(err: io::Error, path: &Path) -> io::Error {
-    io::Error::new(err.kind(), format!("{}: {err}", path.display()))
+    io::Error::new(err.kind(), format!("{}: {}", path.display(), Causes(&err)))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::is_temp_name;
+    use std::io;
+    use std::path::Path;
+
+    use super::{is_temp_name, with_path};
+    use crate::side::then_failed;
+
+    /// The path goes in front of the error's text with its causes: a double failure keeps its first failure, which
+    /// is its source and not in its own text (ROADMAP 10.5.58).
+    #[test]
+    fn with_path_keeps_the_causes() {
+        let err = then_failed(
+            io::Error::new(io::ErrorKind::PermissionDenied, "remove failed"),
+            "unlocking the file",
+            io::Error::other("unlock failed"),
+        );
+        let err = with_path(err, Path::new("/db/app.persia.lock"));
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(
+            err.to_string(),
+            "/db/app.persia.lock: unlocking the file then failed (unlock failed), after the first error: remove failed"
+        );
+    }
 
     #[test]
     fn only_put_temporary_names_are_temporaries() {
