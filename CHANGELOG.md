@@ -165,6 +165,11 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   another Unicode version. For contributors: no toolchain shows the warning any more, so `just repo-checks` and CI
   run its three tests a second time in a probe build on the pinned toolchain (`--cfg persia_unicode_report_probe`,
   in `target/unicode-report-probe`), where the report reads the standard library as at 99.0.0.
+- For contributors: CI reads the lock files of `fuzz/` and `benches/compare/` with `--locked` (ROADMAP 10.5.53).
+  The `deny` job checks all three workspaces that way, each step running even when an earlier one failed, and the
+  `lint` job's clippy on `fuzz/` too. A root requirement moved without re-locking them now fails the job with
+  `cannot update the lock file <path>`, where before cargo re-resolved the file in the runner and the committed one
+  stayed stale. `just lint` and `just deny` pass `--locked` as well.
 
 ### Fixed
 
