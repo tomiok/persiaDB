@@ -37,6 +37,7 @@ use proptest::prelude::*;
 
 use super::model::Occurrence;
 use super::{blob, build, check, decode, golden_docs, id, meta, schema};
+use crate::chain::chain;
 
 const SEG: u32 = decode::SEGMENT_FIELD;
 
@@ -716,7 +717,11 @@ fn rejected_documents_leave_output_byte_identical() {
                     id: head[3].id().into()
                 }
             ),
-            _ => assert!(matches!(err, SegmentError::Document(_)), "{why}: {err}"),
+            _ => assert!(
+                matches!(err, SegmentError::Document(_)),
+                "{why}: {}",
+                chain(&err)
+            ),
         }
         assert_eq!(b.doc_count() as usize, head.len(), "{why}");
         assert_eq!(b.size_in_bytes(), size, "{why}");

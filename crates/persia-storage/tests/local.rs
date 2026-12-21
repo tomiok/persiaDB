@@ -10,6 +10,10 @@ use std::sync::Barrier;
 use bytes::Bytes;
 use persia_storage::{ErrorKind, Key, KeyDefect, KeyPrefix, LocalStorage, PutOutcome, Storage};
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 fn key(s: &str) -> Key {
     Key::new(s).unwrap()
 }
@@ -189,7 +193,7 @@ fn traversal_attempts_are_invalid_input() {
     // rejected instead (SPEC §10.1.1).
     if cfg!(windows) {
         let err = s.put(&key("..."), Bytes::from_static(b"in")).unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::InvalidInput, "{err}");
+        assert_eq!(err.kind(), ErrorKind::InvalidInput, "{}", chain(&err));
     } else {
         s.put(&key("..."), Bytes::from_static(b"in")).unwrap();
     }
@@ -228,13 +232,14 @@ fn names_over_the_limit_are_invalid_input() {
     let escaped = key(&"X".repeat(86)); // 258 bytes once escaped
     for k in [&long_last, &long_dir, &escaped] {
         let err = s.put(k, Bytes::new()).unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::InvalidInput, "{err}");
+        assert_eq!(err.kind(), ErrorKind::InvalidInput, "{}", chain(&err));
         assert!(
             matches!(
                 &err,
                 persia_storage::Error::InvalidKey(e) if matches!(e.defect, KeyDefect::NameTooLong { .. })
             ),
-            "{err}"
+            "{}",
+            chain(&err)
         );
         for kind in [
             s.get(k).unwrap_err().kind(),
@@ -333,7 +338,8 @@ fn a_range_past_the_end_reads_nothing() {
     let err = s.get_range(&key("k"), 4..u64::MAX).unwrap_err();
     assert!(
         matches!(err, persia_storage::Error::ShortRead { returned: 6, .. }),
-        "{err}"
+        "{}",
+        chain(&err)
     );
 }
 
@@ -355,7 +361,7 @@ fn listing_a_missing_root_is_an_error() {
     let (_dir, s) = store();
     std::fs::remove_dir(s.root()).unwrap();
     let err = s.list(&KeyPrefix::default()).unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::Io, "{err}");
+    assert_eq!(err.kind(), ErrorKind::Io, "{}", chain(&err));
 }
 
 /// An object whose path, or its temporary file's, would exceed `PATH_MAX` is `InvalidInput` (`PathTooLong`) before
@@ -392,11 +398,12 @@ fn paths_over_the_platform_limit_are_invalid_input() {
     // `<root>/a@/<255 bytes>`: four bytes over.
     let long = key(&format!("a/{}", "x".repeat(255)));
     let err = s.put(&long, Bytes::new()).unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::InvalidInput, "{err}");
+    assert_eq!(err.kind(), ErrorKind::InvalidInput, "{}", chain(&err));
     assert!(
         matches!(&err, persia_storage::Error::InvalidKey(e)
             if e.defect == (KeyDefect::PathTooLong { len: max + 3, max })),
-        "{err}"
+        "{}",
+        chain(&err)
     );
     assert_eq!(s.get(&long).unwrap_err().kind(), ErrorKind::InvalidInput);
     assert_eq!(

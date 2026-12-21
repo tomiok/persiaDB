@@ -31,12 +31,15 @@
     missing_docs
 )] // Tests: inputs are generated or fixed.
 
+mod common;
+
 use std::collections::BTreeSet;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
+use common::chain;
 use persia_blob::Error;
 use persia_blob::pack::lease::{
     LEASE_LEN, LeaseRecord, LeaseScan, LiveLease, ReaderLease, leases_dir, scan_leases,
@@ -456,7 +459,7 @@ fn reader(vfs: &Arc<dyn Vfs<File = File>>, fs: &SimFs, sched: &Sched, me: usize)
     let mut lease = match ReaderLease::take_in(vfs, Path::new(PACK), Path::new(DB)) {
         Ok(lease) => lease,
         Err(e @ Error::LeaseContended { .. }) => {
-            sched.event(me, Event::TakeFailed(e.to_string()));
+            sched.event(me, Event::TakeFailed(chain(&e)));
             return;
         }
         Err(e) => panic!("the take failed: {e:?}"),

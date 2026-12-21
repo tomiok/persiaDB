@@ -164,6 +164,7 @@ pub fn range_source(key: &Key, range: Range<u64>, bytes: Bytes) -> Result<ByteSo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::causes::Causes;
     use crate::error::ErrorKind;
 
     fn key() -> Key {
@@ -186,7 +187,8 @@ mod tests {
             let err = range_source(&key(), 10..14, Bytes::from_static(bytes)).unwrap_err();
             assert!(
                 matches!(&err, Error::ShortRead { requested, returned: r, .. } if *requested == (10..14) && *r == returned),
-                "{err}"
+                "{}",
+                Causes(&err)
             );
             assert_eq!(err.kind(), ErrorKind::Corrupt);
         }

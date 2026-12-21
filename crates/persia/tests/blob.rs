@@ -21,6 +21,8 @@
     clippy::assert_is_empty
 )] // Tests: inputs are fixed.
 
+#[path = "support/chain.rs"]
+mod chain;
 #[path = "support/store.rs"]
 mod store;
 
@@ -29,6 +31,7 @@ use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::Duration;
 
+use chain::chain;
 use persia::internal::blob::{Blobs, PutBlobOptions, WINDOW_MAX_CHUNKS};
 use persia::internal::pins::{PinSet, Pinned};
 use persia::internal::retry::{FIRST_BACKOFF, MAX_BACKOFF, ManualRetryClock, RetryClock};
@@ -905,7 +908,7 @@ fn an_unknown_outcome_then_a_store_error_discards_nothing() {
             });
             let data = bytes(len, 12);
             let error = blobs.put_blob(&data[..], &options(MIN)).unwrap_err();
-            assert!(error.is_bind_outcome_unknown(), "{ctx}: {error}");
+            assert!(error.is_bind_outcome_unknown(), "{ctx}: {}", chain(&error));
             let calls = store.calls();
             let binds: Vec<_> = calls
                 .iter()
@@ -1082,8 +1085,8 @@ fn a_poisoned_store_ends_the_bind_retry_at_once_as_unknown() {
         for len in [0_usize, 10, 200_000] {
             let ctx = format!("lands {lands}, len {len}");
             let (error, binds, sleeps, calls) = poisoned_put(len, lands);
-            assert!(error.is_bind_outcome_unknown(), "{ctx}: {error}");
-            assert!(error.is_store_poisoned(), "{ctx}: {error}");
+            assert!(error.is_bind_outcome_unknown(), "{ctx}: {}", chain(&error));
+            assert!(error.is_store_poisoned(), "{ctx}: {}", chain(&error));
             assert_eq!(binds, 2, "{ctx}: {calls:?}");
             assert_eq!(sleeps.len(), 1, "{ctx}: {sleeps:?}");
             assert!(
@@ -1110,13 +1113,15 @@ fn a_store_poisoned_before_the_first_attempt_is_not_retried() {
     let first = blobs.put_blob(&b""[..], &options(MIN)).unwrap_err();
     assert!(
         first.is_bind_outcome_unknown() && first.is_store_poisoned(),
-        "{first}"
+        "{}",
+        chain(&first)
     );
     let sleeps = clock.sleeps().len();
     let again = blobs.put_blob(&b""[..], &options(MIN)).unwrap_err();
     assert!(
         again.is_bind_outcome_unknown() && again.is_store_poisoned(),
-        "{again}"
+        "{}",
+        chain(&again)
     );
     assert_eq!(clock.sleeps().len(), sleeps, "no wait before giving up");
     // Another blob: a small one's chunk write and a large one's staging are refused plainly, not unknown.
@@ -1124,7 +1129,11 @@ fn a_store_poisoned_before_the_first_attempt_is_not_retried() {
         let other = blobs
             .put_blob(&bytes(len, 14)[..], &options(MIN))
             .unwrap_err();
-        assert!(matches!(other, Error::PackPoisoned), "{len}: {other}");
+        assert!(
+            matches!(other, Error::PackPoisoned),
+            "{len}: {}",
+            chain(&other)
+        );
     }
     assert_eq!(clock.sleeps().len(), sleeps);
     assert!(!store.calls().iter().any(|c| matches!(c, Call::Discard(_))));

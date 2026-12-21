@@ -18,12 +18,14 @@
     missing_docs
 )] // Tests: inputs are generated or fixed.
 
+mod common;
 mod pack_support;
 
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use common::chain;
 use persia_blob::{
     BindOutcome, BlobManifest, BlobStore, ChunkSize, Error, PackMode, PackStore, UploadId,
     blob_id_of, read_range,
@@ -360,7 +362,8 @@ fn run_script(store: &PackStore<SimFsFile>, session: &mut Session) {
 
 /// After a crash: the pack opens, each blob of the script is wholly readable or absent, every `Bound` one is there.
 fn check_recovered(fs: &SimFs, session: &Session, what: &str) {
-    let store = open(fs, PackMode::ReadWrite).unwrap_or_else(|e| panic!("{what}: reopen: {e}"));
+    let store =
+        open(fs, PackMode::ReadWrite).unwrap_or_else(|e| panic!("{what}: reopen: {}", chain(&e)));
     assert!(temporaries(fs).is_empty(), "{what}: swept at the open");
     for (data, chunk, upload) in SCRIPT {
         let m = manifest_of(data, chunk, upload);
@@ -623,16 +626,18 @@ fn a_pack_poisoned_by_a_failed_slot_sync_reads_as_a_poisoned_store() {
             SimFault::FailAt(k)
         }));
         let first = store.bind(&m).unwrap_err();
-        assert!(first.is_bind_outcome_unknown(), "{first}");
+        assert!(first.is_bind_outcome_unknown(), "{}", chain(&first));
         assert!(
             !first.is_store_poisoned(),
-            "the failure itself is the sync's: {first}"
+            "the failure itself is the sync's: {}",
+            chain(&first)
         );
         fs.set_fault(None);
         let again = store.bind(&m).unwrap_err();
         assert!(
             again.is_bind_outcome_unknown() && again.is_store_poisoned(),
-            "{again}"
+            "{}",
+            chain(&again)
         );
         let small = manifest_of(b"tiny", 8, 2);
         for refused in [
@@ -640,8 +645,8 @@ fn a_pack_poisoned_by_a_failed_slot_sync_reads_as_a_poisoned_store() {
             store.bind(&manifest_of(b"", 8, 3)).unwrap_err(),
             store.stage_chunk(UploadId::new(4), 0, b"x").unwrap_err(),
         ] {
-            assert!(refused.is_store_poisoned(), "{refused}");
-            assert!(!refused.is_bind_outcome_unknown(), "{refused}");
+            assert!(refused.is_store_poisoned(), "{}", chain(&refused));
+            assert!(!refused.is_bind_outcome_unknown(), "{}", chain(&refused));
         }
     }
 }
@@ -936,7 +941,7 @@ fn a_failed_sweep_step_does_not_fail_the_open_and_the_next_open_retries() {
             inject(&mut vfs.faults(), &a);
             let store = vfs
                 .open(PackMode::ReadWrite)
-                .unwrap_or_else(|e| panic!("{what}: the open fails: {e}"));
+                .unwrap_or_else(|e| panic!("{what}: the open fails: {}", chain(&e)));
             assert_eq!(store.recovery().swept, swept, "{what}");
             assert_eq!(temporaries(&fs).len(), left, "{what}");
             assert_eq!(store.exists(), with_pack, "{what}");

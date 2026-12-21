@@ -66,6 +66,10 @@ use persia_storage::container::sim::SimFile;
 use proptest::prelude::*;
 use proptest::test_runner::{RngSeed, TestCaseError, TestRunner};
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 const SEED: u64 = 0x8213_0000_0001;
 
 /// The words documents hold. `sneakers`/`trainers` and `hat`/`cap` are synonym groups (L1). No keyword value is one.
@@ -1007,7 +1011,7 @@ fn run_case(case: &Case, coverage: &Coverage) -> Result<(), TestCaseError> {
         let search = |request: &SearchRequest| {
             views
                 .search_relaxed(query, request, &relax, &exec())
-                .map_err(|e| TestCaseError::fail(format!("search failed: {e}")))
+                .map_err(|e| TestCaseError::fail(format!("search failed: {}", chain(&e))))
         };
 
         // The page that holds every match.

@@ -1505,7 +1505,8 @@ mod budget {
                     Interrupt::DeadlineExceeded
                 ))
             ),
-            "{err}"
+            "{}",
+            crate::causes::Causes(&err)
         );
         // A token cancelled is an error too.
         let token = crate::db::CancelToken::new();

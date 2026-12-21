@@ -15,11 +15,13 @@
     missing_docs
 )] // Tests: inputs are fixed.
 
+mod common;
 mod pack_support;
 
 use std::path::Path;
 use std::sync::Arc;
 
+use common::chain;
 use persia_blob::pack::layout::{FIRST_FRAME, chunk_frame_len};
 use persia_blob::{
     BindOutcome, BlobManifest, BlobStore, ChunkSize, PackMode, PackStore, UploadId, blob_id_of,
@@ -117,8 +119,13 @@ fn a_damaged_chunk_fails_the_scan_at_its_frame() {
             let store = open(&fs, PackMode::ReadOnly);
             assert_eq!(store.blob_ids().len(), 1, "byte {at}");
             let err = store.scan_checksums().unwrap_err();
-            assert!(err.is_corruption(), "byte {at}: {err}");
-            assert_eq!(err.corrupt_offset(), Some(frame), "byte {at}: {err}");
+            assert!(err.is_corruption(), "byte {at}: {}", chain(&err));
+            assert_eq!(
+                err.corrupt_offset(),
+                Some(frame),
+                "byte {at}: {}",
+                chain(&err)
+            );
         }
     }
 }
@@ -193,11 +200,12 @@ fn a_resealed_chunk_whose_stored_crc_is_wrong_fails_the_scan_at_its_frame() {
             // An open does not read a chunk's bytes: the blob is indexed as before.
             assert_eq!(store.blob_ids().len(), 1, "{what} at {frame}");
             let err = store.scan_checksums().unwrap_err();
-            assert!(err.is_corruption(), "{what} at {frame}: {err}");
+            assert!(err.is_corruption(), "{what} at {frame}: {}", chain(&err));
             assert_eq!(
                 err.corrupt_offset(),
                 Some(frame),
-                "{what} at {frame}: {err}"
+                "{what} at {frame}: {}",
+                chain(&err)
             );
             // A read of the bound blob agrees: it fails on a damaged bound chunk, and only the scan finds the orphan's.
             let id = store.blob_ids()[0];
@@ -224,7 +232,12 @@ fn the_scan_names_the_first_damaged_frame() {
     let fs = sim_with(&bytes);
     for mode in [PackMode::ReadOnly, PackMode::ReadWrite] {
         let err = open(&fs, mode).scan_checksums().unwrap_err();
-        assert_eq!(err.corrupt_offset(), Some(chunks[1]), "{mode:?}: {err}");
+        assert_eq!(
+            err.corrupt_offset(),
+            Some(chunks[1]),
+            "{mode:?}: {}",
+            chain(&err)
+        );
     }
 }
 
@@ -282,8 +295,13 @@ fn an_index_resealed_to_name_another_blobs_chunk_fails_the_scan_at_the_index() {
         let store = open(&fs, mode);
         assert_eq!(store.blob_ids().len(), 2, "{mode:?}: the open indexes both");
         let err = store.scan_checksums().unwrap_err();
-        assert!(err.is_corruption(), "{mode:?}: {err}");
-        assert_eq!(err.corrupt_offset(), Some(b_index), "{mode:?}: {err}");
+        assert!(err.is_corruption(), "{mode:?}: {}", chain(&err));
+        assert_eq!(
+            err.corrupt_offset(),
+            Some(b_index),
+            "{mode:?}: {}",
+            chain(&err)
+        );
     }
 }
 
@@ -302,7 +320,7 @@ mod model {
     use proptest::prelude::*;
     use proptest::test_runner::{Config, RngSeed};
 
-    use super::{FIRST_FRAME, PackMode, PackStore, SimFs, SimFsFile, manifest, open, sim};
+    use super::{FIRST_FRAME, PackMode, PackStore, SimFs, SimFsFile, chain, manifest, open, sim};
     use persia_blob::{BindOutcome, BlobId, BlobStore, Error, UploadId};
 
     const LENS: [usize; 6] = [1, 10, 4096, 65_536, 65_537, 140_000];
@@ -419,7 +437,7 @@ mod model {
         let got = store.stage_chunk(upload_id(upload), index, bytes);
         match expected {
             Staged::Appended | Staged::AlreadyThere => {
-                got.unwrap_or_else(|e| panic!("{ctx}: stage {upload}/{index}: {e}"));
+                got.unwrap_or_else(|e| panic!("{ctx}: stage {upload}/{index}: {}", chain(&e)));
                 true
             }
             Staged::Conflict => {
@@ -489,7 +507,7 @@ mod model {
     fn assert_scan(model: &Model, store: &PackStore<SimFsFile>, ctx: &str) {
         let scan = store
             .scan_checksums()
-            .unwrap_or_else(|e| panic!("{ctx}: {e}"));
+            .unwrap_or_else(|e| panic!("{ctx}: {}", chain(&e)));
         let got = scan.map(|s| (s.frames, s.chunks, s.orphan_chunks, s.indexes));
         assert_eq!(
             got,

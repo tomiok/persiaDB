@@ -93,6 +93,10 @@ use persia_engine::view::SearchView;
 use persia_engine::wal::Durability;
 use persia_storage::container::Error as ContainerError;
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 /// Selects the child role of a re-executed test binary.
 const ROLE_ENV: &str = "PERSIA_DATABASE_CHILD_ROLE";
 /// The database path a child works on.
@@ -539,7 +543,10 @@ fn merge_step(db: &mut Database) {
                 collection,
                 inputs,
                 error,
-            } => panic!("merge of {inputs:?} in {collection} failed: {error}"),
+            } => panic!(
+                "merge of {inputs:?} in {collection} failed: {}",
+                chain(&error)
+            ),
             MergeOutcome::Conflict { .. } | MergeOutcome::Cancelled { .. } => {}
         }
     }
@@ -850,15 +857,22 @@ fn record(msg: &str, run: &mut ChildRun, ctx: &str) {
 /// locked out, and the documents are kept for [`check_live_view`].
 #[cfg(unix)]
 fn look_beside_writer(path: &Path, sc: &Scenario, acked: usize, ctx: &str) -> LiveView {
-    let ro = ReadOnlyDatabase::open(path, &AnalyzerRegistry::builtin())
-        .unwrap_or_else(|e| panic!("{ctx}: read-only open beside the writer failed: {e}"));
+    let ro = ReadOnlyDatabase::open(path, &AnalyzerRegistry::builtin()).unwrap_or_else(|e| {
+        panic!(
+            "{ctx}: read-only open beside the writer failed: {}",
+            chain(&e)
+        )
+    });
     ro.verify()
-        .unwrap_or_else(|e| panic!("{ctx}: verify beside the writer failed: {e}"));
+        .unwrap_or_else(|e| panic!("{ctx}: verify beside the writer failed: {}", chain(&e)));
     let documents = documents(&ro.snapshot(), sc.collections);
     drop(ro);
     match Database::open(path, options(0, FlushPolicy::DEFAULT_MEMTABLE_BYTES, 0)) {
         Err(DatabaseError::Container(ContainerError::Locked)) => {}
-        Err(e) => panic!("{ctx}: a second writer failed with {e}, not Locked"),
+        Err(e) => panic!(
+            "{ctx}: a second writer failed with {}, not Locked",
+            chain(&e)
+        ),
         Ok(_) => panic!("{ctx}: a second writer opened beside a live one"),
     }
     LiveView { acked, documents }
@@ -1163,10 +1177,10 @@ impl Stats {
 #[cfg(unix)]
 fn read_only(path: &Path, sc: &Scenario, ctx: &str) -> (BTreeMap<Key, Document>, u64, u64) {
     let ro = ReadOnlyDatabase::open(path, &AnalyzerRegistry::builtin())
-        .unwrap_or_else(|e| panic!("{ctx}: read-only open failed: {e}"));
+        .unwrap_or_else(|e| panic!("{ctx}: read-only open failed: {}", chain(&e)));
     let report = ro
         .verify()
-        .unwrap_or_else(|e| panic!("{ctx}: verify failed: {e}"));
+        .unwrap_or_else(|e| panic!("{ctx}: verify failed: {}", chain(&e)));
     assert_eq!(report.seq, ro.seq(), "{ctx}");
     assert_eq!(report.collections, sc.collections.len(), "{ctx}");
     (
@@ -1269,7 +1283,7 @@ impl FileLoop {
     /// A read-write open with a memtable threshold of `bytes`.
     fn open(&mut self, rng: &mut Rng, bytes: usize, ctx: &str) -> Database {
         Database::open(&self.path, options(rng.next_u64(), bytes, 0))
-            .unwrap_or_else(|e| panic!("{ctx}: open failed: {e}"))
+            .unwrap_or_else(|e| panic!("{ctx}: open failed: {}", chain(&e)))
     }
 
     /// Invariants 0-5 after the killed child `run` of `phase`.
@@ -1318,7 +1332,7 @@ impl FileLoop {
         if !sc.backlog || (!keep && rng.chance(33)) {
             let seq = db
                 .commit()
-                .unwrap_or_else(|e| panic!("{ctx}: commit after reopen failed: {e}"));
+                .unwrap_or_else(|e| panic!("{ctx}: commit after reopen failed: {}", chain(&e)));
             self.last_commit = self.last_commit.max(Some(seq));
             let commit_ctx = format!("{ctx}, commit");
             let snapshot = db.snapshot();

@@ -31,6 +31,7 @@ use super::read::{ReadBack, expected, open, read_segment};
 use super::{
     arb_doc, build, fixture_path, fixture_path_skip_pairs, golden_docs, id, schema, with_ids,
 };
+use crate::chain::chain;
 
 /// What the next reads of a [`MemRanges`] do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -528,7 +529,7 @@ fn a_segment_no_longer_than_the_first_read_is_read_whole_once_and_its_padding_ch
         let mut damaged = bytes.clone();
         damaged[at] = 1;
         let whole = open(&schema, &damaged).unwrap_err();
-        assert!(whole.is_corruption(), "{whole}");
+        assert!(whole.is_corruption(), "{}", chain(&whole));
         let ranged = open_ranged(&schema, &damaged, len).unwrap_err();
         assert_eq!(ranged, whole);
     } else {
@@ -567,10 +568,14 @@ fn parity(
     let whole = open(schema, damaged);
     let ranged = open_ranged(schema, damaged, first);
     match (&whole, &ranged) {
-        (Ok(_), Err(e)) => return Err(format!("only the ranged open failed: {e}")),
+        (Ok(_), Err(e)) => return Err(format!("only the ranged open failed: {}", chain(e))),
         (Err(w), Err(r)) => {
             if !r.is_corruption() || !w.is_corruption() {
-                return Err(format!("not corruption: whole {w}, ranged {r}"));
+                return Err(format!(
+                    "not corruption: whole {}, ranged {}",
+                    chain(w),
+                    chain(r)
+                ));
             }
             return Ok(());
         }
@@ -578,7 +583,8 @@ fn parity(
             // Only padding is left to verification, and only when the open did not read the segment whole.
             if !in_padding || first.max(32) >= damaged.len() as u64 {
                 return Err(format!(
-                    "the ranged open missed what the whole open found: {w}"
+                    "the ranged open missed what the whole open found: {}",
+                    chain(w)
                 ));
             }
             return match seg.verify() {
@@ -667,7 +673,8 @@ fn every_truncation_is_detected_by_a_ranged_reader() {
                 .unwrap_err();
             assert!(
                 err.is_corruption(),
-                "truncated to {len}, first {first}: {err}"
+                "truncated to {len}, first {first}: {}",
+                chain(&err)
             );
         }
     }

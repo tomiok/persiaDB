@@ -23,6 +23,7 @@ use roaring::RoaringBitmap;
 
 use super::model::{self, Index, Occurrence};
 use super::{arb_doc, build, fixture_path, golden_docs, id, meta, schema, with_ids};
+use crate::chain::chain;
 
 /// Everything a segment holds, read through the public reader.
 #[derive(Debug, Default, PartialEq)]
@@ -557,7 +558,11 @@ fn caller_errors() {
             .unwrap_err(),
         seg.terms(id(&schema, "raw")).map(drop).unwrap_err(),
     ] {
-        assert!(matches!(err, ReadError::FieldType { .. }), "{err}");
+        assert!(
+            matches!(err, ReadError::FieldType { .. }),
+            "{}",
+            chain(&err)
+        );
         assert!(!err.is_corruption());
     }
     let mut big = SchemaBuilder::new("big");
@@ -623,7 +628,8 @@ fn schema_hash_is_checked_at_the_recorded_field_count() {
                 ..
             }
         ),
-        "{err}"
+        "{}",
+        chain(&err)
     );
     let mut renamed = SchemaBuilder::new("renamed");
     for f in schema.fields() {
@@ -638,7 +644,8 @@ fn schema_hash_is_checked_at_the_recorded_field_count() {
                 ..
             }
         ),
-        "{err}"
+        "{}",
+        chain(&err)
     );
 }
 
@@ -877,9 +884,9 @@ fn footer_rules() {
         let Err(err) = open(&schema, &with_footer(&bytes, edit)) else {
             panic!("{name}: opened");
         };
-        assert!(err.is_corruption(), "{name}: {err}");
+        assert!(err.is_corruption(), "{name}: {}", chain(&err));
         let reason = corruption(&err).unwrap();
-        assert!(want(&reason), "{name}: {err}");
+        assert!(want(&reason), "{name}: {}", chain(&err));
     }
 
     let unsupported: Vec<(&str, Edit, UnsupportedSegment)> = vec![
@@ -914,7 +921,7 @@ fn footer_rules() {
     for (name, edit, want) in unsupported {
         match open(&schema, &with_footer(&bytes, edit)).unwrap_err() {
             ReadError::Unsupported { reason, .. } => assert_eq!(reason, want, "{name}"),
-            other => panic!("{name}: {other}"),
+            other => panic!("{name}: {}", chain(&other)),
         }
     }
     // The known incompat bit alone (what the writer wrote) opens and is reported (SPEC §5.1, ADR-0071).
@@ -985,12 +992,12 @@ fn huge_doc_count_is_rejected_before_presence_is_scanned() {
     let bytes = build(&schema, &golden_docs(&schema), WriteOptions::default());
     let corrupt = with_footer(&bytes, |b| put_u32(b, 64, 1_u32 << 31));
     match open(&schema, &corrupt) {
-        Err(err) => assert!(err.is_corruption(), "{err}"),
+        Err(err) => assert!(err.is_corruption(), "{}", chain(&err)),
         Ok(segment) => {
             for name in ["title", "body", "tag", "price", "qty", "at"] {
                 let field = schema.field(name).unwrap().id();
                 let err = segment.present(field).expect_err(name);
-                assert!(err.is_corruption(), "{name}: {err}");
+                assert!(err.is_corruption(), "{name}: {}", chain(&err));
             }
         }
     }
@@ -1012,7 +1019,7 @@ fn offsets_are_absolute() {
     let footer_len = u64::from(u32_at(&bytes, bytes.len() - 8));
     match err {
         ReadError::Corrupt { offset, .. } => assert_eq!(offset, base + n - 8 - footer_len + 4),
-        other => panic!("{other}"),
+        other => panic!("{}", chain(&other)),
     }
 }
 

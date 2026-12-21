@@ -103,8 +103,8 @@ use std::process::{Child, Command, Output, Stdio};
 use std::time::Instant;
 
 use blob_support::{
-    CHUNK, COLLECTION, ChildIo, KeptOnFailure, Rng, base_seed, child_env, content, env_count,
-    hash_str, live_ids, persia, pick_size, report, row, serial, verify_ok, wait_for_eof,
+    CHUNK, COLLECTION, ChildIo, KeptOnFailure, Rng, base_seed, chain, child_env, content,
+    env_count, hash_str, live_ids, persia, pick_size, report, row, serial, verify_ok, wait_for_eof,
 };
 use persia::internal::documents::{Blob, BlobDatabase, Error, ReadOnlyBlobDatabase};
 use persia_engine::analysis::{Analyzer, AnalyzerRegistry, WhitespaceTokenizer};
@@ -418,7 +418,7 @@ fn verify(path: &Path, deep: bool, ctx: &str) -> Verified {
 /// A read-only open shows exactly the documents of `model`, each blob read whole and byte-identical.
 fn check_reads(path: &Path, model: &Model, ctx: &str) {
     let ro = ReadOnlyBlobDatabase::open(path, &DatabaseOptions::default())
-        .unwrap_or_else(|e| panic!("{ctx}: read-only open: {e}"));
+        .unwrap_or_else(|e| panic!("{ctx}: read-only open: {}", chain(&e)));
     let snapshot = ro.database().snapshot();
     let shown = live_ids(&snapshot, COLLECTION);
     let expected: BTreeSet<String> = model.keys().cloned().collect();
@@ -432,9 +432,9 @@ fn check_reads(path: &Path, model: &Model, ctx: &str) {
         assert_eq!(blob.size(), size, "{ctx}: {id}: size");
         let mut out = Vec::new();
         ro.get_blob(blob)
-            .unwrap_or_else(|e| panic!("{ctx}: get_blob({id}): {e}"))
+            .unwrap_or_else(|e| panic!("{ctx}: get_blob({id}): {}", chain(&e)))
             .read_to_end(&mut out)
-            .unwrap_or_else(|e| panic!("{ctx}: reading {id}'s blob: {e}"));
+            .unwrap_or_else(|e| panic!("{ctx}: reading {id}'s blob: {}", chain(&e)));
         assert!(
             out == content(size, cseed),
             "{ctx}: {id}: blob {} reads back other bytes ({} of {size})",
@@ -871,7 +871,7 @@ fn stats_json(path: &Path) -> Json {
 /// records (`wal` before the application closed the database), each blob byte-identical.
 fn check_app_reads(path: &Path, model: &Model, wal_documents: u64, ctx: &str) {
     let ro = ReadOnlyBlobDatabase::open(path, &tags_options())
-        .unwrap_or_else(|e| panic!("{ctx}: read-only open: {e}"));
+        .unwrap_or_else(|e| panic!("{ctx}: read-only open: {}", chain(&e)));
     let snapshot = ro.database().snapshot();
     let expected: BTreeSet<String> = model.keys().cloned().collect();
     assert_eq!(live_ids(&snapshot, COLLECTION), expected, "{ctx}");
@@ -886,7 +886,7 @@ fn check_app_reads(path: &Path, model: &Model, wal_documents: u64, ctx: &str) {
         let blob = doc.blob_ref().unwrap();
         let mut out = Vec::new();
         ro.get_blob(blob)
-            .unwrap_or_else(|e| panic!("{ctx}: get_blob({id}): {e}"))
+            .unwrap_or_else(|e| panic!("{ctx}: get_blob({id}): {}", chain(&e)))
             .read_to_end(&mut out)
             .unwrap();
         assert!(out == content(size, cseed), "{ctx}: {id}: other bytes");
@@ -1720,7 +1720,7 @@ struct NotesWal {
 fn check_two(path: &Path, docs: &Docs, ctx: &str) -> NotesWal {
     use persia_engine::view::SearchView;
     let ro = ReadOnlyBlobDatabase::open(path, &tags_options())
-        .unwrap_or_else(|e| panic!("{ctx}: the application's read-only open: {e}"));
+        .unwrap_or_else(|e| panic!("{ctx}: the application's read-only open: {}", chain(&e)));
     let snapshot = ro.database().snapshot();
     for collection in [NOTES, PLAIN] {
         let expected: BTreeSet<String> = docs
@@ -1756,9 +1756,9 @@ fn check_two(path: &Path, docs: &Docs, ctx: &str) -> NotesWal {
             .unwrap_or_else(|| panic!("{ctx}: {collection}/{id} has no blob"));
         let mut out = Vec::new();
         ro.get_blob(blob)
-            .unwrap_or_else(|e| panic!("{ctx}: get_blob({collection}/{id}): {e}"))
+            .unwrap_or_else(|e| panic!("{ctx}: get_blob({collection}/{id}): {}", chain(&e)))
             .read_to_end(&mut out)
-            .unwrap_or_else(|e| panic!("{ctx}: reading {collection}/{id}'s blob: {e}"));
+            .unwrap_or_else(|e| panic!("{ctx}: reading {collection}/{id}'s blob: {}", chain(&e)));
         assert!(
             out == content(size, cseed),
             "{ctx}: {collection}/{id}: blob {} reads back other bytes ({} of {size})",
@@ -2053,7 +2053,7 @@ fn mark_only_gc(path: &Path, memtable_bytes: usize, ctx: &str, stats: &mut TwoSt
             );
             return true;
         }
-        Err(e) => panic!("{ctx}: the mark-only open: {e}"),
+        Err(e) => panic!("{ctx}: the mark-only open: {}", chain(&e)),
     };
     assert!(!pending, "{ctx}: opened with a pending notes record");
     assert_eq!(db.log().skipped_analysis().len(), 1, "{ctx}");
@@ -2071,7 +2071,7 @@ fn mark_only_gc(path: &Path, memtable_bytes: usize, ctx: &str, stats: &mut TwoSt
             rewrite_ratio: 0.0,
             ..GcOptions::default()
         })
-        .unwrap_or_else(|e| panic!("{ctx}: gc: {e}"));
+        .unwrap_or_else(|e| panic!("{ctx}: gc: {}", chain(&e)));
     drop(db);
     assert!(report.missing.is_empty(), "{ctx}: {report:?}");
     assert!(!report.held_by_copy, "{ctx}: {report:?}");
@@ -3056,7 +3056,7 @@ struct Shown {
 /// What the application's read-only open of `path` shows, every blob read whole.
 fn shown(path: &Path, ctx: &str) -> Shown {
     let ro = ReadOnlyBlobDatabase::open(path, &tags_options())
-        .unwrap_or_else(|e| panic!("{ctx}: the application's read-only open: {e}"));
+        .unwrap_or_else(|e| panic!("{ctx}: the application's read-only open: {}", chain(&e)));
     let snapshot = ro.database().snapshot();
     let mut docs = BTreeMap::new();
     let mut ops = [0; 2];
@@ -3070,9 +3070,11 @@ fn shown(path: &Path, ctx: &str) -> Shown {
                 .unwrap_or_else(|| panic!("{ctx}: {collection}/{id} has no blob"));
             let mut bytes = Vec::new();
             ro.get_blob(blob)
-                .unwrap_or_else(|e| panic!("{ctx}: get_blob({collection}/{id}): {e}"))
+                .unwrap_or_else(|e| panic!("{ctx}: get_blob({collection}/{id}): {}", chain(&e)))
                 .read_to_end(&mut bytes)
-                .unwrap_or_else(|e| panic!("{ctx}: reading {collection}/{id}'s blob: {e}"));
+                .unwrap_or_else(|e| {
+                    panic!("{ctx}: reading {collection}/{id}'s blob: {}", chain(&e))
+                });
             docs.insert((collection.to_owned(), id), (blob.size(), fnv(&bytes)));
         }
     }

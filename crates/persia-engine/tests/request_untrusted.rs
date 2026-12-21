@@ -52,6 +52,10 @@ use proptest::prelude::*;
 use proptest::test_runner::{RngSeed, TestRunner};
 use serde_json::{Value as J, json};
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 const PROPTEST_SEED: u64 = 0x1011_0000_0002;
 
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -587,7 +591,8 @@ fn a_token_from_another_kind_of_search_is_refused() {
                 search: None
             })
         ),
-        "{err}"
+        "{}",
+        chain(&err)
     );
     // Under other settings of the cascade: each of `min_results`, `fill`, `filters` and `levels`.
     for relax in [
@@ -606,7 +611,8 @@ fn a_token_from_another_kind_of_search_is_refused() {
                     search: Some(_)
                 })
             ),
-            "{json}: {err}"
+            "{json}: {}",
+            chain(&err)
         );
     }
 
@@ -626,7 +632,8 @@ fn a_token_from_another_kind_of_search_is_refused() {
         let err = run(c, &json).unwrap_err();
         assert!(
             matches!(err, QueryRequestError::Request(RequestError::Cursor { .. })),
-            "{json}: {err}"
+            "{json}: {}",
+            chain(&err)
         );
     }
     // A sort of two keys given a token of one, and the reverse.
@@ -873,7 +880,8 @@ fn a_window_at_usize_max_is_an_error_of_the_run_not_an_overflow() {
                     QueryRequestError::Request(RequestError::Window { offset: o, limit: l, max: 10_000 })
                         if o == offset && l == limit
                 ),
-                "{json}: {err}"
+                "{json}: {}",
+                chain(&err)
             );
         }
     }
@@ -947,7 +955,7 @@ fn the_fuzz_seeds_are_valid_requests_and_tokens() {
     let c = snapshot.collection("c").unwrap();
     let mut timeouts = Vec::new();
     for seed in requests {
-        let request = parse(seed).unwrap_or_else(|e| panic!("{seed}: {e}"));
+        let request = parse(seed).unwrap_or_else(|e| panic!("{seed}: {}", chain(&e)));
         timeouts.extend(request.timeout());
         // Each runs, or is refused by the run for its cursor of another snapshot, or (its `timeout_ms` 0 on a clock
         // that never moves, SPEC §7.1.4) fails at the search's first check: a seed reaches the search.
@@ -956,7 +964,7 @@ fn the_fuzz_seeds_are_valid_requests_and_tokens() {
             Err(e)
                 if request.timeout() == Some(Duration::ZERO)
                     && e.interrupt() == Some(Interrupt::DeadlineExceeded) => {}
-            Err(e) => panic!("{seed}: {e}"),
+            Err(e) => panic!("{seed}: {}", chain(&e)),
         }
     }
     // The target's `timeout_ms` arm (ROADMAP 10.1.44) is seeded at both ends: 0, and the largest, which no clock
@@ -972,7 +980,7 @@ fn the_fuzz_seeds_are_valid_requests_and_tokens() {
         include_str!("fixtures/fuzz_seeds/cursor_token/plain"),
         include_str!("fixtures/fuzz_seeds/cursor_token/requested"),
     ] {
-        let cursor = Cursor::from_token(seed).unwrap_or_else(|e| panic!("{seed}: {e}"));
+        let cursor = Cursor::from_token(seed).unwrap_or_else(|e| panic!("{seed}: {}", chain(&e)));
         assert_eq!(cursor.to_token(), seed);
     }
 }

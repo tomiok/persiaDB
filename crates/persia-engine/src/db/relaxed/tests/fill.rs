@@ -208,6 +208,7 @@ fn the_budget_truncates_a_filling_page_and_the_next_one_tries_again() {
                     Interrupt::DeadlineExceeded
                 ))
         ),
-        "{err}"
+        "{}",
+        crate::causes::Causes(&err)
     );
 }

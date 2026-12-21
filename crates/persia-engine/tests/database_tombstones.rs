@@ -46,6 +46,10 @@ use persia_storage::container::sim::{CrashLoss, SimFile};
 use persia_storage::container::{Commit, Container, Mode};
 use roaring::RoaringBitmap;
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 fn schema(name: &str) -> CollectionSchema {
     SchemaBuilder::new(name)
         .field("body", FieldKind::Text(TextOptions::default()))
@@ -250,10 +254,11 @@ fn open_rejects_sidecars_that_disagree_with_the_manifest() {
         let (file, _) = one_segment();
         commit_sidecar(&file, &sidecar.unwrap().encode().unwrap(), version, count);
         let e = Database::open_on(file, options()).unwrap_err();
-        assert!(e.is_corruption(), "{field}: {e}");
+        assert!(e.is_corruption(), "{field}: {}", chain(&e));
         assert!(
             matches!(&e, DatabaseError::SidecarMismatch { field: f, .. } if *f == field),
-            "{field}: {e}"
+            "{field}: {}",
+            chain(&e)
         );
     }
 
@@ -266,8 +271,8 @@ fn open_rejects_sidecars_that_disagree_with_the_manifest() {
     bytes[45] ^= 0x40;
     commit_sidecar(&file, &bytes, 1, 2);
     let e = Database::open_on(file, options()).unwrap_err();
-    assert!(e.is_corruption(), "{e}");
-    assert!(matches!(e, DatabaseError::Sidecar { .. }), "{e}");
+    assert!(e.is_corruption(), "{}", chain(&e));
+    assert!(matches!(e, DatabaseError::Sidecar { .. }), "{}", chain(&e));
 }
 
 /// Ids of the live documents of collection `a`, from every segment view and the memtable, with how many live copies
@@ -513,7 +518,7 @@ fn a_newer_sidecar_encoding_is_unsupported_not_corrupt() {
     bytes[end..].copy_from_slice(&crc.to_le_bytes());
     commit_sidecar(&file, &bytes, 1, 2);
     let e = Database::open_on(file, options()).unwrap_err();
-    assert!(!e.is_corruption(), "{e}");
+    assert!(!e.is_corruption(), "{}", chain(&e));
     assert!(
         matches!(
             e,
@@ -522,7 +527,8 @@ fn a_newer_sidecar_encoding_is_unsupported_not_corrupt() {
                 ..
             }
         ),
-        "{e}"
+        "{}",
+        chain(&e)
     );
 }
 
@@ -633,7 +639,7 @@ fn a_commit_that_cannot_be_planned_writes_nothing() {
     db.delete("a", "x0", Durability::Fsync).unwrap();
     let wal_end = db.container().end();
     let e = db.commit().unwrap_err();
-    assert!(matches!(e, DatabaseError::Sidecar { .. }), "{e}");
+    assert!(matches!(e, DatabaseError::Sidecar { .. }), "{}", chain(&e));
     assert_eq!((db.seq(), db.container().end()), (seq, wal_end));
     assert!(wal_end > end);
     // Not poisoned: writes still work.
@@ -722,7 +728,7 @@ fn a_flush_that_cannot_be_planned_ends_a_batch_with_the_documents_before_it_seen
         .chain((0..12).map(|i| doc(&format!("f{i:02}"), &filler)))
         .collect();
     let e = db.put_batch("a", &batch, Durability::Fsync).unwrap_err();
-    assert!(matches!(e, DatabaseError::Sidecar { .. }), "{e}");
+    assert!(matches!(e, DatabaseError::Sidecar { .. }), "{}", chain(&e));
     assert_eq!(db.seq(), seq, "nothing committed");
     let shown = ids(&db);
     let fillers = shown.iter().filter(|i| i.starts_with('f')).count();
@@ -763,7 +769,7 @@ fn a_flush_that_cannot_be_planned_ends_a_batch_with_the_documents_before_it_seen
     let e = db
         .put("a", &doc("late", "x"), Durability::Fsync)
         .unwrap_err();
-    assert!(matches!(e, DatabaseError::Sidecar { .. }), "{e}");
+    assert!(matches!(e, DatabaseError::Sidecar { .. }), "{}", chain(&e));
     drop((db, old));
     // Durable: a crash losing every unsynced write keeps them (reopened without a size flush, which would fail).
     let db = Database::open_on(file.crash(CrashLoss::All), options()).unwrap();

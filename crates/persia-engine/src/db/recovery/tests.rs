@@ -87,6 +87,7 @@ mod docid_limit_model {
     use proptest::test_runner::{RngSeed, TestCaseError, TestRunner};
 
     use super::options;
+    use crate::causes::Causes;
     use crate::db::{Database, Snapshot};
     use crate::document::{Document, Value};
     use crate::schema::{CollectionSchema, FieldKind, SchemaBuilder, TextOptions};
@@ -209,18 +210,24 @@ mod docid_limit_model {
         drop(db);
         for loss in [CrashLoss::All, CrashLoss::Nothing] {
             let crashed = file.crash(loss);
-            let db = Database::open_on(crashed.clone(), with(Some(max), chunk_target))
-                .map_err(|e| TestCaseError::fail(format!("{loss:?}: first reopen: {e}")))?;
+            let db =
+                Database::open_on(crashed.clone(), with(Some(max), chunk_target)).map_err(|e| {
+                    TestCaseError::fail(format!("{loss:?}: first reopen: {}", Causes(&e)))
+                })?;
             prop_assert_eq!(&shown(&db.snapshot()), &model, "{:?}: first reopen", loss);
             drop(db);
             let again = crashed.crash(CrashLoss::All);
-            let mut db = Database::open_on(again.clone(), with(other, chunk_target))
-                .map_err(|e| TestCaseError::fail(format!("{loss:?}: second reopen: {e}")))?;
+            let mut db =
+                Database::open_on(again.clone(), with(other, chunk_target)).map_err(|e| {
+                    TestCaseError::fail(format!("{loss:?}: second reopen: {}", Causes(&e)))
+                })?;
             prop_assert_eq!(&shown(&db.snapshot()), &model, "{:?}: second reopen", loss);
             db.create_collection(schema("z")).unwrap();
             drop(db);
             let db = Database::open_on(again.crash(CrashLoss::All), with(Some(max), chunk_target))
-                .map_err(|e| TestCaseError::fail(format!("{loss:?}: third reopen: {e}")))?;
+                .map_err(|e| {
+                    TestCaseError::fail(format!("{loss:?}: third reopen: {}", Causes(&e)))
+                })?;
             let mut expected = model.clone();
             expected.insert("z".to_owned(), BTreeMap::new());
             prop_assert_eq!(

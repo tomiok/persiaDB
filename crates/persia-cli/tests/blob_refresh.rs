@@ -54,8 +54,8 @@ use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use blob_support::{
-    COLLECTION, ChildIo, KeptOnFailure, Rng, base_seed, child_env, content, env_count, hash_str,
-    live_ids, pick_size, report, serial, verify_ok,
+    COLLECTION, ChildIo, KeptOnFailure, Rng, base_seed, chain, child_env, content, env_count,
+    hash_str, live_ids, pick_size, report, serial, verify_ok,
 };
 use persia::internal::documents::{Blob, BlobDatabase, Error, ReadOnlyBlobDatabase};
 use persia::internal::gc::GcOptions;
@@ -309,7 +309,7 @@ fn refresher(path: &Path) {
                     ));
                     held.push_back(db);
                 }
-                Err(e) => report(&format!("open-error {e}")),
+                Err(e) => report(&format!("open-error {}", chain(&e))),
             },
             "refresh newest" | "refresh oldest" => {
                 let reopened = if line.ends_with("newest") {
@@ -395,7 +395,7 @@ fn refresher(path: &Path) {
                     }
                     Err(e) => {
                         let unchanged = shown(&ro) == before;
-                        report(&format!("refused {} {unchanged} {e}", kind(&e)));
+                        report(&format!("refused {} {unchanged} {}", kind(&e), chain(&e)));
                     }
                 }
             }
@@ -797,7 +797,7 @@ fn run_file(seed: u64, kills: u64, ops: u64, stats: &mut Stats) {
         let mut out = Vec::new();
         fresh
             .get_blob(c.get(id).unwrap().unwrap().blob_ref().unwrap())
-            .unwrap_or_else(|e| panic!("seed {seed}: get_blob({id}) at the end: {e}"))
+            .unwrap_or_else(|e| panic!("seed {seed}: get_blob({id}) at the end: {}", chain(&e)))
             .read_to_end(&mut out)
             .unwrap();
         assert!(

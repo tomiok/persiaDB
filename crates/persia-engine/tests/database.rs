@@ -51,6 +51,10 @@ use persia_storage::container::sim::{CrashLoss, SimFile};
 use persia_storage::container::{Commit, Container, Mode};
 use persia_storage::{ErrorKind, Key, KeyPrefix, Storage};
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 fn schema(name: &str) -> CollectionSchema {
     SchemaBuilder::new(name)
         .field("body", FieldKind::Text(TextOptions::default()))
@@ -641,7 +645,8 @@ fn open_checks_the_manifest_against_the_container() {
                 ..
             }
         ),
-        "{e}"
+        "{}",
+        chain(&e)
     );
     // The slot carries the manifest's fence token; break `seq` instead by committing a stale manifest.
     let seq = SimFile::new();
@@ -702,20 +707,22 @@ fn open_checks_the_manifest_against_the_container() {
             manifest_with(location(at), size, wal_start_of(at), 0)
         });
         let e = open_err(file);
-        assert!(e.is_corruption(), "{what}: {e}");
+        assert!(e.is_corruption(), "{what}: {}", chain(&e));
         assert!(
             matches!(&e, DatabaseError::Storage(s) if s.kind() == ErrorKind::Corrupt),
-            "{what}: {e}"
+            "{what}: {}",
+            chain(&e)
         );
         let DatabaseError::Storage(persia_storage::Error::Corrupt { source, .. }) = &e else {
-            panic!("{what}: {e}");
+            panic!("{what}: {}", chain(&e));
         };
         assert!(
             matches!(
                 source.corruption(),
                 Some((_, Corruption::WrongFrame { expected_kind: 2, found_kind, .. })) if found_kind == found
             ),
-            "{what}: {e}"
+            "{what}: {}",
+            chain(&e)
         );
     }
     let object = container_with(frames, |at| {
@@ -845,7 +852,7 @@ fn drop_after_replay_flush_and_merge_releases_the_writer_lock() {
     drop(db);
 
     let mut db = Database::open(&path, open(1))
-        .unwrap_or_else(|err| panic!("reopen that replays and flushes failed: {err}"));
+        .unwrap_or_else(|err| panic!("reopen that replays and flushes failed: {}", chain(&err)));
     assert!(
         db.seq() > seq_before_replay,
         "replay flushed the backlog: seq {seq_before_replay} -> {}",
@@ -862,8 +869,13 @@ fn drop_after_replay_flush_and_merge_releases_the_writer_lock() {
     assert!(present.iter().any(|(id, _)| id == "w7"));
     assert!(present.iter().any(|(id, _)| id == "a0"));
     drop(db);
-    let db = Database::open(&path, open(FlushPolicy::DEFAULT_MEMTABLE_BYTES))
-        .unwrap_or_else(|err| panic!("open after drop, with a snapshot still held, failed: {err}"));
+    let db =
+        Database::open(&path, open(FlushPolicy::DEFAULT_MEMTABLE_BYTES)).unwrap_or_else(|err| {
+            panic!(
+                "open after drop, with a snapshot still held, failed: {}",
+                chain(&err)
+            )
+        });
     assert_eq!(documents(&db.snapshot(), "a"), present);
     drop(snapshot);
 }

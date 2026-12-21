@@ -51,6 +51,10 @@ use persia_storage::container::{Container, ContainerFile, Error as ContainerErro
 use persia_storage::vfs::Vfs;
 use persia_storage::vfs::sim::SimFs;
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 /// The test schema; `c` is not `strict`, so its puts may carry extra fields.
 fn schema(name: &str) -> CollectionSchema {
     SchemaBuilder::new(name)
@@ -286,10 +290,10 @@ fn reopen(crashed: &SimFile, ctx: &str, quarantined: &mut usize) -> (State, u64)
                 Mode::ReadWrite,
                 Repair::Quarantine,
             )
-            .unwrap_or_else(|e| panic!("{ctx}: quarantining open: {e}"));
+            .unwrap_or_else(|e| panic!("{ctx}: quarantining open: {}", chain(&e)));
             assert!(container.recovery().quarantined.is_some(), "{ctx}");
             let db = Database::open_container(container, options())
-                .unwrap_or_else(|e| panic!("{ctx}: open after quarantine: {e}"));
+                .unwrap_or_else(|e| panic!("{ctx}: open after quarantine: {}", chain(&e)));
             let found = (observed(&db.snapshot()), db.seq());
             recommit(db, ctx, &found.0);
             let vfs: Arc<dyn Vfs<File = _>> = Arc::new(fs.crash(CrashLoss::All));
@@ -302,7 +306,7 @@ fn reopen(crashed: &SimFile, ctx: &str, quarantined: &mut usize) -> (State, u64)
             );
             found
         }
-        Err(e) => panic!("{ctx}: reopen failed: {e}"),
+        Err(e) => panic!("{ctx}: reopen failed: {}", chain(&e)),
     }
 }
 
@@ -391,10 +395,10 @@ fn acknowledged_wal_behind_a_stray_manifest_is_replayed() {
     let ids = ["a0", "a1", "hidden"];
     // No writer has retired the Manifest. Stopping here used to hide `hidden` and still pass `verify`.
     let reader = ReadOnlyDatabase::open_on(crashed.clone(), &AnalyzerRegistry::builtin())
-        .unwrap_or_else(|e| panic!("read-only open of the damaged file: {e}"));
+        .unwrap_or_else(|e| panic!("read-only open of the damaged file: {}", chain(&e)));
     reader
         .verify()
-        .unwrap_or_else(|e| panic!("verify of the damaged file: {e}"));
+        .unwrap_or_else(|e| panic!("verify of the damaged file: {}", chain(&e)));
     assert_has(&reader.snapshot(), &ids, "read-only open before retirement");
     drop(reader);
 
@@ -406,10 +410,10 @@ fn acknowledged_wal_behind_a_stray_manifest_is_replayed() {
     drop(db);
     let again = crashed.crash(CrashLoss::All);
     let reader = ReadOnlyDatabase::open_on(again.clone(), &AnalyzerRegistry::builtin())
-        .unwrap_or_else(|e| panic!("read-only open after the retiring crash: {e}"));
+        .unwrap_or_else(|e| panic!("read-only open after the retiring crash: {}", chain(&e)));
     reader
         .verify()
-        .unwrap_or_else(|e| panic!("verify after the retiring crash: {e}"));
+        .unwrap_or_else(|e| panic!("verify after the retiring crash: {}", chain(&e)));
     let writer = Database::open_on(again, options()).unwrap();
     assert_has(
         &reader.snapshot(),
@@ -500,7 +504,7 @@ fn stray_manifest(file: &SimFile) -> Option<bool> {
 /// reopen: every acknowledged document is there in both. Returns the `seq` of the first open.
 fn write_crash_reopen(ctx: &str, crashed: &SimFile) -> u64 {
     let mut db = Database::open_on(crashed.clone(), options())
-        .unwrap_or_else(|e| panic!("{ctx}: reopen: {e}"));
+        .unwrap_or_else(|e| panic!("{ctx}: reopen: {}", chain(&e)));
     let seq = db.seq();
     assert_eq!(
         stray_manifest(crashed),
@@ -511,12 +515,12 @@ fn write_crash_reopen(ctx: &str, crashed: &SimFile) -> u64 {
     drop(db);
     let again = crashed.crash(CrashLoss::All);
     let reader = ReadOnlyDatabase::open_on(again.clone(), &AnalyzerRegistry::builtin())
-        .unwrap_or_else(|e| panic!("{ctx}: read-only open: {e}"));
+        .unwrap_or_else(|e| panic!("{ctx}: read-only open: {}", chain(&e)));
     reader
         .verify()
-        .unwrap_or_else(|e| panic!("{ctx}: verify: {e}"));
-    let writer =
-        Database::open_on(again, options()).unwrap_or_else(|e| panic!("{ctx}: second reopen: {e}"));
+        .unwrap_or_else(|e| panic!("{ctx}: verify: {}", chain(&e)));
+    let writer = Database::open_on(again, options())
+        .unwrap_or_else(|e| panic!("{ctx}: second reopen: {}", chain(&e)));
     for (what, snapshot) in [
         ("read-only", reader.snapshot()),
         ("writer", writer.snapshot()),
@@ -565,7 +569,7 @@ fn cut_retirements(ctx: &str, crashed: &SimFile) -> usize {
 /// Flushes what the reopen replayed, which must keep the documents.
 fn recommit<F: ContainerFile + Sync + 'static>(mut db: Database<F>, ctx: &str, state: &State) {
     db.commit()
-        .unwrap_or_else(|e| panic!("{ctx}: commit after reopen: {e}"));
+        .unwrap_or_else(|e| panic!("{ctx}: commit after reopen: {}", chain(&e)));
     assert_eq!(&observed(&db.snapshot()), state, "{ctx}: after the commit");
 }
 
@@ -619,7 +623,8 @@ fn a_crash_at_any_write_of_the_write_path_keeps_every_acknowledged_operation() {
 
             for loss in [CrashLoss::All, CrashLoss::Nothing, CrashLoss::Seeded(point)] {
                 let ctx = format!(
-                    "call {point}, apply first {apply_first}, {loss:?}, {failed:?}: {error}"
+                    "call {point}, apply first {apply_first}, {loss:?}, {failed:?}: {}",
+                    chain(&error)
                 );
                 let (state, reopened_seq) = reopen(&file.crash(loss), &ctx, &mut quarantined);
                 assert!(
@@ -730,7 +735,8 @@ fn a_crash_inside_create_collection_or_a_size_triggered_flush_keeps_every_acknow
 
             for loss in [CrashLoss::All, CrashLoss::Nothing, CrashLoss::Seeded(point)] {
                 let ctx = format!(
-                    "call {point}, apply first {apply_first}, {loss:?}, {failed:?}: {error}"
+                    "call {point}, apply first {apply_first}, {loss:?}, {failed:?}: {}",
+                    chain(&error)
                 );
                 let (state, reopened_seq) = reopen(&file.crash(loss), &ctx, &mut quarantined);
                 assert!(
@@ -856,15 +862,17 @@ fn a_flush_cut_at_its_first_sync_with_its_later_frame_surviving_opens_and_keeps_
                     reached += usize::from(torn_then_valid);
 
                     let ro = Container::open_in(vfs_of(&crashed), path, Mode::ReadOnly)
-                        .unwrap_or_else(|e| panic!("{ctx}: read-only container: {e}"));
+                        .unwrap_or_else(|e| panic!("{ctx}: read-only container: {}", chain(&e)));
                     // A read-only open reads up to the corruption (SPEC §4.5.1); `verify` would report the tail.
                     let reader = ReadOnlyDatabase::open_container(ro, &AnalyzerRegistry::builtin())
-                        .unwrap_or_else(|e| panic!("{ctx}: read-only open: {e}"));
+                        .unwrap_or_else(|e| panic!("{ctx}: read-only open: {}", chain(&e)));
                     assert_eq!(observed(&reader.snapshot()), expected, "{ctx}: read-only");
                     drop(reader);
 
                     let container = Container::open_in(vfs_of(&crashed), path, Mode::ReadWrite)
-                        .unwrap_or_else(|e| panic!("{ctx}: the writer's open refused: {e}"));
+                        .unwrap_or_else(|e| {
+                            panic!("{ctx}: the writer's open refused: {}", chain(&e))
+                        });
                     // The torn segment's tail, if it was copied aside. Only this state's copy is checked here; the
                     // other crash shapes' quarantines are invariant 5 of `container_tail.rs`.
                     let quarantined = container
@@ -890,13 +898,14 @@ fn a_flush_cut_at_its_first_sync_with_its_later_frame_surviving_opens_and_keeps_
                         assert!(!container.recovery().stale_tail, "{ctx}");
                     }
                     let mut db = Database::open_container(container, options())
-                        .unwrap_or_else(|e| panic!("{ctx}: the writer's open: {e}"));
+                        .unwrap_or_else(|e| panic!("{ctx}: the writer's open: {}", chain(&e)));
                     assert_eq!(
                         observed(&db.snapshot()),
                         expected,
                         "{ctx}: the writer's open"
                     );
-                    db.commit().unwrap_or_else(|e| panic!("{ctx}: commit: {e}"));
+                    db.commit()
+                        .unwrap_or_else(|e| panic!("{ctx}: commit: {}", chain(&e)));
                     drop(db);
                     let again = crashed.crash(CrashLoss::All);
                     if let Some(q) = &quarantined {
@@ -907,13 +916,15 @@ fn a_flush_cut_at_its_first_sync_with_its_later_frame_surviving_opens_and_keeps_
                     }
                     let ro = Container::open_in(vfs_of(&again), path, Mode::ReadOnly)
                         .unwrap_or_else(|e| {
-                            panic!("{ctx}: read-only container after the repair: {e}")
+                            panic!("{ctx}: read-only container after the repair: {}", chain(&e))
                         });
                     let reader = ReadOnlyDatabase::open_container(ro, &AnalyzerRegistry::builtin())
-                        .unwrap_or_else(|e| panic!("{ctx}: read-only open after the repair: {e}"));
-                    reader
-                        .verify()
-                        .unwrap_or_else(|e| panic!("{ctx}: verify after the repair: {e}"));
+                        .unwrap_or_else(|e| {
+                            panic!("{ctx}: read-only open after the repair: {}", chain(&e))
+                        });
+                    reader.verify().unwrap_or_else(|e| {
+                        panic!("{ctx}: verify after the repair: {}", chain(&e))
+                    });
                     assert_eq!(
                         observed(&reader.snapshot()),
                         expected,
@@ -921,9 +932,9 @@ fn a_flush_cut_at_its_first_sync_with_its_later_frame_surviving_opens_and_keeps_
                     );
                     drop(reader);
                     let container = Container::open_in(vfs_of(&again), path, Mode::ReadWrite)
-                        .unwrap_or_else(|e| panic!("{ctx}: reopen: {e}"));
+                        .unwrap_or_else(|e| panic!("{ctx}: reopen: {}", chain(&e)));
                     let db = Database::open_container(container, options())
-                        .unwrap_or_else(|e| panic!("{ctx}: reopen: {e}"));
+                        .unwrap_or_else(|e| panic!("{ctx}: reopen: {}", chain(&e)));
                     assert_eq!(
                         observed(&db.snapshot()),
                         expected,

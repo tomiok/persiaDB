@@ -14,6 +14,10 @@ use persia_blob::{BindOutcome, BlobManifest, BlobStore, ChunkSize, UploadId, chu
 use persia_format::{BlobRef, ByteSource};
 use persia_storage::{Capabilities, Key, KeyPrefix, ObjectMeta, Op, PutOutcome, Result, Storage};
 
+mod chain;
+#[allow(unused_imports)] // Each test binary uses part of it.
+pub use chain::chain;
+
 /// Deterministic bytes: `len` of them from `seed`.
 pub fn data_of(len: usize, seed: u8) -> Vec<u8> {
     let mut x = u64::from(seed).wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;

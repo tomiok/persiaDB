@@ -29,6 +29,10 @@ use persia_storage::vfs::Vfs;
 use persia_storage::vfs::sim::{SimFs, SimFsFile};
 use persia_storage::{ErrorKind, Key, LocalStorage, PutOutcome, Storage};
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 const NONE: Compression = Compression::None;
 const MAX: usize = 1 << 20;
 const ROOT: &str = "/store";
@@ -92,7 +96,7 @@ fn object_after_restart(fs: &SimFs, ctx: &str) -> Option<Vec<u8>> {
     let s = LocalStorage::open_in(fs.clone(), ROOT).unwrap_or_else(|e| panic!("{ctx}: open: {e}"));
     let listed: Vec<String> = s
         .list(&persia_storage::KeyPrefix::new("").unwrap())
-        .unwrap_or_else(|e| panic!("{ctx}: list: {e}"))
+        .unwrap_or_else(|e| panic!("{ctx}: list: {}", chain(&e)))
         .into_iter()
         .map(|m| m.key.as_str().to_owned())
         .collect();
@@ -105,7 +109,7 @@ fn object_after_restart(fs: &SimFs, ctx: &str) -> Option<Vec<u8>> {
             assert!(listed.is_empty(), "{ctx}: {listed:?}");
             None
         }
-        Err(e) => panic!("{ctx}: get: {e}"),
+        Err(e) => panic!("{ctx}: get: {}", chain(&e)),
     }
 }
 
@@ -116,7 +120,7 @@ fn local_put_is_old_or_new_and_durable_once_acknowledged() {
         |fs| {
             let s = LocalStorage::open_in(fs.clone(), ROOT).map_err(|e| e.to_string())?;
             s.put(&key("a/b"), Bytes::from_static(b"new"))
-                .map_err(|e| e.to_string())
+                .map_err(|e| chain(&e))
         },
         |crashed, result, ctx| {
             let got = object_after_restart(crashed, ctx);
@@ -142,7 +146,7 @@ fn local_put_if_absent_is_absent_or_whole_and_durable_once_acknowledged() {
         |fs| {
             let s = LocalStorage::open_in(fs.clone(), ROOT).map_err(|e| e.to_string())?;
             s.put_if_absent(&key("a/b"), Bytes::from_static(b"new"))
-                .map_err(|e| e.to_string())
+                .map_err(|e| chain(&e))
         },
         |crashed, result, ctx| {
             let got = object_after_restart(crashed, ctx);
@@ -164,7 +168,7 @@ fn local_delete_is_all_or_nothing_and_durable_once_acknowledged() {
         store_with_old,
         |fs| {
             let s = LocalStorage::open_in(fs.clone(), ROOT).map_err(|e| e.to_string())?;
-            s.delete(&key("a/b")).map_err(|e| e.to_string())
+            s.delete(&key("a/b")).map_err(|e| chain(&e))
         },
         |crashed, result, ctx| {
             let got = object_after_restart(crashed, ctx);
@@ -203,7 +207,7 @@ fn container_create_leaves_nothing_or_a_valid_container() {
                 (_, None) => {}
                 (_, Some(_)) => {
                     let c = Container::open_in(vfs(crashed), DB, Mode::ReadWrite)
-                        .unwrap_or_else(|e| panic!("{ctx}: {e}"));
+                        .unwrap_or_else(|e| panic!("{ctx}: {}", chain(&e)));
                     assert_eq!(c.superblock().seq, 0, "{ctx}");
                     assert_eq!(c.frames(), &[], "{ctx}");
                 }
@@ -241,8 +245,8 @@ fn db_with_commits() -> SimFs {
 
 /// The committed manifest and the uncommitted payloads a restart finds at `DB`.
 fn db_state(fs: &SimFs, ctx: &str) -> (u64, Vec<u8>, Vec<Vec<u8>>) {
-    let c =
-        Container::open_in(vfs(fs), DB, Mode::ReadWrite).unwrap_or_else(|e| panic!("{ctx}: {e}"));
+    let c = Container::open_in(vfs(fs), DB, Mode::ReadWrite)
+        .unwrap_or_else(|e| panic!("{ctx}: {}", chain(&e)));
     let sb = *c.superblock();
     let manifest = c.read_frame(sb.manifest_off, MAX).unwrap().payload;
     let tail = c
@@ -307,7 +311,7 @@ fn commit_through_the_path_api_is_the_previous_or_the_next() {
         |crashed, (synced, result), ctx| {
             // A seeded loss can tear the unsynced Manifest out of order: the read-write open quarantines it (ADR-0014).
             let c = Container::open_in(vfs(crashed), DB, Mode::ReadWrite)
-                .unwrap_or_else(|e| panic!("{ctx}: {e}"));
+                .unwrap_or_else(|e| panic!("{ctx}: {}", chain(&e)));
             let sb = *c.superblock();
             let manifest = c.read_frame(sb.manifest_off, MAX).unwrap().payload;
             match result {

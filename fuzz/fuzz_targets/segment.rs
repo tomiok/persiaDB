@@ -54,6 +54,10 @@ use persia_format::block::{BlockReader, BlockWriter, Compression};
 use persia_format::checksum::crc32c;
 use persia_format::{BlobId, BlobRef, ByteSource, Corruption};
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 /// One edit record of modes 1–3 (see the module docs): mode 1 reads section selector, stream offset (`u24` LE),
 /// operation, byte; mode 2 section selector, entry index (`u16` LE), operation, two bytes; mode 3 ignores the first
 /// byte and reads footer offset (`u16` LE), operation, byte.
@@ -623,7 +627,7 @@ fn merge_all(seg: &Segment, schema: &CollectionSchema) {
                 }
             }
             Err(MergeError::Unsupported { .. }) | Ok(None) => {}
-            Err(e) => assert!(!valid, "a valid input failed to merge: {e}"),
+            Err(e) => assert!(!valid, "a valid input failed to merge: {}", chain(&e)),
         }
     }
 }

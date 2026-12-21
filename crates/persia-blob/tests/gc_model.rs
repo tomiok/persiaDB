@@ -29,6 +29,7 @@
     missing_docs
 )] // Tests: inputs are generated.
 
+mod common;
 mod gc_support;
 mod pack_support;
 
@@ -39,6 +40,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use common::chain;
 use gc_support::{Pins, data_of, manifest_of, read_all};
 use persia_blob::gc::{GcObject, Mark, Rewrite, Sweep, SweepOptions, SweepReport};
 use persia_blob::remote::{RemoteBlobStore, RemoteKey};
@@ -566,7 +568,7 @@ impl<B: Backend> Model<B> {
         what: &str,
     ) {
         let (now, ratio) = (options.now, options.rewrite_ratio);
-        let report = report.unwrap_or_else(|e| panic!("{what}: sweep: {e}"));
+        let report = report.unwrap_or_else(|e| panic!("{what}: sweep: {}", chain(&e)));
         let late_bound = late.filter(|id| self.bound.contains_key(id));
         let pinned: BTreeSet<BlobId> = pinned_before
             .iter()
@@ -668,7 +670,7 @@ impl<B: Backend> Model<B> {
             );
             let (m, data) = &self.blobs[&id];
             let read = read_all(self.backend.store(), m)
-                .unwrap_or_else(|e| panic!("{what}: live blob {id}: {e}"));
+                .unwrap_or_else(|e| panic!("{what}: live blob {id}: {}", chain(&e)));
             assert_eq!(&read, data, "{what}: live blob {id}");
         }
     }

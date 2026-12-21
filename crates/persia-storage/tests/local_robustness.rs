@@ -21,6 +21,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use bytes::Bytes;
 use persia_storage::{Error, ErrorKind, Key, KeyPrefix, LocalStorage, PutOutcome, Storage};
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 fn key(s: &str) -> Key {
     Key::new(s).unwrap()
 }
@@ -177,12 +181,13 @@ fn put_if_absent_racing_an_appearing_and_vanishing_object_never_misreports() {
                     // Only after LINK_ATTEMPTS collisions, each with a vanished object: allowed, but never a raw
                     // NotFound from reading the vanished file.
                     Err(err) => {
-                        assert_eq!(err.kind(), ErrorKind::Io, "{err}");
+                        assert_eq!(err.kind(), ErrorKind::Io, "{}", chain(&err));
                         let source = io_source(&err).unwrap();
                         assert_ne!(
                             source.kind(),
                             std::io::ErrorKind::NotFound,
-                            "a vanished object was reported instead of retried: {err}"
+                            "a vanished object was reported instead of retried: {}",
+                            chain(&err)
                         );
                         exhausted += 1;
                     }

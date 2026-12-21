@@ -36,6 +36,10 @@ use persia_engine::wal::Durability;
 use persia_storage::container::sim::SimFile;
 use serde_json::{Value as J, json};
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 /// `body` with positions under `whitespace`, so a token's position is its index.
 fn schema(relaxation: RelaxationConfig) -> CollectionSchema {
     let body = TextOptions::default()
@@ -252,7 +256,8 @@ fn proximity_on_a_search_that_relaxes_is_an_error_naming_the_fix() {
         let err = request.run(c, &options()).unwrap_err();
         assert!(
             matches!(err, QueryRequestError::ProximityRelaxed),
-            "{json}: {err}"
+            "{json}: {}",
+            chain(&err)
         );
         assert_eq!(
             err.to_string(),
@@ -341,7 +346,8 @@ fn a_cursor_pages_only_under_its_own_proximity_setting() {
                     plan: false
                 })
             ),
-            "{err}"
+            "{}",
+            chain(&err)
         );
         assert_eq!(
             err.to_string(),

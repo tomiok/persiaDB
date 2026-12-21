@@ -55,6 +55,10 @@ use persia_storage::container::sim::{CrashLoss, SimFault, SimFile};
 use persia_storage::container::{Container, ContainerFile, Mode};
 use proptest::prelude::*;
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 /// `prefix@1`: lowercased whitespace words and their 2- to 4-character prefixes, which no built-in indexes.
 fn registry() -> AnalyzerRegistry {
     let mut registry = AnalyzerRegistry::new();
@@ -154,7 +158,7 @@ fn an_open_without_the_analyzer_fails_as_unregistered_not_corrupt() {
     let path = dir.path().join("app.persia");
     database(&path);
     let check = |e: DatabaseError| {
-        assert!(!e.is_corruption(), "{e}");
+        assert!(!e.is_corruption(), "{}", chain(&e));
         let DatabaseError::UnregisteredAnalyzer {
             collection,
             field,
@@ -167,7 +171,7 @@ fn an_open_without_the_analyzer_fails_as_unregistered_not_corrupt() {
             (collection.as_str(), field.as_str(), analyzer.as_str()),
             ("notes", "title", "prefix@1")
         );
-        assert!(e.to_string().contains("not registered"), "{e}");
+        assert!(e.to_string().contains("not registered"), "{}", chain(&e));
     };
     for registry in [AnalyzerRegistry::builtin(), AnalyzerRegistry::new()] {
         check(ReadOnlyDatabase::open(&path, &registry).unwrap_err());
@@ -733,7 +737,7 @@ fn check_crash_image(ctx: &str, bytes: &[u8], acked: &Acked) -> Seen {
         SimFile::from_bytes(bytes.to_vec()),
         sim_options(registry(), BIG, 0),
     )
-    .unwrap_or_else(|e| panic!("{ctx}: open with the analyzer: {e}"));
+    .unwrap_or_else(|e| panic!("{ctx}: open with the analyzer: {}", chain(&e)));
     let snapshot = db.snapshot();
     let has_notes = snapshot.collection("notes").is_some();
     let mut seen = Seen {
@@ -752,7 +756,7 @@ fn check_crash_image(ctx: &str, bytes: &[u8], acked: &Acked) -> Seen {
     drop((db, snapshot));
 
     let unregistered = |e: &DatabaseError, how: &str| {
-        assert!(!e.is_corruption(), "{ctx}: {how}: {e}");
+        assert!(!e.is_corruption(), "{ctx}: {how}: {}", chain(e));
         assert!(
             matches!(e, DatabaseError::UnregisteredAnalyzer { collection, field, analyzer }
                 if collection == "notes" && field == "title" && analyzer == "prefix@1"),
@@ -772,7 +776,7 @@ fn check_crash_image(ctx: &str, bytes: &[u8], acked: &Acked) -> Seen {
             assert!(db.snapshot().collection("notes").is_none(), "{ctx}");
         }
         Err(e) => {
-            assert!(has_notes, "{ctx}: {e}");
+            assert!(has_notes, "{ctx}: {}", chain(&e));
             unregistered(&e, "writer");
             seen.unregistered = true;
             assert!(
@@ -789,7 +793,7 @@ fn check_crash_image(ctx: &str, bytes: &[u8], acked: &Acked) -> Seen {
             "{ctx}"
         ),
         Err(e) => {
-            assert!(has_notes, "{ctx}: {e}");
+            assert!(has_notes, "{ctx}: {}", chain(&e));
             unregistered(&e, "read-only");
         }
     }

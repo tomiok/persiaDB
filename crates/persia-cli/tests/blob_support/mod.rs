@@ -18,6 +18,10 @@ use std::sync::mpsc::Receiver;
 use persia_engine::db::Snapshot;
 use persia_engine::view::SearchView;
 
+mod chain;
+#[allow(unused_imports)] // Each test binary uses part of the harness.
+pub use chain::chain;
+
 /// Selects the child role of a re-executed test binary.
 pub const ROLE_ENV: &str = "PERSIA_BLOB_CHILD_ROLE";
 /// The database path a child works on.

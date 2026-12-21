@@ -62,6 +62,10 @@ use persia_format::frame::FrameKind;
 use persia_storage::container::sim::SimFile;
 use persia_storage::container::{Commit, Container, Mode};
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 const DOCS: [(&str, &str); 4] = [
     ("x01", "alpha beta"),
     ("x02", "gamma alpha"),
@@ -351,7 +355,7 @@ fn a_commit_that_looks_up_ids_in_a_damaged_id_map_fails_and_writes_nothing() {
             ),
             "{what}: {err:?}"
         );
-        assert!(err.is_corruption(), "{what}: {err}");
+        assert!(err.is_corruption(), "{what}: {}", chain(&err));
         assert_eq!(
             file.mutations(),
             before,
@@ -601,9 +605,10 @@ fn a_merge_of_an_input_with_a_damaged_id_map_fails_and_commits_nothing() {
         .unwrap_err();
     assert!(
         matches!(&error, DatabaseError::OpenSegment { id, .. } if *id == first.id),
-        "{error}"
+        "{}",
+        chain(&error)
     );
-    assert!(error.is_corruption(), "{error}");
+    assert!(error.is_corruption(), "{}", chain(&error));
 }
 
 // ---- Invariant 5: a refresh checks what it takes in ----
@@ -678,9 +683,10 @@ fn a_refresh_checks_the_fsts_of_the_segments_it_takes_in() {
         assert!(
             matches!(&error, DatabaseError::OpenSegment { id, source, .. }
                 if *id == second.id && is_fst_corruption(source, kind)),
-            "{kind:?}: {error}"
+            "{kind:?}: {}",
+            chain(&error)
         );
-        assert!(error.is_corruption(), "{kind:?}: {error}");
+        assert!(error.is_corruption(), "{kind:?}: {}", chain(&error));
         // A fresh open of the same bytes is an open: it leaves the FSTs to their first use, and succeeds.
         ReadOnlyDatabase::open_on(file, &registry()).unwrap();
     }

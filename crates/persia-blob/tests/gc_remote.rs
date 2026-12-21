@@ -25,6 +25,7 @@
     missing_docs
 )] // Tests: inputs are generated or fixed.
 
+mod common;
 mod gc_support;
 
 use std::collections::{BTreeSet, HashSet};
@@ -32,6 +33,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
+use common::chain;
 use gc_support::{Pins, data_of, manifest_of, put, read_all, stage};
 use persia_blob::gc::{GcObject, Mark, Sweep, SweepOptions, SweepReport};
 use persia_blob::remote::{RemoteBlobStore, RemoteKey};
@@ -823,13 +825,13 @@ fn check_crashed(fs: &SimFs, kept: &BlobManifest, gone: &[BlobManifest], what: &
     for m in gone {
         if store.manifest(m.blob_id()).unwrap().is_some() {
             read_all(&store, m)
-                .unwrap_or_else(|e| panic!("{what}: a manifest without its chunks: {e}"));
+                .unwrap_or_else(|e| panic!("{what}: a manifest without its chunks: {}", chain(&e)));
         }
     }
     let mark = marked(&store, kept);
     store
         .sweep(&mark, &Pins::default(), &options(at(100)))
-        .unwrap_or_else(|e| panic!("{what}: sweep after the crash: {e}"));
+        .unwrap_or_else(|e| panic!("{what}: sweep after the crash: {}", chain(&e)));
     for m in gone {
         assert!(store.manifest(m.blob_id()).unwrap().is_none(), "{what}");
         assert!(
@@ -950,7 +952,8 @@ fn stopped_sweeps(specs: &[Spec], now: SystemTime) {
                 match store.manifest(m.blob_id()).unwrap() {
                     Some(_) => assert_eq!(
                         &read_all(&store, m).unwrap_or_else(|e| panic!(
-                            "{what}: a manifest without its chunks: {e}"
+                            "{what}: a manifest without its chunks: {}",
+                            chain(&e)
                         )),
                         data,
                         "{what}"

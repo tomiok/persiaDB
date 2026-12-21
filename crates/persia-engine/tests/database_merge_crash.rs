@@ -53,6 +53,10 @@ use persia_storage::vfs::sim::{SimFs, SimFsFile};
 use proptest::prelude::*;
 use proptest::test_runner::RngSeed;
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 const COLLECTIONS: [&str; 2] = ["a", "b"];
 const WORDS: [&str; 4] = ["alpha", "beta", "gamma", "delta"];
 
@@ -277,9 +281,9 @@ fn reopen(crashed: &SimFile, ctx: &str, quarantined: &mut usize) -> Found {
             fs.sync_dir(Path::new("/")).unwrap();
             let vfs: Arc<dyn Vfs<File = _>> = Arc::new(fs.clone());
             let container = Container::open_in_with(vfs, path, Mode::ReadWrite, Repair::Quarantine)
-                .unwrap_or_else(|e| panic!("{ctx}: quarantining open: {e}"));
+                .unwrap_or_else(|e| panic!("{ctx}: quarantining open: {}", chain(&e)));
             let db = Database::open_container(container, options(0, 3))
-                .unwrap_or_else(|e| panic!("{ctx}: open after quarantine: {e}"));
+                .unwrap_or_else(|e| panic!("{ctx}: open after quarantine: {}", chain(&e)));
             let found = found(&db, ctx);
             drop(resume(db, ctx, &found.docs));
             let vfs: Arc<dyn Vfs<File = _>> = Arc::new(fs.crash(CrashLoss::All));
@@ -292,7 +296,7 @@ fn reopen(crashed: &SimFile, ctx: &str, quarantined: &mut usize) -> Found {
             );
             found
         }
-        Err(e) => panic!("{ctx}: reopen failed: {e}"),
+        Err(e) => panic!("{ctx}: reopen failed: {}", chain(&e)),
     }
 }
 
@@ -312,11 +316,11 @@ fn resume<F: ContainerFile + Sync + 'static>(
     docs: &Docs,
 ) -> Database<F> {
     db.commit()
-        .unwrap_or_else(|e| panic!("{ctx}: commit after reopen: {e}"));
+        .unwrap_or_else(|e| panic!("{ctx}: commit after reopen: {}", chain(&e)));
     assert_eq!(&observed(&db.snapshot()), docs, "{ctx}: after the commit");
     let outcomes = db
         .finish_merges()
-        .unwrap_or_else(|e| panic!("{ctx}: merging after reopen: {e}"));
+        .unwrap_or_else(|e| panic!("{ctx}: merging after reopen: {}", chain(&e)));
     for o in &outcomes {
         assert!(matches!(o, MergeOutcome::Committed { .. }), "{ctx}: {o:?}");
     }
@@ -418,7 +422,11 @@ fn a_crash_at_any_write_of_a_merge_commit_gives_the_old_or_the_new_manifest() {
                     Ok(outcomes) => panic!("{ctx}: no fault: {outcomes:?}"),
                     Err(e) => e,
                 };
-                assert!(!matches!(error, DatabaseError::Poisoned), "{ctx}: {error}");
+                assert!(
+                    !matches!(error, DatabaseError::Poisoned),
+                    "{ctx}: {}",
+                    chain(&error)
+                );
                 assert!(file.crashed(), "{ctx}");
                 // Nothing was published: the writer still shows the state before the merge.
                 assert_eq!(
@@ -446,7 +454,7 @@ fn a_crash_at_any_write_of_a_merge_commit_gives_the_old_or_the_new_manifest() {
                 drop(db);
 
                 for loss in [CrashLoss::All, CrashLoss::Nothing, CrashLoss::Seeded(point)] {
-                    let ctx = format!("{ctx}, {loss:?}: {error}");
+                    let ctx = format!("{ctx}, {loss:?}: {}", chain(&error));
                     let crashed = file.crash(loss);
                     let stray = stray_manifest(&crashed);
                     let f = reopen(&crashed, &ctx, &mut quarantined);
@@ -562,7 +570,11 @@ fn a_crash_at_any_write_of_a_merge_that_caught_up_keeps_the_deletes() {
             }));
             let ctx = format!("call {point}/{total}, apply first {apply_first}");
             let error = settle(&mut db).expect_err(&ctx);
-            assert!(!matches!(error, DatabaseError::Poisoned), "{ctx}: {error}");
+            assert!(
+                !matches!(error, DatabaseError::Poisoned),
+                "{ctx}: {}",
+                chain(&error)
+            );
             assert_eq!(
                 segments(db.manifest()),
                 pre,
@@ -571,7 +583,7 @@ fn a_crash_at_any_write_of_a_merge_that_caught_up_keeps_the_deletes() {
             assert_eq!(observed(&db.snapshot()), docs, "{ctx}");
             drop(db);
             for loss in [CrashLoss::All, CrashLoss::Nothing, CrashLoss::Seeded(point)] {
-                let ctx = format!("{ctx}, {loss:?}: {error}");
+                let ctx = format!("{ctx}, {loss:?}: {}", chain(&error));
                 let f = reopen(&file.crash(loss), &ctx, &mut quarantined);
                 assert_eq!(f.docs, docs, "{ctx}");
                 if f.segments == pre {
@@ -792,7 +804,8 @@ fn check_outcome(
         }
         MergeOutcome::Conflict { .. } | MergeOutcome::Cancelled { .. } => Ok(false),
         MergeOutcome::Failed { error, .. } => Err(TestCaseError::fail(format!(
-            "a merge of healthy segments failed: {error}"
+            "a merge of healthy segments failed: {}",
+            chain(error)
         ))),
     }
 }

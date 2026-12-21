@@ -175,7 +175,7 @@ fn container_errors_by_variant() {
     for (expected, error) in container_cases() {
         let name = container_name(&error);
         seen.insert(name);
-        let shown = error.to_string();
+        let shown = crate::error::causes(&error);
         // Directly, and through each engine error that carries one.
         assert_eq!(container_kind(error.kind()), expected, "{shown}");
         assert_eq!(DatabaseError::Container(error).code(), expected, "{shown}");
@@ -184,17 +184,17 @@ fn container_errors_by_variant() {
     assert_eq!(seen.len(), 10);
     assert!(!seen.contains("CompactedNotDurable"));
     for (expected, error) in container_cases() {
-        let shown = error.to_string();
+        let shown = crate::error::causes(&error);
         let replay = DatabaseError::Replay(ReplayError::Container(error));
         assert_eq!(replay.code(), expected, "{shown}");
     }
     for (expected, error) in container_cases() {
-        let shown = error.to_string();
+        let shown = crate::error::causes(&error);
         let wal = DatabaseError::Wal(WalWriteError::Log(error));
         assert_eq!(wal.code(), expected, "{shown}");
     }
     for (expected, error) in container_cases() {
-        let shown = error.to_string();
+        let shown = crate::error::causes(&error);
         assert_eq!(
             persia_blob::Error::Container(error).code(),
             expected,
@@ -298,7 +298,7 @@ fn storage_errors_by_kind() {
     }
     assert_eq!(kinds.len(), 7, "every storage kind has a row");
     for (expected, _, error) in storage_cases() {
-        let shown = error.to_string();
+        let shown = crate::error::causes(&error);
         assert_eq!(
             persia_blob::Error::Storage(error).code(),
             expected,
@@ -428,7 +428,8 @@ where
     use std::error::Error as _;
     for (expected, error) in rows {
         let shown = error.to_string();
-        assert_eq!(error.code(), expected, "{shown}");
+        let chained = crate::error::causes(&error);
+        assert_eq!(error.code(), expected, "{chained}");
         // Each error of the chain leaves its cause out of its own text (ROADMAP 10.5.58), and the message holds the
         // whole chain.
         let mut level: &(dyn std::error::Error + 'static) = &error;
@@ -439,7 +440,7 @@ where
         }
         let joined = causes::joined(&error);
         let wrapped = Error::wrap(error);
-        assert_eq!(wrapped.code(), expected, "{shown}");
+        assert_eq!(wrapped.code(), expected, "{chained}");
         assert_eq!(wrapped.message(), joined);
         assert_eq!(wrapped.source().map(ToString::to_string), Some(shown));
     }

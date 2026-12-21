@@ -42,6 +42,10 @@ use persia_storage::container::{Container, Error as ContainerError, Mode};
 use persia_storage::vfs::Vfs;
 use persia_storage::vfs::sim::{SimFs, SimFsFile};
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 const PATH: &str = "/db.persia";
 
 fn schema() -> CollectionSchema {
@@ -438,7 +442,8 @@ fn a_crash_or_failure_at_any_write_of_a_compaction_keeps_every_document() {
             drop(db);
             for loss in [CrashLoss::All, CrashLoss::Nothing, CrashLoss::Seeded(n)] {
                 let crashed = fs.crash(loss);
-                let db = open(&crashed).unwrap_or_else(|e| panic!("{ctx}, {loss:?}: {e}"));
+                let db =
+                    open(&crashed).unwrap_or_else(|e| panic!("{ctx}, {loss:?}: {}", chain(&e)));
                 assert_docs(&db, &docs, &gone, &format!("{ctx}, {loss:?}"));
             }
         }

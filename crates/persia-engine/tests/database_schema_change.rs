@@ -33,6 +33,10 @@ use persia_engine::wal::Durability;
 use persia_format::frame::FrameKind;
 use persia_storage::container::sim::{CrashLoss, SimFile};
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 fn options() -> DatabaseOptions {
     DatabaseOptions {
         clock: Arc::new(ManualClock::new(1_700_000_000_000_000)),
@@ -82,7 +86,7 @@ fn assert_replays_nothing(db: &Database<SimFile>) {
 
 fn reopen(file: &SimFile) -> Database<SimFile> {
     Database::open_on(file.crash(CrashLoss::All), options())
-        .unwrap_or_else(|e| panic!("reopen: {e}"))
+        .unwrap_or_else(|e| panic!("reopen: {}", chain(&e)))
 }
 
 #[test]

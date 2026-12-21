@@ -18,6 +18,8 @@
     clippy::assert_is_empty
 )] // Tests: inputs are fixed.
 
+#[path = "support/chain.rs"]
+mod chain;
 #[path = "support/store.rs"]
 mod store;
 
@@ -26,6 +28,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use chain::chain;
 use persia::internal::blob::{Blobs, PutBlobOptions};
 use persia::internal::documents::{Blob, BlobDatabase, DocumentLog, Error};
 use persia::internal::pins::Pinned;
@@ -591,7 +594,7 @@ fn a_stored_reference_that_differs_from_its_manifest_logs_nothing() {
         ) else {
             panic!("a mismatched reference was logged");
         };
-        assert!(!e.is_corruption(), "{e}");
+        assert!(!e.is_corruption(), "{}", chain(&e));
         assert!(
             matches!(e, persia_blob::Error::BlobRefMismatch { blob_id, field: f, .. }
                 if blob_id == r.blob_id() && f == field),
@@ -790,7 +793,12 @@ proptest::proptest! {
                 PinOp::Rejected(l) => {
                     let blob = Blob::from_reader(&b"rejected"[..]);
                     let e = db.put("nope", &doc("x"), blob, level_of(*l)).unwrap_err();
-                    proptest::prop_assert!(matches!(e, Error::Database(_)), "{}: {}", ctx, e);
+                    proptest::prop_assert!(
+                        matches!(e, Error::Database(_)),
+                        "{}: {}",
+                        ctx,
+                        chain(&e)
+                    );
                     release(&mut held, &mut all_durable);
                 }
                 PinOp::ReaderFails(l) => {
@@ -802,7 +810,12 @@ proptest::proptest! {
                     }
                     let blob = Blob::from_reader(Fails);
                     let e = db.put("c", &doc("x"), blob, level_of(*l)).unwrap_err();
-                    proptest::prop_assert!(matches!(e, Error::Blob(_)), "{}: {}", ctx, e);
+                    proptest::prop_assert!(
+                        matches!(e, Error::Blob(_)),
+                        "{}: {}",
+                        ctx,
+                        chain(&e)
+                    );
                     release(&mut held, &mut all_durable);
                 }
                 PinOp::Commit => {
@@ -969,7 +982,7 @@ fn put_batch_holds_the_pins_of_its_blobs_until_durable() {
     let err = db
         .put_batch("missing", &[with_blob.clone()], Durability::Buffered)
         .unwrap_err();
-    assert!(matches!(err, Error::Database(_)), "{err}");
+    assert!(matches!(err, Error::Database(_)), "{}", chain(&err));
     assert_eq!(db.held(), 0);
     let mut foreign = doc("f");
     let elsewhere = Blobs::new(Arc::new(MemoryBlobStore::new()));
@@ -980,7 +993,11 @@ fn put_batch_holds_the_pins_of_its_blobs_until_durable() {
     let err = db
         .put_batch("c", &[doc("x"), foreign], Durability::Buffered)
         .unwrap_err();
-    assert!(matches!(err, Error::BlobNotStored { .. }), "{err}");
+    assert!(
+        matches!(err, Error::BlobNotStored { .. }),
+        "{}",
+        chain(&err)
+    );
     assert_eq!(db.held(), 0);
     assert!(
         db.log()

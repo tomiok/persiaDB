@@ -54,6 +54,10 @@ use persia_storage::container::{ContainerFile, Error as ContainerError, FrameRef
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 type Docs = BTreeMap<String, BTreeMap<String, String>>;
 
 fn schema(name: &str) -> CollectionSchema {
@@ -259,7 +263,7 @@ fn a_read_only_open_stops_before_a_collection_created_during_its_scan() {
             .unwrap();
     });
     let reader = ReadOnlyDatabase::open_on(racing, &registry)
-        .unwrap_or_else(|e| panic!("read-only open beside a creating writer: {e}"));
+        .unwrap_or_else(|e| panic!("read-only open beside a creating writer: {}", chain(&e)));
     assert_eq!(reader.seq(), seq);
     assert_eq!(reader.replayed(), 1);
     assert_eq!(
@@ -371,7 +375,8 @@ fn a_read_only_open_never_writes_and_verify_reports_the_tail() {
     let error = reader.verify().unwrap_err();
     assert!(
         matches!(error, DatabaseError::CorruptTail { offset } if offset == end as u64),
-        "{error}"
+        "{}",
+        chain(&error)
     );
     assert!(error.is_corruption());
     assert_eq!(corrupt.mutations(), 0);
@@ -483,11 +488,11 @@ fn a_crash_while_replay_flushes_reopens_to_the_same_documents() {
                 let ctx = format!("call {point}, apply first {apply_first}, {loss:?}");
                 let crashed = file.crash(loss);
                 let db = Database::open_on(crashed.clone(), options(small))
-                    .unwrap_or_else(|e| panic!("{ctx}: {e}"));
+                    .unwrap_or_else(|e| panic!("{ctx}: {}", chain(&e)));
                 assert_eq!(observed(&db.snapshot()), model, "{ctx}");
                 drop(db);
                 let db = Database::open_on(crashed.crash(CrashLoss::All), options(BIG))
-                    .unwrap_or_else(|e| panic!("{ctx}: second reopen: {e}"));
+                    .unwrap_or_else(|e| panic!("{ctx}: second reopen: {}", chain(&e)));
                 assert_eq!(observed(&db.snapshot()), model, "{ctx}: second reopen");
             }
         }
@@ -789,7 +794,7 @@ fn a_torn_wal_tail_ends_wal_end_at_the_last_whole_chunk() {
             let whole = chunks.iter().filter(|c| c.end() <= damage).count();
             assert!(whole >= committed, "{ctx}");
             let reader = ReadOnlyDatabase::open_on(SimFile::from_bytes(torn), &registry)
-                .unwrap_or_else(|e| panic!("{ctx}: {e}"));
+                .unwrap_or_else(|e| panic!("{ctx}: {}", chain(&e)));
             assert_eq!(
                 (reader.seq(), reader.replayed(), reader.wal_end()),
                 (clean.seq(), whole as u64, end_of(whole)),

@@ -37,6 +37,10 @@ use proptest::prelude::*;
 use proptest::sample::Index;
 use proptest::test_runner::RngSeed;
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 const MAX: usize = 1 << 20;
 const NONE: Compression = Compression::None;
 const SEED: u64 = 0x5045_5253_4941_0204; // "PERSIA", 2.4
@@ -466,7 +470,11 @@ impl Run {
                         fence_token: 0,
                     })
                     .unwrap_err();
-                assert!(matches!(err, Error::InvalidInput(_)), "{ctx}: {err}");
+                assert!(
+                    matches!(err, Error::InvalidInput(_)),
+                    "{ctx}: {}",
+                    chain(&err)
+                );
                 check(
                     &self.c,
                     &self.model,
@@ -499,7 +507,7 @@ impl Run {
                     self.c.file().crash(CrashLoss::Nothing)
                 };
                 let ro = Container::open_on(file.clone(), Mode::ReadOnly)
-                    .unwrap_or_else(|e| panic!("{ctx}: read-only open: {e}"));
+                    .unwrap_or_else(|e| panic!("{ctx}: read-only open: {}", chain(&e)));
                 check(&ro, &model, &format!("{ctx}: reopened read-only"));
                 assert!(ro.file().bytes() == file.bytes(), "{ctx}: a reader wrote");
             }
@@ -512,7 +520,8 @@ impl Run {
         let mut run = Self::new(None);
         for (i, op) in ops.iter().enumerate() {
             let ctx = format!("op {i} {op:?}");
-            run.step(op, &ctx).unwrap_or_else(|e| panic!("{ctx}: {e}"));
+            run.step(op, &ctx)
+                .unwrap_or_else(|e| panic!("{ctx}: {}", chain(&e)));
             check(&run.c, &run.model, &ctx);
         }
         run
@@ -627,10 +636,10 @@ fn check_writable(mut c: Container<SimFile>, ctx: &str) {
         wal_start: sb.wal_start,
         fence_token: sb.fence_token,
     })
-    .unwrap_or_else(|e| panic!("{ctx}: commit after recovery: {e}"));
+    .unwrap_or_else(|e| panic!("{ctx}: commit after recovery: {}", chain(&e)));
     let frames = c.frames().to_vec();
     let r = Container::open_on(c.file().crash(CrashLoss::All), Mode::ReadWrite)
-        .unwrap_or_else(|e| panic!("{ctx}: reopen after the new commit: {e}"));
+        .unwrap_or_else(|e| panic!("{ctx}: reopen after the new commit: {}", chain(&e)));
     assert_eq!(r.superblock().seq, sb.seq + 1, "{ctx}");
     assert_eq!(r.frames(), frames.as_slice(), "{ctx}");
     assert_eq!(
@@ -662,7 +671,7 @@ fn crash_case(ops: &[Op], at: Index, apply: bool, loss: CrashLoss) {
     for (i, op) in ops.iter().enumerate() {
         let ctx = format!("{fault:?} op {i} {op:?}");
         if let Err(err) = run.step(op, &ctx) {
-            assert!(matches!(err, Error::Io { .. }), "{ctx}: {err}");
+            assert!(matches!(err, Error::Io { .. }), "{ctx}: {}", chain(&err));
             failed = Some(ctx);
             break;
         }
@@ -673,7 +682,7 @@ fn crash_case(ops: &[Op], at: Index, apply: bool, loss: CrashLoss) {
     let image = run.file.crash(loss).bytes();
     let ro_file = SimFile::from_bytes(image.clone());
     let ro = Container::open_on(ro_file.clone(), Mode::ReadOnly)
-        .unwrap_or_else(|e| panic!("{ctx}: read-only recovery: {e}"));
+        .unwrap_or_else(|e| panic!("{ctx}: read-only recovery: {}", chain(&e)));
     let ro_state = check_recovered(&ro, &run, &format!("{ctx} (read-only)"));
     assert!(ro_file.bytes() == image, "{ctx}: a reader wrote");
 
@@ -704,7 +713,7 @@ fn crash_case(ops: &[Op], at: Index, apply: bool, loss: CrashLoss) {
                 "{ctx}: CorruptTail modified the file"
             );
         }
-        Err(err) => panic!("{ctx}: read-write recovery: {err}"),
+        Err(err) => panic!("{ctx}: read-write recovery: {}", chain(&err)),
     }
 }
 
@@ -754,7 +763,7 @@ fn tail() -> impl Strategy<Value = Vec<Vec<u8>>> {
 fn expect_corruption(bytes: &[u8], mode: Mode, ctx: &str) {
     let file = SimFile::from_bytes(bytes.to_vec());
     let err = Container::open_on(file.clone(), mode).unwrap_err();
-    assert!(err.is_corruption(), "{ctx} {mode:?}: {err}");
+    assert!(err.is_corruption(), "{ctx} {mode:?}: {}", chain(&err));
     assert!(
         file.bytes() == bytes,
         "{ctx} {mode:?}: the file was modified"
@@ -786,10 +795,10 @@ fn truncation_case(run: &Run) {
 
         let ro_file = SimFile::from_bytes(image.to_vec());
         let ro = Container::open_on(ro_file.clone(), Mode::ReadOnly)
-            .unwrap_or_else(|e| panic!("{ctx}: read-only: {e}"));
+            .unwrap_or_else(|e| panic!("{ctx}: read-only: {}", chain(&e)));
         let rw_file = SimFile::from_bytes(image.to_vec());
         let rw = Container::open_on(rw_file.clone(), Mode::ReadWrite)
-            .unwrap_or_else(|e| panic!("{ctx}: read-write: {e}"));
+            .unwrap_or_else(|e| panic!("{ctx}: read-write: {}", chain(&e)));
         for c in [&ro, &rw] {
             assert_eq!(*c.superblock(), sb, "{ctx}");
             assert_eq!(c.frames(), frames.as_slice(), "{ctx}: {:?}", c.mode());
@@ -835,7 +844,8 @@ fn damage_case(run: &Run, at: u64, mask: u8) {
         let err = Container::open_on(file.clone(), mode).unwrap_err();
         assert!(
             matches!(err, Error::Format(_)) && err.is_corruption(),
-            "{ctx} {mode:?}: {err}"
+            "{ctx} {mode:?}: {}",
+            chain(&err)
         );
         assert!(
             file.bytes() == bytes,
@@ -1008,7 +1018,7 @@ fn commit_of_recovered_frames_never_publishes_a_slot_before_them() {
     image[at..at + SLOT_LEN].copy_from_slice(&file.bytes()[at..at + SLOT_LEN]);
     for mode in [Mode::ReadOnly, Mode::ReadWrite] {
         let c = Container::open_on(SimFile::from_bytes(image.clone()), mode)
-            .unwrap_or_else(|e| panic!("{mode:?}: the container no longer opens: {e}"));
+            .unwrap_or_else(|e| panic!("{mode:?}: the container no longer opens: {}", chain(&e)));
         assert!(c.superblock().seq <= 1, "{mode:?}");
     }
 }

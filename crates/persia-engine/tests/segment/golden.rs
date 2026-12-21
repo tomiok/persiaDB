@@ -12,6 +12,7 @@ use super::{
     TAGS, WORDS, blob, build, check, check_byte_stable, check_frozen, fixture_path, id, schema,
     stored_fixture,
 };
+use crate::chain::chain;
 
 const OPTIONS: WriteOptions = WriteOptions {
     block_size: 512,
@@ -132,7 +133,8 @@ fn the_other_skip_layout_is_corruption() {
     ] {
         let edited =
             super::read::with_footer(bytes, |b| b[8..16].copy_from_slice(&flags.to_le_bytes()));
-        let seg = super::read::open(&schema, &edited).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let seg =
+            super::read::open(&schema, &edited).unwrap_or_else(|e| panic!("{name}: {}", chain(&e)));
         assert_eq!(seg.skip_pairs(), flags == 1, "{name}");
         let err = super::read::read_lookups(&schema, &edited).unwrap_err();
         assert!(err.is_corruption(), "{name}: {err:?}");

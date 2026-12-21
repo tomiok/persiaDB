@@ -7,6 +7,7 @@ use proptest::prelude::*;
 
 use super::read::read_back;
 use super::{build, fixture_path, fixture_path_skip_pairs, golden_docs, schema};
+use crate::chain::chain;
 
 /// Bit flips at every `stride`-th byte (every byte with the `slow` feature) of the golden segments: the frozen one
 /// (40-byte `Skip` entries) and today's (48-byte entries with bounding pairs, whose every byte is under its block's
@@ -27,7 +28,12 @@ fn every_flipped_byte_is_detected() {
                     path.display(),
                     bytes.len()
                 ),
-                Err(e) => assert!(e.is_corruption(), "{}: byte {i}: {e}", path.display()),
+                Err(e) => assert!(
+                    e.is_corruption(),
+                    "{}: byte {i}: {}",
+                    path.display(),
+                    chain(&e)
+                ),
             }
         }
     }
@@ -46,7 +52,7 @@ fn every_truncation_is_detected() {
     );
     for len in 0..bytes.len() {
         let err = read_back(&schema, &bytes[..len]).unwrap_err();
-        assert!(err.is_corruption(), "truncated to {len}: {err}");
+        assert!(err.is_corruption(), "truncated to {len}: {}", chain(&err));
     }
 }
 
@@ -67,7 +73,7 @@ proptest! {
             b[i] = v;
         }
         if let Err(e) = read_back(&schema, &b) {
-            prop_assert!(e.is_corruption(), "{e}");
+            prop_assert!(e.is_corruption(), "{}", chain(&e));
         } else {
             prop_assert_eq!(&b, bytes, "damage went unnoticed");
         }

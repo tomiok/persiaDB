@@ -30,6 +30,9 @@ use persia_format::{BlobId, BlobRef, ByteSource};
 use proptest::prelude::*;
 use roaring::RoaringBitmap;
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
 #[path = "support/split.rs"]
 mod split;
 use split::Split;
@@ -1016,13 +1019,16 @@ fn merge_damaged(
                 merged_any = true;
                 let out = merged
                     .write(OUTPUT_ID, CREATED_AT, WriteOptions::default())
-                    .map_err(|e| format!("merge accepted input it cannot write: {e}"))?;
+                    .map_err(|e| format!("merge accepted input it cannot write: {}", chain(&e)))?;
                 let out = Segment::open(ByteSource::new(out.into()), schema)
-                    .map_err(|e| format!("merged segment does not open: {e}"))?;
+                    .map_err(|e| format!("merged segment does not open: {}", chain(&e)))?;
                 match (out.verify(), input_verifies) {
                     (Ok(()), _) | (Err(_), false) => {}
                     (Err(e), true) => {
-                        return Err(format!("input verifies, merged segment does not: {e}"));
+                        return Err(format!(
+                            "input verifies, merged segment does not: {}",
+                            chain(&e)
+                        ));
                     }
                 }
             }
@@ -1209,10 +1215,11 @@ fn an_input_with_a_damaged_term_dict_fails_the_merge_as_corruption() {
                                 ..
                             },
                     }) => {
-                        assert!(source.is_corruption(), "{what}: {source}");
+                        assert!(source.is_corruption(), "{what}: {}", chain(&source));
                         assert!(
                             matches!(source, ReadError::Section { field, .. } if field == f.get()),
-                            "{what}: {source}"
+                            "{what}: {}",
+                            chain(&source)
                         );
                     }
                     Err(other) => {
@@ -1282,7 +1289,7 @@ fn an_input_with_a_damaged_id_map_fails_the_merge_as_corruption() {
                             reason: SegmentCorruption::Fst,
                             ..
                         },
-                }) => assert!(source.is_corruption(), "{what}: {source}"),
+                }) => assert!(source.is_corruption(), "{what}: {}", chain(&source)),
                 Err(other) => panic!("{what}: expected the IdMap's corruption, got {other:?}"),
                 Ok(merged) => panic!(
                     "{what}: merged {:?} documents",

@@ -49,6 +49,10 @@ use persia_storage::container::{Container, Error as ContainerError, Mode};
 use persia_storage::vfs::Vfs;
 use persia_storage::vfs::sim::{SimFs, SimFsFile};
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 const PATH: &str = "/db.persia";
 
 /// `tags@1`: whitespace, lowercased. Not a built-in, so a handle with the built-ins only skips it.
@@ -422,7 +426,7 @@ fn an_open_that_would_flush_a_skipped_collection_is_refused_before_writing() {
         other => panic!("{other:?}"),
     }
     assert!(!err.is_corruption());
-    assert!(err.to_string().contains("tags@1"), "{err}");
+    assert!(err.to_string().contains("tags@1"), "{}", chain(&err));
     assert_eq!(fs.files(), before, "nothing was written");
     // The application, with the analyzer, flushes the backlog itself; then the command line compacts.
     let reopened = Container::open_in(vfs(&fs), PATH, Mode::ReadWrite).unwrap();
@@ -541,7 +545,8 @@ fn a_crash_or_failure_at_any_write_of_its_compaction_keeps_every_document() {
             drop(db);
             for loss in [CrashLoss::All, CrashLoss::Nothing, CrashLoss::Seeded(n)] {
                 let crashed = fs.crash(loss);
-                let db = open_app(&crashed).unwrap_or_else(|e| panic!("{ctx}, {loss:?}: {e}"));
+                let db =
+                    open_app(&crashed).unwrap_or_else(|e| panic!("{ctx}, {loss:?}: {}", chain(&e)));
                 assert_holds(&db, &expected, &gone, &format!("{ctx}, {loss:?}"));
             }
         }
@@ -610,7 +615,8 @@ fn a_cut_commit_is_retired_by_its_open_without_a_flush() {
                         "{ctx}: the cut commit is left"
                     );
                     refused += u32::from(stray);
-                    let mut app_db = open_app(&crashed).unwrap_or_else(|e| panic!("{ctx}: {e}"));
+                    let mut app_db =
+                        open_app(&crashed).unwrap_or_else(|e| panic!("{ctx}: {}", chain(&e)));
                     assert!(
                         !has_cut_commit(&crashed),
                         "{ctx}: the application retired it"
@@ -618,8 +624,8 @@ fn a_cut_commit_is_retired_by_its_open_without_a_flush() {
                     assert_holds(&app_db, &expected, &gone, &ctx);
                     app_db.commit().unwrap();
                 }
-                let mut compacting =
-                    compact_only(&crashed, builtin()).unwrap_or_else(|e| panic!("{ctx}: {e}"));
+                let mut compacting = compact_only(&crashed, builtin())
+                    .unwrap_or_else(|e| panic!("{ctx}: {}", chain(&e)));
                 if stray && !over_notes {
                     retired += 1;
                     assert_eq!(compacting.seq(), seq + 1, "{ctx}: one retiring commit");
@@ -627,7 +633,8 @@ fn a_cut_commit_is_retired_by_its_open_without_a_flush() {
                 }
                 compacting.compact().unwrap();
                 drop(compacting);
-                let reopened = open_app(&crashed).unwrap_or_else(|e| panic!("{ctx}: {e}"));
+                let reopened =
+                    open_app(&crashed).unwrap_or_else(|e| panic!("{ctx}: {}", chain(&e)));
                 assert_holds(&reopened, &expected, &gone, &ctx);
             }
         }
@@ -875,12 +882,14 @@ fn sweep_the_open(
             for loss in [CrashLoss::All, CrashLoss::Nothing, CrashLoss::Seeded(n)] {
                 let ctx = format!("{ctx}, {loss:?}");
                 let crashed = copy.crash(loss);
-                let db = open_app(&crashed).unwrap_or_else(|e| panic!("{ctx}: {e}"));
+                let db = open_app(&crashed).unwrap_or_else(|e| panic!("{ctx}: {}", chain(&e)));
                 holds(&db, &ctx);
                 drop(db);
-                let mut again =
-                    compact_only(&crashed, options()).unwrap_or_else(|e| panic!("{ctx}: {e}"));
-                again.compact().unwrap_or_else(|e| panic!("{ctx}: {e}"));
+                let mut again = compact_only(&crashed, options())
+                    .unwrap_or_else(|e| panic!("{ctx}: {}", chain(&e)));
+                again
+                    .compact()
+                    .unwrap_or_else(|e| panic!("{ctx}: {}", chain(&e)));
                 drop(again);
                 holds(&open_app(&crashed).unwrap(), &format!("{ctx}, compacted"));
             }
@@ -1005,7 +1014,7 @@ fn two_collections_sharing_a_skipped_analyzer_are_both_guarded() {
             } => {
                 // The commit that would flush the backlog also holds the other collection's record: either may be
                 // named, and the first in collection order is.
-                assert_eq!(named, "notes", "{collection}: {err}");
+                assert_eq!(named, "notes", "{collection}: {}", chain(&err));
                 assert_eq!((field.as_str(), analyzer.as_str()), ("tags", "tags@1"));
             }
             other => panic!("{collection}: {other:?}"),

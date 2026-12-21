@@ -23,6 +23,10 @@ use persia_storage::container::{Container, ContainerFile, Mode};
 use persia_storage::vfs::{DirEntry, EntryKind, RealFs, Vfs};
 use persia_storage::{Error, InUse, Key, LocalStorage, Storage};
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 /// The real file system, keeping a duplicate of every file it opens or creates: the copies a child of this process
 /// holds between `fork` and `exec`. The `fail_*` flags make that call fail without effect (`fail_removes` after
 /// `passing_removes` more removals succeed); `read_only_creates` hands `create_new`'s caller a read-only handle, so its
@@ -229,7 +233,7 @@ fn a_sweep_whose_removal_failed_leaves_the_temporary_free() {
 
     fs.fail_removes.store(true, Ordering::Relaxed);
     let err = store.sweep_temporaries(false).unwrap_err();
-    assert!(chain(&err).join(": ").contains("injected"), "{err:?}");
+    assert!(chain(&err).contains("injected"), "{err:?}");
     assert!(stale.exists());
     fs.fail_removes.store(false, Ordering::Relaxed);
 
@@ -260,23 +264,12 @@ fn container_side_files_stay_free_after_a_listing_or_a_failed_sweep() {
     let c = Container::open_in(Arc::new(fs.clone()), &path, Mode::ReadWrite).unwrap();
     fs.fail_removes.store(true, Ordering::Relaxed);
     let err = c.sweep_stale_files().unwrap_err();
-    assert!(chain(&err).join(": ").contains("injected"), "{err:?}");
+    assert!(chain(&err).contains("injected"), "{err:?}");
     assert!(stale.exists());
     fs.fail_removes.store(false, Ordering::Relaxed);
 
     assert_eq!(c.sweep_stale_files().unwrap(), std::slice::from_ref(&stale));
     assert!(!stale.exists());
-}
-
-/// Every message in `err`'s source chain, outermost first.
-fn chain(err: &dyn std::error::Error) -> Vec<String> {
-    let mut out = vec![err.to_string()];
-    let mut source = err.source();
-    while let Some(err) = source {
-        out.push(err.to_string());
-        source = err.source();
-    }
-    out
 }
 
 /// Which step of a write fails, before its cleanup removal fails too (ROADMAP 2.3.12).
@@ -363,12 +356,13 @@ fn a_write_that_failed_leaving_its_temporary_leaves_it_free() {
             "{step:?}: the failed write's lock outlived it in a forked copy"
         );
         let messages = chain(&err);
+        let top: &(dyn std::error::Error + 'static) = &err;
         assert!(
-            messages.iter().any(|m| m == cause),
+            std::iter::successors(Some(top), |e| e.source()).any(|e| e.to_string() == cause),
             "{step:?}: the step's error is not a source: {messages:?}"
         );
         assert!(
-            messages.join(" | ").contains("injected: remove failed"),
+            messages.contains("injected: remove failed"),
             "{step:?}: the removal's error is lost: {messages:?}"
         );
         // The step's own `io::Error`: the source of the combined one, or the reported one itself when only the
@@ -410,7 +404,7 @@ fn a_sweep_whose_removal_and_sync_failed_reports_both() {
     fs.fail_removes.store(true, Ordering::Relaxed);
     fs.fail_syncs.store(true, Ordering::Relaxed);
     let err = store.sweep_temporaries(false).unwrap_err();
-    let messages = chain(&err).join(" | ");
+    let messages = chain(&err);
     assert!(messages.contains("injected: remove failed"), "{messages}");
     assert!(messages.contains("injected: sync failed"), "{messages}");
     assert!(
@@ -439,7 +433,7 @@ fn a_container_sweep_whose_removal_and_sync_failed_reports_both() {
     fs.fail_removes.store(true, Ordering::Relaxed);
     fs.fail_syncs.store(true, Ordering::Relaxed);
     let err = c.sweep_stale_files().unwrap_err();
-    let messages = chain(&err).join(" | ");
+    let messages = chain(&err);
     assert!(messages.contains("injected: remove failed"), "{messages}");
     assert!(messages.contains("injected: sync failed"), "{messages}");
     // `Error::Io` → the combined `io::Error` → the removal's own error.

@@ -47,8 +47,8 @@ use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use blob_support::{
-    COLLECTION, ChildIo, KeptOnFailure, Rng, base_seed, child_env, content, env_count, live_ids,
-    parent_gone, pick_size, report, row, serial, verify_ok,
+    COLLECTION, ChildIo, KeptOnFailure, Rng, base_seed, chain, child_env, content, env_count,
+    live_ids, parent_gone, pick_size, report, row, serial, verify_ok,
 };
 use persia::internal::documents::{Blob, BlobDatabase, ReadOnlyBlobDatabase};
 use persia_engine::db::DatabaseOptions;
@@ -305,7 +305,7 @@ fn check_after_kill(
 
     // 2, 3. Read-only.
     let ro = ReadOnlyBlobDatabase::open(path, &DatabaseOptions::default())
-        .unwrap_or_else(|e| panic!("{ctx}: read-only open: {e}"));
+        .unwrap_or_else(|e| panic!("{ctx}: read-only open: {}", chain(&e)));
     let snapshot = ro.database().snapshot();
     let shown_read_only = live_ids(&snapshot, COLLECTION);
     let c = snapshot.collection(COLLECTION).unwrap();
@@ -318,9 +318,9 @@ fn check_after_kill(
         let mut read = |b: &BlobRef| {
             let mut out = Vec::new();
             ro.get_blob(b)
-                .unwrap_or_else(|e| panic!("{ctx}: get_blob({id}): {e}"))
+                .unwrap_or_else(|e| panic!("{ctx}: get_blob({id}): {}", chain(&e)))
                 .read_to_end(&mut out)
-                .unwrap_or_else(|e| panic!("{ctx}: reading {id}'s blob: {e}"));
+                .unwrap_or_else(|e| panic!("{ctx}: reading {id}'s blob: {}", chain(&e)));
             out
         };
         if full {
@@ -329,7 +329,7 @@ fn check_after_kill(
             check_document(model, id, blob, None, ctx);
             if blob.size() > 0 {
                 ro.get_blob_range(blob, blob.size() - 1..blob.size())
-                    .unwrap_or_else(|e| panic!("{ctx}: last byte of {id}'s blob: {e}"));
+                    .unwrap_or_else(|e| panic!("{ctx}: last byte of {id}'s blob: {}", chain(&e)));
             }
         }
     }
@@ -344,7 +344,7 @@ fn check_after_kill(
 
     // 4. Read-write: the recovery of both files.
     let db = BlobDatabase::open(path, DatabaseOptions::default())
-        .unwrap_or_else(|e| panic!("{ctx}: read-write reopen: {e}"));
+        .unwrap_or_else(|e| panic!("{ctx}: read-write reopen: {}", chain(&e)));
     let snapshot = db.log().snapshot();
     let shown_read_write = live_ids(&snapshot, COLLECTION);
     assert_eq!(
@@ -359,7 +359,7 @@ fn check_after_kill(
         let mut read = |b: &BlobRef| {
             let mut out = Vec::new();
             db.get_blob(b)
-                .unwrap_or_else(|e| panic!("{ctx}: rw get_blob({id}): {e}"))
+                .unwrap_or_else(|e| panic!("{ctx}: rw get_blob({id}): {}", chain(&e)))
                 .read_to_end(&mut out)
                 .unwrap();
             out
@@ -370,7 +370,9 @@ fn check_after_kill(
             check_document(model, id, blob, None, ctx);
             if blob.size() > 0 {
                 db.get_blob_range(blob, blob.size() - 1..blob.size())
-                    .unwrap_or_else(|e| panic!("{ctx}: rw last byte of {id}'s blob: {e}"));
+                    .unwrap_or_else(|e| {
+                        panic!("{ctx}: rw last byte of {id}'s blob: {}", chain(&e))
+                    });
             }
         }
     }
