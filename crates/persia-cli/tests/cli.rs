@@ -1328,3 +1328,72 @@ fn version_prints_the_binary_name_and_the_package_version() {
         assert_eq!(out.stderr, b"", "{flag}");
     }
 }
+
+/// A cause that a `persia::Error`'s message lacks is still printed, once (ROADMAP 10.5.52): the pack's open error
+/// says `blob pack open failed` and leaves why to its `source()`. `persia search` and `persia import` print that
+/// reason after the message, and neither the message, the reason nor `opening <path>` twice.
+#[test]
+fn a_cause_under_the_facade_that_its_message_lacks_is_printed_once() {
+    let _serial = serial();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let schema = dir.path().join("schema.json");
+    let docs = dir.path().join("docs.jsonl");
+    std::fs::write(
+        &schema,
+        r#"{"name": "n", "fields": {"t": {"type": "text"}}}"#,
+    )
+    .unwrap();
+    std::fs::write(&docs, "{\"id\": \"1\", \"t\": \"lamp\"}\n").unwrap();
+    let file = path_arg(&path);
+    let args = [
+        "--collection",
+        "n",
+        "--schema",
+        path_arg(&schema),
+        "--input",
+        path_arg(&docs),
+    ];
+    let import = persia(&[&["import", file][..], &args].concat());
+    assert!(import.status.success(), "{import:?}");
+    // The pack's path is a directory: the pack does not open, and the reason is only the source's.
+    let pack = dir.path().join("app.persia.blobs");
+    std::fs::create_dir(&pack).unwrap();
+    for command in [
+        vec!["search", file, "--collection", "n", "--query", "lamp"],
+        vec![
+            "import",
+            file,
+            "--collection",
+            "n",
+            "--input",
+            path_arg(&docs),
+        ],
+    ] {
+        let out = persia(&command);
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(1), "{command:?}: {stderr}");
+        // The reason is the operating system's (`Is a directory`) or the pack's (`... is not a regular file`), as
+        // the platform and the open's mode give it: what is checked is that it is there, after the message, once.
+        let prefix = format!("persia: opening {file}: blob pack open failed: ");
+        let reason = stderr
+            .strip_prefix(&prefix)
+            .unwrap_or_else(|| panic!("{command:?}: {stderr}"));
+        assert!(!reason.trim_end().is_empty(), "{command:?}: {stderr}");
+        assert_eq!(
+            stderr.matches("blob pack open failed").count(),
+            1,
+            "{command:?}: {stderr}"
+        );
+        assert_eq!(
+            stderr.matches("opening ").count(),
+            1,
+            "{command:?}: {stderr}"
+        );
+        assert_eq!(
+            stderr.matches(reason.trim_end()).count(),
+            1,
+            "{command:?}: {stderr}"
+        );
+    }
+}

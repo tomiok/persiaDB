@@ -1,5 +1,13 @@
 # Scheduled supply-chain audit (ROADMAP 0.2.2). New RustSec advisories appear without any change on
-# our side, so this runs daily; PRs get the full `cargo deny check` in ci.yml.
+# our side, so this runs daily. ci.yml's `deny` job (pull requests and pushes to `main`) runs `cargo deny check
+# bans licenses sources` on the root, fuzz/ and benches/compare workspaces, without advisories, so that a new
+# RUSTSEC entry against an existing dependency does not turn unrelated PRs red: among the workflows, advisories are
+# checked here only, for the root and fuzz/ workspaces (`just deny` runs them locally too).
+# Each step reads its workspace's lock file with `--locked`, as ci.yml's `deny` job does (ROADMAP 10.5.57;
+# `--all-features` is the action's default `arguments`, kept): a fuzz/Cargo.lock that no longer matches the
+# manifests, after a root requirement moved without re-locking it and the change reached `main`, fails its step
+# with "cannot update the lock file <path>" instead of being re-resolved in the runner and audited at versions
+# that were never committed. The fuzz/ step runs when the first one failed, so one run reports both.
 # Actions are pinned to commit SHAs (SPEC §17 supply chain); the tag is in the trailing comment.
 name: audit
 
@@ -21,9 +29,12 @@ jobs:
           persist-credentials: false
       - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
+          arguments: --all-features --locked
           command: check advisories
       - name: Fuzz workspace (fuzz/Cargo.lock)
+        if: ${{ !cancelled() }}
         uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
           manifest-path: fuzz/Cargo.toml
+          arguments: --all-features --locked
           command: check advisories

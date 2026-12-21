@@ -1,17 +1,17 @@
-//! Repository invariants checked as tests (`cargo test -p xtask`): toolchain pinning, fuzz target naming,
-//! `.gitignore`/`.gitattributes` behavior (verified through git itself rather than by parsing the files),
-//! digest-pinned docker-compose images, dependencies pinned to the version a module was audited against, the
-//! website guides (`repo_checks/guides.rs`, `repo_checks/guide_api.rs`), the include paths of the published
-//! crates and the fuzz seed copies (`repo_checks/includes.rs`), what their tests read at run time, their
-//! dev-dependencies and the golden fixture copies (`repo_checks/packages.rs`), the shown samples equal to a doctest
-//! (`repo_checks/samples.rs`), the samples' timeouts and relaxation budgets (`repo_checks/sample_clocks.rs`), the
-//! release policy pages (`repo_checks/stability.rs`), versioning, the changelog and the published manifests
-//! (`repo_checks/release.rs`), the release workflow, its script and every workflow's pinned actions
-//! (`repo_checks/dist.rs`), the lint of the shell scripts and the workflows (`repo_checks/lint.rs`), the semver
-//! check of `persia`'s API (`repo_checks/semver.rs`), the feature gates of `persia`'s tests
-//! (`repo_checks/gates.rs`), who may make a release (`repo_checks/settings.rs`), the manual workflow that
-//! checks a Release's macOS downloads (`repo_checks/macos_release.rs`), and the script that writes the Homebrew
-//! tap's formulae (`repo_checks/tap.rs`).
+//! Repository invariants checked as tests (`cargo test -p xtask`): toolchain pinning (with the pin and the MSRV
+//! that README and `benches/compare` repeat), fuzz target naming, `.gitignore`/`.gitattributes` behavior
+//! (verified through git itself rather than by parsing the files), digest-pinned docker-compose images,
+//! dependencies pinned to the version a module was audited against, the website guides (`repo_checks/guides.rs`,
+//! `repo_checks/guide_api.rs`), the include paths of the published crates and the fuzz seed copies
+//! (`repo_checks/includes.rs`), what their tests read at run time, their dev-dependencies and the golden fixture
+//! copies (`repo_checks/packages.rs`), the shown samples equal to a doctest (`repo_checks/samples.rs`), the
+//! samples' timeouts and relaxation budgets (`repo_checks/sample_clocks.rs`), the release policy pages
+//! (`repo_checks/stability.rs`), versioning, the changelog and the published manifests (`repo_checks/release.rs`),
+//! the release workflow, its script and every workflow's pinned actions (`repo_checks/dist.rs`), the lint of the
+//! shell scripts and the workflows (`repo_checks/lint.rs`), the semver check of `persia`'s API
+//! (`repo_checks/semver.rs`), the feature gates of `persia`'s tests (`repo_checks/gates.rs`), who may make a release
+//! (`repo_checks/settings.rs`), the manual workflow that checks a Release's macOS downloads
+//! (`repo_checks/macos_release.rs`), and the script that writes the Homebrew tap's formulae (`repo_checks/tap.rs`).
 
 #[cfg(test)]
 mod binstall;
@@ -157,6 +157,127 @@ mod tests {
             msrv <= channel,
             "rust-version {msrv:?} is newer than the pinned toolchain {channel:?} (ADR-0075)"
         );
+    }
+
+    /// The versions of the pinned toolchain that README states, in order: its badge's image (`badge/rust-X.Y.Z-`) and
+    /// alt text (`alt="Rust X.Y.Z"`), and its sentence on the pinned toolchain (`` (Rust X.Y.Z) `` right after the
+    /// link to `rust-toolchain.toml`). `None` for one that is missing or is not a version `X.Y.Z`, so a reworded
+    /// README fails rather than passes unchecked.
+    fn readme_pins(readme: &str) -> [Option<&str>; 3] {
+        fn between<'a>(text: &'a str, start: &str, end: &str) -> Option<&'a str> {
+            let (_, after) = text.split_once(start)?;
+            let (version, _) = after.split_once(end)?;
+            exact_version(version).then_some(version)
+        }
+        let badge = readme
+            .lines()
+            .find(|line| line.contains("img.shields.io/badge/rust-"));
+        [
+            badge.and_then(|line| between(line, "img.shields.io/badge/rust-", "-")),
+            badge.and_then(|line| between(line, "alt=\"Rust ", "\"")),
+            between(
+                readme,
+                "rustup installs the pinned toolchain from [`rust-toolchain.toml`](./rust-toolchain.toml) (Rust ",
+                ")",
+            ),
+        ]
+    }
+
+    /// A version `X.Y.Z` of digits, as the pin is (`channel_is_an_exact_release`).
+    fn exact_version(text: &str) -> bool {
+        let parts: Vec<&str> = text.split('.').collect();
+        parts.len() == 3
+            && parts
+                .iter()
+                .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+    }
+
+    #[test]
+    fn readme_states_the_pinned_toolchain() {
+        // ROADMAP 10.5.55: README repeats the pin in its badge and its contributing sentence; a pin bump that misses
+        // them fails here.
+        let channel = get(&read_toml("rust-toolchain.toml"), &["toolchain", "channel"])
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let readme = std::fs::read_to_string(root().join("README.md")).unwrap();
+        // `readme_pins` reads the first badge and the first sentence: a second copy would go unchecked.
+        for pattern in [
+            "img.shields.io/badge/rust-",
+            "rustup installs the pinned toolchain from",
+        ] {
+            let copies = readme.matches(pattern).count();
+            assert_eq!(
+                copies, 1,
+                "README has {copies} copies of {pattern:?}, not one: check every copy here"
+            );
+        }
+        let stated = readme_pins(&readme);
+        let names = ["badge image", "badge alt text", "pinned-toolchain sentence"];
+        for (name, version) in names.iter().zip(stated) {
+            assert_eq!(
+                version,
+                Some(channel.as_str()),
+                "README's {name} states another Rust than rust-toolchain.toml's channel {channel:?}: change them together"
+            );
+        }
+    }
+
+    #[test]
+    fn the_readme_pins_are_read_from_their_places() {
+        let readme = "<a href=\"./rust-toolchain.toml\"><img src=\"https://img.shields.io/badge/rust-1.100.1-000000?logo=rust\" alt=\"Rust 1.100.1\"></a>\n\
+            rustup installs the pinned toolchain from [`rust-toolchain.toml`](./rust-toolchain.toml) (Rust 1.100.1). The MSRV";
+        assert_eq!(readme_pins(readme), [Some("1.100.1"); 3]);
+        let moved = readme.replacen("rust-1.100.1-", "rust-1.101.0-", 1);
+        assert_eq!(
+            readme_pins(&moved),
+            [Some("1.101.0"), Some("1.100.1"), Some("1.100.1")]
+        );
+        let reworded = readme.replace("rustup installs", "Rustup installs");
+        assert_eq!(readme_pins(&reworded)[2], None);
+        let floating = readme.replace("alt=\"Rust 1.100.1\"", "alt=\"Rust 1.100\"");
+        assert_eq!(readme_pins(&floating)[1], None);
+        assert_eq!(readme_pins("no badge here"), [None; 3]);
+    }
+
+    #[test]
+    fn the_compare_workspace_declares_the_root_msrv() {
+        // ROADMAP 10.5.55: `benches/compare` is its own workspace (no `rust-version.workspace = true` reaches it), so
+        // it repeats the root MSRV; a raise that misses it fails here.
+        let root_msrv = get(
+            &read_toml("Cargo.toml"),
+            &["workspace", "package", "rust-version"],
+        )
+        .clone();
+        let compare = get(
+            &read_toml("benches/compare/Cargo.toml"),
+            &["workspace", "package", "rust-version"],
+        )
+        .clone();
+        assert_eq!(
+            compare, root_msrv,
+            "benches/compare/Cargo.toml's rust-version differs from the root Cargo.toml's (ADR-0075): change them together"
+        );
+        // And each of its members inherits it, as the root workspace's do (`every_member_inherits_msrv`).
+        let members = root().join("benches/compare/crates");
+        let mut count = 0;
+        for entry in std::fs::read_dir(&members).unwrap() {
+            let manifest = entry.unwrap().path().join("Cargo.toml");
+            if !manifest.exists() {
+                continue;
+            }
+            let table: toml::Table = std::fs::read_to_string(&manifest).unwrap().parse().unwrap();
+            assert_eq!(
+                table["package"]
+                    .get("rust-version")
+                    .and_then(|v| v.get("workspace")),
+                Some(&toml::Value::Boolean(true)),
+                "{}",
+                manifest.display()
+            );
+            count += 1;
+        }
+        assert!(count > 1, "{count}");
     }
 
     #[test]

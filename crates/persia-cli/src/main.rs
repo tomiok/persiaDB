@@ -413,10 +413,34 @@ fn main() -> ExitCode {
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("persia: {err:#}");
+            eprintln!("persia: {}", shown(&err));
             ExitCode::from(status_of(&err))
         }
     }
+}
+
+/// `err` for people: what anyhow's `{:#}` prints (each cause after the one it explains, joined by `: `), except under
+/// the first [`persia::Error`]. That error's message ends with the text of its source, which its `source()` also
+/// returns (ADR-0063 item 6: the message, and the lower layer's error as the source), so `{:#}` would print that text
+/// twice (ROADMAP 10.5.52). Under it, a cause is printed only when the text so far does not already end with it: the
+/// copied text is not repeated, and a cause the message lacks (the I/O error under `blob pack open failed`, whose
+/// `Display` leaves it to `source()`) is still printed. Above it, every cause is printed as `{:#}` prints it: a repeat
+/// there is the error type's to fix (ROADMAP 10.5.58). The exit status reads the whole chain ([`status_of`]).
+pub(crate) fn shown(err: &anyhow::Error) -> String {
+    let mut text = String::new();
+    let mut under_facade = false;
+    for (index, cause) in err.chain().enumerate() {
+        let cause_text = cause.to_string();
+        if under_facade && text.ends_with(&cause_text) {
+            continue;
+        }
+        if index > 0 {
+            text.push_str(": ");
+        }
+        text.push_str(&cause_text);
+        under_facade |= cause.downcast_ref::<persia::Error>().is_some();
+    }
+    text
 }
 
 /// The exit status of a command that failed on corrupt stored bytes (crate docs).
@@ -749,6 +773,29 @@ mod tests {
     use anyhow::Context;
 
     use super::*;
+
+    /// Under a `persia::Error`, the causes its message already ends with are not shown again (ROADMAP 10.5.52); a
+    /// chain without one is shown as `{:#}` shows it. (A cause the message lacks: `tests/cli.rs`, the blob pack.)
+    #[test]
+    fn causes_a_persia_error_holds_are_shown_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.txt");
+        std::fs::write(&path, "not a database").unwrap();
+        let err = persia::Db::open(&path).unwrap_err();
+        let source = std::error::Error::source(&err).unwrap().to_string();
+        let message = err.message().to_owned();
+        assert!(message.ends_with(&source), "{message}");
+        let err = anyhow::Error::new(err).context("searching");
+        assert_eq!(shown(&err), format!("searching: {message}"));
+        assert!(format!("{err:#}").matches(&source).count() >= 2, "{err:#}");
+
+        let plain = anyhow::anyhow!("inner").context("middle").context("outer");
+        assert_eq!(shown(&plain), "outer: middle: inner");
+        assert_eq!(shown(&plain), format!("{plain:#}"));
+        // Above a `persia::Error` nothing is skipped: a repeat there is the error type's to fix (ROADMAP 10.5.58).
+        let repeated = anyhow::anyhow!("inner").context("inner");
+        assert_eq!(shown(&repeated), "inner: inner");
+    }
 
     fn wrapped(e: impl std::error::Error + Send + Sync + 'static) -> anyhow::Error {
         Err::<(), _>(e).context("verifying x").unwrap_err()

@@ -138,9 +138,12 @@ pub enum DatabaseError {
     /// Reading a committed object failed ([`ContainerObjects`]).
     #[error(transparent)]
     Storage(#[from] persia_storage::Error),
-    /// The committed manifest does not decode.
+    /// The committed manifest does not decode. Its message ends with the [`ManifestError`]'s, so `source()` does not
+    /// return that error as well: a printer that joins the chain of causes (`anyhow`'s `{:#}`) would repeat it (the
+    /// Rust API guideline: the cause goes in `Display` or in `source()`, not both; ROADMAP 10.5.52). Match the
+    /// variant to reach it.
     #[error("manifest: {0}")]
-    Manifest(#[from] ManifestError),
+    Manifest(ManifestError),
     /// The next manifest does not encode (it would exceed its size limit).
     #[error(transparent)]
     ManifestEncode(#[from] ManifestEncodeError),
@@ -355,6 +358,13 @@ pub enum DatabaseError {
     /// An earlier write, sync or commit failed, so what reached the disk is unknown: reopen the database.
     #[error("an earlier write failed; reopen the database to recover")]
     Poisoned,
+}
+
+/// What `#[from]` would generate, without the `source()` it implies ([`DatabaseError::Manifest`]).
+impl From<ManifestError> for DatabaseError {
+    fn from(error: ManifestError) -> Self {
+        Self::Manifest(error)
+    }
 }
 
 impl DatabaseError {
@@ -1946,6 +1956,22 @@ mod tests {
     use super::*;
     use crate::document::Value;
     use crate::schema::{FieldKind, SchemaBuilder, TextOptions};
+
+    /// A manifest error is in `DatabaseError::Manifest`'s message and not also its `source()` (ROADMAP 10.5.52):
+    /// a printer that joins the chain of causes shows it once.
+    #[test]
+    fn a_manifest_error_is_shown_by_the_message_alone() {
+        let manifest = ManifestError::UnsupportedAnalyzer {
+            offset: 40,
+            field: "body".into(),
+            analyzer: "es@9".into(),
+        };
+        let shown = manifest.to_string();
+        let error = DatabaseError::from(manifest);
+        assert!(matches!(error, DatabaseError::Manifest(_)), "{error:?}");
+        assert_eq!(error.to_string(), format!("manifest: {shown}"));
+        assert!(std::error::Error::source(&error).is_none(), "{error:?}");
+    }
 
     /// A memtable left held by a batch that unwound poisons the database at the next write to it, instead of taking
     /// writes no reader sees (ROADMAP 6.3.12).

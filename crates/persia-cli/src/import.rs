@@ -131,7 +131,7 @@ fn run(options: &Options, input: impl BufRead) -> Result<Counts> {
                     path.display()
                 )
             } else {
-                anyhow::Error::new(err).context(format!("opening {}", path.display()))
+                crate::open::facade_opening(path, err)
             }
         })?;
     let mut counts = Counts::default();
@@ -156,7 +156,8 @@ fn run(options: &Options, input: impl BufRead) -> Result<Counts> {
         ))),
         (Err(err), Ok(())) => Err(err),
         (Err(err), Err(close)) => Err(anyhow::Error::new(close).context(format!(
-            "{err:#}; then committing at the close of {} failed (what reached the disk is known after a reopen)",
+            "{}; then committing at the close of {} failed (what reached the disk is known after a reopen)",
+            crate::shown(&err),
             path.display()
         ))),
     }

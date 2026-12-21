@@ -91,7 +91,7 @@ fn write_frames(out: &mut dyn Write, c: &Container) -> Result<()> {
             };
             match manifest_seq(c, f) {
                 Ok(seq) => format!("seq {seq}{committed}"),
-                Err(e) => format!("unreadable{committed}: {e:#}"),
+                Err(e) => format!("unreadable{committed}: {}", crate::shown(&e)),
             }
         } else {
             String::new()
@@ -132,8 +132,10 @@ fn write_records(out: &mut dyn Write, c: &Container, id: &str) -> Result<()> {
         let unreadable = |out: &mut dyn Write, e: anyhow::Error| -> Result<()> {
             writeln!(
                 out,
-                "{:>12} {:>7}  {state:<11} unreadable: {e:#}",
-                f.offset, "-"
+                "{:>12} {:>7}  {state:<11} unreadable: {}",
+                f.offset,
+                "-",
+                crate::shown(&e)
             )?;
             Ok(())
         };
