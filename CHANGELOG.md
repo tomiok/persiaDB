@@ -181,14 +181,19 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 - `persia-engine` and `persia-storage`: 24 error variants that wrote their cause into their `Display` text and also
   returned it from `source()` now leave it to `source()`, as the Rust API guideline says (ROADMAP 10.5.58). A program
   that joins the chain of causes, as `anyhow`'s `{:#}` does, printed each of these causes twice. The text keeps the
-  rest of its context (offset, path, operation, segment id, field), and every `source()` and field is the same. The
-  variants: `DatabaseError::{Container, OpenSegment, ReadSegment, Sidecar, BatchRejected, Evolution, MergeThread,
-  ThenFailed}`, `wal::ReplayError::Container`, `wal::WalWriteError::Log`, `memtable::Logged::Log`,
-  `manifest::ApplyError::Evolution`, `segment::ReadError::{Block, Document}`, `merge::MergeError::{Read, Verify}`,
+  rest of its context (for example the offset, operation, object key or target, collection, segment id, document
+  index or id, section kind and field), and every `source()` and field is the same. The variants:
+  `DatabaseError::{Container, OpenSegment, ReadSegment, Sidecar, BatchRejected, Evolution, MergeThread, ThenFailed}`,
+  `wal::ReplayError::Container`, `wal::WalWriteError::Log`, `memtable::Logged::Log`, `manifest::ApplyError::Evolution`,
+  `segment::ReadError::{Block, Document}`, `merge::MergeError::{Read, Verify}`,
   `search::request::QueryRequestError::Cursor`, `search::request::ResponseJsonError::Document`,
   `persia_storage::Error::{Corrupt, Io, Transient}` and `persia_storage::container::Error::{Io, CorruptTail,
   CompactedNotDurable}`. For example `DatabaseError::Container` reads `container`, and `container::Error::Io` reads
-  `I/O error in container <op>`. `DatabaseError::ThenFailed`, and the I/O error `persia-storage` returns when a step
+  `I/O error in container <op>`. Two texts that had their cause mid-sentence are reworded, so the cause a printer
+  puts after them follows the whole sentence: `CorruptTail` reads `frames after the last commit are corrupt at
+  offset <offset> (open read-only to read the committed state, or repair it with Repair::Quarantine)`, and
+  `CompactedNotDurable` reads `compacted the container; reopen it, since syncing its directory failed`.
+  `DatabaseError::ThenFailed`, and the I/O error `persia-storage` returns when a step
   after a failure fails too, read `<step> then failed (<the later failure and its causes>), after the first error`:
   the first failure is the source, and the later one, which is no source, keeps its causes in the text. A program
   that shows one of these errors with `{}` alone now shows no cause: join the chain, or show the `persia::Error`'s
@@ -196,8 +201,12 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 - `persia`: an `Error`'s message holds the whole chain below it: what was being done, then the text of the error
   underneath and of each of its causes, joined by `: ` (ROADMAP 10.5.58; `Error`'s documentation says so). It held
   the text of the error underneath only, which had its cause in it while the lower layers wrote it there. Since both
-  changed together, the messages read as before, without a repeated cause: opening a file that is not a container
-  still fails with `opening <path>: container: corrupt data at offset 0: bad magic: not a Persia container`.
+  changed together, most messages read as before, without a repeated cause: opening a file that is not a container
+  still fails with `opening <path>: container: corrupt data at offset 0: bad magic: not a Persia container`. Where a
+  lower layer's text changed (above), the cause now comes after it: a corrupt tail ends with `…repair it with
+  Repair::Quarantine): <the format error>`, and a double failure reads `<step> then failed (<the later failure>),
+  after the first error: <the first failure>`. Show the message: a printer that joins the chain of sources after
+  it, such as `anyhow`'s `{:#}`, repeats the causes it holds, as it did before.
 
 ### Fixed
 

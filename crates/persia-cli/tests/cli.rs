@@ -538,9 +538,9 @@ fn verify_reports_a_torn_tail_and_fails_on_a_corrupt_one() {
     assert_eq!(out.stdout, b"");
 }
 
-/// Every command that opens a file that is not a container says so once (ROADMAP 10.5.58): the container's error
-/// leaves the format's `bad magic` to `source()`, and the CLI prints each cause once. Before, `stats`, `dump
-/// documents`, `compact` and `gc` printed it twice. The status stays 4.
+/// Every command that opens a file that is not a container says so once (ROADMAP 10.5.58): the engine's `container`
+/// error (`DatabaseError::Container`) leaves the format's `bad magic` to `source()`, and the CLI prints each cause
+/// once. Before, `stats`, `dump documents`, `compact` and `gc` printed it twice. The status stays 4.
 #[test]
 fn a_file_that_is_not_a_container_is_named_once() {
     let _serial = serial();
@@ -568,6 +568,7 @@ fn a_file_that_is_not_a_container_is_named_once() {
         vec!["compact", file],
         vec!["gc", file],
         vec!["inspect", "container", file],
+        vec!["container", "sweep", file],
     ] {
         let out = persia(&args);
         let stderr = String::from_utf8(out.stderr).unwrap();
@@ -1389,9 +1390,10 @@ fn version_prints_the_binary_name_and_the_package_version() {
     }
 }
 
-/// A cause that a `persia::Error`'s message lacks is still printed, once (ROADMAP 10.5.52): the pack's open error
+/// A cause that the error's own text lacks is still printed, once (ROADMAP 10.5.52, 10.5.58): the pack's open error
 /// says `blob pack open failed` and leaves why to its `source()`. `persia search` and `persia import` print that
-/// reason after the message, and neither the message, the reason nor `opening <path>` twice.
+/// reason, which the `persia::Error`'s message holds since 10.5.58, and neither the message, the reason nor
+/// `opening <path>` twice.
 #[test]
 fn a_cause_under_the_facade_that_its_message_lacks_is_printed_once() {
     let _serial = serial();

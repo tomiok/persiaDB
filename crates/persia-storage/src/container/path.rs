@@ -14,7 +14,6 @@ use super::{
     Container, ContainerFile, Error, LockedBy, Mode, Relocation, Repair, Result, TailPolicy,
     new_db_uuid, take_lock,
 };
-use crate::causes::Causes;
 use crate::local::fs::parent_or_cwd;
 use crate::local::temp_nonce;
 use crate::vfs::{RealFs, Vfs};
@@ -333,15 +332,7 @@ impl<F: ContainerFile + 'static> Container<F> {
             .map_err(Error::io("create compaction file"))?;
         let discard = |err: Error| match vfs.remove_file(&temp) {
             Ok(()) => err,
-            Err(cleanup) => Error::Io {
-                op: "compact",
-                source: io::Error::other(format!(
-                    "{}; removing {} also failed: {}",
-                    Causes(&err),
-                    temp.display(),
-                    Causes(&cleanup)
-                )),
-            },
+            Err(cleanup) => err.removal_also_failed("compact", &temp, &cleanup),
         };
         let locked_by = match self.location.as_ref().and_then(|l| l.lock.as_ref()) {
             Some(_) => LockedBy::Beside,

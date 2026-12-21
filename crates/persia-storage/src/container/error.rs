@@ -53,9 +53,10 @@ pub enum Error {
     /// search for such frames exceeded its read budget. A
     /// read-only open can still read the committed state; [`Repair::Quarantine`](super::Repair::Quarantine) moves the
     /// bytes into a quarantine file and opens with what precedes them.
+    // The text ends with what failed, so that the cause a printer of the chain puts after it reads as its cause.
     #[error(
-        "frames after the last commit are corrupt at offset {offset}{}; open read-only to read the \
-         committed state, or repair it with Repair::Quarantine",
+        "frames after the last commit are corrupt at offset {offset}{} (open read-only to read the committed \
+         state, or repair it with Repair::Quarantine)",
         acknowledged.map_or_default(|at| format!(", and the valid frame at {at} may hold acknowledged writes"))
     )]
     CorruptTail {
@@ -92,7 +93,7 @@ pub enum Error {
     /// directory failed, so the rename may not be durable. The handle now works on the new file and is poisoned:
     /// reopen it. `relocation` says where the frames moved; offsets from before the compaction must not be used on
     /// this handle.
-    #[error("compacted the container, but syncing its directory failed; reopen it")]
+    #[error("compacted the container; reopen it, since syncing its directory failed")]
     CompactedNotDurable {
         /// Where compaction moved each frame.
         relocation: super::Relocation,
@@ -175,6 +176,25 @@ impl Error {
 
     pub(super) fn io(op: &'static str) -> impl FnOnce(io::Error) -> Self {
         move |source| Self::Io { op, source }
+    }
+
+    /// This error of `op`, after which removing `path` failed too (`cleanup`): an I/O error of `op` whose text holds
+    /// both, each with its causes. They go into the text because the error is a new one (ROADMAP 10.5.58).
+    pub(super) fn removal_also_failed(
+        self,
+        op: &'static str,
+        path: &std::path::Path,
+        cleanup: &io::Error,
+    ) -> Self {
+        Self::Io {
+            op,
+            source: io::Error::other(format!(
+                "{}; removing {} also failed: {}",
+                crate::causes::Causes(&self),
+                path.display(),
+                crate::causes::Causes(cleanup)
+            )),
+        }
     }
 }
 
@@ -310,8 +330,8 @@ mod tests {
                     acknowledged: Some(4096),
                 },
                 "frames after the last commit are corrupt at offset 9, and the valid frame at 4096 may hold \
-                 acknowledged writes; open read-only to read the committed state, or repair it with \
-                 Repair::Quarantine",
+                 acknowledged writes (open read-only to read the committed state, or repair it with \
+                 Repair::Quarantine)",
                 "corrupt data at offset 9: bad frame magic",
             ),
             (
@@ -322,7 +342,7 @@ mod tests {
                     },
                     source: io::Error::other("dir sync"),
                 },
-                "compacted the container, but syncing its directory failed; reopen it",
+                "compacted the container; reopen it, since syncing its directory failed",
                 "dir sync",
             ),
         ];
@@ -333,6 +353,22 @@ mod tests {
                 format!("{text}: {cause}")
             );
         }
+    }
+
+    /// A failed removal after an error keeps both, each with its causes: the new error has no other way to them.
+    #[test]
+    fn a_failed_removal_keeps_both_errors_with_their_causes() {
+        let err = Error::io("write")(io::Error::other("disk full")).removal_also_failed(
+            "compact",
+            std::path::Path::new("/db/app.persia.compact"),
+            &io::Error::other("busy"),
+        );
+        assert!(matches!(&err, Error::Io { op: "compact", .. }), "{err:?}");
+        assert_eq!(
+            crate::causes::Causes(&err).to_string(),
+            "I/O error in container compact: I/O error in container write: disk full; removing \
+             /db/app.persia.compact also failed: busy"
+        );
     }
 
     #[test]

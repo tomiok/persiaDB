@@ -419,7 +419,8 @@ fn every_kind_is_listed(
     );
 }
 
-/// Asserts each row's code, directly and behind `Error::wrap`, whose message is the source's.
+/// Asserts each row's code, directly and behind `Error::wrap`, whose message is the whole chain joined by `: `; and
+/// that no level of the chain writes its cause into its own text (ROADMAP 10.5.58).
 fn check<E>(rows: Vec<(ErrorCode, E)>)
 where
     E: Classified + std::error::Error + Send + Sync + 'static,
