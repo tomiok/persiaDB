@@ -178,6 +178,26 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 - `persia-engine`: `DatabaseError::Manifest` no longer returns the `ManifestError` from `source()`; its message still
   ends with that error's, and matching the variant reaches it (ROADMAP 10.5.52). A program that joins the chain of
   causes, as `anyhow`'s `{:#}` does, printed the manifest error twice.
+- `persia-engine` and `persia-storage`: 24 error variants that wrote their cause into their `Display` text and also
+  returned it from `source()` now leave it to `source()`, as the Rust API guideline says (ROADMAP 10.5.58). A program
+  that joins the chain of causes, as `anyhow`'s `{:#}` does, printed each of these causes twice. The text keeps the
+  rest of its context (offset, path, operation, segment id, field), and every `source()` and field is the same. The
+  variants: `DatabaseError::{Container, OpenSegment, ReadSegment, Sidecar, BatchRejected, Evolution, MergeThread,
+  ThenFailed}`, `wal::ReplayError::Container`, `wal::WalWriteError::Log`, `memtable::Logged::Log`,
+  `manifest::ApplyError::Evolution`, `segment::ReadError::{Block, Document}`, `merge::MergeError::{Read, Verify}`,
+  `search::request::QueryRequestError::Cursor`, `search::request::ResponseJsonError::Document`,
+  `persia_storage::Error::{Corrupt, Io, Transient}` and `persia_storage::container::Error::{Io, CorruptTail,
+  CompactedNotDurable}`. For example `DatabaseError::Container` reads `container`, and `container::Error::Io` reads
+  `I/O error in container <op>`. `DatabaseError::ThenFailed`, and the I/O error `persia-storage` returns when a step
+  after a failure fails too, read `<step> then failed (<the later failure and its causes>), after the first error`:
+  the first failure is the source, and the later one, which is no source, keeps its causes in the text. A program
+  that shows one of these errors with `{}` alone now shows no cause: join the chain, or show the `persia::Error`'s
+  message.
+- `persia`: an `Error`'s message holds the whole chain below it: what was being done, then the text of the error
+  underneath and of each of its causes, joined by `: ` (ROADMAP 10.5.58; `Error`'s documentation says so). It held
+  the text of the error underneath only, which had its cause in it while the lower layers wrote it there. Since both
+  changed together, the messages read as before, without a repeated cause: opening a file that is not a container
+  still fails with `opening <path>: container: corrupt data at offset 0: bad magic: not a Persia container`.
 
 ### Fixed
 
@@ -195,10 +215,15 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   (`…which this build lacks: collection schema at offset 40: …which this build lacks`), and `search` and `import`
   three times, with `opening <path>` twice; each now prints it once. The engine's `DatabaseError::Manifest` no longer
   returns its cause from `source()` (see Changed). A `persia::Error` returns the lower layer's error from `source()`
-  (ADR-0063 item 6) and its message ends with that error's text, so under it the CLI prints a cause only when what it
-  printed does not already end with that cause: a reason the message lacks, such as the I/O error under `blob pack
-  open failed`, is still printed. It adds no `opening <path>` where that message starts with it. Exit statuses are
-  unchanged.
+  (ADR-0063 item 6) and its message holds every cause below it (ROADMAP 10.5.58, see Changed), so the CLI prints the
+  chain of causes down to the first `persia::Error` and stops there: a reason only its source holds, such as the I/O
+  error under `blob pack open failed`, is in that message. It adds no `opening <path>` where that message starts with
+  it. Exit statuses are unchanged.
+- `persia` CLI: on a file that is not a Persia container, `persia stats`, `dump documents`, `compact` and `gc` printed
+  `bad magic: not a Persia container` twice (`container: corrupt data at offset 0: bad magic: not a Persia container:
+  corrupt data at offset 0: bad magic: not a Persia container`), as the `0.1.0-alpha` binary does, which also printed
+  it three times for `search` and `import`; each now prints it once (ROADMAP 10.5.58). Exit statuses are unchanged
+  (4).
 - `persia inspect container`: the row of a manifest whose schema names an analyzer version the build lacks gives the
   manifest's `seq` (with `, the slot's` when the superblock names it) and the refusal, which names the field and the
   analyzer, as in `seq 5, the slot's: collection schema at offset 40: field "body" uses analyzer "es@9", which this

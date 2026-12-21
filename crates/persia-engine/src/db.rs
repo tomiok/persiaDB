@@ -133,7 +133,7 @@ use crate::wal::{
 #[derive(Debug, thiserror::Error)]
 pub enum DatabaseError {
     /// The container failed; after a failed write or sync the database is poisoned.
-    #[error("container: {0}")]
+    #[error("container")]
     Container(#[from] container::Error),
     /// Reading a committed object failed ([`ContainerObjects`]).
     #[error(transparent)]
@@ -165,7 +165,7 @@ pub enum DatabaseError {
     },
     /// A committed segment does not open, or is not the segment its manifest entry describes, or fails
     /// [`Segment::verify`] ([`ReadOnlyDatabase::verify`]).
-    #[error("collection {collection:?}, segment {id}: {source}")]
+    #[error("collection {collection:?}, segment {id}")]
     OpenSegment {
         /// The collection.
         collection: String,
@@ -187,7 +187,7 @@ pub enum DatabaseError {
         field: &'static str,
     },
     /// Reading a committed segment failed while a commit was planned: nothing was written.
-    #[error("collection {collection:?}, segment {id}: {source}")]
+    #[error("collection {collection:?}, segment {id}")]
     ReadSegment {
         /// The collection.
         collection: String,
@@ -198,7 +198,7 @@ pub enum DatabaseError {
     },
     /// A committed tombstone sidecar does not decode, or a planned one breaks a rule of SPEC §8.3 (a bug: nothing
     /// was written then).
-    #[error("collection {collection:?}, segment {id}: {source}")]
+    #[error("collection {collection:?}, segment {id}")]
     Sidecar {
         /// The collection.
         collection: String,
@@ -295,7 +295,7 @@ pub enum DatabaseError {
     Memtable(#[from] MemtableError),
     /// Document `index` of a batch was rejected; the documents before it are applied and logged with the batch's
     /// durability, the rest are not.
-    #[error("document {index} of the batch: {source}")]
+    #[error("document {index} of the batch")]
     BatchRejected {
         /// Its position in the batch.
         index: usize,
@@ -324,7 +324,7 @@ pub enum DatabaseError {
         name: String,
     },
     /// A schema change that SPEC §6.2.4 forbids ([`Database::evolve_collection`]); nothing was written.
-    #[error("collection {collection:?}: {source}")]
+    #[error("collection {collection:?}")]
     Evolution {
         /// The collection.
         collection: String,
@@ -339,13 +339,17 @@ pub enum DatabaseError {
         what: &'static str,
     },
     /// A merge worker thread could not be started; nothing was merged.
-    #[error("starting a merge thread: {0}")]
+    #[error("starting a merge thread")]
     MergeThread(#[source] std::io::Error),
     /// An operation failed (`error`), and so did the step that followed it to keep the database consistent
     /// (`later`, from doing `step`): a batch that ends early still reaches its durability for the documents before
-    /// (SPEC §8.2.1). Both stay in the message; `error` is the [`source`](std::error::Error::source) and
-    /// [`Self::primary`], as `persia_storage` combines I/O errors. A failed `later` sync also poisons the database.
-    #[error("{error}; {step} then failed: {later}")]
+    /// (SPEC §8.2.1). The message names `step` and `later` with its causes (`later` is no `source()`); `error` is the
+    /// [`source`](std::error::Error::source) and [`Self::primary`], as `persia_storage` combines I/O errors. A failed
+    /// `later` sync also poisons the database.
+    #[error(
+        "{step} then failed ({}), after the first error",
+        crate::causes::Causes(&**later)
+    )]
     ThenFailed {
         /// The first failure, the one the operation reports.
         #[source]

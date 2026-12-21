@@ -14,6 +14,7 @@ use super::{
     Container, ContainerFile, Error, LockedBy, Mode, Relocation, Repair, Result, TailPolicy,
     new_db_uuid, take_lock,
 };
+use crate::causes::Causes;
 use crate::local::fs::parent_or_cwd;
 use crate::local::temp_nonce;
 use crate::vfs::{RealFs, Vfs};
@@ -335,8 +336,10 @@ impl<F: ContainerFile + 'static> Container<F> {
             Err(cleanup) => Error::Io {
                 op: "compact",
                 source: io::Error::other(format!(
-                    "{err}; removing {} also failed: {cleanup}",
-                    temp.display()
+                    "{}; removing {} also failed: {}",
+                    Causes(&err),
+                    temp.display(),
+                    Causes(&cleanup)
                 )),
             },
         };

@@ -10,6 +10,7 @@
 // ops, ROADMAP 0.6.5).
 #![cfg_attr(not(test), deny(clippy::as_conversions))]
 
+mod causes;
 pub mod container;
 pub mod error;
 pub mod faulty;

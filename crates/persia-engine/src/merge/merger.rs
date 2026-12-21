@@ -42,7 +42,7 @@ pub struct MergeSource<'a> {
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum MergeError {
     /// An input could not be read.
-    #[error("segment {segment:032x}: {source}")]
+    #[error("segment {segment:032x}")]
     Read {
         /// The input's id.
         segment: u128,
@@ -94,7 +94,7 @@ pub enum MergeError {
     Build(#[from] SegmentError),
     /// The merged segment does not open, or fails [`Segment::verify`]: an input holds damage only `verify` finds,
     /// which the merge copied (SPEC §5.5). Nothing is committed.
-    #[error("the merged segment fails verification: {source}")]
+    #[error("the merged segment fails verification")]
     Verify {
         /// What was wrong.
         source: ReadError,

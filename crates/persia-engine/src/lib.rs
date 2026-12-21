@@ -9,6 +9,7 @@
 #![cfg_attr(not(test), deny(clippy::as_conversions))]
 
 mod bitmap;
+mod causes;
 pub mod db;
 pub mod document;
 pub mod manifest;

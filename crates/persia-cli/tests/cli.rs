@@ -538,6 +538,50 @@ fn verify_reports_a_torn_tail_and_fails_on_a_corrupt_one() {
     assert_eq!(out.stdout, b"");
 }
 
+/// Every command that opens a file that is not a container says so once (ROADMAP 10.5.58): the container's error
+/// leaves the format's `bad magic` to `source()`, and the CLI prints each cause once. Before, `stats`, `dump
+/// documents`, `compact` and `gc` printed it twice. The status stays 4.
+#[test]
+fn a_file_that_is_not_a_container_is_named_once() {
+    let _serial = serial();
+    let dir = tempfile::tempdir().unwrap();
+    let notes = dir.path().join("notes.txt");
+    std::fs::write(&notes, b"this is not a database").unwrap();
+    let input = dir.path().join("in.jsonl");
+    std::fs::write(&input, "{\"id\": \"1\", \"title\": \"x\"}\n").unwrap();
+    let (file, input) = (path_arg(&notes), path_arg(&input));
+    for args in [
+        vec!["stats", file],
+        vec!["verify", file],
+        vec!["search", file, "--collection", "c", "--query", "x"],
+        vec![
+            "search",
+            file,
+            "--collection",
+            "c",
+            "--query",
+            "x",
+            "--json",
+        ],
+        vec!["dump", "documents", file, "--collection", "c"],
+        vec!["import", file, "--collection", "c", "--input", input],
+        vec!["compact", file],
+        vec!["gc", file],
+        vec!["inspect", "container", file],
+    ] {
+        let out = persia(&args);
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(4), "{args:?}: {stderr}");
+        assert_eq!(out.stdout, b"", "{args:?}");
+        assert_eq!(
+            stderr.matches("bad magic: not a Persia container").count(),
+            1,
+            "{args:?}: {stderr}"
+        );
+    }
+    assert_eq!(std::fs::read(&notes).unwrap(), b"this is not a database");
+}
+
 #[test]
 fn a_file_that_is_not_a_container_exits_with_4() {
     let _serial = serial();

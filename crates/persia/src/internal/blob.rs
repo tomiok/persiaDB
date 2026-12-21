@@ -549,7 +549,11 @@ impl<S: BlobStore + ?Sized> Blobs<S> {
     /// Discards `upload_id`'s chunks, best-effort (SPEC §9.2: GC is the backstop).
     fn discard(&self, upload_id: UploadId) {
         if let Err(error) = self.store.discard_upload(upload_id) {
-            tracing::warn!(%upload_id, %error, "discarding a blob upload failed; GC will reclaim its chunks");
+            tracing::warn!(
+                %upload_id,
+                error = %crate::error::causes(&error),
+                "discarding a blob upload failed; GC will reclaim its chunks"
+            );
         }
     }
 }
@@ -561,8 +565,7 @@ impl<S: BlobStore + ?Sized> Blobs<S> {
 fn still_unknown(poisoned: Error, first: Option<&Error>) -> Error {
     if let Some(first) = first {
         tracing::warn!(
-            error = %first,
-            source = ?std::error::Error::source(first),
+            error = %crate::error::causes(first),
             "a blob bind's outcome is unknown and its store refuses every write until reopened"
         );
     }

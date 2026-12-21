@@ -21,6 +21,7 @@ use persia_format::widen::u64_from_usize;
 
 use super::path::temp_path;
 use super::{ContainerFile, Error, Result};
+use crate::causes::Causes;
 use crate::local::fs::parent_or_cwd;
 use crate::vfs::Vfs;
 
@@ -196,8 +197,10 @@ pub(super) fn quarantine<F: ContainerFile>(
             Err(cleanup) => Error::Io {
                 op: "quarantine",
                 source: io::Error::other(format!(
-                    "{err}; removing {} also failed: {cleanup}",
-                    target.display()
+                    "{}; removing {} also failed: {}",
+                    Causes(&err),
+                    target.display(),
+                    Causes(&cleanup)
                 )),
             },
         }

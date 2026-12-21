@@ -84,7 +84,7 @@ impl<F: ContainerFile> WalLog for Container<F> {
 pub enum WalWriteError<E: std::error::Error + 'static> {
     /// The log failed to write or sync. The writer is poisoned: whether the records it held reached the disk is
     /// known only after a reopen (SPEC §4.5).
-    #[error("WAL write failed: {0}")]
+    #[error("WAL write failed")]
     Log(#[source] E),
     /// An earlier write failed; the writer takes no more.
     #[error("the WAL writer is poisoned by an earlier failed write")]

@@ -20,6 +20,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use bytes::Bytes;
 use persia_format::ByteSource;
 
+use crate::causes::Causes;
 use crate::container::ContainerFile;
 use crate::error::{Error, Op, Result};
 use crate::key::{InvalidKey, Key, KeyPrefix};
@@ -856,7 +857,7 @@ fn is_temp_name(name: &str) -> bool {
 /// `err` with `path` in its message, keeping its kind.
 #[allow(clippy::needless_pass_by_value)] // Used as `map_err(|err| with_path(err, ..))`: the error is replaced.
 fn with_path(err: io::Error, path: &Path) -> io::Error {
-    io::Error::new(err.kind(), format!("{}: {err}", path.display()))
+    io::Error::new(err.kind(), format!("{}: {}", path.display(), Causes(&err)))
 }
 
 #[cfg(test)]

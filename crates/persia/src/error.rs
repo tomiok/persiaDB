@@ -206,6 +206,10 @@ impl fmt::Display for ErrorCode {
 /// people, and walk [`source`](std::error::Error::source) for the underlying error. The message is not stable;
 /// the code is. The source's concrete type belongs to the engine and is not part of the public API.
 ///
+/// The message holds the whole chain: what was being done, then the text of the error underneath and of each of its
+/// causes, joined by `: `. The lower layers keep a cause out of their own text and return it from `source()` (ROADMAP
+/// 10.5.58), so the message is what to show: printing the chain of sources after it would repeat what it holds.
+///
 /// ```
 /// use std::error::Error as _;
 /// use persia::ErrorCode;
@@ -222,6 +226,7 @@ impl fmt::Display for ErrorCode {
 /// let err = persia::Db::open(&path).unwrap_err();
 /// assert_eq!(err.code(), ErrorCode::Corrupt);
 /// assert!(err.source().is_some()); // the engine's own error, as `dyn Error`
+/// assert!(err.message().contains("bad magic")); // a cause from below that error
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub struct Error {
@@ -241,19 +246,19 @@ impl Error {
     }
 
     /// `source`, an error of a lower layer, under the code its [`Classified`] impl gives it. The message is the
-    /// source's.
+    /// source's text and its causes' ([`causes`]).
     pub(crate) fn wrap<E>(source: E) -> Self
     where
         E: Classified + std::error::Error + Send + Sync + 'static,
     {
         Self {
             code: source.code(),
-            message: source.to_string(),
+            message: causes(&source),
             source: Some(Box::new(source)),
         }
     }
 
-    /// `source` under `code`, with `context` in front of its message.
+    /// `source` under `code`, with `context` in front of its text and its causes' ([`causes`]).
     pub(crate) fn with_source(
         code: ErrorCode,
         context: impl fmt::Display,
@@ -261,7 +266,7 @@ impl Error {
     ) -> Self {
         Self {
             code,
-            message: format!("{context}: {source}"),
+            message: format!("{context}: {}", causes(&source)),
             source: Some(Box::new(source)),
         }
     }
@@ -350,6 +355,21 @@ impl Error {
         }
         None
     }
+}
+
+/// `error`'s text, then the text of each of its causes (the chain of `source()`), joined by `: `: the message of an
+/// [`Error`] over it. A lower layer's error leaves its cause to `source()` (ROADMAP 10.5.58), so its text alone would
+/// lose it. An [`Error`] in the chain ends it: its message already holds the causes below it.
+pub(crate) fn causes(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut text = error.to_string();
+    let mut below = error;
+    while !below.is::<Error>() {
+        let Some(cause) = below.source() else { break };
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        below = cause;
+    }
+    text
 }
 
 impl fmt::Display for Error {
@@ -509,6 +529,9 @@ mod tests {
             debug.contains("Io") && debug.contains("disk on fire"),
             "{debug}"
         );
+        // An error over an `Error` takes its message, which holds the causes below it, once (ROADMAP 10.5.58).
+        let outer = Error::with_source(ErrorCode::Io, "opening", wrapped);
+        assert_eq!(outer.message(), "opening: creating /x: disk on fire");
 
         assert_eq!(Error::closed().code(), ErrorCode::Closed);
         let read_only = Error::read_only("put");

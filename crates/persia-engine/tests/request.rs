@@ -653,7 +653,17 @@ fn the_json_is_read_strictly() {
 
 #[test]
 fn errors_name_what_is_wrong() {
-    let message = |json: &str| parse(json).unwrap_err().to_string();
+    // The text and its causes, joined: an error leaves its cause to `source()` (ROADMAP 10.5.58).
+    let message = |json: &str| {
+        let err = parse(json).unwrap_err();
+        let mut text = err.to_string();
+        let mut next = std::error::Error::source(&err);
+        while let Some(cause) = next {
+            text = format!("{text}: {cause}");
+            next = cause.source();
+        }
+        text
+    };
     assert_eq!(
         message(r#"{"query": "a"}"#),
         r#"request: unknown key "query""#

@@ -25,7 +25,7 @@ use crate::search::{
 #[non_exhaustive]
 pub enum ResponseJsonError {
     /// A hit's document does not have its JSON form (SPEC §6.4.1).
-    #[error("hit {id:?}: {source}")]
+    #[error("hit {id:?}")]
     Document {
         /// The document's id.
         id: String,

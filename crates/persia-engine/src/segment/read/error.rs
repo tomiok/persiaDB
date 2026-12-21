@@ -37,7 +37,7 @@ pub enum ReadError {
     },
     /// A block-framed section's block table or one of its blocks could not be decoded (SPEC §5.2): corruption with
     /// an absolute offset and the block index, or [`persia_format::Error::OutOfMemory`].
-    #[error("{kind:?} section (field {field}): {source}")]
+    #[error("{kind:?} section (field {field})")]
     Block {
         /// The section's kind.
         kind: SectionKind,
@@ -60,7 +60,7 @@ pub enum ReadError {
         reason: UnsupportedSegment,
     },
     /// A `DocStore` row does not decode (SPEC §6.4.2).
-    #[error("document {docid}: {source}")]
+    #[error("document {docid}")]
     Document {
         /// The document's docid.
         docid: u32,

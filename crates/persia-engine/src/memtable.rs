@@ -89,7 +89,7 @@ pub enum Logged<E> {
     #[error(transparent)]
     Rejected(MemtableError),
     /// Logging failed; the operation is not in the memtable.
-    #[error("logging the operation failed: {0}")]
+    #[error("logging the operation failed")]
     Log(#[source] E),
 }
 

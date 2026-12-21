@@ -580,15 +580,24 @@ fn a_rejection_then_a_failed_sync_reports_the_rejection_first() {
                 "{ctx}"
             );
             assert!(matches!(**later, DatabaseError::Wal(_)), "{ctx}: {later:?}");
-            // The source is the rejection, and the message holds both.
+            // The source is the rejection; the message names the step and the later failure with its causes, which
+            // is no source (ROADMAP 10.5.58).
             let source = std::error::Error::source(&err).unwrap().to_string();
             assert_eq!(source, error.to_string(), "{ctx}");
-            let message = err.to_string();
+            let mut later_causes = later.to_string();
+            let mut next = std::error::Error::source(&**later);
+            while let Some(cause) = next {
+                later_causes = format!("{later_causes}: {cause}");
+                next = cause.source();
+            }
             assert!(
-                message.starts_with(&error.to_string())
-                    && message.contains(step)
-                    && message.ends_with(&later.to_string()),
-                "{ctx}: {message}"
+                later_causes.contains("simulated failure"),
+                "{ctx}: {later_causes}"
+            );
+            assert_eq!(
+                err.to_string(),
+                format!("{step} then failed ({later_causes}), after the first error"),
+                "{ctx}"
             );
             // The sync failed: the database is poisoned, and the batch is not shown.
             assert!(

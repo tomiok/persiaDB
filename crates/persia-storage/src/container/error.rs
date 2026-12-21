@@ -34,7 +34,7 @@ impl fmt::Display for ReadOnlyReason {
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// The file system failed.
-    #[error("I/O error in container {op}: {source}")]
+    #[error("I/O error in container {op}")]
     Io {
         /// What the container was doing.
         op: &'static str,
@@ -54,7 +54,7 @@ pub enum Error {
     /// read-only open can still read the committed state; [`Repair::Quarantine`](super::Repair::Quarantine) moves the
     /// bytes into a quarantine file and opens with what precedes them.
     #[error(
-        "frames after the last commit are corrupt at offset {offset} ({source}){}; open read-only to read the \
+        "frames after the last commit are corrupt at offset {offset}{}; open read-only to read the \
          committed state, or repair it with Repair::Quarantine",
         acknowledged.map_or_default(|at| format!(", and the valid frame at {at} may hold acknowledged writes"))
     )]
@@ -92,7 +92,7 @@ pub enum Error {
     /// directory failed, so the rename may not be durable. The handle now works on the new file and is poisoned:
     /// reopen it. `relocation` says where the frames moved; offsets from before the compaction must not be used on
     /// this handle.
-    #[error("compacted the container, but syncing its directory failed ({source}); reopen it")]
+    #[error("compacted the container, but syncing its directory failed; reopen it")]
     CompactedNotDurable {
         /// Where compaction moved each frame.
         relocation: super::Relocation,
@@ -292,10 +292,47 @@ mod tests {
             ro.to_string(),
             "container is read-only: unknown read-only-compatible feature flags 0x10"
         );
-        assert_eq!(
-            Error::io("sync")(io::Error::other("disk gone")).to_string(),
-            "I/O error in container sync: disk gone"
-        );
+        // A cause is the source, and stays out of the message (ROADMAP 10.5.58): the chain joined holds it once.
+        let corrupt = persia_format::Error::Corrupt {
+            offset: 9,
+            reason: persia_format::Corruption::BadFrameMagic,
+        };
+        let cases = [
+            (
+                Error::io("sync")(io::Error::other("disk gone")),
+                "I/O error in container sync",
+                "disk gone",
+            ),
+            (
+                Error::CorruptTail {
+                    offset: 9,
+                    source: corrupt.clone(),
+                    acknowledged: Some(4096),
+                },
+                "frames after the last commit are corrupt at offset 9, and the valid frame at 4096 may hold \
+                 acknowledged writes; open read-only to read the committed state, or repair it with \
+                 Repair::Quarantine",
+                "corrupt data at offset 9: bad frame magic",
+            ),
+            (
+                Error::CompactedNotDurable {
+                    relocation: super::super::Relocation {
+                        moved: Vec::new(),
+                        wal_start: 0,
+                    },
+                    source: io::Error::other("dir sync"),
+                },
+                "compacted the container, but syncing its directory failed; reopen it",
+                "dir sync",
+            ),
+        ];
+        for (error, text, cause) in cases {
+            assert_eq!(error.to_string(), text);
+            assert_eq!(
+                crate::causes::Causes(&error).to_string(),
+                format!("{text}: {cause}")
+            );
+        }
     }
 
     #[test]

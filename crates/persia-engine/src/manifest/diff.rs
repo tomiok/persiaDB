@@ -108,7 +108,7 @@ pub enum ApplyError {
         schema: String,
     },
     /// A replacement schema that the current one cannot evolve into (SPEC §6.2.4).
-    #[error("collection {collection:?}: {source}")]
+    #[error("collection {collection:?}")]
     Evolution {
         /// The collection.
         collection: String,

@@ -62,6 +62,18 @@ fn corruption(err: &Error) -> Option<Corruption> {
     }
 }
 
+/// `err` and each of its causes, joined by `: `: an error leaves its cause to `source()` (ROADMAP 10.5.58).
+fn causes(err: &Error) -> String {
+    let mut text = err.to_string();
+    let mut next = std::error::Error::source(err);
+    while let Some(cause) = next {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        next = cause.source();
+    }
+    text
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Create, open, lock (ROADMAP 2.4.1)
 // ---------------------------------------------------------------------------------------------------------------
@@ -1354,7 +1366,7 @@ fn a_read_only_open_fails_when_the_file_shrinks_below_log_end() {
     );
     let err = Container::open_on(racing.clone(), Mode::ReadOnly).unwrap_err();
     assert!(racing.fired());
-    assert!(err.to_string().contains("end of file"), "{err}");
+    assert!(causes(&err).contains("end of file"), "{err:?}");
 }
 
 /// A read-write open holds the lock, so a short read under its scan is a real I/O error: it never rescans.
@@ -1371,7 +1383,7 @@ fn a_read_write_open_does_not_rescan() {
     );
     let err = Container::open_on(racing.clone(), Mode::ReadWrite).unwrap_err();
     assert!(racing.fired());
-    assert!(err.to_string().contains("end of file"), "{err}");
+    assert!(causes(&err).contains("end of file"), "{err:?}");
 }
 
 /// The writer that truncated the tail appends frames that end exactly where the old tail did, so at the read-only
@@ -1465,7 +1477,7 @@ fn a_read_only_open_fails_on_a_persistent_short_read_after_its_rescans() {
         failed: std::sync::Arc::default(),
     };
     let err = Container::open_on(short.clone(), Mode::ReadOnly).unwrap_err();
-    assert!(err.to_string().contains("end of file"), "{err}");
+    assert!(causes(&err).contains("end of file"), "{err:?}");
     assert_eq!(
         short.failed.load(std::sync::atomic::Ordering::Relaxed),
         1 + 8

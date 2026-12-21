@@ -511,7 +511,7 @@ pub enum QueryRequestError {
     #[error(transparent)]
     Relax(#[from] RelaxError),
     /// `search_after` is not a cursor token this build reads (SPEC §7.4).
-    #[error("search_after: {0}")]
+    #[error("search_after")]
     Cursor(#[from] CursorTokenError),
     /// `proximity: true` on a search that relaxes (SPEC §7.2, ROADMAP 10.1.7): the relaxed search plans every step
     /// without the bonus, so the option is taken only by a search that runs L0 alone. The fix is in the message.
