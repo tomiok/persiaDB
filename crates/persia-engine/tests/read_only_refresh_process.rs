@@ -1204,7 +1204,7 @@ fn check_model(
     in_flight: Option<&Op>,
     ctx: &str,
 ) -> Vec<(Key, Option<String>)> {
-    let effects = in_flight.map(Op::effects).unwrap_or_default();
+    let effects = in_flight.map_or_default(Op::effects);
     let flight_keys: BTreeSet<&Key> = effects.iter().map(|(k, _)| k).collect();
     for (key, state) in model {
         if flight_keys.contains(key) {

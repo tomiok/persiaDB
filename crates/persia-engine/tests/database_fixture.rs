@@ -47,7 +47,7 @@ use persia_engine::memtable::IdState;
 use persia_engine::merge::{MergeSource, merge};
 use persia_engine::query::{Query, TermQuery};
 use persia_engine::schema::{
-    CollectionSchema, FieldKind, KeywordOptions, SchemaBuilder, TextOptions,
+    AnalyzerRef, CollectionSchema, FieldKind, KeywordOptions, SchemaBuilder, TextOptions,
 };
 use persia_engine::search::{Projection, SearchPlan};
 use persia_engine::segment::{INCOMPAT_SKIP_PAIRS, SectionKind, Segment, WriteOptions};
@@ -66,9 +66,18 @@ fn path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/database/v1.0/blob-ref.persia")
 }
 
+/// The schema of every golden database, its text field at `standard@1` with the version written out. The files were
+/// written at version 1, and a build that has a newer version of `standard` keeps version 1, which it runs on its own
+/// Unicode tables (SPEC §6.3.1, ADR-0025 decision 3). An unversioned `TextOptions::default()` follows the current
+/// version: it would then neither write these bytes again nor have the schema hash the files' segments record.
 fn schema() -> CollectionSchema {
     SchemaBuilder::new("files")
-        .field("title", FieldKind::Text(TextOptions::default()))
+        .field(
+            "title",
+            FieldKind::Text(
+                TextOptions::default().analyzer(AnalyzerRef::new("standard", 1).unwrap()),
+            ),
+        )
         .field("kind", FieldKind::Keyword(KeywordOptions::default()))
         .build()
         .unwrap()

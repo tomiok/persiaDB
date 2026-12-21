@@ -39,8 +39,9 @@ impl tracing::Subscriber for Warnings {
 
 /// Runs `opens` and checks what it logged about the tables: `persia_analysis::unicode_tables_warning()` as exactly
 /// one warning when it is `Some`, and nothing when it is `None`. A run that sets `PERSIA_EXPECT_UNICODE_REPORT` (the
-/// dated-nightly runs of `just repo-checks` and CI) must be on the `Some` side: without that, a toolchain whose
-/// tables agree would pass as a second "nothing reported" run. Prints which side ran (shown under `-- --nocapture`).
+/// probe-build runs of `just repo-checks` and CI, `--cfg persia_unicode_report_probe`) must be on the `Some` side:
+/// without that, a build the flag did not reach would pass as a second "nothing reported" run. Prints which side ran
+/// (shown under `-- --nocapture`).
 pub fn assert_reported_once(opens: impl FnOnce()) {
     let expected = persia_analysis::unicode_tables_warning();
     let warnings = Arc::new(Warnings::default());
@@ -55,12 +56,21 @@ pub fn assert_reported_once(opens: impl FnOnce()) {
             assert!(
                 std::env::var_os("PERSIA_EXPECT_UNICODE_REPORT").is_none(),
                 "PERSIA_EXPECT_UNICODE_REPORT is set, and this build has nothing to report: the run that must show \
-                 the warning needs a toolchain whose std is at another Unicode version (ADR-0025 decision 4)"
+                 the warning needs `--cfg persia_unicode_report_probe` in RUSTFLAGS, or a toolchain whose std is at \
+                 another Unicode version (ADR-0025 decision 4)"
             );
             println!("the tables of this build are at the pinned version: no warning expected");
             assert!(about_tables.is_empty(), "{about_tables:?}");
         }
         Some(warning) => {
+            // The other way round: a probe build outside the probe run (the flag leaked into RUSTFLAGS) would pass
+            // here and never run the "nothing reported" side.
+            assert!(
+                !cfg!(persia_unicode_report_probe)
+                    || std::env::var_os("PERSIA_EXPECT_UNICODE_REPORT").is_some(),
+                "a probe build (`--cfg persia_unicode_report_probe`) outside the probe run, which sets \
+                 PERSIA_EXPECT_UNICODE_REPORT: the flag reached a normal run"
+            );
             println!("the tables of this build moved: one warning expected: {warning}");
             assert_eq!(about_tables, [&warning], "{warnings:?}");
         }

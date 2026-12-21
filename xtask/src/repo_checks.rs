@@ -102,7 +102,7 @@ mod tests {
 
     #[test]
     fn channel_is_an_exact_release() {
-        // "1.99" would float across patch releases and break reproducibility.
+        // "1.100" would float across patch releases and break reproducibility.
         let channel = get(&read_toml("rust-toolchain.toml"), &["toolchain", "channel"])
             .as_str()
             .unwrap()

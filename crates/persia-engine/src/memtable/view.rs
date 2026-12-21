@@ -585,8 +585,7 @@ impl SearchView for MemtableView {
                 Ok(inner
                     .killed_at
                     .get(from..end)
-                    .map(<[u64]>::to_vec)
-                    .unwrap_or_default())
+                    .map_or_default(<[u64]>::to_vec))
             },
             |killed| {
                 if killed <= self.version {

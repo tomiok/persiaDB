@@ -64,7 +64,7 @@ pub enum MergeError {
     /// frequency, a field of more than `u32::MAX` tokens, or one id in two rows.
     #[error(
         "segment {segment:032x}{}: {what}",
-        field.map(|f| format!(", field {f}")).unwrap_or_default()
+        field.map_or_default(|f| format!(", field {f}"))
     )]
     Corrupt {
         /// The input's id.
@@ -310,10 +310,7 @@ pub fn merge_until(
         docid_map.push(MappedInput {
             first,
             doc_count: segment.doc_count(),
-            left_out: source
-                .tombstones
-                .map(|t| t.docids().clone())
-                .unwrap_or_default(),
+            left_out: source.tombstones.map_or_default(|t| t.docids().clone()),
         });
     }
     if builder.doc_count() == 0 {

@@ -134,8 +134,7 @@ fn binstall_problems(
     let disabled: Vec<&str> = table
         .get("disabled-strategies")
         .and_then(toml::Value::as_array)
-        .map(|a| a.iter().filter_map(toml::Value::as_str).collect())
-        .unwrap_or_default();
+        .map_or_default(|a| a.iter().filter_map(toml::Value::as_str).collect());
     if disabled != ["quick-install"] {
         problems.push(format!(
             "disabled-strategies is {disabled:?}, not [\"quick-install\"]: a target without an archive builds from source"

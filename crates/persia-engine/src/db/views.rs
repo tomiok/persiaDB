@@ -191,7 +191,7 @@ impl CollectionSnapshot {
         for &(_, index, docid) in log.copies.get(start..end).unwrap_or_default() {
             let deleted = tombstones.get(index).and_then(Option::as_deref);
             if let Some(slot) = added.get_mut(index) {
-                slot.get_or_insert_with(|| deleted.map(|t| t.docids().clone()).unwrap_or_default())
+                slot.get_or_insert_with(|| deleted.map_or_default(|t| t.docids().clone()))
                     .insert(docid);
             }
         }

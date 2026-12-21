@@ -46,15 +46,35 @@ use serde_json::Value;
 
 // ---- Builders ----
 
+/// A text field as a new definition gives it: no analyzer version named, so the current version of `standard`. The
+/// schemas of the golden fixtures use `text_at_1` instead.
 fn text() -> FieldKind {
     FieldKind::Text(TextOptions::default())
+}
+
+/// `standard@1`, with the version written out. The golden fixtures were written at version 1 of their analyzers, and
+/// a build that has a newer version keeps version 1, which it runs on its own Unicode tables (SPEC §6.3.1, ADR-0025
+/// decision 3). So the schemas that rebuild their bytes name the version: an unversioned analyzer follows the current
+/// version, and its schema text would then no longer be the committed one.
+fn standard_at_1() -> AnalyzerRef {
+    AnalyzerRef::new("standard", 1).unwrap()
+}
+
+/// `text` at `standard@1` (see `standard_at_1`), for the schemas of the golden fixtures.
+fn text_at_1() -> FieldKind {
+    FieldKind::Text(TextOptions::default().analyzer(standard_at_1()))
 }
 
 fn products_v1() -> CollectionSchema {
     SchemaBuilder::new("products")
         .field(
             "title",
-            FieldKind::Text(TextOptions::default().boost(3.0).positions(true)),
+            FieldKind::Text(
+                TextOptions::default()
+                    .analyzer(standard_at_1())
+                    .boost(3.0)
+                    .positions(true),
+            ),
         )
         .field(
             "brand",
@@ -65,7 +85,9 @@ fn products_v1() -> CollectionSchema {
 }
 
 /// An evolved schema: `body` and `price` get ids 2 and 3 after `brand` 0 and `title` 1, so a stored schema without
-/// its ids would read back renumbered.
+/// its ids would read back renumbered. The proposal leaves `title` without an analyzer version, as a definition
+/// applied again does: it binds to the stored `standard@1` whatever the build's current version is (SPEC §6.2.4), so
+/// the golden bytes hold that binding too. The added `body` has no stored version to bind to, and names version 1.
 fn products_v2() -> CollectionSchema {
     let proposed = SchemaBuilder::new("products")
         .field(
@@ -77,7 +99,7 @@ fn products_v2() -> CollectionSchema {
             FieldKind::Keyword(KeywordOptions::default().facet(true).stored(true)),
         )
         .field("price", FieldKind::F64 { stored: true })
-        .field("body", text())
+        .field("body", text_at_1())
         .strict(false)
         .build()
         .unwrap();
@@ -87,6 +109,15 @@ fn products_v2() -> CollectionSchema {
 fn notes() -> CollectionSchema {
     SchemaBuilder::new("notes")
         .field("body", text())
+        .build()
+        .unwrap()
+}
+
+/// `notes` with its field at `standard@1` (see `standard_at_1`): the `notes` collection of the golden fixtures, and a
+/// stored schema whose analyzer version a test can name.
+fn notes_at_1() -> CollectionSchema {
+    SchemaBuilder::new("notes")
+        .field("body", text_at_1())
         .build()
         .unwrap()
 }
@@ -175,7 +206,11 @@ fn golden_local() -> Manifest {
         200_000,
     );
     let base = base
-        .apply(&create("notes", notes(), vec![frame(3, 1, 95_248, 64)]))
+        .apply(&create(
+            "notes",
+            notes_at_1(),
+            vec![frame(3, 1, 95_248, 64)],
+        ))
         .unwrap();
     let mut diff = change(
         "products",
@@ -209,7 +244,7 @@ fn golden_local() -> Manifest {
 fn golden_remote() -> Manifest {
     let base = at_seq(
         1,
-        create("notes", notes(), vec![object(10, 5), object(11, 6)]),
+        create("notes", notes_at_1(), vec![object(10, 5), object(11, 6)]),
         u64::MAX,
         u64::MAX - 1,
     );
@@ -559,7 +594,9 @@ fn schema_rules() {
 /// corruption.
 #[test]
 fn analyzer_versions_this_build_lacks_are_unsupported() {
-    let stored = notes_json();
+    // A stored schema whose version is written out, `standard@1`, so that the text replaced below does not follow
+    // the current version of `standard`.
+    let stored = notes_at_1().to_json().unwrap();
     assert!(stored.contains(r#""analyzer":"standard@1""#), "{stored}");
     let with = |analyzer: &str| {
         let json = stored.replace("standard@1", analyzer);
@@ -568,7 +605,8 @@ fn analyzer_versions_this_build_lacks_are_unsupported() {
         body.extend(0u32.to_le_bytes());
         Manifest::decode(&sealed(&body))
     };
-    for analyzer in ["standard@2", "en@4294967295", "keyword@3"] {
+    // 999 stands for a version no build has: a release may add the next version of a built-in analyzer (ADR-0025).
+    for analyzer in ["standard@999", "en@4294967295", "keyword@3"] {
         let e = with(analyzer).unwrap_err();
         assert_eq!(
             e,
@@ -618,7 +656,7 @@ fn analyzer_versions_this_build_lacks_are_unsupported() {
     }
     // Checked after the CRC, like the encoding version: a damaged schema text is corruption.
     let mut damaged = {
-        let json = stored.replace("standard@1", "standard@2");
+        let json = stored.replace("standard@1", "standard@999");
         let mut body = header(1);
         push_schema(&mut body, &json);
         body.extend(0u32.to_le_bytes());
@@ -1776,13 +1814,15 @@ fn a_sidecar_at_the_last_version_cannot_be_rewritten() {
 // ---- A golden fixture with every schema option (invariant 1) ----
 
 /// Every field kind and a non-default value for every collection setting, so the stored form of each is pinned.
+/// Its analyzers have their version written out, `es@1` and `standard@1`, as `shapes.mf` was written (see
+/// `standard_at_1`): a superseded version stays available (SPEC §6.3.1, ADR-0025 decision 3).
 fn catalog(extra: Option<&str>) -> CollectionSchema {
     let mut b = SchemaBuilder::new("catalog")
         .field(
             "title",
             FieldKind::Text(
                 TextOptions::default()
-                    .analyzer(AnalyzerRef::builtin("es").unwrap())
+                    .analyzer(AnalyzerRef::new("es", 1).unwrap())
                     .boost(2.5)
                     .positions(true)
                     .k1(1.5)
@@ -1822,7 +1862,7 @@ fn catalog(extra: Option<&str>) -> CollectionSchema {
         ])
         .strict(false);
     if let Some(name) = extra {
-        b = b.field(name, text());
+        b = b.field(name, text_at_1());
     }
     b.build().unwrap()
 }
@@ -1834,7 +1874,7 @@ fn catalog_v2() -> CollectionSchema {
 
 fn logs() -> CollectionSchema {
     SchemaBuilder::new("logs")
-        .field("line", text())
+        .field("line", text_at_1())
         .field("level", FieldKind::Keyword(KeywordOptions::default()))
         .build()
         .unwrap()
@@ -2726,8 +2766,9 @@ fn a_stored_analyzer_names_a_known_version() {
         v["fields"]["title"]["analyzer"] = Value::String(analyzer.into());
         assert!(schema_corrupt(&decode_with_schema(&v)), "{analyzer:?}");
     }
-    // Well-formed versions this build lacks of a built-in analyzer were written by a newer build (ROADMAP 4.4.11).
-    for analyzer in ["es@2", "standard@9"] {
+    // Well-formed versions this build lacks of a built-in analyzer were written by a newer build (ROADMAP 4.4.11);
+    // 999 stands for a version no build has, as a release may add the next one (ADR-0025).
+    for analyzer in ["es@999", "standard@9"] {
         let mut v = full.clone();
         v["fields"]["title"]["analyzer"] = Value::String(analyzer.into());
         assert!(
@@ -2754,7 +2795,7 @@ fn a_stored_analyzer_names_a_known_version() {
         assert_eq!(o.analyzer.to_string(), analyzer);
     }
     // Only a schema valid in every other way is unsupported or decodes: an unavailable analyzer does not hide damage.
-    for analyzer in ["es@2", "klingon@1"] {
+    for analyzer in ["es@999", "klingon@1"] {
         let mut v = full.clone();
         v["fields"]["title"]["analyzer"] = Value::String(analyzer.into());
         v["fields"]["title"]["boost"] = Value::from(0.0);

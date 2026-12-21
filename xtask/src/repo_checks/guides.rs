@@ -5,7 +5,7 @@
 //! check keeps it wired, keeps every page it lists present with a Rust sample, and refuses names a guide has
 //! reached for outside the documented API. Pages are the `#[doc = include_str!("...")]` lines of `guides.rs`
 //! outside comments ([`pages`]). A block is a sample when rustdoc collects it as a doctest ([`doctest`], from
-//! `crate::fences`, which the doctest coverage check of `cargo xtask public-api` shares): a port of rustdoc 1.99's
+//! `crate::fences`, which the doctest coverage check of `cargo xtask public-api` shares): a port of rustdoc 1.100's
 //! info-string tokenizer and its Rust rule, unit-tested here against what that rustdoc did with each string, so
 //! `no_run`, `ignore`, `should_panic`, `compile_fail`, `edition20xx` or `{.class}` blocks are samples too, and an
 //! Expressive Code `rust title="..."` is not (rustdoc's tokenizer stops at the `=` and runs nothing). A toolchain
@@ -100,8 +100,10 @@ fn guide_samples_are_doctests_of_the_public_api() {
     }
 }
 
-/// Each info string with what rustdoc 1.99 did with a block under it (`rustdoc --test --test-args --list` over one
-/// block per string, 2026-11-27): collected as a doctest or not.
+/// Each info string with what rustdoc does with a block under it (`rustdoc --test --test-args --list` over one block
+/// per string, in a doc comment as the guides are read): collected as a doctest or not. Measured with rustdoc 1.99
+/// (2026-11-27) and again with 1.100.1, the pin (2026-12-20, ROADMAP 10.5.19): the same answer for each of the 67, and
+/// the tokenizer and `LangString::parse` did not change between the two.
 #[test]
 fn fences_are_rust_as_rustdoc_reads_them() {
     let rust = [

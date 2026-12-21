@@ -221,10 +221,7 @@ impl SimFile {
     /// The `(offset, len)` ranges asked for since [`Self::record_advice`], in call order, and empties the record;
     /// empty when nothing records.
     pub fn take_advised(&self) -> Vec<(u64, u64)> {
-        lock(&self.advised)
-            .as_mut()
-            .map(std::mem::take)
-            .unwrap_or_default()
+        lock(&self.advised).as_mut().map_or_default(std::mem::take)
     }
 
     /// The file a restart finds after a crash now: a new, independent, fully synced file with no fault armed.

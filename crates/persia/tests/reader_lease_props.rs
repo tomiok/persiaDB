@@ -277,13 +277,12 @@ impl World {
     fn lease_files(&self) -> BTreeSet<String> {
         self.fs
             .read_dir(&leases_dir(Path::new(PACK)))
-            .map(|entries| {
+            .map_or_default(|entries| {
                 entries
                     .into_iter()
                     .map(|e| e.name.into_string().unwrap())
                     .collect()
             })
-            .unwrap_or_default()
     }
 
     fn refresh(&mut self, n: usize) {

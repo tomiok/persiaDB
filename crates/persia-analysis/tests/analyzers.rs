@@ -25,15 +25,37 @@ fn texts(tokens: &[Token]) -> Vec<&str> {
     tokens.iter().map(|t| t.text.as_str()).collect()
 }
 
+/// The current version of built-in `name`.
 fn builtin(name: &str) -> Analyzer {
-    builtin_analyzer(name, 1).unwrap()
+    at(name, current_builtin_version(name).unwrap())
 }
 
+/// Version `version` of built-in `name`, which the list has.
+fn at(name: &str, version: u32) -> Analyzer {
+    builtin_analyzer(name, version).unwrap()
+}
+
+/// What built-in `name` gives for `text`, at every version the list has of it, the current one and the ones it
+/// supersedes: so far a new version has come only from a move of the Unicode tables and has the chain of the one before
+/// it (ADR-0025 decision 2), so one expected output pins each of them (SPEC §6.3.3). A version with another chain
+/// will need expectations of its own.
 fn builtin_texts(name: &str, text: &str) -> Vec<String> {
-    texts(&analyze(&builtin(name), text))
-        .into_iter()
-        .map(str::to_owned)
-        .collect()
+    let mut outputs = BUILTIN_ANALYZERS
+        .iter()
+        .filter(|a| a.name == name)
+        .map(|a| {
+            let tokens = analyze(&at(a.name, a.version), text);
+            let texts: Vec<String> = texts(&tokens).into_iter().map(str::to_owned).collect();
+            (a.version, texts)
+        });
+    let (first, output) = outputs.next().unwrap();
+    for (version, other) in outputs {
+        assert_eq!(
+            other, output,
+            "{name}@{version} and {name}@{first} on {text:?}"
+        );
+    }
+    output
 }
 
 /// Pins every built-in analyzer's output on a sentence that exercises each filter of its chain: changing a chain
@@ -198,12 +220,12 @@ fn pt_folds_every_accent() {
 fn every_builtin_guards_token_length() {
     let long = "é".repeat(300);
     for a in BUILTIN_ANALYZERS {
-        let tokens = analyze(&builtin(a.name), &long);
-        assert_eq!(tokens.len(), 1, "{}", a.name);
+        let tokens = analyze(&at(a.name, a.version), &long);
+        assert_eq!(tokens.len(), 1, "{a:?}");
         let token = tokens.first().unwrap();
-        assert!(token.text.len() <= 255, "{}: {}", a.name, token.text.len());
-        assert!(token.text.len() > 250, "{}: truncated, not dropped", a.name);
-        assert_eq!((token.start, token.end), (0, long.len()), "{}", a.name);
+        assert!(token.text.len() <= 255, "{a:?}: {}", token.text.len());
+        assert!(token.text.len() > 250, "{a:?}: truncated, not dropped");
+        assert_eq!((token.start, token.end), (0, long.len()), "{a:?}");
     }
 }
 
@@ -229,13 +251,51 @@ fn builtin_list_is_sorted_unique_and_constructible() {
             .any(|b| b.name == a.name && b.version == next);
         assert_eq!(builtin_analyzer(a.name, next).is_some(), listed, "{a:?}");
     }
-    assert_eq!(current_builtin_version(DEFAULT_ANALYZER), Some(1));
+    // A superseded version stays listed (ADR-0025 decision 3): every version of a built-in from 1 to its current
+    // one, so a database indexed with any of them still opens. Pinned as the list of 10.5.19: seven at two versions.
+    for a in BUILTIN_ANALYZERS {
+        let current = current_builtin_version(a.name).unwrap();
+        for version in 1..=current {
+            assert!(
+                builtin_analyzer(a.name, version).is_some(),
+                "{}@{version}",
+                a.name
+            );
+        }
+    }
+    let listed: Vec<(&str, u32)> = BUILTIN_ANALYZERS
+        .iter()
+        .map(|a| (a.name, a.version))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("de", 1),
+            ("de", 2),
+            ("en", 1),
+            ("en", 2),
+            ("es", 1),
+            ("es", 2),
+            ("fr", 1),
+            ("fr", 2),
+            ("it", 1),
+            ("it", 2),
+            ("keyword", 1),
+            ("pt", 1),
+            ("pt", 2),
+            ("standard", 1),
+            ("standard", 2),
+            ("whitespace", 1),
+        ]
+    );
+    assert_eq!(current_builtin_version(DEFAULT_ANALYZER), Some(2));
     for missing in ["", "nl", "zh", "FR", "en@1"] {
         assert_eq!(current_builtin_version(missing), None, "{missing:?}");
         assert!(builtin_analyzer(missing, 1).is_none(), "{missing:?}");
     }
     assert!(builtin_analyzer("en", 0).is_none());
-    assert!(builtin_analyzer("en", 2).is_none());
+    // 999 stands for a version no build ships: a built-in's next version is one a later release may add.
+    assert!(builtin_analyzer("en", 999).is_none());
 }
 
 #[test]
@@ -246,7 +306,7 @@ fn registry_resolves_builtins_by_name_and_version() {
         let text = "Ｃafé’s años, naïve RUNNING";
         assert_eq!(
             analyze(analyzer, text),
-            analyze(&builtin(a.name), text),
+            analyze(&at(a.name, a.version), text),
             "{a:?}"
         );
         assert_eq!(
@@ -254,7 +314,8 @@ fn registry_resolves_builtins_by_name_and_version() {
             current_builtin_version(a.name)
         );
     }
-    assert!(registry.get("en", 2).is_none());
+    // 999 stands for a version no build ships: a built-in's next version is one a later release may add.
+    assert!(registry.get("en", 999).is_none());
     assert!(registry.get("nl", 1).is_none());
     assert_eq!(registry.current_version("nl"), None);
 }
@@ -313,15 +374,16 @@ fn registry_register_rules() {
         Err(RegisterError::InvalidVersion("zero".to_owned()))
     );
     assert!(registry.get("zero", 0).is_none());
-    // A built-in name is reserved at every version, released or not.
+    // A built-in name is reserved at every version, released or not. 999 stands for a version no build ships (a
+    // built-in's next version is one a later release may add), so the refused registration leaves nothing there.
     let mut builtins = AnalyzerRegistry::builtin();
-    for (name, version) in [("en", 1), ("en", 2), ("standard", 7)] {
+    for (name, version) in [("en", 1), ("en", 999), ("standard", 7)] {
         assert_eq!(
             builtins.register(name, version, custom()),
             Err(RegisterError::Reserved(name.to_owned()))
         );
     }
-    assert!(builtins.get("en", 2).is_none());
+    assert!(builtins.get("en", 999).is_none());
     // `with_builtins` adds every built-in version and keeps what was registered.
     let all = registry.with_builtins();
     assert_eq!(all.versions("mine").collect::<Vec<_>>(), [1, 2, 10]);
@@ -366,7 +428,7 @@ fn query_analysis_leaves_out_stacking_filters() {
     assert_eq!(texts(&query), ["lapt", "x"]);
     assert_eq!(query.iter().map(|t| t.position).collect::<Vec<_>>(), [0, 1]);
     for a in BUILTIN_ANALYZERS {
-        assert!(!builtin(a.name).stacks_tokens(), "{a:?}");
+        assert!(!at(a.name, a.version).stacks_tokens(), "{a:?}");
     }
 }
 
@@ -408,7 +470,7 @@ proptest! {
     #[test]
     fn builtins_hold_the_token_invariants(text in text()) {
         for a in BUILTIN_ANALYZERS {
-            let analyzer = builtin(a.name);
+            let analyzer = at(a.name, a.version);
             let tokens = analyze(&analyzer, &text);
             for token in &tokens {
                 prop_assert!(!token.text.is_empty() && token.text.len() <= 255, "{}: {token:?}", a.name);

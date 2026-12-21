@@ -593,9 +593,9 @@ pub enum SchemaError {
         /// The analyzer as given.
         analyzer: String,
     },
-    /// A stored schema (SPEC §8.7) names a version this build does not have of a built-in analyzer, such as `es@2`:
-    /// a newer build wrote it. (Another name it lacks is a registered analyzer, checked when the database opens.) Like
-    /// an unknown format feature, it is not corruption (SPEC §15).
+    /// A stored schema (SPEC §8.7) names a version this build does not have of a built-in analyzer (`es@2` in a build
+    /// that only has `es@1`): a newer build wrote it. (Another name it lacks is a registered analyzer, checked when
+    /// the database opens.) Like an unknown format feature, it is not corruption (SPEC §15).
     #[error(
         "field {field:?}: analyzer {analyzer:?} is not supported by this build (written by a newer one)"
     )]

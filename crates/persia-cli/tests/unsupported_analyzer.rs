@@ -1,0 +1,180 @@
+//! A database one of whose collections is at a version of a built-in analyzer the build lacks is refused whole, as
+//! unsupported, with a message that names the field and the analyzer (SPEC §6.2.2, ADR-0025; ROADMAP 10.5.19).
+//!
+//! This is what a build released before an analyzer got a new version shows for a database a newer build wrote:
+//! `0.1.0-alpha`, which has `es@1` only, answers a database created after the move to Unicode 18.0.0 (`es@2`) with
+//! this message. No build can write a version it lacks, so the test writes a database at `es@1` (a superseded version
+//! stays available, so the test names no current version) and rewrites the stored version to `es@9`, a version no
+//! build has, sealing the manifest and its frame again: the file is then the one a later build would have written.
+//!
+//! Invariant: `persia stats`, `verify` and `search` on such a file exit with status 1, write nothing to standard
+//! output, and say on standard error which field uses which analyzer; the engine's open fails with
+//! `ManifestError::UnsupportedAnalyzer`, never with corruption; `persia`'s open reports `ErrorCode::Unsupported`;
+//! and the file is left as it was.
+
+#![allow(clippy::unwrap_used, clippy::indexing_slicing)] // Tests: inputs are fixed.
+
+use std::path::Path;
+use std::process::{Command, Output};
+
+use persia_engine::db::{Database, DatabaseError, DatabaseOptions};
+use persia_engine::manifest::ManifestError;
+use persia_format::Writer;
+use persia_format::block::Compression;
+use persia_format::checksum::crc32c;
+use persia_format::frame::{FrameKind, FrameScanner, encode_frame};
+use persia_format::superblock::FIRST_FRAME_OFFSET;
+
+fn persia(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_persia"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+/// Rewrites the analyzer stored as `from` to `to`, of the same length, in every manifest of the database at `path`,
+/// and returns how many manifests it changed. A manifest ends with the CRC-32C of what precedes it (SPEC §8.7) and
+/// sits in a frame with a checksum of its own (SPEC §4.4): both are computed again, so nothing but the analyzer's
+/// version tells the file from one this build wrote.
+fn rewrite_stored_analyzer(path: &Path, from: &str, to: &str) -> usize {
+    assert_eq!(from.len(), to.len(), "the frame keeps its length");
+    let needle = format!(r#""analyzer":"{from}""#);
+    let replacement = format!(r#""analyzer":"{to}""#);
+    let mut bytes = std::fs::read(path).unwrap();
+    let start = usize::try_from(FIRST_FRAME_OFFSET).unwrap();
+    let mut rewritten = Vec::new();
+    for frame in FrameScanner::new(&bytes[start..], FIRST_FRAME_OFFSET) {
+        if frame.kind() != FrameKind::Manifest {
+            continue;
+        }
+        assert!(!frame.is_compressed(), "a manifest is stored as it is");
+        let mut manifest = frame.stored_payload().to_vec();
+        let Some(at) = manifest
+            .windows(needle.len())
+            .position(|window| window == needle.as_bytes())
+        else {
+            continue;
+        };
+        manifest[at..at + needle.len()].copy_from_slice(replacement.as_bytes());
+        let body = manifest.len() - 4;
+        let crc = crc32c(&manifest[..body]);
+        manifest[body..].copy_from_slice(&crc.to_le_bytes());
+        let mut sealed = Writer::with_base_offset(frame.offset());
+        encode_frame(
+            &mut sealed,
+            FrameKind::Manifest,
+            frame.frame_seq(),
+            &manifest,
+            Compression::None,
+        )
+        .unwrap();
+        assert_eq!(u64::try_from(sealed.len()).unwrap(), frame.total_len());
+        rewritten.push((
+            usize::try_from(frame.offset()).unwrap(),
+            sealed.as_slice().to_vec(),
+        ));
+    }
+    for (offset, frame) in &rewritten {
+        bytes[*offset..*offset + frame.len()].copy_from_slice(frame);
+    }
+    std::fs::write(path, bytes).unwrap();
+    rewritten.len()
+}
+
+#[test]
+fn a_database_at_an_analyzer_version_the_build_lacks_is_refused_as_unsupported() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("new.persia");
+    let schema = dir.path().join("schema.json");
+    let docs = dir.path().join("docs.jsonl");
+    std::fs::write(
+        &schema,
+        r#"{"name": "notes", "fields": {
+            "title": {"type": "text", "positions": true},
+            "body": {"type": "text", "analyzer": "es@1"}
+        }}"#,
+    )
+    .unwrap();
+    // A second collection with no text field, which sorts after `notes` (so `notes` stays at offset 40): the whole
+    // database is refused, this collection too.
+    let other_schema = dir.path().join("other.json");
+    std::fs::write(
+        &other_schema,
+        r#"{"name": "other", "fields": {"sku": {"type": "keyword"}}}"#,
+    )
+    .unwrap();
+    let other_docs = dir.path().join("other.jsonl");
+    std::fs::write(&other_docs, "{\"id\": \"1\", \"sku\": \"AB-12\"}\n").unwrap();
+    std::fs::write(
+        &docs,
+        "{\"id\": \"1\", \"title\": \"lamp\", \"body\": \"una lámpara\"}\n",
+    )
+    .unwrap();
+    let file = path.to_str().unwrap();
+    let import = persia(&[
+        "import",
+        file,
+        "--collection",
+        "notes",
+        "--schema",
+        schema.to_str().unwrap(),
+        "--input",
+        docs.to_str().unwrap(),
+    ]);
+    assert!(import.status.success(), "{import:?}");
+    let import = persia(&[
+        "import",
+        file,
+        "--collection",
+        "other",
+        "--schema",
+        other_schema.to_str().unwrap(),
+        "--input",
+        other_docs.to_str().unwrap(),
+    ]);
+    assert!(import.status.success(), "{import:?}");
+    let sound = persia(&["verify", file]);
+    assert!(sound.status.success(), "{sound:?}");
+
+    // `es@9` stands for a version no build has; one digit, so the manifest keeps its length.
+    let manifests = rewrite_stored_analyzer(&path, "es@1", "es@9");
+    assert!(manifests > 0, "no manifest stores es@1");
+    let written = std::fs::read(&path).unwrap();
+
+    let refusal = r#"manifest: collection schema at offset 40: field "body" uses analyzer "es@9", which this build lacks"#;
+    for command in [
+        vec!["stats", file],
+        vec!["verify", file],
+        vec!["search", file, "--collection", "notes", "--query", "lamp"],
+        vec!["search", file, "--collection", "other", "--query", "AB-12"],
+    ] {
+        let out = persia(&command);
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(1), "{command:?}: {stderr}");
+        assert_eq!(out.stdout, b"", "{command:?}");
+        // The sentence is there; how often the chain of causes repeats it is ROADMAP 10.5.52's to settle.
+        assert!(
+            stderr.starts_with(&format!("persia: opening {file}: ")) && stderr.contains(refusal),
+            "{command:?}: {stderr}"
+        );
+        // Unsupported, not damage: the file is sound, and a newer build opens it.
+        assert!(!stderr.contains("corrupt"), "{command:?}: {stderr}");
+    }
+
+    // The whole database is refused, by the manifest, before any collection is read (SPEC §6.2.2).
+    let engine = Database::open(&path, DatabaseOptions::default()).unwrap_err();
+    assert!(
+        matches!(
+            &engine,
+            DatabaseError::Manifest(ManifestError::UnsupportedAnalyzer { offset: 40, field, analyzer })
+                if field == "body" && analyzer == "es@9"
+        ),
+        "{engine:?}"
+    );
+    let facade = persia::Db::open(&path).unwrap_err();
+    assert_eq!(facade.code(), persia::ErrorCode::Unsupported, "{facade}");
+    assert_eq!(facade.to_string(), format!("opening {file}: {refusal}"));
+
+    // A refused open writes nothing.
+    assert_eq!(std::fs::read(&path).unwrap(), written);
+}

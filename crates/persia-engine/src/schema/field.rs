@@ -553,13 +553,15 @@ mod tests {
     #[test]
     fn analyzer_parse_accepts_name_and_canonical_version() {
         assert_eq!(AnalyzerRef::parse("es"), AnalyzerRef::builtin("es"));
-        assert_eq!(AnalyzerRef::parse("es@1"), AnalyzerRef::builtin("es"));
+        // A named version is that version, whichever one an unversioned `es` resolves to.
+        assert_eq!(AnalyzerRef::parse("es@1"), AnalyzerRef::new("es", 1));
         assert_eq!(
             AnalyzerRef::parse("es@1").map(|a| a.to_string()),
             Some("es@1".to_owned())
         );
+        // `es@999`: a version of a built-in no build has.
         for bad in [
-            "", "ES", "klingon", "es@", "es@0", "es@01", "es@+1", "es@2", "es@1@1", "@1", "es@ 1",
+            "", "ES", "klingon", "es@", "es@0", "es@01", "es@+1", "es@999", "es@1@1", "@1", "es@ 1",
         ] {
             assert_eq!(AnalyzerRef::parse(bad), None, "{bad:?}");
         }
@@ -592,7 +594,7 @@ mod tests {
             "My-tags_2",
             "other",
             "other@1",
-            "es@2",
+            "es@999",
             "",
             "@1",
         ] {
@@ -622,7 +624,7 @@ mod tests {
             AnalyzerRef::read_stored("es@1"),
             StoredAnalyzer::Known(AnalyzerRef::new("es", 1).unwrap())
         );
-        for unsupported in ["es@2", "standard@4294967295"] {
+        for unsupported in ["es@999", "standard@4294967295"] {
             assert_eq!(
                 AnalyzerRef::read_stored(unsupported),
                 StoredAnalyzer::Unsupported,
@@ -707,13 +709,21 @@ mod tests {
     #[test]
     fn pinning_is_remembered_but_not_identity() {
         use std::hash::BuildHasher;
-        let unpinned = AnalyzerRef::parse("es").unwrap();
+        assert!(!AnalyzerRef::parse("es").unwrap().is_pinned());
+        // The same version twice, `es@1`, not pinned and pinned. The first is written out, not parsed from "es": an
+        // unversioned name is the current version, which is `es@1` only until a build ships a newer `es`.
+        let unpinned = AnalyzerRef {
+            name: "es".to_owned(),
+            version: 1,
+            pinned: false,
+        };
         let pinned = AnalyzerRef::parse("es@1").unwrap();
         assert!(!unpinned.is_pinned() && pinned.is_pinned());
         assert_eq!(unpinned, pinned);
         let state = std::collections::hash_map::RandomState::new();
         assert_eq!(state.hash_one(&unpinned), state.hash_one(&pinned));
-        assert_ne!(pinned, pinned.at_unchecked(2));
+        // Another version is another analyzer. 999 is one no build has, which is what `at_unchecked` is for.
+        assert_ne!(pinned, pinned.at_unchecked(999));
     }
 
     /// SPEC §6.2.2's defaults of a `text` field. The nDCG gate (ROADMAP 7.8.4) ranks by them but sees only a change

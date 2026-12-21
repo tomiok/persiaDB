@@ -1112,7 +1112,8 @@ A new definition replaces the current schema when, matching fields **by name**:
   collection (§6.3);
 - added fields are allowed: they get the next ids in ascending byte order of their names, and documents indexed earlier
   read as missing them. Ids in the new definition are ignored (they are internal): existing fields keep theirs.
-- an `analyzer` given without a version binds to the field's current version when it names the same analyzer, so
+- an `analyzer` given without a version binds to the version the field has (its stored version, which may be
+  superseded) when it names the same analyzer, so
   re-applying an unchanged definition after a release adds a newer analyzer version is not a change (the field keeps
   its version); a pinned different version (`"es@2"` for a field at `es@1`) or another analyzer still is.
 
@@ -1151,8 +1152,8 @@ Built-ins (§6.3.3): `standard` (Unicode UAX#29 words, NFKC, lowercase), `keywor
 analyzers `en`, `es`, `pt`, `fr`, `de` and `it` (stopwords + Snowball stemmer + accent folding).
 Analyzers are looked up by name and version (`persia_analysis::AnalyzerRegistry`), which holds the built-ins and
 those a caller registers (`AnalyzerRegistry::register`, §6.2.2). Analyzer name+version is recorded
-in the schema (§6.2.2); a released version never changes its chain or tables, so any change to a built-in analyzer
-is a new version. A caller must keep the same promise for the versions it registers; the engine cannot check it. Only a change of the Unicode data or algorithms the build uses (a Unicode version bump, or a
+in the schema (§6.2.2); a released version never changes its chain or its own tables (stopword lists, stemmer
+rules), so any change to a built-in analyzer is a new version. A caller must keep the same promise for the versions it registers; the engine cannot check it. Only a change of the Unicode data or algorithms the build uses (a Unicode version bump, or a
 dependency or toolchain update that fixes them within one) can change a released version's output, and the analyzer
 then gets a new version that supersedes it (§6.3.1). This holds as far as the fingerprints of §6.3.1 see: a change visible only
 outside their probe contexts could move an output unversioned. Changing a field's analyzer requires a reindex into a new collection
@@ -1165,7 +1166,7 @@ span, so the span always points at the characters the token came from (through c
 tokenizer's input, the analyzer maps spans back to the original value, see below). `position` counts tokens from 0 within one value;
 a filter that removes a token leaves a gap, so a phrase never matches across it. The tokens a tokenizer emits for one
 value have strictly increasing, non-overlapping spans (filters that stack tokens relax this, §6.3.2). Tokenizers never fail and never panic, on any UTF-8 input. Tokenization is
-defined by one Unicode version (17.0.0; `persia_analysis::UNICODE_VERSION`), and CI fails if a dependency or toolchain
+defined by one Unicode version (18.0.0; `persia_analysis::UNICODE_VERSION`), and CI fails if a dependency or toolchain
 update moves it unnoticed. Each current built-in version has a fingerprint of its output over every Unicode scalar
 value in a set of probe contexts chosen to tell the UAX #29 word-break classes apart (alone, between letters and
 digits, after `a.` and `1.`, before a quote, doubled, around a period, next to an accent), and a test, run on every
@@ -1313,8 +1314,14 @@ bounds token length puts the length guard (§6.3.1) after them, and before `edge
 bounded.
 
 #### 6.3.3 Built-in analyzers
-Every built-in analyzer is at version 1 (`persia_analysis::BUILTIN_ANALYZERS`; `builtin_analyzer(name, version)`
-builds one). Built-in names are, and will stay, of the shape `[a-z][a-z0-9_-]*`
+`standard` and the six language analyzers are at version 2, `keyword` and `whitespace` at version 1
+(`persia_analysis::BUILTIN_ANALYZERS`; `builtin_analyzer(name, version)` builds one). Version 2 came with the move from
+Unicode 17.0.0 to 18.0.0 (§6.3.1, ADR-0025; ROADMAP 10.5.19): it has the chain of version 1, and in the probe
+contexts of §6.3.1 the new tables change its output only for text with characters first assigned in Unicode 18.0
+(12,860 code points; none assigned earlier). Version 1 of those seven is superseded and stays available: a field
+indexed with it keeps it (§6.2.4) and is analyzed with this build's tables, a name without a version is version 2 in a
+new definition (§6.2.2: a new collection, or a field added to one), and a build that has only version 1 refuses a
+database with a field at version 2 as unsupported (§6.2.2). Built-in names are, and will stay, of the shape `[a-z][a-z0-9_-]*`
 (`persia_analysis::is_analyzer_name`), and so are registered ones (§6.2.2). A later release may make a name a
 caller registered a built-in: its `register` then fails (`RegisterError::Reserved`), before the caller's database
 opens with the built-in chain in place of its own. Each chain below is the whole definition of that version, with the tables and Unicode version its
@@ -1323,15 +1330,15 @@ chain so it bounds the final terms.
 
 | Analyzer | Tokenizer | Token filters, in order |
 |---|---|---|
-| `standard@1` | `standard` | `nfkc`, `lowercase`, `guard` |
+| `standard@1`, `standard@2` | `standard` | `nfkc`, `lowercase`, `guard` |
 | `keyword@1` | `keyword` | `guard` |
 | `whitespace@1` | `whitespace` | `guard` |
-| `en@1` | `standard` | `nfkc`, `lowercase`, `apostrophe`, `stop` (English), `stem` (`english`), `fold` (preserves nothing), `guard` |
-| `es@1` | `standard` | `nfkc`, `lowercase`, `stop` (Spanish), `stem` (`spanish`), `fold` (preserves `ñ`), `guard` |
-| `pt@1` | `standard` | `nfkc`, `lowercase`, `stop` (Portuguese), `stem` (`portuguese`), `fold` (preserves nothing), `guard` |
-| `fr@1` | `standard` | `nfkc`, `lowercase`, `apostrophe`, `elision` (French), `stop` (French), `stem` (`french`), `fold` (preserves nothing), `guard` |
-| `de@1` | `standard` | `nfkc`, `lowercase`, `apostrophe`, `stop` (German), `stem` (`german`), `fold` (preserves nothing), `guard` |
-| `it@1` | `standard` | `nfkc`, `lowercase`, `apostrophe`, `elision` (Italian), `stop` (Italian), `stem` (`italian`), `fold` (preserves nothing), `guard` |
+| `en@1`, `en@2` | `standard` | `nfkc`, `lowercase`, `apostrophe`, `stop` (English), `stem` (`english`), `fold` (preserves nothing), `guard` |
+| `es@1`, `es@2` | `standard` | `nfkc`, `lowercase`, `stop` (Spanish), `stem` (`spanish`), `fold` (preserves `ñ`), `guard` |
+| `pt@1`, `pt@2` | `standard` | `nfkc`, `lowercase`, `stop` (Portuguese), `stem` (`portuguese`), `fold` (preserves nothing), `guard` |
+| `fr@1`, `fr@2` | `standard` | `nfkc`, `lowercase`, `apostrophe`, `elision` (French), `stop` (French), `stem` (`french`), `fold` (preserves nothing), `guard` |
+| `de@1`, `de@2` | `standard` | `nfkc`, `lowercase`, `apostrophe`, `stop` (German), `stem` (`german`), `fold` (preserves nothing), `guard` |
+| `it@1`, `it@2` | `standard` | `nfkc`, `lowercase`, `apostrophe`, `elision` (Italian), `stop` (Italian), `stem` (`italian`), `fold` (preserves nothing), `guard` |
 
 `keyword` and `whitespace` do not normalize: case and accents are significant. The guard truncates each token, so
 under `keyword` (one token per value) two values that share their first 255 bytes are one term, and under
@@ -1340,8 +1347,8 @@ under `keyword` (one token per value) two values that share their first 255 byte
 stemming, so `John’s` and `John's` both stem to `john`; `fr` and `it` map it too, as their elisions (`l’été`, `nell’estate`)
 are written with `’` as often as with `'`, and `de` for its `'s` endings (`Grimm’sche`). Stemming before folding means a query typed without accents
 can stem differently from the accented word (`maçã` and `maca` in `pt`); the relaxation cascade (§7.6) is what
-bridges such misses. A test pins every built-in's output on a fixed text, so a change to a chain cannot ship as the
-same version.
+bridges such misses. A test pins the output of every listed version of every built-in on a fixed text, the superseded
+versions with the current ones, so a change to a chain cannot ship as the same version.
 
 #### 6.3.4 Query-time analysis
 Queries (§7) and synonym terms (§6.3.2) are analyzed with the field's analyzer **without the filters that stack
@@ -3213,7 +3220,8 @@ are in memory, as the open replayed them (§8.6).
 document per line in the JSON form of §6.4.1, so a `dump documents` line imports back. It opens read-write as any
 writer does (it fails while another writer holds the lock, and recovery runs first). The collection must exist unless
 `--schema <file>` gives its schema (§6.2): the database is then created if no file is at the path, the collection if
-the database lacks it, and an existing collection must have exactly that schema. A line ends at `\n` (a `\r` before it
+the database lacks it, and an existing collection must have exactly that schema, where an analyzer the file names
+without a version is the field's stored version, as on evolution (§6.2.4). A line ends at `\n` (a `\r` before it
 is dropped), is at most 16 MiB (the longest document JSON text, checked in bounded memory) and valid UTF-8; empty and
 blank lines (JSON whitespace only) are skipped and still counted; an input that starts with a UTF-8 byte order mark
 is refused at line 1. Each document is put (an upsert by id, §8.3), logged `Buffered`, and the import commits at

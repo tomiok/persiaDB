@@ -271,6 +271,9 @@ export function implHasMethod(source, type, method) {
 }
 
 /**
+ * The names of the built-in analyzers, each once, in the list's order. `BUILTIN_ANALYZERS` has one entry per
+ * version, and an analyzer has several once a Unicode move supersedes one (`en` at versions 1 and 2, ADR-0025).
+ *
  * @param {string} registryRs
  * @returns {string[]}
  */
@@ -279,7 +282,7 @@ export function builtinAnalyzerNames(registryRs) {
 	if (!block) throw new Error('persia-analysis: BUILTIN_ANALYZERS not found');
 	const names = [...block[0].matchAll(/name: "([^"]+)"/g)].map((match) => match[1] ?? '');
 	if (names.length === 0) throw new Error('persia-analysis: no built-in analyzer names');
-	return names;
+	return [...new Set(names)];
 }
 
 /**

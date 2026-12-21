@@ -6,11 +6,13 @@
 //! Invariant: a process that creates databases logs `persia_analysis::unicode_tables_warning()` as one warning when
 //! it is `Some`, however many it creates, and no such warning when it is `None`.
 //!
-//! Which side runs depends on the toolchain, since only the standard library's tables can be at another version
-//! (the two crates fail the build). With the pinned toolchain the tables agree and the test shows that a creation
-//! warns of nothing. `just repo-checks` and CI's `repo-checks` job run this file again with the dated nightly, whose
-//! standard library is ahead: there it shows the one warning. Those runs set `PERSIA_EXPECT_UNICODE_REPORT`, which
-//! fails a build with nothing to report.
+//! Which side runs depends on the build, since only the standard library's tables can be at another version (the two
+//! crates fail the build). With the pinned toolchain the tables agree and the test shows that a creation warns of
+//! nothing. `just repo-checks` and CI's `repo-checks` job run this file again in a probe build (`--cfg
+//! persia_unicode_report_probe`, ROADMAP 10.5.19), whose report reads the standard library as at a Unicode version no
+//! Rust carries: there it shows the one warning. No toolchain's own tables differ since the analyzers moved to
+//! Unicode 18.0.0; a build on one whose tables do takes the same side. Those runs set
+//! `PERSIA_EXPECT_UNICODE_REPORT`, which fails a build with nothing to report.
 
 #![allow(clippy::unwrap_used, missing_docs)] // Tests: inputs are fixed.
 

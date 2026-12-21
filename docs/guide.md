@@ -324,10 +324,12 @@ the language analyzers `en`, `es`, `pt`, `fr`, `de`, and `it` (stopwords, a Snow
 folding; `es` keeps `ñ`). SPEC §6.3.3 lists each one's full chain; `fr`, `de`, and `it` are ROADMAP 4.4.10.
 Positions, used for phrases, are opt-in per field (SPEC §18.4).
 
-A field names its analyzer as `"es"` (the current version) or `"es@1"`; the stored schema always
-records the version, so an index keeps analyzing queries the way it was built. Re-applying a
-definition with an unversioned `"es"`, after a release that adds `es@2`, leaves the field at `es@1`
-(SPEC §6.2.4). Fields that index edge n-grams analyze queries and synonyms without them
+A field names its analyzer as `"es"` (the current version) or `"es@2"`; the stored schema always
+records the version, so an index keeps analyzing queries the way it was built. `standard` and the
+language analyzers are at version 2 since the move to Unicode 18.0.0 (after `0.1.0-alpha`); `keyword`
+and `whitespace` are at version 1. Re-applying a definition with an unversioned `"es"` to a collection
+created at `es@1` leaves the field at `es@1` (SPEC §6.2.4), and `0.1.0-alpha` does not open a database
+with a field at version 2. Fields that index edge n-grams analyze queries and synonyms without them
 (SPEC §6.3.4).
 
 ### Durability
@@ -756,7 +758,7 @@ not here.
 | **M7** Query | Parser, BM25F, top-k, facets | M5 (M6 for end-to-end) | Done, 51/51 |
 | **M8** Relaxation | The zero-results cascade | M7 | In progress, 56/60 |
 | **M9** Blobs | Pack file, remote blobs, GC | M1, M2 | Done, 44/44 |
-| **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1.0-alpha` | M6, M7, M8, M9 | In progress, 112/116 |
+| **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1.0-alpha` | M6, M7, M8, M9 | In progress, 114/119 |
 | **M11** Server | gRPC, HTTP, image | M10 | Blocked, 0/25 |
 | **M12** Cloud | S3, GCS, Azure, cache, replicate | M2, M6, M9, M11 | Blocked, 0/29 |
 | **M13** Kubernetes | Lease, shards, router, Helm | M11, M12 | Blocked, 0/34 |
@@ -864,7 +866,7 @@ handle holds a reader lease (13.7.7).
 
 ### M10 — Embedded API
 
-In progress (112 of 116). Depends on M6, M7, M8, and M9. The first user-facing release, `v0.1.0-alpha`, was tagged and
+In progress (114 of 119). Depends on M6, M7, M8, and M9. The first user-facing release, `v0.1.0-alpha`, was tagged and
 published on 2026-12-14 (10.5.2): a GitHub Release marked as a pre-release, and the crates `persia`, `persia-engine`,
 `persia-blob`, `persia-storage`, `persia-format`, `persia-analysis` and `persia-cli` on crates.io. Done: public `Db`,
 `OpenOptions` and `Collection` (with documents, search, blobs, `Db::backup`, and the `async` feature's `AsyncDb` and
@@ -887,9 +889,12 @@ creates one (10.5.26), racing opens of a missing path on Windows that fail as a 
 and Windows), this guide's milestone status kept by `cargo xtask progress` (10.5.36), a scheduling-independent
 bound for the blob store's stop-after-a-panic test (10.5.37), the install scripts for Linux, macOS and Windows
 (10.5.7), and a Homebrew tap whose formulae a script writes from a Release's signed checksum file (10.5.6: its CI
-job installs `persia` from the tap on macOS and Linux). In progress: 10.1.70. Left for v1.0: the rest of release
-engineering (10.5: static musl archives, the move of the analyzers to Unicode 18.0.0, and the first commit by the
-tap's `update` workflow, at the next Release).
+job installs `persia` from the tap on macOS and Linux), the analyzers on Unicode 18.0.0, with version 2 of seven of
+them, MSRV 1.100.0 and the pinned toolchain 1.100.1 (10.5.19), and `persia import --schema` on a collection at a
+superseded analyzer version (10.5.50). In progress: 10.1.70. Left for v1.0: the rest of release engineering (10.5:
+static musl archives, the first commit by the tap's `update` workflow at the next Release, saying which fields are
+on a superseded analyzer version (10.5.51), and lockfiles of `fuzz/` and `benches/compare/` that cannot drift
+unseen (10.5.53)).
 See [Embedded API](#embedded-api).
 
 ### M11 — Server

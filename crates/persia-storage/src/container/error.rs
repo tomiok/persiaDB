@@ -56,7 +56,7 @@ pub enum Error {
     #[error(
         "frames after the last commit are corrupt at offset {offset} ({source}){}; open read-only to read the \
          committed state, or repair it with Repair::Quarantine",
-        acknowledged.map(|at| format!(", and the valid frame at {at} may hold acknowledged writes")).unwrap_or_default()
+        acknowledged.map_or_default(|at| format!(", and the valid frame at {at} may hold acknowledged writes"))
     )]
     CorruptTail {
         /// Where the valid frames end.

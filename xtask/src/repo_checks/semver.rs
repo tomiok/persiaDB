@@ -632,12 +632,10 @@ fn a_download_that_is_not_the_pinned_tool_is_refused_and_nothing_is_kept() {
     std::fs::write(&served, bytes).unwrap();
     let kept = || -> Vec<String> {
         let tools = tree.root.join("target/tools");
-        let mut kept: Vec<String> = std::fs::read_dir(&tools)
-            .map(|d| {
-                d.map(|e| e.unwrap().file_name().into_string().unwrap())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let mut kept: Vec<String> = std::fs::read_dir(&tools).map_or_default(|d| {
+            d.map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect()
+        });
         kept.sort();
         kept
     };

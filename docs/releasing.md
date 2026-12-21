@@ -17,8 +17,11 @@ No crates.io token lives in the repository or in CI: the maintainer publishes, i
    [`docs/stability.md`](./stability.md). A change that breaks the Rust API of `persia`, the HTTP API or reading a
    released format version needs a major release (before 1.0, a `0.x` minor). An addition, a deprecation, an MSRV
    raise, a new `format_minor` or feature flag the release writes, a move of a public dependency, of an exact pin
-   (`fst`, `unicode-normalization`) or of the bound of `unicode-segmentation` each need at least a minor. Only fixes that change neither the surface nor the
-   format are a patch. An entry `` - **Breaking** (...) `` that names `persia` is a break of its Rust API (a break of
+   (`fst`, `unicode-normalization`) or of the bound of `unicode-segmentation` each need at least a minor. After a
+   pre-release, its normal version or a later pre-release of it may raise the MSRV, move the exact pin and the
+   bound, and add analyzer versions
+   ([ADR-0075](./adr/0075-msrv-and-supported-rust-versions-after-publishing.md), amended 2026-12-20). Only fixes
+   that change neither the surface nor the format are a patch. An entry `` - **Breaking** (...) `` that names `persia` is a break of its Rust API (a break of
    the format or of a wire encoding names the crate that owns it, such as `persia-engine`): CI's `semver` job let it
    pass on that declaration, and fails the release PR whose version does not carry the bump it needs, except after a
    pre-release, when the tool reads `0.1.0` or a later pre-release of `0.1.0-alpha` as a major release

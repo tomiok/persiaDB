@@ -27,7 +27,7 @@ head:
             "name": "Does Persia DB tokenize and stem full-text search in Rust today?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. Each text field names an analyzer in its collection's schema, and the same analyzer, at the same version, analyzes the documents put into it and the words of a search. Nine built-in analyzers ship, each at version 1."
+              "text": "Yes. Each text field names an analyzer in its collection's schema, and the same analyzer, at the same version, analyzes the documents put into it and the words of a search. Nine built-in analyzers ship: standard and the six language analyzers at version 2, keyword and whitespace at version 1."
             }
           },
           {
@@ -35,7 +35,7 @@ head:
             "name": "Which analyzers are built in?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "standard, keyword, whitespace, en, es, pt, fr, de, and it, each at version 1. standard is Unicode word boundaries, NFKC, and lowercase, with no stopwords and no stemmer. keyword keeps the whole value as one token. whitespace splits on Unicode whitespace and keeps case and punctuation. en, es, pt, fr, de, and it add that language's stopword list and Snowball stemmer, then accent folding. es is the one that keeps ñ."
+              "text": "standard, keyword, whitespace, en, es, pt, fr, de, and it. keyword and whitespace are at version 1; the other seven are at version 2, and their version 1 stays available for the collections created with it. standard is Unicode word boundaries, NFKC, and lowercase, with no stopwords and no stemmer. keyword keeps the whole value as one token. whitespace splits on Unicode whitespace and keeps case and punctuation. en, es, pt, fr, de, and it add that language's stopword list and Snowball stemmer, then accent folding. es is the one that keeps ñ."
             }
           },
           {
@@ -59,7 +59,7 @@ head:
             "name": "Can I call Db::open and choose an analyzer?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. A text field names a built-in analyzer in the collection definition, as en (its current version) or en@1 (pinned), or in code as TextOptions::analyzer with an AnalyzerRef. The embedded API has no way to register a custom analyzer yet."
+              "text": "Yes. A text field names a built-in analyzer in the collection definition, as en (its current version) or en@2 (pinned), or in code as TextOptions::analyzer with an AnalyzerRef. The embedded API has no way to register a custom analyzer yet."
             }
           }
         ]
@@ -120,7 +120,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let schema = docs.schema()?;
     let title = schema.field("title").ok_or("no title field")?;
     let FieldKind::Text(options) = title.kind() else { return Err("not a text field".into()) };
-    assert_eq!(options.analyzer.to_string(), "en@1");
+    assert_eq!(options.analyzer.to_string(), "en@2");
 
     db.close()?;
     Ok(())
@@ -150,7 +150,7 @@ Stopword lists are lowercase and still have their accents, so `stop` runs after 
 
 `edge_ngram` is a filter of SPEC §6.3.2. It replaces a token with its character prefixes and stacks them on that token's position. No built-in analyzer includes it. Synonyms are not a filter of this chain. They are a lookup run when a query is compiled. [Synonym and prefix search](/guide/synonym-and-prefix-search/) is that lookup.
 
-Tokenization follows Unicode 17.0.0. A released analyzer version keeps its chain. A Unicode change that moves a built-in's output ships as a new version (SPEC §6.3.1, ADR-0025). Every built-in below is version 1.
+Tokenization follows Unicode 18.0.0. A released analyzer version keeps its chain (its tokenizer and filters), but every version runs on the Unicode tables of the build. A Unicode change that moves a built-in's output ships as a new version (SPEC §6.3.1, ADR-0025). The move from Unicode 17.0.0 to 18.0.0 did that for `standard` and the six language analyzers: each is at version 2, with the chain of its version 1. In the contexts the fingerprint test probes, its output differs only for text with characters first assigned in Unicode 18.0. `keyword` and `whitespace` did not move and are at version 1. Version 1 of the seven stays available: a field created with it keeps it, and this build analyzes it on the 18.0.0 tables too. So the new version does not isolate the change: for text with characters first assigned in Unicode 18.0, such as `a₞b`, a version-1 field indexed by `0.1.0-alpha` can return other hits in this build until its documents are indexed again into a new collection. `0.1.0-alpha` has only version 1, so it does not open a database with a field at version 2.
 
 ## Tokenizers
 
@@ -168,15 +168,15 @@ A `text` field that names no analyzer uses `standard`. `AnalyzerRef::builtin(nam
 
 | Analyzer | Tokenizer | Filters, in order |
 |---|---|---|
-| `standard@1` | `standard` | `nfkc`, `lowercase`, length guard |
+| `standard@1`, `standard@2` | `standard` | `nfkc`, `lowercase`, length guard |
 | `keyword@1` | `keyword` | length guard |
 | `whitespace@1` | `whitespace` | length guard |
-| `en@1` | `standard` | `nfkc`, `lowercase`, `apostrophe`, English `stop`, English stem (Porter2), `fold` (preserves nothing), length guard |
-| `es@1` | `standard` | `nfkc`, `lowercase`, Spanish `stop`, Spanish stem, `fold` (preserves `ñ`), length guard |
-| `pt@1` | `standard` | `nfkc`, `lowercase`, Portuguese `stop`, Portuguese stem, `fold` (preserves nothing), length guard |
-| `fr@1` | `standard` | `nfkc`, `lowercase`, `apostrophe`, French `elision`, French `stop`, French stem, `fold` (preserves nothing), length guard |
-| `de@1` | `standard` | `nfkc`, `lowercase`, `apostrophe`, German `stop`, German stem, `fold` (preserves nothing), length guard |
-| `it@1` | `standard` | `nfkc`, `lowercase`, `apostrophe`, Italian `elision`, Italian `stop`, Italian stem, `fold` (preserves nothing), length guard |
+| `en@1`, `en@2` | `standard` | `nfkc`, `lowercase`, `apostrophe`, English `stop`, English stem (Porter2), `fold` (preserves nothing), length guard |
+| `es@1`, `es@2` | `standard` | `nfkc`, `lowercase`, Spanish `stop`, Spanish stem, `fold` (preserves `ñ`), length guard |
+| `pt@1`, `pt@2` | `standard` | `nfkc`, `lowercase`, Portuguese `stop`, Portuguese stem, `fold` (preserves nothing), length guard |
+| `fr@1`, `fr@2` | `standard` | `nfkc`, `lowercase`, `apostrophe`, French `elision`, French `stop`, French stem, `fold` (preserves nothing), length guard |
+| `de@1`, `de@2` | `standard` | `nfkc`, `lowercase`, `apostrophe`, German `stop`, German stem, `fold` (preserves nothing), length guard |
+| `it@1`, `it@2` | `standard` | `nfkc`, `lowercase`, `apostrophe`, Italian `elision`, Italian `stop`, Italian stem, `fold` (preserves nothing), length guard |
 
 `standard` lowercases and normalizes. It has no stopword list and no stemmer, and it does not fold accents: `café` stays `café`. `keyword` and `whitespace` do not lowercase, fold, stem, or drop stopwords. Case and accents are part of the term. The guard is why two values of a `keyword`-analyzed field that share their first 255 bytes are one term. Exact matching of a long value is the `keyword` field type, which is not analyzed (SPEC §6.1, §6.4).
 
@@ -200,7 +200,7 @@ Stemming runs before folding, so a query typed without the accent can stem diffe
 
 ## Choosing an analyzer
 
-Only a `text` field has an analyzer (SPEC §6.2.2). The option is `"analyzer": "en"` (the current version, today 1) or `"analyzer": "en@1"` (that version, pinned). Omitting it selects `standard`. The engine stores `name@version`. A name this build does not have is rejected (`ErrorCode::InvalidArgument`). A stored schema that names a well-formed version this build lacks, such as `es@2`, is unsupported (`ErrorCode::Unsupported`), the same class as an unknown format feature, and the database does not open.
+Only a `text` field has an analyzer (SPEC §6.2.2). The option is `"analyzer": "en"` (the current version, today 2) or `"analyzer": "en@2"` (that version, pinned; `"en@1"` is the superseded one). Omitting it selects `standard`. The engine stores `name@version`. A name this build does not have is rejected (`ErrorCode::InvalidArgument`). A stored schema that names a well-formed version this build lacks, such as `es@3`, is unsupported (`ErrorCode::Unsupported`), the same class as an unknown format feature, and the database does not open.
 
 In code, `AnalyzerRef::builtin("en")` is the unpinned current version, `AnalyzerRef::new("en", 1)` is pinned, and `AnalyzerRef::parse` reads either spelling; each is `None` for a name or version this build does not ship. `TextOptions::analyzer` sets it on a field. SPEC §6.2.2 also lets a schema name an analyzer registered with the engine, but the embedded API takes no registry, so a collection of `persia` names built-in analyzers only. Pluggable tokenizers a collection can register are ROADMAP 33.1.1.
 
@@ -244,7 +244,7 @@ Filters on a `keyword` or a number do not analyze. They are [Filtered full-text 
 
 | Piece | Status |
 |---|---|
-| Nine built-in analyzers, each at version 1, run at index and query time | Done (ROADMAP M4, 7.1). |
+| Nine built-in analyzers run at index and query time: seven at version 2 (Unicode 18.0.0), `keyword` and `whitespace` at version 1 | Done (ROADMAP M4, 7.1). |
 | `edge_ngram` | In the analysis crate. No built-in analyzer uses it. |
 | Character filters and span mapping | No built-in analyzer has a character filter. |
 | A custom analyzer named by a collection of `persia` | The engine reads one (SPEC §6.2.2); the embedded API takes no registry. |
@@ -256,11 +256,11 @@ Filters on a `keyword` or a number do not analyze. They are [Filtered full-text 
 
 ### Does Persia DB tokenize and stem full-text search in Rust today?
 
-Yes. Each `text` field names an analyzer in its collection's schema, and the same analyzer, at the same version, analyzes the documents put into it and the words of a search. Nine built-in analyzers ship, each at version 1. %%MATCHING_CELL%%
+Yes. Each `text` field names an analyzer in its collection's schema, and the same analyzer, at the same version, analyzes the documents put into it and the words of a search. Nine built-in analyzers ship: `standard` and the six language analyzers at version 2, `keyword` and `whitespace` at version 1. %%MATCHING_CELL%%
 
 ### Which analyzers are built in?
 
-`standard`, `keyword`, `whitespace`, `en`, `es`, `pt`, `fr`, `de`, and `it`, each at version 1. `standard` is Unicode word boundaries, NFKC, and lowercase, with no stopwords and no stemmer. `keyword` keeps the whole value as one token. `whitespace` splits on Unicode whitespace and keeps case and punctuation. `en`, `es`, `pt`, `fr`, `de`, and `it` add that language's stopword list and Snowball stemmer, then accent folding. `es` is the one that keeps `ñ`.
+`standard`, `keyword`, `whitespace`, `en`, `es`, `pt`, `fr`, `de`, and `it`. `keyword` and `whitespace` are at version 1; the other seven are at version 2, and their version 1 stays available for the collections created with it. `standard` is Unicode word boundaries, NFKC, and lowercase, with no stopwords and no stemmer. `keyword` keeps the whole value as one token. `whitespace` splits on Unicode whitespace and keeps case and punctuation. `en`, `es`, `pt`, `fr`, `de`, and `it` add that language's stopword list and Snowball stemmer, then accent folding. `es` is the one that keeps `ñ`.
 
 ### Do keyword and whitespace analyzers stem or lowercase?
 
@@ -272,7 +272,7 @@ Yes for every built-in analyzer. Query analysis skips only filters that stack to
 
 ### Can I call Db::open and choose an analyzer?
 
-Yes. A `text` field names a built-in analyzer in the collection definition, as `"en"` (its current version) or `"en@1"` (pinned), or in code as `TextOptions::analyzer` with an `AnalyzerRef`. The embedded API has no way to register a custom analyzer yet.
+Yes. A `text` field names a built-in analyzer in the collection definition, as `"en"` (its current version) or `"en@2"` (pinned), or in code as `TextOptions::analyzer` with an `AnalyzerRef`. The embedded API has no way to register a custom analyzer yet.
 
 ## Read next
 
