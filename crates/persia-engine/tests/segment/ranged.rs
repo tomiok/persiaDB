@@ -22,7 +22,9 @@ use std::ops::{Bound, Range};
 use std::sync::{Arc, Mutex};
 
 use persia_engine::schema::{CollectionSchema, FieldKind, KeywordOptions, SchemaBuilder};
-use persia_engine::segment::{BlockCache, ReadError, Segment, SegmentRanges, WriteOptions};
+use persia_engine::segment::{
+    BlockCache, ReadError, SectionKind, Segment, SegmentCorruption, SegmentRanges, WriteOptions,
+};
 use persia_format::ByteSource;
 use proptest::prelude::*;
 use proptest::test_runner::{RngSeed, TestRunner};
@@ -695,25 +697,126 @@ proptest! {
         edits in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 1..8),
         first in prop::sample::select(FIRSTS.to_vec()),
     ) {
-        static BYTES: std::sync::OnceLock<(Vec<u8>, Vec<usize>)> = std::sync::OnceLock::new();
-        let schema = schema();
-        let (bytes, pad) = BYTES.get_or_init(|| {
-            let b = build(&schema, &golden_docs(&schema)[..60], WriteOptions { block_size: 256, ..WriteOptions::default() });
-            let p = padding(&schema, &b);
-            (b, p)
-        });
-        let mut b = bytes.clone();
-        let mut only_padding = true;
-        for (at, v) in edits {
-            let i = at.index(b.len());
-            b[i] = v;
-            only_padding &= pad.binary_search(&i).is_ok();
-        }
-        if &b == bytes {
-            return Ok(());
-        }
-        let r = parity(&schema, &b, only_padding, first);
+        let len = damage_target(&schema()).0.len();
+        let edits: Vec<(usize, u8)> = edits.into_iter().map(|(at, v)| (at.index(len), v)).collect();
+        let r = random_damage(&edits, first);
         prop_assert!(r.is_ok(), "{:?}", r);
+    }
+}
+
+/// The segment the random damage test overwrites, and its padding: built once.
+fn damage_target(schema: &CollectionSchema) -> &'static (Vec<u8>, Vec<usize>) {
+    static BYTES: std::sync::OnceLock<(Vec<u8>, Vec<usize>)> = std::sync::OnceLock::new();
+    BYTES.get_or_init(|| {
+        let b = build(
+            schema,
+            &golden_docs(schema)[..60],
+            WriteOptions {
+                block_size: 256,
+                ..WriteOptions::default()
+            },
+        );
+        let p = padding(schema, &b);
+        (b, p)
+    })
+}
+
+/// [`damage_target`] with `edits` (position, value) written in order, through [`parity`]: the random damage test's
+/// verdict on them.
+fn random_damage(edits: &[(usize, u8)], first: u64) -> Result<(), String> {
+    let schema = schema();
+    let (bytes, pad) = damage_target(&schema);
+    let mut b = bytes.clone();
+    let mut only_padding = true;
+    for &(i, v) in edits {
+        b[i] = v;
+        only_padding &= pad.binary_search(&i).is_ok();
+    }
+    if &b == bytes {
+        return Ok(());
+    }
+    parity(&schema, &b, only_padding, first)
+}
+
+/// The padding byte of [`damage_target`] the nightly's shrunk input of the random damage test set to 1 (ROADMAP
+/// 15.2.59): `edits = [(Index(881711079499292860), 1), (Index(0), 0)], first = 1`.
+const PAD_AT: usize = 497;
+
+/// What a whole open reports for a padding byte set to 1 at `offset` (SPEC §5.1).
+fn non_zero_padding(offset: usize) -> ReadError {
+    ReadError::Corrupt {
+        offset: offset as u64,
+        reason: SegmentCorruption::Format(persia_format::Corruption::NonZeroReserved { value: 1 }),
+    }
+}
+
+/// The nightly's shrunk input of the random damage test (ROADMAP 15.2.59): padding byte 497 set to 1, then byte 0
+/// set to 0. Byte 0 is the low byte of the CRC of block 0 of field 0's (`at`'s) `Columns`, which no open reads. The
+/// whole open stops at the padding; the ranged open passes, its lookups find the block and its `verify` the padding:
+/// parity, not a miss.
+#[test]
+fn padding_damage_beside_damage_no_open_reads_is_found_by_ranges_as_whole() {
+    let schema = schema();
+    let (bytes, pad) = damage_target(&schema);
+    assert!(
+        pad.binary_search(&PAD_AT).is_ok(),
+        "{PAD_AT} is not padding"
+    );
+    assert_ne!(
+        bytes[0], 0,
+        "byte 0 is zero already: the next test is this one"
+    );
+    let mut b = bytes.clone();
+    b[PAD_AT] = 1;
+    b[0] = 0;
+    assert_eq!(open(&schema, &b).unwrap_err(), non_zero_padding(PAD_AT));
+    let ranged = open_ranged(&schema, &b, 1).unwrap();
+    let e = read_segment(&schema, &ranged).unwrap_err();
+    assert!(
+        e.is_corruption()
+            && matches!(
+                e,
+                ReadError::Block {
+                    kind: SectionKind::Columns,
+                    field: 0,
+                    ..
+                }
+            ),
+        "{}",
+        chain(&e)
+    );
+    // The ranged verify opens the bytes whole: it stops where the whole open stopped.
+    assert_eq!(ranged.verify().unwrap_err(), non_zero_padding(PAD_AT));
+    for first in FIRSTS {
+        assert_eq!(
+            random_damage(&[(PAD_AT, 1), (0, 0)], first),
+            Ok(()),
+            "first {first}"
+        );
+    }
+}
+
+/// The same padding damage, the second edit writing byte 0's own value: the bytes differ from the sound segment only
+/// in the padding, which the oracle refused once because an edit had landed outside it.
+#[test]
+fn padding_damage_beside_an_edit_that_changes_nothing_is_found_by_ranges_as_whole() {
+    let schema = schema();
+    let (bytes, _) = damage_target(&schema);
+    let mut b = bytes.clone();
+    b[PAD_AT] = 1;
+    assert_eq!(open(&schema, &b).unwrap_err(), non_zero_padding(PAD_AT));
+    let ranged = open_ranged(&schema, &b, 1).unwrap();
+    assert_eq!(
+        read_segment(&schema, &ranged),
+        Ok(expected(&schema, &golden_docs(&schema)[..60]))
+    );
+    assert_eq!(ranged.verify().unwrap_err(), non_zero_padding(PAD_AT));
+    for first in FIRSTS {
+        assert_eq!(
+            random_damage(&[(PAD_AT, 1), (0, bytes[0])], first),
+            Ok(()),
+            "first {first}"
+        );
     }
 }
 
