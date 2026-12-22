@@ -16,7 +16,9 @@ env:
 
 jobs:
   slow-tests:
-    # ROADMAP 0.2.3.1. proptest prints the failing seed; failures persist under proptest-regressions/.
+    # ROADMAP 0.2.3.1. A failing property test prints its seed and minimal input: rerun with them, since no failure
+    # file outlives the runner (and the tests with `failure_persistence: None` write none). `--no-fail-fast` runs every
+    # test binary and the doctests even when one fails (ROADMAP 15.2.59; xtask/src/repo_checks/nightly.rs).
     strategy:
       fail-fast: false
       matrix:
@@ -32,7 +34,7 @@ jobs:
       - name: Install pinned toolchain
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-      - run: cargo test --workspace --features slow --release
+      - run: cargo test --workspace --features slow --release --no-fail-fast
 
   coverage:
     # ROADMAP 1.11.3. Report only, no gating yet. Doctests are not measured (needs nightly).
