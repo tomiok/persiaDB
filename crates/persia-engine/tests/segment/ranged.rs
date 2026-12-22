@@ -13,9 +13,10 @@
 //!    between sections (no read uses it), which the ranged `verify` reports; a byte the whole open accepts the ranged
 //!    open accepts; after both open, the lookups give the same result or the same error, and `verify` fails for both
 //!    or neither. Every truncation and random damage is corruption through ranges too. Damage to the padding and to
-//!    other bytes at once (ROADMAP 15.2.59): the ranged open may pass what the whole open rejects only if, with the
-//!    padding zeroed again, the whole open passes and reads as the ranged segment reads, the ranged `verify` reports
-//!    corruption, and the bytes with the padding zeroed meet this invariant themselves.
+//!    other bytes at once (ROADMAP 15.2.59): the ranged open may pass what the whole open rejects only if it did not
+//!    read the segment whole, some padding byte differs, and, with the padding zeroed again, the whole open passes and
+//!    reads as the ranged segment reads; the ranged `verify` reports corruption, and the bytes with the padding zeroed
+//!    meet this invariant themselves.
 //! 4. I/O errors are not kept: a read that fails with an I/O error fails the open, lookup or verify with
 //!    `ReadError::Io` (never a corruption), and the same call succeeds once the reads do. An FST's first use reads
 //!    nothing (its section was read and kept at the open), so it cannot meet an I/O error.
@@ -649,7 +650,10 @@ fn damage_parity(
 ) -> Result<(), String> {
     judge(
         schema,
-        (damaged, sound, pad, first),
+        damaged,
+        sound,
+        pad,
+        first,
         open(schema, damaged),
         open_ranged(schema, damaged, first),
     )
@@ -659,7 +663,10 @@ fn damage_parity(
 /// over other bytes, to stand in for a ranged open that misses damage.
 fn judge(
     schema: &CollectionSchema,
-    (damaged, sound, pad, first): (&[u8], &[u8], &[usize], u64),
+    damaged: &[u8],
+    sound: &[u8],
+    pad: &[usize],
+    first: u64,
     whole: Result<Segment, ReadError>,
     ranged: Result<Segment, ReadError>,
 ) -> Result<(), String> {
@@ -713,7 +720,8 @@ fn judge(
                     ));
                 }
             }
-            // The ranged `verify` stops at the padding, so the rest of the damage meets the invariant on its own.
+            // The ranged `verify` stops at the padding, so the rest of the damage meets the invariant on its own. One
+            // level deep: `zeroed` has no padding damage, so the call cannot come back to this arm's excuse.
             if zeroed == sound {
                 Ok(())
             } else {
@@ -791,7 +799,7 @@ proptest! {
     })]
 
     /// Random overwrites of a small segment, read by ranges: corruption or the bytes are unchanged, never a panic, and
-    /// the same outcome as the whole reader.
+    /// the outcome [`damage_parity`] holds the two readers to.
     #[test]
     fn random_damage_through_ranges_is_corruption_as_through_whole_bytes(
         edits in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 1..8),
@@ -862,7 +870,7 @@ fn padding_damage_beside_damage_no_open_reads_is_found_by_ranges_as_whole() {
     );
     assert_ne!(
         bytes[0], 0,
-        "byte 0 is zero already: the next test is this one"
+        "byte 0 is zero already: setting it to 0 changes nothing, and this test would be the next one"
     );
     let mut b = bytes.clone();
     b[PAD_AT] = 1;
@@ -937,7 +945,10 @@ fn the_oracle_refuses_a_ranged_open_that_misses_damage_outside_the_padding() {
     for first in FIRSTS {
         let verdict = judge(
             &schema,
-            (&damaged, bytes, pad, first),
+            &damaged,
+            bytes,
+            pad,
+            first,
             open(&schema, &damaged),
             open_ranged(&schema, bytes, first),
         );
@@ -962,7 +973,10 @@ fn the_oracle_refuses_a_miss_beside_padding_damage() {
     for first in FIRSTS {
         let verdict = judge(
             &schema,
-            (&damaged, bytes, pad, first),
+            &damaged,
+            bytes,
+            pad,
+            first,
             open(&schema, &damaged),
             open_ranged(&schema, &padding_only, first),
         );
@@ -988,7 +1002,10 @@ fn the_oracle_refuses_lookups_that_differ_beside_padding_damage() {
     for first in FIRSTS {
         let verdict = judge(
             &schema,
-            (&damaged, bytes, pad, first),
+            &damaged,
+            bytes,
+            pad,
+            first,
             open(&schema, &damaged),
             open_ranged(&schema, &padding_only, first),
         );
