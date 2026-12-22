@@ -227,11 +227,14 @@ jobs:
     # `--no-signature` (the checksum alone). install.ps1 runs in Windows PowerShell 5.1 (`powershell.exe`), the one
     # every Windows has. What the scripts refuse (a changed archive, a bad signature, a machine without an archive) is
     # tested with stand-ins in `cargo test -p xtask` (xtask/src/repo_checks/install.rs and install_ps1.rs), which runs
-    # in the test job on Linux and macOS.
+    # in the test job on Linux and macOS. On a pull request the macOS arm64 runner is left out (ROADMAP 10.5.61: of a
+    # run's arm64 jobs GitHub started one, and cancelled the others unstarted); a push to main runs all three.
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        exclude:
+          - os: ${{ github.event_name == 'pull_request' && 'macos-latest' || '' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -295,10 +298,13 @@ jobs:
     # scripts/dist.sh for both binaries against the Release of the workspace's version (`--dry-run` downloads each
     # archive); on each system it installs `persia` and runs it. `--strategies crate-meta-data`: no source build and no
     # third party's binary hides a missing archive. A version with no Release yet (a release PR) has nothing to install.
+    # On a pull request the macOS arm64 runner is left out (ROADMAP 10.5.61); a push to main runs all three.
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        exclude:
+          - os: ${{ github.event_name == 'pull_request' && 'macos-latest' || '' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -408,11 +414,15 @@ jobs:
     # compiler from source
     # (in a probe, run 50532909601, it was still building cmake for shellcheck after 10 minutes). The job reads no
     # file of the repository, so it checks nothing out, and the step that runs the tap's formulae has no token; what
-    # scripts/tap.sh writes is tested with stand-ins in `cargo test -p xtask` (xtask/src/repo_checks/tap.rs).
+    # scripts/tap.sh writes is tested with stand-ins in `cargo test -p xtask` (xtask/src/repo_checks/tap.rs). On a pull
+    # request the macOS arm64 runner (`macos-26`) is left out (ROADMAP 10.5.61); the Intel Mac stays, and a push to
+    # main runs all four.
     strategy:
       fail-fast: false
       matrix:
         os: [macos-26, macos-26-intel, ubuntu-latest, ubuntu-24.04-arm]
+        exclude:
+          - os: ${{ github.event_name == 'pull_request' && 'macos-26' || '' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:

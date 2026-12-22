@@ -16,6 +16,8 @@
 #[cfg(test)]
 mod binstall;
 #[cfg(test)]
+mod ci_macos;
+#[cfg(test)]
 mod dist;
 #[cfg(test)]
 mod gates;

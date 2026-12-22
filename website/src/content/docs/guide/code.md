@@ -124,9 +124,14 @@ Integer codecs (`delta`, `bitpack`, `postings`, `for_codec`), varints, zigzag, a
 bounds-checked `Reader` / `Writer` live in those modules. They are library primitives. Segment
 writers in `persia-engine` use them (M5).
 
+<!-- /engine-internals -->
+
 ## Checksums
 
-CRC32C is the framing checksum (SPEC §4.1). The wrapper is
+CRC32C is the framing checksum (SPEC §4.1).
+
+<!-- engine-internals -->
+In the engine internals, the CRC32C wrapper is
 [checksum.rs](https://github.com/tomiok/persiaDB/blob/main/crates/persia-format/src/checksum.rs).
 One-shot and streaming:
 
@@ -164,10 +169,15 @@ impl Crc32c {
 A mismatch is `Error::Corrupt` with `Corruption::ChecksumMismatch`, not a panic
 ([verify_crc32c](https://github.com/tomiok/persiaDB/blob/main/crates/persia-format/src/checksum.rs#L23-L25)).
 
+<!-- /engine-internals -->
+
 xxh3-64 and xxh3-128, seed 0, are the content and routing hashes. They are a different tool from
 CRC32C, and blob ids are SHA-256 on purpose
-([hash.rs](https://github.com/tomiok/persiaDB/blob/main/crates/persia-format/src/hash.rs),
-[ADR-0002](https://github.com/tomiok/persiaDB/blob/main/docs/adr/0002-blob-hash-sha256.md)):
+([ADR-0002](https://github.com/tomiok/persiaDB/blob/main/docs/adr/0002-blob-hash-sha256.md)).
+
+<!-- engine-internals -->
+In the engine internals, the xxh3 wrapper is
+[hash.rs](https://github.com/tomiok/persiaDB/blob/main/crates/persia-format/src/hash.rs):
 
 ```text
 pub fn xxh3_64(data: &[u8]) -> u64 {
@@ -175,11 +185,17 @@ pub fn xxh3_64(data: &[u8]) -> u64 {
 }
 ```
 
+<!-- /engine-internals -->
+
 ## Checksummed\<T\>
 
-Fixed-size structures whose CRC sits inside the region use
-[`Checksummed<T>`](https://github.com/tomiok/persiaDB/blob/main/crates/persia-format/src/checksummed.rs#L98-L99).
-The container header and the superblock slots use it (SPEC §4.2, §4.3; `header.rs`, `superblock.rs`). A type describes where the CRC field sits:
+The container header and the superblock slots are fixed-size structures whose CRC sits inside the
+structure (SPEC §4.2, §4.3).
+
+<!-- engine-internals -->
+In the engine internals, both use
+[`Checksummed<T>`](https://github.com/tomiok/persiaDB/blob/main/crates/persia-format/src/checksummed.rs#L98-L99)
+(`header.rs`, `superblock.rs`). A type describes where the CRC field sits:
 
 ```text
 pub trait ChecksummedLayout: Sized {
@@ -202,11 +218,17 @@ pub struct Checksummed<T>(pub T);
 ([checksummed.rs](https://github.com/tomiok/persiaDB/blob/main/crates/persia-format/src/checksummed.rs#L42-L168)).
 Frames are variable-length and do not use this helper. Encode, decode, and scan live in `frame.rs`.
 
+<!-- /engine-internals -->
+
 ## Block codecs
 
+A block's codec byte comes from SPEC §5.2 and
+[ADR-0005](https://github.com/tomiok/persiaDB/blob/main/docs/adr/0005-block-compression-codecs.md).
+
+<!-- engine-internals -->
+In the engine internals,
 [compress.rs](https://github.com/tomiok/persiaDB/blob/main/crates/persia-format/src/compress.rs)
-defines the codec byte from SPEC §5.2 and
-[ADR-0005](https://github.com/tomiok/persiaDB/blob/main/docs/adr/0005-block-compression-codecs.md):
+defines it:
 
 ```text
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

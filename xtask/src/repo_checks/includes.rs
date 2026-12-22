@@ -7,12 +7,14 @@
 //!   `persia-testutil` (a dev-dependency only), `persia-engine-tests` (it needs `persia-testutil`) and `xtask` (repo
 //!   tooling). `fuzz/` is its own workspace, not a member.
 //! - **Their includes stay in their directory.** No `include_str!`, `include_bytes!` or `include!` (with any of
-//!   `(`, `[`, `{`) and no `#[path = "..."]` module attribute in a source file under a published crate's directory
-//!   names a path outside that directory: `cargo package` ships the crate's directory only, so its first publish
-//!   (or a test of the published crate) would fail on one. A path is resolved against the directory of the file
-//!   that names it, as rustc does, and normalized lexically (`.` dropped, `..` pops a component); an argument that
-//!   is not a plain string literal (`concat!(env!("OUT_DIR"), ..)`, a raw string) cannot be checked and is refused
-//!   too. Checks that read files elsewhere in the repository live in `crates/persia-docs`, never published.
+//!   `(`, `[`, `{`) and no `#[path = "..."]` module attribute (also with blanks, `#[ path = "..."]`, as a raw
+//!   identifier, `#[r#path = "..."]`, and applied by a `cfg_attr`, `#[cfg_attr(unix, path = "...")]`: ROADMAP
+//!   10.1.54) in a source file under a published crate's directory names a path outside that directory: `cargo
+//!   package` ships the crate's directory only, so its first publish (or a test of the published crate) would fail
+//!   on one. A path is resolved against the directory of the
+//!   file that names it, as rustc does, and normalized lexically (`.` dropped, `..` pops a component); an argument
+//!   that is not a plain string literal (`concat!(env!("OUT_DIR"), ..)`, a raw string) cannot be checked and is
+//!   refused too. Checks that read files elsewhere in the repository live in `crates/persia-docs`, never published.
 //! - **Copies of fuzz seeds stay equal to the corpus.** A crate's tests that check committed fuzz seeds read copies
 //!   under its `tests/fixtures/fuzz_seeds/<target>/<name>`; each must be byte for byte the file
 //!   `fuzz/corpus/<target>/<name>`, which stays the source (cargo-fuzz reads that directory). A seed changed or
@@ -47,55 +49,156 @@ pub(super) fn normalize(path: &Path) -> Option<PathBuf> {
     Some(out)
 }
 
+/// The offset of the first byte after the blanks (ASCII whitespace, newlines included) at `at` of `text`.
+fn skip_blanks(text: &str, at: usize) -> usize {
+    let rest = text.get(at..).unwrap_or_default();
+    at + (rest.len()
+        - rest
+            .trim_start_matches(|c: char| c.is_ascii_whitespace())
+            .len())
+}
+
+/// Whether the word `word` (not the start of a longer identifier) is at `at` of `text`.
+fn is_word(text: &str, at: usize, word: &str) -> bool {
+    text.get(at..)
+        .and_then(|rest| rest.strip_prefix(word))
+        .is_some_and(|after| !after.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+}
+
+/// The offset of the word `path` of each `path` attribute in `text`, which makes rustc read a module's file from the
+/// path it names: `#[path = "..."]`, with blanks allowed after `#`, `!` and `[` (`#[ path = "..."]`), and `path`
+/// as an attribute a `cfg_attr` applies (`#[cfg_attr(unix, path = "...")]`, also after other attributes and in a
+/// nested `cfg_attr`), which rustc reads as `#[path = "..."]` when the predicate holds; either name may be a raw
+/// identifier (`#[r#path = "..."]`). A `path` inside the predicate (`cfg_attr(all(a, path), ..)`) is not an attribute:
+/// only a word after a comma at the `cfg_attr`'s own depth is.
+fn path_attributes(text: &str) -> Vec<usize> {
+    let mut found = Vec::new();
+    for (hash, _) in text.match_indices('#') {
+        let mut at = skip_blanks(text, hash + 1);
+        if text.get(at..).is_some_and(|rest| rest.starts_with('!')) {
+            at = skip_blanks(text, at + 1);
+        }
+        if !text.get(at..).is_some_and(|rest| rest.starts_with('[')) {
+            continue;
+        }
+        read_attribute(text, skip_blanks(text, at + 1), &mut found);
+    }
+    found
+}
+
+/// The offset of `word` when it, or the raw identifier `r#word` (the same name to rustc: `#[r#path = "..."]` reads a
+/// module's file as `#[path]` does), is the word at `at` of `text`.
+fn attribute_word(text: &str, at: usize, word: &str) -> Option<usize> {
+    let raw = text.get(at..).is_some_and(|rest| rest.starts_with("r#"));
+    let at = if raw { at + 2 } else { at };
+    is_word(text, at, word).then_some(at)
+}
+
+/// The attribute whose name starts at `at` of `text`: a `path` goes into `found` (the offset of its word), and a
+/// `cfg_attr`'s own attributes are read by [`cfg_attr_paths`].
+fn read_attribute(text: &str, at: usize, found: &mut Vec<usize>) {
+    if let Some(path) = attribute_word(text, at, "path") {
+        found.push(path);
+    } else if let Some(cfg_attr) = attribute_word(text, at, "cfg_attr") {
+        cfg_attr_paths(text, cfg_attr + "cfg_attr".len(), found);
+    }
+}
+
+/// The `path` attributes among those of the `cfg_attr` whose name ends at `from` in `text`, into `found` (see
+/// [`path_attributes`]): each attribute follows a comma at depth one of its parentheses (the first comma ends the
+/// predicate), outside string literals; a nested `cfg_attr` is read the same way.
+fn cfg_attr_paths(text: &str, from: usize, found: &mut Vec<usize>) {
+    let open = skip_blanks(text, from);
+    let Some(args) = text.get(open..).filter(|rest| rest.starts_with('(')) else {
+        return;
+    };
+    let (mut depth, mut in_string, mut escaped) = (0usize, false, false);
+    // Every byte compared is ASCII, so a multi-byte character is never taken for one.
+    for (i, b) in args.bytes().enumerate() {
+        if in_string {
+            match b {
+                _ if escaped => escaped = false,
+                b'\\' => escaped = true,
+                b'"' => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_string = true,
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return;
+                }
+            }
+            b',' if depth == 1 => read_attribute(text, skip_blanks(text, open + i + 1), found),
+            _ => {}
+        }
+    }
+}
+
 /// The includes of `text`, the source of `file` (relative to the repository root), whose path is not under
 /// `crate_dir` (relative to the root), as `file:line: ...` messages: the include macros, with any of their three
-/// delimiters, and `#[path = "..."]` attributes, which make rustc read a module's file from that path. A path is
-/// resolved against the directory of `file` (rustc's rule for a `#[path]` outside an inline module, and for every
-/// include). An include whose argument is not a plain string literal, or a macro name not followed by a delimiter,
-/// is reported as unchecked.
+/// delimiters, and the `path` attributes ([`path_attributes`]: `#[path = "..."]`, `#[ path = "..."]`,
+/// `#[cfg_attr(.., path = "...")]`), which make rustc read a module's file from that path; an attribute is reported
+/// at the line of its word `path`. A path is resolved against the directory of `file` (rustc's rule for a `#[path]`
+/// outside an inline module, and for every include). An include whose argument is not a plain string literal, or a
+/// macro name not followed by a delimiter, is reported as unchecked.
 fn includes_outside(file: &Path, text: &str, crate_dir: &Path) -> Vec<String> {
+    const ATTRIBUTE: &str = "#[path";
     let dir = file.parent().unwrap_or(Path::new(""));
-    let mut found = Vec::new();
-    for name in INCLUDE_MACROS.iter().chain(&["#[path"]) {
+    // Each include as (offset, the name it is reported by, the text that starts at the offset).
+    let mut hits: Vec<(usize, &str, &str)> = Vec::new();
+    for name in INCLUDE_MACROS {
         for (at, _) in text.match_indices(name) {
-            let (head, tail) = text.split_at(at);
             // `my_include!(` is another macro.
-            let before = head.chars().next_back();
-            if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
-                continue;
+            let before = text.get(..at).and_then(|head| head.chars().next_back());
+            if !before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                hits.push((at, name, name));
             }
-            let line = head.matches('\n').count() + 1;
-            let where_ = format!("{}:{line}", file.display());
-            let rest = tail.strip_prefix(name).unwrap_or_default().trim_start();
-            // A macro call takes any of the three delimiters (`include_str!["x"]` reads a file as `(` does); the
-            // attribute is `#[path = "..."]`.
-            let opened = if *name == "#[path" {
-                rest.strip_prefix('=')
-            } else {
-                rest.strip_prefix('(')
-                    .or_else(|| rest.strip_prefix('['))
-                    .or_else(|| rest.strip_prefix('{'))
-            };
-            let literal = opened
-                .map(str::trim_start)
-                .and_then(|args| args.strip_prefix('"'))
-                .and_then(|args| args.split_once('"'))
-                .map(|(path, _)| path)
-                .filter(|path| !path.contains('\\'));
-            let Some(path) = literal else {
-                found.push(format!(
+        }
+    }
+    hits.extend(
+        path_attributes(text)
+            .into_iter()
+            .map(|at| (at, ATTRIBUTE, "path")),
+    );
+    let mut found = Vec::new();
+    for (at, name, word) in hits {
+        let (head, tail) = text.split_at(at);
+        let line = head.matches('\n').count() + 1;
+        let where_ = format!("{}:{line}", file.display());
+        let rest = tail.strip_prefix(word).unwrap_or_default().trim_start();
+        // A macro call takes any of the three delimiters (`include_str!["x"]` reads a file as `(` does); the
+        // attribute is `path = "..."`.
+        let opened = if name == ATTRIBUTE {
+            rest.strip_prefix('=')
+        } else {
+            rest.strip_prefix('(')
+                .or_else(|| rest.strip_prefix('['))
+                .or_else(|| rest.strip_prefix('{'))
+        };
+        let literal = opened
+            .map(str::trim_start)
+            .and_then(|args| args.strip_prefix('"'))
+            .and_then(|args| args.split_once('"'))
+            .map(|(path, _)| path)
+            .filter(|path| !path.contains('\\'));
+        let Some(path) = literal else {
+            found.push(format!(
                     "{where_}: `{name}` with an argument that is not a plain string literal, which this check cannot \
                      resolve"
                 ));
-                continue;
-            };
-            let inside = normalize(&dir.join(path)).is_some_and(|p| p.starts_with(crate_dir));
-            if !inside {
-                found.push(format!(
+            continue;
+        };
+        let inside = normalize(&dir.join(path)).is_some_and(|p| p.starts_with(crate_dir));
+        if !inside {
+            found.push(format!(
                     "{where_}: `{name}` names \"{path}\", a file outside {}, which `cargo package` does not ship",
                     crate_dir.display()
                 ));
-            }
         }
     }
     found
@@ -381,4 +484,73 @@ fn includes_resolve_against_their_file() {
         found[0].starts_with("crates/persia/src/a.rs:3: "),
         "{found:?}"
     );
+}
+
+/// The `path` attribute in each spelling rustc reads (ROADMAP 10.1.54): blanks after `#`, `!` and `[`, `path` as an
+/// attribute of a `cfg_attr`, among others or nested, and raw identifiers; a `path` elsewhere in a `cfg_attr` is no
+/// attribute.
+#[test]
+fn path_attributes_are_read_in_every_spelling() {
+    let crate_dir = Path::new("crates/persia");
+    let check = |file: &str, text: &str| includes_outside(Path::new(file), text, crate_dir);
+    // Outside: one finding each, at the line of the word `path`.
+    for (text, line) in [
+        ("#[ path = \"../../../x.rs\" ] mod m;", 1),
+        ("# [path=\"../../../x.rs\"] mod m;", 1),
+        ("#! [ path = \"../../../x.rs\" ]", 1),
+        ("#[cfg_attr(unix, path = \"../../../x.rs\")] mod m;", 1),
+        (
+            "#[cfg_attr(any(unix, windows), allow(dead_code), path = \"../../../x.rs\")] mod m;",
+            1,
+        ),
+        (
+            "#[cfg_attr(unix, cfg_attr(test, path = \"../../../x.rs\"))] mod m;",
+            1,
+        ),
+        ("#[\n    path = \"../../../x.rs\"\n]\nmod m;", 2),
+        // Raw identifiers, which rustc reads as the same attributes.
+        ("#[r#path = \"../../../x.rs\"] mod m;", 1),
+        ("#[r#cfg_attr(all(), r#path = \"../../../x.rs\")] mod m;", 1),
+        (
+            "#[cfg_attr(\n    unix,\n    path = \"../../../x.rs\"\n)]\nmod m;",
+            3,
+        ),
+    ] {
+        let found = check("crates/persia/src/a.rs", text);
+        assert_eq!(found.len(), 1, "{text}: {found:?}");
+        assert!(
+            found[0].starts_with(&format!("crates/persia/src/a.rs:{line}: `#[path` names ")),
+            "{text}: {found:?}"
+        );
+    }
+    // Not a literal, through a `cfg_attr` too: refused, as it cannot be resolved.
+    let found = check(
+        "crates/persia/src/a.rs",
+        "#[cfg_attr(unix, path = concat!(\"x\"))] mod m;",
+    );
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("not a plain string literal"), "{found:?}");
+    // Inside the crate, or no `path` attribute: a predicate or a string that says `path`, another attribute.
+    for (file, text) in [
+        (
+            "crates/persia/tests/blob.rs",
+            "#[cfg_attr(unix, path = \"support/store.rs\")]\nmod store;",
+        ),
+        (
+            "crates/persia/src/a.rs",
+            "#[cfg_attr(miri, ignore = \"slow, path = \\\"../../../x\\\" in a string\")] fn f() {}",
+        ),
+        (
+            "crates/persia/src/a.rs",
+            "#[cfg_attr(all(unix, path), allow(dead_code))] fn f() {}",
+        ),
+        ("crates/persia/src/a.rs", "#[pathological] fn f() {}"),
+        (
+            "crates/persia/src/a.rs",
+            "#[cfg_attr(feature = \"x\", doc = \" path = ../../../x\")] fn f() {}",
+        ),
+    ] {
+        let found = check(file, text);
+        assert!(found.is_empty(), "{text}: {found:?}");
+    }
 }

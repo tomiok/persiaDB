@@ -33,10 +33,10 @@
 //! `website/src/status.mjs`) are checked by `website/src/status.test.mjs`, not here.
 //!
 //! **Reading.** A path may start with `::` and have blanks around `::`; inline code is every backtick span (of any
-//! run length) and every `<code>...</code>`. Known limits: a renamed import (`use persia as p; p::internal`) and a
-//! method named on a value (`page.next_cursor()`) are not resolved, as the check does not type the text; in a
-//! sample rustdoc compiling it refuses both where they name nothing public (`persia-docs` run alone), and outside
-//! samples review catches them.
+//! run length) and every `<code>...</code>`, also with attributes (`<code class="...">`). Known limits: a renamed
+//! import (`use persia as p; p::internal`) and a method named on a value (`page.next_cursor()`) are not resolved, as
+//! the check does not type the text; in a sample rustdoc compiling it refuses both where they name nothing public
+//! (`persia-docs` run alone), and outside samples review catches them.
 
 // Test-only tooling: every string index here is the position of an ASCII byte (an identifier character, `:`, `{`,
 // `}`, `,` or a backtick), so it is on a char boundary.
@@ -337,8 +337,8 @@ fn words(code: &str) -> impl Iterator<Item = &str> {
 }
 
 /// The inline code of one line of Markdown: each span between a run of backticks and the next run of the same
-/// length (`` ``Database`` `` as well as `` `Database` ``), and the text of each `<code>...</code>`. A span that
-/// does not close on its line is not read.
+/// length (`` ``Database`` `` as well as `` `Database` ``), and the text of each `<code>...</code>`
+/// (also `<code class="...">`, with attributes: ROADMAP 10.1.54). A span that does not close on its line is not read.
 fn inline_code(line: &str) -> Vec<&str> {
     let mut spans = Vec::new();
     let mut rest = line;
@@ -355,7 +355,16 @@ fn inline_code(line: &str) -> Vec<&str> {
         rest = &after[close + run..];
     }
     let mut rest = line;
-    while let Some((_, tail)) = rest.split_once("<code>") {
+    while let Some(open) = rest.find("<code") {
+        let tail = &rest[open + "<code".len()..];
+        // `<code>`, or `<code` and attributes (`<code class="language-rust">`); not another tag (`<codex>`).
+        if !tail.starts_with(|c: char| c == '>' || c.is_ascii_whitespace()) {
+            rest = tail;
+            continue;
+        }
+        let Some((_, tail)) = tail.split_once('>') else {
+            break;
+        };
         let Some((code, after)) = tail.split_once("</code>") else {
             break;
         };
@@ -580,6 +589,49 @@ fn guides_name_only_the_public_api() {
     );
 }
 
+/// The crate-layout guide marks each engine quote of its second half on its own (ROADMAP 10.1.56), so the prose
+/// between them, its section headings among it, is read by [`guides_name_only_the_public_api`]: one part per quoted
+/// file (`lib.rs`, `checksum.rs`, `hash.rs`, `checksummed.rs`, `compress.rs`), no heading inside a part, and the
+/// prose that links ADR-0002 and ADR-0005 outside them.
+#[test]
+fn code_md_marks_each_engine_quote_on_its_own() {
+    const PAGE: &str = "website/src/content/docs/guide/code.md";
+    let text = read(PAGE);
+    let checked = checked_lines(PAGE, &text).unwrap();
+    let parts = text
+        .lines()
+        .filter(|l| l.trim() == "<!-- engine-internals -->")
+        .count();
+    assert!(parts >= 5, "{PAGE}: {parts} engine-internals parts");
+    let headings: Vec<usize> = (1..)
+        .zip(text.lines())
+        .filter(|(_, l)| l.starts_with("## "))
+        .map(|(n, _)| n)
+        .collect();
+    assert!(headings.len() >= 5, "{PAGE}: headings at {headings:?}");
+    for n in headings {
+        assert!(
+            checked[n],
+            "{PAGE}:{n}: a heading inside an engine-internals part"
+        );
+    }
+    // Prose between two quotes of one section, and before a section's first quote: the links to ADR-0002 and
+    // ADR-0005, which no part needs.
+    for link in [
+        "0002-blob-hash-sha256.md",
+        "0005-block-compression-codecs.md",
+    ] {
+        let n = (1..)
+            .zip(text.lines())
+            .find(|(_, l)| l.contains(link))
+            .map_or_else(|| panic!("{PAGE}: no link to {link}"), |(n, _)| n);
+        assert!(
+            checked[n],
+            "{PAGE}:{n}: the link to {link} is inside an engine-internals part"
+        );
+    }
+}
+
 const SNAPSHOT: &str = "\
 # a comment naming persia::Nothing
 #[non_exhaustive] pub struct persia::Hit
@@ -656,9 +708,10 @@ fn paths_expand_groups_and_start_at_a_root() {
 fn pages_are_checked_against_the_snapshot() {
     let api = Api::parse(SNAPSHOT);
     let check = |page: &str, text: &str, runs: bool| page_violations(page, text, &api, Some(runs));
-    // Clean: listed paths, another crate's paths, domain terms in prose, a status token.
+    // Clean: listed paths, another crate's paths, domain terms in prose, a status token, a tag that is no `<code>`.
     let clean = "Call `Db::open` or `persia::Db::open`; `Vec::new` and `serde_json::Value::String` are not ours.\n\
                  A Database file holds segments and a manifest. %%ENGINE_CALLS%%\n\
+                 <codex>Database</codex> is no code element, <code>Db</code> is.\n\
                  ```json\n{\"q\": \"x\"}\n```\n";
     assert!(
         check("a.md", clean, false).is_empty(),
@@ -699,6 +752,15 @@ fn pages_are_checked_against_the_snapshot() {
         ),
         ("The engine's ``Database`` type.", "engine type"),
         ("The engine's <code>Database</code> type.", "engine type"),
+        // An HTML code element with attributes (ROADMAP 10.1.54).
+        (
+            "The engine's <code class=\"language-rust\">Database</code> type.",
+            "engine type",
+        ),
+        (
+            "The engine's <code\tdata-x='y'>Database</code> type.",
+            "engine type",
+        ),
         ("```rust\nfn main() {}\n```", "does not run"),
     ] {
         let found = check("a.md", text, false);

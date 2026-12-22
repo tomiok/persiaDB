@@ -182,6 +182,33 @@ fn difference(shown: &Fence<'_>, want: &[String]) -> Option<String> {
     ))
 }
 
+/// The lines of the first `toml` block of `blocks`.
+fn first_toml(blocks: &[Fence<'_>]) -> Option<Vec<String>> {
+    blocks
+        .iter()
+        .find(|f| first_word(f.info) == "toml")
+        .map(|f| f.lines.iter().map(|(_, l)| (*l).to_owned()).collect())
+}
+
+/// What is wrong with the dependency block of `s`'s sample, which starts at line `at`, as a message, or `None`:
+/// `before` are the page's fences between its line `after` and the sample, and `twin_page` the twin page's text,
+/// whose first `toml` block (anywhere on it: the real page has it before `twin_after`) is the one the sample needs. A
+/// missing block is wrong when [`Shown::requires_toml`] says so, a block that differs from the twin page's always
+/// (ROADMAP 10.1.59).
+fn toml_problem(s: &Shown, before: &[Fence<'_>], at: usize, twin_page: &str) -> Option<String> {
+    match first_toml(before) {
+        None if s.requires_toml => Some(format!(
+            "{}: no `toml` dependency block before the sample at line {at}, so it does not paste into a fresh crate",
+            s.page
+        )),
+        Some(shown) if first_toml(&fences(twin_page)).as_ref() != Some(&shown) => Some(format!(
+            "{}: the `toml` block before the sample is not {}'s",
+            s.page, s.twin
+        )),
+        _ => None,
+    }
+}
+
 /// The pages `crates/persia-docs` runs, relative to the root: those [`DOC_MODULE`] lists, which must be wired.
 pub(super) fn doctested_pages() -> Vec<std::path::PathBuf> {
     let src = Path::new("crates/persia-docs/src");
@@ -241,29 +268,16 @@ fn shown_samples_equal_a_doctest() {
             })),
         }
         // The dependency block before the sample: there when the entry requires it, and the twin page's.
-        let toml = |blocks: &[Fence<'_>]| -> Option<Vec<String>> {
-            blocks
-                .iter()
-                .find(|f| first_word(f.info) == "toml")
-                .map(|f| f.lines.iter().map(|(_, l)| (*l).to_owned()).collect())
-        };
-        let shown_toml = shown_blocks
+        let before = shown_blocks
             .iter()
             .position(|f| std::ptr::eq(f, shown))
-            .and_then(|at| toml(&shown_blocks[..at]));
-        match shown_toml {
-            None if s.requires_toml => found.push(format!(
-                "{}: no `toml` dependency block before the sample at line {}, so it does not paste into a fresh crate",
-                s.page, shown.at
-            )),
-            Some(shown_toml) if toml(&fences(&twin_page)).as_ref() != Some(&shown_toml) => {
-                found.push(format!(
-                    "{}: the `toml` block before the sample is not {}'s",
-                    s.page, s.twin
-                ));
-            }
-            _ => {}
-        }
+            .unwrap_or_default();
+        found.extend(toml_problem(
+            s,
+            &shown_blocks[..before],
+            shown.at,
+            &twin_page,
+        ));
     }
     assert!(found.is_empty(), "{found:#?}");
 }
@@ -348,4 +362,40 @@ fn twins_read_as_shown() {
     );
     assert_eq!(first_word("rust title=\"src/main.rs\""), "rust");
     assert_eq!(first_word("rust,ignore"), "rust");
+}
+
+#[test]
+fn a_samples_toml_block_is_the_twin_pages() {
+    let entry = |requires_toml| Shown {
+        page: "README.md",
+        after: "## Quickstart",
+        twin: GETTING_STARTED,
+        twin_after: GETTING_STARTED_AFTER,
+        requires_toml,
+    };
+    // The twin page's first `toml` block, before its sample's heading as on the real page.
+    let twin = "Add it:\n```toml\n[dependencies]\npersia = \"=1.0.0\"\n```\n## Open\n```rust\nfn main() {}\n```\n";
+    let same = fences("```toml title=\"Cargo.toml\"\n[dependencies]\npersia = \"=1.0.0\"\n```\n");
+    let other = fences("```toml\n[dependencies]\npersia = \"1\"\n```\n");
+    let none = fences("Text, and a `json` block:\n```json\n{}\n```\n");
+    // With the block: the twin page's passes, another fails, also where the entry does not require one.
+    for requires in [true, false] {
+        assert_eq!(toml_problem(&entry(requires), &same, 9, twin), None);
+        let found = toml_problem(&entry(requires), &other, 9, twin).unwrap();
+        assert_eq!(
+            found,
+            format!("README.md: the `toml` block before the sample is not {GETTING_STARTED}'s")
+        );
+        // A twin page without a block has none to equal.
+        let found = toml_problem(&entry(requires), &same, 9, "```rust\nfn main() {}\n```\n");
+        assert!(found.unwrap().contains("is not"));
+    }
+    // Without the block: wrong when the entry requires it, and only then.
+    let found = toml_problem(&entry(true), &none, 9, twin).unwrap();
+    assert!(
+        found.starts_with("README.md: no `toml` dependency block before the sample at line 9,"),
+        "{found}"
+    );
+    assert_eq!(toml_problem(&entry(true), &[], 9, twin), Some(found));
+    assert_eq!(toml_problem(&entry(false), &none, 9, twin), None);
 }

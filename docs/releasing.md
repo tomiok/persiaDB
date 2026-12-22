@@ -169,7 +169,8 @@ without the section when GitHub's attestation of the Release's assets verifies, 
 that was not tried here. For a checked download, use
 [the install script](#the-install-script) or [Verifying a download](#verifying-a-download). `cargo test -p xtask`
 holds both tables to the names `scripts/dist.sh` writes, and CI's `binstall` job resolves every target against the
-Release of the workspace's version and installs `persia` that way on Linux, macOS and Windows.
+Release of the workspace's version and installs `persia` that way on Linux, macOS and Windows (macOS on `main` only:
+a pull request leaves the macOS arm64 runner out, ROADMAP 10.5.61).
 
 ### Linux: the glibc floor
 
@@ -566,7 +567,8 @@ not on it. `-ExecutionPolicy Bypass` applies to that one run, where the machine'
 script. Where Windows PowerShell 5.1 offers no TLS 1.2 by default (an older .NET), run
 `[Net.ServicePointManager]::SecurityProtocol = 'Tls12'` before the `Invoke-WebRequest` above: GitHub refuses older
 versions (the script asks for TLS 1.2 itself). CI's `install` job runs `install.sh` against the newest Release on
-Linux (with the pinned cosign of `scripts/dist.sh`) and on macOS (`--no-signature`), and `install.ps1` on Windows, in
+Linux (with the pinned cosign of `scripts/dist.sh`) and on macOS (`--no-signature`; on `main` only, as a pull
+request leaves the macOS arm64 runner out, ROADMAP 10.5.61), and `install.ps1` on Windows, in
 Windows PowerShell 5.1, with cosign of the same version, pinned in the job: twice, the second time over the binary
 the first installed, and with `-Version` (the script's reading of the list of releases, which it asks for without
 one, runs there on the job's own answer). `scripts/powershell.sh` lints `install.ps1` with PSScriptAnalyzer
@@ -642,8 +644,8 @@ run for: the newest, a pre-release included, once step 7 of the checklist is don
 - **What a user of the tap trusts.** The tap's repository: a formula is Ruby that Homebrew runs, and whoever can
   push to the tap decides what it installs. That is the maintainer's account and the tap's own workflow. Past its
   first commit, the tap changes through that workflow or by the maintainer's hand.
-- **What CI runs.** The `brew` job, on `macos-26`, `macos-26-intel`, `ubuntu-latest` and `ubuntu-24.04-arm`, with
-  the Homebrew of the runner's image: `brew install tomiok/persia/persia` from the tap as it is, the installed
+- **What CI runs.** The `brew` job, on `macos-26`, `macos-26-intel`, `ubuntu-latest` and `ubuntu-24.04-arm` (a pull
+  request leaves `macos-26` out, ROADMAP 10.5.61), with the Homebrew of the runner's image: `brew install tomiok/persia/persia` from the tap as it is, the installed
   `persia` must print the version of the newest Release, and after `brew trust tomiok/persia` both formulae must
   pass `brew audit --strict --online`. `brew style tomiok/persia` runs on the three other runners and not on the
   Intel Mac, where Homebrew has no bottle of shellcheck and builds it from source (a probe's job there ran into its
