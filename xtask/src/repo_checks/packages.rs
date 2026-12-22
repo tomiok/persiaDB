@@ -181,9 +181,9 @@ fn mentions(statement: &str, name: &str) -> Option<usize> {
     })
 }
 
-/// Each brace of `code` that opens (`+1`) or closes (`-1`) a block, in order: the char literals `'{'` and `'}'`, and what
-/// [`code_of`] drops (the contents of plain string literals, `//` comments), are no braces; a `/* */` comment is read as
-/// code, and a raw string as a plain one (so a `\` or a `"` in it can move where the string ends).
+/// Each brace of `code` that opens (`+1`) or closes (`-1`) a block, in order: the char literals `'{'` and `'}'`, and
+/// what [`code_of`] drops (the contents of plain string literals, `//` comments), are no braces; a `/* */` comment is
+/// read as code, and a raw string as a plain one (so a `\` or a `"` in it can move where the string ends).
 fn braces(code: &str) -> Vec<isize> {
     code_of(code)
         .replace("'{'", "")
@@ -397,7 +397,8 @@ pub(super) fn runtime_reads_outside(file: &Path, text: &str) -> Vec<String> {
         }
     }
     let mut found = Vec::new();
-    // A statement that names a root twice binds it once.
+    // A `let` that names a root twice binds it once; two `let`s of one statement (`let a = ..; let b = ..;` on a line)
+    // are two bindings.
     let mut bindings = std::collections::BTreeSet::new();
     for (at, root) in roots {
         let statement = statement_around(text, at);
@@ -407,7 +408,9 @@ pub(super) fn runtime_reads_outside(file: &Path, text: &str) -> Vec<String> {
             &format!("`{root}`"),
             statement,
         ));
-        if bindings.insert(statement_span(text, at).0) {
+        let start = statement_span(text, at).0;
+        let binding = text.get(start..at).and_then(last_let).map(|l| start + l);
+        if bindings.insert(binding) {
             found.extend(climbs_on_binding(file, text, at, root));
         }
     }
@@ -867,4 +870,21 @@ fn a_climb_on_a_binding_of_a_root_is_refused() {
     assert_eq!(bound_name("let (a, b) = ("), None);
     assert_eq!(bound_name("let _ = "), None);
     assert_eq!(bound_name("outlet = "), None);
+}
+
+#[test]
+fn two_lets_of_roots_on_one_line_are_two_bindings() {
+    let file = Path::new("crates/x/tests/t.rs");
+    // The second `let` of the line is followed too; one `let` that names a root twice is still one binding.
+    for text in [
+        "let dir = Path::new(env!(\"CARGO_MANIFEST_DIR\")); let root = std::env::current_dir().unwrap();\nroot.pop();",
+        "let root = Path::new(env!(\"CARGO_MANIFEST_DIR\")).join(env!(\"CARGO_MANIFEST_DIR\"));\nroot.pop();",
+    ] {
+        let found = runtime_reads_outside(file, text);
+        assert_eq!(found.len(), 1, "{text}: {found:?}");
+        assert!(
+            found[0].starts_with("crates/x/tests/t.rs:2: `root` (bound to "),
+            "{text}: {found:?}"
+        );
+    }
 }
