@@ -192,8 +192,9 @@ fn first_toml(blocks: &[Fence<'_>]) -> Option<Vec<String>> {
 
 /// What is wrong with the dependency block of `s`'s sample, which starts at line `at`, as a message, or `None`:
 /// `before` are the page's fences between its line `after` and the sample, and `twin_page` the twin page's text,
-/// whose first `toml` block (before its line `twin_after` too) is the one the sample needs. A missing block is wrong
-/// when [`Shown::requires_toml`] says so, a block that differs from the twin page's always (ROADMAP 10.1.59).
+/// whose first `toml` block (anywhere on it: the real page has it before `twin_after`) is the one the sample needs. A
+/// missing block is wrong when [`Shown::requires_toml`] says so, a block that differs from the twin page's always
+/// (ROADMAP 10.1.59).
 fn toml_problem(s: &Shown, before: &[Fence<'_>], at: usize, twin_page: &str) -> Option<String> {
     match first_toml(before) {
         None if s.requires_toml => Some(format!(

@@ -639,11 +639,13 @@ read one statement: a path bound from `CARGO_MANIFEST_DIR` or `current_dir()` in
 one (`root.pop()`, `root.parent()`, `root.join("../x")`) was not refused, and its advice to put a `.parent(` on a
 descendant of the root in a statement of its own was the way around the check. The check now follows the name a root
 statement binds (`let root = ...`, also `let mut root` and `let root: T`) to the end of its block, or to a `let` that
-binds the name again: a later statement that names it and climbs (a `..` literal, a `.parent(`, `.ancestors(` or
-`.pop(` call) is refused too, and `.pop(` joins the climbs refused in the root statement itself. It does not follow
-the data flow: a binding made from the root's (`let p = root.join("x")`) is not followed. A test that needs a
-directory of the crate joins it from the root. No statement of the tree is refused: in the published crates the check
-follows five bindings of a root (`persia-cli`'s `src/segment.rs`, `persia-engine`'s
-`tests/unicode_tables_report_open.rs`, `persia-format`'s `tests/container_header_props.rs` and
-`tests/frame_props.rs`, and `before` in `persia`'s `tests/backup_relative_dest.rs`) and `restored` there, bound to
-the result of `set_current_dir(`, which the `current_dir(` match also finds; none of them is climbed.
+binds the name again (one in a nested block shadows it to that block's end only): a later statement that names it
+and climbs (a `..` literal, a `.parent(`, `.ancestors(` or `.pop(` call; in a string, a format capture such as
+`"{root}/../x"` names it) is refused too, and `.pop(` joins the climbs refused in the root statement itself. A `..`
+in a `//` comment is not read, in the root statement too. It does not follow the data flow: a binding made from the
+root's (`let p = root.join("x")`) is not followed. A test that needs a directory of the crate joins it from the root.
+No statement of the tree is refused: in the published crates the check follows five bindings of a root
+(`persia-cli`'s `src/segment.rs`, `persia-engine`'s `tests/unicode_tables_report_open.rs`, `persia-format`'s
+`tests/container_header_props.rs` and `tests/frame_props.rs`, and `before` in `persia`'s
+`tests/backup_relative_dest.rs`) and `restored` there, bound to the result of `set_current_dir(`, which the
+`current_dir(` match also finds; none of them is climbed.

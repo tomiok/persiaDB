@@ -7,10 +7,11 @@
 //!   `persia-testutil` (a dev-dependency only), `persia-engine-tests` (it needs `persia-testutil`) and `xtask` (repo
 //!   tooling). `fuzz/` is its own workspace, not a member.
 //! - **Their includes stay in their directory.** No `include_str!`, `include_bytes!` or `include!` (with any of
-//!   `(`, `[`, `{`) and no `#[path = "..."]` module attribute (also with blanks, `#[ path = "..."]`, and applied
-//!   by a `cfg_attr`, `#[cfg_attr(unix, path = "...")]`: ROADMAP 10.1.54) in a source file under a published crate's
-//!   directory names a path outside that directory: `cargo package` ships the crate's directory only, so its first
-//!   publish (or a test of the published crate) would fail on one. A path is resolved against the directory of the
+//!   `(`, `[`, `{`) and no `#[path = "..."]` module attribute (also with blanks, `#[ path = "..."]`, as a raw
+//!   identifier, `#[r#path = "..."]`, and applied by a `cfg_attr`, `#[cfg_attr(unix, path = "...")]`: ROADMAP
+//!   10.1.54) in a source file under a published crate's directory names a path outside that directory: `cargo
+//!   package` ships the crate's directory only, so its first publish (or a test of the published crate) would fail
+//!   on one. A path is resolved against the directory of the
 //!   file that names it, as rustc does, and normalized lexically (`.` dropped, `..` pops a component); an argument
 //!   that is not a plain string literal (`concat!(env!("OUT_DIR"), ..)`, a raw string) cannot be checked and is
 //!   refused too. Checks that read files elsewhere in the repository live in `crates/persia-docs`, never published.
@@ -67,8 +68,9 @@ fn is_word(text: &str, at: usize, word: &str) -> bool {
 /// The offset of the word `path` of each `path` attribute in `text`, which makes rustc read a module's file from the
 /// path it names: `#[path = "..."]`, with blanks allowed after `#`, `!` and `[` (`#[ path = "..."]`), and `path`
 /// as an attribute a `cfg_attr` applies (`#[cfg_attr(unix, path = "...")]`, also after other attributes and in a
-/// nested `cfg_attr`), which rustc reads as `#[path = "..."]` when the predicate holds. A `path` inside the predicate
-/// (`cfg_attr(all(a, path), ..)`) is not an attribute: only a word after a comma at the `cfg_attr`'s own depth is.
+/// nested `cfg_attr`), which rustc reads as `#[path = "..."]` when the predicate holds; either name may be a raw
+/// identifier (`#[r#path = "..."]`). A `path` inside the predicate (`cfg_attr(all(a, path), ..)`) is not an attribute:
+/// only a word after a comma at the `cfg_attr`'s own depth is.
 fn path_attributes(text: &str) -> Vec<usize> {
     let mut found = Vec::new();
     for (hash, _) in text.match_indices('#') {
@@ -79,14 +81,27 @@ fn path_attributes(text: &str) -> Vec<usize> {
         if !text.get(at..).is_some_and(|rest| rest.starts_with('[')) {
             continue;
         }
-        let at = skip_blanks(text, at + 1);
-        if is_word(text, at, "path") {
-            found.push(at);
-        } else if is_word(text, at, "cfg_attr") {
-            cfg_attr_paths(text, at + "cfg_attr".len(), &mut found);
-        }
+        read_attribute(text, skip_blanks(text, at + 1), &mut found);
     }
     found
+}
+
+/// The offset of `word` when it, or the raw identifier `r#word` (the same name to rustc: `#[r#path = "..."]` reads a
+/// module's file as `#[path]` does), is the word at `at` of `text`.
+fn attribute_word(text: &str, at: usize, word: &str) -> Option<usize> {
+    let raw = text.get(at..).is_some_and(|rest| rest.starts_with("r#"));
+    let at = if raw { at + 2 } else { at };
+    is_word(text, at, word).then_some(at)
+}
+
+/// The attribute whose name starts at `at` of `text`: a `path` goes into `found` (the offset of its word), and a
+/// `cfg_attr`'s own attributes are read by [`cfg_attr_paths`].
+fn read_attribute(text: &str, at: usize, found: &mut Vec<usize>) {
+    if let Some(path) = attribute_word(text, at, "path") {
+        found.push(path);
+    } else if let Some(cfg_attr) = attribute_word(text, at, "cfg_attr") {
+        cfg_attr_paths(text, cfg_attr + "cfg_attr".len(), found);
+    }
 }
 
 /// The `path` attributes among those of the `cfg_attr` whose name ends at `from` in `text`, into `found` (see
@@ -118,14 +133,7 @@ fn cfg_attr_paths(text: &str, from: usize, found: &mut Vec<usize>) {
                     return;
                 }
             }
-            b',' if depth == 1 => {
-                let word = skip_blanks(text, open + i + 1);
-                if is_word(text, word, "path") {
-                    found.push(word);
-                } else if is_word(text, word, "cfg_attr") {
-                    cfg_attr_paths(text, word + "cfg_attr".len(), found);
-                }
-            }
+            b',' if depth == 1 => read_attribute(text, skip_blanks(text, open + i + 1), found),
             _ => {}
         }
     }
@@ -478,8 +486,9 @@ fn includes_resolve_against_their_file() {
     );
 }
 
-/// The `path` attribute in each spelling rustc reads (ROADMAP 10.1.54): blanks after `#`, `!` and `[`, and `path` as
-/// an attribute of a `cfg_attr`, among others or nested; a `path` elsewhere in a `cfg_attr` is no attribute.
+/// The `path` attribute in each spelling rustc reads (ROADMAP 10.1.54): blanks after `#`, `!` and `[`, `path` as an
+/// attribute of a `cfg_attr`, among others or nested, and raw identifiers; a `path` elsewhere in a `cfg_attr` is no
+/// attribute.
 #[test]
 fn path_attributes_are_read_in_every_spelling() {
     let crate_dir = Path::new("crates/persia");
@@ -488,6 +497,7 @@ fn path_attributes_are_read_in_every_spelling() {
     for (text, line) in [
         ("#[ path = \"../../../x.rs\" ] mod m;", 1),
         ("# [path=\"../../../x.rs\"] mod m;", 1),
+        ("#! [ path = \"../../../x.rs\" ]", 1),
         ("#[cfg_attr(unix, path = \"../../../x.rs\")] mod m;", 1),
         (
             "#[cfg_attr(any(unix, windows), allow(dead_code), path = \"../../../x.rs\")] mod m;",
@@ -498,6 +508,9 @@ fn path_attributes_are_read_in_every_spelling() {
             1,
         ),
         ("#[\n    path = \"../../../x.rs\"\n]\nmod m;", 2),
+        // Raw identifiers, which rustc reads as the same attributes.
+        ("#[r#path = \"../../../x.rs\"] mod m;", 1),
+        ("#[r#cfg_attr(all(), r#path = \"../../../x.rs\")] mod m;", 1),
         (
             "#[cfg_attr(\n    unix,\n    path = \"../../../x.rs\"\n)]\nmod m;",
             3,

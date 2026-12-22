@@ -591,7 +591,8 @@ fn guides_name_only_the_public_api() {
 
 /// The crate-layout guide marks each engine quote of its second half on its own (ROADMAP 10.1.56), so the prose
 /// between them, its section headings among it, is read by [`guides_name_only_the_public_api`]: one part per quoted
-/// file (`lib.rs`, `checksum.rs`, `hash.rs`, `checksummed.rs`, `compress.rs`), and no heading inside a part.
+/// file (`lib.rs`, `checksum.rs`, `hash.rs`, `checksummed.rs`, `compress.rs`), no heading inside a part, and the
+/// prose that links ADR-0002 and ADR-0005 outside them.
 #[test]
 fn code_md_marks_each_engine_quote_on_its_own() {
     const PAGE: &str = "website/src/content/docs/guide/code.md";
@@ -612,6 +613,21 @@ fn code_md_marks_each_engine_quote_on_its_own() {
         assert!(
             checked[n],
             "{PAGE}:{n}: a heading inside an engine-internals part"
+        );
+    }
+    // Prose between two quotes of one section, and before a section's first quote: the links to ADR-0002 and
+    // ADR-0005, which no part needs.
+    for link in [
+        "0002-blob-hash-sha256.md",
+        "0005-block-compression-codecs.md",
+    ] {
+        let n = (1..)
+            .zip(text.lines())
+            .find(|(_, l)| l.contains(link))
+            .map_or_else(|| panic!("{PAGE}: no link to {link}"), |(n, _)| n);
+        assert!(
+            checked[n],
+            "{PAGE}:{n}: the link to {link} is inside an engine-internals part"
         );
     }
 }

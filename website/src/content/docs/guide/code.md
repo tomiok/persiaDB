@@ -131,7 +131,7 @@ writers in `persia-engine` use them (M5).
 CRC32C is the framing checksum (SPEC §4.1).
 
 <!-- engine-internals -->
-In the engine internals, the wrapper is
+In the engine internals, the CRC32C wrapper is
 [checksum.rs](https://github.com/tomiok/persiaDB/blob/main/crates/persia-format/src/checksum.rs).
 One-shot and streaming:
 
@@ -176,7 +176,7 @@ CRC32C, and blob ids are SHA-256 on purpose
 ([ADR-0002](https://github.com/tomiok/persiaDB/blob/main/docs/adr/0002-blob-hash-sha256.md)).
 
 <!-- engine-internals -->
-In the engine internals, the wrapper is
+In the engine internals, the xxh3 wrapper is
 [hash.rs](https://github.com/tomiok/persiaDB/blob/main/crates/persia-format/src/hash.rs):
 
 ```text
@@ -190,7 +190,7 @@ pub fn xxh3_64(data: &[u8]) -> u64 {
 ## Checksummed\<T\>
 
 The container header and the superblock slots are fixed-size structures whose CRC sits inside the
-region (SPEC §4.2, §4.3).
+structure (SPEC §4.2, §4.3).
 
 <!-- engine-internals -->
 In the engine internals, both use

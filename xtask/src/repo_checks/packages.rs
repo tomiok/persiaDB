@@ -12,8 +12,9 @@
 //!   a comment, a statement that starts from another path) is not a read. The rule follows the name such a
 //!   statement binds, not the data flow (ROADMAP 10.1.69): after `let root = PathBuf::from(env!(..));` (or
 //!   `let mut root`, `let root: T`), a later statement of the same block that names `root` and climbs in one of
-//!   those ways (`root.pop()`, `root.parent()`, `root.join("../x")`) is refused too, until a `let` binds `root`
-//!   again; what is made from it (`let p = root.join("x")`) is not followed. It is conservative: a climb on a
+//!   those ways (`root.pop()`, `root.parent()`, `root.join("../x")`; a name in a string counts as a format capture,
+//!   `"{root}/../x"`) is refused too, until a `let` binds `root` again (in a nested block, only to that block's
+//!   end); what is made from it (`let p = root.join("x")`) is not followed. It is conservative: a climb on a
 //!   descendant of the root (`Path::new(env!(..)).join("tests/x").parent()`, or `p.parent()` when that `p` was
 //!   bound to one) is refused too; join the path the test needs from the root instead.
 //! - **No dev-dependency that is never published.** `cargo package` strips path-only dev-dependencies, so a test that
@@ -135,16 +136,21 @@ fn is_ident_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
+/// The offset of the last `let ` keyword of `text` (not the end of a word such as `outlet `).
+fn last_let(text: &str) -> Option<usize> {
+    text.rmatch_indices("let ").map(|(at, _)| at).find(|&at| {
+        !text
+            .get(..at)
+            .and_then(|before| before.chars().next_back())
+            .is_some_and(is_ident_char)
+    })
+}
+
 /// The name a `let` binds in `head`, the part of a statement before a root it names: the last `let` in it that no `;`
 /// follows, as `let NAME =`, `let mut NAME =` or `let NAME: T =`. `None` for no `let`, `_`, or a pattern
 /// (`let (a, b) =`, `if let Some(x) =`).
 fn bound_name(head: &str) -> Option<&str> {
-    let at = head.rmatch_indices("let ").map(|(at, _)| at).find(|&at| {
-        !head
-            .get(..at)
-            .and_then(|before| before.chars().next_back())
-            .is_some_and(is_ident_char)
-    })?;
+    let at = last_let(head)?;
     let rest = head.get(at + "let ".len()..)?;
     if rest.contains(';') {
         return None;
@@ -158,7 +164,8 @@ fn bound_name(head: &str) -> Option<&str> {
 }
 
 /// The offset of the first mention of the identifier `name` in `statement`, outside `//` comments and not after a `.`
-/// (`other.name` is a field of another value); a mention in a string literal counts (`format!("{name}/../x")`).
+/// (`other.name` is a field of another value); in a string literal only a format capture counts
+/// (`format!("{name}/../x")`, `{name:?}`), not a word of a message.
 fn mentions(statement: &str, name: &str) -> Option<usize> {
     statement.match_indices(name).map(|(at, _)| at).find(|&at| {
         let before = statement
@@ -167,39 +174,69 @@ fn mentions(statement: &str, name: &str) -> Option<usize> {
         let after = statement
             .get(at + name.len()..)
             .and_then(|tail| tail.chars().next());
-        !before.is_some_and(|c| is_ident_char(c) || c == '.')
-            && !after.is_some_and(is_ident_char)
-            && !in_line_comment(statement, at)
+        let word = !before.is_some_and(|c| is_ident_char(c) || c == '.')
+            && !after.is_some_and(is_ident_char);
+        let captured = before == Some('{') && matches!(after, Some('}' | ':'));
+        word && !in_line_comment(statement, at) && (captured || !in_literal(statement, at))
     })
 }
 
-/// The statements of `text` after the one that ends at offset `end`, as (start offset, text), up to the end of the
-/// block that holds it: lines are grouped as [`statement_span`] groups them, and the walk stops after the statement
-/// whose braces close more blocks than they open (char literals `'{'` and `'}'`, strings and comments aside).
-fn later_statements_in_block(text: &str, end: usize) -> Vec<(usize, &str)> {
+/// Each brace of `code` that opens (`+1`) or closes (`-1`) a block, in order: the char literals `'{'` and `'}'`, and what
+/// [`code_of`] drops (the contents of plain string literals, `//` comments), are no braces; a `/* */` comment is read as
+/// code, and a raw string as a plain one (so a `\` or a `"` in it can move where the string ends).
+fn braces(code: &str) -> Vec<isize> {
+    code_of(code)
+        .replace("'{'", "")
+        .replace("'}'", "")
+        .chars()
+        .filter_map(|c| match c {
+            '{' => Some(1),
+            '}' => Some(-1),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A statement after a root statement, in its block.
+struct Later<'a> {
+    /// Where it starts in the file's text.
+    offset: usize,
+    text: &'a str,
+    /// The depth it starts at and the lowest it reaches, below the binding's level (0).
+    depth: isize,
+    low: isize,
+}
+
+/// The statements of `text` after the root statement that spans `at..end` (from the root's name `at`), up to the end
+/// of the block that holds its binding: lines are grouped as [`statement_span`] groups them, the braces after `at`
+/// (a closure body the root statement opens, `unwrap_or_else(|_| {`) start the walk deeper, and it stops after the
+/// statement whose braces close the binding's block ([`braces`]).
+fn later_statements_in_block(text: &str, at: usize, end: usize) -> Vec<Later<'_>> {
     let spans = line_spans(text);
     let line = |i: usize| text.get(spans[i].0..spans[i].1).unwrap_or_default();
-    let Some(mut i) = spans.iter().position(|&(start, _)| start > end) else {
-        return Vec::new();
-    };
+    let mut depth: isize = braces(text.get(at..end).unwrap_or_default()).iter().sum();
     let mut found = Vec::new();
-    let mut depth = 0isize;
-    while i < spans.len() {
+    let Some(mut i) = spans.iter().position(|&(start, _)| start > end) else {
+        return found;
+    };
+    while depth >= 0 && i < spans.len() {
         let first = i;
         while i + 1 < spans.len() && !ends_statement(line(i)) {
             i += 1;
         }
         let statement = text.get(spans[first].0..spans[i].1).unwrap_or_default();
         i += 1;
-        found.push((spans[first].0, statement));
-        let code = code_of(statement).replace("'{'", "").replace("'}'", "");
-        let opens = code.matches('{').count();
-        let closes = code.matches('}').count();
-        depth +=
-            isize::try_from(opens).unwrap_or(isize::MAX) - isize::try_from(closes).unwrap_or(0);
-        if depth < 0 {
-            break;
+        let (start, mut low) = (depth, depth);
+        for brace in braces(statement) {
+            depth += brace;
+            low = low.min(depth);
         }
+        found.push(Later {
+            offset: spans[first].0,
+            text: statement,
+            depth: start,
+            low,
+        });
     }
     found
 }
@@ -207,8 +244,10 @@ fn later_statements_in_block(text: &str, end: usize) -> Vec<(usize, &str)> {
 /// The climbs on the binding a root statement makes (ROADMAP 10.1.69): when the statement of `root` (named at offset
 /// `at` of `text`) binds a name (`let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));`, [`bound_name`]), each later
 /// statement of its block that mentions the name ([`mentions`]) and climbs as [`climbs_from`] reads it (a `..`
-/// literal, a `.parent(`, `.ancestors(` or `.pop(` call) is refused, until a `let` binds the name again. Only that
-/// binding is followed, not what is made from it (`let p = root.join("x")` binds no root).
+/// literal, a `.parent(`, `.ancestors(` or `.pop(` call) is refused. A `let` that binds the name again ends the walk
+/// when it is at the binding's level, and in a nested block (the depth at the `let`, [`rebinding_levels`]) skips the
+/// rest of that block. Only that binding is followed, not what is made from it (`let p = root.join("x")` binds no
+/// root).
 fn climbs_on_binding(file: &Path, text: &str, at: usize, root: &str) -> Vec<String> {
     let line_of = |at: usize| text.get(..at).map_or(0, |head| head.matches('\n').count()) + 1;
     let (start, end) = statement_span(text, at);
@@ -216,24 +255,48 @@ fn climbs_on_binding(file: &Path, text: &str, at: usize, root: &str) -> Vec<Stri
         return Vec::new();
     };
     let mut found = Vec::new();
-    for (offset, statement) in later_statements_in_block(text, end) {
-        if let Some(mention) = mentions(statement, name) {
+    // The depth of a nested block where a `let` shadows the name, until that block closes.
+    let mut shadowed: Option<isize> = None;
+    for later in later_statements_in_block(text, at, end) {
+        match shadowed {
+            Some(level) if later.depth >= level && later.low >= level => continue,
+            _ => shadowed = None,
+        }
+        if let Some(mention) = mentions(later.text, name) {
             let subject = format!("`{name}` (bound to `{root}` at line {})", line_of(at));
             found.extend(climbs_from(
                 file,
-                line_of(offset + mention),
+                line_of(later.offset + mention),
                 &subject,
-                statement,
+                later.text,
             ));
         }
-        let rebinds = statement
-            .split(';')
-            .any(|part| bound_name(part) == Some(name));
-        if rebinds {
+        let levels = rebinding_levels(later.text, later.depth, name);
+        if levels.iter().any(|&level| level <= 0) {
             break;
+        }
+        if let Some(&level) = levels.iter().min() {
+            shadowed = Some(level);
         }
     }
     found
+}
+
+/// The depth (below the binding's level, 0) of each `let` in `statement`, which starts at depth `depth`, that binds
+/// `name` again: the depth at the `let` itself, so `if ok { let root = other; }` on one line binds it at depth 1.
+fn rebinding_levels(statement: &str, depth: isize, name: &str) -> Vec<isize> {
+    let mut levels = Vec::new();
+    let mut from = 0;
+    for part in statement.split(';') {
+        if bound_name(part) == Some(name)
+            && let Some(at) = last_let(part)
+        {
+            let before = statement.get(..from + at).unwrap_or_default();
+            levels.push(depth + braces(before).iter().sum::<isize>());
+        }
+        from += part.len() + 1;
+    }
+    levels
 }
 
 /// The callee when `before` (the text up to a string literal) ends with `<callee>(` and the callee is one of
@@ -316,8 +379,8 @@ fn in_literal(text: &str, at: usize) -> bool {
 
 /// The run-time reads outside the crate in `text`, the source of `file`, as `file:line: ...` messages (the module
 /// doc's three forms, and the climbs on a binding of a root, [`climbs_on_binding`]). A `CARGO_MANIFEST_DIR` or
-/// `current_dir()` hit is reported at the line that names it, a climb on its binding at the line of the later
-/// statement that mentions the name; a `//` comment is no read, and `current_dir(` inside a string or after a `.`
+/// `current_dir()` hit is reported at the line that names it, a climb on its binding at the line of the name's first
+/// mention in the later statement; a `//` comment is not read, and `current_dir(` inside a string or after a `.`
 /// (`Command::current_dir`, a setter) is not `std::env`'s.
 pub(super) fn runtime_reads_outside(file: &Path, text: &str) -> Vec<String> {
     let line_of = |at: usize| text.get(..at).map_or(0, |head| head.matches('\n').count()) + 1;
@@ -368,13 +431,14 @@ pub(super) fn runtime_reads_outside(file: &Path, text: &str) -> Vec<String> {
 
 /// The messages for every climb in `statement`, a statement at `line` of `file` that starts from `subject` (as the
 /// message names it: `` `CARGO_MANIFEST_DIR` ``, `` `current_dir()` `` or a binding of one), the crate directory:
-/// each string literal with a `..` component ([`climbs`]), then each of [`CLIMB_CALLS`] in the statement's code (its
-/// string literals dropped). The two roots are the same directory under `cargo test`, so both forms are refused on
-/// either.
+/// each string literal outside a `//` comment with a `..` component ([`climbs`]), then each of [`CLIMB_CALLS`] in the
+/// statement's code (its string literals dropped). The two roots are the same directory under `cargo test`, so both
+/// forms are refused on either.
 fn climbs_from(file: &Path, line: usize, subject: &str, statement: &str) -> Vec<String> {
     let mut found: Vec<String> = literals(statement)
         .into_iter()
-        .filter(|(_, literal)| climbs(literal))
+        // A `..` in a comment (`// not "../x"`) is not read.
+        .filter(|&(at, literal)| climbs(literal) && !in_line_comment(statement, at))
         .map(|(_, literal)| {
             format!(
                 "{}:{line}: {subject} with \"{literal}\", a path that climbs out of the crate directory, which \
@@ -749,6 +813,21 @@ fn a_climb_on_a_binding_of_a_root_is_refused() {
             "let root = Path::new(env!(\"CARGO_MANIFEST_DIR\"));\nlet c = '}';\nlet up = root.parent();",
             3,
         ),
+        // A root statement that opens a closure body: its close is not the binding's block end.
+        (
+            "fn f() {\n    let root = std::env::current_dir().unwrap_or_else(|_| {\n        PathBuf::from(\".\")\n    });\n    root.pop();\n}",
+            5,
+        ),
+        // A name bound again in a nested block is another binding there, and the root's again after it, also when
+        // the block opens and closes on the line of that `let`.
+        (
+            "let root = Path::new(env!(\"CARGO_MANIFEST_DIR\"));\n{\n    let root = other;\n    let up = root.parent();\n}\nroot.pop();",
+            6,
+        ),
+        (
+            "let root = Path::new(env!(\"CARGO_MANIFEST_DIR\"));\nif ok { let root = other; }\nroot.pop();",
+            3,
+        ),
     ] {
         let found = check(text);
         assert_eq!(found.len(), 1, "{text}: {found:?}");
@@ -763,8 +842,8 @@ fn a_climb_on_a_binding_of_a_root_is_refused() {
         "{found:?}"
     );
     // Passing: another binding climbed, the root joined to a child, a longer name, another function, a name bound
-    // again, a mention in a comment or a message, a range in code, a `let` that binds no name, the block's end after
-    // a brace in a char literal.
+    // again, a mention in a comment or a message, a `..` in a comment, a range in code, a `let` that binds no name,
+    // the block's end after a brace in a char literal.
     for text in [
         "fn f() {\n    let root = Path::new(env!(\"CARGO_MANIFEST_DIR\")).join(\"tests/x\");\n    let tmp = tempfile::tempdir().unwrap();\n    let up = tmp.path().parent().unwrap();\n}",
         "let root = PathBuf::from(env!(\"CARGO_MANIFEST_DIR\"));\nlet p = root.join(\"tests/fixtures/x\");\nlet b = std::fs::read(root.join(\"y\")).unwrap();",
@@ -772,6 +851,9 @@ fn a_climb_on_a_binding_of_a_root_is_refused() {
         "fn a() {\n    let dir = Path::new(env!(\"CARGO_MANIFEST_DIR\")).join(\"x\");\n}\nfn b(dir: &Path) {\n    let up = dir.parent();\n}",
         "let dir = Path::new(env!(\"CARGO_MANIFEST_DIR\"));\nlet dir = tempfile::tempdir().unwrap();\nlet up = dir.path().parent();",
         "let root = Path::new(env!(\"CARGO_MANIFEST_DIR\"));\n// root.join(\"../x\") would climb\nassert!(ok, \"a climb is refused: ..\");",
+        "let root = Path::new(env!(\"CARGO_MANIFEST_DIR\"));\nassert!(root.exists(), \"no .parent( here\");",
+        "let dir = Path::new(env!(\"CARGO_MANIFEST_DIR\"));\nassert!(x.parent().is_some(), \"dir missing\");",
+        "let root = Path::new(env!(\"CARGO_MANIFEST_DIR\"));\n// not \"../x\": the package ships only the crate\nlet p = root.join(\"tests/x\");",
         "let dir = concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/x/\");\nlet s = std::fs::read(format!(\"{dir}{n}\")).unwrap()[1..].to_vec();",
         "if let Some(root) = std::env::var_os(\"CARGO_MANIFEST_DIR\") {\n    let up = other.parent();\n}\nlet up = root.parent();",
         "let root = Path::new(env!(\"CARGO_MANIFEST_DIR\"));\nlet c = '{';\n}\nlet up = root.parent();",
