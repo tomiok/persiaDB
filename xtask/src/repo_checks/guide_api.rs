@@ -589,6 +589,33 @@ fn guides_name_only_the_public_api() {
     );
 }
 
+/// The crate-layout guide marks each engine quote of its second half on its own (ROADMAP 10.1.56), so the prose
+/// between them, its section headings among it, is read by [`guides_name_only_the_public_api`]: one part per quoted
+/// file (`lib.rs`, `checksum.rs`, `hash.rs`, `checksummed.rs`, `compress.rs`), and no heading inside a part.
+#[test]
+fn code_md_marks_each_engine_quote_on_its_own() {
+    const PAGE: &str = "website/src/content/docs/guide/code.md";
+    let text = read(PAGE);
+    let checked = checked_lines(PAGE, &text).unwrap();
+    let parts = text
+        .lines()
+        .filter(|l| l.trim() == "<!-- engine-internals -->")
+        .count();
+    assert!(parts >= 5, "{PAGE}: {parts} engine-internals parts");
+    let headings: Vec<usize> = (1..)
+        .zip(text.lines())
+        .filter(|(_, l)| l.starts_with("## "))
+        .map(|(n, _)| n)
+        .collect();
+    assert!(headings.len() >= 5, "{PAGE}: headings at {headings:?}");
+    for n in headings {
+        assert!(
+            checked[n],
+            "{PAGE}:{n}: a heading inside an engine-internals part"
+        );
+    }
+}
+
 const SNAPSHOT: &str = "\
 # a comment naming persia::Nothing
 #[non_exhaustive] pub struct persia::Hit
