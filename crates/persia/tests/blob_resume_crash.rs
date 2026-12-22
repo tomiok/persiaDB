@@ -30,11 +30,15 @@
     clippy::manual_assert_eq
 )] // Tests: inputs are fixed or seeded; `assert!(a == b)` keeps blob bytes out of a failure message.
 
+#[path = "support/chain.rs"]
+mod chain;
+
 use core::num::NonZeroUsize;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
+use chain::chain;
 use persia::internal::blob::{Blobs, PutBlobOptions};
 use persia::internal::pins::Pins;
 use persia::internal::retry::ManualRetryClock;
@@ -229,7 +233,7 @@ fn check_bound(blobs: &Blobs<Local>, r: &BlobRef, data: &[u8], what: &str) -> Up
     );
     let read = blobs
         .get_blob_range(r, 0..r.size())
-        .unwrap_or_else(|e| panic!("{what}: read back: {e}"));
+        .unwrap_or_else(|e| panic!("{what}: read back: {}", chain(&e)));
     assert!(read == data, "{what}: read back other bytes");
     m.upload_id()
 }

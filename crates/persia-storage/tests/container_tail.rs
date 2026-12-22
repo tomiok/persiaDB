@@ -36,6 +36,10 @@ use persia_storage::container::{Commit, Container, ContainerFile, Error, Mode, R
 use persia_storage::vfs::Vfs;
 use persia_storage::vfs::sim::{SimFs, SimFsFile};
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 const NONE: Compression = Compression::None;
 const DB: &str = "/db/app.persia";
 
@@ -124,11 +128,13 @@ fn a_frame_that_may_be_acknowledged_is_kept_unless_repair_is_asked() {
     let err = Container::open_in(vfs(&fs), DB, Mode::ReadWrite).unwrap_err();
     assert!(
         matches!(err, Error::CorruptTail { offset, acknowledged: Some(at), .. } if offset == a && at == b),
-        "{err}"
+        "{}",
+        chain(&err)
     );
     assert!(
         err.to_string().contains("may hold acknowledged writes"),
-        "{err}"
+        "{}",
+        chain(&err)
     );
     assert_eq!(fs.read(Path::new(DB)).unwrap(), before, "nothing changed");
     assert_eq!(quarantine_files(&fs), []);
@@ -169,7 +175,8 @@ fn without_a_path_nothing_is_quarantined() {
                 ..
             }
         ),
-        "{err}"
+        "{}",
+        chain(&err)
     );
     assert_eq!(file.bytes(), bytes);
 }
@@ -218,7 +225,7 @@ fn a_crash_while_quarantining_never_loses_the_tail() {
                 }
                 // Whatever happened, the next open succeeds.
                 Container::open_in(vfs(&crashed), DB, Mode::ReadWrite)
-                    .unwrap_or_else(|e| panic!("{ctx}: {e}"));
+                    .unwrap_or_else(|e| panic!("{ctx}: {}", chain(&e)));
             }
         }
     }
@@ -234,7 +241,7 @@ fn a_failed_quarantine_copy_leaves_no_partial_file_and_the_container_unchanged()
     let start = fs.mutations();
     fs.set_fault(Some(SimFault::FailAt(start + 1)));
     let err = Container::open_in(vfs(&fs), DB, Mode::ReadWrite).unwrap_err();
-    assert!(matches!(err, Error::Io { .. }), "{err}");
+    assert!(matches!(err, Error::Io { .. }), "{}", chain(&err));
     fs.set_fault(None);
     let after = fs.crash(CrashLoss::Nothing);
     assert_eq!(after.read(Path::new(DB)).unwrap(), before);
@@ -315,7 +322,8 @@ fn a_cut_commits_frames_behind_a_torn_one_are_quarantined_then_truncated() {
             let err = Container::open_on(file.clone(), Mode::ReadWrite).unwrap_err();
             assert!(
                 matches!(err, Error::CorruptTail { offset, acknowledged: None, .. } if offset == a),
-                "{ctx}: without a path: {err}"
+                "{ctx}: without a path: {}",
+                chain(&err)
             );
             assert_eq!(
                 file.bytes(),
@@ -324,7 +332,7 @@ fn a_cut_commits_frames_behind_a_torn_one_are_quarantined_then_truncated() {
             );
 
             let c = Container::open_in(vfs(&fs), DB, Mode::ReadWrite)
-                .unwrap_or_else(|e| panic!("{ctx}: the read-write open refused: {e}"));
+                .unwrap_or_else(|e| panic!("{ctx}: the read-write open refused: {}", chain(&e)));
             assert_eq!(c.end(), a, "{ctx}");
             assert_eq!(
                 c.recovery().truncated_from,
@@ -387,7 +395,8 @@ fn a_wal_manifest_or_padding_frame_behind_a_cut_commits_frame_is_still_kept() {
         let err = Container::open_in(vfs(&fs), DB, Mode::ReadWrite).unwrap_err();
         assert!(
             matches!(err, Error::CorruptTail { offset, acknowledged: Some(at), .. } if offset == a && at == kept),
-            "{ctx}: {err}"
+            "{ctx}: {}",
+            chain(&err)
         );
         assert_eq!(
             fs.read(Path::new(DB)).unwrap(),
@@ -455,11 +464,12 @@ fn a_damaged_synced_wal_frame_with_only_a_cut_commits_step_one_behind_is_kept_on
             let err = Container::open_on(file, Mode::ReadWrite).unwrap_err();
             assert!(
                 matches!(err, Error::CorruptTail { offset, acknowledged: None, .. } if offset == a),
-                "{ctx}: without a path: {err}"
+                "{ctx}: without a path: {}",
+                chain(&err)
             );
 
             let c = Container::open_in(vfs(&fs), DB, Mode::ReadWrite)
-                .unwrap_or_else(|e| panic!("{ctx}: {e}"));
+                .unwrap_or_else(|e| panic!("{ctx}: {}", chain(&e)));
             assert_eq!(
                 c.end(),
                 a,
@@ -508,7 +518,8 @@ fn a_damaged_synced_wal_frame_with_a_cut_commits_manifest_behind_refuses() {
         let err = Container::open_in(vfs(&fs), DB, Mode::ReadWrite).unwrap_err();
         assert!(
             matches!(err, Error::CorruptTail { offset, acknowledged: Some(at), .. } if offset == a && at == manifest),
-            "{ctx}: {err}"
+            "{ctx}: {}",
+            chain(&err)
         );
         assert_eq!(
             fs.read(Path::new(DB)).unwrap(),

@@ -54,6 +54,10 @@ use proptest::prelude::*;
 use proptest::sample::Index;
 use proptest::test_runner::RngSeed;
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 const NONE: Compression = Compression::None;
 const DB: &str = "/db/app.persia";
 const SEED: u64 = 0x5045_5253_4941_0410; // "PERSIA", 2.4.10
@@ -447,7 +451,7 @@ fn check_rw(
     };
     match expected {
         Expected::Clean => {
-            let c = result.map_err(|e| TestCaseError::fail(format!("clean: {e}")))?;
+            let c = result.map_err(|e| TestCaseError::fail(format!("clean: {}", chain(&e))))?;
             prop_assert_eq!(c.end(), len);
             prop_assert_eq!(c.recovery().truncated_from, None);
             prop_assert_eq!(&c.recovery().scan_end, want_end);
@@ -455,13 +459,15 @@ fn check_rw(
             prop_assert!(qs.is_empty());
         }
         Expected::Torn(o) | Expected::Discardable(o) => {
-            let c = result.map_err(|e| TestCaseError::fail(format!("{expected:?}: {e}")))?;
+            let c =
+                result.map_err(|e| TestCaseError::fail(format!("{expected:?}: {}", chain(&e))))?;
             truncated_to(&c, o)?;
             prop_assert_eq!(&c.recovery().quarantined, &None);
             prop_assert!(qs.is_empty(), "{:?}: quarantined", expected);
         }
         Expected::Garbage(o) => {
-            let c = result.map_err(|e| TestCaseError::fail(format!("{expected:?}: {e}")))?;
+            let c =
+                result.map_err(|e| TestCaseError::fail(format!("{expected:?}: {}", chain(&e))))?;
             truncated_to(&c, o)?;
             prop_assert_eq!(qs.len(), 1);
             let (path, copy) = &qs[0];
@@ -512,7 +518,7 @@ fn check_rw(
     let after = fs.read(Path::new(DB)).unwrap();
     if !matches!(expected, Expected::Acknowledged(..)) {
         let c = Container::open_in(vfs(&fs), DB, Mode::ReadWrite)
-            .map_err(|e| TestCaseError::fail(format!("reopen: {e}")))?;
+            .map_err(|e| TestCaseError::fail(format!("reopen: {}", chain(&e))))?;
         let clean = matches!(c.recovery().scan_end, ScanEnd::Clean { .. });
         prop_assert!(clean, "reopen not clean");
         prop_assert_eq!(c.end(), after.len() as u64);
@@ -526,7 +532,7 @@ fn check_ro(bytes: &[u8], want_end: &ScanEnd) -> Result<(), TestCaseError> {
     match want_end {
         ScanEnd::Unsupported { .. } => prop_assert!(matches!(result, Err(Error::Format(_)))),
         _ => {
-            let c = result.map_err(|e| TestCaseError::fail(format!("read-only: {e}")))?;
+            let c = result.map_err(|e| TestCaseError::fail(format!("read-only: {}", chain(&e))))?;
             prop_assert_eq!(&c.recovery().scan_end, want_end);
             prop_assert_eq!(c.end(), want_end.offset());
         }
@@ -542,12 +548,7 @@ fn check_open_on(bytes: &[u8], expected: &Expected) -> Result<(), TestCaseError>
     match *expected {
         Expected::Clean => prop_assert!(result.is_ok()),
         Expected::Torn(o) | Expected::Discardable(o) => {
-            prop_assert_eq!(
-                result
-                    .map_err(|e| TestCaseError::fail(e.to_string()))?
-                    .end(),
-                o
-            );
+            prop_assert_eq!(result.map_err(|e| TestCaseError::fail(chain(&e)))?.end(), o);
             prop_assert!(file.bytes().as_slice() == &bytes[..o as usize]);
             return Ok(());
         }
@@ -835,7 +836,8 @@ fn a_tail_too_costly_to_search_is_never_discarded() {
     let err = Container::open_in(vfs(&fs), DB, Mode::ReadWrite).unwrap_err();
     assert!(
         matches!(err, Error::CorruptTail { offset, acknowledged: None, .. } if offset == o as u64),
-        "{err}"
+        "{}",
+        chain(&err)
     );
     assert!(fs.read(Path::new(DB)).unwrap() == bytes, "changed");
     assert_eq!(quarantine_files(&fs), []);
@@ -850,7 +852,8 @@ fn a_tail_too_costly_to_search_is_never_discarded() {
                 ..
             }
         ),
-        "{err}"
+        "{}",
+        chain(&err)
     );
     assert!(file.bytes() == bytes);
 

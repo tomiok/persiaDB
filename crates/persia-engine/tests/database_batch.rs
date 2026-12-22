@@ -45,6 +45,10 @@ use persia_engine::wal::Durability;
 use persia_storage::container::Error as ContainerError;
 use persia_storage::container::sim::{CrashLoss, SimFault, SimFile};
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 /// Live documents by id, with their body.
 type Docs = BTreeMap<String, String>;
 
@@ -584,12 +588,7 @@ fn a_rejection_then_a_failed_sync_reports_the_rejection_first() {
             // is no source (ROADMAP 10.5.58).
             let source = std::error::Error::source(&err).unwrap().to_string();
             assert_eq!(source, error.to_string(), "{ctx}");
-            let mut later_causes = later.to_string();
-            let mut next = std::error::Error::source(&**later);
-            while let Some(cause) = next {
-                later_causes = format!("{later_causes}: {cause}");
-                next = cause.source();
-            }
+            let later_causes = chain(&**later);
             assert!(
                 later_causes.contains("simulated failure"),
                 "{ctx}: {later_causes}"
@@ -680,11 +679,11 @@ fn a_crash_at_any_call_of_a_batch_recovers_a_prefix_holding_what_was_seen() {
                     // A torn tail: the writer refuses it; a read-only open replays up to it.
                     Err(DatabaseError::Container(ContainerError::CorruptTail { .. })) => {
                         let ro = ReadOnlyDatabase::open_on(crashed, &AnalyzerRegistry::builtin())
-                            .unwrap_or_else(|e| panic!("{ctx}: read-only open: {e}"));
+                            .unwrap_or_else(|e| panic!("{ctx}: read-only open: {}", chain(&e)));
                         torn += 1;
                         docs(&ro.snapshot())
                     }
-                    Err(e) => panic!("{ctx}: reopen: {e}"),
+                    Err(e) => panic!("{ctx}: reopen: {}", chain(&e)),
                 };
                 let durable = prefix_of(&states, &shown)
                     .unwrap_or_else(|| panic!("{ctx}: recovered is not a prefix: {shown:?}"));

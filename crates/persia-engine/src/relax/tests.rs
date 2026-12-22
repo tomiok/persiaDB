@@ -265,7 +265,8 @@ fn a_query_setting_out_of_range_is_an_error_naming_it() {
         let err = RelaxPlan::new(&collection, &options).unwrap_err();
         assert!(
             matches!(err, RelaxError::OutOfRange { option: o, value: v, .. } if o == option && v == value),
-            "{err}"
+            "{}",
+            crate::causes::Causes(&err)
         );
     }
     // The bounds themselves are allowed.

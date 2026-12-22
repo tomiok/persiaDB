@@ -18,6 +18,10 @@ use bytes::Bytes;
 use persia_storage::{Error, ErrorKind, Key, KeyPrefix, PutOutcome, Storage};
 use proptest::prelude::*;
 
+#[path = "../support/chain.rs"]
+mod chain;
+use chain::chain;
+
 /// Model cases by default: enough for a fast in-process backend; slow and remote backends pass fewer.
 pub const MODEL_CASES: u32 = if cfg!(feature = "slow") { 2048 } else { 128 };
 
@@ -140,12 +144,13 @@ pub fn get_range_past_the_end_is_a_short_read<S: Storage>(make: Make<'_, S>) {
     s.put(&k, Bytes::from_static(b"0123456789")).unwrap();
     for range in [8..11, 0..11, 10..11, 11..11, 20..30, 0..u64::MAX] {
         let err = s.get_range(&k, range.clone()).unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::Corrupt, "{range:?}: {err}");
+        assert_eq!(err.kind(), ErrorKind::Corrupt, "{range:?}: {}", chain(&err));
         let available = 10u64.saturating_sub(range.start);
         assert!(
             matches!(&err, Error::ShortRead { requested, returned, .. }
                 if *requested == range && *returned == available),
-            "{range:?}: {err}"
+            "{range:?}: {}",
+            chain(&err)
         );
     }
 }

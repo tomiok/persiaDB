@@ -58,6 +58,10 @@ use persia_storage::vfs::Vfs;
 use persia_storage::vfs::sim::{SimFs, SimFsFile};
 use proptest::prelude::*;
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 const PATH: &str = "/db.persia";
 
 /// The collections: two name the registered `tags@1` (skipped by a handle with the built-ins only), `plain` does not.
@@ -491,7 +495,8 @@ fn repeated_refusals_in_either_order_write_nothing_and_lose_nothing() {
             assert_eq!(shown(&app, &ids), docs, "{ctx}");
             app.commit().unwrap();
             drop(app);
-            open_skipping(&fs, handle, threshold).unwrap_or_else(|e| panic!("{ctx}: {e}"));
+            open_skipping(&fs, handle, threshold)
+                .unwrap_or_else(|e| panic!("{ctx}: {}", chain(&e)));
             let app = open_app(&fs, APP_MEMTABLE).unwrap();
             assert_eq!(shown(&app, &ids), docs, "{ctx}: after the open");
         }
@@ -598,7 +603,7 @@ fn a_refused_open_writes_only_the_tail_repair_and_a_fault_there_loses_nothing() 
                         );
                         assert!(crashed.mutations() - start <= bare_calls, "{ctx}");
                         let app = open_app(&crashed, APP_MEMTABLE)
-                            .unwrap_or_else(|e| panic!("{ctx}: {e}"));
+                            .unwrap_or_else(|e| panic!("{ctx}: {}", chain(&e)));
                         assert_eq!(shown(&app, &ids), docs, "{ctx}");
                     }
                 }
@@ -769,7 +774,8 @@ fn without_a_pending_record_the_files_are_the_writers_byte_for_byte() {
         for handle in [Handle::Compact, Handle::Mark] {
             let ctx = format!("{name}, {handle:?}");
             let copy = fs.crash(CrashLoss::Nothing);
-            open_skipping(&copy, handle, threshold).unwrap_or_else(|e| panic!("{ctx}: {e}"));
+            open_skipping(&copy, handle, threshold)
+                .unwrap_or_else(|e| panic!("{ctx}: {}", chain(&e)));
             assert!(
                 copy.files() == writer.files(),
                 "{ctx}: other bytes than the writer's open"
@@ -905,7 +911,8 @@ fn a_pending_record_a_segment_already_holds_refuses_the_open() {
     }
     open_app(&fs, APP_MEMTABLE).unwrap().commit().unwrap();
     for handle in [Handle::Compact, Handle::Mark] {
-        open_skipping(&fs, handle, threshold).unwrap_or_else(|e| panic!("{handle:?}: {e}"));
+        open_skipping(&fs, handle, threshold)
+            .unwrap_or_else(|e| panic!("{handle:?}: {}", chain(&e)));
     }
 }
 

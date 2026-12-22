@@ -18,10 +18,14 @@
     clippy::cast_possible_truncation
 )] // Tests: inputs are generated or fixed.
 
+#[path = "support/chain.rs"]
+mod chain;
+
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
+use chain::chain;
 use persia::internal::blob::{Blobs, PutBlobOptions};
 use persia::internal::documents::{Blob, BlobDatabase, DocumentLog};
 use persia::internal::gc::{BlobReferences, GcOptions};
@@ -296,7 +300,13 @@ impl World {
         let read = self
             .db()
             .get_blob_range(r, 0..r.size())
-            .unwrap_or_else(|e| panic!("{what}: blob {} of a live reference: {e}", r.blob_id()));
+            .unwrap_or_else(|e| {
+                panic!(
+                    "{what}: blob {} of a live reference: {}",
+                    r.blob_id(),
+                    chain(&e)
+                )
+            });
         assert_eq!(&read, expected, "{what}");
     }
 

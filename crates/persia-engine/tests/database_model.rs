@@ -54,6 +54,10 @@ use persia_storage::{Error as StorageError, ErrorKind, Key, KeyPrefix, MemorySto
 use proptest::prelude::*;
 use proptest::test_runner::{RngSeed, TestCaseError, TestRunner};
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 const COLLECTIONS: [&str; 2] = ["a", "b"];
 const WORDS: [&str; 6] = ["alpha", "beta", "gamma", "delta", "common", "omega"];
 const IDS: u8 = 8;
@@ -413,8 +417,9 @@ fn check_prefix(
     at_least: usize,
     ctx: &str,
 ) -> Result<(), TestCaseError> {
-    let db = Database::open_on(file.crash(loss), options(clock, 128))
-        .map_err(|e| TestCaseError::fail(format!("{ctx}, {loss:?}: reopen failed: {e}")))?;
+    let db = Database::open_on(file.crash(loss), options(clock, 128)).map_err(|e| {
+        TestCaseError::fail(format!("{ctx}, {loss:?}: reopen failed: {}", chain(&e)))
+    })?;
     let state = observed(&db.snapshot());
     let k = prefixes[at_least..].iter().position(|p| *p == state);
     prop_assert!(

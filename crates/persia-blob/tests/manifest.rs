@@ -42,8 +42,12 @@
     missing_docs
 )] // Tests: inputs are generated or fixed.
 
+#[path = "common/chain.rs"]
+mod chain;
+
 use std::path::PathBuf;
 
+use chain::chain;
 use persia_blob::{BlobId, BlobManifest, ChunkSize, Error, UploadId, blob_id_of, chunk_all};
 use persia_format::blob::BlobRefDefect;
 use persia_format::checksum::crc32c;
@@ -1592,7 +1596,7 @@ fn checks_against_the_lookup() {
     let other = BlobId::from_bytes([9; 32]);
     m.check_blob_id(id).unwrap();
     let e = m.check_blob_id(other).unwrap_err();
-    assert!(e.is_corruption(), "{e}");
+    assert!(e.is_corruption(), "{}", chain(&e));
 
     let blob_ref = |id, size, chunk| BlobRef::new(id, size, "a/b", chunk, BTreeMap::new()).unwrap();
     m.check_ref(&blob_ref(id, 13, 5)).unwrap();
@@ -1637,7 +1641,7 @@ fn a_given_reference_that_differs_is_the_callers_error() {
         (blob_ref(id, 12, 4), BlobRefField::Size, 12, 13),
     ] {
         let err = manifest.check_given_ref(&reference).unwrap_err();
-        assert!(!err.is_corruption(), "{err}");
+        assert!(!err.is_corruption(), "{}", chain(&err));
         match err {
             Error::BlobRefMismatch {
                 blob_id,

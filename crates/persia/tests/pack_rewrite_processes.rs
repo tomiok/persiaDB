@@ -32,6 +32,9 @@
     clippy::manual_assert_eq
 )] // Tests: inputs are generated or fixed; `assert!(a == b)` keeps blob bytes out of a failure message.
 
+#[path = "support/chain.rs"]
+mod chain;
+
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -40,6 +43,7 @@ use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::{Instant, SystemTime};
 
+use chain::chain;
 use persia::internal::blob::PutBlobOptions;
 use persia::internal::documents::{Blob, BlobDatabase, Error, ReadOnlyBlobDatabase};
 use persia::internal::gc::{DEFAULT_GRACE, GcOptions};
@@ -353,7 +357,7 @@ fn side_states(path: &Path, temp: &Path) -> (InUse, InUse) {
 /// still bound.
 fn check(path: &Path, corpus: &Corpus, ctx: &str) -> Vec<bool> {
     let db = BlobDatabase::open(path, DatabaseOptions::default())
-        .unwrap_or_else(|e| panic!("{ctx}: open: {e}"));
+        .unwrap_or_else(|e| panic!("{ctx}: open: {}", chain(&e)));
     let snapshot = db.log().snapshot();
     let c = snapshot.collection(COLLECTION).unwrap();
     for (id, blob, bytes) in &corpus.kept {
@@ -361,7 +365,7 @@ fn check(path: &Path, corpus: &Corpus, ctx: &str) -> Vec<bool> {
         assert_eq!(doc.blob_ref(), Some(blob), "{ctx}: {id}");
         let mut out = Vec::new();
         db.get_blob(blob)
-            .unwrap_or_else(|e| panic!("{ctx}: get_blob({id}): {e}"))
+            .unwrap_or_else(|e| panic!("{ctx}: get_blob({id}): {}", chain(&e)))
             .read_to_end(&mut out)
             .unwrap();
         assert!(out == *bytes, "{ctx}: {id}'s blob differs");
@@ -429,7 +433,7 @@ fn a_pack_rewrite_stopped_before_its_rename_is_kept_while_alive_and_swept_once_k
                     if !store_only
                         && matches!(*e, DatabaseError::Container(ContainerError::Locked)) => {}
                 Err(Error::Blob(persia_blob::Error::PackLocked)) if store_only => {}
-                Err(e) => panic!("{ctx}: second open: {e}"),
+                Err(e) => panic!("{ctx}: second open: {}", chain(&e)),
                 Ok(_) => panic!("{ctx}: a second writer opened beside the rewrite"),
             }
             match Container::open(&path, Mode::ReadWrite) {
@@ -438,7 +442,7 @@ fn a_pack_rewrite_stopped_before_its_rename_is_kept_while_alive_and_swept_once_k
                     assert!(removed.is_empty(), "{ctx}: swept {removed:?}");
                 }
                 Err(ContainerError::Locked) if !store_only => {}
-                Err(e) => panic!("{ctx}: container open: {e}"),
+                Err(e) => panic!("{ctx}: container open: {}", chain(&e)),
                 Ok(_) => panic!("{ctx}: the container opened beside its writer"),
             }
             assert_eq!(
@@ -484,7 +488,7 @@ fn a_pack_rewrite_stopped_before_its_rename_is_kept_while_alive_and_swept_once_k
             let ro = ReadOnlyBlobDatabase::open(&path, &DatabaseOptions::default()).unwrap();
             ro.database().verify().unwrap();
             ro.verify_blobs(Scan::Deep)
-                .unwrap_or_else(|e| panic!("{ctx}: verify: {e}"));
+                .unwrap_or_else(|e| panic!("{ctx}: verify: {}", chain(&e)));
             drop(ro);
             // A new GC finishes what the killed one began.
             let db = BlobDatabase::open(&path, DatabaseOptions::default()).unwrap();

@@ -244,6 +244,7 @@ mod tests {
     use persia_storage::vfs::sim::{SimFs, SimFsFile};
 
     use super::*;
+    use crate::causes::Causes;
     use crate::store::BlobStore;
     use crate::{BindOutcome, BlobManifest, ChunkSize, UploadId, blob_id_of, read_chunk_checked};
     use persia_format::checksum::crc32c;
@@ -405,11 +406,12 @@ mod tests {
             let store = match opened {
                 Ok(store) => store,
                 Err(e) => {
-                    assert!(e.is_corruption(), "byte {at}: {e}");
+                    assert!(e.is_corruption(), "byte {at}: {}", Causes(&e));
                     // A damaged header misaligns the walk: the error names this frame or a later one.
                     assert!(
                         e.corrupt_offset().is_some_and(|o| o >= frame),
-                        "byte {at}: {e}"
+                        "byte {at}: {}",
+                        Causes(&e)
                     );
                     continue;
                 }
@@ -429,13 +431,13 @@ mod tests {
                 0..m.size(),
             )
             .unwrap_err();
-            assert!(e.is_corruption(), "byte {at}: {e}");
-            assert_eq!(e.corrupt_offset(), Some(frame), "byte {at}: {e}");
+            assert!(e.is_corruption(), "byte {at}: {}", Causes(&e));
+            assert_eq!(e.corrupt_offset(), Some(frame), "byte {at}: {}", Causes(&e));
             // ROADMAP 9.2.11: `read_chunk_checked` checks through the frame's one CRC pass, and names the frame.
             let index = u32::from(frame != FIRST_FRAME_OFFSET);
             let e = read_chunk_checked(&store, &m, index).unwrap_err();
-            assert!(e.is_corruption(), "byte {at}: {e}");
-            assert_eq!(e.corrupt_offset(), Some(frame), "byte {at}: {e}");
+            assert!(e.is_corruption(), "byte {at}: {}", Causes(&e));
+            assert_eq!(e.corrupt_offset(), Some(frame), "byte {at}: {}", Causes(&e));
         }
     }
 

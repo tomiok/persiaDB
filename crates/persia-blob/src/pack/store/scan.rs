@@ -257,7 +257,8 @@ mod tests {
                         ..
                     }
                 ),
-                "kind {kind}: {err}"
+                "kind {kind}: {}",
+                crate::causes::Causes(&err)
             );
         }
     }

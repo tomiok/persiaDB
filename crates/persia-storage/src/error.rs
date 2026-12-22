@@ -173,6 +173,7 @@ impl Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::causes::Causes;
 
     fn key() -> Key {
         Key::new("segments/c/1.seg").unwrap()
@@ -241,8 +242,13 @@ mod tests {
     #[test]
     fn every_variant_has_its_kind() {
         for (err, kind) in all() {
-            assert_eq!(err.kind(), kind, "{err}");
-            assert_eq!(err.is_corruption(), kind == ErrorKind::Corrupt, "{err}");
+            assert_eq!(err.kind(), kind, "{}", Causes(&err));
+            assert_eq!(
+                err.is_corruption(),
+                kind == ErrorKind::Corrupt,
+                "{}",
+                Causes(&err)
+            );
         }
     }
 
@@ -267,7 +273,7 @@ mod tests {
         let chains: Vec<String> = all()
             .iter()
             .filter(|(e, _)| std::error::Error::source(e).is_some())
-            .map(|(e, _)| crate::causes::Causes(e).to_string())
+            .map(|(e, _)| Causes(e).to_string())
             .collect();
         assert_eq!(
             chains,

@@ -201,6 +201,7 @@ impl Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::causes::Causes;
 
     #[test]
     fn every_variant_has_its_kind() {
@@ -270,8 +271,13 @@ mod tests {
             ),
         ];
         for (kind, error) in rows {
-            assert_eq!(error.kind(), kind, "{error}");
-            assert_eq!(error.is_corruption(), kind == ErrorKind::Corrupt, "{error}");
+            assert_eq!(error.kind(), kind, "{}", Causes(&error));
+            assert_eq!(
+                error.is_corruption(),
+                kind == ErrorKind::Corrupt,
+                "{}",
+                Causes(&error)
+            );
         }
     }
 
@@ -299,7 +305,7 @@ mod tests {
             },
             Error::io("sync")(io::Error::other("disk gone")),
         ] {
-            assert!(!err.is_corruption(), "{err}");
+            assert!(!err.is_corruption(), "{}", Causes(&err));
         }
     }
 
@@ -348,10 +354,7 @@ mod tests {
         ];
         for (error, text, cause) in cases {
             assert_eq!(error.to_string(), text);
-            assert_eq!(
-                crate::causes::Causes(&error).to_string(),
-                format!("{text}: {cause}")
-            );
+            assert_eq!(Causes(&error).to_string(), format!("{text}: {cause}"));
         }
     }
 
@@ -365,7 +368,7 @@ mod tests {
         );
         assert!(matches!(&err, Error::Io { op: "compact", .. }), "{err:?}");
         assert_eq!(
-            crate::causes::Causes(&err).to_string(),
+            Causes(&err).to_string(),
             "I/O error in container compact: I/O error in container write: disk full; removing \
              /db/app.persia.compact also failed: busy"
         );

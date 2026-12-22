@@ -31,6 +31,10 @@ use persia_format::frame::{FrameKind, ScanEnd};
 use persia_format::superblock::FIRST_FRAME_OFFSET;
 use persia_storage::container::{Commit, Container, Error, FrameRef, Mode};
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 const MAX: usize = 1 << 20;
 const NONE: Compression = Compression::None;
 
@@ -291,7 +295,7 @@ fn child_create(path: &Path) {
         Err(Error::AlreadyExists { .. }) => report("exists"),
         // Windows: the winner holds the lock beside the path and has not linked its container yet (ROADMAP 10.2.9).
         Err(Error::Locked) if cfg!(windows) => report("locked"),
-        Err(e) => report(&format!("error {e}")),
+        Err(e) => report(&format!("error {}", chain(&e))),
     }
 }
 
@@ -401,17 +405,17 @@ impl MappedView {
     /// mapping (two reads share their bytes) and carries its [`payload`].
     fn open(path: &Path) -> Result<Self, String> {
         let mut container =
-            Container::open(path, Mode::ReadOnly).map_err(|e| format!("open: {e}"))?;
+            Container::open(path, Mode::ReadOnly).map_err(|e| format!("open: {}", chain(&e)))?;
         // SAFETY: the test's other process writes this temporary file only through a Persia container: appends,
         // commits and an in-place compaction, which renames a new file over it and leaves the mapped one untouched.
-        unsafe { container.enable_mapped_reads() }.map_err(|e| format!("map: {e}"))?;
+        unsafe { container.enable_mapped_reads() }.map_err(|e| format!("map: {}", chain(&e)))?;
         let log_end = container.superblock().log_end;
         let mut seen = Vec::new();
         let mut at = FIRST_FRAME_OFFSET;
         while at < log_end {
             let a = container
                 .read_frame_source(at, MAX)
-                .map_err(|e| format!("frame at {at}: {e}"))?;
+                .map_err(|e| format!("frame at {at}: {}", chain(&e)))?;
             let b = container.read_frame_source(at, MAX).unwrap();
             if a.payload.as_ptr() != b.payload.as_ptr() {
                 return Err(format!(
@@ -445,7 +449,7 @@ impl MappedView {
             let got = self
                 .container
                 .read_frame_source(f.offset, MAX)
-                .map_err(|e| format!("{f:?}: {e}"))?;
+                .map_err(|e| format!("{f:?}: {}", chain(&e)))?;
             if got.frame != *f {
                 return Err(format!("{f:?} now reads as {:?}", got.frame));
             }
@@ -760,7 +764,7 @@ fn kill_loop_on_one_file(rng: &mut Rng, ctx: &str) -> (usize, usize, u64) {
         // Recovery.
         let len_before = std::fs::metadata(&path).unwrap().len();
         let mut c = Container::open(&path, Mode::ReadWrite)
-            .unwrap_or_else(|e| panic!("{ctx}: recovery failed: {e}"));
+            .unwrap_or_else(|e| panic!("{ctx}: recovery failed: {}", chain(&e)));
         match &c.recovery().scan_end {
             ScanEnd::Clean { offset } => {
                 assert_eq!(stalled, None, "{ctx}: the frame stalled at is not torn");
@@ -794,7 +798,7 @@ fn kill_loop_on_one_file(rng: &mut Rng, ctx: &str) -> (usize, usize, u64) {
             assert!(a.frame_seq < c.next_frame_seq(), "{ctx}: {a:?}");
             let f = c
                 .read_frame(a.offset, MAX)
-                .unwrap_or_else(|e| panic!("{ctx}: acknowledged {a:?} unreadable: {e}"));
+                .unwrap_or_else(|e| panic!("{ctx}: acknowledged {a:?} unreadable: {}", chain(&e)));
             assert_eq!(
                 (f.frame.kind, f.frame.len, f.frame.frame_seq),
                 (a.kind, a.len, a.frame_seq),
@@ -826,7 +830,7 @@ fn kill_loop_on_one_file(rng: &mut Rng, ctx: &str) -> (usize, usize, u64) {
             wal_start: w.offset,
             fence_token: 0,
         })
-        .unwrap_or_else(|e| panic!("{ctx}: commit after recovery failed: {e}"));
+        .unwrap_or_else(|e| panic!("{ctx}: commit after recovery failed: {}", chain(&e)));
         assert_eq!(c.superblock().seq, sb.seq + 1, "{ctx}");
         acks.record(&format!("synced {} {} {}", w.offset, w.len, w.frame_seq));
         acks.record(&format!(
@@ -1197,7 +1201,7 @@ fn a_torn_tail_left_beside_a_mapped_reader_process(role: &str) {
         reader.finish(role);
         Container::open(&path, Mode::ReadWrite).unwrap()
     } else {
-        let c = opened.unwrap_or_else(|e| panic!("{role}: read-write open failed: {e}"));
+        let c = opened.unwrap_or_else(|e| panic!("{role}: read-write open failed: {}", chain(&e)));
         reader.check(&format!("{role}: after the truncation"));
         reader.finish(role);
         c
@@ -1271,11 +1275,11 @@ fn kill_9_writers_never_disturb_a_mapped_reader_process() {
             run_and_kill_writer(&path, &mut rng, Kill::Timed, &ctx);
         }
         let mut c = Container::open(&path, Mode::ReadWrite)
-            .unwrap_or_else(|e| panic!("{ctx}: recovery failed: {e}"));
+            .unwrap_or_else(|e| panic!("{ctx}: recovery failed: {}", chain(&e)));
         torn += usize::from(matches!(c.recovery().scan_end, ScanEnd::TornTail { .. }));
         if iter % 3 == 2 {
             c.compact(&[], |_| Ok(compaction_manifest(iter)), NONE)
-                .unwrap_or_else(|e| panic!("{ctx}: compaction failed: {e}"));
+                .unwrap_or_else(|e| panic!("{ctx}: compaction failed: {}", chain(&e)));
             compactions += 1;
         }
         drop(c);

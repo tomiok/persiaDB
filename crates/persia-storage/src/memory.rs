@@ -176,6 +176,7 @@ impl Storage for MemoryStorage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::causes::Causes;
     use crate::error::ErrorKind;
 
     fn key(s: &str) -> Key {
@@ -206,9 +207,17 @@ mod tests {
         let s = MemoryStorage::new();
         s.put(&key("k"), Bytes::from_static(b"0123456789")).unwrap();
         let err = s.get_range(&key("k"), 20..20).unwrap_err();
-        assert!(matches!(err, Error::ShortRead { returned: 0, .. }), "{err}");
+        assert!(
+            matches!(err, Error::ShortRead { returned: 0, .. }),
+            "{}",
+            Causes(&err)
+        );
         let err = s.get_range(&key("k"), 8..12).unwrap_err();
-        assert!(matches!(err, Error::ShortRead { returned: 2, .. }), "{err}");
+        assert!(
+            matches!(err, Error::ShortRead { returned: 2, .. }),
+            "{}",
+            Causes(&err)
+        );
         assert_eq!(err.kind(), ErrorKind::Corrupt);
     }
 }

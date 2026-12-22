@@ -28,6 +28,8 @@
 )]
 
 mod advised;
+#[path = "../support/chain.rs"]
+mod chain;
 mod corrupt;
 mod decode;
 mod edges;
@@ -43,6 +45,7 @@ mod sections;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use chain::chain;
 use persia_analysis::AnalyzerRegistry;
 use persia_engine::document::{Document, FieldSet, Value};
 use persia_engine::schema::{
@@ -432,7 +435,11 @@ fn builder_rejects_bad_documents_without_changing() {
 fn unknown_analyzer_is_an_error() {
     let schema = schema();
     let err = SegmentBuilder::new(&schema, &AnalyzerRegistry::new()).unwrap_err();
-    assert!(matches!(err, SegmentError::UnknownAnalyzer { .. }), "{err}");
+    assert!(
+        matches!(err, SegmentError::UnknownAnalyzer { .. }),
+        "{}",
+        chain(&err)
+    );
 }
 
 #[test]

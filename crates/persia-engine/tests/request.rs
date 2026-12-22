@@ -57,6 +57,10 @@ use proptest::prelude::*;
 use proptest::test_runner::{RngSeed, TestRunner};
 use serde_json::{Value as J, json};
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 const PROPTEST_SEED: u64 = 0x1011_0000_0001;
 
 fn builder(relaxation: RelaxationConfig) -> SchemaBuilder {
@@ -396,7 +400,11 @@ fn projection_forms() {
     ] {
         let error = parse(json).unwrap_err();
         assert_eq!(kind(&error), Kind::Json, "{json}: {error:?}");
-        assert!(error.to_string().contains("projection"), "{json}: {error}");
+        assert!(
+            error.to_string().contains("projection"),
+            "{json}: {}",
+            chain(&error)
+        );
     }
     assert!(
         parse(r#"{"projection": []}"#)
@@ -645,7 +653,7 @@ fn the_json_is_read_strictly() {
     ];
     for (json, want) in cases {
         match parse(json) {
-            Err(e) => assert_eq!(kind(&e), *want, "{json}: {e}"),
+            Err(e) => assert_eq!(kind(&e), *want, "{json}: {}", chain(&e)),
             Ok(request) => panic!("{json} parsed: {request:?}"),
         }
     }
@@ -654,16 +662,7 @@ fn the_json_is_read_strictly() {
 #[test]
 fn errors_name_what_is_wrong() {
     // The text and its causes, joined: an error leaves its cause to `source()` (ROADMAP 10.5.58).
-    let message = |json: &str| {
-        let err = parse(json).unwrap_err();
-        let mut text = err.to_string();
-        let mut next = std::error::Error::source(&err);
-        while let Some(cause) = next {
-            text = format!("{text}: {cause}");
-            next = cause.source();
-        }
-        text
-    };
+    let message = |json: &str| chain(&parse(json).unwrap_err());
     assert_eq!(
         message(r#"{"query": "a"}"#),
         r#"request: unknown key "query""#
@@ -804,7 +803,7 @@ fn by_hand(c: &CollectionSnapshot, request: &QueryRequest) -> Result<QueryResult
         views
             .search_relaxed(&compiled, request.page(), &relax, &exec())
             .map(QueryResults::Relaxed)
-            .map_err(|e| e.to_string())
+            .map_err(|e| chain(&e))
     } else {
         let stats = c.search_statistics(&memtable);
         let plan = SearchPlan::with_terms(compiled.query(), schema, &stats, &exec().terms(&views))
@@ -812,7 +811,7 @@ fn by_hand(c: &CollectionSnapshot, request: &QueryRequest) -> Result<QueryResult
         views
             .search_with(&plan, request.page(), &exec())
             .map(QueryResults::Plain)
-            .map_err(|e| e.to_string())
+            .map_err(|e| chain(&e))
     }
 }
 
@@ -1160,7 +1159,8 @@ fn a_deadline_or_a_cancellation_is_not_an_invalid_request() {
         assert_eq!(
             cancelled.interrupt(),
             Some(Interrupt::Cancelled),
-            "{cancelled}"
+            "{}",
+            chain(&cancelled)
         );
         let late = request
             .run(c, &options().deadline(Arc::clone(&clock) as _, past))
@@ -1168,7 +1168,8 @@ fn a_deadline_or_a_cancellation_is_not_an_invalid_request() {
         assert_eq!(
             late.interrupt(),
             Some(Interrupt::DeadlineExceeded),
-            "{late}"
+            "{}",
+            chain(&late)
         );
         // A deadline still ahead stops nothing.
         let ahead = past + Duration::from_secs(1);
@@ -1251,7 +1252,11 @@ fn timeout_ms_takes_whole_milliseconds() {
     ] {
         let error = parse(json).unwrap_err();
         assert!(matches!(kind(&error), Kind::Json), "{json}: {error:?}");
-        assert!(error.to_string().contains("timeout_ms"), "{json}: {error}");
+        assert!(
+            error.to_string().contains("timeout_ms"),
+            "{json}: {}",
+            chain(&error)
+        );
     }
     assert!(
         parse(r#"{"timeout_ms": -0}"#)
@@ -1268,7 +1273,11 @@ fn timeout_ms_takes_whole_milliseconds() {
     ] {
         let error = parse(json).unwrap_err();
         assert!(matches!(kind(&error), Kind::Json), "{json}: {error:?}");
-        assert!(error.to_string().contains("unknown key"), "{json}: {error}");
+        assert!(
+            error.to_string().contains("unknown key"),
+            "{json}: {}",
+            chain(&error)
+        );
     }
     // It is a key of the request, not of `relax`.
     let error = parse(r#"{"relax": {"timeout_ms": 100}}"#).unwrap_err();
@@ -1294,7 +1303,11 @@ fn timeout_ms_refuses_every_float_spelling_of_a_whole_number() {
         let json = format!(r#"{{"timeout_ms": {ms}}}"#);
         let error = parse(&json).unwrap_err();
         assert!(matches!(kind(&error), Kind::Json), "{json}: {error:?}");
-        assert!(error.to_string().contains("timeout_ms"), "{json}: {error}");
+        assert!(
+            error.to_string().contains("timeout_ms"),
+            "{json}: {}",
+            chain(&error)
+        );
     }
     assert_eq!(
         parse(r#"{"timeout_ms": 7}"#).unwrap().timeout(),
@@ -1325,7 +1338,8 @@ fn a_timeout_fails_the_search_at_the_read_that_sees_it_pass() {
         assert_eq!(
             zero.interrupt(),
             Some(Interrupt::DeadlineExceeded),
-            "{zero}"
+            "{}",
+            chain(&zero)
         );
         for ms in [1, u64::MAX] {
             assert_eq!(
@@ -1351,7 +1365,8 @@ fn a_timeout_fails_the_search_at_the_read_that_sees_it_pass() {
                     assert_eq!(
                         e.interrupt(),
                         Some(Interrupt::DeadlineExceeded),
-                        "{ms} ms: {e}"
+                        "{ms} ms: {}",
+                        chain(&e)
                     );
                     assert_eq!(failed, ms, "{ms} ms failed after a longer one did not");
                     failed += 1;
@@ -2507,7 +2522,7 @@ fn a_built_request_parses_back_from_its_json() {
                         |r: &QueryRequest| r.page().search_after.as_ref().map(Cursor::to_token);
                     prop_assert_eq!(token(&parsed), token(&built));
                 }
-                Err(e) => prop_assert!(false, "{json}: {e}"),
+                Err(e) => prop_assert!(false, "{json}: {}", chain(&e)),
             }
             Ok(())
         })
@@ -2731,14 +2746,19 @@ fn negative_zero_and_an_empty_sort_are_refused() {
         assert!(matches!(kind(&error), Kind::Json), "{json}: {error:?}");
         assert!(
             error.to_string().contains("-0 is not a valid count"),
-            "{json}: {error}"
+            "{json}: {}",
+            chain(&error)
         );
     }
     // 0 itself is a count.
     assert_eq!(parse(r#"{"limit": 0}"#).unwrap().page().limit, 0);
     let error = parse(r#"{"sort": []}"#).unwrap_err();
     assert!(matches!(kind(&error), Kind::Json), "{error:?}");
-    assert!(error.to_string().contains("names no order"), "{error}");
+    assert!(
+        error.to_string().contains("names no order"),
+        "{}",
+        chain(&error)
+    );
     // `"score"` is how to ask for the default.
     assert!(
         parse(r#"{"sort": "score"}"#)

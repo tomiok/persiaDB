@@ -44,6 +44,9 @@ use persia_format::checksum::crc32c;
 use proptest::prelude::*;
 use serde_json::Value;
 
+#[path = "support/chain.rs"]
+mod chain;
+
 // ---- Builders ----
 
 /// A text field as a new definition gives it: no analyzer version named, so the current version of `standard`. The
@@ -616,7 +619,7 @@ fn analyzer_versions_this_build_lacks_are_unsupported() {
                 analyzer: analyzer.to_owned()
             }
         );
-        assert!(!e.is_corruption(), "{e}");
+        assert!(!e.is_corruption(), "{}", chain::chain(&e));
     }
     for analyzer in ["nl@1", "klingon@7", "my-prefix_2@4294967295"] {
         let m = with(analyzer).unwrap();
@@ -1670,7 +1673,7 @@ fn chain(ops: &[Op]) -> (Vec<Manifest>, Vec<Step>) {
     for op in ops {
         let m = all.last().unwrap();
         let step = step_for(m, op, &mut next_id);
-        let next = take_step(m, &step).unwrap_or_else(|e| panic!("{op:?}: {e}"));
+        let next = take_step(m, &step).unwrap_or_else(|e| panic!("{op:?}: {}", chain::chain(&e)));
         all.push(next);
         steps.push(step);
     }

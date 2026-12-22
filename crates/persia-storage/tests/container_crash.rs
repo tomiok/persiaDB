@@ -13,6 +13,10 @@ use persia_format::frame::FrameKind;
 use persia_storage::container::sim::{CrashLoss, SimFault, SimFile};
 use persia_storage::container::{Commit, Container, Error, FrameRef, Mode};
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 const NONE: Compression = Compression::None;
 const MAX: usize = 1 << 20;
 
@@ -196,7 +200,7 @@ fn crash_at_every_write_of_a_commit_recovers_old_or_new() {
                         check_recovered(&ro, &run, &ctx);
                         outcomes[2] += 1;
                     }
-                    Err(err) => panic!("{ctx}: recovery failed: {err}"),
+                    Err(err) => panic!("{ctx}: recovery failed: {}", chain(&err)),
                 }
             }
         }
@@ -243,7 +247,7 @@ fn crash_during_the_first_commit_recovers_empty_or_committed() {
                     Err(Error::CorruptTail { .. }) => {
                         Container::open_on(image, Mode::ReadOnly).unwrap()
                     }
-                    Err(err) => panic!("{ctx}: {err}"),
+                    Err(err) => panic!("{ctx}: {}", chain(&err)),
                 };
                 let sb = *c.superblock();
                 match sb.seq {

@@ -22,12 +22,15 @@
     missing_docs
 )] // Tests: inputs are generated or fixed.
 
+#[path = "common/chain.rs"]
+mod chain;
 mod pack_support;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use chain::chain;
 use persia_blob::pack::layout::{FIRST_FRAME, PackSuperblock, decode_prefix};
 use persia_blob::{
     BindOutcome, BlobId, BlobManifest, BlobStore, ChunkSize, Error, PackMode, PackStore, UploadId,
@@ -374,7 +377,7 @@ fn a_failed_refresh_keeps_what_the_reader_had() {
     let f = fs.open(Path::new(PACK), true).unwrap();
     f.write_all_at(&bytes, 0).unwrap();
     let err = reader.refresh().unwrap_err();
-    assert!(err.is_corruption(), "{err}");
+    assert!(err.is_corruption(), "{}", chain(&err));
     assert_eq!(err.corrupt_offset(), Some(sb.index_off), "c's index frame");
     assert_eq!(reader.blob_ids(), [a.blob_id()]);
     // A slot that moves back is named: the active slot the reader found.
@@ -382,7 +385,7 @@ fn a_failed_refresh_keeps_what_the_reader_had() {
     let slot = decode_prefix(&moved).unwrap().slot.offset();
     f.write_all_at(&moved, 0).unwrap();
     let err = reader.refresh().unwrap_err();
-    assert_eq!(err.corrupt_offset(), Some(slot), "{err}");
+    assert_eq!(err.corrupt_offset(), Some(slot), "{}", chain(&err));
     assert_eq!(reader.manifest(b.blob_id()).unwrap(), None);
     assert_eq!(reader.manifest(c.blob_id()).unwrap(), None);
     assert_eq!(read_all(&reader, &a).unwrap(), b"first");
@@ -454,7 +457,7 @@ fn damage_below_log_end_fails_the_open() {
             let fs = with_pack(&file);
             let err = open(&fs, mode).map(|_| ()).unwrap_err();
             assert!(err.is_corruption(), "{what}: {err:?}");
-            assert_eq!(err.corrupt_offset(), Some(want), "{what}: {err}");
+            assert_eq!(err.corrupt_offset(), Some(want), "{what}: {}", chain(&err));
             assert_eq!(
                 fs.read(Path::new(PACK)).unwrap(),
                 file,
@@ -466,7 +469,7 @@ fn damage_below_log_end_fails_the_open() {
     let damaged = flip(first + 24 + 32);
     let store = open(&with_pack(&damaged), PackMode::ReadOnly).unwrap();
     let err = read_all(&store, &a).unwrap_err();
-    assert!(err.is_corruption(), "{err}");
+    assert!(err.is_corruption(), "{}", chain(&err));
     assert_eq!(
         err.corrupt_offset(),
         Some(first_at),
@@ -673,8 +676,8 @@ fn a_crash_during_recovery_recovers_the_same_blobs_idempotently() {
             for loss in [CrashLoss::All, CrashLoss::Nothing, CrashLoss::Seeded(k)] {
                 let what = format!("call {k}, applied {apply}, {loss:?}");
                 let crashed = fs.crash(loss);
-                let store =
-                    open(&crashed, PackMode::ReadWrite).unwrap_or_else(|e| panic!("{what}: {e}"));
+                let store = open(&crashed, PackMode::ReadWrite)
+                    .unwrap_or_else(|e| panic!("{what}: {}", chain(&e)));
                 for (m, data) in [(&a, &b"committed"[..]), (&b, b"cut bind")] {
                     assert_eq!(read_all(&store, m).unwrap(), data, "{what}");
                 }
@@ -815,20 +818,22 @@ fn every_flipped_bit_of_a_chunk_frame_is_corrupt_at_the_open_or_the_read() {
             let store = match open(&with_pack(&damaged), PackMode::ReadOnly) {
                 Ok(store) => store,
                 Err(e) => {
-                    assert!(e.is_corruption(), "{what}: {e}");
+                    assert!(e.is_corruption(), "{what}: {}", chain(&e));
                     // A damaged header misaligns the walk: the error names a frame at or after the damaged one.
-                    let found = e.corrupt_offset().unwrap_or_else(|| panic!("{what}: {e}"));
-                    assert!(found >= frame, "{what}: {e}");
+                    let found = e
+                        .corrupt_offset()
+                        .unwrap_or_else(|| panic!("{what}: {}", chain(&e)));
+                    assert!(found >= frame, "{what}: {}", chain(&e));
                     found_at_open += 1;
                     continue;
                 }
             };
             let e = read_all(&store, &m).unwrap_err();
-            assert!(e.is_corruption(), "{what}: {e}");
-            assert_eq!(e.corrupt_offset(), Some(frame), "{what}: {e}");
+            assert!(e.is_corruption(), "{what}: {}", chain(&e));
+            assert_eq!(e.corrupt_offset(), Some(frame), "{what}: {}", chain(&e));
             let e = store.read_chunk_source(&m, chunk).unwrap_err();
-            assert!(e.is_corruption(), "{what}: {e}");
-            assert_eq!(e.corrupt_offset(), Some(frame), "{what}: {e}");
+            assert!(e.is_corruption(), "{what}: {}", chain(&e));
+            assert_eq!(e.corrupt_offset(), Some(frame), "{what}: {}", chain(&e));
         }
     }
     // The headers' magic, kind, length and frame_seq are the open's; the rest is the read's.
@@ -875,7 +880,7 @@ fn a_chunk_read_sized_past_the_committed_frames_is_corrupt() {
             Some(claimed.clone())
         );
         let e = read_range(&store, &reference(&claimed), 0..16).unwrap_err();
-        assert!(e.is_corruption(), "{mode:?}: {e}");
+        assert!(e.is_corruption(), "{mode:?}: {}", chain(&e));
         assert!(
             store
                 .read_chunk_source(&claimed, 0)
@@ -907,7 +912,7 @@ fn a_refresh_that_disagrees_with_the_new_slot_names_it() {
         .write_all_at(&damaged, 0)
         .unwrap();
     let err = reader.refresh().unwrap_err();
-    assert_eq!(err.corrupt_offset(), Some(new.offset()), "{err}");
+    assert_eq!(err.corrupt_offset(), Some(new.offset()), "{}", chain(&err));
     assert_eq!(reader.blob_ids(), [a.blob_id()]);
     assert_eq!(read_all(&reader, &a).unwrap(), b"first");
 }

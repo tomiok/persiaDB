@@ -20,6 +20,10 @@ use persia_storage::container::{
     Commit, Container, ContainerFile, Error, FrameRef, Mode, ReadOnlyReason,
 };
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 const MAX: usize = 1 << 20;
 const NONE: Compression = Compression::None;
 const F: u64 = FIRST_FRAME_OFFSET;
@@ -62,18 +66,6 @@ fn corruption(err: &Error) -> Option<Corruption> {
     }
 }
 
-/// `err` and each of its causes, joined by `: `: an error leaves its cause to `source()` (ROADMAP 10.5.58).
-fn causes(err: &Error) -> String {
-    let mut text = err.to_string();
-    let mut next = std::error::Error::source(err);
-    while let Some(cause) = next {
-        text.push_str(": ");
-        text.push_str(&cause.to_string());
-        next = cause.source();
-    }
-    text
-}
-
 // ---------------------------------------------------------------------------------------------------------------
 // Create, open, lock (ROADMAP 2.4.1)
 // ---------------------------------------------------------------------------------------------------------------
@@ -103,7 +95,7 @@ fn a_new_container_is_the_golden_prefix() {
 #[test]
 fn create_on_needs_an_empty_file() {
     let err = Container::create_on(SimFile::from_bytes(vec![0; 1]), [0; 16]).unwrap_err();
-    assert!(matches!(err, Error::InvalidInput(_)), "{err}");
+    assert!(matches!(err, Error::InvalidInput(_)), "{}", chain(&err));
 }
 
 #[test]
@@ -145,7 +137,8 @@ fn create_never_replaces_an_existing_file() {
     let err = Container::create(&path).unwrap_err();
     assert!(
         matches!(&err, Error::AlreadyExists { path: p } if *p == path),
-        "{err}"
+        "{}",
+        chain(&err)
     );
     assert_eq!(std::fs::read(&path).unwrap(), b"precious");
 
@@ -180,7 +173,8 @@ fn create_in_a_missing_directory_fails_cleanly() {
                 ..
             }
         ),
-        "{err}"
+        "{}",
+        chain(&err)
     );
 }
 
@@ -191,7 +185,7 @@ fn writer_lock_is_exclusive() {
     let path = dir.path().join("app.persia");
     let writer = Container::create(&path).unwrap();
     let err = Container::open(&path, Mode::ReadWrite).unwrap_err();
-    assert!(matches!(err, Error::Locked), "{err}");
+    assert!(matches!(err, Error::Locked), "{}", chain(&err));
     assert_eq!(err.to_string(), "container is locked by another writer");
     let reader = Container::open(&path, Mode::ReadOnly).unwrap();
     drop(writer);
@@ -207,11 +201,15 @@ fn writer_lock_is_exclusive() {
 fn opening_a_missing_or_short_file_fails() {
     let dir = tempfile::tempdir().unwrap();
     let err = Container::open(dir.path().join("none.persia"), Mode::ReadOnly).unwrap_err();
-    assert!(matches!(err, Error::Io { op: "open", .. }), "{err}");
+    assert!(
+        matches!(err, Error::Io { op: "open", .. }),
+        "{}",
+        chain(&err)
+    );
     for len in [0, 100, 4096, 8192, F as usize - 1] {
         let bytes = new_sim().file().bytes()[..len].to_vec();
         let err = Container::open_on(SimFile::from_bytes(bytes), Mode::ReadOnly).unwrap_err();
-        assert!(err.is_corruption(), "{len}: {err}");
+        assert!(err.is_corruption(), "{len}: {}", chain(&err));
     }
 }
 
@@ -268,7 +266,8 @@ fn unknown_rocompat_flags_open_only_read_only() {
                 }
             }
         ),
-        "{err}"
+        "{}",
+        chain(&err)
     );
     let ro = Container::open_on(SimFile::from_bytes(bytes), Mode::ReadOnly).unwrap();
     assert_eq!(manifest(&ro), b"m");
@@ -286,7 +285,8 @@ fn unknown_incompat_flags_do_not_open() {
         let err = Container::open_on(SimFile::from_bytes(bytes.clone()), mode).unwrap_err();
         assert!(
             matches!(err, Error::Format(persia_format::Error::Unsupported { .. })),
-            "{err}"
+            "{}",
+            chain(&err)
         );
     }
 }
@@ -333,7 +333,7 @@ fn bad_compression_level_appends_nothing() {
     let err = c
         .append(FrameKind::WalChunk, b"x", Compression::Zstd { level: 1000 })
         .unwrap_err();
-    assert!(matches!(err, Error::Encode(_)), "{err}");
+    assert!(matches!(err, Error::Encode(_)), "{}", chain(&err));
     assert_eq!((c.end(), c.next_frame_seq()), (F, 1));
     assert!(c.append(FrameKind::WalChunk, b"x", NONE).is_ok());
 }
@@ -443,7 +443,11 @@ fn commit_rejects_bad_arguments() {
     ];
     for commit in bad {
         let err = c.commit(commit).unwrap_err();
-        assert!(matches!(err, Error::InvalidInput(_)), "{commit:?}: {err}");
+        assert!(
+            matches!(err, Error::InvalidInput(_)),
+            "{commit:?}: {}",
+            chain(&err)
+        );
     }
     assert_eq!(c.superblock().seq, 0, "nothing committed");
     c.commit(ok).unwrap();
@@ -467,7 +471,11 @@ fn commit_rejects_bad_arguments() {
         },
     ] {
         let err = c.commit(commit).unwrap_err();
-        assert!(matches!(err, Error::InvalidInput(_)), "{commit:?}: {err}");
+        assert!(
+            matches!(err, Error::InvalidInput(_)),
+            "{commit:?}: {}",
+            chain(&err)
+        );
     }
     c.commit(advanced).unwrap();
     assert_eq!(c.superblock().seq, 3);
@@ -495,7 +503,11 @@ fn a_failed_write_poisons_the_handle() {
                 })
             })();
             let err = result.unwrap_err();
-            assert!(matches!(err, Error::Io { .. }), "{fault:?}: {err}");
+            assert!(
+                matches!(err, Error::Io { .. }),
+                "{fault:?}: {}",
+                chain(&err)
+            );
             assert!(matches!(
                 c.append(FrameKind::WalChunk, b"x", NONE),
                 Err(Error::Poisoned)
@@ -514,10 +526,14 @@ fn read_frame_checks_its_offset() {
     assert_eq!((got.frame, got.payload.as_slice()), (w, &b"payload"[..]));
     for offset in [0, F - 8, w.end(), w.end() + 8, u64::MAX] {
         let err = c.read_frame(offset, MAX).unwrap_err();
-        assert!(matches!(err, Error::InvalidInput(_)), "{offset}: {err}");
+        assert!(
+            matches!(err, Error::InvalidInput(_)),
+            "{offset}: {}",
+            chain(&err)
+        );
     }
     let err = c.read_frame(w.offset + 8, MAX).unwrap_err();
-    assert!(err.is_corruption(), "{err}");
+    assert!(err.is_corruption(), "{}", chain(&err));
     let err = c.read_frame(w.offset, 3).unwrap_err();
     assert_eq!(
         corruption(&err),
@@ -611,7 +627,8 @@ fn corrupt_tail_is_never_truncated() {
     let err = Container::open_on(file.clone(), Mode::ReadWrite).unwrap_err();
     assert!(
         matches!(&err, Error::CorruptTail { offset, .. } if *offset == tail.offset),
-        "{err}"
+        "{}",
+        chain(&err)
     );
     assert!(err.is_corruption());
     assert_eq!(file.bytes(), bytes, "nothing truncated");
@@ -670,7 +687,8 @@ fn stale_frame_after_log_end_is_corruption() {
             let err = rw.unwrap_err();
             assert!(
                 matches!(err, Error::CorruptTail { acknowledged: Some(at), .. } if at == committed_len),
-                "{seq}: {err}"
+                "{seq}: {}",
+                chain(&err)
             );
             assert_eq!(file.bytes(), bytes, "{seq}: nothing changed");
         }
@@ -707,7 +725,8 @@ fn invalid_committed_frame_is_corruption_in_both_modes() {
             let err = Container::open_on(file.clone(), mode).unwrap_err();
             assert!(
                 matches!(err, Error::Format(_)) && err.is_corruption(),
-                "{what}: {err}"
+                "{what}: {}",
+                chain(&err)
             );
             assert_eq!(file.bytes(), bytes, "{what}: never truncated");
         }
@@ -748,7 +767,8 @@ fn superblock_must_fit_the_file() {
                 ..
             })
         ),
-        "{err}"
+        "{}",
+        chain(&err)
     );
 }
 
@@ -771,7 +791,8 @@ fn superblock_must_point_at_a_manifest() {
                 corruption(&err),
                 Some(Corruption::NotAManifest { .. } | Corruption::UnexpectedEof { .. })
             ),
-            "{err}"
+            "{}",
+            chain(&err)
         );
     }
 }
@@ -1041,7 +1062,8 @@ fn windows_bare_files_cannot_be_opened_for_writing() {
     let err = Container::open_on(file, Mode::ReadWrite).unwrap_err();
     assert!(
         matches!(&err, Error::Io { op: "lock", source } if source.kind() == std::io::ErrorKind::Unsupported),
-        "{err}"
+        "{}",
+        chain(&err)
     );
     let writer = Container::open(&path, Mode::ReadWrite).unwrap();
     assert!(dir.path().join("app.persia.lock").exists());
@@ -1210,7 +1232,10 @@ fn a_read_only_open_survives_a_corrupt_tail_truncated_before_classify() {
     // Header, the zero check, then classify.
     let racing = TruncateOnTailRead::new(file.clone(), log_end, 2);
     let ro = Container::open_on(racing.clone(), Mode::ReadOnly).unwrap_or_else(|e| {
-        panic!("read-only open while a writer truncates the corrupt tail: {e}")
+        panic!(
+            "read-only open while a writer truncates the corrupt tail: {}",
+            chain(&e)
+        )
     });
     assert!(
         matches!(ro.recovery().scan_end, ScanEnd::Corrupt { offset, .. } if offset == log_end),
@@ -1258,7 +1283,7 @@ fn a_read_only_open_survives_a_torn_tail_truncated_under_its_scan() {
         },
     );
     let ro = Container::open_on(racing.clone(), Mode::ReadOnly)
-        .unwrap_or_else(|e| panic!("read-only open beside a truncating writer: {e}"));
+        .unwrap_or_else(|e| panic!("read-only open beside a truncating writer: {}", chain(&e)));
     assert!(racing.fired());
     assert_eq!(file.file_len().unwrap(), torn);
     assert_eq!(ro.recovery().scan_end, ScanEnd::Clean { offset: torn });
@@ -1283,7 +1308,7 @@ fn a_read_only_open_survives_a_commit_before_it_reads_the_slots() {
         },
     );
     let ro = Container::open_on(racing.clone(), Mode::ReadOnly)
-        .unwrap_or_else(|e| panic!("read-only open beside a committing writer: {e}"));
+        .unwrap_or_else(|e| panic!("read-only open beside a committing writer: {}", chain(&e)));
     assert!(racing.fired());
     assert_eq!(ro.superblock().seq, 2);
     assert_eq!(manifest(&ro), [4; 4096]);
@@ -1338,8 +1363,12 @@ fn a_read_only_open_survives_a_truncate_then_append_under_its_scan() {
             .unwrap();
         w.sync().unwrap();
     });
-    let ro = Container::open_on(racing.clone(), Mode::ReadOnly)
-        .unwrap_or_else(|e| panic!("read-only open beside a truncating, appending writer: {e}"));
+    let ro = Container::open_on(racing.clone(), Mode::ReadOnly).unwrap_or_else(|e| {
+        panic!(
+            "read-only open beside a truncating, appending writer: {}",
+            chain(&e)
+        )
+    });
     assert!(racing.fired());
     assert!(file.file_len().unwrap() > len);
     assert_eq!(ro.end(), file.file_len().unwrap());
@@ -1366,7 +1395,7 @@ fn a_read_only_open_fails_when_the_file_shrinks_below_log_end() {
     );
     let err = Container::open_on(racing.clone(), Mode::ReadOnly).unwrap_err();
     assert!(racing.fired());
-    assert!(causes(&err).contains("end of file"), "{err:?}");
+    assert!(chain(&err).contains("end of file"), "{err:?}");
 }
 
 /// A read-write open holds the lock, so a short read under its scan is a real I/O error: it never rescans.
@@ -1383,7 +1412,7 @@ fn a_read_write_open_does_not_rescan() {
     );
     let err = Container::open_on(racing.clone(), Mode::ReadWrite).unwrap_err();
     assert!(racing.fired());
-    assert!(causes(&err).contains("end of file"), "{err:?}");
+    assert!(chain(&err).contains("end of file"), "{err:?}");
 }
 
 /// The writer that truncated the tail appends frames that end exactly where the old tail did, so at the read-only
@@ -1420,8 +1449,12 @@ fn a_read_only_open_survives_a_truncate_then_append_back_to_the_same_length() {
             .unwrap();
         w.sync().unwrap();
     });
-    let ro = Container::open_on(racing.clone(), Mode::ReadOnly)
-        .unwrap_or_else(|e| panic!("read-only open beside a writer back at the same length: {e}"));
+    let ro = Container::open_on(racing.clone(), Mode::ReadOnly).unwrap_or_else(|e| {
+        panic!(
+            "read-only open beside a writer back at the same length: {}",
+            chain(&e)
+        )
+    });
     assert!(racing.fired());
     assert_eq!(file.file_len().unwrap(), len);
     assert_eq!(ro.end(), len);
@@ -1477,7 +1510,7 @@ fn a_read_only_open_fails_on_a_persistent_short_read_after_its_rescans() {
         failed: std::sync::Arc::default(),
     };
     let err = Container::open_on(short.clone(), Mode::ReadOnly).unwrap_err();
-    assert!(causes(&err).contains("end of file"), "{err:?}");
+    assert!(chain(&err).contains("end of file"), "{err:?}");
     assert_eq!(
         short.failed.load(std::sync::atomic::Ordering::Relaxed),
         1 + 8

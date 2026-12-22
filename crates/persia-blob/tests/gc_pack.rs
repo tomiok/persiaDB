@@ -27,6 +27,8 @@
     missing_docs
 )] // Tests: inputs are generated or fixed.
 
+#[path = "common/chain.rs"]
+mod chain;
 mod gc_support;
 mod pack_support;
 
@@ -35,6 +37,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use chain::chain;
 use gc_support::{Pins, data_of, put, read_all, stage};
 use persia_blob::gc::{GcObject, Mark, Rewrite, Sweep, SweepOptions, SweepReport};
 use persia_blob::{
@@ -472,7 +475,7 @@ fn a_damaged_kept_chunk_stops_the_rewrite() {
         let before = store.superblock();
         let mark = Mark::new([kept.blob_id()], []);
         let err = sweep(&store, &mark, &Pins::default(), 0.0).unwrap_err();
-        assert!(err.is_corruption(), "resealed {resealed}: {err}");
+        assert!(err.is_corruption(), "resealed {resealed}: {}", chain(&err));
         assert_eq!(store.superblock(), before);
         assert!(!store.is_poisoned());
         only_the_pack(&fs);
@@ -516,7 +519,8 @@ fn check_crashed(
     blobs: &BTreeMap<BlobId, (Vec<u8>, BlobManifest, bool)>,
     what: &str,
 ) -> bool {
-    let store = open(fs, PackMode::ReadWrite).unwrap_or_else(|e| panic!("{what}: reopen: {e}"));
+    let store =
+        open(fs, PackMode::ReadWrite).unwrap_or_else(|e| panic!("{what}: reopen: {}", chain(&e)));
     let sb = store.superblock().unwrap();
     let mut ids = store.blob_ids();
     ids.sort_unstable();
@@ -623,7 +627,8 @@ fn a_failed_directory_sync_stops_the_handle_and_the_new_pack_binds_nothing() {
                 ..
             }
         ),
-        "{err}"
+        "{}",
+        chain(&err)
     );
     assert!(store.is_poisoned());
     let m = gc_support::manifest_of(b"after", 4, 99);
@@ -754,7 +759,8 @@ fn check_pinned_crash(
     blobs: &BTreeMap<BlobId, (Vec<u8>, BlobManifest, Keep)>,
     what: &str,
 ) -> Option<u128> {
-    let store = open(fs, PackMode::ReadWrite).unwrap_or_else(|e| panic!("{what}: reopen: {e}"));
+    let store =
+        open(fs, PackMode::ReadWrite).unwrap_or_else(|e| panic!("{what}: reopen: {}", chain(&e)));
     let sb = store.superblock().unwrap();
     let replaced = match sb.generation {
         g if g == old.generation => false,
@@ -793,7 +799,7 @@ fn sweep_after_crash(
 ) {
     let store = open(fs, PackMode::ReadWrite).unwrap();
     let report = sweep(&store, mark, pins, 0.0)
-        .unwrap_or_else(|e| panic!("{what}: the sweep after the crash: {e}"));
+        .unwrap_or_else(|e| panic!("{what}: the sweep after the crash: {}", chain(&e)));
     assert!(
         matches!(report.rewrite, Some(Rewrite::Done { .. })),
         "{what}: {report:?}"

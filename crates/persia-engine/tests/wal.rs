@@ -67,6 +67,10 @@ use persia_storage::container::{Commit, Container, Error as ContainerError, Mode
 use proptest::prelude::*;
 use proptest::test_runner::RngSeed;
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 fn notes() -> CollectionSchema {
     SchemaBuilder::new("notes")
         .field("body", FieldKind::Text(TextOptions::default()))
@@ -348,9 +352,10 @@ fn truncating_at_every_byte_recovers_a_prefix_of_the_operations() {
             );
             continue;
         }
-        let container = opened.unwrap_or_else(|e| panic!("cut {cut}: {e}"));
+        let container = opened.unwrap_or_else(|e| panic!("cut {cut}: {}", chain(&e)));
         let mut mem = memtables();
-        replay_container(&container, &mut mem).unwrap_or_else(|e| panic!("cut {cut}: {e}"));
+        replay_container(&container, &mut mem)
+            .unwrap_or_else(|e| panic!("cut {cut}: {}", chain(&e)));
         // Group `i`'s chunk survives exactly when the cut keeps all of it; the commit keeps its frames anyway.
         let groups = ends
             .iter()
@@ -1428,13 +1433,13 @@ fn a_fault_at_every_call_poisons_the_writer_and_keeps_acknowledged_writes() {
                     Err(ContainerError::CorruptTail { .. }) => {
                         corrupt_tails += 1;
                         Container::open_on(crashed, Mode::ReadOnly)
-                            .unwrap_or_else(|e| panic!("{ctx}: read-only open: {e}"))
+                            .unwrap_or_else(|e| panic!("{ctx}: read-only open: {}", chain(&e)))
                     }
-                    Err(e) => panic!("{ctx}: open: {e}"),
+                    Err(e) => panic!("{ctx}: open: {}", chain(&e)),
                 };
                 let mut mem = memtables();
                 replay_container(&container, &mut mem)
-                    .unwrap_or_else(|e| panic!("{ctx}: replay: {e}"));
+                    .unwrap_or_else(|e| panic!("{ctx}: replay: {}", chain(&e)));
                 let got = observed(&mem, &universe);
                 let prefix = (acked..=all.len()).find(|&k| reference(&all[..k]) == got);
                 assert!(
@@ -1556,7 +1561,7 @@ fn replay_stops_at_a_corrupt_record_keeping_earlier_ones() {
     newer[4] = 2;
     let (_, result, applied) = replay_one(&newer);
     let err = result.unwrap_err();
-    assert!(!err.is_corruption(), "{err}");
+    assert!(!err.is_corruption(), "{}", chain(&err));
     assert_eq!(applied, 0);
 }
 
@@ -1636,7 +1641,8 @@ fn a_commit_point_keeps_buffered_records_of_a_dropped_collection_out_of_replay()
     let err = replay_container(&container, &mut notes_only()).unwrap_err();
     assert!(
         matches!(err, ReplayError::UnknownCollection { ref collection, .. } if collection == "tasks"),
-        "{err}"
+        "{}",
+        chain(&err)
     );
 }
 

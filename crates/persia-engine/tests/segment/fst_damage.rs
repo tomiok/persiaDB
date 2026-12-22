@@ -24,6 +24,7 @@ use proptest::test_runner::{RngSeed, TestCaseError, TestRunner};
 
 use super::read::read_back;
 use super::{fixture_path, schema};
+use crate::chain::chain;
 
 /// A raw section: its kind, field and payload range (CRC excluded).
 type RawSection = (SectionKind, u32, std::ops::Range<usize>);
@@ -130,7 +131,11 @@ fn structural_damage_is_an_fst_corruption() {
         for v in 0..=u8::MAX {
             // Whatever open does with it, neither it nor a full read panics, and what it rejects is a corruption.
             if let Err(e) = read_back(&schema(), &damaged(&bytes, range, |p| p[root_at - 1] = v)) {
-                assert!(e.is_corruption(), "{kind:?} root state byte {v}: {e}");
+                assert!(
+                    e.is_corruption(),
+                    "{kind:?} root state byte {v}: {}",
+                    chain(&e)
+                );
             }
         }
     }
@@ -151,7 +156,7 @@ fn damaged_fst_bytes_never_panic() {
                 let b = damaged(&bytes, range, |p| p[at] = v);
                 match read_back(&schema(), &b) {
                     Ok(_) => {}
-                    Err(e) => assert!(e.is_corruption(), "{kind:?} byte {at} = {v}: {e}"),
+                    Err(e) => assert!(e.is_corruption(), "{kind:?} byte {at} = {v}: {}", chain(&e)),
                 }
             }
         }

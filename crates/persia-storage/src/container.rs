@@ -1587,7 +1587,10 @@ mod lock_release {
         );
         drop(writer);
         let again = Container::open(&path, Mode::ReadWrite).unwrap_or_else(|err| {
-            panic!("drop must release the lock while the duplicate is still open: {err}")
+            panic!(
+                "drop must release the lock while the duplicate is still open: {}",
+                crate::causes::Causes(&err)
+            )
         });
         drop(again);
         // The duplicate is still open here: the assertion above already required the reopen to succeed first.

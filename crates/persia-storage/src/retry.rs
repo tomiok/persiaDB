@@ -272,6 +272,7 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
+    use crate::causes::Causes;
     use crate::error::Op;
     use crate::key::Key;
 
@@ -398,7 +399,7 @@ mod tests {
                     }
                 })
                 .unwrap_err();
-            assert_eq!(calls, 1, "{err}");
+            assert_eq!(calls, 1, "{}", Causes(&err));
             assert!(clock.0.lock().unwrap().is_empty());
         }
     }

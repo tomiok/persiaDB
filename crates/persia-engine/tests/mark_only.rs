@@ -55,6 +55,10 @@ use persia_storage::container::{Container, Error as ContainerError, Mode};
 use persia_storage::vfs::Vfs;
 use persia_storage::vfs::sim::{SimFs, SimFsFile};
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 const PATH: &str = "/db.persia";
 
 /// `tags@1`: whitespace, lowercased. Not a built-in, so a handle with the built-ins only skips it.
@@ -447,8 +451,8 @@ fn a_cut_commit_is_retired_without_a_flush_and_the_skipped_records_stay_marked()
                     }
                     app.commit().unwrap();
                     drop(app);
-                    let db =
-                        mark_only(&crashed, builtin()).unwrap_or_else(|e| panic!("{ctx}: {e}"));
+                    let db = mark_only(&crashed, builtin())
+                        .unwrap_or_else(|e| panic!("{ctx}: {}", chain(&e)));
                     let marked = db.referenced_blobs().unwrap();
                     drop(db);
                     assert_eq!(
@@ -458,8 +462,8 @@ fn a_cut_commit_is_retired_without_a_flush_and_the_skipped_records_stay_marked()
                     );
                 } else {
                     retired += 1;
-                    let db =
-                        mark_only(&crashed, builtin()).unwrap_or_else(|e| panic!("{ctx}: {e}"));
+                    let db = mark_only(&crashed, builtin())
+                        .unwrap_or_else(|e| panic!("{ctx}: {}", chain(&e)));
                     assert_eq!(db.seq(), seq + 1, "{ctx}: one retiring commit");
                     assert!(!has_cut_commit(&crashed), "{ctx}: retired");
                     let marked = db.referenced_blobs().unwrap();
@@ -958,7 +962,8 @@ fn sweep_the_mark_only_open(
                     "{ctx}: the notes records are still WAL records"
                 );
                 drop((snapshot, ro));
-                let db = mark_only(&crashed, options()).unwrap_or_else(|e| panic!("{ctx}: {e}"));
+                let db = mark_only(&crashed, options())
+                    .unwrap_or_else(|e| panic!("{ctx}: {}", chain(&e)));
                 let marked = db.referenced_blobs().unwrap();
                 drop(db);
                 let app = open_app(&crashed);

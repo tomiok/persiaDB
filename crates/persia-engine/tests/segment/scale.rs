@@ -35,6 +35,7 @@ use persia_engine::segment::{
 
 use super::read::{expected, open, read_back};
 use super::{blob, build, check, id, meta, schema};
+use crate::chain::chain;
 
 // ---------------------------------------------------------------------------------------------------------------
 // Helpers
@@ -182,7 +183,7 @@ fn document_of_len(schema: &CollectionSchema, doc_id: &str, len: usize) -> Docum
     let encoded = match doc.encode(schema, FieldSet::All) {
         Ok(bytes) => bytes.len(),
         Err(DocumentError::TooLarge { len }) => len,
-        Err(e) => panic!("{e}"),
+        Err(e) => panic!("{}", chain(&e)),
     };
     assert_eq!(encoded, len);
     doc

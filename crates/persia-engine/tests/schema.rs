@@ -11,6 +11,10 @@ use persia_engine::schema::{
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 /// SPEC §6.2's example, comments removed.
 const SPEC_EXAMPLE: &str = r#"{
   "name": "products",
@@ -381,7 +385,7 @@ fn numeric_ranges() {
         ),
     ] {
         for v in ok {
-            at(path, v.clone()).unwrap_or_else(|e| panic!("{path} = {v}: {e}"));
+            at(path, v.clone()).unwrap_or_else(|e| panic!("{path} = {v}: {}", chain(&e)));
         }
         for v in bad {
             out_of_range(path, v);
@@ -396,7 +400,8 @@ fn numeric_ranges() {
             .unwrap_err();
         assert!(
             matches!(err, SchemaError::OutOfRange { ref option, .. } if option == "fields.t.boost"),
-            "{err}"
+            "{}",
+            chain(&err)
         );
     }
 }
@@ -473,7 +478,8 @@ fn field_ids() {
         let err = parse(&json!({"name": "a", "fields": fields})).unwrap_err();
         assert!(
             matches!(err, SchemaError::FieldIds { .. }),
-            "{fields}: {err}"
+            "{fields}: {}",
+            chain(&err)
         );
     }
 }
@@ -1277,7 +1283,7 @@ fn option_type_matrix() {
         for (option, value, applies) in &options {
             let v = json!({"name": "a", "fields": {"t": {"type": ty, *option: value}}});
             if applies.contains(&ty) {
-                parse(&v).unwrap_or_else(|e| panic!("{ty}.{option}: {e}"));
+                parse(&v).unwrap_or_else(|e| panic!("{ty}.{option}: {}", chain(&e)));
             } else {
                 let message = json_error(&v);
                 assert!(
@@ -2085,7 +2091,8 @@ fn synonym_total_size_and_control_characters() {
     let err = at(Value::Array(groups)).unwrap_err();
     assert!(
         matches!(&err, SchemaError::Synonyms { problem, .. } if problem.contains("in total")),
-        "{err}"
+        "{}",
+        chain(&err)
     );
     for bad in ["a\u{0}b", "tab\there", "\u{7f}"] {
         assert!(

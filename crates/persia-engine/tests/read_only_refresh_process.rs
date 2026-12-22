@@ -75,6 +75,10 @@ use persia_engine::view::SearchView;
 use persia_engine::wal::Durability;
 use persia_storage::container::Error as ContainerError;
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 /// Selects the child role of a re-executed test binary.
 const ROLE_ENV: &str = "PERSIA_REFRESH_CHILD_ROLE";
 /// The database path a child works on.
@@ -454,7 +458,7 @@ fn view_documents(
         if memtable.is_live(docid) {
             let d = memtable
                 .document(docid)
-                .map_err(|e| format!("memtable document {docid}: {e}"))?;
+                .map_err(|e| format!("memtable document {docid}: {}", chain(&e)))?;
             ids.insert(d.id().to_owned());
         }
     }
@@ -462,7 +466,7 @@ fn view_documents(
         for docid in 0..s.doc_count() {
             ids.insert(
                 s.id_of(docid)
-                    .map_err(|e| format!("segment {i} id_of {docid}: {e}"))?,
+                    .map_err(|e| format!("segment {i} id_of {docid}: {}", chain(&e)))?,
             );
         }
     }
@@ -470,15 +474,15 @@ fn view_documents(
     for id in ids {
         let located = c
             .lookup(memtable, &id)
-            .map_err(|e| format!("lookup {id}: {e}"))?;
+            .map_err(|e| format!("lookup {id}: {}", chain(&e)))?;
         let d = match located {
             None => continue,
             Some(Located::Memtable(docid)) => memtable
                 .document(docid)
-                .map_err(|e| format!("memtable document {docid} ({id}): {e}"))?,
+                .map_err(|e| format!("memtable document {docid} ({id}): {}", chain(&e)))?,
             Some(Located::Segment { index, docid }) => c.segments()[index]
                 .document(docid)
-                .map_err(|e| format!("segment {index} document {docid} ({id}): {e}"))?,
+                .map_err(|e| format!("segment {index} document {docid} ({id}): {}", chain(&e)))?,
         };
         out.insert(id, d);
     }
@@ -713,7 +717,10 @@ fn merge_step(db: &mut Database) {
                 collection,
                 inputs,
                 error,
-            } => panic!("merge of {inputs:?} in {collection} failed: {error}"),
+            } => panic!(
+                "merge of {inputs:?} in {collection} failed: {}",
+                chain(&error)
+            ),
             MergeOutcome::Conflict { .. } | MergeOutcome::Cancelled { .. } => {}
         }
     }
@@ -882,9 +889,10 @@ impl Shared {
             }
             Ok(other) => self.fail(format!("{who}: unknown refresh outcome {other:?}")),
             Err(e) => self.fail(format!(
-                "{who}: refresh failed (is_corruption: {}, refused: {}): {e} ({e:?})",
+                "{who}: refresh failed (is_corruption: {}, refused: {}): {} ({e:?})",
                 e.is_corruption(),
-                matches!(e, DatabaseError::RefreshRefused { .. })
+                matches!(e, DatabaseError::RefreshRefused { .. }),
+                chain(e)
             )),
         }
         let seq = ro.seq();
@@ -956,23 +964,23 @@ fn check_view(rng: &mut Rng, name: &str, c: &CollectionSnapshot) -> Result<usize
             term: token.clone(),
         });
         let plan = SearchPlan::new(&query, c.schema(), &c.search_statistics(&memtable))
-            .map_err(|e| format!("plan for {token}: {e}"))?;
+            .map_err(|e| format!("plan for {token}: {}", chain(&e)))?;
         let hits = c
             .views(&memtable)
-            .map_err(|e| format!("views: {e}"))?
+            .map_err(|e| format!("views: {}", chain(&e)))?
             .top_k(&plan, 10_000, Pruning::default())
-            .map_err(|e| format!("search for {token}: {e}"))?;
+            .map_err(|e| format!("search for {token}: {}", chain(&e)))?;
         let mut found = BTreeSet::new();
         for hit in hits {
             let id = match hit.location {
                 Located::Memtable(docid) => memtable
                     .document(docid)
-                    .map_err(|e| format!("hit memtable document {docid}: {e}"))?
+                    .map_err(|e| format!("hit memtable document {docid}: {}", chain(&e)))?
                     .id()
                     .to_owned(),
                 Located::Segment { index, docid } => c.segments()[index]
                     .id_of(docid)
-                    .map_err(|e| format!("hit segment {index} id {docid}: {e}"))?,
+                    .map_err(|e| format!("hit segment {index} id {docid}: {}", chain(&e)))?,
             };
             found.insert(id);
         }
@@ -988,7 +996,7 @@ fn check_view(rng: &mut Rng, name: &str, c: &CollectionSnapshot) -> Result<usize
         .nth((rng.next_u64() % (docs.len() as u64).max(1)) as usize)
     {
         // A `get` takes its own memtable view: it may see later records, never fail or lose the id.
-        let got = c.get(id).map_err(|e| format!("get {id}: {e}"))?;
+        let got = c.get(id).map_err(|e| format!("get {id}: {}", chain(&e)))?;
         if got.is_none() && group_of(id).is_some() {
             return Err(format!(
                 "get {id} in {name}: a visible group member vanished"
@@ -1256,7 +1264,7 @@ fn check_model(
 #[cfg(unix)]
 fn assert_like_fresh(ro: &ReadOnlyDatabase, path: &Path, ctx: &str) -> BTreeMap<Key, Document> {
     let fresh = ReadOnlyDatabase::open(path, &AnalyzerRegistry::builtin())
-        .unwrap_or_else(|e| panic!("{ctx}: a fresh read-only open failed: {e}"));
+        .unwrap_or_else(|e| panic!("{ctx}: a fresh read-only open failed: {}", chain(&e)));
     assert_eq!(ro.seq(), fresh.seq(), "{ctx}: seq");
     assert!(
         *ro.manifest() == *fresh.manifest(),
@@ -1491,12 +1499,16 @@ fn rounds_on_one_file(rng: &mut Rng, rounds: u64, ctx: &str) -> (Stats, Arc<Shar
     shared.assert_ok(ctx);
     let present = assert_like_fresh(&ro, &path, &format!("{ctx}, final"));
     check_model(&present, &model, None, &format!("{ctx}, final"));
-    ro.verify()
-        .unwrap_or_else(|e| panic!("{ctx}: verify of the refreshed reader failed: {e}"));
+    ro.verify().unwrap_or_else(|e| {
+        panic!(
+            "{ctx}: verify of the refreshed reader failed: {}",
+            chain(&e)
+        )
+    });
     ReadOnlyDatabase::open(&path, &AnalyzerRegistry::builtin())
         .unwrap()
         .verify()
-        .unwrap_or_else(|e| panic!("{ctx}: verify of a fresh open failed: {e}"));
+        .unwrap_or_else(|e| panic!("{ctx}: verify of a fresh open failed: {}", chain(&e)));
     drop(dir);
     (stats, shared)
 }

@@ -22,6 +22,10 @@ use persia_storage::container::{
     Commit, Container, ContainerFile, Error, FrameRef, Mode, Relocation, SpaceUsage,
 };
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 const NONE: Compression = Compression::None;
 const ZSTD: Compression = Compression::Zstd { level: 3 };
 const MAX: usize = 1 << 20;
@@ -164,7 +168,11 @@ fn space_usage_rejects_impossible_ranges() {
     ];
     for live in bad {
         let err = b.c.space_usage(&live).unwrap_err();
-        assert!(matches!(err, Error::InvalidInput(_)), "{live:?}: {err}");
+        assert!(
+            matches!(err, Error::InvalidInput(_)),
+            "{live:?}: {}",
+            chain(&err)
+        );
     }
 }
 
@@ -369,7 +377,11 @@ fn bad_compaction_requests_change_nothing() {
         let err =
             b.c.compact_into(SimFile::new(), &live, |_| Ok(Vec::new()), NONE)
                 .unwrap_err();
-        assert!(matches!(err, Error::InvalidInput(_)), "{live:?}: {err}");
+        assert!(
+            matches!(err, Error::InvalidInput(_)),
+            "{live:?}: {}",
+            chain(&err)
+        );
     }
     // Not a frame start: the bytes there do not decode as a frame, which may be either.
     let live = vec![b.live.offset + 8..b.live.end()];
@@ -378,12 +390,13 @@ fn bad_compaction_requests_change_nothing() {
             .unwrap_err();
     assert!(
         matches!(err, Error::InvalidInput(_)) || err.is_corruption(),
-        "{live:?}: {err}"
+        "{live:?}: {}",
+        chain(&err)
     );
     let err =
         b.c.compact_into(SimFile::from_bytes(vec![0]), &[], |_| Ok(Vec::new()), NONE)
             .unwrap_err();
-    assert!(matches!(err, Error::InvalidInput(_)), "{err}");
+    assert!(matches!(err, Error::InvalidInput(_)), "{}", chain(&err));
     assert_eq!(b.c.file().bytes(), old_bytes);
     // Still writable.
     b.c.append(FrameKind::WalChunk, b"still fine", NONE)
@@ -400,7 +413,7 @@ fn a_corrupt_live_frame_stops_compaction() {
     let err = c
         .compact_into(SimFile::new(), &[range(b.live)], |_| Ok(Vec::new()), NONE)
         .unwrap_err();
-    assert!(err.is_corruption(), "{err}");
+    assert!(err.is_corruption(), "{}", chain(&err));
 }
 
 #[test]
@@ -411,7 +424,7 @@ fn read_only_and_poisoned_handles_do_not_compact() {
     let err = ro
         .compact_into(SimFile::new(), &[], |_| Ok(Vec::new()), NONE)
         .unwrap_err();
-    assert!(matches!(err, Error::ReadOnly { .. }), "{err}");
+    assert!(matches!(err, Error::ReadOnly { .. }), "{}", chain(&err));
 
     let file = SimFile::from_bytes(b.c.file().bytes());
     let mut c = Container::open_on(file.clone(), Mode::ReadWrite).unwrap();
@@ -420,7 +433,7 @@ fn read_only_and_poisoned_handles_do_not_compact() {
     let err = c
         .compact_into(SimFile::new(), &[], |_| Ok(Vec::new()), NONE)
         .unwrap_err();
-    assert!(matches!(err, Error::Poisoned), "{err}");
+    assert!(matches!(err, Error::Poisoned), "{}", chain(&err));
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -553,7 +566,7 @@ fn failed_compact_leaves_the_old_file_and_no_temporary() {
     let err = c
         .compact(&[b.live.offset..b.live.end() - 8], |_| Ok(Vec::new()), NONE)
         .unwrap_err();
-    assert!(matches!(err, Error::InvalidInput(_)), "{err}");
+    assert!(matches!(err, Error::InvalidInput(_)), "{}", chain(&err));
     assert_eq!(std::fs::read(&path).unwrap(), before);
     assert_eq!(names(dir.path()), ["app.persia"]);
     c.append(FrameKind::WalChunk, b"still writable", NONE)
@@ -581,7 +594,7 @@ fn compact_needs_a_path() {
     let mut c = Container::create_on(file.clone(), [5; 16]).unwrap();
     let before = file.bytes();
     let err = c.compact(&[], |_| Ok(Vec::new()), NONE).unwrap_err();
-    assert!(matches!(err, Error::InvalidInput(_)), "{err}");
+    assert!(matches!(err, Error::InvalidInput(_)), "{}", chain(&err));
     assert_eq!(file.bytes(), before);
 }
 
@@ -603,7 +616,8 @@ fn a_failing_manifest_builder_leaves_the_container() {
         .unwrap_err();
     assert!(
         matches!(&err, Error::InvalidInput(m) if m == "no manifest"),
-        "{err}"
+        "{}",
+        chain(&err)
     );
     assert_eq!(std::fs::read(&path).unwrap(), before);
     assert_eq!(names(dir.path()), ["app.persia"], "no temporary file left");
@@ -676,7 +690,7 @@ fn compact_refuses_a_path_replaced_from_outside() {
     let err = c
         .compact(&[range(b.live)], new_manifest(b.live), NONE)
         .unwrap_err();
-    assert!(matches!(err, Error::InvalidInput(_)), "{err}");
+    assert!(matches!(err, Error::InvalidInput(_)), "{}", chain(&err));
     assert_eq!(std::fs::read(&path).unwrap(), b"someone else's file");
     assert_eq!(names(dir.path()), ["app.persia"]);
 }
@@ -717,7 +731,7 @@ fn a_failed_pre_sync_poisons_and_writes_no_target() {
     let err =
         b.c.compact_into(target.clone(), &[], |_| Ok(Vec::new()), NONE)
             .unwrap_err();
-    assert!(matches!(err, Error::Io { .. }), "{err}");
+    assert!(matches!(err, Error::Io { .. }), "{}", chain(&err));
     assert_eq!(target.mutations(), 0);
     assert!(matches!(b.c.sync(), Err(Error::Poisoned)));
 }

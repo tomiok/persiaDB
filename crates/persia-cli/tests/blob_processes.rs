@@ -41,8 +41,8 @@ use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use blob_support::{
-    COLLECTION, ChildIo, KeptOnFailure, Rng, base_seed, blob_of_id, child_env, content, live_ids,
-    parent_gone, report, row, serial, verify_corrupt, verify_ok, wait_for_eof,
+    COLLECTION, ChildIo, KeptOnFailure, Rng, base_seed, blob_of_id, chain, child_env, content,
+    live_ids, parent_gone, report, row, serial, verify_corrupt, verify_ok, wait_for_eof,
 };
 use persia::internal::documents::{Blob, BlobDatabase, Error, ReadOnlyBlobDatabase};
 use persia_engine::db::{DatabaseError, DatabaseOptions, ReadOnlyDatabase};
@@ -136,7 +136,7 @@ fn second(path: &Path) {
             return;
         }
         Err(e) => {
-            report(&format!("error {e}"));
+            report(&format!("error {}", chain(&e)));
             return;
         }
     }
@@ -180,7 +180,7 @@ fn reader(path: &Path) {
             let blob = doc.blob_ref().unwrap();
             let mut out = Vec::new();
             ro.get_blob(blob)
-                .unwrap_or_else(|e| panic!("reader: get_blob({id}) after refresh: {e}"))
+                .unwrap_or_else(|e| panic!("reader: get_blob({id}) after refresh: {}", chain(&e)))
                 .read_to_end(&mut out)
                 .unwrap();
             assert!(out == bytes_of(id), "reader: {id}'s blob differs");
@@ -240,7 +240,7 @@ fn pack_of(path: &Path) -> std::path::PathBuf {
 /// Every live document of the database at `path`, read-only, with its blob checked byte for byte; returns the ids.
 fn check_blobs(path: &Path, ctx: &str) -> BTreeSet<String> {
     let ro = ReadOnlyBlobDatabase::open(path, &DatabaseOptions::default())
-        .unwrap_or_else(|e| panic!("{ctx}: read-only open: {e}"));
+        .unwrap_or_else(|e| panic!("{ctx}: read-only open: {}", chain(&e)));
     let snapshot = ro.database().snapshot();
     let c = snapshot.collection(COLLECTION).unwrap();
     let ids = live_ids(&snapshot, COLLECTION);
@@ -252,7 +252,7 @@ fn check_blobs(path: &Path, ctx: &str) -> BTreeSet<String> {
         };
         let mut out = Vec::new();
         ro.get_blob(blob)
-            .unwrap_or_else(|e| panic!("{ctx}: get_blob({id}): {e}"))
+            .unwrap_or_else(|e| panic!("{ctx}: get_blob({id}): {}", chain(&e)))
             .read_to_end(&mut out)
             .unwrap();
         assert!(out == bytes_of(id), "{ctx}: {id}'s blob differs");

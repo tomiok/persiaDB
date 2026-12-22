@@ -47,6 +47,10 @@ use persia_storage::{
     ErrorKind, InUse, Key, KeyPrefix, LocalStorage, PutOutcome, SideFileKind, Storage,
 };
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 /// Selects the child role of a re-executed test binary.
 const ROLE_ENV: &str = "PERSIA_LOCAL_CHILD_ROLE";
 /// The store root a child works on.
@@ -246,7 +250,7 @@ fn check_objects_under<V: Vfs>(
         let want = payload(k);
         let got = store
             .get(&m.key)
-            .unwrap_or_else(|e| panic!("{ctx}: {k} unreadable: {e}"));
+            .unwrap_or_else(|e| panic!("{ctx}: {k} unreadable: {}", chain(&e)));
         assert!(
             *got == *want,
             "{ctx}: {k} holds {} bytes that are not its payload of {}",
@@ -411,7 +415,7 @@ fn child_writer(root: &Path, seed: u64) {
         if op < 4 {
             store
                 .put(&key(&k), data)
-                .unwrap_or_else(|e| fail(&format!("put {k}: {e}")));
+                .unwrap_or_else(|e| fail(&format!("put {k}: {}", chain(&e))));
         } else {
             match store.put_if_absent(&key(&k), data) {
                 Ok(PutOutcome::Created) => {}
@@ -449,7 +453,7 @@ fn child_sweeper(root: &Path) {
             "force" => store.sweep_temporaries(true),
             _ => store.sweep_temporaries(false),
         }
-        .unwrap_or_else(|e| fail(&format!("{mode} pass {sweeps}: {e}")));
+        .unwrap_or_else(|e| fail(&format!("{mode} pass {sweeps}: {}", chain(&e))));
         for f in &found {
             let ok = f.kind == SideFileKind::Temporary
                 && match f.in_use {
@@ -720,7 +724,7 @@ fn a_sweep_after_kill_9_removes_every_leftover_temporary_and_keeps_every_acknowl
 
         let swept = store
             .sweep_temporaries(false)
-            .unwrap_or_else(|e| panic!("{ctx}: sweep failed: {e}"));
+            .unwrap_or_else(|e| panic!("{ctx}: sweep failed: {}", chain(&e)));
         let swept_paths: BTreeSet<PathBuf> = swept.iter().map(|f| f.path.clone()).collect();
         assert_eq!(swept_paths, present, "{ctx}: the sweep found other files");
         assert_eq!(swept.len(), present.len(), "{ctx}");

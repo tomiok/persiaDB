@@ -27,9 +27,13 @@
     clippy::result_large_err
 )] // Tests: inputs are fixed.
 
+#[path = "support/chain.rs"]
+mod chain;
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use chain::chain;
 use persia::internal::blob::PutBlobOptions;
 use persia::internal::documents::{Blob, BlobDatabase};
 use persia_blob::{BlobRef, BlobStore, ChunkSize, PackStore, blob_id_of, read_manifest_range};
@@ -218,13 +222,14 @@ fn try_reopen(crashed: &SimFs) -> Result<SimDb, String> {
         Err(DatabaseError::Container(ContainerError::CorruptTail { .. })) => {
             let c =
                 Container::open_in_with(Arc::clone(&vfs), DB, Mode::ReadWrite, Repair::Quarantine)
-                    .map_err(|e| format!("quarantining open: {e}"))?;
+                    .map_err(|e| format!("quarantining open: {}", chain(&e)))?;
             Database::open_container(c, options())
-                .map_err(|e| format!("open after quarantine: {e}"))?
+                .map_err(|e| format!("open after quarantine: {}", chain(&e)))?
         }
-        Err(e) => return Err(format!("reopen failed: {e}")),
+        Err(e) => return Err(format!("reopen failed: {}", chain(&e))),
     };
-    BlobDatabase::with_pack_in(db, vfs, PACK).map_err(|e| format!("the pack does not reopen: {e}"))
+    BlobDatabase::with_pack_in(db, vfs, PACK)
+        .map_err(|e| format!("the pack does not reopen: {}", chain(&e)))
 }
 
 /// Every live document of a collection snapshot (segments and memtable).
@@ -254,7 +259,7 @@ fn check(db: &SimDb, model: &Model, ctx: &str) {
             .unwrap()
             .unwrap_or_else(|| panic!("{ctx}: a document names blob {id}, which is not bound"));
         let bytes = read_manifest_range(&**store, &manifest, 0..manifest.size())
-            .unwrap_or_else(|e| panic!("{ctx}: blob {id} does not read back: {e}"));
+            .unwrap_or_else(|e| panic!("{ctx}: blob {id} does not read back: {}", chain(&e)));
         assert_eq!(blob_id_of(&bytes), id, "{ctx}: blob {id} reads other bytes");
     }
     let snapshot = db.log().snapshot();

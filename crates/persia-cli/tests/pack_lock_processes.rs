@@ -41,8 +41,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use blob_support::{
-    COLLECTION, ChildIo, KeptOnFailure, Rng, base_seed, blob_of_id, child_env, content, env_count,
-    live_ids, persia, report, row, serial, verify_ok, wait_for_eof,
+    COLLECTION, ChildIo, KeptOnFailure, Rng, base_seed, blob_of_id, chain, child_env, content,
+    env_count, live_ids, persia, report, row, serial, verify_ok, wait_for_eof,
 };
 use persia::internal::documents::{Blob, BlobDatabase, Error, ReadOnlyBlobDatabase};
 use persia_engine::db::{DatabaseError, DatabaseOptions};
@@ -120,7 +120,7 @@ fn outcome<T>(opened: &Result<T, Error>) -> String {
         Err(e @ Error::Blob(_)) if e.to_string().contains("locked by another writer") => {
             "pack-locked".to_owned()
         }
-        Err(e) => format!("error {e}"),
+        Err(e) => format!("error {}", chain(e)),
     }
 }
 
@@ -235,7 +235,7 @@ fn pack_temporaries(dir: &Path) -> BTreeSet<String> {
 /// Every live document of the database at `path`, read-only, with its blob checked byte for byte; returns the ids.
 fn check_blobs(path: &Path, ctx: &str) -> BTreeSet<String> {
     let ro = ReadOnlyBlobDatabase::open(path, &DatabaseOptions::default())
-        .unwrap_or_else(|e| panic!("{ctx}: read-only open: {e}"));
+        .unwrap_or_else(|e| panic!("{ctx}: read-only open: {}", chain(&e)));
     let snapshot = ro.database().snapshot();
     let c = snapshot.collection(COLLECTION).unwrap();
     let ids = live_ids(&snapshot, COLLECTION);
@@ -246,7 +246,7 @@ fn check_blobs(path: &Path, ctx: &str) -> BTreeSet<String> {
             .unwrap_or_else(|| panic!("{ctx}: {id} has no blob"));
         let mut out = Vec::new();
         ro.get_blob(blob)
-            .unwrap_or_else(|e| panic!("{ctx}: get_blob({id}): {e}"))
+            .unwrap_or_else(|e| panic!("{ctx}: get_blob({id}): {}", chain(&e)))
             .read_to_end(&mut out)
             .unwrap();
         assert!(out == bytes_of(id), "{ctx}: {id}'s blob differs");

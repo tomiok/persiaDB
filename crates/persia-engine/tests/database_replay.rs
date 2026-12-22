@@ -61,6 +61,10 @@ use persia_storage::container::{Commit, Container};
 use proptest::prelude::*;
 use proptest::test_runner::{RngSeed, TestCaseError, TestRunner};
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 const COLLECTIONS: [&str; 3] = ["a", "b", "c"];
 const WORDS: [&str; 6] = ["alpha", "beta", "gamma", "delta", "common", "omega"];
 const IDS: u8 = 12;
@@ -425,8 +429,9 @@ fn flush_during_replay(case: FlushCase) -> Result<(), TestCaseError> {
 
     for loss in [CrashLoss::All, CrashLoss::Nothing] {
         let crashed = file.crash(loss);
-        let reader = ReadOnlyDatabase::open_on(SimFile::from_bytes(crashed.bytes()), &registry())
-            .map_err(|e| TestCaseError::fail(format!("{loss:?}: read-only: {e}")))?;
+        let reader =
+            ReadOnlyDatabase::open_on(SimFile::from_bytes(crashed.bytes()), &registry())
+                .map_err(|e| TestCaseError::fail(format!("{loss:?}: read-only: {}", chain(&e))))?;
         prop_assert_eq!(
             &observed(&reader.snapshot()),
             &model,
@@ -437,7 +442,7 @@ fn flush_during_replay(case: FlushCase) -> Result<(), TestCaseError> {
         drop(reader);
 
         let db = Database::open_on(crashed.clone(), options(case.small, case.chunk_target))
-            .map_err(|e| TestCaseError::fail(format!("{loss:?}: first reopen: {e}")))?;
+            .map_err(|e| TestCaseError::fail(format!("{loss:?}: first reopen: {}", chain(&e))))?;
         prop_assert_eq!(
             &observed(&db.snapshot()),
             &model,
@@ -453,19 +458,21 @@ fn flush_during_replay(case: FlushCase) -> Result<(), TestCaseError> {
         // The commits of the first reopen are synced; its last memtables are replayed again.
         let again = crashed.crash(CrashLoss::All);
         let reader = ReadOnlyDatabase::open_on(SimFile::from_bytes(again.bytes()), &registry())
-            .map_err(|e| TestCaseError::fail(format!("{loss:?}: read-only after flushes: {e}")))?;
+            .map_err(|e| {
+                TestCaseError::fail(format!("{loss:?}: read-only after flushes: {}", chain(&e)))
+            })?;
         prop_assert_eq!(
             &observed(&reader.snapshot()),
             &model,
             "{:?}: read-only after flushes",
             loss
         );
-        reader
-            .verify()
-            .map_err(|e| TestCaseError::fail(format!("{loss:?}: verify after flushes: {e}")))?;
+        reader.verify().map_err(|e| {
+            TestCaseError::fail(format!("{loss:?}: verify after flushes: {}", chain(&e)))
+        })?;
         drop(reader);
         let mut db = Database::open_on(again.clone(), options(case.second, case.chunk_target))
-            .map_err(|e| TestCaseError::fail(format!("{loss:?}: second reopen: {e}")))?;
+            .map_err(|e| TestCaseError::fail(format!("{loss:?}: second reopen: {}", chain(&e))))?;
         prop_assert_eq!(
             &observed(&db.snapshot()),
             &model,
@@ -481,7 +488,7 @@ fn flush_during_replay(case: FlushCase) -> Result<(), TestCaseError> {
         let mut expected = model.clone();
         expected.insert("z".to_owned(), BTreeMap::new());
         let db = Database::open_on(last.clone(), options(BIG, case.chunk_target))
-            .map_err(|e| TestCaseError::fail(format!("{loss:?}: third reopen: {e}")))?;
+            .map_err(|e| TestCaseError::fail(format!("{loss:?}: third reopen: {}", chain(&e))))?;
         prop_assert_eq!(
             &observed(&db.snapshot()),
             &expected,
@@ -498,7 +505,7 @@ fn flush_during_replay(case: FlushCase) -> Result<(), TestCaseError> {
         );
         reader
             .verify()
-            .map_err(|e| TestCaseError::fail(format!("{loss:?}: verify, last: {e}")))?;
+            .map_err(|e| TestCaseError::fail(format!("{loss:?}: verify, last: {}", chain(&e))))?;
     }
     Ok(())
 }
@@ -617,14 +624,17 @@ fn same_case() -> impl Strategy<Value = SameCase> {
 /// `bytes`; all three must agree. Returns that state.
 fn every_open_agrees(bytes: &[u8], case: &SameCase, what: &str) -> Result<Docs, TestCaseError> {
     let reader = ReadOnlyDatabase::open_on(SimFile::from_bytes(bytes.to_vec()), &registry())
-        .map_err(|e| TestCaseError::fail(format!("{what}: read-only: {e}")))?;
+        .map_err(|e| TestCaseError::fail(format!("{what}: read-only: {}", chain(&e))))?;
     let ro = observed(&reader.snapshot());
     drop(reader);
     for memtable_bytes in [BIG, case.small] {
         let file = SimFile::from_bytes(bytes.to_vec());
         let db = Database::open_on(file.clone(), options(memtable_bytes, case.chunk_target))
             .map_err(|e| {
-                TestCaseError::fail(format!("{what}: read-write {memtable_bytes}: {e}"))
+                TestCaseError::fail(format!(
+                    "{what}: read-write {memtable_bytes}: {}",
+                    chain(&e)
+                ))
             })?;
         prop_assert_eq!(
             &observed(&db.snapshot()),
@@ -637,7 +647,10 @@ fn every_open_agrees(bytes: &[u8], case: &SameCase, what: &str) -> Result<Docs, 
         // And a read-only open after the writer (truncated tail, replay flushes) still agrees.
         let reader =
             ReadOnlyDatabase::open_on(file.crash(CrashLoss::All), &registry()).map_err(|e| {
-                TestCaseError::fail(format!("{what}: read-only after {memtable_bytes}: {e}"))
+                TestCaseError::fail(format!(
+                    "{what}: read-only after {memtable_bytes}: {}",
+                    chain(&e)
+                ))
             })?;
         prop_assert_eq!(
             &observed(&reader.snapshot()),
@@ -647,7 +660,10 @@ fn every_open_agrees(bytes: &[u8], case: &SameCase, what: &str) -> Result<Docs, 
             memtable_bytes
         );
         reader.verify().map_err(|e| {
-            TestCaseError::fail(format!("{what}: verify after {memtable_bytes}: {e}"))
+            TestCaseError::fail(format!(
+                "{what}: verify after {memtable_bytes}: {}",
+                chain(&e)
+            ))
         })?;
     }
     Ok(ro)
@@ -892,9 +908,10 @@ fn verify_fails_on_damage_that_open_misses() {
     let error = reader.verify().unwrap_err();
     assert!(
         matches!(&error, DatabaseError::OpenSegment { collection, id, .. } if collection == "a" && *id == entry.id),
-        "{error}"
+        "{}",
+        chain(&error)
     );
-    assert!(error.is_corruption(), "{error}");
+    assert!(error.is_corruption(), "{}", chain(&error));
     assert_eq!(
         file.mutations(),
         before,
@@ -917,9 +934,10 @@ fn verify_fails_on_an_id_live_in_two_segments() {
     let error = reader.verify().unwrap_err();
     assert!(
         matches!(&error, DatabaseError::LiveTwice { collection, id } if collection == "a" && id == "x"),
-        "{error}"
+        "{}",
+        chain(&error)
     );
-    assert!(error.is_corruption(), "{error}");
+    assert!(error.is_corruption(), "{}", chain(&error));
     assert_eq!(file.mutations(), before, "verify wrote nothing");
 
     // Control: the same layout without the duplicate passes.
@@ -1009,7 +1027,7 @@ fn assert_corrupt_section<T: Debug>(result: Result<T, ReadError>, kind: SectionK
                 ..
             },
         ) if k == kind => {
-            assert!(e.is_corruption(), "{what}: {e}");
+            assert!(e.is_corruption(), "{what}: {}", chain(&e));
         }
         other => panic!("{what}: expected a corrupt {kind:?} section, got {other:?}"),
     }
@@ -1065,9 +1083,10 @@ fn a_damaged_fst_opens_and_is_corrupt_at_the_first_query_that_reads_it() {
     let error = reader.verify().unwrap_err();
     assert!(
         matches!(&error, DatabaseError::OpenSegment { id, .. } if *id == entry.id),
-        "{error}"
+        "{}",
+        chain(&error)
     );
-    assert!(error.is_corruption(), "{error}");
+    assert!(error.is_corruption(), "{}", chain(&error));
 
     // A damaged `IdMap`: the opens succeed; an id lookup is a corruption, every time. A query reads its hits' ids from
     // the `IdList`, so with an empty memtable it works; once the memtable holds an id written after the commit, the
@@ -1156,9 +1175,10 @@ fn bytes_only_the_frame_crc_covers_are_found_by_verify_not_the_open() {
         let error = reader.verify().unwrap_err();
         assert!(
             matches!(&error, DatabaseError::OpenSegment { id, .. } if *id == entry.id),
-            "{what}: {error}"
+            "{what}: {}",
+            chain(&error)
         );
-        assert!(error.is_corruption(), "{what}: {error}");
+        assert!(error.is_corruption(), "{what}: {}", chain(&error));
     }
     // The sound file verifies.
     ReadOnlyDatabase::open_on(sound, &registry())
@@ -1186,7 +1206,7 @@ fn a_damaged_block_opens_and_is_corrupt_at_its_first_read_and_in_verify() {
     let db = Database::open_on(file.clone(), options(BIG, 1 << 20)).unwrap();
     for attempt in ["first", "second"] {
         let error = query(&db.snapshot(), "alpha").unwrap_err();
-        assert!(error.is_corruption(), "{attempt}: {error}");
+        assert!(error.is_corruption(), "{attempt}: {}", chain(&error));
     }
     // An id lookup does not read the Postings section.
     assert!(
@@ -1212,9 +1232,9 @@ fn a_segment_frame_that_sets_flags_is_corrupt_at_the_open() {
     let (entry, bytes) = three_docs();
     let file = patched(&crafted(&[(entry, bytes)]), FRAME + 5, &[1]);
     let error = Database::open_on(file.clone(), options(BIG, 1 << 20)).unwrap_err();
-    assert!(error.is_corruption(), "{error}");
+    assert!(error.is_corruption(), "{}", chain(&error));
     let error = ReadOnlyDatabase::open_on(file, &registry()).unwrap_err();
-    assert!(error.is_corruption(), "{error}");
+    assert!(error.is_corruption(), "{}", chain(&error));
 }
 
 #[test]
@@ -1419,7 +1439,7 @@ fn damaged_padding_between_sections_opens_and_queries_and_is_found_by_verify() {
     damaged[at] = 0x5a;
     // A whole open checks the padding: the damage is real.
     let whole = Segment::open(ByteSource::new(damaged.clone().into()), &schema("a")).unwrap_err();
-    assert!(whole.is_corruption(), "{whole}");
+    assert!(whole.is_corruption(), "{}", chain(&whole));
     // Behind a valid frame CRC, so only the padding check can find it.
     let file = crafted(&[(entry, damaged)]);
     let want = finds(&docs, "word5");
@@ -1433,9 +1453,10 @@ fn damaged_padding_between_sections_opens_and_queries_and_is_found_by_verify() {
     let error = reader.verify().unwrap_err();
     assert!(
         matches!(&error, DatabaseError::OpenSegment { id, .. } if *id == entry.id),
-        "{error}"
+        "{}",
+        chain(&error)
     );
-    assert!(error.is_corruption(), "{error}");
+    assert!(error.is_corruption(), "{}", chain(&error));
     // The sound file verifies.
     ReadOnlyDatabase::open_on(crafted(&[(entry, bytes)]), &registry())
         .unwrap()
@@ -1510,7 +1531,11 @@ fn an_io_error_at_any_read_of_an_open_fails_it_and_the_retry_opens() {
                 break;
             }
             let e = opened.unwrap_err();
-            assert!(!e.is_corruption(), "read-only {read_only}, read {k}: {e}");
+            assert!(
+                !e.is_corruption(),
+                "read-only {read_only}, read {k}: {}",
+                chain(&e)
+            );
             if let DatabaseError::OpenSegment { source, id, .. } = &e {
                 assert_eq!(*id, entry.id);
                 assert!(is_io(source), "read-only {read_only}, read {k}: {source:?}");
@@ -1623,9 +1648,9 @@ fn a_file_without_a_second_handle_opens_segments_whole_and_checks_the_frame_crc(
     let damaged = patched(&sound, PAYLOAD + padded, &[0x5a]);
     let file = FaultyReads::without_second_handle(damaged.clone());
     let error = Database::open_on(file.clone(), cold()).unwrap_err();
-    assert!(error.is_corruption(), "{error}");
+    assert!(error.is_corruption(), "{}", chain(&error));
     let error = ReadOnlyDatabase::open_on(file, &registry()).unwrap_err();
-    assert!(error.is_corruption(), "{error}");
+    assert!(error.is_corruption(), "{}", chain(&error));
     // With a second handle, the same file opens (the frame CRC is verification's).
     Database::open_on(FaultyReads::new(damaged), cold()).unwrap();
 }
@@ -1687,9 +1712,9 @@ fn a_segment_location_past_log_end_is_corrupt_even_on_a_valid_frame() {
     c.sync().unwrap();
     drop(c);
     let error = ReadOnlyDatabase::open_on(file.clone(), &registry()).unwrap_err();
-    assert!(error.is_corruption(), "{error}");
+    assert!(error.is_corruption(), "{}", chain(&error));
     let error = Database::open_on(file, options(BIG, 1 << 20)).unwrap_err();
-    assert!(error.is_corruption(), "{error}");
+    assert!(error.is_corruption(), "{}", chain(&error));
 }
 
 /// An I/O error that does not go away (a bad sector in an input) does not replan the same merge forever: after three

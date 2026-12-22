@@ -26,6 +26,7 @@ use roaring::RoaringBitmap;
 use super::ranged::open_ranged;
 use super::read::{open, read_back, read_lookups, read_segment};
 use super::{blob, build, id, schema};
+use crate::chain::chain;
 
 // ---------------------------------------------------------------------------------------------------------------
 // The segment editor.
@@ -603,11 +604,12 @@ fn run(schema: &CollectionSchema, bytes: &[u8], c: &Case) -> Result<(), String> 
         | (At::Read, Ok(()), _, Err(e))
         | (At::Verify, Ok(()), Ok(()), Err(e)) => e,
         (At::Read | At::Verify, Err(e), _, _) => {
-            return Err(format!("expected open to succeed, got {e}"));
+            return Err(format!("expected open to succeed, got {}", chain(&e)));
         }
         (At::Verify, Ok(()), Err(e), _) => {
             return Err(format!(
-                "expected the lookups to succeed (only verify checks this), got {e}"
+                "expected the lookups to succeed (only verify checks this), got {}",
+                chain(&e)
             ));
         }
         (At::Read | At::Verify, Ok(()), _, Ok(())) => {
@@ -657,10 +659,16 @@ fn run_ranged(
         | (At::Read, (Ok(()), Err(e), _))
         | (At::Verify, (Ok(()), Ok(()), Err(e))) => e,
         (At::Read | At::Verify, (Err(e), _, _)) => {
-            return Err(format!("expected the ranged open to succeed, got {e}"));
+            return Err(format!(
+                "expected the ranged open to succeed, got {}",
+                chain(&e)
+            ));
         }
         (At::Verify, (Ok(()), Err(e), _)) => {
-            return Err(format!("expected the ranged lookups to succeed, got {e}"));
+            return Err(format!(
+                "expected the ranged lookups to succeed, got {}",
+                chain(&e)
+            ));
         }
         (_, (Ok(()), Ok(()), _)) => return Err("read back without an error".into()),
     };
@@ -4253,10 +4261,11 @@ fn a_damaged_norms_block_fails_only_the_reads_that_reach_it() {
             );
         }
         let edited = s.to_bytes();
-        let seg = open(&schema, &edited).unwrap_or_else(|e| panic!("{name}: open failed: {e}"));
+        let seg =
+            open(&schema, &edited).unwrap_or_else(|e| panic!("{name}: open failed: {}", chain(&e)));
         let norms = seg
             .norms(title)
-            .unwrap_or_else(|e| panic!("{name}: norms failed: {e}"));
+            .unwrap_or_else(|e| panic!("{name}: norms failed: {}", chain(&e)));
         let bad = |d: u32| d as usize / BLOCK as usize == bad_block;
         // In order, then scrambled with one cursor, crossing into and out of the bad block repeatedly.
         let mut order: Vec<u32> = (0..DOCS).collect();
@@ -4356,7 +4365,11 @@ fn a_norm_below_its_block_min_norm_fails_the_search() {
             Pruning::BlockMaxWand,
         ] {
             let err = plan.top_k_with(&view, DOCS as usize, pruning).unwrap_err();
-            assert!(err.is_corruption(), "{query:?} {pruning:?}: {err}");
+            assert!(
+                err.is_corruption(),
+                "{query:?} {pruning:?}: {}",
+                chain(&err)
+            );
             assert!(
                 matches!(
                     &err,
@@ -4546,7 +4559,7 @@ fn a_document_above_its_blocks_bounding_pairs_fails_the_search() {
     });
     let plan = SearchPlan::new(&query, &schema, &stats).unwrap();
     let above_pairs = |err: &ReadError, path: &str, pruning: Pruning| {
-        assert!(err.is_corruption(), "{path} {pruning:?}: {err}");
+        assert!(err.is_corruption(), "{path} {pruning:?}: {}", chain(err));
         assert!(
             matches!(
                 err,

@@ -46,6 +46,10 @@ use persia_storage::vfs::sim::{SimFs, SimFsFile};
 use proptest::prelude::*;
 use proptest::test_runner::RngSeed;
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 const COLLECTIONS: [&str; 2] = ["a", "b"];
 const IDS: u8 = 6;
 const PATH: &str = "/durable.persia";
@@ -226,7 +230,7 @@ impl Run {
                         .unwrap();
                 Database::open_container(container, options).unwrap()
             }
-            Err(e) => panic!("reopen: {e}"),
+            Err(e) => panic!("reopen: {}", chain(&e)),
         }
     }
 
@@ -677,7 +681,11 @@ fn a_failed_fsync_leaves_the_mark_and_the_disk_agrees() {
                 .db
                 .put("a", &doc("d3", "x"), Durability::Fsync)
                 .unwrap_err();
-            assert!(matches!(error, DatabaseError::Wal(_)), "{ctx}: {error}");
+            assert!(
+                matches!(error, DatabaseError::Wal(_)),
+                "{ctx}: {}",
+                chain(&error)
+            );
             assert_eq!(
                 run.db.durable_mark(),
                 durable,

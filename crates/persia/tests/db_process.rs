@@ -59,6 +59,9 @@
     clippy::too_many_lines
 )] // Tests: inputs are generated or fixed.
 
+#[path = "support/chain.rs"]
+mod chain;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -66,6 +69,7 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use chain::chain;
 use persia::internal::documents::ReadOnlyBlobDatabase;
 use persia::internal::verify::Scan;
 use persia::{Blob, Db, Document, Durability, ErrorCode, OpenOptions};
@@ -1003,12 +1007,12 @@ fn ids(snapshot: &Snapshot, collection: &str) -> BTreeSet<String> {
 /// live id the read-only open shows.
 fn verify_read_only(path: &Path, ctx: &str) -> BTreeSet<String> {
     let ro = ReadOnlyBlobDatabase::open(path, &DatabaseOptions::default())
-        .unwrap_or_else(|e| panic!("{ctx}: read-only open: {e}"));
+        .unwrap_or_else(|e| panic!("{ctx}: read-only open: {}", chain(&e)));
     ro.database()
         .verify()
-        .unwrap_or_else(|e| panic!("{ctx}: verify: {e}"));
+        .unwrap_or_else(|e| panic!("{ctx}: verify: {}", chain(&e)));
     ro.verify_blobs(Scan::Deep)
-        .unwrap_or_else(|e| panic!("{ctx}: verify blobs: {e}"));
+        .unwrap_or_else(|e| panic!("{ctx}: verify blobs: {}", chain(&e)));
     ids(&ro.database().snapshot(), COLLECTION)
 }
 

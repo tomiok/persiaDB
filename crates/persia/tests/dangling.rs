@@ -16,9 +16,13 @@
     clippy::result_large_err
 )] // Tests: inputs are fixed.
 
+#[path = "support/chain.rs"]
+mod chain;
+
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use chain::chain;
 use persia::internal::documents::{Blob, BlobDatabase, Error, ReadOnlyBlobDatabase};
 use persia::internal::verify::{Missing, Scan, VerifyError};
 use persia_blob::{BlobId, BlobRef, PackStore};
@@ -55,7 +59,7 @@ fn dangling(path: &Path) -> (String, String, BlobId, BlobRefSite, Missing) {
     let mut found = Vec::new();
     for scan in [Scan::Quick, Scan::Checksums, Scan::Deep] {
         let err = reader(path).verify_blobs(scan).unwrap_err();
-        assert!(err.is_corruption(), "{scan:?}: {err}");
+        assert!(err.is_corruption(), "{scan:?}: {}", chain(&err));
         let VerifyError::Dangling {
             collection,
             id,
@@ -64,7 +68,7 @@ fn dangling(path: &Path) -> (String, String, BlobId, BlobRefSite, Missing) {
             missing,
         } = err
         else {
-            panic!("{scan:?}: {err}");
+            panic!("{scan:?}: {}", chain(&err));
         };
         found.push((collection, id, blob_id, site, missing));
     }
@@ -178,7 +182,8 @@ fn put_rejects_a_reference_its_database_never_bound_and_logs_nothing() {
         let err = rejected(&mut db, &r, "no pack");
         assert!(
             matches!(err, Error::BlobNotStored { blob_id } if blob_id == r.blob_id()),
-            "{err}"
+            "{}",
+            chain(&err)
         );
     }
     assert!(
@@ -199,7 +204,8 @@ fn put_rejects_a_reference_its_database_never_bound_and_logs_nothing() {
         let err = rejected(&mut db, &r, "a pack without it");
         assert!(
             matches!(err, Error::BlobNotStored { blob_id } if blob_id == r.blob_id()),
-            "{err}"
+            "{}",
+            chain(&err)
         );
     }
     // Bound under the id, but not with this size: the reference does not match it, the caller's error (ROADMAP
@@ -215,9 +221,10 @@ fn put_rejects_a_reference_its_database_never_bound_and_logs_nothing() {
     let err = rejected(&mut db, &wrong, "a mismatched reference");
     assert!(
         matches!(&err, Error::Blob(e @ persia_blob::Error::BlobRefMismatch { .. }) if !e.is_corruption()),
-        "{err}"
+        "{}",
+        chain(&err)
     );
-    assert!(!err.is_corruption(), "{err}");
+    assert!(!err.is_corruption(), "{}", chain(&err));
     // The reference it bound itself is taken.
     db.put(
         "notes",

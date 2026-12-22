@@ -17,8 +17,12 @@
     clippy::result_large_err
 )] // Tests: inputs are fixed.
 
+#[path = "support/chain.rs"]
+mod chain;
+
 use std::path::Path;
 
+use chain::chain;
 use persia::internal::documents::{Blob, BlobDatabase, ReadOnlyBlobDatabase};
 use persia::internal::verify::{Missing, Scan, VerifyError};
 use persia_blob::{
@@ -130,7 +134,7 @@ fn a_reference_its_bound_manifest_does_not_match_is_dangling() {
         missing,
     } = err
     else {
-        panic!("{err}");
+        panic!("{}", chain(&err));
     };
     assert_eq!((collection.as_str(), id.as_str()), ("c", "b"));
     assert_eq!(blob_id, good.blob_id());
@@ -162,7 +166,8 @@ fn only_live_segment_documents_and_every_wal_put_count() {
     assert!(
         matches!(&err, VerifyError::Dangling { id, blob_id, missing: Missing::NotBound, .. }
             if id == "late" && *blob_id == ghost),
-        "{err}"
+        "{}",
+        chain(&err)
     );
 }
 
@@ -199,7 +204,8 @@ fn deep_finds_bytes_that_hash_to_another_id() {
     assert!(
         matches!(&err, VerifyError::HashMismatch { collection, id, blob_id, actual }
             if collection == "c" && id == "b" && *blob_id == liar && *actual == blob_id_of(bytes)),
-        "{err}"
+        "{}",
+        chain(&err)
     );
 }
 
@@ -241,13 +247,18 @@ fn assert_detected(path: &Path, what: &str) {
     match ReadOnlyBlobDatabase::open(path, &DatabaseOptions::default()) {
         Err(e) => assert!(
             e.is_corruption(),
-            "{what}: the open failed but not as corruption: {e}"
+            "{what}: the open failed but not as corruption: {}",
+            chain(&e)
         ),
         Ok(reader) => {
             for scan in [Scan::Checksums, Scan::Deep] {
                 match reader.verify_blobs(scan) {
                     Ok(report) => panic!("{what}: {scan:?} passed: {report:?}"),
-                    Err(e) => assert!(e.is_corruption(), "{what}: {scan:?}: not corruption: {e}"),
+                    Err(e) => assert!(
+                        e.is_corruption(),
+                        "{what}: {scan:?}: not corruption: {}",
+                        chain(&e)
+                    ),
                 }
             }
         }

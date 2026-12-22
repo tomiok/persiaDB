@@ -24,6 +24,10 @@ use persia_format::superblock::FIRST_FRAME_OFFSET;
 use persia_storage::container::{Commit, Container, Error, FrameRef, Mode};
 use proptest::prelude::*;
 
+#[path = "support/chain.rs"]
+mod chain;
+use chain::chain;
+
 const MAX: usize = 1 << 20;
 const NONE: Compression = Compression::None;
 const ZSTD: Compression = Compression::Zstd { level: 3 };
@@ -406,7 +410,7 @@ fn a_compaction_that_fails_keeps_the_window() {
     let err = w
         .compact(&[F + 1..F + 2], |_| Ok(b"manifest 2".to_vec()), NONE)
         .unwrap_err();
-    assert!(matches!(err, Error::InvalidInput(_)), "{err}");
+    assert!(matches!(err, Error::InvalidInput(_)), "{}", chain(&err));
     assert_eq!(w.mapped_range(), range);
     assert!(is_mapped(&w, frames[0].offset));
     assert_eq!(payload(&w, frames[0].offset), b"wal");
@@ -502,7 +506,7 @@ fn the_read_only_call_never_maps_a_read_write_container() {
     let mut w = Container::create(&path).unwrap();
     let frames = commit_batch(&mut w, &[b"wal"], b"manifest 1");
     let err = map_if_local(&mut w).unwrap_err();
-    assert!(matches!(err, Error::InvalidInput(_)), "{err}");
+    assert!(matches!(err, Error::InvalidInput(_)), "{}", chain(&err));
     assert!(!w.is_mapped());
     assert_eq!(w.mapped_range(), None);
     assert!(!is_mapped(&w, frames[0].offset));
