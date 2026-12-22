@@ -374,8 +374,9 @@ fn ci_s_brew_job_installs_from_the_tap_and_audits_both_formulae() {
 
 /// CI's `brew` job downloads `persia-server`'s archive against its formula's `sha256` (ROADMAP 10.5.49): a line of the
 /// job, not of its comment, after the tap is trusted, since an untrusted formula is refused, and in a step with no
-/// `if:` and no `continue-on-error:`, of a job with neither as its own key, so that it runs on the four runners (the
-/// style step leaves the Intel Mac out) and its failure fails the job and the run.
+/// `if:` and no `continue-on-error:`, of a job with neither as its own key, so that it runs on each runner of the job
+/// (the four on `main`; a pull request leaves `macos-26` out, ROADMAP 10.5.61, checked in `ci_macos.rs`; the style
+/// step leaves the Intel Mac out) and its failure fails the job and the run.
 #[test]
 fn ci_s_brew_job_fetches_the_server_s_archive_on_every_runner() {
     let ci = read(".github/workflows/ci.yml");
