@@ -867,13 +867,12 @@ Deps: M6, M7, M8, M9. First user-facing release: `v0.1.0-alpha`.
 # M11 — Server (`persia-server`, `persia-proto`)
 Deps: M10.
 
-Post-v1 (decided 2026-12-23). The server the query nodes of M13 need moved to 13.0, renumbered; the rest stays here, labelled `(post-v1)`, and nothing was deleted. Old ids, which ADRs and ticked leaves still cite: 11.1.1 → 13.0.1, 11.1.3 → 13.0.2, 11.1.4 → 13.0.3, 11.2.1 → 13.0.4, 11.2.3 → 13.0.5, 11.2.4 → 13.0.6, 11.2.6 → 13.0.8, 11.4.2 → 13.0.9, 11.4.3 → 13.0.10, 11.4.5 → 13.0.11, 11.4.6 → 13.0.12, 11.4.9 → 13.0.13, 11.5.1 → 13.0.14, 11.5.3 → 13.0.15, 11.5.4 → 13.0.16. Blob calls in v1.0 are unary with a size cap (13.0.7); streaming stays 11.2.5.
+Post-v1 (decided 2026-12-23). The server the query nodes of M13 need moved to 13.0, renumbered; the rest stays here, labelled `(post-v1)`, and nothing was deleted. Old ids, which ADRs and ticked leaves still cite: 11.1.1 → 13.0.1, 11.1.3 → 13.0.2, 11.1.4 → 13.0.3, 11.2.1 → 13.0.4, 11.2.3 → 13.0.5, 11.2.4 → 13.0.6, 11.2.6 → 13.0.8, 11.4.2 → 13.0.9, 11.4.3 → 13.0.10, 11.4.5 → 13.0.11, 11.4.6 → 13.0.12, 11.4.9 → 13.0.13, 11.5.1 → 13.0.14, 11.5.3 → 13.0.15, 11.5.4 → 13.0.16, 11.2.2 → 13.0.18 (moved back the same day, so a v1.0 server can create and drop collections). Blob calls in v1.0 are unary with a size cap (13.0.7); streaming stays 11.2.5.
 
 ## 11.1 Protocol
 - [ ] 11.1.2 (post-v1) Buf/lint config; breaking-change detection in CI
 
 ## 11.2 gRPC service
-- [ ] 11.2.2 (post-v1) Collection admin RPCs
 - [ ] 11.2.5 (post-v1) Blob streaming RPCs with range support and backpressure (v1.0 has unary blob calls with a size cap, 13.0.7)
 
 ## 11.3 HTTP/JSON gateway
@@ -944,7 +943,7 @@ Deps: M2, M6, M9. (M11 left this list on 2026-12-23: the cloud backends do not n
 Deps: M10, M12. (The server it needs is 13.0, moved from M11 on 2026-12-23.)
 
 ## 13.0 The server the query nodes run (moved from M11, decided 2026-12-23)
-- [ ] 13.0.1 `persia.proto` v1 per SPEC §12.2: collections, put stream, delete, get, search, unary blob calls (13.0.7), commit, stats; the collection admin RPCs (11.2.2) and blob streaming (11.2.5) are post-v1, so SPEC §12.2 says so in this leaf (was 11.1.1)
+- [ ] 13.0.1 `persia.proto` v1 per SPEC §12.2: collections, put stream, delete, get, search, unary blob calls (13.0.7), commit, stats, and the collection admin calls (13.0.18); blob streaming (11.2.5) is post-v1, so SPEC §12.2 says so in this leaf (was 11.1.1)
 - [ ] 13.0.2 Rust codegen crate `persia-proto` (generated code committed; no `build.rs`, ADR-0003) (was 11.1.3)
 - [ ] 13.0.3 `cargo xtask proto`: regenerate `persia-proto` code; CI job fails if regeneration changes anything (was 11.1.4)
 - [ ] 13.0.4 Service skeleton (tonic) wired to embedded API (was 11.2.1)
@@ -961,6 +960,7 @@ Deps: M10, M12. (The server it needs is 13.0, moved from M11 on 2026-12-23.)
 - [ ] 13.0.15 Image build in CI (multi-arch amd64/arm64), SBOM, vulnerability scan (was 11.5.3)
 - [ ] 13.0.16 [T] server integration tests in-process (tonic test channel) (was 11.5.4)
 - [ ] 13.0.17 (v1.0) The pages that call the server M11 name 13.0 (found in the re-scope of 2026-12-23, which moved M11 after v1.0 and its query-node server to 13.0): the website guide pages (`roadmap`, `server`, `faq`, `embedded-search`, `architecture`, `getting-started` and the others that say M11), README's crate table, `docs/sdk/`, `docs/stability.md`, `docs/releasing.md`, SPEC's three mentions, and the placeholders of `persia-server` and `persia-proto` (the binary's "not implemented (M11)", the crates' descriptions and docs, the test that reads the message, `scripts/tap.sh` and its repo check). A crate description is a `Cargo.toml` change: ask first. Released text (the released CHANGELOG section, accepted ADRs) stays. [T] No page outside released text and the ROADMAP's own history names M11 for the v1.0 server; the placeholder and tap tests pass
+- [ ] 13.0.18 (v1.0) Collection admin RPCs: create (typed schema and its JSON), list names, and drop, through the facade's `Db::create_collection`, `create_collection_json`, `collection_names` and `drop_collection`, with the error mapping of 13.0.8 (was 11.2.2, moved back into v1.0 on 2026-12-23: without it a v1.0 server serves only collections that already exist). **SPEC**: §12.2 names the calls first. [T] Create, list, search and drop round trips over the tonic test channel; creating an existing name and dropping a missing one map to their gRPC codes
 
 ## 13.1 Writer lease & fencing (SPEC §11.3)
 - [ ] 13.1.1 Lease object format + acquire/renew/release via conditional ops
