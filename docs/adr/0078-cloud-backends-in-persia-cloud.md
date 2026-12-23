@@ -2,7 +2,7 @@
 
 - Status: proposed
 - Date: 2026-12-23
-- Related: SPEC §3, §10.1, §10.1.2, §10.2, §10.3, §10.4; ROADMAP 12.1.1–12.1.18, 12.3, 12.4, 12.5, 13.0; ADR-0001,
+- Related: SPEC §3, §10.1, §10.1.2, §10.2, §10.3, §10.4; ROADMAP 12.1.1–12.1.21, 12.3, 12.4, 12.5, 13.0; ADR-0001,
   ADR-0003, ADR-0012, ADR-0063, ADR-0064 (its "Cloud backends and 0.6.11" consequence, owner decision o)
 
 ## Context
@@ -10,7 +10,8 @@
 ROADMAP 12.1.1 asked for an "async `Storage` implementation over `object_store` + sync bridge for the engine" in
 `persia-storage`. ADR-0064 item 10 forbids an async runtime (tokio, async-std, smol, an executor) in the resolved
 dependency graph of every embedded crate (`persia`, `persia-engine`, `persia-blob`, `persia-storage`, `persia-format`,
-`persia-analysis`, `persia-cli`, `persia-docs`), and `cargo xtask check-deps` enforces it (ROADMAP 0.6.11).
+`persia-analysis`, `persia-cli`, `persia-docs`, `persia-engine-tests`), and `cargo xtask check-deps` enforces it
+(ROADMAP 0.6.11).
 `object_store` needs tokio. ADR-0064's consequences left the choice to M12's step 0.
 
 A read-only investigation (an investigator of the repository, of `object_store` and of runtime-free alternatives; a
@@ -65,7 +66,8 @@ The owner decided on 2026-12-23:
 5. **Persia owns the HTTP client (variant "h").** `object_store` is built with its `aws-base`, `gcp-base`,
    `azure-base` and `ring` features plus `reqwest` (for its `HttpService` over `reqwest::Client`), and Persia's own
    `HttpConnector` builds the `reqwest::Client`: rustls on the **ring** provider (`rustls-no-provider` in reqwest,
-   the provider given explicitly), HTTP/2, **retries off** (`reqwest::retry::never()`), and Persia's timeouts. So:
+   ring installed as the process default when none is), HTTP/2, **retries off** (`reqwest::retry::never()`), and
+   Persia's timeouts. So:
    - no `aws-lc-sys` and no `cmake` build (a scratch `cargo tree` on 2026-12-23 found neither; ring is the one C
      build);
    - object_store's own retries are off too (`RetryConfig` with no retries), so **Persia's `RetryPolicy` is the only
@@ -80,10 +82,11 @@ The owner decided on 2026-12-23:
    - one rustls crypto provider across the workspace: ring. `deny.toml` bans `aws-lc-rs` and `aws-lc-sys`, and
      `openssl`, `openssl-sys` and `native-tls`. 13.0 (tonic) keeps to ring.
 6. **Dependencies.** `[workspace.dependencies]`: `object_store = "=0.14.3"` (exact: 0.14.3 raised its MSRV in a
-   patch release; revisited when the crate is published), `tokio` (`rt`, `net`, `time`, and `sync` for the reply channel of a call), `reqwest` (`0.13.5`,
-   `rustls-no-provider`, `http2`), `rustls` (`ring`, `std`, `tls12`, `logging`), `ring`. `check-deps`: `ALLOWED`
-   gains `("persia-cloud", &["persia-storage"])`; a `CLOUD_ONLY` tier allows `object_store`, `reqwest`, `rustls` and
-   `ring` in `persia-cloud` only, and tokio in `persia-cloud` and `persia-server`. The no-async walk is unchanged.
+   patch release; revisited when the crate is published), `tokio` (`rt`, `net`, `time`, and `sync` for the reply
+   channel of a call), `reqwest` (`0.13.5`, `rustls-no-provider`, `http2`), `rustls` (`ring`, `std`, `tls12`, `logging`), `ring`. `check-deps`: `ALLOWED`
+   gains `("persia-cloud", &["persia-storage"])`; a `CLOUD_ONLY` tier allows `object_store`, `reqwest` and `ring` in
+   `persia-cloud` only, `rustls` in `persia-cloud` and the binaries (`persia-server`, `persia-cli`), and tokio in
+   `persia-cloud` and `persia-server`. The no-async walk is unchanged.
 7. **Errors** (SPEC §10.1.2 has the table). object_store's errors map to the kinds of SPEC §10.1; a 5xx, a 429, a
    timeout and a connection failure are `Transient`; a 409 on a plain `put` is `Transient`; an `AlreadyExists` whose
    read-back finds nothing is `Transient` (the conditional write conflicted with one in flight, S3's
@@ -95,7 +98,7 @@ The owner decided on 2026-12-23:
    adds detection (a probe at a writer's open). `strong_list`: yes for S3, GCS and Azure (all list read-after-write
    today); `append`: no.
 
-Also decided, in SPEC first and in leaves of their own (ROADMAP 12.1.4–12.1.18):
+Also decided, in SPEC first and in leaves of their own (ROADMAP 12.1.4–12.1.21):
 
 - a bucket or container that does not exist is never `NotFound` or an empty listing (12.1.6), the cloud form of
   SPEC §10.1.1's "a missing root is `Io`";
@@ -112,13 +115,17 @@ Also decided, in SPEC first and in leaves of their own (ROADMAP 12.1.4–12.1.18
 - No embedded crate gains a runtime, and `persia`'s build, MSRV job and release binaries are unchanged in 12.1.
 - `cargo test --workspace` and `clippy --workspace --all-features` (so `just check`) now compile reqwest, hyper,
   rustls and ring: a longer cold build on the machines that run them, no new tool (no cmake).
+- `CloudStorage::open` makes no request but builds two HTTP clients (the store's and the library's credential
+  client), each loading the platform's certificates: about 33 ms in a debug build (measured in the 12.1.1
+  integration pass). A process opens few stores; one that opens many would want a shared client.
 - The production transport (TLS, the platform verifier) is not exercised by an emulator, which speaks plain HTTP:
   ROADMAP 12.1.10 adds a localhost TLS smoke test or a nightly real-cloud job.
 - The synchronous `Storage` has no cancellation and no batched reads, which 12.4's hedging and 12.5's bounded close
   need: ROADMAP 12.1.11.
 - The conformance suite of `persia-storage` (`tests/conformance/`) is included by path in `persia-cloud`'s tests,
   which works only inside the workspace; where it lives once `persia-cloud` is published is part of 12.1.13.
-- Cloud backends in the `persia` CLI and the server binary change `scripts/dist.sh` (`ws2_32`, `crypt32`): decided
+- Cloud backends in the `persia` CLI and the server binary change `scripts/dist.sh` (`ws2_32`, `crypt32`, `bcrypt`
+  and `advapi32` through ring's getrandom 0.2, at least; the real set from a Windows build): decided
   with 12.5.4 and 13.0 (ROADMAP 12.1.14), not here.
 
 ## Alternatives considered

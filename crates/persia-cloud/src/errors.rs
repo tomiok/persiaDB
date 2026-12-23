@@ -59,18 +59,22 @@ fn io_error(op: Op, target: &str, err: object_store::Error) -> Error {
     }
 }
 
-/// Whether the error may go away if repeated: a 5xx, a 429 or a 408 response; a request that never got a response
-/// (connecting, sending, a timeout, a cut-off transfer). A response the server refused for its content (another 4xx)
-/// is not.
+/// Whether the error may go away if repeated: a 5xx other than 501, a 429 or a 408 response; a request that never got a
+/// response (connecting, sending, a timeout, a cut-off transfer). A response the server refused for its content
+/// (another 4xx), a 501 (the call is not implemented there) and a redirect with no `Location` (S3's answer to a
+/// bucket in another region than the store's) are not.
 fn is_transient(err: &(dyn StdError + 'static)) -> bool {
     let mut next: Option<&(dyn StdError + 'static)> = Some(err);
     while let Some(err) = next {
         if let Some(retry) = err.downcast_ref::<RetryError>() {
             return match retry.status() {
                 Some(status) => {
-                    status.is_server_error() || status.as_u16() == 429 || status.as_u16() == 408
+                    (status.is_server_error() && status.as_u16() != 501)
+                        || status.as_u16() == 429
+                        || status.as_u16() == 408
                 }
-                // No response at all: look further down for why.
+                // No status: a request that got no response (its cause tells), or a redirect without `Location`, which
+                // has no cause and is not transient.
                 None => retry.source().is_none_or(is_transient_cause),
             };
         }
@@ -96,8 +100,8 @@ fn is_transient_cause(err: &(dyn StdError + 'static)) -> bool {
         }
         next = err.source();
     }
-    // A failure without a response and with no cause to say otherwise: the network.
-    true
+    // No transport error below: object_store's bare redirect (a misconfigured region), which repeating cannot fix.
+    false
 }
 
 fn transient_http(kind: HttpErrorKind) -> bool {

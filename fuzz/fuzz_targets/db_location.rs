@@ -33,6 +33,31 @@ fuzz_target!(|data: &[u8]| {
             shown,
             "the canonical text is a fixed point"
         );
+        // An oracle of its own for what may be accepted (SPEC §10.2), so over-acceptance fails too: every name is
+        // 3 to 222 bytes of lowercase letters, digits, `.`, `-` and `_`, starts and ends with a letter or a digit,
+        // and the text the URL came from has no query, fragment or user information before its bucket.
+        let names = std::iter::once(parsed.bucket()).chain(parsed.account());
+        for name in names {
+            assert!((3..=222).contains(&name.len()), "{text:?}: {name:?}");
+            assert!(
+                name.bytes().all(|b| b.is_ascii_lowercase()
+                    || b.is_ascii_digit()
+                    || matches!(b, b'.' | b'-' | b'_')),
+                "{text:?}: {name:?}"
+            );
+            assert!(
+                name.bytes()
+                    .next()
+                    .is_some_and(|b| b.is_ascii_alphanumeric())
+                    && name
+                        .bytes()
+                        .last()
+                        .is_some_and(|b| b.is_ascii_alphanumeric()),
+                "{text:?}: {name:?}"
+            );
+        }
+        assert!(!text.contains(['?', '#']), "{text:?}");
+        assert!(!shown.contains(['?', '#', '@']), "{text:?} -> {shown:?}");
     }
     match persia::internal::location_path(text) {
         Ok(path) => {

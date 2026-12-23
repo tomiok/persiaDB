@@ -10,11 +10,12 @@ use std::time::{Duration, SystemTime};
 use bytes::Bytes;
 use object_store::aws::AmazonS3Builder;
 use object_store::azure::MicrosoftAzureBuilder;
-use object_store::gcp::GoogleCloudStorageBuilder;
+use object_store::gcp::{GcpCredential, GoogleCloudStorageBuilder};
 use object_store::memory::InMemory;
 use object_store::path::Path;
 use object_store::{
     ClientOptions, ObjectStore, ObjectStoreExt, PutMode, PutOptions, PutPayload, RetryConfig,
+    StaticCredentialProvider,
 };
 
 use persia_storage::retry::{Clock, Jitter, RetryPolicy};
@@ -73,6 +74,8 @@ pub struct CloudStorage {
 impl CloudStorage {
     /// Opens the store `url` names with `options`. No request is made: the first call makes one, and credentials are
     /// found then (ROADMAP 12.1.3).
+    /// One exception, the provider library's: a GCS store with signing on reads the gcloud application default
+    /// credentials file now when it exists, and one it cannot use fails the open (`OpenError::Config`; SPEC §10.1.2).
     ///
     /// Its HTTP client installs rustls's ring crypto provider as the process default when none is installed: a later
     /// `install_default` elsewhere in the process then returns an error, and a provider the process installed first is
@@ -269,6 +272,15 @@ fn build(url: &CloudUrl, options: &CloudOptions) -> Result<Arc<dyn ObjectStore>,
                 .with_skip_signature(options.skip_signature);
             if let Some(endpoint) = &options.endpoint {
                 builder = builder.with_base_url(endpoint);
+            }
+            if options.skip_signature {
+                // Unsigned requests need no credentials: without these the library would still read the gcloud
+                // application default credentials file, and fail the open on one it cannot use.
+                builder = builder.with_credentials(Arc::new(StaticCredentialProvider::new(
+                    GcpCredential {
+                        bearer: String::new(),
+                    },
+                )));
             }
             Arc::new(builder.build().map_err(config)?)
         }

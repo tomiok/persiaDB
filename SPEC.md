@@ -61,7 +61,7 @@ Keywords: MUST, SHOULD, MAY follow RFC 2119.
  │ query+rank   │              │               │              │
  ├──────────────┴──────────────┴───────────────┴──────────────┤
  │ persia-storage:  Storage trait                              │
- │   memory │ local file container │ s3 │ gcs │ azure          │
+ │   memory │ local file │ s3, gcs, azure: persia-cloud §10.1.2│
  ├─────────────────────────────────────────────────────────────┤
  │ persia-format: encodings, frames, superblock, checksums     │
  └─────────────────────────────────────────────────────────────┘
@@ -3970,7 +3970,9 @@ tokio, reqwest, rustls). No embedded crate depends on it yet: how `persia` opens
 - **Objects.** A key `k` is the object `<prefix>/k` in the URL's bucket (or account and container), or `k` when the
   URL has no prefix, with its text unchanged: a `Key` (§10.1) has no character the providers' object names refuse.
   An object name is at most 1024 bytes (S3 and GCS; Azure's 1024 characters are no fewer), so under a prefix a key
-  whose name would be longer is refused before any request (`InvalidKey`, defect `ObjectNameTooLong`).
+  whose name would be longer is refused before any request (`InvalidKey`, defect `ObjectNameTooLong`). Azure also
+  caps a blob name at 254 `/`-separated parts, which the remote layout (§10.4) never comes near; a longer name is
+  refused by the provider (`Io`).
   `list` lists the objects under the directory part of `<prefix>/<list prefix>` (up to its last `/`) and keeps the
   names that start with the whole of it, so a prefix matches by plain bytes as §10.1 says; a name outside the URL's
   prefix, or not a valid key once the prefix is taken off, is skipped. A name the library cannot parse (an empty or
@@ -3981,7 +3983,8 @@ tokio, reqwest, rustls). No embedded crate depends on it yet: how `persia` opens
   Azure's library deletes through Blob Batch, which reports a failed key inside a successful response, so a busy
   provider's failure there is `Io`, not retried (ROADMAP 12.1.17).
 - **Threads.** Each store owns one runtime, built, driven and dropped only on its own thread (`persia-cloud-io`, its
-  name resolution on at most 2 threads named `persia-cloud-blocking`). A call is queued to it and waited for on the
+  name resolution on at most 2 threads named `persia-cloud-blocking`). A name resolution blocked in the
+  operating system can outlive a drop on its `persia-cloud-blocking` thread, which holds no store (ROADMAP 12.1.21). A call is queued to it and waited for on the
   caller's thread, which never runs the runtime itself, so a call from inside another runtime's task does not panic
   (it blocks that thread as local file I/O does). If the thread has stopped, or the store is used in a child after
   `fork`, the call fails at once (`Io`), never hangs. Dropping a store stops its thread and waits for it up to 5 s,
@@ -3989,9 +3992,11 @@ tokio, reqwest, rustls). No embedded crate depends on it yet: how `persia` opens
 - **Retries.** Persia's HTTP client and the library under it make one attempt per request (their own retries are off),
   and the store retries `Transient` failures with the shared policy of §10.1 (`CloudOptions::retry`, its clock and its
   seeded jitter), so no retry happens outside that policy, except the HTTP stack's resend of a request it never
-  sent (a pooled connection that closed first), which cannot have been applied. One attempt can still be applied and reported as failed:
-  the ambiguity rule of `put_if_absent` (§10.1) is unchanged, and an `AlreadyExists` is read back before it is
-  reported.
+  sent (a pooled connection it saw closed first), which cannot have been applied. A request written to a pooled
+  connection the server closed before the stack noticed is not resent there: it fails `Transient`, unapplied, and
+  the policy retries it; pooled connections idle for 15 s are dropped, below the providers' own idle closes, to make
+  that rare. One attempt can still be applied and reported as failed: the ambiguity rule of `put_if_absent` (§10.1)
+  is unchanged, and an `AlreadyExists` is read back before it is reported.
 - **Timeouts** (until ROADMAP 12.1.5 makes them options and defines a request budget): 5 s to connect, and 30 s from a
   request's start to its response headers, the upload included, then 30 s between two reads of the body. A
   download is not cut off while bytes arrive, but an upload that takes longer than 30 s always fails (`Transient`,
@@ -4001,8 +4006,9 @@ tokio, reqwest, rustls). No embedded crate depends on it yet: how `persia` opens
   and a later `install_default` elsewhere in the process returns an error). `http://` endpoints are refused
   unless the options allow them (an emulator), except the instance metadata endpoint the libraries read credentials
   from.
-- **Errors**, mapped from the library's: a missing object is `NotFound`; a 5xx, a 429, a timeout and a connection or
-  transfer failure are `Transient`; a 409 on a plain `put` is `Transient`; a conditional create that finds the object
+- **Errors**, mapped from the library's: a missing object is `NotFound`; a 5xx other than 501, a 429, a 408, a timeout and a
+  connection or transfer failure are `Transient`; a 501 and a redirect with no `Location` (S3's answer to a bucket
+  in another region than the store's) are `Io`, not retried; a 409 on a plain `put` is `Transient`; a conditional create that finds the object
   is `AlreadyExists` (then resolved, §10.1), and one whose read-back finds no object is `Transient` (it conflicted with
   a write in flight, S3's 409 `ConditionalRequestConflict`), so no response body is parsed for it; 401 and 403 are
   `Io` (an error of kind `PermissionDenied`, not retried) until ROADMAP 12.1.7 gives them a kind of their own
@@ -4011,9 +4017,16 @@ tokio, reqwest, rustls). No embedded crate depends on it yet: how `persia` opens
   ignores `If-None-Match` would let two writers both see `Created`, so it is claimed only when
   `CloudOptions::conditional_put(true)` says the endpoint honours it (and `put_if_absent` is `Unsupported`
   otherwise); detection is ROADMAP 12.1.4. `strong_list`: yes (S3, GCS and Azure list read-after-write). `append`: no.
+- **What a store reads from its machine** (until ROADMAP 12.1.3 injects it): on S3 and Azure, the instance metadata
+  credentials only (an EC2 instance, an Azure VM's managed identity, sent with the `IDENTITY_HEADER` value when it
+  is set); on GCS with signing on, the gcloud application default credentials file under `$HOME` (`%APPDATA%` on
+  Windows), read when the store is opened if it exists (one the library cannot use fails the open), else the
+  instance metadata, at the host `GCE_METADATA_HOST`, `GCE_METADATA_ROOT` or `GCE_METADATA_IP` names when set. Requests go through the proxy
+  `HTTPS_PROXY`, `HTTP_PROXY` or `ALL_PROXY` names unless `NO_PROXY` excludes the host, as other tools on the machine
+  do. Nothing else from the environment is read.
 - **Decided, not yet built**: a bucket or container that does not exist is never `NotFound` or an empty listing, the
   cloud form of §10.1.1's "a missing root is `Io`" (ROADMAP 12.1.6); credentials from each provider's chain (§10.3)
-  with explicit overrides (12.1.3, the AWS shared files 12.1.8).
+  with explicit overrides and an injected environment (12.1.3, the AWS shared files 12.1.8).
 
 ### 10.2 URL schemes
 `persia::open("app.persia")`, `file:///…`, `s3://bucket/prefix`, `gs://bucket/prefix`, `az://account/container/prefix`,
@@ -4042,7 +4055,9 @@ environment or credentials, so a malformed one is an invalid argument whether or
   3–24 lowercase letters and digits. Azure container: 3–63 lowercase letters, digits and `-`, starting and ending
   with a letter or digit, no `--` (so `$root` and `$web` are not database roots). Reserved names that only the
   provider knows (S3's `xn--` prefix, GCS's `goog`) are left to the provider: a suffix such as S3's `--x-s3` names a
-  bucket that exists (a directory bucket).
+  bucket that exists (a directory bucket). The S3 rule is today's: a legacy us-east-1 bucket named before March 2018
+  (uppercase letters, `_`, up to 255 characters) and a bucket of an S3-compatible store with relaxed names cannot be
+  opened yet (ROADMAP 12.1.19).
 - **The prefix** is the root of the remote layout (§10.4): percent-decoded once (`%XX` is the byte it names; a `%`
   not followed by two hex digits is invalid, and the result must be UTF-8), one trailing `/` dropped, then empty
   (the bucket's root) or a valid `Key` (§10.1: no empty, `.` or `..` segment, no control character, `\` or `:`, at

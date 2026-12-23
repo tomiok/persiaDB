@@ -108,8 +108,8 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 - `Db::open`, `OpenOptions::open` and `backup` refuse a malformed `s3://`, `gs://` or `az://` URL with
   `InvalidArgument`, saying which rule it breaks (an uppercase or too-short bucket, a missing Azure container, a query,
   a `..` in the prefix), instead of `Unsupported` (ROADMAP 12.1.2). A well-formed one is still `Unsupported`: those
-  backends are not in this build yet.
-
+  backends are not in this build yet. The message never repeats user information written before the bucket
+  (`s3://key:secret@bucket`).
 - `persia-server`, still a placeholder, says `persia-server: not implemented (ROADMAP 13.0)` instead of naming M11:
   the server the query nodes run is ROADMAP 13.0 since M11 moved after v1.0 (ROADMAP 13.0.17). Its Homebrew formula's
   description, written by `scripts/tap.sh`, reads "Server of Persia DB, a placeholder: it answers only --version".
@@ -226,6 +226,10 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 
 ### Fixed
 
+- `persia_storage::retry::RetryPolicy::run_put_if_absent` no longer reports a read-back that finds no object as
+  `NotFound` (SPEC §10.1): after an `AlreadyExists` whose object is gone (deleted, or a conflict with a write in
+  flight), it repeats the create within the policy's attempts, and past them the error is `Transient`, never
+  `NotFound`, which read as "absent".
 - Release: `scripts/dist.sh publish` no longer takes gh's `release not found` as "no Release and no draft of the
   tag" (ROADMAP 10.5.26). gh says that also when its own question about drafts failed, so a draft left by a failed run
   could get a second one. The job now also asks GitHub for the list of releases, drafts included, and stops when it

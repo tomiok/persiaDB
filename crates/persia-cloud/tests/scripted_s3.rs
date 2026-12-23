@@ -454,3 +454,67 @@ fn an_object_name_over_1024_bytes_is_refused_before_any_request() {
     assert_eq!(store.get(&fits).unwrap(), "x");
     assert_eq!(server.seen().len(), 1);
 }
+
+#[test]
+fn a_501_is_not_transient() {
+    // Not implemented there: repeating cannot help. `Io` (12.1.4 may give it `Unsupported`).
+    let server = Server::start(vec![response(501, ""), response(200, "never")]);
+    let store = server.store(CloudOptions::new());
+    let err = store.get(&key()).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Io, "{err}");
+    assert_eq!(server.seen().len(), 1);
+}
+
+#[test]
+fn a_redirect_without_location_is_io_and_not_retried() {
+    // S3's answer to a bucket in another region than the store's.
+    let server = Server::start(vec![response(301, ""), response(200, "never")]);
+    let store = server.store(CloudOptions::new());
+    let err = store.get(&key()).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Io, "{err}");
+    assert_eq!(server.seen().len(), 1);
+}
+
+#[test]
+fn an_azure_store_reads_the_container_and_prefix_it_names() {
+    let server = Server::start(vec![response(200, "x")]);
+    let store = server.store_at("az://acct/cont/apps", CloudOptions::new());
+    assert_eq!(store.get(&key()).unwrap(), "x");
+    let path = &server.seen()[0].path;
+    assert!(
+        path.ends_with("/cont/apps/manifests/00000000000000000001.mf"),
+        "{path}"
+    );
+}
+
+#[test]
+fn a_gcs_store_reads_the_bucket_and_prefix_it_names() {
+    let server = Server::start(vec![response(200, "x")]);
+    let store = server.store_at("gs://bucket/apps", CloudOptions::new());
+    assert_eq!(store.get(&key()).unwrap(), "x");
+    // The object name is one percent-encoded segment (`apps%2Fmanifests%2F...`), which GCS decodes.
+    let path = percent_decoded(&server.seen()[0].path);
+    assert!(
+        path.ends_with("/bucket/apps/manifests/00000000000000000001.mf"),
+        "{path}"
+    );
+}
+
+/// `text` with each `%XX` replaced by the byte it names.
+fn percent_decoded(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            out.push(
+                u8::from_str_radix(std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap(), 16).unwrap(),
+            );
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).unwrap()
+}

@@ -103,7 +103,7 @@ impl CloudUrl {
     /// [`InvalidUrl`] naming the first rule `text` breaks.
     pub fn parse(text: &str) -> Result<Self, InvalidUrl> {
         parse(text).map_err(|defect| InvalidUrl {
-            url: text.to_owned(),
+            url: redact(text),
             defect,
         })
     }
@@ -264,9 +264,29 @@ fn check_name(
 ) -> Result<(), UrlDefect> {
     rule(name).map_err(|rule| UrlDefect::Name {
         what,
-        name: name.to_owned(),
+        name: redact_user_info(name).into_owned(),
         rule,
     })
+}
+
+/// `text` with the user information of its authority (what precedes the last `@` before the first `/`) replaced, so
+/// a refused `s3://key:secret@bucket` never carries its secret into an error message, or a log.
+fn redact(text: &str) -> String {
+    match text.split_once("://") {
+        Some((scheme, rest)) => {
+            let (authority, tail) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+            format!("{scheme}://{}{tail}", redact_user_info(authority))
+        }
+        None => text.to_owned(),
+    }
+}
+
+/// `authority` with what precedes its last `@` replaced by `<redacted>`.
+fn redact_user_info(authority: &str) -> std::borrow::Cow<'_, str> {
+    match authority.rfind('@') {
+        Some(at) => format!("<redacted>{}", authority.get(at..).unwrap_or("@")).into(),
+        None => authority.into(),
+    }
 }
 
 /// The decoded prefix, `None` when empty. One trailing `/` is dropped: `s3://b/db/` and `s3://b/db` name one root.
@@ -756,8 +776,73 @@ mod tests {
         assert_eq!(hex_digit(b'g'), None);
     }
 
+    #[test]
+    fn credentials_in_a_refused_url_never_reach_the_error() {
+        for text in [
+            "s3://AKIAEXAMPLE:s3cr3t@bucket/db",
+            "gs://user:s3cr3t@bucket",
+            "az://acct:s3cr3t@acct/cont/db",
+            "s3://a@b:s3cr3t@bucket/db",
+        ] {
+            let err = CloudUrl::parse(text).unwrap_err();
+            let shown = format!("{err} {err:?}");
+            assert!(!shown.contains("s3cr3t"), "{shown}");
+            assert!(shown.contains("<redacted>@"), "{shown}");
+        }
+        // What follows the authority is kept: it says where the URL went wrong.
+        assert_eq!(redact("s3://k:s@bucket/a@b"), "s3://<redacted>@bucket/a@b");
+        assert_eq!(redact("s3://bucket/a@b"), "s3://bucket/a@b");
+    }
+
+    #[test]
+    fn the_canonical_text_encodes_exactly_the_bytes_outside_the_unreserved_set() {
+        // SPEC §10.2: letters, digits, `-`, `.`, `_`, `~` and `/` are written as they are, every other byte as %XX.
+        for byte in 0x21_u8..=0x7e {
+            let ch = char::from(byte);
+            let Ok(key) = Key::new(format!("a{ch}b")) else {
+                continue;
+            };
+            let url = CloudUrl {
+                prefix: Some(key),
+                ..CloudUrl::parse("s3://bucket").unwrap()
+            };
+            let shown = url.to_string();
+            let raw =
+                byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/');
+            let expected = if raw {
+                format!("s3://bucket/a{ch}b")
+            } else {
+                format!("s3://bucket/a%{byte:02X}b")
+            };
+            assert_eq!(shown, expected, "byte {byte:#04x}");
+            assert_eq!(CloudUrl::parse(&shown).unwrap(), url);
+        }
+    }
+
     fn any_provider() -> impl Strategy<Value = CloudProvider> {
         prop::sample::select(CloudProvider::ALL.to_vec())
+    }
+
+    /// A valid bucket (or account and container) for `provider`, as the text after the scheme.
+    fn valid_root(provider: CloudProvider) -> BoxedStrategy<String> {
+        match provider {
+            CloudProvider::Azure => ("[a-z0-9]{3,24}", "[a-z0-9]{1,20}[a-z0-9]{2}")
+                .prop_map(|(account, container)| format!("{account}/{container}"))
+                .boxed(),
+            _ => "[a-z][a-z0-9-]{1,40}[a-z0-9]".boxed(),
+        }
+    }
+
+    /// Prefix text: raw characters, `%XX` of any byte in either hex case, encoded and raw `/`.
+    fn any_prefix_text() -> impl Strategy<Value = String> {
+        let piece = prop_oneof![
+            "[^?#%]{1,3}",
+            any::<u8>().prop_map(|b| format!("%{b:02X}")),
+            any::<u8>().prop_map(|b| format!("%{b:02x}")),
+            Just("/".to_owned()),
+            Just("%2F".to_owned()),
+        ];
+        prop::collection::vec(piece, 0..8).prop_map(|pieces| pieces.concat())
     }
 
     proptest! {
@@ -785,6 +870,32 @@ mod tests {
                     prop_assert_eq!(CloudUrl::parse(&shown).unwrap().to_string(), shown);
                 }
                 Err(e) => prop_assert_ne!(e.defect, UrlDefect::Scheme),
+            }
+        }
+
+        /// Under a valid bucket, any prefix text is either refused for the prefix alone or parses to the canonical
+        /// fixed point: the name rules never misfire on what follows the bucket.
+        #[test]
+        fn any_prefix_under_a_valid_bucket_is_canonical_or_refused_for_itself(
+            (provider, root) in any_provider().prop_flat_map(|p| (Just(p), valid_root(p))),
+            prefix in any_prefix_text(),
+            trailing in any::<bool>(),
+        ) {
+            let mut text = format!("{}://{root}/{prefix}", provider.scheme());
+            if trailing {
+                text.push('/');
+            }
+            match CloudUrl::parse(&text) {
+                Ok(parsed) => {
+                    let shown = parsed.to_string();
+                    let again = CloudUrl::parse(&shown).unwrap();
+                    prop_assert_eq!(&again, &parsed);
+                    prop_assert_eq!(again.to_string(), shown);
+                }
+                Err(e) => prop_assert!(
+                    matches!(e.defect, UrlDefect::Prefix(_) | UrlDefect::Percent | UrlDefect::NotUtf8),
+                    "{text:?}: {e}"
+                ),
             }
         }
 

@@ -136,7 +136,7 @@ health checks, authentication and TLS, limits and the container image, moved to 
 
 ## M12 — Cloud storage backends
 
-Depends on M2, M6, and M9. S3, GCS, and Azure through a shared async layer, the remote commit
+Depends on M2, M6, and M9. S3, GCS, and Azure through one synchronous storage layer (the persia-cloud crate), the remote commit
 protocol, a block cache, replicated mode, and conformance tests against MinIO, fake-gcs-server,
 and Azurite. Documentation of IAM and request cost is part of the milestone.
 

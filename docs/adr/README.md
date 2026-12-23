@@ -23,7 +23,7 @@ SPEC.md says *what* the system does; ADRs say *why* it is that way and what was 
 
 | ADR | Title | Status |
 |---|---|---|
-| [0001](./0001-own-engine-and-allowed-dependencies.md) | Own search engine, and a closed list of allowed dependencies | accepted (amended by 0003) |
+| [0001](./0001-own-engine-and-allowed-dependencies.md) | Own search engine, and a closed list of allowed dependencies | accepted (amended by 0003 and 0078) |
 | [0002](./0002-blob-hash-sha256.md) | Blobs are identified by SHA-256 | accepted |
 | [0003](./0003-rust-tooling-and-no-build-scripts.md) | Repo tooling in Rust (`xtask`), and no build scripts | accepted (amended 2026-12-13: shellcheck and actionlint as pinned downloads of `scripts/lint.sh`, ROADMAP 10.5.24; 2026-12-14: PowerShell and PSScriptAnalyzer as pinned downloads of `scripts/powershell.sh`, ROADMAP 10.5.7; 2026-12-19: `scripts/tap.sh`, a script the Homebrew tap's workflow runs, which pins no tool, ROADMAP 10.5.6) |
 | [0004](./0004-integer-block-codecs.md) | Integer block codecs (delta, bit-packing, postings blocks, FOR) | accepted |
@@ -86,7 +86,7 @@ SPEC.md says *what* the system does; ADRs say *why* it is that way and what was 
 | [0061](./0061-facets-under-relaxation-and-their-cache.md) | Facets under relaxation count the steps a page of every hit builds, once per query (a per-snapshot cache) | proposed |
 | [0062](./0062-request-json-typed-request-and-cursor-token.md) | The request JSON is parsed in the engine into one typed request that one function runs (so `filter` stays hard); a cursor crosses JSON as an opaque, versioned, checksummed token | proposed |
 | [0063](./0063-public-surface-of-the-embedded-api.md) | The public surface of the embedded API: facade types, a fixed re-export list of engine value types, one opaque error with stable codes | proposed |
-| [0064](./0064-embedded-api-threads-and-async.md) | Threads of the embedded API: one maintenance thread per read-write `Db`, `close` joins and `Drop` waits 5 s then detaches; no async runtime in the embedded stack, and a runtime-agnostic async API we own (wave 8) | proposed (amended 2026-11-30: the search pool is the engine's own, four threads, ROADMAP 15.2.23) |
+| [0064](./0064-embedded-api-threads-and-async.md) | Threads of the embedded API: one maintenance thread per read-write `Db`, `close` joins and `Drop` waits 5 s then detaches; no async runtime in the embedded stack, and a runtime-agnostic async API we own (wave 8) | proposed (amended 2026-11-30: the search pool is the engine's own, four threads, ROADMAP 15.2.23; its cloud consequence resolved by 0078) |
 | [0065](./0065-response-json-and-projection-key.md) | The response JSON, written by the engine beside the request JSON; the request's `projection` key (`"all"`, `"none"` or a list of names); a request of L0 alone counts in the relaxation metrics on the plain search | proposed |
 | [0066](./0066-l5-fallback-past-the-budget.md) | L5 `fallback` runs past the relaxation budget when the page would otherwise be empty, bounded by the request's deadline; the page stays truncated | proposed |
 | [0067](./0067-backup-of-a-live-database.md) | Backing up a live database: committed images taken under the writer mutex (a commit, then compaction and GC held), copied without it from second handles, written new and linked pack first | proposed |

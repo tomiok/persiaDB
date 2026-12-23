@@ -1,7 +1,7 @@
 # ADR-0064: Threads of the embedded API: one maintenance thread per read-write `Db`, a bounded `Drop`, and an async API we own
 
 - Status: proposed; amended 2026-11-30 (ROADMAP 15.2.23: the search pool is the engine's own, four threads, not
-  rayon's global pool)
+  rayon's global pool); its "Cloud backends and 0.6.11" consequence resolved 2026-12-23 by ADR-0078
 - Date: 2026-11-23
 - Related: SPEC §8.1, §8.2, §8.4, §8.5, §14; ROADMAP 10.1.6, 10.1.11, 10.2.1–10.2.3, 10.2.6; ADR-0029, ADR-0032,
   ADR-0063; `docs/sdk/c-abi.md`
@@ -118,6 +118,8 @@ decisions d, e and o).
   tokio: under the no-runtime rule (item 10) it cannot be a dependency of an embedded crate as it is. Where the cloud
   backends' async I/O lives (a separate crate beside `persia-server`, a runtime-free client, or a change of the rule)
   is decided in M12's step 0 (owner decision o); 12.1.1 is unchanged until then.
+  *Resolved 2026-12-23 by ADR-0078:* the cloud backends live in `persia-cloud`, outside the embedded stack, on a
+  private runtime behind the synchronous `Storage`; item 10 is unchanged, and 12.1.1 was reworded to match.
 
 ## Alternatives considered
 

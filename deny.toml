@@ -40,12 +40,13 @@ exceptions = [
 ]
 
 [licenses.private]
-# The never-published members (`publish = false`: xtask, persia-testutil, persia-engine-tests, persia-docs) are
-# private and skipped; the published crates are checked like any dependency (Apache-2.0, ADR-0076).
+# The never-published members (`publish = false`: xtask, persia-testutil, persia-engine-tests, persia-docs, and
+# persia-cloud until ROADMAP 12.1.13) are private and skipped; the published crates are checked like any dependency (Apache-2.0, ADR-0076).
 ignore = true
 
 [bans]
-# Warn, not deny: tonic/object_store/testcontainers pull duplicate versions we cannot control.
+# Warn, not deny: dependencies pull duplicate versions we cannot control (today digest 0.10/0.11 and crypto-common
+# 0.1/0.2, object_store's md-5 beside sha2; getrandom 0.2/0.4, ring beside the rest; syn 2/3).
 multiple-versions = "warn"
 wildcards = "deny"
 allow-wildcard-paths = true
@@ -98,8 +99,9 @@ deny = [
     { name = "persy", reason = "own engine (CLAUDE.md)" },
     { name = "native_db", reason = "own engine (CLAUDE.md)" },
     { name = "agatedb", reason = "own engine (CLAUDE.md)" },
-    # ADR-0078: one rustls crypto provider (ring) and no OpenSSL. Two providers make rustls panic at first use, and
-    # aws-lc-sys needs cmake; reqwest's default TLS would bring native-tls.
+    # ADR-0078: one rustls crypto provider (ring) and no OpenSSL. With two providers rustls has no implicit default,
+    # so `ClientConfig::builder()` panics; aws-lc-sys needs cmake; reqwest's default TLS is rustls on aws-lc, and
+    # native-tls its opt-in.
     { name = "aws-lc-rs", reason = "rustls on ring only (ADR-0078)" },
     { name = "aws-lc-sys", reason = "rustls on ring only (ADR-0078)" },
     { name = "aws-lc-fips-sys", reason = "rustls on ring only (ADR-0078)" },

@@ -11,13 +11,20 @@ pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Time from a request's start to its response headers (the upload included), then between two reads of the body:
 /// reqwest's read timeout. An upload longer than this fails, so ROADMAP 12.1.5 replaces it (SPEC §10.1.2).
 pub(crate) const READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a pooled connection may sit idle before the client drops it: below the providers' own idle closes (S3 closes
+/// after about 20 s), so a request rarely meets a connection the server closed first, which fails it (SPEC §10.1.2).
+pub(crate) const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Options of [`CloudStorage::open`](crate::CloudStorage::open). Every one is optional: with none, a store uses the
 /// provider's own endpoint over HTTPS and Persia's retry policy (SPEC §10.1).
 ///
 /// Credentials come from each provider's chain and explicit overrides in ROADMAP 12.1.3. Until then a store signs with
-/// the instance metadata credentials the provider's library falls back to (an EC2 or GCE instance, an Azure VM's
-/// managed identity); it reads no environment variable, so ECS and EKS task roles and workload identity wait for 12.1.3.
+/// what the provider's library finds without being told (SPEC §10.1.2): on S3 and Azure, the instance metadata
+/// credentials (an EC2 instance, an Azure VM's managed identity, with `IDENTITY_HEADER` when set); on GCS with signing
+/// on, the gcloud application default credentials file under `$HOME` (`%APPDATA%` on Windows) if there is one, else the instance metadata (a GCE instance, its host
+/// taken from `GCE_METADATA_HOST`, `GCE_METADATA_ROOT` or `GCE_METADATA_IP` when set). No other credential variable is
+/// read, so ECS and EKS task roles, keys in the environment and workload identity wait for 12.1.3. Requests go through
+/// the proxy `HTTPS_PROXY`, `HTTP_PROXY` or `ALL_PROXY` names, unless `NO_PROXY` excludes the host.
 ///
 /// ```
 /// use persia_cloud::CloudOptions;

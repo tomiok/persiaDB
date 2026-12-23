@@ -10,7 +10,7 @@ use std::time::SystemTime;
 
 use bytes::Bytes;
 
-use crate::error::{Error, ErrorKind, Result};
+use crate::error::{Error, ErrorKind, Op, Result};
 use crate::meta::PutOutcome;
 
 impl Error {
@@ -244,6 +244,11 @@ impl RetryPolicy {
     ///
     /// Plain [`run`](Self::run) must not be used for `put_if_absent`: it would report a won commit as lost.
     ///
+    /// A read-back that finds no object (the one the create found was deleted, or the create conflicted with a write
+    /// still in flight, S3's 409 `ConditionalRequestConflict`) leaves nothing to resolve against: the create is
+    /// repeated, after the policy's delay, within the same number of attempts; past it the error is `Transient`,
+    /// never `NotFound`, which would read as "absent".
+    ///
     /// # Errors
     /// As [`run`](Self::run), for either operation. An error leaves the outcome unknown: the write may have been
     /// applied (SPEC §10.4).
@@ -252,14 +257,34 @@ impl RetryPolicy {
         clock: &dyn Clock,
         jitter: &Jitter,
         data: &[u8],
-        put: impl FnMut() -> Result<PutOutcome>,
-        get: impl FnMut() -> Result<Bytes>,
+        mut put: impl FnMut() -> Result<PutOutcome>,
+        mut get: impl FnMut() -> Result<Bytes>,
     ) -> Result<PutOutcome> {
-        let outcome = self.run(clock, jitter, put)?;
-        if outcome == PutOutcome::AlreadyExists && self.run(clock, jitter, get)? == data {
-            return Ok(PutOutcome::Created);
+        let mut repeat = 0u32;
+        loop {
+            let outcome = self.run(clock, jitter, &mut put)?;
+            if outcome != PutOutcome::AlreadyExists {
+                return Ok(outcome);
+            }
+            match self.run(clock, jitter, &mut get) {
+                Ok(found) if found == data => return Ok(PutOutcome::Created),
+                Ok(_) => return Ok(PutOutcome::AlreadyExists),
+                Err(Error::NotFound { key }) => {
+                    if repeat.saturating_add(1) >= self.max_attempts {
+                        return Err(Error::Transient {
+                            op: Op::PutIfAbsent,
+                            target: key.as_str().to_owned(),
+                            source:
+                                "the conditional create kept finding an object that a read did not"
+                                    .into(),
+                        });
+                    }
+                    clock.sleep(self.delay(repeat, jitter.next_u64()));
+                    repeat = repeat.saturating_add(1);
+                }
+                Err(err) => return Err(err),
+            }
         }
-        Ok(outcome)
     }
 }
 
@@ -487,6 +512,58 @@ mod tests {
             )
             .unwrap();
         assert_eq!((out, gets), (PutOutcome::AlreadyExists, 1));
+    }
+
+    #[test]
+    fn a_read_back_that_finds_nothing_repeats_the_create() {
+        let clock = RecordingClock::default();
+        let data = Bytes::from_static(b"manifest by writer A");
+        let k = Key::new("manifests/00000001").unwrap();
+        let mut puts = 0;
+        let out = policy()
+            .run_put_if_absent(
+                &clock,
+                &Jitter::new(1),
+                &data,
+                || {
+                    puts += 1;
+                    // A conflict with a write in flight first, then the create goes through.
+                    Ok(if puts == 1 {
+                        PutOutcome::AlreadyExists
+                    } else {
+                        PutOutcome::Created
+                    })
+                },
+                || Err(Error::NotFound { key: k.clone() }),
+            )
+            .unwrap();
+        assert_eq!((out, puts), (PutOutcome::Created, 2));
+        assert_eq!(
+            clock.0.lock().unwrap().len(),
+            1,
+            "one delay before the repeat"
+        );
+    }
+
+    #[test]
+    fn a_read_back_that_never_finds_the_object_is_transient_not_not_found() {
+        let clock = RecordingClock::default();
+        let k = Key::new("manifests/00000001").unwrap();
+        let mut puts = 0;
+        let err = policy()
+            .run_put_if_absent(
+                &clock,
+                &Jitter::new(1),
+                b"manifest by writer A",
+                || {
+                    puts += 1;
+                    Ok(PutOutcome::AlreadyExists)
+                },
+                || Err(Error::NotFound { key: k.clone() }),
+            )
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Transient, "{err}");
+        assert_eq!(puts, policy().max_attempts);
     }
 
     #[test]
