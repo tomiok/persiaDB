@@ -139,14 +139,15 @@ impl Db {
     /// // Cloud schemes are named by SPEC §10.2 and have no backend in this build; nor does any other scheme.
     /// assert_eq!(Db::open("s3://bucket/app").unwrap_err().code(), ErrorCode::Unsupported);
     /// assert_eq!(Db::open("ftp://host/app").unwrap_err().code(), ErrorCode::Unsupported);
-    /// // A malformed file:// URL is the caller's mistake.
+    /// // A malformed file:// or cloud URL is the caller's mistake (here, S3 bucket names are lowercase).
     /// assert_eq!(Db::open("file://host/app").unwrap_err().code(), ErrorCode::InvalidArgument);
+    /// assert_eq!(Db::open("s3://My_Bucket/app").unwrap_err().code(), ErrorCode::InvalidArgument);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     ///
     /// # Errors
-    /// - [`ErrorCode::InvalidArgument`]: an empty location, a malformed `file://` URL, a path under a file that is not
-    ///   a directory;
+    /// - [`ErrorCode::InvalidArgument`]: an empty location, a malformed `file://` URL, an `s3://`, `gs://` or `az://`
+    ///   URL whose names or prefix break SPEC §10.2's rules, a path under a file that is not a directory;
     /// - [`ErrorCode::Unsupported`]: any scheme but `file://` (`s3://`, `gs://`, `az://` and `memory://` have no
     ///   backend in this build yet), or a file written by a newer format;
     /// - [`ErrorCode::NotFound`]: no file at the path, and the open does not create one;

@@ -94,8 +94,17 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   is no built-in of this build, an analyzer the application registered or a newer build's built-in, is marked `(not
   a built-in of this build)`, and `current` and `superseded` are `null`: the command cannot load it or tell the two
   apart. The open still says nothing, and the embedded API has no method for this.
+- `persia_storage::CloudUrl` parses the cloud URLs of SPEC §10.2 (ROADMAP 12.1.2): `s3://bucket/prefix`,
+  `gs://bucket/prefix` and `az://account/container/prefix`, with each provider's bucket, account and container naming
+  rules, a percent-decoded prefix that must be a valid key, and one canonical text that parses back to the same URL.
+  No backend uses it yet.
 
 ### Changed
+
+- `Db::open`, `OpenOptions::open` and `backup` refuse a malformed `s3://`, `gs://` or `az://` URL with
+  `InvalidArgument`, saying which rule it breaks (an uppercase or too-short bucket, a missing Azure container, a query,
+  a `..` in the prefix), instead of `Unsupported` (ROADMAP 12.1.2). A well-formed one is still `Unsupported`: those
+  backends are not in this build yet.
 
 - `persia-server`, still a placeholder, says `persia-server: not implemented (ROADMAP 13.0)` instead of naming M11:
   the server the query nodes run is ROADMAP 13.0 since M11 moved after v1.0 (ROADMAP 13.0.17). Its Homebrew formula's

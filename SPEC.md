@@ -3971,8 +3971,31 @@ any byte but NUL, elsewhere the decoded bytes must be UTF-8 and `/C:/dir` is `C:
 port, a query, a fragment, or a `%` not followed by two hex digits is an invalid argument: nothing is guessed.
 Every other scheme is *unsupported* (`PERSIA_UNSUPPORTED`, naming the scheme): `s3://`, `gs://`, `az://` and
 `memory://` until their backends exist, and any scheme this build has no backend for. Only malformed input (an
-empty location, a malformed `file://` URL) is an invalid argument. Schemes compare without case. The parser is written by
+empty location, a malformed `file://` URL, a malformed cloud URL, below) is an invalid argument. Schemes compare without case. The parser is written by
 hand: no URL crate is a dependency.
+
+**Cloud URLs** (ROADMAP 12.1.2; `persia_storage::CloudUrl`) are parsed before any backend is chosen, with no network,
+environment or credentials, so a malformed one is an invalid argument whether or not this build has its backend:
+- `s3://bucket[/prefix]`, `gs://bucket[/prefix]`, `az://account/container[/prefix]`. The scheme has no case; nothing
+  else is folded. No user, port, query or fragment: a `?` or `#` anywhere is refused (`%3F`, `%23` in the prefix),
+  since dropping it would open another location than the text says. Region, endpoint and credentials are options
+  (§10.3), never part of the URL.
+- **Names** follow the provider's rules that their text shows. S3 bucket: 3–63 characters of lowercase letters,
+  digits, `.` and `-`, starting and ending with a letter or digit, no `..`, not four dot-separated numbers (an IPv4
+  address). GCS bucket: lowercase letters, digits, `-`, `_` and `.`, starting and ending with a letter or digit,
+  3–63 characters, or up to 222 when dotted with every dot-separated part 1–63, not an IPv4 address. Azure account:
+  3–24 lowercase letters and digits. Azure container: 3–63 lowercase letters, digits and `-`, starting and ending
+  with a letter or digit, no `--` (so `$root` and `$web` are not database roots). Reserved names that only the
+  provider knows (S3's `xn--` prefix, GCS's `goog`) are left to the provider: a suffix such as S3's `--x-s3` names a
+  bucket that exists (a directory bucket).
+- **The prefix** is the root of the remote layout (§10.4): percent-decoded once (`%XX` is the byte it names; a `%`
+  not followed by two hex digits is invalid, and the result must be UTF-8), one trailing `/` dropped, then empty
+  (the bucket's root) or a valid `Key` (§10.1: no empty, `.` or `..` segment, no control character, `\` or `:`, at
+  most 1024 bytes). An encoded `/` is a separator once decoded. Where the layout's keys under a long prefix would
+  pass 1024 bytes is the remote layout's check (ROADMAP 12.3.1), not the URL's.
+- A URL that parses has one **canonical text**: the scheme in lowercase, the names, and the prefix with every byte but
+  ASCII letters, digits, `-`, `.`, `_`, `~` and `/` percent-encoded in uppercase hex; it parses back to the same URL.
+- `memory://` has no form yet: it is unsupported whatever follows it.
 
 ### 10.3 Credentials
 Use each provider's standard chain: env vars, shared config files, IMDS / IRSA / Workload Identity / managed identity.

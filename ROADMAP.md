@@ -897,8 +897,8 @@ Post-v1 (decided 2026-12-23). The server the query nodes of M13 need moved to 13
 Deps: M2, M6, M9. (M11 left this list on 2026-12-23: the cloud backends do not need the server.)
 
 ## 12.1 Common cloud layer
-- [ ] 12.1.1 Async `Storage` implementation over `object_store` + sync bridge for the engine
-- [ ] 12.1.2 URL parsing & scheme dispatch (`s3://`, `gs://`, `az://`) (SPEC §10.2)
+- [~] 12.1.1 Async `Storage` implementation over `object_store` + sync bridge for the engine
+- [~] 12.1.2 URL parsing & scheme dispatch (`s3://`, `gs://`, `az://`) (SPEC §10.2)
 - [ ] 12.1.3 Credential resolution via provider default chains; explicit overrides; endpoint override
 - [ ] 12.1.4 Conditional create (`put_if_absent`) capability detection per provider; clear error if unsupported
 - [ ] 12.1.5 Retries, timeouts, request budget, tracing of each request
