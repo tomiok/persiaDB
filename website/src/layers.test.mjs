@@ -141,7 +141,7 @@ test('figure captions follow the same snapshot', () => {
 	if (started(m8)) assert.equal(query.includes('not started (M8)'), false);
 	const storage = storageDiagramCaption(parsed);
 	assert.ok(storage.includes(`Block framing is ${stateWord(m1)} (M1,`), storage);
-	if (!started(m12)) assert.match(storage, /S3, GCS, and Azure are not started \(M12\)/);
+	if (!started(m12)) assert.match(storage, /S3, GCS, and Azure are not started \(M12[;)]/);
 	const llms = llmsStatusParagraph();
 	assert.match(llms, /^Alpha\./);
 	assert.match(llms, /WAL with chunks/);
