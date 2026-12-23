@@ -913,6 +913,8 @@ Deps: M2, M6, M9. (M11 left this list on 2026-12-23: the cloud backends do not n
 - [ ] 12.1.14 Cloud stores in the binaries (`persia-cli`, `persia-server`), with `scripts/dist.sh`'s `WINDOWS_DLLS` checked for the new graph (with 12.5.4)
 - [ ] 12.1.15 Fuzz the response handling: a scripted service answering `persia-cloud`'s requests with random status codes, headers and bodies; never a panic, every error mapped (SPEC §10.1.2)
 - [ ] 12.1.16 (post-v1) Drop the `deny.toml` ignore of RUSTSEC-2026-0543 (chrono unmaintained, reached only through `object_store` in `persia-cloud`) once `object_store` leaves chrono or chrono is maintained again
+- [ ] 12.1.17 Azure deletes without Blob Batch's hidden failures: `object_store`'s Azure client deletes through Blob Batch and reports a failed key inside a 202 (`DeleteFailed`), which `persia-cloud` maps to `Io`, never retried (SPEC §10.1.2). Classify a 5xx or 429 part as `Transient`, or delete with one request per key (found in the 12.1.1 review). [T] scripted Azure responses
+- [ ] 12.1.18 Foreign object names in a listing: `object_store` parses every listed name, so one it refuses (an empty or `.` segment, a control character) fails the whole `list` (`Io`), and a trailing `/` (a console folder marker) is dropped (SPEC §10.1.2). Skip such names as §10.1 says (found in the 12.1.1 review). [T] scripted list responses with foreign names
 
 ## 12.2 Providers
 - [ ] 12.2.1 S3 (incl. MinIO / `If-None-Match` support, path-style option)

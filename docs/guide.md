@@ -761,7 +761,7 @@ not here.
 | **M9** Blobs | Pack file, remote blobs, GC | M1, M2 | Done, 44/44 |
 | **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1.0-alpha` | M6, M7, M8, M9 | In progress, 116/119 |
 | **M11** Server | After v1.0: HTTP gateway, metrics, blob streaming (its gRPC core is 13.0) | M10 | Blocked, 0/0 |
-| **M12** Cloud | S3, GCS, Azure, cache, replicate | M2, M6, M9 | In progress, 0/38 |
+| **M12** Cloud | S3, GCS, Azure, cache, replicate | M2, M6, M9 | In progress, 0/40 |
 | **M13** Kubernetes | Server (13.0), lease, shards, router, Helm | M10, M12 | In progress, 1/52 |
 | **M14** SDKs | Network clients after M13 (Rust and Go 14.2–14.3, compatibility 14.4; TypeScript 14.5 after v1.0); embedded SDKs after M10 (14.6) | M13 for the network clients; M10 for 14.6 | In progress, 1/29 |
 | **M15** v1.0 | Benchmarks, hardening, format freeze | M1–M14 (benchmarks may start after M7) | In progress, 40/84 |
@@ -906,7 +906,7 @@ with its protocol, collection admin calls, health checks, authentication, TLS, l
 
 ### M12 — Cloud storage backends
 
-In progress (0 of 38). S3, GCS, and Azure through a shared async layer, the remote commit
+In progress (0 of 40). S3, GCS, and Azure through a shared async layer, the remote commit
 protocol, a block cache, replicated mode, and conformance tests against MinIO, fake-gcs-server,
 and Azurite. Documentation of IAM and request cost is part of the milestone.
 

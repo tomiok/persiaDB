@@ -263,6 +263,15 @@ pub enum KeyDefect {
         /// The platform's limit.
         max: usize,
     },
+    /// The object name of the key in a cloud backend (the URL's prefix, a `/`, then the key) is longer than the
+    /// providers' limit of 1024 bytes (SPEC §10.1.2). Only a cloud backend with a prefix reports it.
+    #[error("the object's name is {len} bytes, longer than {max}")]
+    ObjectNameTooLong {
+        /// Length of the object's name, in bytes.
+        len: usize,
+        /// The providers' limit.
+        max: usize,
+    },
 }
 
 #[cfg(test)]

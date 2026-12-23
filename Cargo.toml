@@ -10,8 +10,9 @@ edition = "2024"
 rust-version = "1.100.0"
 license = "Apache-2.0"
 # Published to crates.io (ROADMAP 10.5.1, ADR-0076): every member inherits this, and one that is never published
-# writes `publish = false` in its own manifest (xtask, persia-testutil, persia-engine-tests, persia-docs). CI runs
-# `cargo publish --dry-run --workspace` (`just publish-dry-run`); a release follows docs/releasing.md.
+# writes `publish = false` in its own manifest (xtask, persia-testutil, persia-engine-tests, persia-docs, and
+# persia-cloud until ROADMAP 12.1.13). CI runs `cargo publish --dry-run --workspace` (`just publish-dry-run`); a
+# release follows docs/releasing.md.
 publish = true
 repository = "https://github.com/tomiok/persiaDB"
 homepage = "https://tomiok.github.io/persiaDB/"

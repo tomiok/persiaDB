@@ -100,6 +100,8 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   No backend uses it yet.
 - `persia_storage::ByteSource` re-exports `persia_format::ByteSource`, the type `Storage::get_range` returns, so a
   backend outside the workspace's format crate can name it (ROADMAP 12.1.1).
+- `persia_storage::KeyDefect::ObjectNameTooLong`: a key whose object name in a cloud store (the URL's prefix, a `/`,
+  then the key) would pass the providers' 1024 bytes (SPEC §10.1.2). Only the cloud backends report it.
 
 ### Changed
 

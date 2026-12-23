@@ -2,7 +2,7 @@
 
 - Status: proposed
 - Date: 2026-12-23
-- Related: SPEC §3, §10.1, §10.1.2, §10.2, §10.3, §10.4; ROADMAP 12.1.1–12.1.15, 12.3, 12.4, 12.5, 13.0; ADR-0001,
+- Related: SPEC §3, §10.1, §10.1.2, §10.2, §10.3, §10.4; ROADMAP 12.1.1–12.1.18, 12.3, 12.4, 12.5, 13.0; ADR-0001,
   ADR-0003, ADR-0012, ADR-0063, ADR-0064 (its "Cloud backends and 0.6.11" consequence, owner decision o)
 
 ## Context
@@ -71,10 +71,16 @@ The owner decided on 2026-12-23:
    - object_store's own retries are off too (`RetryConfig` with no retries), so **Persia's `RetryPolicy` is the only
      retry loop** (SPEC §10.1: injectable clock, seeded full jitter). One transport attempt can still be applied and
      reported as failed: the ambiguity rule of `put_if_absent` (SPEC §10.1) stays.
+   - S3 and GCS delete with one request per key (their bulk calls are off: a per-key failure in a 200 body would
+     never be retried); Azure's library has no such switch, ROADMAP 12.1.17;
+   - the connector reads `allow_http` from the options object_store hands it, so the libraries' credential clients
+     reach the instance metadata endpoint (`http://169.254.169.254`) while the store's own client keeps its setting;
+   - ring is installed as the process's default rustls provider when none is (reqwest needs one), with the effects
+     on a host process SPEC §10.1.2 states;
    - one rustls crypto provider across the workspace: ring. `deny.toml` bans `aws-lc-rs` and `aws-lc-sys`, and
      `openssl`, `openssl-sys` and `native-tls`. 13.0 (tonic) keeps to ring.
 6. **Dependencies.** `[workspace.dependencies]`: `object_store = "=0.14.3"` (exact: 0.14.3 raised its MSRV in a
-   patch release; revisited when the crate is published), `tokio` (`rt`, `net`, `time`), `reqwest` (`0.13.5`,
+   patch release; revisited when the crate is published), `tokio` (`rt`, `net`, `time`, and `sync` for the reply channel of a call), `reqwest` (`0.13.5`,
    `rustls-no-provider`, `http2`), `rustls` (`ring`, `std`, `tls12`, `logging`), `ring`. `check-deps`: `ALLOWED`
    gains `("persia-cloud", &["persia-storage"])`; a `CLOUD_ONLY` tier allows `object_store`, `reqwest`, `rustls` and
    `ring` in `persia-cloud` only, and tokio in `persia-cloud` and `persia-server`. The no-async walk is unchanged.
@@ -89,14 +95,15 @@ The owner decided on 2026-12-23:
    adds detection (a probe at a writer's open). `strong_list`: yes for S3, GCS and Azure (all list read-after-write
    today); `append`: no.
 
-Also decided, in SPEC first and in leaves of their own (ROADMAP 12.1.4–12.1.15):
+Also decided, in SPEC first and in leaves of their own (ROADMAP 12.1.4–12.1.18):
 
 - a bucket or container that does not exist is never `NotFound` or an empty listing (12.1.6), the cloud form of
   SPEC §10.1.1's "a missing root is `Io`";
 - 401/403 get the kind `Denied`, and `persia-storage`'s `ErrorKind` becomes `#[non_exhaustive]` in the same change, a
   breaking change of that crate (12.1.7);
 - an idle (read) timeout, not object_store's 30 s for a whole request, which fails every large object on a slow
-  link; the request budget is defined in SPEC before 12.1.5 is written;
+  link; the request budget is defined in SPEC before 12.1.5 is written. The interim client (reqwest's read timeout)
+  still limits an upload to 30 s until its response headers: SPEC §10.1.2 says so, and 12.1.5 replaces it;
 - credentials: object_store's chains with an injected environment; a Persia reader of the AWS shared config and
   credentials files (12.1.8); SSO, `credential_process` and GCP `external_account` after v1.0 (12.1.9).
 

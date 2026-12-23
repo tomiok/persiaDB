@@ -19,14 +19,17 @@ use object_store::{
 
 use persia_storage::retry::{Clock, Jitter, RetryPolicy};
 use persia_storage::{
-    ByteSource, Capabilities, CloudProvider, CloudUrl, Error, ErrorKind, Key, KeyPrefix,
-    ObjectMeta, Op, PutOutcome, Result, Storage, check_range, range_source,
+    ByteSource, Capabilities, CloudProvider, CloudUrl, Error, ErrorKind, InvalidKey, Key,
+    KeyDefect, KeyPrefix, ObjectMeta, Op, PutOutcome, Result, Storage, check_range, range_source,
 };
 
 use crate::driver::Driver;
 use crate::errors;
 use crate::http::Connector;
 use crate::options::CloudOptions;
+
+/// The longest object name S3 and GCS accept, in bytes (Azure's limit, 1024 characters, is no shorter).
+const MAX_NAME_LEN: usize = 1024;
 
 /// A store could not be opened.
 #[derive(Debug, thiserror::Error)]
@@ -71,6 +74,10 @@ impl CloudStorage {
     /// Opens the store `url` names with `options`. No request is made: the first call makes one, and credentials are
     /// found then (ROADMAP 12.1.3).
     ///
+    /// Its HTTP client installs rustls's ring crypto provider as the process default when none is installed: a later
+    /// `install_default` elsewhere in the process then returns an error, and a provider the process installed first is
+    /// the one the store's TLS uses (SPEC §10.1.2).
+    ///
     /// # Errors
     /// [`OpenError`]: the provider's library refused the URL or the options, or the I/O thread could not start.
     pub fn open(url: &CloudUrl, options: CloudOptions) -> Result<Self, OpenError> {
@@ -112,16 +119,27 @@ impl CloudStorage {
     }
 
     fn path(&self, key: &Key, op: Op) -> Result<Path> {
+        let name = self.name(key.as_str());
+        if name.len() > MAX_NAME_LEN {
+            // Refused before any request: the provider would answer 400 (S3's `KeyTooLong`), an `Io` error.
+            return Err(Error::InvalidKey(InvalidKey {
+                key: key.as_str().to_owned(),
+                defect: KeyDefect::ObjectNameTooLong {
+                    len: name.len(),
+                    max: MAX_NAME_LEN,
+                },
+            }));
+        }
         // A `Key` has no character object_store's paths refuse (control characters, `.` and `..` segments, empty
         // segments), so this does not fail; should it, the key is not one this store can name.
-        Path::parse(self.name(key.as_str())).map_err(|e| Error::Io {
+        Path::parse(name).map_err(|e| Error::Io {
             op,
             target: key.as_str().to_owned(),
             source: io::Error::new(io::ErrorKind::InvalidInput, e),
         })
     }
 
-    /// One attempt of `make()`'s future on the I/O thread, its error mapped.
+    /// One attempt of `future` on the I/O thread, its error mapped.
     fn once<T, F>(&self, op: Op, target: &str, key: Option<&Key>, future: F) -> Result<T>
     where
         T: Send + 'static,
@@ -196,9 +214,9 @@ impl CloudStorage {
                     Err(err) if err.kind() == ErrorKind::NotFound => Err(errors::transient(
                         Op::PutIfAbsent,
                         key.as_str(),
-                        io::Error::other(
-                            "the conditional create found an object that a read did not",
-                        ),
+                        io::Error::other(format!(
+                            "the conditional create found an object that a read did not ({err})"
+                        )),
                     )),
                     Err(err) => Err(err),
                 }
@@ -215,9 +233,7 @@ fn build(url: &CloudUrl, options: &CloudOptions) -> Result<Arc<dyn ObjectStore>,
         url: url.to_string(),
         source: Box::new(source),
     };
-    let connector = Connector {
-        allow_http: options.allow_http,
-    };
+    let connector = Connector;
     let retry = RetryConfig {
         max_retries: 0,
         retry_timeout: Duration::ZERO,
@@ -228,6 +244,9 @@ fn build(url: &CloudUrl, options: &CloudOptions) -> Result<Arc<dyn ObjectStore>,
         CloudProvider::S3 => {
             let mut builder = AmazonS3Builder::new()
                 .with_bucket_name(url.bucket())
+                // One DELETE per key: the bulk call reports a failed key in a 200 body (never retried here),
+                // and some S3-compatible stores lack it (SPEC §10.1.2).
+                .with_disable_bulk_delete(true)
                 .with_http_connector(connector)
                 .with_retry(retry)
                 .with_client_options(client)
@@ -243,6 +262,7 @@ fn build(url: &CloudUrl, options: &CloudOptions) -> Result<Arc<dyn ObjectStore>,
         CloudProvider::Gcs => {
             let mut builder = GoogleCloudStorageBuilder::new()
                 .with_bucket_name(url.bucket())
+                .with_disable_bulk_delete(true)
                 .with_http_connector(connector)
                 .with_retry(retry)
                 .with_client_options(client)

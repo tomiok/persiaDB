@@ -3969,10 +3969,17 @@ tokio, reqwest, rustls). No embedded crate depends on it yet: how `persia` opens
 (with 12.3 and 12.5), so `Db::open("s3://…")` is still `Unsupported` (§10.2).
 - **Objects.** A key `k` is the object `<prefix>/k` in the URL's bucket (or account and container), or `k` when the
   URL has no prefix, with its text unchanged: a `Key` (§10.1) has no character the providers' object names refuse.
+  An object name is at most 1024 bytes (S3 and GCS; Azure's 1024 characters are no fewer), so under a prefix a key
+  whose name would be longer is refused before any request (`InvalidKey`, defect `ObjectNameTooLong`).
   `list` lists the objects under the directory part of `<prefix>/<list prefix>` (up to its last `/`) and keeps the
   names that start with the whole of it, so a prefix matches by plain bytes as §10.1 says; a name outside the URL's
-  prefix, or not a valid key once the prefix is taken off, is skipped. `get_range` checks that the store returned
-  exactly the bytes asked for (`ShortRead` otherwise, §10.1); `delete` of a missing object succeeds.
+  prefix, or not a valid key once the prefix is taken off, is skipped. A name the library cannot parse (an empty or
+  `.` segment, a control character) fails the whole listing (`Io`) instead, and a name ending in `/` (a console's
+  folder marker) is listed without it; Persia never writes either (ROADMAP 12.1.18). `get_range` checks that the
+  store returned exactly the bytes asked for (`ShortRead` otherwise, §10.1; a response that ignores the range is
+  `Io`); `delete` of a missing object succeeds. S3 and GCS delete with one request per key, never their bulk calls;
+  Azure's library deletes through Blob Batch, which reports a failed key inside a successful response, so a busy
+  provider's failure there is `Io`, not retried (ROADMAP 12.1.17).
 - **Threads.** Each store owns one runtime, built, driven and dropped only on its own thread (`persia-cloud-io`, its
   name resolution on at most 2 threads named `persia-cloud-blocking`). A call is queued to it and waited for on the
   caller's thread, which never runs the runtime itself, so a call from inside another runtime's task does not panic
@@ -3981,13 +3988,19 @@ tokio, reqwest, rustls). No embedded crate depends on it yet: how `persia` opens
   then leaves it to end alone and logs an error; it never panics.
 - **Retries.** Persia's HTTP client and the library under it make one attempt per request (their own retries are off),
   and the store retries `Transient` failures with the shared policy of §10.1 (`CloudOptions::retry`, its clock and its
-  seeded jitter), so no retry happens outside that policy. One attempt can still be applied and reported as failed:
+  seeded jitter), so no retry happens outside that policy, except the HTTP stack's resend of a request it never
+  sent (a pooled connection that closed first), which cannot have been applied. One attempt can still be applied and reported as failed:
   the ambiguity rule of `put_if_absent` (§10.1) is unchanged, and an `AlreadyExists` is read back before it is
   reported.
-- **Timeouts** (until ROADMAP 12.1.5 makes them options and defines a request budget): 5 s to connect, 30 s without a
-  byte read (an idle timeout, so a large object on a slow link is not cut off), and no limit on a whole request.
-- **TLS** is rustls on the ring provider, with the platform's certificate verifier; `http://` endpoints are refused
-  unless the options allow them (an emulator).
+- **Timeouts** (until ROADMAP 12.1.5 makes them options and defines a request budget): 5 s to connect, and 30 s from a
+  request's start to its response headers, the upload included, then 30 s between two reads of the body. A
+  download is not cut off while bytes arrive, but an upload that takes longer than 30 s always fails (`Transient`,
+  and every retry sends it again): 12.1.5 replaces this limit, and 12.1.12 splits large uploads.
+- **TLS** is rustls with the platform's certificate verifier, on the ring provider, which a store installs as the
+  process's default rustls provider when none is installed (a provider the process installed first is used instead,
+  and a later `install_default` elsewhere in the process returns an error). `http://` endpoints are refused
+  unless the options allow them (an emulator), except the instance metadata endpoint the libraries read credentials
+  from.
 - **Errors**, mapped from the library's: a missing object is `NotFound`; a 5xx, a 429, a timeout and a connection or
   transfer failure are `Transient`; a 409 on a plain `put` is `Transient`; a conditional create that finds the object
   is `AlreadyExists` (then resolved, §10.1), and one whose read-back finds no object is `Transient` (it conflicted with

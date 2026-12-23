@@ -8,14 +8,16 @@ use persia_storage::retry::{Clock, Jitter, RetryPolicy, SystemClock};
 
 /// Time to open a connection (SPEC §10.1.2; options from ROADMAP 12.1.5).
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-/// Time without a byte read before a request fails: an idle timeout, so a large object on a slow link is not cut off.
+/// Time from a request's start to its response headers (the upload included), then between two reads of the body:
+/// reqwest's read timeout. An upload longer than this fails, so ROADMAP 12.1.5 replaces it (SPEC §10.1.2).
 pub(crate) const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Options of [`CloudStorage::open`](crate::CloudStorage::open). Every one is optional: with none, a store uses the
 /// provider's own endpoint over HTTPS and Persia's retry policy (SPEC §10.1).
 ///
-/// Credentials come from each provider's chain and explicit overrides in ROADMAP 12.1.3; until then a store signs with
-/// what the provider's library finds without reading the environment (instance or workload metadata).
+/// Credentials come from each provider's chain and explicit overrides in ROADMAP 12.1.3. Until then a store signs with
+/// the instance metadata credentials the provider's library falls back to (an EC2 or GCE instance, an Azure VM's
+/// managed identity); it reads no environment variable, so ECS and EKS task roles and workload identity wait for 12.1.3.
 ///
 /// ```
 /// use persia_cloud::CloudOptions;

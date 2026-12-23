@@ -166,14 +166,23 @@ fn run(
 
 fn join_quietly(thread: JoinHandle<()>) {
     if thread.join().is_err() {
-        tracing::error!("the cloud I/O thread (persia-cloud-io) panicked while starting");
+        tracing::error!("the cloud I/O thread (persia-cloud-io) panicked");
     }
 }
 
 impl Drop for Driver {
     /// Stops the thread and waits for it up to 5 s, then joins it; past the bound it is left to end alone and an error
-    /// is logged. Never panics.
+    /// is logged. Never panics. In a child after `fork` it returns at once and touches nothing of the parent's thread.
     fn drop(&mut self) {
+        if std::process::id() != self.pid {
+            // A child after `fork`: the thread exists only in the parent, so nothing here can stop or join it, and a
+            // stop would wake the parent's runtime through the descriptors the child shares. Leave it all as is.
+            // Dropping the stop sender would wake that runtime the same way, and dropping the join handle would detach
+            // a thread this process does not have: both are forgotten.
+            std::mem::forget(self.stop.take());
+            std::mem::forget(self.thread.take());
+            return;
+        }
         if let Some(stop) = self.stop.take()
             && stop.send(()).is_err()
         {
@@ -265,20 +274,43 @@ mod tests {
 
     #[test]
     fn a_call_from_inside_another_runtime_does_not_panic() {
-        let driver = std::sync::Arc::new(Driver::start().unwrap());
+        let driver = Driver::start().unwrap();
         let other = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
-        let inner = std::sync::Arc::clone(&driver);
         // `block_on` here is the test's runtime, standing in for an application's: the store's call inside it only
-        // blocks this thread. Dropping the last handle inside it does not drop a runtime there either.
+        // blocks this thread, and dropping the store there (its only owner) drops no runtime inside it.
         let out = other.block_on(async move {
-            let out = inner.run(async { 5 });
-            drop(inner);
+            let out = driver.run(async { 5 });
+            drop(driver);
             out
         });
         assert_eq!(out, Ok(5));
+    }
+
+    #[test]
+    fn a_driver_dropped_on_its_own_thread_lets_the_thread_end() {
+        let mut driver = Driver::start().unwrap();
+        let (_, unused) = mpsc::sync_channel(1);
+        let done = std::mem::replace(driver.done.get_mut().unwrap(), unused);
+        let handle = driver.handle.clone();
+        // The last owner drops it from a task on the I/O thread: no join of itself, and the thread still ends.
+        drop(handle.spawn(async move { drop(driver) }));
+        done.recv_timeout(DROP_WAIT).unwrap();
+    }
+
+    #[test]
+    fn a_driver_dropped_in_a_forked_child_leaves_the_parents_thread_alone() {
+        let mut driver = Driver::start().unwrap();
+        let handle = driver.handle.clone();
+        driver.pid = driver.pid.wrapping_add(1);
+        let start = std::time::Instant::now();
         drop(driver);
+        assert!(start.elapsed() < DROP_WAIT, "{:?}", start.elapsed());
+        // No stop was sent: the "parent's" runtime still runs tasks (this test's thread is left running).
+        let (tx, rx) = mpsc::sync_channel(1);
+        drop(handle.spawn(async move { tx.send(1) }));
+        assert_eq!(rx.recv_timeout(DROP_WAIT), Ok(1));
     }
 
     #[test]
