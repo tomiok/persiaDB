@@ -87,7 +87,7 @@ Five properties the design does not trade away:
 Goals (SPEC §1.1): embedded search with an optional server; BM25F plus filters, facets, and
 zero-results avoidance; the same segment bytes locally or in object storage; horizontal scale by
 shard; content-addressed blobs; the embedded Rust API, embedded Go and TypeScript bindings (ADR-0018), and
-Rust, Go, and TypeScript network clients; a power loss at any point leaves committed data intact.
+Rust, Go, and (after v1.0) TypeScript network clients; a power loss at any point leaves committed data intact.
 
 Out of scope for v1 (SPEC §1.2):
 
@@ -152,7 +152,7 @@ SDKs (M14) are planned; `Db::open` accepts only a local path or a `file://` URL 
 | S3, GCS, Azure, replication | Planned (M12) | SPEC §10 |
 | Kubernetes, sharding | Planned (M13) | SPEC §11 |
 | Embedded Go, TypeScript, and Python bindings | Planned (14.6, v1.0). Design: ADR-0018, `docs/sdk/`. Duplicate leaves stay on M16 and 21.1. 16.4.1 and 16.6 stay v1.1. The Python HTTP client (21.2) stays v1.2. | SPEC §13.1 |
-| Rust, Go, and TypeScript network SDKs | Planned (M14) | SPEC §13.2 |
+| Rust and Go network SDKs (TypeScript after v1.0) | Planned (M14) | SPEC §13.2 |
 | Integer codecs and `None` / `Zstd` block codecs | Done, as library primitives (M1) | SPEC §4.1, §5.2 |
 
 ### Search and ranking
@@ -727,10 +727,11 @@ a later package, not the first one.
 **Network clients** are Rust (`sdk/rust`, crate `persia-client`) and Go (`sdk/go`, module `persia-go`).
 They sit on the gRPC protocol (SPEC §13.2). Each adds connection pooling, retries with backoff on
 idempotent calls, deadlines, batching, blob streaming, and shard-aware writes. A third network client,
-TypeScript `@persiadb/client`, speaks the HTTP/JSON API (SPEC §12) instead of gRPC (ROADMAP 14.5). A
+TypeScript `@persiadb/client`, speaks the HTTP/JSON API (SPEC §12) instead of gRPC (ROADMAP 14.5, after v1.0 with the
+gateway, 11.3.1). A
 shared, language-neutral conformance suite runs against the SDKs and the server (ROADMAP 14.1). A
 compatibility matrix is part of the SDK milestone (ROADMAP 14.4). All three clients are part of that
-milestone, after the protocol exists.
+milestone, after the protocol exists; the TypeScript one after v1.0.
 
 ## Roadmap
 
@@ -762,7 +763,7 @@ not here.
 | **M11** Server | After v1.0: HTTP gateway, metrics, blob streaming (its gRPC core is 13.0) | M10 | Blocked, 0/0 |
 | **M12** Cloud | S3, GCS, Azure, cache, replicate | M2, M6, M9 | Ready, 0/29 |
 | **M13** Kubernetes | Server (13.0), lease, shards, router, Helm | M10, M12 | In progress, 1/52 |
-| **M14** SDKs | Network clients after M13 (Rust and Go 14.2–14.3, compatibility 14.4, TypeScript 14.5); embedded SDKs after M10 (14.6) | M13 for the network clients; M10 for 14.6 | In progress, 1/31 |
+| **M14** SDKs | Network clients after M13 (Rust and Go 14.2–14.3, compatibility 14.4; TypeScript 14.5 after v1.0); embedded SDKs after M10 (14.6) | M13 for the network clients; M10 for 14.6 | In progress, 1/29 |
 | **M15** v1.0 | Benchmarks, hardening, format freeze | M1–M14 (benchmarks may start after M7) | In progress, 40/84 |
 
 M0 to M7 and M9 are done; M8, M10 and M13 to M15 are in progress; M12 is ready; M11 is blocked. The generated ready-next
@@ -918,10 +919,10 @@ behind a flag.
 
 ### M14 — SDKs
 
-In progress (1 of 31): the refresh of [`docs/sdk/`](./sdk/README.md) against the current facade (14.6.12) is
+In progress (1 of 29): the refresh of [`docs/sdk/`](./sdk/README.md) against the current facade (14.6.12) is
 done. The network clients are blocked on M13: its 13.0 for a stable protocol and 13.3 for shard-aware routing. A language-neutral
 conformance suite, then the Rust client and the Go client, then a compatibility matrix and release
-automation. Rust and Go network clients are 14.2 and 14.3, compatibility is 14.4, and the TypeScript network client is 14.5. Those still depend on M13. The in-process bindings are 14.6 (v1.0): they depend on M10, not on the server. The design is ADR-0018 and
+automation. Rust and Go network clients are 14.2 and 14.3, compatibility is 14.4; those still depend on M13. The TypeScript network client is 14.5, after v1.0 with the HTTP/JSON gateway it speaks (11.3.1). The in-process bindings are 14.6 (v1.0): they depend on M10, not on the server. The design is ADR-0018 and
 [`docs/sdk/`](./sdk/README.md). The same leaves stay listed under M16 and 21.1. 16.4.1 and 16.6 stay v1.1. The Python HTTP client (21.2) stays v1.2.
 
 ### M15 — Benchmarks, hardening, v1.0

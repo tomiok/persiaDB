@@ -151,7 +151,7 @@ behind a flag.
 
 Depends on M13: the stable protocol is 13.0, and shard-aware routing is 13.3. A language-neutral
 conformance suite, then the Rust client and the Go client, then a compatibility matrix and release
-automation. Rust and Go network clients are 14.2 and 14.3, compatibility is 14.4, and the TypeScript network client is 14.5. Those still depend on M13. The in-process bindings are 14.6 (v1.0): they depend on M10, not on the server
+automation. Rust and Go network clients are 14.2 and 14.3, compatibility is 14.4; those still depend on M13. The TypeScript network client is 14.5, after v1.0 with the HTTP/JSON gateway it speaks (11.3.1). The in-process bindings are 14.6 (v1.0): they depend on M10, not on the server
 ([Embedded SDKs](/guide/sdks/)). The same leaves stay listed under M16. 16.4.1 and 16.6 stay v1.1. The Python HTTP client (21.2) stays v1.2.
 
 ## M15 — Benchmarks, hardening, v1.0
@@ -185,7 +185,7 @@ M32 to M42 are described in [ROADMAP.md](https://github.com/tomiok/persiaDB/blob
 
 ## M16 — Embedded SDKs (v1.1)
 
-The in-process core of this milestone is scheduled for v1.0 as 14.6, so those leaves are not done twice. What stays here is 16.4.1 (publish only after the v1.0 tag) and 16.6 (read-only WASM). The design is [ADR-0018](https://github.com/tomiok/persiaDB/blob/main/docs/adr/0018-embedded-sdk-bindings.md) and [`docs/sdk/`](https://github.com/tomiok/persiaDB/blob/main/docs/sdk/README.md). This page does not repeat that design. Rust and Go network clients are 14.2 and 14.3, compatibility is 14.4, and the TypeScript network client is 14.5. The browser build is M28.
+The in-process core of this milestone is scheduled for v1.0 as 14.6, so those leaves are not done twice. What stays here is 16.4.1 (publish only after the v1.0 tag) and 16.6 (read-only WASM). The design is [ADR-0018](https://github.com/tomiok/persiaDB/blob/main/docs/adr/0018-embedded-sdk-bindings.md) and [`docs/sdk/`](https://github.com/tomiok/persiaDB/blob/main/docs/sdk/README.md). This page does not repeat that design. Rust and Go network clients are 14.2 and 14.3, compatibility is 14.4, and the TypeScript network client is 14.5 (after v1.0). The browser build is M28.
 
 ## M17 — Highlighting and snippets (v1.1)
 

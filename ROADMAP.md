@@ -1015,9 +1015,9 @@ Deps: M10, M12. (The server it needs is 13.0, moved from M11 on 2026-12-23.)
 # M14 — SDKs (Rust & Go)
 Deps: M13 (the stable proto is 13.0; shard-awareness is 13.3).
 
-M14's scope now includes TypeScript. The heading stays "SDKs (Rust & Go)"; the title that names the scope is "SDKs (Rust, Go & TypeScript)". The network client is 14.5 (`@persiadb/client`). Embedded TypeScript stays 16.3 (`@persiadb/node`).
+M14's scope now includes TypeScript. The heading stays "SDKs (Rust & Go)"; the title that names the scope is "SDKs (Rust, Go & TypeScript)". The network client is 14.5 (`@persiadb/client`), post-v1 since 2026-12-23 with the HTTP/JSON gateway it needs (11.3.1). Embedded TypeScript stays 16.3 (`@persiadb/node`).
 
-M14's scope now also covers the embedded (in-process) SDKs. The heading stays "SDKs (Rust & Go)"; the title that names the scope is "SDKs (Rust, Go, TypeScript & embedded)". That work is 14.6. It depends on M10 (the `persia` facade) and not on the server (13.0). Rust and Go network clients are 14.2 and 14.3, compatibility is 14.4, and the TypeScript network client is 14.5. Those still depend on M13, whose 13.0 is the server they talk to (moved from M11 on 2026-12-23). The v1.0 schedule for `@persiadb/node` is 14.6.6 and 14.6.7, which pull 16.3.1–16.3.5. 16.3 stays that duplicate list and is checked when those leaves are done. The M16 leaves that stay on v1.1 are 16.4.1 and 16.6.
+M14's scope now also covers the embedded (in-process) SDKs. The heading stays "SDKs (Rust & Go)"; the title that names the scope is "SDKs (Rust, Go, TypeScript & embedded)". That work is 14.6. It depends on M10 (the `persia` facade) and not on the server (13.0). Rust and Go network clients are 14.2 and 14.3, compatibility is 14.4; those still depend on M13, whose 13.0 is the server they talk to (moved from M11 on 2026-12-23). The TypeScript network client is 14.5, post-v1 with the HTTP/JSON gateway it speaks (11.3.1). The v1.0 schedule for `@persiadb/node` is 14.6.6 and 14.6.7, which pull 16.3.1–16.3.5. 16.3 stays that duplicate list and is checked when those leaves are done. The M16 leaves that stay on v1.1 are 16.4.1 and 16.6.
 
 ## 14.1 Conformance suite
 - [ ] 14.1.1 Language-neutral scenario format (YAML): setup, calls, expected results
@@ -1044,9 +1044,10 @@ M14's scope now also covers the embedded (in-process) SDKs. The heading stays "S
 - [ ] 14.4.1 Compatibility matrix (SDK ↔ server) + version negotiation RPC
 - [ ] 14.4.2 Release automation for both SDKs
 
-## 14.5 TypeScript network client (`@persiadb/client`) (v1.0)
-- [ ] 14.5.1 (v1.0) HTTP/JSON client `@persiadb/client` per SPEC §12, with a 14.1 conformance-suite adapter
-- [ ] 14.5.2 (v1.0) Release automation for `@persiadb/client`, alongside 14.4.2
+## 14.5 TypeScript network client (`@persiadb/client`) (post-v1)
+Post-v1 (decided 2026-12-23): the client speaks the HTTP/JSON gateway (SPEC §12.1), which is 11.3.1 (post-v1), so it moves with it. Nothing was deleted; the ids stay.
+- [ ] 14.5.1 (post-v1) HTTP/JSON client `@persiadb/client` per SPEC §12, with a 14.1 conformance-suite adapter
+- [ ] 14.5.2 (post-v1) Release automation for `@persiadb/client`, alongside 14.4.2
 
 ## 14.6 Embedded SDKs (in-process)
 Depends on M10 (the `persia` facade), not on the server (13.0). The design is ADR-0018 and `docs/sdk/` (C ABI, Go, TypeScript, distribution). Parity with the gRPC SDKs is the 14.1 runner harness, for the in-process operations those scenarios name (CRUD, search and filters, relaxation, facets, blobs, errors, read-your-writes). TLS, retries, deadlines, and shard routing stay on 14.2, 14.3, and 14.5.
