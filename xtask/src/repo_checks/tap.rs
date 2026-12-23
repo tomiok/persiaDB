@@ -275,7 +275,10 @@ fn the_formulae_cover_what_dist_sh_builds_but_windows() {
     }
     // The server's description says what it is until the server exists (ROADMAP 13.0), and names no milestone.
     assert!(
-        written[1].2.contains("a placeholder: it answers only --version") && !written[1].2.contains('M'),
+        written[1]
+            .2
+            .contains("a placeholder: it answers only --version")
+            && !written[1].2.contains('M'),
         "{SCRIPT}: persia-server's description"
     );
 }
