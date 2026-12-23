@@ -11,7 +11,8 @@
 //! shell scripts and the workflows (`repo_checks/lint.rs`), the semver check of `persia`'s API
 //! (`repo_checks/semver.rs`), the feature gates of `persia`'s tests (`repo_checks/gates.rs`), who may make a release
 //! (`repo_checks/settings.rs`), the manual workflow that checks a Release's macOS downloads
-//! (`repo_checks/macos_release.rs`), and the script that writes the Homebrew tap's formulae (`repo_checks/tap.rs`).
+//! (`repo_checks/macos_release.rs`), the script that writes the Homebrew tap's formulae (`repo_checks/tap.rs`), and
+//! the nightly's slow tests running every test binary (`repo_checks/nightly.rs`).
 
 #[cfg(test)]
 mod binstall;
@@ -35,6 +36,8 @@ mod install_ps1;
 mod lint;
 #[cfg(test)]
 mod macos_release;
+#[cfg(test)]
+mod nightly;
 #[cfg(test)]
 mod packages;
 #[cfg(test)]

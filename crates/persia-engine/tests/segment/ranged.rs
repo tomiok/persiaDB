@@ -12,7 +12,11 @@
 //! 3. Corruption parity: a flipped byte the whole open rejects is rejected by the ranged open, except zero padding
 //!    between sections (no read uses it), which the ranged `verify` reports; a byte the whole open accepts the ranged
 //!    open accepts; after both open, the lookups give the same result or the same error, and `verify` fails for both
-//!    or neither. Every truncation and random damage is corruption through ranges too.
+//!    or neither. Every truncation and random damage is corruption through ranges too. Damage to the padding and to
+//!    other bytes at once (ROADMAP 15.2.59): the ranged open may pass what the whole open rejects only if it did not
+//!    read the segment whole, some padding byte differs, and, with the padding zeroed again, the whole open passes and
+//!    reads as the ranged segment reads; the ranged `verify` reports corruption, and the bytes with the padding zeroed
+//!    meet this invariant themselves.
 //! 4. I/O errors are not kept: a read that fails with an I/O error fails the open, lookup or verify with
 //!    `ReadError::Io` (never a corruption), and the same call succeeds once the reads do. An FST's first use reads
 //!    nothing (its section was read and kept at the open), so it cannot meet an I/O error.
@@ -22,7 +26,9 @@ use std::ops::{Bound, Range};
 use std::sync::{Arc, Mutex};
 
 use persia_engine::schema::{CollectionSchema, FieldKind, KeywordOptions, SchemaBuilder};
-use persia_engine::segment::{BlockCache, ReadError, Segment, SegmentRanges, WriteOptions};
+use persia_engine::segment::{
+    BlockCache, ReadError, SectionKind, Segment, SegmentCorruption, SegmentRanges, WriteOptions,
+};
 use persia_format::ByteSource;
 use proptest::prelude::*;
 use proptest::test_runner::{RngSeed, TestRunner};
@@ -558,7 +564,9 @@ pub fn padding(schema: &CollectionSchema, bytes: &[u8]) -> Vec<usize> {
         .collect()
 }
 
-/// One damaged segment through the whole and the ranged reader (Invariant 3); `Err` says what differed.
+/// One damaged segment through the whole and the ranged reader (Invariant 3); `Err` says what differed. `in_padding`
+/// says that the damage is padding only: [`every_flipped_byte_is_detected_by_a_ranged_reader_as_by_a_whole_one`]
+/// damages one byte. Damage of several bytes, padding and others at once, goes through [`damage_parity`].
 fn parity(
     schema: &CollectionSchema,
     damaged: &[u8],
@@ -596,9 +604,18 @@ fn parity(
         }
         (Ok(_), Ok(_)) => {}
     }
-    let (whole, ranged) = (whole.unwrap(), ranged.unwrap());
-    let w = read_segment(schema, &whole);
-    let r = read_segment(schema, &ranged);
+    same_answers(schema, &whole.unwrap(), &ranged.unwrap())
+}
+
+/// Both opens passed: the lookups give the same result or the same error, `verify` fails for both or neither, every
+/// error is corruption, and something noticed the damage.
+fn same_answers(
+    schema: &CollectionSchema,
+    whole: &Segment,
+    ranged: &Segment,
+) -> Result<(), String> {
+    let w = read_segment(schema, whole);
+    let r = read_segment(schema, ranged);
     if w != r {
         return Err(format!(
             "the lookups differ: whole {:?}, ranged {:?}",
@@ -620,6 +637,99 @@ fn parity(
         return Err("the damage went unnoticed".into());
     }
     Ok(())
+}
+
+/// `damaged`, the bytes `sound` with damage anywhere, through the whole and the ranged reader (Invariant 3); `Err` says
+/// what differed. `pad` is the padding of `sound` ([`padding`]), all zero there.
+fn damage_parity(
+    schema: &CollectionSchema,
+    damaged: &[u8],
+    sound: &[u8],
+    pad: &[usize],
+    first: u64,
+) -> Result<(), String> {
+    judge(
+        schema,
+        damaged,
+        sound,
+        pad,
+        first,
+        open(schema, damaged),
+        open_ranged(schema, damaged, first),
+    )
+}
+
+/// [`damage_parity`]'s verdict on `whole` and `ranged`, the opens of `damaged`. A test may hand it a `ranged` opened
+/// over other bytes, to stand in for a ranged open that misses damage.
+fn judge(
+    schema: &CollectionSchema,
+    damaged: &[u8],
+    sound: &[u8],
+    pad: &[usize],
+    first: u64,
+    whole: Result<Segment, ReadError>,
+    ranged: Result<Segment, ReadError>,
+) -> Result<(), String> {
+    match (whole, ranged) {
+        (Ok(_), Err(e)) => Err(format!("only the ranged open failed: {}", chain(&e))),
+        (Err(w), Err(r)) if !r.is_corruption() || !w.is_corruption() => Err(format!(
+            "not corruption: whole {}, ranged {}",
+            chain(&w),
+            chain(&r)
+        )),
+        (Err(_), Err(_)) => Ok(()),
+        (Err(w), Ok(ranged)) => {
+            // Only padding is left to verification (SPEC §5.1, ADR-0073), and only by an open that did not read the
+            // segment whole: some padding byte must differ from its sound zero.
+            let missed = "the ranged open missed what the whole open found";
+            let padding_damaged = pad.iter().any(|&p| damaged[p] != 0);
+            if !padding_damaged || first.max(32) >= damaged.len() as u64 {
+                return Err(format!("{missed}: {}", chain(&w)));
+            }
+            // Not "the whole open's error is in the padding": that error may hide others. The rest of the damage, the
+            // padding taken away, must open whole as it opened by ranges, and read as the ranged segment reads.
+            let mut zeroed = damaged.to_vec();
+            for &p in pad {
+                zeroed[p] = 0;
+            }
+            let whole = open(schema, &zeroed).map_err(|z| {
+                format!(
+                    "{missed} past the padding: {} (with the padding: {})",
+                    chain(&z),
+                    chain(&w)
+                )
+            })?;
+            let (wr, rr) = (read_segment(schema, &whole), read_segment(schema, &ranged));
+            if wr != rr {
+                return Err(format!(
+                    "the lookups differ past the padding: whole {:?}, ranged {:?}",
+                    wr.err(),
+                    rr.err()
+                ));
+            }
+            if let Err(e) = &rr
+                && !e.is_corruption()
+            {
+                return Err(format!("not corruption: {}", chain(e)));
+            }
+            match ranged.verify() {
+                Err(e) if e.is_corruption() => {}
+                other => {
+                    return Err(format!(
+                        "padding damage not reported by the ranged verify: {other:?}"
+                    ));
+                }
+            }
+            // The ranged `verify` stops at the padding, so the rest of the damage meets the invariant on its own. One
+            // level deep: `zeroed` has no padding damage, so the call cannot come back to this arm's excuse.
+            if zeroed == sound {
+                Ok(())
+            } else {
+                damage_parity(schema, &zeroed, sound, pad, first)
+            }
+        }
+        (Ok(whole), Ok(ranged)) => same_answers(schema, &whole, &ranged),
+    }
 }
 
 /// Bit flips at every `stride`-th byte (every byte with the `slow` feature) of the golden segments, each read whole and
@@ -689,31 +799,222 @@ proptest! {
     })]
 
     /// Random overwrites of a small segment, read by ranges: corruption or the bytes are unchanged, never a panic, and
-    /// the same outcome as the whole reader.
+    /// the outcome [`damage_parity`] holds the two readers to.
     #[test]
     fn random_damage_through_ranges_is_corruption_as_through_whole_bytes(
         edits in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 1..8),
         first in prop::sample::select(FIRSTS.to_vec()),
     ) {
-        static BYTES: std::sync::OnceLock<(Vec<u8>, Vec<usize>)> = std::sync::OnceLock::new();
-        let schema = schema();
-        let (bytes, pad) = BYTES.get_or_init(|| {
-            let b = build(&schema, &golden_docs(&schema)[..60], WriteOptions { block_size: 256, ..WriteOptions::default() });
-            let p = padding(&schema, &b);
-            (b, p)
-        });
-        let mut b = bytes.clone();
-        let mut only_padding = true;
-        for (at, v) in edits {
-            let i = at.index(b.len());
-            b[i] = v;
-            only_padding &= pad.binary_search(&i).is_ok();
-        }
-        if &b == bytes {
-            return Ok(());
-        }
-        let r = parity(&schema, &b, only_padding, first);
+        let len = damage_target(&schema()).0.len();
+        let edits: Vec<(usize, u8)> = edits.into_iter().map(|(at, v)| (at.index(len), v)).collect();
+        let r = random_damage(&edits, first);
         prop_assert!(r.is_ok(), "{:?}", r);
+    }
+}
+
+/// The segment the random damage test overwrites, and its padding: built once.
+fn damage_target(schema: &CollectionSchema) -> &'static (Vec<u8>, Vec<usize>) {
+    static BYTES: std::sync::OnceLock<(Vec<u8>, Vec<usize>)> = std::sync::OnceLock::new();
+    BYTES.get_or_init(|| {
+        let b = build(
+            schema,
+            &golden_docs(schema)[..60],
+            WriteOptions {
+                block_size: 256,
+                ..WriteOptions::default()
+            },
+        );
+        let p = padding(schema, &b);
+        (b, p)
+    })
+}
+
+/// [`damage_target`] with `edits` (position, value) written in order, through [`damage_parity`]: the random damage
+/// test's verdict on them. The verdict reads the bytes, not the edits: an edit that writes a byte's own value is none.
+fn random_damage(edits: &[(usize, u8)], first: u64) -> Result<(), String> {
+    let schema = schema();
+    let (bytes, pad) = damage_target(&schema);
+    let mut b = bytes.clone();
+    for &(i, v) in edits {
+        b[i] = v;
+    }
+    if &b == bytes {
+        return Ok(());
+    }
+    damage_parity(&schema, &b, bytes, pad, first)
+}
+
+/// The padding byte of [`damage_target`] the nightly's shrunk input of the random damage test set to 1 (ROADMAP
+/// 15.2.59): `edits = [(Index(881711079499292860), 1), (Index(0), 0)], first = 1`.
+const PAD_AT: usize = 497;
+
+/// What a whole open reports for a padding byte set to 1 at `offset` (SPEC §5.1).
+fn non_zero_padding(offset: usize) -> ReadError {
+    ReadError::Corrupt {
+        offset: offset as u64,
+        reason: SegmentCorruption::Format(persia_format::Corruption::NonZeroReserved { value: 1 }),
+    }
+}
+
+/// The nightly's shrunk input of the random damage test (ROADMAP 15.2.59): padding byte 497 set to 1, then byte 0
+/// set to 0. Byte 0 is the low byte of the CRC of block 0 of field 0's (`at`'s) `Columns`, which no open reads. The
+/// whole open stops at the padding; the ranged open passes, its lookups find the block and its `verify` the padding:
+/// parity, not a miss.
+#[test]
+fn padding_damage_beside_damage_no_open_reads_is_found_by_ranges_as_whole() {
+    let schema = schema();
+    let (bytes, pad) = damage_target(&schema);
+    assert!(
+        pad.binary_search(&PAD_AT).is_ok(),
+        "{PAD_AT} is not padding"
+    );
+    assert_ne!(
+        bytes[0], 0,
+        "byte 0 is zero already: setting it to 0 changes nothing, and this test would be the next one"
+    );
+    let mut b = bytes.clone();
+    b[PAD_AT] = 1;
+    b[0] = 0;
+    assert_eq!(open(&schema, &b).unwrap_err(), non_zero_padding(PAD_AT));
+    let ranged = open_ranged(&schema, &b, 1).unwrap();
+    let e = read_segment(&schema, &ranged).unwrap_err();
+    assert!(
+        e.is_corruption()
+            && matches!(
+                e,
+                ReadError::Block {
+                    kind: SectionKind::Columns,
+                    field: 0,
+                    ..
+                }
+            ),
+        "{}",
+        chain(&e)
+    );
+    // The ranged verify opens the bytes whole: it stops where the whole open stopped.
+    assert_eq!(ranged.verify().unwrap_err(), non_zero_padding(PAD_AT));
+    for first in FIRSTS {
+        assert_eq!(
+            random_damage(&[(PAD_AT, 1), (0, 0)], first),
+            Ok(()),
+            "first {first}"
+        );
+    }
+}
+
+/// The same padding damage, the second edit writing byte 0's own value: the bytes differ from the sound segment only
+/// in the padding, which the oracle refused once because an edit had landed outside it.
+#[test]
+fn padding_damage_beside_an_edit_that_changes_nothing_is_found_by_ranges_as_whole() {
+    let schema = schema();
+    let (bytes, _) = damage_target(&schema);
+    let mut b = bytes.clone();
+    b[PAD_AT] = 1;
+    assert_eq!(open(&schema, &b).unwrap_err(), non_zero_padding(PAD_AT));
+    let ranged = open_ranged(&schema, &b, 1).unwrap();
+    assert_eq!(
+        read_segment(&schema, &ranged),
+        Ok(expected(&schema, &golden_docs(&schema)[..60]))
+    );
+    assert_eq!(ranged.verify().unwrap_err(), non_zero_padding(PAD_AT));
+    for first in FIRSTS {
+        assert_eq!(
+            random_damage(&[(PAD_AT, 1), (0, bytes[0])], first),
+            Ok(()),
+            "first {first}"
+        );
+    }
+}
+
+/// `bytes` with the footer's CRC damaged (SPEC §5.1: the 4 bytes before `footer_len` and the magic): every open
+/// rejects them.
+fn footer_crc_damaged(bytes: &[u8]) -> Vec<u8> {
+    let mut b = bytes.to_vec();
+    let at = b.len() - 12;
+    b[at] ^= 1;
+    b
+}
+
+/// The oracle (ROADMAP 15.2.59): a ranged open that passes what the whole open rejects, no padding damaged, is a
+/// miss. The ranged segment stands in for such an open: it is opened over the sound bytes.
+#[test]
+fn the_oracle_refuses_a_ranged_open_that_misses_damage_outside_the_padding() {
+    let schema = schema();
+    let (bytes, pad) = damage_target(&schema);
+    let damaged = footer_crc_damaged(bytes);
+    for first in FIRSTS {
+        let verdict = judge(
+            &schema,
+            &damaged,
+            bytes,
+            pad,
+            first,
+            open(&schema, &damaged),
+            open_ranged(&schema, bytes, first),
+        );
+        assert!(
+            verdict
+                .as_ref()
+                .is_err_and(|e| e.starts_with("the ranged open missed what the whole open found: ")),
+            "first {first}: {verdict:?}"
+        );
+    }
+}
+
+/// Padding damage excuses no miss beside it: with the footer's CRC damaged too, a ranged open that passes (a stand-in
+/// over the bytes with only the padding damaged, whose `verify` reports the padding) is a miss.
+#[test]
+fn the_oracle_refuses_a_miss_beside_padding_damage() {
+    let schema = schema();
+    let (bytes, pad) = damage_target(&schema);
+    let mut padding_only = bytes.clone();
+    padding_only[PAD_AT] = 1;
+    let damaged = footer_crc_damaged(&padding_only);
+    for first in FIRSTS {
+        let verdict = judge(
+            &schema,
+            &damaged,
+            bytes,
+            pad,
+            first,
+            open(&schema, &damaged),
+            open_ranged(&schema, &padding_only, first),
+        );
+        assert!(
+            verdict.as_ref().is_err_and(|e| e.starts_with(
+                "the ranged open missed what the whole open found past the padding: "
+            )),
+            "first {first}: {verdict:?}"
+        );
+    }
+}
+
+/// Nor lookups that differ: with block 0 of `at`'s `Columns` damaged beside the padding, a ranged segment that reads it
+/// as sound (a stand-in over the bytes with only the padding damaged) is refused.
+#[test]
+fn the_oracle_refuses_lookups_that_differ_beside_padding_damage() {
+    let schema = schema();
+    let (bytes, pad) = damage_target(&schema);
+    let mut padding_only = bytes.clone();
+    padding_only[PAD_AT] = 1;
+    let mut damaged = padding_only.clone();
+    damaged[0] ^= 0xff;
+    for first in FIRSTS {
+        let verdict = judge(
+            &schema,
+            &damaged,
+            bytes,
+            pad,
+            first,
+            open(&schema, &damaged),
+            open_ranged(&schema, &padding_only, first),
+        );
+        assert!(
+            verdict
+                .as_ref()
+                .is_err_and(|e| e.starts_with("the lookups differ past the padding: ")),
+            "first {first}: {verdict:?}"
+        );
     }
 }
 

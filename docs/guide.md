@@ -763,7 +763,7 @@ not here.
 | **M12** Cloud | S3, GCS, Azure, cache, replicate | M2, M6, M9, M11 | Blocked, 0/29 |
 | **M13** Kubernetes | Lease, shards, router, Helm | M11, M12 | Blocked, 0/34 |
 | **M14** SDKs | Network clients after M11 and M13 (Rust and Go 14.2–14.3, compatibility 14.4, TypeScript 14.5); embedded SDKs after M10 (14.6) | M11 and M13 for the network clients; M10 for 14.6 | In progress, 1/31 |
-| **M15** v1.0 | Benchmarks, hardening, format freeze | M1–M14 (benchmarks may start after M7) | In progress, 39/83 |
+| **M15** v1.0 | Benchmarks, hardening, format freeze | M1–M14 (benchmarks may start after M7) | In progress, 40/84 |
 
 M0 to M7 and M9 are done; M8, M10, M14 and M15 are in progress; M11 to M13 are blocked. The generated ready-next
 list is in [`PROGRESS.md`](../PROGRESS.md).
@@ -926,7 +926,7 @@ automation. Rust and Go network clients are 14.2 and 14.3, compatibility is 14.4
 
 ### M15 — Benchmarks, hardening, v1.0
 
-In progress (39 of 83). The v1.0 release depends on M1 through M14; benchmark and performance work started early,
+In progress (40 of 84). The v1.0 release depends on M1 through M14; benchmark and performance work started early,
 after M7. A reproducible harness and a regression gate, SIMD and other work driven by profiles, soak and chaos
 tests, a security review, and the format 1.0 freeze: open questions closed as ADRs, golden fixtures for every released
 version, a documentation site (embedded, server, cloud, Kubernetes, relaxation tuning, operations),
