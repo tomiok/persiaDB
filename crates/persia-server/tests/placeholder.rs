@@ -1,4 +1,5 @@
-//! The placeholder binary fails loudly until the server exists (M11), and answers only its version (ROADMAP 10.5.3).
+//! The placeholder binary fails loudly until the server exists (ROADMAP 13.0), and answers only its version
+//! (ROADMAP 10.5.3).
 
 #![allow(missing_docs, clippy::unwrap_used)]
 
@@ -18,7 +19,7 @@ fn says_not_implemented_and_exits_non_zero() {
     assert_eq!(out.stdout, b"");
     assert_eq!(
         String::from_utf8(out.stderr).unwrap(),
-        "persia-server: not implemented (M11)\n"
+        "persia-server: not implemented (ROADMAP 13.0)\n"
     );
 }
 
@@ -54,7 +55,7 @@ fn every_other_invocation_still_fails() {
         assert_eq!(out.stdout, b"", "{args:?}");
         assert_eq!(
             String::from_utf8(out.stderr).unwrap(),
-            "persia-server: not implemented (M11)\n",
+            "persia-server: not implemented (ROADMAP 13.0)\n",
             "{args:?}"
         );
     }

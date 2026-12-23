@@ -30,7 +30,7 @@
 </p>
 
 <!-- BEGIN GENERATED progress:summary by `cargo xtask progress`. Do not edit by hand. -->
-**Alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **593 of 754** MVP leaves done (79%), 1 in progress (last snapshot 2026-12-23). Post-MVP work is 12 of 321 and sits outside that percentage.
+**Alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **594 of 755** MVP leaves done (79%), 1 in progress (last snapshot 2026-12-23). Post-MVP work is 12 of 320 and sits outside that percentage.
 <!-- END GENERATED progress:summary -->
 
 On `main` today, the [`persia`](./crates/persia/src/lib.rs) crate opens a single-file database, stores documents and blobs, and runs a ranked search (BM25F, filters, sorts, facets, cursors) that relaxes by default when a query finds too few hits. Writes go through a checksummed WAL with crash recovery, and commits, merges, and compaction run on the database's own thread. The first release, `v0.1.0-alpha`, is an alpha. Format 1.0 is frozen, with no compatibility promise until the v1.0 release ([SPEC §15](./SPEC.md#15-versioning-and-compatibility)): a later `0.x` release may refuse a file this one wrote, so a database may have to be built again from the data it was indexed from ([`docs/stability.md`](./docs/stability.md#the-on-disk-format)). The internals are in [`SPEC.md`](./SPEC.md).
@@ -43,7 +43,7 @@ The product is a search database you link, the way you link SQLite. The design i
 |---|---|---|
 | **Embedded** | The calling process is the database. `Db::open("app.persia")` is the whole setup: no daemon, no config file, no cluster. | Works: `persia::Db`, `OpenOptions`, and `Collection`. The cargo feature `async` adds `AsyncDb` and `AsyncCollection`, which need no runtime and offer every call of `Db` and `Collection` but `get_blob` (an async program reads a blob by ranges); the calls that do no I/O, such as `quarantined`, are synchronous methods. The remaining API polish is in M10. |
 | **Rust, short dependency list** | The index format, analysis, segment codec, BM25F scoring, and query execution are written in this repository ([ADR-0001](./docs/adr/0001-own-engine-and-allowed-dependencies.md)). | `cargo deny` rejects Tantivy, SQLite, and RocksDB. `cargo xtask check-deps` rejects any direct dependency outside the workspace allow-list. There is no `build.rs`. |
-| **One file, then object storage** | A local database is `<name>.persia`, plus an optional `<name>.persia.blobs` pack. Segments are immutable. The same segment bytes are specified for S3, GCS, and Azure Blob, in front of stateless query nodes. | Works locally: the container, segments, the blob pack, and `Db::backup` of a live database. Object-storage backends (M12), the server (M11), and Kubernetes (M13) are planned; `Db::open("s3://…")` returns `Unsupported` today. |
+| **One file, then object storage** | A local database is `<name>.persia`, plus an optional `<name>.persia.blobs` pack. Segments are immutable. The same segment bytes are specified for S3, GCS, and Azure Blob, in front of stateless query nodes. | Works locally: the container, segments, the blob pack, and `Db::backup` of a live database. Object-storage backends (M12), the server (ROADMAP 13.0), and Kubernetes (M13) are planned; `Db::open("s3://…")` returns `Unsupported` today. |
 | **A page of results** | Relaxation is the default ([SPEC §7.6](./SPEC.md#76-zero-results-avoidance-default-on)). Too few hits, and the engine walks synonyms, dropped terms, prefix, a fuzzy step, and a fallback, then names the step that matched. | Works: `Collection::search` relaxes by default, reports the level and any "did you mean" corrections in `SearchResponse::relaxation`, and takes per-request `relax` options (`"relax": false` turns it off). |
 
 Out of scope for v1, in the SPEC: SQL, joins, vector search, more than one writer on a shard, and encryption inside the file. Encryption at rest is v1.2. Geo and the enterprise work are v3.0. See [Status](#status).
@@ -256,9 +256,9 @@ flowchart TD
 | `persia-blob` | Content-addressed chunks, dedup, the blob pack, GC. | Implemented (M9). |
 | `persia` | The embedded facade: `Db`, `Collection`. | Core implemented: open, collections, documents, search, blobs, `Db::backup`, and the optional `async` API. Still in M10: the rest of the async API, API polish, examples, and release engineering. |
 | `persia-cli` | The `persia` binary. | Implemented: stats, verify, compact, gc, import, search, dump, inspect, file sweeps, and bench. See [CLI](#cli). |
-| `persia-proto`, `persia-server` | gRPC and HTTP. The server depends on `persia` and `persia-proto`. | Placeholders for M11. The server binary exits with "not implemented" (it answers only `--version`). |
+| `persia-proto`, `persia-server` | gRPC and HTTP. The server depends on `persia` and `persia-proto`. | Placeholders until ROADMAP 13.0. The server binary exits with "not implemented" (it answers only `--version`). |
 
-`persia-server` is drawn in [`docs/architecture.md`](./docs/architecture.md) above `persia`. Today it is a placeholder binary that prints "not implemented (M11)" and exits with status 1 (it answers only `--version`), so it stays out of the figure.
+`persia-server` is drawn in [`docs/architecture.md`](./docs/architecture.md) above `persia`. Today it is a placeholder binary that prints "not implemented (ROADMAP 13.0)" and exits with status 1 (it answers only `--version`), so it stays out of the figure.
 
 <details>
 <summary>One layer down: the same search on <code>persia-engine</code> (not a stable API)</summary>
@@ -341,7 +341,7 @@ MVP (M0–M15) is the v1.0 release. The live graph, the burn-up, and the ready-n
 | **M10** Embedded API | 🔨 in progress | 116/119 |
 | **M11** Server | ⏳ blocked | 0/0 |
 | **M12** Cloud storage backends | ▶️ ready | 0/29 |
-| **M13** Distribution & Kubernetes | ⏳ blocked | 0/51 |
+| **M13** Distribution & Kubernetes | 🔨 in progress | 1/52 |
 | **M14** SDKs | 🔨 in progress | 1/31 |
 | **M15** Benchmarks, hardening, v1.0 | 🔨 in progress | 40/84 |
 <!-- END GENERATED progress:milestones -->
@@ -371,7 +371,7 @@ Rust is the native API: the [`persia`](./crates/persia/src/lib.rs) crate, as in 
 
 Embedded bindings for Go, TypeScript, and Python are planned for **v1.0** (M14) and are not implemented. One C ABI (`persia-ffi`) wraps `persia`: Go calls it through cgo (`sdk/persia`), TypeScript through N-API (`@persiadb/node`) for Node.js, Bun, and Deno, and Python through the committed `persia.h`. Ranking, relaxation, and crash recovery stay in the Rust core. The design is [ADR-0018](./docs/adr/0018-embedded-sdk-bindings.md) and [`docs/sdk/`](./docs/sdk/README.md).
 
-Network clients in Rust (`persia-client`) and Go (`persia-go`) are a different product, also unstarted. They speak gRPC to `persia-server` (SPEC §13) and depend on the server (M11) and sharding (M13). A TypeScript network client, `@persiadb/client`, speaks the server's HTTP/JSON API instead, with the same dependencies (SPEC §13.2, ROADMAP 14.5). The full SDK schedule is in [`ROADMAP.md`](./ROADMAP.md).
+Network clients in Rust (`persia-client`) and Go (`persia-go`) are a different product, also unstarted. They speak gRPC to `persia-server` (SPEC §13) and depend on the server (ROADMAP 13.0) and sharding (M13). A TypeScript network client, `@persiadb/client`, speaks the server's HTTP/JSON API instead, with the same dependencies (SPEC §13.2, ROADMAP 14.5). The full SDK schedule is in [`ROADMAP.md`](./ROADMAP.md).
 
 ## Built with Claude Opus 5.5
 

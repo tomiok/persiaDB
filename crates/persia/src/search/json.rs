@@ -1,6 +1,6 @@
 //! The response JSON of the embedded API (SPEC §7.5.2; ROADMAP 10.1.25; ADR-0065, amended): [`SearchResponse`] is its
 //! one source. Its `Serialize` impl writes the object the engine's `QueryResponse::to_json` writes, through `serde`
-//! (no JSON is assembled from strings here), so the C ABI (ADR-0018) and the server (M11) can pass the facade's text
+//! (no JSON is assembled from strings here), so the C ABI (ADR-0018) and the server (ROADMAP 13.0) can pass the facade's text
 //! through. A value that is absent is left out, never `null`; the only `null` is a missing sort value. A hit's
 //! document is the engine's `DocumentJson` (SPEC §6.4.1), serialized in place (ROADMAP 10.1.31).
 

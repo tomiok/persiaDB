@@ -475,7 +475,7 @@ port starts with a `Storage` implementation whose contract is honest about the h
 top, which is storage-agnostic: all its I/O goes through the `Storage` trait
 ([persia-engine lib.rs](https://github.com/tomiok/persiaDB/blob/main/crates/persia-engine/src/lib.rs)).
 
-Browser callers who need search before that exists run against the server (M11) through a small fetch
+Browser callers who need search before that exists run against the server's HTTP/JSON gateway (M11, after v1.0) through a small fetch
 client. That client is not this package, and it is not designed here. It would be a third, thin, HTTP
 wrapper over SPEC §12, closer to the M14 network clients than to an embedded binding.
 

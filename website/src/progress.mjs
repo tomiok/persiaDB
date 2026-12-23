@@ -29,9 +29,9 @@ const DELIVERS = {
 	M8: 'The zero-results cascade',
 	M9: 'Pack file, remote blobs, GC',
 	M10: 'Db and Collection, CLI, v0.1.0-alpha',
-	M11: 'gRPC, HTTP, image',
+	M11: 'HTTP gateway, metrics (after v1.0)',
 	M12: 'S3, GCS, Azure, cache, replicate',
-	M13: 'Lease, shards, router, Helm',
+	M13: 'gRPC server, leases, shards, Helm',
 	M14: 'Network clients and embedded SDKs',
 	M15: 'Benchmarks, hardening, format freeze',
 };

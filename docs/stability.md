@@ -31,7 +31,7 @@ relaxation types), which the file lists in full.
 - The other published library crates: `persia-engine`, `persia-format`, `persia-storage`, `persia-analysis` and
   `persia-blob` are published because `persia` depends on them, each at the same version, pinned exactly. Their own
   APIs may change in any release: depend on `persia`. `persia-proto` and `persia-server` have that version too and
-  stay off crates.io until the server exists (ROADMAP M11).
+  stay off crates.io until the server exists (ROADMAP 13.0).
 - The text of `Display`, `Debug` and log output, and the order of fields in them.
 - Performance, and the relevance of results beyond what SPEC states (a ranking change is a release-note item, not a
   breaking change).
@@ -98,7 +98,7 @@ covers:
 **What is covered.** The HTTP/JSON API of `persia-server` (SPEC §12): its paths and methods, the request and
 response fields, the status codes, and the error codes. The gRPC API it mirrors (`persia.proto`, SPEC §12.1) follows
 the same rules. The server ships with the release version of the workspace, so the server's version is the API's.
-`persia-server` is not implemented yet (ROADMAP M11; the binary in a release's archives is a placeholder that answers
+`persia-server` is not implemented yet (ROADMAP 13.0; the binary in a release's archives is a placeholder that answers
 only `--version`): this section is the rule it will follow.
 
 **What is not covered.** The text of error messages, log lines and metrics names (metrics follow the release

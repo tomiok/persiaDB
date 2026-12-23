@@ -101,7 +101,7 @@ with the response naming the step (SPEC §7.6). %%RELAXATION_CELL%%
 [BM25F ranking](/guide/ranking/) is how a hit is scored. [Faceted search](/guide/faceted-search/) is filters, facets, sort, and paging, on the same `SearchRequest`.
 The deployment is different as well. Meilisearch is a service you operate.
 Persia DB is specified as a library you open on a file, with a server only as a later option
-([Server, cloud, and Kubernetes](/guide/server/), M11).
+([Server, cloud, and Kubernetes](/guide/server/), ROADMAP 13.0).
 Meilisearch is a released server. The Persia DB server does not exist.
 
 ## Lucene and Elasticsearch

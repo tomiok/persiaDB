@@ -50,7 +50,7 @@ function progress(milestones, extra = {}) {
 	};
 }
 
-const ids = ['M1', 'M2', 'M4', 'M5', 'M7', 'M9', 'M10', 'M11', 'M12', 'M14', 'M3', 'M6', 'M8'];
+const ids = ['M1', 'M2', 'M4', 'M5', 'M7', 'M9', 'M10', 'M11', 'M12', 'M13', 'M14', 'M3', 'M6', 'M8'];
 
 // The two tests below read the live PROGRESS.md, so what they expect follows its states rather than naming them: a
 // milestone finished today can reopen when a leaf is added to it (ROADMAP 10.1.52 found these two pinned to an old
@@ -85,8 +85,8 @@ function live(parsed, id) {
 
 test('the live snapshot fills every box and drops the stale labels', () => {
 	const parsed = parseProgress(progressMd);
-	const [m1, m2, m3, m4, m5, m6, m7, m9, m10, m11, m12, m14] = [
-		'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M9', 'M10', 'M11', 'M12', 'M14',
+	const [m1, m2, m3, m4, m5, m6, m7, m9, m10, m12, m13, m14] = [
+		'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M9', 'M10', 'M12', 'M13', 'M14',
 	].map((id) => live(parsed, id));
 	const view = layerDiagram();
 	const lines = view.diagram.split('\n');
@@ -98,7 +98,7 @@ test('the live snapshot fills every box and drops the stale labels', () => {
 	assert.equal(view.engineStatus === 'done', [m5, m6, m7].every((ms) => ms.state === 'done'));
 	if (m2.state === 'done') assert.equal(view.storageDetail, 'memory and local file');
 	if (!started(m12)) assert.equal(view.storageStatus, 's3, gcs, azure planned');
-	if (!started(m11) && !started(m14)) assert.equal(view.serverStatus, 'planned');
+	if (!started(m13) && !started(m14)) assert.equal(view.serverStatus, 'planned');
 	assert.equal(view.diagram.includes('WAL and query'), started(m6) && started(m7));
 	if (m5.state === 'done') assert.equal(view.diagram.includes('M5 in progress'), false);
 	assert.equal(view.diagram.includes('stub · M4'), false);

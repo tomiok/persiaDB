@@ -46,7 +46,7 @@ A search response's `relaxation` (a `Relaxation`) says how the query was relaxed
 
 ## Do not invent these calls
 
-There is no Go module and no npm package. `sdk/go` in the SPEC is a future gRPC client. The embedded Go and TypeScript design ([Embedded SDKs](/guide/sdks/), [ADR-0018](https://github.com/tomiok/persiaDB/blob/main/docs/adr/0018-embedded-sdk-bindings.md)) is a document, not a library. Do not emit `import "github.com/tomiok/persiaDB/sdk/persia"` or `import { open } from "@persiadb/node"` as working code. There is no server: `persia-server` exits with "not implemented (M11)", so do not emit gRPC or HTTP calls to one. `s3://`, `gs://`, and `az://` locations return `ErrorCode::Unsupported` (object storage is M12).
+There is no Go module and no npm package. `sdk/go` in the SPEC is a future gRPC client. The embedded Go and TypeScript design ([Embedded SDKs](/guide/sdks/), [ADR-0018](https://github.com/tomiok/persiaDB/blob/main/docs/adr/0018-embedded-sdk-bindings.md)) is a document, not a library. Do not emit `import "github.com/tomiok/persiaDB/sdk/persia"` or `import { open } from "@persiadb/node"` as working code. There is no server: `persia-server` exits with "not implemented (ROADMAP 13.0)", so do not emit gRPC or HTTP calls to one. `s3://`, `gs://`, and `az://` locations return `ErrorCode::Unsupported` (object storage is M12).
 
 ## Constraints on patches
 
