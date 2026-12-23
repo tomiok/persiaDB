@@ -74,7 +74,7 @@ writers in `persia-engine` use them. %%ENGINE_SHORT%% The leaf count is on the [
 
 The engine is specified to see every backend as the same trait: get, ranged get, put, put-if-absent, list,
 delete (SPEC §10.1). The `Storage` trait and the memory and local-file backends are implemented (M2).
-S3, GCS, and Azure Blob are not (M12). A local database does not write through the trait: a commit appends frames to the container and then writes a superblock slot (SPEC §4.5). Opening a database reads the committed manifest from the container, then the segments and tombstone sidecars it lists through a read-only `Storage` view of the container, keyed like the remote layout (ROADMAP 6.3.6, SPEC §10.1). Searches then read those segments' blocks from the container file through the block cache (SPEC §10.6). No database runs on the memory backend yet, and object-storage backends are not written.
+S3, GCS, and Azure Blob are in the `persia-cloud` crate (M12, ROADMAP 12.1.1), which no database opens on yet. A local database does not write through the trait: a commit appends frames to the container and then writes a superblock slot (SPEC §4.5). Opening a database reads the committed manifest from the container, then the segments and tombstone sidecars it lists through a read-only `Storage` view of the container, keyed like the remote layout (ROADMAP 6.3.6, SPEC §10.1). Searches then read those segments' blocks from the container file through the block cache (SPEC §10.6). No database runs on the memory backend or an object-storage backend yet.
 
 | Backend | How a database is addressed | Milestone |
 |---|---|---|
@@ -84,7 +84,7 @@ S3, GCS, and Azure Blob are not (M12). A local database does not write through t
 | GCS | `gs://bucket/prefix` | M12 |
 | Azure Blob | `az://account/container/prefix` | M12 |
 
-`Db::open` takes a path or a `file://` URL today. `memory://`, `s3://`, `gs://`, and `az://` return `ErrorCode::Unsupported` in this build: the memory `Storage` backend is not wired to `Db::open`, and the cloud backends are not written (SPEC §10.2).
+`Db::open` takes a path or a `file://` URL today. `memory://`, `s3://`, `gs://`, and `az://` return `ErrorCode::Unsupported` in this build: the memory `Storage` backend and the cloud backends (`persia-cloud`) are not wired to `Db::open` (SPEC §10.2). A malformed cloud URL, such as a bucket name with uppercase letters, returns `ErrorCode::InvalidArgument`.
 
 The rest of this section is the remote design of M12 (SPEC §10.3–§10.6). None of it is implemented yet.
 

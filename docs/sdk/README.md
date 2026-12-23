@@ -114,7 +114,7 @@ the C ABI, the Go module (cgo and `persia_purego`), `@persiadb/node`, the embedd
 prebuilt libraries. They depend on M10, not on the server (13.0). The same leaves stay listed under M16 and 21.1 and are
 not implemented twice. 16.4.1 and 16.6 stay v1.1. The Python HTTP client (21.2) stays v1.2. Phase 7, the WASM
 package, is M28 (target v2.3), which starts with the portable storage backend this table asks for. Rust and Go
-network clients are 14.2 and 14.3, compatibility is 14.4, and the TypeScript network client is 14.5.
+network clients are 14.2 and 14.3, compatibility is 14.4, and the TypeScript network client is 14.5, after v1.0.
 
 ROADMAP 10.1.1–10.1.5, 10.2.3, M7, and M9 are done, and `Collection::search` relaxes queries (M8's open leaves
 are in [`PROGRESS.md`](../../PROGRESS.md)). So the Rust side of phases 1 to 3 exists, and phase 4 binds the knobs

@@ -10,8 +10,9 @@ edition = "2024"
 rust-version = "1.100.0"
 license = "Apache-2.0"
 # Published to crates.io (ROADMAP 10.5.1, ADR-0076): every member inherits this, and one that is never published
-# writes `publish = false` in its own manifest (xtask, persia-testutil, persia-engine-tests, persia-docs). CI runs
-# `cargo publish --dry-run --workspace` (`just publish-dry-run`); a release follows docs/releasing.md.
+# writes `publish = false` in its own manifest (xtask, persia-testutil, persia-engine-tests, persia-docs, and
+# persia-cloud until ROADMAP 12.1.13). CI runs `cargo publish --dry-run --workspace` (`just publish-dry-run`); a
+# release follows docs/releasing.md.
 publish = true
 repository = "https://github.com/tomiok/persiaDB"
 homepage = "https://tomiok.github.io/persiaDB/"
@@ -56,8 +57,16 @@ tracing = "0.1.44"
 bytes = "1.12.1"
 arc-swap = "1.9.2"
 rayon = "1.12.0"
-object_store = "0.14.2"
-tokio = "1.53.2"
+# Cloud backends, `persia-cloud` only (ADR-0078; `CLOUD_ONLY` in xtask/src/check_deps.rs). object_store exact: 0.14.3
+# raised its MSRV in a patch release. Its base features and `ring`: no aws-lc, no cmake; `reqwest` only for its
+# `HttpService` over `reqwest::Client`, which Persia builds itself (rustls on ring, retries off).
+object_store = { version = "=0.14.3", default-features = false, features = ["aws-base", "gcp-base", "azure-base", "ring", "reqwest"] }
+# `persia-cloud` and `persia-server` only; never in the embedded stack (ADR-0064 item 10, `no_async.rs`).
+tokio = { version = "1.55.0", default-features = false, features = ["rt", "net", "time", "sync"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "http2"] }
+# One crypto provider across the workspace: ring (`aws-lc-*` banned in deny.toml).
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+ring = "0.17.14"
 tonic = "0.14.6"
 prost = "0.14.4"
 axum = "0.8.9"
@@ -73,7 +82,6 @@ unicode-normalization = "=0.1.26"
 # Binaries only (persia-server, persia-cli)
 clap = { version = "4.6.7", features = ["derive"] }
 anyhow = "1.0.104"
-rustls = "0.23.45"
 tracing-subscriber = "0.3.23"
 # Repo tooling only (xtask)
 toml = "1.1.8"

@@ -184,6 +184,15 @@ pub fn longest_keys_round_trip<S: Storage>(make: Make<'_, S>) {
         {
             return;
         }
+        // A cloud store under a prefix: the prefix counts toward the providers' 1024-byte object names (SPEC §10.1.2).
+        Err(Error::InvalidKey(e))
+            if matches!(
+                e.defect,
+                persia_storage::KeyDefect::ObjectNameTooLong { .. }
+            ) =>
+        {
+            return;
+        }
         other => other.unwrap(),
     }
     assert_eq!(&s.get(&k).unwrap()[..], b"long");

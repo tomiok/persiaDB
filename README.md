@@ -30,7 +30,7 @@
 </p>
 
 <!-- BEGIN GENERATED progress:summary by `cargo xtask progress`. Do not edit by hand. -->
-**Alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **594 of 755** MVP leaves done (79%), 1 in progress (last snapshot 2026-12-23). Post-MVP work is 12 of 320 and sits outside that percentage.
+**Alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **596 of 768** MVP leaves done (78%), 1 in progress (last snapshot 2026-12-23). Post-MVP work is 12 of 324 and sits outside that percentage.
 <!-- END GENERATED progress:summary -->
 
 On `main` today, the [`persia`](./crates/persia/src/lib.rs) crate opens a single-file database, stores documents and blobs, and runs a ranked search (BM25F, filters, sorts, facets, cursors) that relaxes by default when a query finds too few hits. Writes go through a checksummed WAL with crash recovery, and commits, merges, and compaction run on the database's own thread. The first release, `v0.1.0-alpha`, is an alpha. Format 1.0 is frozen, with no compatibility promise until the v1.0 release ([SPEC §15](./SPEC.md#15-versioning-and-compatibility)): a later `0.x` release may refuse a file this one wrote, so a database may have to be built again from the data it was indexed from ([`docs/stability.md`](./docs/stability.md#the-on-disk-format)). The internals are in [`SPEC.md`](./SPEC.md).
@@ -340,13 +340,13 @@ MVP (M0–M15) is the v1.0 release. The live graph, the burn-up, and the ready-n
 | **M9** Blob store | ✅ done | 44/44 |
 | **M10** Embedded API | 🔨 in progress | 116/119 |
 | **M11** Server | ⏳ blocked | 0/0 |
-| **M12** Cloud storage backends | ▶️ ready | 0/29 |
+| **M12** Cloud storage backends | 🔨 in progress | 2/44 |
 | **M13** Distribution & Kubernetes | 🔨 in progress | 1/52 |
-| **M14** SDKs | 🔨 in progress | 1/31 |
+| **M14** SDKs | 🔨 in progress | 1/29 |
 | **M15** Benchmarks, hardening, v1.0 | 🔨 in progress | 40/84 |
 <!-- END GENERATED progress:milestones -->
 
-What remains for v1.0: the rest of the embedded API (M10), S3, GCS, and Azure Blob backends (M12), the gRPC server the query nodes run, sharding and Kubernetes (M13), the SDKs (M14), and benchmarks, hardening, and the format freeze (M15). The HTTP/JSON gateway and the rest of the server (M11) come after v1.0.
+What remains for v1.0: the rest of the embedded API (M10), S3, GCS, and Azure Blob backends (M12), the gRPC server the query nodes run, sharding and Kubernetes (M13), the SDKs (M14; the TypeScript network client comes after v1.0, with the gateway), and benchmarks, hardening, and the format freeze (M15). The HTTP/JSON gateway and the rest of the server (M11) come after v1.0.
 
 ### After v1.0
 
@@ -371,7 +371,7 @@ Rust is the native API: the [`persia`](./crates/persia/src/lib.rs) crate, as in 
 
 Embedded bindings for Go, TypeScript, and Python are planned for **v1.0** (M14) and are not implemented. One C ABI (`persia-ffi`) wraps `persia`: Go calls it through cgo (`sdk/persia`), TypeScript through N-API (`@persiadb/node`) for Node.js, Bun, and Deno, and Python through the committed `persia.h`. Ranking, relaxation, and crash recovery stay in the Rust core. The design is [ADR-0018](./docs/adr/0018-embedded-sdk-bindings.md) and [`docs/sdk/`](./docs/sdk/README.md).
 
-Network clients in Rust (`persia-client`) and Go (`persia-go`) are a different product, also unstarted. They speak gRPC to `persia-server` (SPEC §13) and depend on the server (ROADMAP 13.0) and sharding (M13). A TypeScript network client, `@persiadb/client`, speaks the server's HTTP/JSON API instead, with the same dependencies (SPEC §13.2, ROADMAP 14.5). The full SDK schedule is in [`ROADMAP.md`](./ROADMAP.md).
+Network clients in Rust (`persia-client`) and Go (`persia-go`) are a different product, also unstarted. They speak gRPC to `persia-server` (SPEC §13) and depend on the server (ROADMAP 13.0) and sharding (M13). A TypeScript network client, `@persiadb/client`, speaks the server's HTTP/JSON API instead and comes after v1.0, with that gateway (SPEC §13.2, ROADMAP 14.5 and 11.3.1). The full SDK schedule is in [`ROADMAP.md`](./ROADMAP.md).
 
 ## Built with Claude Opus 5.5
 

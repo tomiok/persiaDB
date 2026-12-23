@@ -16,7 +16,7 @@ head:
 
 **Planned.** Nothing here is running. The server the query nodes run (ROADMAP 13.0, in M13) starts after the embedded API; the HTTP/JSON gateway (M11) comes after v1.0.
 Cloud backends (M12) and distribution (M13) come after the server. The network SDKs (M14, ROADMAP
-14.2–14.5) follow the protocol; the embedded SDKs (ROADMAP 14.6) need only the embedded API (M10),
+14.2–14.4) follow the protocol, and the TypeScript one (14.5) comes after v1.0 with the HTTP/JSON gateway; the embedded SDKs (ROADMAP 14.6) need only the embedded API (M10),
 see [Embedded SDKs](/guide/sdks/).
 
 ## Server
@@ -102,7 +102,8 @@ Rust (`sdk/rust`, crate `persia-client`) and Go (`sdk/go`, module `persia-go`) s
 protocol (SPEC §13.2). Each adds connection pooling, retries with backoff on idempotent calls,
 deadlines, batching, blob streaming, and shard-aware writes. A third network client, TypeScript
 `@persiadb/client`, speaks the HTTP/JSON API (SPEC §12) instead of gRPC and gets a 14.1
-conformance-suite adapter (SPEC §13.2; ROADMAP 14.5, v1.0). A shared,
+conformance-suite adapter (SPEC §13.2; ROADMAP 14.5, after v1.0 with the gateway, 11.3.1). A shared,
 language-neutral conformance suite runs against the SDKs and the server (ROADMAP 14.1). A
 compatibility matrix is part of the SDK milestone (ROADMAP 14.4). All three clients are part of
-that milestone (Rust 14.2, Go 14.3, TypeScript 14.5), after the server (ROADMAP 13.0) and sharding (M13).
+that milestone (Rust 14.2, Go 14.3, TypeScript 14.5): Rust and Go after the server (ROADMAP 13.0) and sharding (M13),
+TypeScript after v1.0.

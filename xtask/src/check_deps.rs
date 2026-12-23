@@ -8,7 +8,8 @@
 //! External crates: every direct dependency must be declared in the root `[workspace.dependencies]`
 //! (the allowed list) and inherited with `.workspace = true`, so versions live in one place. Tiers:
 //! [`BINARY_ONLY`] crates only in [`BINARIES`] (or as dev-dependencies), [`DEV_ONLY`] crates only as
-//! dev-dependencies, [`TOOLING_ONLY`] crates only in `xtask`, [`SYS_ONLY`] crates only in `persia-storage`. Build scripts are not allowed.
+//! dev-dependencies, [`TOOLING_ONLY`] crates only in `xtask`, [`SYS_ONLY`] crates only in `persia-storage`, [`CLOUD_ONLY`]
+//! crates only in the crates listed for each (ADR-0078). Build scripts are not allowed.
 //! Async runtimes: none in the resolved graph of the embedded stack, dev-dependencies included ([`no_async`],
 //! ROADMAP 0.6.11, ADR-0064); `persia-server` may use one.
 //! Licenses, advisories and banned crates in the full graph are cargo-deny's job (`deny.toml`).
@@ -53,12 +54,14 @@ const ALLOWED: &[(&str, &[&str])] = &[
         "persia-engine-tests",
         &["persia-engine", "persia-analysis", "persia-storage"],
     ),
+    // ADR-0078: the cloud backends, a synchronous `Storage` over object_store; no crate depends on it yet (ROADMAP 12.1.13).
+    (CLOUD_CRATE, &["persia-storage"]),
     (TESTUTIL, &[]),
     (XTASK, &["persia-format"]),
 ];
 
 const BINARIES: &[&str] = &["persia-server", "persia-cli", XTASK];
-const BINARY_ONLY: &[&str] = &["clap", "anyhow", "rustls", "tracing-subscriber"];
+const BINARY_ONLY: &[&str] = &["clap", "anyhow", "tracing-subscriber"];
 const DEV_ONLY: &[&str] = &[
     "proptest",
     "criterion",
@@ -71,6 +74,18 @@ const TOOLING_ONLY: &[&str] = &["toml"];
 /// Raw OS bindings (ADR-0021): only `persia-storage`, whose `sys` module wraps them, may depend on them directly.
 const SYS_ONLY: &[&str] = &["libc", "windows-sys"];
 const SYS_CRATE: &str = "persia-storage";
+/// The cloud backends' crate (ADR-0078): the only library that may use the [`CLOUD_ONLY`] crates.
+const CLOUD_CRATE: &str = "persia-cloud";
+/// Cloud I/O (ADR-0078), with the crates that may depend on each, as any kind of dependency: `object_store` and the HTTP
+/// and TLS stack Persia builds for it in `persia-cloud` only (rustls also in the binaries, for the server's TLS), tokio
+/// in `persia-cloud` and `persia-server`. The embedded stack never reaches a runtime ([`no_async`]).
+const CLOUD_ONLY: &[(&str, &[&str])] = &[
+    ("object_store", &[CLOUD_CRATE]),
+    ("reqwest", &[CLOUD_CRATE]),
+    ("ring", &[CLOUD_CRATE]),
+    ("rustls", &[CLOUD_CRATE, "persia-server", "persia-cli"]),
+    ("tokio", &[CLOUD_CRATE, "persia-server"]),
+];
 
 const DEP_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
 
@@ -128,6 +143,11 @@ fn external_violation(
         Some("tooling-only crate used outside xtask")
     } else if SYS_ONLY.contains(&target) && krate != SYS_CRATE {
         Some("OS bindings used outside persia-storage (ADR-0021)")
+    } else if CLOUD_ONLY
+        .iter()
+        .any(|(name, crates)| *name == target && !crates.contains(&krate))
+    {
+        Some("cloud I/O crate used outside the crates ADR-0078 lists")
     } else {
         None
     }
@@ -600,6 +620,49 @@ mod tests {
     }
 
     #[test]
+    fn cloud_crates_stay_where_adr_0078_puts_them() {
+        let ext = ext(&["object_store", "reqwest", "ring", "rustls", "tokio"]);
+        let md = metadata(
+            &[
+                ("persia-cloud", "object_store", None),
+                ("persia-cloud", "reqwest", None),
+                ("persia-cloud", "ring", None),
+                ("persia-cloud", "rustls", None),
+                ("persia-cloud", "tokio", None),
+                ("persia-server", "tokio", None),
+                ("persia-server", "rustls", None),
+                ("persia-cli", "rustls", None),
+            ],
+            &[],
+        );
+        assert_eq!(violations(&md, &ext), Vec::<String>::new());
+        for (krate, target, kind) in [
+            ("persia-storage", "object_store", None),
+            ("persia-engine", "tokio", Some("dev")),
+            ("persia-server", "object_store", None),
+            ("persia", "reqwest", None),
+            ("persia-blob", "ring", Some("build")),
+            ("persia-storage", "rustls", None),
+            ("xtask", "tokio", None),
+        ] {
+            let md = metadata(&[(krate, target, kind)], &[]);
+            let kind = kind.unwrap_or("normal");
+            assert_eq!(
+                violations(&md, &ext),
+                [format!(
+                    "{krate} -> {target} ({kind}): cloud I/O crate used outside the crates ADR-0078 lists"
+                )]
+            );
+        }
+        // The crate itself may depend only on persia-storage among the internal crates.
+        let md = metadata(&[("persia-cloud", "persia-engine", None)], &[]);
+        assert_eq!(
+            violations(&md, &ext),
+            ["persia-cloud -> persia-engine (normal): not allowed"]
+        );
+    }
+
+    #[test]
     fn tiers_are_on_the_real_allowed_list() {
         let root: toml::Table = include_str!("../../Cargo.toml").parse().unwrap();
         let external = workspace_dependencies(&root).unwrap();
@@ -608,6 +671,7 @@ mod tests {
             .chain(DEV_ONLY)
             .chain(TOOLING_ONLY)
             .chain(SYS_ONLY)
+            .chain(CLOUD_ONLY.iter().map(|(name, _)| name))
         {
             assert!(
                 external.contains(*name),

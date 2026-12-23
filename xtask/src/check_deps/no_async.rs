@@ -267,6 +267,26 @@ mod tests {
         );
     }
 
+    // ADR-0078: `persia-cloud` owns a runtime and is no embedded crate, so it is not walked from; an embedded crate that
+    // depends on it (before ROADMAP 12.1.13 decides how `persia` reaches it) reaches the runtime, and is caught.
+    #[test]
+    fn persia_cloud_is_not_walked_but_depending_on_it_is_caught() {
+        let cloud = [
+            ("persia-cloud", "persia-storage", None),
+            ("persia-cloud", "object_store", None),
+            ("persia-cloud", "tokio", None),
+        ];
+        assert_eq!(violations(&graph(&cloud, &[])), Vec::<String>::new());
+        let mut edges = cloud.to_vec();
+        edges.push(("persia", "persia-cloud", None));
+        assert_eq!(
+            violations(&graph(&edges, &[])),
+            [
+                "persia -> persia-cloud -> tokio (normal): async runtime in the embedded stack (ADR-0064)"
+            ]
+        );
+    }
+
     #[test]
     fn a_runtime_reached_through_another_embedded_crate_is_reported_for_each() {
         let g = graph(

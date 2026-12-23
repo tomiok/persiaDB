@@ -4,9 +4,14 @@
 //! `C:\data\app.persia` and `./app.persia` are paths. The only scheme this build opens is `file://`, with an empty
 //! host or `localhost` and a percent-encoded absolute path. Every other scheme is *unsupported* (owner decision b), naming
 //! the scheme: `s3://`, `gs://`, `az://` and `memory://` are those of backends that do not exist yet (ROADMAP M12),
-//! and any other one is a backend this build does not have either. Only malformed input is an invalid argument. The parser is written by hand (no `url` crate) and never panics.
+//! and any other one is a backend this build does not have either. Only malformed input is an invalid argument: an
+//! empty location, a malformed `file://` URL, and an `s3://`, `gs://` or `az://` URL that `persia_storage::CloudUrl`
+//! refuses (ROADMAP 12.1.2), so a mistyped bucket is reported as such, not as a missing backend. The parsers are
+//! written by hand (no `url` crate) and never panic.
 
 use std::path::{Path, PathBuf};
+
+use persia_engine::cloud_url::{CloudProvider, CloudUrl};
 
 use crate::{Error, ErrorCode, Result};
 
@@ -17,12 +22,13 @@ const FUTURE_SCHEMES: [&str; 4] = ["s3", "gs", "az", "memory"];
 ///
 /// # Errors
 /// [`ErrorCode::Unsupported`] for every scheme but `file` (the message says whether SPEC §10.2 plans it,
-/// [`FUTURE_SCHEMES`]); [`ErrorCode::InvalidArgument`] for a `file://` URL that is malformed, and an empty location.
+/// [`FUTURE_SCHEMES`]); [`ErrorCode::InvalidArgument`] for a `file://` URL that is malformed, a cloud URL
+/// [`CloudUrl::parse`] refuses, and an empty location.
 pub(crate) fn path_of(location: &Path) -> Result<PathBuf> {
     if location.as_os_str().is_empty() {
         return Err(invalid("the path is empty"));
     }
-    // A path that is not Unicode cannot be a URL: every URL this parser accepts is ASCII.
+    // A path that is not Unicode cannot be a URL: every URL these parsers accept is Unicode text.
     let Some(text) = location.to_str() else {
         return Ok(location.to_path_buf());
     };
@@ -32,6 +38,10 @@ pub(crate) fn path_of(location: &Path) -> Result<PathBuf> {
     let scheme = scheme.to_ascii_lowercase();
     if scheme == "file" {
         return file_path(rest);
+    }
+    if CloudProvider::from_scheme(&scheme).is_some() {
+        // Parsed now, so a malformed URL is the caller's mistake today and stays one once the backend exists.
+        CloudUrl::parse(text).map_err(|e| invalid(e.to_string()))?;
     }
     let planned = if FUTURE_SCHEMES.contains(&scheme.as_str()) {
         "its backend is not in this build yet"
@@ -261,7 +271,9 @@ mod tests {
             ("gs://bucket/prefix", "gs"),
             ("az://account/container/prefix", "az"),
             ("memory://", "memory"),
-            ("S3://Bucket", "s3"),
+            ("S3://bucket", "s3"),
+            ("gs://bucket", "gs"),
+            ("AZ://acct/cont/", "az"),
             ("Memory://x", "memory"),
         ] {
             let err = path_of(Path::new(url)).unwrap_err();
@@ -269,6 +281,29 @@ mod tests {
             assert!(err.message().starts_with(&format!("{scheme}://")), "{err}");
             assert!(err.message().contains("not in this build yet"), "{err}");
         }
+    }
+
+    #[test]
+    fn a_malformed_cloud_url_is_invalid_and_says_why() {
+        for (url, why) in [
+            ("s3://", "the S3 bucket"),
+            ("s3://My_Bucket/db", "the S3 bucket"),
+            ("S3://bucket:9000/db", "the S3 bucket"),
+            ("s3://user@bucket/db", "the S3 bucket"),
+            ("s3://bucket/db?region=eu-west-1", "query"),
+            ("gs://ab/db", "the GCS bucket"),
+            ("gs://bucket/a/../b", "prefix"),
+            ("az://account", "container"),
+            ("az://Account/cont", "the Azure account"),
+            ("az://acct/a--b", "the Azure container"),
+            ("az://acct/cont/%zz", "%"),
+        ] {
+            let err = path_of(Path::new(url)).unwrap_err();
+            assert_eq!(err.code(), ErrorCode::InvalidArgument, "{url}: {err}");
+            assert!(err.message().contains(why), "{url}: {err}");
+        }
+        // memory:// has no form yet: unsupported, whatever follows.
+        assert_eq!(code("memory://Any_Thing?x"), ErrorCode::Unsupported);
     }
 
     #[test]
@@ -332,13 +367,18 @@ mod tests {
         /// other scheme is unsupported.
         #[test]
         fn any_url_parses_or_is_refused(
-            scheme in "[a-zA-Z][a-zA-Z0-9+.-]{0,8}",
+            scheme in prop_oneof!["[a-zA-Z][a-zA-Z0-9+.-]{0,8}", "(s3|S3|gs|az|Az)"],
             rest in "[ -~é%/]{0,24}",
         ) {
             let url = format!("{scheme}://{rest}");
+            let cloud = CloudProvider::from_scheme(&scheme).is_some();
             match path_of(Path::new(&url)) {
                 Ok(_) => prop_assert!(scheme.eq_ignore_ascii_case("file")),
                 Err(e) if scheme.eq_ignore_ascii_case("file") => {
+                    prop_assert_eq!(e.code(), ErrorCode::InvalidArgument);
+                }
+                // A cloud URL is invalid exactly when its parser refuses it, and unsupported otherwise.
+                Err(e) if cloud && CloudUrl::parse(&url).is_err() => {
                     prop_assert_eq!(e.code(), ErrorCode::InvalidArgument);
                 }
                 Err(e) => prop_assert_eq!(e.code(), ErrorCode::Unsupported),

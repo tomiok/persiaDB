@@ -1,4 +1,5 @@
-//! Storage trait and backends (memory, local file) for Persia DB (SPEC §10). Object-store backends are ROADMAP M12.
+//! Storage trait and backends (memory, local file) for Persia DB (SPEC §10). Object-store backends are ROADMAP M12;
+//! the URLs that name them parse already ([`CloudUrl`]).
 //!
 //! Objects are named by validated [`Key`]s; every failure is an [`Error`] with one [`ErrorKind`].
 // `deny`, not `forbid`: the container's mapped-read module must be able to `allow` it (ADR-0010, ADR-0017).
@@ -22,6 +23,7 @@ pub mod retry;
 mod side;
 pub mod storage;
 mod sys;
+pub mod url;
 pub mod vfs;
 
 pub use error::{BoxError, Error, ErrorKind, Op, Result};
@@ -29,5 +31,9 @@ pub use key::{InvalidKey, Key, KeyDefect, KeyPrefix};
 pub use local::LocalStorage;
 pub use memory::MemoryStorage;
 pub use meta::{Capabilities, ObjectMeta, PutOutcome};
+/// The bytes [`Storage::get_range`] returns: re-exported so a backend outside this crate (`persia-cloud`) names it without
+/// depending on `persia-format`.
+pub use persia_format::ByteSource;
 pub use side::{InUse, SideFile, SideFileKind};
 pub use storage::{Storage, check_range, range_source};
+pub use url::{CloudProvider, CloudUrl, InvalidUrl, UrlDefect};

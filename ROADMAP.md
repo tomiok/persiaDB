@@ -893,21 +893,37 @@ Post-v1 (decided 2026-12-23). The server the query nodes of M13 need moved to 13
 
 ---
 
-# M12 — Cloud storage backends (`persia-storage`)
+# M12 — Cloud storage backends (`persia-storage`, `persia-cloud`)
 Deps: M2, M6, M9. (M11 left this list on 2026-12-23: the cloud backends do not need the server.)
 
 ## 12.1 Common cloud layer
-- [ ] 12.1.1 Async `Storage` implementation over `object_store` + sync bridge for the engine
-- [ ] 12.1.2 URL parsing & scheme dispatch (`s3://`, `gs://`, `az://`) (SPEC §10.2)
-- [ ] 12.1.3 Credential resolution via provider default chains; explicit overrides; endpoint override
-- [ ] 12.1.4 Conditional create (`put_if_absent`) capability detection per provider; clear error if unsupported
-- [ ] 12.1.5 Retries, timeouts, request budget, tracing of each request
+- [x] 12.1.1 The cloud `Storage`: the crate `persia-cloud` (ADR-0078), a synchronous `Storage` over `object_store` on a private runtime that one I/O thread per store drives and drops; the S3, GCS and Azure builders, Persia's HTTP client (rustls on ring, no retries below the store's own policy), the error table and the capabilities (SPEC §10.1.2). Was "Async `Storage` implementation over `object_store` + sync bridge for the engine", which ADR-0064 rules out (decided 2026-12-23) Done as: `crates/persia-cloud` (publish = false; ADR-0078, SPEC §10.1.2): `CloudStorage::open` and `in_memory`, `CloudOptions`, the I/O thread driver (stop and bounded join, reentrancy, fork guard), Persia's reqwest connector (ring, no retries, interim timeouts, 15 s pool idle), the error table, single deletes, 1024-byte object names; check-deps `CLOUD_ONLY`, deny.toml bans. Tests: the storage conformance suite over an in-memory provider, a scripted S3 (and GCS, Azure path) server, and integration tests (concurrency against a model, faults over HTTP, thread leaks, drops); credentials, capability detection and timeouts as options stay 12.1.3–12.1.5
+- [x] 12.1.2 URL parsing & scheme dispatch (`s3://`, `gs://`, `az://`) (SPEC §10.2) Done as: parsing only, `persia_storage::CloudUrl` (provider naming rules, percent-decoded prefix, canonical text; a refused URL's user information is redacted from the error), and `Db::open` refusing a malformed cloud URL as `InvalidArgument`. Dispatching a parsed URL to a backend is 12.1.13 (with 12.3 and 12.5): a well-formed cloud URL stays `Unsupported` until then
+- [ ] 12.1.3 Credential resolution via provider default chains; explicit overrides, with the environment injected (SPEC §10.1.2 lists what a store reads today; the endpoint override is done, `CloudOptions::endpoint`, 12.1.1) (the AWS shared config files are 12.1.8; SSO, `credential_process` and GCP `external_account` are 12.1.9). Covers: the environment and the file roots injected; an explicit GCS `application_credentials_path` or credentials; every variable `object_store` reads itself (`GCE_METADATA_*`, `HOME`/`APPDATA`, `IDENTITY_HEADER`) overridden or listed in SPEC §10.3; Azure CLI credentials stay off (they run a process synchronously on the I/O thread); a proxy option
+- [ ] 12.1.4 Conditional create (`put_if_absent`) capability detection per provider; clear error if unsupported. On an overridden endpoint the capability needs `conditional_put(true)` or a probe when a writer opens (SPEC §10.1.2) A 501 (not implemented there, `Io` today) becomes `Unsupported`, naming the provider and the option
+- [ ] 12.1.5 Retries, timeouts, request budget, tracing of each request. SPEC first: an idle (read) timeout and a connect timeout as options, never a whole-request limit, replacing the interim constants of SPEC §10.1.2; the request budget defined in SPEC. Also: honour the connect timeout object_store asks of its credential client (1 s for the instance metadata endpoint), which the interim connector replaces with its 5 s. The request budget and tracing are a synchronous wrapper over any `Storage`, in `persia-storage`
+- [ ] 12.1.6 A missing bucket or container is never `NotFound` or an empty listing: the provider's error code (S3 `NoSuchBucket`, GCS and Azure equivalents) read from the error body and turned into an error naming the bucket (SPEC §10.1.2). [T] scripted responses per provider; a fuzz target for the error-body parser
+- [ ] 12.1.7 `ErrorKind::Denied` for 401 and 403 (SPEC §10.1.2 maps them to `Io` with `PermissionDenied` until then), and `ErrorKind` made `#[non_exhaustive]`: a Breaking entry for `persia-storage`; the facade maps it in `persia/src/error/classify.rs` to an `ErrorCode` of its own, with a test
+- [ ] 12.1.8 AWS shared config and credentials files and `AWS_PROFILE` (`object_store` reads neither): an INI reader for the profile's keys, region and endpoint. [T] unit and property tests; a fuzz target for the reader
+- [ ] 12.1.9 (post-v1) AWS SSO and `credential_process`, GCP `external_account` (workload identity federation) and service-account impersonation (`impersonated_service_account` ADC) credentials
+- [ ] 12.1.10 TLS exercised in CI: a smoke test against a TLS endpoint (an emulator behind a test certificate) or a nightly job against a real provider; the scripted tests of 12.1.1 speak plain HTTP
+- [ ] 12.1.11 Cancellation and batched reads: a way to cancel a request in flight (or a per-call deadline), and a batched or prefetching read on `Storage` so the engine can overlap ranged reads on a remote store (SPEC §10.6). See also: 12.4.3 (range coalescing and readahead build on the batched read), 12.4.6 (hedging needs the cancellation), 12.5 (a bounded close of the replicator)
+- [ ] 12.1.12 Multipart put above the provider's single-request limit (S3 5 GiB), with the abort of an unfinished upload on error
+- [ ] 12.1.13 How `persia` reaches `persia-cloud`, decided when `persia` first needs a cloud store (12.3/12.5): an optional `persia` feature `cloud` with a guarded edge barrier in `xtask/src/check_deps/no_async.rs` (guards, each with a test: an optional normal edge, only the feature `cloud`, not a default, no other edge into `persia-cloud`, no workspace member but `persia` enables `persia/cloud`, `persia-engine-tests` included), or a hook in the facade. Then `publish = true` with: the lists of `docs/releasing.md` and `docs/stability.md`, the justfile's package-tests `blocks` and feature loop, `scripts/semver.sh`'s `FEATURES` and `xtask/src/repo_checks/semver.rs`, a `ci.yml` clippy line, an exact-version workspace dependency, the `=0.14.3` pin of `object_store` revisited, a public-api check that `persia-cloud` names no `object_store`, tokio, reqwest or rustls path, the publish-new token scope for its first publish, and where the `Storage` conformance suite lives (it is included by path today)
+- [ ] 12.1.14 Cloud stores in the binaries (`persia-cli`, `persia-server`), with `scripts/dist.sh`'s `WINDOWS_DLLS` checked for the new graph (with 12.5.4)
+- [ ] 12.1.15 Fuzz the response handling: a scripted service answering `persia-cloud`'s requests with random status codes, headers and bodies; never a panic, every error mapped (SPEC §10.1.2)
+- [ ] 12.1.16 (post-v1) Drop the `deny.toml` ignore of RUSTSEC-2026-0543 (chrono unmaintained, reached only through `object_store` in `persia-cloud`) once `object_store` leaves chrono or chrono is maintained again
+- [ ] 12.1.17 Azure deletes without Blob Batch's hidden failures: `object_store`'s Azure client deletes through Blob Batch and reports a failed key inside a 202 (`DeleteFailed`), which `persia-cloud` maps to `Io`, never retried (SPEC §10.1.2). Classify a 5xx or 429 part as `Transient`, or delete with one request per key (found in the 12.1.1 review). [T] scripted Azure responses
+- [ ] 12.1.18 Foreign object names in a listing: `object_store` parses every listed name, so one it refuses (an empty or `.` segment, a control character) fails the whole `list` (`Io`), and a trailing `/` (a console folder marker) is dropped (SPEC §10.1.2). Skip such names as §10.1 says (found in the 12.1.1 review). [T] scripted list responses with foreign names
+- [ ] 12.1.19 Legacy and relaxed S3 bucket names (found in the batch review of 12.1.2): a us-east-1 bucket named before March 2018 (uppercase letters, `_`, up to 255 characters) and a bucket of an S3-compatible store with relaxed names (Ceph's `rgw_relaxed_s3_bucket_names`) cannot be named by an `s3://` URL, which `CloudUrl` checks against today's rule before any option exists (SPEC §10.2). Decide a form for them (for instance accepted when the endpoint is overridden, or a separate scheme), SPEC first. [T] unit and property tests of the relaxed form; the fuzz target's oracle updated
+- [ ] 12.1.20 `persia-cloud` built and tested on Windows (found in the cross-check of 12.1.1): ring's build, the driver's drop and pid guard, and the platform verifier have only run on Linux. Add clippy and `cargo test -p persia-cloud` to CI's `test-windows` job (a workflow change, with the owner's go-ahead)
+- [ ] 12.1.21 A name resolution a close can abandon (found in the cross-check of 12.1.1): a lookup blocked in the operating system can outlive a store's drop on its `persia-cloud-blocking` thread (SPEC §10.1.2). Either a resolver of Persia's own with the bound and detach rule of ADR-0064 item 6, or that bound stated as final
 
 ## 12.2 Providers
 - [ ] 12.2.1 S3 (incl. MinIO / `If-None-Match` support, path-style option)
 - [ ] 12.2.2 GCS (`ifGenerationMatch=0`, workload identity)
-- [ ] 12.2.3 Azure Blob (`If-None-Match: *`, managed identity)
-- [ ] 12.2.4 Each: run the shared conformance suite against the emulator in CI (MinIO, fake-gcs-server, Azurite)
+- [ ] 12.2.3 Azure Blob (`If-None-Match: *`, managed identity). Azurite through `endpoint` and `allow_http` (its account, path-style), not `object_store`'s `use_emulator`, which reads `AZURITE_BLOB_STORAGE_URL`
+- [ ] 12.2.4 Each: run the shared conformance suite against the emulator in CI (MinIO, fake-gcs-server, Azurite). Also checks, from the 12.1.1 integration pass: `If-None-Match` on MinIO and Azurite, `ifGenerationMatch=0` on fake-gcs-server, a real 409 `ConditionalRequestConflict`; the GCS and Azure request paths, Azure's Blob Batch delete included; listings of keys with spaces, Unicode and `+`, with real continuation tokens; the providers' idle-close timers against the 15 s pool idle timeout (SPEC §10.1.2)
 
 ## 12.3 Remote commit protocol (SPEC §10.4)
 - [ ] 12.3.1 Remote layout implementation (manifests/segments/wal/tombstones/blobs)
@@ -916,6 +932,7 @@ Deps: M2, M6, M9. (M11 left this list on 2026-12-23: the cloud backends do not n
 - [ ] 12.3.4 WAL on object storage: chunk upload policy and latency/durability trade-off docs
 - [ ] 12.3.5 [T] fault-injection suite: partial uploads, duplicate commits, reordered visibility, eventual-consistency simulation
 - [ ] 12.3.6 Unknown commit outcome (`put_if_absent` error): keep uploads, resolve by reading `manifests/<seq+1>.mf` before retry/abort (SPEC §10.4); [T] error-after-apply never deletes referenced segments
+- [ ] 12.3.7 The engine and the facade open a database on a `Storage` (found in the cross-check of 12.1.1): every open takes one container file's path today (`Db::open`, the read-only open). The prerequisite of 12.3.1–12.3.3 and 12.5.3
 
 ## 12.4 Block cache (SPEC §10.6)
 - [ ] 12.4.1 RAM cache (sharded LRU/ARC) keyed by `(object, block)`
@@ -953,7 +970,7 @@ Deps: M10, M12. (The server it needs is 13.0, moved from M11 on 2026-12-23.)
 - [ ] 13.0.8 Error mapping to gRPC codes; request IDs (was 11.2.6)
 - [ ] 13.0.9 Health: `/livez`, `/readyz` (ready after recovery) (was 11.4.2)
 - [ ] 13.0.10 Graceful shutdown: drain, flush, release locks (was 11.4.3)
-- [ ] 13.0.11 AuthN: API keys/bearer, TLS (rustls), optional mTLS (was 11.4.5)
+- [ ] 13.0.11 AuthN: API keys/bearer, TLS (rustls), optional mTLS (was 11.4.5). rustls on ring (aws-lc is banned, ADR-0078); the server installs ring as the process's default provider at start
 - [ ] 13.0.12 Limits: max message size, concurrent requests, per-request deadlines (was 11.4.6)
 - [ ] 13.0.13 (v1.0) Whether a server process opens one database or several, and what 11.4.7 (a post-v1 leaf) means then (found in 10.2.5; SPEC §10.6, ADR-0063 amended): the facade gives each `Db` a block cache of its own and has no cache handle, and the server may depend on `persia` alone. If a server process serves one database, 11.4.7 is `OpenOptions::block_cache_bytes` on its one `Db` and `Db::block_cache_stats` for its metrics. If it opens several (a reader or a co-located router of several shards, SPEC §11.1, §11.2), one budget for all of them needs a facade cache handle, in the C ABI and the bindings too (ADR-0018). Decide it in SPEC §10.6 and §12, then file the handle as its own leaf if it is needed. [T] SPEC states the decision, and 11.4.7's test reads the counters it names. See also: 11.4.7, 10.2.5 (was 11.4.9)
 - [ ] 13.0.14 Multi-stage Dockerfile: distroless, non-root, read-only rootfs (was 11.5.1)
@@ -1015,9 +1032,9 @@ Deps: M10, M12. (The server it needs is 13.0, moved from M11 on 2026-12-23.)
 # M14 — SDKs (Rust & Go)
 Deps: M13 (the stable proto is 13.0; shard-awareness is 13.3).
 
-M14's scope now includes TypeScript. The heading stays "SDKs (Rust & Go)"; the title that names the scope is "SDKs (Rust, Go & TypeScript)". The network client is 14.5 (`@persiadb/client`). Embedded TypeScript stays 16.3 (`@persiadb/node`).
+M14's scope now includes TypeScript. The heading stays "SDKs (Rust & Go)"; the title that names the scope is "SDKs (Rust, Go & TypeScript)". The network client is 14.5 (`@persiadb/client`), post-v1 since 2026-12-23 with the HTTP/JSON gateway it needs (11.3.1). Embedded TypeScript stays 16.3 (`@persiadb/node`).
 
-M14's scope now also covers the embedded (in-process) SDKs. The heading stays "SDKs (Rust & Go)"; the title that names the scope is "SDKs (Rust, Go, TypeScript & embedded)". That work is 14.6. It depends on M10 (the `persia` facade) and not on the server (13.0). Rust and Go network clients are 14.2 and 14.3, compatibility is 14.4, and the TypeScript network client is 14.5. Those still depend on M13, whose 13.0 is the server they talk to (moved from M11 on 2026-12-23). The v1.0 schedule for `@persiadb/node` is 14.6.6 and 14.6.7, which pull 16.3.1–16.3.5. 16.3 stays that duplicate list and is checked when those leaves are done. The M16 leaves that stay on v1.1 are 16.4.1 and 16.6.
+M14's scope now also covers the embedded (in-process) SDKs. The heading stays "SDKs (Rust & Go)"; the title that names the scope is "SDKs (Rust, Go, TypeScript & embedded)". That work is 14.6. It depends on M10 (the `persia` facade) and not on the server (13.0). Rust and Go network clients are 14.2 and 14.3, compatibility is 14.4; those still depend on M13, whose 13.0 is the server they talk to (moved from M11 on 2026-12-23). The TypeScript network client is 14.5, post-v1 with the HTTP/JSON gateway it speaks (11.3.1). The v1.0 schedule for `@persiadb/node` is 14.6.6 and 14.6.7, which pull 16.3.1–16.3.5. 16.3 stays that duplicate list and is checked when those leaves are done. The M16 leaves that stay on v1.1 are 16.4.1 and 16.6.
 
 ## 14.1 Conformance suite
 - [ ] 14.1.1 Language-neutral scenario format (YAML): setup, calls, expected results
@@ -1044,9 +1061,10 @@ M14's scope now also covers the embedded (in-process) SDKs. The heading stays "S
 - [ ] 14.4.1 Compatibility matrix (SDK ↔ server) + version negotiation RPC
 - [ ] 14.4.2 Release automation for both SDKs
 
-## 14.5 TypeScript network client (`@persiadb/client`) (v1.0)
-- [ ] 14.5.1 (v1.0) HTTP/JSON client `@persiadb/client` per SPEC §12, with a 14.1 conformance-suite adapter
-- [ ] 14.5.2 (v1.0) Release automation for `@persiadb/client`, alongside 14.4.2
+## 14.5 TypeScript network client (`@persiadb/client`) (post-v1)
+Post-v1 (decided 2026-12-23): the client speaks the HTTP/JSON gateway (SPEC §12.1), which is 11.3.1 (post-v1), so it moves with it. Nothing was deleted; the ids stay.
+- [ ] 14.5.1 (post-v1) HTTP/JSON client `@persiadb/client` per SPEC §12, with a 14.1 conformance-suite adapter
+- [ ] 14.5.2 (post-v1) Release automation for `@persiadb/client`, alongside 14.4.2
 
 ## 14.6 Embedded SDKs (in-process)
 Depends on M10 (the `persia` facade), not on the server (13.0). The design is ADR-0018 and `docs/sdk/` (C ABI, Go, TypeScript, distribution). Parity with the gRPC SDKs is the 14.1 runner harness, for the in-process operations those scenarios name (CRUD, search and filters, relaxation, facets, blobs, errors, read-your-writes). TLS, retries, deadlines, and shard routing stay on 14.2, 14.3, and 14.5.

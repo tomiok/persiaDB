@@ -40,3 +40,9 @@ pub mod error_kinds {
     pub use persia_storage::ErrorKind as StorageErrorKind;
     pub use persia_storage::container::ErrorKind as ContainerErrorKind;
 }
+
+/// The cloud storage URLs of SPEC §10.2 (`s3://`, `gs://`, `az://`; ROADMAP 12.1.2), for a layer above that parses a
+/// location without depending on `persia-storage`, such as the facade's `Db::open`.
+pub mod cloud_url {
+    pub use persia_storage::url::{CloudProvider, CloudUrl, InvalidUrl, UrlDefect};
+}

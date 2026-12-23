@@ -104,7 +104,16 @@ fn schemes_without_a_backend_are_unsupported_and_others_invalid() {
         let read_only = OpenOptions::new().read_only(true).open(url).unwrap_err();
         assert_eq!(read_only.code(), ErrorCode::Unsupported, "{url}");
     }
-    for url in ["file://example.com/app.persia", "file:///a%zz", ""] {
+    // A cloud URL whose names or prefix break SPEC §10.2's rules is malformed too (ROADMAP 12.1.2).
+    for url in [
+        "file://example.com/app.persia",
+        "file:///a%zz",
+        "",
+        "s3://My_Bucket/app",
+        "gs://bucket/a/../app",
+        "az://account",
+        "s3://bucket/app?region=eu",
+    ] {
         let err = Db::open(url).unwrap_err();
         assert_eq!(err.code(), ErrorCode::InvalidArgument, "{url:?}: {err}");
     }
