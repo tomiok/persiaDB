@@ -9,7 +9,12 @@ all-features = true
 version = 2
 yanked = "deny"
 # Every ignored advisory needs a reason and an issue link.
-ignore = []
+ignore = [
+    # chrono is unmaintained (no vulnerability): object_store 0.14 depends on it unconditionally, and only the
+    # unpublished persia-cloud reaches it (ADR-0078). ROADMAP 12.1.16 drops this once object_store leaves chrono
+    # or chrono has a maintainer again; upstream: https://github.com/chronotope/chrono/issues/1768
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, only via object_store in persia-cloud; ROADMAP 12.1.16" },
+]
 
 [licenses]
 version = 2
@@ -93,6 +98,14 @@ deny = [
     { name = "persy", reason = "own engine (CLAUDE.md)" },
     { name = "native_db", reason = "own engine (CLAUDE.md)" },
     { name = "agatedb", reason = "own engine (CLAUDE.md)" },
+    # ADR-0078: one rustls crypto provider (ring) and no OpenSSL. Two providers make rustls panic at first use, and
+    # aws-lc-sys needs cmake; reqwest's default TLS would bring native-tls.
+    { name = "aws-lc-rs", reason = "rustls on ring only (ADR-0078)" },
+    { name = "aws-lc-sys", reason = "rustls on ring only (ADR-0078)" },
+    { name = "aws-lc-fips-sys", reason = "rustls on ring only (ADR-0078)" },
+    { name = "openssl", reason = "rustls on ring only, no OpenSSL (ADR-0078)" },
+    { name = "openssl-sys", reason = "rustls on ring only, no OpenSSL (ADR-0078)" },
+    { name = "native-tls", reason = "rustls on ring only, no OpenSSL (ADR-0078)" },
 ]
 
 [sources]

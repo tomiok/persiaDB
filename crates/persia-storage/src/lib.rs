@@ -31,6 +31,9 @@ pub use key::{InvalidKey, Key, KeyDefect, KeyPrefix};
 pub use local::LocalStorage;
 pub use memory::MemoryStorage;
 pub use meta::{Capabilities, ObjectMeta, PutOutcome};
+/// The bytes [`Storage::get_range`] returns: re-exported so a backend outside this crate (`persia-cloud`) names it without
+/// depending on `persia-format`.
+pub use persia_format::ByteSource;
 pub use side::{InUse, SideFile, SideFileKind};
 pub use storage::{Storage, check_range, range_source};
 pub use url::{CloudProvider, CloudUrl, InvalidUrl, UrlDefect};

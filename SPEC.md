@@ -79,7 +79,9 @@ Principles:
 3. **Engine is synchronous and storage-agnostic.** No crate of the embedded stack depends on an async runtime
    (ADR-0064 item 10); `persia-server` may, and uses the embedded crates only through their synchronous API. The
    facade's optional `async` feature adds the runtime-agnostic `AsyncDb`, whose calls that do I/O run on plain
-   threads the database owns (ADR-0064 items 11-16). Where the cloud backends' async I/O lives is M12's decision (ADR-0064).
+   threads the database owns (ADR-0064 items 11-16). The cloud backends' async I/O lives in `persia-cloud`, which is not
+   an embedded crate: a private runtime on a thread each store owns, behind the synchronous `Storage` (§10.1.2,
+   ADR-0078).
 
 ---
 
@@ -3959,6 +3961,46 @@ above.
   with the prefix's last part, descends into every matching directory, and sorts the keys by bytes. Symbolic links
   and other non-regular entries are skipped. The root's contents are otherwise trusted: another program changing
   files under it is outside this contract.
+
+### 10.1.2 Cloud backends (`persia-cloud`, ADR-0078)
+`persia_cloud::CloudStorage` implements `Storage` over S3, GCS and Azure Blob Storage (ROADMAP 12.1.1). It is opened
+from a `CloudUrl` (§10.2) and `CloudOptions`; its API names no type of the libraries it is built on (object_store,
+tokio, reqwest, rustls). No embedded crate depends on it yet: how `persia` opens a database on it is ROADMAP 12.1.13
+(with 12.3 and 12.5), so `Db::open("s3://…")` is still `Unsupported` (§10.2).
+- **Objects.** A key `k` is the object `<prefix>/k` in the URL's bucket (or account and container), or `k` when the
+  URL has no prefix, with its text unchanged: a `Key` (§10.1) has no character the providers' object names refuse.
+  `list` lists the objects under the directory part of `<prefix>/<list prefix>` (up to its last `/`) and keeps the
+  names that start with the whole of it, so a prefix matches by plain bytes as §10.1 says; a name outside the URL's
+  prefix, or not a valid key once the prefix is taken off, is skipped. `get_range` checks that the store returned
+  exactly the bytes asked for (`ShortRead` otherwise, §10.1); `delete` of a missing object succeeds.
+- **Threads.** Each store owns one runtime, built, driven and dropped only on its own thread (`persia-cloud-io`, its
+  name resolution on at most 2 threads named `persia-cloud-blocking`). A call is queued to it and waited for on the
+  caller's thread, which never runs the runtime itself, so a call from inside another runtime's task does not panic
+  (it blocks that thread as local file I/O does). If the thread has stopped, or the store is used in a child after
+  `fork`, the call fails at once (`Io`), never hangs. Dropping a store stops its thread and waits for it up to 5 s,
+  then leaves it to end alone and logs an error; it never panics.
+- **Retries.** Persia's HTTP client and the library under it make one attempt per request (their own retries are off),
+  and the store retries `Transient` failures with the shared policy of §10.1 (`CloudOptions::retry`, its clock and its
+  seeded jitter), so no retry happens outside that policy. One attempt can still be applied and reported as failed:
+  the ambiguity rule of `put_if_absent` (§10.1) is unchanged, and an `AlreadyExists` is read back before it is
+  reported.
+- **Timeouts** (until ROADMAP 12.1.5 makes them options and defines a request budget): 5 s to connect, 30 s without a
+  byte read (an idle timeout, so a large object on a slow link is not cut off), and no limit on a whole request.
+- **TLS** is rustls on the ring provider, with the platform's certificate verifier; `http://` endpoints are refused
+  unless the options allow them (an emulator).
+- **Errors**, mapped from the library's: a missing object is `NotFound`; a 5xx, a 429, a timeout and a connection or
+  transfer failure are `Transient`; a 409 on a plain `put` is `Transient`; a conditional create that finds the object
+  is `AlreadyExists` (then resolved, §10.1), and one whose read-back finds no object is `Transient` (it conflicted with
+  a write in flight, S3's 409 `ConditionalRequestConflict`), so no response body is parsed for it; 401 and 403 are
+  `Io` (an error of kind `PermissionDenied`, not retried) until ROADMAP 12.1.7 gives them a kind of their own
+  (`Denied`, with `ErrorKind` made `#[non_exhaustive]`); anything else is `Io`.
+- **Capabilities.** `conditional_put` for the providers' own endpoints. With an overridden endpoint a store that
+  ignores `If-None-Match` would let two writers both see `Created`, so it is claimed only when
+  `CloudOptions::conditional_put(true)` says the endpoint honours it (and `put_if_absent` is `Unsupported`
+  otherwise); detection is ROADMAP 12.1.4. `strong_list`: yes (S3, GCS and Azure list read-after-write). `append`: no.
+- **Decided, not yet built**: a bucket or container that does not exist is never `NotFound` or an empty listing, the
+  cloud form of §10.1.1's "a missing root is `Io`" (ROADMAP 12.1.6); credentials from each provider's chain (§10.3)
+  with explicit overrides (12.1.3, the AWS shared files 12.1.8).
 
 ### 10.2 URL schemes
 `persia::open("app.persia")`, `file:///…`, `s3://bucket/prefix`, `gs://bucket/prefix`, `az://account/container/prefix`,

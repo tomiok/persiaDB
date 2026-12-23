@@ -30,6 +30,7 @@ crates/
   persia-analysis/  # tokenizers, normalizers, stemmers, analyzers
   persia-engine/    # segments, indexing, WAL, compaction, query, scoring, relaxation
   persia-blob/      # content-addressed blob store (chunks, dedup, GC)
+  persia-cloud/     # cloud backends (S3, GCS, Azure): a synchronous Storage over object_store on a private runtime (ADR-0078); publish = false
   persia/           # public embedded API (Db, Collection) — the facade users import
   persia-ffi/       # planned C ABI for embedded Go and TypeScript (ADR-0018). Not created yet.
   persia-proto/     # .proto definitions + generated code
@@ -117,14 +118,17 @@ Always run fmt, clippy and tests before declaring a task done.
 - `persia-engine` is **synchronous** and storage-agnostic; it talks to I/O only through the `Storage` trait.
   The embedded stack (`persia`, `persia-engine`, `persia-blob`, `persia-storage`, `persia-format`, `persia-analysis`,
   `persia-cli`) is synchronous and has no async runtime: its threads are `std::thread`, joined on close (ADR-0064).
-  `async` lives in `persia-server`, which uses the embedded crates only through their synchronous API. The cloud
-  backends of M12 cannot bring a runtime into `persia-storage`: where their async I/O lives is M12's decision.
+  `async` lives in `persia-server`, which uses the embedded crates only through their synchronous API, and in
+  `persia-cloud` (ADR-0078): the cloud backends, object_store on a private runtime driven and dropped only on a thread
+  each store owns, behind the synchronous `Storage`. `persia-cloud` is not an embedded crate; how `persia` reaches it
+  is decided at ROADMAP 12.3/12.5 (12.1.13).
 - Dependencies point downward. No cycles, no upward edges (enforced by `cargo xtask check-deps`; `ALLOWED` in `xtask/src/check_deps.rs` is the source of truth):
   - `persia-format` ← `persia-storage` ← `persia-engine` ← `persia` ← `persia-server` ← network SDKs (`persia-proto` sits beside `persia-server`).
   - A future `persia-ffi` (ADR-0018) may depend only on `persia`. It is not in the workspace. Adding it updates `ALLOWED` in `xtask/src/check_deps.rs` and `UNSAFE_ALLOWED` in `xtask/src/repo_checks.rs` in the same change. The TypeScript package lives outside the workspace so its build script does not violate the no-`build.rs` rule.
   - `persia-analysis` has no internal dependencies; it is used by `persia-engine`.
   - `persia-blob` depends on `persia-format` + `persia-storage`; it is used by `persia` (not by the engine).
     Shared value types (`BlobRef`, `BlobId`) live in `persia-format` so the engine can store them.
+  - `persia-cloud` depends on `persia-storage` only; no crate depends on it yet (ADR-0078, ROADMAP 12.1.13).
   - `persia-testutil` is a `[dev-dependencies]` entry only.
   - `xtask` may depend on `persia-format` (it writes the golden fixtures; so every `cargo xtask` command also builds
     `persia-format` and its zstd C library the first time).
@@ -133,7 +137,7 @@ Always run fmt, clippy and tests before declaring a task done.
 **Dependencies**
 - Allowed building blocks (libraries): `fst`, `roaring`, `zstd`, `crc32c`, `xxhash-rust`, `memmap2`, `ciborium`, `sha2` (blob ids, ADR-0002),
   `serde`, `serde_json`, `thiserror`, `tracing`, `bytes`, `arc-swap`, `rayon`, `object_store`, `tokio`, `tonic`, `prost`, `axum`,
-  `unicode-segmentation` (UAX#29), `unicode-normalization` (NFKC) — Unicode data tables are not worth hand-maintaining;
+  `reqwest`, `rustls` and `ring` (`persia-cloud` only, ADR-0078), `unicode-segmentation` (UAX#29), `unicode-normalization` (NFKC) — Unicode data tables are not worth hand-maintaining;
   `libc` and `windows-sys` in `persia-storage` only (its `sys` module wraps them; ADR-0021: OS calls std lacks).
 - Binaries (`persia-server`, `persia-cli`) may additionally use: `clap`, `anyhow`, `rustls`, `tracing-subscriber`,
   `opentelemetry*`, a Prometheus exporter.
@@ -146,7 +150,9 @@ Always run fmt, clippy and tests before declaring a task done.
   `persia-storage`, `persia-format`, `persia-analysis`, `persia-cli` and `persia-docs` (the guides' doctests), and
   fails if it reaches `tokio`, `async-std`, `smol` or an executor they are built from (`ASYNC_RUNTIMES` in
   `xtask/src/check_deps/no_async.rs`), also transitively and as a dev-dependency. `tokio`, `tonic` and `axum` are for
-  `persia-server`; `object_store` needs a runtime, so it cannot be a dependency of an embedded crate either.
+  `persia-server`; `object_store` needs a runtime, so it cannot be a dependency of an embedded crate either: it, `reqwest`,
+  `rustls` and `ring` are for `persia-cloud` only, and tokio for `persia-cloud` and `persia-server` (`CLOUD_ONLY` in
+  `xtask/src/check_deps.rs`; rustls on the ring provider only, `aws-lc-*`, `openssl*` and `native-tls` banned).
 - Anything else: justify in the PR. Banned: `tantivy`, `rusqlite`, `rocksdb`, `sled`, any search/KV engine.
 - Prefer writing the 100-line primitive (varint, bitpacking, delta coding) over adding a crate.
 - **No `build.rs`** (ADR-0003). Generated code (e.g. gRPC stubs for `persia-proto`) is produced by `cargo xtask`, committed, and

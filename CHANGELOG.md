@@ -98,6 +98,8 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   `gs://bucket/prefix` and `az://account/container/prefix`, with each provider's bucket, account and container naming
   rules, a percent-decoded prefix that must be a valid key, and one canonical text that parses back to the same URL.
   No backend uses it yet.
+- `persia_storage::ByteSource` re-exports `persia_format::ByteSource`, the type `Storage::get_range` returns, so a
+  backend outside the workspace's format crate can name it (ROADMAP 12.1.1).
 
 ### Changed
 

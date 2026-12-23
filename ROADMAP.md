@@ -893,15 +893,26 @@ Post-v1 (decided 2026-12-23). The server the query nodes of M13 need moved to 13
 
 ---
 
-# M12 — Cloud storage backends (`persia-storage`)
+# M12 — Cloud storage backends (`persia-storage`, `persia-cloud`)
 Deps: M2, M6, M9. (M11 left this list on 2026-12-23: the cloud backends do not need the server.)
 
 ## 12.1 Common cloud layer
-- [~] 12.1.1 Async `Storage` implementation over `object_store` + sync bridge for the engine
+- [~] 12.1.1 The cloud `Storage`: the crate `persia-cloud` (ADR-0078), a synchronous `Storage` over `object_store` on a private runtime that one I/O thread per store drives and drops; the S3, GCS and Azure builders, Persia's HTTP client (rustls on ring, no retries below the store's own policy), the error table and the capabilities (SPEC §10.1.2). Was "Async `Storage` implementation over `object_store` + sync bridge for the engine", which ADR-0064 rules out (decided 2026-12-23)
 - [~] 12.1.2 URL parsing & scheme dispatch (`s3://`, `gs://`, `az://`) (SPEC §10.2)
-- [ ] 12.1.3 Credential resolution via provider default chains; explicit overrides; endpoint override
-- [ ] 12.1.4 Conditional create (`put_if_absent`) capability detection per provider; clear error if unsupported
-- [ ] 12.1.5 Retries, timeouts, request budget, tracing of each request
+- [ ] 12.1.3 Credential resolution via provider default chains; explicit overrides; endpoint override (the AWS shared config files are 12.1.8; SSO, `credential_process` and GCP `external_account` are 12.1.9)
+- [ ] 12.1.4 Conditional create (`put_if_absent`) capability detection per provider; clear error if unsupported. On an overridden endpoint the capability needs `conditional_put(true)` or a probe when a writer opens (SPEC §10.1.2)
+- [ ] 12.1.5 Retries, timeouts, request budget, tracing of each request. SPEC first: an idle (read) timeout and a connect timeout as options, never a whole-request limit, replacing the interim constants of SPEC §10.1.2; the request budget defined in SPEC
+- [ ] 12.1.6 A missing bucket or container is never `NotFound` or an empty listing: the provider's error code (S3 `NoSuchBucket`, GCS and Azure equivalents) read from the error body and turned into an error naming the bucket (SPEC §10.1.2). [T] scripted responses per provider; a fuzz target for the error-body parser
+- [ ] 12.1.7 `ErrorKind::Denied` for 401 and 403 (SPEC §10.1.2 maps them to `Io` with `PermissionDenied` until then), and `ErrorKind` made `#[non_exhaustive]`: a Breaking entry for `persia-storage`
+- [ ] 12.1.8 AWS shared config and credentials files and `AWS_PROFILE` (`object_store` reads neither): an INI reader for the profile's keys, region and endpoint. [T] unit and property tests; a fuzz target for the reader
+- [ ] 12.1.9 (post-v1) AWS SSO and `credential_process`, GCP `external_account` (workload identity federation) credentials
+- [ ] 12.1.10 TLS exercised in CI: a smoke test against a TLS endpoint (an emulator behind a test certificate) or a nightly job against a real provider; the scripted tests of 12.1.1 speak plain HTTP
+- [ ] 12.1.11 Cancellation and batched reads: a way to cancel a request in flight, and a batched or prefetching read on `Storage` so the engine can overlap ranged reads on a remote store (SPEC §10.6)
+- [ ] 12.1.12 Multipart put above the provider's single-request limit (S3 5 GiB), with the abort of an unfinished upload on error
+- [ ] 12.1.13 How `persia` reaches `persia-cloud` (a barrier crate or a hook in the facade), decided when `persia` first needs a cloud store (12.3/12.5); then the publish setting of `persia-cloud` and where the `Storage` conformance suite lives (it is included by path today)
+- [ ] 12.1.14 Cloud stores in the binaries (`persia-cli`, `persia-server`), with `scripts/dist.sh`'s `WINDOWS_DLLS` checked for the new graph (with 12.5.4)
+- [ ] 12.1.15 Fuzz the response handling: a scripted service answering `persia-cloud`'s requests with random status codes, headers and bodies; never a panic, every error mapped (SPEC §10.1.2)
+- [ ] 12.1.16 (post-v1) Drop the `deny.toml` ignore of RUSTSEC-2026-0543 (chrono unmaintained, reached only through `object_store` in `persia-cloud`) once `object_store` leaves chrono or chrono is maintained again
 
 ## 12.2 Providers
 - [ ] 12.2.1 S3 (incl. MinIO / `If-None-Match` support, path-style option)
