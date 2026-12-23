@@ -31,7 +31,7 @@ allowed libraries.
 
 ### What works today
 
-M0 to M7 and M9 are done; M8, M10, M14 and M15 are in progress; M11 to M13 are blocked (see [Roadmap](#roadmap)). What exists, by crate:
+M0 to M7 and M9 are done; M8, M10, M14 and M15 are in progress; M12 is ready; M11 and M13 are blocked (see [Roadmap](#roadmap)). What exists, by crate:
 
 - `persia-format` (M1): bounds-checked encodings, varints, integer and block codecs, CRC32C and xxh3, block
   framing, the container header and superblock, frames and the frame scanner, the memory-mapped reader, golden
@@ -54,7 +54,7 @@ M0 to M7 and M9 are done; M8, M10, M14 and M15 are in progress; M11 to M13 are b
   `bench`, a local micro-benchmark (10.4.1–10.4.5, 10.4.7).
 
 The public facade `persia` exports `Db`, `OpenOptions` and `Collection` over that library code, with blobs stored in
-the local pack file (M10, in progress; released as `0.1.0-alpha`). `persia-server` is a placeholder (M11). Cloud storage and the
+the local pack file (M10, in progress; released as `0.1.0-alpha`). `persia-server` is a placeholder (ROADMAP 13.0). Cloud storage and the
 server are still ahead.
 
 The first tagged release, `v0.1.0-alpha`, is ROADMAP M10. Its format, 1.0, is frozen (SPEC §15): a file a later
@@ -69,7 +69,7 @@ Five properties the design does not trade away:
    library. The open creates the container and any missing parent directories; `OpenOptions` can require the
    file to exist or open it read-only (SPEC §8.1, §14). Done for the embedded library (M10, ROADMAP 10.1.1
    and 10.1.9; released in `v0.1.0-alpha`). Server configuration, when it exists, is flags, then `PERSIA_*`
-   environment variables, then an optional TOML file, with production-safe defaults (SPEC §14). Planned: M11.
+   environment variables, then an optional TOML file, with production-safe defaults (SPEC §14). Planned: flags and environment variables with the server (13.0), the TOML file after v1.0 (11.4.1).
 2. **Own engine.** Index format, analysis, BM25F scoring, and query execution live in this repository,
    behind a small allowed-dependency list (ADR-0001).
 3. **Never zero results by default.** A query that matches nothing is relaxed step by step, and the
@@ -136,7 +136,7 @@ SPEC §18.3).
 The Status column follows [`ROADMAP.md`](../ROADMAP.md). The embedded API (M10) is in progress, and most of these
 features are already public through `persia`: `Db`, `OpenOptions` and `Collection` open a file, write documents and
 blobs, search (`search`, `search_json`), and back up a live database (`Db::backup`). The cargo feature `async` adds
-`AsyncDb` and `AsyncCollection`. The server (M11), object-storage backends (M12), distribution (M13) and the network
+`AsyncDb` and `AsyncCollection`. The server (ROADMAP 13.0), object-storage backends (M12), distribution (M13) and the network
 SDKs (M14) are planned; `Db::open` accepts only a local path or a `file://` URL today.
 
 | Capability | Status | Defined in |
@@ -148,7 +148,7 @@ SDKs (M14) are planned; `Db::open` accepts only a local path or a `file://` URL 
 | Analyzers (`standard`, `en`, `es`, `pt`, …) | Done (M4) | SPEC §6.3 |
 | Crash-safe commit and recovery | Done (M2, M6); the 9 open M6 leaves are post-MVP (v1.1) | SPEC §4.5, §8.6 |
 | Blob storage | Done (M9): hashing, chunking, blob manifest, local pack file, remote layout, document integration (`put(doc, blob)` ordering), GC; follow-ups in ROADMAP 13.7 | SPEC §9 |
-| gRPC and HTTP server | Planned (M11) | SPEC §12 |
+| gRPC and HTTP server | Planned: gRPC in v1.0 (ROADMAP 13.0), the HTTP/JSON gateway after it (11.3) | SPEC §12 |
 | S3, GCS, Azure, replication | Planned (M12) | SPEC §10 |
 | Kubernetes, sharding | Planned (M13) | SPEC §11 |
 | Embedded Go, TypeScript, and Python bindings | Planned (14.6, v1.0). Design: ADR-0018, `docs/sdk/`. Duplicate leaves stay on M16 and 21.1. 16.4.1 and 16.6 stay v1.1. The Python HTTP client (21.2) stays v1.2. | SPEC §13.1 |
@@ -404,7 +404,7 @@ types live in `persia-format` (ROADMAP 1.10.1; their limits and binary encoding 
 
 The picture below is the intended layering in [SPEC §3](../SPEC.md#3-architecture-overview).
 The layers from `persia-format` up to the `persia` facade have code; the table below gives each crate's status.
-`persia-proto` and `persia-server` are placeholders until M11 (ROADMAP 0.6.4).
+`persia-proto` and `persia-server` are placeholders until ROADMAP 13.0 (0.6.4).
 [`docs/architecture.md`](./architecture.md) is the contributor map (crate graph, write path, query
 path) and stays the place for that detail.
 
@@ -450,8 +450,8 @@ Three rules shape the rest of the design:
 | `persia-engine` | Schema, segments, WAL, commit, merge, query, BM25F, relaxation. | Done (M3, M5, M6, M7); relaxation in progress (M8) |
 | `persia-blob` | Content-addressed chunks, dedup, garbage collection. | Done (M9) |
 | `persia` | The embedded API: `Db`, `OpenOptions` and `Collection`; with the `async` feature, `AsyncDb` and `AsyncCollection`. | In progress (M10) |
-| `persia-proto` | `persia.proto` and committed generated code. | Planned (M11) |
-| `persia-server` | gRPC and HTTP. Roles: writer, reader, router. | Planned (M11, M13) |
+| `persia-proto` | `persia.proto` and committed generated code. | Planned (ROADMAP 13.0) |
+| `persia-server` | gRPC and HTTP. Roles: writer, reader, router. | Planned (M13; the server is 13.0) |
 | `persia-cli` | `persia container`, `store`, `inspect`, `dump`, `verify`, `stats`, `compact`, `gc`, `import`, `search`, `bench`. | Done (5.4.2, 5.4.3, 6.6.3, 10.4.1–10.4.5, 10.4.7, 10.4.8); `dump documents` with blobs planned (10.4.6, v1.1) |
 
 Dependencies point downward only (`persia-format` at the bottom). `cargo xtask check-deps` enforces
@@ -635,8 +635,8 @@ unstable (ROADMAP 10.5.2).
 
 ## Server, cloud, and Kubernetes
 
-**Planned.** Nothing here is running. The server milestone (M11) starts after the embedded API.
-Cloud backends (M12) and distribution (M13) come after the server. Network SDKs (M14) follow the protocol.
+**Planned.** Nothing here is running. The server the query nodes run (ROADMAP 13.0) starts after the embedded API.
+Cloud backends (M12) do not need it; distribution (M13) holds it. The rest of the server (M11: the HTTP/JSON gateway, metrics, admin calls, blob streaming) comes after v1.0. Network SDKs (M14) follow the protocol.
 Embedded Go, TypeScript, and Python bindings are scheduled for v1.0 (ROADMAP 14.6; ADR-0018, [`docs/sdk/`](./sdk/README.md)) and
 wait on the embedded API (M10), not on the server.
 
@@ -759,13 +759,13 @@ not here.
 | **M8** Relaxation | The zero-results cascade | M7 | In progress, 56/60 |
 | **M9** Blobs | Pack file, remote blobs, GC | M1, M2 | Done, 44/44 |
 | **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1.0-alpha` | M6, M7, M8, M9 | In progress, 116/119 |
-| **M11** Server | gRPC, HTTP, image | M10 | Blocked, 0/25 |
-| **M12** Cloud | S3, GCS, Azure, cache, replicate | M2, M6, M9, M11 | Blocked, 0/29 |
-| **M13** Kubernetes | Lease, shards, router, Helm | M11, M12 | Blocked, 0/34 |
-| **M14** SDKs | Network clients after M11 and M13 (Rust and Go 14.2–14.3, compatibility 14.4, TypeScript 14.5); embedded SDKs after M10 (14.6) | M11 and M13 for the network clients; M10 for 14.6 | In progress, 1/31 |
+| **M11** Server | After v1.0: HTTP gateway, metrics, admin calls, blob streaming (its gRPC core is 13.0) | M10 | Blocked, 0/0 |
+| **M12** Cloud | S3, GCS, Azure, cache, replicate | M2, M6, M9 | Ready, 0/29 |
+| **M13** Kubernetes | Server (13.0), lease, shards, router, Helm | M10, M12 | Blocked, 0/51 |
+| **M14** SDKs | Network clients after M13 (Rust and Go 14.2–14.3, compatibility 14.4, TypeScript 14.5); embedded SDKs after M10 (14.6) | M13 for the network clients; M10 for 14.6 | In progress, 1/31 |
 | **M15** v1.0 | Benchmarks, hardening, format freeze | M1–M14 (benchmarks may start after M7) | In progress, 40/84 |
 
-M0 to M7 and M9 are done; M8, M10, M14 and M15 are in progress; M11 to M13 are blocked. The generated ready-next
+M0 to M7 and M9 are done; M8, M10, M14 and M15 are in progress; M12 is ready; M11 and M13 are blocked. The generated ready-next
 list is in [`PROGRESS.md`](../PROGRESS.md).
 
 ### M0 — Project bootstrap
@@ -899,19 +899,19 @@ See [Embedded API](#embedded-api).
 
 ### M11 — Server
 
-Blocked on M10. `persia.proto`, committed generated code, the gRPC service, the HTTP/JSON gateway
-and its OpenAPI spec, configuration, health checks, metrics and tracing, authentication and TLS,
-and the container image. See [Server, cloud, and Kubernetes](#server-cloud-and-kubernetes).
+Blocked on M10. After v1.0 (decided 2026-12-23): the HTTP/JSON gateway and its OpenAPI spec, the collection
+admin calls, blob streaming, a TOML configuration file, metrics and tracing. The gRPC service the query nodes run,
+with its protocol, health checks, authentication, TLS, limits and container image, moved to 13.0 (M13). See [Server, cloud, and Kubernetes](#server-cloud-and-kubernetes).
 
 ### M12 — Cloud storage backends
 
-Blocked on M11 (M2, M6 and M9 are done). S3, GCS, and Azure through a shared async layer, the remote commit
+Ready (0 of 29). S3, GCS, and Azure through a shared async layer, the remote commit
 protocol, a block cache, replicated mode, and conformance tests against MinIO, fake-gcs-server,
 and Azurite. Documentation of IAM and request cost is part of the milestone.
 
 ### M13 — Distribution and Kubernetes
 
-Blocked on M11 and M12. Writer leases and fencing, reader refresh, hash sharding and the router,
+Blocked on M10 and M12. Writer leases and fencing, reader refresh, hash sharding and the router,
 role flags and discovery, the Helm chart, and a `kind` end-to-end test (ingest, query, kill the
 writer, fail over, roll). Resharding is a design record only for v1, with an optional prototype
 behind a flag.
@@ -919,9 +919,9 @@ behind a flag.
 ### M14 — SDKs
 
 In progress (1 of 31): the refresh of [`docs/sdk/`](./sdk/README.md) against the current facade (14.6.12) is
-done. The network clients are blocked on M11 for a stable protocol, and on M13 for shard-aware routing. A language-neutral
+done. The network clients are blocked on M13: its 13.0 for a stable protocol and 13.3 for shard-aware routing. A language-neutral
 conformance suite, then the Rust client and the Go client, then a compatibility matrix and release
-automation. Rust and Go network clients are 14.2 and 14.3, compatibility is 14.4, and the TypeScript network client is 14.5. Those still depend on M11 and M13. The in-process bindings are 14.6 (v1.0): they depend on M10, not on M11. The design is ADR-0018 and
+automation. Rust and Go network clients are 14.2 and 14.3, compatibility is 14.4, and the TypeScript network client is 14.5. Those still depend on M13. The in-process bindings are 14.6 (v1.0): they depend on M10, not on the server. The design is ADR-0018 and
 [`docs/sdk/`](./sdk/README.md). The same leaves stay listed under M16 and 21.1. 16.4.1 and 16.6 stay v1.1. The Python HTTP client (21.2) stays v1.2.
 
 ### M15 — Benchmarks, hardening, v1.0
