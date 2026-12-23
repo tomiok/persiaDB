@@ -79,18 +79,18 @@ function row(left, middle, right) {
 }
 
 /**
- * @param {Milestone} m11
+ * @param {Milestone} m13
  * @param {Milestone} m14
  */
-function serverStatus(m11, m14) {
-	if (m11.state === 'done' && m14.state === 'done') return 'done';
-	if (untouched(m11) && untouched(m14)) return 'planned';
-	if ((m11.state === 'in progress' || (m11.done > 0 && m11.state !== 'done')) && untouched(m14)) {
+function serverStatus(m13, m14) {
+	if (m13.state === 'done' && m14.state === 'done') return 'done';
+	if (untouched(m13) && untouched(m14)) return 'planned';
+	if ((m13.state === 'in progress' || (m13.done > 0 && m13.state !== 'done')) && untouched(m14)) {
 		return 'server in progress';
 	}
-	if (m11.state === 'done' && untouched(m14)) return 'server done · SDKs planned';
-	if (untouched(m11) && (m14.state === 'in progress' || m14.done > 0)) return 'SDKs in progress';
-	if (untouched(m11) && m14.state === 'done') return 'SDKs done · server planned';
+	if (m13.state === 'done' && untouched(m14)) return 'server done · SDKs planned';
+	if (untouched(m13) && (m14.state === 'in progress' || m14.done > 0)) return 'SDKs in progress';
+	if (untouched(m13) && m14.state === 'done') return 'SDKs done · server planned';
 	return 'in progress';
 }
 
@@ -192,7 +192,7 @@ function caption(progress, engineDetailText) {
 	const m7 = milestone(progress, 'M7');
 	const m9 = milestone(progress, 'M9');
 	const m10 = milestone(progress, 'M10');
-	const m11 = milestone(progress, 'M11');
+	const m13 = milestone(progress, 'M13');
 	const m12 = milestone(progress, 'M12');
 	const m14 = milestone(progress, 'M14');
 
@@ -220,7 +220,7 @@ function caption(progress, engineDetailText) {
 	} else {
 		parts.push(`The embedded API is ${stateClause(m10)}.`);
 	}
-	parts.push(`The server is ${stateClause(m11)}. Network SDKs are ${stateClause(m14)}.`);
+	parts.push(`The server is ${stateClause(m13)}. Network SDKs are ${stateClause(m14)}.`);
 	parts.push(`S3, GCS, and Azure are ${stateClause(m12)}.`);
 	if (!engineDetailText && m7.state !== 'done') {
 		parts.push('Nothing searches, and the public persia crate exports no Db or Collection.');
@@ -243,7 +243,7 @@ export function layerView(progress, options = {}) {
 	const m7 = milestone(progress, 'M7');
 	const m9 = milestone(progress, 'M9');
 	const m10 = milestone(progress, 'M10');
-	const m11 = milestone(progress, 'M11');
+	const m13 = milestone(progress, 'M13');
 	const m12 = milestone(progress, 'M12');
 	const m14 = milestone(progress, 'M14');
 	const [storageDetail, storageStatus] = storageLines(m2, m12);
@@ -252,7 +252,7 @@ export function layerView(progress, options = {}) {
 		'╔═ layers ═════════════════════════════════════════════════════════╗ ',
 		'║       ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓       ║░',
 		wide('persia-server, Rust SDK, Go SDK'),
-		wide(serverStatus(m11, m14)),
+		wide(serverStatus(m13, m14)),
 		'║       ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛       ║░',
 		'║                                ▼                                 ║░',
 		'║       ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓       ║░',
@@ -303,7 +303,7 @@ export function layerView(progress, options = {}) {
 		caption: caption(progress, options.engineDetail),
 		accent,
 		accentAlt,
-		serverStatus: serverStatus(m11, m14),
+		serverStatus: serverStatus(m13, m14),
 		apiStatus: apiStatus(m10),
 		storageDetail,
 		storageStatus,

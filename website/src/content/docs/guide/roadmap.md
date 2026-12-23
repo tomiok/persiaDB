@@ -129,28 +129,29 @@ See [Embedded API](/guide/embedded-api/).
 
 ## M11 — Server
 
-Depends on M10. `persia.proto`, committed generated code, the gRPC service, the HTTP/JSON gateway
-and its OpenAPI spec, configuration, health checks, metrics and tracing, authentication and TLS,
-and the container image. See [Server, cloud, and Kubernetes](/guide/server/).
+After v1.0 (decided 2026-12-23). Depends on M10. The HTTP/JSON gateway and its OpenAPI spec, blob
+streaming, a configuration file, metrics and tracing. The gRPC service the query nodes run, with
+`persia.proto`, committed generated code, unary blob calls with a size cap, collection admin calls,
+health checks, authentication and TLS, limits and the container image, moved to M13 as ROADMAP 13.0. See [Server, cloud, and Kubernetes](/guide/server/).
 
 ## M12 — Cloud storage backends
 
-Depends on M2, M6, M9, and M11. S3, GCS, and Azure through a shared async layer, the remote commit
+Depends on M2, M6, and M9. S3, GCS, and Azure through a shared async layer, the remote commit
 protocol, a block cache, replicated mode, and conformance tests against MinIO, fake-gcs-server,
 and Azurite. Documentation of IAM and request cost is part of the milestone.
 
 ## M13 — Distribution and Kubernetes
 
-Depends on M11 and M12. Writer leases and fencing, reader refresh, hash sharding and the router,
+Depends on M10 and M12. The server the query nodes run (13.0, moved from M11), writer leases and fencing, reader refresh, hash sharding and the router,
 role flags and discovery, the Helm chart, and a `kind` end-to-end test (ingest, query, kill the
 writer, fail over, roll). Resharding is a design record only for v1, with an optional prototype
 behind a flag.
 
 ## M14 — SDKs
 
-Depends on M11 for a stable protocol, and on M13 for shard-aware routing. A language-neutral
+Depends on M13: the stable protocol is 13.0, and shard-aware routing is 13.3. A language-neutral
 conformance suite, then the Rust client and the Go client, then a compatibility matrix and release
-automation. Rust and Go network clients are 14.2 and 14.3, compatibility is 14.4, and the TypeScript network client is 14.5. Those still depend on M11 and M13. The in-process bindings are 14.6 (v1.0): they depend on M10, not on M11
+automation. Rust and Go network clients are 14.2 and 14.3, compatibility is 14.4, and the TypeScript network client is 14.5. Those still depend on M13. The in-process bindings are 14.6 (v1.0): they depend on M10, not on the server
 ([Embedded SDKs](/guide/sdks/)). The same leaves stay listed under M16. 16.4.1 and 16.6 stay v1.1. The Python HTTP client (21.2) stays v1.2.
 
 ## M15 — Benchmarks, hardening, v1.0

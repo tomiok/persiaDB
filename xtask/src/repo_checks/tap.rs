@@ -85,7 +85,7 @@ end
 const PERSIA_SERVER: &str = r##"# Written by scripts/tap.sh of https://github.com/tomiok/persiaDB from the SHA256SUMS of its Release v0.1.0-alpha.
 # Not edited by hand: the tap's `update` workflow writes it again for each Release.
 class PersiaServer < Formula
-  desc "Server of Persia DB, a placeholder until M11: it answers only --version"
+  desc "Server of Persia DB, a placeholder: it answers only --version"
   homepage "https://tomiok.github.io/persiaDB/"
   license "Apache-2.0"
 
@@ -273,9 +273,12 @@ fn the_formulae_cover_what_dist_sh_builds_but_windows() {
         }
         assert!(!lower.contains("command line") && !lower.contains("commandline"));
     }
-    // The server's description says what it is until M11.
+    // The server's description says what it is until the server exists (ROADMAP 13.0), and names no milestone.
     assert!(
-        written[1].2.contains("placeholder until M11"),
+        written[1]
+            .2
+            .contains("a placeholder: it answers only --version")
+            && !written[1].2.contains('M'),
         "{SCRIPT}: persia-server's description"
     );
 }

@@ -80,7 +80,7 @@ Five properties the design does not trade away:
    library. The open creates the container and any missing parent directories; `OpenOptions` can require the
    file to exist or open it read-only (SPEC §8.1, §14; ROADMAP 10.1.9). Server configuration, when it exists, is flags,
    then `PERSIA_*` environment variables, then an optional TOML file, with production-safe defaults
-   (SPEC §14). Planned: M11.
+   (SPEC §14). Planned: ROADMAP 13.0.
 2. **Own engine.** Index format, analysis, BM25F scoring, and query execution live in this repository,
    behind a small allowed-dependency list (ADR-0001).
 3. **Never zero results by default.** A query that matches nothing is relaxed step by step, and the

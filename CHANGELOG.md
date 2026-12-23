@@ -68,7 +68,7 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   newest, a pre-release included, once the tap's `update` workflow has run for it), checked against the `sha256` its
   formula holds. The full name taps the repository and trusts that one formula of the tap (in a terminal Homebrew
   asks first), and after that install the short name works for that formula; to install by the short name,
-  `brew install persia`, run `brew tap tomiok/persia` and `brew trust tomiok/persia` first. `scripts/tap.sh` writes the tap's two formulae (`persia`, and `persia-server`, a placeholder until M11)
+  `brew install persia`, run `brew tap tomiok/persia` and `brew trust tomiok/persia` first. `scripts/tap.sh` writes the tap's two formulae (`persia`, and `persia-server`, a placeholder until the server exists)
   from a Release's `SHA256SUMS` after verifying its signature with cosign, and the tap's own `update` workflow,
   started by hand with the tag after a release, commits them with its run's own token: no secret is stored, and
   the release workflow did not change. That commit has not been made yet: the first formulae were pushed by hand,
@@ -97,6 +97,9 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 
 ### Changed
 
+- `persia-server`, still a placeholder, says `persia-server: not implemented (ROADMAP 13.0)` instead of naming M11:
+  the server the query nodes run is ROADMAP 13.0 since M11 moved after v1.0 (ROADMAP 13.0.17). Its Homebrew formula's
+  description, written by `scripts/tap.sh`, reads "Server of Persia DB, a placeholder: it answers only --version".
 - **Breaking** (`persia`): `RelaxOptions`, `FacetCounts` and `FacetValue` are `#[non_exhaustive]` (ROADMAP 10.5.35,
   ADR-0063 amendment of 2026-12-15), so a relaxation setting (SPEC §6.2.3) or a facet result can be added without
   another break once 1.0 is out. Their fields stay public to read and to assign, but a struct literal no longer

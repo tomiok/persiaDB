@@ -31,7 +31,7 @@ allowed libraries.
 
 ### What works today
 
-M0 to M7 and M9 are done; M8, M10, M14 and M15 are in progress; M12 is ready; M11 and M13 are blocked (see [Roadmap](#roadmap)). What exists, by crate:
+M0 to M7 and M9 are done; M8, M10 and M13 to M15 are in progress; M12 is ready; M11 is blocked (see [Roadmap](#roadmap)). What exists, by crate:
 
 - `persia-format` (M1): bounds-checked encodings, varints, integer and block codecs, CRC32C and xxh3, block
   framing, the container header and superblock, frames and the frame scanner, the memory-mapped reader, golden
@@ -557,7 +557,7 @@ names it (`persia = "=0.1.0-alpha"`). The public crate `persia` works today (M10
 progress): `Db::open`, `create_collection` (or `create_collection_json`), `put`, `commit` and `Collection::search`
 are real functions, and the README quickstart, which CI runs, shows them. `persia-cli` inspects, verifies, dumps,
 compacts, collects blobs (`gc`), imports, searches, reports stats and runs benchmarks, and `persia-server` prints
-"not implemented (M11)" and exits (ROADMAP 0.6.4; it answers only `--version`).
+"not implemented (ROADMAP 13.0)" and exits (ROADMAP 0.6.4; it answers only `--version`).
 
 The calls in [Embedded API](#embedded-api) (`Db::open`, `create_collection`, `put`, `commit`, `search`) are in
 `persia`. `Collection::search` takes a `SearchRequest` (`SearchRequest::new("runing")`), and `search_json` takes the
@@ -636,7 +636,7 @@ unstable (ROADMAP 10.5.2).
 ## Server, cloud, and Kubernetes
 
 **Planned.** Nothing here is running. The server the query nodes run (ROADMAP 13.0) starts after the embedded API.
-Cloud backends (M12) do not need it; distribution (M13) holds it. The rest of the server (M11: the HTTP/JSON gateway, metrics, admin calls, blob streaming) comes after v1.0. Network SDKs (M14) follow the protocol.
+Cloud backends (M12) do not need it; distribution (M13) holds it. The rest of the server (M11: the HTTP/JSON gateway, metrics, blob streaming) comes after v1.0. Network SDKs (M14) follow the protocol.
 Embedded Go, TypeScript, and Python bindings are scheduled for v1.0 (ROADMAP 14.6; ADR-0018, [`docs/sdk/`](./sdk/README.md)) and
 wait on the embedded API (M10), not on the server.
 
@@ -759,13 +759,13 @@ not here.
 | **M8** Relaxation | The zero-results cascade | M7 | In progress, 56/60 |
 | **M9** Blobs | Pack file, remote blobs, GC | M1, M2 | Done, 44/44 |
 | **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1.0-alpha` | M6, M7, M8, M9 | In progress, 116/119 |
-| **M11** Server | After v1.0: HTTP gateway, metrics, admin calls, blob streaming (its gRPC core is 13.0) | M10 | Blocked, 0/0 |
+| **M11** Server | After v1.0: HTTP gateway, metrics, blob streaming (its gRPC core is 13.0) | M10 | Blocked, 0/0 |
 | **M12** Cloud | S3, GCS, Azure, cache, replicate | M2, M6, M9 | Ready, 0/29 |
-| **M13** Kubernetes | Server (13.0), lease, shards, router, Helm | M10, M12 | Blocked, 0/51 |
+| **M13** Kubernetes | Server (13.0), lease, shards, router, Helm | M10, M12 | In progress, 1/52 |
 | **M14** SDKs | Network clients after M13 (Rust and Go 14.2–14.3, compatibility 14.4, TypeScript 14.5); embedded SDKs after M10 (14.6) | M13 for the network clients; M10 for 14.6 | In progress, 1/31 |
 | **M15** v1.0 | Benchmarks, hardening, format freeze | M1–M14 (benchmarks may start after M7) | In progress, 40/84 |
 
-M0 to M7 and M9 are done; M8, M10, M14 and M15 are in progress; M12 is ready; M11 and M13 are blocked. The generated ready-next
+M0 to M7 and M9 are done; M8, M10 and M13 to M15 are in progress; M12 is ready; M11 is blocked. The generated ready-next
 list is in [`PROGRESS.md`](../PROGRESS.md).
 
 ### M0 — Project bootstrap
@@ -899,9 +899,9 @@ See [Embedded API](#embedded-api).
 
 ### M11 — Server
 
-Blocked on M10. After v1.0 (decided 2026-12-23): the HTTP/JSON gateway and its OpenAPI spec, the collection
-admin calls, blob streaming, a TOML configuration file, metrics and tracing. The gRPC service the query nodes run,
-with its protocol, health checks, authentication, TLS, limits and container image, moved to 13.0 (M13). See [Server, cloud, and Kubernetes](#server-cloud-and-kubernetes).
+Blocked on M10. After v1.0 (decided 2026-12-23): the HTTP/JSON gateway and its OpenAPI spec,
+blob streaming, a TOML configuration file, metrics and tracing. The gRPC service the query nodes run,
+with its protocol, collection admin calls, health checks, authentication, TLS, limits and container image, moved to 13.0 (M13). See [Server, cloud, and Kubernetes](#server-cloud-and-kubernetes).
 
 ### M12 — Cloud storage backends
 
@@ -911,7 +911,7 @@ and Azurite. Documentation of IAM and request cost is part of the milestone.
 
 ### M13 — Distribution and Kubernetes
 
-Blocked on M10 and M12. Writer leases and fencing, reader refresh, hash sharding and the router,
+In progress (1 of 52). Writer leases and fencing, reader refresh, hash sharding and the router,
 role flags and discovery, the Helm chart, and a `kind` end-to-end test (ingest, query, kill the
 writer, fail over, roll). Resharding is a design record only for v1, with an optional prototype
 behind a flag.

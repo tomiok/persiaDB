@@ -14,7 +14,7 @@ head:
       content: "Planned gRPC server, object storage, Kubernetes | PersiaDB"
 ---
 
-**Planned.** Nothing here is running. The server milestone (M11) starts after the embedded API.
+**Planned.** Nothing here is running. The server the query nodes run (ROADMAP 13.0, in M13) starts after the embedded API; the HTTP/JSON gateway (M11) comes after v1.0.
 Cloud backends (M12) and distribution (M13) come after the server. The network SDKs (M14, ROADMAP
 14.2–14.5) follow the protocol; the embedded SDKs (ROADMAP 14.6) need only the embedded API (M10),
 see [Embedded SDKs](/guide/sdks/).
@@ -23,7 +23,7 @@ see [Embedded SDKs](/guide/sdks/).
 
 gRPC is the primary API; HTTP/JSON mirrors it for tooling. Both are specified to track `persia.proto`
 (SPEC §12.1–§12.2). Generated Rust code is specified to be committed so a build does not need `protoc`
-(ADR-0003). That code is not in the tree: `persia-proto` is module docs only (M11). The service sketch in the SPEC is illustrative:
+(ADR-0003). That code is not in the tree: `persia-proto` is module docs only (ROADMAP 13.0). The service sketch in the SPEC is illustrative:
 
 ```proto
 service Persia {
@@ -105,4 +105,4 @@ deadlines, batching, blob streaming, and shard-aware writes. A third network cli
 conformance-suite adapter (SPEC §13.2; ROADMAP 14.5, v1.0). A shared,
 language-neutral conformance suite runs against the SDKs and the server (ROADMAP 14.1). A
 compatibility matrix is part of the SDK milestone (ROADMAP 14.4). All three clients are part of
-that milestone (Rust 14.2, Go 14.3, TypeScript 14.5), after the server (M11) and sharding (M13).
+that milestone (Rust 14.2, Go 14.3, TypeScript 14.5), after the server (ROADMAP 13.0) and sharding (M13).

@@ -3795,7 +3795,7 @@ Blob::Stored(reference))` (ADR-0063 item 5), and in Rust `put(doc, blob)` is `Co
 gets a blob only through `put(doc, blob)`, where `blob` is either bytes to store (`Blob::from_path`, `Blob::from_reader`),
 which `put` stores first (§9.5), or a `BlobRef` that this database's `put_blob` returned, which `put` checks is bound
 in this database's store (and pinned, §9.5) before it logs the document; a `BlobRef` it does not find is an error
-and logs nothing. The server and the SDKs (M11, M14) go through the same calls, and so does `persia import` (§8.6),
+and logs nothing. The server and the SDKs (ROADMAP 13.0, M14) go through the same calls, and so does `persia import` (§8.6),
 which stops at a line whose reference this database's store does not hold, naming the line and the `blob_id`: a dump
 carries references, not blob bytes, so it imports with its blobs only into the database it came from, or a copy with
 its pack (§4.8), until `dump documents` exports blobs (ROADMAP 10.4.6). A dangling reference that reaches a
@@ -4099,7 +4099,7 @@ never another `Db`'s, of the same file or of another.
   decided here. A server process that serves one database has it in this option and these counters on its one `Db`.
   A process that opens several `Db`s under one budget (a reader or a co-located router of several shards, each an
   independent database, §11.1, §11.2) needs a facade handle with a lifetime of its own, in every binding too
-  (ADR-0018). Whether a server process opens one database or several is decided with the server (M11) and the
+  (ADR-0018). Whether a server process opens one database or several is decided with the server (ROADMAP 13.0.13) and the
   shards (M13), and the handle with it.
 
 The memtable's views share one copy per field of its column keys and of a `keyword` column's dictionary and ords
@@ -4173,7 +4173,7 @@ TLS (rustls) optional-on by config; API keys / bearer tokens in v1; mTLS support
 replica lag, blob throughput). Structured JSON logs. Relaxation counters per collection (§7.6 "Metrics": queries,
 relaxed, still empty, and queries per hit-step level) are read from the engine's `RelaxationStats` and exported as
 Prometheus counters with a `collection` label (and a `level` label for the histogram); the engine's `relaxed search`
-debug event is a `tracing` event the server's subscriber logs or drops by level (ROADMAP 8.3.3, M11).
+debug event is a `tracing` event the server's subscriber logs or drops by level (ROADMAP 8.3.3; the metrics are M11, after v1.0).
 
 ---
 
