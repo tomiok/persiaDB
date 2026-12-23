@@ -87,7 +87,8 @@ test('the live tree names the embedded API, not the engine', () => {
 	assert.match(status.tokens['%%BLOB_CELL%%'], /^The blob store is done \(M9, \d+\/\d+\)\.$/);
 	assert.match(status.tokens['%%STATE_M1%%'], /^Done \(M1, \d+\/\d+\)\.$/);
 	assert.match(status.pillarEngine, /Scoring and query execution are done/);
-	assert.match(status.pillarCloud, /Object storage has not been started \(M12\)/);
+	// ROADMAP 12.1.1 and 12.1.2 started M12.
+	assert.match(status.pillarCloud, /Object storage is in progress \(M12, \d+\/\d+\)/);
 	for (const [name, text] of Object.entries(status.tokens)) {
 		for (const engine of ENGINE_NAMES) {
 			assert.equal(text.includes(engine), false, `${name} names ${engine}`);
