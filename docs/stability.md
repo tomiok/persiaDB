@@ -31,7 +31,7 @@ relaxation types), which the file lists in full.
 - The other published library crates: `persia-engine`, `persia-format`, `persia-storage`, `persia-analysis` and
   `persia-blob` are published because `persia` depends on them, each at the same version, pinned exactly. Their own
   APIs may change in any release: depend on `persia`. `persia-proto` and `persia-server` have that version too and
-  stay off crates.io until the server exists (ROADMAP 13.0).
+  stay off crates.io until the server serves documents and search (ROADMAP 13.0.5, 13.0.6).
 - The text of `Display`, `Debug` and log output, and the order of fields in them.
 - Performance, and the relevance of results beyond what SPEC states (a ranking change is a release-note item, not a
   breaking change).
@@ -99,9 +99,10 @@ covers:
 response fields, the status codes, and the error codes. The gRPC API it mirrors (`persia.proto`, SPEC §12.2)
 follows the same rules, and so does the SPEC JSON both carry (schemas, documents, search requests and responses,
 in gRPC's `string` fields): its sections of the SPEC define it. The server ships with the release version of
-the workspace, so the server's version is the API's. `persia-server` is not implemented yet (ROADMAP 13.0,
-and 11.3.1 in M11 for this HTTP API; the binary in a release's archives is a placeholder that answers only
-`--version`): this section is the rule it will follow.
+the workspace, so the server's version is the API's. `persia-server` is in development (ROADMAP 13.0): on `main`
+it serves part of the gRPC API (`Commit`, `Stats` and the collection admin calls) and answers `UNIMPLEMENTED` to
+the rest; this HTTP API is not written (ROADMAP 11.3.1, in M11), and the binary in the archives of `v0.1.0-alpha`
+is a placeholder that answers only `--version`. This section is the rule the server will follow.
 
 **What is not covered.** The text of error messages, log lines and metrics names (metrics follow the release
 notes), and the order of fields in a JSON object the SPEC does not fix (§6.4.1 and §7.5.2 fix theirs).

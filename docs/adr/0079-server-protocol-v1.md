@@ -90,3 +90,6 @@ critic that checked their claims against the sources) laid out the options; the 
 - The server skeleton (13.0.4) is the next step. Its binary listens on TCP, so on Windows it imports `ws2_32.dll`,
   which `scripts/dist.sh`'s `WINDOWS_DLLS` refuses today: that change, and the public committed seq the responses
   need (an additive `Db` method, an ADR-0063 amendment), land with it.
+  Landed as (2026-12-24, part 32): the skeleton and the public `Db::committed_seq` in one pull request, and the
+  `ws2_32.dll` entry of `WINDOWS_DLLS` in a pull request of its own, after the first one's release dry run named
+  the imports of the real binary (a change of `scripts/dist.sh` signs on every push, ADR-0077).

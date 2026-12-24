@@ -46,7 +46,11 @@ A search response's `relaxation` (a `Relaxation`) says how the query was relaxed
 
 ## Do not invent these calls
 
-There is no Go module and no npm package. `sdk/go` in the SPEC is a future gRPC client. The embedded Go and TypeScript design ([Embedded SDKs](/guide/sdks/), [ADR-0018](https://github.com/tomiok/persiaDB/blob/main/docs/adr/0018-embedded-sdk-bindings.md)) is a document, not a library. Do not emit `import "github.com/tomiok/persiaDB/sdk/persia"` or `import { open } from "@persiadb/node"` as working code. There is no server: `persia-server` exits with "not implemented (ROADMAP 13.0)", so do not emit gRPC or HTTP calls to one. `s3://`, `gs://`, and `az://` locations return `ErrorCode::Unsupported` (object storage is M12).
+There is no Go module and no npm package. `sdk/go` in the SPEC is a future gRPC client. The embedded Go and TypeScript design ([Embedded SDKs](/guide/sdks/), [ADR-0018](https://github.com/tomiok/persiaDB/blob/main/docs/adr/0018-embedded-sdk-bindings.md)) is a document, not a library. Do not emit `import "github.com/tomiok/persiaDB/sdk/persia"` or `import { open } from "@persiadb/node"` as working code.
+
+There is no network client SDK (M14), and no server to build an application on. On `main`, `persia-server` is a gRPC server in development, and it serves only five calls of `persia.proto` v1 (SPEC §12.2): `Commit`, `Stats`, and the collection admin calls `CreateCollection`, `ListCollections`, and `DropCollection`. Documents and search are not served over the network yet: `Put`, `Delete`, and `Get` (ROADMAP 13.0.5), `Search` (13.0.6), and the blob calls `PutBlob` and `GetBlob` (13.0.7) answer the gRPC status `UNIMPLEMENTED`. Do not generate client code for those calls, and do not emit HTTP calls to a server: the HTTP/JSON gateway (ROADMAP 11.3.1) is not there yet. The server has no authentication and no TLS (13.0.11), so its default listen address is loopback, `127.0.0.1:7878`. The `persia-server` binary in the released v0.1.0-alpha archives is a placeholder: it answers only `--version`, and otherwise prints a line that starts "persia-server: not implemented" and exits with status 1. Do not describe the server as released or production-ready.
+
+`s3://`, `gs://`, and `az://` locations return `ErrorCode::Unsupported` (object storage is M12).
 
 ## Constraints on patches
 
@@ -66,4 +70,4 @@ There is no Go module and no npm package. `sdk/go` in the SPEC is a future gRPC 
 Each guide page has a `description` in its frontmatter and stable headings.
 [llms.txt](/llms.txt) is the index. [llms-full.txt](/llms-full.txt) is the pages in Markdown.
 Prefer those, plus SPEC.md and `public-api.txt`, over guessing from the crate names.
-The engine crates under `persia` are described on [Crate architecture](/guide/architecture/) and quoted on the [code](/guide/code/) page, as internals. [Blob storage](/guide/blobs/) is the blob API (`Db::put_blob`, `get_blob`, `get_blob_range`, `Collection::put_with_blob`). `persia-proto` holds the server protocol, `persia.proto`, and its generated Rust code (ROADMAP 13.0.1–13.0.3); no server runs it yet.
+The engine crates under `persia` are described on [Crate architecture](/guide/architecture/) and quoted on the [code](/guide/code/) page, as internals. [Blob storage](/guide/blobs/) is the blob API (`Db::put_blob`, `get_blob`, `get_blob_range`, `Collection::put_with_blob`). `persia-proto` holds the server protocol, `persia.proto`, and its generated Rust code (ROADMAP 13.0.1–13.0.3); the server on `main` serves five of its calls, listed on [Server, cloud, and Kubernetes](/guide/server/).

@@ -76,7 +76,8 @@ Principles:
    is its blob manifest object plus one object per chunk, unless it is a small blob stored inline in its manifest
    (§9.4, §10.4). Segment bytes are identical in both.
 3. **Engine is synchronous and storage-agnostic.** No crate of the embedded stack depends on an async runtime
-   (ADR-0064 item 10); `persia-server` may, and uses the embedded crates only through their synchronous API. The
+   (ADR-0064 item 10); `persia-server` may, and uses the embedded crates only through their runtime-free API: the
+   synchronous calls and `AsyncDb` (ADR-0064, amended for ROADMAP 13.0.4). The
    facade's optional `async` feature adds the runtime-agnostic `AsyncDb`, whose calls that do I/O run on plain
    threads the database owns (ADR-0064 items 11-16). The cloud backends' async I/O lives in `persia-cloud`, which is not
    an embedded crate: a private runtime on a thread each store owns, behind the synchronous `Storage` (§10.1.2,
@@ -4465,6 +4466,8 @@ from: on the writer a read also sees writes that returned but are not committed 
 may not include the write. The read-your-writes token is `CommitResponse.manifest_seq`, or any `manifest_seq` read
 after that commit. `Get`, `Search`, `GetBlob` and `ListCollections` take `min_seq`: the server answers from a
 manifest at least that new, and `0` asks for nothing. How a node behind `min_seq` answers is ROADMAP 13.2.
+The server reads `manifest_seq` with `Db::committed_seq` (§8.4) once the call's own work has completed, so a call
+that commits (`Commit`, `CreateCollection`, `DropCollection`) returns a seq that includes its commit.
 
 **Evolution.** Field numbers are never reused: a removed field's number and name become `reserved`. Every enum starts
 with a `*_UNSPECIFIED = 0` value. The file imports nothing (no well-known types). An older server skips a request
@@ -4534,6 +4537,13 @@ container and any missing parent directories when the path does not exist (§8.1
 to true; `false` requires the container to exist and creates nothing. `read_only` opens an existing
 container and does not create it. Read-only wins when `create_if_missing` is also true (§8.1).
 Server: flags → env (`PERSIA_*`) → optional TOML. Defaults MUST be production-safe.
+Until ROADMAP 11.4.1 the server takes flags only: `--db <PATH>` (required; the open rule of §8.1, so a missing
+container is created), `--must-exist` (create nothing), `--listen <IP:PORT>` (default `127.0.0.1:7878`: loopback
+while the server has no authentication, ROADMAP 13.0.11; port 0 picks a free one), `--log-level`
+(`error`|`warn`|`info`|`debug`|`trace`, default `info`, plain text to standard error), `--version`. It serves
+read-write only until ROADMAP 13.2. It stops on SIGINT or SIGTERM (Ctrl-C on Windows): it stops accepting, ends
+the calls in flight, closes the database (its final commit), and exits 0. Exit status: 2 for a usage error, 3 when
+the open fails on corrupt bytes, 1 for any other failure.
 `PERSIA_LIB` is not a server knob. It is a runtime variable of the Go embedded SDK only
 (`persia_purego`, `docs/sdk/go.md`): the path of the shared library, read when that package's `Open`
 runs. The server does not read it, and a future server knob must not take that name.
@@ -4548,7 +4558,8 @@ apart from `cache_ram_bytes` and `cache_disk_*`, the caches of remote reads): un
 the open, at least 64 MiB, measured (ROADMAP 15.2.4 as revised by 15.2.25, ADR-0070 amended; the engine's first
 value was a fixed 8 MiB); every size is accepted, taken as it is, and 0 keeps nothing.
 Embedded only, with the cargo feature `async`: `async_threads`, the threads of a database's async pool
-(`OpenOptions::async_threads`), default `min(4, cores)`, 0 refused at open (ADR-0064).
+(`OpenOptions::async_threads`), default `min(4, cores)`, 0 refused at open (ADR-0064); the server runs the default
+until ROADMAP 11.4.1.
 
 ---
 

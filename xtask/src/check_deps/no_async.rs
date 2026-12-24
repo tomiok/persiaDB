@@ -3,7 +3,8 @@
 //! The crates a program embeds ([`EMBEDDED`]) are synchronous: threads are ours (`std::thread`, joined on close).
 //! None of them may have an async runtime ([`ASYNC_RUNTIMES`]) anywhere in its resolved dependency graph, as a
 //! normal, build or dev-dependency, on any platform. `persia-server` may: it uses the embedded crates through their
-//! synchronous API. The direct-dependency rules ([`super::violations`]) cannot see this: a runtime arrives through
+//! runtime-free API (the synchronous calls and `persia`'s `AsyncDb`, whose feature `async` adds no dependency). The
+//! direct-dependency rules ([`super::violations`]) cannot see this: a runtime arrives through
 //! a library that is itself allowed.
 //!
 //! The graph is the one `cargo metadata --all-features` resolves (the `resolve` object: one node per package, with the

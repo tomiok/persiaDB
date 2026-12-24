@@ -15,7 +15,7 @@ head:
 ---
 
 > **Status: alpha.** The embedded Rust API (`persia::Db`, `persia::Collection`) opens a local file, indexes, commits, and searches.
-> The server, the cloud storage backends, and the SDKs are not built yet, and the on-disk format is unstable until v1.0.
+> The server is in development and does not serve documents or search yet; the cloud storage backends and the SDKs are not built yet, and the on-disk format is unstable until v1.0.
 > There is no compatibility promise. Counts on the [milestones page](/guide/roadmap/) are read from
 > [PROGRESS.md](https://github.com/tomiok/persiaDB/blob/main/PROGRESS.md) when the site is built:
 > %%PROGRESS_SUMMARY%%.
@@ -78,9 +78,9 @@ Five properties the design does not trade away:
 
 1. **Zero friction.** `Db::open("app.persia")` just works. No daemon and no config file for the embedded
    library. The open creates the container and any missing parent directories; `OpenOptions` can require the
-   file to exist or open it read-only (SPEC §8.1, §14; ROADMAP 10.1.9). Server configuration, when it exists, is flags,
-   then `PERSIA_*` environment variables, then an optional TOML file, with production-safe defaults
-   (SPEC §14). Planned: M11 (ROADMAP 11.4.1).
+   file to exist or open it read-only (SPEC §8.1, §14; ROADMAP 10.1.9). Server configuration is flags today
+   (SPEC §14); `PERSIA_*` environment variables and an optional TOML file, with production-safe defaults,
+   are planned: M11 (ROADMAP 11.4.1).
 2. **Own engine.** Index format, analysis, BM25F scoring, and query execution live in this repository,
    behind a small allowed-dependency list (ADR-0001).
 3. **Never zero results by default.** A query that matches nothing is relaxed step by step, and the

@@ -8,8 +8,8 @@ crates.io on 2026-12-14: what its tag showed that no dry run could, and what is 
 
 Every crate with `publish = true` (`persia-format`, `persia-storage`, `persia-analysis`, `persia-engine`, `persia-blob`,
 `persia`, `persia-proto`, `persia-server`, `persia-cli`) has the workspace's version and is released with the others;
-`persia-server` and `persia-proto` stay off crates.io until the server exists (ROADMAP 13.0; step 8).
-No crates.io token lives in the repository or in CI: the maintainer publishes, in step 8.
+`persia-server` and `persia-proto` stay off crates.io until the server serves documents and search (ROADMAP 13.0.5,
+13.0.6; step 8). No crates.io token lives in the repository or in CI: the maintainer publishes, in step 8.
 
 ## Checklist
 
@@ -110,7 +110,7 @@ No crates.io token lives in the repository or in CI: the maintainer publishes, i
    What the first tag's run showed is in [What no dry run shows](#what-no-dry-run-shows).
 8. **Publish.** From a clean checkout of the tag, with the maintainer's crates.io token:
    `cargo publish --workspace --locked --exclude persia-server --exclude persia-proto`. The server and its protocol
-   crate stay off crates.io until they do something (ROADMAP 13.0; the server binary answers only `--version` until then), and
+   crate stay off crates.io until the server serves documents and search (ROADMAP 13.0.5, 13.0.6), and
    stay in the dry run so their packages keep building. Cargo publishes the crates in dependency order and waits for
    each to be available before the next. A crate that fails stops the run; fix forward with a patch release, since a
    published version cannot be replaced.
@@ -161,8 +161,8 @@ x86_64 one), and otherwise builds from source, as `cargo install` does: the tabl
 binstall's fallback to builds a third party makes. crates.io serves a version's manifest as it was published, so the
 table reaches users from the first release published after it: `0.1.0-alpha` has none, and for it binstall finds no
 archive under its own default names, tries `quick-install`, and then builds from source. `persia-server` is not on
-crates.io yet (ROADMAP 13.0). **`cargo binstall` checks neither the signatures nor `SHA256SUMS`**: the table has no
-`signing` section. cargo-binstall 1.30 (2026-12-12) can check a Sigstore bundle against an identity and an issuer,
+crates.io yet (ROADMAP 13.0.5, 13.0.6). **`cargo binstall` checks neither the signatures nor `SHA256SUMS`**: the table has
+no `signing` section. cargo-binstall 1.30 (2026-12-12) can check a Sigstore bundle against an identity and an issuer,
 and older versions know minisign signatures only; a section
 for the newer ones alone is ROADMAP 10.5.31. Its release notes also say that with `--only-signed` it accepts a crate
 without the section when GitHub's attestation of the Release's assets verifies, which an immutable Release has;
@@ -584,7 +584,9 @@ silicon and Intel) and on Linux (x86_64 and 64-bit Arm). The formula downloads t
 the file the install script installs, checks it against the `sha256` it holds for it, and puts the binary into
 Homebrew's `bin`; it builds nothing and has no dependency. The tap holds the Release its `update` workflow was last
 run for: the newest, a pre-release included, once step 7 of the checklist is done. It also has a formula for
-`persia-server`, whose description says that it is a placeholder.
+`persia-server`. The one written for `v0.1.0-alpha` says that its binary is a placeholder, which that release's is;
+`scripts/tap.sh` no longer writes that description (ROADMAP 13.0.4), so the next Release's formula describes the
+server, and a run of `update` for `v0.1.0-alpha` would now write the new description for the old binary.
 
 - **Trust.** Since Homebrew 6.0.0 a tap that is not Homebrew's own is loaded only once the user trusts it. The
   full name `tomiok/persia/persia` taps the repository and trusts that one formula; in a terminal Homebrew 7.0.21

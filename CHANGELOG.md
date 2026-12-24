@@ -118,6 +118,14 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 - `Db::committed_seq` and `AsyncDb::committed_seq` (ROADMAP 13.0.4): the seq of the newest commit a database shows,
   the `manifest_seq` the server returns (SPEC §8.4, §12.2). It grows with every commit and never goes down on one
   `Db`; on a read-only `Db` it moves at `refresh`. Before, it was a hidden test hook.
+- `persia-server` is a gRPC server (ROADMAP 13.0.4; SPEC §12.2, §14), no longer the placeholder of `v0.1.0-alpha`:
+  `persia-server --db <PATH>` serves one database over `persia.proto` v1, through the embedded `AsyncDb` (ADR-0064
+  amended). It serves `Commit` and `Stats`; every other call answers `UNIMPLEMENTED` and names the ROADMAP leaf that
+  wires it. Flags: `--db` (required; a missing database is created), `--must-exist`, `--listen <IP:PORT>` (default
+  `127.0.0.1:7878`: loopback, since the server has no authentication yet), `--log-level` and `--version`. It stops
+  on SIGINT or SIGTERM (Ctrl-C on Windows): it stops accepting, ends the calls in flight, closes the database and
+  exits 0. Exit status: 2 for a usage error, 3 when the open fails on corrupt bytes, 1 for any other failure. The
+  Windows archive of `persia-server` imports `ws2_32.dll` (Windows Sockets).
 
 ### Changed
 
@@ -130,9 +138,10 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   with everything from its first `?` or `#` replaced by `<redacted>`, as its user information already was (now
   everything before the last `@`, since a password can hold a `/`, `?` or `#`), also when the text has no `://`
   (ROADMAP 12.1.3; SPEC §10.2): a query can be a credential, such as an Azure SAS token.
-- `persia-server`, still a placeholder, says `persia-server: not implemented (ROADMAP 13.0)` instead of naming M11:
-  the server the query nodes run is ROADMAP 13.0, renumbered from M11 (ROADMAP 13.0.17). Its Homebrew formula's
-  description, written by `scripts/tap.sh`, reads "Server of Persia DB, a placeholder: it answers only --version".
+- The Homebrew formula of `persia-server`, written by `scripts/tap.sh`, is described as "Server of Persia DB over
+  gRPC, an embedded single-file search database" from the next Release on (ROADMAP 13.0.4, 13.0.17): the formula of
+  `v0.1.0-alpha` called its binary a placeholder, which that release's is. The server the query nodes run is ROADMAP
+  13.0, renumbered from M11.
 - **Breaking** (`persia`): `RelaxOptions`, `FacetCounts` and `FacetValue` are `#[non_exhaustive]` (ROADMAP 10.5.35,
   ADR-0063 amendment of 2026-12-15), so a relaxation setting (SPEC §6.2.3) or a facet result can be added without
   another break once 1.0 is out. Their fields stay public to read and to assign, but a struct literal no longer
