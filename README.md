@@ -30,7 +30,7 @@
 </p>
 
 <!-- BEGIN GENERATED progress:summary by `cargo xtask progress`. Do not edit by hand. -->
-**Alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **599 of 791** MVP leaves done (76%), 5 in progress (last snapshot 2026-12-24). Post-MVP work is 12 of 315 and sits outside that percentage.
+**Alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **602 of 791** MVP leaves done (76%), 2 in progress (last snapshot 2026-12-24). Post-MVP work is 12 of 315 and sits outside that percentage.
 <!-- END GENERATED progress:summary -->
 
 On `main` today, the [`persia`](./crates/persia/src/lib.rs) crate opens a single-file database, stores documents and blobs, and runs a ranked search (BM25F, filters, sorts, facets, cursors) that relaxes by default when a query finds too few hits. Writes go through a checksummed WAL with crash recovery, and commits, merges, and compaction run on the database's own thread. The first release, `v0.1.0-alpha`, is an alpha. Format 1.0 is frozen, with no compatibility promise until the v1.0 release ([SPEC §15](./SPEC.md#15-versioning-and-compatibility)): a later `0.x` release may refuse a file this one wrote, so a database may have to be built again from the data it was indexed from ([`docs/stability.md`](./docs/stability.md#the-on-disk-format)). The internals are in [`SPEC.md`](./SPEC.md).
@@ -341,7 +341,7 @@ MVP (M0–M15) is the v1.0 release. The live graph, the burn-up, and the ready-n
 | **M10** Embedded API | 🔨 in progress | 116/119 |
 | **M11** Server | ⏳ blocked | 0/9 |
 | **M12** Cloud storage backends | 🔨 in progress | 5/56 |
-| **M13** Distribution & Kubernetes | 🔨 in progress | 1/52 |
+| **M13** Distribution & Kubernetes | 🔨 in progress | 4/52 |
 | **M14** SDKs | 🔨 in progress | 1/31 |
 | **M15** Benchmarks, hardening, v1.0 | 🔨 in progress | 40/84 |
 <!-- END GENERATED progress:milestones -->
