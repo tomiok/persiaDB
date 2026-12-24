@@ -5,6 +5,7 @@ use std::future::Future;
 use std::io;
 use std::ops::Range;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
@@ -24,25 +25,43 @@ use persia_storage::{
     KeyDefect, KeyPrefix, ObjectMeta, Op, PutOutcome, Result, Storage, check_range, range_source,
 };
 
+use crate::chain::{AzurePlan, GCS_BASE_URL, GcsPlan, METADATA_HOSTS, Refusal, S3Plan};
 use crate::driver::Driver;
+use crate::endpoint::{ENDPOINT_RULE, Endpoint, redact};
+use crate::environment::Environment;
 use crate::errors;
 use crate::http::Connector;
 use crate::options::CloudOptions;
+use crate::proxy;
 
 /// The longest object name S3 and GCS accept, in bytes (Azure's limit, 1024 characters, is no shorter).
 const MAX_NAME_LEN: usize = 1024;
+
+/// A key the library refuses as an object name, in Persia's words (its own error is not shown: SPEC §10.1.2, Errors).
+const NOT_A_NAME: &str = "not an object name the provider's library accepts";
 
 /// A store could not be opened.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum OpenError {
-    /// The provider's library refused the URL or the options (an endpoint it cannot parse, say).
-    #[error("cannot open {url}: {source}")]
+    /// The store's environment, a credentials file or the provider's library refused the configuration (SPEC §10.3):
+    /// a variable set without the one it needs, a credentials file of a type the library cannot use, an endpoint of
+    /// the environment with user information. The reason is Persia's: it names a variable, an option or where a file
+    /// came from, never a value or a library's text (SPEC §10.1.2, Errors).
+    #[error("cannot open {url}: {reason}")]
     Config {
         /// The URL, in its canonical text.
         url: String,
-        /// Why.
-        source: Box<dyn std::error::Error + Send + Sync>,
+        /// Why, in Persia's words.
+        reason: String,
+    },
+    /// [`CloudOptions::credentials`] are for another provider than the URL's (SPEC §10.3).
+    #[error("cannot open {url}: the credentials are for {provider}")]
+    Credentials {
+        /// The URL, in its canonical text.
+        url: String,
+        /// The provider the credentials are for.
+        provider: CloudProvider,
     },
     /// The provider of the URL has no backend in this build.
     #[error("{url}: no backend of this build opens {provider} URLs")]
@@ -51,6 +70,15 @@ pub enum OpenError {
         url: String,
         /// Its provider.
         provider: CloudProvider,
+    },
+    /// An option breaks its rule: a timeout below 1 ms or above 1 h (SPEC §10.1.2), an endpoint or a proxy that is
+    /// not of the form SPEC §10.3 gives, a session token on credentials other than AWS keys.
+    #[error("CloudOptions::{option}: {reason}")]
+    InvalidOption {
+        /// The option.
+        option: &'static str,
+        /// Its rule.
+        reason: &'static str,
     },
     /// The store's I/O thread or its runtime could not be started.
     #[error("cannot start the cloud I/O thread")]
@@ -65,51 +93,124 @@ pub struct CloudStorage {
     driver: Driver,
     store: Arc<dyn ObjectStore>,
     root: Option<Key>,
-    conditional_put: bool,
+    provider: CloudProvider,
+    /// The `conditional_put` capability: what the options claim, until the endpoint answers a conditional create
+    /// with a 501 (SPEC §10.1.2, Capabilities).
+    conditional_put: AtomicBool,
+    /// Why the options claim no conditional create, for the warning; `None` when they claim it, so a capability
+    /// found withdrawn was withdrawn by a 501 (one flag, so no thread can see a reason that disagrees with it).
+    unclaimed: Option<&'static str>,
+    /// Whether the refusal's warning was given: once per store, not once per call.
+    warned: AtomicBool,
     retry: RetryPolicy,
+    budget: Option<Duration>,
     clock: Arc<dyn Clock>,
     jitter: Arc<Jitter>,
+    /// What `Debug` shows of the configuration: never a secret (SPEC §10.1.2, Secrets).
+    shown: Shown,
+}
+
+/// The configuration of a store as its `Debug` shows it.
+#[derive(Debug, Default)]
+struct Shown {
+    /// The credential step, in words (`instance metadata (IMDSv2)`, `AZURE_STORAGE_KEY`, ...).
+    credentials: String,
+    /// The endpoint without user information, query or fragment.
+    endpoint: Option<String>,
+    proxy: proxy::Plan,
 }
 
 impl CloudStorage {
-    /// Opens the store `url` names with `options`. No request is made: the first call makes one, and credentials are
-    /// found then (ROADMAP 12.1.3).
-    /// One exception, the provider library's: a GCS store with signing on reads the gcloud application default
-    /// credentials file now when it exists, and one it cannot use fails the open (`OpenError::Config`; SPEC §10.1.2).
+    /// Opens the store `url` names with `options`. No request is made: the first call makes one, and fetches the
+    /// credentials then. What the store reads from its machine is SPEC §10.3's: the options' [`Environment`], or a
+    /// snapshot of the process environment taken now, decides the credential step and the proxy, and a GCS
+    /// credentials file is read now, so one of a type the library cannot use fails the open.
     ///
     /// Its HTTP client installs rustls's ring crypto provider as the process default when none is installed: a later
     /// `install_default` elsewhere in the process then returns an error, and a provider the process installed first is
     /// the one the store's TLS uses (SPEC §10.1.2).
     ///
     /// # Errors
-    /// [`OpenError`]: the provider's library refused the URL or the options, or the I/O thread could not start.
+    /// [`OpenError`]: an option breaks its rule, the credentials are another provider's, the environment or a
+    /// credentials file refuses the configuration (each named, never quoted), or the I/O thread could not start.
     pub fn open(url: &CloudUrl, options: CloudOptions) -> Result<Self, OpenError> {
-        let store = build(url, &options)?;
-        Self::with_store(url, options, store)
+        check(&options)?;
+        let config = |refusal: Refusal| OpenError::Config {
+            url: url.to_string(),
+            reason: refusal.into_reason(),
+        };
+        if let Some(credentials) = &options.credentials
+            && credentials.provider() != url.provider()
+        {
+            return Err(OpenError::Credentials {
+                url: url.to_string(),
+                provider: credentials.provider(),
+            });
+        }
+        let environment = options
+            .environment
+            .clone()
+            .unwrap_or_else(Environment::from_process);
+        let plan = Plan::resolve(url, &options, &environment)?;
+        let mut proxy =
+            proxy::Plan::resolve(options.proxy.as_ref(), &environment).map_err(config)?;
+        // The default instance metadata hosts and the credential endpoints the store's environment names (container,
+        // identity, an instance metadata override) never go through a proxy; STS and the OAuth authorities do, and so
+        // does a GCE metadata host the library takes from the process until ROADMAP 12.1.22 (SPEC §10.3).
+        proxy.exclude(METADATA_HOSTS.iter().map(|host| (*host).to_owned()));
+        proxy.exclude(plan.hosts());
+        let shown = Shown {
+            credentials: plan.describe(),
+            endpoint: shown_endpoint(&options),
+            proxy: proxy.clone(),
+        };
+        let store = build(url, &options, &plan, Connector::new(&options, proxy))?;
+        Self::with_store(url, options, store, shown)
     }
 
     /// The same store over an in-memory stand-in for the provider: every path of this crate but the HTTP requests
-    /// (the I/O thread, the key layout, the retries and the error mapping), for tests. Nothing is kept after the drop.
+    /// (the I/O thread, the key layout, the retries and the error mapping), for tests. Nothing is kept after the drop,
+    /// and nothing is read from the environment: credentials and proxies are not used.
     ///
     /// # Errors
-    /// [`OpenError::Thread`]: the I/O thread could not start.
+    /// [`OpenError::InvalidOption`]: an option breaks its rule; [`OpenError::Thread`]: the I/O thread could not start.
     pub fn in_memory(url: &CloudUrl, options: CloudOptions) -> Result<Self, OpenError> {
-        Self::with_store(url, options, Arc::new(InMemory::new()))
+        check(&options)?;
+        let shown = Shown {
+            credentials: "none (in memory)".to_owned(),
+            endpoint: shown_endpoint(&options),
+            proxy: proxy::Plan::default(),
+        };
+        Self::with_store(url, options, Arc::new(InMemory::new()), shown)
     }
 
     fn with_store(
         url: &CloudUrl,
         options: CloudOptions,
         store: Arc<dyn ObjectStore>,
+        shown: Shown,
     ) -> Result<Self, OpenError> {
         Ok(Self {
             driver: Driver::start().map_err(OpenError::Thread)?,
             store,
             root: url.prefix().cloned(),
-            conditional_put: options.claims_conditional_put(),
+            provider: url.provider(),
+            conditional_put: AtomicBool::new(options.claims_conditional_put()),
+            unclaimed: if options.claims_conditional_put() {
+                None
+            } else if options.conditional_put == Some(false) {
+                Some("conditional_put(false) turned it off")
+            } else {
+                Some(
+                    "an overridden endpoint claims no atomic conditional create unless conditional_put(true) says so",
+                )
+            },
+            warned: AtomicBool::new(false),
             retry: options.retry,
+            budget: options.request_budget,
             clock: options.clock,
             jitter: options.jitter,
+            shown,
         })
     }
 
@@ -135,10 +236,10 @@ impl CloudStorage {
         }
         // A `Key` has no character object_store's paths refuse (control characters, `.` and `..` segments, empty
         // segments), so this does not fail; should it, the key is not one this store can name.
-        Path::parse(name).map_err(|e| Error::Io {
+        Path::parse(name).map_err(|_| Error::Io {
             op,
             target: key.as_str().to_owned(),
-            source: io::Error::new(io::ErrorKind::InvalidInput, e),
+            source: io::Error::new(io::ErrorKind::InvalidInput, NOT_A_NAME),
         })
     }
 
@@ -155,16 +256,29 @@ impl CloudStorage {
         }
     }
 
-    /// `make()`'s future, retried by the store's policy (SPEC §10.1).
-    fn call<T, F, M>(&self, op: Op, target: &str, key: Option<&Key>, make: M) -> Result<T>
+    /// The request budget's deadline for a call starting now (SPEC §10.1); `None` when unlimited.
+    fn deadline(&self) -> Option<Duration> {
+        persia_storage::retry::deadline(&*self.clock, self.budget)
+    }
+
+    /// `make()`'s future, retried by the store's policy within `deadline` (SPEC §10.1).
+    fn call<T, F, M>(
+        &self,
+        deadline: Option<Duration>,
+        op: Op,
+        target: &str,
+        key: Option<&Key>,
+        make: M,
+    ) -> Result<T>
     where
         T: Send + 'static,
         F: Future<Output = object_store::Result<T>> + Send + 'static,
         M: Fn() -> F,
     {
-        self.retry.run(&*self.clock, &self.jitter, || {
-            self.once(op, target, key, make())
-        })
+        self.retry
+            .run_within(&*self.clock, &self.jitter, deadline, || {
+                self.once(op, target, key, make())
+            })
     }
 
     fn get_once(&self, key: &Key, op: Op) -> Result<Bytes> {
@@ -175,9 +289,9 @@ impl CloudStorage {
         })
     }
 
-    fn size(&self, key: &Key) -> Result<u64> {
+    fn size(&self, key: &Key, deadline: Option<Duration>) -> Result<u64> {
         let path = self.path(key, Op::GetRange)?;
-        self.call(Op::GetRange, key.as_str(), Some(key), || {
+        self.call(deadline, Op::GetRange, key.as_str(), Some(key), || {
             let (store, path) = (Arc::clone(&self.store), path.clone());
             async move { Ok(store.head(&path).await?.size) }
         })
@@ -189,6 +303,21 @@ impl CloudStorage {
             key: key.clone(),
             returned: size.saturating_sub(range.start),
             requested: range,
+        }
+    }
+
+    /// `put_if_absent` refused (SPEC §10.1.2): the error carries no reason until ROADMAP 12.1.7, so a warning names
+    /// the provider and the option, once per store (a writer's loop would repeat it on every call).
+    fn unsupported_create(&self, why: &str) -> Error {
+        if !self.warned.swap(true, Ordering::Relaxed) {
+            tracing::warn!(
+                target: "persia_cloud",
+                provider = %self.provider,
+                "put_if_absent is not supported: {why} (CloudOptions::conditional_put)"
+            );
+        }
+        Error::Unsupported {
+            op: Op::PutIfAbsent,
         }
     }
 
@@ -205,9 +334,11 @@ impl CloudStorage {
             .run(async move { store.put_opts(&path, payload, options).await });
         match created {
             Ok(Ok(_)) => Ok(PutOutcome::Created),
+            // 412 and 409, and GCS's and Azure's 304: the create found an object.
             Ok(Err(
                 object_store::Error::AlreadyExists { .. }
-                | object_store::Error::Precondition { .. },
+                | object_store::Error::Precondition { .. }
+                | object_store::Error::NotModified { .. },
             )) => {
                 match self.get_once(key, Op::PutIfAbsent) {
                     Ok(found) if found == *data => Ok(PutOutcome::Created),
@@ -224,84 +355,216 @@ impl CloudStorage {
                     Err(err) => Err(err),
                 }
             }
+            Ok(Err(err)) if errors::status(&err) == Some(501) => {
+                // The endpoint does not implement it: the capability is withdrawn for the store's life, so a caller
+                // that checks `capabilities()` picks another protocol (SPEC §10.1.2, Capabilities).
+                self.conditional_put.store(false, Ordering::Relaxed);
+                Err(self.unsupported_create(&format!(
+                    "the {} endpoint answered 501 (not implemented) to a conditional create",
+                    self.provider
+                )))
+            }
             Ok(Err(err)) => Err(errors::map(err, Op::PutIfAbsent, key.as_str(), Some(key))),
             Err(stopped) => Err(errors::stopped(Op::PutIfAbsent, key.as_str(), stopped)),
         }
     }
 }
 
-/// The provider's store for `url`, with Persia's HTTP client and the library's retries off (ADR-0078 decision 5).
-fn build(url: &CloudUrl, options: &CloudOptions) -> Result<Arc<dyn ObjectStore>, OpenError> {
-    let config = |source: object_store::Error| OpenError::Config {
+/// The endpoint as `Debug` shows it: redacted, and scrubbed of every configured secret, as `CloudOptions`' `Debug`
+/// shows it (SPEC §10.1.2, Secrets).
+fn shown_endpoint(options: &CloudOptions) -> Option<String> {
+    options
+        .endpoint
+        .as_deref()
+        .map(|endpoint| crate::secret::scrub(&redact(endpoint), options.secrets()))
+}
+
+/// Refuses an option that breaks its rule (SPEC §10.1.2, §10.3), before anything is read or built.
+fn check(options: &CloudOptions) -> Result<(), OpenError> {
+    for (option, value) in [
+        ("connect_timeout", options.connect_timeout),
+        ("idle_timeout", options.idle_timeout),
+    ] {
+        if !crate::options::TIMEOUT_RANGE.contains(&value) {
+            return Err(OpenError::InvalidOption {
+                option,
+                reason: "a timeout is from 1 ms to 1 h",
+            });
+        }
+    }
+    if let Some(endpoint) = &options.endpoint
+        && Endpoint::parse(endpoint).is_err()
+    {
+        return Err(OpenError::InvalidOption {
+            option: "endpoint",
+            reason: ENDPOINT_RULE,
+        });
+    }
+    if let Some(credentials) = &options.credentials
+        && credentials.session_token.is_some()
+        && credentials.provider() != CloudProvider::S3
+    {
+        return Err(OpenError::InvalidOption {
+            option: "credentials",
+            reason: "a session token goes only with Credentials::aws_keys",
+        });
+    }
+    if let Some(proxy) = &options.proxy
+        && let Err(reason) = proxy.check()
+    {
+        return Err(OpenError::InvalidOption {
+            option: "proxy",
+            reason,
+        });
+    }
+    Ok(())
+}
+
+/// The credential step of the store's provider (SPEC §10.3).
+enum Plan {
+    S3(S3Plan),
+    /// `None`: unsigned requests (this crate's tests), which need no credentials.
+    Gcs(Option<GcsPlan>),
+    Azure(AzurePlan),
+}
+
+impl Plan {
+    fn resolve(
+        url: &CloudUrl,
+        options: &CloudOptions,
+        environment: &Environment,
+    ) -> Result<Self, OpenError> {
+        let config = |refusal: Refusal| OpenError::Config {
+            url: url.to_string(),
+            reason: refusal.into_reason(),
+        };
+        let credentials = options.credentials.as_ref();
+        match url.provider() {
+            CloudProvider::S3 => {
+                S3Plan::resolve(environment, credentials, options.region.as_deref())
+                    .map(Self::S3)
+                    .map_err(config)
+            }
+            CloudProvider::Gcs if options.skip_signature => Ok(Self::Gcs(None)),
+            CloudProvider::Gcs => {
+                // What a file's type could quote is scrubbed of every configured secret (SPEC §10.1.2, Secrets).
+                let mut secrets = options.secrets();
+                secrets.extend(environment.values());
+                GcsPlan::resolve(environment, credentials, &secrets)
+                    .map(|plan| Self::Gcs(Some(plan)))
+                    .map_err(config)
+            }
+            CloudProvider::Azure => AzurePlan::resolve(environment, credentials)
+                .map(Self::Azure)
+                .map_err(config),
+            provider => Err(OpenError::Provider {
+                url: url.to_string(),
+                provider,
+            }),
+        }
+    }
+
+    fn hosts(&self) -> Vec<String> {
+        match self {
+            Self::S3(plan) => plan.hosts(),
+            // Google's OAuth endpoint is an internet host, and the metadata server's is the library's to pick (SPEC
+            // §10.3, "Read by the libraries"): only the default metadata hosts, excluded for every store, stay direct.
+            Self::Gcs(_) => Vec::new(),
+            Self::Azure(plan) => plan.hosts(),
+        }
+    }
+
+    fn describe(&self) -> String {
+        match self {
+            Self::S3(plan) => plan.describe().to_owned(),
+            Self::Gcs(plan) => plan
+                .as_ref()
+                .map_or_else(|| "none (unsigned)".to_owned(), GcsPlan::describe),
+            Self::Azure(plan) => plan.describe().to_owned(),
+        }
+    }
+}
+
+/// The provider's store for `url`, with Persia's HTTP client, the library's retries off (ADR-0078 decision 5) and the
+/// credential step of `plan` only.
+fn build(
+    url: &CloudUrl,
+    options: &CloudOptions,
+    plan: &Plan,
+    connector: Connector,
+) -> Result<Arc<dyn ObjectStore>, OpenError> {
+    // The library's error can quote a key file or a credential (a base64 error shows a byte of an access key): it is
+    // dropped, and the reason says what was being built (SPEC §10.1.2, Errors).
+    let config = |_: object_store::Error| OpenError::Config {
         url: url.to_string(),
-        source: Box::new(source),
+        reason: format!(
+            "the {} library refused the configuration (credentials: {})",
+            url.provider(),
+            plan.describe()
+        ),
     };
-    let connector = Connector;
     let retry = RetryConfig {
         max_retries: 0,
         retry_timeout: Duration::ZERO,
         ..RetryConfig::default()
     };
-    let client = ClientOptions::new().with_allow_http(options.allow_http);
-    let store: Arc<dyn ObjectStore> = match url.provider() {
-        CloudProvider::S3 => {
-            let mut builder = AmazonS3Builder::new()
-                .with_bucket_name(url.bucket())
-                // One DELETE per key: the bulk call reports a failed key in a 200 body (never retried here),
-                // and some S3-compatible stores lack it (SPEC §10.1.2).
-                .with_disable_bulk_delete(true)
-                .with_http_connector(connector)
-                .with_retry(retry)
-                .with_client_options(client)
-                .with_skip_signature(options.skip_signature);
-            if let Some(region) = &options.region {
-                builder = builder.with_region(region);
-            }
+    // No connect timeout here: the connector applies the store's, and only the library's metadata clients ask for
+    // their 1 s (SPEC §10.1.2).
+    let client = ClientOptions::new()
+        .with_allow_http(options.allow_http)
+        .with_connect_timeout_disabled();
+    let store: Arc<dyn ObjectStore> = match plan {
+        Plan::S3(plan) => {
+            let mut builder = plan.apply(
+                AmazonS3Builder::new()
+                    .with_bucket_name(url.bucket())
+                    // One DELETE per key: the bulk call reports a failed key in a 200 body (never retried here),
+                    // and some S3-compatible stores lack it (SPEC §10.1.2).
+                    .with_disable_bulk_delete(true)
+                    .with_http_connector(connector)
+                    .with_retry(retry)
+                    .with_client_options(client)
+                    .with_skip_signature(options.skip_signature),
+            );
             if let Some(endpoint) = &options.endpoint {
                 builder = builder.with_endpoint(endpoint);
             }
             Arc::new(builder.build().map_err(config)?)
         }
-        CloudProvider::Gcs => {
-            let mut builder = GoogleCloudStorageBuilder::new()
+        Plan::Gcs(plan) => {
+            let builder = GoogleCloudStorageBuilder::new()
                 .with_bucket_name(url.bucket())
                 .with_disable_bulk_delete(true)
                 .with_http_connector(connector)
                 .with_retry(retry)
                 .with_client_options(client)
                 .with_skip_signature(options.skip_signature);
-            if let Some(endpoint) = &options.endpoint {
-                builder = builder.with_base_url(endpoint);
-            }
-            if options.skip_signature {
+            let builder = match plan {
+                Some(plan) => plan.apply(builder, options.endpoint.as_deref()),
                 // Unsigned requests need no credentials: without these the library would still read the gcloud
-                // application default credentials file, and fail the open on one it cannot use.
-                builder = builder.with_credentials(Arc::new(StaticCredentialProvider::new(
-                    GcpCredential {
+                // application default credentials file under the process's `$HOME`.
+                None => builder
+                    .with_base_url(options.endpoint.as_deref().unwrap_or(GCS_BASE_URL))
+                    .with_credentials(Arc::new(StaticCredentialProvider::new(GcpCredential {
                         bearer: String::new(),
-                    },
-                )));
-            }
+                    }))),
+            };
             Arc::new(builder.build().map_err(config)?)
         }
-        CloudProvider::Azure => {
-            let mut builder = MicrosoftAzureBuilder::new()
-                .with_account(url.account().unwrap_or_default())
-                .with_container_name(url.bucket())
-                .with_http_connector(connector)
-                .with_retry(retry)
-                .with_client_options(client)
-                .with_skip_signature(options.skip_signature);
+        Plan::Azure(plan) => {
+            let mut builder = plan.apply(
+                MicrosoftAzureBuilder::new()
+                    .with_account(url.account().unwrap_or_default())
+                    .with_container_name(url.bucket())
+                    .with_http_connector(connector)
+                    .with_retry(retry)
+                    .with_client_options(client)
+                    .with_skip_signature(options.skip_signature),
+            );
             if let Some(endpoint) = &options.endpoint {
                 builder = builder.with_endpoint(endpoint.clone());
             }
             Arc::new(builder.build().map_err(config)?)
-        }
-        provider => {
-            return Err(OpenError::Provider {
-                url: url.to_string(),
-                provider,
-            });
         }
     };
     Ok(store)
@@ -310,16 +573,18 @@ fn build(url: &CloudUrl, options: &CloudOptions) -> Result<Arc<dyn ObjectStore>,
 impl Storage for CloudStorage {
     fn get_range(&self, key: &Key, range: Range<u64>) -> Result<ByteSource> {
         check_range(key, &range)?;
+        // One deadline for the whole call, its size request included (SPEC §10.1).
+        let deadline = self.deadline();
         if range.is_empty() {
             // No request reads nothing; the object's size says whether the empty range lies inside it.
-            let size = self.size(key)?;
+            let size = self.size(key, deadline)?;
             if range.start > size {
                 return Err(Self::short_read(key, range, size));
             }
             return range_source(key, range, Bytes::new());
         }
         let path = self.path(key, Op::GetRange)?;
-        let read = self.call(Op::GetRange, key.as_str(), Some(key), || {
+        let read = self.call(deadline, Op::GetRange, key.as_str(), Some(key), || {
             let (store, path, range) = (Arc::clone(&self.store), path.clone(), range.clone());
             async move { store.get_range(&path, range).await }
         });
@@ -327,7 +592,7 @@ impl Storage for CloudStorage {
             Ok(bytes) => range_source(key, range, bytes),
             // A range the store refuses (416, or out of bounds) is one past the end, which is corruption (SPEC §10.1):
             // the size tells.
-            Err(err) if err.kind() == ErrorKind::Io => match self.size(key) {
+            Err(err) if err.kind() == ErrorKind::Io => match self.size(key, deadline) {
                 Ok(size) if range.end > size => Err(Self::short_read(key, range, size)),
                 _ => Err(err),
             },
@@ -337,7 +602,7 @@ impl Storage for CloudStorage {
 
     fn get(&self, key: &Key) -> Result<Bytes> {
         let path = self.path(key, Op::Get)?;
-        self.call(Op::Get, key.as_str(), Some(key), || {
+        self.call(self.deadline(), Op::Get, key.as_str(), Some(key), || {
             let (store, path) = (Arc::clone(&self.store), path.clone());
             async move { store.get(&path).await?.bytes().await }
         })
@@ -345,7 +610,7 @@ impl Storage for CloudStorage {
 
     fn put(&self, key: &Key, data: Bytes) -> Result<()> {
         let path = self.path(key, Op::Put)?;
-        self.call(Op::Put, key.as_str(), Some(key), || {
+        self.call(self.deadline(), Op::Put, key.as_str(), Some(key), || {
             let (store, path, payload) = (
                 Arc::clone(&self.store),
                 path.clone(),
@@ -356,15 +621,17 @@ impl Storage for CloudStorage {
     }
 
     fn put_if_absent(&self, key: &Key, data: Bytes) -> Result<PutOutcome> {
-        if !self.conditional_put {
-            return Err(Error::Unsupported {
-                op: Op::PutIfAbsent,
-            });
+        if !self.conditional_put.load(Ordering::Relaxed) {
+            let why = self
+                .unclaimed
+                .unwrap_or("the endpoint answered 501 (not implemented) to a conditional create");
+            return Err(self.unsupported_create(why));
         }
         let path = self.path(key, Op::PutIfAbsent)?;
-        self.retry.run(&*self.clock, &self.jitter, || {
-            self.create_once(key, &data, &path)
-        })
+        self.retry
+            .run_within(&*self.clock, &self.jitter, self.deadline(), || {
+                self.create_once(key, &data, &path)
+            })
     }
 
     fn list(&self, prefix: &KeyPrefix) -> Result<Vec<ObjectMeta>> {
@@ -380,13 +647,13 @@ impl Storage for CloudStorage {
         let start = if dir.is_empty() {
             None
         } else {
-            Some(Path::parse(dir).map_err(|e| Error::Io {
+            Some(Path::parse(dir).map_err(|_| Error::Io {
                 op: Op::List,
                 target: prefix.as_str().to_owned(),
-                source: io::Error::new(io::ErrorKind::InvalidInput, e),
+                source: io::Error::new(io::ErrorKind::InvalidInput, NOT_A_NAME),
             })?)
         };
-        let found = self.call(Op::List, prefix.as_str(), None, || {
+        let found = self.call(self.deadline(), Op::List, prefix.as_str(), None, || {
             let (store, start, whole) = (Arc::clone(&self.store), start.clone(), whole.clone());
             async move {
                 let mut found = Vec::new();
@@ -431,7 +698,7 @@ impl Storage for CloudStorage {
 
     fn delete(&self, key: &Key) -> Result<()> {
         let path = self.path(key, Op::Delete)?;
-        let deleted = self.call(Op::Delete, key.as_str(), Some(key), || {
+        let deleted = self.call(self.deadline(), Op::Delete, key.as_str(), Some(key), || {
             let (store, path) = (Arc::clone(&self.store), path.clone());
             async move { store.delete(&path).await }
         });
@@ -443,7 +710,7 @@ impl Storage for CloudStorage {
 
     fn capabilities(&self) -> Capabilities {
         Capabilities {
-            conditional_put: self.conditional_put,
+            conditional_put: self.conditional_put.load(Ordering::Relaxed),
             // S3, GCS and Azure list read-after-write (SPEC §10.1.2).
             strong_list: true,
             append: false,
@@ -451,13 +718,23 @@ impl Storage for CloudStorage {
     }
 }
 
+/// Shows the provider's store by its name (its `Display`: the bucket, or the account and container; never its `Debug`,
+/// which would show the credential provider), the credential step, the endpoint and the proxies without a secret (SPEC
+/// §10.1.2, Secrets).
 impl fmt::Debug for CloudStorage {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CloudStorage")
             .field("store", &self.store.to_string())
+            .field("credentials", &self.shown.credentials)
+            .field("endpoint", &self.shown.endpoint)
+            .field("proxy", &self.shown.proxy)
             .field("root", &self.root)
-            .field("conditional_put", &self.conditional_put)
+            .field(
+                "conditional_put",
+                &self.conditional_put.load(Ordering::Relaxed),
+            )
             .field("retry", &self.retry)
+            .field("request_budget", &self.budget)
             .finish_non_exhaustive()
     }
 }

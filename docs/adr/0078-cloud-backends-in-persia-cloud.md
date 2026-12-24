@@ -2,7 +2,7 @@
 
 - Status: proposed
 - Date: 2026-12-23
-- Related: SPEC §3, §10.1, §10.1.2, §10.2, §10.3, §10.4; ROADMAP 12.1.1–12.1.21, 12.3, 12.4, 12.5, 13.0; ADR-0001,
+- Related: SPEC §3, §10.1, §10.1.2, §10.2, §10.3, §10.4, §17; ROADMAP 12.1.1–12.1.32, 12.3, 12.4, 12.5, 13.0; ADR-0001,
   ADR-0003, ADR-0012, ADR-0063, ADR-0064 (its "Cloud backends and 0.6.11" consequence, owner decision o)
 
 ## Context
@@ -109,6 +109,40 @@ Also decided, in SPEC first and in leaves of their own (ROADMAP 12.1.4–12.1.21
   still limits an upload to 30 s until its response headers: SPEC §10.1.2 says so, and 12.1.5 replaces it;
 - credentials: object_store's chains with an injected environment; a Persia reader of the AWS shared config and
   credentials files (12.1.8); SSO, `credential_process` and GCP `external_account` after v1.0 (12.1.9).
+
+## Amendment (2026-12-24, ROADMAP 12.1.3–12.1.5)
+
+The owner accepted a read-only design (a designer and an adversarial verifier per area: credentials, secrets,
+conditional create, timeouts, budget and tracing; a synthesizer) on 2026-12-24. It changes decisions 5, 7 and 8 and
+the "also decided" list; SPEC §10.1, §10.1.2, §10.2 and §10.3 have the rules.
+
+- **Decision 5: Persia also owns the HTTP service.** reqwest has no idle timeout: its `read_timeout` runs from a
+  request's start, the upload included, to its response headers, and its `timeout` limits a whole request. Persia
+  therefore implements `object_store`'s `HttpService` over its `reqwest::Client`: the request body goes out in pieces
+  of at most 64 KiB, a watchdog fails a request that makes no progress in either direction for the idle timeout, and
+  each piece of the response body is timed. `http-body` (already in the graph through reqwest and hyper) becomes a
+  direct dependency of `persia-cloud`, approved by the owner. The client also follows no redirect and sends no
+  `Referer`, so no signature or SAS query reaches another host. Options: `connect_timeout` (5 s) and `idle_timeout`
+  (30 s), never a whole-request limit; the credential clients' 1 s for the instance metadata endpoints is kept as the
+  smaller of 1 s and the connect timeout.
+- **Decision 7: errors.** A 501 to a conditional create is `Unsupported`; any other 501 stays `Io`. A response the
+  HTTP stack cannot parse and an HTTP/2 reset are `Transient`. An error's text never holds library text (a response
+  body, a URL, a header): Persia classifies the library's error, then keeps the operation, key, status and transport
+  cause only.
+- **Decision 8: detection is deferred.** No writer open exists yet (a database on a `Storage` is ROADMAP 12.3.7), and
+  the engine sees only `dyn Storage`, so a probe has nothing to hook into. An explicit `conditional_put(true)` is
+  trusted; the probe and its hook are ROADMAP 12.1.29.
+- **Credentials** (12.1.3): Persia reads an injected `Environment` (by default a snapshot of the process's), only the
+  variables SPEC §10.3 lists, and gives the library explicit settings, never its `from_env` readers; the reads the
+  libraries still make from the process are listed in SPEC §10.3 (ROADMAP 12.1.22, 12.1.24). Persia selects the proxy
+  itself. The Azure CLI credential is never used.
+- **The request budget** is a deadline on one call's retries (`RetryPolicy::run_within`, `Clock::monotonic`, both
+  additive in `persia-storage`), unlimited unless `CloudOptions::request_budget` sets it. It is not a wrapper over
+  `Storage`: the retry loop runs inside `CloudStorage`, where a wrapper cannot reach it. The wrapper,
+  `persia_storage::TracedStorage`, traces each call; the retry loop traces each retry.
+- **No breaking change to `persia-storage` in 12.1.3–12.1.5** (owner, 2026-12-24): a reason on `Error::Unsupported`
+  (naming the provider and `CloudOptions::conditional_put`) moves into ROADMAP 12.1.7, which already breaks that
+  crate; a `warn` event names them until then.
 
 ## Consequences
 

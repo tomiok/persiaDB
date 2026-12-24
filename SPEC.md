@@ -3903,6 +3903,27 @@ waiting before retry `n` (from 0) a uniformly random duration in `0..=min(max_de
 jitter"; defaults 50 ms and 5 s). Sleeping goes through an injectable clock and the randomness through a seeded
 generator, so tests are deterministic. `put_if_absent` is the exception to blind retries: see its ambiguity rule
 above.
+A backend may also bound a call's retries by a **request budget** (ROADMAP 12.1.5; `RetryPolicy::run_within`): one
+deadline per `Storage` call, counted from the call's start on the clock's monotonic time (`Clock::monotonic`, which a
+change of the wall clock does not move) and shared by every retry loop the call runs (a `get_range` that also asks
+the object's size; a `put_if_absent` attempt reads the object back within itself). A retry starts only if its delay
+ends within the deadline; otherwise the call fails with the last error as it is (`Transient`). The first attempt
+always runs and an attempt in progress is never cut: a stalled transfer is the idle timeout's (§10.1.2). The budget
+bounds retries, not a call: a call can last its budget plus the attempt in flight of each retry loop it runs (a
+`get_range` whose range is refused also asks the size, whose first attempt always runs; one `put_if_absent` attempt
+is the create and its read-back). It is unlimited unless set (a budget whose deadline the clock cannot represent
+counts as unset), so `max_attempts` is the bound; `persia-cloud` takes it as `CloudOptions::request_budget`.
+
+**Tracing** (ROADMAP 12.1.5). `TracedStorage` wraps any `Storage` and states each call as one `debug` event (target
+`persia_storage::traced`): the operation, the key or prefix, the range, the bytes read or written or the objects
+listed, the outcome (`ok`, `created` or `already_exists`, or the error's kind and its top-level message) and the time the call took on the wrapper's
+clock. It forwards every call and the capabilities unchanged, starts no thread and keeps no state but its clock. The
+retry loop states each retry as a `debug` event (target `persia_storage::retry`: the operation, the key or prefix,
+the retry's number, its delay and the error's kind), and a loop its request budget ended as one more. No event holds
+a URL, an endpoint, a bucket, a query string, a header, a credential, a response body or an error's causes (a
+library's error can hold a request's URL): an error is its kind and top-level message only. Keys and prefixes are
+recorded: they name collections and blob ids, so a host that must not log them filters these targets out. Where a
+store gets the wrapper is decided where stores are opened (ROADMAP 12.1.13, 12.3).
 
 ### 10.1.1 Local backend layout (object-per-file, ADR-0012)
 `file:///…` stores each object as one file under a root directory. A key `s1/s2/…/sn` is the file
@@ -3983,50 +4004,84 @@ tokio, reqwest, rustls). No embedded crate depends on it yet: how `persia` opens
   Azure's library deletes through Blob Batch, which reports a failed key inside a successful response, so a busy
   provider's failure there is `Io`, not retried (ROADMAP 12.1.17).
 - **Threads.** Each store owns one runtime, built, driven and dropped only on its own thread (`persia-cloud-io`, its
-  name resolution on at most 2 threads named `persia-cloud-blocking`). A name resolution blocked in the
-  operating system can outlive a drop on its `persia-cloud-blocking` thread, which holds no store (ROADMAP 12.1.21). A call is queued to it and waited for on the
+  name resolution, and the EKS token file's read (§10.3), on at most 2 threads named `persia-cloud-blocking`). A name
+  resolution or a file read blocked in the operating system can outlive a drop on its `persia-cloud-blocking` thread,
+  which holds no store (ROADMAP 12.1.21). A call is queued to it and waited for on the
   caller's thread, which never runs the runtime itself, so a call from inside another runtime's task does not panic
   (it blocks that thread as local file I/O does). If the thread has stopped, or the store is used in a child after
   `fork`, the call fails at once (`Io`), never hangs. Dropping a store stops its thread and waits for it up to 5 s,
   then leaves it to end alone and logs an error; it never panics.
 - **Retries.** Persia's HTTP client and the library under it make one attempt per request (their own retries are off),
   and the store retries `Transient` failures with the shared policy of §10.1 (`CloudOptions::retry`, its clock and its
-  seeded jitter), so no retry happens outside that policy, except the HTTP stack's resend of a request it never
+  seeded jitter, and the request budget `CloudOptions::request_budget`, unlimited unless set), so no retry happens
+  outside that policy, except the HTTP stack's resend of a request it never
   sent (a pooled connection it saw closed first), which cannot have been applied. A request written to a pooled
   connection the server closed before the stack noticed is not resent there: it fails `Transient`, unapplied, and
   the policy retries it; pooled connections idle for 15 s are dropped, below the providers' own idle closes, to make
   that rare. One attempt can still be applied and reported as failed: the ambiguity rule of `put_if_absent` (§10.1)
-  is unchanged, and an `AlreadyExists` is read back before it is reported.
-- **Timeouts** (until ROADMAP 12.1.5 makes them options and defines a request budget): 5 s to connect, and 30 s from a
-  request's start to its response headers, the upload included, then 30 s between two reads of the body. A
-  download is not cut off while bytes arrive, but an upload that takes longer than 30 s always fails (`Transient`,
-  and every retry sends it again): 12.1.5 replaces this limit, and 12.1.12 splits large uploads.
+  is unchanged, and an `AlreadyExists` is read back before it is reported. Redirects are not followed and no
+  `Referer` is sent (ROADMAP 12.1.26): a 3xx response is `Io`, so no request, its signature or a SAS query included,
+  reaches another host than the endpoint.
+- **Timeouts** (ROADMAP 12.1.5): `CloudOptions::connect_timeout`, default 5 s, and `CloudOptions::idle_timeout`,
+  default 30 s, each from 1 ms to 1 h (another value fails the open, `OpenError::InvalidOption`, naming the option).
+  - A connection must be open within the connect timeout, its name resolution, TLS handshake and proxy tunnel
+    included, and never later than the idle timeout: the bound is the smaller of the two. The credential clients that
+    read the instance metadata endpoints (AWS IMDS, the GCE metadata server, Azure IMDS) ask for 1 s and get the
+    smaller of 1 s and the connect timeout, so a machine off the cloud fails fast; every other connection (the
+    store's, and the container, STS and OAuth credential clients) gets the connect timeout.
+  - Once it has started, a request fails `Transient` when it makes no **progress** for the idle timeout, in either
+    direction: progress is the HTTP stack taking the next piece (at most 64 KiB) of the request body, the response
+    headers arriving, or a piece of the response body arriving. No limit applies to a whole request: a transfer that
+    keeps moving is never cut off, whatever its length or speed.
+  - Progress is counted where the HTTP stack takes the body, so after the last piece is taken up to about 0.5 MiB
+    (the HTTP and TLS buffers) plus the operating system's send buffer must reach the server, and its answer begin,
+    within one idle timeout: at the default, an upload slower than about 16 KiB/s can fail at its end.
+  - On Linux a connection also sets `TCP_USER_TIMEOUT` to the idle timeout (data sent and unacknowledged that long
+    closes it) and TCP keepalive (15 s idle, 15 s interval, 3 probes).
+  - A timeout closes the connection; the attempt is `Transient` and the policy retries it, an upload from its start.
 - **TLS** is rustls with the platform's certificate verifier, on the ring provider, which a store installs as the
   process's default rustls provider when none is installed (a provider the process installed first is used instead,
   and a later `install_default` elsewhere in the process returns an error). `http://` endpoints are refused
-  unless the options allow them (an emulator), except the instance metadata endpoint the libraries read credentials
-  from.
-- **Errors**, mapped from the library's: a missing object is `NotFound`; a 5xx other than 501, a 429, a 408, a timeout and a
-  connection or transfer failure are `Transient`; a 501 and a redirect with no `Location` (S3's answer to a bucket
-  in another region than the store's) are `Io`, not retried; a 409 on a plain `put` is `Transient`; a conditional create that finds the object
-  is `AlreadyExists` (then resolved, §10.1), and one whose read-back finds no object is `Transient` (it conflicted with
-  a write in flight, S3's 409 `ConditionalRequestConflict`), so no response body is parsed for it; 401 and 403 are
+  unless the options allow them (an emulator), except the endpoints the libraries read credentials from: the instance
+  metadata endpoints, ECS's `169.254.170.2`, a container full URI on a host §10.3 allows, and Azure's identity
+  endpoint.
+- **Errors**, mapped from the library's: a missing object is `NotFound`; a 5xx other than 501, a 429, a 408, a
+  timeout (connect or idle), a connection or transfer failure and a response the HTTP stack cannot parse are
+  `Transient`; a 501 to a conditional create is `Unsupported` (the endpoint does not implement it; ROADMAP 12.1.4);
+  any other 501, and a 3xx (redirects are not followed: S3's answer to a bucket in another region than the store's is
+  one), are `Io`, not retried; a 409 on a plain `put` is `Transient`; a conditional create that finds the object (a
+  412 or a 409, and a 304, which GCS and Azure send, from any provider: the read-back decides) is `AlreadyExists`
+  (then resolved, §10.1), and one whose read-back finds no object is `Transient` (it conflicted with a write in
+  flight, S3's 409 `ConditionalRequestConflict`), so no response body is parsed for it; 401 and 403 are
   `Io` (an error of kind `PermissionDenied`, not retried) until ROADMAP 12.1.7 gives them a kind of their own
-  (`Denied`, with `ErrorKind` made `#[non_exhaustive]`); anything else is `Io`.
-- **Capabilities.** `conditional_put` for the providers' own endpoints. With an overridden endpoint a store that
-  ignores `If-None-Match` would let two writers both see `Created`, so it is claimed only when
-  `CloudOptions::conditional_put(true)` says the endpoint honours it (and `put_if_absent` is `Unsupported`
-  otherwise); detection is ROADMAP 12.1.4. `strong_list`: yes (S3, GCS and Azure list read-after-write). `append`: no.
-- **What a store reads from its machine** (until ROADMAP 12.1.3 injects it): on S3 and Azure, the instance metadata
-  credentials only (an EC2 instance, an Azure VM's managed identity, sent with the `IDENTITY_HEADER` value when it
-  is set); on GCS with signing on, the gcloud application default credentials file under `$HOME` (`%APPDATA%` on
-  Windows), read when the store is opened if it exists (one the library cannot use fails the open), else the
-  instance metadata, at the host `GCE_METADATA_HOST`, `GCE_METADATA_ROOT` or `GCE_METADATA_IP` names when set. Requests go through the proxy
-  `HTTPS_PROXY`, `HTTP_PROXY` or `ALL_PROXY` names unless `NO_PROXY` excludes the host, as other tools on the machine
-  do. Nothing else from the environment is read.
+  (`Denied`, with `ErrorKind` made `#[non_exhaustive]`); anything else is `Io`. An error's text and causes never
+  hold a response body, a request URL, a header or a credential: a cloud error is described by its operation, its
+  key, the HTTP status and, for a request that got no response, the transport cause (connect, timeout, interrupted,
+  with the operating system's error kind); the library's error is read to classify it, then dropped. The provider's
+  error code joins it with ROADMAP 12.1.6.
+- **Capabilities.** `conditional_put` for the providers' own endpoints (unless `CloudOptions::conditional_put(false)`).
+  With an overridden endpoint a store that ignores `If-None-Match` would let two writers both see `Created`, so it is
+  claimed only when `CloudOptions::conditional_put(true)` says the endpoint honours it. That claim is trusted: nothing
+  tells a store that ignores the condition from one that honours it on a single create, so claiming it for such a
+  store can let two writers both see `Created` (§10.4). Without the capability `put_if_absent` is `Unsupported` before
+  any request, and so is one the endpoint answers with a 501, which also withdraws the capability for the store's
+  life: `capabilities()` says what a caller can count on from then on. A `warn` event (target `persia_cloud`), once per
+  store, names the provider and the option, and the error says only that `put_if_absent` is not supported (a reason
+  on `Unsupported` comes with ROADMAP 12.1.7). Decided, not yet built (ROADMAP 12.1.29): with the option unset on an
+  overridden endpoint, a writer's open probes it (two conditional creates of one `probes/<32 hex digits>` object with
+  different bytes, then its delete; the capability is claimed when the second create is refused); a read-only open
+  never probes, and an explicit setting is never probed. `strong_list`: yes (S3, GCS and Azure list read-after-write).
+  `append`: no.
+- **Secrets** (SPEC §17). An explicit credential, a proxy's user information and every value of the store's
+  environment (§10.3) are kept out of every `Debug`, `Display`, error and `tracing` event of `persia-cloud`:
+  `CloudOptions`' and `CloudStorage`'s `Debug` show the credential's kind, the names of the environment's variables,
+  and an endpoint or a proxy without its user information, query or fragment. An endpoint (and a container, STS or
+  metadata endpoint from the environment) with user information, a query or a fragment fails the open. Credentials are
+  not wiped from memory: the provider library keeps its own copies.
+- **What a store reads from its machine** is §10.3's.
 - **Decided, not yet built**: a bucket or container that does not exist is never `NotFound` or an empty listing, the
-  cloud form of §10.1.1's "a missing root is `Io`" (ROADMAP 12.1.6); credentials from each provider's chain (§10.3)
-  with explicit overrides and an injected environment (12.1.3, the AWS shared files 12.1.8).
+  cloud form of §10.1.1's "a missing root is `Io`" (ROADMAP 12.1.6); the AWS shared config and credentials files
+  (12.1.8).
 
 ### 10.2 URL schemes
 `persia::open("app.persia")`, `file:///…`, `s3://bucket/prefix`, `gs://bucket/prefix`, `az://account/container/prefix`,
@@ -4066,10 +4121,107 @@ environment or credentials, so a malformed one is an invalid argument whether or
 - A URL that parses has one **canonical text**: the scheme in lowercase, the names, and the prefix with every byte but
   ASCII letters, digits, `-`, `.`, `_`, `~` and `/` percent-encoded in uppercase hex; it parses back to the same URL.
 - `memory://` has no form yet: it is unsupported whatever follows it.
+- A refused URL is quoted in the error with its user information, and everything from its first `?` or `#` after it,
+  replaced by `<redacted>`: either can hold a credential (a SAS token is a query). The user information is everything
+  before the last `@` anywhere in the text, since a password can hold a `/`, a `?` or a `#`; a prefix or a query with
+  an `@` is redacted with it, an over-redaction, never a leak. A name the error quotes is `<redacted>` too when the
+  text has an `@`.
 
 ### 10.3 Credentials
 Use each provider's standard chain: env vars, shared config files, IMDS / IRSA / Workload Identity / managed identity.
 Explicit options are overrides, not requirements. Endpoint override supported (MinIO, fake-gcs, Azurite).
+
+In `persia-cloud` (§10.1.2, ROADMAP 12.1.3):
+- **The environment.** A store reads its configuration from an `Environment`: by default a snapshot of the process
+  environment taken when the store is opened, or the one `CloudOptions::environment` gives (a test passes
+  `Environment::empty()` with its own variables). Persia reads only the variables listed here from it, never from the
+  process, and gives what it found to the provider's library as explicit settings, so the library's own readers of
+  the environment are never used; the reads the libraries still make themselves are listed under "Read by the
+  libraries". A variable set to the empty string is unset. On Windows, names compare without ASCII case. A value that
+  must be text and is not UTF-8 fails the open, naming the variable. A file a variable names (a token file, a
+  credentials file) is read when the library reads it: the GCS credentials file when the store is opened, a token file
+  when a credential is first needed.
+- **Explicit credentials** (`CloudOptions::credentials`) replace the provider's chain: an AWS access key with its
+  secret and an optional session token; a GCS service-account key, or a credentials file (a service account's or
+  gcloud's authorized user's); an Azure account key, SAS token, client secret (tenant, client, secret) or managed
+  identity (optionally a user-assigned one's client id). Credentials of another provider than the URL's fail the
+  open (`OpenError::Credentials`), and so does a session token on credentials other than an AWS key. The endpoints
+  explicit credentials use still come from the environment (`AZURE_AUTHORITY_HOST`, `IDENTITY_ENDPOINT`). No
+  credential runs a process: the Azure CLI's is never used, whatever the environment says.
+- **S3**, the first step that applies:
+  1. explicit credentials;
+  2. `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, with `AWS_SESSION_TOKEN` if set (one of the pair without the
+     other fails the open, naming the missing one);
+  3. web identity (IRSA): `AWS_WEB_IDENTITY_TOKEN_FILE` and `AWS_ROLE_ARN`, with `AWS_ROLE_SESSION_NAME`, at the STS
+     endpoint `AWS_ENDPOINT_URL_STS` names (HTTPS only) or the region's;
+  4. an ECS task role: `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`, at `http://169.254.170.2` (a path that starts with
+     `/`, without `@` or `\`, so it cannot move the host);
+  5. EKS Pod Identity or another container endpoint: `AWS_CONTAINER_CREDENTIALS_FULL_URI` with
+     `AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE`, over `https://` to any host, over `http://` only to an IP address in
+     loopback, `169.254.170.2`, `169.254.170.23`, `fd00:ec2::23`, or `localhost` (no name is resolved at open);
+  6. the instance metadata (IMDSv2) at `AWS_EC2_METADATA_SERVICE_ENDPOINT`, or `http://169.254.169.254`.
+
+  Refused, the open failing with the variable named, only where the chain reaches that step: a full URI without a
+  token file (`AWS_CONTAINER_AUTHORIZATION_TOKEN`, the token by value, is not supported; when both are set the file
+  wins, as in the AWS SDKs), or over `http://` to another host; and, at step 6, `AWS_EC2_METADATA_DISABLED=true`
+  (nothing is left) or `AWS_PROFILE`, `AWS_CONFIG_FILE` or `AWS_SHARED_CREDENTIALS_FILE` set (the shared files are
+  ROADMAP 12.1.8: refused rather than silently passed over for the instance metadata). The region is
+  `CloudOptions::region`, else `AWS_REGION`, else `AWS_DEFAULT_REGION`, else `us-east-1` (no discovery: ROADMAP
+  12.1.27). Endpoints from the environment (`AWS_ENDPOINT_URL`, `AWS_ENDPOINT_URL_S3`) are 12.1.8's, with the
+  profiles' endpoints.
+- **GCS**, the first step that applies:
+  1. explicit credentials;
+  2. the file `GOOGLE_APPLICATION_CREDENTIALS` names (it must exist);
+  3. gcloud's file `$HOME/.config/gcloud/application_default_credentials.json`
+     (`%APPDATA%\gcloud\application_default_credentials.json` on Windows), the variable from the store's environment,
+     if the file exists;
+  4. the GCE metadata server.
+
+  A credentials file is read when the store opens: a regular file of at most 1 MiB (anything else, such as a
+  directory, a FIFO or `/dev/zero`, fails the open; the library reads the path again, ROADMAP 12.1.35). One of a
+  type the library cannot use (anything but `service_account` and `authorized_user`, such as `external_account` and
+  `impersonated_service_account`: ROADMAP 12.1.9), or not valid, fails the open, naming where it came from and,
+  when it has one, its type, never its content. `CLOUDSDK_CONFIG` is not read. A store always names its endpoint
+  (Google's, or `CloudOptions::endpoint`), so a service-account key's own `gcs_base_url` never moves it; a key's
+  `disable_oauth: true` turns signing off.
+- **Azure**, the first step that applies (the library's order: workload identity before a client secret):
+  1. explicit credentials;
+  2. `AZURE_STORAGE_KEY`, the account key;
+  3. workload identity: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_FEDERATED_TOKEN_FILE`, at the authority
+     `AZURE_AUTHORITY_HOST` names (HTTPS only, so a token or a secret never crosses plain HTTP)
+     or Microsoft's;
+  4. a client secret: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_CLIENT_SECRET`, at the same authority;
+  5. `AZURE_STORAGE_SAS_TOKEN`;
+  6. managed identity (a user-assigned one when `AZURE_CLIENT_ID` is set), at `IDENTITY_ENDPOINT` or the instance
+     metadata endpoint.
+
+  Persia gives the library only the step it picked.
+- **Not read**, by any provider: variables that allow plain HTTP or skip certificate checks (`*_ALLOW_HTTP`,
+  `*_ALLOW_INVALID_CERTIFICATES`), `AZURE_USE_AZURE_CLI`, `AZURE_CREDENTIAL_TYPE`, `AZURE_STORAGE_USE_EMULATOR`, the
+  library's other names for these variables and its Fabric variables; the AWS shared files (ROADMAP 12.1.8); SSO,
+  `credential_process` and `external_account` (12.1.9).
+- **Proxy.** Requests go through the proxy `CloudOptions::proxy` names (or none, `Proxy::none()`), else the one the
+  store's environment names, read as hyper-util and most tools read it: `HTTPS_PROXY` (else `https_proxy`) for
+  `https://`, `HTTP_PROXY` (else `http_proxy`) for `http://`, `ALL_PROXY` (else `all_proxy`) for either when that
+  one is unset; hosts `NO_PROXY` (else `no_proxy`) lists go direct (it applies to a proxy from the environment, not
+  to the option's); and none at all when `REQUEST_METHOD` is set (a CGI process, where `HTTP_PROXY` can come from a
+  request's header). A value without a scheme is `http://`; a proxy has no path (a trailing `/` aside). Only
+  `http://` and `https://` proxies: another scheme (SOCKS) or a value that does not parse fails the open, naming
+  the variable or the option, never the value. A proxy's user information is sent as `Proxy-Authorization` only.
+  The default instance metadata hosts, and the container, identity and instance metadata endpoints the store's
+  environment names, never go through a proxy; a GCE metadata host the library takes from the process (Read by the
+  libraries, below) is not excluded until ROADMAP 12.1.22. STS and the OAuth authorities go through it, as the
+  store's own requests.
+- **Endpoints.** `CloudOptions::endpoint`, and every endpoint read from the environment, is
+  `http(s)://host[:port][/path]`: user information (an `@` anywhere, as redaction takes everything before the last
+  one for it), a query or a fragment fails the open (§10.1.2, Secrets).
+- **Read by the libraries**, from the process, not the store's environment (ROADMAP 12.1.22 for the credentials,
+  12.1.24 for the TLS roots): on GCS, when the store's environment leads to no credentials file, gcloud's file under
+  the process's `$HOME` (`%APPDATA%`), then the metadata server at the host `GCE_METADATA_HOST`, `GCE_METADATA_ROOT`
+  or `GCE_METADATA_IP` names (plain HTTP); on Azure managed identity, `IDENTITY_HEADER`, sent to the identity
+  endpoint, the instance metadata's included; the TLS roots `SSL_CERT_FILE` and `SSL_CERT_DIR` (the platform
+  verifier, on Linux and the BSDs); `TOKIO_UNSTABLE_SHARDED_BLOCKING_QUEUE` (the runtime); and the operating system
+  resolver's configuration.
 
 ### 10.4 Remote commit protocol
 Remote layout:

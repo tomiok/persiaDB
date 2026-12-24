@@ -80,6 +80,7 @@ const CLOUD_CRATE: &str = "persia-cloud";
 /// and TLS stack Persia builds for it in `persia-cloud` only (rustls also in the binaries, for the server's TLS), tokio
 /// in `persia-cloud` and `persia-server`. The embedded stack never reaches a runtime ([`no_async`]).
 const CLOUD_ONLY: &[(&str, &[&str])] = &[
+    ("http-body", &[CLOUD_CRATE]),
     ("object_store", &[CLOUD_CRATE]),
     ("reqwest", &[CLOUD_CRATE]),
     ("ring", &[CLOUD_CRATE]),
@@ -621,9 +622,17 @@ mod tests {
 
     #[test]
     fn cloud_crates_stay_where_adr_0078_puts_them() {
-        let ext = ext(&["object_store", "reqwest", "ring", "rustls", "tokio"]);
+        let ext = ext(&[
+            "http-body",
+            "object_store",
+            "reqwest",
+            "ring",
+            "rustls",
+            "tokio",
+        ]);
         let md = metadata(
             &[
+                ("persia-cloud", "http-body", None),
                 ("persia-cloud", "object_store", None),
                 ("persia-cloud", "reqwest", None),
                 ("persia-cloud", "ring", None),
@@ -639,6 +648,7 @@ mod tests {
         for (krate, target, kind) in [
             ("persia-storage", "object_store", None),
             ("persia-engine", "tokio", Some("dev")),
+            ("persia-blob", "http-body", None),
             ("persia-server", "object_store", None),
             ("persia", "reqwest", None),
             ("persia-blob", "ring", Some("build")),

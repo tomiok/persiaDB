@@ -1,12 +1,15 @@
 //! Retrying transient failures: exponential backoff with full jitter (SPEC §10.1).
 //!
 //! Sleeping goes through a [`Clock`] and the jitter through a seeded [`Jitter`] generator, so tests replay the exact
-//! schedule without waiting.
+//! schedule without waiting. A call may bound its retries by a request budget ([`deadline`],
+//! [`RetryPolicy::run_within`]) on the clock's monotonic time. Each retry, and a loop the budget ended, is a `debug`
+//! event of target `persia_storage::retry` that holds the error's kind and never its causes (SPEC §10.1 "Tracing").
 
 use core::time::Duration;
 use std::hash::{BuildHasher, RandomState};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 use bytes::Bytes;
 
@@ -33,6 +36,34 @@ pub trait Clock: Send + Sync {
     fn now(&self) -> SystemTime {
         SystemTime::now()
     }
+
+    /// Time since a fixed, arbitrary origin; never goes backward, and a change of the wall clock does not move it.
+    /// What a request budget ([`deadline`], [`RetryPolicy::run_within`]) and a call's duration are measured on.
+    ///
+    /// The default is the time elapsed on [`Instant`] since an origin the process takes the first time any clock is
+    /// asked, so a clock that only implements `sleep` (one that records the delays) still measures real time; a
+    /// test clock that must see its own sleeps implements `monotonic` too (as [`ManualClock`] does).
+    fn monotonic(&self) -> Duration {
+        static ORIGIN: OnceLock<Instant> = OnceLock::new();
+        ORIGIN.get_or_init(Instant::now).elapsed()
+    }
+}
+
+/// The deadline of a request budget of `budget` that starts now, as a value of `clock`'s
+/// [`monotonic`](Clock::monotonic) time, for [`RetryPolicy::run_within`] (SPEC §10.1). `None` is unlimited: no budget,
+/// or one so large that the deadline would overflow.
+///
+/// ```
+/// use std::time::{Duration, UNIX_EPOCH};
+/// use persia_storage::retry::{Clock, ManualClock, deadline};
+///
+/// let clock = ManualClock::new(UNIX_EPOCH);
+/// clock.advance(Duration::from_secs(5));
+/// assert_eq!(deadline(&clock, Some(Duration::from_secs(2))), Some(Duration::from_secs(7)));
+/// assert_eq!(deadline(&clock, None), None);
+/// ```
+pub fn deadline(clock: &dyn Clock, budget: Option<Duration>) -> Option<Duration> {
+    budget.and_then(|budget| clock.monotonic().checked_add(budget))
 }
 
 /// The real clock: [`std::thread::sleep`] and [`SystemTime::now`].
@@ -46,7 +77,10 @@ impl Clock for SystemClock {
 }
 
 /// A clock that only moves when told to: [`Clock::sleep`] and [`ManualClock::advance`] add to its time, so a test of
-/// anything that reads [`Clock::now`] is deterministic.
+/// anything that reads [`Clock::now`] or [`Clock::monotonic`] is deterministic.
+///
+/// Its monotonic time starts at zero and moves with `advance` and `sleep` only: [`set`](Self::set) changes the wall
+/// clock alone, as a change of the system time does not move a real monotonic clock.
 ///
 /// ```
 /// use std::time::{Duration, UNIX_EPOCH};
@@ -56,33 +90,48 @@ impl Clock for SystemClock {
 /// clock.advance(Duration::from_secs(60));
 /// clock.sleep(Duration::from_secs(1));
 /// assert_eq!(clock.now(), UNIX_EPOCH + Duration::from_secs(61));
+/// clock.set(UNIX_EPOCH);
+/// assert_eq!(clock.monotonic(), Duration::from_secs(61));
 /// ```
 #[derive(Debug)]
 pub struct ManualClock {
     now: std::sync::Mutex<SystemTime>,
+    // Its own field, not derived from `now`: `set` may move `now` back, and this must never go backward.
+    monotonic: std::sync::Mutex<Duration>,
 }
 
 impl ManualClock {
-    /// A clock that reads `start` until it is moved.
+    /// A clock that reads `start` until it is moved, with its monotonic time at zero.
     pub const fn new(start: SystemTime) -> Self {
         Self {
             now: std::sync::Mutex::new(start),
+            monotonic: std::sync::Mutex::new(Duration::ZERO),
         }
     }
 
-    /// Moves the clock forward by `by`; a move past the latest time the platform represents leaves the clock where
-    /// it is (so does a `sleep` that long).
+    /// Moves the clock, and its monotonic time, forward by `by`; a move past the latest time the platform represents
+    /// leaves the wall clock where it is, and a move past [`Duration::MAX`] leaves the monotonic time where it is (so
+    /// does a `sleep` that long).
     pub fn advance(&self, by: Duration) {
-        let mut now = self
-            .now
+        {
+            let mut now = self
+                .now
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(later) = now.checked_add(by) {
+                *now = later;
+            }
+        }
+        let mut monotonic = self
+            .monotonic
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(later) = now.checked_add(by) {
-            *now = later;
+        if let Some(later) = monotonic.checked_add(by) {
+            *monotonic = later;
         }
     }
 
-    /// Sets the clock to `to`, forward or back.
+    /// Sets the wall clock to `to`, forward or back. The monotonic time does not move.
     pub fn set(&self, to: SystemTime) {
         *self
             .now
@@ -99,6 +148,13 @@ impl Clock for ManualClock {
     fn now(&self) -> SystemTime {
         *self
             .now
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn monotonic(&self) -> Duration {
+        *self
+            .monotonic
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -215,7 +271,7 @@ impl RetryPolicy {
     }
 
     /// Runs `op` until it succeeds, fails with a non-retryable error, or `max_attempts` are used up; sleeps
-    /// [`delay`](Self::delay) on `clock` between attempts.
+    /// [`delay`](Self::delay) on `clock` between attempts: [`run_within`](Self::run_within) with no request budget.
     ///
     /// # Errors
     /// The first non-retryable error, or the last retryable one.
@@ -223,13 +279,77 @@ impl RetryPolicy {
         &self,
         clock: &dyn Clock,
         jitter: &Jitter,
+        op: impl FnMut() -> Result<T>,
+    ) -> Result<T> {
+        self.run_within(clock, jitter, None, op)
+    }
+
+    /// Runs `op` as [`run`](Self::run) does, within a request budget that ends at `deadline`, a value of `clock`'s
+    /// [`monotonic`](Clock::monotonic) time ([`deadline()`] computes it; `None` is unlimited). SPEC §10.1.
+    ///
+    /// A retry starts only if its delay ends by the deadline; otherwise the loop stops, without sleeping, and returns
+    /// the last error as it is. The first attempt always runs, even past the deadline, and an attempt in progress is
+    /// never cut, so a loop lasts at most its deadline plus one attempt. One deadline may be shared by every loop a
+    /// call runs; such a call can then last its budget plus one attempt of each loop.
+    ///
+    /// ```
+    /// use std::time::{Duration, UNIX_EPOCH};
+    /// use persia_storage::retry::{ManualClock, Jitter, RetryPolicy, deadline};
+    /// use persia_storage::{Error, ErrorKind, Op};
+    ///
+    /// let clock = ManualClock::new(UNIX_EPOCH);
+    /// let policy = RetryPolicy { max_attempts: 100, ..RetryPolicy::default() };
+    /// let budget = deadline(&clock, Some(Duration::from_secs(1)));
+    /// let mut calls = 0;
+    /// let out: Result<(), Error> = policy.run_within(&clock, &Jitter::new(1), budget, || {
+    ///     calls += 1;
+    ///     Err(Error::Transient { op: Op::Get, target: "k".into(), source: "503".into() })
+    /// });
+    /// assert_eq!(out.unwrap_err().kind(), ErrorKind::Transient);
+    /// assert!(calls < 100, "the budget ended the retries");
+    /// ```
+    ///
+    /// # Errors
+    /// The first non-retryable error, or the last retryable one.
+    pub fn run_within<T>(
+        &self,
+        clock: &dyn Clock,
+        jitter: &Jitter,
+        deadline: Option<Duration>,
         mut op: impl FnMut() -> Result<T>,
     ) -> Result<T> {
         let mut retry = 0u32;
         loop {
             match op() {
                 Err(err) if err.is_retryable() && retry.saturating_add(1) < self.max_attempts => {
-                    clock.sleep(self.delay(retry, jitter.next_u64()));
+                    let delay = self.delay(retry, jitter.next_u64());
+                    let (op_name, key) = transient_subject(&err);
+                    if let Some(deadline) = deadline {
+                        // An end past what a `Duration` holds is past any deadline.
+                        let in_budget = clock
+                            .monotonic()
+                            .checked_add(delay)
+                            .is_some_and(|end| end <= deadline);
+                        if !in_budget {
+                            tracing::debug!(
+                                op = op_name.map(tracing::field::display),
+                                key,
+                                retries = retry,
+                                kind = ?err.kind(),
+                                "storage request budget spent"
+                            );
+                            return Err(err);
+                        }
+                    }
+                    tracing::debug!(
+                        op = op_name.map(tracing::field::display),
+                        key,
+                        retry,
+                        delay_ms = millis(delay),
+                        kind = ?err.kind(),
+                        "storage retry"
+                    );
+                    clock.sleep(delay);
                     retry = retry.saturating_add(1);
                 }
                 out => return out,
@@ -292,6 +412,20 @@ fn nanos(d: Duration) -> u64 {
     u64::try_from(d.as_nanos()).unwrap_or(u64::MAX)
 }
 
+/// Whole milliseconds, at most `u64::MAX`.
+pub(crate) fn millis(d: Duration) -> u64 {
+    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// The operation and key (or prefix) a retried error names. Only [`Error::Transient`] is retried; the error's source
+/// is left out on purpose: a backend's error can hold a request's URL or a credential (SPEC §10.1 "Tracing").
+fn transient_subject(err: &Error) -> (Option<Op>, &str) {
+    match err {
+        Error::Transient { op, target, .. } => (Some(*op), target),
+        _ => (None, ""),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
@@ -307,6 +441,11 @@ mod tests {
     impl Clock for RecordingClock {
         fn sleep(&self, duration: Duration) {
             self.0.lock().unwrap().push(duration);
+        }
+
+        // Only sleeping moves it, so a deadline test sees exactly the delays the loop slept.
+        fn monotonic(&self) -> Duration {
+            self.0.lock().unwrap().iter().sum()
         }
     }
 
@@ -599,6 +738,218 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!((out, gets), (expected, 1));
+        }
+    }
+
+    #[test]
+    fn manual_clock_monotonic_time_moves_with_advance_and_sleep_not_with_set() {
+        let clock = ManualClock::new(SystemTime::UNIX_EPOCH);
+        assert_eq!(clock.monotonic(), Duration::ZERO);
+        clock.advance(Duration::from_secs(60));
+        clock.sleep(Duration::from_secs(1));
+        assert_eq!(clock.monotonic(), Duration::from_secs(61));
+        // A change of the wall clock, back or forward, does not move it.
+        clock.set(SystemTime::UNIX_EPOCH);
+        assert_eq!(clock.monotonic(), Duration::from_secs(61));
+        clock.set(SystemTime::UNIX_EPOCH + Duration::from_secs(3600));
+        assert_eq!(clock.monotonic(), Duration::from_secs(61));
+        assert_eq!(
+            clock.now(),
+            SystemTime::UNIX_EPOCH + Duration::from_secs(3600)
+        );
+        // Past the largest duration it stays where it is, as the wall clock does.
+        clock.advance(Duration::MAX);
+        assert_eq!(clock.monotonic(), Duration::from_secs(61));
+    }
+
+    #[test]
+    fn the_system_clock_monotonic_time_never_goes_backward() {
+        let first = SystemClock.monotonic();
+        SystemClock.sleep(Duration::from_millis(1));
+        let second = SystemClock.monotonic();
+        assert!(second >= first.saturating_add(Duration::from_millis(1)));
+    }
+
+    /// Fails with a transient error naming the attempt (`attempt-1`, ...) until attempt `succeed_at`, if any.
+    fn attempts(calls: &mut u32, succeed_at: Option<u32>) -> Result<u32> {
+        *calls += 1;
+        if Some(*calls) == succeed_at {
+            return Ok(*calls);
+        }
+        Err(Error::Transient {
+            op: Op::Get,
+            target: format!("attempt-{calls}"),
+            source: "503".into(),
+        })
+    }
+
+    fn target(err: &Error) -> &str {
+        match err {
+            Error::Transient { target, .. } => target,
+            other => panic!("not transient: {}", Causes(other)),
+        }
+    }
+
+    #[test]
+    fn run_within_without_a_deadline_is_run() {
+        for succeed_at in [Some(1), Some(3), None] {
+            let (a, b) = (RecordingClock::default(), RecordingClock::default());
+            let (mut calls_a, mut calls_b) = (0, 0);
+            let out_a = policy().run(&a, &Jitter::new(5), || attempts(&mut calls_a, succeed_at));
+            let out_b = policy().run_within(&b, &Jitter::new(5), None, || {
+                attempts(&mut calls_b, succeed_at)
+            });
+            assert_eq!(calls_a, calls_b);
+            assert_eq!(*a.0.lock().unwrap(), *b.0.lock().unwrap());
+            match (out_a, out_b) {
+                (Ok(x), Ok(y)) => assert_eq!(x, y),
+                (Err(x), Err(y)) => assert_eq!(target(&x), target(&y)),
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_deadline_ends_the_loop_with_the_last_error_before_a_sleep_past_it() {
+        let p = RetryPolicy {
+            max_attempts: 10,
+            ..policy()
+        };
+        let jitter = Jitter::new(11);
+        let schedule: Vec<Duration> = (0..3).map(|n| p.delay(n, jitter.next_u64())).collect();
+        assert!(schedule.iter().all(|d| !d.is_zero()), "{schedule:?}");
+        // Retry 1's delay ends exactly at the deadline, so it runs; retry 2's would end past it.
+        let deadline = schedule[0] + schedule[1];
+        let clock = RecordingClock::default();
+        let mut calls = 0;
+        let err = p
+            .run_within(&clock, &Jitter::new(11), Some(deadline), || {
+                attempts(&mut calls, None)
+            })
+            .unwrap_err();
+        assert_eq!(calls, 3);
+        assert_eq!(target(&err), "attempt-3", "the last error, as it is");
+        assert_eq!(err.kind(), ErrorKind::Transient);
+        assert_eq!(*clock.0.lock().unwrap(), schedule[..2]);
+        assert!(clock.monotonic() <= deadline);
+    }
+
+    #[test]
+    fn the_first_attempt_runs_when_the_deadline_has_passed() {
+        let clock = ManualClock::new(SystemTime::UNIX_EPOCH);
+        clock.advance(Duration::from_secs(10));
+        let past = Some(Duration::from_secs(1));
+        let mut calls = 0;
+        let out = policy().run_within(&clock, &Jitter::new(1), past, || {
+            attempts(&mut calls, Some(1))
+        });
+        assert_eq!((out.unwrap(), calls), (1, 1));
+        let mut calls = 0;
+        let err = policy()
+            .run_within(&clock, &Jitter::new(1), past, || attempts(&mut calls, None))
+            .unwrap_err();
+        assert_eq!((target(&err), calls), ("attempt-1", 1));
+        assert_eq!(clock.monotonic(), Duration::from_secs(10), "no sleep");
+    }
+
+    #[test]
+    fn a_delay_that_overflows_the_monotonic_time_is_past_the_deadline() {
+        let clock = ManualClock::new(SystemTime::UNIX_EPOCH);
+        clock.advance(Duration::MAX);
+        let mut calls = 0;
+        let err = policy()
+            .run_within(&clock, &Jitter::new(11), Some(Duration::MAX), || {
+                attempts(&mut calls, None)
+            })
+            .unwrap_err();
+        assert_eq!((target(&err), calls), ("attempt-1", 1));
+    }
+
+    #[test]
+    fn deadline_is_the_budget_from_now_and_unlimited_when_it_overflows() {
+        let clock = ManualClock::new(SystemTime::UNIX_EPOCH);
+        clock.advance(Duration::from_secs(5));
+        assert_eq!(deadline(&clock, None), None);
+        assert_eq!(
+            deadline(&clock, Some(Duration::from_secs(2))),
+            Some(Duration::from_secs(7))
+        );
+        assert_eq!(deadline(&clock, Some(Duration::MAX)), None);
+    }
+
+    fn transient_with_secret() -> Error {
+        Error::Transient {
+            op: Op::GetRange,
+            target: "segments/c/1.seg".into(),
+            source: "FAKE-SECRET-123".into(),
+        }
+    }
+
+    #[test]
+    fn every_retry_is_a_debug_event_with_its_fields() {
+        let clock = RecordingClock::default();
+        let mut calls = 0;
+        let (out, events) = crate::traced::capture::capture(|| {
+            policy().run(&clock, &Jitter::new(42), || {
+                calls += 1;
+                if calls < 3 {
+                    Err(transient_with_secret())
+                } else {
+                    Ok(calls)
+                }
+            })
+        });
+        assert_eq!(out.unwrap(), 3);
+        let sleeps = clock.0.lock().unwrap().clone();
+        assert_eq!(events.len(), 2, "{events:?}");
+        for ((n, event), slept) in (0u32..).zip(&events).zip(&sleeps) {
+            assert_eq!(event.target, "persia_storage::retry");
+            assert_eq!(event.level, tracing::Level::DEBUG);
+            assert_eq!(event.field("message"), Some("storage retry"));
+            assert_eq!(event.field("op"), Some("get_range"));
+            assert_eq!(event.field("key"), Some("segments/c/1.seg"));
+            assert_eq!(event.field("retry"), Some(n.to_string().as_str()));
+            assert_eq!(
+                event.field("delay_ms"),
+                Some(slept.as_millis().to_string().as_str())
+            );
+            assert_eq!(event.field("kind"), Some("Transient"));
+            assert!(!event.holds("FAKE-SECRET-123"), "{event:?}");
+        }
+    }
+
+    #[test]
+    fn a_loop_the_budget_ended_is_one_more_event() {
+        let clock = ManualClock::new(SystemTime::UNIX_EPOCH);
+        let p = RetryPolicy {
+            max_attempts: 10,
+            base_delay: Duration::from_secs(1),
+            max_delay: Duration::from_secs(1),
+        };
+        // A budget of exactly retry 0's delay: retry 0 fits, retry 1 (a delay above zero) does not.
+        let jitter = Jitter::new(3);
+        let first = p.delay(0, jitter.next_u64());
+        let second = p.delay(1, jitter.next_u64());
+        assert!(!second.is_zero(), "{second:?}");
+        let budget = deadline(&clock, Some(first));
+        let (err, events) = crate::traced::capture::capture(|| {
+            p.run_within(&clock, &Jitter::new(3), budget, || -> Result<()> {
+                Err(transient_with_secret())
+            })
+            .unwrap_err()
+        });
+        assert_eq!(err.kind(), ErrorKind::Transient);
+        assert_eq!(events.len(), 2, "{events:?}");
+        let spent = &events[1];
+        assert_eq!(spent.target, "persia_storage::retry");
+        assert_eq!(spent.level, tracing::Level::DEBUG);
+        assert_eq!(spent.field("message"), Some("storage request budget spent"));
+        assert_eq!(spent.field("op"), Some("get_range"));
+        assert_eq!(spent.field("key"), Some("segments/c/1.seg"));
+        assert_eq!(spent.field("retries"), Some("1"));
+        assert_eq!(spent.field("kind"), Some("Transient"));
+        for event in &events {
+            assert!(!event.holds("FAKE-SECRET-123"), "{event:?}");
         }
     }
 

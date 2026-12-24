@@ -58,8 +58,9 @@ bytes = "1.12.1"
 arc-swap = "1.9.2"
 rayon = "1.12.0"
 # Cloud backends, `persia-cloud` only (ADR-0078; `CLOUD_ONLY` in xtask/src/check_deps.rs). object_store exact: 0.14.3
-# raised its MSRV in a patch release. Its base features and `ring`: no aws-lc, no cmake; `reqwest` only for its
-# `HttpService` over `reqwest::Client`, which Persia builds itself (rustls on ring, retries off).
+# raised its MSRV in a patch release. Its base features and `ring`: no aws-lc, no cmake; `reqwest` for its HTTP client
+# types and errors. Persia builds the `reqwest::Client` (rustls on ring, retries off) and its own `HttpService` over it
+# (the idle timeout, ADR-0078 amendment of 2026-12-24).
 object_store = { version = "=0.14.3", default-features = false, features = ["aws-base", "gcp-base", "azure-base", "ring", "reqwest"] }
 # `persia-cloud` and `persia-server` only; never in the embedded stack (ADR-0064 item 10, `no_async.rs`).
 tokio = { version = "1.55.0", default-features = false, features = ["rt", "net", "time", "sync"] }
@@ -67,6 +68,8 @@ reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no
 # One crypto provider across the workspace: ring (`aws-lc-*` banned in deny.toml).
 rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 ring = "0.17.14"
+# The request and response bodies of Persia's `HttpService` (`persia-cloud` only; already in the graph through reqwest).
+http-body = "1.1.0"
 tonic = "0.14.6"
 prost = "0.14.4"
 axum = "0.8.9"

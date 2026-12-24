@@ -1,7 +1,8 @@
 //! Fuzz the location `Db::open` takes (ROADMAP 10.1.1, 12.1.2; SPEC §8.1, §10.2): arbitrary text never panics; text
 //! that is not `scheme://...` is the path itself; a `file://` URL is the only one that yields a path, and every refusal
 //! is `InvalidArgument` for an empty text, a malformed `file://` URL or a cloud URL `CloudUrl::parse` refuses, and
-//! `Unsupported` for every other scheme. A cloud URL that parses reads back, through its canonical text, as itself.
+//! `Unsupported` for every other scheme. A cloud URL that parses reads back, through its canonical text, as itself, and
+//! a refused one is quoted without its query or fragment.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
@@ -58,6 +59,10 @@ fuzz_target!(|data: &[u8]| {
         }
         assert!(!text.contains(['?', '#']), "{text:?}");
         assert!(!shown.contains(['?', '#', '@']), "{text:?} -> {shown:?}");
+    }
+    // A refused URL is quoted without anything from its first `?` or `#` (SPEC §10.2): a SAS token is a query.
+    if let Err(e) = &parsed {
+        assert!(!e.url.contains(['?', '#']), "{text:?} -> {:?}", e.url);
     }
     match persia::internal::location_path(text) {
         Ok(path) => {

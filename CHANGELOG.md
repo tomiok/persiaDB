@@ -102,6 +102,19 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   backend outside the workspace's format crate can name it (ROADMAP 12.1.1).
 - `persia_storage::KeyDefect::ObjectNameTooLong`: a key whose object name in a cloud store (the URL's prefix, a `/`,
   then the key) would pass the providers' 1024 bytes (SPEC §10.1.2). Only the cloud backends report it.
+- A request budget for storage retries (ROADMAP 12.1.5; SPEC §10.1): `persia_storage::retry::Clock::monotonic`, a
+  provided method, is time since a fixed origin that a change of the wall clock does not move (`ManualClock` moves it
+  with `advance` and `sleep`, never with `set`); `retry::deadline(clock, budget)` turns a budget into a deadline on
+  it, unlimited when there is none or it would overflow; and `RetryPolicy::run_within` is `run` with that deadline: a
+  retry starts only if its delay ends by the deadline, otherwise the call fails with the last error as it is. The
+  first attempt always runs and an attempt in progress is never cut. `run` behaves as before. Each retry is now a
+  `debug` event of target `persia_storage::retry` (the operation, the key or prefix, the retry's number, its delay and
+  the error's kind), and a loop its budget ended is one more; no event holds an error's causes.
+- `persia_storage::TracedStorage` wraps any `Storage` and states each call as one `debug` event of target
+  `persia_storage::traced` (ROADMAP 12.1.5; SPEC §10.1): the operation, the key or prefix, the range, the bytes read
+  or written or the objects listed, the outcome (`ok`, `created` or `already_exists`, or the error's kind with its
+  top-level message, never its causes) and the time the call took on the wrapper's clock, read only while something
+  listens. It forwards every call and the capabilities unchanged. No store uses it yet.
 
 ### Changed
 
@@ -110,6 +123,10 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   a `..` in the prefix), instead of `Unsupported` (ROADMAP 12.1.2). A well-formed one is still `Unsupported`: those
   backends are not in this build yet. The message never repeats user information written before the bucket
   (`s3://key:secret@bucket`).
+- A refused cloud URL (`persia_storage::InvalidUrl`, and the `InvalidArgument` of `Db::open` it becomes) is quoted
+  with everything from its first `?` or `#` replaced by `<redacted>`, as its user information already was (now
+  everything before the last `@`, since a password can hold a `/`, `?` or `#`), also when the text has no `://`
+  (ROADMAP 12.1.3; SPEC §10.2): a query can be a credential, such as an Azure SAS token.
 - `persia-server`, still a placeholder, says `persia-server: not implemented (ROADMAP 13.0)` instead of naming M11:
   the server the query nodes run is ROADMAP 13.0 since M11 moved after v1.0 (ROADMAP 13.0.17). Its Homebrew formula's
   description, written by `scripts/tap.sh`, reads "Server of Persia DB, a placeholder: it answers only --version".

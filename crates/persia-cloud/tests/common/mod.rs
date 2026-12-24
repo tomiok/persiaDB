@@ -13,6 +13,8 @@
     clippy::cast_possible_truncation
 )]
 
+pub mod capture;
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -22,7 +24,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
-use persia_cloud::{CloudOptions, CloudStorage};
+use persia_cloud::{CloudOptions, CloudStorage, Environment};
 use persia_storage::CloudUrl;
 use persia_storage::retry::{ManualClock, RetryPolicy};
 
@@ -426,7 +428,9 @@ impl Server {
 
 pub fn store_at(endpoint: &str, retry: RetryPolicy, seed: u64) -> CloudStorage {
     let url = CloudUrl::parse("s3://bucket/apps").unwrap();
+    // No variable of the process reaches the store: its proxies and credentials are the test's own.
     let options = CloudOptions::new()
+        .environment(Environment::empty())
         .endpoint(endpoint.to_owned())
         .allow_http(true)
         .skip_signature(true)

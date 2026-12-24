@@ -1,6 +1,9 @@
-//! `object_store`'s errors as the kinds of SPEC §10.1 (the table of SPEC §10.1.2).
+//! `object_store`'s errors as the kinds of SPEC §10.1 (the table of SPEC §10.1.2). The library's error is read to
+//! classify it, then dropped: what a storage error carries is a [`Cause`] in Persia's words, with no response body,
+//! request URL, header or library text, any of which could hold a credential (SPEC §10.1.2, Errors).
 
 use std::error::Error as StdError;
+use std::fmt;
 use std::io;
 
 use object_store::RetryError;
@@ -8,30 +11,130 @@ use object_store::client::{HttpError, HttpErrorKind};
 use persia_storage::{Error, Key, Op};
 
 use crate::driver::Stopped;
+use crate::service::Transport;
+
+/// What went wrong with a cloud request, in Persia's words: the HTTP status or, for a request that got no response,
+/// the transport's failure and the operating system's error kind, and the class of the library's error. The
+/// operation and the key are the storage error's own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Cause {
+    /// The library error's variant (`NotFound`, `Generic`, ...).
+    class: &'static str,
+    status: Option<u16>,
+    http: Option<HttpErrorKind>,
+    /// The transport's failure in Persia's words, when it came from Persia's HTTP service.
+    what: Option<&'static str>,
+    io: Option<io::ErrorKind>,
+}
+
+impl Cause {
+    /// Reads `err` (its variant and its causes) and keeps only what Persia may show.
+    pub(crate) fn of(err: &object_store::Error) -> Self {
+        let mut cause = Self {
+            class: class(err),
+            status: status(err),
+            http: None,
+            what: None,
+            io: None,
+        };
+        let mut next: Option<&(dyn StdError + 'static)> = Some(err);
+        while let Some(err) = next {
+            if let Some(http) = err.downcast_ref::<HttpError>() {
+                cause.http.get_or_insert(http.kind());
+            }
+            if let Some(transport) = err.downcast_ref::<Transport>() {
+                cause.what.get_or_insert(transport.what());
+                if let Some(io) = transport.io() {
+                    cause.io.get_or_insert(io);
+                }
+            }
+            if let Some(io) = err.downcast_ref::<io::Error>() {
+                cause.io.get_or_insert(io.kind());
+            }
+            next = err.source();
+        }
+        cause
+    }
+}
+
+impl fmt::Display for Cause {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (self.status, self.http) {
+            (Some(status), _) => write!(f, "HTTP {status}")?,
+            (None, Some(http)) => {
+                write!(f, "no response ({http:?}")?;
+                if let Some(what) = self.what {
+                    write!(f, ": {what}")?;
+                }
+                // Transport's own text already ends with the OS's error kind.
+                if let (Some(io), None) = (self.io, self.what) {
+                    write!(f, ": {io}")?;
+                }
+                f.write_str(")")?;
+            }
+            (None, None) => f.write_str("no HTTP status")?,
+        }
+        write!(f, " [{}]", self.class)
+    }
+}
+
+impl StdError for Cause {}
+
+/// The variant of `err`, by name.
+fn class(err: &object_store::Error) -> &'static str {
+    match err {
+        object_store::Error::Generic { .. } => "Generic",
+        object_store::Error::NotFound { .. } => "NotFound",
+        object_store::Error::InvalidPath { .. } => "InvalidPath",
+        object_store::Error::JoinError { .. } => "JoinError",
+        object_store::Error::NotSupported { .. } => "NotSupported",
+        object_store::Error::AlreadyExists { .. } => "AlreadyExists",
+        object_store::Error::Precondition { .. } => "Precondition",
+        object_store::Error::NotModified { .. } => "NotModified",
+        object_store::Error::NotImplemented { .. } => "NotImplemented",
+        object_store::Error::PermissionDenied { .. } => "PermissionDenied",
+        object_store::Error::Unauthenticated { .. } => "Unauthenticated",
+        object_store::Error::UnknownConfigurationKey { .. } => "UnknownConfigurationKey",
+        _ => "Other",
+    }
+}
 
 /// `err`, from operation `op` on `target` (a key, or the prefix of a listing), as a storage error. `key` is the key
 /// a `NotFound` names (`None` for a listing, where a missing object is not an error).
 pub(crate) fn map(err: object_store::Error, op: Op, target: &str, key: Option<&Key>) -> Error {
+    let cause = Cause::of(&err);
     match err {
         object_store::Error::NotFound { .. } => match key {
             Some(key) => Error::NotFound { key: key.clone() },
             // A listing of a missing prefix is empty, not an error: a 404 there is something else.
-            None => io_error(op, target, err),
+            None => io_error(op, target, cause),
         },
         // A 409 outside a conditional create: a write conflicting with one in flight (SPEC §10.1.2), retryable.
-        object_store::Error::AlreadyExists { .. } => transient(op, target, err),
+        object_store::Error::AlreadyExists { .. } => transient(op, target, cause),
         object_store::Error::PermissionDenied { .. }
         | object_store::Error::Unauthenticated { .. } => Error::Io {
             op,
             target: target.to_owned(),
-            source: io::Error::new(io::ErrorKind::PermissionDenied, err),
+            source: io::Error::new(io::ErrorKind::PermissionDenied, cause),
         },
         object_store::Error::NotSupported { .. } | object_store::Error::NotImplemented { .. } => {
             Error::Unsupported { op }
         }
-        other if is_transient(&other) => transient(op, target, other),
-        other => io_error(op, target, other),
+        other if is_transient(&other) => transient(op, target, cause),
+        _ => io_error(op, target, cause),
     }
+}
+
+/// The HTTP status of the response `err` came from, if it came from one.
+pub(crate) fn status(err: &(dyn StdError + 'static)) -> Option<u16> {
+    let mut next: Option<&(dyn StdError + 'static)> = Some(err);
+    while let Some(err) = next {
+        if let Some(retry) = err.downcast_ref::<RetryError>() {
+            return retry.status().map(|status| status.as_u16());
+        }
+        next = err.source();
+    }
+    None
 }
 
 /// A failure to run the call at all (the I/O thread stopped, a fork): `Io`, never retried.
@@ -51,11 +154,11 @@ pub(crate) fn transient(op: Op, target: &str, err: impl StdError + Send + Sync +
     }
 }
 
-fn io_error(op: Op, target: &str, err: object_store::Error) -> Error {
+fn io_error(op: Op, target: &str, cause: Cause) -> Error {
     Error::Io {
         op,
         target: target.to_owned(),
-        source: io::Error::other(err),
+        source: io::Error::other(cause),
     }
 }
 
@@ -247,6 +350,93 @@ mod tests {
         assert!(!is_transient_cause(&io::Error::from(
             io::ErrorKind::InvalidInput
         )));
+    }
+
+    /// The text of `err` and of every cause under it, as a facade printing the whole chain shows it.
+    fn chain_text(err: &(dyn StdError + 'static)) -> String {
+        use std::fmt::Write as _;
+        let mut text = String::new();
+        let mut next = Some(err);
+        while let Some(err) = next {
+            write!(text, "{err} | {err:?} | ").unwrap();
+            next = err.source();
+        }
+        text
+    }
+
+    #[test]
+    fn no_library_text_reaches_a_storage_error() {
+        let k = key();
+        let leak = "FAKE-BODY <Code>X</Code> https://host/bucket/k?sig=FAKE-SIG";
+        let cases = [
+            object_store::Error::NotFound {
+                path: "FAKE-path".into(),
+                source: boxed(leak),
+            },
+            object_store::Error::AlreadyExists {
+                path: "FAKE-path".into(),
+                source: boxed(leak),
+            },
+            object_store::Error::PermissionDenied {
+                path: "FAKE-path".into(),
+                source: boxed(leak),
+            },
+            object_store::Error::Unauthenticated {
+                path: "FAKE-path".into(),
+                source: boxed(leak),
+            },
+            object_store::Error::Precondition {
+                path: "FAKE-path".into(),
+                source: boxed(leak),
+            },
+            object_store::Error::Generic {
+                store: "S3",
+                source: boxed(leak),
+            },
+            object_store::Error::Generic {
+                store: "S3",
+                source: Box::new(HttpError::new(
+                    HttpErrorKind::Connect,
+                    io::Error::new(io::ErrorKind::ConnectionRefused, leak),
+                )),
+            },
+        ];
+        for (err, list) in cases.into_iter().flat_map(|err| {
+            let again = object_store::Error::Generic {
+                store: "x",
+                source: boxed(&err.to_string()),
+            };
+            [(err, false), (again, true)]
+        }) {
+            let class = class(&err);
+            let mapped = map(err, Op::Get, k.as_str(), (!list).then_some(&k));
+            let text = chain_text(&mapped);
+            assert!(!text.contains("FAKE"), "{text}");
+            assert!(!text.contains("https:"), "{text}");
+            if mapped.kind() != ErrorKind::NotFound {
+                assert!(text.contains(class), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_cause_says_the_transport_and_the_os_kind() {
+        let err = object_store::Error::Generic {
+            store: "S3",
+            source: Box::new(HttpError::new(
+                HttpErrorKind::Connect,
+                io::Error::new(io::ErrorKind::ConnectionRefused, "FAKE"),
+            )),
+        };
+        assert_eq!(
+            Cause::of(&err).to_string(),
+            "no response (Connect: connection refused) [Generic]"
+        );
+        let err = object_store::Error::Generic {
+            store: "S3",
+            source: boxed("FAKE"),
+        };
+        assert_eq!(Cause::of(&err).to_string(), "no HTTP status [Generic]");
     }
 
     #[test]

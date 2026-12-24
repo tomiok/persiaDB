@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use common::{
     Fault, MiniS3, Reply, Response, Server, bounded, store_at, store_threads, wait_no_store_threads,
 };
-use persia_cloud::{CloudOptions, CloudStorage};
+use persia_cloud::{CloudOptions, CloudStorage, Environment};
 use persia_storage::retry::RetryPolicy;
 use persia_storage::{CloudUrl, ErrorKind, Key, Storage};
 
@@ -106,7 +106,9 @@ fn opening_and_dropping_many_stores_leaves_no_thread_behind() {
         for _ in 0..100 {
             let store = CloudStorage::open(
                 &CloudUrl::parse("s3://bucket/apps").unwrap(),
-                CloudOptions::new().region("eu-west-1"),
+                CloudOptions::new()
+                    .region("eu-west-1")
+                    .environment(Environment::empty()),
             )
             .unwrap();
             let (took, listed) = drop_and_reap(store);
@@ -220,11 +222,11 @@ fn a_store_with_idle_pooled_connections_drops_promptly() {
     assert!(took < DROP_WAIT, "{took:?}");
 }
 
-/// A server that reads the request and never answers: the call ends with `Transient` once reqwest's read timeout
+/// A server that reads the request and never answers: the call ends with `Transient` once the default idle timeout
 /// (30 s, SPEC §10.1.2) passes, and does not hang. 30 s of wall time, so behind `slow`.
 #[cfg(feature = "slow")]
 #[test]
-fn a_response_that_never_comes_ends_at_the_read_timeout() {
+fn a_response_that_never_comes_ends_at_the_default_idle_timeout() {
     let _serial = serial();
     let (never_tx, never_rx) = mpsc::sync_channel::<Reply>(1);
     let never_rx = Mutex::new(never_rx);
