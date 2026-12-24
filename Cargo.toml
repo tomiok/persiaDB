@@ -70,8 +70,12 @@ rustls = { version = "0.23.49", default-features = false, features = ["ring", "s
 ring = "0.17.14"
 # The request and response bodies of Persia's `HttpService` (`persia-cloud` only; already in the graph through reqwest).
 http-body = "1.1.0"
-tonic = "0.14.6"
-prost = "0.14.4"
+# The server protocol (ADR-0079). No default features: `persia-proto` takes `codegen` only, so it pulls in no hyper or
+# axum; `persia-server` turns on what it serves with (ROADMAP 13.0.4). `tonic-prost` is tonic 0.14's prost codec, which
+# the generated code names; tonic, tonic-prost and tonic-prost-build move together.
+tonic = { version = "0.14.11", default-features = false }
+tonic-prost = "0.14.11"
+prost = "0.14.6"
 axum = "0.8.9"
 # Bounded to the 1.14 releases (`>=1.14.0, <1.15.0`), the ones on Unicode 18.0.0: a caret would let a fresh build
 # resolve a later minor that moves the tables (as 1.14.0 did under `^1.13.3`; ROADMAP 10.5.13, 10.5.19, ADR-0075
@@ -88,6 +92,10 @@ anyhow = "1.0.104"
 tracing-subscriber = "0.3.23"
 # Repo tooling only (xtask)
 toml = "1.1.8"
+# `cargo xtask proto` (ADR-0079): protox parses persia.proto in Rust (no protoc), tonic-prost-build writes the code.
+# No default features: no transport client code, no markdown clean-up of comments.
+protox = "0.10.0"
+tonic-prost-build = { version = "0.14.11", default-features = false }
 # Dev / bench only
 proptest = "1.11.0"
 criterion = "0.8.2"
@@ -134,6 +142,5 @@ dbg_macro = "deny"
 # offsets and lengths must use checked conversions (`try_from`), not `as`.
 pedantic = { level = "warn", priority = -1 }
 must_use_candidate = "allow"  # noise on every getter; add #[must_use] where it prevents real bugs
-# Generated code (prost/tonic in persia-proto) will need a local
-# #[allow(clippy::pedantic, unused_qualifications, missing_docs)] on its include! module.
+# Generated code (prost/tonic in persia-proto) has a local `allow` on its include! module (crates/persia-proto/src/lib.rs).
 # Checked arithmetic (arithmetic_side_effects) is enabled per crate at the root, see ROADMAP 1.1.5.

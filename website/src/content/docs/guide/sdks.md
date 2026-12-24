@@ -31,7 +31,7 @@ SPEC §13 names both, and they are easy to mix up.
 |---|---|---|
 | Who calls them | A Go, TypeScript, or Python program that wants a file, the way Rust calls `Db::open` | A program talking to `persia-server` |
 | Paths | `sdk/persia`, `sdk/node`, `sdk/python` (none of these directories exist) | `sdk/rust` (`persia-client`), `sdk/go` (`persia-go`) |
-| Milestone | 14.6 (v1.0), over the `persia` facade (M10). Design: ADR-0018. The same leaves stay listed under M16 and are checked when 14.6 is done. 16.4.1 and 16.6 stay v1.1. | Rust and Go are 14.2 and 14.3, compatibility is 14.4, after the server (ROADMAP 13.0) and sharding (M13); the TypeScript network client is 14.5, after v1.0 with the HTTP/JSON gateway it speaks (ROADMAP 11.3.1) |
+| Milestone | 14.6 (v1.0), over the `persia` facade (M10). Design: ADR-0018. The same leaves stay listed under M16 and are checked when 14.6 is done. 16.4.1 and 16.6 stay v1.1. | Rust and Go are 14.2 and 14.3, compatibility is 14.4, and the TypeScript network client is 14.5, after the server (ROADMAP 13.0) and sharding (M13); the TypeScript one speaks the HTTP/JSON gateway (ROADMAP 11.3.1) |
 | Status | Design only | Not started |
 
 The network clients are described on [Server, cloud, and Kubernetes](/guide/server/).

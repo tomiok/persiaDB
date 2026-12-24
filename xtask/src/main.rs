@@ -9,6 +9,7 @@ mod fixtures;
 mod github_setup;
 mod miri_filters;
 mod progress;
+mod proto;
 mod public_api;
 mod release_settings;
 mod repo_checks;
@@ -26,6 +27,7 @@ commands:
   check-deps   enforce crate dependency rules (CLAUDE.md \"Architecture\", \"Dependencies\")
   progress     regenerate PROGRESS.md from ROADMAP.md [--record [--date YYYY-MM-DD] | --check]
   fixtures     write the current format version's golden fixtures in crates/persia-format/tests/fixtures/format/ [--check]
+  proto        regenerate crates/persia-proto/src/gen/ from persia.proto (protox, tonic-prost-build; no protoc) [--check]
   miri-filters check that `just miri`'s test filters and --skips match the tests they name
   test-hooks   check that `just test` and CI's test job name every persia-engine suite gated on `test-hooks`
   unicode-tables check that persia-analysis does not compile with a unicode-segmentation or unicode-normalization at
@@ -55,6 +57,7 @@ fn run() -> Result<bool> {
         Some("check-deps") => check_deps::run(&repo_root()?),
         Some("progress") => progress::run(&repo_root()?, rest),
         Some("fixtures") => fixtures::run(&repo_root()?, rest),
+        Some("proto") => proto::run(&repo_root()?, rest),
         Some("miri-filters") => miri_filters::run(&repo_root()?),
         Some("test-hooks") => test_hooks::run(&repo_root()?),
         Some("unicode-tables") => unicode_tables::run(&repo_root()?),

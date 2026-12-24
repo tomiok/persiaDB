@@ -867,29 +867,29 @@ Deps: M6, M7, M8, M9. First user-facing release: `v0.1.0-alpha`.
 # M11 — Server (`persia-server`, `persia-proto`)
 Deps: M10.
 
-Post-v1 (decided 2026-12-23). The server the query nodes of M13 need moved to 13.0, renumbered; the rest stays here, labelled `(post-v1)`, and nothing was deleted. Old ids, which ADRs and ticked leaves still cite: 11.1.1 → 13.0.1, 11.1.3 → 13.0.2, 11.1.4 → 13.0.3, 11.2.1 → 13.0.4, 11.2.3 → 13.0.5, 11.2.4 → 13.0.6, 11.2.6 → 13.0.8, 11.4.2 → 13.0.9, 11.4.3 → 13.0.10, 11.4.5 → 13.0.11, 11.4.6 → 13.0.12, 11.4.9 → 13.0.13, 11.5.1 → 13.0.14, 11.5.3 → 13.0.15, 11.5.4 → 13.0.16, 11.2.2 → 13.0.18 (moved back the same day, so a v1.0 server can create and drop collections). Blob calls in v1.0 are unary with a size cap (13.0.7); streaming stays 11.2.5.
+Back in v1.0 (decided 2026-12-24, reversing the re-scope of 2026-12-23 that moved M11 after v1.0). The server the query nodes of M13 need stays in 13.0, where that re-scope moved and renumbered it; the rest is here. Old ids, which ADRs and ticked leaves still cite: 11.1.1 → 13.0.1, 11.1.3 → 13.0.2, 11.1.4 → 13.0.3, 11.2.1 → 13.0.4, 11.2.3 → 13.0.5, 11.2.4 → 13.0.6, 11.2.6 → 13.0.8, 11.4.2 → 13.0.9, 11.4.3 → 13.0.10, 11.4.5 → 13.0.11, 11.4.6 → 13.0.12, 11.4.9 → 13.0.13, 11.5.1 → 13.0.14, 11.5.3 → 13.0.15, 11.5.4 → 13.0.16, 11.2.2 → 13.0.18 (moved the same day). Blob calls are unary with a size cap in 13.0.7 and streaming in 11.2.5, both in v1.0.
 
 ## 11.1 Protocol
-- [ ] 11.1.2 (post-v1) Buf/lint config; breaking-change detection in CI
+- [ ] 11.1.2 Buf/lint config; breaking-change detection in CI
 
 ## 11.2 gRPC service
-- [ ] 11.2.5 (post-v1) Blob streaming RPCs with range support and backpressure (v1.0 has unary blob calls with a size cap, 13.0.7)
+- [ ] 11.2.5 Blob streaming RPCs with range support and backpressure (the unary blob calls with a size cap are 13.0.7)
 
 ## 11.3 HTTP/JSON gateway
-- [ ] 11.3.1 (post-v1) axum routes mirroring gRPC (search, put, get, delete, health)
-- [ ] 11.3.2 (post-v1) OpenAPI spec generation + tests
+- [ ] 11.3.1 axum routes mirroring gRPC (search, put, get, delete, health)
+- [ ] 11.3.2 OpenAPI spec generation + tests
 
 ## 11.4 Operations
-- [ ] 11.4.1 (post-v1) Config: flags → env → optional TOML; validation; safe defaults (SPEC §14)
-- [ ] 11.4.4 (post-v1) Metrics (Prometheus) + tracing/OTel (SPEC §12.4)
-- [ ] 11.4.7 (post-v1) Block cache size in the server config (found in 5.3.15): one `BlockCache` (SPEC §10.6) for all the server's segments, sized by a flag (default from 15.2.4), hit and miss counters in the metrics of 11.4.4
-- [ ] 11.4.8 (post-v1) `ReadOnlyDatabase::relaxation_stats`: a read-only handle's searches count into its snapshot's collections (`CollectionSnapshot::relaxation_stats`), but it has no database-wide sum as `Database` has; add one (with `ReadOnlyDatabase::refresh`, ROADMAP 6.6.6, keeping the counts of the collections it reloads) so the server's metrics (11.4.4) can serve from a read-only handle (found in 8.3.3)
+- [ ] 11.4.1 Config: flags → env → optional TOML; validation; safe defaults (SPEC §14)
+- [ ] 11.4.4 Metrics (Prometheus) + tracing/OTel (SPEC §12.4)
+- [ ] 11.4.7 Block cache size in the server config (found in 5.3.15): one `BlockCache` (SPEC §10.6) for all the server's segments, sized by a flag (default from 15.2.4), hit and miss counters in the metrics of 11.4.4
+- [ ] 11.4.8 (v1.0) `ReadOnlyDatabase::relaxation_stats`: a read-only handle's searches count into its snapshot's collections (`CollectionSnapshot::relaxation_stats`), but it has no database-wide sum as `Database` has; add one (with `ReadOnlyDatabase::refresh`, ROADMAP 6.6.6, keeping the counts of the collections it reloads) so the server's metrics (11.4.4) can serve from a read-only handle (found in 8.3.3)
 - [ ] 11.4.10 (v1.1) Scoped search-only API keys: a key carries a scope, the operations it may call (search and get; no write, no admin call) and the collections it may name. A request outside the scope is refused with a permission error that does not say whether the collection exists. A key without a scope keeps what 13.0.11 (was 11.4.5) gives it. An ADR decides how a scope is stored or derived (a key record on the server, or a signed token derived from a parent key). [T] A scoped key searches its collections and is refused on a write, on another collection and on an admin call, over HTTP and over gRPC. See also: 13.0.11 (was 11.4.5), 23.1.3
 - [ ] 11.4.11 (v1.1) An enforced filter on a scoped key: the key names a filter (SPEC §7.1.2) that the server adds to every search as a hard filter, joined with the request's own by AND. It is never relaxed (SPEC §7.6), at L5 either; facets and counts see only the documents it passes; a `get` of a document outside it is not found. [T] No search with the key returns, counts or facets a document outside its filter, at any relaxation level and with any request filter, checked against the reference model with the filter applied. See also: 11.4.10, M30
 - [ ] 11.4.12 (v1.1) Expiry of a scoped key: a key carries an instant after which it is refused, read on the server's injected clock. An expired key gets the error an unknown key gets, and the server's metrics count the refusals. [T] With an injected clock a key is accepted before its expiry and refused at and after it, with no sleep in the test. See also: 11.4.10, 23.1.3
 
 ## 11.5 Packaging
-- [ ] 11.5.2 (post-v1) `docker-compose.yml` single-node example with volume
+- [ ] 11.5.2 `docker-compose.yml` single-node example with volume
 
 ---
 
@@ -974,24 +974,24 @@ Deps: M2, M6, M9. (M11 left this list on 2026-12-23: the cloud backends do not n
 Deps: M10, M12. (The server it needs is 13.0, moved from M11 on 2026-12-23.)
 
 ## 13.0 The server the query nodes run (moved from M11, decided 2026-12-23)
-- [ ] 13.0.1 `persia.proto` v1 per SPEC §12.2: collections, put stream, delete, get, search, unary blob calls (13.0.7), commit, stats, and the collection admin calls (13.0.18); blob streaming (11.2.5) is post-v1, so SPEC §12.2 says so in this leaf (was 11.1.1)
-- [ ] 13.0.2 Rust codegen crate `persia-proto` (generated code committed; no `build.rs`, ADR-0003) (was 11.1.3)
-- [ ] 13.0.3 `cargo xtask proto`: regenerate `persia-proto` code; CI job fails if regeneration changes anything (was 11.1.4)
+- [x] 13.0.1 `persia.proto` v1 per SPEC §12.2: collections, put stream, delete, get, search, unary blob calls (13.0.7), commit, stats, and the collection admin calls (13.0.18); blob streaming is 11.2.5, which adds its RPCs to this protocol (was 11.1.1)
+- [x] 13.0.2 Rust codegen crate `persia-proto` (generated code committed; no `build.rs`, ADR-0003) (was 11.1.3)
+- [x] 13.0.3 `cargo xtask proto`: regenerate `persia-proto` code; CI job fails if regeneration changes anything (was 11.1.4)
 - [ ] 13.0.4 Service skeleton (tonic) wired to embedded API (was 11.2.1)
-- [ ] 13.0.5 Document RPCs (put streaming, delete, get) with validation and size limits (was 11.2.3)
+- [ ] 13.0.5 Document RPCs (put streaming, delete, get) with validation and size limits (was 11.2.3). **SPEC**: §12.2 first states the `Put` stream's rules it leaves open: one collection per stream or per message, a message with no documents, how a message maps onto `put_batch` (atomic visibility, partial failure) and the count a failed stream put, carried in the error status of 13.0.8
 - [ ] 13.0.6 Search RPC incl. relaxation info and `min_seq` read-your-writes (was 11.2.4)
-- [ ] 13.0.7 (v1.0) Unary blob calls with a size cap (decided 2026-12-23, in place of the streaming of 11.2.5 for v1.0): `PutBlob(bytes) → BlobRef` and `GetBlob(BlobRef) → bytes` as single-message RPCs through the embedded blob API, so chunking and deduplication are unchanged. A blob above the max message size of 13.0.12 is refused with a limit error that names the cap; no ranges, no resumed upload. Streaming (11.2.5) adds new RPCs later without changing these. **SPEC**: §12.2 states the two calls and the cap first. [T] Round trips at 0 bytes, 1 byte and the cap, and cap + 1 refused; a document's `BlobRef` read back through `GetBlob`; the same bytes put twice are one blob
+- [ ] 13.0.7 (v1.0) Unary blob calls with a size cap (decided 2026-12-23; the streaming of 11.2.5, in v1.0 again since 2026-12-24, comes beside them): `PutBlob(bytes) → BlobRef` and `GetBlob(BlobRef) → bytes` as single-message RPCs through the embedded blob API, so chunking and deduplication are unchanged. A blob above the max message size of 13.0.12 is refused with a limit error that names the cap; no ranges, no resumed upload. Streaming (11.2.5) adds new RPCs later without changing these. The optional expected blob id of §9.6 (64 hex digits) is a `PutBlobRequest` field, gated as §12.2's Evolution rule says (echoed or advertised). **SPEC**: §12.2 states the two calls and the cap first. [T] Round trips at 0 bytes, 1 byte and the cap, and cap + 1 refused; a document's `BlobRef` read back through `GetBlob`; the same bytes put twice are one blob
 - [ ] 13.0.8 Error mapping to gRPC codes; request IDs (was 11.2.6)
 - [ ] 13.0.9 Health: `/livez`, `/readyz` (ready after recovery) (was 11.4.2)
 - [ ] 13.0.10 Graceful shutdown: drain, flush, release locks (was 11.4.3)
 - [ ] 13.0.11 AuthN: API keys/bearer, TLS (rustls), optional mTLS (was 11.4.5). rustls on ring (aws-lc is banned, ADR-0078); the server installs ring as the process's default provider at start
-- [ ] 13.0.12 Limits: max message size, concurrent requests, per-request deadlines (was 11.4.6)
-- [ ] 13.0.13 (v1.0) Whether a server process opens one database or several, and what 11.4.7 (a post-v1 leaf) means then (found in 10.2.5; SPEC §10.6, ADR-0063 amended): the facade gives each `Db` a block cache of its own and has no cache handle, and the server may depend on `persia` alone. If a server process serves one database, 11.4.7 is `OpenOptions::block_cache_bytes` on its one `Db` and `Db::block_cache_stats` for its metrics. If it opens several (a reader or a co-located router of several shards, SPEC §11.1, §11.2), one budget for all of them needs a facade cache handle, in the C ABI and the bindings too (ADR-0018). Decide it in SPEC §10.6 and §12, then file the handle as its own leaf if it is needed. [T] SPEC states the decision, and 11.4.7's test reads the counters it names. See also: 11.4.7, 10.2.5 (was 11.4.9)
+- [ ] 13.0.12 Limits: max message size, concurrent requests, per-request deadlines (was 11.4.6). The default max message size is above §6.4.1's 16 MiB document limit, or the SPEC states that the cap bounds a document's size
+- [ ] 13.0.13 (v1.0) Whether a server process opens one database or several, and what 11.4.7 means then (found in 10.2.5; SPEC §10.6, ADR-0063 amended): the facade gives each `Db` a block cache of its own and has no cache handle, and the server may depend on `persia` alone. If a server process serves one database, 11.4.7 is `OpenOptions::block_cache_bytes` on its one `Db` and `Db::block_cache_stats` for its metrics. If it opens several (a reader or a co-located router of several shards, SPEC §11.1, §11.2), one budget for all of them needs a facade cache handle, in the C ABI and the bindings too (ADR-0018). Decide it in SPEC §10.6 and §12, then file the handle as its own leaf if it is needed. [T] SPEC states the decision, and 11.4.7's test reads the counters it names. See also: 11.4.7, 10.2.5 (was 11.4.9)
 - [ ] 13.0.14 Multi-stage Dockerfile: distroless, non-root, read-only rootfs (was 11.5.1)
 - [ ] 13.0.15 Image build in CI (multi-arch amd64/arm64), SBOM, vulnerability scan (was 11.5.3)
 - [ ] 13.0.16 [T] server integration tests in-process (tonic test channel) (was 11.5.4)
 - [x] 13.0.17 (v1.0) The pages that call the server M11 name 13.0 (found in the re-scope of 2026-12-23, which moved M11 after v1.0 and its query-node server to 13.0): the website guide pages (`roadmap`, `server`, `faq`, `embedded-search`, `architecture`, `getting-started` and the others that say M11), README's crate table, `docs/sdk/`, `docs/stability.md`, `docs/releasing.md`, SPEC's three mentions, and the placeholders of `persia-server` and `persia-proto` (the binary's "not implemented (M11)", the crates' descriptions and docs, the test that reads the message, `scripts/tap.sh` and its repo check). A crate description is a `Cargo.toml` change: ask first. Released text (the released CHANGELOG section, accepted ADRs) stays. [T] No page outside released text and the ROADMAP's own history names M11 for the v1.0 server; the placeholder and tap tests pass Done as: the binary prints `persia-server: not implemented (ROADMAP 13.0)` (its test and an Unreleased CHANGELOG entry follow); the crates' docs, README, SPEC, BENCHMARKS, `docs/` and the website pages name 13.0 for the server and keep M11 for the HTTP/JSON gateway, metrics and blob streaming; the website's layer figure and features table read the server's status from M13; the tap formula's description names no milestone ("a placeholder: it answers only --version", under Homebrew's 80 characters), and its repo check refuses one that does; no `Cargo.toml` changed (neither description named M11)
-- [ ] 13.0.18 (v1.0) Collection admin RPCs: create (typed schema and its JSON), list names, and drop, through the facade's `Db::create_collection`, `create_collection_json`, `collection_names` and `drop_collection`, with the error mapping of 13.0.8 (was 11.2.2, moved back into v1.0 on 2026-12-23: without it a v1.0 server serves only collections that already exist). **SPEC**: §12.2 names the calls first. [T] Create, list, search and drop round trips over the tonic test channel; creating an existing name and dropping a missing one map to their gRPC codes
+- [ ] 13.0.18 (v1.0) Collection admin RPCs: create (from a schema's JSON; typed schemas are the clients' of 14.x, built as JSON), list names, and drop, through the facade's `Db::create_collection_json`, `collection_names` and `drop_collection`, with the error mapping of 13.0.8 (was 11.2.2, moved back into v1.0 on 2026-12-23: without it a v1.0 server serves only collections that already exist). **SPEC**: §12.2 names the calls first. [T] Create, list, search and drop round trips over the tonic test channel; creating an existing name and dropping a missing one map to their gRPC codes
 
 ## 13.1 Writer lease & fencing (SPEC §11.3)
 - [ ] 13.1.1 Lease object format + acquire/renew/release via conditional ops
@@ -1044,11 +1044,11 @@ Deps: M10, M12. (The server it needs is 13.0, moved from M11 on 2026-12-23.)
 ---
 
 # M14 — SDKs (Rust & Go)
-Deps: M13 (the stable proto is 13.0; shard-awareness is 13.3).
+Deps: M11 (the HTTP/JSON gateway of 14.5, 11.3.1); M13 (the stable proto is 13.0; shard-awareness is 13.3).
 
-M14's scope now includes TypeScript. The heading stays "SDKs (Rust & Go)"; the title that names the scope is "SDKs (Rust, Go & TypeScript)". The network client is 14.5 (`@persiadb/client`), post-v1 since 2026-12-23 with the HTTP/JSON gateway it needs (11.3.1). Embedded TypeScript stays 16.3 (`@persiadb/node`).
+M14's scope now includes TypeScript. The heading stays "SDKs (Rust & Go)"; the title that names the scope is "SDKs (Rust, Go & TypeScript)". The network client is 14.5 (`@persiadb/client`). Embedded TypeScript stays 16.3 (`@persiadb/node`).
 
-M14's scope now also covers the embedded (in-process) SDKs. The heading stays "SDKs (Rust & Go)"; the title that names the scope is "SDKs (Rust, Go, TypeScript & embedded)". That work is 14.6. It depends on M10 (the `persia` facade) and not on the server (13.0). Rust and Go network clients are 14.2 and 14.3, compatibility is 14.4; those still depend on M13, whose 13.0 is the server they talk to (moved from M11 on 2026-12-23). The TypeScript network client is 14.5, post-v1 with the HTTP/JSON gateway it speaks (11.3.1). The v1.0 schedule for `@persiadb/node` is 14.6.6 and 14.6.7, which pull 16.3.1–16.3.5. 16.3 stays that duplicate list and is checked when those leaves are done. The M16 leaves that stay on v1.1 are 16.4.1 and 16.6.
+M14's scope now also covers the embedded (in-process) SDKs. The heading stays "SDKs (Rust & Go)"; the title that names the scope is "SDKs (Rust, Go, TypeScript & embedded)". That work is 14.6. It depends on M10 (the `persia` facade) and not on the server (M11, 13.0). Rust and Go network clients are 14.2 and 14.3, compatibility is 14.4, and the TypeScript network client is 14.5. Those still depend on M13, whose 13.0 is the server they talk to (moved from M11 on 2026-12-23), and 14.5 also on the HTTP/JSON gateway it speaks (11.3.1, M11). The v1.0 schedule for `@persiadb/node` is 14.6.6 and 14.6.7, which pull 16.3.1–16.3.5. 16.3 stays that duplicate list and is checked when those leaves are done. The M16 leaves that stay on v1.1 are 16.4.1 and 16.6.
 
 ## 14.1 Conformance suite
 - [ ] 14.1.1 Language-neutral scenario format (YAML): setup, calls, expected results
@@ -1075,13 +1075,13 @@ M14's scope now also covers the embedded (in-process) SDKs. The heading stays "S
 - [ ] 14.4.1 Compatibility matrix (SDK ↔ server) + version negotiation RPC
 - [ ] 14.4.2 Release automation for both SDKs
 
-## 14.5 TypeScript network client (`@persiadb/client`) (post-v1)
-Post-v1 (decided 2026-12-23): the client speaks the HTTP/JSON gateway (SPEC §12.1), which is 11.3.1 (post-v1), so it moves with it. Nothing was deleted; the ids stay.
-- [ ] 14.5.1 (post-v1) HTTP/JSON client `@persiadb/client` per SPEC §12, with a 14.1 conformance-suite adapter
-- [ ] 14.5.2 (post-v1) Release automation for `@persiadb/client`, alongside 14.4.2
+## 14.5 TypeScript network client (`@persiadb/client`) (v1.0)
+The client speaks the HTTP/JSON gateway (SPEC §12.1, 11.3.1). It was post-v1 with the gateway from 2026-12-23 to 2026-12-24; the ids did not change.
+- [ ] 14.5.1 (v1.0) HTTP/JSON client `@persiadb/client` per SPEC §12, with a 14.1 conformance-suite adapter
+- [ ] 14.5.2 (v1.0) Release automation for `@persiadb/client`, alongside 14.4.2
 
 ## 14.6 Embedded SDKs (in-process)
-Depends on M10 (the `persia` facade), not on the server (13.0). The design is ADR-0018 and `docs/sdk/` (C ABI, Go, TypeScript, distribution). Parity with the gRPC SDKs is the 14.1 runner harness, for the in-process operations those scenarios name (CRUD, search and filters, relaxation, facets, blobs, errors, read-your-writes). TLS, retries, deadlines, and shard routing stay on 14.2, 14.3, and 14.5.
+Depends on M10 (the `persia` facade), not on the server (M11, 13.0). The design is ADR-0018 and `docs/sdk/` (C ABI, Go, TypeScript, distribution). Parity with the gRPC SDKs is the 14.1 runner harness, for the in-process operations those scenarios name (CRUD, search and filters, relaxation, facets, blobs, errors, read-your-writes). TLS, retries, deadlines, and shard routing stay on 14.2, 14.3, and 14.5.
 
 - [ ] 14.6.1 (v1.0) C ABI crate `persia-ffi` (crate types `lib`, `staticlib`, `cdylib`) depending only on `persia`, and a committed `persia.h` from `cargo xtask ffi-header` (no `build.rs`). Safe API over `Db` and `Collection`: open, close, create and open a collection, put, upsert, delete, get, put_batch, commit, search, blobs. C exports catch panics and poison that handle afterwards. Stable error codes mapped from the Rust error type; corruption is an error; a mapped-page fault still ends the process. Record the crate edge in `ALLOWED` and the C-export module in `UNSAFE_ALLOWED`. Pulls 16.1.1–16.1.4 into v1.0 (ADR-0018, ADR-0003, ADR-0010, `docs/sdk/c-abi.md`, SPEC §8.1, §9.6, §13.1, §17)
 - [ ] 14.6.2 (v1.0) [T] A document and a search round-trip through the C API; a panic in the core returns an error and poisons that handle; hostile UTF-8 is an error. Pulls 16.1.5 into v1.0 (`docs/sdk/c-abi.md`)
@@ -1099,7 +1099,7 @@ Depends on M10 (the `persia` facade), not on the server (13.0). The design is AD
 ---
 
 # M15 — Benchmarks, hardening, v1.0
-Deps: M1–M10, M12–M14 (can start benchmarking early after M7; M11 is post-v1 since 2026-12-23).
+Deps: M1–M14 (can start benchmarking early after M7).
 
 ## 15.1 Benchmark harness
 - [ ] 15.1.1 Dataset acquisition scripts (public corpora; pinned versions/checksums)

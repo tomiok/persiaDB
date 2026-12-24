@@ -14,32 +14,38 @@ head:
       content: "Planned gRPC server, object storage, Kubernetes | PersiaDB"
 ---
 
-**Planned.** Nothing here is running. The server the query nodes run (ROADMAP 13.0, in M13) starts after the embedded API; the HTTP/JSON gateway (M11) comes after v1.0.
-Cloud backends (M12) and distribution (M13) come after the server. The network SDKs (M14, ROADMAP
-14.2–14.4) follow the protocol, and the TypeScript one (14.5) comes after v1.0 with the HTTP/JSON gateway; the embedded SDKs (ROADMAP 14.6) need only the embedded API (M10),
+**Planned.** Nothing here is running. The server the query nodes run (ROADMAP 13.0, in M13) starts after the embedded API; the HTTP/JSON gateway, configuration, and metrics (M11) are part of v1.0 too.
+Cloud backends (M12) do not need the server; distribution (M13) holds its gRPC core (13.0). The network SDKs (M14,
+ROADMAP 14.2–14.5) follow the protocol, the TypeScript one (14.5) through the HTTP/JSON gateway (11.3.1); the embedded SDKs (ROADMAP 14.6) need only the embedded API (M10),
 see [Embedded SDKs](/guide/sdks/).
 
 ## Server
 
-gRPC is the primary API; HTTP/JSON mirrors it for tooling. Both are specified to track `persia.proto`
-(SPEC §12.1–§12.2). Generated Rust code is specified to be committed so a build does not need `protoc`
-(ADR-0003). That code is not in the tree: `persia-proto` is module docs only (ROADMAP 13.0). The service sketch in the SPEC is illustrative:
+gRPC is the primary API; HTTP/JSON mirrors it for tooling. Both follow `persia.proto` (SPEC §12.1–§12.2,
+ADR-0079), package `persia.v1`. Schemas, documents, search requests and search responses travel as the SPEC's own JSON
+inside `string` fields; only collection names, ids, sequence numbers and blob references are typed. The protocol and
+its generated Rust code are in the tree (`persia-proto`, ROADMAP 13.0.1–13.0.3), committed so a build does not need
+`protoc` (ADR-0003); the server that serves it is not yet (13.0.4). The service:
 
 ```proto
-service Persia {
-  rpc CreateCollection(CreateCollectionRequest) returns (Collection);
-  rpc Put(stream PutRequest) returns (PutResponse);        // docs, optional blob chunks
+service PersiaService {
+  rpc CreateCollection(CreateCollectionRequest) returns (CreateCollectionResponse);
+  rpc ListCollections(ListCollectionsRequest) returns (ListCollectionsResponse);
+  rpc DropCollection(DropCollectionRequest) returns (DropCollectionResponse);
+  rpc Put(stream PutRequest) returns (PutResponse);         // documents' JSON, never blob bytes
   rpc Delete(DeleteRequest) returns (DeleteResponse);
-  rpc Get(GetRequest) returns (Document);
-  rpc Search(SearchRequest) returns (SearchResponse);      // includes relaxation info
-  rpc GetBlob(GetBlobRequest) returns (stream BlobChunk);  // supports ranges
+  rpc Get(GetRequest) returns (GetResponse);                // a missing document is an absent field
+  rpc Search(SearchRequest) returns (SearchResponse);       // the SPEC's search request and response JSON
+  rpc PutBlob(PutBlobRequest) returns (PutBlobResponse);    // whole blob, capped at the max message size
+  rpc GetBlob(GetBlobRequest) returns (GetBlobResponse);
   rpc Commit(CommitRequest) returns (CommitResponse);
   rpc Stats(StatsRequest) returns (StatsResponse);
 }
 ```
 
-Responses carry the manifest sequence they were served from, so a client can ask for
-read-your-writes with `min_seq`. Errors map to canonical gRPC codes.
+Every response carries `manifest_seq`, the newest committed manifest the node had published. After a `Commit`, a read
+whose `min_seq` is the commit's `manifest_seq` sees everything that commit covers (read-your-writes). Errors map to
+canonical gRPC codes (ROADMAP 13.0.8).
 
 TLS is optional and on by configuration, with API keys or bearer tokens, and optional mutual TLS
 (SPEC §12.3). Embedded mode stays unauthenticated. Health checks are `/livez` and `/readyz`
@@ -51,7 +57,7 @@ replica lag, and blob throughput (SPEC §12.4). Logs are structured JSON, and se
 (SPEC §17).
 
 The container image is planned as distroless, non-root, with a read-only root filesystem, built in
-CI for amd64 and arm64 with an SBOM (ROADMAP 11.5, SPEC §11.6).
+CI for amd64 and arm64 with an SBOM (ROADMAP 13.0.14 and 13.0.15, SPEC §11.6).
 
 ## Cloud
 
@@ -102,8 +108,8 @@ Rust (`sdk/rust`, crate `persia-client`) and Go (`sdk/go`, module `persia-go`) s
 protocol (SPEC §13.2). Each adds connection pooling, retries with backoff on idempotent calls,
 deadlines, batching, blob streaming, and shard-aware writes. A third network client, TypeScript
 `@persiadb/client`, speaks the HTTP/JSON API (SPEC §12) instead of gRPC and gets a 14.1
-conformance-suite adapter (SPEC §13.2; ROADMAP 14.5, after v1.0 with the gateway, 11.3.1). A shared,
+conformance-suite adapter (SPEC §13.2; ROADMAP 14.5, v1.0, over the gateway of 11.3.1). A shared,
 language-neutral conformance suite runs against the SDKs and the server (ROADMAP 14.1). A
 compatibility matrix is part of the SDK milestone (ROADMAP 14.4). All three clients are part of
-that milestone (Rust 14.2, Go 14.3, TypeScript 14.5): Rust and Go after the server (ROADMAP 13.0) and sharding (M13),
-TypeScript after v1.0.
+that milestone (Rust 14.2, Go 14.3, TypeScript 14.5), after the server (ROADMAP 13.0) and sharding (M13);
+TypeScript also after the HTTP/JSON gateway (11.3.1).

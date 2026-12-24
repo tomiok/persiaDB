@@ -330,7 +330,7 @@ updated to match.
 
 ## Implementation leaves, when it is time
 
-Those leaves are 14.6 (v1.0). Rust and Go network clients are 14.2 and 14.3, compatibility is 14.4, and the TypeScript network client is 14.5, after v1.0. A reasonable split, once M10.1 has types to
+Those leaves are 14.6 (v1.0). Rust and Go network clients are 14.2 and 14.3, compatibility is 14.4, and the TypeScript network client is 14.5. A reasonable split, once M10.1 has types to
 wrap:
 
 - `persia-ffi` crate, header, xtask generator, panic and null tests, `ALLOWED` and `UNSAFE_ALLOWED` updates.
