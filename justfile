@@ -57,6 +57,7 @@ repo-checks:
     cargo xtask check-deps
     cargo xtask progress --check
     cargo xtask fixtures --check
+    cargo xtask proto --check
     cargo xtask miri-filters
     cargo xtask test-hooks
     # persia-analysis does not compile with a unicode-segmentation or unicode-normalization at another Unicode version
