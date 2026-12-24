@@ -518,3 +518,20 @@ fn percent_decoded(text: &str) -> String {
     }
     String::from_utf8(out).unwrap()
 }
+
+#[test]
+fn a_redirect_is_not_followed() {
+    // SPEC §10.1.2 (ROADMAP 12.1.26): a 3xx is `Io`, and no request (its signature or a SAS query) reaches the host
+    // the `Location` names.
+    let target = Server::start(vec![response(200, "elsewhere")]);
+    let location = format!("{}/bucket/apps/segments/c/1.seg?sig=FAKE-SECRET", target.endpoint);
+    let server = Server::start(vec![
+        response_with(307, &format!("Location: {location}\r\n"), ""),
+        response(200, "never"),
+    ]);
+    let store = server.store(CloudOptions::new());
+    let err = store.get(&key()).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Io, "{err}");
+    assert_eq!(server.seen().len(), 1, "a 3xx is not retried");
+    assert!(target.seen().is_empty(), "{:?}", target.seen());
+}

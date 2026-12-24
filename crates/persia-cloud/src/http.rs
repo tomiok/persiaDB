@@ -30,6 +30,10 @@ impl HttpConnector for Connector {
         let client = reqwest::Client::builder()
             .user_agent(concat!("persia-cloud/", env!("CARGO_PKG_VERSION")))
             .retry(reqwest::retry::never())
+            // A 3xx is answered as is (`Io`): following it would send the request, its signature or a SAS query
+            // included, to the host the `Location` names, and `Referer` would carry the query there (SPEC §10.1.2).
+            .redirect(reqwest::redirect::Policy::none())
+            .referer(false)
             .connect_timeout(connect_timeout)
             .read_timeout(READ_TIMEOUT)
             .pool_idle_timeout(POOL_IDLE_TIMEOUT)
