@@ -974,9 +974,9 @@ Deps: M2, M6, M9. (M11 left this list on 2026-12-23: the cloud backends do not n
 Deps: M10, M12. (The server it needs is 13.0, moved from M11 on 2026-12-23.)
 
 ## 13.0 The server the query nodes run (moved from M11, decided 2026-12-23)
-- [ ] 13.0.1 `persia.proto` v1 per SPEC §12.2: collections, put stream, delete, get, search, unary blob calls (13.0.7), commit, stats, and the collection admin calls (13.0.18); blob streaming is 11.2.5, which adds its RPCs to this protocol (was 11.1.1)
-- [ ] 13.0.2 Rust codegen crate `persia-proto` (generated code committed; no `build.rs`, ADR-0003) (was 11.1.3)
-- [ ] 13.0.3 `cargo xtask proto`: regenerate `persia-proto` code; CI job fails if regeneration changes anything (was 11.1.4)
+- [~] 13.0.1 `persia.proto` v1 per SPEC §12.2: collections, put stream, delete, get, search, unary blob calls (13.0.7), commit, stats, and the collection admin calls (13.0.18); blob streaming is 11.2.5, which adds its RPCs to this protocol (was 11.1.1)
+- [~] 13.0.2 Rust codegen crate `persia-proto` (generated code committed; no `build.rs`, ADR-0003) (was 11.1.3)
+- [~] 13.0.3 `cargo xtask proto`: regenerate `persia-proto` code; CI job fails if regeneration changes anything (was 11.1.4)
 - [ ] 13.0.4 Service skeleton (tonic) wired to embedded API (was 11.2.1)
 - [ ] 13.0.5 Document RPCs (put streaming, delete, get) with validation and size limits (was 11.2.3)
 - [ ] 13.0.6 Search RPC incl. relaxation info and `min_seq` read-your-writes (was 11.2.4)
