@@ -1260,6 +1260,7 @@ name = "persia-cloud"
 version = "0.1.0-alpha"
 dependencies = [
  "bytes",
+ "http-body",
  "object_store",
  "persia-storage",
  "proptest",

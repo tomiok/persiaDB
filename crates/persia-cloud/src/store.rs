@@ -52,6 +52,14 @@ pub enum OpenError {
         /// Its provider.
         provider: CloudProvider,
     },
+    /// An option is out of its range (SPEC §10.1.2): a timeout below 1 ms or above 1 h.
+    #[error("CloudOptions::{option}: {reason}")]
+    InvalidOption {
+        /// The option.
+        option: &'static str,
+        /// Its rule.
+        reason: &'static str,
+    },
     /// The store's I/O thread or its runtime could not be started.
     #[error("cannot start the cloud I/O thread")]
     Thread(#[source] io::Error),
@@ -70,6 +78,7 @@ pub struct CloudStorage {
     overridden: bool,
     conditional_put: bool,
     retry: RetryPolicy,
+    budget: Option<Duration>,
     clock: Arc<dyn Clock>,
     jitter: Arc<Jitter>,
 }
@@ -105,6 +114,7 @@ impl CloudStorage {
         options: CloudOptions,
         store: Arc<dyn ObjectStore>,
     ) -> Result<Self, OpenError> {
+        check(&options)?;
         Ok(Self {
             driver: Driver::start().map_err(OpenError::Thread)?,
             store,
@@ -113,6 +123,7 @@ impl CloudStorage {
             overridden: options.endpoint.is_some(),
             conditional_put: options.claims_conditional_put(),
             retry: options.retry,
+            budget: options.request_budget,
             clock: options.clock,
             jitter: options.jitter,
         })
@@ -160,16 +171,29 @@ impl CloudStorage {
         }
     }
 
-    /// `make()`'s future, retried by the store's policy (SPEC §10.1).
-    fn call<T, F, M>(&self, op: Op, target: &str, key: Option<&Key>, make: M) -> Result<T>
+    /// The request budget's deadline for a call starting now (SPEC §10.1); `None` when unlimited.
+    fn deadline(&self) -> Option<Duration> {
+        persia_storage::retry::deadline(&*self.clock, self.budget)
+    }
+
+    /// `make()`'s future, retried by the store's policy within `deadline` (SPEC §10.1).
+    fn call<T, F, M>(
+        &self,
+        deadline: Option<Duration>,
+        op: Op,
+        target: &str,
+        key: Option<&Key>,
+        make: M,
+    ) -> Result<T>
     where
         T: Send + 'static,
         F: Future<Output = object_store::Result<T>> + Send + 'static,
         M: Fn() -> F,
     {
-        self.retry.run(&*self.clock, &self.jitter, || {
-            self.once(op, target, key, make())
-        })
+        self.retry
+            .run_within(&*self.clock, &self.jitter, deadline, || {
+                self.once(op, target, key, make())
+            })
     }
 
     fn get_once(&self, key: &Key, op: Op) -> Result<Bytes> {
@@ -180,9 +204,9 @@ impl CloudStorage {
         })
     }
 
-    fn size(&self, key: &Key) -> Result<u64> {
+    fn size(&self, key: &Key, deadline: Option<Duration>) -> Result<u64> {
         let path = self.path(key, Op::GetRange)?;
-        self.call(Op::GetRange, key.as_str(), Some(key), || {
+        self.call(deadline, Op::GetRange, key.as_str(), Some(key), || {
             let (store, path) = (Arc::clone(&self.store), path.clone());
             async move { Ok(store.head(&path).await?.size) }
         })
@@ -256,19 +280,39 @@ impl CloudStorage {
     }
 }
 
+/// Refuses an option out of its range (SPEC §10.1.2).
+fn check(options: &CloudOptions) -> Result<(), OpenError> {
+    for (option, value) in [
+        ("connect_timeout", options.connect_timeout),
+        ("idle_timeout", options.idle_timeout),
+    ] {
+        if !crate::options::TIMEOUT_RANGE.contains(&value) {
+            return Err(OpenError::InvalidOption {
+                option,
+                reason: "a timeout is from 1 ms to 1 h",
+            });
+        }
+    }
+    Ok(())
+}
+
 /// The provider's store for `url`, with Persia's HTTP client and the library's retries off (ADR-0078 decision 5).
 fn build(url: &CloudUrl, options: &CloudOptions) -> Result<Arc<dyn ObjectStore>, OpenError> {
     let config = |source: object_store::Error| OpenError::Config {
         url: url.to_string(),
         source: Box::new(source),
     };
-    let connector = Connector;
+    let connector = Connector::new(options);
     let retry = RetryConfig {
         max_retries: 0,
         retry_timeout: Duration::ZERO,
         ..RetryConfig::default()
     };
-    let client = ClientOptions::new().with_allow_http(options.allow_http);
+    // No connect timeout here: the connector applies the store's, and only the library's metadata clients ask for
+    // their 1 s (SPEC §10.1.2).
+    let client = ClientOptions::new()
+        .with_allow_http(options.allow_http)
+        .with_connect_timeout_disabled();
     let store: Arc<dyn ObjectStore> = match url.provider() {
         CloudProvider::S3 => {
             let mut builder = AmazonS3Builder::new()
@@ -336,16 +380,18 @@ fn build(url: &CloudUrl, options: &CloudOptions) -> Result<Arc<dyn ObjectStore>,
 impl Storage for CloudStorage {
     fn get_range(&self, key: &Key, range: Range<u64>) -> Result<ByteSource> {
         check_range(key, &range)?;
+        // One deadline for the whole call, its size request included (SPEC §10.1).
+        let deadline = self.deadline();
         if range.is_empty() {
             // No request reads nothing; the object's size says whether the empty range lies inside it.
-            let size = self.size(key)?;
+            let size = self.size(key, deadline)?;
             if range.start > size {
                 return Err(Self::short_read(key, range, size));
             }
             return range_source(key, range, Bytes::new());
         }
         let path = self.path(key, Op::GetRange)?;
-        let read = self.call(Op::GetRange, key.as_str(), Some(key), || {
+        let read = self.call(deadline, Op::GetRange, key.as_str(), Some(key), || {
             let (store, path, range) = (Arc::clone(&self.store), path.clone(), range.clone());
             async move { store.get_range(&path, range).await }
         });
@@ -353,7 +399,7 @@ impl Storage for CloudStorage {
             Ok(bytes) => range_source(key, range, bytes),
             // A range the store refuses (416, or out of bounds) is one past the end, which is corruption (SPEC §10.1):
             // the size tells.
-            Err(err) if err.kind() == ErrorKind::Io => match self.size(key) {
+            Err(err) if err.kind() == ErrorKind::Io => match self.size(key, deadline) {
                 Ok(size) if range.end > size => Err(Self::short_read(key, range, size)),
                 _ => Err(err),
             },
@@ -363,7 +409,7 @@ impl Storage for CloudStorage {
 
     fn get(&self, key: &Key) -> Result<Bytes> {
         let path = self.path(key, Op::Get)?;
-        self.call(Op::Get, key.as_str(), Some(key), || {
+        self.call(self.deadline(), Op::Get, key.as_str(), Some(key), || {
             let (store, path) = (Arc::clone(&self.store), path.clone());
             async move { store.get(&path).await?.bytes().await }
         })
@@ -371,7 +417,7 @@ impl Storage for CloudStorage {
 
     fn put(&self, key: &Key, data: Bytes) -> Result<()> {
         let path = self.path(key, Op::Put)?;
-        self.call(Op::Put, key.as_str(), Some(key), || {
+        self.call(self.deadline(), Op::Put, key.as_str(), Some(key), || {
             let (store, path, payload) = (
                 Arc::clone(&self.store),
                 path.clone(),
@@ -391,9 +437,10 @@ impl Storage for CloudStorage {
             return Err(self.unsupported_create(why));
         }
         let path = self.path(key, Op::PutIfAbsent)?;
-        self.retry.run(&*self.clock, &self.jitter, || {
-            self.create_once(key, &data, &path)
-        })
+        self.retry
+            .run_within(&*self.clock, &self.jitter, self.deadline(), || {
+                self.create_once(key, &data, &path)
+            })
     }
 
     fn list(&self, prefix: &KeyPrefix) -> Result<Vec<ObjectMeta>> {
@@ -415,7 +462,7 @@ impl Storage for CloudStorage {
                 source: io::Error::new(io::ErrorKind::InvalidInput, e),
             })?)
         };
-        let found = self.call(Op::List, prefix.as_str(), None, || {
+        let found = self.call(self.deadline(), Op::List, prefix.as_str(), None, || {
             let (store, start, whole) = (Arc::clone(&self.store), start.clone(), whole.clone());
             async move {
                 let mut found = Vec::new();
@@ -460,7 +507,7 @@ impl Storage for CloudStorage {
 
     fn delete(&self, key: &Key) -> Result<()> {
         let path = self.path(key, Op::Delete)?;
-        let deleted = self.call(Op::Delete, key.as_str(), Some(key), || {
+        let deleted = self.call(self.deadline(), Op::Delete, key.as_str(), Some(key), || {
             let (store, path) = (Arc::clone(&self.store), path.clone());
             async move { store.delete(&path).await }
         });
@@ -487,6 +534,7 @@ impl fmt::Debug for CloudStorage {
             .field("root", &self.root)
             .field("conditional_put", &self.conditional_put)
             .field("retry", &self.retry)
+            .field("request_budget", &self.budget)
             .finish_non_exhaustive()
     }
 }

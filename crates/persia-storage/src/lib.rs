@@ -23,6 +23,7 @@ pub mod retry;
 mod side;
 pub mod storage;
 mod sys;
+pub mod traced;
 pub mod url;
 pub mod vfs;
 
@@ -36,4 +37,5 @@ pub use meta::{Capabilities, ObjectMeta, PutOutcome};
 pub use persia_format::ByteSource;
 pub use side::{InUse, SideFile, SideFileKind};
 pub use storage::{Storage, check_range, range_source};
+pub use traced::TracedStorage;
 pub use url::{CloudProvider, CloudUrl, InvalidUrl, UrlDefect};

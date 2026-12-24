@@ -6,11 +6,14 @@ use std::time::Duration;
 
 use persia_storage::retry::{Clock, Jitter, RetryPolicy, SystemClock};
 
-/// Time to open a connection (SPEC §10.1.2; options from ROADMAP 12.1.5).
-pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-/// Time from a request's start to its response headers (the upload included), then between two reads of the body:
-/// reqwest's read timeout. An upload longer than this fails, so ROADMAP 12.1.5 replaces it (SPEC §10.1.2).
-pub(crate) const READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// The default of [`CloudOptions::connect_timeout`] (SPEC §10.1.2).
+pub(crate) const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// The default of [`CloudOptions::idle_timeout`] (SPEC §10.1.2).
+pub(crate) const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+/// The shortest and longest timeout an option takes (SPEC §10.1.2): a zero one would fail every request, and a longer
+/// one than an hour is a hang.
+pub(crate) const TIMEOUT_RANGE: std::ops::RangeInclusive<Duration> =
+    Duration::from_millis(1)..=Duration::from_secs(3600);
 /// How long a pooled connection may sit idle before the client drops it: below the providers' own idle closes (S3 closes
 /// after about 20 s), so a request rarely meets a connection the server closed first, which fails it (SPEC §10.1.2).
 pub(crate) const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -43,6 +46,10 @@ pub struct CloudOptions {
     pub(crate) conditional_put: Option<bool>,
     pub(crate) skip_signature: bool,
     pub(crate) retry: RetryPolicy,
+    pub(crate) request_budget: Option<Duration>,
+    pub(crate) connect_timeout: Duration,
+    pub(crate) idle_timeout: Duration,
+    pub(crate) tcp_user_timeout: bool,
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) jitter: Arc<Jitter>,
 }
@@ -64,6 +71,10 @@ impl CloudOptions {
             conditional_put: None,
             skip_signature: false,
             retry: RetryPolicy::default(),
+            request_budget: None,
+            connect_timeout: DEFAULT_CONNECT_TIMEOUT,
+            idle_timeout: DEFAULT_IDLE_TIMEOUT,
+            tcp_user_timeout: true,
             clock: Arc::new(SystemClock),
             jitter: Arc::new(Jitter::from_entropy()),
         }
@@ -111,6 +122,43 @@ impl CloudOptions {
         self
     }
 
+    /// The request budget (SPEC §10.1): no retry of a call starts after `budget` has passed since the call began, on the
+    /// clock's monotonic time. The first attempt always runs and an attempt in progress is never cut, so a call can last
+    /// its budget plus one attempt. Unlimited unless set: the retry policy's `max_attempts` is then the bound.
+    #[must_use]
+    pub fn request_budget(mut self, budget: Duration) -> Self {
+        self.request_budget = Some(budget);
+        self
+    }
+
+    /// The time to open a connection, its name resolution, TLS handshake and proxy tunnel included (SPEC §10.1.2):
+    /// default 5 s, from 1 ms to 1 h (another value fails the open). A connection is never given longer than the idle
+    /// timeout, and the credential clients that read the instance metadata endpoints get at most 1 s.
+    #[must_use]
+    pub fn connect_timeout(mut self, timeout: Duration) -> Self {
+        self.connect_timeout = timeout;
+        self
+    }
+
+    /// How long a request may make no progress, in either direction, before it fails `Transient` (SPEC §10.1.2):
+    /// default 30 s, from 1 ms to 1 h (another value fails the open). Progress is the HTTP stack taking the next piece
+    /// (at most 64 KiB) of the request body, the response headers arriving, or a piece of the response body arriving.
+    /// No limit applies to a whole request: a transfer that keeps moving is never cut off.
+    #[must_use]
+    pub fn idle_timeout(mut self, timeout: Duration) -> Self {
+        self.idle_timeout = timeout;
+        self
+    }
+
+    /// Whether a connection sets `TCP_USER_TIMEOUT` to the idle timeout on Linux (on by default, SPEC §10.1.2). Off
+    /// only for this crate's tests, so a stalled upload proves the idle timeout fired, not the kernel.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn tcp_user_timeout(mut self, on: bool) -> Self {
+        self.tcp_user_timeout = on;
+        self
+    }
+
     /// The clock the retry policy sleeps on (tests inject a manual one).
     #[must_use]
     pub fn clock(mut self, clock: Arc<dyn Clock>) -> Self {
@@ -148,6 +196,9 @@ impl fmt::Debug for CloudOptions {
             .field("conditional_put", &self.conditional_put)
             .field("skip_signature", &self.skip_signature)
             .field("retry", &self.retry)
+            .field("request_budget", &self.request_budget)
+            .field("connect_timeout", &self.connect_timeout)
+            .field("idle_timeout", &self.idle_timeout)
             .finish_non_exhaustive()
     }
 }

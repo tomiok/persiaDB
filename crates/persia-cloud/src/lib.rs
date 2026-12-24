@@ -30,6 +30,7 @@ mod driver;
 mod errors;
 mod http;
 mod options;
+mod service;
 mod store;
 
 pub use options::CloudOptions;

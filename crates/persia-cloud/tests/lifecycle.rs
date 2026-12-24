@@ -220,11 +220,11 @@ fn a_store_with_idle_pooled_connections_drops_promptly() {
     assert!(took < DROP_WAIT, "{took:?}");
 }
 
-/// A server that reads the request and never answers: the call ends with `Transient` once reqwest's read timeout
+/// A server that reads the request and never answers: the call ends with `Transient` once the default idle timeout
 /// (30 s, SPEC §10.1.2) passes, and does not hang. 30 s of wall time, so behind `slow`.
 #[cfg(feature = "slow")]
 #[test]
-fn a_response_that_never_comes_ends_at_the_read_timeout() {
+fn a_response_that_never_comes_ends_at_the_default_idle_timeout() {
     let _serial = serial();
     let (never_tx, never_rx) = mpsc::sync_channel::<Reply>(1);
     let never_rx = Mutex::new(never_rx);

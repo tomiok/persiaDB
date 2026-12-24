@@ -3909,12 +3909,13 @@ change of the wall clock does not move) and shared by every retry loop the call 
 the object's size; a `put_if_absent` and its read-back). A retry starts only if its delay ends within the deadline;
 otherwise the call fails with the last error as it is (`Transient`). The first attempt always runs and an attempt in
 progress is never cut: a stalled transfer is the idle timeout's (§10.1.2). The budget bounds retries, not a call: a
-call can last its budget plus one attempt. It is unlimited unless set, so `max_attempts` is the bound;
+call can last its budget plus one attempt. It is unlimited unless set (a budget whose deadline the clock cannot represent counts as unset), so `max_attempts`
+is the bound;
 `persia-cloud` takes it as `CloudOptions::request_budget`.
 
 **Tracing** (ROADMAP 12.1.5). `TracedStorage` wraps any `Storage` and states each call as one `debug` event (target
 `persia_storage::traced`): the operation, the key or prefix, the range, the bytes read or written or the objects
-listed, the outcome (`ok`, or the error's kind and its top-level message) and the time the call took on the wrapper's
+listed, the outcome (`ok`, `created` or `already_exists`, or the error's kind and its top-level message) and the time the call took on the wrapper's
 clock. It forwards every call and the capabilities unchanged, starts no thread and keeps no state but its clock. The
 retry loop states each retry as a `debug` event (target `persia_storage::retry`: the operation, the key or prefix,
 the retry's number, its delay and the error's kind), and a loop its request budget ended as one more. No event holds
