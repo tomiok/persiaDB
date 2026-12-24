@@ -4,8 +4,8 @@
 //! tonic client and server into `crates/persia-proto/src/gen/`, which is committed (ADR-0003: no `build.rs`).
 //! `--check` regenerates into a scratch directory and fails on any difference; `committed_proto_is_current` runs the
 //! same comparison in `cargo test --workspace`, so CI's test job fails when the committed code is stale. Both refuse
-//! a protocol that breaks SPEC §12.2's evolution rules this command can see (package `persia.v1`, no imports, no
-//! `map` fields, every enum starting at `*_UNSPECIFIED = 0`) until buf's lint (ROADMAP 11.1.2) checks them.
+//! a protocol that breaks SPEC §12.2's rules this command can see (proto3, package `persia.v1`, no imports, no `map`
+//! fields, every enum starting at `*_UNSPECIFIED = 0`) until buf's lint (ROADMAP 11.1.2) checks them.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -95,6 +95,10 @@ fn rule_violations(descriptors: &FileDescriptorSet) -> Vec<String> {
     let mut broken = Vec::new();
     for file in &descriptors.file {
         let name = file.name();
+        // Field presence, and so the generated `Option`s, follow proto3's rules (SPEC §12.2).
+        if file.syntax() != "proto3" {
+            broken.push(format!("{name}: syntax `{}`, not proto3", file.syntax()));
+        }
         if file.package() != PACKAGE {
             broken.push(format!(
                 "{name}: package `{}`, not `{PACKAGE}`",
@@ -160,7 +164,7 @@ impl Scratch {
         let dir = root
             .join("target/xtask-proto")
             .join(format!("{}-{n}", std::process::id()));
-        // A directory left by a killed run with the same pid and counter is stale: start empty.
+        // A directory left by a killed run whose pid and counter come back is stale: start empty.
         if dir.exists() {
             std::fs::remove_dir_all(&dir).with_context(|| format!("clearing {}", dir.display()))?;
         }
@@ -171,7 +175,8 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        // Best effort: a leftover scratch directory under target/ is harmless and cleared by the next run.
+        // Best effort: a directory a killed or failed run leaves under target/xtask-proto/ is harmless (gitignored, never
+        // read again) and stays until `cargo clean`.
         drop(std::fs::remove_dir_all(&self.0));
     }
 }
@@ -263,6 +268,11 @@ mod tests {
             let error = format!("{:#}", generate(&copy).unwrap_err());
             assert!(error.contains(expected), "{body}: {error}");
         }
+        // A proto2 file is refused too.
+        let scratch = Scratch::new(root()).unwrap();
+        let proto2 = repo_with(&scratch, "syntax = \"proto2\";\npackage persia.v1;\n");
+        let error = format!("{:#}", generate(&proto2).unwrap_err());
+        assert!(error.contains("not proto3"), "{error}");
         // The same tree with the rules kept generates.
         let scratch = Scratch::new(root()).unwrap();
         let fine = "syntax = \"proto3\";\npackage persia.v1;\nenum E { E_UNSPECIFIED = 0; }\nmessage M { repeated string m = 1; }\n";
@@ -286,6 +296,11 @@ mod tests {
         assert!(!check(&copy).unwrap());
         // Regenerated, it passes.
         assert!(run(&copy, &[]).unwrap());
+        // Generated at another absolute root, the code is the committed bytes: no path reaches the output.
+        assert_eq!(
+            std::fs::read(copy.join(GEN_DIR).join(GEN_FILE)).unwrap(),
+            std::fs::read(root().join(GEN_DIR).join(GEN_FILE)).unwrap()
+        );
         assert!(check(&copy).unwrap());
     }
 }

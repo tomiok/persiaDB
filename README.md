@@ -256,7 +256,7 @@ flowchart TD
 | `persia-blob` | Content-addressed chunks, dedup, the blob pack, GC. | Implemented (M9). |
 | `persia` | The embedded facade: `Db`, `Collection`. | Core implemented: open, collections, documents, search, blobs, `Db::backup`, and the optional `async` API. Still in M10: the rest of the async API, API polish, examples, and release engineering. |
 | `persia-cli` | The `persia` binary. | Implemented: stats, verify, compact, gc, import, search, dump, inspect, file sweeps, and bench. See [CLI](#cli). |
-| `persia-proto`, `persia-server` | gRPC and HTTP. The server depends on `persia` and `persia-proto`. | Placeholders until ROADMAP 13.0. The server binary exits with "not implemented" (it answers only `--version`). |
+| `persia-proto`, `persia-server` | gRPC and HTTP. The server depends on `persia` and `persia-proto`. | `persia-proto`: the protocol v1 (`persia.proto`) and its committed generated code (ROADMAP 13.0.1–13.0.3). `persia-server`: a placeholder until ROADMAP 13.0.4; the binary exits with "not implemented" (it answers only `--version`). |
 
 `persia-server` is drawn in [`docs/architecture.md`](./docs/architecture.md) above `persia`. Today it is a placeholder binary that prints "not implemented (ROADMAP 13.0)" and exits with status 1 (it answers only `--version`), so it stays out of the figure.
 

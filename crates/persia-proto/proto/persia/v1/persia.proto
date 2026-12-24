@@ -10,7 +10,9 @@
 // by a capability the server advertises. `persia.v1` stays the package through the 0.x releases; after 1.0 an
 // incompatible change is a new package, `persia.v2`, served beside this one.
 //
-// Generated into `crates/persia-proto/src/gen/` by `cargo xtask proto`; never edit the generated code by hand.
+// Generated into `crates/persia-proto/src/gen/` by `cargo xtask proto`; never edit the generated code by hand. The
+// comments here become the generated docs: every element needs one (`missing_docs` is denied), and a comment line
+// indented four spaces would become a doctest.
 
 syntax = "proto3";
 

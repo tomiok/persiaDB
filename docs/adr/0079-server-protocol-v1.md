@@ -57,9 +57,10 @@ critic that checked their claims against the sources) laid out the options; the 
    `persia-proto` depends on `prost`, `tonic` (its `codegen` feature only) and `tonic-prost`, the codec the generated
    code names. The workspace's `tonic` entry turns default features off, so `persia-proto` does not pull in hyper or
    axum; `persia-server` turns on what it serves with (ROADMAP 13.0.4).
-6. **The check.** `cargo xtask proto --check` regenerates into memory and fails on any difference; an xtask unit test
-   runs the same comparison, so the workspace test job of CI enforces it without a workflow change, and `just
-   repo-checks` runs the command.
+6. **The check.** `cargo xtask proto --check` regenerates into a scratch directory under `target/` and fails on any
+   difference; an xtask unit test runs the same comparison, so the workspace test job of CI enforces it without a
+   workflow change, and `just repo-checks` runs the command. Both refuse a file that is not proto3 or that breaks the
+   rules a descriptor shows (package, imports, `map` fields, enum zero values).
 
 ## Alternatives
 

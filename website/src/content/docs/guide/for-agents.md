@@ -66,4 +66,4 @@ There is no Go module and no npm package. `sdk/go` in the SPEC is a future gRPC 
 Each guide page has a `description` in its frontmatter and stable headings.
 [llms.txt](/llms.txt) is the index. [llms-full.txt](/llms-full.txt) is the pages in Markdown.
 Prefer those, plus SPEC.md and `public-api.txt`, over guessing from the crate names.
-The engine crates under `persia` are described on [Crate architecture](/guide/architecture/) and quoted on the [code](/guide/code/) page, as internals. [Blob storage](/guide/blobs/) is the blob API (`Db::put_blob`, `get_blob`, `get_blob_range`, `Collection::put_with_blob`). `persia-proto` is module docs only.
+The engine crates under `persia` are described on [Crate architecture](/guide/architecture/) and quoted on the [code](/guide/code/) page, as internals. [Blob storage](/guide/blobs/) is the blob API (`Db::put_blob`, `get_blob`, `get_blob_range`, `Collection::put_with_blob`). `persia-proto` holds the server protocol, `persia.proto`, and its generated Rust code (ROADMAP 13.0.1–13.0.3); no server runs it yet.
