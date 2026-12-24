@@ -5,6 +5,7 @@
 
 use std::future::Future;
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use persia_proto::v1::persia_service_client::PersiaServiceClient;
 use tonic::transport::{Channel, Endpoint};
@@ -40,7 +41,18 @@ impl Runtime {
 
     /// A client connected to the server at `addr`.
     pub fn client(&self, addr: SocketAddr) -> Client {
+        self.connect(addr).unwrap()
+    }
+
+    /// A client connected to `addr`, or why nothing accepts there.
+    pub fn connect(&self, addr: SocketAddr) -> Result<Client, tonic::transport::Error> {
         let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
-        PersiaServiceClient::new(self.block_on(endpoint.connect()).unwrap())
+        Ok(PersiaServiceClient::new(self.block_on(endpoint.connect())?))
+    }
+
+    /// `future`, which must end within `limit`: a wait that would hang a test fails it instead.
+    pub fn within<F: Future>(&self, limit: Duration, future: F) -> F::Output {
+        self.block_on(async { tokio::time::timeout(limit, future).await })
+            .unwrap()
     }
 }

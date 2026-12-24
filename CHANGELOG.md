@@ -123,9 +123,10 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   amended). It serves `Commit` and `Stats`; every other call answers `UNIMPLEMENTED` and names the ROADMAP leaf that
   wires it. Flags: `--db` (required; a missing database is created), `--must-exist`, `--listen <IP:PORT>` (default
   `127.0.0.1:7878`: loopback, since the server has no authentication yet), `--log-level` and `--version`. It stops
-  on SIGINT or SIGTERM (Ctrl-C on Windows): it stops accepting, ends the calls in flight, closes the database and
-  exits 0. Exit status: 2 for a usage error, 3 when the open fails on corrupt bytes, 1 for any other failure. The
-  Windows archive of `persia-server` imports `ws2_32.dll` (Windows Sockets).
+  on SIGINT or SIGTERM (Ctrl-C on Windows): it stops accepting, ends the calls in flight, waits for its connections
+  to end (with no deadline yet, ROADMAP 13.0.10: a peer that never answers the shutdown holds it), closes the
+  database and exits 0. Exit status: 2 for a usage error, 3 when the open fails on corrupt bytes, 1 for any other
+  failure. The Windows archive of `persia-server` imports `ws2_32.dll` (Windows Sockets).
 
 ### Changed
 

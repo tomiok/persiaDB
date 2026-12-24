@@ -2983,9 +2983,10 @@ consulted; that hid the new copy after such a merge.) A file with two live copie
   it: a flush, a created, changed or dropped collection, a merge (§8.5), a container compaction (§4.6). A write not
   yet committed does not, though reads see it, and a commit with nothing to flush leaves it unchanged. It never goes
   down on one `Db`: a refresh that finds an older commit is refused (§8.6). It is 0 only before the first commit,
-  which a create makes at once with an empty manifest, so only a reader that opened a container whose create had
-  not committed yet (§8.1) shows 0. Reading it takes no writer mutex and does no I/O. It is the `manifest_seq` of
-  §12.2.
+  which a create makes at once with an empty manifest, so only a `Db` that opened a container whose create had not
+  committed yet shows 0: a reader that raced the create (§8.1), or a writer that reopened a container a crash cut
+  before its first commit, until that writer's first commit. Reading it takes no writer mutex and does no I/O. It
+  is the `manifest_seq` of §12.2.
 - **Read-your-writes** (the embedded API, ROADMAP 10.2.2). On a read-write `Db`, a read that starts after a write
   returned sees it, from any handle and any thread, whatever the write's durability, before and after the commit that
   flushes it: `get` loads the latest snapshot, and the write was applied to the memtable that snapshot reads before
@@ -4542,8 +4543,11 @@ container is created), `--must-exist` (create nothing), `--listen <IP:PORT>` (de
 while the server has no authentication, ROADMAP 13.0.11; port 0 picks a free one), `--log-level`
 (`error`|`warn`|`info`|`debug`|`trace`, default `info`, plain text to standard error), `--version`. It serves
 read-write only until ROADMAP 13.2. It stops on SIGINT or SIGTERM (Ctrl-C on Windows): it stops accepting, ends
-the calls in flight, closes the database (its final commit), and exits 0. Exit status: 2 for a usage error, 3 when
-the open fails on corrupt bytes, 1 for any other failure.
+the calls in flight, waits for its connections to end, closes the database (its final commit), and exits 0. That
+wait has no deadline until ROADMAP 13.0.10: a connection with no call in flight ends when its peer acknowledges
+the shutdown, so a peer that never answers, or one that connected and sent nothing, holds the stop and the final
+commit. A log line that cannot be written is dropped. Exit status: 2 for a usage error, 3 when the open fails on
+corrupt bytes, 1 for any other failure.
 `PERSIA_LIB` is not a server knob. It is a runtime variable of the Go embedded SDK only
 (`persia_purego`, `docs/sdk/go.md`): the path of the shared library, read when that package's `Open`
 runs. The server does not read it, and a future server knob must not take that name.

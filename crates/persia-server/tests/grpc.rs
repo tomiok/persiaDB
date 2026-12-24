@@ -1,20 +1,29 @@
 //! The service over a tonic channel, served in this process by `persia_server::serve` on a loopback listener
 //! (ROADMAP 13.0.4: `Commit`, `Stats`, the calls not served yet, and the stop).
 //!
-//! A stop waits for the calls in flight, not for idle connections: one test keeps its client connected through it.
+//! A stop waits for the calls in flight and for every connection to end: one test stops with a call in flight,
+//! one with an idle client still connected. No wait here depends on the wall clock, and each has a bound.
 
-#![allow(missing_docs, clippy::unwrap_used)] // Tests: inputs are fixed.
+#![allow(missing_docs, clippy::unwrap_used, clippy::panic)] // Tests: inputs are fixed.
 
 mod support;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::Duration;
 
-use persia::{AsyncCollection, AsyncDb, Db, Document, ErrorCode, OpenOptions};
+use persia::{AsyncCollection, AsyncDb, Db, Document, ErrorCode, OpenOptions, PutBlobOptions};
 use persia_proto::v1 as proto;
 use tonic::Code;
 
 use support::{Client, Runtime};
+
+/// How long a wait may take. Only a failure takes this long.
+const LIMIT: Duration = Duration::from_secs(60);
+
+/// Far enough away that the database never commits by its own clock in a test: only a call or the close does.
+const NEVER: Duration = Duration::from_hours(24);
 
 /// A server on a free loopback port, over the database at `path`.
 struct Served {
@@ -34,6 +43,8 @@ impl Served {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("app.persia");
         let runtime = Runtime::new();
+        // No background commit: the tests say when the seq moves, whatever the machine's load.
+        let options = options.idle_flush(NEVER).commit_interval(NEVER);
         let db = runtime
             .block_on(AsyncDb::open_with(options, &path))
             .unwrap();
@@ -87,7 +98,7 @@ impl Served {
     /// Stops the server and waits for `serve` to return: the database is closed then.
     fn stop(self) -> (PathBuf, AsyncCollection, tempfile::TempDir) {
         self.stop.send(()).unwrap();
-        self.runtime.block_on(self.serving).unwrap().unwrap();
+        self.runtime.within(LIMIT, self.serving).unwrap().unwrap();
         (self.path, self.notes, self.dir)
     }
 }
@@ -256,8 +267,9 @@ fn the_calls_not_served_yet_answer_unimplemented_and_name_their_leaf() {
     served.stop();
 }
 
-/// The stop order of SPEC §14: the calls end, the database makes its final commit and releases its lock, and only
-/// then does `serve` return.
+/// The stop order of SPEC §14 on an idle server: the database makes its final commit and releases its lock, and
+/// only then does `serve` return. The client stays connected through the stop: a connection with no call in
+/// flight, whose peer answers the shutdown, does not hold it (the evidence is that `stop` returns).
 #[test]
 fn the_stop_closes_the_database_before_serve_returns() {
     let served = Served::start(OpenOptions::new());
@@ -269,17 +281,12 @@ fn the_stop_closes_the_database_before_serve_returns() {
         ErrorCode::Conflict,
         "the server holds the writer's lock"
     );
-    // The client stays connected: an idle connection does not hold the stop, which closes it.
-    let runtime = Runtime::new();
     let (path, notes, _dir) = served.stop();
-    assert!(
-        runtime
-            .block_on(client.stats(proto::StatsRequest {}))
-            .is_err(),
-        "the connection is gone"
-    );
+    drop(client);
 
-    // The handle outlives its database, which is closed: not dropped, not still closing.
+    // The handle outlives its database, which no longer serves it. (A database that was only dropped answers the
+    // same: that the close is awaited is `the_node_is_closed_when_the_serving_ends`, a unit test.)
+    let runtime = Runtime::new();
     assert_eq!(
         runtime.block_on(notes.get("unflushed")).unwrap_err().code(),
         ErrorCode::Closed
@@ -299,4 +306,89 @@ fn the_stop_closes_the_database_before_serve_returns() {
             .is_some()
     );
     db.close().unwrap();
+}
+
+/// A reader that tells when its first read starts and then waits to be released: it holds the job that reads it.
+struct Held {
+    started: Option<mpsc::Sender<()>>,
+    released: mpsc::Receiver<()>,
+}
+
+impl std::io::Read for Held {
+    fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+        if let Some(started) = self.started.take() {
+            started.send(()).ok();
+            self.released.recv().ok();
+        }
+        Ok(0)
+    }
+}
+
+/// The stop order of SPEC §14 with a call in flight: the server stops accepting, the call ends with its answer,
+/// and only then is the database closed. A database closed first would answer the call `Closed`.
+#[test]
+fn a_call_in_flight_ends_before_the_database_closes() {
+    // One thread runs the database's jobs, so a job that is held holds every job queued behind it.
+    let served = Served::start(OpenOptions::new().async_threads(1));
+    let rt = &served.runtime;
+    let mut client = served.client();
+    let before = served.stats(&mut client).manifest_seq;
+
+    let (started, reading) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    let reader = Held {
+        started: Some(started),
+        released,
+    };
+    let held = served
+        .notes
+        .put_with_blob(Document::new("held"), reader, PutBlobOptions::new());
+    reading.recv_timeout(LIMIT).unwrap();
+
+    // A Commit, whose job waits behind the held one: a call in flight.
+    let mut committing = client.clone();
+    let commit = rt.spawn(async move { committing.commit(proto::CommitRequest {}).await });
+    // `Stats` queues no job. Its answers show that the server has read what this connection sent before them,
+    // the Commit, and started it.
+    for _ in 0..3 {
+        assert_eq!(served.stats(&mut client).manifest_seq, before);
+    }
+    assert!(!commit.is_finished(), "the commit waits for the held job");
+
+    // The stop: the server stops accepting, and waits for the call.
+    served.stop.send(()).unwrap();
+    let refused = (0..1000).any(|_| rt.connect(served.addr).is_err());
+    assert!(refused, "the server still accepts connections");
+    for _ in 0..3 {
+        rt.block_on(tokio::task::yield_now());
+    }
+    assert!(!commit.is_finished(), "the call is still in flight");
+    assert!(!served.serving.is_finished(), "the stop waits for it");
+
+    release.send(()).unwrap();
+    let committed = rt
+        .within(LIMIT, commit)
+        .unwrap()
+        .unwrap()
+        .into_inner()
+        .manifest_seq;
+    assert!(committed > before, "{before} -> {committed}");
+    drop(client);
+    rt.within(LIMIT, served.serving).unwrap().unwrap();
+    rt.within(LIMIT, held).unwrap();
+
+    let found = on_disk(&served.path);
+    assert_eq!(
+        found.committed_seq().unwrap(),
+        committed,
+        "the call's commit is the last: the close had nothing left to commit"
+    );
+    assert!(
+        found
+            .collection("notes")
+            .unwrap()
+            .get("held")
+            .unwrap()
+            .is_some()
+    );
 }

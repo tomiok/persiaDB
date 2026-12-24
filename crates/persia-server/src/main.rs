@@ -34,6 +34,10 @@ fn logging(config: &Config) -> Result<(), Failure> {
         .with_max_level(config.log_level.tracing())
         .with_writer(std::io::stderr)
         .with_ansi(std::io::stderr().is_terminal())
+        // A log line that cannot be written is dropped. The default reports the failure with `eprintln!`, which
+        // panics when standard error is the stream that failed (a closed pipe: `2>&1 | tee` and Ctrl-C), and a
+        // panic in the stop skips the close.
+        .log_internal_errors(false)
         .try_init()
         .map_err(|err| Failure::Other(anyhow::anyhow!("starting the log: {err}")))
 }

@@ -17,9 +17,9 @@
 //! # Start and stop
 //!
 //! [`run`] binds the address before it opens the database, so an address in use creates no file. It stops on the
-//! first SIGINT or SIGTERM (Ctrl-C on Windows), in this order: stop accepting, let the calls in flight end, close
-//! the database (its final commit), then drop the runtime. The wait for calls in flight has no deadline yet
-//! (ROADMAP 13.0.10).
+//! first SIGINT or SIGTERM (Ctrl-C on Windows), in this order: stop accepting, let the calls in flight end and
+//! every connection end, close the database (its final commit), then drop the runtime. That wait has no deadline
+//! yet (ROADMAP 13.0.10): a connected peer that does not answer the shutdown holds the stop ([`serve`]).
 #![forbid(unsafe_code)]
 
 mod config;
@@ -107,7 +107,8 @@ pub fn run(config: &Config) -> Result<(), Failure> {
         .build()
         .context("starting the runtime")?;
     let served = runtime.block_on(async {
-        let stop = Stop::register().context("installing the signal handlers")?;
+        // Kept until the close has ended: see `Stop`.
+        let mut stop = Stop::register().context("installing the signal handlers")?;
         let listener = TcpListener::bind(config.listen)
             .await
             .with_context(|| format!("listening on {}", config.listen))?;
@@ -119,17 +120,24 @@ pub fn run(config: &Config) -> Result<(), Failure> {
             .await
             .map_err(Failure::Other)
     });
-    // Nothing is left for the runtime: the connections ended in the drain, and no task was spawned on it.
+    // The server spawns no task of its own and uses no `spawn_blocking`. The transport's tasks, one for each
+    // connection and each call, ended with their connections in the drain; one that did not (a call whose client
+    // reset it) is dropped here, after the database is closed.
     drop(runtime);
     served
 }
 
 /// Serves `db` on `listener` until `stop` completes, then closes `db`.
 ///
-/// When `stop` completes the server stops accepting, lets the calls in flight end (with no deadline: ROADMAP
-/// 13.0.10; an idle connection is closed at once), and closes the database: its final commit, its threads
-/// joined, its lock released. The close also runs when the serving failed. Await the returned future to its end: a
-/// close that is dropped finishes on a detached thread.
+/// When `stop` completes the server stops accepting, lets the calls in flight end, waits for every connection to
+/// end, and closes the database: its final commit, its threads joined, its lock released. The close also runs
+/// when the serving failed. Await the returned future to its end: a close that is dropped finishes on a detached
+/// thread.
+///
+/// The wait has no deadline yet (ROADMAP 13.0.10), and it is for connections, not only for calls. A connection
+/// with no call in flight ends once its peer acknowledges the shutdown (HTTP/2's `GOAWAY` and the `PING` after
+/// it). A peer that never answers, or one that connected and has not sent the HTTP/2 preface, holds the stop, and
+/// with it the close, until that peer goes away.
 ///
 /// # Errors
 /// The transport's failure, or else the close's.
@@ -137,20 +145,17 @@ pub async fn serve<F>(db: AsyncDb, listener: TcpListener, stop: F) -> anyhow::Re
 where
     F: Future<Output = ()>,
 {
-    let addr = listener
-        .local_addr()
-        .context("reading the listener's address")?;
     let node = Arc::new(Node::opening());
     node.ready(db);
-    tracing::info!("listening on {addr}");
-    let incoming = TcpIncoming::from(listener).with_nodelay(Some(true));
-    let served = Server::builder()
-        .serve_with_incoming_shutdown(
-            PersiaServiceServer::from_arc(Arc::clone(&node)),
-            incoming,
-            stop,
-        )
-        .await;
+    serve_node(node, listener, stop).await
+}
+
+/// [`serve`], on a node that holds the database. Every path closes the node: none returns with the database open.
+async fn serve_node<F>(node: Arc<Node>, listener: TcpListener, stop: F) -> anyhow::Result<()>
+where
+    F: Future<Output = ()>,
+{
+    let served = accept(&node, listener, stop).await;
     tracing::info!("stopping: closing the database");
     let closed = node.close().await;
     match (served, closed) {
@@ -163,15 +168,39 @@ where
             if let Err(close) = closed {
                 tracing::error!("closing the database after the serving failed: {close}");
             }
-            Err(anyhow::Error::new(err).context("serving"))
+            Err(err.context("serving"))
         }
     }
 }
 
+/// Accepts connections for `node` until `stop` completes and every connection has ended.
+async fn accept<F>(node: &Arc<Node>, listener: TcpListener, stop: F) -> anyhow::Result<()>
+where
+    F: Future<Output = ()>,
+{
+    let addr = listener
+        .local_addr()
+        .context("reading the listener's address")?;
+    tracing::info!("listening on {addr}");
+    let incoming = TcpIncoming::from(listener).with_nodelay(Some(true));
+    Server::builder()
+        .serve_with_incoming_shutdown(
+            PersiaServiceServer::from_arc(Arc::clone(node)),
+            incoming,
+            stop,
+        )
+        .await?;
+    Ok(())
+}
+
 /// The signals that stop the server: SIGINT and SIGTERM, or Ctrl-C where there are no Unix signals. The handlers
 /// are installed by [`Stop::register`], so a signal that arrives while the database opens is kept, and stops the
-/// server as soon as it serves. Once installed, a handler stays for the process's life, so a second signal does
-/// nothing more (ROADMAP 13.0.10).
+/// server as soon as it serves.
+///
+/// A second signal does nothing more (ROADMAP 13.0.10), as long as the `Stop` lives, so [`run`] keeps it until the
+/// close has ended. On Unix a handler stays installed for the process's life either way. On Windows a Ctrl-C that
+/// finds no listener falls to the default handler, which ends the process: in the middle of the final commit, if
+/// the `Stop` were dropped at the first one.
 struct Stop {
     #[cfg(unix)]
     interrupt: tokio::signal::unix::Signal,
@@ -202,7 +231,7 @@ impl Stop {
 
     /// Completes at the first signal.
     #[cfg(unix)]
-    async fn received(mut self) {
+    async fn received(&mut self) {
         tokio::select! {
             _ = self.interrupt.recv() => tracing::info!("SIGINT"),
             _ = self.terminate.recv() => tracing::info!("SIGTERM"),
@@ -211,8 +240,91 @@ impl Stop {
 
     /// Completes at the first Ctrl-C.
     #[cfg(windows)]
-    async fn received(mut self) {
+    async fn received(&mut self) {
         self.ctrl_c.recv().await;
         tracing::info!("Ctrl-C");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)] // Tests: inputs are fixed.
+
+    use persia::Db;
+    use persia_proto::v1 as proto;
+    use persia_proto::v1::persia_service_server::PersiaService as _;
+
+    use super::*;
+
+    fn block_on<F: Future>(future: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(future)
+    }
+
+    /// The close is `Node::close`, awaited before `serve` returns, not what dropping the database would do: seen
+    /// from a second reference to the node, which a drop would leave serving.
+    #[test]
+    fn the_node_is_closed_when_the_serving_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        block_on(async {
+            let node = Arc::new(Node::opening());
+            node.ready(AsyncDb::open(&path).await.unwrap());
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            // A stop that has already completed: nothing connects.
+            serve_node(Arc::clone(&node), listener, async {})
+                .await
+                .unwrap();
+
+            let refused = node
+                .stats(tonic::Request::new(proto::StatsRequest {}))
+                .await
+                .unwrap_err();
+            assert_eq!(refused.code(), tonic::Code::Unavailable, "{refused}");
+            assert!(refused.message().contains("stopping"), "{refused}");
+        });
+        // The lock is released although the node is still referenced.
+        Db::open(&path).unwrap().close().unwrap();
+    }
+
+    /// One line for people: the chain is printed down to the first `persia::Error`, whose message already holds
+    /// its own causes.
+    #[test]
+    fn a_failure_prints_each_cause_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        std::fs::write(&path, b"not a Persia database").unwrap();
+        let corrupt = || Db::open(&path).unwrap_err();
+        let message = corrupt().to_string();
+        assert!(
+            std::error::Error::source(&corrupt()).is_some(),
+            "the error has causes below it"
+        );
+
+        let closing = Failure::Other(anyhow::Error::new(corrupt()).context("closing the database"));
+        assert_eq!(
+            closing.to_string(),
+            format!("closing the database: {message}")
+        );
+        assert_eq!(
+            closing.exit_status(),
+            1,
+            "corrupt bytes exit 3 only at the open"
+        );
+
+        let opening = Failure::Open(corrupt());
+        assert_eq!(opening.to_string(), message);
+        assert_eq!(opening.exit_status(), 3);
+        assert_eq!(
+            Failure::Open(Db::open("s3://bucket/app").unwrap_err()).exit_status(),
+            1
+        );
+
+        let plain = Failure::from(anyhow::anyhow!("in use").context("listening on 127.0.0.1:7878"));
+        assert_eq!(plain.to_string(), "listening on 127.0.0.1:7878: in use");
+        assert_eq!(plain.exit_status(), 1);
     }
 }

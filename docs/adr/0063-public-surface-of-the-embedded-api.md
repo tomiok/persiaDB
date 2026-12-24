@@ -671,5 +671,6 @@ The server returns `manifest_seq` on every response (SPEC §12.2), and `persia-s
    item 4, which applies item 13 of that ADR's amendment of ROADMAP 10.1.26.
 5. Additive: two lines of `crates/persia/public-api.txt`, a minor release (`docs/stability.md`); each with a doctest
    (the amendment of ROADMAP 10.3.1). Tested in `crates/persia/tests/maintenance.rs` (exact values with
-   `hold_maintenance`, read-only before and after a refresh, `Closed` after a close) and `async_calls.rs` (no job
-   queued, `Closed` after an async close). `docs/sdk/c-abi.md` says when it gets a C form.
+   `hold_maintenance`, read-only before and after a refresh), in `async_calls.rs` (no job queued), and in a unit
+   test of `crates/persia/src/db.rs` (`Closed` after a close, read-write and read-only, on the state both `Db` and
+   `AsyncDb` read: both closes take their handle, so no caller can ask afterwards). `docs/sdk/c-abi.md` says when it gets a C form.

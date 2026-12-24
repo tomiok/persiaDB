@@ -1,5 +1,5 @@
 //! The binary as a process (SPEC §14): its version line (ROADMAP 10.5.3), its usage errors, its exit statuses, and
-//! a start, one call and a stop.
+//! a start, one call and a stop on each signal. Every wait for the process has a bound.
 
 #![allow(missing_docs, clippy::unwrap_used, clippy::panic)] // Tests: inputs are fixed.
 
@@ -8,7 +8,8 @@ mod support;
 use std::io::{BufRead as _, BufReader, Read as _};
 use std::net::SocketAddr;
 use std::path::Path;
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, ChildStderr, Command, ExitStatus, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use persia::{Db, ErrorCode, OpenOptions};
 use persia_proto::v1 as proto;
@@ -21,9 +22,11 @@ fn run(args: &[&str]) -> Output {
     exited(server().args(args))
 }
 
+/// How long a process may take to do what a test waits for. Only a failure takes this long.
+const LIMIT: Duration = Duration::from_secs(60);
+
 /// The output of a run that must end by itself. A server that wrongly starts to serve would never exit, so the wait
-/// is bounded: the process is killed after a minute and the test fails. The poll only bounds a failure; a passing
-/// run ends as soon as the process does.
+/// is bounded.
 fn exited(command: &mut Command) -> Output {
     let mut child = command
         .stdin(Stdio::null())
@@ -31,19 +34,29 @@ fn exited(command: &mut Command) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let started = std::time::Instant::now();
-    while child.try_wait().unwrap().is_none() {
-        if started.elapsed() > std::time::Duration::from_secs(60) {
-            child.kill().unwrap();
-            let out = child.wait_with_output().unwrap();
-            panic!(
-                "the server did not exit: {}",
-                String::from_utf8_lossy(&out.stderr)
-            );
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    ended(&mut child);
     child.wait_with_output().unwrap()
+}
+
+/// Waits for `child` to end: the process is killed after [`LIMIT`] and the test fails. The poll only bounds a
+/// failure; a passing run ends as soon as the process does.
+fn ended(child: &mut Child) -> ExitStatus {
+    let started = Instant::now();
+    loop {
+        if let Some(exit) = child.try_wait().unwrap() {
+            return exit;
+        }
+        if started.elapsed() > LIMIT {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            let mut log = String::new();
+            if let Some(mut stderr) = child.stderr.take() {
+                stderr.read_to_string(&mut log).unwrap();
+            }
+            panic!("the server did not exit: {log}");
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// The entries of `dir`, by name.
@@ -183,97 +196,188 @@ fn an_address_in_use_exits_with_one_and_creates_no_database() {
     assert_eq!(entries(dir.path()), Vec::<String>::new());
 }
 
-/// A started server: its process, and the address its "listening on" line names.
+/// A started server: its process, the address its "listening on" line names, and the rest of its log. A test that
+/// fails leaves no server behind: the drop ends the process.
 struct Started {
     child: Child,
-    stderr: BufReader<std::process::ChildStderr>,
+    stderr: Option<BufReader<ChildStderr>>,
     addr: SocketAddr,
 }
 
+impl Drop for Started {
+    fn drop(&mut self) {
+        // Already ended in a passing test; a failure of either call changes nothing.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Starts a server on a free port. The wait for its "listening on" line is bounded: the line is read on a thread,
+/// so a server that never prints it fails the test instead of hanging it.
 fn start(db: &Path) -> Started {
+    start_with(db, &[])
+}
+
+/// [`start`], with more flags.
+fn start_with(db: &Path, flags: &[&str]) -> Started {
     let mut child = server()
         .args(["--db", db.to_str().unwrap(), "--listen", "127.0.0.1:0"])
+        .args(flags)
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     let mut stderr = BufReader::new(child.stderr.take().unwrap());
-    let mut seen = String::new();
-    let addr = loop {
-        let mut line = String::new();
-        if stderr.read_line(&mut line).unwrap() == 0 {
+    let (found, listening) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut seen = String::new();
+        loop {
+            let mut line = String::new();
+            if !matches!(stderr.read_line(&mut line), Ok(read) if read > 0) {
+                return found.send(Err(seen));
+            }
+            if let Some((_, addr)) = line.trim_end().split_once("listening on ") {
+                return found.send(Ok((addr.parse::<SocketAddr>().unwrap(), stderr)));
+            }
+            seen.push_str(&line);
+        }
+    });
+    match listening.recv_timeout(LIMIT) {
+        Ok(Ok((addr, stderr))) => Started {
+            child,
+            stderr: Some(stderr),
+            addr,
+        },
+        Ok(Err(seen)) => {
             let exit = child.wait().unwrap();
             panic!("the server ended ({exit}) before it listened:\n{seen}");
         }
-        if let Some((_, addr)) = line.trim_end().split_once("listening on ") {
-            break addr.parse().unwrap();
+        Err(_) => {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("the server did not say where it listens");
         }
-        seen.push_str(&line);
-    };
-    Started {
-        child,
-        stderr,
-        addr,
     }
 }
 
-/// A missing database is created, a call is answered, and SIGTERM stops the server cleanly: status 0, the final
-/// commit made, the lock released.
-#[test]
-fn starts_answers_and_stops_on_sigterm() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("data").join("app.persia");
-    std::fs::create_dir(path.parent().unwrap()).unwrap();
-    let mut started = start(&path);
-    assert!(path.is_file(), "the open created the database");
-
-    let runtime = support::Runtime::new();
-    let mut client = runtime.client(started.addr);
-    let stats = runtime
-        .block_on(client.stats(proto::StatsRequest {}))
-        .unwrap()
-        .into_inner();
-    assert_eq!(
-        stats.manifest_seq,
-        OpenOptions::new()
-            .read_only(true)
-            .open(&path)
+impl Started {
+    /// One call, which shows the server serves the database at `path` as its writer. Every connection is closed
+    /// before this returns: a stop waits for them.
+    fn answers(&self, path: &Path) {
+        let runtime = support::Runtime::new();
+        let mut client = runtime.client(self.addr);
+        let stats = runtime
+            .block_on(client.stats(proto::StatsRequest {}))
             .unwrap()
-            .committed_seq()
-            .unwrap()
-    );
-    assert!(stats.block_cache.is_some());
-    assert_eq!(
-        Db::open(&path).unwrap_err().code(),
-        ErrorCode::Conflict,
-        "the server is the writer"
-    );
-    // Every connection is closed before the stop, which waits for them.
-    drop(client);
-    drop(runtime);
-
-    if cfg!(unix) {
-        let pid = started.child.id().to_string();
-        let killed = Command::new("kill").args(["-TERM", &pid]).status().unwrap();
-        assert!(killed.success());
-        let exit = started.child.wait().unwrap();
-        let mut log = String::new();
-        started.stderr.read_to_string(&mut log).unwrap();
-        assert_eq!(exit.code(), Some(0), "{log}");
-        assert!(log.contains("stopped"), "{log}");
-    } else {
-        // No SIGTERM to send: the process is ended, and the next open recovers what it left.
-        started.child.kill().unwrap();
-        started.child.wait().unwrap();
+            .into_inner();
+        assert_eq!(
+            stats.manifest_seq,
+            OpenOptions::new()
+                .read_only(true)
+                .open(path)
+                .unwrap()
+                .committed_seq()
+                .unwrap()
+        );
+        assert!(stats.block_cache.is_some());
+        assert_eq!(
+            Db::open(path).unwrap_err().code(),
+            ErrorCode::Conflict,
+            "the server is the writer"
+        );
     }
-    let mut stdout = String::new();
-    started
-        .child
-        .stdout
-        .take()
-        .unwrap()
-        .read_to_string(&mut stdout)
-        .unwrap();
-    assert_eq!(stdout, "", "the log goes to standard error");
+
+    /// Sends `signal` (`-TERM`, `-INT`) and waits, with a bound, for the process to end.
+    #[cfg(unix)]
+    fn signalled(&mut self, signal: &str) -> ExitStatus {
+        let pid = self.child.id().to_string();
+        let sent = Command::new("kill").args([signal, &pid]).status().unwrap();
+        assert!(sent.success());
+        ended(&mut self.child)
+    }
+
+    /// What the process wrote to standard error after its "listening on" line, and to standard output. Call it
+    /// once the process has ended.
+    fn output(&mut self) -> (String, String) {
+        let mut log = String::new();
+        if let Some(mut stderr) = self.stderr.take() {
+            stderr.read_to_string(&mut log).unwrap();
+        }
+        let mut stdout = String::new();
+        if let Some(mut out) = self.child.stdout.take() {
+            out.read_to_string(&mut stdout).unwrap();
+        }
+        (log, stdout)
+    }
+}
+
+/// A missing database is created, a call is answered, and SIGTERM or SIGINT stops the server cleanly: status 0,
+/// the final commit made, the lock released. The log goes to standard error only.
+#[test]
+fn starts_answers_and_stops_on_sigterm_and_on_sigint() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, signal) in [("term", "-TERM"), ("int", "-INT")] {
+        let path = dir.path().join(name).join("app.persia");
+        std::fs::create_dir(path.parent().unwrap()).unwrap();
+        let mut started = start(&path);
+        assert!(path.is_file(), "the open created the database");
+        started.answers(&path);
+
+        #[cfg(unix)]
+        {
+            let exit = started.signalled(signal);
+            let (log, stdout) = started.output();
+            assert_eq!(exit.code(), Some(0), "{signal}: {log}");
+            assert!(
+                log.contains(&format!("SIG{}", name.to_uppercase())),
+                "{log}"
+            );
+            assert!(log.contains("stopped"), "{signal}: {log}");
+            assert!(!log.contains("DEBUG"), "the default level is info: {log}");
+            assert_eq!(stdout, "", "the log goes to standard error");
+        }
+        #[cfg(not(unix))]
+        {
+            // No signal to send: the process is ended, and the next open recovers what it left.
+            let _ = signal;
+            started.child.kill().unwrap();
+            started.child.wait().unwrap();
+        }
+        Db::open(&path).unwrap().close().unwrap();
+    }
+}
+
+/// A log line that cannot be written is dropped: the stop still closes the database and exits 0. Standard error
+/// is a pipe nobody reads any more, as after `persia-server ... 2>&1 | tee log` and Ctrl-C, which ends `tee` too.
+#[cfg(unix)]
+#[test]
+fn a_closed_standard_error_does_not_break_the_stop() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let mut started = start(&path);
+    started.answers(&path);
+    // The read end is closed: every later log line fails with a broken pipe.
+    drop(started.stderr.take());
+
+    let exit = started.signalled("-TERM");
+    assert_eq!(exit.code(), Some(0), "{exit}");
     Db::open(&path).unwrap().close().unwrap();
+}
+
+/// `--log-level` sets what is logged: at `debug` the transport's events of a call are in the log, which the
+/// default level leaves out (the test above).
+#[cfg(unix)]
+#[test]
+fn the_log_level_flag_sets_what_is_logged() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let mut started = start_with(&path, &["--log-level", "debug"]);
+    started.answers(&path);
+    let exit = started.signalled("-TERM");
+    let (log, stdout) = started.output();
+    assert_eq!(exit.code(), Some(0), "{log}");
+    assert!(log.contains("DEBUG"), "{log}");
+    assert!(log.contains("stopped"), "{log}");
+    assert_eq!(stdout, "");
 }

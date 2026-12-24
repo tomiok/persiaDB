@@ -381,11 +381,13 @@ Decided by the owner on 2026-12-24 (part 32, decisions 3 and 4), before the serv
    `cargo xtask check-deps` is unchanged: `async` adds no dependency and the walk resolves `--all-features`.
 2. **No `spawn_blocking` on the database.** The server calls it only through `AsyncDb` and `AsyncCollection`. A
    dropped RPC future skips a queued job and cancels a running search or get (item 13). The database's threads stay
-   its own, joined by `AsyncDb::close`. A running blocking task can be neither cancelled nor joined at runtime
-   shutdown.
+   its own, joined by `AsyncDb::close`. A running blocking task cannot be cancelled, and dropping the runtime
+   waits for it without bound (or leaves it running, under `shutdown_background`).
 3. **What the server owns.** It bounds what it submits (the queue is unbounded; ROADMAP 13.0.12). It holds the
    `AsyncDb` by value behind a lock, never in an `Arc` it must unwrap. It stops in this order: stop accepting,
    drain, `AsyncDb::close` awaited to its end, then the runtime. A job still queued at close resolves `Closed`.
+   The drain is the transport's: it waits for every connection, with no deadline until ROADMAP 13.0.10, so a peer
+   that does not answer the shutdown holds the close (SPEC §14).
 4. **`AsyncDb::committed_seq(&self) -> Result<u64>`**, synchronous with no job, is the form of the now public
    `Db::committed_seq` (ADR-0063, amendment of ROADMAP 13.0.4) that item 13 of the **ROADMAP 10.1.26 amendment**
    requires. That amendment's table row of hidden test hooks no longer lists it. Item 9's

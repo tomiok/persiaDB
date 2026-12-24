@@ -44,7 +44,7 @@ pub enum LogLevel {
     Warn,
     /// And the server's own events: listening, stopping. The default.
     Info,
-    /// And each call.
+    /// And what the transport reports of each connection and call.
     Debug,
     /// Everything.
     Trace,
