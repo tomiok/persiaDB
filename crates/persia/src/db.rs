@@ -324,11 +324,39 @@ impl Db {
         }
     }
 
-    /// Test hook: the `seq` of the latest commit the database shows.
-    #[cfg(feature = "test-hooks")]
-    #[doc(hidden)]
+    /// The `seq` of the newest commit the database shows (SPEC §8.4, §8.7): the `manifest_seq` a server returns
+    /// (SPEC §12.2). Every commit publishes a higher one, so it only grows, also with no write of yours: a flush
+    /// ([`Db::commit`], the background commits of [`OpenOptions`](crate::OpenOptions), the commit at close), a
+    /// created or dropped collection, a background merge or container compaction. A write that is not committed
+    /// yet does not move it, though reads already see the write, and a commit with nothing to flush leaves it as
+    /// it is. It is 0 only before a database's first commit; creating a database commits an empty one.
+    ///
+    /// On a read-write database it is the writer's newest commit, shown once that commit is durable (SPEC §4.5), so
+    /// a value read after a call that committed is at least that commit's. On a read-only one it is the commit its
+    /// open or last [`Db::refresh`] found: it moves only at a refresh, and never down (a refresh that finds an older
+    /// commit fails with [`ErrorCode::Conflict`]).
+    ///
+    /// The call reads the published state on the caller's thread: it reads no file and waits for no write. On a
+    /// read-only database it can wait for a running refresh to swap its state in.
+    ///
+    /// ```
+    /// use persia::Document;
+    ///
+    /// # if cfg!(miri) { return Ok(()); } // real files: Miri's isolation has no filesystem
+    /// # let dir = tempfile::tempdir()?;
+    /// let db = persia::Db::open(dir.path().join("app.persia"))?;
+    /// let notes = db.create_collection_json(r#"{"name": "notes", "fields": {}}"#)?; // committed
+    /// let created = db.committed_seq()?;
+    /// notes.put(&Document::new("a"))?;
+    /// db.commit()?; // flushes the put into a segment: a later commit
+    /// assert!(db.committed_seq()? > created);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    /// [`ErrorCode::Closed`].
     pub fn committed_seq(&self) -> Result<u64> {
-        Ok(self.inner.snapshot()?.seq())
+        self.inner.committed_seq()
     }
 
     /// Test hook: `f` on the writer (the engine's database with its pack) under the writer mutex, as a write runs:
@@ -569,6 +597,11 @@ impl Inner {
     /// [`Db::quarantined`]: set by the open, so it reads no file.
     pub(crate) fn quarantined(&self) -> Option<&Path> {
         self.quarantined.as_deref()
+    }
+
+    /// [`Db::committed_seq`]: the `seq` of the published snapshot's manifest (SPEC §8.4). No writer mutex, no I/O.
+    pub(crate) fn committed_seq(&self) -> Result<u64> {
+        Ok(self.snapshot()?.seq())
     }
 
     /// [`Db::block_cache_stats`].
@@ -1042,6 +1075,39 @@ mod container_len_tests {
         assert_eq!(
             container_len_of(dir.path()),
             std::fs::metadata(dir.path()).unwrap().len()
+        );
+    }
+}
+
+#[cfg(test)]
+mod committed_seq_tests {
+    #![allow(clippy::unwrap_used)] // Tests: inputs are fixed.
+
+    use super::*;
+
+    /// `Db::close` and `AsyncDb::close` consume their handle, so only the state they share with the collection
+    /// handles (and a binding's handle, `docs/sdk/c-abi.md`) can be asked after a close: it answers `Closed`, as
+    /// every other call does, read-write and read-only.
+    #[test]
+    fn the_shared_state_answers_closed_after_a_close() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        let db = Db::open(&path).unwrap();
+        let shared = Arc::clone(&db.inner);
+        assert!(shared.committed_seq().unwrap() > 0, "the create committed");
+        db.close().unwrap();
+        assert_eq!(
+            shared.committed_seq().unwrap_err().code(),
+            ErrorCode::Closed
+        );
+
+        let reader = OpenOptions::new().read_only(true).open(&path).unwrap();
+        let shared = Arc::clone(&reader.inner);
+        assert!(shared.committed_seq().unwrap() > 0);
+        reader.close().unwrap();
+        assert_eq!(
+            shared.committed_seq().unwrap_err().code(),
+            ErrorCode::Closed
         );
     }
 }

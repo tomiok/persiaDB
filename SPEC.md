@@ -2976,6 +2976,15 @@ consulted; that hid the new copy after such a merge.) A file with two live copie
   current one without locks and keep it as long as they like; it shows the committed segments plus the memtable's
   writes as of each view taken from it. A memtable a commit flushes stays in the older snapshots and takes no more
   writes, so every snapshot shows a flushed document exactly once: in the memtable before, in the segment after.
+- **The committed seq** (ROADMAP 13.0.4, ADR-0063 amended). `Db::committed_seq` is the `seq` (§8.7) of the commit
+  the `Db`'s published snapshot shows: on a read-write `Db` the writer's newest commit, shown once its slot is
+  durable (§4.5 step 4); on a read-only one the commit its open or last `refresh` found (§8.6). Every commit raises
+  it: a flush, a created, changed or dropped collection, a merge (§8.5), a container compaction (§4.6). A write not
+  yet committed does not, though reads see it, and a commit with nothing to flush leaves it unchanged. It never goes
+  down on one `Db`: a refresh that finds an older commit is refused (§8.6). It is 0 only before the first commit,
+  which a create makes at once with an empty manifest, so only a reader that opened a container whose create had
+  not committed yet (§8.1) shows 0. Reading it takes no writer mutex and does no I/O. It is the `manifest_seq` of
+  §12.2.
 - **Read-your-writes** (the embedded API, ROADMAP 10.2.2). On a read-write `Db`, a read that starts after a write
   returned sees it, from any handle and any thread, whatever the write's durability, before and after the commit that
   flushes it: `get` loads the latest snapshot, and the write was applied to the memtable that snapshot reads before

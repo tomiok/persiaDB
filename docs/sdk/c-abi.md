@@ -422,6 +422,6 @@ still the one to write, so the post-1.0 behavior is not a rewrite.
 - A transaction begin/rollback. There is no such operation (SPEC §1.2).
 - Thread, runtime, or allocator replacement. The Rust allocator inside the staticlib is the one that
   frees `persia_bytes`.
-- Statistics beyond `Db::block_cache_stats`, and admin RPCs. Those are server surface (SPEC §12.2) until the
-  Rust API grows them.
+- Statistics beyond `Db::block_cache_stats` and `Db::committed_seq`, and admin RPCs, are server surface (SPEC §12.2)
+  until the Rust API grows them; `committed_seq` gets a C form with the ABI's first statistics.
 - Anything that is still an open question in SPEC §18, except by passing through whatever the core decides.

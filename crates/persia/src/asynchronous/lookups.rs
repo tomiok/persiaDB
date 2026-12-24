@@ -147,6 +147,41 @@ impl AsyncDb {
     pub fn block_cache_stats(&self) -> Result<BlockCacheStats> {
         self.shared.block_cache_stats()
     }
+
+    /// The `seq` of the newest commit the database shows ([`Db::committed_seq`](crate::Db::committed_seq)), read on
+    /// the caller's thread.
+    ///
+    /// ```
+    /// # use std::future::Future;
+    /// # fn block_on<F: Future>(future: F) -> F::Output {
+    /// #     struct Unpark(std::thread::Thread);
+    /// #     impl std::task::Wake for Unpark {
+    /// #         fn wake(self: std::sync::Arc<Self>) { self.0.unpark(); }
+    /// #     }
+    /// #     let waker = std::sync::Arc::new(Unpark(std::thread::current())).into();
+    /// #     let mut cx = std::task::Context::from_waker(&waker);
+    /// #     let mut future = std::pin::pin!(future);
+    /// #     loop {
+    /// #         match future.as_mut().poll(&mut cx) {
+    /// #             std::task::Poll::Ready(output) => return output,
+    /// #             std::task::Poll::Pending => std::thread::park(),
+    /// #         }
+    /// #     }
+    /// # }
+    /// # if cfg!(miri) { return Ok(()); } // real files: Miri's isolation has no filesystem
+    /// # let dir = tempfile::tempdir()?;
+    /// let db = block_on(persia::AsyncDb::open(dir.path().join("app.persia")))?;
+    /// let before = db.committed_seq()?;
+    /// block_on(db.create_collection_json(r#"{"name": "notes", "fields": {}}"#))?; // committed
+    /// assert!(db.committed_seq()? > before);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    /// As [`Db::committed_seq`](crate::Db::committed_seq).
+    pub fn committed_seq(&self) -> Result<u64> {
+        self.shared.committed_seq()
+    }
 }
 
 impl AsyncCollection {

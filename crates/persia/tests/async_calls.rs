@@ -132,6 +132,10 @@ fn every_new_call_runs_on_the_pool_as_its_sync_form_does() {
     // A lookup of the published state, on the caller's thread: no job.
     assert_eq!(db.collection_names().unwrap(), ["files", "notes"]);
     assert!(probe.quiet(), "collection_names queued no job");
+    // The committed seq is read from the published state too (ROADMAP 13.0.4): no job, and each commit raised it.
+    let seq = db.committed_seq().unwrap();
+    assert!(seq >= 3, "the create's commit and two collections: {seq}");
+    assert!(probe.quiet(), "committed_seq queued no job");
 
     block_on(notes.put_json(r#"{"id": "n1", "body": "hello async json"}"#)).unwrap();
     assert_eq!(ran(&probe), (JobKind::PutJson, None));

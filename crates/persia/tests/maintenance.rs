@@ -264,3 +264,59 @@ fn a_zero_idle_flush_or_interval_commits_at_every_round_with_unflushed_writes() 
         db.close().unwrap();
     }
 }
+
+/// `Db::committed_seq` (SPEC §8.4, ROADMAP 13.0.4), with no background round to move it: the create's commit, a
+/// collection's, a flush; not a write that is not committed, nor a commit with nothing to flush.
+#[test]
+fn the_committed_seq_moves_at_commits_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let clock = Arc::new(ManualClock::new(START));
+    let db = held(&clock).open(&path).unwrap();
+    assert_eq!(
+        db.committed_seq().unwrap(),
+        1,
+        "the create's empty manifest"
+    );
+    let c = collection(&db);
+    assert_eq!(db.committed_seq().unwrap(), 2, "a created collection");
+    c.put(&Document::new("a")).unwrap();
+    assert!(c.get("a").unwrap().is_some(), "reads see the write");
+    assert_eq!(db.committed_seq().unwrap(), 2, "not committed yet");
+    db.commit().unwrap();
+    assert_eq!(db.committed_seq().unwrap(), 3, "the flush");
+    db.commit().unwrap();
+    assert_eq!(db.committed_seq().unwrap(), 3, "nothing to flush");
+    db.drop_collection("c").unwrap();
+    assert_eq!(db.committed_seq().unwrap(), 4, "a dropped collection");
+    db.close().unwrap();
+    assert_eq!(seq_on_disk(&path), 4, "the close had nothing to commit");
+}
+
+/// A read-only `Db` shows the commit its open or last refresh found, whatever the writer commits meanwhile.
+#[test]
+fn a_read_only_committed_seq_moves_at_a_refresh() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let clock = Arc::new(ManualClock::new(START));
+    let writer = held(&clock).open(&path).unwrap();
+    let c = collection(&writer);
+    let reader = OpenOptions::new().read_only(true).open(&path).unwrap();
+    let opened = reader.committed_seq().unwrap();
+    assert_eq!(opened, writer.committed_seq().unwrap());
+
+    c.put(&Document::new("a")).unwrap();
+    writer.commit().unwrap();
+    assert_eq!(writer.committed_seq().unwrap(), opened + 1);
+    assert_eq!(reader.committed_seq().unwrap(), opened, "until its refresh");
+    reader.refresh().unwrap();
+    assert_eq!(reader.committed_seq().unwrap(), opened + 1);
+    reader.refresh().unwrap();
+    assert_eq!(
+        reader.committed_seq().unwrap(),
+        opened + 1,
+        "nothing new to find"
+    );
+    reader.close().unwrap();
+    writer.close().unwrap();
+}

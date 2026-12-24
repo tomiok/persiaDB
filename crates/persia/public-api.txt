@@ -802,6 +802,7 @@ pub fn persia::AsyncDb::close(self) -> persia::JobFuture<()>
 pub fn persia::AsyncDb::collection(&self, name: &str) -> persia::Result<persia::AsyncCollection>
 pub fn persia::AsyncDb::collection_names(&self) -> persia::Result<alloc::vec::Vec<alloc::string::String>>
 pub fn persia::AsyncDb::commit(&self) -> persia::JobFuture<()>
+pub fn persia::AsyncDb::committed_seq(&self) -> persia::Result<u64>
 pub fn persia::AsyncDb::create_collection(&self, schema: persia::CollectionSchema) -> persia::JobFuture<persia::AsyncCollection>
 pub fn persia::AsyncDb::create_collection_json(&self, json: impl core::convert::Into<alloc::string::String>) -> persia::JobFuture<persia::AsyncCollection>
 pub fn persia::AsyncDb::drop_collection(&self, name: impl core::convert::Into<alloc::string::String>) -> persia::JobFuture<()>
@@ -853,6 +854,7 @@ pub fn persia::Db::close(self) -> persia::Result<()>
 pub fn persia::Db::collection(&self, name: &str) -> persia::Result<persia::Collection>
 pub fn persia::Db::collection_names(&self) -> persia::Result<alloc::vec::Vec<alloc::string::String>>
 pub fn persia::Db::commit(&self) -> persia::Result<()>
+pub fn persia::Db::committed_seq(&self) -> persia::Result<u64>
 pub fn persia::Db::create_collection(&self, schema: persia::CollectionSchema) -> persia::Result<persia::Collection>
 pub fn persia::Db::create_collection_json(&self, json: &str) -> persia::Result<persia::Collection>
 pub fn persia::Db::drop_collection(&self, name: &str) -> persia::Result<()>

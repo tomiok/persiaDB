@@ -1,7 +1,8 @@
 # ADR-0064: Threads of the embedded API: one maintenance thread per read-write `Db`, a bounded `Drop`, and an async API we own
 
 - Status: proposed; amended 2026-11-30 (ROADMAP 15.2.23: the search pool is the engine's own, four threads, not
-  rayon's global pool); its "Cloud backends and 0.6.11" consequence resolved 2026-12-23 by ADR-0078
+  rayon's global pool); its "Cloud backends and 0.6.11" consequence resolved 2026-12-23 by ADR-0078; amended
+  2026-12-24 (ROADMAP 13.0.4: `persia-server` uses `AsyncDb`, `committed_seq` is public)
 - Date: 2026-11-23
 - Related: SPEC §8.1, §8.2, §8.4, §8.5, §14; ROADMAP 10.1.6, 10.1.11, 10.2.1–10.2.3, 10.2.6; ADR-0029, ADR-0032,
   ADR-0063; `docs/sdk/c-abi.md`
@@ -370,3 +371,22 @@ latency over four threads (p99 0.42 ms with four against 0.45 with twelve; p50 0
    this amendment. That is not a measured fact either way: the harness's `profile` has one client, and the size
    is not raised to the CPU count on the strength of that guess. 15.1.3 measures it; SPEC §7.3 says the same, so
    an embedding that runs many concurrent searches knows to build its own `SearchPool` meanwhile.
+
+## Amendment (2026-12-24): `persia-server` reaches the database through `AsyncDb`; `committed_seq` is public (ROADMAP 13.0.4)
+
+Decided by the owner on 2026-12-24 (part 32, decisions 3 and 4), before the server's first handler.
+
+1. **Item 10 reads** "... `persia-server` may use tokio, axum and tonic, and uses the embedded crates only through
+   their runtime-free API: the synchronous calls, and the `async` feature's `AsyncDb`, which needs no runtime."
+   `cargo xtask check-deps` is unchanged: `async` adds no dependency and the walk resolves `--all-features`.
+2. **No `spawn_blocking` on the database.** The server calls it only through `AsyncDb` and `AsyncCollection`. A
+   dropped RPC future skips a queued job and cancels a running search or get (item 13). The database's threads stay
+   its own, joined by `AsyncDb::close`. A running blocking task can be neither cancelled nor joined at runtime
+   shutdown.
+3. **What the server owns.** It bounds what it submits (the queue is unbounded; ROADMAP 13.0.12). It holds the
+   `AsyncDb` by value behind a lock, never in an `Arc` it must unwrap. It stops in this order: stop accepting,
+   drain, `AsyncDb::close` awaited to its end, then the runtime. A job still queued at close resolves `Closed`.
+4. **`AsyncDb::committed_seq(&self) -> Result<u64>`**, synchronous with no job, is the form of the now public
+   `Db::committed_seq` (ADR-0063, amendment of ROADMAP 13.0.4) that item 13 of the **ROADMAP 10.1.26 amendment**
+   requires. That amendment's table row of hidden test hooks no longer lists it. Item 9's
+   "`Db::committed_seq` shows the latest commit" now names the public call.

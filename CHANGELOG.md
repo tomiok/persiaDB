@@ -115,6 +115,9 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   or written or the objects listed, the outcome (`ok`, `created` or `already_exists`, or the error's kind with its
   top-level message, never its causes) and the time the call took on the wrapper's clock, read only while something
   listens. It forwards every call and the capabilities unchanged. No store uses it yet.
+- `Db::committed_seq` and `AsyncDb::committed_seq` (ROADMAP 13.0.4): the seq of the newest commit a database shows,
+  the `manifest_seq` the server returns (SPEC §8.4, §12.2). It grows with every commit and never goes down on one
+  `Db`; on a read-only `Db` it moves at `refresh`. Before, it was a hidden test hook.
 
 ### Changed
 
