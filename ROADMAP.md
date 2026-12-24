@@ -929,6 +929,7 @@ Deps: M2, M6, M9. (M11 left this list on 2026-12-23: the cloud backends do not n
 - [ ] 12.1.30 HTTP-request tracing from Persia's `HttpService` (method, path, status, elapsed; never a query, header or body), beside the per-call events of `TracedStorage` (found in the 12.1.5 design)
 - [ ] 12.1.31 The HTTP/2 path of the idle-timeout wrappers tested over TLS (h2 is negotiated by ALPN only, so the plain-HTTP scripted servers of 12.1.5 never reach it; with 12.1.10)
 - [ ] 12.1.32 A per-store limit on calls in flight (found in the 12.1.5 design: one of the meanings of "request budget" that SPEC §10.1 left out); with 12.1.11, 12.4.3 and 12.4.6
+- [ ] 12.1.33 Fuzz targets for the parsers 12.1.3 added (found in its implementation): the GCS credentials file's type scanner (`credentials_file`, bytes from a file) and the proxy value parser (`proxy`, text from the environment). Both are `pub(crate)` in `persia-cloud`, which `fuzz/Cargo.toml` does not depend on yet: a Cargo change for the owner, or the parsers moved where the fuzz workspace reaches them. Each has unit tests today, and the scanner a no-panic proptest
 
 ## 12.2 Providers
 - [ ] 12.2.1 S3 (incl. MinIO / `If-None-Match` support, path-style option)

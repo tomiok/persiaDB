@@ -28,7 +28,7 @@ use tokio::time::{Instant, Sleep};
 pub(crate) const PIECE: usize = 64 * 1024;
 
 /// The service: every request through `client`, each held to `idle`.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(crate) struct IdleService {
     client: reqwest::Client,
     idle: Duration,
@@ -83,6 +83,16 @@ impl IdleService {
         *out.version_mut() = version;
         *out.headers_mut() = headers;
         Ok(out)
+    }
+}
+
+/// Leaves the client out: its `Debug` lists its proxies and their `NO_PROXY` hosts, which can come from the store's
+/// environment (SPEC §10.1.2, Secrets).
+impl fmt::Debug for IdleService {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("IdleService")
+            .field("idle", &self.idle)
+            .finish_non_exhaustive()
     }
 }
 
@@ -247,6 +257,16 @@ pub(crate) struct Transport {
 }
 
 impl Transport {
+    /// What failed, in Persia's words.
+    pub(crate) fn what(&self) -> &'static str {
+        self.what
+    }
+
+    /// The operating system's error kind, when it said one.
+    pub(crate) fn io(&self) -> Option<io::ErrorKind> {
+        self.io
+    }
+
     fn error(kind: HttpErrorKind, what: &'static str, io: Option<io::ErrorKind>) -> HttpError {
         HttpError::new(kind, Self { what, io })
     }

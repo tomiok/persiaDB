@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use common::{
     Fault, MiniS3, Reply, Response, Server, bounded, store_at, store_threads, wait_no_store_threads,
 };
-use persia_cloud::{CloudOptions, CloudStorage};
+use persia_cloud::{CloudOptions, CloudStorage, Environment};
 use persia_storage::retry::RetryPolicy;
 use persia_storage::{CloudUrl, ErrorKind, Key, Storage};
 
@@ -106,7 +106,9 @@ fn opening_and_dropping_many_stores_leaves_no_thread_behind() {
         for _ in 0..100 {
             let store = CloudStorage::open(
                 &CloudUrl::parse("s3://bucket/apps").unwrap(),
-                CloudOptions::new().region("eu-west-1"),
+                CloudOptions::new()
+                    .region("eu-west-1")
+                    .environment(Environment::empty()),
             )
             .unwrap();
             let (took, listed) = drop_and_reap(store);

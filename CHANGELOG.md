@@ -123,6 +123,10 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   a `..` in the prefix), instead of `Unsupported` (ROADMAP 12.1.2). A well-formed one is still `Unsupported`: those
   backends are not in this build yet. The message never repeats user information written before the bucket
   (`s3://key:secret@bucket`).
+- A refused cloud URL (`persia_storage::InvalidUrl`, and the `InvalidArgument` of `Db::open` it becomes) is quoted
+  with everything from its first `?` or `#` replaced by `<redacted>`, as its user information already was (now
+  everything before the last `@`, since a password can hold a `/`, `?` or `#`), also when the text has no `://`
+  (ROADMAP 12.1.3; SPEC §10.2): a query can be a credential, such as an Azure SAS token.
 - `persia-server`, still a placeholder, says `persia-server: not implemented (ROADMAP 13.0)` instead of naming M11:
   the server the query nodes run is ROADMAP 13.0 since M11 moved after v1.0 (ROADMAP 13.0.17). Its Homebrew formula's
   description, written by `scripts/tap.sh`, reads "Server of Persia DB, a placeholder: it answers only --version".

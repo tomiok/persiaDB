@@ -4118,8 +4118,11 @@ environment or credentials, so a malformed one is an invalid argument whether or
 - A URL that parses has one **canonical text**: the scheme in lowercase, the names, and the prefix with every byte but
   ASCII letters, digits, `-`, `.`, `_`, `~` and `/` percent-encoded in uppercase hex; it parses back to the same URL.
 - `memory://` has no form yet: it is unsupported whatever follows it.
-- A refused URL is quoted in the error with its user information, and everything from its first `?` or `#`, replaced
-  by `<redacted>`: either can hold a credential (a SAS token is a query).
+- A refused URL is quoted in the error with its user information, and everything from its first `?` or `#` after it,
+  replaced by `<redacted>`: either can hold a credential (a SAS token is a query). The user information is everything
+  before the last `@` anywhere in the text, since a password can hold a `/`, a `?` or a `#`; a prefix or a query with
+  an `@` is redacted with it, an over-redaction, never a leak. A name the error quotes is `<redacted>` too when the
+  text has an `@`.
 
 ### 10.3 Credentials
 Use each provider's standard chain: env vars, shared config files, IMDS / IRSA / Workload Identity / managed identity.
@@ -4139,8 +4142,9 @@ In `persia-cloud` (§10.1.2, ROADMAP 12.1.3):
   secret and an optional session token; a GCS service-account key, or a credentials file (a service account's or
   gcloud's authorized user's); an Azure account key, SAS token, client secret (tenant, client, secret) or managed
   identity (optionally a user-assigned one's client id). Credentials of another provider than the URL's fail the
-  open (`OpenError::Credentials`). No credential runs a process: the Azure CLI's is never used, whatever the
-  environment says.
+  open (`OpenError::Credentials`), and so does a session token on credentials other than an AWS key. The endpoints
+  explicit credentials use still come from the environment (`AZURE_AUTHORITY_HOST`, `IDENTITY_ENDPOINT`). No
+  credential runs a process: the Azure CLI's is never used, whatever the environment says.
 - **S3**, the first step that applies:
   1. explicit credentials;
   2. `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, with `AWS_SESSION_TOKEN` if set (one of the pair without the
@@ -4192,11 +4196,13 @@ In `persia-cloud` (§10.1.2, ROADMAP 12.1.3):
 - **Proxy.** Requests go through the proxy `CloudOptions::proxy` names (or none, `Proxy::none()`), else the one the
   store's environment names, read as curl and other tools read it: `HTTPS_PROXY` (else `https_proxy`) for `https://`,
   `HTTP_PROXY` (else `http_proxy`) for `http://`, `ALL_PROXY` (else `all_proxy`) for either when that one is unset;
-  hosts `NO_PROXY` (else `no_proxy`) lists go direct; and none at all when `REQUEST_METHOD` is set (a CGI process,
-  where `HTTP_PROXY` can come from a request's header). A value without a scheme is `http://`. Only `http://` and
-  `https://` proxies: another scheme (SOCKS) or a value that does not parse fails the open, naming the variable or
-  the option, never the value. A proxy's user information is sent as `Proxy-Authorization` only. The metadata and
-  credential endpoints the store uses never go through a proxy.
+  hosts `NO_PROXY` (else `no_proxy`) lists go direct (it applies to a proxy from the environment, not to the
+  option's); and none at all when `REQUEST_METHOD` is set (a CGI process, where `HTTP_PROXY` can come from a request's
+  header). A value without a scheme is `http://`; a proxy has no path (a trailing `/` aside). Only `http://` and
+  `https://` proxies: another scheme (SOCKS) or a value that does not parse fails the open, naming the variable or the
+  option, never the value. A proxy's user information is sent as `Proxy-Authorization` only. The instance
+  metadata, container and identity endpoints a store reads credentials from never go through a proxy; STS and the
+  OAuth authorities do, as the store's own requests.
 - **Endpoints.** `CloudOptions::endpoint`, and every endpoint read from the environment, is
   `http(s)://host[:port][/path]`: user information, a query or a fragment fails the open (§10.1.2, Secrets).
 - **Read by the libraries**, from the process, not the store's environment (ROADMAP 12.1.22 for the credentials,

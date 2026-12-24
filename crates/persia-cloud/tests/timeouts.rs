@@ -18,7 +18,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use bytes::Bytes;
-use persia_cloud::{CloudOptions, CloudStorage, OpenError};
+use persia_cloud::{CloudOptions, CloudStorage, Environment, OpenError};
 use persia_storage::retry::{ManualClock, RetryPolicy};
 use persia_storage::{CloudUrl, ErrorKind, Key, Storage};
 
@@ -89,6 +89,7 @@ fn store(endpoint: &str, idle: Duration) -> CloudStorage {
 fn store_with(endpoint: &str, options: CloudOptions) -> CloudStorage {
     let url = CloudUrl::parse("s3://bucket/apps").unwrap();
     let options = options
+        .environment(Environment::empty())
         .endpoint(endpoint.to_owned())
         .allow_http(true)
         .skip_signature(true)
@@ -253,7 +254,7 @@ fn a_timeout_out_of_its_range_fails_the_open() {
     let edges = CloudOptions::new()
         .connect_timeout(Duration::from_millis(1))
         .idle_timeout(Duration::from_secs(3600));
-    CloudStorage::open(&url, edges).unwrap();
+    CloudStorage::open(&url, edges.environment(Environment::empty())).unwrap();
 }
 
 /// A server answering every request with 503, counting them.
@@ -282,6 +283,7 @@ fn a_request_budget_ends_the_retries_and_the_first_attempt_always_runs() {
         let (endpoint, requests, _release) = always_503();
         let url = CloudUrl::parse("s3://bucket/apps").unwrap();
         let mut options = CloudOptions::new()
+            .environment(Environment::empty())
             .endpoint(endpoint)
             .allow_http(true)
             .skip_signature(true)

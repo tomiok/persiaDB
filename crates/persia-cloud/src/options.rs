@@ -6,6 +6,12 @@ use std::time::Duration;
 
 use persia_storage::retry::{Clock, Jitter, RetryPolicy, SystemClock};
 
+use crate::credentials::Credentials;
+use crate::endpoint::redact;
+use crate::environment::Environment;
+use crate::proxy::Proxy;
+use crate::secret::scrub;
+
 /// The default of [`CloudOptions::connect_timeout`] (SPEC §10.1.2).
 pub(crate) const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// The default of [`CloudOptions::idle_timeout`] (SPEC §10.1.2).
@@ -21,22 +27,26 @@ pub(crate) const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(15);
 /// Options of [`CloudStorage::open`](crate::CloudStorage::open). Every one is optional: with none, a store uses the
 /// provider's own endpoint over HTTPS and Persia's retry policy (SPEC §10.1).
 ///
-/// Credentials come from each provider's chain and explicit overrides in ROADMAP 12.1.3. Until then a store signs with
-/// what the provider's library finds without being told (SPEC §10.1.2): on S3 and Azure, the instance metadata
-/// credentials (an EC2 instance, an Azure VM's managed identity, with `IDENTITY_HEADER` when set); on GCS with signing
-/// on, the gcloud application default credentials file under `$HOME` (`%APPDATA%` on Windows) if there is one, else the instance metadata (a GCE instance, its host
-/// taken from `GCE_METADATA_HOST`, `GCE_METADATA_ROOT` or `GCE_METADATA_IP` when set). No other credential variable is
-/// read, so ECS and EKS task roles, keys in the environment and workload identity wait for 12.1.3. Requests go through
-/// the proxy `HTTPS_PROXY`, `HTTP_PROXY` or `ALL_PROXY` names, unless `NO_PROXY` excludes the host.
+/// A store reads its configuration from an [`Environment`]: a snapshot of the process environment taken when it is
+/// opened, unless [`environment`](Self::environment) gives one (SPEC §10.3). From it the store finds its credentials,
+/// with each provider's chain (keys in the environment, web identity, a container or task role, workload identity,
+/// the instance metadata, ...), unless [`credentials`](Self::credentials) gives them, and its proxy, unless
+/// [`proxy`](Self::proxy) names one. Only the variables SPEC §10.3 lists are read, and they reach the provider's
+/// library as explicit settings; what the libraries still read from the process themselves is listed there too.
+///
+/// Its `Debug` shows the credentials' kind, the environment's variable names, and the endpoint and proxy without
+/// their user information, query or fragment: never a secret (SPEC §10.1.2, Secrets).
 ///
 /// ```
-/// use persia_cloud::CloudOptions;
+/// use persia_cloud::{CloudOptions, Credentials, Environment};
 ///
 /// let options = CloudOptions::new()
 ///     .endpoint("http://127.0.0.1:9000") // `MinIO`
 ///     .allow_http(true)
-///     .conditional_put(true); // this endpoint honours If-None-Match
-/// # drop(options);
+///     .conditional_put(true) // this endpoint honours If-None-Match
+///     .credentials(Credentials::aws_keys("FAKE-AKID", "FAKE-SECRET"))
+///     .environment(Environment::empty()); // read nothing from the process
+/// assert!(!format!("{options:?}").contains("FAKE-SECRET"));
 /// ```
 #[derive(Clone)]
 pub struct CloudOptions {
@@ -52,6 +62,9 @@ pub struct CloudOptions {
     pub(crate) tcp_user_timeout: bool,
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) jitter: Arc<Jitter>,
+    pub(crate) credentials: Option<Credentials>,
+    pub(crate) environment: Option<Environment>,
+    pub(crate) proxy: Option<Proxy>,
 }
 
 impl Default for CloudOptions {
@@ -77,21 +90,50 @@ impl CloudOptions {
             tcp_user_timeout: true,
             clock: Arc::new(SystemClock),
             jitter: Arc::new(Jitter::from_entropy()),
+            credentials: None,
+            environment: None,
+            proxy: None,
         }
     }
 
-    /// Sends requests to `endpoint` instead of the provider's (`MinIO`, a gateway, an emulator: SPEC §10.3). An
-    /// overridden endpoint claims no `conditional_put` unless [`conditional_put`](Self::conditional_put) says so.
+    /// Sends requests to `endpoint` instead of the provider's (`MinIO`, a gateway, an emulator: SPEC §10.3), written
+    /// `http(s)://host[:port][/path]`: user information, a query or a fragment fails the open. An overridden endpoint
+    /// claims no `conditional_put` unless [`conditional_put`](Self::conditional_put) says so.
     #[must_use]
     pub fn endpoint(mut self, endpoint: impl Into<String>) -> Self {
         self.endpoint = Some(endpoint.into());
         self
     }
 
-    /// The region (S3). Without it, S3 uses `us-east-1`.
+    /// The region (S3). Without it, S3 uses `AWS_REGION`, else `AWS_DEFAULT_REGION` from the store's environment,
+    /// else `us-east-1` (SPEC §10.3).
     #[must_use]
     pub fn region(mut self, region: impl Into<String>) -> Self {
         self.region = Some(region.into());
+        self
+    }
+
+    /// Explicit credentials, which replace the provider's chain (SPEC §10.3). Credentials of another provider than
+    /// the URL's fail the open.
+    #[must_use]
+    pub fn credentials(mut self, credentials: Credentials) -> Self {
+        self.credentials = Some(credentials);
+        self
+    }
+
+    /// The environment the store reads its configuration from, instead of a snapshot of the process environment
+    /// taken when the store is opened (SPEC §10.3). A test passes [`Environment::empty`] with its own variables.
+    #[must_use]
+    pub fn environment(mut self, environment: Environment) -> Self {
+        self.environment = Some(environment);
+        self
+    }
+
+    /// The proxy every request goes through, or [`Proxy::none`], instead of the one the store's environment names
+    /// (SPEC §10.3). The metadata and credential endpoints the store uses never go through a proxy.
+    #[must_use]
+    pub fn proxy(mut self, proxy: Proxy) -> Self {
+        self.proxy = Some(proxy);
         self
     }
 
@@ -173,7 +215,7 @@ impl CloudOptions {
         self
     }
 
-    /// Unsigned requests, for this crate's tests against a scripted server. Credentials are ROADMAP 12.1.3.
+    /// Unsigned requests, for this crate's tests against a scripted server (a public anonymous credential is ROADMAP 12.1.28).
     #[doc(hidden)]
     #[must_use]
     pub fn skip_signature(mut self, skip: bool) -> Self {
@@ -185,13 +227,33 @@ impl CloudOptions {
     pub(crate) fn claims_conditional_put(&self) -> bool {
         self.conditional_put.unwrap_or(self.endpoint.is_none())
     }
+
+    /// Every secret the options hold, and the values of their environment, for scrubbing what `Debug` shows.
+    pub(crate) fn secrets(&self) -> Vec<&str> {
+        let mut secrets: Vec<&str> = self
+            .credentials
+            .as_ref()
+            .map_or_default(Credentials::secrets);
+        secrets.extend(self.proxy.as_ref().and_then(Proxy::secret));
+        secrets.extend(self.environment.iter().flat_map(Environment::values));
+        secrets
+    }
 }
 
+/// Shows the credentials' kind, the environment's variable names, and the endpoint without its user information, query
+/// or fragment: never a secret (SPEC §10.1.2, Secrets).
 impl fmt::Debug for CloudOptions {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let endpoint = self
+            .endpoint
+            .as_deref()
+            .map(|endpoint| scrub(&redact(endpoint), self.secrets()));
         f.debug_struct("CloudOptions")
-            .field("endpoint", &self.endpoint)
+            .field("endpoint", &endpoint)
             .field("region", &self.region)
+            .field("credentials", &self.credentials)
+            .field("environment", &self.environment)
+            .field("proxy", &self.proxy)
             .field("allow_http", &self.allow_http)
             .field("conditional_put", &self.conditional_put)
             .field("skip_signature", &self.skip_signature)
@@ -218,6 +280,36 @@ mod tests {
         let overridden = CloudOptions::new().endpoint("http://127.0.0.1:9000");
         assert!(!overridden.claims_conditional_put());
         assert!(overridden.conditional_put(true).claims_conditional_put());
+    }
+
+    #[test]
+    fn debug_shows_no_secret() {
+        let options = CloudOptions::new()
+            .endpoint("https://user:FAKE-PW@s3.example/base?X-Amz-Signature=FAKE-SIG#FAKE-FRAG")
+            .credentials(
+                Credentials::aws_keys("FAKE-AKID", "FAKE-SECRET").aws_session_token("FAKE-TOKEN"),
+            )
+            .proxy(Proxy::url("http://u:FAKE-PROXY-PW@proxy:3128"))
+            .environment(Environment::empty().with_var("AWS_SECRET_ACCESS_KEY", "FAKE-ENV-SECRET"));
+        let shown = format!("{options:?} {options:#?}");
+        assert!(!shown.contains("FAKE"), "{shown}");
+        for expected in [
+            "https://<redacted>@s3.example/base<redacted>",
+            "AWS access key with a session token",
+            "AWS_SECRET_ACCESS_KEY",
+            "http://<redacted>@proxy:3128",
+        ] {
+            assert!(shown.contains(expected), "{expected}: {shown}");
+        }
+        // An endpoint path that holds a configured secret is scrubbed.
+        let options = CloudOptions::new()
+            .endpoint("https://s3.example/FAKE-SECRET-IN-PATH")
+            .credentials(Credentials::azure_access_key("FAKE-SECRET-IN-PATH"));
+        let shown = format!("{options:?}");
+        assert!(
+            !shown.contains("FAKE") && shown.contains("https://s3.example/<redacted>"),
+            "{shown}"
+        );
     }
 
     #[test]

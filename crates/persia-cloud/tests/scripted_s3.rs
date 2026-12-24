@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime};
 mod common;
 
 use bytes::Bytes;
-use persia_cloud::{CloudOptions, CloudStorage};
+use persia_cloud::{CloudOptions, CloudStorage, Environment};
 use persia_storage::retry::{ManualClock, RetryPolicy};
 use persia_storage::{CloudUrl, Error, ErrorKind, Key, PutOutcome, Storage};
 
@@ -97,6 +97,7 @@ impl Server {
     fn store_at(&self, url: &str, options: CloudOptions) -> CloudStorage {
         let url = CloudUrl::parse(url).unwrap();
         let options = options
+            .environment(Environment::empty())
             .endpoint(self.endpoint.clone())
             .allow_http(true)
             .skip_signature(true)
@@ -232,6 +233,7 @@ fn a_refused_connection_is_transient() {
     drop(listener);
     let url = CloudUrl::parse("s3://bucket").unwrap();
     let options = CloudOptions::new()
+        .environment(Environment::empty())
         .endpoint(endpoint)
         .allow_http(true)
         .skip_signature(true)
@@ -245,6 +247,7 @@ fn an_http_endpoint_is_refused_unless_allowed() {
     let server = Server::start(vec![response(200, "never")]);
     let url = CloudUrl::parse("s3://bucket").unwrap();
     let options = CloudOptions::new()
+        .environment(Environment::empty())
         .endpoint(server.endpoint.clone())
         .skip_signature(true)
         .retry(RetryPolicy::NONE);

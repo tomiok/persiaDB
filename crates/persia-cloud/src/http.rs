@@ -2,30 +2,77 @@
 //! HTTP/2, no retries, no redirects, and Persia's timeouts through its own [`IdleService`], so the store's `RetryPolicy`
 //! is the only retry loop (SPEC §10.1.2).
 
-use object_store::client::{HttpClient, HttpConnector};
+use std::fmt;
 use std::time::Duration;
 
+use object_store::client::{HttpClient, HttpConnector};
 use object_store::{ClientConfigKey, ClientOptions};
 
 use crate::options::{CloudOptions, POOL_IDLE_TIMEOUT};
+use crate::proxy;
 use crate::service::IdleService;
 
 /// Builds the client every request of a store goes through: the store's own, and the credential clients of the
 /// provider's library.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(crate) struct Connector {
     connect: Duration,
     idle: Duration,
     tcp_user_timeout: bool,
+    /// The proxies, checked at open, and the hosts that go direct (SPEC §10.3, Proxy).
+    proxy: proxy::Plan,
 }
 
 impl Connector {
-    pub(crate) fn new(options: &CloudOptions) -> Self {
+    pub(crate) fn new(options: &CloudOptions, proxy: proxy::Plan) -> Self {
         Self {
             connect: options.connect_timeout,
             idle: options.idle_timeout,
             tcp_user_timeout: options.tcp_user_timeout,
+            proxy,
         }
+    }
+
+    /// reqwest's proxies for the plan. No proxy reqwest finds itself: the system proxy is off (`no_proxy()` first),
+    /// so only what the store's options or environment say is used.
+    fn proxies(&self) -> Result<Vec<reqwest::Proxy>, &'static str> {
+        let no_proxy = self.proxy.no_proxy();
+        let mut proxies = Vec::new();
+        for (target, https) in [
+            (self.proxy.http.as_ref(), false),
+            (self.proxy.https.as_ref(), true),
+        ] {
+            let Some(target) = target else { continue };
+            // The text was checked at open and has no user information: an error here never shows a password, and
+            // reqwest's is not kept anyway.
+            let made = if https {
+                reqwest::Proxy::https(target.url())
+            } else {
+                reqwest::Proxy::http(target.url())
+            };
+            let mut proxy = made.map_err(|_| "a proxy reqwest does not accept")?;
+            if let Some(authorization) = target.authorization() {
+                let mut value = reqwest::header::HeaderValue::from_str(authorization)
+                    .map_err(|_| "a proxy's user information is not a header value")?;
+                value.set_sensitive(true);
+                proxy = proxy.custom_http_auth(value);
+            }
+            proxies.push(proxy.no_proxy(reqwest::NoProxy::from_string(&no_proxy)));
+        }
+        Ok(proxies)
+    }
+}
+
+/// Shows the timeouts and where the proxies come from, never a proxy's user information or the `NO_PROXY` text of the
+/// store's environment (SPEC §10.1.2, Secrets).
+impl fmt::Debug for Connector {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Connector")
+            .field("connect", &self.connect)
+            .field("idle", &self.idle)
+            .field("tcp_user_timeout", &self.tcp_user_timeout)
+            .field("proxy", &self.proxy)
+            .finish()
     }
 }
 
@@ -68,12 +115,19 @@ impl HttpConnector for Connector {
         // Data sent and unacknowledged for the idle timeout closes the connection in the kernel too (Linux only).
         #[cfg(any(target_os = "android", target_os = "fuchsia", target_os = "linux"))]
         let builder = builder.tcp_user_timeout(self.tcp_user_timeout.then_some(self.idle));
-        let client = builder
-            .build()
-            .map_err(|source| object_store::Error::Generic {
-                store: "persia-cloud",
-                source: Box::new(source),
-            })?;
+        let built = self.proxies().and_then(|proxies| {
+            // Only Persia's proxies: reqwest's own reading of the process environment is turned off first.
+            proxies
+                .into_iter()
+                .fold(builder.no_proxy(), reqwest::ClientBuilder::proxy)
+                .build()
+                .map_err(|_| "the HTTP client could not be built")
+        });
+        // Persia's words only: reqwest's error could quote a proxy (SPEC §10.1.2, Secrets).
+        let client = built.map_err(|why| object_store::Error::Generic {
+            store: "persia-cloud",
+            source: why.into(),
+        })?;
         Ok(HttpClient::new(IdleService::new(client, self.idle)))
     }
 }
@@ -171,7 +225,7 @@ mod tests {
 
     #[test]
     fn a_client_builds_with_the_ring_provider() {
-        let connector = Connector::new(&CloudOptions::new());
+        let connector = Connector::new(&CloudOptions::new(), proxy::Plan::default());
         connector.connect(&ClientOptions::new()).unwrap();
         assert!(rustls::crypto::CryptoProvider::get_default().is_some());
         // Twice: the provider is installed once.

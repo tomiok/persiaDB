@@ -104,7 +104,16 @@ impl CloudUrl {
     pub fn parse(text: &str) -> Result<Self, InvalidUrl> {
         parse(text).map_err(|defect| InvalidUrl {
             url: redact(text),
-            defect,
+            // A name cut from a URL with user information can hold part of it (`s3://key:pass/word@bucket` makes
+            // `key:pass` the bucket), so it is not quoted.
+            defect: match defect {
+                UrlDefect::Name { what, rule, .. } if has_user_info(text) => UrlDefect::Name {
+                    what,
+                    name: "<redacted>".to_owned(),
+                    rule,
+                },
+                other => other,
+            },
         })
     }
 
@@ -269,16 +278,32 @@ fn check_name(
     })
 }
 
-/// `text` with the user information of its authority (what precedes the last `@` before the first `/`) replaced, so
-/// a refused `s3://key:secret@bucket` never carries its secret into an error message, or a log.
+/// `text` as a refused URL is quoted (SPEC §10.2): its user information replaced by `<redacted>`, taken as everything
+/// before its last `@` anywhere (the whole text is the authority's place when it has no `://`), then everything from
+/// the first `?` or `#` after that `@` replaced too. Not the last `@` before the first `/`, `?` or `#`: a password can
+/// hold any of them (an AWS secret key often holds a `/`). A prefix or a query with an `@` is redacted with it, an
+/// over-redaction of a refused URL, never a leak. So a refused `s3://key:secret@bucket` or a SAS query never carries
+/// its secret into an error message, or a log.
 fn redact(text: &str) -> String {
-    match text.split_once("://") {
-        Some((scheme, rest)) => {
-            let (authority, tail) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
-            format!("{scheme}://{}{tail}", redact_user_info(authority))
+    let (scheme, rest) = match text.split_once("://") {
+        Some((scheme, rest)) => (format!("{scheme}://"), rest),
+        None => (String::new(), text),
+    };
+    let user_info = redact_user_info(rest);
+    let mut shown = scheme;
+    match user_info.find(['?', '#']) {
+        Some(cut) => {
+            shown.push_str(user_info.get(..cut).unwrap_or_default());
+            shown.push_str("<redacted>");
         }
-        None => text.to_owned(),
+        None => shown.push_str(&user_info),
     }
+    shown
+}
+
+/// Whether `text` has user information as [`redact`] finds it: an `@` anywhere.
+fn has_user_info(text: &str) -> bool {
+    text.contains('@')
 }
 
 /// `authority` with what precedes its last `@` replaced by `<redacted>`.
@@ -789,9 +814,66 @@ mod tests {
             assert!(!shown.contains("s3cr3t"), "{shown}");
             assert!(shown.contains("<redacted>@"), "{shown}");
         }
-        // What follows the authority is kept: it says where the URL went wrong.
-        assert_eq!(redact("s3://k:s@bucket/a@b"), "s3://<redacted>@bucket/a@b");
-        assert_eq!(redact("s3://bucket/a@b"), "s3://bucket/a@b");
+        // User information ends at the last `@` anywhere: a password can hold a `/`, a `?` or a `#`, so a prefix or a
+        // query with an `@` is redacted with it (an over-redaction of a refused URL, never a leak).
+        assert_eq!(redact("s3://k:s@bucket/a@b"), "s3://<redacted>@b");
+        assert_eq!(redact("s3://bucket/a@b"), "s3://<redacted>@b");
+        assert_eq!(
+            redact("s3://k:pass/word@bucket/db"),
+            "s3://<redacted>@bucket/db"
+        );
+        assert_eq!(
+            redact("s3://k:pa?ss#word@bucket/db"),
+            "s3://<redacted>@bucket/db"
+        );
+        assert_eq!(
+            redact("s3://bucket/db?x=@y#z"),
+            "s3://<redacted>@y<redacted>"
+        );
+        assert_eq!(redact("s3://bucket/db"), "s3://bucket/db");
+    }
+
+    #[test]
+    fn a_query_or_fragment_in_a_refused_url_never_reaches_the_error() {
+        // SPEC §10.2: a SAS token is a query; everything from the first `?` or `#` is replaced.
+        for text in [
+            "az://acct/cont/db?sv=2021&sig=s3cr3t",
+            "s3://bucket/db#s3cr3t",
+            "gs://bucket?s3cr3t",
+            "S3://bucket/a%3F?s3cr3t/x@y",
+            "https://acct.blob.core.windows.net/cont?sig=s3cr3t",
+            "acct/cont?sig=s3cr3t",
+            "?s3cr3t",
+            "#s3cr3t",
+            "u:s3cr3t@bucket/db",
+            "s3://u:s3?cr3t@bucket/db",
+        ] {
+            let err = CloudUrl::parse(text).unwrap_err();
+            let shown = format!("{err} {err:?}");
+            assert!(
+                !shown.contains("s3cr3t") && !shown.contains("cr3t"),
+                "{text}: {shown}"
+            );
+            assert!(shown.contains("<redacted>"), "{text}: {shown}");
+            assert!(!err.url.contains(['?', '#']), "{text}: {shown}");
+        }
+        for (text, shown) in [
+            (
+                "az://acct/cont/db?sv=1&sig=x",
+                "az://acct/cont/db<redacted>",
+            ),
+            ("s3://bucket#frag", "s3://bucket<redacted>"),
+            (
+                "s3://k:s@bucket/db?x",
+                "s3://<redacted>@bucket/db<redacted>",
+            ),
+            ("bucket/db?x", "bucket/db<redacted>"),
+            ("k:s@bucket/db", "<redacted>@bucket/db"),
+            ("no-scheme", "no-scheme"),
+            ("", ""),
+        ] {
+            assert_eq!(redact(text), shown, "{text}");
+        }
     }
 
     #[test]
@@ -896,6 +978,29 @@ mod tests {
                     matches!(e.defect, UrlDefect::Prefix(_) | UrlDefect::Percent | UrlDefect::NotUtf8),
                     "{text:?}: {e}"
                 ),
+            }
+        }
+
+        /// A refused URL is quoted without its user information or anything from its first `?` or `#` (SPEC §10.2),
+        /// whatever the scheme, or none. The secret is uppercase, which nothing else drawn here is.
+        #[test]
+        fn a_refused_url_quotes_no_secret(
+            scheme in prop::sample::select(vec!["s3://", "gs://", "az://", "S3://", "https://", ""]),
+            name in "[a-z0-9.-]{0,12}",
+            rest in "[a-z0-9/%.]{0,12}",
+            mark in prop::sample::select(vec!['?', '#']),
+            secret in "[A-Z]{8,16}",
+            in_user_info in any::<bool>(),
+        ) {
+            let text = if in_user_info {
+                format!("{scheme}user:{secret}@{name}/{rest}")
+            } else {
+                format!("{scheme}{name}/{rest}{mark}sig={secret}")
+            };
+            if let Err(err) = CloudUrl::parse(&text) {
+                let shown = format!("{err} {err:?}");
+                prop_assert!(!shown.contains(&secret), "{text:?}: {shown}");
+                prop_assert!(!err.url.contains(['?', '#']), "{text:?}: {shown}");
             }
         }
 

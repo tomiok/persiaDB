@@ -6,13 +6,22 @@
 //! runtime and this crate's API names none, nor any type of the HTTP and object-store libraries under it. It is not an
 //! embedded crate: no crate of the embedded stack depends on it yet (ROADMAP 12.1.13).
 //!
+//! A store finds its credentials and proxy as SPEC §10.3 says: from an [`Environment`] (by default a snapshot of the
+//! process environment taken at open) with each provider's chain, unless [`Credentials`] and a [`Proxy`] are given.
+//! No secret reaches a `Debug`, `Display`, error or `tracing` event of this crate (SPEC §10.1.2, Secrets).
+//!
 //! ```
-//! use persia_cloud::{CloudOptions, CloudStorage};
+//! use persia_cloud::{CloudOptions, CloudStorage, Credentials, Environment};
 //! use persia_storage::{CloudUrl, Key, PutOutcome, Storage};
 //!
-//! // Opening makes no request: the first call does.
+//! // Opening makes no request: the first call makes one. These credentials are fake, and the environment is empty so
+//! // nothing is read from this process's.
 //! let url = CloudUrl::parse("s3://my-bucket/apps/search")?;
-//! let _store = CloudStorage::open(&url, CloudOptions::new().region("eu-west-1"))?;
+//! let options = CloudOptions::new()
+//!     .region("eu-west-1")
+//!     .credentials(Credentials::aws_keys("FAKE-AKID", "FAKE-SECRET"))
+//!     .environment(Environment::empty());
+//! let _store = CloudStorage::open(&url, options)?;
 //!
 //! // The same API over an in-memory stand-in, as the tests use it.
 //! let store = CloudStorage::in_memory(&url, CloudOptions::new())?;
@@ -26,12 +35,22 @@
 #![deny(clippy::arithmetic_side_effects)]
 #![cfg_attr(test, allow(clippy::arithmetic_side_effects))]
 
+mod chain;
+mod credentials;
+mod credentials_file;
 mod driver;
+mod endpoint;
+mod environment;
 mod errors;
 mod http;
 mod options;
+mod proxy;
+mod secret;
 mod service;
 mod store;
 
+pub use credentials::Credentials;
+pub use environment::Environment;
 pub use options::CloudOptions;
+pub use proxy::Proxy;
 pub use store::{CloudStorage, OpenError};
