@@ -28,11 +28,11 @@ What is built, an application calls through the `persia` crate: `Db::open`, a `C
 | Segment writer and reader | %%M5_CELL%% | SPEC §5 |
 | Crash-safe commit and recovery | %%DURABILITY_CELL%% | SPEC §4.5, §8.6 |
 | Blob storage | %%STATE_M9%% | SPEC §9 |
-| gRPC and HTTP server | The gRPC server is ROADMAP 13.0, in M13: %%STATE_M13%% The HTTP/JSON gateway is M11, after v1.0. | SPEC §12 |
+| gRPC and HTTP server | The gRPC server is ROADMAP 13.0, in M13: %%STATE_M13%% The HTTP/JSON gateway is M11: %%STATE_M11%% | SPEC §12 |
 | S3, GCS, Azure, replication | %%STATE_M12%% | SPEC §10 |
 | Kubernetes, sharding | %%STATE_M13%% | SPEC §11 |
 | Embedded Go and TypeScript bindings | Planned (after M10). Design only. | SPEC §13.1, [Embedded SDKs](/guide/sdks/) |
-| Rust and Go network SDKs (TypeScript after v1.0) | %%STATE_M14%% | SPEC §13.2 |
+| Rust, Go, and TypeScript network SDKs | %%STATE_M14%% | SPEC §13.2 |
 | Integer codecs and `None` / `Zstd` block codecs | %%STATE_M1%% Library primitives. | SPEC §4.1, §5.2 |
 
 ## Search and ranking

@@ -69,7 +69,7 @@ Five properties the design does not trade away:
    library. The open creates the container and any missing parent directories; `OpenOptions` can require the
    file to exist or open it read-only (SPEC §8.1, §14). Done for the embedded library (M10, ROADMAP 10.1.1
    and 10.1.9; released in `v0.1.0-alpha`). Server configuration, when it exists, is flags, then `PERSIA_*`
-   environment variables, then an optional TOML file, with production-safe defaults (SPEC §14). Planned: flags and environment variables with the server (13.0), the TOML file after v1.0 (11.4.1).
+   environment variables, then an optional TOML file, with production-safe defaults (SPEC §14). Planned: M11 (ROADMAP 11.4.1).
 2. **Own engine.** Index format, analysis, BM25F scoring, and query execution live in this repository,
    behind a small allowed-dependency list (ADR-0001).
 3. **Never zero results by default.** A query that matches nothing is relaxed step by step, and the
@@ -87,7 +87,7 @@ Five properties the design does not trade away:
 Goals (SPEC §1.1): embedded search with an optional server; BM25F plus filters, facets, and
 zero-results avoidance; the same segment bytes locally or in object storage; horizontal scale by
 shard; content-addressed blobs; the embedded Rust API, embedded Go and TypeScript bindings (ADR-0018), and
-Rust, Go, and (after v1.0) TypeScript network clients; a power loss at any point leaves committed data intact.
+Rust, Go, and TypeScript network clients; a power loss at any point leaves committed data intact.
 
 Out of scope for v1 (SPEC §1.2):
 
@@ -148,11 +148,11 @@ SDKs (M14) are planned; `Db::open` accepts only a local path or a `file://` URL 
 | Analyzers (`standard`, `en`, `es`, `pt`, …) | Done (M4) | SPEC §6.3 |
 | Crash-safe commit and recovery | Done (M2, M6); the 9 open M6 leaves are post-MVP (v1.1) | SPEC §4.5, §8.6 |
 | Blob storage | Done (M9): hashing, chunking, blob manifest, local pack file, remote layout, document integration (`put(doc, blob)` ordering), GC; follow-ups in ROADMAP 13.7 | SPEC §9 |
-| gRPC and HTTP server | Planned: gRPC in v1.0 (ROADMAP 13.0), the HTTP/JSON gateway after it (11.3) | SPEC §12 |
+| gRPC and HTTP server | Planned: gRPC (ROADMAP 13.0) and the HTTP/JSON gateway (M11, 11.3) | SPEC §12 |
 | S3, GCS, Azure, replication | Planned (M12) | SPEC §10 |
 | Kubernetes, sharding | Planned (M13) | SPEC §11 |
 | Embedded Go, TypeScript, and Python bindings | Planned (14.6, v1.0). Design: ADR-0018, `docs/sdk/`. Duplicate leaves stay on M16 and 21.1. 16.4.1 and 16.6 stay v1.1. The Python HTTP client (21.2) stays v1.2. | SPEC §13.1 |
-| Rust and Go network SDKs (TypeScript after v1.0) | Planned (M14) | SPEC §13.2 |
+| Rust, Go, and TypeScript network SDKs | Planned (M14) | SPEC §13.2 |
 | Integer codecs and `None` / `Zstd` block codecs | Done, as library primitives (M1) | SPEC §4.1, §5.2 |
 
 ### Search and ranking
@@ -451,7 +451,7 @@ Three rules shape the rest of the design:
 | `persia-blob` | Content-addressed chunks, dedup, garbage collection. | Done (M9) |
 | `persia` | The embedded API: `Db`, `OpenOptions` and `Collection`; with the `async` feature, `AsyncDb` and `AsyncCollection`. | In progress (M10) |
 | `persia-proto` | `persia.proto` and committed generated code. | Planned (ROADMAP 13.0) |
-| `persia-server` | gRPC and HTTP. Roles: writer, reader, router. | Planned (M13; the server is 13.0) |
+| `persia-server` | gRPC and HTTP. Roles: writer, reader, router. | Planned (M11, M13; its gRPC core is 13.0) |
 | `persia-cli` | `persia container`, `store`, `inspect`, `dump`, `verify`, `stats`, `compact`, `gc`, `import`, `search`, `bench`. | Done (5.4.2, 5.4.3, 6.6.3, 10.4.1–10.4.5, 10.4.7, 10.4.8); `dump documents` with blobs planned (10.4.6, v1.1) |
 
 Dependencies point downward only (`persia-format` at the bottom). `cargo xtask check-deps` enforces
@@ -636,7 +636,8 @@ unstable (ROADMAP 10.5.2).
 ## Server, cloud, and Kubernetes
 
 **Planned.** Nothing here is running. The server the query nodes run (ROADMAP 13.0) starts after the embedded API.
-Cloud backends (M12) do not need it; distribution (M13) holds it. The rest of the server (M11: the HTTP/JSON gateway, metrics, blob streaming) comes after v1.0. Network SDKs (M14) follow the protocol.
+Cloud backends (M12) do not need it; distribution (M13) holds it. The rest of the server (M11: the HTTP/JSON gateway,
+configuration, metrics, blob streaming) is part of v1.0 too. Network SDKs (M14) follow the protocol.
 Embedded Go, TypeScript, and Python bindings are scheduled for v1.0 (ROADMAP 14.6; ADR-0018, [`docs/sdk/`](./sdk/README.md)) and
 wait on the embedded API (M10), not on the server.
 
@@ -672,7 +673,7 @@ replica lag, and blob throughput (SPEC §12.4). Logs are structured JSON, and se
 (SPEC §17).
 
 The container image is planned as distroless, non-root, with a read-only root filesystem, built in
-CI for amd64 and arm64 with an SBOM (ROADMAP 11.5, SPEC §11.6).
+CI for amd64 and arm64 with an SBOM (ROADMAP 13.0.14 and 13.0.15, SPEC §11.6).
 
 ### Cloud
 
@@ -727,11 +728,10 @@ a later package, not the first one.
 **Network clients** are Rust (`sdk/rust`, crate `persia-client`) and Go (`sdk/go`, module `persia-go`).
 They sit on the gRPC protocol (SPEC §13.2). Each adds connection pooling, retries with backoff on
 idempotent calls, deadlines, batching, blob streaming, and shard-aware writes. A third network client,
-TypeScript `@persiadb/client`, speaks the HTTP/JSON API (SPEC §12) instead of gRPC (ROADMAP 14.5, after v1.0 with the
-gateway, 11.3.1). A
+TypeScript `@persiadb/client`, speaks the HTTP/JSON API (SPEC §12) instead of gRPC (ROADMAP 14.5). A
 shared, language-neutral conformance suite runs against the SDKs and the server (ROADMAP 14.1). A
 compatibility matrix is part of the SDK milestone (ROADMAP 14.4). All three clients are part of that
-milestone, after the protocol exists; the TypeScript one after v1.0.
+milestone, after the protocol exists.
 
 ## Roadmap
 
@@ -760,10 +760,10 @@ not here.
 | **M8** Relaxation | The zero-results cascade | M7 | In progress, 56/60 |
 | **M9** Blobs | Pack file, remote blobs, GC | M1, M2 | Done, 44/44 |
 | **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1.0-alpha` | M6, M7, M8, M9 | In progress, 116/119 |
-| **M11** Server | After v1.0: HTTP gateway, metrics, blob streaming (its gRPC core is 13.0) | M10 | Blocked, 0/0 |
+| **M11** Server | HTTP gateway, config, metrics, blob streaming (its gRPC core is 13.0) | M10 | Blocked, 0/9 |
 | **M12** Cloud | S3, GCS, Azure, cache, replicate | M2, M6, M9 | In progress, 5/56 |
 | **M13** Kubernetes | Server (13.0), lease, shards, router, Helm | M10, M12 | In progress, 1/52 |
-| **M14** SDKs | Network clients after M13 (Rust and Go 14.2–14.3, compatibility 14.4; TypeScript 14.5 after v1.0); embedded SDKs after M10 (14.6) | M13 for the network clients; M10 for 14.6 | In progress, 1/29 |
+| **M14** SDKs | Network clients after M13 (Rust and Go 14.2–14.3, compatibility 14.4, TypeScript 14.5 also after M11's gateway); embedded SDKs after M10 (14.6) | M13 for the network clients and M11 for 14.5; M10 for 14.6 | In progress, 1/31 |
 | **M15** v1.0 | Benchmarks, hardening, format freeze | M1–M14 (benchmarks may start after M7) | In progress, 40/84 |
 
 M0 to M7 and M9 are done; M8, M10 and M12 to M15 are in progress; M11 is blocked. The generated ready-next
@@ -900,9 +900,10 @@ See [Embedded API](#embedded-api).
 
 ### M11 — Server
 
-Blocked on M10. After v1.0 (decided 2026-12-23): the HTTP/JSON gateway and its OpenAPI spec,
-blob streaming, a TOML configuration file, metrics and tracing. The gRPC service the query nodes run,
-with its protocol, collection admin calls, health checks, authentication, TLS, limits and container image, moved to 13.0 (M13). See [Server, cloud, and Kubernetes](#server-cloud-and-kubernetes).
+Blocked on M10. The HTTP/JSON gateway and its OpenAPI spec, blob streaming, configuration (flags, environment, an
+optional TOML file), metrics and tracing, and a `docker-compose.yml` example. The gRPC service the query nodes run,
+with its protocol, collection admin calls, health checks, authentication, TLS, limits and container image, is 13.0
+(M13). See [Server, cloud, and Kubernetes](#server-cloud-and-kubernetes).
 
 ### M12 — Cloud storage backends
 
@@ -919,10 +920,10 @@ behind a flag.
 
 ### M14 — SDKs
 
-In progress (1 of 29): the refresh of [`docs/sdk/`](./sdk/README.md) against the current facade (14.6.12) is
+In progress (1 of 31): the refresh of [`docs/sdk/`](./sdk/README.md) against the current facade (14.6.12) is
 done. The network clients are blocked on M13: its 13.0 for a stable protocol and 13.3 for shard-aware routing. A language-neutral
 conformance suite, then the Rust client and the Go client, then a compatibility matrix and release
-automation. Rust and Go network clients are 14.2 and 14.3, compatibility is 14.4; those still depend on M13. The TypeScript network client is 14.5, after v1.0 with the HTTP/JSON gateway it speaks (11.3.1). The in-process bindings are 14.6 (v1.0): they depend on M10, not on the server. The design is ADR-0018 and
+automation. Rust and Go network clients are 14.2 and 14.3, compatibility is 14.4, and the TypeScript network client is 14.5. Those still depend on M13, and the TypeScript one also on the HTTP/JSON gateway it speaks (11.3.1, M11). The in-process bindings are 14.6 (v1.0): they depend on M10, not on the server. The design is ADR-0018 and
 [`docs/sdk/`](./sdk/README.md). The same leaves stay listed under M16 and 21.1. 16.4.1 and 16.6 stay v1.1. The Python HTTP client (21.2) stays v1.2.
 
 ### M15 — Benchmarks, hardening, v1.0

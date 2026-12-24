@@ -128,7 +128,7 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   everything before the last `@`, since a password can hold a `/`, `?` or `#`), also when the text has no `://`
   (ROADMAP 12.1.3; SPEC §10.2): a query can be a credential, such as an Azure SAS token.
 - `persia-server`, still a placeholder, says `persia-server: not implemented (ROADMAP 13.0)` instead of naming M11:
-  the server the query nodes run is ROADMAP 13.0 since M11 moved after v1.0 (ROADMAP 13.0.17). Its Homebrew formula's
+  the server the query nodes run is ROADMAP 13.0, renumbered from M11 (ROADMAP 13.0.17). Its Homebrew formula's
   description, written by `scripts/tap.sh`, reads "Server of Persia DB, a placeholder: it answers only --version".
 - **Breaking** (`persia`): `RelaxOptions`, `FacetCounts` and `FacetValue` are `#[non_exhaustive]` (ROADMAP 10.5.35,
   ADR-0063 amendment of 2026-12-15), so a relaxation setting (SPEC §6.2.3) or a facet result can be added without

@@ -80,7 +80,7 @@ Five properties the design does not trade away:
    library. The open creates the container and any missing parent directories; `OpenOptions` can require the
    file to exist or open it read-only (SPEC §8.1, §14; ROADMAP 10.1.9). Server configuration, when it exists, is flags,
    then `PERSIA_*` environment variables, then an optional TOML file, with production-safe defaults
-   (SPEC §14). Planned: ROADMAP 13.0.
+   (SPEC §14). Planned: M11 (ROADMAP 11.4.1).
 2. **Own engine.** Index format, analysis, BM25F scoring, and query execution live in this repository,
    behind a small allowed-dependency list (ADR-0001).
 3. **Never zero results by default.** A query that matches nothing is relaxed step by step, and the
@@ -100,7 +100,7 @@ Five properties the design does not trade away:
 
 Goals (SPEC §1.1): embedded search with an optional server; BM25F plus filters, facets, and
 zero-results avoidance; the same segment bytes locally or in object storage; horizontal scale by
-shard; content-addressed blobs; the embedded Rust API, embedded Go and TypeScript bindings, and Rust, Go, and (after v1.0) TypeScript network clients; a power loss at any point leaves committed data intact.
+shard; content-addressed blobs; the embedded Rust API, embedded Go and TypeScript bindings, and Rust, Go, and TypeScript network clients; a power loss at any point leaves committed data intact.
 
 Out of scope for v1 (SPEC §1.2):
 

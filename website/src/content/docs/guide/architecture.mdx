@@ -52,7 +52,7 @@ Three rules shape the rest of the design:
 | `persia-blob` | Content-addressed chunks, dedup, garbage collection. | %%BLOB_CELL%% |
 | `persia` | The embedded API: `Db`, `Collection`, `SearchRequest`, blobs, `ErrorCode`; `AsyncDb` with the `async` feature. | %%STATE_M10%% The one crate an application depends on. |
 | `persia-proto` | `persia.proto` and committed generated code. | Module docs only (ROADMAP 13.0) |
-| `persia-server` | gRPC and HTTP. Roles: writer, reader, router. | Placeholder: exits with "not implemented", answers only `--version` (M13) |
+| `persia-server` | gRPC and HTTP. Roles: writer, reader, router. | Placeholder: exits with "not implemented", answers only `--version` (M11, M13) |
 | `persia-cli` | The `persia` command: `import` and `search` through the facade, `gc` of blobs, `verify`, `stats`, `compact`, `inspect` and `dump` of a container, a segment, or a collection's documents, sweeps of temporary and quarantine files, and a local `bench`. | In the tree (ROADMAP 10.4, ADR-0020). |
 
 Dependencies point downward only (`persia-format` at the bottom). `cargo xtask check-deps` enforces

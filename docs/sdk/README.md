@@ -62,7 +62,7 @@ is `1`, `FORMAT_MINOR` is `0`. There is no compatibility promise across releases
 
 - Replacing the Rust crate, or hiding it. Rust remains the native API.
 - The network clients, connection pools, retries, or shard routing. That is M14, and it waits on the server
-  (ROADMAP 13.0) and on sharding (M13).
+  (ROADMAP 13.0, and the HTTP/JSON gateway of M11 for TypeScript) and on sharding (M13).
 - A pure-Go engine, a TypeScript engine, or a WASM engine as the first release (ADR-0018).
 - SQL, joins, multi-document transactions, or cross-collection queries (SPEC §1.2).
 - Vector or semantic search (SPEC §1.2, §18.6).
@@ -114,7 +114,7 @@ the C ABI, the Go module (cgo and `persia_purego`), `@persiadb/node`, the embedd
 prebuilt libraries. They depend on M10, not on the server (13.0). The same leaves stay listed under M16 and 21.1 and are
 not implemented twice. 16.4.1 and 16.6 stay v1.1. The Python HTTP client (21.2) stays v1.2. Phase 7, the WASM
 package, is M28 (target v2.3), which starts with the portable storage backend this table asks for. Rust and Go
-network clients are 14.2 and 14.3, compatibility is 14.4, and the TypeScript network client is 14.5, after v1.0.
+network clients are 14.2 and 14.3, compatibility is 14.4, and the TypeScript network client is 14.5.
 
 ROADMAP 10.1.1–10.1.5, 10.2.3, M7, and M9 are done, and `Collection::search` relaxes queries (M8's open leaves
 are in [`PROGRESS.md`](../../PROGRESS.md)). So the Rust side of phases 1 to 3 exists, and phase 4 binds the knobs
@@ -130,7 +130,7 @@ are in [`PROGRESS.md`](../../PROGRESS.md)). So the Rust side of phases 1 to 3 ex
 | 5. URL open | After 10.1.1 accepts a URL and M12 has a backend | Pass `s3://`, `gs://`, `az://` through. Credentials stay the core's chain (SPEC §10.3). | Cloud backends. |
 | 6. Publish | 14.6.10 builds the prebuilt libraries and CI in v1.0, including Python wheels. 16.4.1 publishes only after the v1.0 tag (M15). | Go and Python packages, the npm package, prebuilt binaries, and the compatibility table. File format, C ABI, and package versions stay distinct (ADR-0018). | The v1.0 format freeze, and 14.6.1–14.6.10. |
 | 7. WASM package | ROADMAP M28 (target v2.3), after 28.1 | `@persiadb/wasm` for browser and edge. | A `Storage` that does not need mmap or POSIX fsync (M28.1). Do not start it by compiling `persia-ffi` to `wasm32` and hoping the container works. |
-| — | 13.0, M13, M14 | Not this SDK. Network clients, retries, shard-aware writes. | Server and distribution. |
+| — | M11, 13.0, M13, M14 | Not this SDK. Network clients, retries, shard-aware writes. | Server and distribution. |
 
 Phase 1 can be a crate and a header whose tests open a database, create a collection, and close it. The
 facade has those types (`Db`, `Collection`, `Error`), so the tests reach the real core, not only the panic

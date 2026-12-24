@@ -15,8 +15,7 @@ Keywords: MUST, SHOULD, MAY follow RFC 2119.
 - Horizontal scalability: stateless query nodes, immutable segments, shard-per-writer.
 - Content-addressed blob storage for client files (pdf, jpg, mp4...) referenced from documents.
 - First-class SDKs: the embedded Rust API; embedded Go and TypeScript bindings (§13.1, ADR-0018); network
-  clients in Rust and Go over gRPC, and in TypeScript (`@persiadb/client`) over HTTP/JSON (§13.2; after v1.0, with
-  the HTTP/JSON gateway, ROADMAP 11.3.1 and 14.5).
+  clients in Rust and Go over gRPC, and in TypeScript (`@persiadb/client`) over HTTP/JSON (§13.2).
 - Crash-safe: a power loss at any instruction never corrupts committed data.
 
 ### 1.2 Non-goals (v1)
@@ -4419,7 +4418,7 @@ TLS (rustls) optional-on by config; API keys / bearer tokens in v1; mTLS support
 replica lag, blob throughput). Structured JSON logs. Relaxation counters per collection (§7.6 "Metrics": queries,
 relaxed, still empty, and queries per hit-step level) are read from the engine's `RelaxationStats` and exported as
 Prometheus counters with a `collection` label (and a `level` label for the histogram); the engine's `relaxed search`
-debug event is a `tracing` event the server's subscriber logs or drops by level (ROADMAP 8.3.3; the metrics are M11, after v1.0).
+debug event is a `tracing` event the server's subscriber logs or drops by level (ROADMAP 8.3.3, M11).
 
 ---
 
@@ -4453,8 +4452,7 @@ They are blocked on the embedded API (M10). They do not replace the `persia` cra
 - Generated stubs from `persia-proto` + thin idiomatic layer: connection pooling, client-side load balancing
   (shard-aware for writes), retries with backoff on idempotent ops, deadlines, batching, blob streaming helpers.
 - **TypeScript** (package `@persiadb/client`, ROADMAP 14.5) speaks the HTTP/JSON API (§12.1) instead of gRPC, and
-  runs the conformance suite below through its own adapter. It comes after v1.0, with the HTTP/JSON gateway it needs
-  (ROADMAP 11.3.1; decided 2026-12-23).
+  runs the conformance suite below through its own adapter. It needs the HTTP/JSON gateway (ROADMAP 11.3.1).
 - A **shared conformance suite** (language-neutral scenarios in YAML/JSON) runs against the network clients and the
   server in CI.
   The embedded bindings (§13.1) reuse that scenario format with a `transport` field once it exists (ROADMAP 14.1);
