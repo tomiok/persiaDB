@@ -289,8 +289,8 @@ impl RetryPolicy {
     ///
     /// A retry starts only if its delay ends by the deadline; otherwise the loop stops, without sleeping, and returns
     /// the last error as it is. The first attempt always runs, even past the deadline, and an attempt in progress is
-    /// never cut, so a call lasts at most its budget plus one attempt. One deadline may be shared by every loop a
-    /// call runs.
+    /// never cut, so a loop lasts at most its deadline plus one attempt. One deadline may be shared by every loop a
+    /// call runs; such a call can then last its budget plus one attempt of each loop.
     ///
     /// ```
     /// use std::time::{Duration, UNIX_EPOCH};

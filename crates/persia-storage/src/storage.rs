@@ -55,7 +55,9 @@ pub trait Storage: Send + Sync {
     /// means another writer won. An error leaves the outcome unknown.
     ///
     /// # Errors
-    /// [`Error::Unsupported`] without [`Capabilities::conditional_put`], or a backend failure.
+    /// [`Error::Unsupported`] without [`Capabilities::conditional_put`], or a backend failure. A backend can learn it
+    /// has no conditional create only by trying one (an endpoint that answers 501): that call is `Unsupported` too,
+    /// and the backend stops claiming the capability from then on.
     fn put_if_absent(&self, key: &Key, data: Bytes) -> Result<PutOutcome>;
 
     /// Every object whose key starts with `prefix`, sorted by key bytes. Without

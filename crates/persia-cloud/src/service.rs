@@ -181,6 +181,10 @@ impl Body for Pieces {
 }
 
 /// The response body, each piece of it held to the idle timeout from the one before (the first from the headers).
+///
+/// The timer runs whether or not the body is polled: a caller that polls late is taken for a stalled server. Safe
+/// while every response body is collected at once on the store's I/O thread, as every `Storage` call does; a
+/// streaming read that hands the body to a slower caller would have to pause the timer between its polls.
 struct IdleBody {
     inner: reqwest::Body,
     idle: Duration,
@@ -389,8 +393,11 @@ mod tests {
 
     #[test]
     fn pieces_are_at_most_64_kib_and_count_as_progress() {
-        let progress = Progress::new();
-        let start = progress.last();
+        // Progress set an hour back, so a piece that stamps it is seen to move it.
+        let old = Instant::now()
+            .checked_sub(Duration::from_secs(3600))
+            .unwrap_or_else(Instant::now);
+        let progress = Progress(Arc::new(Mutex::new(old)));
         let mut body = Pieces {
             inner: HttpRequestBody::from(Bytes::from(vec![7u8; PIECE * 2 + 1])),
             pending: Bytes::new(),
@@ -404,6 +411,6 @@ mod tests {
         }
         assert_eq!(sizes, [PIECE, PIECE, 1]);
         assert!(body.is_end_stream());
-        assert!(progress.last() >= start);
+        assert!(progress.last() > old, "taking a piece is progress");
     }
 }

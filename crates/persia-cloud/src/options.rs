@@ -130,7 +130,9 @@ impl CloudOptions {
     }
 
     /// The proxy every request goes through, or [`Proxy::none`], instead of the one the store's environment names
-    /// (SPEC §10.3). The metadata and credential endpoints the store uses never go through a proxy.
+    /// (SPEC §10.3). The default instance metadata hosts, and the container and identity endpoints the store's
+    /// environment names, never go through a proxy; a GCE metadata host the provider library takes from the process
+    /// (`GCE_METADATA_HOST`) does, until ROADMAP 12.1.22.
     #[must_use]
     pub fn proxy(mut self, proxy: Proxy) -> Self {
         self.proxy = Some(proxy);
@@ -166,7 +168,8 @@ impl CloudOptions {
 
     /// The request budget (SPEC §10.1): no retry of a call starts after `budget` has passed since the call began, on the
     /// clock's monotonic time. The first attempt always runs and an attempt in progress is never cut, so a call can last
-    /// its budget plus one attempt. Unlimited unless set: the retry policy's `max_attempts` is then the bound.
+    /// its budget plus the attempt in flight of each retry loop it runs (a `get_range` whose range is refused also
+    /// asks the object's size). Unlimited unless set: the retry policy's `max_attempts` is then the bound.
     #[must_use]
     pub fn request_budget(mut self, budget: Duration) -> Self {
         self.request_budget = Some(budget);

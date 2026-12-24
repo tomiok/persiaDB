@@ -5,6 +5,7 @@ use std::future::Future;
 use std::io;
 use std::ops::Range;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
@@ -93,9 +94,14 @@ pub struct CloudStorage {
     store: Arc<dyn ObjectStore>,
     root: Option<Key>,
     provider: CloudProvider,
-    /// Whether `CloudOptions::endpoint` replaced the provider's endpoint.
-    overridden: bool,
-    conditional_put: bool,
+    /// The `conditional_put` capability: what the options claim, until the endpoint answers a conditional create
+    /// with a 501 (SPEC §10.1.2, Capabilities).
+    conditional_put: AtomicBool,
+    /// Why the options claim no conditional create, for the warning; `None` when they claim it, so a capability
+    /// found withdrawn was withdrawn by a 501 (one flag, so no thread can see a reason that disagrees with it).
+    unclaimed: Option<&'static str>,
+    /// Whether the refusal's warning was given: once per store, not once per call.
+    warned: AtomicBool,
     retry: RetryPolicy,
     budget: Option<Duration>,
     clock: Arc<dyn Clock>,
@@ -148,8 +154,9 @@ impl CloudStorage {
         let plan = Plan::resolve(url, &options, &environment)?;
         let mut proxy =
             proxy::Plan::resolve(options.proxy.as_ref(), &environment).map_err(config)?;
-        // The host-local credential endpoints (instance metadata, container, identity) never go through a proxy;
-        // STS and the OAuth authorities do (SPEC §10.3).
+        // The default instance metadata hosts and the credential endpoints the store's environment names (container,
+        // identity, an instance metadata override) never go through a proxy; STS and the OAuth authorities do, and so
+        // does a GCE metadata host the library takes from the process until ROADMAP 12.1.22 (SPEC §10.3).
         proxy.exclude(METADATA_HOSTS.iter().map(|host| (*host).to_owned()));
         proxy.exclude(plan.hosts());
         let shown = Shown {
@@ -188,8 +195,17 @@ impl CloudStorage {
             store,
             root: url.prefix().cloned(),
             provider: url.provider(),
-            overridden: options.endpoint.is_some(),
-            conditional_put: options.claims_conditional_put(),
+            conditional_put: AtomicBool::new(options.claims_conditional_put()),
+            unclaimed: if options.claims_conditional_put() {
+                None
+            } else if options.conditional_put == Some(false) {
+                Some("conditional_put(false) turned it off")
+            } else {
+                Some(
+                    "an overridden endpoint claims no atomic conditional create unless conditional_put(true) says so",
+                )
+            },
+            warned: AtomicBool::new(false),
             retry: options.retry,
             budget: options.request_budget,
             clock: options.clock,
@@ -291,13 +307,15 @@ impl CloudStorage {
     }
 
     /// `put_if_absent` refused (SPEC §10.1.2): the error carries no reason until ROADMAP 12.1.7, so a warning names
-    /// the provider and the option.
+    /// the provider and the option, once per store (a writer's loop would repeat it on every call).
     fn unsupported_create(&self, why: &str) -> Error {
-        tracing::warn!(
-            target: "persia_cloud",
-            provider = %self.provider,
-            "put_if_absent is not supported: {why} (CloudOptions::conditional_put)"
-        );
+        if !self.warned.swap(true, Ordering::Relaxed) {
+            tracing::warn!(
+                target: "persia_cloud",
+                provider = %self.provider,
+                "put_if_absent is not supported: {why} (CloudOptions::conditional_put)"
+            );
+        }
         Error::Unsupported {
             op: Op::PutIfAbsent,
         }
@@ -338,6 +356,9 @@ impl CloudStorage {
                 }
             }
             Ok(Err(err)) if errors::status(&err) == Some(501) => {
+                // The endpoint does not implement it: the capability is withdrawn for the store's life, so a caller
+                // that checks `capabilities()` picks another protocol (SPEC §10.1.2, Capabilities).
+                self.conditional_put.store(false, Ordering::Relaxed);
                 Err(self.unsupported_create(&format!(
                     "the {} endpoint answered 501 (not implemented) to a conditional create",
                     self.provider
@@ -600,12 +621,10 @@ impl Storage for CloudStorage {
     }
 
     fn put_if_absent(&self, key: &Key, data: Bytes) -> Result<PutOutcome> {
-        if !self.conditional_put {
-            let why = if self.overridden {
-                "an overridden endpoint claims no atomic conditional create unless conditional_put(true) says so"
-            } else {
-                "conditional_put(false) turned it off"
-            };
+        if !self.conditional_put.load(Ordering::Relaxed) {
+            let why = self
+                .unclaimed
+                .unwrap_or("the endpoint answered 501 (not implemented) to a conditional create");
             return Err(self.unsupported_create(why));
         }
         let path = self.path(key, Op::PutIfAbsent)?;
@@ -691,7 +710,7 @@ impl Storage for CloudStorage {
 
     fn capabilities(&self) -> Capabilities {
         Capabilities {
-            conditional_put: self.conditional_put,
+            conditional_put: self.conditional_put.load(Ordering::Relaxed),
             // S3, GCS and Azure list read-after-write (SPEC §10.1.2).
             strong_list: true,
             append: false,
@@ -710,7 +729,10 @@ impl fmt::Debug for CloudStorage {
             .field("endpoint", &self.shown.endpoint)
             .field("proxy", &self.shown.proxy)
             .field("root", &self.root)
-            .field("conditional_put", &self.conditional_put)
+            .field(
+                "conditional_put",
+                &self.conditional_put.load(Ordering::Relaxed),
+            )
             .field("retry", &self.retry)
             .field("request_budget", &self.budget)
             .finish_non_exhaustive()

@@ -198,6 +198,18 @@ fn an_ecs_task_role_then_a_container_endpoint() {
     };
     assert_eq!(relative_uri, "/v2/credentials/FAKE");
     assert_eq!(plan.hosts(), ["169.254.170.2"]);
+    // Appended to the task endpoint's address, so nothing in it may move the host.
+    for uri in [
+        "@evil.example/x",
+        "/x@evil.example",
+        "v2/credentials",
+        "/\\x",
+    ] {
+        refused(
+            s3(&env(&[("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", uri)])),
+            "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
+        );
+    }
 }
 
 #[test]
@@ -457,6 +469,58 @@ fn google_application_credentials_names_a_file_that_must_exist() {
 }
 
 #[test]
+fn a_credentials_file_is_a_regular_file_of_at_most_one_mib() {
+    let dir = tempfile::tempdir().unwrap();
+    let directory = dir.path().to_str().unwrap();
+    let reason = refused(
+        gcs(&env(&[("GOOGLE_APPLICATION_CREDENTIALS", directory)]), None),
+        "GOOGLE_APPLICATION_CREDENTIALS",
+    );
+    assert!(reason.contains("not a regular file"), "{reason}");
+    // A service account's key padded past the bound is refused before it is typed.
+    let big = format!("{SERVICE_ACCOUNT}{}", " ".repeat(1 << 20));
+    let path = write(&dir, "big.json", &big);
+    let reason = refused(
+        gcs(&env(&[("GOOGLE_APPLICATION_CREDENTIALS", &path)]), None),
+        "GOOGLE_APPLICATION_CREDENTIALS",
+    );
+    assert!(reason.contains("larger than 1024 KiB"), "{reason}");
+    // At the bound it is read.
+    let padding = (1usize << 20) - SERVICE_ACCOUNT.len();
+    let path = write(
+        &dir,
+        "edge.json",
+        &format!("{SERVICE_ACCOUNT}{}", " ".repeat(padding)),
+    );
+    assert!(gcs(&env(&[("GOOGLE_APPLICATION_CREDENTIALS", &path)]), None).is_ok());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_credentials_file_that_is_a_fifo_is_refused_without_waiting_for_a_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let fifo = dir.path().join("FAKE-fifo");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    // On a thread, so a regression that opens the FIFO fails here instead of hanging the test binary.
+    let path = fifo.to_str().unwrap().to_owned();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let plan = gcs(&env(&[("GOOGLE_APPLICATION_CREDENTIALS", &path)]), None);
+        tx.send(plan.map(|plan| plan.describe()))
+            .unwrap_or_default();
+    });
+    let plan = rx
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("the open waited for a writer on the FIFO");
+    let reason = refused(plan, "GOOGLE_APPLICATION_CREDENTIALS");
+    assert!(reason.contains("not a regular file"), "{reason}");
+}
+
+#[test]
 fn a_credentials_file_of_a_type_the_library_cannot_use_names_its_source_and_type() {
     let dir = tempfile::tempdir().unwrap();
     for (kind, file) in [
@@ -514,7 +578,10 @@ fn gclouds_file_under_home_is_used_when_it_exists() {
     // No file there: the metadata server.
     let plan = gcs(&env(&[(var, root)]), None).unwrap();
     assert!(matches!(plan.step, GcsStep::Metadata));
-    assert_eq!(plan.describe(), "GCE metadata server");
+    assert_eq!(
+        plan.describe(),
+        "GCE metadata server, or gcloud's file under the process's home"
+    );
     let folder = parts
         .iter()
         .fold(dir.path().to_owned(), |path, part| path.join(part));
@@ -680,6 +747,24 @@ fn the_authority_and_identity_endpoints_are_checked_where_used() {
     )
     .unwrap();
     assert_eq!(plan.hosts(), Vec::<String>::new());
+    // A client secret or a federated token never crosses plain HTTP, whatever `allow_http` says.
+    refused(
+        azure(
+            &secret
+                .clone()
+                .with_var("AZURE_AUTHORITY_HOST", "http://login.example"),
+        ),
+        "AZURE_AUTHORITY_HOST",
+    );
+    refused(
+        azure(
+            &secret
+                .clone()
+                .with_var("AZURE_FEDERATED_TOKEN_FILE", "/FAKE/token")
+                .with_var("AZURE_AUTHORITY_HOST", "http://login.example"),
+        ),
+        "AZURE_AUTHORITY_HOST",
+    );
     refused(
         azure(&secret.with_var("AZURE_AUTHORITY_HOST", "https://login.example/?FAKE=1")),
         "AZURE_AUTHORITY_HOST",
@@ -754,6 +839,17 @@ fn explicit_azure_credentials_replace_the_chain() {
         }
     ));
     assert_eq!(plan.hosts(), ["localhost"]);
+    // An explicit client secret is held to an https:// authority as the chain's is.
+    let over_http = env(&[("AZURE_AUTHORITY_HOST", "http://login.example")]);
+    refused(
+        AzurePlan::resolve(
+            &over_http,
+            Some(&Credentials::azure_client_secret(
+                "FAKE-T", "FAKE-C", "FAKE-S",
+            )),
+        ),
+        "AZURE_AUTHORITY_HOST",
+    );
 }
 
 #[test]

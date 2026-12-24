@@ -29,8 +29,8 @@ impl Endpoint {
     /// Parses `text` as `http(s)://host[:port][/path]`.
     ///
     /// # Errors
-    /// The rule `text` breaks: no scheme or another than `http` and `https` (any case), user information, a query, a
-    /// fragment, an empty or malformed host, a port that is not 1 to 65535.
+    /// The rule `text` breaks: no scheme or another than `http` and `https` (any case), user information (an `@`
+    /// anywhere), a query, a fragment, an empty or malformed host, a port that is not 1 to 65535.
     pub(crate) fn parse(text: &str) -> Result<Self, &'static str> {
         if text.contains(['?', '#']) {
             return Err("an endpoint has no query or fragment ('?' or '#')");
@@ -45,10 +45,14 @@ impl Endpoint {
         } else {
             return Err("an endpoint starts with http:// or https://");
         };
-        let authority = rest.split('/').next().unwrap_or_default();
-        if authority.contains('@') {
-            return Err("an endpoint has no user information ('user:password@')");
+        // An `@` anywhere, not just before the first `/`: a password can hold a `/`, and `redact` takes everything
+        // before the last `@` as user information, so an `@` in a path would show a host requests never go to.
+        if rest.contains('@') {
+            return Err(
+                "an endpoint has no user information ('user:password@') and no `@` in its path",
+            );
         }
+        let authority = rest.split('/').next().unwrap_or_default();
         let host = host_port(authority)?;
         Ok(Self {
             scheme,
@@ -95,7 +99,7 @@ pub(crate) fn host_port(authority: &str) -> Result<&str, &'static str> {
 /// everything from the first `?` or `#` after that `@` replaced too. A path or a query with an `@` is redacted with
 /// it: over-redaction, never a leak (SPEC §10.1.2, Secrets).
 pub(crate) fn redact(text: &str) -> String {
-    let (mut shown, rest) = match text.split_once("://") {
+    let (mut shown, rest) = match split_scheme(text) {
         Some((scheme, rest)) => (format!("{scheme}://"), rest),
         None => (String::new(), text),
     };
@@ -117,9 +121,23 @@ pub(crate) fn redact(text: &str) -> String {
     shown
 }
 
+/// `text` split at its first `://` when what precedes it is a scheme; a `://` in a password is no scheme's, so the
+/// password is not shown as one.
+fn split_scheme(text: &str) -> Option<(&str, &str)> {
+    text.split_once("://")
+        .filter(|(scheme, _)| is_scheme(scheme))
+}
+
+/// A URI scheme (RFC 3986): a letter, then letters, digits, `+`, `-` and `.`.
+pub(crate) fn is_scheme(text: &str) -> bool {
+    let mut chars = text.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+}
+
 /// The user information of `text` as [`redact`] finds it (everything before its last `@`), for scrubbing.
 pub(crate) fn user_info(text: &str) -> Option<&str> {
-    let rest = text.split_once("://").map_or(text, |(_, rest)| rest);
+    let rest = split_scheme(text).map_or(text, |(_, rest)| rest);
     rest.rsplit_once('@').map(|(user_info, _)| user_info)
 }
 
@@ -186,6 +204,8 @@ mod tests {
         for text in [
             "http://user:FAKE-PASSWORD@127.0.0.1:9000",
             "https://user@host",
+            "http://user/x@host",
+            "http://host/FAKE@x",
             "https://host/path?sig=FAKE",
             "https://host/#frag",
             "https://host?x",
@@ -221,6 +241,9 @@ mod tests {
                 "http://<redacted>@h/x<redacted>",
             ),
             ("https://h/x?a=@b", "https://<redacted>@b"),
+            // A `://` in a password is no scheme: the password is not shown as one.
+            ("user:p4ss://w0rd@proxy:3128", "<redacted>@proxy:3128"),
+            ("http://user:p4ss://w0rd@proxy", "http://<redacted>@proxy"),
             ("", ""),
         ] {
             assert_eq!(redact(text), shown, "{text}");

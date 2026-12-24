@@ -7,6 +7,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime};
@@ -14,9 +15,9 @@ use std::time::{Duration, SystemTime};
 mod common;
 
 use bytes::Bytes;
-use persia_cloud::{CloudOptions, CloudStorage, Environment};
+use persia_cloud::{CloudOptions, CloudStorage, Environment, Proxy};
 use persia_storage::retry::{ManualClock, RetryPolicy};
-use persia_storage::{CloudUrl, Error, ErrorKind, Key, PutOutcome, Storage};
+use persia_storage::{CloudUrl, Error, ErrorKind, Key, Op, PutOutcome, Storage};
 
 /// A request as the server read it.
 #[derive(Debug, Clone)]
@@ -580,7 +581,7 @@ fn a_501_to_a_conditional_create_is_unsupported_and_not_retried() {
         matches!(
             err,
             Error::Unsupported {
-                op: persia_storage::Op::PutIfAbsent
+                op: Op::PutIfAbsent
             }
         ),
         "{err:?}"
@@ -622,5 +623,173 @@ fn a_304_to_a_gcs_or_azure_create_finds_the_object() {
         let seen = server.seen();
         assert_eq!(seen.len(), 2, "{url}: {seen:?}");
         assert_eq!(seen[1].method, "GET", "{url}");
+    }
+}
+
+#[test]
+fn a_501_to_a_gcs_or_azure_conditional_create_is_unsupported_not_retried_and_withdraws_the_capability()
+ {
+    // SPEC §10.1.2: a 501 to a conditional create is `Unsupported` for every provider, not only S3; the store's retry
+    // policy (the default, 5 attempts) does not repeat it.
+    for (url, provider) in [
+        ("gs://bucket/apps", "GCS"),
+        ("az://acct/cont/apps", "Azure Blob Storage"),
+    ] {
+        let server = Server::start(vec![response(501, ""), response(200, "never")]);
+        let store = server.store_at(url, CloudOptions::new().conditional_put(true));
+        let capture = common::capture::Capture::default();
+        let err = capture
+            .during(|| store.put_if_absent(&key(), "m1".into()))
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                Error::Unsupported {
+                    op: Op::PutIfAbsent
+                }
+            ),
+            "{url}: {err:?}"
+        );
+        let seen = server.seen();
+        assert_eq!(seen.len(), 1, "{url}: {seen:?}");
+        assert_eq!(seen[0].method, "PUT", "{url}");
+        let warned = capture.lines().iter().any(|line| {
+            line.level == tracing::Level::WARN
+                && line.fields.contains(provider)
+                && line.fields.contains("501")
+                && line.fields.contains("CloudOptions::conditional_put")
+        });
+        assert!(warned, "{url}: {:?}", capture.texts());
+        // The 501 withdraws the capability for the store's life: the next create is refused before any request, and
+        // the warning is not repeated (once per store).
+        assert!(!store.capabilities().conditional_put, "{url}");
+        let again = capture
+            .during(|| store.put_if_absent(&key(), "m1".into()))
+            .unwrap_err();
+        assert_eq!(again.kind(), ErrorKind::Unsupported, "{url}");
+        assert_eq!(
+            server.seen().len(),
+            1,
+            "{url}: the second create sent a request"
+        );
+        let warnings = capture
+            .lines()
+            .iter()
+            .filter(|line| line.level == tracing::Level::WARN)
+            .count();
+        assert_eq!(warnings, 1, "{url}: {:?}", capture.texts());
+    }
+}
+
+#[test]
+fn a_501_to_a_plain_put_is_io_and_not_retried_for_every_provider() {
+    // Only a conditional create's 501 means "conditional writes are not implemented"; a plain put's is `Io`.
+    for url in [
+        "s3://bucket/apps",
+        "gs://bucket/apps",
+        "az://acct/cont/apps",
+    ] {
+        let server = Server::start(vec![response(501, ""), response(200, "never")]);
+        let store = server.store_at(url, CloudOptions::new());
+        let err = store.put(&key(), "m1".into()).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Io, "{url}: {err:?}");
+        assert_eq!(server.seen().len(), 1, "{url}");
+    }
+}
+
+/// A plain HTTP proxy on localhost that counts the connections it gets and answers none (a store's request through it
+/// fails).
+fn counting_proxy() -> (String, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let connections = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&connections);
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { return };
+            count.fetch_add(1, Ordering::SeqCst);
+            let mut line = String::new();
+            drop(BufReader::new(&stream).read_line(&mut line));
+            drop(stream);
+        }
+    });
+    (endpoint, connections)
+}
+
+/// Options for a store on its provider's own endpoint, every request through `proxy`.
+fn through_proxy(proxy: &str) -> CloudOptions {
+    CloudOptions::new()
+        .environment(Environment::empty())
+        .skip_signature(true)
+        .proxy(Proxy::url(proxy.to_owned()))
+        .retry(RetryPolicy::NONE)
+        .clock(Arc::new(ManualClock::new(SystemTime::UNIX_EPOCH)))
+        .jitter_seed(7)
+}
+
+#[test]
+fn a_providers_own_endpoint_with_conditional_put_off_refuses_put_if_absent_without_a_request() {
+    // SPEC §10.1.2, Capabilities: `conditional_put(false)` takes the capability away from the providers' own endpoints
+    // too, and `put_if_absent` is then `Unsupported` before any request. Every request of these stores would go
+    // through the counting proxy (none goes off the machine: the call never sends one).
+    let (proxy, connections) = counting_proxy();
+    for (url, provider) in [
+        ("s3://bucket/apps", "S3"),
+        ("gs://bucket/apps", "GCS"),
+        ("az://acct/cont/apps", "Azure Blob Storage"),
+    ] {
+        let store = CloudStorage::open(
+            &CloudUrl::parse(url).unwrap(),
+            through_proxy(&proxy).conditional_put(false),
+        )
+        .unwrap();
+        assert!(!store.capabilities().conditional_put, "{url}");
+        let capture = common::capture::Capture::default();
+        let err = capture
+            .during(|| store.put_if_absent(&key(), "m1".into()))
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                Error::Unsupported {
+                    op: Op::PutIfAbsent
+                }
+            ),
+            "{url}: {err:?}"
+        );
+        assert_eq!(
+            connections.load(Ordering::SeqCst),
+            0,
+            "{url}: a request was sent"
+        );
+        let warnings: Vec<String> = capture
+            .lines()
+            .iter()
+            .filter(|line| line.level == tracing::Level::WARN && line.target == "persia_cloud")
+            .map(common::capture::Line::text)
+            .collect();
+        assert!(
+            warnings.len() == 1
+                && warnings[0].contains(provider)
+                && warnings[0].contains("CloudOptions::conditional_put"),
+            "{url}: {warnings:?}"
+        );
+        // Without the option the provider's own endpoint claims it.
+        let claimed =
+            CloudStorage::open(&CloudUrl::parse(url).unwrap(), through_proxy(&proxy)).unwrap();
+        assert!(claimed.capabilities().conditional_put, "{url}");
+    }
+    // The control: a call that does send a request reaches the proxy, so the count above would have seen one. (S3 and
+    // GCS only: unsigned, they fetch no credential, which could leave the machine.)
+    for url in ["s3://bucket/apps", "gs://bucket/apps"] {
+        let before = connections.load(Ordering::SeqCst);
+        let store =
+            CloudStorage::open(&CloudUrl::parse(url).unwrap(), through_proxy(&proxy)).unwrap();
+        let err = store.get(&key()).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Transient, "{url}: {err:?}");
+        assert!(
+            connections.load(Ordering::SeqCst) > before,
+            "{url}: the proxy saw nothing"
+        );
     }
 }

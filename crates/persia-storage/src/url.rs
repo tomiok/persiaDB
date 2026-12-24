@@ -285,9 +285,17 @@ fn check_name(
 /// over-redaction of a refused URL, never a leak. So a refused `s3://key:secret@bucket` or a SAS query never carries
 /// its secret into an error message, or a log.
 fn redact(text: &str) -> String {
+    // A scheme only when it is one (RFC 3986: a letter, then letters, digits, `+`, `-`, `.`): a `://` in a password
+    // is no scheme's, and is not shown as one.
+    let is_scheme = |scheme: &str| {
+        scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    };
     let (scheme, rest) = match text.split_once("://") {
-        Some((scheme, rest)) => (format!("{scheme}://"), rest),
-        None => (String::new(), text),
+        Some((scheme, rest)) if is_scheme(scheme) => (format!("{scheme}://"), rest),
+        _ => (String::new(), text),
     };
     let user_info = redact_user_info(rest);
     let mut shown = scheme;
@@ -829,6 +837,11 @@ mod tests {
         assert_eq!(
             redact("s3://bucket/db?x=@y#z"),
             "s3://<redacted>@y<redacted>"
+        );
+        assert_eq!(redact("AKID:se://cret@bucket/db"), "<redacted>@bucket/db");
+        assert_eq!(
+            redact("S3://AKID:se://cret@bucket"),
+            "S3://<redacted>@bucket"
         );
         assert_eq!(redact("s3://bucket/db"), "s3://bucket/db");
     }

@@ -57,6 +57,24 @@ fn endpoint(environment: &Environment, name: &str) -> Result<Option<(String, End
         .transpose()
 }
 
+/// An endpoint a secret is sent to (STS, an OAuth authority): `https://` only, whatever `allow_http` says, so a token
+/// or a client secret never crosses plain HTTP (SPEC §10.3).
+fn https_endpoint(
+    environment: &Environment,
+    name: &str,
+) -> Result<Option<(String, Endpoint)>, Refusal> {
+    let found = endpoint(environment, name)?;
+    if found
+        .as_ref()
+        .is_some_and(|(_, found)| found.scheme != Scheme::Https)
+    {
+        return Err(Refusal::new(format!(
+            "{name}: the endpoint is https:// only"
+        )));
+    }
+    Ok(found)
+}
+
 /// A text variable that must be there once its step is chosen.
 fn required<'e>(environment: &'e Environment, name: &str) -> Result<&'e str, Refusal> {
     environment
@@ -162,15 +180,7 @@ impl S3Plan {
             environment.text("AWS_WEB_IDENTITY_TOKEN_FILE")?,
             environment.text("AWS_ROLE_ARN")?,
         ) {
-            let sts = endpoint(environment, "AWS_ENDPOINT_URL_STS")?;
-            if sts
-                .as_ref()
-                .is_some_and(|(_, sts)| sts.scheme != Scheme::Https)
-            {
-                return Err(Refusal::new(
-                    "AWS_ENDPOINT_URL_STS: the STS endpoint is https:// only",
-                ));
-            }
+            let sts = https_endpoint(environment, "AWS_ENDPOINT_URL_STS")?;
             return Ok(S3Step::WebIdentity {
                 token_file: token_file.to_owned(),
                 role_arn: role_arn.to_owned(),
@@ -181,6 +191,13 @@ impl S3Plan {
             });
         }
         if let Some(relative_uri) = environment.text("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI")? {
+            // Appended to `http://169.254.170.2`: an `@` would make that address user information and send the
+            // request to another host, past the proxy exclusion (SPEC §10.3).
+            if !relative_uri.starts_with('/') || relative_uri.contains(['@', '\\']) {
+                return Err(Refusal::new(
+                    "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI is a path that starts with `/`, without `@` or `\\`",
+                ));
+            }
             return Ok(S3Step::Task {
                 relative_uri: relative_uri.to_owned(),
             });
@@ -476,7 +493,11 @@ impl GcsPlan {
                     "a service account's"
                 }
             ),
-            GcsStep::Metadata => "GCE metadata server".to_owned(),
+            // The library reads gcloud's file under the process's home before the metadata server (SPEC §10.3, Read by
+            // the libraries; ROADMAP 12.1.22), so this step can end up as that file.
+            GcsStep::Metadata => {
+                "GCE metadata server, or gcloud's file under the process's home".to_owned()
+            }
         }
     }
 }
@@ -484,15 +505,37 @@ impl GcsPlan {
 /// Google's endpoint, named explicitly on every GCS store without `CloudOptions::endpoint` (SPEC §10.3).
 pub(crate) const GCS_BASE_URL: &str = "https://storage.googleapis.com";
 
+/// The most a credentials file is read: one is a few KiB, and a path to `/dev/zero` must not fill memory.
+const MAX_CREDENTIALS_FILE: u64 = 1 << 20;
+
 /// A credentials file, read and checked to be a type the library can use (SPEC §10.3, GCS).
 fn file(path: &str, source: String, secrets: &[&str]) -> Result<GcsStep, Refusal> {
-    let bytes = std::fs::read(path).map_err(|err| {
+    let unreadable = |err: std::io::Error| {
         Refusal::new(if err.kind() == std::io::ErrorKind::NotFound {
             format!("{source} does not exist")
         } else {
             format!("{source} cannot be read ({})", err.kind())
         })
-    })?;
+    };
+    // A regular file only: opening a FIFO would wait for a writer, and the open with it.
+    if !std::fs::metadata(path).map_err(unreadable)?.is_file() {
+        return Err(Refusal::new(format!("{source} is not a regular file")));
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| {
+            std::io::Read::read_to_end(
+                &mut std::io::Read::take(file, MAX_CREDENTIALS_FILE + 1),
+                &mut bytes,
+            )
+        })
+        .map_err(unreadable)?;
+    if u64::try_from(bytes.len()).map_or(true, |len| len > MAX_CREDENTIALS_FILE) {
+        return Err(Refusal::new(format!(
+            "{source} is larger than {} KiB",
+            MAX_CREDENTIALS_FILE >> 10
+        )));
+    }
     let authorized_user = match file_type(&bytes) {
         Ok(FileType::Plain(kind)) if kind == "service_account" => false,
         Ok(FileType::Plain(kind)) if kind == "authorized_user" => true,
@@ -604,7 +647,7 @@ impl AzurePlan {
                 client_id: client_id.clone(),
                 tenant_id: tenant_id.clone(),
                 secret: secret.clone(),
-                authority: endpoint(environment, "AZURE_AUTHORITY_HOST")?,
+                authority: https_endpoint(environment, "AZURE_AUTHORITY_HOST")?,
                 from: "explicit Azure client secret",
             },
             Some(Kind::AzureManagedIdentity { client_id }) => AzureStep::Managed {
@@ -632,7 +675,7 @@ impl AzurePlan {
                 client_id: required(environment, "AZURE_CLIENT_ID")?.to_owned(),
                 tenant_id: required(environment, "AZURE_TENANT_ID")?.to_owned(),
                 token_file: required(environment, "AZURE_FEDERATED_TOKEN_FILE")?.to_owned(),
-                authority: endpoint(environment, "AZURE_AUTHORITY_HOST")?,
+                authority: https_endpoint(environment, "AZURE_AUTHORITY_HOST")?,
             });
         }
         if identity && environment.is_set("AZURE_CLIENT_SECRET") {
@@ -640,7 +683,7 @@ impl AzurePlan {
                 client_id: required(environment, "AZURE_CLIENT_ID")?.to_owned(),
                 tenant_id: required(environment, "AZURE_TENANT_ID")?.to_owned(),
                 secret: Secret::new(required(environment, "AZURE_CLIENT_SECRET")?),
-                authority: endpoint(environment, "AZURE_AUTHORITY_HOST")?,
+                authority: https_endpoint(environment, "AZURE_AUTHORITY_HOST")?,
                 from: "AZURE_CLIENT_ID, AZURE_TENANT_ID and AZURE_CLIENT_SECRET",
             });
         }

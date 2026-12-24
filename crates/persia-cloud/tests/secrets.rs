@@ -2138,7 +2138,7 @@ fn successes_and_the_unsupported_warnings_trace_no_secret() {
         warnings.iter().any(|w| w.contains("501"))
             && warnings
                 .iter()
-                .any(|w| w.contains("an overridden endpoint claims no atomic conditional create")),
+                .any(|w| w.contains("conditional_put(false) turned it off")),
         "{warnings:?}"
     );
     assert_capture_clean(&wire_secrets(&server.seen()));
@@ -2147,13 +2147,12 @@ fn successes_and_the_unsupported_warnings_trace_no_secret() {
 // ---------------------------------------------------------------------------------------------------------------------
 // 4. A proptest over drawn secrets.
 
-/// A secret: 16 to 40 characters of the base64 alphabet but `/` with an uppercase and a lowercase letter and a digit.
-/// No variable name has a lowercase letter or lacks an `_` between words, and no message has such a run of 16
-/// characters, so a secret found in a text came from the configuration. `/` is left out: a `/` in user information
-/// is a known leak of its own (`user_information_with_a_slash_never_shows_in_a_proxy_or_options_debug`), which would
-/// hide whatever else this property can find.
+/// A secret: 16 to 40 characters of the base64 alphabet with an uppercase and a lowercase letter and a digit. No
+/// variable name has a lowercase letter or lacks an `_` between words, and no message has such a run of 16
+/// characters, so a secret found in a text came from the configuration. A `/` is drawn too: an AWS secret key often
+/// has one, and redaction must not end user information at it.
 fn secret() -> impl Strategy<Value = String> {
-    "[A-Za-z0-9+]{16,40}".prop_filter("mixed case and a digit", |s| {
+    "[A-Za-z0-9+/]{16,40}".prop_filter("mixed case and a digit", |s| {
         s.bytes().any(|b| b.is_ascii_uppercase())
             && s.bytes().any(|b| b.is_ascii_lowercase())
             && s.bytes().any(|b| b.is_ascii_digit())

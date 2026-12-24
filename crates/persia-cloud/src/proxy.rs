@@ -1,5 +1,5 @@
-//! The proxy a store's requests go through (SPEC §10.3, Proxy): [`Proxy`], or the store's environment read as curl
-//! and other tools read it. Persia parses and checks a proxy itself before reqwest sees it, so no library error or
+//! The proxy a store's requests go through (SPEC §10.3, Proxy): [`Proxy`], or the store's environment read as hyper-util
+//! and most tools read it. Persia parses and checks a proxy itself before reqwest sees it, so no library error or
 //! `Debug` can show its password, which goes only into `Proxy-Authorization`.
 
 use std::fmt;
@@ -93,7 +93,9 @@ impl Target {
     /// Why it is refused, never quoting it.
     pub(crate) fn parse(text: &str) -> Result<Self, &'static str> {
         let (scheme, rest) = match text.split_once("://") {
-            Some((scheme, rest)) if is_scheme(scheme) => (scheme.to_ascii_lowercase(), rest),
+            Some((scheme, rest)) if crate::endpoint::is_scheme(scheme) => {
+                (scheme.to_ascii_lowercase(), rest)
+            }
             _ => ("http".to_owned(), text),
         };
         match scheme.as_str() {
@@ -241,7 +243,8 @@ impl Plan {
         })
     }
 
-    /// Adds hosts that never go through a proxy: the metadata and credential endpoints the store uses (SPEC §10.3).
+    /// Adds hosts that never go through a proxy: the default metadata hosts and the credential endpoints the store's
+    /// environment names (SPEC §10.3).
     pub(crate) fn exclude(&mut self, hosts: impl IntoIterator<Item = String>) {
         self.no_proxy.extend(hosts);
     }
@@ -261,13 +264,6 @@ impl fmt::Debug for Plan {
             .field("https", &self.https.as_ref().map(Target::url))
             .finish_non_exhaustive()
     }
-}
-
-/// Whether `text` is a URL scheme (RFC 3986: a letter, then letters, digits, `+`, `-`, `.`).
-fn is_scheme(text: &str) -> bool {
-    let mut chars = text.chars();
-    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
-        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
 }
 
 /// `%XX` decoded, as hyper-util decodes a proxy's user information; the result must be UTF-8.
