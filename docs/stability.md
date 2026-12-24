@@ -96,13 +96,15 @@ covers:
 ## The server's HTTP API
 
 **What is covered.** The HTTP/JSON API of `persia-server` (SPEC §12): its paths and methods, the request and
-response fields, the status codes, and the error codes. The gRPC API it mirrors (`persia.proto`, SPEC §12.1) follows
-the same rules. The server ships with the release version of the workspace, so the server's version is the API's.
-`persia-server` is not implemented yet (ROADMAP 13.0, and 11.3.1 in M11 for this HTTP API; the binary in a release's
-archives is a placeholder that answers only `--version`): this section is the rule it will follow.
+response fields, the status codes, and the error codes. The gRPC API it mirrors (`persia.proto`, SPEC §12.2)
+follows the same rules, and so does the SPEC JSON both carry (schemas, documents, search requests and responses,
+in gRPC's `string` fields): its sections of the SPEC define it. The server ships with the release version of
+the workspace, so the server's version is the API's. `persia-server` is not implemented yet (ROADMAP 13.0,
+and 11.3.1 in M11 for this HTTP API; the binary in a release's archives is a placeholder that answers only
+`--version`): this section is the rule it will follow.
 
 **What is not covered.** The text of error messages, log lines and metrics names (metrics follow the release
-notes), and the order of fields in a JSON object.
+notes), and the order of fields in a JSON object the SPEC does not fix (§6.4.1 and §7.5.2 fix theirs).
 
 | Release | May change |
 |---|---|

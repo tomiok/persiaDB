@@ -2,17 +2,17 @@
 
 - Status: proposed
 - Date: 2026-12-24
-- Related: SPEC §6.2, §6.4.1, §7.1.4, §7.4, §7.5.2, §9.1, §12.1, §12.2, §13.2; ROADMAP 13.0.1–13.0.8, 13.0.12, 13.0.18,
-  11.1.2, 11.2.5, 11.3.1, 14.1, 14.5; ADR-0003, ADR-0018 (item 8), ADR-0062 (item 1), ADR-0063, ADR-0064 (item 10),
-  ADR-0065
+- Related: SPEC §6.2, §6.4.1, §7.1.4, §7.4, §7.5.2, §8.4, §9.1, §9.6, §12.1, §12.2, §13.2; ROADMAP
+  13.0.1–13.0.8, 13.0.12, 13.0.18, 11.1.2, 11.2.5, 11.3.1, 13.2, 14.1, 14.5; ADR-0003, ADR-0018 (item 8), ADR-0034
+  (item 5, amended here), ADR-0062 (item 1), ADR-0063, ADR-0064 (item 10), ADR-0065
 
 ## Context
 
 The maintainer put M11 back in v1.0 on 2026-12-24 and chose the server as the next work. Its first leaves are the
-protocol (ROADMAP 13.0.1), the generated Rust code (13.0.2) and the command that regenerates it (13.0.3). SPEC §12.2 was
-a sketch: a streamed `GetBlob` with ranges and blob chunks inside `Put`, which 13.0.7 replaced with unary blob calls;
-no list or drop of collections, which 13.0.18 needs; and responses named after the objects, which buf's standard
-naming (11.1.2) refuses.
+protocol (ROADMAP 13.0.1), the generated Rust code (13.0.2) and the command that regenerates it (13.0.3). SPEC
+§12.2 was a sketch: a streamed `GetBlob` with ranges and blob chunks inside `Put`, which 13.0.7 replaced with unary
+blob calls; no list or drop of collections, which 13.0.18 needs; and responses named after the objects, which buf's
+standard naming (11.1.2) refuses.
 
 The bigger question is the shape of the payloads. The engine already defines strict JSON for a schema (§6.2), a
 document (§6.4.1), a search request (§7.1.4) and a search response (§7.5.2): an unknown key, a repeated key or a
@@ -29,22 +29,28 @@ critic that checked their claims against the sources) laid out the options; the 
 ## Decision
 
 1. **The SPEC's JSON travels as text.** Schemas, documents, search requests and search responses are proto3 `string`
-   fields holding exactly the JSON of §6.2, §6.4.1, §7.1.4 and §7.5.2, parsed and written by the facade's code. Only
-   the layer around them is typed: collection names, ids, sequence numbers and the blob reference.
+   fields named `*_json`, holding exactly the JSON of §6.2, §6.4.1, §7.1.4 and §7.5.2, parsed and written by the
+   facade's code; a search response is the text `SearchResponse::to_json` writes, never re-serialized. Only the layer
+   around them is typed: collection names, ids, sequence numbers and the blob reference.
 2. **`BlobRef` is typed.** It is small and closed (§9.1) and maps one-to-one onto `persia::blob_ref`. Its fields take
    the §6.4.1 key names; `blob_id` is 64 lowercase hex digits; `user_meta` is repeated key and value entries, and a
    repeated key is an error, because a protobuf `map` keeps the last duplicate without one.
 3. **Package and naming.** `persia.v1`, one service `PersiaService`, buf's standard request and response names, every
    enum starting at `*_UNSPECIFIED = 0`, no imports and no well-known types (no `prost-types`), removed fields
-   `reserved` by number and name. `persia.v1` stays through the 0.x releases; after 1.0 an incompatible change is
+   `reserved` by number and name. A request field whose loss would weaken a guarantee (a durability level, an expected
+   blob id) is echoed in the response or gated by a capability the server advertises, because an older server skips a
+   field it does not know. `persia.v1` stays through the 0.x releases; after 1.0 an incompatible change is
    `persia.v2`, served beside v1.
-4. **The calls of SPEC §12.2**: Create, List and Drop collection; `Put` as a client stream of documents with no blob
-   bytes; `Delete`; `Get`, where a missing document is an absent field and not an error; `Search`; unary `PutBlob` and
-   `GetBlob` capped at the maximum message size, with streamed blob calls (11.2.5) added later as new calls; `Commit`
-   with no collection, as `Db::commit` commits every collection; `Stats` with `manifest_seq` and the block cache's
-   counters. Every response carries `manifest_seq`; `Get`, `Search` and `ListCollections` take `min_seq`, `0` meaning
-   none. Error codes, request ids and deadlines wait for 13.0.8 and 13.0.12, which add fields or metadata without
-   changing these.
+4. **The calls of SPEC §12.2**: Create, List and Drop collection; `Put` as a client stream of documents with no
+   blob bytes, its per-stream rules left to 13.0.5; `Delete`; `Get`, where a missing document is an absent field
+   and not an error; `Search`; unary `PutBlob` and `GetBlob` capped at the maximum message size, with streamed blob
+   calls (11.2.5) added later as new calls; `Commit` with no collection, as `Db::commit` commits every collection;
+   `Stats` with `manifest_seq` and the block cache's counters; `ListCollections` never paged. Every response carries
+   `manifest_seq`, the newest committed manifest seq the node had published, a lower bound and not the snapshot read
+   (on the writer a read also sees uncommitted writes, §8.4); `Get`, `Search`, `GetBlob` and `ListCollections`
+   take `min_seq`, `0` meaning none. Over gRPC the expected blob id of §9.6 becomes an optional `PutBlobRequest`
+   field of 64 hex digits (13.0.7), not a field of the first message of a stream: this amends ADR-0034 item 5. Error
+   codes, request ids and deadlines wait for 13.0.8 and 13.0.12, which add fields or metadata without changing these.
 5. **Code generation without `protoc`.** `cargo xtask proto` parses the file with `protox` (a protobuf compiler in
    Rust) and writes the messages and the tonic client and server with `tonic-prost-build`, into
    `crates/persia-proto/src/gen/`, committed. Both are tooling-only dependencies of `xtask`, like `toml` (ADR-0003).
@@ -71,8 +77,9 @@ critic that checked their claims against the sources) laid out the options; the 
 
 ## Consequences
 
-- One parser and one writer serve the embedded API, the C ABI, gRPC and the HTTP gateway: errors are identical, an
-  HTTP body is the SPEC's JSON, and a conformance scenario (14.1) carries one request across every transport.
+- One parser and one writer serve the embedded API, the C ABI, gRPC and the HTTP gateway: errors are identical, the
+  SPEC's JSON payloads are the HTTP bodies byte for byte (how the typed fields and the `Put` stream map onto routes is
+  11.3.1), and a conformance scenario (14.1) carries one request across every transport.
 - Breaking-change detection (11.1.2) sees only the typed layer; the JSON shapes stay guarded by the SPEC's golden
   tests.
 - Go and Rust network clients build JSON, as the embedded bindings already do.
