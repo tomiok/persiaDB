@@ -4438,7 +4438,8 @@ duplicate.
   the JSON (§7.4): a cursor belongs to its snapshot, so paging across writes or across reader nodes may refuse it.
 - `PutBlob` and `GetBlob` are unary (ROADMAP 13.0.7): the whole blob is one message, at most the server's maximum
   message size (ROADMAP 13.0.12). A larger blob is refused with a limit error that names the cap; there are no ranges
-  and no resumed uploads. Streamed blob calls (ROADMAP 11.2.5) are new calls beside these, never changes to them.
+  and no resumed uploads. An empty `mime` in `PutBlob` is the embedded default, `application/octet-stream`. Streamed
+  blob calls (ROADMAP 11.2.5) are new calls beside these, never changes to them.
 - `Commit` commits every collection (the embedded `Db::commit`); it names none.
 - `Stats` returns `manifest_seq` and the block cache's counters (hits, misses, entries, bytes, capacity, as the
   embedded `Db::block_cache_stats`); later counters are added as new fields.

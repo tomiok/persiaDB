@@ -1,0 +1,235 @@
+// The Persia DB server protocol, version 1 (SPEC §12.2, ADR-0079).
+//
+// The SPEC's own JSON travels as text: a collection schema (SPEC §6.2), a document (§6.4.1), a search request
+// (§7.1.4) and a search response (§7.5.2) are `string` fields holding exactly that JSON, parsed and written by the
+// same code as the embedded API. Only the layer around them is typed.
+//
+// Evolution: a field number is never reused, and a removed field's number and name become `reserved`. Every enum
+// starts with a `*_UNSPECIFIED = 0` value. This file imports nothing. `persia.v1` stays the package through the 0.x
+// releases; after 1.0 an incompatible change is a new package, `persia.v2`, served beside this one.
+//
+// Generated into `crates/persia-proto/src/gen/` by `cargo xtask proto`; never edit the generated code by hand.
+
+syntax = "proto3";
+
+package persia.v1;
+
+// The service a Persia server runs (SPEC §12.2).
+service PersiaService {
+  // Creates a collection from its schema's JSON (SPEC §6.2) and returns the stored schema (ROADMAP 13.0.18).
+  rpc CreateCollection(CreateCollectionRequest) returns (CreateCollectionResponse);
+  // Lists the names of the collections (ROADMAP 13.0.18).
+  rpc ListCollections(ListCollectionsRequest) returns (ListCollectionsResponse);
+  // Drops a collection and its documents (ROADMAP 13.0.18).
+  rpc DropCollection(DropCollectionRequest) returns (DropCollectionResponse);
+  // Puts documents: a client stream, each message one or more documents of one collection (ROADMAP 13.0.5).
+  rpc Put(stream PutRequest) returns (PutResponse);
+  // Deletes the document with an id (ROADMAP 13.0.5).
+  rpc Delete(DeleteRequest) returns (DeleteResponse);
+  // Reads the document with an id; a missing one is an absent field, not an error (ROADMAP 13.0.5).
+  rpc Get(GetRequest) returns (GetResponse);
+  // Runs a search request's JSON and returns the response's JSON (ROADMAP 13.0.6).
+  rpc Search(SearchRequest) returns (SearchResponse);
+  // Stores a blob sent whole in one message, at most the server's maximum message size (ROADMAP 13.0.7).
+  rpc PutBlob(PutBlobRequest) returns (PutBlobResponse);
+  // Reads a blob back whole in one message, at most the server's maximum message size (ROADMAP 13.0.7).
+  rpc GetBlob(GetBlobRequest) returns (GetBlobResponse);
+  // Commits every collection, as the embedded `Db::commit` does.
+  rpc Commit(CommitRequest) returns (CommitResponse);
+  // The server's counters.
+  rpc Stats(StatsRequest) returns (StatsResponse);
+}
+
+// The request of `CreateCollection`.
+message CreateCollectionRequest {
+  // The collection's schema as SPEC §6.2's JSON, which names the collection.
+  string schema_json = 1;
+}
+
+// The response of `CreateCollection`.
+message CreateCollectionResponse {
+  // The stored schema as SPEC §6.2's JSON, with its field ids filled.
+  string schema_json = 1;
+  // The latest committed manifest seq when the call returned (SPEC §12.2).
+  uint64 manifest_seq = 2;
+}
+
+// The request of `ListCollections`.
+message ListCollectionsRequest {
+  // Answer from a manifest at least this new; 0 asks for nothing (SPEC §12.2).
+  uint64 min_seq = 1;
+}
+
+// The response of `ListCollections`.
+message ListCollectionsResponse {
+  // The collection names, in byte order.
+  repeated string names = 1;
+  // The latest committed manifest seq when the call returned (SPEC §12.2).
+  uint64 manifest_seq = 2;
+}
+
+// The request of `DropCollection`.
+message DropCollectionRequest {
+  // The name of the collection to drop.
+  string name = 1;
+}
+
+// The response of `DropCollection`.
+message DropCollectionResponse {
+  // The latest committed manifest seq when the call returned (SPEC §12.2).
+  uint64 manifest_seq = 1;
+}
+
+// One message of the `Put` stream.
+message PutRequest {
+  // The collection the documents go to.
+  string collection = 1;
+  // The documents, each SPEC §6.4.1's JSON object. A document refers to a blob through its `blob` object; blob bytes
+  // never travel here (`PutBlob` stores them first).
+  repeated string documents = 2;
+}
+
+// The response of `Put`, once the stream ends.
+message PutResponse {
+  // The latest committed manifest seq when the call returned; it may not include the documents yet (SPEC §12.2).
+  uint64 manifest_seq = 1;
+}
+
+// The request of `Delete`.
+message DeleteRequest {
+  // The collection the document is in.
+  string collection = 1;
+  // The document's id (SPEC §6.4.1).
+  string id = 2;
+}
+
+// The response of `Delete`.
+message DeleteResponse {
+  // The latest committed manifest seq when the call returned; it may not include the delete yet (SPEC §12.2).
+  uint64 manifest_seq = 1;
+}
+
+// The request of `Get`.
+message GetRequest {
+  // The collection the document is in.
+  string collection = 1;
+  // The document's id (SPEC §6.4.1).
+  string id = 2;
+  // Answer from a manifest at least this new; 0 asks for nothing (SPEC §12.2).
+  uint64 min_seq = 3;
+}
+
+// The response of `Get`.
+message GetResponse {
+  // The document as SPEC §6.4.1's JSON; absent when the collection has no document with that id.
+  optional string document = 1;
+  // The latest committed manifest seq when the call returned (SPEC §12.2).
+  uint64 manifest_seq = 2;
+}
+
+// The request of `Search`.
+message SearchRequest {
+  // The collection to search.
+  string collection = 1;
+  // The search request as SPEC §7.1.4's JSON.
+  string request = 2;
+  // Answer from a manifest at least this new; 0 asks for nothing (SPEC §12.2).
+  uint64 min_seq = 3;
+}
+
+// The response of `Search`.
+message SearchResponse {
+  // The search response as SPEC §7.5.2's JSON, byte-equal to the embedded API's for the same request and snapshot.
+  string response = 1;
+  // The latest committed manifest seq when the call returned (SPEC §12.2).
+  uint64 manifest_seq = 2;
+}
+
+// A blob's reference (SPEC §9.1), under the key names of SPEC §6.4.1's `blob` object.
+message BlobRef {
+  // The SHA-256 of the blob's bytes, as 64 lowercase hex digits.
+  string blob_id = 1;
+  // The blob's length in bytes.
+  uint64 size = 2;
+  // The blob's media type (SPEC §9.1).
+  string mime = 3;
+  // The size of the blob's chunks in bytes (SPEC §9.1).
+  uint32 chunk_size = 4;
+  // The blob's annotations (SPEC §9.1); a key that appears twice is an error.
+  repeated MetaEntry user_meta = 5;
+}
+
+// One annotation of a blob: a key and its value (SPEC §9.1).
+message MetaEntry {
+  // The annotation's key.
+  string key = 1;
+  // The annotation's value.
+  string value = 2;
+}
+
+// The request of `PutBlob`.
+message PutBlobRequest {
+  // The blob's bytes, whole; at most the server's maximum message size (SPEC §12.2).
+  bytes data = 1;
+  // The blob's media type (SPEC §9.1); empty for the default, `application/octet-stream`.
+  string mime = 2;
+  // The blob's annotations (SPEC §9.1); a key that appears twice is an error.
+  repeated MetaEntry user_meta = 3;
+}
+
+// The response of `PutBlob`.
+message PutBlobResponse {
+  // The stored blob's reference, for a document's `blob` object.
+  BlobRef blob_ref = 1;
+  // The latest committed manifest seq when the call returned (SPEC §12.2).
+  uint64 manifest_seq = 2;
+}
+
+// The request of `GetBlob`.
+message GetBlobRequest {
+  // The reference of the blob to read.
+  BlobRef blob_ref = 1;
+}
+
+// The response of `GetBlob`.
+message GetBlobResponse {
+  // The blob's bytes, whole.
+  bytes data = 1;
+  // The latest committed manifest seq when the call returned (SPEC §12.2).
+  uint64 manifest_seq = 2;
+}
+
+// The request of `Commit`: it names no collection, since a commit covers every collection.
+message CommitRequest {}
+
+// The response of `Commit`.
+message CommitResponse {
+  // The committed manifest seq, which includes every write acknowledged before the commit: the read-your-writes
+  // token for `min_seq` (SPEC §12.2).
+  uint64 manifest_seq = 1;
+}
+
+// The request of `Stats`.
+message StatsRequest {}
+
+// The response of `Stats`. Later counters are new fields.
+message StatsResponse {
+  // The latest committed manifest seq when the call returned (SPEC §12.2).
+  uint64 manifest_seq = 1;
+  // The block cache's counters, as the embedded `Db::block_cache_stats`.
+  BlockCacheStats block_cache = 2;
+}
+
+// The block cache's counters (SPEC §10.6), as the embedded `BlockCacheStats`.
+message BlockCacheStats {
+  // Reads served from the cache, since the open.
+  uint64 hits = 1;
+  // Reads that decoded what they read, since the open.
+  uint64 misses = 2;
+  // Entries cached now: decoded blocks and keyword dictionaries.
+  uint64 entries = 3;
+  // Decoded bytes cached now: at most `capacity`.
+  uint64 bytes = 4;
+  // The most decoded bytes the cache keeps.
+  uint64 capacity = 5;
+}
