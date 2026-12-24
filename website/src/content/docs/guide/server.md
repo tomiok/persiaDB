@@ -21,25 +21,31 @@ see [Embedded SDKs](/guide/sdks/).
 
 ## Server
 
-gRPC is the primary API; HTTP/JSON mirrors it for tooling. Both are specified to track `persia.proto`
-(SPEC §12.1–§12.2). Generated Rust code is specified to be committed so a build does not need `protoc`
-(ADR-0003). That code is not in the tree: `persia-proto` is module docs only (ROADMAP 13.0). The service sketch in the SPEC is illustrative:
+gRPC is the primary API; HTTP/JSON mirrors it for tooling. Both follow `persia.proto` (SPEC §12.1–§12.2,
+ADR-0079), package `persia.v1`. Schemas, documents, search requests and search responses travel as the SPEC's own JSON
+inside `string` fields; only collection names, ids, sequence numbers and blob references are typed. The protocol and
+its generated Rust code are in the tree (`persia-proto`, ROADMAP 13.0.1–13.0.3), committed so a build does not need
+`protoc` (ADR-0003); the server that serves it is not yet (13.0.4). The service:
 
 ```proto
-service Persia {
-  rpc CreateCollection(CreateCollectionRequest) returns (Collection);
-  rpc Put(stream PutRequest) returns (PutResponse);        // docs, optional blob chunks
+service PersiaService {
+  rpc CreateCollection(CreateCollectionRequest) returns (CreateCollectionResponse);
+  rpc ListCollections(ListCollectionsRequest) returns (ListCollectionsResponse);
+  rpc DropCollection(DropCollectionRequest) returns (DropCollectionResponse);
+  rpc Put(stream PutRequest) returns (PutResponse);         // documents' JSON, never blob bytes
   rpc Delete(DeleteRequest) returns (DeleteResponse);
-  rpc Get(GetRequest) returns (Document);
-  rpc Search(SearchRequest) returns (SearchResponse);      // includes relaxation info
-  rpc GetBlob(GetBlobRequest) returns (stream BlobChunk);  // supports ranges
+  rpc Get(GetRequest) returns (GetResponse);                // a missing document is an absent field
+  rpc Search(SearchRequest) returns (SearchResponse);       // the SPEC's search request and response JSON
+  rpc PutBlob(PutBlobRequest) returns (PutBlobResponse);    // whole blob, capped at the max message size
+  rpc GetBlob(GetBlobRequest) returns (GetBlobResponse);
   rpc Commit(CommitRequest) returns (CommitResponse);
   rpc Stats(StatsRequest) returns (StatsResponse);
 }
 ```
 
-Responses carry the manifest sequence they were served from, so a client can ask for
-read-your-writes with `min_seq`. Errors map to canonical gRPC codes.
+Every response carries `manifest_seq`, the newest committed manifest the node had published. After a `Commit`, a read
+whose `min_seq` is the commit's `manifest_seq` sees everything that commit covers (read-your-writes). Errors map to
+canonical gRPC codes (ROADMAP 13.0.8).
 
 TLS is optional and on by configuration, with API keys or bearer tokens, and optional mutual TLS
 (SPEC §12.3). Embedded mode stays unauthenticated. Health checks are `/livez` and `/readyz`

@@ -404,7 +404,8 @@ types live in `persia-format` (ROADMAP 1.10.1; their limits and binary encoding 
 
 The picture below is the intended layering in [SPEC §3](../SPEC.md#3-architecture-overview).
 The layers from `persia-format` up to the `persia` facade have code; the table below gives each crate's status.
-`persia-proto` and `persia-server` are placeholders until ROADMAP 13.0 (0.6.4).
+`persia-server` is a placeholder until ROADMAP 13.0.4 (0.6.4); `persia-proto` holds the protocol and its generated code
+(13.0.1–13.0.3).
 [`docs/architecture.md`](./architecture.md) is the contributor map (crate graph, write path, query
 path) and stays the place for that detail.
 
@@ -450,7 +451,7 @@ Three rules shape the rest of the design:
 | `persia-engine` | Schema, segments, WAL, commit, merge, query, BM25F, relaxation. | Done (M3, M5, M6, M7); relaxation in progress (M8) |
 | `persia-blob` | Content-addressed chunks, dedup, garbage collection. | Done (M9) |
 | `persia` | The embedded API: `Db`, `OpenOptions` and `Collection`; with the `async` feature, `AsyncDb` and `AsyncCollection`. | In progress (M10) |
-| `persia-proto` | `persia.proto` and committed generated code. | Planned (ROADMAP 13.0) |
+| `persia-proto` | `persia.proto` and committed generated code. | Protocol v1 and its generated code (ROADMAP 13.0.1–13.0.3) |
 | `persia-server` | gRPC and HTTP. Roles: writer, reader, router. | Planned (M11, M13; its gRPC core is 13.0) |
 | `persia-cli` | `persia container`, `store`, `inspect`, `dump`, `verify`, `stats`, `compact`, `gc`, `import`, `search`, `bench`. | Done (5.4.2, 5.4.3, 6.6.3, 10.4.1–10.4.5, 10.4.7, 10.4.8); `dump documents` with blobs planned (10.4.6, v1.1) |
 
@@ -643,25 +644,30 @@ wait on the embedded API (M10), not on the server.
 
 ### Server
 
-gRPC is the primary API; HTTP/JSON mirrors it for tooling. Both track `persia.proto`
-(SPEC §12.1–§12.2). Generated Rust code is committed; building the project does not need `protoc`
-(ADR-0003). The service sketch in the SPEC is illustrative:
+gRPC is the primary API; HTTP/JSON mirrors it for tooling. Both follow `persia.proto` (SPEC §12.1–§12.2,
+ADR-0079), package `persia.v1`. Schemas, documents, search requests and search responses travel as the SPEC's own JSON
+inside `string` fields; only collection names, ids, sequence numbers and blob references are typed. The generated Rust
+code is committed in `persia-proto`, so building the project does not need `protoc` (ADR-0003). The service:
 
 ```proto
-service Persia {
-  rpc CreateCollection(CreateCollectionRequest) returns (Collection);
-  rpc Put(stream PutRequest) returns (PutResponse);        // docs, optional blob chunks
+service PersiaService {
+  rpc CreateCollection(CreateCollectionRequest) returns (CreateCollectionResponse);
+  rpc ListCollections(ListCollectionsRequest) returns (ListCollectionsResponse);
+  rpc DropCollection(DropCollectionRequest) returns (DropCollectionResponse);
+  rpc Put(stream PutRequest) returns (PutResponse);         // documents' JSON, never blob bytes
   rpc Delete(DeleteRequest) returns (DeleteResponse);
-  rpc Get(GetRequest) returns (Document);
-  rpc Search(SearchRequest) returns (SearchResponse);      // includes relaxation info
-  rpc GetBlob(GetBlobRequest) returns (stream BlobChunk);  // supports ranges
+  rpc Get(GetRequest) returns (GetResponse);                // a missing document is an absent field
+  rpc Search(SearchRequest) returns (SearchResponse);       // the SPEC's search request and response JSON
+  rpc PutBlob(PutBlobRequest) returns (PutBlobResponse);    // whole blob, capped at the max message size
+  rpc GetBlob(GetBlobRequest) returns (GetBlobResponse);
   rpc Commit(CommitRequest) returns (CommitResponse);
   rpc Stats(StatsRequest) returns (StatsResponse);
 }
 ```
 
-Responses carry the manifest sequence they were served from, so a client can ask for
-read-your-writes with `min_seq`. Errors map to canonical gRPC codes.
+Every response carries `manifest_seq`, the newest committed manifest the node had published. After a `Commit`, a read
+whose `min_seq` is the commit's `manifest_seq` sees everything that commit covers (read-your-writes). Errors map to
+canonical gRPC codes (ROADMAP 13.0.8).
 
 TLS is optional and on by configuration, with API keys or bearer tokens, and optional mutual TLS
 (SPEC §12.3). Embedded mode stays unauthenticated. Health checks are `/livez` and `/readyz`

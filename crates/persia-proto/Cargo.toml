@@ -10,6 +10,13 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
+# The generated messages, service traits and codec (ADR-0079). tonic's `codegen` only: no transport, no hyper or axum.
+prost.workspace = true
+tonic = { workspace = true, features = ["codegen"] }
+tonic-prost.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
 
 [features]
 # Extended property tests: gate them with #[cfg(feature = "slow")]; nightly CI runs them.

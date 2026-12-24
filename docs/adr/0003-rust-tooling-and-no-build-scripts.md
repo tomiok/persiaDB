@@ -121,3 +121,19 @@ check that runs it with stand-ins and holds its output for `v0.1.0-alpha`. As bu
    tap's workflow, and the first ones by hand, as the script wrote them (no run of the workflow has committed yet,
    ROADMAP 10.5.47). What stands for that rule here is the text the test holds, byte for byte, for the `SHA256SUMS` of
    `v0.1.0-alpha`, which is what the tap holds, and CI's `brew` job, which installs from the tap as it is.
+
+## Amendment (2026-12-24, ROADMAP 13.0.2, 13.0.3): `cargo xtask proto` generates the server protocol's code
+
+ADR-0079 records the server protocol's code generation; this amendment records how it fits the decisions above.
+
+1. **Generated code, as decision 3 says.** `cargo xtask proto` writes `crates/persia-proto/src/gen/persia.v1.rs`
+   from `crates/persia-proto/proto/persia/v1/persia.proto`, and the file is committed. `persia-proto` has no
+   `build.rs`; it includes the file with `include!`, so `cargo fmt` never rewrites it.
+2. **No new requirement.** protox parses the `.proto` file in Rust and tonic-prost-build writes the code, both
+   tooling-only dependencies of `xtask` (`TOOLING_ONLY` in `xtask/src/check_deps.rs`), like `toml`. No contributor
+   and no CI job needs `protoc`: decision 1's "the pinned Rust toolchain is the only requirement" holds, and this is
+   not an exception to it. The cost is about twenty crates that `xtask` compiles the first time any `cargo xtask`
+   command runs.
+3. **CI fails when regenerating changes the file.** `cargo xtask proto --check` regenerates into a scratch directory
+   under `target/` and compares bytes; the unit test `committed_proto_is_current` runs the same comparison in
+   `cargo test --workspace` (CI's test job), and `just repo-checks` runs the command. No workflow changed.

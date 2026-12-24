@@ -136,13 +136,13 @@ Always run fmt, clippy and tests before declaring a task done.
 
 **Dependencies**
 - Allowed building blocks (libraries): `fst`, `roaring`, `zstd`, `crc32c`, `xxhash-rust`, `memmap2`, `ciborium`, `sha2` (blob ids, ADR-0002),
-  `serde`, `serde_json`, `thiserror`, `tracing`, `bytes`, `arc-swap`, `rayon`, `object_store`, `tokio`, `tonic`, `prost`, `axum`,
+  `serde`, `serde_json`, `thiserror`, `tracing`, `bytes`, `arc-swap`, `rayon`, `object_store`, `tokio`, `tonic`, `prost`, `tonic-prost` (tonic's prost codec, ADR-0079), `axum`,
   `reqwest`, `ring` and `http-body` (`persia-cloud` only, ADR-0078), `rustls` (`persia-cloud` and the binaries), `unicode-segmentation` (UAX#29), `unicode-normalization` (NFKC) — Unicode data tables are not worth hand-maintaining;
   `libc` and `windows-sys` in `persia-storage` only (its `sys` module wraps them; ADR-0021: OS calls std lacks).
 - Binaries (`persia-server`, `persia-cli`) may additionally use: `clap`, `anyhow`, `rustls`, `tracing-subscriber`,
   `opentelemetry*`, a Prometheus exporter.
 - Dev/bench only: `proptest`, `criterion`, `insta`, `tempfile`, `testcontainers`, `hdrhistogram`; `libfuzzer-sys` in `fuzz/` only.
-- Repo tooling only (`xtask`, which counts as a binary): `toml` (ADR-0003).
+- Repo tooling only (`xtask`, which counts as a binary): `toml` (ADR-0003); `protox` and `tonic-prost-build` for `cargo xtask proto` (ADR-0079: no `protoc`).
 - The allowed list lives in root `[workspace.dependencies]`; `cargo xtask check-deps` rejects any direct dependency not
   declared there, and `deny.toml` bans engines and checks licenses/advisories for the whole graph. See ADR-0001.
 - **No async runtime in the embedded stack** (ADR-0064, ROADMAP 0.6.11): `cargo xtask check-deps` also walks the

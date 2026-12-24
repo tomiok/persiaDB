@@ -70,7 +70,8 @@ const DEV_ONLY: &[&str] = &[
     "testcontainers",
     "hdrhistogram",
 ];
-const TOOLING_ONLY: &[&str] = &["toml"];
+/// Repo tooling: `toml` (ADR-0003), and `cargo xtask proto`'s protobuf compiler and code generator (ADR-0079).
+const TOOLING_ONLY: &[&str] = &["toml", "protox", "tonic-prost-build"];
 /// Raw OS bindings (ADR-0021): only `persia-storage`, whose `sys` module wraps them, may depend on them directly.
 const SYS_ONLY: &[&str] = &["libc", "windows-sys"];
 const SYS_CRATE: &str = "persia-storage";
