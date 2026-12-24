@@ -126,6 +126,24 @@ pub(crate) fn not_serving(doing: &str, id: &RequestId) -> Status {
     server_side(grpc_code(code), code, &format!("the server is {doing}"), id)
 }
 
+/// The status of a read whose `min_seq` is above `committed`, the newest commit of this read-write node: `ABORTED`
+/// as `Conflict` (SPEC §12.2 "Errors"). A writer publishes every commit it makes, so a larger seq is not one of this
+/// database's: the file was replaced or restored, the seq is another database's, or a power loss undid the commit
+/// (§8.6). No wait would ever serve it. What a reader behind `min_seq` answers is ROADMAP 13.2.
+pub(crate) fn ahead(min_seq: u64, committed: u64, id: &RequestId) -> Status {
+    let code = ErrorCode::Conflict;
+    let text = format!("min_seq {min_seq} is above the newest commit of this node, {committed}");
+    server_side(grpc_code(code), code, &text, id)
+}
+
+/// The status of a fault of the server's own that no embedded error states; `detail` goes to the log, never to the
+/// client. `INTERNAL` as `Io`, the embedded code of a failure that is not the caller's.
+pub(crate) fn fault(detail: &dyn std::fmt::Display, id: &RequestId) -> Status {
+    let code = ErrorCode::Io;
+    tracing::error!(request_id = %id, code = code.as_str(), "{detail}");
+    of_code(code, "", id)
+}
+
 /// The status of a call of `persia.proto` that the server does not serve yet; `leaf` is the ROADMAP leaf that
 /// wires it. It carries no `persia-error-code`: no embedded code means "not served".
 pub(crate) fn unserved(call: &str, leaf: &str) -> Status {
@@ -278,6 +296,29 @@ mod tests {
         // The error stays with the status for the server's own use; a source is never sent.
         let source = std::error::Error::source(&status).unwrap();
         assert!(source.to_string().contains("app.persia"), "{source}");
+    }
+
+    #[test]
+    fn the_servers_own_refusals_carry_the_embedded_code_that_fits() {
+        let ahead = ahead(9, 7, &id());
+        assert_eq!(ahead.code(), Code::Aborted);
+        assert_eq!(key(&ahead), Some("PERSIA_CONFLICT"));
+        assert_eq!(
+            ahead.message(),
+            "PERSIA_CONFLICT: min_seq 9 is above the newest commit of this node, 7 (request id req-7)"
+        );
+
+        // The detail is for the log: nothing of it is in the status.
+        let fault = fault(
+            &"the schema of /srv/data/app.persia did not serialize",
+            &id(),
+        );
+        assert_eq!(fault.code(), Code::Internal);
+        assert_eq!(key(&fault), Some("PERSIA_IO"));
+        assert_eq!(
+            fault.message(),
+            "PERSIA_IO: the server could not complete the call; its log has the details (request id req-7)"
+        );
     }
 
     #[test]

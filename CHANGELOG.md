@@ -120,8 +120,10 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   `Db`; on a read-only `Db` it moves at `refresh`. Before, it was a hidden test hook.
 - `persia-server` is a gRPC server (ROADMAP 13.0.4; SPEC §12.2, §14), no longer the placeholder of `v0.1.0-alpha`:
   `persia-server --db <PATH>` serves one database over `persia.proto` v1, through the embedded `AsyncDb` (ADR-0064
-  amended). It serves `Commit` and `Stats`; every other call answers `UNIMPLEMENTED` and names the ROADMAP leaf that
-  wires it. Flags: `--db` (required; a missing database is created), `--must-exist`, `--listen <IP:PORT>` (default
+  amended). It serves `Commit`, `Stats`, `CreateCollection`, `ListCollections` and `DropCollection` (ROADMAP
+  13.0.18); the document, search and blob calls answer `UNIMPLEMENTED` and name the ROADMAP leaf that wires them.
+  `CreateCollection` returns the stored schema, with its field ids; `ListCollections` returns every name in byte
+  order, and refuses a `min_seq` above the node's newest commit with `ABORTED` and `PERSIA_CONFLICT`. Flags: `--db` (required; a missing database is created), `--must-exist`, `--listen <IP:PORT>` (default
   `127.0.0.1:7878`: loopback, since the server has no authentication yet), `--log-level` and `--version`. It stops
   on SIGINT or SIGTERM (Ctrl-C on Windows): it stops accepting, ends the calls in flight, waits for its connections
   to end (with no deadline yet, ROADMAP 13.0.10: a peer that never answers the shutdown holds it), closes the

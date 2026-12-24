@@ -80,29 +80,78 @@ impl Node {
         self.with_db(id, AsyncDb::committed_seq)?
             .map_err(|err| status::from_error(err, id))
     }
+
+    /// Refuses a read whose `min_seq` this node cannot serve (SPEC §12.2): the node answers from its newest commit,
+    /// so the read is served when that commit is at least `min_seq`. `0` asks for nothing, as it is never above.
+    fn at_least(&self, min_seq: u64, id: &RequestId) -> Result<(), Status> {
+        let committed = self.manifest_seq(id)?;
+        if min_seq > committed {
+            return Err(status::ahead(min_seq, committed, id));
+        }
+        Ok(())
+    }
 }
 
 #[tonic::async_trait]
 impl PersiaService for Node {
+    /// `Db::create_collection_json` (ROADMAP 13.0.18). The response's schema is the stored one, read back from the
+    /// new collection, so its field ids are filled; a drop that wins the race to that read makes the call answer
+    /// `NOT_FOUND` for a collection it did create.
     async fn create_collection(
         &self,
-        _request: Request<proto::CreateCollectionRequest>,
+        request: Request<proto::CreateCollectionRequest>,
     ) -> Result<Response<proto::CreateCollectionResponse>, Status> {
-        Err(status::unserved("CreateCollection", "13.0.18"))
+        let id = RequestId::of(&request);
+        let schema_json = request.into_inner().schema_json;
+        let job = self.with_db(&id, |db| db.create_collection_json(schema_json))?;
+        let created = job.await.map_err(|err| status::from_error(err, &id))?;
+        let schema = created
+            .schema()
+            .map_err(|err| status::from_error(err, &id))?;
+        // A stored schema always serializes; if one does not, the fault is the server's, and the create stands.
+        let schema_json = schema.to_json().map_err(|err| {
+            status::fault(
+                &format_args!("the schema of a created collection did not serialize: {err}"),
+                &id,
+            )
+        })?;
+        let manifest_seq = self.manifest_seq(&id)?;
+        Ok(Response::new(proto::CreateCollectionResponse {
+            schema_json,
+            manifest_seq,
+        }))
     }
 
+    /// `Db::collection_names` (ROADMAP 13.0.18): every name, in byte order.
     async fn list_collections(
         &self,
-        _request: Request<proto::ListCollectionsRequest>,
+        request: Request<proto::ListCollectionsRequest>,
     ) -> Result<Response<proto::ListCollectionsResponse>, Status> {
-        Err(status::unserved("ListCollections", "13.0.18"))
+        let id = RequestId::of(&request);
+        self.at_least(request.into_inner().min_seq, &id)?;
+        let names = self
+            .with_db(&id, AsyncDb::collection_names)?
+            .map_err(|err| status::from_error(err, &id))?;
+        let manifest_seq = self.manifest_seq(&id)?;
+        Ok(Response::new(proto::ListCollectionsResponse {
+            names,
+            manifest_seq,
+        }))
     }
 
+    /// `Db::drop_collection` (ROADMAP 13.0.18).
     async fn drop_collection(
         &self,
-        _request: Request<proto::DropCollectionRequest>,
+        request: Request<proto::DropCollectionRequest>,
     ) -> Result<Response<proto::DropCollectionResponse>, Status> {
-        Err(status::unserved("DropCollection", "13.0.18"))
+        let id = RequestId::of(&request);
+        let name = request.into_inner().name;
+        let job = self.with_db(&id, |db| db.drop_collection(name))?;
+        job.await.map_err(|err| status::from_error(err, &id))?;
+        let manifest_seq = self.manifest_seq(&id)?;
+        Ok(Response::new(proto::DropCollectionResponse {
+            manifest_seq,
+        }))
     }
 
     async fn put(
@@ -208,22 +257,53 @@ mod tests {
             .unwrap()
     }
 
+    /// What each served call answers on a node that refuses it.
+    fn refusals(node: &Node) -> Vec<(&'static str, Status)> {
+        let schema_json = r#"{"name": "made", "fields": {}}"#.to_owned();
+        let create = proto::CreateCollectionRequest { schema_json };
+        let list = proto::ListCollectionsRequest { min_seq: 0 };
+        let drop = proto::DropCollectionRequest {
+            name: "made".to_owned(),
+        };
+        vec![
+            (
+                "Commit",
+                block_on(node.commit(Request::new(proto::CommitRequest {}))).unwrap_err(),
+            ),
+            (
+                "Stats",
+                block_on(node.stats(Request::new(proto::StatsRequest {}))).unwrap_err(),
+            ),
+            (
+                "CreateCollection",
+                block_on(node.create_collection(Request::new(create))).unwrap_err(),
+            ),
+            (
+                "ListCollections",
+                block_on(node.list_collections(Request::new(list))).unwrap_err(),
+            ),
+            (
+                "DropCollection",
+                block_on(node.drop_collection(Request::new(drop))).unwrap_err(),
+            ),
+        ]
+    }
+
     #[test]
     fn a_node_serves_only_while_its_database_is_open() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("app.persia");
         let node = Node::opening();
-        let starting = block_on(node.commit(Request::new(proto::CommitRequest {}))).unwrap_err();
-        assert_eq!(starting.code(), Code::Unavailable);
-        assert_eq!(error_code(&starting), "PERSIA_CLOSED");
-        assert!(
-            starting
-                .message()
-                .starts_with("PERSIA_CLOSED: the server is starting (request id "),
-            "{starting:?}"
-        );
-        let starting = block_on(node.stats(Request::new(proto::StatsRequest {}))).unwrap_err();
-        assert_eq!(starting.code(), Code::Unavailable);
+        for (call, starting) in refusals(&node) {
+            assert_eq!(starting.code(), Code::Unavailable, "{call}");
+            assert_eq!(error_code(&starting), "PERSIA_CLOSED", "{call}");
+            assert!(
+                starting
+                    .message()
+                    .starts_with("PERSIA_CLOSED: the server is starting (request id "),
+                "{call}: {starting:?}"
+            );
+        }
 
         node.ready(block_on(AsyncDb::open(&path)).unwrap());
         let seq = block_on(node.commit(Request::new(proto::CommitRequest {})))
@@ -233,19 +313,20 @@ mod tests {
         assert!(seq > 0);
 
         block_on(node.close()).unwrap();
-        let stopping = block_on(node.commit(Request::new(proto::CommitRequest {}))).unwrap_err();
-        assert_eq!(stopping.code(), Code::Unavailable);
-        assert_eq!(error_code(&stopping), "PERSIA_CLOSED");
-        assert!(
-            stopping
-                .message()
-                .starts_with("PERSIA_CLOSED: the server is stopping (request id "),
-            "{stopping:?}"
-        );
-        let stopping = block_on(node.stats(Request::new(proto::StatsRequest {}))).unwrap_err();
-        assert_eq!(stopping.code(), Code::Unavailable);
-        // The close released the database, and a second close has nothing to do.
-        persia::Db::open(&path).unwrap().close().unwrap();
+        for (call, stopping) in refusals(&node) {
+            assert_eq!(stopping.code(), Code::Unavailable, "{call}");
+            assert_eq!(error_code(&stopping), "PERSIA_CLOSED", "{call}");
+            assert!(
+                stopping
+                    .message()
+                    .starts_with("PERSIA_CLOSED: the server is stopping (request id "),
+                "{call}: {stopping:?}"
+            );
+        }
+        // The close released the database, a refused create made nothing, and a second close has nothing to do.
+        let db = persia::Db::open(&path).unwrap();
+        assert_eq!(db.collection_names().unwrap(), Vec::<String>::new());
+        db.close().unwrap();
         block_on(node.close()).unwrap();
     }
 

@@ -1,6 +1,6 @@
 //! The service over a tonic channel, served in this process by `persia_server::serve` on a loopback listener
 //! (ROADMAP 13.0.4: `Commit`, `Stats`, the calls not served yet, and the stop; ROADMAP 13.0.8, in `errors`: what a
-//! failure looks like to a client, and the request ids).
+//! failure looks like to a client, and the request ids; ROADMAP 13.0.18, in `admin`: the collection calls).
 //!
 //! A stop waits for the calls in flight and for every connection to end: one test stops with a call in flight,
 //! one with an idle client still connected. No wait here depends on the wall clock, and each has a bound.
@@ -226,29 +226,12 @@ fn stats_carry_the_block_cache_counters() {
 
 #[test]
 fn the_calls_not_served_yet_answer_unimplemented_and_name_their_leaf() {
+    // The document, search and blob calls: six of the protocol's eleven.
     let served = Served::start(OpenOptions::new());
     let mut client = served.client();
     let rt = &served.runtime;
     let stream = tonic::codegen::tokio_stream::iter([proto::PutRequest::default()]);
     let answers = [
-        (
-            "CreateCollection",
-            "13.0.18",
-            rt.block_on(client.create_collection(proto::CreateCollectionRequest::default()))
-                .unwrap_err(),
-        ),
-        (
-            "ListCollections",
-            "13.0.18",
-            rt.block_on(client.list_collections(proto::ListCollectionsRequest::default()))
-                .unwrap_err(),
-        ),
-        (
-            "DropCollection",
-            "13.0.18",
-            rt.block_on(client.drop_collection(proto::DropCollectionRequest::default()))
-                .unwrap_err(),
-        ),
         (
             "Put",
             "13.0.5",
@@ -590,6 +573,363 @@ mod errors {
         }
 
         drop(client);
+        served.stop();
+    }
+}
+
+/// The collection calls (ROADMAP 13.0.18; SPEC §12.2): `CreateCollection`, `ListCollections` and `DropCollection`
+/// over the channel, and what a read-only embedded open of the served file finds afterwards. `Search` over the
+/// channel is ROADMAP 13.0.6.
+mod admin {
+    use persia::CollectionSchema;
+
+    use super::*;
+
+    const ARTICLES: &str =
+        r#"{"name": "articles", "fields": {"title": {"type": "text"}, "views": {"type": "i64"}}}"#;
+
+    fn named(name: &str) -> String {
+        format!(r#"{{"name": "{name}", "fields": {{}}}}"#)
+    }
+
+    fn create(
+        served: &Served,
+        client: &mut Client,
+        schema_json: &str,
+    ) -> Result<proto::CreateCollectionResponse, tonic::Status> {
+        let request = proto::CreateCollectionRequest {
+            schema_json: schema_json.to_owned(),
+        };
+        served
+            .runtime
+            .block_on(client.create_collection(request))
+            .map(tonic::Response::into_inner)
+    }
+
+    fn list(
+        served: &Served,
+        client: &mut Client,
+        min_seq: u64,
+    ) -> Result<proto::ListCollectionsResponse, tonic::Status> {
+        served
+            .runtime
+            .block_on(client.list_collections(proto::ListCollectionsRequest { min_seq }))
+            .map(tonic::Response::into_inner)
+    }
+
+    fn drop_collection(
+        served: &Served,
+        client: &mut Client,
+        name: &str,
+    ) -> Result<u64, tonic::Status> {
+        let request = proto::DropCollectionRequest {
+            name: name.to_owned(),
+        };
+        served
+            .runtime
+            .block_on(client.drop_collection(request))
+            .map(|response| response.into_inner().manifest_seq)
+    }
+
+    fn error_code(status: &tonic::Status) -> &str {
+        status
+            .metadata()
+            .get("persia-error-code")
+            .unwrap_or_else(|| panic!("no persia-error-code: {status:?}"))
+            .to_str()
+            .unwrap()
+    }
+
+    #[test]
+    fn create_returns_the_stored_schema_and_a_seq_that_includes_the_collection() {
+        let served = Served::start(OpenOptions::new());
+        let mut client = served.client();
+        let before = served.stats(&mut client).manifest_seq;
+
+        let created = create(&served, &mut client, ARTICLES).unwrap();
+        assert!(created.manifest_seq > before, "the create is a commit");
+        let reader = on_disk(&served.path);
+        assert_eq!(
+            created.manifest_seq,
+            reader.committed_seq().unwrap(),
+            "the response's seq is the commit a reader finds"
+        );
+        assert_eq!(served.stats(&mut client).manifest_seq, created.manifest_seq);
+
+        // The stored schema, not the request's text: the one a reader of the file has, with the field ids the
+        // database gave, in the form `to_json` writes.
+        let articles = reader.collection("articles").unwrap();
+        assert_eq!(
+            created.schema_json,
+            articles.schema().unwrap().to_json().unwrap()
+        );
+        assert_ne!(created.schema_json, ARTICLES);
+        let stored = CollectionSchema::from_json(&created.schema_json).unwrap();
+        assert_eq!(stored.to_json().unwrap(), created.schema_json);
+        assert_eq!(stored.name(), "articles");
+        let requested = CollectionSchema::from_json(ARTICLES).unwrap();
+        for name in ["title", "views"] {
+            let field = stored.field(name).unwrap();
+            assert_eq!(stored.field_by_id(field.id()).unwrap().name(), name);
+            assert_eq!(
+                field.field_type(),
+                requested.field(name).unwrap().field_type()
+            );
+        }
+        assert_ne!(
+            stored.field("title").unwrap().id(),
+            stored.field("views").unwrap().id()
+        );
+
+        // A read-only embedded open of the served file searches the collection the call made.
+        let found = articles.search_json(r#"{"q": "anything"}"#).unwrap();
+        assert!(found.hits.is_empty());
+
+        drop(client);
+        served.stop();
+    }
+
+    #[test]
+    fn list_returns_every_name_in_byte_order() {
+        let served = Served::start(OpenOptions::new());
+        let mut client = served.client();
+        let mut seq = served.stats(&mut client).manifest_seq;
+        // Not the order they were made in, nor a letters-first one: `-` sorts before a digit, a digit before `_`,
+        // and `_` before a letter.
+        for name in ["b_1", "b", "ab", "b-2", "a0", "a"] {
+            let created = create(&served, &mut client, &named(name)).unwrap();
+            assert!(created.manifest_seq > seq, "{name}");
+            seq = created.manifest_seq;
+        }
+        // `min_seq` at the newest commit is served, and so is 0, which asks for nothing.
+        for min_seq in [0, 1, seq] {
+            let listed = list(&served, &mut client, min_seq).unwrap();
+            assert_eq!(
+                listed.names,
+                ["a", "a0", "ab", "b", "b-2", "b_1", "notes"],
+                "{min_seq}"
+            );
+            assert_eq!(listed.manifest_seq, seq);
+        }
+        assert_eq!(
+            on_disk(&served.path).collection_names().unwrap(),
+            ["a", "a0", "ab", "b", "b-2", "b_1", "notes"]
+        );
+
+        drop(client);
+        served.stop();
+    }
+
+    #[test]
+    fn a_database_with_no_collection_lists_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        let runtime = Runtime::new();
+        let options = OpenOptions::new().idle_flush(NEVER).commit_interval(NEVER);
+        let db = runtime
+            .block_on(AsyncDb::open_with(options, &path))
+            .unwrap();
+        let listener = runtime
+            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let serving = runtime.spawn(persia_server::serve(db, listener, async move {
+            stopped.await.ok();
+        }));
+        let mut client = runtime.client(addr);
+
+        let listed = runtime
+            .block_on(client.list_collections(proto::ListCollectionsRequest { min_seq: 0 }))
+            .unwrap()
+            .into_inner();
+        assert!(listed.names.is_empty(), "{:?}", listed.names);
+        assert_eq!(listed.manifest_seq, on_disk(&path).committed_seq().unwrap());
+
+        drop(client);
+        stop.send(()).unwrap();
+        runtime.within(LIMIT, serving).unwrap().unwrap();
+    }
+
+    /// SPEC §12.2 "Errors": a read-write node publishes every commit it makes, so a `min_seq` above its newest
+    /// commit is not one of this database's.
+    #[test]
+    fn a_min_seq_above_the_newest_commit_is_a_conflict() {
+        let served = Served::start(OpenOptions::new());
+        let mut client = served.client();
+        let seq = served.stats(&mut client).manifest_seq;
+        assert!(list(&served, &mut client, seq).is_ok());
+
+        for min_seq in [seq + 1, u64::MAX] {
+            let status = list(&served, &mut client, min_seq).unwrap_err();
+            assert_eq!(status.code(), Code::Aborted, "{status}");
+            assert_eq!(error_code(&status), "PERSIA_CONFLICT");
+            let id = status
+                .metadata()
+                .get("x-request-id")
+                .unwrap()
+                .to_str()
+                .unwrap();
+            assert_eq!(
+                status.message(),
+                format!(
+                    "PERSIA_CONFLICT: min_seq {min_seq} is above the newest commit of this node, {seq} \
+                     (request id {id})"
+                )
+            );
+        }
+
+        // An uncommitted write does not move the seq, so the same `min_seq` is still refused; a commit serves it.
+        served.put("a");
+        assert_eq!(
+            list(&served, &mut client, seq + 1).unwrap_err().code(),
+            Code::Aborted
+        );
+        let committed = served.commit(&mut client);
+        assert!(committed > seq);
+        assert_eq!(
+            list(&served, &mut client, committed).unwrap().manifest_seq,
+            committed
+        );
+
+        drop(client);
+        served.stop();
+    }
+
+    #[test]
+    fn a_create_the_database_refuses_maps_to_its_code() {
+        let served = Served::start(OpenOptions::new());
+        let mut client = served.client();
+        let seq = served.stats(&mut client).manifest_seq;
+
+        // What the embedded API says to the same calls, on a database of its own.
+        let dir = tempfile::tempdir().unwrap();
+        let embedded = Db::open(dir.path().join("app.persia")).unwrap();
+        embedded.create_collection_json(&named("notes")).unwrap();
+
+        let exists = create(&served, &mut client, &named("notes")).unwrap_err();
+        assert_eq!(exists.code(), Code::AlreadyExists, "{exists}");
+        assert_eq!(error_code(&exists), "PERSIA_ALREADY_EXISTS");
+        let same = embedded
+            .create_collection_json(&named("notes"))
+            .unwrap_err();
+        assert_eq!(same.code(), ErrorCode::AlreadyExists);
+        assert_eq!(exists.message(), same.message());
+
+        for bad in [
+            "",
+            "not json",
+            r#"{"fields": {}}"#,
+            r#"{"name": "x", "fields": {}, "surprise": 1}"#,
+            r#"{"name": "x", "fields": {"f": {"type": "no-such-type"}}}"#,
+        ] {
+            let refused = create(&served, &mut client, bad).unwrap_err();
+            assert_eq!(refused.code(), Code::InvalidArgument, "{bad}: {refused}");
+            assert_eq!(error_code(&refused), "PERSIA_INVALID_ARGUMENT");
+            let same = embedded.create_collection_json(bad).unwrap_err();
+            assert_eq!(same.code(), ErrorCode::InvalidArgument, "{bad}");
+            assert_eq!(refused.message(), same.message(), "{bad}");
+        }
+
+        // A refused create made nothing and committed nothing.
+        let listed = list(&served, &mut client, 0).unwrap();
+        assert_eq!(listed.names, ["notes"]);
+        assert_eq!(listed.manifest_seq, seq);
+
+        drop(client);
+        served.stop();
+    }
+
+    #[test]
+    fn drop_removes_the_collection_and_returns_a_seq_that_includes_the_drop() {
+        let served = Served::start(OpenOptions::new());
+        let mut client = served.client();
+        let created = create(&served, &mut client, ARTICLES).unwrap();
+        assert!(on_disk(&served.path).collection("articles").is_ok());
+
+        let dropped = drop_collection(&served, &mut client, "articles").unwrap();
+        assert!(dropped > created.manifest_seq, "the drop is a commit");
+        let reader = on_disk(&served.path);
+        assert_eq!(dropped, reader.committed_seq().unwrap());
+        assert_eq!(
+            reader.collection("articles").unwrap_err().code(),
+            ErrorCode::NotFound,
+            "a read-only embedded open no longer finds it"
+        );
+        let listed = list(&served, &mut client, dropped).unwrap();
+        assert_eq!(listed.names, ["notes"]);
+        assert_eq!(listed.manifest_seq, dropped);
+
+        // Dropping it again, or a name that never was: the embedded `NotFound`, and nothing is committed.
+        for missing in ["articles", "never", ""] {
+            let status = drop_collection(&served, &mut client, missing).unwrap_err();
+            assert_eq!(status.code(), Code::NotFound, "{missing:?}: {status}");
+            assert_eq!(error_code(&status), "PERSIA_NOT_FOUND");
+        }
+        assert_eq!(served.stats(&mut client).manifest_seq, dropped);
+
+        // The name is free again.
+        let again = create(&served, &mut client, ARTICLES).unwrap();
+        assert!(again.manifest_seq > dropped);
+
+        drop(client);
+        served.stop();
+    }
+
+    #[test]
+    fn a_read_only_database_lists_and_refuses_create_and_drop() {
+        let served = Served::start_read_only();
+        let mut client = served.client();
+        let seq = served.stats(&mut client).manifest_seq;
+
+        let listed = list(&served, &mut client, seq).unwrap();
+        assert_eq!(listed.names, ["notes"]);
+        assert_eq!(listed.manifest_seq, seq);
+
+        let create = create(&served, &mut client, ARTICLES).unwrap_err();
+        let drop_notes = drop_collection(&served, &mut client, "notes").unwrap_err();
+        for status in [create, drop_notes] {
+            assert_eq!(status.code(), Code::FailedPrecondition, "{status}");
+            assert_eq!(error_code(&status), "PERSIA_READ_ONLY");
+        }
+        let listed = list(&served, &mut client, 0).unwrap();
+        assert_eq!(listed.names, ["notes"]);
+        assert_eq!(listed.manifest_seq, seq);
+
+        drop(client);
+        served.stop();
+    }
+
+    /// Two creates of one name at once: the database makes one collection, and the other call is told so.
+    #[test]
+    fn of_two_concurrent_creates_of_one_name_exactly_one_succeeds() {
+        let served = Served::start(OpenOptions::new());
+        let (mut first, mut second) = (served.client(), served.client());
+        let request = || proto::CreateCollectionRequest {
+            schema_json: ARTICLES.to_owned(),
+        };
+        let (a, b) = served.runtime.block_on(async {
+            tokio::join!(
+                first.create_collection(request()),
+                second.create_collection(request())
+            )
+        });
+        let (made, refused) = match (a, b) {
+            (Ok(made), Err(refused)) | (Err(refused), Ok(made)) => (made.into_inner(), refused),
+            other => panic!("exactly one create succeeds: {other:?}"),
+        };
+        assert_eq!(refused.code(), Code::AlreadyExists, "{refused}");
+        assert_eq!(error_code(&refused), "PERSIA_ALREADY_EXISTS");
+        assert_eq!(
+            CollectionSchema::from_json(&made.schema_json)
+                .unwrap()
+                .name(),
+            "articles"
+        );
+        let listed = list(&served, &mut first, made.manifest_seq).unwrap();
+        assert_eq!(listed.names, ["articles", "notes"]);
+
+        drop((first, second));
         served.stop();
     }
 }
