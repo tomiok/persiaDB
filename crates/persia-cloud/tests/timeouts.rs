@@ -2,8 +2,9 @@
 //! written on raw sockets: a server that never answers, a download and an upload that keep moving past the idle
 //! timeout, ones that stall, a response that does not parse, and a store whose retries a budget ends.
 //!
-//! The idle timeouts here are short (hundreds of milliseconds) so a test finishes in a few seconds; `bounded` is a hang
-//! detector, never a pacing device. `TCP_USER_TIMEOUT` is off in these stores, so a stalled upload proves the idle
+//! The idle timeouts here are short (a second at most) so a test finishes in a few seconds; `bounded` is a hang
+//! detector, never a pacing device. A test that must succeed while a server paces itself with sleeps keeps each gap
+//! at a tenth of the idle timeout or less: a loaded macOS runner stretched 15 ms sleeps to about 100 ms. `TCP_USER_TIMEOUT` is off in these stores, so a stalled upload proves the idle
 //! timeout fired and not the kernel.
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
@@ -121,23 +122,23 @@ fn a_server_that_never_answers_fails_after_the_idle_timeout() {
 
 #[test]
 fn a_download_that_keeps_moving_is_never_cut_off() {
-    // 40 bytes, 2 every 60 ms: about 1.2 s in all, four idle timeouts of 300 ms, each gap a fifth of one so a loaded
+    // 40 bytes, 1 every 60 ms: at least 2.4 s in all, four idle timeouts of 600 ms, each gap a tenth of one so a loaded
     // machine keeps the margin (SPEC §10.1.2: no limit on a whole request).
     let (endpoint, _release, _) = server(|mut reader, _| {
         read_head(&mut reader);
         let mut stream = reader.into_inner();
         stream.write_all(ok_head(40).as_bytes()).unwrap();
-        for i in 0..20u8 {
+        for i in 0..40u8 {
             thread::sleep(Duration::from_millis(60));
-            stream.write_all(&[i; 2]).unwrap();
+            stream.write_all(&[i]).unwrap();
             stream.flush().unwrap();
         }
     });
     let got = bounded("a slow download", Duration::from_secs(30), move || {
-        store(&endpoint, Duration::from_millis(300)).get(&key())
+        store(&endpoint, Duration::from_millis(600)).get(&key())
     })
     .unwrap();
-    let want: Vec<u8> = (0..20u8).flat_map(|i| [i; 2]).collect();
+    let want: Vec<u8> = (0..40u8).collect();
     assert_eq!(got, Bytes::from(want));
 }
 
@@ -570,8 +571,8 @@ fn listing_head(len: usize) -> String {
 
 #[test]
 fn a_ranged_download_whose_headers_and_pieces_each_come_within_the_idle_timeout_succeeds() {
-    // Headers after a fifth of an idle timeout, then 40 bytes in 20 pieces 60 ms apart: over three idle timeouts of
-    // 300 ms in all, every gap a fifth of one so a loaded machine keeps the margin (SPEC §10.1.2: the headers and each
+    // Headers after a tenth of an idle timeout, then 40 bytes in 40 pieces 60 ms apart: over three idle timeouts of
+    // 600 ms in all, every gap a tenth of one so a loaded machine keeps the margin (SPEC §10.1.2: the headers and each
     // piece of the body are progress).
     let body: Vec<u8> = (0..40u8).collect();
     let sent = body.clone();
@@ -584,11 +585,11 @@ fn a_ranged_download_whose_headers_and_pieces_each_come_within_the_idle_timeout_
             &mut stream,
             &ranged_head(10..50, 100),
             &sent,
-            20,
+            40,
             Duration::from_millis(60),
         );
     });
-    let idle = Duration::from_millis(300);
+    let idle = Duration::from_millis(600);
     let (got, took) = bounded(
         "a slow ranged download",
         Duration::from_secs(30),
@@ -612,6 +613,7 @@ fn a_ranged_download_whose_headers_and_pieces_each_come_within_the_idle_timeout_
 
 #[test]
 fn a_listing_whose_body_trickles_within_the_idle_timeout_succeeds() {
+    // The listing in about 32 pieces 60 ms apart: over two idle timeouts of 600 ms in all, every gap a tenth of one.
     let (endpoint, _) = concurrent_server(|_, mut reader| {
         let head = request_head(&mut reader);
         assert!(head.target.contains("list-type=2"), "{}", head.target);
@@ -621,11 +623,11 @@ fn a_listing_whose_body_trickles_within_the_idle_timeout_succeeds() {
             &mut stream,
             &listing_head(xml.len()),
             xml.as_bytes(),
-            16,
+            32,
             Duration::from_millis(60),
         );
     });
-    let idle = Duration::from_millis(300);
+    let idle = Duration::from_millis(600);
     let (listed, took) = bounded("a slow listing", Duration::from_secs(30), move || {
         let store = open_store(
             &endpoint,
@@ -651,7 +653,7 @@ fn a_listing_whose_body_trickles_within_the_idle_timeout_succeeds() {
 
 #[test]
 fn an_upload_answered_within_one_idle_timeout_of_its_last_piece_succeeds() {
-    // SPEC §10.1.2: after the last piece is taken, the answer must begin within one idle timeout; a fifth of one is
+    // SPEC §10.1.2: after the last piece is taken, the answer must begin within one idle timeout; a tenth of one is
     // fine.
     let (endpoint, _) = concurrent_server(|_, mut reader| {
         let head = request_head(&mut reader);
@@ -669,7 +671,7 @@ fn an_upload_answered_within_one_idle_timeout_of_its_last_piece_succeeds() {
             open_store(
                 &endpoint,
                 CloudOptions::new()
-                    .idle_timeout(Duration::from_millis(300))
+                    .idle_timeout(Duration::from_millis(600))
                     .retry(RetryPolicy::NONE),
             )
             .put(&key(), Bytes::from(vec![3u8; 100 * 1024]))
@@ -810,7 +812,7 @@ fn a_stalled_upload_is_retried_from_its_start_on_a_new_connection_and_the_stalle
         let store = open_store(
             &endpoint,
             CloudOptions::new()
-                .idle_timeout(Duration::from_millis(500))
+                .idle_timeout(Duration::from_secs(1))
                 .retry(policy)
                 .clock(Arc::new(ManualClock::new(SystemTime::UNIX_EPOCH))),
         );
@@ -871,7 +873,7 @@ fn a_stalled_download_is_retried_on_a_new_connection_and_the_stalled_one_is_clos
         let store = open_store(
             &endpoint,
             CloudOptions::new()
-                .idle_timeout(Duration::from_millis(300))
+                .idle_timeout(Duration::from_millis(600))
                 .retry(policy)
                 .clock(Arc::new(ManualClock::new(SystemTime::UNIX_EPOCH))),
         );
@@ -921,14 +923,16 @@ fn slow_reader(
 }
 
 #[test]
-fn an_upload_lasting_ten_idle_timeouts_succeeds_while_it_moves() {
+fn an_upload_lasting_five_idle_timeouts_succeeds_while_it_moves() {
     // The old client's read timeout ran from a request's start to its response headers (30 s, the whole upload
-    // included). Scaled down: an idle timeout of 250 ms and an upload of about 2.5 s, ten of them, with a piece taken
-    // every 20 ms or so throughout (SPEC §10.1.2: no limit on a whole request).
-    const SIZE: usize = 48 * 1024 * 1024;
+    // included). Scaled down: an idle timeout of 1 s and an upload of at least 6.36 s (159 sleeps of 40 ms before the
+    // fast tail), with a piece taken every 40 ms or so throughout (SPEC §10.1.2: no limit on a whole request). Each
+    // gap is a 25th of the idle timeout: a loaded macOS runner stretched 15 ms sleeps to about 100 ms, and an idle
+    // timeout of 250 ms failed there once one gap passed it.
+    const SIZE: usize = 56 * 1024 * 1024;
     let (endpoint, report) =
-        slow_reader(256 * 1024, Duration::from_millis(20), 16 * 1024 * 1024, 5);
-    let idle = Duration::from_millis(250);
+        slow_reader(256 * 1024, Duration::from_millis(40), 16 * 1024 * 1024, 5);
+    let idle = Duration::from_secs(1);
     let (out, took) = bounded("a long upload", Duration::from_secs(120), move || {
         let store = open_store(
             &endpoint,
@@ -946,8 +950,8 @@ fn an_upload_lasting_ten_idle_timeouts_succeeds_while_it_moves() {
         (SIZE, true)
     );
     assert!(
-        took > idle * 8,
-        "the upload took {took:?}: not past eight idle timeouts, so it proves little"
+        took > idle * 5,
+        "the upload took {took:?}: not past five idle timeouts, so it proves little"
     );
     println!("an upload of {SIZE} bytes took {took:?} under an idle timeout of {idle:?}");
 }

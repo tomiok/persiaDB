@@ -319,8 +319,43 @@ pub(crate) mod capture {
         fn exit(&self, _: &tracing::span::Id) {}
     }
 
+    /// Interested in every callsite (so it is never cached as off) and enabled for none: a thread with no subscriber
+    /// of its own still records nothing, and a thread inside [`capture`] asks its recorder.
+    struct Undecided;
+
+    impl tracing::Subscriber for Undecided {
+        fn register_callsite(
+            &self,
+            _: &'static tracing::Metadata<'static>,
+        ) -> tracing::subscriber::Interest {
+            tracing::subscriber::Interest::sometimes()
+        }
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            false
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, _: &tracing::Event<'_>) {}
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
     /// Runs `f` with the recorder as this thread's subscriber; returns its result and every event it emitted.
+    ///
+    /// First installs [`Undecided`] as the test binary's global subscriber, once. tracing caches each callsite's
+    /// interest when it is first hit, and while at most one subscriber is registered it asks only the default of the
+    /// thread that hit it (tracing-core 0.1.36, `Dispatchers::rebuilder`): a test that runs a retry loop with no
+    /// subscriber, on its own thread, would otherwise turn the callsite off for a capture on another thread
+    /// (persia-cloud's `tests/capture.rs` shows the interleaving).
     pub(crate) fn capture<R>(f: impl FnOnce() -> R) -> (R, Vec<Captured>) {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            tracing::subscriber::set_global_default(Undecided)
+                .expect("no other global subscriber in persia-storage's unit tests");
+        });
         let recorder = Arc::new(Recorder::default());
         let out = tracing::subscriber::with_default(Arc::clone(&recorder), f);
         let events = recorder.0.lock().unwrap().clone();
