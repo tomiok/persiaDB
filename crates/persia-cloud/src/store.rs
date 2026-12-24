@@ -65,6 +65,9 @@ pub struct CloudStorage {
     driver: Driver,
     store: Arc<dyn ObjectStore>,
     root: Option<Key>,
+    provider: CloudProvider,
+    /// Whether `CloudOptions::endpoint` replaced the provider's endpoint.
+    overridden: bool,
     conditional_put: bool,
     retry: RetryPolicy,
     clock: Arc<dyn Clock>,
@@ -106,6 +109,8 @@ impl CloudStorage {
             driver: Driver::start().map_err(OpenError::Thread)?,
             store,
             root: url.prefix().cloned(),
+            provider: url.provider(),
+            overridden: options.endpoint.is_some(),
             conditional_put: options.claims_conditional_put(),
             retry: options.retry,
             clock: options.clock,
@@ -192,6 +197,19 @@ impl CloudStorage {
         }
     }
 
+    /// `put_if_absent` refused (SPEC §10.1.2): the error carries no reason until ROADMAP 12.1.7, so a warning names
+    /// the provider and the option.
+    fn unsupported_create(&self, why: &str) -> Error {
+        tracing::warn!(
+            target: "persia_cloud",
+            provider = %self.provider,
+            "put_if_absent is not supported: {why} (CloudOptions::conditional_put)"
+        );
+        Error::Unsupported {
+            op: Op::PutIfAbsent,
+        }
+    }
+
     /// One conditional create and, on `AlreadyExists`, the read-back of SPEC §10.1.
     fn create_once(&self, key: &Key, data: &Bytes, path: &Path) -> Result<PutOutcome> {
         let (store, path, payload) = (
@@ -205,9 +223,11 @@ impl CloudStorage {
             .run(async move { store.put_opts(&path, payload, options).await });
         match created {
             Ok(Ok(_)) => Ok(PutOutcome::Created),
+            // 412 and 409, and GCS's and Azure's 304: the create found an object.
             Ok(Err(
                 object_store::Error::AlreadyExists { .. }
-                | object_store::Error::Precondition { .. },
+                | object_store::Error::Precondition { .. }
+                | object_store::Error::NotModified { .. },
             )) => {
                 match self.get_once(key, Op::PutIfAbsent) {
                     Ok(found) if found == *data => Ok(PutOutcome::Created),
@@ -223,6 +243,12 @@ impl CloudStorage {
                     )),
                     Err(err) => Err(err),
                 }
+            }
+            Ok(Err(err)) if errors::status(&err) == Some(501) => {
+                Err(self.unsupported_create(&format!(
+                    "the {} endpoint answered 501 (not implemented) to a conditional create",
+                    self.provider
+                )))
             }
             Ok(Err(err)) => Err(errors::map(err, Op::PutIfAbsent, key.as_str(), Some(key))),
             Err(stopped) => Err(errors::stopped(Op::PutIfAbsent, key.as_str(), stopped)),
@@ -357,9 +383,12 @@ impl Storage for CloudStorage {
 
     fn put_if_absent(&self, key: &Key, data: Bytes) -> Result<PutOutcome> {
         if !self.conditional_put {
-            return Err(Error::Unsupported {
-                op: Op::PutIfAbsent,
-            });
+            let why = if self.overridden {
+                "an overridden endpoint claims no atomic conditional create unless conditional_put(true) says so"
+            } else {
+                "conditional_put(false) turned it off"
+            };
+            return Err(self.unsupported_create(why));
         }
         let path = self.path(key, Op::PutIfAbsent)?;
         self.retry.run(&*self.clock, &self.jitter, || {

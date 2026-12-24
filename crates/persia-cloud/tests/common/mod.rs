@@ -13,6 +13,8 @@
     clippy::cast_possible_truncation
 )]
 
+pub mod capture;
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read, Write};

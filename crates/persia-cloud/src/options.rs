@@ -91,11 +91,13 @@ impl CloudOptions {
         self
     }
 
-    /// Whether the endpoint makes a conditional create atomic (`If-None-Match: *`, GCS's `ifGenerationMatch=0`), the
-    /// commit primitive (SPEC §10.4). The providers' own endpoints do, and it is claimed for them unless this says
-    /// `false`. An overridden endpoint claims it only when this says `true`: a store that ignores the condition would
-    /// let two writers both see `Created` (ADR-0078 decision 8; detection is ROADMAP 12.1.4). Without it
-    /// `put_if_absent` is `Unsupported`.
+    /// Whether the endpoint makes a conditional create atomic (`If-None-Match: *`, GCS's
+    /// `x-goog-if-generation-match: 0`), the commit primitive (SPEC §10.4). The providers' own endpoints do, and it is
+    /// claimed for them unless this says `false`. An overridden endpoint claims it only when this says `true`, and
+    /// that claim is trusted: a store that ignores the condition would let two writers both see `Created` (SPEC
+    /// §10.1.2; a probe is ROADMAP 12.1.29).
+    /// Without it, or when the endpoint answers a conditional create with 501, `put_if_absent` is `Unsupported`, and a
+    /// warning names the provider and this option.
     #[must_use]
     pub fn conditional_put(mut self, honoured: bool) -> Self {
         self.conditional_put = Some(honoured);

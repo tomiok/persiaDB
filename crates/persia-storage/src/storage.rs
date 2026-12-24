@@ -50,8 +50,9 @@ pub trait Storage: Send + Sync {
     /// Creates the object only if no object has the key, atomically: the commit primitive (SPEC §10.4).
     ///
     /// A backend resolves the ambiguity of `AlreadyExists` (an attempt that failed may have been applied) before
-    /// answering, with [`RetryPolicy::run_put_if_absent`](crate::retry::RetryPolicy::run_put_if_absent), so
-    /// `AlreadyExists` always means another writer won. An error leaves the outcome unknown.
+    /// answering, by reading the object back as
+    /// [`RetryPolicy::run_put_if_absent`](crate::retry::RetryPolicy::run_put_if_absent) does, so `AlreadyExists` always
+    /// means another writer won. An error leaves the outcome unknown.
     ///
     /// # Errors
     /// [`Error::Unsupported`] without [`Capabilities::conditional_put`], or a backend failure.

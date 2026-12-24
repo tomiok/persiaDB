@@ -11,6 +11,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
+mod common;
+
 use bytes::Bytes;
 use persia_cloud::{CloudOptions, CloudStorage};
 use persia_storage::retry::{ManualClock, RetryPolicy};
@@ -524,7 +526,10 @@ fn a_redirect_is_not_followed() {
     // SPEC §10.1.2 (ROADMAP 12.1.26): a 3xx is `Io`, and no request (its signature or a SAS query) reaches the host
     // the `Location` names.
     let target = Server::start(vec![response(200, "elsewhere")]);
-    let location = format!("{}/bucket/apps/segments/c/1.seg?sig=FAKE-SECRET", target.endpoint);
+    let location = format!(
+        "{}/bucket/apps/segments/c/1.seg?sig=FAKE-SECRET",
+        target.endpoint
+    );
     let server = Server::start(vec![
         response_with(307, &format!("Location: {location}\r\n"), ""),
         response(200, "never"),
@@ -534,4 +539,85 @@ fn a_redirect_is_not_followed() {
     assert_eq!(err.kind(), ErrorKind::Io, "{err}");
     assert_eq!(server.seen().len(), 1, "a 3xx is not retried");
     assert!(target.seen().is_empty(), "{:?}", target.seen());
+}
+
+#[test]
+fn a_refused_conditional_create_names_the_provider_and_the_option() {
+    // ROADMAP 12.1.4: until `Unsupported` carries a reason (12.1.7), a warning says why.
+    let server = Server::start(vec![response(200, "never")]);
+    let store = server.store(CloudOptions::new());
+    let capture = common::capture::Capture::default();
+    let err = capture
+        .during(|| store.put_if_absent(&key(), "m1".into()))
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unsupported, "{err}");
+    let warnings: Vec<String> = capture
+        .lines()
+        .iter()
+        .filter(|line| line.level == tracing::Level::WARN)
+        .map(common::capture::Line::text)
+        .collect();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].contains("S3") && warnings[0].contains("CloudOptions::conditional_put"),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn a_501_to_a_conditional_create_is_unsupported_and_not_retried() {
+    // SPEC §10.1.2: the endpoint does not implement conditional creates. Any other 501 stays `Io`.
+    let server = Server::start(vec![response(501, ""), response(200, "never")]);
+    let store = server.store(CloudOptions::new().conditional_put(true));
+    let capture = common::capture::Capture::default();
+    let err = capture
+        .during(|| store.put_if_absent(&key(), "m1".into()))
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            Error::Unsupported {
+                op: persia_storage::Op::PutIfAbsent
+            }
+        ),
+        "{err:?}"
+    );
+    assert_eq!(server.seen().len(), 1);
+    let warned = capture.lines().iter().any(|line| {
+        line.level == tracing::Level::WARN
+            && line.fields.contains("S3")
+            && line.fields.contains("501")
+            && line.fields.contains("CloudOptions::conditional_put")
+    });
+    assert!(warned, "{:?}", capture.texts());
+
+    let server = Server::start(vec![response(501, ""), response(200, "never")]);
+    let store = server.store(CloudOptions::new());
+    assert_eq!(store.get(&key()).unwrap_err().kind(), ErrorKind::Io);
+    assert_eq!(server.seen().len(), 1);
+}
+
+#[test]
+fn a_304_to_a_gcs_or_azure_create_finds_the_object() {
+    // GCS and Azure can answer a conditional create that finds the object with 304; it is resolved by the read-back
+    // as a 412 is (SPEC §10.1).
+    for url in ["gs://bucket/apps", "az://acct/cont/apps"] {
+        let server = Server::start(vec![response(304, ""), response(200, "m1")]);
+        let store = server.store_at(url, CloudOptions::new().conditional_put(true));
+        assert_eq!(
+            store.put_if_absent(&key(), "m1".into()).unwrap(),
+            PutOutcome::Created,
+            "{url}: this writer's bytes"
+        );
+        let server = Server::start(vec![response(304, ""), response(200, "other")]);
+        let store = server.store_at(url, CloudOptions::new().conditional_put(true));
+        assert_eq!(
+            store.put_if_absent(&key(), "m1".into()).unwrap(),
+            PutOutcome::AlreadyExists,
+            "{url}: another writer's bytes"
+        );
+        let seen = server.seen();
+        assert_eq!(seen.len(), 2, "{url}: {seen:?}");
+        assert_eq!(seen[1].method, "GET", "{url}");
+    }
 }

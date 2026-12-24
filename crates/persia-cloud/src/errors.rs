@@ -34,6 +34,18 @@ pub(crate) fn map(err: object_store::Error, op: Op, target: &str, key: Option<&K
     }
 }
 
+/// The HTTP status of the response `err` came from, if it came from one.
+pub(crate) fn status(err: &(dyn StdError + 'static)) -> Option<u16> {
+    let mut next: Option<&(dyn StdError + 'static)> = Some(err);
+    while let Some(err) = next {
+        if let Some(retry) = err.downcast_ref::<RetryError>() {
+            return retry.status().map(|status| status.as_u16());
+        }
+        next = err.source();
+    }
+    None
+}
+
 /// A failure to run the call at all (the I/O thread stopped, a fork): `Io`, never retried.
 pub(crate) fn stopped(op: Op, target: &str, stopped: Stopped) -> Error {
     Error::Io {
