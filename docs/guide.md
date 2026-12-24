@@ -683,8 +683,9 @@ service PersiaService {
 ```
 
 Every response carries `manifest_seq`, the newest committed manifest the node had published. After a `Commit`, a read
-whose `min_seq` is the commit's `manifest_seq` sees everything that commit covers (read-your-writes). Errors map to
-canonical gRPC codes (ROADMAP 13.0.8).
+whose `min_seq` is the commit's `manifest_seq` sees everything that commit covers (read-your-writes). A failed call
+returns a gRPC status whose code follows the embedded error code; the metadata key `persia-error-code` holds that
+code's name (`PERSIA_NOT_FOUND`, ...), and every response carries the call's `x-request-id` (ROADMAP 13.0.8).
 
 TLS is optional and on by configuration, with API keys or bearer tokens, and optional mutual TLS
 (SPEC §12.3). Embedded mode stays unauthenticated. Health checks are `/livez` and `/readyz`

@@ -11,6 +11,7 @@ use persia_proto::v1 as proto;
 use persia_proto::v1::persia_service_server::PersiaService;
 use tonic::{Request, Response, Status};
 
+use crate::request_id::RequestId;
 use crate::status;
 
 /// What a node's database is doing. The server holds the [`AsyncDb`] by value, never in an `Arc` it would have to
@@ -65,19 +66,19 @@ impl Node {
 
     /// `f` on the open database, under the read side of the lock: it queues a job or reads the published state,
     /// and must not block.
-    fn with_db<T>(&self, f: impl FnOnce(&AsyncDb) -> T) -> Result<T, Status> {
+    fn with_db<T>(&self, id: &RequestId, f: impl FnOnce(&AsyncDb) -> T) -> Result<T, Status> {
         match &*self.phase.read().unwrap_or_else(PoisonError::into_inner) {
             Phase::Ready(db) => Ok(f(db)),
-            Phase::Opening => Err(status::not_serving("starting")),
-            Phase::Closing => Err(status::not_serving("stopping")),
+            Phase::Opening => Err(status::not_serving("starting", id)),
+            Phase::Closing => Err(status::not_serving("stopping", id)),
         }
     }
 
     /// The `manifest_seq` of a response (SPEC §12.2): the committed seq (§8.4), read once the call's own work has
     /// completed, so a call that commits returns a seq that includes its commit.
-    fn manifest_seq(&self) -> Result<u64, Status> {
-        self.with_db(AsyncDb::committed_seq)?
-            .map_err(|err| status::from_error(&err))
+    fn manifest_seq(&self, id: &RequestId) -> Result<u64, Status> {
+        self.with_db(id, AsyncDb::committed_seq)?
+            .map_err(|err| status::from_error(err, id))
     }
 }
 
@@ -148,22 +149,24 @@ impl PersiaService for Node {
 
     async fn commit(
         &self,
-        _request: Request<proto::CommitRequest>,
+        request: Request<proto::CommitRequest>,
     ) -> Result<Response<proto::CommitResponse>, Status> {
-        let job = self.with_db(AsyncDb::commit)?;
-        job.await.map_err(|err| status::from_error(&err))?;
-        let manifest_seq = self.manifest_seq()?;
+        let id = RequestId::of(&request);
+        let job = self.with_db(&id, AsyncDb::commit)?;
+        job.await.map_err(|err| status::from_error(err, &id))?;
+        let manifest_seq = self.manifest_seq(&id)?;
         Ok(Response::new(proto::CommitResponse { manifest_seq }))
     }
 
     async fn stats(
         &self,
-        _request: Request<proto::StatsRequest>,
+        request: Request<proto::StatsRequest>,
     ) -> Result<Response<proto::StatsResponse>, Status> {
+        let id = RequestId::of(&request);
         let cache = self
-            .with_db(AsyncDb::block_cache_stats)?
-            .map_err(|err| status::from_error(&err))?;
-        let manifest_seq = self.manifest_seq()?;
+            .with_db(&id, AsyncDb::block_cache_stats)?
+            .map_err(|err| status::from_error(err, &id))?;
+        let manifest_seq = self.manifest_seq(&id)?;
         Ok(Response::new(proto::StatsResponse {
             manifest_seq,
             block_cache: Some(proto::BlockCacheStats {
@@ -196,6 +199,15 @@ mod tests {
             .block_on(future)
     }
 
+    fn error_code(status: &Status) -> &str {
+        status
+            .metadata()
+            .get(status::ERROR_CODE_KEY)
+            .unwrap()
+            .to_str()
+            .unwrap()
+    }
+
     #[test]
     fn a_node_serves_only_while_its_database_is_open() {
         let dir = tempfile::tempdir().unwrap();
@@ -203,7 +215,13 @@ mod tests {
         let node = Node::opening();
         let starting = block_on(node.commit(Request::new(proto::CommitRequest {}))).unwrap_err();
         assert_eq!(starting.code(), Code::Unavailable);
-        assert_eq!(starting.message(), "the server is starting");
+        assert_eq!(error_code(&starting), "PERSIA_CLOSED");
+        assert!(
+            starting
+                .message()
+                .starts_with("PERSIA_CLOSED: the server is starting (request id "),
+            "{starting:?}"
+        );
         let starting = block_on(node.stats(Request::new(proto::StatsRequest {}))).unwrap_err();
         assert_eq!(starting.code(), Code::Unavailable);
 
@@ -217,12 +235,76 @@ mod tests {
         block_on(node.close()).unwrap();
         let stopping = block_on(node.commit(Request::new(proto::CommitRequest {}))).unwrap_err();
         assert_eq!(stopping.code(), Code::Unavailable);
-        assert_eq!(stopping.message(), "the server is stopping");
+        assert_eq!(error_code(&stopping), "PERSIA_CLOSED");
+        assert!(
+            stopping
+                .message()
+                .starts_with("PERSIA_CLOSED: the server is stopping (request id "),
+            "{stopping:?}"
+        );
         let stopping = block_on(node.stats(Request::new(proto::StatsRequest {}))).unwrap_err();
         assert_eq!(stopping.code(), Code::Unavailable);
         // The close released the database, and a second close has nothing to do.
         persia::Db::open(&path).unwrap().close().unwrap();
         block_on(node.close()).unwrap();
+    }
+
+    /// The id a handler puts in a status message is the one the response carries as `x-request-id`: the wrapper's,
+    /// through tonic, to the handler. Over a real connection, to a node that never opens a database, since no
+    /// served call can be made to fail with a code of the server's own state.
+    #[test]
+    fn a_status_names_the_request_id_its_response_carries() {
+        use persia_proto::v1::persia_service_client::PersiaServiceClient;
+        use persia_proto::v1::persia_service_server::PersiaServiceServer;
+        use tonic::transport::server::TcpIncoming;
+        use tonic::transport::{Endpoint, Server};
+
+        use crate::request_id::{KEY, WithRequestId};
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+            let service = WithRequestId::new(PersiaServiceServer::new(Node::opening()));
+            let serving = tokio::spawn(Server::builder().serve_with_incoming_shutdown(
+                service,
+                TcpIncoming::from(listener),
+                async move {
+                    stopped.await.ok();
+                },
+            ));
+            let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
+            let mut client = PersiaServiceClient::new(endpoint.connect().await.unwrap());
+
+            let status = client.stats(proto::StatsRequest {}).await.unwrap_err();
+            assert_eq!(status.code(), Code::Unavailable);
+            assert_eq!(error_code(&status), "PERSIA_CLOSED");
+            let made = status.metadata().get(KEY).unwrap().to_str().unwrap();
+            assert_eq!(made.len(), 32, "{made}");
+            assert_eq!(
+                status.message(),
+                format!("PERSIA_CLOSED: the server is starting (request id {made})")
+            );
+
+            let mut request = Request::new(proto::CommitRequest {});
+            request
+                .metadata_mut()
+                .insert(KEY, "client-7".parse().unwrap());
+            let status = client.commit(request).await.unwrap_err();
+            assert_eq!(status.metadata().get(KEY).unwrap(), "client-7");
+            assert_eq!(
+                status.message(),
+                "PERSIA_CLOSED: the server is starting (request id client-7)"
+            );
+
+            drop(client);
+            stop.send(()).unwrap();
+            serving.await.unwrap().unwrap();
+        });
     }
 
     /// `Stats` is `AsyncDb::block_cache_stats` field by field, and the committed seq.
@@ -250,7 +332,10 @@ mod tests {
             .unwrap()
             .into_inner();
         let cache = stats.block_cache.unwrap();
-        let expected = node.with_db(AsyncDb::block_cache_stats).unwrap().unwrap();
+        let expected = node
+            .with_db(&RequestId::generate(), AsyncDb::block_cache_stats)
+            .unwrap()
+            .unwrap();
         // Five different values, so a field read from another would show.
         let mut values = [
             expected.hits,
@@ -282,7 +367,9 @@ mod tests {
         );
         assert_eq!(
             stats.manifest_seq,
-            node.with_db(AsyncDb::committed_seq).unwrap().unwrap()
+            node.with_db(&RequestId::generate(), AsyncDb::committed_seq)
+                .unwrap()
+                .unwrap()
         );
         block_on(node.close()).unwrap();
     }

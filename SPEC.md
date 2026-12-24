@@ -4470,13 +4470,54 @@ manifest at least that new, and `0` asks for nothing. How a node behind `min_seq
 The server reads `manifest_seq` with `Db::committed_seq` (§8.4) once the call's own work has completed, so a call
 that commits (`Commit`, `CreateCollection`, `DropCollection`) returns a seq that includes its commit.
 
+**Errors.** A failed call returns a gRPC status and no response message, so it carries no `manifest_seq`. Its code
+follows the embedded `ErrorCode` (`docs/sdk/c-abi.md`):
+
+| `ErrorCode` | gRPC code |
+|---|---|
+| `NotFound` | `NOT_FOUND` |
+| `AlreadyExists` | `ALREADY_EXISTS` |
+| `Conflict` | `ABORTED` |
+| `InvalidArgument` | `INVALID_ARGUMENT` |
+| `Corrupt` | `DATA_LOSS` |
+| `Unsupported`, `ReadOnly` | `FAILED_PRECONDITION` |
+| `Io` (and `Busy`, `Panic`, which Rust never returns) | `INTERNAL` |
+| `Transient`, `Closed`, `Poisoned` | `UNAVAILABLE` |
+| `Limit` | `RESOURCE_EXHAUSTED` |
+| `Cancelled` | `DEADLINE_EXCEEDED` |
+
+The metadata key `persia-error-code` holds the code's name (`PERSIA_NOT_FOUND`, ...). It is the stable part to
+branch on, since several codes share a gRPC code. The service's own refusals carry it too: a node that is starting
+or stopping answers `UNAVAILABLE` with `PERSIA_CLOSED`; a `min_seq` above the newest commit of a read-write node
+(whose seqs come from no other node until ROADMAP 13.2) answers `ABORTED` with `PERSIA_CONFLICT`; an absent
+`BlobRef` answers `INVALID_ARGUMENT` with `PERSIA_INVALID_ARGUMENT`. A call the server does not serve yet answers
+`UNIMPLEMENTED` without the key. So does tonic's handling before or around the service: a message that does not
+decode (`INTERNAL`), one larger than the maximum message size (`OUT_OF_RANGE`), an unknown method
+(`UNIMPLEMENTED`), a client deadline that passed (`CANCELLED`). Only `UNAVAILABLE` is worth retrying blindly, with
+backoff, as only `Transient` is in the embedded API; a poisoned writer stays unavailable until it is restarted.
+A write whose client gave up (`CANCELLED`, `DEADLINE_EXCEEDED`), or that failed with `UNAVAILABLE`, `INTERNAL` or
+`DATA_LOSS`, may have been applied: a retried `Put` replaces the same documents, and a retried `CreateCollection`
+may answer `ALREADY_EXISTS`.
+
+The status message is for people and not stable. For the codes a request causes (`NOT_FOUND`, `ALREADY_EXISTS`,
+`INVALID_ARGUMENT`, `RESOURCE_EXHAUSTED`, `FAILED_PRECONDITION`, `DEADLINE_EXCEEDED`), it is the embedded error's
+message, the same text the embedded API gives. For the others it names the code and the request id: the embedded
+message, which may name the server's files, is logged by the server under that id. A message is cut to 1024 bytes
+at a character boundary.
+
+**Request ids.** A request may carry the metadata key `x-request-id`: 1 to 128 bytes of `A`–`Z`, `a`–`z`, `0`–`9`,
+`-`, `_`, `.`, `:`. The server replaces an absent one, or one that breaks that rule, with an id of its own: 32
+lowercase hex digits, unique within the process and not secret. Every response the service produces, success or
+failure, returns the id it used as `x-request-id`, and the call's `tracing` span records it (§12.4). Statuses tonic
+produces around the service (a passed client deadline, an overload refusal) have none.
+
 **Evolution.** Field numbers are never reused: a removed field's number and name become `reserved`. Every enum starts
 with a `*_UNSPECIFIED = 0` value. The file imports nothing (no well-known types). An older server skips a request
 field it does not know, so a request field whose loss would weaken a guarantee (a durability level, an expected blob
 id) is either echoed in the response, so the client sees what it got, or gated by a capability the server
 advertises. `persia.v1` stays the package through the 0.x releases, which may still break it (docs/stability.md);
-after 1.0 an incompatible change is a new package, `persia.v2`, served beside v1. How errors map to gRPC codes,
-request ids and deadlines are ROADMAP 13.0.8 and 13.0.12.
+after 1.0 an incompatible change is a new package, `persia.v2`, served beside v1. Deadlines and the maximum message
+size are ROADMAP 13.0.12.
 
 ### 12.3 Auth and transport security
 TLS (rustls) optional-on by config; API keys / bearer tokens in v1; mTLS supported. No auth in embedded mode.

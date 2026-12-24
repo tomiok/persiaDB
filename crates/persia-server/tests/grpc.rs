@@ -1,5 +1,6 @@
 //! The service over a tonic channel, served in this process by `persia_server::serve` on a loopback listener
-//! (ROADMAP 13.0.4: `Commit`, `Stats`, the calls not served yet, and the stop).
+//! (ROADMAP 13.0.4: `Commit`, `Stats`, the calls not served yet, and the stop; ROADMAP 13.0.8, in `errors`: what a
+//! failure looks like to a client, and the request ids).
 //!
 //! A stop waits for the calls in flight and for every connection to end: one test stops with a call in flight,
 //! one with an idle client still connected. No wait here depends on the wall clock, and each has a bound.
@@ -51,6 +52,16 @@ impl Served {
         let notes = runtime
             .block_on(db.create_collection_json(r#"{"name": "notes", "fields": {}}"#))
             .unwrap();
+        Self::serve(runtime, db, notes, dir, path)
+    }
+
+    fn serve(
+        runtime: Runtime,
+        db: AsyncDb,
+        notes: AsyncCollection,
+        dir: tempfile::TempDir,
+        path: PathBuf,
+    ) -> Self {
         let listener = runtime
             .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
             .unwrap();
@@ -68,6 +79,25 @@ impl Served {
             path,
             notes,
         }
+    }
+
+    /// A server over a read-only open of a database that has the `notes` collection.
+    fn start_read_only() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        let db = Db::open(&path).unwrap();
+        db.create_collection_json(r#"{"name": "notes", "fields": {}}"#)
+            .unwrap();
+        db.close().unwrap();
+        let runtime = Runtime::new();
+        let db = runtime
+            .block_on(AsyncDb::open_with(
+                OpenOptions::new().read_only(true),
+                &path,
+            ))
+            .unwrap();
+        let notes = db.collection("notes").unwrap();
+        Self::serve(runtime, db, notes, dir, path)
     }
 
     fn client(&self) -> Client {
@@ -391,4 +421,175 @@ fn a_call_in_flight_ends_before_the_database_closes() {
             .unwrap()
             .is_some()
     );
+}
+
+/// What a failure looks like to a client, and the request ids (SPEC §12.2 "Errors" and "Request ids"; ROADMAP
+/// 13.0.8). The table itself, row by row, is `status.rs`'s unit tests: only some codes can be caused over the
+/// channel.
+mod errors {
+    use tonic::metadata::MetadataMap;
+
+    use super::*;
+
+    const REQUEST_ID: &str = "x-request-id";
+    const ERROR_CODE: &str = "persia-error-code";
+
+    fn text<'a>(metadata: &'a MetadataMap, key: &str) -> Option<&'a str> {
+        metadata.get(key).map(|value| value.to_str().unwrap())
+    }
+
+    /// The response's id, which is exactly one value.
+    fn request_id(metadata: &MetadataMap) -> String {
+        let mut ids = metadata.get_all(REQUEST_ID).iter();
+        let id = ids.next().unwrap().to_str().unwrap().to_owned();
+        assert!(ids.next().is_none(), "{metadata:?}");
+        id
+    }
+
+    fn is_generated(id: &str) -> bool {
+        id.len() == 32
+            && id
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    }
+
+    fn with_id<T>(message: T, id: &str) -> tonic::Request<T> {
+        let mut request = tonic::Request::new(message);
+        request
+            .metadata_mut()
+            .insert(REQUEST_ID, id.parse().unwrap());
+        request
+    }
+
+    /// A read-only database refuses `Commit`: the one embedded failure `Commit` and `Stats` can be made to return.
+    #[test]
+    fn a_failed_embedded_call_carries_its_code_and_its_message() {
+        let served = Served::start_read_only();
+        let mut client = served.client();
+        // What the embedded API says to the same call.
+        let embedded = {
+            let db = served
+                .runtime
+                .block_on(AsyncDb::open_with(
+                    OpenOptions::new().read_only(true),
+                    &served.path,
+                ))
+                .unwrap();
+            let err = served.runtime.block_on(db.commit()).unwrap_err();
+            served.runtime.block_on(db.close()).unwrap();
+            err
+        };
+        assert_eq!(embedded.code(), ErrorCode::ReadOnly);
+
+        let status = served
+            .runtime
+            .block_on(client.commit(proto::CommitRequest {}))
+            .unwrap_err();
+        assert_eq!(status.code(), Code::FailedPrecondition, "{status}");
+        assert_eq!(
+            text(status.metadata(), ERROR_CODE),
+            Some("PERSIA_READ_ONLY")
+        );
+        assert_eq!(
+            status.message(),
+            embedded.message(),
+            "a request-caused code carries the embedded message"
+        );
+        assert!(is_generated(&request_id(status.metadata())), "{status:?}");
+
+        // A read still works on the same server, and an answer has no error code.
+        let answer = served
+            .runtime
+            .block_on(client.stats(proto::StatsRequest {}))
+            .unwrap();
+        assert_eq!(text(answer.metadata(), ERROR_CODE), None);
+
+        drop(client);
+        served.stop();
+    }
+
+    #[test]
+    fn every_response_carries_a_request_id_and_no_two_calls_share_one() {
+        let served = Served::start_read_only();
+        let mut client = served.client();
+        let rt = &served.runtime;
+
+        let ok = rt.block_on(client.stats(proto::StatsRequest {})).unwrap();
+        let failed = rt
+            .block_on(client.commit(proto::CommitRequest {}))
+            .unwrap_err();
+        let unserved = rt
+            .block_on(client.search(proto::SearchRequest::default()))
+            .unwrap_err();
+        assert_eq!(unserved.code(), Code::Unimplemented);
+        assert_eq!(
+            text(unserved.metadata(), ERROR_CODE),
+            None,
+            "no embedded code means \"not served\""
+        );
+
+        let mut ids = vec![
+            request_id(ok.metadata()),
+            request_id(failed.metadata()),
+            request_id(unserved.metadata()),
+        ];
+        for _ in 0..20 {
+            let again = rt.block_on(client.stats(proto::StatsRequest {})).unwrap();
+            ids.push(request_id(again.metadata()));
+        }
+        assert!(ids.iter().all(|id| is_generated(id)), "{ids:?}");
+        let calls = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), calls, "an id is one call's");
+
+        drop(client);
+        served.stop();
+    }
+
+    #[test]
+    fn a_clients_request_id_is_echoed_and_an_invalid_one_is_replaced() {
+        let served = Served::start_read_only();
+        let mut client = served.client();
+        let rt = &served.runtime;
+        let longest = "L".repeat(128);
+        for sent in [
+            "req-1",
+            "550e8400-e29b-41d4-a716-446655440000",
+            "tenant_7:job.42",
+            longest.as_str(),
+        ] {
+            let ok = rt
+                .block_on(client.stats(with_id(proto::StatsRequest {}, sent)))
+                .unwrap();
+            assert_eq!(request_id(ok.metadata()), sent);
+            let failed = rt
+                .block_on(client.commit(with_id(proto::CommitRequest {}, sent)))
+                .unwrap_err();
+            assert_eq!(request_id(failed.metadata()), sent);
+            let unserved = rt
+                .block_on(client.search(with_id(proto::SearchRequest::default(), sent)))
+                .unwrap_err();
+            assert_eq!(request_id(unserved.metadata()), sent);
+        }
+
+        let too_long = "L".repeat(129);
+        for sent in ["has space", "semi;colon", "", too_long.as_str()] {
+            // Replaced, not refused: the call is served.
+            let ok = rt
+                .block_on(client.stats(with_id(proto::StatsRequest {}, sent)))
+                .unwrap();
+            let id = request_id(ok.metadata());
+            assert!(is_generated(&id), "{sent:?} -> {id:?}");
+            let failed = rt
+                .block_on(client.commit(with_id(proto::CommitRequest {}, sent)))
+                .unwrap_err();
+            assert_eq!(failed.code(), Code::FailedPrecondition);
+            let id = request_id(failed.metadata());
+            assert!(is_generated(&id), "{sent:?} -> {id:?}");
+        }
+
+        drop(client);
+        served.stop();
+    }
 }

@@ -1,8 +1,10 @@
 //! The Persia DB server (SPEC §12): the gRPC service of `persia.proto` over one embedded database.
 //!
 //! In development (ROADMAP 13.0). The server serves `Commit` and `Stats` (ROADMAP 13.0.4); every other call of
-//! the protocol answers `UNIMPLEMENTED` and names the ROADMAP leaf that wires it. The binary's flags and exit
-//! statuses are SPEC §14's: [`Config`], [`Failure::exit_status`].
+//! the protocol answers `UNIMPLEMENTED` and names the ROADMAP leaf that wires it. A failure is a gRPC status whose
+//! code follows the embedded `ErrorCode`, named under the metadata key `persia-error-code`, and every response the
+//! service produces carries the call's `x-request-id` (ROADMAP 13.0.8; SPEC §12.2 "Errors" and "Request ids"). The
+//! binary's flags and exit statuses are SPEC §14's: [`Config`], [`Failure::exit_status`].
 //!
 //! The library target exists for the binary and for the crate's tests, which run a server in their own process
 //! through [`serve`]. It is not a published API.
@@ -23,6 +25,7 @@
 #![forbid(unsafe_code)]
 
 mod config;
+mod request_id;
 mod service;
 mod status;
 
@@ -39,6 +42,7 @@ use tonic::transport::Server;
 use tonic::transport::server::TcpIncoming;
 
 pub use config::{Config, DEFAULT_LISTEN, LogLevel};
+use request_id::WithRequestId;
 use service::Node;
 
 /// Why [`run`] failed.
@@ -185,7 +189,7 @@ where
     let incoming = TcpIncoming::from(listener).with_nodelay(Some(true));
     Server::builder()
         .serve_with_incoming_shutdown(
-            PersiaServiceServer::from_arc(Arc::clone(node)),
+            WithRequestId::new(PersiaServiceServer::from_arc(Arc::clone(node))),
             incoming,
             stop,
         )

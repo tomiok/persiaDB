@@ -97,9 +97,11 @@ covers:
 
 **What is covered.** The HTTP/JSON API of `persia-server` (SPEC §12): its paths and methods, the request and
 response fields, the status codes, and the error codes. The gRPC API it mirrors (`persia.proto`, SPEC §12.2)
-follows the same rules, and so does the SPEC JSON both carry (schemas, documents, search requests and responses,
-in gRPC's `string` fields): its sections of the SPEC define it. The server ships with the release version of
-the workspace, so the server's version is the API's. `persia-server` is in development (ROADMAP 13.0): on `main`
+follows the same rules: its calls and messages, the gRPC code of each embedded error code (the table of SPEC §12.2,
+"Errors"), the names under the metadata key `persia-error-code`, and the two metadata keys themselves,
+`persia-error-code` and `x-request-id`. So does the SPEC JSON both carry (schemas, documents, search requests and
+responses, in gRPC's `string` fields): its sections of the SPEC define it. The server ships with the release
+version of the workspace, so the server's version is the API's. `persia-server` is in development (ROADMAP 13.0): on `main`
 it serves part of the gRPC API (`Commit`, `Stats` and the collection admin calls) and answers `UNIMPLEMENTED` to
 the rest; this HTTP API is not written (ROADMAP 11.3.1, in M11), and the binary in the archives of `v0.1.0-alpha`
 is a placeholder that answers only `--version`. This section is the rule the server will follow.
