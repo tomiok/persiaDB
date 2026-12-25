@@ -749,11 +749,12 @@ fn a_binary_that_needs_a_newer_glibc_than_the_floor_fails() {
 // --- The C runtime of the Windows archives (ROADMAP 10.5.16) ---
 
 /// The DLLs a Windows binary of a release may import, as the script lists them: parts of Windows, lower case.
-const WINDOWS_DLLS: [&str; 4] = [
+const WINDOWS_DLLS: [&str; 5] = [
     "kernel32.dll",
     "ntdll.dll",
     "bcryptprimitives.dll",
     "api-ms-win-core-synch-l1-2-0.dll",
+    "ws2_32.dll",
 ];
 
 /// Whether `dll` (lower case) is a C or C++ runtime of Visual Studio or the Universal CRT.
@@ -888,6 +889,13 @@ fn a_windows_binary_that_imports_another_dll_fails() {
             String::new()
         )
     );
+    // The server listens on TCP (ROADMAP 13.0.4): std, mio and socket2 import Windows Sockets.
+    let mut server = listed.to_vec();
+    server.push("WS2_32.dll");
+    assert_eq!(
+        imports(&pe_headers(&server, NONE, "\t")),
+        (Some(0), format!("{sorted}ws2_32.dll\n"), String::new())
+    );
 
     let refused = |text: &str, needle: &str| {
         let (code, stdout, stderr) = imports(text);
@@ -918,7 +926,9 @@ fn a_windows_binary_that_imports_another_dll_fails() {
     );
     // One DLL outside the list is enough, a part of Windows or not.
     for other in [
-        "ws2_32.dll",
+        "ADVAPI32.dll",
+        "bcrypt.dll",
+        "IPHLPAPI.DLL",
         "USERENV.dll",
         "vcruntime140_1.dll",
         "ucrtbase.dll",
