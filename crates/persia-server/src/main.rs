@@ -1,25 +1,47 @@
-//! Persia DB gRPC + HTTP server (SPEC §12).
+//! The `persia-server` binary (SPEC §12, §14): the flags, the log, and the exit status of [`persia_server::run`].
 //!
-//! **Placeholder until ROADMAP 13.0** (the server the query nodes run; M11 adds the HTTP/JSON gateway). No server
-//! is implemented: the binary says so and exits with status 1, so a script or a container that starts it fails
-//! instead of appearing to run. The one thing it answers is its version
-//! (`persia-server --version` or `-V`, alone): the release workflow runs each binary it packages and compares that line
-//! with the release's version (ROADMAP 10.5.3).
+//! ```text
+//! persia-server --db <PATH> [--must-exist] [--listen <IP:PORT>] [--log-level <LEVEL>]
+//! persia-server --version
+//! ```
+//!
+//! Exit status: 0 after a stop on SIGINT or SIGTERM (Ctrl-C on Windows), 2 for a usage error, 3 when the open
+//! fails on corrupt bytes, 1 for any other failure. `persia-server --version` prints `persia-server <version>`,
+//! the line the release workflow compares with the release's version (ROADMAP 10.5.3).
 #![forbid(unsafe_code)]
 
+use std::io::{IsTerminal as _, Write as _};
 use std::process::ExitCode;
 
+use clap::Parser as _;
+use persia_server::{Config, Failure};
+
 fn main() -> ExitCode {
-    let mut args = std::env::args_os().skip(1);
-    let asks_version = matches!(
-        (args.next(), args.next()),
-        (Some(flag), None) if flag == "--version" || flag == "-V"
-    );
-    if asks_version {
-        // The line clap prints for `persia --version`: the binary's name, a space, the version.
-        println!("persia-server {}", env!("CARGO_PKG_VERSION"));
-        return ExitCode::SUCCESS;
+    // A usage error exits with 2 here, `--help` and `--version` with 0.
+    let config = Config::parse();
+    match logging(&config).and_then(|()| persia_server::run(&config)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(failure) => {
+            // Not `eprintln!`, which panics when standard error is a closed pipe: the process would exit with a
+            // panic's status instead of the failure's.
+            if writeln!(std::io::stderr(), "persia-server: {failure}").is_err() {
+                // Nobody reads standard error any more: the exit status is all that is left to say.
+            }
+            ExitCode::from(failure.exit_status())
+        }
     }
-    eprintln!("persia-server: not implemented (ROADMAP 13.0)");
-    ExitCode::FAILURE
+}
+
+/// Plain text to standard error, at `--log-level` and above; colors only on a terminal.
+fn logging(config: &Config) -> Result<(), Failure> {
+    tracing_subscriber::fmt()
+        .with_max_level(config.log_level.tracing())
+        .with_writer(std::io::stderr)
+        .with_ansi(std::io::stderr().is_terminal())
+        // A log line that cannot be written is dropped. The default reports the failure with `eprintln!`, which
+        // panics when standard error is the stream that failed (a closed pipe: `2>&1 | tee` and Ctrl-C), and a
+        // panic in the stop skips the close.
+        .log_internal_errors(false)
+        .try_init()
+        .map_err(|err| Failure::Other(anyhow::anyhow!("starting the log: {err}")))
 }

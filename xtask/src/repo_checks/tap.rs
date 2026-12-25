@@ -85,7 +85,7 @@ end
 const PERSIA_SERVER: &str = r##"# Written by scripts/tap.sh of https://github.com/tomiok/persiaDB from the SHA256SUMS of its Release v0.1.0-alpha.
 # Not edited by hand: the tap's `update` workflow writes it again for each Release.
 class PersiaServer < Formula
-  desc "Server of Persia DB, a placeholder: it answers only --version"
+  desc "Server of Persia DB over gRPC, an embedded single-file search database"
   homepage "https://tomiok.github.io/persiaDB/"
   license "Apache-2.0"
 
@@ -273,11 +273,11 @@ fn the_formulae_cover_what_dist_sh_builds_but_windows() {
         }
         assert!(!lower.contains("command line") && !lower.contains("commandline"));
     }
-    // The server's description says what it is until the server exists (ROADMAP 13.0), and names no milestone.
+    // The server's description says what the binary is and stays true for a later release: it names no milestone
+    // and does not call the server a placeholder, which only the binary of v0.1.0-alpha was (ROADMAP 13.0.4).
     assert!(
-        written[1]
-            .2
-            .contains("a placeholder: it answers only --version")
+        written[1].2.contains("Server of Persia DB over gRPC")
+            && !written[1].2.to_lowercase().contains("placeholder")
             && !written[1].2.contains('M'),
         "{SCRIPT}: persia-server's description"
     );

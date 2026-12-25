@@ -28,8 +28,9 @@
 #    copy is left beside them, and the script fails (the tap's workflow then stops before its commit step).
 #
 # A formula holds no `version` line: Homebrew reads the version from the archive's address, and its audit refuses a
-# line that repeats it. `persia-server` is a placeholder until the server exists (ROADMAP 13.0; it answers only
-# `--version`), and its formula's description says so.
+# line that repeats it. `persia-server`'s description says what the binary is, and nothing that a later release
+# makes false: no milestone, no list of the calls it serves (the binary of v0.1.0-alpha was a placeholder that
+# answered only `--version`, and its formula said so).
 #
 # A script, not a `cargo xtask` command (ADR-0003's amendment of 2026-12-19): it runs in the tap's own workflow, on a
 # checkout of this repository that builds nothing, and xtask has neither an HTTP client nor a cosign. No workflow of
@@ -50,7 +51,7 @@ ISSUER=https://token.actions.githubusercontent.com
 # with neither an article nor the formula's name, and ends without a full stop.
 FORMULAE=(
     "persia|Persia|Command-line tool of Persia DB, an embedded single-file search database"
-    "persia-server|PersiaServer|Server of Persia DB, a placeholder: it answers only --version"
+    "persia-server|PersiaServer|Server of Persia DB over gRPC, an embedded single-file search database"
 )
 # `<system>:<architecture>:<target>`: the `on_<system>` and `on_<architecture>` blocks of a formula, and the target
 # of scripts/dist.sh whose archive that machine installs. Every target of a release but Windows.

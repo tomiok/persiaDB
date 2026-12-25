@@ -5,13 +5,31 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "The Persia DB server, gRPC and HTTP/JSON over the embedded engine. Not implemented yet: the binary answers `--version` and otherwise exits with an error."
+description = "The Persia DB server: the gRPC service of persia.proto over the embedded engine. In development: Commit, Stats and the collection calls are served; documents, search and the HTTP/JSON gateway follow."
 repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
-persia.workspace = true
+# The embedded API through its runtime-free async layer (`AsyncDb`, ADR-0064 amended): engine work runs on the
+# database's own threads, never on the server's runtime.
+persia = { workspace = true, features = ["async"] }
 persia-proto.workspace = true
+# `server`: `Server` and `TcpIncoming` (ROADMAP 13.0.4). `codegen`: `tonic::async_trait` for the generated trait, and
+# `codegen::{Service, http}` for the request-id service (13.0.8). No `router` (axum) before 13.0.9, no `channel`
+# outside the tests, never `zstd` (ADR-0005) or `tls-aws-lc`; `tls-ring` waits for 13.0.11.
+tonic = { workspace = true, features = ["server", "codegen"] }
+# The multi-thread scheduler, SIGINT/SIGTERM and Ctrl-C for the stop, and `select!` (`macros`, already on through
+# tonic's `server`). The runtime is built by hand, with no `#[tokio::main]`.
+tokio = { workspace = true, features = ["rt-multi-thread", "signal", "macros"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+clap.workspace = true
+anyhow.workspace = true
+
+[dev-dependencies]
+# The tests reach a server on 127.0.0.1:0 through the generated client over a tonic `Channel`.
+tonic = { workspace = true, features = ["channel"] }
+tempfile.workspace = true
 
 [features]
 # Extended property tests: gate them with #[cfg(feature = "slow")]; nightly CI runs them.

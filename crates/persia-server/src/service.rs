@@ -1,0 +1,512 @@
+//! The service of `persia.proto` over one database (SPEC §12.2; ROADMAP 13.0.4).
+//!
+//! The database is an [`AsyncDb`] (ADR-0064, amended for ROADMAP 13.0.4): its work runs on the database's own
+//! threads, and a handler only queues a job and awaits it, so a call whose client went away drops its future,
+//! which skips a queued job. No handler uses `spawn_blocking`.
+
+use std::sync::{PoisonError, RwLock};
+
+use persia::AsyncDb;
+use persia_proto::v1 as proto;
+use persia_proto::v1::persia_service_server::PersiaService;
+use tonic::{Request, Response, Status};
+
+use crate::request_id::RequestId;
+use crate::status;
+
+/// What a node's database is doing. The server holds the [`AsyncDb`] by value, never in an `Arc` it would have to
+/// unwrap: `AsyncDb::close` takes it, and connection tasks can outlive the drain (ADR-0064 amendment, item 3).
+enum Phase {
+    /// The database is not open yet: calls answer that the server is starting.
+    Opening,
+    /// The database serves calls.
+    Ready(AsyncDb),
+    /// The stop took the database to close it: calls answer that the server is stopping.
+    Closing,
+}
+
+/// One node: the handlers of [`PersiaService`] and the database they call.
+pub(crate) struct Node {
+    /// A std lock on purpose. A handler takes the read side, queues its job (an `AsyncDb` call queues at the call,
+    /// ADR-0064 item 16) and releases it before it awaits: the guard is not `Send`, and the generated trait's
+    /// futures are, so holding it across an `.await` does not compile. The write side is taken only to change the
+    /// phase, so it waits for submits, never for a job.
+    phase: RwLock<Phase>,
+}
+
+impl Node {
+    /// A node whose database is not open yet.
+    pub(crate) const fn opening() -> Self {
+        Self {
+            phase: RwLock::new(Phase::Opening),
+        }
+    }
+
+    /// The database is open: calls are served from now on.
+    pub(crate) fn ready(&self, db: AsyncDb) {
+        *self.phase.write().unwrap_or_else(PoisonError::into_inner) = Phase::Ready(db);
+    }
+
+    /// Takes the database out, so that later calls answer that the server is stopping, and closes it: every job
+    /// still queued completes with `Closed`, the pool's threads are joined, and the database makes its final commit
+    /// and releases its lock (`AsyncDb::close`).
+    ///
+    /// Await it to its end. A close whose future is dropped finishes on a detached thread, which the process's
+    /// exit would kill in the middle of the final commit.
+    pub(crate) async fn close(&self) -> persia::Result<()> {
+        let taken = {
+            let mut phase = self.phase.write().unwrap_or_else(PoisonError::into_inner);
+            std::mem::replace(&mut *phase, Phase::Closing)
+        };
+        match taken {
+            Phase::Ready(db) => db.close().await,
+            Phase::Opening | Phase::Closing => Ok(()),
+        }
+    }
+
+    /// `f` on the open database, under the read side of the lock: it queues a job or reads the published state,
+    /// and must not block.
+    fn with_db<T>(&self, id: &RequestId, f: impl FnOnce(&AsyncDb) -> T) -> Result<T, Status> {
+        match &*self.phase.read().unwrap_or_else(PoisonError::into_inner) {
+            Phase::Ready(db) => Ok(f(db)),
+            Phase::Opening => Err(status::not_serving("starting", id)),
+            Phase::Closing => Err(status::not_serving("stopping", id)),
+        }
+    }
+
+    /// The `manifest_seq` of a response (SPEC §12.2): the committed seq (§8.4), read once the call's own work has
+    /// completed, so a call that commits returns a seq that includes its commit.
+    fn manifest_seq(&self, id: &RequestId) -> Result<u64, Status> {
+        self.with_db(id, AsyncDb::committed_seq)?
+            .map_err(|err| status::from_error(err, id))
+    }
+
+    /// Refuses a read whose `min_seq` this node cannot serve (SPEC §12.2): the node answers from its newest commit,
+    /// so the read is served when that commit is at least `min_seq`. `0` asks for nothing, as it is never above.
+    fn at_least(&self, min_seq: u64, id: &RequestId) -> Result<(), Status> {
+        let committed = self.manifest_seq(id)?;
+        if min_seq > committed {
+            return Err(status::ahead(min_seq, committed, id));
+        }
+        Ok(())
+    }
+}
+
+#[tonic::async_trait]
+impl PersiaService for Node {
+    /// `Db::create_collection_json` (ROADMAP 13.0.18). The response's schema is the stored one, read back from the
+    /// new collection, so its field ids are filled; a drop that wins the race to that read makes the call answer
+    /// `NOT_FOUND` for a collection it did create.
+    async fn create_collection(
+        &self,
+        request: Request<proto::CreateCollectionRequest>,
+    ) -> Result<Response<proto::CreateCollectionResponse>, Status> {
+        let id = RequestId::of(&request);
+        let schema_json = request.into_inner().schema_json;
+        let job = self.with_db(&id, |db| db.create_collection_json(schema_json))?;
+        let created = job.await.map_err(|err| status::from_error(err, &id))?;
+        let schema = created
+            .schema()
+            .map_err(|err| status::from_error(err, &id))?;
+        // A stored schema always serializes; if one does not, the fault is the server's, and the create stands.
+        let schema_json = schema.to_json().map_err(|err| {
+            status::fault(
+                &format_args!("the schema of a created collection did not serialize: {err}"),
+                &id,
+            )
+        })?;
+        let manifest_seq = self.manifest_seq(&id)?;
+        Ok(Response::new(proto::CreateCollectionResponse {
+            schema_json,
+            manifest_seq,
+        }))
+    }
+
+    /// `Db::collection_names` (ROADMAP 13.0.18): every name, in byte order.
+    async fn list_collections(
+        &self,
+        request: Request<proto::ListCollectionsRequest>,
+    ) -> Result<Response<proto::ListCollectionsResponse>, Status> {
+        let id = RequestId::of(&request);
+        self.at_least(request.into_inner().min_seq, &id)?;
+        let names = self
+            .with_db(&id, AsyncDb::collection_names)?
+            .map_err(|err| status::from_error(err, &id))?;
+        let manifest_seq = self.manifest_seq(&id)?;
+        Ok(Response::new(proto::ListCollectionsResponse {
+            names,
+            manifest_seq,
+        }))
+    }
+
+    /// `Db::drop_collection` (ROADMAP 13.0.18).
+    async fn drop_collection(
+        &self,
+        request: Request<proto::DropCollectionRequest>,
+    ) -> Result<Response<proto::DropCollectionResponse>, Status> {
+        let id = RequestId::of(&request);
+        let name = request.into_inner().name;
+        let job = self.with_db(&id, |db| db.drop_collection(name))?;
+        job.await.map_err(|err| status::from_error(err, &id))?;
+        let manifest_seq = self.manifest_seq(&id)?;
+        Ok(Response::new(proto::DropCollectionResponse {
+            manifest_seq,
+        }))
+    }
+
+    async fn put(
+        &self,
+        _request: Request<tonic::Streaming<proto::PutRequest>>,
+    ) -> Result<Response<proto::PutResponse>, Status> {
+        Err(status::unserved("Put", "13.0.5"))
+    }
+
+    async fn delete(
+        &self,
+        _request: Request<proto::DeleteRequest>,
+    ) -> Result<Response<proto::DeleteResponse>, Status> {
+        Err(status::unserved("Delete", "13.0.5"))
+    }
+
+    async fn get(
+        &self,
+        _request: Request<proto::GetRequest>,
+    ) -> Result<Response<proto::GetResponse>, Status> {
+        Err(status::unserved("Get", "13.0.5"))
+    }
+
+    async fn search(
+        &self,
+        _request: Request<proto::SearchRequest>,
+    ) -> Result<Response<proto::SearchResponse>, Status> {
+        Err(status::unserved("Search", "13.0.6"))
+    }
+
+    async fn put_blob(
+        &self,
+        _request: Request<proto::PutBlobRequest>,
+    ) -> Result<Response<proto::PutBlobResponse>, Status> {
+        Err(status::unserved("PutBlob", "13.0.7"))
+    }
+
+    async fn get_blob(
+        &self,
+        _request: Request<proto::GetBlobRequest>,
+    ) -> Result<Response<proto::GetBlobResponse>, Status> {
+        Err(status::unserved("GetBlob", "13.0.7"))
+    }
+
+    async fn commit(
+        &self,
+        request: Request<proto::CommitRequest>,
+    ) -> Result<Response<proto::CommitResponse>, Status> {
+        let id = RequestId::of(&request);
+        let job = self.with_db(&id, AsyncDb::commit)?;
+        job.await.map_err(|err| status::from_error(err, &id))?;
+        let manifest_seq = self.manifest_seq(&id)?;
+        Ok(Response::new(proto::CommitResponse { manifest_seq }))
+    }
+
+    async fn stats(
+        &self,
+        request: Request<proto::StatsRequest>,
+    ) -> Result<Response<proto::StatsResponse>, Status> {
+        let id = RequestId::of(&request);
+        let cache = self
+            .with_db(&id, AsyncDb::block_cache_stats)?
+            .map_err(|err| status::from_error(err, &id))?;
+        let manifest_seq = self.manifest_seq(&id)?;
+        Ok(Response::new(proto::StatsResponse {
+            manifest_seq,
+            block_cache: Some(proto::BlockCacheStats {
+                hits: cache.hits,
+                misses: cache.misses,
+                entries: cache.entries,
+                bytes: cache.bytes,
+                capacity: cache.capacity,
+            }),
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)] // Tests: inputs are fixed.
+
+    use std::future::Future;
+
+    use persia::{Document, OpenOptions};
+    use tonic::Code;
+
+    use super::*;
+
+    /// The handlers need no network and no particular runtime: `AsyncDb`'s futures are polled by any executor.
+    fn block_on<F: Future>(future: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(future)
+    }
+
+    fn error_code(status: &Status) -> &str {
+        status
+            .metadata()
+            .get(status::ERROR_CODE_KEY)
+            .unwrap()
+            .to_str()
+            .unwrap()
+    }
+
+    /// What each served call answers on a node that refuses it.
+    fn refusals(node: &Node) -> Vec<(&'static str, Status)> {
+        let schema_json = r#"{"name": "made", "fields": {}}"#.to_owned();
+        let create = proto::CreateCollectionRequest { schema_json };
+        let list = proto::ListCollectionsRequest { min_seq: 0 };
+        let drop = proto::DropCollectionRequest {
+            name: "made".to_owned(),
+        };
+        vec![
+            (
+                "Commit",
+                block_on(node.commit(Request::new(proto::CommitRequest {}))).unwrap_err(),
+            ),
+            (
+                "Stats",
+                block_on(node.stats(Request::new(proto::StatsRequest {}))).unwrap_err(),
+            ),
+            (
+                "CreateCollection",
+                block_on(node.create_collection(Request::new(create))).unwrap_err(),
+            ),
+            (
+                "ListCollections",
+                block_on(node.list_collections(Request::new(list))).unwrap_err(),
+            ),
+            (
+                "DropCollection",
+                block_on(node.drop_collection(Request::new(drop))).unwrap_err(),
+            ),
+        ]
+    }
+
+    #[test]
+    fn a_node_serves_only_while_its_database_is_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        let node = Node::opening();
+        for (call, starting) in refusals(&node) {
+            assert_eq!(starting.code(), Code::Unavailable, "{call}");
+            assert_eq!(error_code(&starting), "PERSIA_CLOSED", "{call}");
+            assert!(
+                starting
+                    .message()
+                    .starts_with("PERSIA_CLOSED: the server is starting (request id "),
+                "{call}: {starting:?}"
+            );
+        }
+
+        node.ready(block_on(AsyncDb::open(&path)).unwrap());
+        let seq = block_on(node.commit(Request::new(proto::CommitRequest {})))
+            .unwrap()
+            .into_inner()
+            .manifest_seq;
+        assert!(seq > 0);
+
+        block_on(node.close()).unwrap();
+        for (call, stopping) in refusals(&node) {
+            assert_eq!(stopping.code(), Code::Unavailable, "{call}");
+            assert_eq!(error_code(&stopping), "PERSIA_CLOSED", "{call}");
+            assert!(
+                stopping
+                    .message()
+                    .starts_with("PERSIA_CLOSED: the server is stopping (request id "),
+                "{call}: {stopping:?}"
+            );
+        }
+        // The close released the database, a refused create made nothing, and a second close has nothing to do.
+        let db = persia::Db::open(&path).unwrap();
+        assert_eq!(db.collection_names().unwrap(), Vec::<String>::new());
+        db.close().unwrap();
+        block_on(node.close()).unwrap();
+    }
+
+    /// The id a handler puts in a status message is the one the response carries as `x-request-id`: the wrapper's,
+    /// through tonic, to the handler. Over a real connection, to a node that never opens a database, since no
+    /// served call can be made to fail with a code of the server's own state.
+    #[test]
+    fn a_status_names_the_request_id_its_response_carries() {
+        use persia_proto::v1::persia_service_client::PersiaServiceClient;
+        use persia_proto::v1::persia_service_server::PersiaServiceServer;
+        use tonic::transport::server::TcpIncoming;
+        use tonic::transport::{Endpoint, Server};
+
+        use crate::request_id::{KEY, WithRequestId};
+
+        /// `message` as a request, with the client's id if it sends one.
+        fn request<T>(message: T, id: Option<&str>) -> Request<T> {
+            let mut request = Request::new(message);
+            if let Some(id) = id {
+                request.metadata_mut().insert(KEY, id.parse().unwrap());
+            }
+            request
+        }
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        // Real connections and a drain with no deadline: the whole test is bounded, so a hang fails it.
+        let test = async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+            let service = WithRequestId::new(PersiaServiceServer::new(Node::opening()));
+            let serving = tokio::spawn(Server::builder().serve_with_incoming_shutdown(
+                service,
+                TcpIncoming::from(listener),
+                async move {
+                    stopped.await.ok();
+                },
+            ));
+            let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
+            let mut client = PersiaServiceClient::new(endpoint.connect().await.unwrap());
+
+            // Every served call, with an id the server makes and with one the client sends.
+            for id in [None, Some("client-7")] {
+                let create = proto::CreateCollectionRequest {
+                    schema_json: r#"{"name": "made", "fields": {}}"#.to_owned(),
+                };
+                let list = proto::ListCollectionsRequest { min_seq: 0 };
+                let drop_made = proto::DropCollectionRequest {
+                    name: "made".to_owned(),
+                };
+                let refused = [
+                    (
+                        "Stats",
+                        client
+                            .stats(request(proto::StatsRequest {}, id))
+                            .await
+                            .unwrap_err(),
+                    ),
+                    (
+                        "Commit",
+                        client
+                            .commit(request(proto::CommitRequest {}, id))
+                            .await
+                            .unwrap_err(),
+                    ),
+                    (
+                        "CreateCollection",
+                        client
+                            .create_collection(request(create, id))
+                            .await
+                            .unwrap_err(),
+                    ),
+                    (
+                        "ListCollections",
+                        client
+                            .list_collections(request(list, id))
+                            .await
+                            .unwrap_err(),
+                    ),
+                    (
+                        "DropCollection",
+                        client
+                            .drop_collection(request(drop_made, id))
+                            .await
+                            .unwrap_err(),
+                    ),
+                ];
+                for (call, status) in refused {
+                    assert_eq!(status.code(), Code::Unavailable, "{call}");
+                    assert_eq!(error_code(&status), "PERSIA_CLOSED", "{call}");
+                    let carried = status.metadata().get(KEY).unwrap().to_str().unwrap();
+                    match id {
+                        Some(id) => assert_eq!(carried, id, "{call}"),
+                        None => assert_eq!(carried.len(), 32, "{call}: {carried}"),
+                    }
+                    assert_eq!(
+                        status.message(),
+                        format!("PERSIA_CLOSED: the server is starting (request id {carried})"),
+                        "{call}"
+                    );
+                }
+            }
+
+            drop(client);
+            stop.send(()).unwrap();
+            serving.await.unwrap().unwrap();
+        };
+        let limit = std::time::Duration::from_secs(60);
+        runtime
+            .block_on(async { tokio::time::timeout(limit, test).await })
+            .unwrap();
+    }
+
+    /// `Stats` is `AsyncDb::block_cache_stats` field by field, and the committed seq.
+    #[test]
+    fn stats_are_the_databases_counters_field_by_field() {
+        let dir = tempfile::tempdir().unwrap();
+        // A cache too small for two segments' blocks: the second segment's reads evict the first's, so the reads
+        // that decoded (misses) outnumber the entries kept.
+        let options = OpenOptions::new().block_cache_bytes(32);
+        let db = block_on(AsyncDb::open_with(options, dir.path().join("app.persia"))).unwrap();
+        let notes =
+            block_on(db.create_collection_json(r#"{"name": "notes", "fields": {}}"#)).unwrap();
+        for id in ["a", "b"] {
+            block_on(notes.put(Document::new(id))).unwrap();
+            block_on(db.commit()).unwrap();
+        }
+        for _ in 0..7 {
+            assert!(block_on(notes.get("b")).unwrap().is_some());
+        }
+        assert!(block_on(notes.get("a")).unwrap().is_some());
+        let node = Node::opening();
+        node.ready(db);
+
+        let stats = block_on(node.stats(Request::new(proto::StatsRequest {})))
+            .unwrap()
+            .into_inner();
+        let cache = stats.block_cache.unwrap();
+        let expected = node
+            .with_db(&RequestId::generate(), AsyncDb::block_cache_stats)
+            .unwrap()
+            .unwrap();
+        // Five different values, so a field read from another would show.
+        let mut values = [
+            expected.hits,
+            expected.misses,
+            expected.entries,
+            expected.bytes,
+            expected.capacity,
+        ];
+        values.sort_unstable();
+        assert!(
+            values.windows(2).all(|pair| pair[0] < pair[1]),
+            "{expected:?}"
+        );
+        assert_eq!(
+            (
+                cache.hits,
+                cache.misses,
+                cache.entries,
+                cache.bytes,
+                cache.capacity
+            ),
+            (
+                expected.hits,
+                expected.misses,
+                expected.entries,
+                expected.bytes,
+                expected.capacity
+            )
+        );
+        assert_eq!(
+            stats.manifest_seq,
+            node.with_db(&RequestId::generate(), AsyncDb::committed_seq)
+                .unwrap()
+                .unwrap()
+        );
+        block_on(node.close()).unwrap();
+    }
+}

@@ -1,0 +1,397 @@
+//! The binary as a system (SPEC §12.2, §14; ROADMAP 13.0.4, 13.0.8, 13.0.18): a real `persia-server` process, real
+//! connections, and what `cli.rs` and `grpc.rs` leave out.
+//!
+//! - `crash`: `kill -9` in the middle of answered work, round after round on one file.
+//! - `soak`: many clients at once, on names they share and names of their own, beside read-only embedded opens.
+//! - `stop`, `signals`: SIGTERM under load, and more signals during the stop.
+//! - `hostile`: schemas, names, request ids, bytes that are not the protocol, connections that are not HTTP/2.
+//! - `files`: a second server on the same file, paths that name no database, a file removed under the server.
+//! - `resources`: a write the file system refuses, and a server out of file descriptors.
+//! - `defects`: what the scenarios found and is not fixed yet, as ignored tests with their ROADMAP leaves.
+//!
+//! Every scenario that draws numbers draws them from [`Rng`], seeded by [`seed`]: `PERSIA_SYSTEM_SEED=<n>` replays a
+//! run, and the default seed is fixed. The seeded loops name the seed in the failures of their own assertions; a
+//! failure inside a helper names the line that called it. A seed fixes what each client asks for and when a kill or a signal
+//! is asked for; how the operating system interleaves the processes is not fixed, so every assertion here is an
+//! invariant that holds for every interleaving. Every wait has a bound ([`LIMIT`]), and a server that a failing
+//! test leaves behind is killed when its [`Process`] is dropped.
+//!
+//! The loops are short. The `slow` feature makes them longer, and each has a variable for more: the rounds of
+//! `PERSIA_SYSTEM_CRASH_ROUNDS` and `PERSIA_SYSTEM_STOP_ROUNDS`, the calls of each client of
+//! `PERSIA_SYSTEM_SOAK_STEPS`, the calls of `PERSIA_SYSTEM_NOISE`, and the limits of
+//! `PERSIA_SYSTEM_FILE_LIMITS=<first>..<last>`. `PERSIA_VERIFY_BIN=<path of the persia CLI>` runs `persia verify`
+//! on the file after every kill, and after the stops of `crash`, `stop` and the refused writes of `resources`
+//! ([`verify`]).
+//!
+//! Linux only. The stop is a signal, and the refused write and the missing descriptors are `ulimit`'s, so the
+//! scenarios need a Unix; they were written and measured on Linux, and no other Unix has run them (ROADMAP 13.0.21).
+
+#![cfg(target_os = "linux")]
+#![allow(missing_docs, clippy::unwrap_used, clippy::panic)] // Tests: inputs are fixed.
+
+#[path = "../support/mod.rs"]
+mod support;
+
+mod crash;
+mod defects;
+mod files;
+mod hostile;
+mod resources;
+mod signals;
+mod soak;
+mod stop;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{BufRead as _, BufReader};
+use std::net::SocketAddr;
+use std::path::Path;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
+
+use persia::{Db, OpenOptions};
+use persia_proto::v1 as proto;
+use tonic::metadata::MetadataMap;
+use tonic::transport::Endpoint;
+use tonic::{Code, Status};
+
+use support::Client;
+
+/// How long a wait may take. Only a failure takes this long.
+const LIMIT: Duration = Duration::from_secs(40);
+
+const REQUEST_ID: &str = "x-request-id";
+const ERROR_CODE: &str = "persia-error-code";
+
+/// The seed of a run: `PERSIA_SYSTEM_SEED`, or a fixed one.
+fn seed() -> u64 {
+    std::env::var("PERSIA_SYSTEM_SEED").map_or(0x5EED_2026_1224, |seed| seed.parse().unwrap())
+}
+
+/// `default`, or the number in the environment variable `name`: how the long versions of the loops are asked for.
+fn count(name: &str, default: u64) -> u64 {
+    std::env::var(name).map_or(default, |count| count.parse().unwrap())
+}
+
+/// xorshift64*: seeded, and no dependency.
+struct Rng(u64);
+
+impl Rng {
+    /// A generator for one `stream` of a seed: each client and each round has its own.
+    fn new(seed: u64, stream: u64) -> Self {
+        let mixed =
+            (seed ^ stream.wrapping_mul(0x9E37_79B9_7F4A_7C15)).wrapping_mul(0xD6E8_FEB8_6659_FD93);
+        Self(mixed | 1)
+    }
+
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.0 = x;
+        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    /// A number below `bound`.
+    fn below(&mut self, bound: u64) -> u64 {
+        self.next() % bound
+    }
+}
+
+/// The binary, with the flags every scenario gives it.
+fn command(db: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_persia-server"));
+    command.args(["--db", db.to_str().unwrap(), "--listen", "127.0.0.1:0"]);
+    command
+}
+
+/// The binary under a file size limit of `blocks` 512-byte blocks, with SIGXFSZ ignored so a write past the limit
+/// fails (`EFBIG`) instead of ending the process: a file system that refuses a write, without root. The shell
+/// replaces itself with the server, so the process started is the server.
+fn command_with_file_limit(db: &Path, blocks: u64) -> Command {
+    let mut command = Command::new("sh");
+    command
+        .args([
+            "-c",
+            "trap '' XFSZ; ulimit -f \"$1\"; shift; exec \"$@\"",
+            "sh",
+        ])
+        .arg(blocks.to_string())
+        .arg(env!("CARGO_BIN_EXE_persia-server"))
+        .args(["--db", db.to_str().unwrap(), "--listen", "127.0.0.1:0"]);
+    command
+}
+
+/// The binary with at most `descriptors` open files.
+fn command_with_descriptor_limit(db: &Path, descriptors: u64) -> Command {
+    let mut command = Command::new("sh");
+    command
+        .args(["-c", "ulimit -n \"$1\"; shift; exec \"$@\"", "sh"])
+        .arg(descriptors.to_string())
+        .arg(env!("CARGO_BIN_EXE_persia-server"))
+        .args(["--db", db.to_str().unwrap(), "--listen", "127.0.0.1:0"]);
+    command
+}
+
+/// A process of the binary and everything it wrote to standard error. A test that fails leaves no process behind:
+/// the drop kills it.
+struct Process {
+    child: Child,
+    log: Arc<Mutex<String>>,
+    /// The thread that reads standard error: it ends when the process has, and the log is whole then.
+    reader: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        // Already ended in a passing test; a failure of either call changes nothing.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Process {
+    /// Starts `command` and reads its standard error on a thread until the stream ends, so the server never
+    /// waits for a reader. The second value receives the address of the "listening on" line, or nothing when
+    /// the process ends before it listens.
+    fn spawn(mut command: Command) -> (Self, mpsc::Receiver<SocketAddr>) {
+        let mut child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stderr = BufReader::new(child.stderr.take().unwrap());
+        let log = Arc::new(Mutex::new(String::new()));
+        let (found, listening) = mpsc::channel();
+        let written = Arc::clone(&log);
+        let reader = std::thread::spawn(move || {
+            for line in stderr.lines() {
+                let Ok(line) = line else { return };
+                if let Some((_, addr)) = line.split_once("listening on ")
+                    && let Ok(addr) = addr.trim().parse::<SocketAddr>()
+                {
+                    // The test may have stopped waiting.
+                    let _ = found.send(addr);
+                }
+                let mut log = written.lock().unwrap();
+                log.push_str(&line);
+                log.push('\n');
+            }
+        });
+        let process = Self {
+            child,
+            log,
+            reader: Some(reader),
+        };
+        (process, listening)
+    }
+
+    /// What the process wrote to standard error so far; all of it, once [`Process::exit`] has returned.
+    fn log(&self) -> String {
+        self.log.lock().unwrap().clone()
+    }
+
+    fn signal(&self, signal: &str) {
+        let pid = self.child.id().to_string();
+        let sent = Command::new("kill").args([signal, &pid]).status().unwrap();
+        assert!(sent.success(), "kill {signal} {pid}");
+    }
+
+    /// Waits for the process to end by itself: after [`LIMIT`] it is killed and the test fails. The poll only
+    /// bounds a failure; a passing run ends as soon as the process does.
+    fn exit(&mut self) -> ExitStatus {
+        let started = Instant::now();
+        let exit = loop {
+            if let Some(exit) = self.child.try_wait().unwrap() {
+                break exit;
+            }
+            if started.elapsed() > LIMIT {
+                self.kill();
+                panic!("the server did not exit:\n{}", self.log());
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        self.read_to_the_end();
+        exit
+    }
+
+    /// SIGKILL, at once: nothing of the stop runs.
+    fn kill(&mut self) {
+        self.child.kill().unwrap();
+        self.child.wait().unwrap();
+        self.read_to_the_end();
+    }
+
+    /// The process has ended, so its standard error has too: waits for the thread that reads it.
+    fn read_to_the_end(&mut self) {
+        if let Some(reader) = self.reader.take() {
+            reader.join().unwrap();
+        }
+    }
+}
+
+/// A server that listens.
+struct Server {
+    process: Process,
+    addr: SocketAddr,
+}
+
+impl Server {
+    /// A server started by `command` that listens, or the exit status and the log of one that ended before it
+    /// listened.
+    fn launch(command: Command) -> Result<Self, (ExitStatus, String)> {
+        let (mut process, listening) = Process::spawn(command);
+        match listening.recv_timeout(LIMIT) {
+            Ok(addr) => Ok(Self { process, addr }),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                let exit = process.exit();
+                Err((exit, process.log()))
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                process.kill();
+                panic!(
+                    "the server did not say where it listens:\n{}",
+                    process.log()
+                );
+            }
+        }
+    }
+
+    /// A server over `db`, which must open: a database that a kill left behind opens again (never exit status 3).
+    fn start(db: &Path, context: &str) -> Self {
+        Self::launch(command(db)).unwrap_or_else(|(exit, log)| {
+            panic!("{context}: the server ended ({exit}) before it listened:\n{log}")
+        })
+    }
+
+    fn log(&self) -> String {
+        self.process.log()
+    }
+
+    fn is_running(&mut self) -> bool {
+        self.process.child.try_wait().unwrap().is_none()
+    }
+
+    fn signal(&self, signal: &str) {
+        self.process.signal(signal);
+    }
+
+    /// Waits, with a bound, for the process to end by itself.
+    fn exit(&mut self) -> ExitStatus {
+        self.process.exit()
+    }
+
+    /// SIGKILL, at once: nothing of the stop runs.
+    fn kill(mut self) {
+        self.process.kill();
+    }
+
+    /// SIGTERM, and the exit status and the log of the stop. Every connection must be closed by then, or closing.
+    fn stop(mut self) -> (ExitStatus, String) {
+        self.signal("-TERM");
+        let exit = self.exit();
+        (exit, self.log())
+    }
+
+    /// The clean stop of SPEC §14: status 0, and no panic on the way.
+    fn stop_cleanly(self, context: &str) {
+        let (exit, log) = self.stop();
+        assert_eq!(exit.code(), Some(0), "{context}: {log}");
+        assert!(log.contains("stopped"), "{context}: {log}");
+        assert!(!log.contains("panicked"), "{context}: {log}");
+    }
+}
+
+fn clients_runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+async fn connect(addr: SocketAddr) -> Result<Client, tonic::transport::Error> {
+    let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
+    Ok(Client::new(endpoint.connect().await?))
+}
+
+fn named(name: &str) -> proto::CreateCollectionRequest {
+    proto::CreateCollectionRequest {
+        schema_json: format!(r#"{{"name": "{name}", "fields": {{}}}}"#),
+    }
+}
+
+fn dropping(name: &str) -> proto::DropCollectionRequest {
+    proto::DropCollectionRequest {
+        name: name.to_owned(),
+    }
+}
+
+fn listing(min_seq: u64) -> proto::ListCollectionsRequest {
+    proto::ListCollectionsRequest { min_seq }
+}
+
+/// The one `x-request-id` of a response, if it has any. Two of them is a failure of the server.
+fn request_id(metadata: &MetadataMap) -> Option<String> {
+    let mut ids = metadata.get_all(REQUEST_ID).iter();
+    let id = ids.next()?.to_str().unwrap().to_owned();
+    assert!(ids.next().is_none(), "two request ids: {metadata:?}");
+    Some(id)
+}
+
+fn error_code(status: &Status) -> Option<&str> {
+    status
+        .metadata()
+        .get(ERROR_CODE)
+        .map(|code| code.to_str().unwrap())
+}
+
+/// Whether the service answered with this status: it came off the wire (a status the client's transport made, for
+/// a connection that broke or a refused stream, has the error as its source) and carries a request id. The id
+/// alone does not say it: a response cut after its head gives the transport's status the head's metadata.
+fn answered(status: &Status) -> bool {
+    status.metadata().contains_key(REQUEST_ID) && std::error::Error::source(status).is_none()
+}
+
+fn is_generated(id: &str) -> bool {
+    id.len() == 32
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// Byte order, each name once (SPEC §12.2: `Db::collection_names`).
+fn assert_sorted_and_unique(names: &[String], context: &str) {
+    assert!(
+        names
+            .windows(2)
+            .all(|pair| matches!(pair, [a, b] if a.as_bytes() < b.as_bytes())),
+        "{context}: not in byte order, or a name twice: {names:?}"
+    );
+}
+
+/// What a read-only open of the file finds: the newest commit on disk. It takes no writer lock and writes nothing to
+/// the container; it holds a reader lease in `<name>.persia.blobs.leases/` (SPEC §9.3).
+fn on_disk(path: &Path) -> Db {
+    OpenOptions::new().read_only(true).open(path).unwrap()
+}
+
+/// `persia verify` on the file, when `PERSIA_VERIFY_BIN` names the CLI: every check of an open, every segment's
+/// bytes, and the bytes after the last commit. It takes no writer lock, so it runs beside a live writer too. The
+/// CLI belongs to another crate, so cargo does not build it for this test: without the variable nothing runs.
+fn verify(path: &Path, context: &str) {
+    let Ok(cli) = std::env::var("PERSIA_VERIFY_BIN") else {
+        return;
+    };
+    let out = Command::new(cli).arg("verify").arg(path).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{context}: persia verify: {}\n{}{}",
+        out.status,
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

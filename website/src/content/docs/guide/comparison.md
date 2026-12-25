@@ -18,7 +18,7 @@ When this page and the SPEC disagree, the SPEC wins.
 
 | | Persia DB | SQLite FTS5 | Tantivy | Meilisearch |
 |---|---|---|---|---|
-| What it is | Embedded search database, written in Rust. An optional server is planned. | Full-text virtual-table module inside SQLite, a C library. | Full-text search library, written in Rust. Its docs describe it as Lucene, in Rust. | Standalone search server, written in Rust. |
+| What it is | Embedded search database, written in Rust. An optional server is in development. | Full-text virtual-table module inside SQLite, a C library. | Full-text search library, written in Rust. Its docs describe it as Lucene, in Rust. | Standalone search server, written in Rust. |
 | How you run it | In-process. `Db::open` on a file. No daemon for the library. | In-process. Link SQLite and query with SQL. | In-process. Link the crate. Indexing and serving are your code. | A separate process. Clients use an HTTP API. |
 | What you store | A `<name>.persia` container and an optional `<name>.persia.blobs` pack for files. | The FTS5 index lives in the SQLite database file. | A directory of segment files. | The server's own data directory. |
 | How you query | `Collection::search` with a `SearchRequest`, or `Collection::search_json` with a request JSON: BM25F, filters, facets, and relaxation on by default. | SQL `MATCH`, with a `bm25()` ranking function. | Queries against a schema declared in code. | JSON over HTTP. Typo tolerance is on by default. |
@@ -30,7 +30,8 @@ When this page and the SPEC disagree, the SPEC wins.
 The intended product is an embedded, single-file, cloud-native search database.
 Think "SQLite for search": open a file, index documents, and get ranked results that, by default,
 never come back empty. That is the design in [SPEC §1](https://github.com/tomiok/persiaDB/blob/main/SPEC.md#1-goals-and-non-goals)
-and on the [overview](/guide/overview/). The local half of it runs today, as an alpha; object storage and the server are not built.
+and on the [overview](/guide/overview/). The local half of it runs today, as an alpha; object storage is not built,
+and the server is in development and does not serve documents or search yet.
 [What is an embedded search database?](/guide/embedded-search/) defines that in-process, single-file shape,
 and separates it from running a search server.
 
@@ -102,7 +103,8 @@ with the response naming the step (SPEC §7.6). %%RELAXATION_CELL%%
 The deployment is different as well. Meilisearch is a service you operate.
 Persia DB is specified as a library you open on a file, with a server only as a later option
 ([Server, cloud, and Kubernetes](/guide/server/), ROADMAP 13.0).
-Meilisearch is a released server. The Persia DB server does not exist.
+Meilisearch is a released server. The Persia DB server is in development and is not released:
+it does not serve documents or search yet (ROADMAP 13.0.5, 13.0.6).
 
 ## Lucene and Elasticsearch
 
@@ -110,8 +112,8 @@ Meilisearch is a released server. The Persia DB server does not exist.
 an embedded index of segments in a directory.
 [Elasticsearch](https://www.elastic.co/elasticsearch) is a distributed server built on Lucene.
 Running it means operating a cluster, which is a different job from linking a library or opening one file.
-The planned Persia DB server would embed the same engine as the library, and segment bytes
-would stay the same in object storage. That server is not written.
+The Persia DB server embeds the same engine as the library, and segment bytes
+would stay the same in object storage. That server is in development: it does not serve documents or search yet.
 
 ## When to pick which today
 

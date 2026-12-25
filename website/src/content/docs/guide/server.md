@@ -1,20 +1,20 @@
 ---
 title: "Server, cloud, and Kubernetes"
-description: "The planned Persia DB gRPC and HTTP server, S3, GCS, and Azure Blob storage, Kubernetes sharding, and the Rust, Go, and TypeScript network SDKs."
+description: "The Persia DB gRPC server in development and its planned HTTP gateway, S3, GCS, and Azure Blob storage, Kubernetes sharding, and the Rust, Go, and TypeScript network SDKs."
 head:
   - tag: title
-    content: "Planned gRPC server, object storage, Kubernetes | PersiaDB"
+    content: "gRPC server in development, object storage, Kubernetes | PersiaDB"
   - tag: meta
     attrs:
       property: og:title
-      content: "Planned gRPC server, object storage, Kubernetes | PersiaDB"
+      content: "gRPC server in development, object storage, Kubernetes | PersiaDB"
   - tag: meta
     attrs:
       name: twitter:title
-      content: "Planned gRPC server, object storage, Kubernetes | PersiaDB"
+      content: "gRPC server in development, object storage, Kubernetes | PersiaDB"
 ---
 
-**Planned.** Nothing here is running. The server the query nodes run (ROADMAP 13.0, in M13) starts after the embedded API; the HTTP/JSON gateway, configuration, and metrics (M11) are part of v1.0 too.
+**In development.** The repository's `persia-server` is a gRPC server over the embedded engine (ROADMAP 13.0, in M13) that serves five calls of the protocol: `Commit`, `Stats`, `CreateCollection`, `ListCollections`, and `DropCollection`. Documents, search, and blobs are not served over the network yet, and no client SDK exists. Nothing else on this page is running; the HTTP/JSON gateway, configuration, and metrics (M11) are part of v1.0 too.
 Cloud backends (M12) do not need the server; distribution (M13) holds its gRPC core (13.0). The network SDKs (M14,
 ROADMAP 14.2–14.5) follow the protocol, the TypeScript one (14.5) through the HTTP/JSON gateway (11.3.1); the embedded SDKs (ROADMAP 14.6) need only the embedded API (M10),
 see [Embedded SDKs](/guide/sdks/).
@@ -25,7 +25,7 @@ gRPC is the primary API; HTTP/JSON mirrors it for tooling. Both follow `persia.p
 ADR-0079), package `persia.v1`. Schemas, documents, search requests and search responses travel as the SPEC's own JSON
 inside `string` fields; only collection names, ids, sequence numbers and blob references are typed. The protocol and
 its generated Rust code are in the tree (`persia-proto`, ROADMAP 13.0.1–13.0.3), committed so a build does not need
-`protoc` (ADR-0003); the server that serves it is not yet (13.0.4). The service:
+`protoc` (ADR-0003); the server serves part of it (13.0.4, 13.0.18), as listed below. The service:
 
 ```proto
 service PersiaService {
@@ -43,9 +43,28 @@ service PersiaService {
 }
 ```
 
+The server in the repository serves five of these calls: `Commit` and `Stats` (ROADMAP 13.0.4) and the collection admin
+calls `CreateCollection`, `ListCollections` and `DropCollection` (13.0.18), with gRPC error codes and request ids
+(13.0.8). The document calls `Put`, `Delete` and `Get` (13.0.5), `Search` (13.0.6), and the blob calls `PutBlob` and
+`GetBlob` (13.0.7) are not served yet: they answer the gRPC status `UNIMPLEMENTED`. The server reaches the database
+through `persia`'s `AsyncDb` (ADR-0064).
+
+It takes flags only (SPEC §14): `--db <PATH>` (required; a missing database is created), `--must-exist`,
+`--listen <IP:PORT>` (default `127.0.0.1:7878`), `--log-level`, and `--version`. It stops on SIGINT or SIGTERM (Ctrl-C
+on Windows), closes the database, and exits with status 0. Authentication and TLS (13.0.11), health endpoints (13.0.9),
+limits (13.0.12), a container image (13.0.14), the HTTP/JSON gateway (11.3.1), and reader nodes (13.2) are not there
+yet; the default listen address is loopback because the server has no authentication. The paragraphs below on TLS,
+health checks, observability, and the container image are the design.
+
+The `persia-server` binary in the released v0.1.0-alpha archives is the earlier placeholder: it answers only
+`--version`, and otherwise prints a line that starts "persia-server: not implemented" and exits with status 1.
+`persia-server` and `persia-proto` stay off crates.io until the server serves documents and search (13.0.5, 13.0.6).
+
 Every response carries `manifest_seq`, the newest committed manifest the node had published. After a `Commit`, a read
-whose `min_seq` is the commit's `manifest_seq` sees everything that commit covers (read-your-writes). Errors map to
-canonical gRPC codes (ROADMAP 13.0.8).
+whose `min_seq` is the commit's `manifest_seq` sees everything that commit covers (read-your-writes). A failed call
+returns a gRPC status whose code follows the embedded error code; the metadata key `persia-error-code` holds that
+code's name (`PERSIA_NOT_FOUND`, ...), and every response the service
+produces carries the call's `x-request-id` (ROADMAP 13.0.8).
 
 TLS is optional and on by configuration, with API keys or bearer tokens, and optional mutual TLS
 (SPEC §12.3). Embedded mode stays unauthenticated. Health checks are `/livez` and `/readyz`

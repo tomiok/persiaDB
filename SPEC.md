@@ -76,7 +76,8 @@ Principles:
    is its blob manifest object plus one object per chunk, unless it is a small blob stored inline in its manifest
    (§9.4, §10.4). Segment bytes are identical in both.
 3. **Engine is synchronous and storage-agnostic.** No crate of the embedded stack depends on an async runtime
-   (ADR-0064 item 10); `persia-server` may, and uses the embedded crates only through their synchronous API. The
+   (ADR-0064 item 10); `persia-server` may, and uses the embedded crates only through their runtime-free API: the
+   synchronous calls and `AsyncDb` (ADR-0064, amended for ROADMAP 13.0.4). The
    facade's optional `async` feature adds the runtime-agnostic `AsyncDb`, whose calls that do I/O run on plain
    threads the database owns (ADR-0064 items 11-16). The cloud backends' async I/O lives in `persia-cloud`, which is not
    an embedded crate: a private runtime on a thread each store owns, behind the synchronous `Storage` (§10.1.2,
@@ -2976,6 +2977,16 @@ consulted; that hid the new copy after such a merge.) A file with two live copie
   current one without locks and keep it as long as they like; it shows the committed segments plus the memtable's
   writes as of each view taken from it. A memtable a commit flushes stays in the older snapshots and takes no more
   writes, so every snapshot shows a flushed document exactly once: in the memtable before, in the segment after.
+- **The committed seq** (ROADMAP 13.0.4, ADR-0063 amended). `Db::committed_seq` is the `seq` (§8.7) of the commit
+  the `Db`'s published snapshot shows: on a read-write `Db` the writer's newest commit, shown once its slot is
+  durable (§4.5 step 4); on a read-only one the commit its open or last `refresh` found (§8.6). Every commit raises
+  it: a flush, a created, changed or dropped collection, a merge (§8.5), a container compaction (§4.6). A write not
+  yet committed does not, though reads see it, and a commit with nothing to flush leaves it unchanged. It never goes
+  down on one `Db`: a refresh that finds an older commit is refused (§8.6). It is 0 only before the first commit,
+  which a create makes at once with an empty manifest, so only a `Db` that opened a container whose create had not
+  committed yet shows 0: a reader that raced the create (§8.1), or a writer that reopened a container a crash cut
+  before its first commit, until that writer's first commit. Reading it takes no writer mutex and does no I/O. It
+  is the `manifest_seq` of §12.2.
 - **Read-your-writes** (the embedded API, ROADMAP 10.2.2). On a read-write `Db`, a read that starts after a write
   returned sees it, from any handle and any thread, whatever the write's durability, before and after the commit that
   flushes it: `get` loads the latest snapshot, and the write was applied to the memtable that snapshot reads before
@@ -4432,6 +4443,9 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
 - `CreateCollection` takes a schema's JSON and returns the stored schema's JSON (field ids filled); `ListCollections`
   returns every collection name, never paged (a paged listing would be a new call); `DropCollection` takes a name
   (ROADMAP 13.0.18). Create and drop commit before they return, so their `manifest_seq` includes the change.
+  The schema `CreateCollection` returns is read by name once its commit is made: a `DropCollection` of that name
+  that lands in between makes a create that was applied answer `NOT_FOUND`, and a drop followed by another create
+  returns the newer collection's schema (an answer tied to the call is ROADMAP 13.0.23).
 - `Put` is a client stream: each message names a collection and holds one or more documents' JSON. Blob bytes never
   travel in `Put`; a document refers to a blob stored by `PutBlob` through its `blob` object (§9.5, §9.6). Whether
   the messages of one stream may name different collections, what a message with no documents means, how a message
@@ -4456,14 +4470,64 @@ from: on the writer a read also sees writes that returned but are not committed 
 may not include the write. The read-your-writes token is `CommitResponse.manifest_seq`, or any `manifest_seq` read
 after that commit. `Get`, `Search`, `GetBlob` and `ListCollections` take `min_seq`: the server answers from a
 manifest at least that new, and `0` asks for nothing. How a node behind `min_seq` answers is ROADMAP 13.2.
+The server reads `manifest_seq` with `Db::committed_seq` (§8.4) once the call's own work has completed, so a call
+that commits (`Commit`, `CreateCollection`, `DropCollection`) returns a seq that includes its commit.
+
+**Errors.** A failed call returns a gRPC status and no response message, so it carries no `manifest_seq`. Its code
+follows the embedded `ErrorCode` (`docs/sdk/c-abi.md`):
+
+| `ErrorCode` | gRPC code |
+|---|---|
+| `NotFound` | `NOT_FOUND` |
+| `AlreadyExists` | `ALREADY_EXISTS` |
+| `Conflict` | `ABORTED` |
+| `InvalidArgument` | `INVALID_ARGUMENT` |
+| `Corrupt` | `DATA_LOSS` |
+| `Unsupported`, `ReadOnly` | `FAILED_PRECONDITION` |
+| `Io` (and `Busy`, `Panic`, which Rust never returns) | `INTERNAL` |
+| `Transient`, `Closed`, `Poisoned` | `UNAVAILABLE` |
+| `Limit` | `RESOURCE_EXHAUSTED` |
+| `Cancelled` | `DEADLINE_EXCEEDED` |
+
+The metadata key `persia-error-code` holds the code's name (`PERSIA_NOT_FOUND`, ...). It is the stable part to
+branch on, since several codes share a gRPC code. The service's own refusals carry it too: a node that is starting
+or stopping answers `UNAVAILABLE` with `PERSIA_CLOSED`; a `min_seq` above the newest commit of a read-write node
+(whose seqs come from no other node until ROADMAP 13.2) answers `ABORTED` with `PERSIA_CONFLICT`; an absent
+`BlobRef` answers `INVALID_ARGUMENT` with `PERSIA_INVALID_ARGUMENT`. No client meets the first of them yet: until
+ROADMAP 13.0.9 and 13.0.10 the server accepts only while its database is open, so during a start a client waits,
+and during a stop it sees the transport's refusals, which carry neither key and whose code is the client library's
+(observed with a tonic 0.14 client: a refused connection is `UNAVAILABLE`, and a stream the stop cut `INTERNAL` or
+`CANCELLED`; that mapping depends on how the client is built, and tonic promises none of it). A call the server
+does not serve yet answers `UNIMPLEMENTED` without the key. So does tonic's handling before or around the
+service: a message that does not decode (`INTERNAL`), one larger than the maximum message size (`OUT_OF_RANGE`),
+an unknown method (`UNIMPLEMENTED`), a client deadline that passed (`CANCELLED`). Only `UNAVAILABLE` is worth
+retrying blindly, with backoff, as only `Transient` is in the embedded API; a poisoned writer stays unavailable
+until it is restarted.
+A write whose client gave up (`CANCELLED`, `DEADLINE_EXCEEDED`), or that failed with `UNAVAILABLE`, `INTERNAL` or
+`DATA_LOSS`, may have been applied: a retried `Put` replaces the same documents, and a retried `CreateCollection`
+may answer `ALREADY_EXISTS`.
+
+The status message is for people and not stable. For the codes a request causes (`NOT_FOUND`, `ALREADY_EXISTS`,
+`INVALID_ARGUMENT`, `RESOURCE_EXHAUSTED`, `FAILED_PRECONDITION`, `DEADLINE_EXCEEDED`), it is the embedded error's
+message, the same text the embedded API gives. For the others it names the code and the request id: the embedded
+message, which may name the server's files, is logged by the server under that id. A message is cut to 1024 bytes
+at a character boundary.
+
+**Request ids.** A request may carry the metadata key `x-request-id`: 1 to 128 bytes of `A`–`Z`, `a`–`z`, `0`–`9`,
+`-`, `_`, `.`, `:`. The server replaces an absent one, or one that breaks that rule, with an id of its own: 32
+lowercase hex digits, unique within the process and not secret. Every response the service produces, success or
+failure, returns the id it used as `x-request-id`, and the call's `tracing` span records it (§12.4). Statuses tonic
+produces around the service (a passed client deadline, an overload refusal) have none. On a success the id is in the
+response's initial metadata. On a failure it travels with the status, next to `persia-error-code`: a failed call is
+a Trailers-Only response, whose fields a client other than tonic reads as trailing metadata.
 
 **Evolution.** Field numbers are never reused: a removed field's number and name become `reserved`. Every enum starts
 with a `*_UNSPECIFIED = 0` value. The file imports nothing (no well-known types). An older server skips a request
 field it does not know, so a request field whose loss would weaken a guarantee (a durability level, an expected blob
 id) is either echoed in the response, so the client sees what it got, or gated by a capability the server
 advertises. `persia.v1` stays the package through the 0.x releases, which may still break it (docs/stability.md);
-after 1.0 an incompatible change is a new package, `persia.v2`, served beside v1. How errors map to gRPC codes,
-request ids and deadlines are ROADMAP 13.0.8 and 13.0.12.
+after 1.0 an incompatible change is a new package, `persia.v2`, served beside v1. Deadlines and the maximum message
+size are ROADMAP 13.0.12.
 
 ### 12.3 Auth and transport security
 TLS (rustls) optional-on by config; API keys / bearer tokens in v1; mTLS supported. No auth in embedded mode.
@@ -4525,6 +4589,16 @@ container and any missing parent directories when the path does not exist (§8.1
 to true; `false` requires the container to exist and creates nothing. `read_only` opens an existing
 container and does not create it. Read-only wins when `create_if_missing` is also true (§8.1).
 Server: flags → env (`PERSIA_*`) → optional TOML. Defaults MUST be production-safe.
+Until ROADMAP 11.4.1 the server takes flags only: `--db <PATH>` (required; the open rule of §8.1, so a missing
+container is created), `--must-exist` (create nothing), `--listen <IP:PORT>` (default `127.0.0.1:7878`: loopback
+while the server has no authentication, ROADMAP 13.0.11; port 0 picks a free one), `--log-level`
+(`error`|`warn`|`info`|`debug`|`trace`, default `info`, plain text to standard error), `--version`. It serves
+read-write only until ROADMAP 13.2. It stops on SIGINT or SIGTERM (Ctrl-C on Windows): it stops accepting, ends
+the calls in flight, waits for its connections to end, closes the database (its final commit), and exits 0. That
+wait has no deadline until ROADMAP 13.0.10: a connection with no call in flight ends when its peer acknowledges
+the shutdown, so a peer that never answers, or one that connected and sent nothing, holds the stop and the final
+commit. A log line that cannot be written is dropped. Exit status: 2 for a usage error, 3 when the open fails on
+corrupt bytes, 1 for any other failure.
 `PERSIA_LIB` is not a server knob. It is a runtime variable of the Go embedded SDK only
 (`persia_purego`, `docs/sdk/go.md`): the path of the shared library, read when that package's `Open`
 runs. The server does not read it, and a future server knob must not take that name.
@@ -4539,7 +4613,8 @@ apart from `cache_ram_bytes` and `cache_disk_*`, the caches of remote reads): un
 the open, at least 64 MiB, measured (ROADMAP 15.2.4 as revised by 15.2.25, ADR-0070 amended; the engine's first
 value was a fixed 8 MiB); every size is accepted, taken as it is, and 0 keeps nothing.
 Embedded only, with the cargo feature `async`: `async_threads`, the threads of a database's async pool
-(`OpenOptions::async_threads`), default `min(4, cores)`, 0 refused at open (ADR-0064).
+(`OpenOptions::async_threads`), default `min(4, cores)`, 0 refused at open (ADR-0064); the server runs the default
+until ROADMAP 11.4.1.
 
 ---
 

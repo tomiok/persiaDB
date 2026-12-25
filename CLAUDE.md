@@ -118,7 +118,8 @@ Always run fmt, clippy and tests before declaring a task done.
 - `persia-engine` is **synchronous** and storage-agnostic; it talks to I/O only through the `Storage` trait.
   The embedded stack (`persia`, `persia-engine`, `persia-blob`, `persia-storage`, `persia-format`, `persia-analysis`,
   `persia-cli`) is synchronous and has no async runtime: its threads are `std::thread`, joined on close (ADR-0064).
-  `async` lives in `persia-server`, which uses the embedded crates only through their synchronous API, and in
+  `async` lives in `persia-server`, which uses the embedded crates only through their runtime-free API (the
+  synchronous calls and `persia`'s `AsyncDb`, never `spawn_blocking` on a `Db`; ADR-0064 amended), and in
   `persia-cloud` (ADR-0078): the cloud backends, object_store on a private runtime driven and dropped only on a thread
   each store owns, behind the synchronous `Storage`. `persia-cloud` is not an embedded crate; how `persia` reaches it
   is decided at ROADMAP 12.3/12.5 (12.1.13).

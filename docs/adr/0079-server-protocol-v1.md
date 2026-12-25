@@ -61,6 +61,52 @@ critic that checked their claims against the sources) laid out the options; the 
    difference; an xtask unit test runs the same comparison, so the workspace test job of CI enforces it without a
    workflow change, and `just repo-checks` runs the command. Both refuse a file that is not proto3 or that breaks the
    rules a descriptor shows (package, imports, `map` fields, enum zero values).
+7. **Errors and request ids travel as metadata (ROADMAP 13.0.8; added 2026-12-24, part 32, decision 5).** No message
+   changes: this is the "fields or metadata" item 4 left open.
+   - **The table.** A failed call's gRPC code follows the embedded `ErrorCode`, one gRPC code for each: `NotFound` →
+     `NOT_FOUND`, `AlreadyExists` → `ALREADY_EXISTS`, `Conflict` → `ABORTED`, `InvalidArgument` → `INVALID_ARGUMENT`,
+     `Corrupt` → `DATA_LOSS`, `Unsupported` and `ReadOnly` → `FAILED_PRECONDITION`, `Io` (and `Busy` and `Panic`,
+     which Rust never returns) → `INTERNAL`, `Transient`, `Closed` and `Poisoned` → `UNAVAILABLE`, `Limit` →
+     `RESOURCE_EXHAUSTED`, `Cancelled` → `DEADLINE_EXCEEDED`. The server maps the code and nothing else: it never
+     looks at an error's sources, which are the engine's types (ADR-0063 item 3). `ErrorCode` is `#[non_exhaustive]`,
+     so the mapping has a wildcard arm (`UNKNOWN`), and a test over `ErrorCode::ALL` fails while a code has no row.
+   - **`Poisoned` is `UNAVAILABLE`**, the code it should keep: a poisoned writer needs a restart, after which a retry
+     succeeds. Until the readiness probe of ROADMAP 13.0.9 fails on a poisoned writer (ROADMAP 13.0.19), a client
+     retries up to its own deadline. **`Limit` is `RESOURCE_EXHAUSTED`**, although tonic itself answers `OUT_OF_RANGE` to a
+     message above the maximum size. **`Cancelled` is `DEADLINE_EXCEEDED`**: the embedded code is a search's own
+     time budget; tonic's answer to a client deadline that passed is `CANCELLED`, and whether that deadline feeds the
+     search's budget is 13.0.12.
+   - **Two metadata keys.** `persia-error-code` on a failure holds the code's name (`PERSIA_NOT_FOUND`, ...), the part
+     to branch on, since several codes share a gRPC code. `x-request-id` is on a request (optional) and on every
+     response the service produces.
+   - **The server's own refusals** carry `persia-error-code` too, with the name of the embedded code whose meaning
+     fits, and no new code: a node that is starting or stopping is `UNAVAILABLE` / `PERSIA_CLOSED` (today
+     the server accepts only while its database is open, so no client sees either yet: 13.0.9 and 13.0.10 make the
+     two phases reachable); a `min_seq` above
+     the newest commit of a read-write node is `ABORTED` / `PERSIA_CONFLICT` (a writer publishes every commit it
+     makes, so a larger seq comes from a replaced or restored file, another database, or the power-loss window of
+     §8.6, the class a refresh that finds an older commit already reports as `Conflict`, ADR-0063 item 8; what a
+     reader behind `min_seq` answers is 13.2); a schema that does not serialize after a create is `INTERNAL` /
+     `PERSIA_IO`; an absent `BlobRef` is `INVALID_ARGUMENT` / `PERSIA_INVALID_ARGUMENT` (13.0.7: `GetBlob`). A call not served
+     yet is `UNIMPLEMENTED` without the key, as are the statuses tonic makes itself.
+   - **The message policy.** A status message is for people and not stable. For the codes a request causes
+     (`NOT_FOUND`, `ALREADY_EXISTS`, `INVALID_ARGUMENT`, `RESOURCE_EXHAUSTED`, `FAILED_PRECONDITION`,
+     `DEADLINE_EXCEEDED`) it is the embedded message. For the others it is a fixed text with the code's name and the
+     request id, and the embedded message, which may name the server's files, goes to the server's log under that id.
+     Every message is cut to 1024 bytes at a character boundary: a status travels in headers, percent-encoded, and a
+     client may refuse a header list above 16 KiB.
+   - **Request ids.** A client's `x-request-id` is kept when it is 1 to 128 bytes of `A`–`Z`, `a`–`z`, `0`–`9`, `-`,
+     `_`, `.`, `:`, and replaced, never refused, otherwise: a call does not fail over a diagnostic, and the rule
+     leaves nothing that could break a log line. A generated id is 32 lowercase hex digits (a nonce of the process
+     and a counter, std only): unique within the process, not secret. A service that wraps the generated one gives
+     each request its id, runs the call in a `tracing` span that records it, and sets the header on the response,
+     so the generated code's own answers (a message that does not decode, an unknown method) carry it too. It is
+     built from `tonic::codegen` alone, which the generated code already depends on: no router and no new
+     dependency. Statuses tonic makes around the service (a client deadline that passed, an overload refusal if
+     13.0.12 turns one on) have no id. On a success the id is in the initial metadata; on a failure it travels with the
+     status, a Trailers-Only response, which clients other than tonic read as trailing metadata.
+   - **No golden file**: this is a wire contract, not an on-disk format. `docs/stability.md` covers the codes and the
+     two key names.
 
 ## Alternatives
 
@@ -90,3 +136,6 @@ critic that checked their claims against the sources) laid out the options; the 
 - The server skeleton (13.0.4) is the next step. Its binary listens on TCP, so on Windows it imports `ws2_32.dll`,
   which `scripts/dist.sh`'s `WINDOWS_DLLS` refuses today: that change, and the public committed seq the responses
   need (an additive `Db` method, an ADR-0063 amendment), land with it.
+  They land as (2026-12-24, part 32): the skeleton and the public `Db::committed_seq` in one pull request, and the
+  `ws2_32.dll` entry of `WINDOWS_DLLS` in a pull request of its own, after the first one's release dry run names
+  the imports of the real binary (a change of `scripts/dist.sh` signs on every push, ADR-0077).

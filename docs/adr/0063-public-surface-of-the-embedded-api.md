@@ -649,3 +649,28 @@ No statement of the tree is refused: in the published crates the check follows f
 `tests/container_header_props.rs` and `tests/frame_props.rs`, and `before` in `persia`'s
 `tests/backup_relative_dest.rs`) and `restored` there, bound to the result of `set_current_dir(`, which the
 `current_dir(` match also finds; none of them is climbed.
+
+## Amendment (2026-12-24): the committed seq is public (ROADMAP 13.0.4)
+
+The server returns `manifest_seq` on every response (SPEC §12.2), and `persia-server` may use `persia` and
+`persia-proto` (`cargo xtask check-deps`), where the only way to that seq was the hidden test hook
+`Db::committed_seq` of item 3. The owner decided on 2026-12-24 (part 32, decision 4) to make it public:
+
+1. **`Db::committed_seq(&self) -> Result<u64>`** joins the surface, with the hook's name and signature, so the hook
+   leaves item 3's list and its callers are unchanged. Its meaning is SPEC §8.4's: the seq of the commit the `Db`'s
+   published snapshot shows, growing with every commit and never going down on one `Db`; 0 only before a
+   database's first commit. `ErrorCode::Closed` is its one error, as for `block_cache_stats` (the amendment of
+   ROADMAP 10.2.5, item 5): the bindings' handles outlive a close.
+2. **A plain `u64`**, not a type of item 1: it is the wire's `uint64` (SPEC §12.2), a fixed-width integer in a C
+   binding (ADR-0018), and a caller only compares it. The name is the SPEC's "committed seq" (§9.3, §9.5), not the
+   wire's `manifest_seq`: `Manifest` stays off the surface (item 3).
+3. **`Db::commit` keeps `Result<()>`.** A seq read after a commit is at least that commit's, which is what a
+   `min_seq` needs (SPEC §12.2); returning it would break `commit`'s signature in `Db`, `Collection` and the async
+   handles for no caller.
+4. **`AsyncDb::committed_seq`** is its synchronous form: ADR-0064's amendment of the same day (ROADMAP 13.0.4),
+   item 4, which applies item 13 of that ADR's amendment of ROADMAP 10.1.26.
+5. Additive: two lines of `crates/persia/public-api.txt`, a minor release (`docs/stability.md`); each with a doctest
+   (the amendment of ROADMAP 10.3.1). Tested in `crates/persia/tests/maintenance.rs` (exact values with
+   `hold_maintenance`, read-only before and after a refresh), in `async_calls.rs` (no job queued), and in a unit
+   test of `crates/persia/src/db.rs` (`Closed` after a close, read-write and read-only, on the state both `Db` and
+   `AsyncDb` read: both closes take their handle, so no caller can ask afterwards). `docs/sdk/c-abi.md` says when it gets a C form.
