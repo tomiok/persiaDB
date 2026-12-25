@@ -165,6 +165,35 @@ fn every_new_call_runs_on_the_pool_as_its_sync_form_does() {
     assert_eq!(ran(&probe), (JobKind::GetJson, None));
     assert_eq!(block_on(notes.get_struct::<Note>("missing")).unwrap(), None);
     assert_eq!(ran(&probe), (JobKind::GetJson, None));
+    // A batch of JSON texts (ROADMAP 13.0.5) is one job, a write: its texts are read on the pool, all of them before
+    // any document is put, so a text that does not read fails the job and puts nothing.
+    let batch = vec![
+        r#"{"id": "b1", "body": "first of a batch"}"#.to_owned(),
+        r#"{"id": "b2", "body": "second of a batch"}"#.to_owned(),
+    ];
+    block_on(notes.put_batch_json(batch)).unwrap();
+    assert_eq!(ran(&probe), (JobKind::PutBatchJson, None));
+    assert!(probe.quiet(), "one job for the whole batch");
+    for (id, body) in [("b1", "first of a batch"), ("b2", "second of a batch")] {
+        assert_eq!(
+            block_on(notes.get_struct::<Note>(id)).unwrap(),
+            Some(note(id, body))
+        );
+        assert_eq!(ran(&probe), (JobKind::GetJson, None));
+    }
+    let refused = vec![r#"{"id": "b3"}"#.to_owned(), "not json".to_owned()];
+    let err = block_on(notes.put_batch_json(refused)).unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidArgument);
+    assert!(
+        err.message().starts_with("document 1 of the batch: "),
+        "{err}"
+    );
+    assert_eq!(
+        ran(&probe),
+        (JobKind::PutBatchJson, Some(ErrorCode::InvalidArgument))
+    );
+    assert!(block_on(notes.get("b3")).unwrap().is_none());
+    assert_eq!(ran(&probe), (JobKind::Get, None));
     let response = block_on(notes.search_json(r#"{"q": "typed", "relax": false}"#)).unwrap();
     assert_eq!(response.hits.len(), 1);
     assert_eq!(response.hits[0].document.id(), "n2");
@@ -299,6 +328,13 @@ fn jobs_dropped_before_they_start_are_skipped_and_leave_nothing() {
             Box::new(notes.put_struct(&note("s", "typed"))),
         ),
         (
+            JobKind::PutBatchJson,
+            Box::new(notes.put_batch_json(vec![
+                r#"{"id": "b1"}"#.to_owned(),
+                r#"{"id": "b2"}"#.to_owned(),
+            ])),
+        ),
+        (
             JobKind::PutBlob,
             Box::new(db.put_blob(Tracked::new(&alive), PutBlobOptions::new())),
         ),
@@ -345,7 +381,7 @@ fn jobs_dropped_before_they_start_are_skipped_and_leave_nothing() {
 
     // None of them left anything.
     assert_eq!(db.collection_names().unwrap(), ["notes"]);
-    for id in ["j", "s", "w"] {
+    for id in ["j", "s", "w", "b1", "b2"] {
         assert!(block_on(notes.get(id)).unwrap().is_none(), "{id}");
     }
     assert_eq!(
@@ -411,6 +447,15 @@ fn a_started_change_runs_to_its_end_and_its_result_is_discarded() {
             Box::new(|| Box::new(notes.put_struct(&note("s", "typed")))),
         ),
         (
+            JobKind::PutBatchJson,
+            Box::new(|| {
+                Box::new(notes.put_batch_json(vec![
+                    r#"{"id": "b1"}"#.to_owned(),
+                    r#"{"id": "b2"}"#.to_owned(),
+                ]))
+            }),
+        ),
+        (
             JobKind::PutBlob,
             Box::new(|| Box::new(db.put_blob(Tracked::new(&alive), PutBlobOptions::new()))),
         ),
@@ -449,7 +494,7 @@ fn a_started_change_runs_to_its_end_and_its_result_is_discarded() {
         db.collection_names().unwrap(),
         ["made", "notes", "stored", "typed"]
     );
-    for id in ["j", "s"] {
+    for id in ["j", "s", "b1", "b2"] {
         assert!(block_on(notes.get(id)).unwrap().is_some(), "{id}");
     }
     let w = block_on(notes.get("w")).unwrap().unwrap();
@@ -546,6 +591,7 @@ fn jobs_still_queued_at_close_complete_with_closed() {
     let upload = db.put_blob(Tracked::new(&alive), PutBlobOptions::new());
     let created = db.create_collection_json(r#"{"name": "made", "fields": {}}"#);
     let stored = db.create_collection_json_stored(r#"{"name": "stored", "fields": {}}"#);
+    let batch = notes.put_batch_json(vec![r#"{"id": "queued"}"#.to_owned()]);
     let search = notes.search_json(r#"{"q": "fox"}"#);
     let closing = db.close();
     // Completed by the close itself, while the running job is still held.
@@ -553,6 +599,7 @@ fn jobs_still_queued_at_close_complete_with_closed() {
     assert_eq!(block_on(upload).unwrap_err().code(), ErrorCode::Closed);
     assert_eq!(block_on(created).unwrap_err().code(), ErrorCode::Closed);
     assert_eq!(block_on(stored).unwrap_err().code(), ErrorCode::Closed);
+    assert_eq!(block_on(batch).unwrap_err().code(), ErrorCode::Closed);
     assert_eq!(block_on(search).unwrap_err().code(), ErrorCode::Closed);
     // A call after the close is refused at once, and drops what it was given.
     let late = notes.put_with_blob(
@@ -560,6 +607,9 @@ fn jobs_still_queued_at_close_complete_with_closed() {
         Tracked::new(&alive),
         PutBlobOptions::new(),
     );
+    assert_eq!(block_on(late).unwrap_err().code(), ErrorCode::Closed);
+    // A batch of JSON texts too, whatever its texts hold: the close is checked before a text is read.
+    let late = notes.put_batch_json(vec!["not json".to_owned()]);
     assert_eq!(block_on(late).unwrap_err().code(), ErrorCode::Closed);
     assert_eq!(
         block_on(notes.get_struct::<Note>("seed"))
@@ -574,13 +624,11 @@ fn jobs_still_queued_at_close_complete_with_closed() {
     assert!(!dest.exists());
     let reopened = Db::open(&path).unwrap();
     assert_eq!(reopened.collection_names().unwrap(), ["notes"]);
+    let reopened_notes = reopened.collection("notes").unwrap();
+    assert!(reopened_notes.get("running").unwrap().is_some());
     assert!(
-        reopened
-            .collection("notes")
-            .unwrap()
-            .get("running")
-            .unwrap()
-            .is_some()
+        reopened_notes.get("queued").unwrap().is_none(),
+        "the batch still queued at the close put nothing"
     );
     reopened.close().unwrap();
 }
@@ -743,6 +791,11 @@ fn a_read_only_database_refuses_every_change() {
             )),
         ),
         ("put_json", Box::new(notes.put_json(r#"{"id": "j"}"#))),
+        // Whatever its texts hold: whether the database can be written is checked before a text is read.
+        (
+            "put_batch_json",
+            Box::new(notes.put_batch_json(vec!["not json".to_owned()])),
+        ),
         (
             "put_struct",
             Box::new(notes.put_struct(&note("s", "typed"))),

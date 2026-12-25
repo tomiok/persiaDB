@@ -1,5 +1,5 @@
-//! Documents and blobs through the embedded API: `put`, `put_batch`, `delete`, `get`, `commit`, blobs (ROADMAP
-//! 10.1.3; SPEC §6.4, §8.1, §8.2, §9.6).
+//! Documents and blobs through the embedded API: `put`, `put_batch`, `put_batch_json`, `delete`, `get`, `commit`,
+//! blobs (ROADMAP 10.1.3, 13.0.5; SPEC §6.4, §8.1, §8.2, §9.6).
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)] // Tests: inputs are fixed.
 
 use std::io::Read as _;
@@ -8,6 +8,8 @@ use persia::{
     Blob, BlobRef, Collection, Db, Document, Durability, ErrorCode, FieldKind, OpenOptions,
     PutBlobOptions, SchemaBuilder, TextOptions, Value,
 };
+use proptest::prelude::*;
+use proptest::test_runner::TestCaseError;
 
 fn notes(db: &Db) -> Collection {
     let schema = SchemaBuilder::new("notes")
@@ -127,6 +129,155 @@ fn a_rejected_document_ends_a_batch_and_keeps_the_ones_before() {
     c.put(&note(&c, "b", "fine")).unwrap();
 }
 
+/// `put_batch_json` reads every text before it puts any document (ROADMAP 13.0.5; ADR-0063, amended): a text that is
+/// not a valid document of the schema refuses the whole call, and nothing is put or logged. Its message starts with
+/// the text's position counted from zero, the convention of the document `put_batch` rejects: the second of a batch
+/// is `document 1 of the batch`.
+#[test]
+fn put_batch_json_reads_every_text_before_it_puts_any() {
+    const FIRST: &str = r#"{"id": "a", "body": "first"}"#;
+    const LAST: &str = r#"{"id": "z", "body": "last"}"#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let db = Db::open(&path).unwrap();
+    let c = notes(&db);
+
+    // The convention, as `put_batch` states it for the document it rejects (an empty id), in a collection of its own.
+    let other = SchemaBuilder::new("other").build().unwrap();
+    let other = db.create_collection(other).unwrap();
+    let rejected = other
+        .put_batch(&[Document::new("a"), Document::new(""), Document::new("z")])
+        .unwrap_err();
+    assert_eq!(rejected.code(), ErrorCode::InvalidArgument, "{rejected}");
+    assert!(
+        rejected.message().starts_with("document 1 of the batch: "),
+        "{rejected}"
+    );
+
+    let seq = db.committed_seq().unwrap();
+    // A text that is not JSON, and a document the schema's rules refuse: an id of 513 bytes is past a limit.
+    let long_id = format!(r#"{{"id": "{}"}}"#, "x".repeat(513));
+    for (bad, code) in [
+        ("not json", ErrorCode::InvalidArgument),
+        (long_id.as_str(), ErrorCode::Limit),
+    ] {
+        let err = c.put_batch_json(&[FIRST, bad, LAST]).unwrap_err();
+        assert_eq!(err.code(), code, "{err}");
+        assert!(
+            err.message().starts_with("document 1 of the batch: "),
+            "the second text, counted from zero: {err}"
+        );
+        // The first text of a batch is `document 0`.
+        let err = c.put_batch_json(&[bad, FIRST, LAST]).unwrap_err();
+        assert_eq!(err.code(), code, "{err}");
+        assert!(
+            err.message().starts_with("document 0 of the batch: "),
+            "{err}"
+        );
+        // Nothing was put: neither the text before the bad one nor the one after it.
+        assert_eq!(body(&c, "a"), None, "{bad:.20}");
+        assert_eq!(body(&c, "z"), None, "{bad:.20}");
+        // And no commit ran. `committed_seq` moves at a commit only, so this line does not tell a put from none: the
+        // two lines above do.
+        assert_eq!(db.committed_seq().unwrap(), seq, "{bad:.20}");
+    }
+    // No text: nothing to read, nothing put, as `put_batch` of no document.
+    c.put_batch_json::<&str>(&[]).unwrap();
+    c.put_batch(&[]).unwrap();
+    assert_eq!(body(&c, "a"), None);
+
+    // A refused call left the writer as it was: the same texts without the bad one are put, as owned strings too.
+    c.put_batch_json(&[FIRST, LAST]).unwrap();
+    assert_eq!(body(&c, "a").as_deref(), Some("first"));
+    assert_eq!(body(&c, "z").as_deref(), Some("last"));
+    c.put_batch_json(&[r#"{"id": "m", "body": "owned"}"#.to_owned()])
+        .unwrap();
+    assert_eq!(body(&c, "m").as_deref(), Some("owned"));
+    // The texts are put in their order: an id named twice keeps its last text.
+    c.put_batch_json(&[
+        r#"{"id": "r", "body": "one"}"#,
+        r#"{"id": "r", "body": "two"}"#,
+        r#"{"id": "s", "body": "after"}"#,
+    ])
+    .unwrap();
+    assert_eq!(body(&c, "r").as_deref(), Some("two"));
+    assert_eq!(body(&c, "s").as_deref(), Some("after"));
+    db.close().unwrap();
+
+    // Nothing of a refused call was logged either: a reopen replays the log and finds what was put, no more.
+    let db = Db::open(&path).unwrap();
+    let c = db.collection("notes").unwrap();
+    assert_eq!(body(&c, "a").as_deref(), Some("first"));
+    assert_eq!(body(&c, "z").as_deref(), Some("last"));
+    assert_eq!(body(&c, "m").as_deref(), Some("owned"));
+    assert_eq!(body(&c, "r").as_deref(), Some("two"));
+    assert!(c.get(&"x".repeat(513)).unwrap().is_none());
+}
+
+/// Whether the database can be written is checked before any text is read (ADR-0063, amended for ROADMAP 13.0.5,
+/// item 4): a read-only database answers `ReadOnly` whatever the texts hold, also for a collection that was dropped.
+#[test]
+fn put_batch_json_on_a_read_only_database_is_read_only_whatever_the_texts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let writer = Db::open(&path).unwrap();
+    let c = notes(&writer);
+    c.put(&note(&c, "a", "x")).unwrap();
+    writer.commit().unwrap();
+
+    let reader = OpenOptions::new().read_only(true).open(&path).unwrap();
+    let c = reader.collection("notes").unwrap();
+    let long_id = format!(r#"{{"id": "{}"}}"#, "x".repeat(513));
+    let texts: [&[&str]; 5] = [
+        &["not json"],
+        &[r#"{"id": "b", "body": "valid"}"#, "not json"],
+        &[long_id.as_str()],
+        &[r#"{"id": "b", "body": "valid"}"#],
+        &[],
+    ];
+    for docs in texts {
+        let err = c.put_batch_json(docs).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::ReadOnly, "{docs:?}: {err}");
+    }
+    assert_eq!(body(&c, "b"), None);
+
+    // The same check comes before the collection's lookup: the reader sees the drop, and still answers `ReadOnly`.
+    writer.drop_collection("notes").unwrap();
+    reader.refresh().unwrap();
+    assert_eq!(c.get("a").unwrap_err().code(), ErrorCode::NotFound);
+    for docs in texts {
+        let err = c.put_batch_json(docs).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::ReadOnly, "{docs:?}: {err}");
+    }
+    reader.close().unwrap();
+    writer.close().unwrap();
+}
+
+/// A dropped collection answers `NotFound` before a text is read (ADR-0063, amended for ROADMAP 13.0.5, item 4):
+/// whatever the texts hold, and for no text at all.
+#[test]
+fn put_batch_json_on_a_dropped_collection_is_not_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::open(dir.path().join("app.persia")).unwrap();
+    let c = notes(&db);
+    db.drop_collection("notes").unwrap();
+    let long_id = format!(r#"{{"id": "{}"}}"#, "x".repeat(513));
+    let texts: [&[&str]; 5] = [
+        &["not json"],
+        &[r#"{"id": "b", "body": "valid"}"#, "not json"],
+        &[long_id.as_str()],
+        &[r#"{"id": "b", "body": "valid"}"#],
+        &[],
+    ];
+    for docs in texts {
+        let err = c.put_batch_json(docs).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::NotFound, "{docs:?}: {err}");
+    }
+    // The name is free again: a collection created under it holds none of the refused documents.
+    let c = notes(&db);
+    assert_eq!(body(&c, "b"), None);
+}
+
 #[test]
 fn writes_to_a_missing_collection_or_a_read_only_database_fail() {
     let dir = tempfile::tempdir().unwrap();
@@ -141,6 +292,7 @@ fn writes_to_a_missing_collection_or_a_read_only_database_fail() {
         c.delete("a").unwrap_err(),
         c.get("a").unwrap_err(),
         c.put_json(r#"{"id": "a"}"#).unwrap_err(),
+        c.put_batch_json(&[r#"{"id": "a"}"#]).unwrap_err(),
     ] {
         assert_eq!(err.code(), ErrorCode::NotFound, "{err}");
     }
@@ -155,6 +307,7 @@ fn writes_to_a_missing_collection_or_a_read_only_database_fail() {
     for err in [
         c.put(&Document::new("b")).unwrap_err(),
         c.put_batch(&[Document::new("b")]).unwrap_err(),
+        c.put_batch_json(&[r#"{"id": "b"}"#]).unwrap_err(),
         c.delete("a").unwrap_err(),
         c.put_with_blob(&Document::new("b"), blob).unwrap_err(),
         c.commit().unwrap_err(),
@@ -184,6 +337,7 @@ fn every_call_fails_closed_after_close() {
         c.get("a").unwrap_err(),
         c.get_json("a").unwrap_err(),
         c.put_json(r#"{"id": "a"}"#).unwrap_err(),
+        c.put_batch_json(&["not json"]).unwrap_err(),
         c.commit().unwrap_err(),
         c.put_with_blob(&Document::new("a"), Blob::Stored(blob.clone()))
             .unwrap_err(),
@@ -627,5 +781,106 @@ fn blob_ref_checks_each_value_rule_at_its_bound() {
             (size, mime.as_str(), chunk_size, &user_meta),
             "{what}"
         );
+    }
+}
+
+/// The ids the texts of a random batch draw from: few, so that a batch names an id more than once.
+const BATCH_IDS: [&str; 4] = ["a", "b", "c", "d"];
+
+/// One text of a random batch for `notes`, and the code `put_batch_json` refuses it with (`None`: a valid document).
+type BatchText = (String, Option<ErrorCode>);
+
+/// A valid document of `notes` under one of [`BATCH_IDS`].
+fn arb_valid_text() -> impl Strategy<Value = BatchText> {
+    (proptest::sample::select(&BATCH_IDS[..]), "[a-z]{0,6}")
+        .prop_map(|(id, body)| (format!(r#"{{"id": "{id}", "body": "{body}"}}"#), None))
+}
+
+/// A text that is not a valid document of `notes`: not JSON, or a document one of SPEC §6.4.1's rules refuses.
+fn arb_invalid_text() -> impl Strategy<Value = BatchText> {
+    (proptest::sample::select(&BATCH_IDS[..]), 0..6_u8).prop_map(|(id, kind)| {
+        let invalid = |text: String| (text, Some(ErrorCode::InvalidArgument));
+        match kind {
+            0 => invalid("not json".to_owned()),
+            1 => invalid(r#"{"body": "no id"}"#.to_owned()),
+            2 => invalid(format!(r#"{{"id": "{id}", "unknown": 1}}"#)),
+            3 => invalid(format!(r#"{{"id": "{id}", "body": 7}}"#)),
+            4 => invalid(r#"{"id": ""}"#.to_owned()),
+            _ => (
+                format!(r#"{{"id": "{}"}}"#, "x".repeat(513)),
+                Some(ErrorCode::Limit),
+            ),
+        }
+    })
+}
+
+/// The texts alone, as `put_batch_json` takes them.
+fn texts(batch: &[BatchText]) -> Vec<&str> {
+    batch.iter().map(|(text, _)| text.as_str()).collect()
+}
+
+proptest::proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: if cfg!(feature = "slow") { 512 } else { 32 },
+        rng_seed: proptest::test_runner::RngSeed::Fixed(0x5045_5253_4941_1305),
+        ..ProptestConfig::default()
+    })]
+
+    /// `put_batch_json` against `put_batch` on a twin database (ROADMAP 13.0.5; ADR-0063, amended), over texts drawn
+    /// from valid and invalid documents with ids that repeat. Every text valid: the call succeeds and each id reads
+    /// back as on the twin, where `put_batch` put the documents the texts parse to (a repeated id keeps its last
+    /// value, so the order is the texts'). Any text invalid: the call fails with the code of a text it names by its
+    /// position, counted from zero, and nothing changed: each id reads back as before the call, and no commit ran.
+    /// No text is the first case: the call succeeds, as `put_batch` of no document.
+    #[test]
+    fn put_batch_json_equals_put_batch_of_the_parsed_documents(
+        before in proptest::collection::vec(arb_valid_text(), 0..4),
+        batch in proptest::collection::vec(
+            prop_oneof![6 => arb_valid_text(), 1 => arb_invalid_text()],
+            0..9,
+        ),
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(dir.path().join("app.persia")).unwrap();
+        let twin_db = Db::open(dir.path().join("twin.persia")).unwrap();
+        let (c, twin) = (notes(&db), notes(&twin_db));
+        let schema = twin.schema().unwrap();
+        let parsed = |batch: &[BatchText]| -> Vec<Document> {
+            batch
+                .iter()
+                .map(|(text, _)| Document::from_json(text, &schema).unwrap())
+                .collect()
+        };
+        // What both hold before the batch, so that "nothing changed" has something to change.
+        c.put_batch_json(&texts(&before)).unwrap();
+        twin.put_batch(&parsed(&before)).unwrap();
+        let seq = db.committed_seq().unwrap();
+
+        let result = c.put_batch_json(&texts(&batch));
+        if batch.iter().all(|(_, refused)| refused.is_none()) {
+            prop_assert!(result.is_ok(), "every text is valid: {:?}", result);
+            twin.put_batch(&parsed(&batch)).unwrap();
+        } else {
+            let Err(err) = result else {
+                return Err(TestCaseError::fail("a batch with an invalid text was put"));
+            };
+            let position = err
+                .message()
+                .strip_prefix("document ")
+                .and_then(|rest| rest.split_once(" of the batch: "))
+                .and_then(|(position, _)| position.parse::<usize>().ok());
+            let named = position.and_then(|position| batch.get(position));
+            prop_assert_eq!(
+                named.and_then(|(_, refused)| *refused),
+                Some(err.code()),
+                "the error names an invalid text by its position, with that text's code: {}",
+                err
+            );
+            prop_assert_eq!(db.committed_seq().unwrap(), seq);
+        }
+        for id in BATCH_IDS {
+            prop_assert_eq!(c.get(id).unwrap(), twin.get(id).unwrap(), "{}", id);
+        }
+        prop_assert!(c.get(&"x".repeat(513)).unwrap().is_none());
     }
 }

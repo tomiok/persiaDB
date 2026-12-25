@@ -749,3 +749,41 @@ not the one the create stored: a drop, or a drop and another create, can land in
    leaves), a minor release (`docs/stability.md`), each with a doctest (the amendment of ROADMAP 10.3.1). Tested
    in `crates/persia/tests/collections.rs` and `async_calls.rs`, and through the server in
    `crates/persia-server/src/service.rs` and `tests/grpc.rs`.
+
+## Amendment (2026-12-25): `put_batch_json`, a batch of documents as JSON texts (ROADMAP 13.0.5)
+
+The server's `Put` receives documents as JSON texts (SPEC §12.2), and `persia-server` may depend on `persia` alone.
+Item 4 offers a `persia::Result` path beside each engine-typed method a caller needs; for one document it is
+`put_json`, for a batch there was none: `Document::from_json` returns the engine's `DocumentError`, which the server
+cannot name (the gap ROADMAP 10.1.87 names for a schema's JSON). The owner decided on 2026-12-25 (part 33, decision D4):
+
+1. **`Collection::put_batch_json<S: AsRef<str>>(&self, docs: &[S]) -> Result<()>`** joins the surface: `put_batch`
+   of the documents the texts hold, each read with the collection's schema (SPEC §6.4.1). `&[S]` takes `&[&str]` and
+   `&[String]` without a copy, as `put_batch` takes `&[Document]`.
+2. **Every text is read before any document is put.** A text that is not a valid document of the schema fails the
+   call with the engine's rejection under its code, and nothing is put or logged. After that the call is
+   `put_batch`, with its rule: a document rejected while the batch is put (a limit of the memtable, a collection
+   changed since the texts were read) keeps the documents before it (SPEC §8.2.1).
+3. **One position convention.** The message of either failure starts `document N of the batch: `, with N counted
+   from 0, the words and the count of the engine's `BatchRejected`. `persia::Error` carries no index of its own and
+   both failures can have the same code, so the error does not say whether nothing was put or a prefix was: a
+   caller that must know reads the documents back. The server's count is a floor for that reason (ADR-0079 item 8).
+4. **Writability first.** A closed database answers `Closed` and a read-only one `ReadOnly` whatever the texts hold,
+   as `create_collection_json` does, then a dropped collection `NotFound`, all before a text is read. `put_json`
+   reads its text first and keeps doing so. An empty `docs` passes the same checks and puts nothing, as
+   `put_batch(&[])`; refusing a `Put` message with no document is the server's rule, not the facade's.
+5. **`AsyncCollection::put_batch_json(&self, docs: Vec<String>) -> JobFuture<()>`** is its async form (ADR-0064,
+   amendment of ROADMAP 13.0.5): owned, since the job runs on another thread, and the type of
+   `PutRequest.documents_json`, so the server copies nothing. The texts are read on the pool's thread.
+6. **A second batch rule for JSON.** The planned bindings give a batch as one JSON array and state `put_batch`'s
+   rule for it, a rejected document keeps the ones before it: `docs/sdk/c-abi.md` ("Documents"), `docs/sdk/go.md`
+   (`PutBatch`), `docs/sdk/typescript.md` (`putBatch`) and `docs/sdk/README.md` (open question 3). `put_batch_json`
+   refuses the whole call for a text that does not read. Which rule the array takes is decided when `persia-ffi`
+   lands (ADR-0018); until then the server and the planned bindings answer one request differently, and a
+   conformance scenario names the rule it expects (ROADMAP 14.1.2). Each of the four pages says so.
+7. Additive: two lines of `crates/persia/public-api.txt`, a minor release (`docs/stability.md`); each with a doctest
+   (the amendment of ROADMAP 10.3.1). Tested in `crates/persia/tests/api_documents.rs` (every text read first, the
+   order of the refusals, a property test against `put_batch`) and `async_calls.rs` (a job of the pool, a write).
+   Left as they are, each with its leaf: a text over 16 MiB is `InvalidArgument` where SPEC §6.4.1 lists the size
+   under its limits (ROADMAP 10.1.88), and the texts are read with the schema the collection has before the writer
+   is taken (ROADMAP 10.1.90, as `put_json`).

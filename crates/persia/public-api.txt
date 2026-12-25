@@ -788,6 +788,7 @@ pub fn persia::AsyncCollection::get_struct<T>(&self, id: impl core::convert::Int
 pub fn persia::AsyncCollection::name(&self) -> &str
 pub fn persia::AsyncCollection::put(&self, doc: persia::Document) -> persia::JobFuture<()>
 pub fn persia::AsyncCollection::put_batch(&self, docs: alloc::vec::Vec<persia::Document>) -> persia::JobFuture<()>
+pub fn persia::AsyncCollection::put_batch_json(&self, docs: alloc::vec::Vec<alloc::string::String>) -> persia::JobFuture<()>
 pub fn persia::AsyncCollection::put_json(&self, json: impl core::convert::Into<alloc::string::String>) -> persia::JobFuture<()>
 pub fn persia::AsyncCollection::put_struct<T: serde_core::ser::Serialize + ?core::marker::Sized>(&self, value: &T) -> persia::JobFuture<()>
 pub fn persia::AsyncCollection::put_with_blob<R>(&self, doc: persia::Document, reader: R, options: persia::PutBlobOptions) -> persia::JobFuture<persia::BlobRef> where R: alloc::io::read::Read + core::marker::Send + 'static
@@ -831,6 +832,7 @@ pub fn persia::Collection::get_struct<T: serde_core::de::DeserializeOwned>(&self
 pub fn persia::Collection::name(&self) -> &str
 pub fn persia::Collection::put(&self, doc: &persia::Document) -> persia::Result<()>
 pub fn persia::Collection::put_batch(&self, docs: &[persia::Document]) -> persia::Result<()>
+pub fn persia::Collection::put_batch_json<S: core::convert::AsRef<str>>(&self, docs: &[S]) -> persia::Result<()>
 pub fn persia::Collection::put_json(&self, json: &str) -> persia::Result<()>
 pub fn persia::Collection::put_struct<T: serde_core::ser::Serialize + ?core::marker::Sized>(&self, value: &T) -> persia::Result<()>
 pub fn persia::Collection::put_with_blob(&self, doc: &persia::Document, blob: persia::Blob<'_>) -> persia::Result<persia::BlobRef>

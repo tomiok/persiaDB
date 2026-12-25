@@ -52,7 +52,7 @@ These are methods of `persia::Collection` and `persia::Db`.
 |---|---|
 | `Db::open` / `OpenOptions::open` | Creates a new database, or opens one read-write and recovers it. |
 | `Db::create_collection`, `create_collection_json`, `create_collection_json_stored` | Commits the collection before it returns. |
-| `Collection::put`, `put_batch`, `put_json`, `put_struct` | Upsert by document id, at the handle's `Durability`. |
+| `Collection::put`, `put_batch`, `put_json`, `put_batch_json`, `put_struct` | Upsert by document id, at the handle's `Durability`. |
 | `Collection::delete` | Hides that id. Deleting an id the collection does not have is not an error. |
 | `Collection::commit`, `Db::commit` | Flushes every collection's unflushed writes into segments and publishes a manifest. |
 | `Db::close` | The final commit, then the maintenance thread is joined and the writer lock released. |

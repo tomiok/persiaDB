@@ -150,6 +150,9 @@ Collected here. The language docs repeat one only when the answer changes that l
    keeps the documents before the rejected one (SPEC §8.2.1, §8.4). A blob reference the store does not hold
    (`NotFound`), or holds with another size or chunk size (`InvalidArgument`), rejects the whole batch before
    anything is logged (SPEC §9.6, the `Collection::put_batch` rustdoc). The SDK methods state the same.
+   `Collection::put_batch_json` (ROADMAP 13.0.5) is a second rule, for a batch given as JSON texts: a text that is
+   not a valid document refuses the whole call. Which rule the bindings' JSON array takes is open
+   ([c-abi.md](./c-abi.md), "Documents").
 4. **JSON spelling of `datetime`.** Resolved by SPEC §6.4.1: JSON reads an integer of microseconds or an
    RFC 3339 string with an offset, and writes RFC 3339 in UTC. The SDK keeps no private spelling.
 5. **Missing `get`.** Rust's `Collection::get` returns `Result<Option<Document>>`: a missing id is

@@ -50,6 +50,53 @@ impl AsyncCollection {
             .submit(JobKind::PutJson, move |_| collection.put_json(&json))
     }
 
+    /// [`Collection::put_batch_json`](crate::Collection::put_batch_json) on the pool: every text is read against the
+    /// collection's schema on the pool's thread, before any document is put. Once started it runs to its end, even if
+    /// the future is dropped.
+    ///
+    /// ```
+    /// # use std::future::Future;
+    /// # fn block_on<F: Future>(future: F) -> F::Output {
+    /// #     struct Unpark(std::thread::Thread);
+    /// #     impl std::task::Wake for Unpark {
+    /// #         fn wake(self: std::sync::Arc<Self>) { self.0.unpark(); }
+    /// #     }
+    /// #     let waker = std::sync::Arc::new(Unpark(std::thread::current())).into();
+    /// #     let mut cx = std::task::Context::from_waker(&waker);
+    /// #     let mut future = std::pin::pin!(future);
+    /// #     loop {
+    /// #         match future.as_mut().poll(&mut cx) {
+    /// #             std::task::Poll::Ready(output) => return output,
+    /// #             std::task::Poll::Pending => std::thread::park(),
+    /// #         }
+    /// #     }
+    /// # }
+    /// # if cfg!(miri) { return Ok(()); } // real files: Miri's isolation has no filesystem
+    /// # let dir = tempfile::tempdir()?;
+    /// let db = block_on(persia::AsyncDb::open(dir.path().join("app.persia")))?;
+    /// let notes = block_on(db.create_collection_json(r#"{"name": "notes", "fields": {"body": {"type": "text"}}}"#))?;
+    /// let docs = vec![r#"{"id": "a", "body": "one"}"#.to_owned(), r#"{"id": "b", "body": "two"}"#.to_owned()];
+    /// block_on(notes.put_batch_json(docs))?;
+    /// assert!(block_on(notes.get("a"))?.is_some() && block_on(notes.get("b"))?.is_some());
+    ///
+    /// // The second text is not JSON: the call fails, and "c" is not put.
+    /// let docs = vec![r#"{"id": "c", "body": "three"}"#.to_owned(), "not json".to_owned()];
+    /// let err = block_on(notes.put_batch_json(docs)).unwrap_err();
+    /// assert_eq!(err.code(), persia::ErrorCode::InvalidArgument);
+    /// assert!(block_on(notes.get("c"))?.is_none());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    /// As [`Collection::put_batch_json`](crate::Collection::put_batch_json);
+    /// [`ErrorCode::Closed`](crate::ErrorCode::Closed) if the database closed before the job started.
+    pub fn put_batch_json(&self, docs: Vec<String>) -> JobFuture<()> {
+        let collection = self.collection.clone();
+        self.pool.submit(JobKind::PutBatchJson, move |_| {
+            collection.put_batch_json(&docs)
+        })
+    }
+
     /// [`Collection::get_json`](crate::Collection::get_json) on the pool. Dropping the future of a get that has
     /// started sets its cancellation token, as for [`get`](Self::get).
     ///

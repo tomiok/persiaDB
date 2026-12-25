@@ -96,7 +96,7 @@ Field types are `text`, `keyword`, `i64`, `f64`, `bool`, `datetime`, and `stored
 
 ## Documents and commits
 
-A `Collection` takes documents as a `persia::Document` (`put`, `put_batch`), as JSON (`put_json`), or as any `serde` type (`put_struct`). It reads them back with `get`, `get_json`, and `get_struct`, and removes one with `delete`. Documents are stored as CBOR (SPEC §6.4).
+A `Collection` takes documents as a `persia::Document` (`put`, `put_batch`), as JSON (`put_json`, `put_batch_json`), or as any `serde` type (`put_struct`). It reads them back with `get`, `get_json`, and `get_struct`, and removes one with `delete`. Documents are stored as CBOR (SPEC §6.4).
 
 `put` is an upsert by id, and `delete` writes a tombstone. A write that returned is visible to every later read on that database, committed or not (read-your-writes, SPEC §8.4). `commit` flushes every collection's writes into segments and publishes them. The database also commits in the background on its own thread, and at `Db::close`, which joins that thread.
 

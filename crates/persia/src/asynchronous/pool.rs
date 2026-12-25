@@ -52,6 +52,8 @@ pub enum JobKind {
     PutWithBlob,
     /// `AsyncCollection::put_json`, `AsyncCollection::put_struct` (the value's JSON).
     PutJson,
+    /// `AsyncCollection::put_batch_json`.
+    PutBatchJson,
     /// `AsyncCollection::get_json`, `AsyncCollection::get_struct`.
     GetJson,
     /// `AsyncCollection::search_json`.

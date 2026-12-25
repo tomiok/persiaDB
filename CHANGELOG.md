@@ -158,6 +158,12 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   of `Collection::schema_json`. The text is the create's own: a drop of the collection, or another create of its
   name, that runs afterwards does not change it, where `Collection::schema` reads the collection the name reaches
   at that moment.
+- `Collection::put_batch_json` and `AsyncCollection::put_batch_json` (ROADMAP 13.0.5; ADR-0063 and ADR-0064
+  amended): `put_batch` of documents given as JSON texts, each read with the collection's schema. Every text is read
+  before any document is put, so a text that is not a valid document fails the call and puts nothing; its message
+  starts with the text's position, counted from 0 (`document 1 of the batch: ...`). A closed or read-only database
+  and a dropped collection are refused before a text is read. A document rejected while the batch is put keeps the
+  ones before it, as in `put_batch`.
 
 ### Changed
 

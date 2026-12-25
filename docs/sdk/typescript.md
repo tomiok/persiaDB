@@ -171,6 +171,10 @@ A blob reference the store does not hold (`"not_found"`), or holds with another 
 (`"invalid"`), rejects the whole batch before anything is logged (SPEC §9.6, `Collection::put_batch`).
 The visibility rules above are SPEC §8.2.1 and §8.4.
 
+The server's `Put` and Rust's `Collection::put_batch_json` follow another rule: every document's text is read
+before any document is put, so one that is not valid refuses the whole batch. Which rule this method takes is open
+until `persia-ffi` lands ([c-abi.md](./c-abi.md), "Documents").
+
 `get` returns `null` when the id is absent. That is the normal outcome, and throwing would make every
 lookup a `try`. Corruption, I/O, `"poisoned"` and `"panic"` still throw. Go uses a sentinel instead
 ([go.md](./go.md)); both map to `PERSIA_NOT_FOUND`. If the Rust API picks a different split, both

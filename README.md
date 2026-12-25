@@ -30,7 +30,7 @@
 </p>
 
 <!-- BEGIN GENERATED progress:summary by `cargo xtask progress`. Do not edit by hand. -->
-**Alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **610 of 802** MVP leaves done (76%), 2 in progress (last snapshot 2026-12-25). Post-MVP work is 12 of 316 and sits outside that percentage.
+**Alpha.** [`PROGRESS.md`](./PROGRESS.md) counts **610 of 806** MVP leaves done (76%), 3 in progress (last snapshot 2026-12-25). Post-MVP work is 12 of 316 and sits outside that percentage.
 <!-- END GENERATED progress:summary -->
 
 On `main` today, the [`persia`](./crates/persia/src/lib.rs) crate opens a single-file database, stores documents and blobs, and runs a ranked search (BM25F, filters, sorts, facets, cursors) that relaxes by default when a query finds too few hits. Writes go through a checksummed WAL with crash recovery, and commits, merges, and compaction run on the database's own thread. The first release, `v0.1.0-alpha`, is an alpha. Format 1.0 is frozen, with no compatibility promise until the v1.0 release ([SPEC §15](./SPEC.md#15-versioning-and-compatibility)): a later `0.x` release may refuse a file this one wrote, so a database may have to be built again from the data it was indexed from ([`docs/stability.md`](./docs/stability.md#the-on-disk-format)). The internals are in [`SPEC.md`](./SPEC.md).
@@ -94,7 +94,7 @@ The sample runs in CI. It is the first sample of the [getting-started guide](htt
 Beyond the snippet:
 
 - **Schemas**: `create_collection` takes a `SchemaBuilder` schema. Field types are `text`, `keyword`, `i64`, `f64`, `bool`, `datetime`, and `stored`.
-- **Documents**: `put` (a `Document`), `put_batch`, `put_json`, `put_struct` (any `serde` type), `get`, `get_json`, `get_struct`, and `delete`.
+- **Documents**: `put` (a `Document`), `put_batch`, `put_json`, `put_batch_json`, `put_struct` (any `serde` type), `get`, `get_json`, `get_struct`, and `delete`.
 - **Search**: `SearchRequest` builders for `fields`, `filter`, `soft_filter`, `sort`, `limit`, `offset`, `after` (a cursor), `facets`, `explain`, and `relax`; or the request JSON with `search_json`.
 - **Blobs**: `Db::put_blob`, `Db::get_blob`, `Db::get_blob_range`, and `Collection::put_with_blob`, stored in the `<name>.persia.blobs` pack.
 - **Options**: `OpenOptions` (`read_only`, `create_if_missing`, `durability`, `memtable_bytes`, `block_cache_bytes`, ...). Every error carries a stable `ErrorCode`.
@@ -338,10 +338,10 @@ MVP (M0–M15) is the v1.0 release. The live graph, the burn-up, and the ready-n
 | **M7** Query engine & ranking | ✅ done | 51/51 |
 | **M8** Zero-results avoidance | 🔨 in progress | 56/60 |
 | **M9** Blob store | ✅ done | 44/44 |
-| **M10** Embedded API | 🔨 in progress | 117/121 |
+| **M10** Embedded API | 🔨 in progress | 117/124 |
 | **M11** Server | ⏳ blocked | 0/9 |
 | **M12** Cloud storage backends | 🔨 in progress | 5/56 |
-| **M13** Distribution & Kubernetes | 🔨 in progress | 11/61 |
+| **M13** Distribution & Kubernetes | 🔨 in progress | 11/62 |
 | **M14** SDKs | 🔨 in progress | 1/31 |
 | **M15** Benchmarks, hardening, v1.0 | 🔨 in progress | 40/84 |
 <!-- END GENERATED progress:milestones -->

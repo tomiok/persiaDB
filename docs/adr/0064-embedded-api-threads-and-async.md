@@ -4,7 +4,8 @@
   rayon's global pool); its "Cloud backends and 0.6.11" consequence resolved 2026-12-23 by ADR-0078; amended
   2026-12-24 (ROADMAP 13.0.4: `persia-server` uses `AsyncDb`, `committed_seq` is public); amended 2026-12-25
   (ROADMAP 10.1.87, 13.0.23: `schema_json`, and a create that resolves to its stored schema's JSON); amended
-  2026-12-25 (ROADMAP 13.0.20: the server's stop is bounded, and refuses writes once it began)
+  2026-12-25 (ROADMAP 13.0.20: the server's stop is bounded, and refuses writes once it began); amended
+  2026-12-25 (ROADMAP 13.0.5: `AsyncCollection::put_batch_json`)
 - Date: 2026-11-23
 - Related: SPEC §8.1, §8.2, §8.4, §8.5, §14; ROADMAP 10.1.6, 10.1.11, 10.2.1–10.2.3, 10.2.6; ADR-0029, ADR-0032,
   ADR-0063; `docs/sdk/c-abi.md`
@@ -460,3 +461,11 @@ Decided by the owner on 2026-12-25 (part 33, decision D1), before the document c
    (tokio's `test-util`).
 7. **Nothing new is depended on.** The timer and the signal are tokio's `time` and `sync`, which the workspace
    entry turns on. No `spawn_blocking`, no facade call, no change to the signal handlers or to the close.
+
+## Amendment (2026-12-25): `AsyncCollection::put_batch_json` (ROADMAP 13.0.5)
+
+Decided by the owner on 2026-12-25 (part 33, decision D4), before the server's first document call.
+
+1. **One more row of the ROADMAP 10.1.26 amendment's table**: `AsyncCollection::put_batch_json(Vec<String>)`, async;
+   every text is read on the pool, before any document is put; dropping the future once the job has started: runs
+   to its end. Its hidden `JobKind` is `PutBatchJson`, a write (ADR-0063, amendment of ROADMAP 13.0.5).
