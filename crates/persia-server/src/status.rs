@@ -47,9 +47,10 @@ pub(crate) const fn grpc_code(code: ErrorCode) -> Code {
 /// Any other code is the server's state or fault, and its embedded message may name the server's files: it is
 /// logged, and the status says only the code and the request id.
 ///
-/// The decision is by code alone. For the calls served it holds that such a message is about the caller's own
-/// input; a lower layer's failure can reach these codes too (a missing storage object is `NotFound`), which
-/// ROADMAP 13.0.22 settles before a call that reads segments or blobs is served.
+/// The decision is by code alone. `persia` keeps its storage out of two of these codes: no storage `NotFound` or
+/// `InvalidInput` is `NotFound` or `InvalidArgument` (ADR-0063, amended for ROADMAP 13.0.22). Other failures of
+/// the lower layers can still get one of them (`AlreadyExists`, `Unsupported`, `Limit`, `ReadOnly`; that
+/// amendment's item 5).
 const fn caused_by_request(code: Code) -> bool {
     matches!(
         code,
@@ -124,8 +125,8 @@ fn cut(message: &str) -> Cow<'_, str> {
     Cow::Owned(format!("{}{CUT}", message.get(..end).unwrap_or_default()))
 }
 
-/// The status of a call that reached a node whose database is not open: it is `starting` or `stopping`. The
-/// embedded code that fits is `Closed`.
+/// The status of a call a node does not serve in its phase: it is `starting`, or `stopping` (a write once the stop
+/// began, any call once the database is taken to be closed). The embedded code that fits is `Closed`.
 pub(crate) fn not_serving(doing: &str, id: &RequestId) -> Status {
     let code = ErrorCode::Closed;
     server_side(grpc_code(code), code, &format!("the server is {doing}"), id)
@@ -139,14 +140,6 @@ pub(crate) fn ahead(min_seq: u64, committed: u64, id: &RequestId) -> Status {
     let code = ErrorCode::Conflict;
     let text = format!("min_seq {min_seq} is above the newest commit of this node, {committed}");
     server_side(grpc_code(code), code, &text, id)
-}
-
-/// The status of a fault of the server's own that no embedded error states; `detail` goes to the log, never to the
-/// client. `INTERNAL` as `Io`, the embedded code of a failure that is not the caller's.
-pub(crate) fn fault(detail: &dyn std::fmt::Display, id: &RequestId) -> Status {
-    let code = ErrorCode::Io;
-    tracing::error!(request_id = %id, code = code.as_str(), "{detail}");
-    of_code(code, "", id)
 }
 
 /// The status of a call of `persia.proto` that the server does not serve yet; `leaf` is the ROADMAP leaf that
@@ -341,14 +334,135 @@ mod tests {
             Vec::<String>::new()
         );
         db.close().unwrap();
+    }
 
-        let status = fault(&"the-detail-of-the-fault", &id_named("log-test-fault"));
-        assert!(!status.message().contains("the-detail-of-the-fault"));
-        let lines = crate::test_log::lines("log-test-fault");
+    const WITHHELD: &str = "the server could not complete the call; its log has the details";
+
+    /// A real `Io` of the embedded API (ROADMAP 13.0.22): the code `persia` gives a failure of its storage that
+    /// is not the caller's. The open of a directory is one a test can make. The status says the code and the
+    /// request id, nothing of the path, and the cause is one `ERROR` line under that id.
+    ///
+    /// It passes without the leaf's classification change (this open was `Io` before it): it is the server half of
+    /// the leaf's [T], the status and the log line for that code. `persia`'s own tests hold the classification.
+    ///
+    /// The code of this open was run on Linux only; on macOS and Windows it is read from the code. The directory
+    /// opened is one inside the temporary directory, because a read-write open on Windows makes its lock file
+    /// beside the path it opens: that file is then removed with the temporary directory.
+    #[test]
+    fn an_io_failure_is_the_servers_and_is_logged() {
+        crate::test_log::capture();
+        let dir = tempfile::tempdir().unwrap();
+        let opened = dir.path().join("a-directory");
+        std::fs::create_dir(&opened).unwrap();
+        let failure = persia::Db::open(&opened).unwrap_err();
+        assert_eq!(failure.code(), ErrorCode::Io, "{failure}");
+        let cause = failure.to_string();
+        let path = opened.display().to_string();
+        assert!(cause.contains(&path), "{cause}");
+
+        let status = from_error(failure, &id_named("log-test-io"));
+        assert_eq!(status.code(), Code::Internal);
+        assert_eq!(key(&status), Some("PERSIA_IO"));
+        assert_eq!(
+            status.message(),
+            format!("PERSIA_IO: {WITHHELD} (request id log-test-io)")
+        );
+        assert!(!status.message().contains(&path));
+        let lines = crate::test_log::lines("log-test-io");
         assert_eq!(lines.len(), 1, "{lines:#?}");
         assert!(lines[0].contains("ERROR"), "{lines:#?}");
         assert!(lines[0].contains("code=\"PERSIA_IO\""), "{lines:#?}");
-        assert!(lines[0].contains("the-detail-of-the-fault"), "{lines:#?}");
+        assert!(
+            lines[0].contains(&cause),
+            "the whole embedded message: {lines:#?}"
+        );
+    }
+
+    /// A read that finds stored bytes gone, the local form of ROADMAP 13.0.22's case (no local file has a missing
+    /// segment object): a file closed, opened again read-write and cut under the open database. The read is the
+    /// server's failure, its status names neither the file nor the place, and the cause is logged.
+    ///
+    /// It passes without the leaf's classification change (a cut file was `Corrupt` before it): it is the server
+    /// half of the leaf's [T], the status and the log line for that code.
+    ///
+    /// The file is opened again because the process that wrote a file still reads what it wrote, and with no block
+    /// cache so that the read goes to the file. Unix only: whether Windows lets a file be cut under a database that
+    /// holds it open is not known.
+    #[cfg(unix)]
+    #[test]
+    fn a_read_of_missing_bytes_is_the_servers_and_its_cause_is_logged() {
+        const DOCUMENTS: u32 = 2000;
+        const CUT: u64 = 16384;
+
+        crate::test_log::capture();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        let db = persia::Db::open(&path).unwrap();
+        let notes = db
+            .create_collection_json(
+                r#"{"name": "notes", "fields": {"body": {"type": "text", "stored": true}}}"#,
+            )
+            .unwrap();
+        let schema = notes.schema().unwrap();
+        // Bodies that differ, drawn from 256 words: the file is several times the cut whatever the compression
+        // makes of them, and its index stays small (a word of its own for each place would be a term each).
+        let mut drawn = 0x9e37_79b9_u32;
+        let docs: Vec<persia::Document> = (0..DOCUMENTS)
+            .map(|n| {
+                let body: Vec<String> = (0..12)
+                    .map(|_| {
+                        drawn = drawn.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                        format!("w{:02x}", drawn >> 24)
+                    })
+                    .collect();
+                let json = format!(r#"{{"id": "n{n:04}", "body": "{}"}}"#, body.join(" "));
+                persia::Document::from_json(&json, &schema).unwrap()
+            })
+            .collect();
+        // One batch: one sync, where a put for each document would sync 2000 times.
+        notes.put_batch(&docs).unwrap();
+        db.close().unwrap();
+        // Under 1 MiB, so no compaction is ever due (SPEC §4.6) and nothing replaces the file while it is cut.
+        let len = std::fs::metadata(&path).unwrap().len();
+        assert!((4 * CUT..1 << 20).contains(&len), "{len} bytes");
+
+        let db = persia::OpenOptions::new()
+            .block_cache_bytes(0)
+            .open(&path)
+            .unwrap();
+        let notes = db.collection("notes").unwrap();
+        // The last document put: the cut leaves the first bytes of the file.
+        let last = format!("n{:04}", DOCUMENTS - 1);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(CUT)
+            .unwrap();
+        let failure = notes.get_json(&last).unwrap_err();
+        assert_eq!(failure.code(), ErrorCode::Corrupt, "{failure}");
+        let cause = failure.to_string();
+
+        let status = from_error(failure, &id_named("log-test-cut"));
+        assert_eq!(status.code(), Code::DataLoss);
+        assert_eq!(key(&status), Some("PERSIA_CORRUPT"));
+        assert_eq!(
+            status.message(),
+            format!("PERSIA_CORRUPT: {WITHHELD} (request id log-test-cut)")
+        );
+        let directory = dir.path().display().to_string();
+        assert!(!status.message().contains(&directory));
+        assert!(!status.message().contains("offset"));
+        let lines = crate::test_log::lines("log-test-cut");
+        assert_eq!(lines.len(), 1, "{lines:#?}");
+        assert!(lines[0].contains("ERROR"), "{lines:#?}");
+        assert!(lines[0].contains("code=\"PERSIA_CORRUPT\""), "{lines:#?}");
+        assert!(
+            lines[0].contains(&cause),
+            "the whole embedded message: {lines:#?}"
+        );
+        // What the close of a cut file answers is not this test's: ROADMAP 13.0.26.
+        drop(db);
     }
 
     #[test]
@@ -359,18 +473,6 @@ mod tests {
         assert_eq!(
             ahead.message(),
             "PERSIA_CONFLICT: min_seq 9 is above the newest commit of this node, 7 (request id req-7)"
-        );
-
-        // The detail is for the log: nothing of it is in the status.
-        let fault = fault(
-            &"the schema of /srv/data/app.persia did not serialize",
-            &id(),
-        );
-        assert_eq!(fault.code(), Code::Internal);
-        assert_eq!(key(&fault), Some("PERSIA_IO"));
-        assert_eq!(
-            fault.message(),
-            "PERSIA_IO: the server could not complete the call; its log has the details (request id req-7)"
         );
     }
 

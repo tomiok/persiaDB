@@ -137,13 +137,14 @@ impl Db {
     ///
     /// # Errors
     /// [`ErrorCode::AlreadyExists`] if anything is at `dest` or `<dest>.blobs` (nothing is written);
-    /// [`ErrorCode::InvalidArgument`] for an empty or malformed `dest`, [`ErrorCode::Unsupported`] for a URL of
-    /// another scheme; [`ErrorCode::Io`] if the file system fails (also a missing directory of `dest`, or one without
-    /// hard links); [`ErrorCode::Corrupt`] if a file is shorter than its last commit; as [`Db::commit`] for the commit
-    /// of a read-write database, [`ErrorCode::Poisoned`] among them; [`ErrorCode::Closed`]. Do not take an error to
-    /// mean `dest` is free: an `Io` error whose message says the backup was written comes from the last directory
-    /// sync, after both files are complete at their names (they may not survive a crash), and a removal during the
-    /// clean-up of a failed backup may itself fail (logged), leaving `dest` and its pack complete.
+    /// [`ErrorCode::InvalidArgument`] for an empty or malformed `dest` or one with no file name,
+    /// [`ErrorCode::Unsupported`] for a URL of another scheme; [`ErrorCode::Io`] if the file system fails (also a
+    /// missing directory of `dest`, or one without hard links); [`ErrorCode::Corrupt`] if a file is shorter than its
+    /// last commit; as [`Db::commit`] for the commit of a read-write database, [`ErrorCode::Poisoned`] among them;
+    /// [`ErrorCode::Closed`]. Do not take an error to mean `dest` is free: an `Io` error whose message says the
+    /// backup was written comes from the last directory sync, after both files are complete at their names (they may
+    /// not survive a crash), and a removal during the clean-up of a failed backup may itself fail (logged), leaving
+    /// `dest` and its pack complete.
     pub fn backup(&self, dest: impl AsRef<Path>) -> Result<()> {
         self.inner.backup(dest.as_ref())
     }
@@ -178,6 +179,11 @@ impl Inner {
                     ),
                 ));
             }
+        }
+        // After the look above, so a `dest` that exists keeps its answer; before the commit and the copy, whose
+        // temporary names the container would refuse only then (ROADMAP 13.0.22).
+        if dest.file_name().is_none() {
+            return Err(crate::db::no_file_name(&dest));
         }
         let images = self.committed_images()?;
         #[cfg(feature = "test-hooks")]

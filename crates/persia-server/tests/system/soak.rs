@@ -16,8 +16,6 @@ struct Seen {
     shared: BTreeMap<String, i64>,
     /// The names of its own that it created and did not drop.
     own: BTreeSet<String>,
-    /// Creates answered `NOT_FOUND`: the collection was made, and dropped before the call read its schema.
-    dropped_under_create: usize,
     /// How long each call took.
     latencies: Vec<Duration>,
 }
@@ -78,17 +76,14 @@ impl Churner {
                 Some(self.seen.answer(&created, seq, context))
             }
             Err(status) => {
+                // The one refusal the race allows. A create answers with the schema its own call stored (ROADMAP
+                // 13.0.23), so another client's drop of the name never makes it `NOT_FOUND`.
                 let code = self.seen.refusal(&status, context);
-                match (status.code(), code.as_str()) {
-                    (Code::AlreadyExists, "PERSIA_ALREADY_EXISTS") => {}
-                    // The create made the collection and another client's drop removed it before the call
-                    // read its schema back (`service.rs`): the create counts.
-                    (Code::NotFound, "PERSIA_NOT_FOUND") => {
-                        *self.seen.shared.entry(name).or_default() += 1;
-                        self.seen.dropped_under_create += 1;
-                    }
-                    _ => panic!("{context}: create: {status:?}"),
-                }
+                assert_eq!(
+                    (status.code(), code.as_str()),
+                    (Code::AlreadyExists, "PERSIA_ALREADY_EXISTS"),
+                    "{context}: create: {status:?}"
+                );
                 None
             }
         }
@@ -319,7 +314,6 @@ struct Total {
     /// The names the database must hold at the end.
     expected: BTreeSet<String>,
     latencies: Vec<Duration>,
-    dropped_under_create: usize,
 }
 
 impl Total {
@@ -334,7 +328,6 @@ impl Total {
             self.expected.extend(client.own);
             self.ids.extend(client.ids);
             self.latencies.extend(client.latencies);
-            self.dropped_under_create += client.dropped_under_create;
         }
         for (name, net) in shared {
             assert!(
@@ -456,13 +449,12 @@ fn many_clients_at_once_see_one_consistent_database() {
     assert_eq!(names, expected, "{context}");
     println!(
         "soak: seed {seed}, {CLIENTS} clients, {} of {} calls in {took:?} (p50 {:?}, p99 {:?}, max {:?}), \
-         {responses} request ids, {} creates answered NOT_FOUND, {opens} read-only opens, {} collections",
+         {responses} request ids, {opens} read-only opens, {} collections",
         total.latencies.len(),
         CLIENTS * steps,
         total.latency(50),
         total.latency(99),
         total.latency(100),
-        total.dropped_under_create,
         names.len()
     );
 }

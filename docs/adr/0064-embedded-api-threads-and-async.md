@@ -2,7 +2,9 @@
 
 - Status: proposed; amended 2026-11-30 (ROADMAP 15.2.23: the search pool is the engine's own, four threads, not
   rayon's global pool); its "Cloud backends and 0.6.11" consequence resolved 2026-12-23 by ADR-0078; amended
-  2026-12-24 (ROADMAP 13.0.4: `persia-server` uses `AsyncDb`, `committed_seq` is public)
+  2026-12-24 (ROADMAP 13.0.4: `persia-server` uses `AsyncDb`, `committed_seq` is public); amended 2026-12-25
+  (ROADMAP 10.1.87, 13.0.23: `schema_json`, and a create that resolves to its stored schema's JSON); amended
+  2026-12-25 (ROADMAP 13.0.20: the server's stop is bounded, and refuses writes once it began)
 - Date: 2026-11-23
 - Related: SPEC §8.1, §8.2, §8.4, §8.5, §14; ROADMAP 10.1.6, 10.1.11, 10.2.1–10.2.3, 10.2.6; ADR-0029, ADR-0032,
   ADR-0063; `docs/sdk/c-abi.md`
@@ -392,3 +394,69 @@ Decided by the owner on 2026-12-24 (part 32, decisions 3 and 4), before the serv
    `Db::committed_seq` (ADR-0063, amendment of ROADMAP 13.0.4) that item 13 of the **ROADMAP 10.1.26 amendment**
    requires. That amendment's table row of hidden test hooks no longer lists it. Item 9's
    "`Db::committed_seq` shows the latest commit" now names the public call.
+
+## Amendment (2026-12-25): the async forms of `schema_json` and `create_collection_json_stored` (ROADMAP 10.1.87, 13.0.23)
+
+Decided by the owner on 2026-12-25 (part 33, decision D3), with ADR-0063's amendment of the same leaves. Two rows join
+the table of the ROADMAP 10.1.26 amendment:
+
+| Call | Form | Dropping the future once the job has started |
+|---|---|---|
+| `AsyncDb::create_collection_json_stored(impl Into<String>)` | async, resolves to `(AsyncCollection, String)`; the JSON is read, and the stored schema's text written, on the pool | runs to its end (created and committed; the handle and the text are discarded) |
+| `AsyncCollection::schema_json()` | synchronous on `AsyncCollection`: a lookup in the published state and a text written from it on the caller's thread, as `schema()` | (no job) |
+
+1. **`AsyncCollection::schema_json`** is the synchronous form that item 13 of the ROADMAP 10.1.26 amendment
+   requires of a call that does no I/O of its own; item 14 there covers it as it covers `schema()`. Tested in
+   `crates/persia/tests/async_calls.rs`: it queues no job.
+2. **One job.** The create, its commit and the stored schema's text are one job of the pool, under the writer's
+   mutex (item 1): what the future resolves to is fixed before the job ends, so nothing that runs after it, a drop
+   or another create of the name, reaches it. A schema read through the handle afterwards is the schema of the
+   collection the name reaches then.
+3. **Item 13, as for every write.** Dropped before its job starts, it is skipped and creates nothing; once started
+   it runs to its end; still queued at `close`, it resolves `Closed`. Its job kind is the creates'.
+4. **The server** (the amendment of ROADMAP 13.0.4) builds `CreateCollection`'s answer from that one future and
+   reads only `manifest_seq` after it (SPEC §12.2). It does not call `AsyncCollection::schema_json`, which would
+   write the text on a runtime thread.
+5. **Tested** in `crates/persia/tests/async_calls.rs`: in the tables of item 9 of the ROADMAP 10.1.26 amendment,
+   and on a pool of one thread with a create, a drop and a create of another schema queued in that order, where
+   the first future resolves to its own text. That order does not hold the read's place under the mutex
+   (ADR-0063, the amendment of the same leaves, item 6).
+6. **No Go, TypeScript or C form** of the async call (item 10 of the ROADMAP 10.1.26 amendment).
+
+## Amendment (2026-12-25): the server's stop is bounded (ROADMAP 13.0.20)
+
+Decided by the owner on 2026-12-25 (part 33, decision D1), before the document calls.
+
+1. **Item 3 of the 2026-12-24 amendment reads** "... It stops in this order: stop accepting and refuse writes,
+   wait for its connections for at most the stop bound (SPEC §14), `AsyncDb::close` awaited to its end, then the
+   runtime. A job still queued at close resolves `Closed`." Its last sentence, on a drain with no deadline, is
+   replaced by items 2 and 3 here.
+2. **The wait is the transport's, the bound is the server's.** tonic's serve future ends only when every
+   connection has, with no timer, and tonic spawns each connection without keeping a handle on it. The server
+   races that future against a timer that starts when the stop fires (`STOP_BOUND`, 5 s, a constant until ROADMAP
+   13.0.10 makes it a setting, with 11.4.1), and at the bound stops waiting. It cannot end the connections: they
+   are dropped with the runtime, after the close, and a peer reads its connection's end with no status (`UNKNOWN`,
+   "transport error", at a tonic client) unless a `Closed` answer could still be written. The server exits 0 and
+   logs one warning. An orderly cut is ROADMAP 13.0.10.
+3. **The close is never raced.** The bound covers the wait for connections only. `AsyncDb::close` is awaited to
+   its end whatever the bound cut: a close whose future is dropped finishes on a detached thread, which the
+   process's exit would kill in the middle of the final commit. A job that is running at the close runs to its end
+   (item 13), so a long job, unlike a slow peer, still holds a stop past the bound (ROADMAP 13.0.10).
+4. **Writes are refused from the stop on.** The server's phase gains `Stopping`, between `Ready` and `Closing`, set
+   before the transport is told to stop: the database is still there, a read and the `manifest_seq` of a call in
+   flight are served, and a write is refused with `Closed` under the lock that queues one, so no write is queued
+   once the stop began. One helper submits every write the server serves. A handler that waits on its client and
+   not on a job (the `Put` stream of ROADMAP 13.0.5, when it lands) is to watch a signal the stop sets, raced
+   against its read and never against a job: it is to read no further message and to be answered `Closed` once its
+   batch returned. "Answered" is what the server does: measured in part 33, a client still sending large messages
+   read a transport error in 13 of 75 stops.
+5. **What the refusal does not say.** It means "not applied" inside the server only. A write in flight whose job
+   ends during the close is applied and answers `Closed` too (its `manifest_seq` is read after the job, from a node
+   that is closing), so SPEC §12.2's rule stands: a write that failed `UNAVAILABLE` may have been applied.
+6. **The bound is a parameter, for the tests.** `serve` takes one options value. The binary passes `STOP_BOUND`;
+   a test that is not about the bound passes `Duration::MAX`, so a stop that needed the bound fails it. A zero
+   bound is a timer of about a millisecond (measured: never ready at its first poll): it is used only beside a
+   peer that can never end, or by a test that asserts nothing after its stop, and orders nothing. No paused clock
+   (tokio's `test-util`).
+7. **Nothing new is depended on.** The timer and the signal are tokio's `time` and `sync`, which the workspace
+   entry turns on. No `spawn_blocking`, no facade call, no change to the signal handlers or to the close.

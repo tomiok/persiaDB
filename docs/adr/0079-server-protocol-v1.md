@@ -80,19 +80,21 @@ critic that checked their claims against the sources) laid out the options; the 
      to branch on, since several codes share a gRPC code. `x-request-id` is on a request (optional) and on every
      response the service produces.
    - **The server's own refusals** carry `persia-error-code` too, with the name of the embedded code whose meaning
-     fits, and no new code: a node that is starting or stopping is `UNAVAILABLE` / `PERSIA_CLOSED` (today
-     the server accepts only while its database is open, so no client sees either yet: 13.0.9 and 13.0.10 make the
-     two phases reachable); a `min_seq` above
-     the newest commit of a read-write node is `ABORTED` / `PERSIA_CONFLICT` (a writer publishes every commit it
-     makes, so a larger seq comes from a replaced or restored file, another database, or the power-loss window of
-     §8.6, the class a refresh that finds an older commit already reports as `Conflict`, ADR-0063 item 8; what a
-     reader behind `min_seq` answers is 13.2); a schema that does not serialize after a create is `INTERNAL` /
-     `PERSIA_IO`; an absent `BlobRef` is `INVALID_ARGUMENT` / `PERSIA_INVALID_ARGUMENT` (13.0.7: `GetBlob`). A call not served
-     yet is `UNIMPLEMENTED` without the key, as are the statuses tonic makes itself.
+     fits, and no new code: a node that is starting or stopping is `UNAVAILABLE` / `PERSIA_CLOSED` (a stopping node
+     since ROADMAP 13.0.20: it refuses the writes that reach it once the stop began, SPEC §14 and ADR-0064's
+     amendment for that leaf; a starting one once 13.0.9 lets the server accept before its open ends); a `min_seq`
+     above the newest commit of a read-write node is `ABORTED` / `PERSIA_CONFLICT` (a writer publishes every commit
+     it makes, so a larger seq comes from a replaced or restored file, another database, or the power-loss window
+     of §8.6, the class a refresh that finds an older commit already reports as `Conflict`, ADR-0063 item 8; what a
+     reader behind `min_seq` answers is 13.2); an absent `BlobRef` is `INVALID_ARGUMENT` /
+     `PERSIA_INVALID_ARGUMENT` (13.0.7: `GetBlob`). A call not served yet is `UNIMPLEMENTED` without the key, as
+     are the statuses tonic makes itself.
    - **The message policy.** A status message is for people and not stable. For the codes a request causes
      (`NOT_FOUND`, `ALREADY_EXISTS`, `INVALID_ARGUMENT`, `RESOURCE_EXHAUSTED`, `FAILED_PRECONDITION`,
      `DEADLINE_EXCEEDED`) it is the embedded message. For the others it is a fixed text with the code's name and the
      request id, and the embedded message, which may name the server's files, goes to the server's log under that id.
+     The decision is by code alone; for the storage it holds because `persia` gives no storage `NotFound` or
+     `InvalidInput` a caller's code (ADR-0063, amended for ROADMAP 13.0.22; decided 2026-12-25, part 33, decision D2).
      Every message is cut to 1024 bytes at a character boundary: a status travels in headers, percent-encoded, and a
      client may refuse a header list above 16 KiB.
    - **Request ids.** A client's `x-request-id` is kept when it is 1 to 128 bytes of `A`–`Z`, `a`–`z`, `0`–`9`, `-`,

@@ -553,7 +553,9 @@ blocked for the copy:
    one directory, and so do the temporary names of step 4. The async form (`AsyncDb::backup`, ADR-0064 item 11)
    makes the path absolute at the call, so a change of the working directory before its job runs does not move the
    backup; the synchronous form writes while the call runs. A `file://` URL has no relative form (§10.2): one
-   without an absolute path is `InvalidArgument`.
+   without an absolute path is `InvalidArgument`. So is a `dest` with no file name (it ends in `..`) at which
+   nothing is: it is refused before the commit of step 2 and before anything is written (ROADMAP 13.0.22;
+   ADR-0063, amended).
 2. On a read-write database, under the writer mutex (one write's time): a commit (§4.5), so the copy holds every
    write that returned before the call; then a hold on automatic compaction (§4.6) and one on blob GC (§9.5), kept
    until the copy ends; then the container's committed state, then the pack's, in that order (the rule of the third
@@ -2771,7 +2773,10 @@ open's recovery may still truncate or quarantine an uncommitted tail (§4.5.1). 
   creation defaults on. `PERSIA_OPEN_MUST_EXIST` beside `PERSIA_OPEN_READ_ONLY` is the same open.
 
 A parent that exists and is not a directory is an error (an invalid argument: the path cannot name a file), for
-every mode, and nothing is created. Creating the directories is the facade's step (`persia::Db`, ROADMAP 10.1.9):
+every mode, and nothing is created. A path with no file name (it ends in `..`) that names nothing cannot name a
+file either: where the open would create the container it is an invalid argument and nothing is created, parents
+included (ROADMAP 13.0.22; ADR-0063, amended), and an open that does not create fails as for any missing path.
+Creating the directories is the facade's step (`persia::Db`, ROADMAP 10.1.9):
 it creates the missing parents, then the container. The container create of §4.5.1 still writes a temporary file
 in a directory that already exists, and still refuses to replace a name that is taken.
 `persia_engine::db::Database` keeps its separate `create` and `open`, and that `create` fails when the parent
@@ -4443,9 +4448,10 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
 - `CreateCollection` takes a schema's JSON and returns the stored schema's JSON (field ids filled); `ListCollections`
   returns every collection name, never paged (a paged listing would be a new call); `DropCollection` takes a name
   (ROADMAP 13.0.18). Create and drop commit before they return, so their `manifest_seq` includes the change.
-  The schema `CreateCollection` returns is read by name once its commit is made: a `DropCollection` of that name
-  that lands in between makes a create that was applied answer `NOT_FOUND`, and a drop followed by another create
-  returns the newer collection's schema (an answer tied to the call is ROADMAP 13.0.23).
+  The schema `CreateCollection` returns is the one its own call stored (ROADMAP 13.0.23): the create returns it
+  with its commit, so a `DropCollection` of that name, or a drop followed by another create, that lands before
+  the response is built changes neither the answer's code nor its schema. Its `manifest_seq` is read after, and
+  may include such a later change.
 - `Put` is a client stream: each message names a collection and holds one or more documents' JSON. Blob bytes never
   travel in `Put`; a document refers to a blob stored by `PutBlob` through its `blob` object (§9.5, §9.6). Whether
   the messages of one stream may name different collections, what a message with no documents means, how a message
@@ -4493,25 +4499,35 @@ The metadata key `persia-error-code` holds the code's name (`PERSIA_NOT_FOUND`, 
 branch on, since several codes share a gRPC code. The service's own refusals carry it too: a node that is starting
 or stopping answers `UNAVAILABLE` with `PERSIA_CLOSED`; a `min_seq` above the newest commit of a read-write node
 (whose seqs come from no other node until ROADMAP 13.2) answers `ABORTED` with `PERSIA_CONFLICT`; an absent
-`BlobRef` answers `INVALID_ARGUMENT` with `PERSIA_INVALID_ARGUMENT`. No client meets the first of them yet: until
-ROADMAP 13.0.9 and 13.0.10 the server accepts only while its database is open, so during a start a client waits,
-and during a stop it sees the transport's refusals, which carry neither key and whose code is the client library's
-(observed with a tonic 0.14 client: a refused connection is `UNAVAILABLE`, and a stream the stop cut `INTERNAL` or
-`CANCELLED`; that mapping depends on how the client is built, and tonic promises none of it). A call the server
-does not serve yet answers `UNIMPLEMENTED` without the key. So does tonic's handling before or around the
-service: a message that does not decode (`INTERNAL`), one larger than the maximum message size (`OUT_OF_RANGE`),
-an unknown method (`UNIMPLEMENTED`), a client deadline that passed (`CANCELLED`). Only `UNAVAILABLE` is worth
-retrying blindly, with backoff, as only `Transient` is in the embedded API; a poisoned writer stays unavailable
-until it is restarted.
-A write whose client gave up (`CANCELLED`, `DEADLINE_EXCEEDED`), or that failed with `UNAVAILABLE`, `INTERNAL` or
-`DATA_LOSS`, may have been applied: a retried `Put` replaces the same documents, and a retried `CreateCollection`
-may answer `ALREADY_EXISTS`.
+`BlobRef` answers `INVALID_ARGUMENT` with `PERSIA_INVALID_ARGUMENT`. No client meets a starting node yet: until
+ROADMAP 13.0.9 the server accepts only once its database is open, so during a start a client waits. A stopping
+node (§14) answers `PERSIA_CLOSED` to a write that reaches the service once the stop began, to any call that
+reaches it once the database is closing, and to a call whose job was still queued then. During a stop a client
+also sees the transport's refusals, which carry neither key and whose code is the client library's (observed with
+a tonic 0.14 client: a refused connection is `UNAVAILABLE`, a call started on a connection that was told to go
+away `CANCELLED`, a stream the stop cut `INTERNAL` or `CANCELLED`, and a call whose connection the server closed
+with no status `UNKNOWN`; that mapping depends on how the client is built, and tonic promises none of it; ROADMAP
+13.0.10). A call the server does not serve yet answers `UNIMPLEMENTED` without the key. So does tonic's handling
+before or around the service: a message that does not decode (`INTERNAL`), one larger than the maximum message
+size (`OUT_OF_RANGE`), an unknown method (`UNIMPLEMENTED`), a client deadline that passed (`CANCELLED`). Only
+`UNAVAILABLE` is worth retrying blindly, with backoff, as only `Transient` is in the embedded API; a poisoned
+writer stays unavailable until it is restarted.
+A write whose client gave up (`CANCELLED`, `DEADLINE_EXCEEDED`), that failed with `UNAVAILABLE`, `INTERNAL` or
+`DATA_LOSS`, or whose connection was closed with no status (`UNKNOWN` at a tonic client), may have been applied: a
+retried `Put` replaces the same documents, and a retried `CreateCollection` may answer `ALREADY_EXISTS`.
 
 The status message is for people and not stable. For the codes a request causes (`NOT_FOUND`, `ALREADY_EXISTS`,
 `INVALID_ARGUMENT`, `RESOURCE_EXHAUSTED`, `FAILED_PRECONDITION`, `DEADLINE_EXCEEDED`), it is the embedded error's
 message, the same text the embedded API gives. For the others it names the code and the request id: the embedded
-message, which may name the server's files, is logged by the server under that id. A message is cut to 1024 bytes
-at a character boundary.
+message, which may name the server's files, is logged by the server under that id. The server decides from the
+code alone, so the embedded API keeps two failures of its storage layers out of those codes (ROADMAP 13.0.22;
+ADR-0063, amended): an object the store lacks, and a key, a range or an argument a storage layer refuses, are `Io`
+(`INTERNAL`), not `NotFound` or `InvalidArgument`. Their status names no key and no path, and the cause is in the
+log under the request id. A blob chunk object (§9.4) that its manifest names and the store lacks is `Corrupt`
+(`DATA_LOSS`), as it was. A blob whose manifest object the store lacks is `NotFound` (`NOT_FOUND`), as a reference
+that names no stored blob is (§9.5). What a remote reader answers for a segment object it does not find is ROADMAP
+12.3.1 and 13.2.5. A stored document that does not fit its collection's schema when it is written as JSON is `Io`
+as well. A message is cut to 1024 bytes at a character boundary.
 
 **Request ids.** A request may carry the metadata key `x-request-id`: 1 to 128 bytes of `A`–`Z`, `a`–`z`, `0`–`9`,
 `-`, `_`, `.`, `:`. The server replaces an absent one, or one that breaks that rule, with an id of its own: 32
@@ -4593,12 +4609,24 @@ Until ROADMAP 11.4.1 the server takes flags only: `--db <PATH>` (required; the o
 container is created), `--must-exist` (create nothing), `--listen <IP:PORT>` (default `127.0.0.1:7878`: loopback
 while the server has no authentication, ROADMAP 13.0.11; port 0 picks a free one), `--log-level`
 (`error`|`warn`|`info`|`debug`|`trace`, default `info`, plain text to standard error), `--version`. It serves
-read-write only until ROADMAP 13.2. It stops on SIGINT or SIGTERM (Ctrl-C on Windows): it stops accepting, ends
-the calls in flight, waits for its connections to end, closes the database (its final commit), and exits 0. That
-wait has no deadline until ROADMAP 13.0.10: a connection with no call in flight ends when its peer acknowledges
-the shutdown, so a peer that never answers, or one that connected and sent nothing, holds the stop and the final
-commit. A log line that cannot be written is dropped. Exit status: 2 for a usage error, 3 when the open fails on
-corrupt bytes, 1 for any other failure.
+read-write only until ROADMAP 13.2. It stops on SIGINT or SIGTERM (Ctrl-C on Windows), in this order (ROADMAP
+13.0.20). It stops accepting connections. From then on a write the server serves (`Commit`, `CreateCollection`,
+`DropCollection`; `Put` and `Delete` from ROADMAP 13.0.5, `PutBlob` from 13.0.7) that reaches the service is
+refused with `UNAVAILABLE` and `PERSIA_CLOSED` and is not applied; a read is still served, and so is a call in
+flight, until the database closes. The server waits for its connections to end, for at most the stop bound: 5
+seconds from the signal, a constant until ROADMAP 13.0.10 makes it a setting (with 11.4.1). A connection with no
+call in flight ends when its peer acknowledges the shutdown, so only a peer that never answers, one that connected
+and sent nothing, or a call that has not ended holds the wait to the bound. At the bound, or earlier once every
+connection has ended, the server closes the database: a job still queued is refused with `PERSIA_CLOSED`, a job
+that is running runs to its end, and the final commit is made. The close is never cut and the bound does not
+cover it, so a job that is running at the bound holds the stop past it. A write in flight whose job ends during
+the close is applied, and what its client reads is `PERSIA_CLOSED` or a closed connection: the status alone does
+not say that a write was not applied (§12.2 "Errors"). After the close a connection still open is closed with no
+status, which a client's library reports in its own way (§12.2 "Errors"), unless its `PERSIA_CLOSED` answer could
+still be written. The server exits 0, also when the bound cut the wait, which it logs as one warning. Whoever
+sends the signal and kills after a grace period allows for the bound and for the final commit. A second signal
+changes nothing (ROADMAP 13.0.10). A log line that cannot be written is dropped. Exit status: 2 for a usage error,
+3 when the open fails on corrupt bytes, 1 for any other failure.
 `PERSIA_LIB` is not a server knob. It is a runtime variable of the Go embedded SDK only
 (`persia_purego`, `docs/sdk/go.md`): the path of the shared library, read when that package's `Open`
 runs. The server does not read it, and a future server knob must not take that name.

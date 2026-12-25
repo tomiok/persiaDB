@@ -674,3 +674,78 @@ The server returns `manifest_seq` on every response (SPEC §12.2), and `persia-s
    `hold_maintenance`, read-only before and after a refresh), in `async_calls.rs` (no job queued), and in a unit
    test of `crates/persia/src/db.rs` (`Closed` after a close, read-write and read-only, on the state both `Db` and
    `AsyncDb` read: both closes take their handle, so no caller can ask afterwards). `docs/sdk/c-abi.md` says when it gets a C form.
+
+## Amendment (2026-12-25): storage failures are not a caller's codes (ROADMAP 13.0.22)
+
+The server shows a status's embedded message by its code alone (SPEC §12.2 "Errors", ADR-0079 item 7). The mapping
+by kind of item 9 gave two of the codes a request causes to failures of the storage layers: a storage `NotFound`
+was `NotFound`, and an `InvalidInput` of the storage or of the container was `InvalidArgument`. `persia` passes a
+store no key and no range, and no collection name makes an invalid key, so neither was about the caller's input,
+with one exception: a path with no file name. The owner decided on 2026-12-25 (part 33, decision D2):
+
+1. **A storage `NotFound` is `Io`**, under an engine error and under a blob error. The classifier does not decide
+   what a missing object means. A layer that knows that stored data names the object reports corruption itself
+   (`is_corruption`, which the mapping asks first), as the blob store does for a chunk object its manifest names,
+   and the blob store reads a missing manifest object as the blob's absence (`NotFound`), not as a storage failure.
+   What a remote reader answers for a segment object it does not find is ROADMAP 12.3.1 and 13.2.5.
+2. **An `InvalidInput` of the storage or of the container is `Io`**, as the format layer's already is (item 8,
+   "Fallbacks"): a key, a range or an argument the engine built.
+3. **The one container argument that is a caller's is refused by `persia`**: a path with no file name
+   (`missing/..`) given to `Db::open`, when the open would create the file, or to `Db::backup`, when nothing is at
+   `dest`, is `InvalidArgument` from the facade, before a directory or a file is created. The code is the one it
+   had; the open no longer leaves the path's missing directories behind.
+4. **`Collection::get_json` maps its writer's failure to `Io`**, not through `DocumentError`'s mapping: a stored
+   document that does not fit its collection's schema is an invariant that did not hold, as
+   `SearchResponse::to_json` already reports it. `get_struct` follows. `Collection::to_struct`, whose document is
+   the caller's, keeps `InvalidArgument` and `Limit`.
+5. **What does not change.** A lower layer's failure can still get another code a request causes: a container's
+   `AlreadyExists` and `ReadOnly`, `Unsupported` for stored bytes this build does not read, `Limit` for a manifest
+   or a segment past its size, a replay's refusals at an open. The decision is about a storage `NotFound` and
+   `InvalidInput`, not a promise that every such code is about the request.
+6. No signature changes and the snapshot is unchanged: a fix of behavior that contradicted `docs/sdk/c-abi.md`
+   (`docs/stability.md`). A table test holds the rule (`no_storage_kind_gets_a_callers_code` in
+   `crates/persia/src/error/classify/tests.rs`): no kind of the storage, container or format layers has the code
+   `NotFound`, `InvalidArgument`, `Limit` or `Cancelled`.
+
+## Amendment (2026-12-25): a collection's schema as JSON, and a create that returns it (ROADMAP 10.1.87, 13.0.23)
+
+Item 4 promises a `persia::Result` path beside each method of a re-exported type that a caller needs. The JSON of a
+stored schema had none: a caller read `Collection::schema` and called `CollectionSchema::to_json`, which returns the
+engine's `SchemaError`. `persia-server`, which may name no engine type, did so for `CreateCollection` and mapped a
+failure to `INTERNAL` by its text. The owner decided on 2026-12-25 (part 33, decision D3):
+
+1. **`Collection::schema_json(&self) -> Result<String>`** is `Collection::schema` written as JSON on the facade's
+   error type: every option written out, with its field ids and analyzer versions (SPEC §6.2, §8.7), the text
+   `CollectionSchema::to_json` writes, for the collection the handle's name reaches at the call. It joins the JSON
+   calls of item 4 and of the amendment of ROADMAP 10.1.29 (`put_json`, `get_json`, `search_json`) and is the Rust
+   form of the C ABI's `persia_collection_schema` (`docs/sdk/c-abi.md`). Its errors are `Collection::schema`'s.
+2. **A schema that does not serialize is `Io`.** No schema value is known to fail: the writer has no error that
+   depends on a value (every key is a string, and a number that is not finite is written as `null`), and a
+   create's commit wrote the same text into the manifest. The facade keeps the path and maps it itself: an
+   internal invariant that did not hold (item 8, "Fallbacks"), never the `InvalidArgument` that `SchemaError`'s
+   mapping gives its `Json` variant for a caller's text.
+3. The other ten signatures that name an engine error type stay as item 4 and the amendment of ROADMAP 10.1.29
+   left them; a path beside `CollectionSchema::evolve` is ROADMAP 10.1.80's.
+
+A handle is a name, so the schema a caller reads after a create is that of the collection the name reaches then,
+not the one the create stored: a drop, or a drop and another create, can land in between. `persia-server` answered
+`CreateCollection` that way (ROADMAP 13.0.23). Decided with the above:
+
+4. **`Db::create_collection_json_stored(&self, json: &str) -> Result<(Collection, String)>`** is
+   `Db::create_collection_json` that also returns the JSON of the schema the call stored, the text of item 1. It
+   is built inside the create's write, under the writer's mutex, from the snapshot the create's commit published,
+   before any other write can run: a drop of the collection, another create of its name or a later change of its
+   schema does not alter what the call returned. Its errors are `create_collection_json`'s; a text that does not
+   serialize (item 2), or a collection that is not in the snapshot its create published, is `Io` after the commit
+   and leaves the collection created.
+5. **A tuple, and the JSON form only.** The pair is the handle `create_collection_json` returns and a `String`:
+   no new type. It is the first tuple a function of the surface returns, and a tuple cannot grow: a call that
+   returns more is a new call. The typed `create_collection` gets no such form: the engine stores the
+   `CollectionSchema` it is given, unchanged, so its caller holds the stored schema already.
+6. **What holds the placement.** No test fails when the text is built after the write returned: the tests order
+   their calls on a pool of one thread, where nothing runs between a job's write and its own later read. The
+   read under the mutex is held by review and by the comment at the read.
+7. Additive: four lines of `crates/persia/public-api.txt` with the async forms (ADR-0064, amended for the same
+   leaves), a minor release (`docs/stability.md`), each with a doctest (the amendment of ROADMAP 10.3.1). Tested
+   in `crates/persia/tests/collections.rs` and `async_calls.rs`, and through the server in
+   `crates/persia-server/src/service.rs` and `tests/grpc.rs`.

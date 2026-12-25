@@ -161,7 +161,7 @@ fn container_cases() -> Vec<(ErrorCode, ContainerError)> {
         ),
         (Poisoned, ContainerError::Poisoned),
         (
-            InvalidArgument,
+            Io,
             ContainerError::InvalidInput("Locked is not a variant here".into()),
         ),
         (FALLBACK, ContainerError::OutOfMemory { bytes: 1 << 40 }),
@@ -221,7 +221,7 @@ fn storage_cases() -> Vec<(ErrorCode, ErrorKind, StorageError)> {
     format_error!(corrupt, corrupt);
     vec![
         (
-            NotFound,
+            Io,
             ErrorKind::NotFound,
             StorageError::NotFound { key: key() },
         ),
@@ -266,12 +266,12 @@ fn storage_cases() -> Vec<(ErrorCode, ErrorKind, StorageError)> {
             },
         ),
         (
-            InvalidArgument,
+            Io,
             ErrorKind::InvalidInput,
             StorageError::InvalidKey(Key::new("").unwrap_err()),
         ),
         (
-            InvalidArgument,
+            Io,
             ErrorKind::InvalidInput,
             StorageError::InvalidRange {
                 key: key(),
@@ -307,10 +307,14 @@ fn storage_errors_by_kind() {
     }
 }
 
-/// Every class of every lower error, with its code. The `match`es in [`every_kind_is_listed`] have no wildcard, so a
-/// class added or renamed in `persia-storage` or `persia-format` fails to compile until it has a row here.
-#[test]
-fn every_storage_and_format_kind_has_its_code() {
+/// The three kind tables: every class of every lower error, with its code.
+type KindTables = (
+    [(FormatErrorKind, ErrorCode); 4],
+    [(ContainerErrorKind, ErrorCode); 12],
+    [(StorageErrorKind, ErrorCode); 7],
+);
+
+fn kind_tables() -> KindTables {
     use persia_engine::error_kinds::{
         ContainerErrorKind as C, FormatErrorKind as F, StorageErrorKind as S,
     };
@@ -331,18 +335,26 @@ fn every_storage_and_format_kind_has_its_code() {
         (C::AlreadyExists, AlreadyExists),
         (C::ReadOnly, ReadOnly),
         (C::Poisoned, Poisoned),
-        (C::InvalidInput, InvalidArgument),
+        (C::InvalidInput, Io),
         (C::Encode, FALLBACK),
     ];
     let storages = [
-        (S::NotFound, NotFound),
+        (S::NotFound, Io),
         (S::Conflict, Conflict),
         (S::Transient, Transient),
         (S::Corrupt, Corrupt),
         (S::Io, FALLBACK),
-        (S::InvalidInput, InvalidArgument),
+        (S::InvalidInput, Io),
         (S::Unsupported, Unsupported),
     ];
+    (formats, containers, storages)
+}
+
+/// Every class of every lower error, with its code. The `match`es in [`every_kind_is_listed`] have no wildcard, so a
+/// class added or renamed in `persia-storage` or `persia-format` fails to compile until it has a row here.
+#[test]
+fn every_storage_and_format_kind_has_its_code() {
+    let (formats, containers, storages) = kind_tables();
     assert_eq!(FALLBACK, Io);
     for (kind, code) in formats {
         assert_eq!(format_kind(kind), code, "{kind:?}");
@@ -357,6 +369,153 @@ fn every_storage_and_format_kind_has_its_code() {
         &formats.map(|r| r.0),
         &containers.map(|r| r.0),
         &storages.map(|r| r.0),
+    );
+}
+
+/// The rule of ROADMAP 13.0.22 (ADR-0063, amended): the server shows a status's embedded message by its code alone
+/// (SPEC §12.2 "Errors"), so no class of the storage, container or format layers gets a code that says the caller's
+/// input was at fault. The classes that still get another code a request causes are listed, so that one added to
+/// them is a decision and not a slip.
+#[test]
+fn no_storage_kind_gets_a_callers_code() {
+    let (formats, containers, storages) = kind_tables();
+    // What the classifier answers, not the tables' expected codes: the rows only name the classes here.
+    let mut codes: Vec<(String, ErrorCode)> = Vec::new();
+    for (kind, _) in formats {
+        codes.push((format!("format {kind:?}"), format_kind(kind)));
+    }
+    for (kind, _) in containers {
+        codes.push((format!("container {kind:?}"), container_kind(kind)));
+    }
+    for (kind, _) in storages {
+        codes.push((format!("storage {kind:?}"), storage_kind(kind)));
+    }
+    assert_eq!(codes.len(), 4 + 12 + 7);
+    for (class, code) in &codes {
+        assert!(
+            !matches!(code, NotFound | InvalidArgument | Limit | Cancelled),
+            "{class} is {code:?}, a code of the caller's own input"
+        );
+    }
+    // The other codes whose status carries the embedded message (the server's `caused_by_request`).
+    let shown: Vec<&str> = codes
+        .iter()
+        .filter(|(_, code)| matches!(code, AlreadyExists | Unsupported | ReadOnly))
+        .map(|(class, _)| class.as_str())
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            "format Unsupported",
+            "container Unsupported",
+            "container AlreadyExists",
+            "container ReadOnly",
+            "storage Unsupported",
+        ]
+    );
+}
+
+/// A blob of ten bytes in three chunks, staged and bound in a remote blob store over memory (SPEC §9.4), with a
+/// reference that reads it.
+fn remote_blob() -> (
+    persia_blob::RemoteBlobStore<persia_storage::MemoryStorage>,
+    persia_blob::BlobManifest,
+    BlobRef,
+) {
+    use persia_blob::BlobStore as _;
+    let store = persia_blob::RemoteBlobStore::new(persia_storage::MemoryStorage::new());
+    let upload_id = UploadId::new(0xab);
+    let mut crcs = Vec::new();
+    let chunk_size = persia_blob::ChunkSize::from_encoding(4).unwrap();
+    let blob = persia_blob::chunk_all(&b"ten bytes!"[..], chunk_size, |chunk| {
+        crcs.push(chunk.crc32c());
+        store.stage_chunk(upload_id, chunk.index(), chunk.bytes())
+    })
+    .unwrap();
+    let manifest =
+        persia_blob::BlobManifest::new(blob.blob_id, blob.size, blob.chunk_size, upload_id, crcs)
+            .unwrap();
+    assert_eq!(
+        store.bind(&manifest).unwrap(),
+        persia_blob::BindOutcome::Bound
+    );
+    let blob_ref = BlobRef::new(
+        manifest.blob_id(),
+        manifest.size(),
+        "application/octet-stream",
+        manifest.chunk_size().get(),
+        BTreeMap::new(),
+    )
+    .unwrap();
+    assert_eq!(
+        persia_blob::read_range(&store, &blob_ref, 0..10).unwrap(),
+        b"ten bytes!"
+    );
+    (store, manifest, blob_ref)
+}
+
+/// ROADMAP 13.0.22: a storage object that is not there is never the caller's `NotFound`, whichever layer hands the
+/// storage error up; and the layer that knows stored data names the object says corruption itself.
+#[test]
+fn a_missing_object_is_never_not_found() {
+    use persia_storage::Storage as _;
+    use std::error::Error as _;
+    let missing = || StorageError::NotFound { key: key() };
+    let wrapped = [
+        Error::wrap(DatabaseError::Storage(missing())),
+        Error::wrap(persia_blob::Error::Storage(missing())),
+        Error::wrap(DocumentsError::Database(Box::new(DatabaseError::Storage(
+            missing(),
+        )))),
+        Error::wrap(DocumentsError::Blob(persia_blob::Error::Storage(missing()))),
+        Error::wrap(DatabaseError::ThenFailed {
+            error: Box::new(DatabaseError::Storage(missing())),
+            step: "syncing the WAL",
+            later: Box::new(DatabaseError::Poisoned),
+        }),
+    ];
+    for error in &wrapped {
+        assert_eq!(error.code(), Io, "{error}");
+        assert!(error.source().is_some(), "{error}");
+    }
+
+    // A chunk object the manifest names and the store lacks: the blob store reports corruption, with no key.
+    let (store, manifest, blob_ref) = remote_blob();
+    let chunk = persia_blob::remote::RemoteKey::Chunk {
+        upload_id: manifest.upload_id(),
+        index: 1,
+    }
+    .key()
+    .unwrap();
+    store.storage().delete(&chunk).unwrap();
+    let lost = persia_blob::read_range(&store, &blob_ref, 0..10).unwrap_err();
+    assert!(lost.is_corruption(), "{lost}");
+    let lost = Error::wrap(lost);
+    assert_eq!(lost.code(), Corrupt, "{lost}");
+    assert!(!lost.message().contains('/'), "{lost}");
+    assert!(!lost.message().contains(chunk.as_str()), "{lost}");
+}
+
+/// What ROADMAP 13.0.22 must not change: a blob whose manifest object the store lacks is the blob's absence, which
+/// the blob store answers before any storage error reaches the classifier (SPEC §9.5, §12.2 "Errors").
+#[test]
+fn a_blob_whose_manifest_object_is_gone_is_not_found() {
+    use persia_storage::Storage as _;
+    let (store, manifest, blob_ref) = remote_blob();
+    let key = persia_blob::remote::RemoteKey::Manifest(manifest.blob_id())
+        .key()
+        .unwrap();
+    store.storage().delete(&key).unwrap();
+    let absent = persia_blob::read_range(&store, &blob_ref, 0..10).unwrap_err();
+    assert!(
+        matches!(absent, persia_blob::Error::BlobNotFound { .. }),
+        "{absent}"
+    );
+    let absent = Error::wrap(absent);
+    assert_eq!(absent.code(), NotFound, "{absent}");
+    assert_eq!(
+        absent.message(),
+        format!("blob {} is not stored", manifest.blob_id())
     );
 }
 

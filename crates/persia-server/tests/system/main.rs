@@ -1,9 +1,10 @@
-//! The binary as a system (SPEC §12.2, §14; ROADMAP 13.0.4, 13.0.8, 13.0.18): a real `persia-server` process, real
-//! connections, and what `cli.rs` and `grpc.rs` leave out.
+//! The binary as a system (SPEC §12.2, §14; ROADMAP 13.0.4, 13.0.8, 13.0.18, 13.0.20): a real `persia-server`
+//! process, real connections, and what `cli.rs` and `grpc.rs` leave out.
 //!
 //! - `crash`: `kill -9` in the middle of answered work, round after round on one file.
 //! - `soak`: many clients at once, on names they share and names of their own, beside read-only embedded opens.
-//! - `stop`, `signals`: SIGTERM under load, and more signals during the stop.
+//! - `stop`, `signals`: SIGTERM under load and under peers that never answer (the bound, ROADMAP 13.0.20); more
+//!   signals during the stop.
 //! - `hostile`: schemas, names, request ids, bytes that are not the protocol, connections that are not HTTP/2.
 //! - `files`: a second server on the same file, paths that name no database, a file removed under the server.
 //! - `resources`: a write the file system refuses, and a server out of file descriptors.
@@ -64,6 +65,10 @@ const LIMIT: Duration = Duration::from_secs(40);
 const REQUEST_ID: &str = "x-request-id";
 const ERROR_CODE: &str = "persia-error-code";
 
+/// What the server's one warning says when the stop bound cut the wait for its connections (SPEC §14). The log's
+/// text is no promise of the server's: the tests read it to tell the two ways a stop ends.
+const CUT_AT_THE_BOUND: &str = "connections are still open";
+
 /// The seed of a run: `PERSIA_SYSTEM_SEED`, or a fixed one.
 fn seed() -> u64 {
     std::env::var("PERSIA_SYSTEM_SEED").map_or(0x5EED_2026_1224, |seed| seed.parse().unwrap())
@@ -110,6 +115,13 @@ fn command(db: &Path) -> Command {
 /// The binary under a file size limit of `blocks` 512-byte blocks, with SIGXFSZ ignored so a write past the limit
 /// fails (`EFBIG`) instead of ending the process: a file system that refuses a write, without root. The shell
 /// replaces itself with the server, so the process started is the server.
+///
+/// The limit is the process's, for every file it writes (ROADMAP 13.0.28): under `cargo llvm-cov` that includes the
+/// coverage profile an instrumented server writes when it exits, which the limit cuts at `blocks` blocks, and one
+/// cut profile fails the whole coverage report ("file header is corrupt", "no profile can be merged"). So this
+/// server's profile goes to `/dev/null`, which no size limit applies to, and its coverage is not counted. The
+/// variable is set, not removed: without it an instrumented binary writes a `default_*.profraw` in its working
+/// directory. A binary that is not instrumented does not read it.
 fn command_with_file_limit(db: &Path, blocks: u64) -> Command {
     let mut command = Command::new("sh");
     command
@@ -120,7 +132,8 @@ fn command_with_file_limit(db: &Path, blocks: u64) -> Command {
         ])
         .arg(blocks.to_string())
         .arg(env!("CARGO_BIN_EXE_persia-server"))
-        .args(["--db", db.to_str().unwrap(), "--listen", "127.0.0.1:0"]);
+        .args(["--db", db.to_str().unwrap(), "--listen", "127.0.0.1:0"])
+        .env("LLVM_PROFILE_FILE", "/dev/null");
     command
 }
 
@@ -289,19 +302,22 @@ impl Server {
         self.process.kill();
     }
 
-    /// SIGTERM, and the exit status and the log of the stop. Every connection must be closed by then, or closing.
+    /// SIGTERM, and the exit status and the log of the stop. A connection still open then is cut at the bound
+    /// (SPEC §14), which `stop_cleanly` reports as a failure.
     fn stop(mut self) -> (ExitStatus, String) {
         self.signal("-TERM");
         let exit = self.exit();
         (exit, self.log())
     }
 
-    /// The clean stop of SPEC §14: status 0, and no panic on the way.
+    /// The clean stop of SPEC §14: status 0, no panic on the way, and every connection ended before the bound. A
+    /// scenario that leaves one open fails here, after the bound's 5 seconds, instead of passing 5 seconds late.
     fn stop_cleanly(self, context: &str) {
         let (exit, log) = self.stop();
         assert_eq!(exit.code(), Some(0), "{context}: {log}");
         assert!(log.contains("stopped"), "{context}: {log}");
         assert!(!log.contains("panicked"), "{context}: {log}");
+        assert!(!log.contains(CUT_AT_THE_BOUND), "{context}: {log}");
     }
 }
 

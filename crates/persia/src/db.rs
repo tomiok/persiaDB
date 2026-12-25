@@ -147,7 +147,8 @@ impl Db {
     ///
     /// # Errors
     /// - [`ErrorCode::InvalidArgument`]: an empty location, a malformed `file://` URL, an `s3://`, `gs://` or `az://`
-    ///   URL whose names or prefix break SPEC §10.2's rules, a path under a file that is not a directory;
+    ///   URL whose names or prefix break SPEC §10.2's rules, a path under a file that is not a directory, a path with
+    ///   no file name (`missing/..`) where the open would create the file;
     /// - [`ErrorCode::Unsupported`]: any scheme but `file://` (`s3://`, `gs://`, `az://` and `memory://` have no
     ///   backend in this build yet), or a file written by a newer format;
     /// - [`ErrorCode::NotFound`]: no file at the path, and the open does not create one;
@@ -803,6 +804,19 @@ fn not_found(path: &Path) -> Error {
     )
 }
 
+/// A path that ends in no file name (`missing/..`) where a database file would be created: the one argument of
+/// the container that is the caller's, so the facade refuses it itself, with the caller's code and before anything
+/// is created (ROADMAP 13.0.22; ADR-0063, amended). A container's own `InvalidInput` is `Io`.
+pub(crate) fn no_file_name(path: &Path) -> Error {
+    Error::new(
+        ErrorCode::InvalidArgument,
+        format!(
+            "{} cannot name a database: it has no file name",
+            path.display()
+        ),
+    )
+}
+
 /// The engine's or the pack's failure to open the database at `path`, with the path in front.
 fn opening(path: &Path, error: DocumentsError) -> Error {
     Error::wrap(error).context(format_args!("opening {}", path.display()))
@@ -914,6 +928,10 @@ fn open_read_write(path: &Path, options: &OpenOptions, cache: &Arc<BlockCache>) 
                 Err(e) => return Err(opening(path, e)),
             }
         } else if options.create_if_missing {
+            // Before any directory is created: the container would refuse the path only after them.
+            if path.file_name().is_none() {
+                return Err(no_file_name(path));
+            }
             create_parents(path)?;
             match BlobDatabase::create(path, options.database_options(cache)) {
                 Ok(db) => db,

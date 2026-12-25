@@ -122,26 +122,42 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   `persia-server --db <PATH>` serves one database over `persia.proto` v1, through the embedded `AsyncDb` (ADR-0064
   amended). It serves `Commit`, `Stats`, `CreateCollection`, `ListCollections` and `DropCollection` (ROADMAP
   13.0.18); the document, search and blob calls answer `UNIMPLEMENTED` and name the ROADMAP leaf that wires them.
-  `CreateCollection` returns the stored schema, with its field ids; `ListCollections` returns every name in byte
-  order, and refuses a `min_seq` above the node's newest commit with `ABORTED` and `PERSIA_CONFLICT`. Flags: `--db` (required; a missing database is created), `--must-exist`, `--listen <IP:PORT>` (default
-  `127.0.0.1:7878`: loopback, since the server has no authentication yet), `--log-level` and `--version`. It stops
-  on SIGINT or SIGTERM (Ctrl-C on Windows): it stops accepting, ends the calls in flight, waits for its connections
-  to end (with no deadline yet, ROADMAP 13.0.10: a peer that never answers the shutdown holds it), closes the
-  database and exits 0. Exit status: 2 for a usage error, 3 when the open fails on corrupt bytes, 1 for any other
-  failure. The Windows archive of `persia-server` imports `ws2_32.dll` (Windows Sockets).
+  `CreateCollection` returns the schema its own call stored, with its field ids (ROADMAP 13.0.23);
+  `ListCollections` returns every name in byte order, and refuses a `min_seq` above the node's newest commit with
+  `ABORTED` and `PERSIA_CONFLICT`. Flags: `--db` (required; a missing database is created), `--must-exist`,
+  `--listen <IP:PORT>` (default `127.0.0.1:7878`: loopback, since the server has no authentication yet),
+  `--log-level` and `--version`. It stops on SIGINT or SIGTERM (Ctrl-C on Windows; ROADMAP 13.0.20): it stops
+  accepting, refuses with `UNAVAILABLE` and `PERSIA_CLOSED` the writes that reach it from then on, serves reads and
+  the calls in flight, waits at most 5 seconds for its connections to end (a peer that never answers the shutdown,
+  or one that connected and sent nothing, holds that wait for 5 seconds and no longer; the close is not counted in
+  it), closes the database with its final commit, and exits 0, with a warning in the log when that bound cut the
+  wait. A connection still open after the close is closed with no status (a tonic client reads `UNKNOWN`) unless
+  its `PERSIA_CLOSED` answer could still be written. Exit status: 2 for a usage error, 3 when the open fails on
+  corrupt bytes, 1 for any other failure. The Windows archive of `persia-server` imports `ws2_32.dll` (Windows
+  Sockets).
 - `persia-server` maps errors to gRPC statuses and gives every call a request id (ROADMAP 13.0.8; SPEC §12.2
   "Errors" and "Request ids", ADR-0079 item 7). A failed call's gRPC code follows the embedded `ErrorCode`
   (`NotFound` → `NOT_FOUND`, `AlreadyExists` → `ALREADY_EXISTS`, `Conflict` → `ABORTED`, `InvalidArgument` →
   `INVALID_ARGUMENT`, `Corrupt` → `DATA_LOSS`, `Unsupported` and `ReadOnly` → `FAILED_PRECONDITION`, `Io` →
   `INTERNAL`, `Transient`, `Closed` and `Poisoned` → `UNAVAILABLE`, `Limit` → `RESOURCE_EXHAUSTED`, `Cancelled` →
   `DEADLINE_EXCEEDED`), and the metadata key `persia-error-code` holds the code's name (`PERSIA_NOT_FOUND`, ...): the
-  part to branch on. A call that reaches the service while its database is not open answers `UNAVAILABLE` with
-  `PERSIA_CLOSED` (the server accepts only while it is open, so no client sees that yet). A status message is the
-  embedded message for the codes a request causes, and names only the code and the request id for the others (the
-  server logs the rest); it is cut to 1024 bytes. A request may send `x-request-id` (1 to 128 bytes of letters,
-  digits, `-`, `_`, `.`, `:`); the server makes one otherwise, returns it on every response the service produces
-  (in the initial metadata of a success, with the status of a failure), and records it in the call's `tracing`
-  span. `docs/stability.md` covers the codes and the two key names.
+  part to branch on. A write that reaches the service once the server is stopping, and any call that reaches it
+  while its database is not open, answers `UNAVAILABLE` with `PERSIA_CLOSED` (a starting server accepts only once
+  its database is open, so no client sees that half yet). A status message is the embedded message for the codes a
+  request causes, and names only the code and the request id for the others (the server logs the rest); it is cut
+  to 1024 bytes. A request may send `x-request-id` (1 to 128 bytes of letters, digits, `-`, `_`, `.`, `:`); the
+  server makes one otherwise, returns it on every response the service produces (in the initial metadata of a
+  success, with the status of a failure), and records it in the call's `tracing` span. `docs/stability.md` covers
+  the codes and the two key names.
+- `Collection::schema_json` and `AsyncCollection::schema_json` (ROADMAP 10.1.87; ADR-0063 and ADR-0064 amended): a
+  collection's schema as JSON on `persia::Result`, with every option, its field ids and its analyzer versions.
+  `Collection::schema` followed by `CollectionSchema::to_json` returns an engine error type. `persia-server` no
+  longer formats an engine error for `CreateCollection`'s answer.
+- `Db::create_collection_json_stored` and `AsyncDb::create_collection_json_stored` (ROADMAP 13.0.23; ADR-0063 and
+  ADR-0064 amended): `create_collection_json` that also returns the JSON of the schema the call stored, the text
+  of `Collection::schema_json`. The text is the create's own: a drop of the collection, or another create of its
+  name, that runs afterwards does not change it, where `Collection::schema` reads the collection the name reaches
+  at that moment.
 
 ### Changed
 
@@ -305,6 +321,17 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   analyzer, as in `seq 5, the slot's: collection schema at offset 40: field "body" uses analyzer "es@9", which this
   build lacks` (ROADMAP 10.5.59). Such a manifest is valid (SPEC §6.2.2), and the row called it `unreadable`. A
   corrupt manifest, or one of an encoding version the build does not read, is still `unreadable`.
+- `persia`: a failure of the storage under an open database is no longer `NotFound` or `InvalidArgument` (ROADMAP
+  13.0.22; ADR-0063 amended). A storage object that is not there was `NotFound` (`object <key> not found`), and a
+  key, a range or a container argument that a storage layer refused was `InvalidArgument`: each is `Io` now, the
+  code of a failure that is not the caller's. On a local file no call of `Db` is known to reach them short of a
+  bug or an exhausted counter, except a path with no file name that names nothing that exists (`missing/..`),
+  given to a `Db::open` that would create the file or to `Db::backup`: that is still `InvalidArgument`, now
+  refused by `persia` itself, and the open no longer leaves the path's missing directories behind.
+  `Collection::get_json` and `get_struct` report a stored document that does not fit its collection's schema as
+  `Io` too, as `SearchResponse::to_json` does, where they answered `InvalidArgument` or `Limit`. No signature
+  changes. For `persia-server` it means no storage `NotFound` or `InvalidInput` reaches a caller's code (SPEC
+  §12.2 "Errors").
 
 ## [0.1.0-alpha] - 2026-12-14
 

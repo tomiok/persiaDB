@@ -4,7 +4,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use persia_engine::db::CollectionSnapshot;
-use persia_engine::schema::CollectionSchema;
+use persia_engine::schema::{CollectionSchema, SchemaError};
 use persia_engine::wal::Durability;
 
 use crate::db::{Db, Inner};
@@ -86,6 +86,27 @@ impl Collection {
         self.read(|c| Ok(c.schema().clone()))
     }
 
+    /// The collection's current schema as JSON text (SPEC §6.2): [`schema`](Self::schema) with every option written
+    /// out, its field ids and analyzer versions included, on this crate's error type.
+    ///
+    /// ```
+    /// # if cfg!(miri) { return Ok(()); } // real files: Miri's isolation has no filesystem
+    /// # let dir = tempfile::tempdir()?;
+    /// # let db = persia::Db::open(dir.path().join("app.persia"))?;
+    /// let notes = db.create_collection_json(r#"{"name": "notes", "fields": {"body": {"type": "text"}}}"#)?;
+    /// let json = notes.schema_json()?;
+    /// assert!(json.contains(r#""id":0"#)); // every option written out, the field ids included
+    /// assert_eq!(json, notes.schema()?.to_json()?); // the same text, without the engine's error type
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    /// As [`schema`](Self::schema). [`ErrorCode::Io`], the code of a broken invariant (ADR-0063 item 8), if the
+    /// schema does not serialize.
+    pub fn schema_json(&self) -> Result<String> {
+        self.read(|c| schema_json(c.schema()))
+    }
+
     /// Test hook: runs `f` while holding the database's writer mutex, as a long write would (ADR-0064 item 9); a
     /// panic in `f` poisons the writer as a write that panicked does.
     ///
@@ -122,6 +143,34 @@ impl Collection {
 /// The error of a call on a collection the database does not have.
 pub(crate) fn no_such_collection(name: &str) -> Error {
     Error::new(ErrorCode::NotFound, format!("no collection named {name:?}"))
+}
+
+/// A stored schema as JSON text, on this crate's error type ([`Collection::schema_json`], ROADMAP 10.1.87;
+/// [`Db::create_collection_json_stored`], ROADMAP 13.0.23).
+fn schema_json(schema: &CollectionSchema) -> Result<String> {
+    schema
+        .to_json()
+        .map_err(|err| unwritable_schema(schema.name(), err))
+}
+
+/// The failure to write a stored schema as JSON: `Io`, the code of an invariant that did not hold (ADR-0063 item 8,
+/// amended). The schema is the database's, not the caller's text, so [`Error::wrap`] would mislead: it gives
+/// `SchemaError::Json` the `InvalidArgument` of a schema text that does not parse.
+fn unwritable_schema(collection: &str, err: SchemaError) -> Error {
+    Error::with_source(
+        ErrorCode::Io,
+        format_args!("cannot write the schema of collection {collection:?} as JSON"),
+        err,
+    )
+}
+
+/// A create's commit published a snapshot without the collection it made: `Io`, the code of an invariant that did
+/// not hold (ADR-0063 item 8). The collection is created all the same: the commit came first.
+fn created_collection_unpublished(name: &str) -> Error {
+    Error::new(
+        ErrorCode::Io,
+        format!("the collection {name:?} is not in the state its create published"),
+    )
 }
 
 impl Db {
@@ -165,6 +214,39 @@ impl Db {
     /// §17); then as [`Db::create_collection`].
     pub fn create_collection_json(&self, json: &str) -> Result<Collection> {
         self.inner.create_collection_json(json)
+    }
+
+    /// [`Db::create_collection_json`] that also returns the JSON of the schema the call stored (SPEC §6.2): every
+    /// option written out, its field ids and analyzer versions included, the text [`Collection::schema_json`] gives
+    /// for the new collection. The text is this create's own: a drop of the collection, or another create of its
+    /// name, that runs afterwards does not change it, where the handle reads the collection its name reaches at
+    /// each call.
+    ///
+    /// ```
+    /// use persia::{CollectionSchema, Db};
+    ///
+    /// # if cfg!(miri) { return Ok(()); } // real files: Miri's isolation has no filesystem
+    /// # let dir = tempfile::tempdir()?;
+    /// let db = Db::open(dir.path().join("app.persia"))?;
+    /// let (notes, stored) =
+    ///     db.create_collection_json_stored(r#"{"name": "notes", "fields": {"body": {"type": "text"}}}"#)?;
+    /// assert!(stored.contains(r#""id":0"#)); // every option written out, the field ids included
+    /// assert_eq!(stored, notes.schema_json()?);
+    ///
+    /// // The text is the create's own. The handle is a name: it follows a drop and another create.
+    /// db.drop_collection("notes")?;
+    /// db.create_collection_json(r#"{"name": "notes", "fields": {}}"#)?;
+    /// assert_ne!(stored, notes.schema_json()?);
+    /// assert!(CollectionSchema::from_json(&stored)?.field("body").is_some());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    /// As [`Db::create_collection_json`]. [`ErrorCode::Io`], the code of a broken invariant (ADR-0063 item 8), if
+    /// the stored schema is not in the state the create published or does not serialize: the collection is created
+    /// all the same.
+    pub fn create_collection_json_stored(&self, json: &str) -> Result<(Collection, String)> {
+        self.inner.create_collection_json_stored(json)
     }
 
     /// A handle on the collection named `name`.
@@ -261,6 +343,32 @@ impl Inner {
         self.create_collection(schema)
     }
 
+    /// [`Db::create_collection_json_stored`].
+    pub(crate) fn create_collection_json_stored(
+        self: &Arc<Self>,
+        json: &str,
+    ) -> Result<(Collection, String)> {
+        self.check_writable("create a collection")?;
+        let schema = CollectionSchema::from_json(json).map_err(Error::wrap)?;
+        let name = schema.name().to_owned();
+        let stored = self.write("create a collection", |db| {
+            db.log_mut()
+                .create_collection(schema)
+                .map_err(Error::wrap)?;
+            // Read here, inside the write: the writer mutex is still held, so the snapshot the create's commit just
+            // published is the newest one and the collection of this name in it is the one this call made. Read
+            // after `write` returned, a drop or another create of the name could have published in between, and
+            // the text would be another collection's, or none (ROADMAP 13.0.23; ADR-0063, amended). No test fails
+            // if this moves out of the closure: keep it here.
+            let snapshot = db.log().snapshot();
+            let created = snapshot
+                .collection(&name)
+                .ok_or_else(|| created_collection_unpublished(&name))?;
+            schema_json(created.schema())
+        })?;
+        Ok((self.handle(name), stored))
+    }
+
     /// [`Db::drop_collection`].
     pub(crate) fn drop_collection(&self, name: &str) -> Result<()> {
         self.write("drop a collection", |db| {
@@ -278,5 +386,49 @@ impl Inner {
             name,
             durability: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error as _;
+
+    use super::*;
+
+    /// No schema value is known to fail the writer (it has no error that depends on a value), so the mapping
+    /// `schema_json` uses is tested on the one error the writer can return.
+    #[test]
+    fn a_schema_that_does_not_serialize_is_io() {
+        let failure = SchemaError::Json("key must be a string".to_owned());
+        let text = failure.to_string();
+        // The writer's error under its own mapping is the caller's code: what `schema_json` must not answer.
+        assert_eq!(
+            Error::wrap(failure.clone()).code(),
+            ErrorCode::InvalidArgument
+        );
+        let err = unwritable_schema("notes", failure);
+        assert_eq!(err.code(), ErrorCode::Io, "{err}");
+        assert_eq!(
+            err.message(),
+            format!("cannot write the schema of collection \"notes\" as JSON: {text}")
+        );
+        assert_eq!(err.source().map(ToString::to_string), Some(text));
+    }
+
+    /// No call reaches the branch (a create's commit publishes the collection it made), so its error is tested as
+    /// built. The code matters: this failure comes after the commit, and `NotFound`, the code of a name the
+    /// snapshot lacks, would tell a caller, and a client of the server, that a committed create made nothing
+    /// (ROADMAP 13.0.23).
+    #[test]
+    fn a_created_collection_missing_from_its_snapshot_is_io() {
+        let err = created_collection_unpublished("notes");
+        assert_eq!(err.code(), ErrorCode::Io, "{err}");
+        assert_eq!(
+            err.message(),
+            "the collection \"notes\" is not in the state its create published"
+        );
+        // The name alone gives `NotFound` on a handle: the code this error must not have.
+        assert_eq!(no_such_collection("notes").code(), ErrorCode::NotFound);
+        assert!(err.source().is_none());
     }
 }

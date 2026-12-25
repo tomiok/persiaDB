@@ -170,3 +170,148 @@ fn calls_on_a_closed_database_fail_closed() {
     drop(db);
     assert_eq!(handle.schema().unwrap_err().code(), ErrorCode::Closed);
 }
+
+/// `schema_json` is `schema` as JSON (ROADMAP 10.1.87): it reads the collection the handle's name reaches at the
+/// call, never a text kept from the create, and fails as `schema` fails.
+#[test]
+fn schema_json_follows_the_handles_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let db = Db::open(&path).unwrap();
+    let handle = db.create_collection(products()).unwrap();
+    let first = handle.schema_json().unwrap();
+    assert_eq!(first, handle.schema().unwrap().to_json().unwrap());
+    // The stored schema, every option written out: the field ids are in it.
+    assert_eq!(CollectionSchema::from_json(&first).unwrap(), products());
+    assert!(first.contains(r#""id":"#), "{first}");
+
+    // A read-only open reads it too.
+    let reader = OpenOptions::new().read_only(true).open(&path).unwrap();
+    assert_eq!(
+        reader
+            .collection("products")
+            .unwrap()
+            .schema_json()
+            .unwrap(),
+        first
+    );
+    drop(reader);
+
+    db.drop_collection("products").unwrap();
+    let dropped = handle.schema_json().unwrap_err();
+    assert_eq!(dropped.code(), ErrorCode::NotFound, "{dropped}");
+    assert!(dropped.message().contains("products"), "{dropped}");
+
+    // A collection created again under the name is the one the old handle reads.
+    let again = SchemaBuilder::new("products")
+        .field("body", FieldKind::Text(TextOptions::default()))
+        .build()
+        .unwrap();
+    db.create_collection(again.clone()).unwrap();
+    let second = handle.schema_json().unwrap();
+    assert_ne!(second, first);
+    assert_eq!(second, again.to_json().unwrap());
+    assert_eq!(second, handle.schema().unwrap().to_json().unwrap());
+
+    db.close().unwrap();
+    let closed = handle.schema_json().unwrap_err();
+    assert_eq!(closed.code(), ErrorCode::Closed, "{closed}");
+}
+
+/// `create_collection_json_stored` returns, with the handle, the JSON of the schema the call stored (ROADMAP
+/// 13.0.23): the text the new collection's handle reads, every option written out, not the caller's text.
+#[test]
+fn a_create_returns_the_json_of_the_schema_it_stored() {
+    const TEXT: &str = r#"{"name": "products", "fields": {"title": {"type": "text"}, "sku": {"type": "keyword"}}}"#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let db = Db::open(&path).unwrap();
+    let (handle, stored) = db.create_collection_json_stored(TEXT).unwrap();
+    assert_eq!(handle.name(), "products");
+    assert_eq!(stored, handle.schema_json().unwrap());
+    assert_eq!(stored, handle.schema().unwrap().to_json().unwrap());
+    assert!(stored.contains(r#""id":0"#), "{stored}");
+    assert_ne!(stored, TEXT);
+    assert_eq!(
+        CollectionSchema::from_json(&stored).unwrap(),
+        handle.schema().unwrap()
+    );
+
+    // The create was committed with its schema: a reopen reads the same text.
+    db.close().unwrap();
+    let db = Db::open(&path).unwrap();
+    let reopened = db.collection("products").unwrap();
+    assert_eq!(reopened.schema_json().unwrap(), stored);
+
+    // The text is the create's own, where a handle is a name: after a drop and a create of another schema under
+    // the name, the second create returns its own text and the first handle reads the second collection.
+    db.drop_collection("products").unwrap();
+    let (again, other) = db
+        .create_collection_json_stored(
+            r#"{"name": "products", "fields": {"views": {"type": "i64"}}}"#,
+        )
+        .unwrap();
+    assert_ne!(other, stored);
+    assert!(
+        other.contains("views") && !other.contains("title"),
+        "{other}"
+    );
+    assert_eq!(again.schema_json().unwrap(), other);
+    assert_eq!(reopened.schema_json().unwrap(), other);
+    db.close().unwrap();
+}
+
+/// A create that is refused returns no text, with the code and the message `create_collection_json` gives the same
+/// call, and changes nothing: no collection, no commit, the existing schema as it was.
+#[test]
+fn a_refused_create_returns_nothing_and_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let db = Db::open(&path).unwrap();
+    let handle = db.create_collection(products()).unwrap();
+    let schema = handle.schema_json().unwrap();
+    let seq = db.committed_seq().unwrap();
+
+    for (text, code) in [
+        (
+            r#"{"name": "products", "fields": {}}"#,
+            ErrorCode::AlreadyExists,
+        ),
+        ("", ErrorCode::InvalidArgument),
+        ("not json", ErrorCode::InvalidArgument),
+        (
+            r#"{"name": "bad name", "fields": {}}"#,
+            ErrorCode::InvalidArgument,
+        ),
+        (
+            r#"{"name": "x", "fields": {"f": {"type": "nope"}}}"#,
+            ErrorCode::InvalidArgument,
+        ),
+    ] {
+        let plain = db.create_collection_json(text).unwrap_err();
+        assert_eq!(plain.code(), code, "{text:?}: {plain}");
+        let refused = db.create_collection_json_stored(text).unwrap_err();
+        assert_eq!(refused.code(), code, "{text:?}: {refused}");
+        assert_eq!(refused.message(), plain.message(), "{text:?}");
+    }
+    assert_eq!(db.collection_names().unwrap(), ["products"]);
+    assert_eq!(handle.schema_json().unwrap(), schema);
+    assert_eq!(
+        db.committed_seq().unwrap(),
+        seq,
+        "a refused create commits nothing"
+    );
+
+    // A read-only database refuses it before it reads the text, as it refuses the plain create.
+    let reader = OpenOptions::new().read_only(true).open(&path).unwrap();
+    for text in [r#"{"name": "other", "fields": {}}"#, "not json"] {
+        let plain = reader.create_collection_json(text).unwrap_err();
+        assert_eq!(plain.code(), ErrorCode::ReadOnly, "{text:?}: {plain}");
+        let refused = reader.create_collection_json_stored(text).unwrap_err();
+        assert_eq!(refused.code(), ErrorCode::ReadOnly, "{text:?}: {refused}");
+        assert_eq!(refused.message(), plain.message(), "{text:?}");
+    }
+    assert_eq!(reader.collection_names().unwrap(), ["products"]);
+    drop(reader);
+    db.close().unwrap();
+}

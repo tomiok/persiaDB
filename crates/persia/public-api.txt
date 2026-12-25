@@ -792,6 +792,7 @@ pub fn persia::AsyncCollection::put_json(&self, json: impl core::convert::Into<a
 pub fn persia::AsyncCollection::put_struct<T: serde_core::ser::Serialize + ?core::marker::Sized>(&self, value: &T) -> persia::JobFuture<()>
 pub fn persia::AsyncCollection::put_with_blob<R>(&self, doc: persia::Document, reader: R, options: persia::PutBlobOptions) -> persia::JobFuture<persia::BlobRef> where R: alloc::io::read::Read + core::marker::Send + 'static
 pub fn persia::AsyncCollection::schema(&self) -> persia::Result<persia::CollectionSchema>
+pub fn persia::AsyncCollection::schema_json(&self) -> persia::Result<alloc::string::String>
 pub fn persia::AsyncCollection::search(&self, request: persia::SearchRequest) -> persia::JobFuture<persia::SearchResponse>
 pub fn persia::AsyncCollection::search_json(&self, json: impl core::convert::Into<alloc::string::String>) -> persia::JobFuture<persia::SearchResponse>
 pub fn persia::AsyncCollection::to_struct<T: serde_core::de::DeserializeOwned>(&self, doc: &persia::Document) -> persia::Result<T>
@@ -805,6 +806,7 @@ pub fn persia::AsyncDb::commit(&self) -> persia::JobFuture<()>
 pub fn persia::AsyncDb::committed_seq(&self) -> persia::Result<u64>
 pub fn persia::AsyncDb::create_collection(&self, schema: persia::CollectionSchema) -> persia::JobFuture<persia::AsyncCollection>
 pub fn persia::AsyncDb::create_collection_json(&self, json: impl core::convert::Into<alloc::string::String>) -> persia::JobFuture<persia::AsyncCollection>
+pub fn persia::AsyncDb::create_collection_json_stored(&self, json: impl core::convert::Into<alloc::string::String>) -> persia::JobFuture<(persia::AsyncCollection, alloc::string::String)>
 pub fn persia::AsyncDb::drop_collection(&self, name: impl core::convert::Into<alloc::string::String>) -> persia::JobFuture<()>
 pub fn persia::AsyncDb::get_blob_range(&self, blob_ref: persia::BlobRef, range: core::ops::range::Range<u64>) -> persia::JobFuture<alloc::vec::Vec<u8>>
 pub fn persia::AsyncDb::is_read_only(&self) -> bool
@@ -833,6 +835,7 @@ pub fn persia::Collection::put_json(&self, json: &str) -> persia::Result<()>
 pub fn persia::Collection::put_struct<T: serde_core::ser::Serialize + ?core::marker::Sized>(&self, value: &T) -> persia::Result<()>
 pub fn persia::Collection::put_with_blob(&self, doc: &persia::Document, blob: persia::Blob<'_>) -> persia::Result<persia::BlobRef>
 pub fn persia::Collection::schema(&self) -> persia::Result<persia::CollectionSchema>
+pub fn persia::Collection::schema_json(&self) -> persia::Result<alloc::string::String>
 pub fn persia::Collection::search(&self, request: &persia::SearchRequest) -> persia::Result<persia::SearchResponse>
 pub fn persia::Collection::search_json(&self, json: &str) -> persia::Result<persia::SearchResponse>
 pub fn persia::Collection::to_struct<T: serde_core::de::DeserializeOwned>(&self, doc: &persia::Document) -> persia::Result<T>
@@ -857,6 +860,7 @@ pub fn persia::Db::commit(&self) -> persia::Result<()>
 pub fn persia::Db::committed_seq(&self) -> persia::Result<u64>
 pub fn persia::Db::create_collection(&self, schema: persia::CollectionSchema) -> persia::Result<persia::Collection>
 pub fn persia::Db::create_collection_json(&self, json: &str) -> persia::Result<persia::Collection>
+pub fn persia::Db::create_collection_json_stored(&self, json: &str) -> persia::Result<(persia::Collection, alloc::string::String)>
 pub fn persia::Db::drop_collection(&self, name: &str) -> persia::Result<()>
 pub fn persia::Db::get_blob(&self, blob_ref: &persia::BlobRef) -> persia::Result<persia::BlobReader>
 pub fn persia::Db::get_blob_range(&self, blob_ref: &persia::BlobRef, range: core::ops::range::Range<u64>) -> persia::Result<alloc::vec::Vec<u8>>

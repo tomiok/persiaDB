@@ -10,7 +10,9 @@
 //! - Errors of `persia-storage` and `persia-format` (the container's error, the storage error, the format's decode
 //!   error). `persia` may not depend on those crates (`cargo xtask check-deps`), so it maps them from their `kind()`,
 //!   whose enums the engine re-exports (`persia_engine::error_kinds`): exhaustive matches, so a class added or
-//!   renamed below does not compile here. Nothing is read from an error's `Debug` or `Display` text.
+//!   renamed below does not compile here. Nothing is read from an error's `Debug` or `Display` text. No storage
+//!   `NotFound` and no `InvalidInput` of the storage or the container is `NotFound` or `InvalidArgument`: `persia`
+//!   passes them no key and no range, and refuses a path with no file name itself (ROADMAP 13.0.22).
 //!
 //! [`FALLBACK`] is [`ErrorCode::Io`]: the code of a failure that fits no other code (an allocation that failed, an
 //! internal invariant that did not hold).
@@ -67,10 +69,11 @@ fn container_kind(kind: ContainerErrorKind) -> ErrorCode {
         ContainerErrorKind::AlreadyExists => ErrorCode::AlreadyExists,
         ContainerErrorKind::ReadOnly => ErrorCode::ReadOnly,
         ContainerErrorKind::Poisoned => ErrorCode::Poisoned,
-        ContainerErrorKind::InvalidInput => ErrorCode::InvalidArgument,
         // An I/O failure (`CompactedNotDurable` also poisons the handle: later calls say so); an allocation, a
-        // format reader's caller error or an encoding that failed fit no other code.
+        // format reader's caller error, an argument the engine gave the container or an encoding that failed fit no
+        // other code.
         ContainerErrorKind::Io
+        | ContainerErrorKind::InvalidInput
         | ContainerErrorKind::CompactedNotDurable
         | ContainerErrorKind::OutOfMemory
         | ContainerErrorKind::FormatInput
@@ -81,13 +84,15 @@ fn container_kind(kind: ContainerErrorKind) -> ErrorCode {
 /// A `persia_storage::Error`'s class, as its `kind()` gives it.
 fn storage_kind(kind: StorageErrorKind) -> ErrorCode {
     match kind {
-        StorageErrorKind::NotFound => ErrorCode::NotFound,
         StorageErrorKind::Conflict => ErrorCode::Conflict,
         StorageErrorKind::Transient => ErrorCode::Transient,
         StorageErrorKind::Corrupt => ErrorCode::Corrupt,
-        StorageErrorKind::InvalidInput => ErrorCode::InvalidArgument,
         StorageErrorKind::Unsupported => ErrorCode::Unsupported,
-        StorageErrorKind::Io => FALLBACK,
+        // The classifier does not decide what a missing object means, and a key or a range is one the layers above
+        // the storage built: neither is the caller's input (ROADMAP 13.0.22; ADR-0063, amended).
+        StorageErrorKind::NotFound | StorageErrorKind::InvalidInput | StorageErrorKind::Io => {
+            FALLBACK
+        }
     }
 }
 
