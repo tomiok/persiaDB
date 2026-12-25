@@ -446,9 +446,10 @@ Decided by the owner on 2026-12-25 (part 33, decision D1), before the document c
    before the transport is told to stop: the database is still there, a read and the `manifest_seq` of a call in
    flight are served, and a write is refused with `Closed` under the lock that queues one, so no write is queued
    once the stop began. One helper submits every write the server serves. A handler that waits on its client and
-   not on a job (the `Put` stream of ROADMAP 13.0.5) watches a signal the stop sets, raced against its read and
-   never against a job: it reads no further message and is answered `Closed` once its batch returned. "Answered"
-   is what the server does: a client still sending large messages read a transport error in 13 of 75 stops.
+   not on a job (the `Put` stream of ROADMAP 13.0.5, when it lands) is to watch a signal the stop sets, raced
+   against its read and never against a job: it is to read no further message and to be answered `Closed` once its
+   batch returned. "Answered" is what the server does: measured in part 33, a client still sending large messages
+   read a transport error in 13 of 75 stops.
 5. **What the refusal does not say.** It means "not applied" inside the server only. A write in flight whose job
    ends during the close is applied and answers `Closed` too (its `manifest_seq` is read after the job, from a node
    that is closing), so SPEC §12.2's rule stands: a write that failed `UNAVAILABLE` may have been applied.
