@@ -148,16 +148,19 @@ fn with_name(name: &str) -> String {
 fn hostile_schemas_are_refused_with_the_specs_status() {
     let mut session = Session::start("schemas");
 
-    // Above tonic's default message size, 4 MiB: refused before the service sees it, without an embedded
-    // code. ROADMAP 13.0.12 sets the server's own cap, and moves this.
-    let refused = session.create("x".repeat(5 << 20)).unwrap_err();
-    assert_status(&refused, Code::OutOfRange, None, "5 MiB");
+    // Above the server's maximum message size, 17 MiB (SPEC §12.2 "Message sizes"): refused before the service
+    // sees it, without an embedded code. The number is written out: a test that named the server's constant
+    // would follow a change of it.
+    let refused = session.create("x".repeat(17_825_792)).unwrap_err();
+    assert_status(&refused, Code::OutOfRange, None, "17 MiB");
 
     let deep = format!(
         r#"{{"name": "deep", "fields": {}"#,
         r#"{"a": "#.repeat(500_000)
     );
     for (what, schema_json) in [
+        // Under the maximum message size and over the schema's own 4 MiB: the embedded refusal.
+        ("5 MiB that is not a schema", "x".repeat(5 << 20)),
         ("3 MiB that is not JSON", "x".repeat(3 << 20)),
         ("2 MiB of open brackets", "[".repeat(2 << 20)),
         ("500 000 nested objects", deep),
@@ -442,7 +445,7 @@ fn noise_to_every_method_is_answered_with_a_status() {
             }
             Code::InvalidArgument => (Code::InvalidArgument, INVALID),
             Code::NotFound => (Code::NotFound, Some("PERSIA_NOT_FOUND")),
-            // `ListCollections` with a `min_seq` the noise made up.
+            // `ListCollections` or `Get` with a `min_seq` the noise made up.
             Code::Aborted => (Code::Aborted, Some("PERSIA_CONFLICT")),
             Code::Unimplemented => (Code::Unimplemented, None),
             Code::Internal if code.is_none() => (Code::Internal, None),

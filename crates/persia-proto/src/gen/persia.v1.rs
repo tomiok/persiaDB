@@ -83,8 +83,8 @@ pub struct DeleteRequest {
 /// The response of `Delete`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct DeleteResponse {
-    /// The newest committed manifest seq this node had published when the call returned; it may not include the
-    /// delete yet (SPEC §12.2).
+    /// The newest committed manifest seq this node had published when the call returned; it may or may not include
+    /// the delete (SPEC §12.2).
     #[prost(uint64, tag = "1")]
     pub manifest_seq: u64,
 }
@@ -104,7 +104,9 @@ pub struct GetRequest {
 /// The response of `Get`.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct GetResponse {
-    /// The document as SPEC §6.4.1's JSON; absent when the collection has no document with that id.
+    /// The document as SPEC §6.4.1's JSON, the text the embedded `get_json` writes; absent when the collection has no
+    /// document with that id. It can be longer than the text that was put, and than a client's default receive limit
+    /// (SPEC §12.2).
     #[prost(string, optional, tag = "1")]
     pub document_json: ::core::option::Option<::prost::alloc::string::String>,
     /// The newest committed manifest seq this node had published when the call returned: a lower bound for a
@@ -434,7 +436,7 @@ pub mod persia_service_client {
                 .insert(GrpcMethod::new("persia.v1.PersiaService", "Put"));
             self.inner.client_streaming(req, path, codec).await
         }
-        /// Deletes the document with an id (ROADMAP 13.0.5).
+        /// Deletes the document with an id; an id that has no document is not an error (ROADMAP 13.0.5).
         pub async fn delete(
             &mut self,
             request: impl tonic::IntoRequest<super::DeleteRequest>,
@@ -639,7 +641,7 @@ pub mod persia_service_server {
             &self,
             request: tonic::Request<tonic::Streaming<super::PutRequest>>,
         ) -> std::result::Result<tonic::Response<super::PutResponse>, tonic::Status>;
-        /// Deletes the document with an id (ROADMAP 13.0.5).
+        /// Deletes the document with an id; an id that has no document is not an error (ROADMAP 13.0.5).
         async fn delete(
             &self,
             request: tonic::Request<super::DeleteRequest>,

@@ -2,9 +2,9 @@
 
 - Status: proposed
 - Date: 2026-12-24
-- Related: SPEC §6.2, §6.4.1, §7.1.4, §7.4, §7.5.2, §8.4, §9.1, §9.6, §12.1, §12.2, §13.2; ROADMAP
-  13.0.1–13.0.8, 13.0.12, 13.0.18, 11.1.2, 11.2.5, 11.3.1, 13.2, 14.1, 14.5; ADR-0003, ADR-0018 (item 8), ADR-0034
-  (item 5, amended here), ADR-0062 (item 1), ADR-0063, ADR-0064 (item 10), ADR-0065
+- Related: SPEC §6.2, §6.4.1, §7.1.4, §7.4, §7.5.2, §8.2.1, §8.4, §9.1, §9.6, §12.1, §12.2, §13.2, §14; ROADMAP
+  13.0.1–13.0.8, 13.0.12, 13.0.18, 13.0.20, 11.1.2, 11.2.5, 11.3.1, 13.2, 14.1, 14.5; ADR-0003, ADR-0018 (item 8),
+  ADR-0034 (item 5, amended here), ADR-0062 (item 1), ADR-0063, ADR-0064 (items 1, 10 and 13), ADR-0065
 
 ## Context
 
@@ -109,6 +109,36 @@ critic that checked their claims against the sources) laid out the options; the 
      status, a Trailers-Only response, which clients other than tonic read as trailing metadata.
    - **No golden file**: this is a wire contract, not an on-disk format. `docs/stability.md` covers the codes and the
      two key names.
+8. **The document calls (ROADMAP 13.0.5; added 2026-12-25, part 34).** No message changes: the rules item 4 left to
+   13.0.5 are SPEC §12.2's.
+   - **`Delete` and `Get`** are the embedded calls, with no validation of the server's own. The server looks
+     the collection up by name at each call (`AsyncDb::collection`: a lookup in the published state, no I/O) and
+     queues `AsyncCollection::delete` or `get_json`; the codes are item 7's table. So a `Delete` of an id that
+     has no document succeeds and a retry is safe, a name no collection has is `NOT_FOUND` whatever its form, an
+     empty id on `Delete` is `INVALID_ARGUMENT` and one above 512 bytes `RESOURCE_EXHAUSTED`, and a `Get` of an
+     id no document can have returns no document, as the embedded `get` does. A second validator in the server
+     would drift from the facade's. `Get` sends `get_json`'s text unchanged, like a search response (item 1); it
+     needs no facade addition, unlike the JSON of a stored schema (ROADMAP 10.1.87). `min_seq` is a floor: `Get`
+     checks it before it looks the collection up, reads the newest published state, then reads `manifest_seq`,
+     so a `min_seq` above the newest commit is item 7's refusal also when the collection does not exist. A
+     handle is looked up at every call and never cached: a handle is a name, so a cache would change nothing a
+     client sees. `Delete` goes through the write helper of ROADMAP 13.0.20.
+   - **Message sizes.** One receive limit, a constant of 17 MiB (17 825 792 bytes) set on the generated server
+     (`max_decoding_message_size`), with no flag. It is per service, not per method: tonic's generated server
+     has one limit, so the unary calls get it too. It lets through every JSON text the embedded `put_json` takes
+     (16 MiB, and at most 71 bytes of envelope), not every document the embedded API takes: a document written
+     through the typed API can have no JSON form of 16 MiB or less. tonic's 4 MiB until 13.0.12 would give
+     documents of 4 to 16 MiB a transport status where the embedded API accepts them; flags, a send limit,
+     concurrency, deadlines, header size and the connection limit stay in 13.0.12. An oversize message keeps
+     tonic's `OUT_OF_RANGE` without `persia-error-code` (item 7), refused from its five-byte prefix: before the
+     service runs for a unary call, inside `Streaming::message()` for `Put`. So "too large" has three answers
+     over the wire, the other two being a text over 16 MiB (`INVALID_ARGUMENT`; ROADMAP 10.1.88) and an encoding
+     over 16 MiB (`RESOURCE_EXHAUSTED`, `PERSIA_LIMIT`). No send limit: a document's `get` text can be longer
+     than what was put (measured: 5.0 MB in, 19.0 MB out; at worst about six times the encoding, some 96 MiB;
+     ROADMAP 10.1.89), and the client's receive limit, 4 MiB by default in tonic, decides what it reads. So
+     `GetBlob` has no send-side bound either: 13.0.7 owns its check. Measured: a length prefix costs no memory
+     until its bytes arrive, and each open stream can hold one message of the limit (64 streams, 1089 MiB), with
+     no bound on streams, connections or time until 13.0.12.
 
 ## Alternatives
 

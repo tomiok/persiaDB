@@ -57,6 +57,12 @@ use service::Node;
 /// It bounds the wait for connections only: the close that follows, with its final commit, is never cut.
 pub const STOP_BOUND: Duration = Duration::from_secs(5);
 
+/// The largest request message the server reads, in bytes (SPEC §12.2 "Message sizes"): 17 MiB, above the 16 MiB
+/// of the longest JSON text `put_json` takes (SPEC §6.4.1) and the 71 bytes a `PutRequest` adds at most. tonic
+/// refuses a longer one from its five-byte prefix, with `OUT_OF_RANGE`. Fixed until ROADMAP 13.0.12 makes it a
+/// setting; what the server sends has no bound here.
+const MAX_REQUEST_BYTES: usize = 17 << 20;
+
 /// What [`serve`] is told beside the database, the listener and the stop.
 #[derive(Debug, Clone, Copy)]
 pub struct ServeOptions {
@@ -261,11 +267,12 @@ where
         // The receiver is gone only when the serving has already ended: nothing is left to bound then.
         tell.send(()).ok();
     };
-    let serving = Server::builder().serve_with_incoming_shutdown(
-        WithRequestId::new(PersiaServiceServer::from_arc(Arc::clone(node))),
-        incoming,
-        stop,
-    );
+    // One receive limit for the whole service: tonic's generated server has no limit per method. No send limit: the
+    // client's receive limit decides what it reads (SPEC §12.2 "Message sizes").
+    let service = PersiaServiceServer::from_arc(Arc::clone(node))
+        .max_decoding_message_size(MAX_REQUEST_BYTES);
+    let serving =
+        Server::builder().serve_with_incoming_shutdown(WithRequestId::new(service), incoming, stop);
     tokio::pin!(serving);
     // Never ready before the stop began: a serving that ends by itself (it failed) is not cut by a timer.
     let bound_passed = async {

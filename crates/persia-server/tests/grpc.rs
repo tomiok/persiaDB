@@ -10,6 +10,10 @@
 
 mod support;
 
+#[path = "grpc/documents.rs"]
+mod documents;
+#[path = "grpc/sizes.rs"]
+mod sizes;
 #[path = "grpc/stop.rs"]
 mod stop;
 
@@ -49,6 +53,17 @@ impl Served {
 
     /// A server whose stop waits for its connections for at most `stop_bound`.
     fn start_bounded(options: OpenOptions, stop_bound: Duration) -> Self {
+        Self::start_with(options, r#"{"name": "notes", "fields": {}}"#, stop_bound)
+    }
+
+    /// [`Served::start`], with a `notes` collection of the schema `schema_json`, which names it `notes`: for the
+    /// tests whose documents have fields.
+    fn start_schema(options: OpenOptions, schema_json: &str) -> Self {
+        Self::start_with(options, schema_json, Duration::MAX)
+    }
+
+    /// A server over a new database whose one collection, `notes`, has the schema `schema_json`.
+    fn start_with(options: OpenOptions, schema_json: &str, stop_bound: Duration) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("app.persia");
         let runtime = Runtime::new();
@@ -58,8 +73,9 @@ impl Served {
             .block_on(AsyncDb::open_with(options, &path))
             .unwrap();
         let notes = runtime
-            .block_on(db.create_collection_json(r#"{"name": "notes", "fields": {}}"#))
+            .block_on(db.create_collection_json(schema_json))
             .unwrap();
+        assert_eq!(notes.name(), "notes");
         Self::serve(runtime, db, notes, dir, path, stop_bound)
     }
 
@@ -92,13 +108,16 @@ impl Served {
         }
     }
 
-    /// A server over a read-only open of a database that has the `notes` collection.
+    /// A server over a read-only open of a database that has the `notes` collection, and in it the document
+    /// `stored`, put and committed before the open.
     fn start_read_only() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("app.persia");
         let db = Db::open(&path).unwrap();
-        db.create_collection_json(r#"{"name": "notes", "fields": {}}"#)
+        let notes = db
+            .create_collection_json(r#"{"name": "notes", "fields": {}}"#)
             .unwrap();
+        notes.put(&Document::new("stored")).unwrap();
         db.close().unwrap();
         let runtime = Runtime::new();
         let db = runtime
@@ -237,7 +256,7 @@ fn stats_carry_the_block_cache_counters() {
 
 #[test]
 fn the_calls_not_served_yet_answer_unimplemented_and_name_their_leaf() {
-    // The document, search and blob calls: six of the protocol's eleven.
+    // The `Put` stream and the search and blob calls: four of the protocol's eleven.
     let served = Served::start(OpenOptions::new());
     let mut client = served.client();
     let rt = &served.runtime;
@@ -247,18 +266,6 @@ fn the_calls_not_served_yet_answer_unimplemented_and_name_their_leaf() {
             "Put",
             "13.0.5",
             rt.block_on(client.put(stream)).unwrap_err(),
-        ),
-        (
-            "Delete",
-            "13.0.5",
-            rt.block_on(client.delete(proto::DeleteRequest::default()))
-                .unwrap_err(),
-        ),
-        (
-            "Get",
-            "13.0.5",
-            rt.block_on(client.get(proto::GetRequest::default()))
-                .unwrap_err(),
         ),
         (
             "Search",
@@ -426,28 +433,28 @@ mod errors {
     use super::*;
 
     const REQUEST_ID: &str = "x-request-id";
-    const ERROR_CODE: &str = "persia-error-code";
+    pub(super) const ERROR_CODE: &str = "persia-error-code";
 
-    fn text<'a>(metadata: &'a MetadataMap, key: &str) -> Option<&'a str> {
+    pub(super) fn text<'a>(metadata: &'a MetadataMap, key: &str) -> Option<&'a str> {
         metadata.get(key).map(|value| value.to_str().unwrap())
     }
 
     /// The response's id, which is exactly one value.
-    fn request_id(metadata: &MetadataMap) -> String {
+    pub(super) fn request_id(metadata: &MetadataMap) -> String {
         let mut ids = metadata.get_all(REQUEST_ID).iter();
         let id = ids.next().unwrap().to_str().unwrap().to_owned();
         assert!(ids.next().is_none(), "{metadata:?}");
         id
     }
 
-    fn is_generated(id: &str) -> bool {
+    pub(super) fn is_generated(id: &str) -> bool {
         id.len() == 32
             && id
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
     }
 
-    fn with_id<T>(message: T, id: &str) -> tonic::Request<T> {
+    pub(super) fn with_id<T>(message: T, id: &str) -> tonic::Request<T> {
         let mut request = tonic::Request::new(message);
         request
             .metadata_mut()

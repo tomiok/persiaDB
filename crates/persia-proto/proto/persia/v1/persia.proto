@@ -28,7 +28,7 @@ service PersiaService {
   rpc DropCollection(DropCollectionRequest) returns (DropCollectionResponse);
   // Puts documents: a client stream, each message one or more documents of one collection (ROADMAP 13.0.5).
   rpc Put(stream PutRequest) returns (PutResponse);
-  // Deletes the document with an id (ROADMAP 13.0.5).
+  // Deletes the document with an id; an id that has no document is not an error (ROADMAP 13.0.5).
   rpc Delete(DeleteRequest) returns (DeleteResponse);
   // Reads the document with an id; a missing one is an absent field, not an error (ROADMAP 13.0.5).
   rpc Get(GetRequest) returns (GetResponse);
@@ -114,8 +114,8 @@ message DeleteRequest {
 
 // The response of `Delete`.
 message DeleteResponse {
-  // The newest committed manifest seq this node had published when the call returned; it may not include the
-  // delete yet (SPEC §12.2).
+  // The newest committed manifest seq this node had published when the call returned; it may or may not include
+  // the delete (SPEC §12.2).
   uint64 manifest_seq = 1;
 }
 
@@ -131,7 +131,9 @@ message GetRequest {
 
 // The response of `Get`.
 message GetResponse {
-  // The document as SPEC §6.4.1's JSON; absent when the collection has no document with that id.
+  // The document as SPEC §6.4.1's JSON, the text the embedded `get_json` writes; absent when the collection has no
+  // document with that id. It can be longer than the text that was put, and than a client's default receive limit
+  // (SPEC §12.2).
   optional string document_json = 1;
   // The newest committed manifest seq this node had published when the call returned: a lower bound for a
   // later `min_seq`, not the snapshot the answer was read from (SPEC §12.2).

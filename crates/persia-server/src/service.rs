@@ -209,18 +209,51 @@ impl PersiaService for Node {
         Err(status::unserved("Put", "13.0.5"))
     }
 
+    /// `AsyncCollection::delete` (ROADMAP 13.0.5; SPEC §12.2), with no check of the server's own on the name or the
+    /// id: the embedded call validates, so the delete of an id that has no document succeeds. A write: a stopping
+    /// node refuses it before the collection is looked up. The handle is looked up at this call, under the lock that
+    /// queues the job; the call asks for no commit, and `manifest_seq` is read after the job.
     async fn delete(
         &self,
-        _request: Request<proto::DeleteRequest>,
+        request: Request<proto::DeleteRequest>,
     ) -> Result<Response<proto::DeleteResponse>, Status> {
-        Err(status::unserved("Delete", "13.0.5"))
+        let id = RequestId::of(&request);
+        let named = request.into_inner();
+        let job = self
+            .for_write(&id, |db| {
+                db.collection(&named.collection)
+                    .map(|collection| collection.delete(named.id))
+            })?
+            .map_err(|err| status::from_error(err, &id))?;
+        // Awaited, never dropped: a job dropped while it is queued is skipped, and the answer would say it ran.
+        job.await.map_err(|err| status::from_error(err, &id))?;
+        let manifest_seq = self.manifest_seq(&id)?;
+        Ok(Response::new(proto::DeleteResponse { manifest_seq }))
     }
 
+    /// `AsyncCollection::get_json` (ROADMAP 13.0.5; SPEC §12.2), its text sent unchanged, with no check of the
+    /// server's own on the name or the id. The order is the contract's: `min_seq` first, so one above the newest
+    /// commit is refused also when the collection does not exist; then the collection, looked up at this call; then
+    /// the read; `manifest_seq` last. A document that is not there is an absent field, never an empty text.
     async fn get(
         &self,
-        _request: Request<proto::GetRequest>,
+        request: Request<proto::GetRequest>,
     ) -> Result<Response<proto::GetResponse>, Status> {
-        Err(status::unserved("Get", "13.0.5"))
+        let id = RequestId::of(&request);
+        let named = request.into_inner();
+        self.at_least(named.min_seq, &id)?;
+        let job = self
+            .with_db(&id, |db| {
+                db.collection(&named.collection)
+                    .map(|collection| collection.get_json(named.id))
+            })?
+            .map_err(|err| status::from_error(err, &id))?;
+        let document_json = job.await.map_err(|err| status::from_error(err, &id))?;
+        let manifest_seq = self.manifest_seq(&id)?;
+        Ok(Response::new(proto::GetResponse {
+            document_json,
+            manifest_seq,
+        }))
     }
 
     async fn search(
@@ -307,13 +340,23 @@ mod tests {
             .unwrap()
     }
 
-    /// What each served call answers: its `manifest_seq`, or its status.
+    /// What each served call answers: its `manifest_seq`, or its status. `Delete` and `Get` name the document
+    /// `unflushed` of the collection `kept`, which the test of the stopping node has.
     fn answers(node: &Node) -> Vec<(&'static str, Result<u64, Status>)> {
         let schema_json = r#"{"name": "made", "fields": {}}"#.to_owned();
         let create = proto::CreateCollectionRequest { schema_json };
         let list = proto::ListCollectionsRequest { min_seq: 0 };
         let drop = proto::DropCollectionRequest {
             name: "kept".to_owned(),
+        };
+        let delete = proto::DeleteRequest {
+            collection: "kept".to_owned(),
+            id: "unflushed".to_owned(),
+        };
+        let get = proto::GetRequest {
+            collection: "kept".to_owned(),
+            id: "unflushed".to_owned(),
+            min_seq: 0,
         };
         vec![
             (
@@ -334,6 +377,16 @@ mod tests {
             (
                 "ListCollections",
                 block_on(node.list_collections(Request::new(list)))
+                    .map(|answer| answer.into_inner().manifest_seq),
+            ),
+            (
+                "Delete",
+                block_on(node.delete(Request::new(delete)))
+                    .map(|answer| answer.into_inner().manifest_seq),
+            ),
+            (
+                "Get",
+                block_on(node.get(Request::new(get)))
                     .map(|answer| answer.into_inner().manifest_seq),
             ),
             (
@@ -427,7 +480,7 @@ mod tests {
         for _ in 0..2 {
             for (call, answer) in answers(&node) {
                 match call {
-                    "Commit" | "CreateCollection" | "DropCollection" => {
+                    "Commit" | "CreateCollection" | "DropCollection" | "Delete" => {
                         assert_not_serving(call, &answer.unwrap_err(), "stopping");
                     }
                     // A read is answered, and no refused write moved the seq it carries.
@@ -439,12 +492,20 @@ mod tests {
                 .unwrap()
                 .into_inner();
             assert_eq!(listed.names, ["kept"]);
+            // The document the refused `Delete` named is still read, uncommitted as it is.
+            let get = proto::GetRequest {
+                collection: "kept".to_owned(),
+                id: "unflushed".to_owned(),
+                min_seq: before,
+            };
+            let got = block_on(node.get(Request::new(get))).unwrap().into_inner();
+            assert_eq!(got.document_json.as_deref(), Some(r#"{"id":"unflushed"}"#));
             node.stop();
         }
 
         block_on(node.close()).unwrap();
-        // The file holds nothing the refused create named, still has what the refused drop named, and the put
-        // that no call committed is in the close's final commit.
+        // The file holds nothing the refused create named, still has what the refused drop named and the document
+        // the refused delete named, and the put that no call committed is in the close's final commit.
         let db = persia::Db::open(&path).unwrap();
         assert_eq!(db.collection_names().unwrap(), ["kept"]);
         assert!(db.committed_seq().unwrap() > before);
@@ -579,6 +640,48 @@ mod tests {
         db.close().unwrap();
     }
 
+    /// A `Delete` awaits its job (ROADMAP 13.0.5): its answer says that the delete ran. So a call whose client went
+    /// away before the job started applies nothing: the handler's future is dropped, and a queued job whose future
+    /// is dropped is skipped (ADR-0064).
+    ///
+    /// The order is forced, not raced: the pool's one thread is held, the handler is polled once, which queues its
+    /// job behind the held one, and it is dropped while the job is still queued. A handler that answered without
+    /// awaiting its job would be ready at that poll.
+    #[test]
+    fn a_delete_dropped_before_its_job_starts_is_not_applied() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        let (node, notes) = node_with_one_thread(&path);
+        block_on(notes.put(Document::new("kept"))).unwrap();
+        let deleting = || {
+            Request::new(proto::DeleteRequest {
+                collection: "notes".to_owned(),
+                id: "kept".to_owned(),
+            })
+        };
+
+        let hold = Hold::start(&notes);
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut delete = node.delete(deleting());
+        assert!(
+            delete.as_mut().poll(&mut cx).is_pending(),
+            "the handler awaits its job"
+        );
+        drop(delete);
+        // Queued behind the dropped delete: once it has run, the pool is past the delete's place in its queue.
+        let marker = notes.get("kept");
+        within(hold.release()).unwrap();
+        assert!(
+            within(marker).unwrap().is_some(),
+            "the dropped delete was applied"
+        );
+
+        // The same call, awaited to its end, deletes the document: the dropped one named a document that is there.
+        within(node.delete(deleting())).unwrap();
+        assert!(within(notes.get("kept")).unwrap().is_none());
+        block_on(node.close()).unwrap();
+    }
+
     /// The id a handler puts in a status message is the one the response carries as `x-request-id`: the wrapper's,
     /// through tonic, to the handler. Over a real connection, to a node that never opens a database, since no
     /// served call can be made to fail with a code of the server's own state.
@@ -620,7 +723,8 @@ mod tests {
             let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
             let mut client = PersiaServiceClient::new(endpoint.connect().await.unwrap());
 
-            // Every served call, with an id the server makes and with one the client sends.
+            // Every call served before the document calls, with an id the server makes and with one the client
+            // sends. The ids of `Delete` and `Get` are asserted over the channel, in `tests/grpc/documents.rs`.
             for id in [None, Some("client-7")] {
                 let create = proto::CreateCollectionRequest {
                     schema_json: r#"{"name": "made", "fields": {}}"#.to_owned(),
