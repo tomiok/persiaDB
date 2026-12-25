@@ -170,7 +170,9 @@ pub fn run(config: &Config) -> Result<(), Failure> {
 /// close itself is never cut: a job that is running holds it.
 ///
 /// The runtime that drives the returned future needs its time driver (`enable_time`), not only its I/O driver:
-/// the bound is a tokio timer, created when `stop` completes, whatever the bound is.
+/// the bound is a tokio timer, whatever the bound is. The timer is made when the serving starts and set when `stop`
+/// completes, so a runtime without the driver panics at the future's first poll, before a connection is accepted,
+/// and not at the stop, where the panic would skip the close.
 ///
 /// # Errors
 /// The transport's failure, or else the close's.
@@ -242,12 +244,17 @@ where
     let addr = listener
         .local_addr()
         .context("reading the listener's address")?;
+    // The bound's timer, made before anything is served although it counts only from the stop: tokio panics where
+    // a timer is made on a runtime without its time driver, and at the stop that panic would unwind past the
+    // close, with the final commit due. Its deadline here is tokio's farthest, and nothing polls it before the stop.
+    let timer = tokio::time::sleep(Duration::MAX);
+    tokio::pin!(timer);
     tracing::info!("listening on {addr}");
     let incoming = TcpIncoming::from(listener).with_nodelay(Some(true));
     let (tell, begun) = tokio::sync::oneshot::channel::<()>();
     let stopping = Arc::clone(node);
     // What the transport is given as its stop: the phase turns first, so no write is queued once the transport
-    // has been told, and the bound's timer starts at the stop, not when the serving starts.
+    // has been told, and the bound is counted from the stop, not from when the serving starts.
     let stop = async move {
         stop.await;
         stopping.stop();
@@ -263,7 +270,11 @@ where
     // Never ready before the stop began: a serving that ends by itself (it failed) is not cut by a timer.
     let bound_passed = async {
         if begun.await.is_ok() {
-            tokio::time::sleep(bound).await;
+            // Counted from here. A bound too long for the clock to hold keeps the farthest deadline.
+            if let Some(deadline) = tokio::time::Instant::now().checked_add(bound) {
+                timer.as_mut().reset(deadline);
+            }
+            timer.as_mut().await;
         } else {
             std::future::pending::<()>().await;
         }
@@ -656,6 +667,50 @@ mod tests {
         let (drain, warnings) = stopped("ended.persia", Duration::from_secs(86_433), false);
         assert_eq!(drain, Drain::Ended);
         assert_eq!(warnings, Vec::<String>::new());
+    }
+
+    /// The bound's timer is made when the serving starts, not at the stop. A runtime without its time driver
+    /// therefore fails the serving at its first poll, before the address is logged or a connection accepted. A
+    /// timer first made at the stop panicked there instead, past the close, with the final commit due: the serving
+    /// here is given a stop that never comes, so such a timer leaves the first poll pending and the test fails.
+    #[test]
+    fn a_runtime_without_timers_fails_the_serving_before_it_accepts() {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+        use std::task::{Context, Waker};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        // The I/O driver, for the listener, and no timers.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_io()
+            .build()
+            .unwrap();
+        let first_poll = runtime.block_on(async {
+            let node = Arc::new(Node::opening());
+            node.ready(AsyncDb::open(&path).await.unwrap());
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let stop = std::future::pending::<()>();
+            let mut serving = Box::pin(serve_node(Arc::clone(&node), listener, stop, UNBOUNDED));
+            let first_poll = catch_unwind(AssertUnwindSafe(|| {
+                let mut cx = Context::from_waker(Waker::noop());
+                serving.as_mut().poll(&mut cx).is_pending()
+            }));
+            // The panic unwound past the serving's own close: the test closes the database it opened.
+            drop(serving);
+            node.close().await.unwrap();
+            first_poll
+        });
+        let Err(panic) = first_poll else {
+            panic!("the serving started on a runtime that cannot count its stop's bound");
+        };
+        // tokio's own words for a timer made without the driver; a `String` or a `&str`, as tokio builds it.
+        let said = panic
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| panic.downcast_ref::<&str>().copied())
+            .unwrap_or_default();
+        assert!(said.contains("timers are disabled"), "{said}");
+        Db::open(&path).unwrap().close().unwrap();
     }
 
     /// One line for people: the chain is printed down to the first `persia::Error`, whose message already holds

@@ -37,7 +37,8 @@ pub(crate) struct Node {
     /// phase, so it waits for submits, never for a job.
     phase: RwLock<Phase>,
     /// Whether the stop began (SPEC §14), for a handler that waits on its client and not on a job: while it waits
-    /// it reads no phase. Set after the phase has turned, and never unset.
+    /// it reads no phase. Set after the phase has turned (a node that is starting has none to turn: see
+    /// [`Node::ready`]), and never unset.
     stopping: watch::Sender<bool>,
 }
 
@@ -51,6 +52,11 @@ impl Node {
     }
 
     /// The database is open: calls are served from now on.
+    ///
+    /// To be called before any [`Node::stop`], as `serve` does: it accepts nothing before this call. A stop that
+    /// found the node starting set only the signal, and this call would then serve writes on a node whose signal
+    /// says that it stops. A server that accepts before its open ends can make that order, and has to settle it
+    /// (ROADMAP 13.0.9).
     pub(crate) fn ready(&self, db: AsyncDb) {
         *self.phase.write().unwrap_or_else(PoisonError::into_inner) = Phase::Ready(db);
     }
@@ -474,6 +480,103 @@ mod tests {
         }
         // The database stayed closed: its lock is free.
         persia::Db::open(&path).unwrap().close().unwrap();
+    }
+
+    /// A node over a database with the collection `notes`, and a handle on that collection. One pool thread and no
+    /// background commit: while a job holds the thread, what a handler queues waits behind it, and only the calls
+    /// and the close write.
+    fn node_with_one_thread(path: &std::path::Path) -> (Node, persia::AsyncCollection) {
+        let options = OpenOptions::new()
+            .async_threads(1)
+            .idle_flush(NEVER)
+            .commit_interval(NEVER);
+        let db = block_on(AsyncDb::open_with(options, path)).unwrap();
+        let notes =
+            block_on(db.create_collection_json(r#"{"name": "notes", "fields": {}}"#)).unwrap();
+        let node = Node::opening();
+        node.ready(db);
+        (node, notes)
+    }
+
+    /// A `CreateCollection` of the collection `made`.
+    fn creating_made() -> Request<proto::CreateCollectionRequest> {
+        Request::new(proto::CreateCollectionRequest {
+            schema_json: r#"{"name": "made", "fields": {}}"#.to_owned(),
+        })
+    }
+
+    /// SPEC §14 and §12.2 "Errors", on the handlers: a write whose job is still queued when the database closes is
+    /// refused with `PERSIA_CLOSED` and is not applied, while the job that was running runs to its end. A client
+    /// reaches this on a connection the stop's bound left.
+    ///
+    /// The order is forced, not raced: the pool's one thread is held, the handler is polled once, which queues its
+    /// job behind the held one, and the close is polled once, which closes the pool while the held job still runs.
+    #[test]
+    fn a_write_still_queued_at_the_close_is_refused_and_not_applied() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        let (node, notes) = node_with_one_thread(&path);
+
+        let hold = Hold::start(&notes);
+        // A waker that does nothing: these polls only start the create and the close, in this order.
+        let mut cx = Context::from_waker(Waker::noop());
+        // Queued before the stop, so the stop's refusal of new writes does not reach it.
+        let mut create = node.create_collection(creating_made());
+        assert!(create.as_mut().poll(&mut cx).is_pending());
+        node.stop();
+        let mut close = std::pin::pin!(node.close());
+        assert!(
+            close.as_mut().poll(&mut cx).is_pending(),
+            "the close waits for the job that is running"
+        );
+
+        // Answered while the held job still runs: the close refused the queued job, it did not run it.
+        let refused = within(create).unwrap_err();
+        assert_eq!(refused.code(), Code::Unavailable, "{refused:?}");
+        assert_eq!(error_code(&refused), "PERSIA_CLOSED", "{refused:?}");
+
+        let put = hold.release();
+        within(close).unwrap();
+        within(put).unwrap();
+        // The file holds nothing the refused create named, and the job that was running is in the final commit.
+        let db = persia::Db::open(&path).unwrap();
+        assert_eq!(db.collection_names().unwrap(), ["notes"]);
+        let notes = db.collection("notes").unwrap();
+        assert!(notes.get("held").unwrap().is_some());
+        db.close().unwrap();
+    }
+
+    /// SPEC §14, on the handlers: a write in flight whose job has ended by the time the database is closed is
+    /// applied, and what its client reads is `PERSIA_CLOSED`. The status alone does not say that a write was not
+    /// applied.
+    ///
+    /// The order is forced, not raced: the handler is polled once, which queues its job; the job runs to its end,
+    /// and a marker job queued behind it tells when; the node is stopped and closed; only then is the handler
+    /// polled again. Its job succeeded, and the node has no database left to read the answer's `manifest_seq` from.
+    #[test]
+    fn a_write_applied_before_the_close_and_answered_after_it_reads_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        let (node, notes) = node_with_one_thread(&path);
+
+        // Held, so that the handler's first poll finds its job queued and is pending, whatever the machine's load.
+        let hold = Hold::start(&notes);
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut create = node.create_collection(creating_made());
+        assert!(create.as_mut().poll(&mut cx).is_pending());
+        let marker = notes.get("held");
+        within(hold.release()).unwrap();
+        assert!(within(marker).unwrap().is_some());
+
+        // The create's job has run, and its handler has not been polled since.
+        node.stop();
+        within(node.close()).unwrap();
+        let refused = within(create).unwrap_err();
+        assert_not_serving("CreateCollection", &refused, "stopping");
+
+        let db = persia::Db::open(&path).unwrap();
+        assert_eq!(db.collection_names().unwrap(), ["made", "notes"]);
+        db.close().unwrap();
     }
 
     /// The id a handler puts in a status message is the one the response carries as `x-request-id`: the wrapper's,

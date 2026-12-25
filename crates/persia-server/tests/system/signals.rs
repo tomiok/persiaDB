@@ -47,5 +47,7 @@ fn more_signals_do_not_cut_the_stop() {
     let log = server.log();
     assert_eq!(exit.code(), Some(0), "{log}");
     assert!(log.contains("stopped"), "{log}");
+    // The dropped peer freed the stop. A stop that it did not free would exit 0 as well, at the bound.
+    assert!(!log.contains(CUT_AT_THE_BOUND), "{log}");
     assert_eq!(on_disk(&path).collection_names().unwrap(), ["kept"]);
 }

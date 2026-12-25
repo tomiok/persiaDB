@@ -158,6 +158,8 @@ fn refused_at(blocks: u64) -> &'static str {
         "{context}: {exit}: {log}"
     );
     assert!(!log.contains("panicked"), "{context}: {log}");
+    // The client's connection ended with its runtime, before the signal: the stop did not need its bound.
+    assert!(!log.contains(CUT_AT_THE_BOUND), "{context}: {log}");
     let logged = |line: &str| {
         line.contains(&refused.id) && line.contains("PERSIA_IO") && line.contains("ERROR")
     };

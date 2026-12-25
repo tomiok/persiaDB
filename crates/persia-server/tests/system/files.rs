@@ -142,6 +142,8 @@ fn a_file_removed_under_the_server_does_not_hold_the_stop() {
     // 0 today; 1 would be a close that reports the file gone. Never a signal's death or a panic's 101.
     assert!(matches!(exit.code(), Some(0 | 1)), "{exit}: {log}");
     assert!(!log.contains("panicked"), "{log}");
+    // The client's connection ended with its runtime, before the signal: the stop did not need its bound.
+    assert!(!log.contains(CUT_AT_THE_BOUND), "{log}");
 }
 
 /// A failure whose line cannot be written keeps its exit status (SPEC §14): standard error is `/dev/full`, a log

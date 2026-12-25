@@ -166,6 +166,9 @@ fn sigterm_under_load_exits_zero_and_keeps_what_was_answered() {
             "{context}: {log}"
         );
         assert!(!log.contains("panicked"), "{context}: {log}");
+        // Each client closes its connection at its first failed call, so the stop lasts as long as the calls in
+        // flight. One that needed its bound for them would exit 0 as well: the bound is for peers that never end.
+        assert!(!log.contains(CUT_AT_THE_BOUND), "{context}: {log}");
 
         let mut told = Told::default();
         for client in clients {
