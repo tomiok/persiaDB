@@ -205,8 +205,9 @@ tried.
 
 The Windows binaries link the C runtime **statically** (`+crt-static`, ROADMAP 10.5.16). They need no
 Visual C++ Redistributable, and import only DLLs that are parts of Windows (Rust's target supports Windows 10 and
-Windows Server 2016, and later): `kernel32.dll`, `ntdll.dll`, `bcryptprimitives.dll` and
-`api-ms-win-core-synch-l1-2-0.dll`.
+Windows Server 2016, and later): `kernel32.dll`, `ntdll.dll`, `bcryptprimitives.dll`,
+`api-ms-win-core-synch-l1-2-0.dll` and `ws2_32.dll` (Windows Sockets, added when `persia-server` started to listen
+on TCP, ROADMAP 13.0.4). The list is one for both binaries: `persia.exe` may import any of them too.
 
 - **Where it is set.** `scripts/dist.sh` gives rustc `-C target-feature=+crt-static` for the Windows target, through
   cargo's variable for a target's flags, for the release build only; the zstd C library follows it. CI's Windows
@@ -218,8 +219,8 @@ Windows Server 2016, and later): `kernel32.dll`, `ntdll.dll`, `bcryptprimitives.
   above (`WINDOWS_DLLS`), on a delay-loaded DLL, or without a tool to read them. `scripts/dist.sh imports` is that
   check alone, reading the headers on its input. It sees what the program is linked against; a DLL a program loads
   while it runs (std loads `dbghelp.dll` to print a backtrace) is not in that table.
-- **Adding a DLL.** A binary that starts to need another part of Windows (std's networking imports `ws2_32.dll`)
-  fails the build until its name is in `WINDOWS_DLLS` and in the list above. A C runtime DLL (`vcruntime140.dll`,
+- **Adding a DLL.** A binary that starts to need another part of Windows fails the build until its name is in
+  `WINDOWS_DLLS` and in the list above, as `ws2_32.dll` was added for the server. A C runtime DLL (`vcruntime140.dll`,
   `api-ms-win-crt-*.dll`) is not added while this decision stands.
 - **What it costs.** The C runtime inside an `.exe` is the one of the Visual Studio the runner had on the day of the
   build (the build job's log names the image; MSVC 14.52 on 2026-12-12), and a fix to it reaches users only in a new

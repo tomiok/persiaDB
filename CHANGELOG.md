@@ -240,6 +240,8 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   Repair::Quarantine): <the format error>`, and a double failure reads `<step> then failed (<the later failure>),
   after the first error: <the first failure>`. Show the message: a printer that joins the chain of sources after
   it, such as `anyhow`'s `{:#}`, repeats the causes it holds, as it did before.
+- `scripts/dist.sh` allows `ws2_32.dll` (Windows Sockets) in a Windows release binary, for the server's TCP listener
+  (ROADMAP 13.0.4).
 
 ### Fixed
 

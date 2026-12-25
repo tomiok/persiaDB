@@ -96,11 +96,13 @@ WINDOWS_RUSTFLAGS='-C target-feature=+crt-static'
 # The DLLs a Windows binary may then import, in lower case: parts of Windows itself, and no C runtime
 # (vcruntime140.dll, msvcp140.dll, api-ms-win-crt-*.dll, ucrtbase.dll). `package` and `verify` fail on any other, so
 # a binary that starts to need one is a decision, written here and in docs/releasing.md.
+# ws2_32.dll is Windows Sockets: persia-server listens on TCP (ROADMAP 13.0.4). The list is shared by both binaries.
 WINDOWS_DLLS=(
     kernel32.dll
     ntdll.dll
     bcryptprimitives.dll
     api-ms-win-core-synch-l1-2-0.dll
+    ws2_32.dll
 )
 # A Windows without the Visual C++ runtime (ROADMAP 10.5.22): Microsoft's Nano Server base image of Windows Server
 # 2025, the release runner's Windows, by digest. It has no `vcruntime140*.dll` and no `msvcp140*.dll` (the runner has
