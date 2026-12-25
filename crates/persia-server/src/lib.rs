@@ -20,9 +20,9 @@
 //! # Start and stop
 //!
 //! [`run`] binds the address before it opens the database, so an address in use creates no file. It stops on the
-//! first SIGINT or SIGTERM (Ctrl-C on Windows), in this order: stop accepting, let the calls in flight end and
-//! every connection end, close the database (its final commit), then drop the runtime. That wait has no deadline
-//! yet (ROADMAP 13.0.10): a connected peer that does not answer the shutdown holds the stop ([`serve`]).
+//! first SIGINT or SIGTERM (Ctrl-C on Windows), in this order: stop accepting and refuse writes, let the calls in
+//! flight end, wait for the connections to end for at most [`STOP_BOUND`], close the database (its final commit),
+//! then drop the runtime, and with it any connection the bound left ([`serve`]; SPEC §14, ROADMAP 13.0.20).
 #![forbid(unsafe_code)]
 
 mod config;
@@ -38,6 +38,7 @@ use std::fmt;
 use std::future::Future;
 use std::io;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Context as _;
 use persia::{AsyncDb, ErrorCode, OpenOptions};
@@ -49,6 +50,21 @@ use tonic::transport::server::TcpIncoming;
 pub use config::{Config, DEFAULT_LISTEN, LogLevel};
 use request_id::WithRequestId;
 use service::Node;
+
+/// The stop bound of SPEC §14: how long a stop waits for its connections to end before it closes the database
+/// without them. A constant until ROADMAP 13.0.10 makes it a setting (with 11.4.1).
+///
+/// It bounds the wait for connections only: the close that follows, with its final commit, is never cut.
+pub const STOP_BOUND: Duration = Duration::from_secs(5);
+
+/// What [`serve`] is told beside the database, the listener and the stop.
+#[derive(Debug, Clone, Copy)]
+pub struct ServeOptions {
+    /// How long the stop waits for the connections to end, counted from the completion of `stop`: the binary
+    /// passes [`STOP_BOUND`]. A value, not a clock the tests could pause: the database's jobs run on its own
+    /// threads, in real time, so a paused clock would run ahead of every one of them.
+    pub stop_bound: Duration,
+}
 
 /// Why [`run`] failed.
 #[derive(Debug)]
@@ -104,8 +120,8 @@ impl From<anyhow::Error> for Failure {
 /// Runs the server until SIGINT or SIGTERM (Ctrl-C on Windows), on a multi-thread runtime of its own (SPEC §14).
 ///
 /// The order is part of the contract: bind `config.listen`, then open `config.db` (so an address in use creates
-/// no database), then serve; at the signal, [`serve`]'s stop order, then the runtime is dropped. `Ok` is a clean
-/// stop: the database made its final commit and released its lock.
+/// no database), then serve, with [`STOP_BOUND`]; at the signal, [`serve`]'s stop order, then the runtime is dropped.
+/// `Ok` is a clean stop: the database made its final commit and released its lock.
 ///
 /// # Errors
 /// [`Failure::Open`] when the database did not open; [`Failure::Other`] for the runtime, the bind, the signal
@@ -125,54 +141,75 @@ pub fn run(config: &Config) -> Result<(), Failure> {
         let db = AsyncDb::open_with(options, &config.db)
             .await
             .map_err(Failure::Open)?;
-        serve(db, listener, stop.received())
+        let bounded = ServeOptions {
+            stop_bound: STOP_BOUND,
+        };
+        serve(db, listener, stop.received(), bounded)
             .await
             .map_err(Failure::Other)
     });
     // The server spawns no task of its own and uses no `spawn_blocking`. The transport's tasks, one for each
-    // connection and each call, ended with their connections in the drain; one that did not (a call whose client
-    // reset it) is dropped here, after the database is closed.
+    // connection and each call, ended with their connections in the wait; one that did not (a call whose client
+    // reset it, a connection the bound left) is dropped here, after the database is closed.
     drop(runtime);
     served
 }
 
-/// Serves `db` on `listener` until `stop` completes, then closes `db`.
+/// Serves `db` on `listener` until `stop` completes, waits for the connections for at most `options.stop_bound`,
+/// then closes `db`.
 ///
-/// When `stop` completes the server stops accepting, lets the calls in flight end, waits for every connection to
-/// end, and closes the database: its final commit, its threads joined, its lock released. The close also runs
-/// when the serving failed. Await the returned future to its end: a close that is dropped finishes on a detached
-/// thread.
+/// When `stop` completes the server stops accepting, refuses writes, lets the calls in flight end, waits for every
+/// connection to end or for the bound, and closes the database: its final commit, its threads joined, its lock
+/// released. The close also runs when the serving failed. Await the returned future to its end: a close that is
+/// dropped finishes on a detached thread.
 ///
-/// The wait has no deadline yet (ROADMAP 13.0.10), and it is for connections, not only for calls. A connection
-/// with no call in flight ends once its peer acknowledges the shutdown (HTTP/2's `GOAWAY` and the `PING` after
-/// it). A peer that never answers, or one that connected and has not sent the HTTP/2 preface, holds the stop, and
-/// with it the close, until that peer goes away.
+/// The wait is for connections, not only for calls, and it ends at the bound, counted from `stop`'s completion
+/// (SPEC §14). A connection with no call in flight ends once its peer acknowledges the shutdown (HTTP/2's `GOAWAY`
+/// and the `PING` after it). A peer that never answers, or one that has not sent the HTTP/2 preface, is left at
+/// the bound: the database is closed without it, and its connection ends when the caller drops the runtime. The
+/// close itself is never cut: a job that is running holds it.
+///
+/// The runtime that drives the returned future needs its time driver (`enable_time`), not only its I/O driver:
+/// the bound is a tokio timer, created when `stop` completes, whatever the bound is.
 ///
 /// # Errors
 /// The transport's failure, or else the close's.
-pub async fn serve<F>(db: AsyncDb, listener: TcpListener, stop: F) -> anyhow::Result<()>
+pub async fn serve<F>(
+    db: AsyncDb,
+    listener: TcpListener,
+    stop: F,
+    options: ServeOptions,
+) -> anyhow::Result<()>
 where
     F: Future<Output = ()>,
 {
     let node = Arc::new(Node::opening());
     node.ready(db);
-    serve_node(node, listener, stop).await
+    serve_node(node, listener, stop, options).await
 }
 
 /// [`serve`], on a node that holds the database. Every path closes the node: none returns with the database open.
-async fn serve_node<F>(node: Arc<Node>, listener: TcpListener, stop: F) -> anyhow::Result<()>
+async fn serve_node<F>(
+    node: Arc<Node>,
+    listener: TcpListener,
+    stop: F,
+    options: ServeOptions,
+) -> anyhow::Result<()>
 where
     F: Future<Output = ()>,
 {
-    let served = accept(&node, listener, stop).await;
+    let served = accept(&node, listener, stop, options.stop_bound).await;
     tracing::info!("stopping: closing the database");
+    // Outside every race, whatever the wait returned: the bound covers the wait for connections only. A close
+    // that is cut finishes on a detached thread, which the process's exit would kill in its final commit.
     let closed = node.close().await;
     match (served, closed) {
-        (Ok(()), Ok(())) => {
+        // Also when the bound cut the wait: the database is closed, so the stop is a clean one (SPEC §14).
+        (Ok(Drain::Ended | Drain::Cut), Ok(())) => {
             tracing::info!("stopped");
             Ok(())
         }
-        (Ok(()), Err(err)) => Err(anyhow::Error::new(err).context("closing the database")),
+        (Ok(_), Err(err)) => Err(anyhow::Error::new(err).context("closing the database")),
         (Err(err), closed) => {
             if let Err(close) = closed {
                 tracing::error!("closing the database after the serving failed: {close}");
@@ -182,8 +219,23 @@ where
     }
 }
 
-/// Accepts connections for `node` until `stop` completes and every connection has ended.
-async fn accept<F>(node: &Arc<Node>, listener: TcpListener, stop: F) -> anyhow::Result<()>
+/// How the wait for the connections ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Drain {
+    /// Every connection ended.
+    Ended,
+    /// The bound passed with a connection still open.
+    Cut,
+}
+
+/// Accepts connections for `node` until `stop` completes, then waits for every connection to end, for at most
+/// `bound`: [`Drain::Cut`] when the bound ended the wait.
+async fn accept<F>(
+    node: &Arc<Node>,
+    listener: TcpListener,
+    stop: F,
+    bound: Duration,
+) -> anyhow::Result<Drain>
 where
     F: Future<Output = ()>,
 {
@@ -192,14 +244,43 @@ where
         .context("reading the listener's address")?;
     tracing::info!("listening on {addr}");
     let incoming = TcpIncoming::from(listener).with_nodelay(Some(true));
-    Server::builder()
-        .serve_with_incoming_shutdown(
-            WithRequestId::new(PersiaServiceServer::from_arc(Arc::clone(node))),
-            incoming,
-            stop,
-        )
-        .await?;
-    Ok(())
+    let (tell, begun) = tokio::sync::oneshot::channel::<()>();
+    let stopping = Arc::clone(node);
+    // What the transport is given as its stop: the phase turns first, so no write is queued once the transport
+    // has been told, and the bound's timer starts at the stop, not when the serving starts.
+    let stop = async move {
+        stop.await;
+        stopping.stop();
+        // The receiver is gone only when the serving has already ended: nothing is left to bound then.
+        tell.send(()).ok();
+    };
+    let serving = Server::builder().serve_with_incoming_shutdown(
+        WithRequestId::new(PersiaServiceServer::from_arc(Arc::clone(node))),
+        incoming,
+        stop,
+    );
+    tokio::pin!(serving);
+    // Never ready before the stop began: a serving that ends by itself (it failed) is not cut by a timer.
+    let bound_passed = async {
+        if begun.await.is_ok() {
+            tokio::time::sleep(bound).await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+    };
+    tokio::select! {
+        served = &mut serving => {
+            served?;
+            Ok(Drain::Ended)
+        }
+        () = bound_passed => {
+            // No count: the transport keeps none of its connections.
+            tracing::warn!(
+                "stopping: connections are still open after {bound:?}; closing the database without them"
+            );
+            Ok(Drain::Cut)
+        }
+    }
 }
 
 /// The signals that stop the server: SIGINT and SIGTERM, or Ctrl-C where there are no Unix signals. The handlers
@@ -259,18 +340,88 @@ impl Stop {
 mod tests {
     #![allow(clippy::unwrap_used)] // Tests: inputs are fixed.
 
-    use persia::Db;
+    use persia::{AsyncCollection, Db, Document};
     use persia_proto::v1 as proto;
     use persia_proto::v1::persia_service_server::PersiaService as _;
+    use tokio::net::TcpStream;
+    use tokio::sync::oneshot;
 
     use super::*;
+    use crate::test_hold::{Hold, LIMIT};
+    use crate::test_log;
 
+    /// Runs `future` to its end, which must come within [`LIMIT`]: a stop that never ends fails its test instead of
+    /// holding the test binary.
+    #[track_caller]
     fn block_on<F: Future>(future: F) -> F::Output {
-        tokio::runtime::Builder::new_current_thread()
+        let ended = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap()
-            .block_on(future)
+            .block_on(async { tokio::time::timeout(LIMIT, future).await });
+        // Not a closure: it would report this line instead of the caller's.
+        let Ok(output) = ended else {
+            panic!("no end within {LIMIT:?}");
+        };
+        output
+    }
+
+    /// A bound that never passes: a stop that needed it fails its test.
+    const UNBOUNDED: ServeOptions = ServeOptions {
+        stop_bound: Duration::MAX,
+    };
+
+    /// A bound that passes about a millisecond after the stop. It orders nothing: it is for a stop beside a peer
+    /// that can never end, which only the bound ends.
+    const AT_ONCE: ServeOptions = ServeOptions {
+        stop_bound: Duration::ZERO,
+    };
+
+    /// Far enough away that the database never commits by its own clock in a test: only a call or the close does.
+    const NEVER: Duration = Duration::from_hours(24);
+
+    /// A database with the collection `notes`, a handle on it taken before a node gets the database, and a pool
+    /// of `threads`. No background commit: the seq moves only when the test or the close says so.
+    async fn database(path: &std::path::Path, threads: usize) -> (AsyncDb, AsyncCollection) {
+        let options = OpenOptions::new()
+            .async_threads(threads)
+            .idle_flush(NEVER)
+            .commit_interval(NEVER);
+        let db = AsyncDb::open_with(options, path).await.unwrap();
+        let notes = db
+            .create_collection_json(r#"{"name": "notes", "fields": {}}"#)
+            .await
+            .unwrap();
+        (db, notes)
+    }
+
+    /// A connection that sends nothing, ever: no HTTP/2 preface, so no shutdown reaches it and only the bound ends
+    /// the wait for it. It is returned once the server has accepted it: the transport writes its settings frame
+    /// (a 9-byte header first) before it reads anything. A connection still in the listen backlog would be reset
+    /// by the stop and hold nothing.
+    async fn silent_connection(addr: std::net::SocketAddr) -> TcpStream {
+        let silent = TcpStream::connect(addr).await.unwrap();
+        let mut header = [0_u8; 9];
+        let mut read = 0;
+        while read < header.len() {
+            silent.readable().await.unwrap();
+            match silent.try_read(&mut header[read..]) {
+                Ok(0) => panic!("the server closed the connection"),
+                Ok(n) => read += n,
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
+                Err(err) => panic!("{err}"),
+            }
+        }
+        silent
+    }
+
+    /// What a read-only open of the file finds: the newest commit on disk. It commits nothing itself.
+    fn on_disk(path: &std::path::Path) -> Db {
+        OpenOptions::new().read_only(true).open(path).unwrap()
+    }
+
+    fn stats() -> tonic::Request<proto::StatsRequest> {
+        tonic::Request::new(proto::StatsRequest {})
     }
 
     /// The close is `Node::close`, awaited before `serve` returns, not what dropping the database would do: seen
@@ -284,19 +435,227 @@ mod tests {
             node.ready(AsyncDb::open(&path).await.unwrap());
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             // A stop that has already completed: nothing connects.
-            serve_node(Arc::clone(&node), listener, async {})
+            serve_node(Arc::clone(&node), listener, async {}, UNBOUNDED)
                 .await
                 .unwrap();
 
-            let refused = node
-                .stats(tonic::Request::new(proto::StatsRequest {}))
-                .await
-                .unwrap_err();
+            let refused = node.stats(stats()).await.unwrap_err();
             assert_eq!(refused.code(), tonic::Code::Unavailable, "{refused}");
             assert!(refused.message().contains("stopping"), "{refused}");
         });
         // The lock is released although the node is still referenced.
         Db::open(&path).unwrap().close().unwrap();
+    }
+
+    /// SPEC §14 (ROADMAP 13.0.20): the stop itself turns the node's phase, before the close does. Between the
+    /// two, a time a connection that never ends holds open here, a write that reaches the service is refused and a
+    /// read is served. The tests of `service.rs` call `Node::stop` themselves, and every other test here looks at
+    /// the node after the close, which refuses writes too: this one fails if the serving does not turn the phase.
+    #[test]
+    fn a_stop_refuses_writes_while_the_database_is_still_open() {
+        let commit = || tonic::Request::new(proto::CommitRequest {});
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        block_on(async {
+            let (db, _notes) = database(&path, 2).await;
+            let node = Arc::new(Node::opening());
+            node.ready(db);
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let (stop, stopped) = oneshot::channel::<()>();
+            let serving = tokio::spawn(serve_node(
+                Arc::clone(&node),
+                listener,
+                async move {
+                    stopped.await.ok();
+                },
+                UNBOUNDED,
+            ));
+            // It holds the wait and no bound ends it: the database stays open until the test drops the peer.
+            let silent = silent_connection(addr).await;
+            // A write is served until the stop.
+            node.commit(commit()).await.unwrap();
+
+            stop.send(()).unwrap();
+            // An event, not a time: the transport closes its listener as soon as it is told to stop, and the
+            // phase turns before it is told. A connection made before that ends when it is dropped here.
+            while TcpStream::connect(addr).await.is_ok() {
+                tokio::task::yield_now().await;
+            }
+
+            let refused = node.commit(commit()).await.unwrap_err();
+            assert_eq!(refused.code(), tonic::Code::Unavailable, "{refused}");
+            assert!(
+                refused.message().contains("the server is stopping"),
+                "{refused}"
+            );
+            node.stats(stats()).await.unwrap();
+            assert!(
+                !serving.is_finished(),
+                "the serving ended beside a connection that has not"
+            );
+
+            // The peer goes away, so the wait ends by itself, under a bound that never passes.
+            drop(silent);
+            serving.await.unwrap().unwrap();
+        });
+        Db::open(&path).unwrap().close().unwrap();
+    }
+
+    /// SPEC §14 (ROADMAP 13.0.20): a peer that never answers holds the stop to the bound and no longer. At the
+    /// bound the database is closed, with its final commit, and its lock is released when `serve` returns.
+    #[test]
+    fn a_stop_closes_the_database_at_the_bound_with_a_silent_connection() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        block_on(async {
+            let (db, notes) = database(&path, 2).await;
+            // Put and not committed: only the close's final commit can move the seq past `before`.
+            notes.put(Document::new("unflushed")).await.unwrap();
+            let before = db.committed_seq().unwrap();
+            assert_eq!(on_disk(&path).committed_seq().unwrap(), before);
+            let node = Arc::new(Node::opening());
+            node.ready(db);
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let (stop, stopped) = oneshot::channel::<()>();
+            let serving = tokio::spawn(serve_node(
+                Arc::clone(&node),
+                listener,
+                async move {
+                    stopped.await.ok();
+                },
+                AT_ONCE,
+            ));
+            let silent = silent_connection(addr).await;
+
+            stop.send(()).unwrap();
+            serving.await.unwrap().unwrap();
+
+            // A read-only open replays the log, so the document alone would prove no commit: the seq does.
+            let found = on_disk(&path);
+            let after = found.committed_seq().unwrap();
+            assert!(after > before, "the final commit: {before} -> {after}");
+            let held = found.collection("notes").unwrap().get("unflushed").unwrap();
+            assert!(held.is_some());
+            drop(found);
+            // The lock is released: the open does not wait and is not refused.
+            Db::open(&path).unwrap().close().unwrap();
+            let refused = node.stats(stats()).await.unwrap_err();
+            assert_eq!(refused.code(), tonic::Code::Unavailable, "{refused}");
+            assert!(refused.message().contains("stopping"), "{refused}");
+            // The peer was there for the whole stop.
+            drop(silent);
+        });
+    }
+
+    /// The bound covers the wait for the connections, never the close (SPEC §14): a job that is running when the
+    /// bound passes runs to its end, the close waits for it, and `serve` does not return before the close has.
+    #[test]
+    fn the_bound_does_not_cut_the_close() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        block_on(async {
+            // One thread runs the database's jobs, and the held job has it.
+            let (db, notes) = database(&path, 1).await;
+            let before = db.committed_seq().unwrap();
+            let node = Arc::new(Node::opening());
+            node.ready(db);
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let (stop, stopped) = oneshot::channel::<()>();
+            let serving = tokio::spawn(serve_node(
+                Arc::clone(&node),
+                listener,
+                async move {
+                    stopped.await.ok();
+                },
+                AT_ONCE,
+            ));
+            let silent = silent_connection(addr).await;
+            let hold = Hold::start(&notes);
+
+            stop.send(()).unwrap();
+            // An event, not a time: once a read is refused, the bound has passed and the close has begun.
+            while node.stats(stats()).await.is_ok() {
+                tokio::task::yield_now().await;
+            }
+            for _ in 0..100 {
+                tokio::task::yield_now().await;
+            }
+            assert!(
+                !serving.is_finished(),
+                "the serving ended while a job of the database was still running"
+            );
+
+            let put = hold.release();
+            serving.await.unwrap().unwrap();
+            // The job ran to its end, and its document is in the final commit.
+            put.await.unwrap();
+            let found = on_disk(&path);
+            let after = found.committed_seq().unwrap();
+            assert!(after > before, "the final commit: {before} -> {after}");
+            let kept = found.collection("notes").unwrap().get("held").unwrap();
+            assert!(kept.is_some());
+            drop(found);
+            Db::open(&path).unwrap().close().unwrap();
+            drop(silent);
+        });
+    }
+
+    /// One warning, and only when the bound cut the wait (SPEC §14). The line prints its bound, and each case
+    /// passes a bound no other test passes, so each finds its own lines in the log the test process shares.
+    #[test]
+    fn the_warning_is_logged_only_when_the_bound_cut_the_wait() {
+        test_log::capture();
+        let dir = tempfile::tempdir().unwrap();
+        // What `accept` returns and what it logged for a stop under `bound`, with or without a silent peer.
+        let stopped = |name: &str, bound: Duration, with_peer: bool| {
+            let path = dir.path().join(name);
+            let drain = block_on(async {
+                let node = Arc::new(Node::opening());
+                node.ready(AsyncDb::open(&path).await.unwrap());
+                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let addr = listener.local_addr().unwrap();
+                let (stop, stopped) = oneshot::channel::<()>();
+                let accepting = Arc::clone(&node);
+                let serving = tokio::spawn(async move {
+                    let stop = async move {
+                        stopped.await.ok();
+                    };
+                    accept(&accepting, listener, stop, bound).await
+                });
+                let peer = if with_peer {
+                    Some(silent_connection(addr).await)
+                } else {
+                    None
+                };
+                stop.send(()).unwrap();
+                let drain = serving.await.unwrap().unwrap();
+                node.close().await.unwrap();
+                drop(peer);
+                drain
+            });
+            let warnings = test_log::lines(&format!("still open after {bound:?}"));
+            (drain, warnings)
+        };
+
+        let (drain, warnings) = stopped("cut.persia", Duration::from_nanos(1_000_033), true);
+        assert_eq!(drain, Drain::Cut);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        let warning = warnings.first().unwrap();
+        assert!(warning.contains("WARN"), "{warning}");
+        assert!(
+            warning.contains(
+                "stopping: connections are still open after 1.000033ms; closing the database without them"
+            ),
+            "{warning}"
+        );
+
+        // No connection was left, so the wait ended by itself, long before this bound.
+        let (drain, warnings) = stopped("ended.persia", Duration::from_secs(86_433), false);
+        assert_eq!(drain, Drain::Ended);
+        assert_eq!(warnings, Vec::<String>::new());
     }
 
     /// One line for people: the chain is printed down to the first `persia::Error`, whose message already holds

@@ -117,7 +117,8 @@ fn a_path_that_is_no_database_exits_with_three_for_its_bytes_and_one_otherwise()
 /// The file is removed while the server runs. The SPEC does not say what the server answers from then on
 /// (today it goes on writing to the file it holds, which no path names any more, and answers as before), so
 /// the calls are made and not judged. What the SPEC does say still holds: the server does not end by itself,
-/// and SIGTERM stops it within the bound.
+/// and SIGTERM stops it. The test waits for that up to its own [`LIMIT`], which is not the stop bound of SPEC
+/// §14: that bound does not cover the close.
 #[test]
 fn a_file_removed_under_the_server_does_not_hold_the_stop() {
     let dir = tempfile::tempdir().unwrap();

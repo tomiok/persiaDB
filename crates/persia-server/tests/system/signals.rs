@@ -5,8 +5,9 @@ use std::io::Read as _;
 use super::*;
 
 /// More signals while the stop waits change nothing: the process is not ended in the middle of its stop, and
-/// exits 0 once the stop is free to end. A connection that never sent a byte holds the stop meanwhile (no
-/// deadline until ROADMAP 13.0.10), which is what keeps the server in its stop long enough to be signalled.
+/// exits 0 once the stop is free to end. A connection that never sent a byte holds the stop meanwhile, up to the
+/// bound (SPEC §14; ROADMAP 13.0.20), which keeps the server in its stop long enough to be signalled: the test
+/// frees it within milliseconds.
 #[test]
 fn more_signals_do_not_cut_the_stop() {
     let dir = tempfile::tempdir().unwrap();

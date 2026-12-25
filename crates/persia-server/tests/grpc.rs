@@ -2,12 +2,16 @@
 //! (ROADMAP 13.0.4: `Commit`, `Stats`, the calls not served yet, and the stop; ROADMAP 13.0.8, in `errors`: what a
 //! failure looks like to a client, and the request ids; ROADMAP 13.0.18, in `admin`: the collection calls).
 //!
-//! A stop waits for the calls in flight and for every connection to end: one test stops with a call in flight,
-//! one with an idle client still connected. No wait here depends on the wall clock, and each has a bound.
+//! A stop waits for the calls in flight and for every connection to end, up to its bound (SPEC §14). `Served`
+//! passes a bound that never passes, so a stop that needed it fails its test; the tests of the bound pass their
+//! own. No wait here depends on the wall clock, and each has a bound.
 
 #![allow(missing_docs, clippy::unwrap_used, clippy::panic)] // Tests: inputs are fixed.
 
 mod support;
+
+#[path = "grpc/stop.rs"]
+mod stop;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -16,6 +20,7 @@ use std::time::Duration;
 
 use persia::{AsyncCollection, AsyncDb, Db, Document, ErrorCode, OpenOptions, PutBlobOptions};
 use persia_proto::v1 as proto;
+use persia_server::ServeOptions;
 use tonic::Code;
 
 use support::{Client, LIMIT, Runtime, parked};
@@ -37,7 +42,13 @@ struct Served {
 }
 
 impl Served {
+    /// A server whose stop waits for its connections without a bound: a stop that needed one fails its test.
     fn start(options: OpenOptions) -> Self {
+        Self::start_bounded(options, Duration::MAX)
+    }
+
+    /// A server whose stop waits for its connections for at most `stop_bound`.
+    fn start_bounded(options: OpenOptions, stop_bound: Duration) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("app.persia");
         let runtime = Runtime::new();
@@ -49,7 +60,7 @@ impl Served {
         let notes = runtime
             .block_on(db.create_collection_json(r#"{"name": "notes", "fields": {}}"#))
             .unwrap();
-        Self::serve(runtime, db, notes, dir, path)
+        Self::serve(runtime, db, notes, dir, path, stop_bound)
     }
 
     fn serve(
@@ -58,15 +69,18 @@ impl Served {
         notes: AsyncCollection,
         dir: tempfile::TempDir,
         path: PathBuf,
+        stop_bound: Duration,
     ) -> Self {
         let listener = runtime
             .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
             .unwrap();
         let addr = listener.local_addr().unwrap();
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-        let serving = runtime.spawn(persia_server::serve(db, listener, async move {
+        let stopped = async move {
             stopped.await.ok();
-        }));
+        };
+        let options = ServeOptions { stop_bound };
+        let serving = runtime.spawn(persia_server::serve(db, listener, stopped, options));
         Self {
             runtime,
             addr,
@@ -94,7 +108,7 @@ impl Served {
             ))
             .unwrap();
         let notes = db.collection("notes").unwrap();
-        Self::serve(runtime, db, notes, dir, path)
+        Self::serve(runtime, db, notes, dir, path, Duration::MAX)
     }
 
     fn client(&self) -> Client {
@@ -731,9 +745,14 @@ mod admin {
             .unwrap();
         let addr = listener.local_addr().unwrap();
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-        let serving = runtime.spawn(persia_server::serve(db, listener, async move {
+        let stopped = async move {
             stopped.await.ok();
-        }));
+        };
+        // A bound that never passes, as `Served`'s: the stop below must not need it.
+        let options = ServeOptions {
+            stop_bound: Duration::MAX,
+        };
+        let serving = runtime.spawn(persia_server::serve(db, listener, stopped, options));
         let mut client = runtime.client(addr);
 
         let listed = runtime

@@ -4499,19 +4499,22 @@ The metadata key `persia-error-code` holds the code's name (`PERSIA_NOT_FOUND`, 
 branch on, since several codes share a gRPC code. The service's own refusals carry it too: a node that is starting
 or stopping answers `UNAVAILABLE` with `PERSIA_CLOSED`; a `min_seq` above the newest commit of a read-write node
 (whose seqs come from no other node until ROADMAP 13.2) answers `ABORTED` with `PERSIA_CONFLICT`; an absent
-`BlobRef` answers `INVALID_ARGUMENT` with `PERSIA_INVALID_ARGUMENT`. No client meets the first of them yet: until
-ROADMAP 13.0.9 and 13.0.10 the server accepts only while its database is open, so during a start a client waits,
-and during a stop it sees the transport's refusals, which carry neither key and whose code is the client library's
-(observed with a tonic 0.14 client: a refused connection is `UNAVAILABLE`, and a stream the stop cut `INTERNAL` or
-`CANCELLED`; that mapping depends on how the client is built, and tonic promises none of it). A call the server
-does not serve yet answers `UNIMPLEMENTED` without the key. So does tonic's handling before or around the
-service: a message that does not decode (`INTERNAL`), one larger than the maximum message size (`OUT_OF_RANGE`),
-an unknown method (`UNIMPLEMENTED`), a client deadline that passed (`CANCELLED`). Only `UNAVAILABLE` is worth
-retrying blindly, with backoff, as only `Transient` is in the embedded API; a poisoned writer stays unavailable
-until it is restarted.
-A write whose client gave up (`CANCELLED`, `DEADLINE_EXCEEDED`), or that failed with `UNAVAILABLE`, `INTERNAL` or
-`DATA_LOSS`, may have been applied: a retried `Put` replaces the same documents, and a retried `CreateCollection`
-may answer `ALREADY_EXISTS`.
+`BlobRef` answers `INVALID_ARGUMENT` with `PERSIA_INVALID_ARGUMENT`. No client meets a starting node yet: until
+ROADMAP 13.0.9 the server accepts only once its database is open, so during a start a client waits. A stopping
+node (§14) answers `PERSIA_CLOSED` to a write that reaches the service once the stop began, to any call that
+reaches it once the database is closing, and to a call whose job was still queued then. During a stop a client
+also sees the transport's refusals, which carry neither key and whose code is the client library's (observed with
+a tonic 0.14 client: a refused connection is `UNAVAILABLE`, a call started on a connection that was told to go
+away `CANCELLED`, a stream the stop cut `INTERNAL` or `CANCELLED`, and a call whose connection the server closed
+with no status `UNKNOWN`; that mapping depends on how the client is built, and tonic promises none of it; ROADMAP
+13.0.10). A call the server does not serve yet answers `UNIMPLEMENTED` without the key. So does tonic's handling
+before or around the service: a message that does not decode (`INTERNAL`), one larger than the maximum message
+size (`OUT_OF_RANGE`), an unknown method (`UNIMPLEMENTED`), a client deadline that passed (`CANCELLED`). Only
+`UNAVAILABLE` is worth retrying blindly, with backoff, as only `Transient` is in the embedded API; a poisoned
+writer stays unavailable until it is restarted.
+A write whose client gave up (`CANCELLED`, `DEADLINE_EXCEEDED`), that failed with `UNAVAILABLE`, `INTERNAL` or
+`DATA_LOSS`, or whose connection was closed with no status (`UNKNOWN` at a tonic client), may have been applied: a
+retried `Put` replaces the same documents, and a retried `CreateCollection` may answer `ALREADY_EXISTS`.
 
 The status message is for people and not stable. For the codes a request causes (`NOT_FOUND`, `ALREADY_EXISTS`,
 `INVALID_ARGUMENT`, `RESOURCE_EXHAUSTED`, `FAILED_PRECONDITION`, `DEADLINE_EXCEEDED`), it is the embedded error's
@@ -4606,12 +4609,24 @@ Until ROADMAP 11.4.1 the server takes flags only: `--db <PATH>` (required; the o
 container is created), `--must-exist` (create nothing), `--listen <IP:PORT>` (default `127.0.0.1:7878`: loopback
 while the server has no authentication, ROADMAP 13.0.11; port 0 picks a free one), `--log-level`
 (`error`|`warn`|`info`|`debug`|`trace`, default `info`, plain text to standard error), `--version`. It serves
-read-write only until ROADMAP 13.2. It stops on SIGINT or SIGTERM (Ctrl-C on Windows): it stops accepting, ends
-the calls in flight, waits for its connections to end, closes the database (its final commit), and exits 0. That
-wait has no deadline until ROADMAP 13.0.10: a connection with no call in flight ends when its peer acknowledges
-the shutdown, so a peer that never answers, or one that connected and sent nothing, holds the stop and the final
-commit. A log line that cannot be written is dropped. Exit status: 2 for a usage error, 3 when the open fails on
-corrupt bytes, 1 for any other failure.
+read-write only until ROADMAP 13.2. It stops on SIGINT or SIGTERM (Ctrl-C on Windows), in this order (ROADMAP
+13.0.20). It stops accepting connections. From then on a write the server serves (`Commit`, `CreateCollection`,
+`DropCollection`; `Put` and `Delete` from ROADMAP 13.0.5, `PutBlob` from 13.0.7) that reaches the service is
+refused with `UNAVAILABLE` and `PERSIA_CLOSED` and is not applied; a read is still served, and so is a call in
+flight, until the database closes. The server waits for its connections to end, for at most the stop bound: 5
+seconds from the signal, a constant until ROADMAP 13.0.10 makes it a setting (with 11.4.1). A connection with no
+call in flight ends when its peer acknowledges the shutdown, so only a peer that never answers, one that connected
+and sent nothing, or a call that has not ended holds the wait to the bound. At the bound, or earlier once every
+connection has ended, the server closes the database: a job still queued is refused with `PERSIA_CLOSED`, a job
+that is running runs to its end, and the final commit is made. The close is never cut and the bound does not
+cover it, so a job that is running at the bound holds the stop past it. A write in flight whose job ends during
+the close is applied, and what its client reads is `PERSIA_CLOSED` or a closed connection: the status alone does
+not say that a write was not applied (§12.2 "Errors"). After the close a connection still open is closed with no
+status, which a client's library reports in its own way (§12.2 "Errors"), unless its `PERSIA_CLOSED` answer could
+still be written. The server exits 0, also when the bound cut the wait, which it logs as one warning. Whoever
+sends the signal and kills after a grace period allows for the bound and for the final commit. A second signal
+changes nothing (ROADMAP 13.0.10). A log line that cannot be written is dropped. Exit status: 2 for a usage error,
+3 when the open fails on corrupt bytes, 1 for any other failure.
 `PERSIA_LIB` is not a server knob. It is a runtime variable of the Go embedded SDK only
 (`persia_purego`, `docs/sdk/go.md`): the path of the shared library, read when that package's `Open`
 runs. The server does not read it, and a future server knob must not take that name.

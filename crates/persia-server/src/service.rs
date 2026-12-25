@@ -9,18 +9,22 @@ use std::sync::{PoisonError, RwLock};
 use persia::AsyncDb;
 use persia_proto::v1 as proto;
 use persia_proto::v1::persia_service_server::PersiaService;
+use tokio::sync::watch;
 use tonic::{Request, Response, Status};
 
 use crate::request_id::RequestId;
 use crate::status;
 
 /// What a node's database is doing. The server holds the [`AsyncDb`] by value, never in an `Arc` it would have to
-/// unwrap: `AsyncDb::close` takes it, and connection tasks can outlive the drain (ADR-0064 amendment, item 3).
+/// unwrap: `AsyncDb::close` takes it, and connection tasks can outlive the stop's wait (ADR-0064, the amendments of
+/// ROADMAP 13.0.4 and 13.0.20).
 enum Phase {
     /// The database is not open yet: calls answer that the server is starting.
     Opening,
     /// The database serves calls.
     Ready(AsyncDb),
+    /// The stop began: reads and the calls in flight are served, a write answers that the server is stopping.
+    Stopping(AsyncDb),
     /// The stop took the database to close it: calls answer that the server is stopping.
     Closing,
 }
@@ -32,19 +36,53 @@ pub(crate) struct Node {
     /// futures are, so holding it across an `.await` does not compile. The write side is taken only to change the
     /// phase, so it waits for submits, never for a job.
     phase: RwLock<Phase>,
+    /// Whether the stop began (SPEC §14), for a handler that waits on its client and not on a job: while it waits
+    /// it reads no phase. Set after the phase has turned, and never unset.
+    stopping: watch::Sender<bool>,
 }
 
 impl Node {
     /// A node whose database is not open yet.
-    pub(crate) const fn opening() -> Self {
+    pub(crate) fn opening() -> Self {
         Self {
             phase: RwLock::new(Phase::Opening),
+            stopping: watch::Sender::new(false),
         }
     }
 
     /// The database is open: calls are served from now on.
     pub(crate) fn ready(&self, db: AsyncDb) {
         *self.phase.write().unwrap_or_else(PoisonError::into_inner) = Phase::Ready(db);
+    }
+
+    /// The stop began (SPEC §14): from now on a write is refused, while reads and the calls in flight are served
+    /// until [`Node::close`]. Only a node that serves turns: one that is starting, stopping or closing keeps its
+    /// phase. In every phase [`Node::stopping`] is ready afterwards.
+    pub(crate) fn stop(&self) {
+        {
+            let mut phase = self.phase.write().unwrap_or_else(PoisonError::into_inner);
+            *phase = match std::mem::replace(&mut *phase, Phase::Closing) {
+                Phase::Ready(db) => Phase::Stopping(db),
+                other => other,
+            };
+        }
+        // After the phase: whoever sees the signal finds its next write refused.
+        self.stopping.send_replace(true);
+    }
+
+    /// Completes once the stop began, also for a waiter that starts later. For a handler to race against the read
+    /// of its client's next message, never against a job: a write that started runs to its end.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "its first user is the `Put` stream of ROADMAP 13.0.5; until then only the tests call it"
+        )
+    )]
+    pub(crate) async fn stopping(&self) {
+        let mut seen = self.stopping.subscribe();
+        // The sender is this node's, which the borrow keeps alive: the wait ends only by the signal.
+        seen.wait_for(|began| *began).await.ok();
     }
 
     /// Takes the database out, so that later calls answer that the server is stopping, and closes it: every job
@@ -58,19 +96,33 @@ impl Node {
             let mut phase = self.phase.write().unwrap_or_else(PoisonError::into_inner);
             std::mem::replace(&mut *phase, Phase::Closing)
         };
+        // A serving that failed closes without a stop: whoever waits for the signal is told here.
+        self.stopping.send_replace(true);
         match taken {
-            Phase::Ready(db) => db.close().await,
+            Phase::Ready(db) | Phase::Stopping(db) => db.close().await,
             Phase::Opening | Phase::Closing => Ok(()),
         }
     }
 
-    /// `f` on the open database, under the read side of the lock: it queues a job or reads the published state,
-    /// and must not block.
+    /// `f` on the database, which a stopping node still has (reads, and the `manifest_seq` of a call in flight),
+    /// under the read side of the lock: it queues a job or reads the published state, and must not block.
     fn with_db<T>(&self, id: &RequestId, f: impl FnOnce(&AsyncDb) -> T) -> Result<T, Status> {
+        match &*self.phase.read().unwrap_or_else(PoisonError::into_inner) {
+            Phase::Ready(db) | Phase::Stopping(db) => Ok(f(db)),
+            Phase::Opening => Err(status::not_serving("starting", id)),
+            Phase::Closing => Err(status::not_serving("stopping", id)),
+        }
+    }
+
+    /// `f`, which queues a write, on a database that serves: every write the server serves is submitted through
+    /// here (SPEC §14). A stopping node refuses it under the read side of the lock that would queue it, so no
+    /// write is queued once [`Node::stop`] has returned. The refusal says only that this call queued nothing: a
+    /// write queued before the stop may still be applied during the close.
+    fn for_write<T>(&self, id: &RequestId, f: impl FnOnce(&AsyncDb) -> T) -> Result<T, Status> {
         match &*self.phase.read().unwrap_or_else(PoisonError::into_inner) {
             Phase::Ready(db) => Ok(f(db)),
             Phase::Opening => Err(status::not_serving("starting", id)),
-            Phase::Closing => Err(status::not_serving("stopping", id)),
+            Phase::Stopping(_) | Phase::Closing => Err(status::not_serving("stopping", id)),
         }
     }
 
@@ -103,7 +155,7 @@ impl PersiaService for Node {
     ) -> Result<Response<proto::CreateCollectionResponse>, Status> {
         let id = RequestId::of(&request);
         let schema_json = request.into_inner().schema_json;
-        let job = self.with_db(&id, |db| db.create_collection_json_stored(schema_json))?;
+        let job = self.for_write(&id, |db| db.create_collection_json_stored(schema_json))?;
         let (_, schema_json) = job.await.map_err(|err| status::from_error(err, &id))?;
         let manifest_seq = self.manifest_seq(&id)?;
         Ok(Response::new(proto::CreateCollectionResponse {
@@ -136,7 +188,7 @@ impl PersiaService for Node {
     ) -> Result<Response<proto::DropCollectionResponse>, Status> {
         let id = RequestId::of(&request);
         let name = request.into_inner().name;
-        let job = self.with_db(&id, |db| db.drop_collection(name))?;
+        let job = self.for_write(&id, |db| db.drop_collection(name))?;
         job.await.map_err(|err| status::from_error(err, &id))?;
         let manifest_seq = self.manifest_seq(&id)?;
         Ok(Response::new(proto::DropCollectionResponse {
@@ -191,7 +243,7 @@ impl PersiaService for Node {
         request: Request<proto::CommitRequest>,
     ) -> Result<Response<proto::CommitResponse>, Status> {
         let id = RequestId::of(&request);
-        let job = self.with_db(&id, AsyncDb::commit)?;
+        let job = self.for_write(&id, AsyncDb::commit)?;
         job.await.map_err(|err| status::from_error(err, &id))?;
         let manifest_seq = self.manifest_seq(&id)?;
         Ok(Response::new(proto::CommitResponse { manifest_seq }))
@@ -249,36 +301,58 @@ mod tests {
             .unwrap()
     }
 
-    /// What each served call answers on a node that refuses it.
-    fn refusals(node: &Node) -> Vec<(&'static str, Status)> {
+    /// What each served call answers: its `manifest_seq`, or its status.
+    fn answers(node: &Node) -> Vec<(&'static str, Result<u64, Status>)> {
         let schema_json = r#"{"name": "made", "fields": {}}"#.to_owned();
         let create = proto::CreateCollectionRequest { schema_json };
         let list = proto::ListCollectionsRequest { min_seq: 0 };
         let drop = proto::DropCollectionRequest {
-            name: "made".to_owned(),
+            name: "kept".to_owned(),
         };
         vec![
             (
                 "Commit",
-                block_on(node.commit(Request::new(proto::CommitRequest {}))).unwrap_err(),
+                block_on(node.commit(Request::new(proto::CommitRequest {})))
+                    .map(|answer| answer.into_inner().manifest_seq),
             ),
             (
                 "Stats",
-                block_on(node.stats(Request::new(proto::StatsRequest {}))).unwrap_err(),
+                block_on(node.stats(Request::new(proto::StatsRequest {})))
+                    .map(|answer| answer.into_inner().manifest_seq),
             ),
             (
                 "CreateCollection",
-                block_on(node.create_collection(Request::new(create))).unwrap_err(),
+                block_on(node.create_collection(Request::new(create)))
+                    .map(|answer| answer.into_inner().manifest_seq),
             ),
             (
                 "ListCollections",
-                block_on(node.list_collections(Request::new(list))).unwrap_err(),
+                block_on(node.list_collections(Request::new(list)))
+                    .map(|answer| answer.into_inner().manifest_seq),
             ),
             (
                 "DropCollection",
-                block_on(node.drop_collection(Request::new(drop))).unwrap_err(),
+                block_on(node.drop_collection(Request::new(drop)))
+                    .map(|answer| answer.into_inner().manifest_seq),
             ),
         ]
+    }
+
+    /// What each served call answers on a node that refuses it.
+    fn refusals(node: &Node) -> Vec<(&'static str, Status)> {
+        answers(node)
+            .into_iter()
+            .map(|(call, answer)| (call, answer.unwrap_err()))
+            .collect()
+    }
+
+    /// `refused` is the refusal of a node that is `doing` ("starting" or "stopping").
+    #[track_caller]
+    fn assert_not_serving(call: &str, refused: &Status, doing: &str) {
+        assert_eq!(refused.code(), Code::Unavailable, "{call}");
+        assert_eq!(error_code(refused), "PERSIA_CLOSED", "{call}");
+        let text = format!("PERSIA_CLOSED: the server is {doing} (request id ");
+        assert!(refused.message().starts_with(&text), "{call}: {refused:?}");
     }
 
     #[test]
@@ -287,14 +361,7 @@ mod tests {
         let path = dir.path().join("app.persia");
         let node = Node::opening();
         for (call, starting) in refusals(&node) {
-            assert_eq!(starting.code(), Code::Unavailable, "{call}");
-            assert_eq!(error_code(&starting), "PERSIA_CLOSED", "{call}");
-            assert!(
-                starting
-                    .message()
-                    .starts_with("PERSIA_CLOSED: the server is starting (request id "),
-                "{call}: {starting:?}"
-            );
+            assert_not_serving(call, &starting, "starting");
         }
 
         node.ready(block_on(AsyncDb::open(&path)).unwrap());
@@ -306,20 +373,107 @@ mod tests {
 
         block_on(node.close()).unwrap();
         for (call, stopping) in refusals(&node) {
-            assert_eq!(stopping.code(), Code::Unavailable, "{call}");
-            assert_eq!(error_code(&stopping), "PERSIA_CLOSED", "{call}");
-            assert!(
-                stopping
-                    .message()
-                    .starts_with("PERSIA_CLOSED: the server is stopping (request id "),
-                "{call}: {stopping:?}"
-            );
+            assert_not_serving(call, &stopping, "stopping");
         }
         // The close released the database, a refused create made nothing, and a second close has nothing to do.
         let db = persia::Db::open(&path).unwrap();
         assert_eq!(db.collection_names().unwrap(), Vec::<String>::new());
         db.close().unwrap();
         block_on(node.close()).unwrap();
+    }
+
+    /// Whether the node's stop signal is set, as a waiter that starts now sees it at its first poll.
+    fn is_stopping(node: &Node) -> bool {
+        let mut cx = Context::from_waker(Waker::noop());
+        std::pin::pin!(node.stopping()).poll(&mut cx).is_ready()
+    }
+
+    /// SPEC §14, on the handlers (ROADMAP 13.0.20): once the stop began, a write is refused and not applied, a read
+    /// is answered, and whoever waits for the stop is told.
+    #[test]
+    fn a_stopping_node_refuses_writes_and_answers_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        // No background commit: the seq moves only by a call that is served, and by the close.
+        let options = OpenOptions::new().idle_flush(NEVER).commit_interval(NEVER);
+        let db = block_on(AsyncDb::open_with(options, &path)).unwrap();
+        let kept =
+            block_on(db.create_collection_json(r#"{"name": "kept", "fields": {}}"#)).unwrap();
+        // Something to commit: a `Commit` that was served would move the seq.
+        block_on(kept.put(Document::new("unflushed"))).unwrap();
+        let before = db.committed_seq().unwrap();
+        let node = Node::opening();
+        node.ready(db);
+
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut early = std::pin::pin!(node.stopping());
+        assert!(early.as_mut().poll(&mut cx).is_pending());
+        assert!(!is_stopping(&node));
+
+        node.stop();
+        assert!(
+            early.as_mut().poll(&mut cx).is_ready(),
+            "a waiter from before the stop"
+        );
+        assert!(is_stopping(&node), "a waiter that starts after the stop");
+
+        // Twice: a second stop leaves the node as the first one put it.
+        for _ in 0..2 {
+            for (call, answer) in answers(&node) {
+                match call {
+                    "Commit" | "CreateCollection" | "DropCollection" => {
+                        assert_not_serving(call, &answer.unwrap_err(), "stopping");
+                    }
+                    // A read is answered, and no refused write moved the seq it carries.
+                    _ => assert_eq!(answer.unwrap(), before, "{call}"),
+                }
+            }
+            let list = proto::ListCollectionsRequest { min_seq: before };
+            let listed = block_on(node.list_collections(Request::new(list)))
+                .unwrap()
+                .into_inner();
+            assert_eq!(listed.names, ["kept"]);
+            node.stop();
+        }
+
+        block_on(node.close()).unwrap();
+        // The file holds nothing the refused create named, still has what the refused drop named, and the put
+        // that no call committed is in the close's final commit.
+        let db = persia::Db::open(&path).unwrap();
+        assert_eq!(db.collection_names().unwrap(), ["kept"]);
+        assert!(db.committed_seq().unwrap() > before);
+        let kept = db.collection("kept").unwrap();
+        assert!(kept.get("unflushed").unwrap().is_some());
+        db.close().unwrap();
+    }
+
+    /// `stop` turns only a node that serves. A node that is starting or closing keeps its phase, which its answers
+    /// show (a stopping node would answer the reads), and only the signal is set; the close sets it too.
+    #[test]
+    fn a_stop_changes_no_other_phase() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+
+        let starting = Node::opening();
+        assert!(!is_stopping(&starting));
+        starting.stop();
+        assert!(is_stopping(&starting));
+        for (call, refused) in refusals(&starting) {
+            assert_not_serving(call, &refused, "starting");
+        }
+
+        let closing = Node::opening();
+        closing.ready(block_on(AsyncDb::open(&path)).unwrap());
+        assert!(!is_stopping(&closing));
+        block_on(closing.close()).unwrap();
+        assert!(is_stopping(&closing), "a close without a stop");
+        closing.stop();
+        assert!(is_stopping(&closing));
+        for (call, refused) in refusals(&closing) {
+            assert_not_serving(call, &refused, "stopping");
+        }
+        // The database stayed closed: its lock is free.
+        persia::Db::open(&path).unwrap().close().unwrap();
     }
 
     /// The id a handler puts in a status message is the one the response carries as `x-request-id`: the wrapper's,

@@ -126,9 +126,13 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   `ListCollections` returns every name in byte
   order, and refuses a `min_seq` above the node's newest commit with `ABORTED` and `PERSIA_CONFLICT`. Flags: `--db` (required; a missing database is created), `--must-exist`, `--listen <IP:PORT>` (default
   `127.0.0.1:7878`: loopback, since the server has no authentication yet), `--log-level` and `--version`. It stops
-  on SIGINT or SIGTERM (Ctrl-C on Windows): it stops accepting, ends the calls in flight, waits for its connections
-  to end (with no deadline yet, ROADMAP 13.0.10: a peer that never answers the shutdown holds it), closes the
-  database and exits 0. Exit status: 2 for a usage error, 3 when the open fails on corrupt bytes, 1 for any other
+  on SIGINT or SIGTERM (Ctrl-C on Windows; ROADMAP 13.0.20): it stops accepting, refuses with `UNAVAILABLE` and
+  `PERSIA_CLOSED` the writes that reach it from then on, serves reads and the calls in flight, waits at most 5
+  seconds for its connections to end (a peer that never answers the shutdown, or one that connected and sent
+  nothing, holds that wait for 5 seconds and no longer; the close is not counted in it), closes the database with
+  its final commit, and exits 0, with a warning in the log when that bound cut the wait. A connection still open
+  after the close is closed with no status (a tonic client reads `UNKNOWN`) unless its `PERSIA_CLOSED` answer could
+  still be written. Exit status: 2 for a usage error, 3 when the open fails on corrupt bytes, 1 for any other
   failure. The Windows archive of `persia-server` imports `ws2_32.dll` (Windows Sockets).
 - `persia-server` maps errors to gRPC statuses and gives every call a request id (ROADMAP 13.0.8; SPEC §12.2
   "Errors" and "Request ids", ADR-0079 item 7). A failed call's gRPC code follows the embedded `ErrorCode`
@@ -136,13 +140,14 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   `INVALID_ARGUMENT`, `Corrupt` → `DATA_LOSS`, `Unsupported` and `ReadOnly` → `FAILED_PRECONDITION`, `Io` →
   `INTERNAL`, `Transient`, `Closed` and `Poisoned` → `UNAVAILABLE`, `Limit` → `RESOURCE_EXHAUSTED`, `Cancelled` →
   `DEADLINE_EXCEEDED`), and the metadata key `persia-error-code` holds the code's name (`PERSIA_NOT_FOUND`, ...): the
-  part to branch on. A call that reaches the service while its database is not open answers `UNAVAILABLE` with
-  `PERSIA_CLOSED` (the server accepts only while it is open, so no client sees that yet). A status message is the
-  embedded message for the codes a request causes, and names only the code and the request id for the others (the
-  server logs the rest); it is cut to 1024 bytes. A request may send `x-request-id` (1 to 128 bytes of letters,
-  digits, `-`, `_`, `.`, `:`); the server makes one otherwise, returns it on every response the service produces
-  (in the initial metadata of a success, with the status of a failure), and records it in the call's `tracing`
-  span. `docs/stability.md` covers the codes and the two key names.
+  part to branch on. A write that reaches the service once the server is stopping, and any call that reaches it
+  while its database is not open, answers `UNAVAILABLE` with `PERSIA_CLOSED` (a starting server accepts only once
+  its database is open, so no client sees that half yet). A status message is the embedded message for the codes a
+  request causes, and names only the code and the request id for the others (the server logs the rest); it is cut
+  to 1024 bytes. A request may send `x-request-id` (1 to 128 bytes of letters, digits, `-`, `_`, `.`, `:`); the
+  server makes one otherwise, returns it on every response the service produces (in the initial metadata of a
+  success, with the status of a failure), and records it in the call's `tracing` span. `docs/stability.md` covers
+  the codes and the two key names.
 - `Collection::schema_json` and `AsyncCollection::schema_json` (ROADMAP 10.1.87; ADR-0063 and ADR-0064 amended): a
   collection's schema as JSON on `persia::Result`, with every option, its field ids and its analyzer versions.
   `Collection::schema` followed by `CollectionSchema::to_json` returns an engine error type. `persia-server` no

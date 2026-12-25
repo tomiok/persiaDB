@@ -125,8 +125,8 @@ fn cut(message: &str) -> Cow<'_, str> {
     Cow::Owned(format!("{}{CUT}", message.get(..end).unwrap_or_default()))
 }
 
-/// The status of a call that reached a node whose database is not open: it is `starting` or `stopping`. The
-/// embedded code that fits is `Closed`.
+/// The status of a call a node does not serve in its phase: it is `starting`, or `stopping` (a write once the stop
+/// began, any call once the database is taken to be closed). The embedded code that fits is `Closed`.
 pub(crate) fn not_serving(doing: &str, id: &RequestId) -> Status {
     let code = ErrorCode::Closed;
     server_side(grpc_code(code), code, &format!("the server is {doing}"), id)
