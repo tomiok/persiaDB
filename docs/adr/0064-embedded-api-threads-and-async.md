@@ -396,13 +396,28 @@ Decided by the owner on 2026-12-24 (part 32, decisions 3 and 4), before the serv
 
 ## Amendment (2026-12-25): the async forms of `schema_json` and `create_collection_json_stored` (ROADMAP 10.1.87, 13.0.23)
 
-Decided by the owner on 2026-12-25 (part 33, decision D3), with ADR-0063's amendment of the same leaves. One row joins
+Decided by the owner on 2026-12-25 (part 33, decision D3), with ADR-0063's amendment of the same leaves. Two rows join
 the table of the ROADMAP 10.1.26 amendment:
 
 | Call | Form | Dropping the future once the job has started |
 |---|---|---|
+| `AsyncDb::create_collection_json_stored(impl Into<String>)` | async, resolves to `(AsyncCollection, String)`; the JSON is read, and the stored schema's text written, on the pool | runs to its end (created and committed; the handle and the text are discarded) |
 | `AsyncCollection::schema_json()` | synchronous on `AsyncCollection`: a lookup in the published state and a text written from it on the caller's thread, as `schema()` | (no job) |
 
 1. **`AsyncCollection::schema_json`** is the synchronous form that item 13 of the ROADMAP 10.1.26 amendment
    requires of a call that does no I/O of its own; item 14 there covers it as it covers `schema()`. Tested in
    `crates/persia/tests/async_calls.rs`: it queues no job.
+2. **One job.** The create, its commit and the stored schema's text are one job of the pool, under the writer's
+   mutex (item 1): what the future resolves to is fixed before the job ends, so nothing that runs after it, a drop
+   or another create of the name, reaches it. A schema read through the handle afterwards is the schema of the
+   collection the name reaches then.
+3. **Item 13, as for every write.** Dropped before its job starts, it is skipped and creates nothing; once started
+   it runs to its end; still queued at `close`, it resolves `Closed`. Its job kind is the creates'.
+4. **The server** (the amendment of ROADMAP 13.0.4) builds `CreateCollection`'s answer from that one future and
+   reads only `manifest_seq` after it (SPEC §12.2). It does not call `AsyncCollection::schema_json`, which would
+   write the text on a runtime thread.
+5. **Tested** in `crates/persia/tests/async_calls.rs`: in the tables of item 9 of the ROADMAP 10.1.26 amendment,
+   and on a pool of one thread with a create, a drop and a create of another schema queued in that order, where
+   the first future resolves to its own text. That order does not hold the read's place under the mutex
+   (ADR-0063, the amendment of the same leaves, item 6).
+6. **No Go, TypeScript or C form** of the async call (item 10 of the ROADMAP 10.1.26 amendment).

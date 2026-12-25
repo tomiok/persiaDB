@@ -264,6 +264,9 @@ not. The ABI does not invent a parallel schema language.
 
 `persia_collection_schema` is Rust's `Collection::schema_json`: the schema of the collection the handle's name
 reaches at the call, as SPEC §6.2's JSON with every option written out.
+`persia_db_create_collection` returns the handle only. The stored schema's JSON with the create itself (Rust's
+`Db::create_collection_json_stored`, for a program in which another thread may drop and create the name) gets a
+C form when a binding needs it.
 
 ### Documents
 

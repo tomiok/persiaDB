@@ -35,7 +35,8 @@ pub enum JobKind {
     Search,
     /// `AsyncDb::open`, on its own thread.
     Open,
-    /// `AsyncDb::create_collection`, `AsyncDb::create_collection_json`.
+    /// `AsyncDb::create_collection`, `AsyncDb::create_collection_json`,
+    /// `AsyncDb::create_collection_json_stored`.
     CreateCollection,
     /// `AsyncDb::drop_collection`.
     DropCollection,

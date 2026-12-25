@@ -4448,9 +4448,10 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
 - `CreateCollection` takes a schema's JSON and returns the stored schema's JSON (field ids filled); `ListCollections`
   returns every collection name, never paged (a paged listing would be a new call); `DropCollection` takes a name
   (ROADMAP 13.0.18). Create and drop commit before they return, so their `manifest_seq` includes the change.
-  The schema `CreateCollection` returns is read by name once its commit is made: a `DropCollection` of that name
-  that lands in between makes a create that was applied answer `NOT_FOUND`, and a drop followed by another create
-  returns the newer collection's schema (an answer tied to the call is ROADMAP 13.0.23).
+  The schema `CreateCollection` returns is the one its own call stored (ROADMAP 13.0.23): the create returns it
+  with its commit, so a `DropCollection` of that name, or a drop followed by another create, that lands before
+  the response is built changes neither the answer's code nor its schema. Its `manifest_seq` is read after, and
+  may include such a later change.
 - `Put` is a client stream: each message names a collection and holds one or more documents' JSON. Blob bytes never
   travel in `Put`; a document refers to a blob stored by `PutBlob` through its `blob` object (§9.5, §9.6). Whether
   the messages of one stream may name different collections, what a message with no documents means, how a message

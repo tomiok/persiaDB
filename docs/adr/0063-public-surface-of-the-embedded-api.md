@@ -726,3 +726,26 @@ failure to `INTERNAL` by its text. The owner decided on 2026-12-25 (part 33, dec
    mapping gives its `Json` variant for a caller's text.
 3. The other ten signatures that name an engine error type stay as item 4 and the amendment of ROADMAP 10.1.29
    left them; a path beside `CollectionSchema::evolve` is ROADMAP 10.1.80's.
+
+A handle is a name, so the schema a caller reads after a create is that of the collection the name reaches then,
+not the one the create stored: a drop, or a drop and another create, can land in between. `persia-server` answered
+`CreateCollection` that way (ROADMAP 13.0.23). Decided with the above:
+
+4. **`Db::create_collection_json_stored(&self, json: &str) -> Result<(Collection, String)>`** is
+   `Db::create_collection_json` that also returns the JSON of the schema the call stored, the text of item 1. It
+   is built inside the create's write, under the writer's mutex, from the snapshot the create's commit published,
+   before any other write can run: a drop of the collection, another create of its name or a later change of its
+   schema does not alter what the call returned. Its errors are `create_collection_json`'s; a text that does not
+   serialize (item 2), or a collection that is not in the snapshot its create published, is `Io` after the commit
+   and leaves the collection created.
+5. **A tuple, and the JSON form only.** The pair is the handle `create_collection_json` returns and a `String`:
+   no new type. It is the first tuple a function of the surface returns, and a tuple cannot grow: a call that
+   returns more is a new call. The typed `create_collection` gets no such form: the engine stores the
+   `CollectionSchema` it is given, unchanged, so its caller holds the stored schema already.
+6. **What holds the placement.** No test fails when the text is built after the write returned: the tests order
+   their calls on a pool of one thread, where nothing runs between a job's write and its own later read. The
+   read under the mutex is held by review and by the comment at the read.
+7. Additive: four lines of `crates/persia/public-api.txt` with the async forms (ADR-0064, amended for the same
+   leaves), a minor release (`docs/stability.md`), each with a doctest (the amendment of ROADMAP 10.3.1). Tested
+   in `crates/persia/tests/collections.rs` and `async_calls.rs`, and through the server in
+   `crates/persia-server/src/service.rs` and `tests/grpc.rs`.

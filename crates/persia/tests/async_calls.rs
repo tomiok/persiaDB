@@ -129,8 +129,20 @@ fn every_new_call_runs_on_the_pool_as_its_sync_form_does() {
         ran(&probe),
         (JobKind::CreateCollection, Some(ErrorCode::AlreadyExists))
     );
+    // The create that also resolves to its stored schema's text (ROADMAP 13.0.23) is a create job like the others.
+    let stored_json = r#"{"name": "stored", "fields": {"body": {"type": "text"}}}"#;
+    let (stored, text) = block_on(db.create_collection_json_stored(stored_json)).unwrap();
+    assert_eq!(ran(&probe), (JobKind::CreateCollection, None));
+    assert_eq!(text, stored.schema_json().unwrap());
+    assert_ne!(text, stored_json);
+    let err = block_on(db.create_collection_json_stored(stored_json)).unwrap_err();
+    assert_eq!(err.code(), ErrorCode::AlreadyExists);
+    assert_eq!(
+        ran(&probe),
+        (JobKind::CreateCollection, Some(ErrorCode::AlreadyExists))
+    );
     // A lookup of the published state, on the caller's thread: no job.
-    assert_eq!(db.collection_names().unwrap(), ["files", "notes"]);
+    assert_eq!(db.collection_names().unwrap(), ["files", "notes", "stored"]);
     assert!(probe.quiet(), "collection_names queued no job");
     // The committed seq is read from the published state too (ROADMAP 13.0.4): no job, and each commit raised it.
     let seq = db.committed_seq().unwrap();
@@ -216,7 +228,7 @@ fn every_new_call_runs_on_the_pool_as_its_sync_form_does() {
 
     block_on(db.drop_collection("files")).unwrap();
     assert_eq!(ran(&probe), (JobKind::DropCollection, None));
-    assert_eq!(db.collection_names().unwrap(), ["notes"]);
+    assert_eq!(db.collection_names().unwrap(), ["notes", "stored"]);
     assert_eq!(
         block_on(files.get("f1")).unwrap_err().code(),
         ErrorCode::NotFound
@@ -272,6 +284,10 @@ fn jobs_dropped_before_they_start_are_skipped_and_leave_nothing() {
         (
             JobKind::CreateCollection,
             Box::new(db.create_collection(typed)),
+        ),
+        (
+            JobKind::CreateCollection,
+            Box::new(db.create_collection_json_stored(r#"{"name": "stored", "fields": {}}"#)),
         ),
         (
             JobKind::DropCollection,
@@ -377,6 +393,12 @@ fn a_started_change_runs_to_its_end_and_its_result_is_discarded() {
             }),
         ),
         (
+            JobKind::CreateCollection,
+            Box::new(|| {
+                Box::new(db.create_collection_json_stored(r#"{"name": "stored", "fields": {}}"#))
+            }),
+        ),
+        (
             JobKind::DropCollection,
             Box::new(|| Box::new(db.drop_collection("gone"))),
         ),
@@ -423,7 +445,10 @@ fn a_started_change_runs_to_its_end_and_its_result_is_discarded() {
     }
 
     // Each change happened whole.
-    assert_eq!(db.collection_names().unwrap(), ["made", "notes", "typed"]);
+    assert_eq!(
+        db.collection_names().unwrap(),
+        ["made", "notes", "stored", "typed"]
+    );
     for id in ["j", "s"] {
         assert!(block_on(notes.get(id)).unwrap().is_some(), "{id}");
     }
@@ -520,12 +545,14 @@ fn jobs_still_queued_at_close_complete_with_closed() {
     let backup = db.backup(&dest);
     let upload = db.put_blob(Tracked::new(&alive), PutBlobOptions::new());
     let created = db.create_collection_json(r#"{"name": "made", "fields": {}}"#);
+    let stored = db.create_collection_json_stored(r#"{"name": "stored", "fields": {}}"#);
     let search = notes.search_json(r#"{"q": "fox"}"#);
     let closing = db.close();
     // Completed by the close itself, while the running job is still held.
     assert_eq!(block_on(backup).unwrap_err().code(), ErrorCode::Closed);
     assert_eq!(block_on(upload).unwrap_err().code(), ErrorCode::Closed);
     assert_eq!(block_on(created).unwrap_err().code(), ErrorCode::Closed);
+    assert_eq!(block_on(stored).unwrap_err().code(), ErrorCode::Closed);
     assert_eq!(block_on(search).unwrap_err().code(), ErrorCode::Closed);
     // A call after the close is refused at once, and drops what it was given.
     let late = notes.put_with_blob(
@@ -698,6 +725,10 @@ fn a_read_only_database_refuses_every_change() {
             "create_collection_json",
             Box::new(db.create_collection_json(r#"{"name": "made", "fields": {}}"#)),
         ),
+        (
+            "create_collection_json_stored",
+            Box::new(db.create_collection_json_stored(r#"{"name": "made", "fields": {}}"#)),
+        ),
         ("drop_collection", Box::new(db.drop_collection("notes"))),
         (
             "put_blob",
@@ -736,6 +767,10 @@ fn a_read_only_database_refuses_every_change() {
 /// The error code a future of any of the calls above resolves to; it panics if the call succeeded.
 fn code_of(future: AnyFuture) -> ErrorCode {
     let future = match future.downcast::<persia::JobFuture<persia::AsyncCollection>>() {
+        Ok(f) => return block_on(*f).unwrap_err().code(),
+        Err(other) => other,
+    };
+    let future = match future.downcast::<persia::JobFuture<(persia::AsyncCollection, String)>>() {
         Ok(f) => return block_on(*f).unwrap_err().code(),
         Err(other) => other,
     };
@@ -804,4 +839,112 @@ fn the_calls_that_do_no_io_answer_on_the_callers_thread() {
     );
     released(&path);
     assert!(asyncs::has(&path, "fast"));
+}
+
+/// The text `Db::create_collection_json` stores for `json`, read through a database of its own with the handle's
+/// `schema_json`: what a create of the same text must resolve to, taken without the call under test.
+fn stored_text(json: &str) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let scratch = Db::open(dir.path().join("scratch.persia")).unwrap();
+    let text = scratch
+        .create_collection_json(json)
+        .unwrap()
+        .schema_json()
+        .unwrap();
+    scratch.close().unwrap();
+    text
+}
+
+/// `create_collection_json_stored` resolves to the text of the schema its own job stored (ROADMAP 13.0.23), whatever
+/// ran after that job: a drop of the collection, or a drop and a create of another schema under the name. The handle
+/// it resolves to is a name, and reads what the name reaches when it is asked.
+///
+/// The three jobs are queued behind a held one, so they run in that order with nothing in between. That order does
+/// not show where the text is built: it would pass with a text built right after the create's write returned
+/// (ADR-0063, amended for the leaf, item 6).
+#[test]
+fn a_create_resolves_to_its_own_schema_whatever_ran_after_it() {
+    const FIRST: &str = r#"{"name": "raced", "fields": {"title": {"type": "text"}}}"#;
+    const SECOND: &str = r#"{"name": "raced", "fields": {"views": {"type": "i64"}}}"#;
+    let (first_text, second_text) = (stored_text(FIRST), stored_text(SECOND));
+    assert_ne!(first_text, second_text);
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    seeded(&path);
+    let (probe, options) = Probe::new();
+    let (db, notes) = open(&path, options);
+    // Holds the pool's one thread in a `get`, until the returned future is released and awaited.
+    let hold = || {
+        probe.hold_next();
+        let holder = notes.get("seed");
+        assert!(matches!(
+            probe.next(),
+            JobEvent::Started {
+                kind: JobKind::Get,
+                ..
+            }
+        ));
+        holder
+    };
+    let let_go = |holder: persia::JobFuture<Option<Document>>| {
+        probe.release();
+        assert!(block_on(holder).unwrap().is_some());
+        assert!(matches!(
+            probe.next(),
+            JobEvent::Finished {
+                kind: JobKind::Get,
+                ..
+            }
+        ));
+    };
+
+    // A create, a drop and a create of another schema, queued in that order behind the held job.
+    let holder = hold();
+    let first = db.create_collection_json_stored(FIRST);
+    let dropped = db.drop_collection("raced");
+    let second = db.create_collection_json_stored(SECOND);
+    let_go(holder);
+    for kind in [
+        JobKind::CreateCollection,
+        JobKind::DropCollection,
+        JobKind::CreateCollection,
+    ] {
+        assert_eq!(ran(&probe), (kind, None));
+    }
+    // Every job has run by now: the first future is read after the drop and the second create.
+    let (first_handle, first) = block_on(first).unwrap();
+    block_on(dropped).unwrap();
+    let (second_handle, second) = block_on(second).unwrap();
+    assert_eq!(first, first_text, "the first create's own text");
+    assert_eq!(second, second_text);
+    for handle in [&first_handle, &second_handle] {
+        assert_eq!(handle.name(), "raced");
+        assert_eq!(
+            handle.schema_json().unwrap(),
+            second_text,
+            "a handle is a name: it reads the collection that is there now"
+        );
+    }
+
+    // With a drop only: the text all the same, and nothing behind the handle.
+    block_on(db.drop_collection("raced")).unwrap();
+    assert_eq!(ran(&probe), (JobKind::DropCollection, None));
+    let holder = hold();
+    let only = db.create_collection_json_stored(FIRST);
+    let dropped = db.drop_collection("raced");
+    let_go(holder);
+    assert_eq!(ran(&probe), (JobKind::CreateCollection, None));
+    assert_eq!(ran(&probe), (JobKind::DropCollection, None));
+    let (handle, only) = block_on(only).unwrap();
+    block_on(dropped).unwrap();
+    assert_eq!(only, first_text);
+    assert_eq!(
+        handle.schema_json().unwrap_err().code(),
+        ErrorCode::NotFound
+    );
+    assert_eq!(db.collection_names().unwrap(), ["notes"]);
+
+    block_on(db.close()).unwrap();
+    released(&path);
 }

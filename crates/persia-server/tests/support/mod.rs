@@ -71,3 +71,31 @@ impl Runtime {
         output
     }
 }
+
+/// Wakes the thread that polls.
+struct Unpark(std::thread::Thread);
+
+impl std::task::Wake for Unpark {
+    fn wake(self: std::sync::Arc<Self>) {
+        self.0.unpark();
+    }
+}
+
+/// `future`, run to its end on this thread without any runtime: the thread parks while it is pending. It is how a
+/// test waits for a job of the database while the server makes no step: a [`Runtime`]'s tasks run only inside its
+/// `block_on`, and this is not one. A wait past [`LIMIT`] fails the test at the line that waited.
+#[track_caller]
+pub fn parked<F: Future>(future: F) -> F::Output {
+    let waker = std::task::Waker::from(std::sync::Arc::new(Unpark(std::thread::current())));
+    let mut cx = std::task::Context::from_waker(&waker);
+    let mut future = std::pin::pin!(future);
+    let deadline = std::time::Instant::now() + LIMIT;
+    loop {
+        if let std::task::Poll::Ready(output) = future.as_mut().poll(&mut cx) {
+            return output;
+        }
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        assert!(!left.is_zero(), "no answer within {LIMIT:?}");
+        std::thread::park_timeout(left);
+    }
+}

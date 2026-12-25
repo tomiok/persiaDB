@@ -122,7 +122,8 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   `persia-server --db <PATH>` serves one database over `persia.proto` v1, through the embedded `AsyncDb` (ADR-0064
   amended). It serves `Commit`, `Stats`, `CreateCollection`, `ListCollections` and `DropCollection` (ROADMAP
   13.0.18); the document, search and blob calls answer `UNIMPLEMENTED` and name the ROADMAP leaf that wires them.
-  `CreateCollection` returns the stored schema, with its field ids; `ListCollections` returns every name in byte
+  `CreateCollection` returns the schema its own call stored, with its field ids (ROADMAP 13.0.23);
+  `ListCollections` returns every name in byte
   order, and refuses a `min_seq` above the node's newest commit with `ABORTED` and `PERSIA_CONFLICT`. Flags: `--db` (required; a missing database is created), `--must-exist`, `--listen <IP:PORT>` (default
   `127.0.0.1:7878`: loopback, since the server has no authentication yet), `--log-level` and `--version`. It stops
   on SIGINT or SIGTERM (Ctrl-C on Windows): it stops accepting, ends the calls in flight, waits for its connections
@@ -146,6 +147,11 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   collection's schema as JSON on `persia::Result`, with every option, its field ids and its analyzer versions.
   `Collection::schema` followed by `CollectionSchema::to_json` returns an engine error type. `persia-server` no
   longer formats an engine error for `CreateCollection`'s answer.
+- `Db::create_collection_json_stored` and `AsyncDb::create_collection_json_stored` (ROADMAP 13.0.23; ADR-0063 and
+  ADR-0064 amended): `create_collection_json` that also returns the JSON of the schema the call stored, the text
+  of `Collection::schema_json`. The text is the create's own: a drop of the collection, or another create of its
+  name, that runs afterwards does not change it, where `Collection::schema` reads the collection the name reaches
+  at that moment.
 
 ### Changed
 

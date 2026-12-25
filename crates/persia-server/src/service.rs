@@ -94,20 +94,17 @@ impl Node {
 
 #[tonic::async_trait]
 impl PersiaService for Node {
-    /// `Db::create_collection_json` (ROADMAP 13.0.18). The response's schema is the stored one, read back from the
-    /// new collection with `schema_json` (ROADMAP 10.1.87), so its field ids are filled; a drop that wins the race
-    /// to that read makes the call answer `NOT_FOUND` for a collection it did create (ROADMAP 13.0.23).
+    /// `Db::create_collection_json_stored` (ROADMAP 13.0.18, 13.0.23). The response's schema is the one this call
+    /// stored, as the create's own job returned it: a drop of the collection, or another create of its name, that
+    /// lands before the response is built changes nothing in it. Only `manifest_seq` is read after the job.
     async fn create_collection(
         &self,
         request: Request<proto::CreateCollectionRequest>,
     ) -> Result<Response<proto::CreateCollectionResponse>, Status> {
         let id = RequestId::of(&request);
         let schema_json = request.into_inner().schema_json;
-        let job = self.with_db(&id, |db| db.create_collection_json(schema_json))?;
-        let created = job.await.map_err(|err| status::from_error(err, &id))?;
-        let schema_json = created
-            .schema_json()
-            .map_err(|err| status::from_error(err, &id))?;
+        let job = self.with_db(&id, |db| db.create_collection_json_stored(schema_json))?;
+        let (_, schema_json) = job.await.map_err(|err| status::from_error(err, &id))?;
         let manifest_seq = self.manifest_seq(&id)?;
         Ok(Response::new(proto::CreateCollectionResponse {
             schema_json,
@@ -227,11 +224,13 @@ mod tests {
     #![allow(clippy::unwrap_used)] // Tests: inputs are fixed.
 
     use std::future::Future;
+    use std::task::{Context, Waker};
 
     use persia::{Document, OpenOptions};
     use tonic::Code;
 
     use super::*;
+    use crate::test_hold::{Hold, within};
 
     /// The handlers need no network and no particular runtime: `AsyncDb`'s futures are polled by any executor.
     fn block_on<F: Future>(future: F) -> F::Output {
@@ -501,5 +500,118 @@ mod tests {
                 .unwrap()
         );
         block_on(node.close()).unwrap();
+    }
+
+    /// The schema of the first create of the race tests, and the one a later create puts under the same name.
+    const FIRST: &str = r#"{"name": "raced", "fields": {"title": {"type": "text"}}}"#;
+    const SECOND: &str = r#"{"name": "raced", "fields": {"views": {"type": "i64"}}}"#;
+
+    /// Far enough away that the database never commits by its own clock in a test: only a call or the close does.
+    const NEVER: std::time::Duration = std::time::Duration::from_hours(24);
+
+    /// The text the database stores for the schema `json`, read on a database of its own through a handle: what
+    /// `CreateCollection` must answer for it, taken without the call the handler makes.
+    fn stored_text(json: &str) -> String {
+        let dir = tempfile::tempdir().unwrap();
+        let db = persia::Db::open(dir.path().join("app.persia")).unwrap();
+        let text = db
+            .create_collection_json(json)
+            .unwrap()
+            .schema_json()
+            .unwrap();
+        db.close().unwrap();
+        text
+    }
+
+    /// ROADMAP 13.0.23's [T], on the handlers: a `CreateCollection` whose collection is dropped (and, with
+    /// `recreated`, created again under the name with another schema) before its answer is built answers `OK`
+    /// with the schema its own call stored.
+    ///
+    /// The order is forced, not raced. The pool has one thread, held by a job; each handler is polled once, which
+    /// queues its job behind the held one; then the pool runs them all, and a marker job queued last tells when.
+    /// Only then is the first handler polled again: whatever it reads after its job, it reads after the drop and
+    /// the second create. A handler that read the schema back through the handle answered `NOT_FOUND` here, or
+    /// the other collection's schema.
+    fn a_create_answers_its_own_schema_after(recreated: Option<&str>) {
+        let first_text = stored_text(FIRST);
+        let dir = tempfile::tempdir().unwrap();
+        // No background commit: the held job's document stays in the memtable, and the test compares seqs for
+        // equality across waits of up to a minute. Only the calls below move the seq, whatever the machine's load.
+        let options = OpenOptions::new()
+            .async_threads(1)
+            .idle_flush(NEVER)
+            .commit_interval(NEVER);
+        let db = block_on(AsyncDb::open_with(options, dir.path().join("app.persia"))).unwrap();
+        let notes =
+            block_on(db.create_collection_json(r#"{"name": "notes", "fields": {}}"#)).unwrap();
+        let node = Node::opening();
+        node.ready(db);
+        let committed = || {
+            node.with_db(&RequestId::generate(), AsyncDb::committed_seq)
+                .unwrap()
+                .unwrap()
+        };
+        let before = committed();
+        let creating = |schema: &str| {
+            Request::new(proto::CreateCollectionRequest {
+                schema_json: schema.to_owned(),
+            })
+        };
+
+        let hold = Hold::start(&notes);
+        // A waker that does nothing: these polls only queue the jobs, in this order.
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut create = node.create_collection(creating(FIRST));
+        assert!(create.as_mut().poll(&mut cx).is_pending());
+        let mut dropping = node.drop_collection(Request::new(proto::DropCollectionRequest {
+            name: "raced".to_owned(),
+        }));
+        assert!(dropping.as_mut().poll(&mut cx).is_pending());
+        let mut again = recreated.map(|schema| node.create_collection(creating(schema)));
+        if let Some(again) = &mut again {
+            assert!(again.as_mut().poll(&mut cx).is_pending());
+        }
+        let marker = notes.get("held");
+        assert_eq!(committed(), before, "nothing ran behind the held job");
+
+        within(hold.release()).unwrap();
+        assert!(within(marker).unwrap().is_some());
+        // Every job has run, and the drop and the second create are committed; no handler was polled since.
+        let after = committed();
+        assert!(after > before, "{before} -> {after}");
+        let raced = node
+            .with_db(&RequestId::generate(), |db| db.collection("raced"))
+            .unwrap();
+        match (&raced, recreated) {
+            (Ok(raced), Some(schema)) => {
+                assert_eq!(raced.schema_json().unwrap(), stored_text(schema));
+            }
+            (Err(gone), None) => assert_eq!(gone.code(), persia::ErrorCode::NotFound),
+            other => panic!("the later calls did not land before the answer: {other:?}"),
+        }
+
+        let created = within(create).unwrap().into_inner();
+        assert_eq!(created.schema_json, first_text);
+        // The seq is read after the job: it includes the commits that landed since.
+        assert_eq!(created.manifest_seq, after);
+        // The calls ran in the order they were queued: a drop ahead of the create would have found nothing.
+        assert_eq!(within(dropping).unwrap().into_inner().manifest_seq, after);
+        if let (Some(again), Some(schema)) = (again, recreated) {
+            let again = within(again).unwrap().into_inner();
+            assert_eq!(again.schema_json, stored_text(schema));
+            assert_ne!(again.schema_json, first_text);
+            assert_eq!(again.manifest_seq, after);
+        }
+        block_on(node.close()).unwrap();
+    }
+
+    #[test]
+    fn a_create_answers_its_own_schema_after_a_drop() {
+        a_create_answers_its_own_schema_after(None);
+    }
+
+    #[test]
+    fn a_create_answers_its_own_schema_after_a_drop_and_another_create() {
+        a_create_answers_its_own_schema_after(Some(SECOND));
     }
 }

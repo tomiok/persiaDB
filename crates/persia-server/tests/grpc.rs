@@ -18,7 +18,7 @@ use persia::{AsyncCollection, AsyncDb, Db, Document, ErrorCode, OpenOptions, Put
 use persia_proto::v1 as proto;
 use tonic::Code;
 
-use support::{Client, LIMIT, Runtime};
+use support::{Client, LIMIT, Runtime, parked};
 
 /// Far enough away that the database never commits by its own clock in a test: only a call or the close does.
 const NEVER: Duration = Duration::from_hours(24);
@@ -928,6 +928,128 @@ mod admin {
 
         drop((first, second));
         served.stop();
+    }
+
+    const FIRST: &str = r#"{"name": "raced", "fields": {"title": {"type": "text"}}}"#;
+    const SECOND: &str = r#"{"name": "raced", "fields": {"views": {"type": "i64"}}}"#;
+
+    /// The text the database stores for the schema `json`, read on a database of its own through a handle: what
+    /// `CreateCollection` must answer for it, taken without the call the server makes.
+    fn stored_text(json: &str) -> String {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(dir.path().join("app.persia")).unwrap();
+        let text = db
+            .create_collection_json(json)
+            .unwrap()
+            .schema_json()
+            .unwrap();
+        db.close().unwrap();
+        text
+    }
+
+    /// `Stats` queues no job. Its answers show that the server has read what this connection sent before them, and
+    /// started it, as in `a_call_in_flight_ends_before_the_database_closes`. tonic promises no such order, but calls
+    /// started in another order fail the tests that rely on it: a drop ahead of its create finds nothing.
+    fn seen(served: &Served, client: &mut Client, seq: u64) {
+        for _ in 0..3 {
+            assert_eq!(served.stats(client).manifest_seq, seq);
+        }
+    }
+
+    /// ROADMAP 13.0.23's [T], over the channel: a `CreateCollection` whose collection is dropped (and, with
+    /// `recreated`, created again under the name with another schema) before its answer is built answers `OK`
+    /// with the schema its own call stored.
+    ///
+    /// The order is forced, not raced. One thread runs the database's jobs and a held job holds it, so the three
+    /// calls queue behind it in the order the server read them. Once the held job is released, the test waits for
+    /// a marker job queued after them with [`parked`], outside the runtime: the server makes no step meanwhile,
+    /// so the create's handler goes on only after the drop and the second create have run. A handler that read
+    /// the schema back through the handle answered `NOT_FOUND` here, or the other collection's schema.
+    fn a_create_answers_its_own_schema_after(recreated: Option<&str>) {
+        let first_text = stored_text(FIRST);
+        let served = Served::start(OpenOptions::new().async_threads(1));
+        let rt = &served.runtime;
+        let mut client = served.client();
+        let before = served.stats(&mut client).manifest_seq;
+
+        let (started, reading) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        let reader = Held {
+            started: Some(started),
+            released,
+        };
+        let held = served
+            .notes
+            .put_with_blob(Document::new("held"), reader, PutBlobOptions::new());
+        reading.recv_timeout(LIMIT).unwrap();
+
+        // The three calls go out on one connection, each followed by `seen`: its job is queued before the next
+        // call is sent.
+        let creating = |mut client: Client, schema: &str| {
+            let request = proto::CreateCollectionRequest {
+                schema_json: schema.to_owned(),
+            };
+            rt.spawn(async move { client.create_collection(request).await })
+        };
+        let create = creating(client.clone(), FIRST);
+        seen(&served, &mut client, before);
+        let mut other = client.clone();
+        let dropping = rt.spawn(async move {
+            let name = "raced".to_owned();
+            other
+                .drop_collection(proto::DropCollectionRequest { name })
+                .await
+        });
+        seen(&served, &mut client, before);
+        let again = recreated.map(|schema| creating(client.clone(), schema));
+        seen(&served, &mut client, before);
+        assert!(!create.is_finished() && !dropping.is_finished());
+
+        // The marker is queued last. The pool runs the held job, the three calls' jobs and the marker while this
+        // thread is parked: the server's tasks are not polled until the runtime is driven again.
+        let marker = served.notes.get("held");
+        release.send(()).unwrap();
+        assert!(parked(marker).unwrap().is_some());
+        parked(held).unwrap();
+        assert!(!create.is_finished(), "the server made no step meanwhile");
+
+        let created = rt.within(LIMIT, create).unwrap().unwrap().into_inner();
+        assert_eq!(created.schema_json, first_text);
+        let dropped = rt.within(LIMIT, dropping).unwrap().unwrap().into_inner();
+        let after = served.stats(&mut client).manifest_seq;
+        assert!(after > before, "{before} -> {after}");
+        // Both were read after every job: the seq includes the commits that landed after the create's own.
+        assert_eq!((created.manifest_seq, dropped.manifest_seq), (after, after));
+        let reader = on_disk(&served.path);
+        match (again, recreated) {
+            (Some(again), Some(schema)) => {
+                let again = rt.within(LIMIT, again).unwrap().unwrap().into_inner();
+                let second_text = stored_text(schema);
+                assert_ne!(second_text, first_text);
+                assert_eq!(again.schema_json, second_text);
+                assert_eq!(again.manifest_seq, after);
+                let raced = reader.collection("raced").unwrap();
+                assert_eq!(raced.schema_json().unwrap(), second_text);
+            }
+            _ => assert_eq!(
+                reader.collection("raced").unwrap_err().code(),
+                ErrorCode::NotFound,
+                "the drop landed"
+            ),
+        }
+
+        drop(client);
+        served.stop();
+    }
+
+    #[test]
+    fn a_create_answers_its_own_schema_after_a_drop() {
+        a_create_answers_its_own_schema_after(None);
+    }
+
+    #[test]
+    fn a_create_answers_its_own_schema_after_a_drop_and_another_create() {
+        a_create_answers_its_own_schema_after(Some(SECOND));
     }
 }
 

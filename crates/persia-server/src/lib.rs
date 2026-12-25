@@ -30,6 +30,8 @@ mod request_id;
 mod service;
 mod status;
 #[cfg(test)]
+mod test_hold;
+#[cfg(test)]
 mod test_log;
 
 use std::fmt;
