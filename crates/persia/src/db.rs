@@ -148,7 +148,7 @@ impl Db {
     /// # Errors
     /// - [`ErrorCode::InvalidArgument`]: an empty location, a malformed `file://` URL, an `s3://`, `gs://` or `az://`
     ///   URL whose names or prefix break SPEC §10.2's rules, a path under a file that is not a directory, a path with
-    ///   no file name (`dir/..`) where the open would create the file;
+    ///   no file name (`missing/..`) where the open would create the file;
     /// - [`ErrorCode::Unsupported`]: any scheme but `file://` (`s3://`, `gs://`, `az://` and `memory://` have no
     ///   backend in this build yet), or a file written by a newer format;
     /// - [`ErrorCode::NotFound`]: no file at the path, and the open does not create one;
@@ -804,9 +804,9 @@ fn not_found(path: &Path) -> Error {
     )
 }
 
-/// A path that ends in no file name (`dir/..`) where a database file would be created: the one argument of the
-/// container that is the caller's, so the facade refuses it itself, with the caller's code and before anything is
-/// created (ROADMAP 13.0.22; ADR-0063, amended). A container's own `InvalidInput` is `Io`.
+/// A path that ends in no file name (`missing/..`) where a database file would be created: the one argument of
+/// the container that is the caller's, so the facade refuses it itself, with the caller's code and before anything
+/// is created (ROADMAP 13.0.22; ADR-0063, amended). A container's own `InvalidInput` is `Io`.
 pub(crate) fn no_file_name(path: &Path) -> Error {
     Error::new(
         ErrorCode::InvalidArgument,

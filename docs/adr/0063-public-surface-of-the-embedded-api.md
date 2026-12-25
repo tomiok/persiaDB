@@ -690,10 +690,10 @@ with one exception: a path with no file name. The owner decided on 2026-12-25 (p
    What a remote reader answers for a segment object it does not find is ROADMAP 12.3.1 and 13.2.5.
 2. **An `InvalidInput` of the storage or of the container is `Io`**, as the format layer's already is (item 8,
    "Fallbacks"): a key, a range or an argument the engine built.
-3. **The one container argument that is a caller's is refused by `persia`**: a path with no file name (`dir/..`)
-   given to `Db::open`, when the open would create the file, or to `Db::backup`, when nothing is at `dest`, is
-   `InvalidArgument` from the facade, before a directory or a file is created. The code is the one it had; the
-   open no longer leaves the path's missing directories behind.
+3. **The one container argument that is a caller's is refused by `persia`**: a path with no file name
+   (`missing/..`) given to `Db::open`, when the open would create the file, or to `Db::backup`, when nothing is at
+   `dest`, is `InvalidArgument` from the facade, before a directory or a file is created. The code is the one it
+   had; the open no longer leaves the path's missing directories behind.
 4. **`Collection::get_json` maps its writer's failure to `Io`**, not through `DocumentError`'s mapping: a stored
    document that does not fit its collection's schema is an invariant that did not hold, as
    `SearchResponse::to_json` already reports it. `get_struct` follows. `Collection::to_struct`, whose document is

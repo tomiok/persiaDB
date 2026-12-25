@@ -123,17 +123,18 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   amended). It serves `Commit`, `Stats`, `CreateCollection`, `ListCollections` and `DropCollection` (ROADMAP
   13.0.18); the document, search and blob calls answer `UNIMPLEMENTED` and name the ROADMAP leaf that wires them.
   `CreateCollection` returns the schema its own call stored, with its field ids (ROADMAP 13.0.23);
-  `ListCollections` returns every name in byte
-  order, and refuses a `min_seq` above the node's newest commit with `ABORTED` and `PERSIA_CONFLICT`. Flags: `--db` (required; a missing database is created), `--must-exist`, `--listen <IP:PORT>` (default
-  `127.0.0.1:7878`: loopback, since the server has no authentication yet), `--log-level` and `--version`. It stops
-  on SIGINT or SIGTERM (Ctrl-C on Windows; ROADMAP 13.0.20): it stops accepting, refuses with `UNAVAILABLE` and
-  `PERSIA_CLOSED` the writes that reach it from then on, serves reads and the calls in flight, waits at most 5
-  seconds for its connections to end (a peer that never answers the shutdown, or one that connected and sent
-  nothing, holds that wait for 5 seconds and no longer; the close is not counted in it), closes the database with
-  its final commit, and exits 0, with a warning in the log when that bound cut the wait. A connection still open
-  after the close is closed with no status (a tonic client reads `UNKNOWN`) unless its `PERSIA_CLOSED` answer could
-  still be written. Exit status: 2 for a usage error, 3 when the open fails on corrupt bytes, 1 for any other
-  failure. The Windows archive of `persia-server` imports `ws2_32.dll` (Windows Sockets).
+  `ListCollections` returns every name in byte order, and refuses a `min_seq` above the node's newest commit with
+  `ABORTED` and `PERSIA_CONFLICT`. Flags: `--db` (required; a missing database is created), `--must-exist`,
+  `--listen <IP:PORT>` (default `127.0.0.1:7878`: loopback, since the server has no authentication yet),
+  `--log-level` and `--version`. It stops on SIGINT or SIGTERM (Ctrl-C on Windows; ROADMAP 13.0.20): it stops
+  accepting, refuses with `UNAVAILABLE` and `PERSIA_CLOSED` the writes that reach it from then on, serves reads and
+  the calls in flight, waits at most 5 seconds for its connections to end (a peer that never answers the shutdown,
+  or one that connected and sent nothing, holds that wait for 5 seconds and no longer; the close is not counted in
+  it), closes the database with its final commit, and exits 0, with a warning in the log when that bound cut the
+  wait. A connection still open after the close is closed with no status (a tonic client reads `UNKNOWN`) unless
+  its `PERSIA_CLOSED` answer could still be written. Exit status: 2 for a usage error, 3 when the open fails on
+  corrupt bytes, 1 for any other failure. The Windows archive of `persia-server` imports `ws2_32.dll` (Windows
+  Sockets).
 - `persia-server` maps errors to gRPC statuses and gives every call a request id (ROADMAP 13.0.8; SPEC §12.2
   "Errors" and "Request ids", ADR-0079 item 7). A failed call's gRPC code follows the embedded `ErrorCode`
   (`NotFound` → `NOT_FOUND`, `AlreadyExists` → `ALREADY_EXISTS`, `Conflict` → `ABORTED`, `InvalidArgument` →

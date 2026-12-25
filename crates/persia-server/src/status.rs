@@ -342,6 +342,9 @@ mod tests {
     /// is not the caller's. The open of a directory is one a test can make. The status says the code and the
     /// request id, nothing of the path, and the cause is one `ERROR` line under that id.
     ///
+    /// It passes without the leaf's classification change (this open was `Io` before it): it is the server half of
+    /// the leaf's [T], the status and the log line for that code. `persia`'s own tests hold the classification.
+    ///
     /// The code of this open was run on Linux only; on macOS and Windows it is read from the code. The directory
     /// opened is one inside the temporary directory, because a read-write open on Windows makes its lock file
     /// beside the path it opens: that file is then removed with the temporary directory.
@@ -378,6 +381,9 @@ mod tests {
     /// A read that finds stored bytes gone, the local form of ROADMAP 13.0.22's case (no local file has a missing
     /// segment object): a file closed, opened again read-write and cut under the open database. The read is the
     /// server's failure, its status names neither the file nor the place, and the cause is logged.
+    ///
+    /// It passes without the leaf's classification change (a cut file was `Corrupt` before it): it is the server
+    /// half of the leaf's [T], the status and the log line for that code.
     ///
     /// The file is opened again because the process that wrote a file still reads what it wrote, and with no block
     /// cache so that the read goes to the file. Unix only: whether Windows lets a file be cut under a database that
