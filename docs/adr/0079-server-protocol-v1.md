@@ -71,7 +71,7 @@ critic that checked their claims against the sources) laid out the options; the 
      looks at an error's sources, which are the engine's types (ADR-0063 item 3). `ErrorCode` is `#[non_exhaustive]`,
      so the mapping has a wildcard arm (`UNKNOWN`), and a test over `ErrorCode::ALL` fails while a code has no row.
    - **`Poisoned` is `UNAVAILABLE`**, the code it should keep: a poisoned writer needs a restart, after which a retry
-     succeeds. Until the readiness probe of ROADMAP 13.0.9 fails on a poisoned writer (a leaf of its own), a client
+     succeeds. Until the readiness probe of ROADMAP 13.0.9 fails on a poisoned writer (ROADMAP 13.0.19), a client
      retries up to its own deadline. **`Limit` is `RESOURCE_EXHAUSTED`**, although tonic itself answers `OUT_OF_RANGE` to a
      message above the maximum size. **`Cancelled` is `DEADLINE_EXCEEDED`**: the embedded code is a search's own
      time budget; tonic's answer to a client deadline that passed is `CANCELLED`, and whether that deadline feeds the
@@ -80,12 +80,14 @@ critic that checked their claims against the sources) laid out the options; the 
      to branch on, since several codes share a gRPC code. `x-request-id` is on a request (optional) and on every
      response the service produces.
    - **The server's own refusals** carry `persia-error-code` too, with the name of the embedded code whose meaning
-     fits, and no new code: a node that is starting or stopping is `UNAVAILABLE` / `PERSIA_CLOSED`; a `min_seq` above
+     fits, and no new code: a node that is starting or stopping is `UNAVAILABLE` / `PERSIA_CLOSED` (today
+     the server accepts only while its database is open, so no client sees either yet: 13.0.9 and 13.0.10 make the
+     two phases reachable); a `min_seq` above
      the newest commit of a read-write node is `ABORTED` / `PERSIA_CONFLICT` (a writer publishes every commit it
      makes, so a larger seq comes from a replaced or restored file, another database, or the power-loss window of
      §8.6, the class a refresh that finds an older commit already reports as `Conflict`, ADR-0063 item 8; what a
      reader behind `min_seq` answers is 13.2); a schema that does not serialize after a create is `INTERNAL` /
-     `PERSIA_IO`; an absent `BlobRef` is `INVALID_ARGUMENT` / `PERSIA_INVALID_ARGUMENT` (13.0.5). A call not served
+     `PERSIA_IO`; an absent `BlobRef` is `INVALID_ARGUMENT` / `PERSIA_INVALID_ARGUMENT` (13.0.7: `GetBlob`). A call not served
      yet is `UNIMPLEMENTED` without the key, as are the statuses tonic makes itself.
    - **The message policy.** A status message is for people and not stable. For the codes a request causes
      (`NOT_FOUND`, `ALREADY_EXISTS`, `INVALID_ARGUMENT`, `RESOURCE_EXHAUSTED`, `FAILED_PRECONDITION`,
@@ -101,7 +103,8 @@ critic that checked their claims against the sources) laid out the options; the 
      so the generated code's own answers (a message that does not decode, an unknown method) carry it too. It is
      built from `tonic::codegen` alone, which the generated code already depends on: no router and no new
      dependency. Statuses tonic makes around the service (a client deadline that passed, an overload refusal if
-     13.0.12 turns one on) have no id.
+     13.0.12 turns one on) have no id. On a success the id is in the initial metadata; on a failure it travels with the
+     status, a Trailers-Only response, which clients other than tonic read as trailing metadata.
    - **No golden file**: this is a wire contract, not an on-disk format. `docs/stability.md` covers the codes and the
      two key names.
 
@@ -133,6 +136,6 @@ critic that checked their claims against the sources) laid out the options; the 
 - The server skeleton (13.0.4) is the next step. Its binary listens on TCP, so on Windows it imports `ws2_32.dll`,
   which `scripts/dist.sh`'s `WINDOWS_DLLS` refuses today: that change, and the public committed seq the responses
   need (an additive `Db` method, an ADR-0063 amendment), land with it.
-  Landed as (2026-12-24, part 32): the skeleton and the public `Db::committed_seq` in one pull request, and the
-  `ws2_32.dll` entry of `WINDOWS_DLLS` in a pull request of its own, after the first one's release dry run named
+  They land as (2026-12-24, part 32): the skeleton and the public `Db::committed_seq` in one pull request, and the
+  `ws2_32.dll` entry of `WINDOWS_DLLS` in a pull request of its own, after the first one's release dry run names
   the imports of the real binary (a change of `scripts/dist.sh` signs on every push, ADR-0077).

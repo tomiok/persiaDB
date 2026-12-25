@@ -135,11 +135,13 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   `INVALID_ARGUMENT`, `Corrupt` → `DATA_LOSS`, `Unsupported` and `ReadOnly` → `FAILED_PRECONDITION`, `Io` →
   `INTERNAL`, `Transient`, `Closed` and `Poisoned` → `UNAVAILABLE`, `Limit` → `RESOURCE_EXHAUSTED`, `Cancelled` →
   `DEADLINE_EXCEEDED`), and the metadata key `persia-error-code` holds the code's name (`PERSIA_NOT_FOUND`, ...): the
-  part to branch on. A server that is starting or stopping answers `UNAVAILABLE` with `PERSIA_CLOSED`. A status
-  message is the embedded message for the codes a request causes, and names only the code and the request id for the
-  others (the server logs the rest); it is cut to 1024 bytes. A request may send `x-request-id` (1 to 128 bytes of
-  letters, digits, `-`, `_`, `.`, `:`); the server makes one otherwise, returns it on every response the service
-  produces, and records it in the call's `tracing` span. `docs/stability.md` covers the codes and the two key names.
+  part to branch on. A call that reaches the service while its database is not open answers `UNAVAILABLE` with
+  `PERSIA_CLOSED` (the server accepts only while it is open, so no client sees that yet). A status message is the
+  embedded message for the codes a request causes, and names only the code and the request id for the others (the
+  server logs the rest); it is cut to 1024 bytes. A request may send `x-request-id` (1 to 128 bytes of letters,
+  digits, `-`, `_`, `.`, `:`); the server makes one otherwise, returns it on every response the service produces
+  (in the initial metadata of a success, with the status of a failure), and records it in the call's `tracing`
+  span. `docs/stability.md` covers the codes and the two key names.
 
 ### Changed
 

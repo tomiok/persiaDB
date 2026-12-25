@@ -10,7 +10,7 @@
 //! the line the release workflow compares with the release's version (ROADMAP 10.5.3).
 #![forbid(unsafe_code)]
 
-use std::io::IsTerminal as _;
+use std::io::{IsTerminal as _, Write as _};
 use std::process::ExitCode;
 
 use clap::Parser as _;
@@ -22,7 +22,11 @@ fn main() -> ExitCode {
     match logging(&config).and_then(|()| persia_server::run(&config)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(failure) => {
-            eprintln!("persia-server: {failure}");
+            // Not `eprintln!`, which panics when standard error is a closed pipe: the process would exit with a
+            // panic's status instead of the failure's.
+            if writeln!(std::io::stderr(), "persia-server: {failure}").is_err() {
+                // Nobody reads standard error any more: the exit status is all that is left to say.
+            }
             ExitCode::from(failure.exit_status())
         }
     }

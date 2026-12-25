@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 use persia::{Db, ErrorCode, OpenOptions};
 use persia_proto::v1 as proto;
 
+use support::LIMIT;
+
 fn server() -> Command {
     Command::new(env!("CARGO_BIN_EXE_persia-server"))
 }
@@ -21,9 +23,6 @@ fn server() -> Command {
 fn run(args: &[&str]) -> Output {
     exited(server().args(args))
 }
-
-/// How long a process may take to do what a test waits for. Only a failure takes this long.
-const LIMIT: Duration = Duration::from_secs(60);
 
 /// The output of a run that must end by itself. A server that wrongly starts to serve would never exit, so the wait
 /// is bounded.
@@ -128,6 +127,14 @@ fn help_names_every_flag_and_exits_zero() {
         ] {
             assert!(help.contains(part), "{flag}: {part} in\n{help}");
         }
+        // `--help` says what the binary is, as `-h` does, and neither prints the notes kept for maintainers.
+        assert!(
+            help.starts_with(
+                "The Persia DB server: the gRPC service of persia.proto over one database\n"
+            ),
+            "{flag}:\n{help}"
+        );
+        assert!(!help.contains("docs/stability.md"), "{flag}:\n{help}");
     }
 }
 
@@ -193,6 +200,28 @@ fn an_address_in_use_exits_with_one_and_creates_no_database() {
         stderr.starts_with(&format!("persia-server: listening on {addr}: ")),
         "{stderr}"
     );
+    assert_eq!(entries(dir.path()), Vec::<String>::new());
+}
+
+/// A failure that cannot be printed still exits with its own status: standard error is a pipe nobody reads, as
+/// after `persia-server ... 2>&1 | head -1`.
+#[test]
+fn a_failure_with_a_closed_standard_error_keeps_its_exit_status() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = held.local_addr().unwrap().to_string();
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let mut child = server()
+        .args(["--db", path.to_str().unwrap(), "--listen", &addr])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(writer)
+        .spawn()
+        .unwrap();
+    let exit = ended(&mut child);
+    assert_eq!(exit.code(), Some(1), "{exit}");
     assert_eq!(entries(dir.path()), Vec::<String>::new());
 }
 

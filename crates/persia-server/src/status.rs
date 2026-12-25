@@ -1,8 +1,9 @@
 //! How a failure becomes a gRPC status (SPEC §12.2 "Errors"; ROADMAP 13.0.8).
 //!
 //! The server maps the embedded [`ErrorCode`] and nothing else: it never looks at an error's sources, which are
-//! the engine's types. Every status the service makes carries the code's name under `persia-error-code`, the
-//! stable part a client branches on, since several codes share one gRPC code.
+//! the engine's types. Every status of an embedded code carries the code's name under `persia-error-code`, the
+//! stable part a client branches on, since several codes share one gRPC code; a call that is not served yet has no
+//! embedded code, and no key.
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -42,9 +43,13 @@ pub(crate) const fn grpc_code(code: ErrorCode) -> Code {
     }
 }
 
-/// Whether a request causes this code, so its message is the embedded one: the same text the embedded API gives,
-/// about the caller's own input. Any other code is the server's state or fault, and its embedded message may name
-/// the server's files: it is logged, and the status says only the code and the request id.
+/// Whether a request causes this code, so its message is the embedded one: the same text the embedded API gives.
+/// Any other code is the server's state or fault, and its embedded message may name the server's files: it is
+/// logged, and the status says only the code and the request id.
+///
+/// The decision is by code alone. For the calls served it holds that such a message is about the caller's own
+/// input; a lower layer's failure can reach these codes too (a missing storage object is `NotFound`), which
+/// ROADMAP 13.0.22 settles before a call that reads segments or blobs is served.
 const fn caused_by_request(code: Code) -> bool {
     matches!(
         code,
@@ -298,6 +303,54 @@ mod tests {
         assert!(source.to_string().contains("app.persia"), "{source}");
     }
 
+    fn id_named(text: &str) -> RequestId {
+        let mut headers = tonic::codegen::http::HeaderMap::new();
+        headers.insert(crate::request_id::KEY, text.parse().unwrap());
+        RequestId::from_headers(&headers)
+    }
+
+    /// The other half of the message policy (SPEC §12.2): what a status withholds is in the server's log, under
+    /// the request id the status names. A failure the request caused is not logged as an error.
+    #[test]
+    fn what_a_status_withholds_is_logged_under_its_request_id() {
+        crate::test_log::capture();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        std::fs::write(&path, b"not a Persia database").unwrap();
+        let corrupt = persia::Db::open(&path).unwrap_err();
+        let cause = corrupt.to_string();
+        let status = from_error(corrupt, &id_named("log-test-corrupt"));
+        assert!(status.message().ends_with("(request id log-test-corrupt)"));
+        let lines = crate::test_log::lines("log-test-corrupt");
+        assert_eq!(lines.len(), 1, "{lines:#?}");
+        assert!(lines[0].contains("ERROR"), "{lines:#?}");
+        assert!(lines[0].contains("code=\"PERSIA_CORRUPT\""), "{lines:#?}");
+        assert!(
+            lines[0].contains(&cause),
+            "the whole embedded message: {lines:#?}"
+        );
+        assert!(cause.contains("app.persia"), "{cause}");
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = persia::Db::open(dir.path().join("app.persia")).unwrap();
+        let missing = db.collection("absent").unwrap_err();
+        let status = from_error(missing, &id_named("log-test-missing"));
+        assert_eq!(status.code(), Code::NotFound);
+        assert_eq!(
+            crate::test_log::lines("log-test-missing"),
+            Vec::<String>::new()
+        );
+        db.close().unwrap();
+
+        let status = fault(&"the-detail-of-the-fault", &id_named("log-test-fault"));
+        assert!(!status.message().contains("the-detail-of-the-fault"));
+        let lines = crate::test_log::lines("log-test-fault");
+        assert_eq!(lines.len(), 1, "{lines:#?}");
+        assert!(lines[0].contains("ERROR"), "{lines:#?}");
+        assert!(lines[0].contains("code=\"PERSIA_IO\""), "{lines:#?}");
+        assert!(lines[0].contains("the-detail-of-the-fault"), "{lines:#?}");
+    }
+
     #[test]
     fn the_servers_own_refusals_carry_the_embedded_code_that_fits() {
         let ahead = ahead(9, 7, &id());
@@ -332,6 +385,18 @@ mod tests {
     /// message that ends at a character boundary, and marked.
     #[test]
     fn a_long_message_is_cut_at_a_character_boundary() {
+        // The contract's own numbers (SPEC §12.2), not only the constants: 1024 bytes, marked with an ellipsis.
+        assert_eq!((MAX_MESSAGE, CUT), (1024, "\u{2026}"));
+        assert_eq!(cut(&"a".repeat(1024)), "a".repeat(1024));
+        assert_eq!(
+            cut(&"a".repeat(1025)),
+            format!("{}\u{2026}", "a".repeat(1021))
+        );
+        // Two-byte characters: 510 of them and the mark are 1023 bytes, and one more would be 1025.
+        assert_eq!(
+            cut(&"é".repeat(513)),
+            format!("{}\u{2026}", "é".repeat(510))
+        );
         for filler in ["a", "é", "€", "𝄞"] {
             for lead in 0..4 {
                 for chars in 0..=1100 {

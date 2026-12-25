@@ -342,11 +342,21 @@ mod tests {
 
         use crate::request_id::{KEY, WithRequestId};
 
+        /// `message` as a request, with the client's id if it sends one.
+        fn request<T>(message: T, id: Option<&str>) -> Request<T> {
+            let mut request = Request::new(message);
+            if let Some(id) = id {
+                request.metadata_mut().insert(KEY, id.parse().unwrap());
+            }
+            request
+        }
+
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap();
-        runtime.block_on(async {
+        // Real connections and a drain with no deadline: the whole test is bounded, so a hang fails it.
+        let test = async {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
             let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
@@ -361,31 +371,76 @@ mod tests {
             let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
             let mut client = PersiaServiceClient::new(endpoint.connect().await.unwrap());
 
-            let status = client.stats(proto::StatsRequest {}).await.unwrap_err();
-            assert_eq!(status.code(), Code::Unavailable);
-            assert_eq!(error_code(&status), "PERSIA_CLOSED");
-            let made = status.metadata().get(KEY).unwrap().to_str().unwrap();
-            assert_eq!(made.len(), 32, "{made}");
-            assert_eq!(
-                status.message(),
-                format!("PERSIA_CLOSED: the server is starting (request id {made})")
-            );
-
-            let mut request = Request::new(proto::CommitRequest {});
-            request
-                .metadata_mut()
-                .insert(KEY, "client-7".parse().unwrap());
-            let status = client.commit(request).await.unwrap_err();
-            assert_eq!(status.metadata().get(KEY).unwrap(), "client-7");
-            assert_eq!(
-                status.message(),
-                "PERSIA_CLOSED: the server is starting (request id client-7)"
-            );
+            // Every served call, with an id the server makes and with one the client sends.
+            for id in [None, Some("client-7")] {
+                let create = proto::CreateCollectionRequest {
+                    schema_json: r#"{"name": "made", "fields": {}}"#.to_owned(),
+                };
+                let list = proto::ListCollectionsRequest { min_seq: 0 };
+                let drop_made = proto::DropCollectionRequest {
+                    name: "made".to_owned(),
+                };
+                let refused = [
+                    (
+                        "Stats",
+                        client
+                            .stats(request(proto::StatsRequest {}, id))
+                            .await
+                            .unwrap_err(),
+                    ),
+                    (
+                        "Commit",
+                        client
+                            .commit(request(proto::CommitRequest {}, id))
+                            .await
+                            .unwrap_err(),
+                    ),
+                    (
+                        "CreateCollection",
+                        client
+                            .create_collection(request(create, id))
+                            .await
+                            .unwrap_err(),
+                    ),
+                    (
+                        "ListCollections",
+                        client
+                            .list_collections(request(list, id))
+                            .await
+                            .unwrap_err(),
+                    ),
+                    (
+                        "DropCollection",
+                        client
+                            .drop_collection(request(drop_made, id))
+                            .await
+                            .unwrap_err(),
+                    ),
+                ];
+                for (call, status) in refused {
+                    assert_eq!(status.code(), Code::Unavailable, "{call}");
+                    assert_eq!(error_code(&status), "PERSIA_CLOSED", "{call}");
+                    let carried = status.metadata().get(KEY).unwrap().to_str().unwrap();
+                    match id {
+                        Some(id) => assert_eq!(carried, id, "{call}"),
+                        None => assert_eq!(carried.len(), 32, "{call}: {carried}"),
+                    }
+                    assert_eq!(
+                        status.message(),
+                        format!("PERSIA_CLOSED: the server is starting (request id {carried})"),
+                        "{call}"
+                    );
+                }
+            }
 
             drop(client);
             stop.send(()).unwrap();
             serving.await.unwrap().unwrap();
-        });
+        };
+        let limit = std::time::Duration::from_secs(60);
+        runtime
+            .block_on(async { tokio::time::timeout(limit, test).await })
+            .unwrap();
     }
 
     /// `Stats` is `AsyncDb::block_cache_stats` field by field, and the committed seq.

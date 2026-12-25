@@ -11,7 +11,9 @@ use std::path::PathBuf;
 #[command(
     name = "persia-server",
     version,
-    about = "The Persia DB server: the gRPC service of persia.proto over one database"
+    about = "The Persia DB server: the gRPC service of persia.proto over one database",
+    // The doc comment above is for maintainers: without a long about, `--help` prints `about`, as `-h` does.
+    long_about = None
 )]
 pub struct Config {
     /// The database to serve. A missing one is created (the open rule of SPEC §8.1) unless `--must-exist` is given.

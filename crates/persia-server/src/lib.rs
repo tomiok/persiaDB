@@ -29,6 +29,8 @@ mod config;
 mod request_id;
 mod service;
 mod status;
+#[cfg(test)]
+mod test_log;
 
 use std::fmt;
 use std::future::Future;

@@ -685,7 +685,8 @@ service PersiaService {
 Every response carries `manifest_seq`, the newest committed manifest the node had published. After a `Commit`, a read
 whose `min_seq` is the commit's `manifest_seq` sees everything that commit covers (read-your-writes). A failed call
 returns a gRPC status whose code follows the embedded error code; the metadata key `persia-error-code` holds that
-code's name (`PERSIA_NOT_FOUND`, ...), and every response carries the call's `x-request-id` (ROADMAP 13.0.8).
+code's name (`PERSIA_NOT_FOUND`, ...), and every response the service
+produces carries the call's `x-request-id` (ROADMAP 13.0.8).
 
 TLS is optional and on by configuration, with API keys or bearer tokens, and optional mutual TLS
 (SPEC §12.3). Embedded mode stays unauthenticated. Health checks are `/livez` and `/readyz`
@@ -783,10 +784,10 @@ not here.
 | **M7** Query | Parser, BM25F, top-k, facets | M5 (M6 for end-to-end) | Done, 51/51 |
 | **M8** Relaxation | The zero-results cascade | M7 | In progress, 56/60 |
 | **M9** Blobs | Pack file, remote blobs, GC | M1, M2 | Done, 44/44 |
-| **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1.0-alpha` | M6, M7, M8, M9 | In progress, 116/119 |
+| **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1.0-alpha` | M6, M7, M8, M9 | In progress, 116/121 |
 | **M11** Server | HTTP gateway, config, metrics, blob streaming (its gRPC core is 13.0) | M10 | Blocked, 0/9 |
 | **M12** Cloud | S3, GCS, Azure, cache, replicate | M2, M6, M9 | In progress, 5/56 |
-| **M13** Kubernetes | Server (13.0), lease, shards, router, Helm | M10, M12 | In progress, 4/52 |
+| **M13** Kubernetes | Server (13.0), lease, shards, router, Helm | M10, M12 | In progress, 4/60 |
 | **M14** SDKs | Network clients after M13 (Rust and Go 14.2–14.3, compatibility 14.4, TypeScript 14.5 also after M11's gateway); embedded SDKs after M10 (14.6) | M13 for the network clients and M11 for 14.5; M10 for 14.6 | In progress, 1/31 |
 | **M15** v1.0 | Benchmarks, hardening, format freeze | M1–M14 (benchmarks may start after M7) | In progress, 40/84 |
 
@@ -891,7 +892,7 @@ handle holds a reader lease (13.7.7).
 
 ### M10 — Embedded API
 
-In progress (116 of 119). Depends on M6, M7, M8, and M9. The first user-facing release, `v0.1.0-alpha`, was tagged and
+In progress (116 of 121). Depends on M6, M7, M8, and M9. The first user-facing release, `v0.1.0-alpha`, was tagged and
 published on 2026-12-14 (10.5.2): a GitHub Release marked as a pre-release, and the crates `persia`, `persia-engine`,
 `persia-blob`, `persia-storage`, `persia-format`, `persia-analysis` and `persia-cli` on crates.io. Done: public `Db`,
 `OpenOptions` and `Collection` (with documents, search, blobs, `Db::backup`, and the `async` feature's `AsyncDb` and
@@ -937,7 +938,7 @@ and Azurite. Documentation of IAM and request cost is part of the milestone.
 
 ### M13 — Distribution and Kubernetes
 
-In progress (4 of 52). Writer leases and fencing, reader refresh, hash sharding and the router,
+In progress (4 of 60). Writer leases and fencing, reader refresh, hash sharding and the router,
 role flags and discovery, the Helm chart, and a `kind` end-to-end test (ingest, query, kill the
 writer, fail over, roll). Resharding is a design record only for v1, with an optional prototype
 behind a flag.

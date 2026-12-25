@@ -18,10 +18,7 @@ use persia::{AsyncCollection, AsyncDb, Db, Document, ErrorCode, OpenOptions, Put
 use persia_proto::v1 as proto;
 use tonic::Code;
 
-use support::{Client, Runtime};
-
-/// How long a wait may take. Only a failure takes this long.
-const LIMIT: Duration = Duration::from_secs(60);
+use support::{Client, LIMIT, Runtime};
 
 /// Far enough away that the database never commits by its own clock in a test: only a call or the close does.
 const NEVER: Duration = Duration::from_hours(24);
@@ -932,4 +929,11 @@ mod admin {
         drop((first, second));
         served.stop();
     }
+}
+
+/// The bound of the test runtime itself: a wait that does not end fails the test that waits, instead of hanging it.
+#[test]
+#[should_panic(expected = "no answer within 1ms")]
+fn a_wait_past_its_limit_fails_the_test() {
+    Runtime::new().within(Duration::from_millis(1), std::future::pending::<()>());
 }

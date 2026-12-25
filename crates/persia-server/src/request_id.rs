@@ -29,19 +29,23 @@ impl RequestId {
     /// `A`–`Z`, `a`–`z`, `0`–`9`, `-`, `_`, `.` and `:`, and a generated one otherwise. An id that breaks the rule
     /// is replaced, never refused: a call does not fail over a diagnostic. The rule leaves no room for a line
     /// break, a space or a quote, so an id is safe in a log line and in a status message.
-    pub(crate) fn from_headers(headers: &HeaderMap) -> Self {
-        match headers.get(KEY).map(HeaderValue::as_bytes) {
-            Some(sent) if is_valid(sent) => match std::str::from_utf8(sent) {
-                Ok(id) => Self(Arc::from(id)),
-                Err(_) => Self::generate(),
-            },
-            Some(sent) => {
-                // Only its length: the value is not safe to log.
-                tracing::debug!(len = sent.len(), "replacing an invalid x-request-id");
-                Self::generate()
-            }
-            None => Self::generate(),
+    ///
+    /// The second value is the length of a client's id that was replaced: all of it that is safe to log.
+    fn read(headers: &HeaderMap) -> (Self, Option<usize>) {
+        let Some(sent) = headers.get(KEY).map(HeaderValue::as_bytes) else {
+            return (Self::generate(), None);
+        };
+        // The rule admits ASCII only, so an id that follows it is text.
+        match std::str::from_utf8(sent).ok().filter(|_| is_valid(sent)) {
+            Some(id) => (Self(Arc::from(id)), None),
+            None => (Self::generate(), Some(sent.len())),
         }
+    }
+
+    /// [`RequestId::read`]'s id, for the tests that need an id of a given text.
+    #[cfg(test)]
+    pub(crate) fn from_headers(headers: &HeaderMap) -> Self {
+        Self::read(headers).0
     }
 
     /// The id the wrapper put on `request`. A request that did not come through the wrapper (a handler called
@@ -82,14 +86,20 @@ fn is_valid(id: &[u8]) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b':'))
 }
 
-/// This process's nonce: std's hasher keys are random per process, so two servers do not make the same ids.
+/// This process's nonce, made once.
 fn nonce() -> u64 {
     static NONCE: OnceLock<u64> = OnceLock::new();
-    *NONCE.get_or_init(|| RandomState::new().hash_one(std::process::id()))
+    *NONCE.get_or_init(fresh_nonce)
+}
+
+/// A nonce: std gives every `RandomState` keys of its own, random per process, so two servers do not make the same
+/// ids.
+fn fresh_nonce() -> u64 {
+    RandomState::new().hash_one(std::process::id())
 }
 
 /// A service that gives each request its [`RequestId`] before `S` sees it, runs the call in a `tracing` span that
-/// records the id, and returns the id as `x-request-id` on the response `S` produces.
+/// records the method and the id, and returns the id as `x-request-id` on the response `S` produces.
 #[derive(Debug, Clone)]
 pub(crate) struct WithRequestId<S> {
     inner: S,
@@ -115,8 +125,14 @@ where
     }
 
     fn call(&mut self, mut request: Request<ReqBody>) -> Self::Future {
-        let id = RequestId::from_headers(request.headers());
-        let span = tracing::info_span!("rpc", method = %request.uri().path(), request_id = %id);
+        let (id, replaced) = RequestId::read(request.headers());
+        // An error-level span, so that it exists at every `--log-level`: a failure logged inside it names its call.
+        // The path is the client's text, so it is recorded escaped (`?`): a quote, a brace or a control character
+        // in it cannot forge a field or break the line. The id needs none: its rule leaves nothing to escape.
+        let span = tracing::error_span!("rpc", method = ?request.uri().path(), request_id = %id);
+        if let Some(len) = replaced {
+            span.in_scope(|| tracing::debug!(len, "replaced an x-request-id that breaks the rule"));
+        }
         request.extensions_mut().insert(id.clone());
         let call = self.inner.call(request);
         Box::pin(
@@ -138,6 +154,7 @@ mod tests {
     #![allow(clippy::unwrap_used)] // Tests: inputs are fixed.
 
     use std::collections::HashSet;
+    use std::future::Future;
 
     use super::*;
 
@@ -232,5 +249,244 @@ mod tests {
             .extensions_mut()
             .insert(RequestId(Arc::from("mine")));
         assert_eq!(RequestId::of(&request).as_str(), "mine");
+    }
+    /// The rule is the wire contract (SPEC §12.2), so every byte is tried: alone, and inside an id that is
+    /// otherwise kept.
+    #[test]
+    fn exactly_the_bytes_of_the_rule_are_kept() {
+        for byte in 0..=u8::MAX {
+            let allowed = byte.is_ascii_uppercase()
+                || byte.is_ascii_lowercase()
+                || byte.is_ascii_digit()
+                || b"-_.:".contains(&byte);
+            assert_eq!(is_valid(&[byte]), allowed, "{byte:#04x}");
+            assert_eq!(is_valid(&[b'a', byte, b'z']), allowed, "{byte:#04x} inside");
+            // Through the headers too, for every byte a header value can hold.
+            let Ok(value) = HeaderValue::from_bytes(&[b'a', byte, b'z']) else {
+                assert!(!allowed, "{byte:#04x}");
+                continue;
+            };
+            let mut headers = HeaderMap::new();
+            headers.insert(KEY, value);
+            let (id, replaced) = RequestId::read(&headers);
+            if allowed {
+                assert_eq!(id.as_str().as_bytes(), [b'a', byte, b'z']);
+                assert_eq!(replaced, None);
+            } else {
+                assert!(is_generated(&id), "{byte:#04x} -> {id}");
+                assert_eq!(replaced, Some(3), "{byte:#04x}");
+            }
+        }
+        assert_eq!(
+            RequestId::read(&HeaderMap::new()).1,
+            None,
+            "no id is not a replaced id"
+        );
+        assert_eq!(RequestId::read(&sent(b"")).1, Some(0));
+    }
+
+    /// Two processes do not make the same ids: a nonce is new each time it is made, and `nonce` keeps one.
+    #[test]
+    fn a_nonce_is_random_and_made_once() {
+        assert_ne!(fresh_nonce(), fresh_nonce());
+        assert_eq!(nonce(), nonce());
+    }
+
+    fn block_on<F: Future>(future: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(future)
+    }
+
+    /// A service that logs one line while it answers, as a handler does: an error when it is `failing`.
+    #[derive(Clone)]
+    struct Logs {
+        failing: bool,
+    }
+
+    impl Service<Request<()>> for Logs {
+        type Response = Response<()>;
+        type Error = std::convert::Infallible;
+        type Future = BoxFuture<Self::Response, Self::Error>;
+
+        fn poll_ready(&mut self, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn call(&mut self, request: Request<()>) -> Self::Future {
+            let seen = request.extensions().get::<RequestId>().cloned();
+            let failing = self.failing;
+            Box::pin(async move {
+                if failing {
+                    tracing::error!("the stub fails");
+                } else {
+                    tracing::info!(seen = ?seen.map(|id| id.to_string()), "the stub answers");
+                }
+                Ok(Response::new(()))
+            })
+        }
+    }
+
+    fn called(path: &str, id: Option<&[u8]>) -> Response<()> {
+        called_on(Logs { failing: false }, path, id)
+    }
+
+    fn called_on(service: Logs, path: &str, id: Option<&[u8]>) -> Response<()> {
+        let mut request = Request::new(());
+        *request.uri_mut() = path.parse().unwrap();
+        if let Some(id) = id {
+            request
+                .headers_mut()
+                .insert(KEY, HeaderValue::from_bytes(id).unwrap());
+        }
+        block_on(WithRequestId::new(service).call(request)).unwrap()
+    }
+
+    fn id_of<T>(response: &Response<T>) -> String {
+        let mut ids = response.headers().get_all(KEY).iter();
+        let id = ids.next().unwrap().to_str().unwrap().to_owned();
+        assert!(ids.next().is_none(), "one id");
+        id
+    }
+
+    /// SPEC §12.2: the call's span records the id, so every line logged while the call runs names its method and
+    /// its id, and the response carries the same id.
+    #[test]
+    fn a_call_runs_in_a_span_that_records_its_method_and_its_id() {
+        crate::test_log::capture();
+        let response = called("/persia.v1.PersiaService/Stats", Some(b"span-test-kept"));
+        assert_eq!(id_of(&response), "span-test-kept");
+        let lines = crate::test_log::lines("span-test-kept");
+        assert_eq!(lines.len(), 1, "{lines:#?}");
+        assert!(
+            lines[0].contains(
+                r#"rpc{method="/persia.v1.PersiaService/Stats" request_id=span-test-kept}"#
+            ),
+            "{lines:#?}"
+        );
+        assert!(lines[0].contains("the stub answers"), "{lines:#?}");
+        assert!(
+            lines[0].contains(r#"seen=Some("span-test-kept")"#),
+            "the service saw the id: {lines:#?}"
+        );
+    }
+
+    /// The span exists at every log level: under `--log-level error` a failure's line still names the method and
+    /// the id (SPEC §12.2).
+    #[test]
+    fn the_span_is_there_when_only_errors_are_logged() {
+        let (response, log) = crate::test_log::at_error_level(|| {
+            called_on(
+                Logs { failing: true },
+                "/persia.v1.PersiaService/Commit",
+                Some(b"span-test-errors"),
+            )
+        });
+        assert_eq!(id_of(&response), "span-test-errors");
+        let lines: Vec<&str> = log.lines().collect();
+        assert_eq!(lines.len(), 1, "{lines:#?}");
+        let line = lines.first().unwrap();
+        assert!(line.contains("ERROR"), "{line}");
+        assert!(
+            line.contains(
+                r#"rpc{method="/persia.v1.PersiaService/Commit" request_id=span-test-errors}: "#
+            ),
+            "{line}"
+        );
+        assert!(line.contains("the stub fails"), "{line}");
+    }
+
+    /// A replaced id is said once, at debug, inside the call's span: with the id that replaced it and the length
+    /// of the client's, never its text.
+    #[test]
+    fn a_replaced_id_is_logged_with_its_length_under_the_new_id() {
+        crate::test_log::capture();
+        let response = called(
+            "/persia.v1.PersiaService/Commit",
+            Some(b"not valid: {only-here}"),
+        );
+        let id = id_of(&response);
+        assert!(is_generated(&RequestId(Arc::from(id.as_str()))), "{id}");
+        let lines = crate::test_log::lines(&id);
+        assert_eq!(lines.len(), 2, "{lines:#?}");
+        assert!(lines[0].contains("DEBUG"), "{lines:#?}");
+        assert!(
+            lines[0].contains("replaced an x-request-id that breaks the rule len=22"),
+            "{lines:#?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .all(|line| line.contains(&format!("request_id={id}}}")))
+        );
+        assert!(
+            crate::test_log::lines("only-here").is_empty(),
+            "the client's text is not logged"
+        );
+    }
+
+    /// The path is the client's text: it is logged escaped, so it cannot close the span's fields or forge one.
+    #[test]
+    fn a_hostile_path_cannot_forge_a_log_field() {
+        crate::test_log::capture();
+        let response = called(
+            "/x\"}:%20ERROR%20forged{request_id=\"evil",
+            Some(b"span-test-hostile"),
+        );
+        assert_eq!(id_of(&response), "span-test-hostile");
+        let lines = crate::test_log::lines("span-test-hostile");
+        assert_eq!(lines.len(), 1, "{lines:#?}");
+        assert!(
+            lines[0].contains(
+                r#"rpc{method="/x\"}:%20ERROR%20forged{request_id=\"evil" request_id=span-test-hostile}"#
+            ),
+            "{lines:#?}"
+        );
+    }
+
+    /// The generated service answers some requests itself, before any handler: an unknown method, a request with
+    /// no message. Those answers carry the id too, which a handler's helper could not give them.
+    #[test]
+    fn the_generated_services_own_answers_carry_the_id() {
+        use persia_proto::v1::persia_service_server::PersiaServiceServer;
+
+        use crate::service::Node;
+
+        let service = WithRequestId::new(PersiaServiceServer::new(Node::opening()));
+        let answer = |path: &str, id: &str| {
+            let request = Request::builder()
+                .method("POST")
+                .uri(path)
+                .header("content-type", "application/grpc")
+                .header(KEY, id)
+                .body(tonic::body::Body::default())
+                .unwrap();
+            block_on(service.clone().call(request)).unwrap()
+        };
+        let status = |response: &Response<tonic::body::Body>| {
+            response
+                .headers()
+                .get("grpc-status")
+                .map(|code| code.to_str().unwrap().to_owned())
+        };
+
+        let unknown = answer("/persia.v1.PersiaService/NoSuchCall", "own-unknown");
+        assert_eq!(status(&unknown).as_deref(), Some("12"), "UNIMPLEMENTED");
+        assert_eq!(id_of(&unknown), "own-unknown");
+        assert!(unknown.headers().get("persia-error-code").is_none());
+
+        let other = answer("/another.Service/Stats", "own-other");
+        assert_eq!(status(&other).as_deref(), Some("12"), "UNIMPLEMENTED");
+        assert_eq!(id_of(&other), "own-other");
+
+        let empty = answer("/persia.v1.PersiaService/Stats", "own-empty");
+        assert_eq!(
+            status(&empty).as_deref(),
+            Some("13"),
+            "INTERNAL: no message"
+        );
+        assert_eq!(id_of(&empty), "own-empty");
+        assert!(empty.headers().get("persia-error-code").is_none());
     }
 }
