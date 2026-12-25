@@ -110,6 +110,13 @@ fn command(db: &Path) -> Command {
 /// The binary under a file size limit of `blocks` 512-byte blocks, with SIGXFSZ ignored so a write past the limit
 /// fails (`EFBIG`) instead of ending the process: a file system that refuses a write, without root. The shell
 /// replaces itself with the server, so the process started is the server.
+///
+/// The limit is the process's, for every file it writes (ROADMAP 13.0.28): under `cargo llvm-cov` that includes the
+/// coverage profile an instrumented server writes when it exits, which the limit cuts at `blocks` blocks, and one
+/// cut profile fails the whole coverage report ("file header is corrupt", "no profile can be merged"). So this
+/// server's profile goes to `/dev/null`, which no size limit applies to, and its coverage is not counted. The
+/// variable is set, not removed: without it an instrumented binary writes a `default_*.profraw` in its working
+/// directory. A binary that is not instrumented does not read it.
 fn command_with_file_limit(db: &Path, blocks: u64) -> Command {
     let mut command = Command::new("sh");
     command
@@ -120,7 +127,8 @@ fn command_with_file_limit(db: &Path, blocks: u64) -> Command {
         ])
         .arg(blocks.to_string())
         .arg(env!("CARGO_BIN_EXE_persia-server"))
-        .args(["--db", db.to_str().unwrap(), "--listen", "127.0.0.1:0"]);
+        .args(["--db", db.to_str().unwrap(), "--listen", "127.0.0.1:0"])
+        .env("LLVM_PROFILE_FILE", "/dev/null");
     command
 }
 
