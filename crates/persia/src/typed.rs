@@ -63,7 +63,7 @@ impl Collection {
     /// ```
     ///
     /// # Errors
-    /// [`ErrorCode::InvalidArgument`] if the document's JSON is not a `T`; then as [`get`](Self::get).
+    /// [`ErrorCode::InvalidArgument`] if the document's JSON is not a `T`; then as [`get_json`](Self::get_json).
     pub fn get_struct<T: DeserializeOwned>(&self, id: &str) -> Result<Option<T>> {
         self.get_json(id)?.map(|json| from_json(&json)).transpose()
     }

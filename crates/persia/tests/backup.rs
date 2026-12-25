@@ -512,3 +512,46 @@ fn a_header_page_damaged_after_the_open_fails_the_backup() {
     assert_eq!(err.code(), ErrorCode::Corrupt, "{err}");
     assert_eq!(names(&out), Vec::<String>::new());
 }
+
+/// ROADMAP 13.0.22 (ADR-0063, amended): a `dest` that ends in no file name is the caller's, and the facade
+/// refuses it itself, before the commit and before anything is written.
+///
+/// Two missing levels, so that `dest` names nothing on every platform: Windows resolves `..` in the text of a
+/// path, where `fresh\deeper\..` is `fresh`, and `fresh\..` would be the directory that exists (`AlreadyExists`).
+/// The Windows half is read from the code, not run (CI's Windows job does not run this file).
+#[test]
+fn a_path_with_no_file_name_is_refused_before_anything_is_created() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    std::fs::create_dir(&out).unwrap();
+    let db = Db::open(dir.path().join("app.persia")).unwrap();
+    put(&files(&db), "a", 1);
+    let seq = db.committed_seq().unwrap();
+
+    let dest = out.join("fresh").join("deeper").join("..");
+    let err = db.backup(&dest).unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidArgument, "{err}");
+    assert_eq!(
+        err.message(),
+        format!(
+            "{} cannot name a database: it has no file name",
+            dest.display()
+        )
+    );
+    assert!(
+        std::error::Error::source(&err).is_none(),
+        "the facade's own refusal: {err:?}"
+    );
+    assert!(!out.join("fresh").exists());
+    assert!(names(&out).is_empty(), "nothing was written");
+    assert_eq!(
+        db.committed_seq().unwrap(),
+        seq,
+        "refused before the commit"
+    );
+
+    // A `dest` that exists keeps its answer: the look comes first.
+    let err = db.backup(out.join("..")).unwrap_err();
+    assert_eq!(err.code(), ErrorCode::AlreadyExists, "{err}");
+    db.close().unwrap();
+}

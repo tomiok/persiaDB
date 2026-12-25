@@ -122,7 +122,7 @@ report the wrong call.
 | 4 | `PERSIA_INVALID_ARGUMENT` | Null, bad UTF-8, a malformed path or URL, a schema, document or query that is rejected, a value outside its range | `ErrorCode::InvalidArgument` |
 | 5 | `PERSIA_CORRUPT` | Bytes on disk or from a peer failed a checksum or a format rule | `ErrorCode::Corrupt` |
 | 6 | `PERSIA_UNSUPPORTED` | `format_major` or an incompat flag this build does not read (SPEC §15), an analyzer this build or this open lacks (SPEC §6.2.2), or a URL scheme this build has no backend for (any but `file://`: `s3://`, `gs://`, `az://`, `memory://` before their backends exist, SPEC §10.2) | `ErrorCode::Unsupported` |
-| 7 | `PERSIA_IO` | Filesystem or network failure that is not a conflict. Also a failure that fits no other code: memory that could not be allocated, an internal invariant that did not hold | `ErrorCode::Io` |
+| 7 | `PERSIA_IO` | Filesystem or network failure that is not a conflict. Also a failure that fits no other code: memory that could not be allocated, an internal invariant that did not hold, a storage layer refusing what the layers above it asked for | `ErrorCode::Io` |
 | 8 | `PERSIA_TRANSIENT` | Retryable storage failure (SPEC §10.1). Rare in embedded local opens; present for URL opens. | `ErrorCode::Transient` |
 | 9 | `PERSIA_BUSY` | Close while children are open | New at the ABI: `ErrorCode::Busy` is reserved for it and never returned from Rust |
 | 10 | `PERSIA_PANIC` | A Rust panic was caught. The handle is poisoned. | Must not happen on hostile input (SPEC §17). Means a bug. `ErrorCode::Panic` is reserved for the ABI and never returned from Rust |
@@ -136,10 +136,11 @@ Codes are append-only: a number never changes its meaning, within an ABI major o
 error type is the source of the mapping (ROADMAP 10.1.5, ADR-0063): `persia::ErrorCode` has these numbers
 (`ErrorCode::number`) and these names (`ErrorCode::as_str`), and `crates/persia-docs/tests/c_abi_codes.rs`
 fails when this table and the enum disagree. `persia::Error` is opaque: a code, a message, and the engine's
-own error as `source()`. Storage kinds that are an internal detail (a short read inside the container)
-surface as `PERSIA_CORRUPT` or `PERSIA_IO`, not as new public codes. Which engine error gets which code is
-`crates/persia/src/error/classify.rs`. 13 to 15 were appended by 10.1.5; 6 was widened to cover a URL scheme
-this build has no backend for.
+own error as `source()`. Storage kinds that are an internal detail (a short read inside the container, an
+object the store lacks, a key, a range or an argument a storage layer refuses) surface as `PERSIA_CORRUPT` or
+`PERSIA_IO`, never as `PERSIA_NOT_FOUND` or `PERSIA_INVALID_ARGUMENT`, and not as new public codes. Which
+engine error gets which code is `crates/persia/src/error/classify.rs`. 13 to 15 were appended by 10.1.5; 6
+was widened to cover a URL scheme this build has no backend for.
 
 `PERSIA_TRANSIENT` is the only code a caller should retry blindly. The Go and TypeScript packages do not
 retry it themselves in the embedded SDK: a local `put` that failed may have been applied or not, and the

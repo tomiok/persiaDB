@@ -553,7 +553,9 @@ blocked for the copy:
    one directory, and so do the temporary names of step 4. The async form (`AsyncDb::backup`, ADR-0064 item 11)
    makes the path absolute at the call, so a change of the working directory before its job runs does not move the
    backup; the synchronous form writes while the call runs. A `file://` URL has no relative form (§10.2): one
-   without an absolute path is `InvalidArgument`.
+   without an absolute path is `InvalidArgument`. So is a `dest` with no file name (it ends in `..`) at which
+   nothing is: it is refused before the commit of step 2 and before anything is written (ROADMAP 13.0.22;
+   ADR-0063, amended).
 2. On a read-write database, under the writer mutex (one write's time): a commit (§4.5), so the copy holds every
    write that returned before the call; then a hold on automatic compaction (§4.6) and one on blob GC (§9.5), kept
    until the copy ends; then the container's committed state, then the pack's, in that order (the rule of the third
@@ -2771,7 +2773,10 @@ open's recovery may still truncate or quarantine an uncommitted tail (§4.5.1). 
   creation defaults on. `PERSIA_OPEN_MUST_EXIST` beside `PERSIA_OPEN_READ_ONLY` is the same open.
 
 A parent that exists and is not a directory is an error (an invalid argument: the path cannot name a file), for
-every mode, and nothing is created. Creating the directories is the facade's step (`persia::Db`, ROADMAP 10.1.9):
+every mode, and nothing is created. A path with no file name (it ends in `..`) that names nothing cannot name a
+file either: where the open would create the container it is an invalid argument and nothing is created, parents
+included (ROADMAP 13.0.22; ADR-0063, amended), and an open that does not create fails as for any missing path.
+Creating the directories is the facade's step (`persia::Db`, ROADMAP 10.1.9):
 it creates the missing parents, then the container. The container create of §4.5.1 still writes a temporary file
 in a directory that already exists, and still refuses to replace a name that is taken.
 `persia_engine::db::Database` keeps its separate `create` and `open`, and that `create` fails when the parent
@@ -4510,8 +4515,15 @@ may answer `ALREADY_EXISTS`.
 The status message is for people and not stable. For the codes a request causes (`NOT_FOUND`, `ALREADY_EXISTS`,
 `INVALID_ARGUMENT`, `RESOURCE_EXHAUSTED`, `FAILED_PRECONDITION`, `DEADLINE_EXCEEDED`), it is the embedded error's
 message, the same text the embedded API gives. For the others it names the code and the request id: the embedded
-message, which may name the server's files, is logged by the server under that id. A message is cut to 1024 bytes
-at a character boundary.
+message, which may name the server's files, is logged by the server under that id. The server decides from the
+code alone, so the embedded API keeps two failures of its storage layers out of those codes (ROADMAP 13.0.22;
+ADR-0063, amended): an object the store lacks, and a key, a range or an argument a storage layer refuses, are `Io`
+(`INTERNAL`), not `NotFound` or `InvalidArgument`. Their status names no key and no path, and the cause is in the
+log under the request id. A blob chunk object (§9.4) that its manifest names and the store lacks is `Corrupt`
+(`DATA_LOSS`), as it was. A blob whose manifest object the store lacks is `NotFound` (`NOT_FOUND`), as a reference
+that names no stored blob is (§9.5). What a remote reader answers for a segment object it does not find is ROADMAP
+12.3.1 and 13.2.5. A stored document that does not fit its collection's schema when it is written as JSON is `Io`
+as well. A message is cut to 1024 bytes at a character boundary.
 
 **Request ids.** A request may carry the metadata key `x-request-id`: 1 to 128 bytes of `A`–`Z`, `a`–`z`, `0`–`9`,
 `-`, `_`, `.`, `:`. The server replaces an absent one, or one that breaks that rule, with an id of its own: 32

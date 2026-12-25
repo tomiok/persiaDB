@@ -1,14 +1,14 @@
 //! Writing and reading documents through a [`Collection`] (SPEC §6.4, §8.1, §8.2, §9.6; ROADMAP 10.1.3).
 
 use persia_blob::BlobRef;
-use persia_engine::document::Document;
+use persia_engine::document::{Document, DocumentError};
 use persia_engine::wal::Durability;
 
 use crate::Blob;
 use crate::collection::Collection;
 use crate::db::Db;
 use crate::internal::documents::Blob as StoreBlob;
-use crate::{Error, Result};
+use crate::{Error, ErrorCode, Result};
 
 impl Collection {
     /// This handle, writing at `durability` (SPEC §8.2.1) instead of the database's
@@ -249,11 +249,12 @@ impl Collection {
     /// ```
     ///
     /// # Errors
-    /// As [`get`](Self::get).
+    /// As [`get`](Self::get); [`ErrorCode::Io`](crate::ErrorCode::Io), the code of a broken invariant (ADR-0063 item
+    /// 8), when the stored document does not fit the collection's schema.
     pub fn get_json(&self, id: &str) -> Result<Option<String>> {
         self.read(|c| match c.get(id).map_err(Error::wrap)? {
             None => Ok(None),
-            Some(doc) => doc.to_json(c.schema()).map(Some).map_err(Error::wrap),
+            Some(doc) => doc.to_json(c.schema()).map(Some).map_err(unwritable),
         })
     }
 
@@ -274,6 +275,18 @@ impl Collection {
     pub fn commit(&self) -> Result<()> {
         self.db.commit()
     }
+}
+
+/// The failure to write a stored document as JSON: `Io`, the code of an invariant that did not hold, whatever the
+/// writer's error says. A stored document fits its collection's schema, so the caller's input is not at fault, and
+/// `DocumentError`'s own codes (`InvalidArgument`, `Limit`) would tell the caller it was (ROADMAP 13.0.22; ADR-0063,
+/// amended): [`SearchResponse::to_json`](crate::SearchResponse::to_json) reports the same failure the same way.
+fn unwritable(err: DocumentError) -> Error {
+    Error::with_source(
+        ErrorCode::Io,
+        "cannot write the stored document as JSON",
+        err,
+    )
 }
 
 impl Db {
@@ -297,5 +310,57 @@ impl Db {
     /// fails, after which every write may fail with [`ErrorCode::Poisoned`](crate::ErrorCode::Poisoned).
     pub fn commit(&self) -> Result<()> {
         self.inner.commit()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)] // Tests: inputs are fixed.
+
+    use std::error::Error as _;
+
+    use persia_engine::schema::CollectionSchema;
+
+    use super::*;
+
+    /// No file written through this crate holds a document that does not fit its collection's schema, so the
+    /// mapping `get_json` uses is tested on the writer's own error: a document of one schema written with another,
+    /// which lacks its field.
+    #[test]
+    fn a_stored_document_that_does_not_fit_its_schema_is_io() {
+        let wide = CollectionSchema::from_json(
+            r#"{"name": "notes", "fields": {"mood": {"type": "keyword", "stored": true}}}"#,
+        )
+        .unwrap();
+        let narrow = CollectionSchema::from_json(r#"{"name": "notes", "fields": {}}"#).unwrap();
+        let doc = Document::from_json(r#"{"id": "a", "mood": "fine"}"#, &wide).unwrap();
+        assert_eq!(
+            doc.to_json(&wide).unwrap(),
+            r#"{"id":"a","mood":"fine"}"#,
+            "the document fits the schema it was read with"
+        );
+
+        let failure = doc.to_json(&narrow).unwrap_err();
+        assert!(
+            matches!(failure, DocumentError::UnknownFieldId { .. }),
+            "{failure}"
+        );
+        let text = failure.to_string();
+        // The writer's error under its own mapping is the caller's code: what `get_json` must not answer.
+        assert_eq!(
+            Error::wrap(failure.clone()).code(),
+            ErrorCode::InvalidArgument
+        );
+        let err = unwritable(failure);
+        assert_eq!(err.code(), ErrorCode::Io, "{err}");
+        assert_eq!(
+            err.message(),
+            format!("cannot write the stored document as JSON: {text}")
+        );
+        assert_eq!(err.source().map(ToString::to_string), Some(text));
+
+        // A limit of the writer's is not the caller's either.
+        let err = unwritable(DocumentError::TooLarge { len: 17 << 20 });
+        assert_eq!(err.code(), ErrorCode::Io, "{err}");
     }
 }

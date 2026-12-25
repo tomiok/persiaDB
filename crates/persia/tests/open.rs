@@ -217,3 +217,50 @@ fn a_memtable_of_zero_bytes_is_refused_before_anything_is_created() {
         .close()
         .unwrap();
 }
+
+/// ROADMAP 13.0.22 (ADR-0063, amended): a path that ends in no file name is the caller's, and the facade refuses
+/// it itself, before the open creates the path's missing directories.
+///
+/// Two missing levels, so that the path names nothing on every platform: Windows resolves `..` in the text of a
+/// path, where `new\deeper\..` is `new`, and `new\..` would be the directory that exists, which an open does not
+/// create. The Windows half is read from the code, not run (CI's Windows job does not run this file).
+#[test]
+fn a_path_with_no_file_name_is_refused_before_anything_is_created() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("new").join("deeper").join("..");
+    let err = Db::open(&path).unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidArgument, "{err}");
+    assert_eq!(
+        err.message(),
+        format!(
+            "{} cannot name a database: it has no file name",
+            path.display()
+        )
+    );
+    assert!(
+        std::error::Error::source(&err).is_none(),
+        "the facade's own refusal: {err:?}"
+    );
+    assert!(!dir.path().join("new").exists(), "no directory was created");
+    assert!(files_in(dir.path()).is_empty(), "nothing was created");
+
+    // An open that would not create the file has nothing to refuse: no database is there.
+    let err = OpenOptions::new()
+        .create_if_missing(false)
+        .open(&path)
+        .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotFound, "{err}");
+    let err = OpenOptions::new().read_only(true).open(&path).unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotFound, "{err}");
+
+    // A path that exists is opened, not created: a directory is not a database, which is no argument's fault.
+    // Unix only: the path is the temporary directory itself, and a read-write open on Windows makes its lock file
+    // beside the path it opens, which would be outside that directory (and that open's code was not run).
+    #[cfg(unix)]
+    {
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        let err = Db::open(dir.path().join("sub").join("..")).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Io, "{err}");
+        assert_eq!(files_in(dir.path()), ["sub"]);
+    }
+}

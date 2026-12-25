@@ -93,6 +93,8 @@ critic that checked their claims against the sources) laid out the options; the 
      (`NOT_FOUND`, `ALREADY_EXISTS`, `INVALID_ARGUMENT`, `RESOURCE_EXHAUSTED`, `FAILED_PRECONDITION`,
      `DEADLINE_EXCEEDED`) it is the embedded message. For the others it is a fixed text with the code's name and the
      request id, and the embedded message, which may name the server's files, goes to the server's log under that id.
+     The decision is by code alone; for the storage it holds because `persia` gives no storage `NotFound` or
+     `InvalidInput` a caller's code (ADR-0063, amended for ROADMAP 13.0.22; decided 2026-12-25, part 33, decision D2).
      Every message is cut to 1024 bytes at a character boundary: a status travels in headers, percent-encoded, and a
      client may refuse a header list above 16 KiB.
    - **Request ids.** A client's `x-request-id` is kept when it is 1 to 128 bytes of `A`–`Z`, `a`–`z`, `0`–`9`, `-`,

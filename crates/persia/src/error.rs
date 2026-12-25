@@ -74,8 +74,9 @@ pub enum ErrorCode {
     /// lacks, or a URL scheme it has no backend for.
     Unsupported,
     /// `7 PERSIA_IO`: a file system failure that is not a conflict. Also the code of a failure that fits no other
-    /// code: memory that could not be allocated, or an internal invariant that did not hold (a bug, reported
-    /// rather than acted on).
+    /// code: memory that could not be allocated, an internal invariant that did not hold (a bug, reported rather
+    /// than acted on), or a storage layer refusing what the layers above it asked for (an object that is not
+    /// there, a key, a range).
     Io,
     /// `8 PERSIA_TRANSIENT`: a failure that may go away if the call is repeated (SPEC §10.1): the only code to
     /// retry blindly.

@@ -674,3 +674,35 @@ The server returns `manifest_seq` on every response (SPEC §12.2), and `persia-s
    `hold_maintenance`, read-only before and after a refresh), in `async_calls.rs` (no job queued), and in a unit
    test of `crates/persia/src/db.rs` (`Closed` after a close, read-write and read-only, on the state both `Db` and
    `AsyncDb` read: both closes take their handle, so no caller can ask afterwards). `docs/sdk/c-abi.md` says when it gets a C form.
+
+## Amendment (2026-12-25): storage failures are not a caller's codes (ROADMAP 13.0.22)
+
+The server shows a status's embedded message by its code alone (SPEC §12.2 "Errors", ADR-0079 item 7). The mapping
+by kind of item 9 gave two of the codes a request causes to failures of the storage layers: a storage `NotFound`
+was `NotFound`, and an `InvalidInput` of the storage or of the container was `InvalidArgument`. `persia` passes a
+store no key and no range, and no collection name makes an invalid key, so neither was about the caller's input,
+with one exception: a path with no file name. The owner decided on 2026-12-25 (part 33, decision D2):
+
+1. **A storage `NotFound` is `Io`**, under an engine error and under a blob error. The classifier does not decide
+   what a missing object means. A layer that knows that stored data names the object reports corruption itself
+   (`is_corruption`, which the mapping asks first), as the blob store does for a chunk object its manifest names,
+   and the blob store reads a missing manifest object as the blob's absence (`NotFound`), not as a storage failure.
+   What a remote reader answers for a segment object it does not find is ROADMAP 12.3.1 and 13.2.5.
+2. **An `InvalidInput` of the storage or of the container is `Io`**, as the format layer's already is (item 8,
+   "Fallbacks"): a key, a range or an argument the engine built.
+3. **The one container argument that is a caller's is refused by `persia`**: a path with no file name (`dir/..`)
+   given to `Db::open`, when the open would create the file, or to `Db::backup`, when nothing is at `dest`, is
+   `InvalidArgument` from the facade, before a directory or a file is created. The code is the one it had; the
+   open no longer leaves the path's missing directories behind.
+4. **`Collection::get_json` maps its writer's failure to `Io`**, not through `DocumentError`'s mapping: a stored
+   document that does not fit its collection's schema is an invariant that did not hold, as
+   `SearchResponse::to_json` already reports it. `get_struct` follows. `Collection::to_struct`, whose document is
+   the caller's, keeps `InvalidArgument` and `Limit`.
+5. **What does not change.** A lower layer's failure can still get another code a request causes: a container's
+   `AlreadyExists` and `ReadOnly`, `Unsupported` for stored bytes this build does not read, `Limit` for a manifest
+   or a segment past its size, a replay's refusals at an open. The decision is about a storage `NotFound` and
+   `InvalidInput`, not a promise that every such code is about the request.
+6. No signature changes and the snapshot is unchanged: a fix of behavior that contradicted `docs/sdk/c-abi.md`
+   (`docs/stability.md`). A table test holds the rule (`no_storage_kind_gets_a_callers_code` in
+   `crates/persia/src/error/classify/tests.rs`): no kind of the storage, container or format layers has the code
+   `NotFound`, `InvalidArgument`, `Limit` or `Cancelled`.

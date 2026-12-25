@@ -305,6 +305,17 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   analyzer, as in `seq 5, the slot's: collection schema at offset 40: field "body" uses analyzer "es@9", which this
   build lacks` (ROADMAP 10.5.59). Such a manifest is valid (SPEC §6.2.2), and the row called it `unreadable`. A
   corrupt manifest, or one of an encoding version the build does not read, is still `unreadable`.
+- `persia`: a failure of the storage under an open database is no longer `NotFound` or `InvalidArgument` (ROADMAP
+  13.0.22; ADR-0063 amended). A storage object that is not there was `NotFound` (`object <key> not found`), and a
+  key, a range or a container argument that a storage layer refused was `InvalidArgument`: each is `Io` now, the
+  code of a failure that is not the caller's. On a local file no call of `Db` is known to reach them short of a
+  bug or an exhausted counter, except a path with no file name that names nothing that exists (`missing/..`),
+  given to a `Db::open` that would create the file or to `Db::backup`: that is still `InvalidArgument`, now
+  refused by `persia` itself, and the open no longer leaves the path's missing directories behind.
+  `Collection::get_json` and `get_struct` report a stored document that does not fit its collection's schema as
+  `Io` too, as `SearchResponse::to_json` does, where they answered `InvalidArgument` or `Limit`. No signature
+  changes. For `persia-server` it means no storage `NotFound` or `InvalidInput` reaches a caller's code (SPEC
+  §12.2 "Errors").
 
 ## [0.1.0-alpha] - 2026-12-14
 
