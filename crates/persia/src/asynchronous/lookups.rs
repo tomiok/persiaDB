@@ -250,6 +250,42 @@ impl AsyncCollection {
         self.collection.schema()
     }
 
+    /// The collection's current schema as JSON text
+    /// ([`Collection::schema_json`](crate::Collection::schema_json)), from the latest published state: no job, the
+    /// text is written on the caller's thread.
+    ///
+    /// ```
+    /// # use std::future::Future;
+    /// # fn block_on<F: Future>(future: F) -> F::Output {
+    /// #     struct Unpark(std::thread::Thread);
+    /// #     impl std::task::Wake for Unpark {
+    /// #         fn wake(self: std::sync::Arc<Self>) { self.0.unpark(); }
+    /// #     }
+    /// #     let waker = std::sync::Arc::new(Unpark(std::thread::current())).into();
+    /// #     let mut cx = std::task::Context::from_waker(&waker);
+    /// #     let mut future = std::pin::pin!(future);
+    /// #     loop {
+    /// #         match future.as_mut().poll(&mut cx) {
+    /// #             std::task::Poll::Ready(output) => return output,
+    /// #             std::task::Poll::Pending => std::thread::park(),
+    /// #         }
+    /// #     }
+    /// # }
+    /// # if cfg!(miri) { return Ok(()); } // real files: Miri's isolation has no filesystem
+    /// # let dir = tempfile::tempdir()?;
+    /// let db = block_on(persia::AsyncDb::open(dir.path().join("app.persia")))?;
+    /// let notes = block_on(db.create_collection_json(r#"{"name": "notes", "fields": {"body": {"type": "text"}}}"#))?;
+    /// assert_eq!(notes.schema_json()?, notes.schema()?.to_json()?);
+    /// block_on(db.close())?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    /// As [`Collection::schema_json`](crate::Collection::schema_json).
+    pub fn schema_json(&self) -> Result<String> {
+        self.collection.schema_json()
+    }
+
     /// This handle, its writes at `durability` ([`Collection::with_durability`](crate::Collection::with_durability)):
     /// the other handles on the collection keep theirs.
     ///

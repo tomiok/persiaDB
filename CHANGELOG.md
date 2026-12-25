@@ -142,6 +142,10 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   digits, `-`, `_`, `.`, `:`); the server makes one otherwise, returns it on every response the service produces
   (in the initial metadata of a success, with the status of a failure), and records it in the call's `tracing`
   span. `docs/stability.md` covers the codes and the two key names.
+- `Collection::schema_json` and `AsyncCollection::schema_json` (ROADMAP 10.1.87; ADR-0063 and ADR-0064 amended): a
+  collection's schema as JSON on `persia::Result`, with every option, its field ids and its analyzer versions.
+  `Collection::schema` followed by `CollectionSchema::to_json` returns an engine error type. `persia-server` no
+  longer formats an engine error for `CreateCollection`'s answer.
 
 ### Changed
 

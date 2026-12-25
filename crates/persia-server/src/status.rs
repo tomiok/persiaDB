@@ -142,14 +142,6 @@ pub(crate) fn ahead(min_seq: u64, committed: u64, id: &RequestId) -> Status {
     server_side(grpc_code(code), code, &text, id)
 }
 
-/// The status of a fault of the server's own that no embedded error states; `detail` goes to the log, never to the
-/// client. `INTERNAL` as `Io`, the embedded code of a failure that is not the caller's.
-pub(crate) fn fault(detail: &dyn std::fmt::Display, id: &RequestId) -> Status {
-    let code = ErrorCode::Io;
-    tracing::error!(request_id = %id, code = code.as_str(), "{detail}");
-    of_code(code, "", id)
-}
-
 /// The status of a call of `persia.proto` that the server does not serve yet; `leaf` is the ROADMAP leaf that
 /// wires it. It carries no `persia-error-code`: no embedded code means "not served".
 pub(crate) fn unserved(call: &str, leaf: &str) -> Status {
@@ -342,14 +334,6 @@ mod tests {
             Vec::<String>::new()
         );
         db.close().unwrap();
-
-        let status = fault(&"the-detail-of-the-fault", &id_named("log-test-fault"));
-        assert!(!status.message().contains("the-detail-of-the-fault"));
-        let lines = crate::test_log::lines("log-test-fault");
-        assert_eq!(lines.len(), 1, "{lines:#?}");
-        assert!(lines[0].contains("ERROR"), "{lines:#?}");
-        assert!(lines[0].contains("code=\"PERSIA_IO\""), "{lines:#?}");
-        assert!(lines[0].contains("the-detail-of-the-fault"), "{lines:#?}");
     }
 
     const WITHHELD: &str = "the server could not complete the call; its log has the details";
@@ -483,18 +467,6 @@ mod tests {
         assert_eq!(
             ahead.message(),
             "PERSIA_CONFLICT: min_seq 9 is above the newest commit of this node, 7 (request id req-7)"
-        );
-
-        // The detail is for the log: nothing of it is in the status.
-        let fault = fault(
-            &"the schema of /srv/data/app.persia did not serialize",
-            &id(),
-        );
-        assert_eq!(fault.code(), Code::Internal);
-        assert_eq!(key(&fault), Some("PERSIA_IO"));
-        assert_eq!(
-            fault.message(),
-            "PERSIA_IO: the server could not complete the call; its log has the details (request id req-7)"
         );
     }
 

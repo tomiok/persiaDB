@@ -71,7 +71,7 @@ Whole programs beyond this one are the crate's examples, [`crates/persia/example
 
 ## Collections and documents
 
-- `Db::create_collection` (a `CollectionSchema` from `SchemaBuilder`), `Db::create_collection_json`, `Db::collection`, `Db::collection_names`, and `Db::drop_collection`. `Collection::schema` reads the schema back. Creating and dropping a collection are committed before the call returns.
+- `Db::create_collection` (a `CollectionSchema` from `SchemaBuilder`), `Db::create_collection_json`, `Db::collection`, `Db::collection_names`, and `Db::drop_collection`. `Collection::schema` reads the schema back, and `Collection::schema_json` reads it as JSON. Creating and dropping a collection are committed before the call returns.
 - `Collection::put` (a `Document`), `put_batch`, `put_json`, `put_struct` (any `serde::Serialize`), `get`, `get_json`, `get_struct`, `to_struct`, and `delete`. `put` is an upsert by id. A `put_batch` that returns `Ok` is seen whole from then on, and none of it before, except when one of its documents finds the memtable full (`OpenOptions::memtable_bytes`): the batch flushes it first, which syncs and publishes the documents before that one, and readers see them from then on.
 - `Collection::commit` (or `Db::commit`) flushes every collection's writes into segments. A write is durable at its `Durability` whether or not it is committed. `Collection::with_durability` gives a handle its own level. [Durability and crash recovery](/guide/durability/) is what each level keeps.
 

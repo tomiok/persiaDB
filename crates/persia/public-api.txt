@@ -792,6 +792,7 @@ pub fn persia::AsyncCollection::put_json(&self, json: impl core::convert::Into<a
 pub fn persia::AsyncCollection::put_struct<T: serde_core::ser::Serialize + ?core::marker::Sized>(&self, value: &T) -> persia::JobFuture<()>
 pub fn persia::AsyncCollection::put_with_blob<R>(&self, doc: persia::Document, reader: R, options: persia::PutBlobOptions) -> persia::JobFuture<persia::BlobRef> where R: alloc::io::read::Read + core::marker::Send + 'static
 pub fn persia::AsyncCollection::schema(&self) -> persia::Result<persia::CollectionSchema>
+pub fn persia::AsyncCollection::schema_json(&self) -> persia::Result<alloc::string::String>
 pub fn persia::AsyncCollection::search(&self, request: persia::SearchRequest) -> persia::JobFuture<persia::SearchResponse>
 pub fn persia::AsyncCollection::search_json(&self, json: impl core::convert::Into<alloc::string::String>) -> persia::JobFuture<persia::SearchResponse>
 pub fn persia::AsyncCollection::to_struct<T: serde_core::de::DeserializeOwned>(&self, doc: &persia::Document) -> persia::Result<T>
@@ -833,6 +834,7 @@ pub fn persia::Collection::put_json(&self, json: &str) -> persia::Result<()>
 pub fn persia::Collection::put_struct<T: serde_core::ser::Serialize + ?core::marker::Sized>(&self, value: &T) -> persia::Result<()>
 pub fn persia::Collection::put_with_blob(&self, doc: &persia::Document, blob: persia::Blob<'_>) -> persia::Result<persia::BlobRef>
 pub fn persia::Collection::schema(&self) -> persia::Result<persia::CollectionSchema>
+pub fn persia::Collection::schema_json(&self) -> persia::Result<alloc::string::String>
 pub fn persia::Collection::search(&self, request: &persia::SearchRequest) -> persia::Result<persia::SearchResponse>
 pub fn persia::Collection::search_json(&self, json: &str) -> persia::Result<persia::SearchResponse>
 pub fn persia::Collection::to_struct<T: serde_core::de::DeserializeOwned>(&self, doc: &persia::Document) -> persia::Result<T>

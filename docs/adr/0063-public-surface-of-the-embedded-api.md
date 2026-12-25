@@ -706,3 +706,23 @@ with one exception: a path with no file name. The owner decided on 2026-12-25 (p
    (`docs/stability.md`). A table test holds the rule (`no_storage_kind_gets_a_callers_code` in
    `crates/persia/src/error/classify/tests.rs`): no kind of the storage, container or format layers has the code
    `NotFound`, `InvalidArgument`, `Limit` or `Cancelled`.
+
+## Amendment (2026-12-25): a collection's schema as JSON, and a create that returns it (ROADMAP 10.1.87, 13.0.23)
+
+Item 4 promises a `persia::Result` path beside each method of a re-exported type that a caller needs. The JSON of a
+stored schema had none: a caller read `Collection::schema` and called `CollectionSchema::to_json`, which returns the
+engine's `SchemaError`. `persia-server`, which may name no engine type, did so for `CreateCollection` and mapped a
+failure to `INTERNAL` by its text. The owner decided on 2026-12-25 (part 33, decision D3):
+
+1. **`Collection::schema_json(&self) -> Result<String>`** is `Collection::schema` written as JSON on the facade's
+   error type: every option written out, with its field ids and analyzer versions (SPEC §6.2, §8.7), the text
+   `CollectionSchema::to_json` writes, for the collection the handle's name reaches at the call. It joins the JSON
+   calls of item 4 and of the amendment of ROADMAP 10.1.29 (`put_json`, `get_json`, `search_json`) and is the Rust
+   form of the C ABI's `persia_collection_schema` (`docs/sdk/c-abi.md`). Its errors are `Collection::schema`'s.
+2. **A schema that does not serialize is `Io`.** No schema value is known to fail: the writer has no error that
+   depends on a value (every key is a string, and a number that is not finite is written as `null`), and a
+   create's commit wrote the same text into the manifest. The facade keeps the path and maps it itself: an
+   internal invariant that did not hold (item 8, "Fallbacks"), never the `InvalidArgument` that `SchemaError`'s
+   mapping gives its `Json` variant for a caller's text.
+3. The other ten signatures that name an engine error type stay as item 4 and the amendment of ROADMAP 10.1.29
+   left them; a path beside `CollectionSchema::evolve` is ROADMAP 10.1.80's.

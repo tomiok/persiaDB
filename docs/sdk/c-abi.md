@@ -262,6 +262,9 @@ struct, with a minor ABI bump.
 section: the schema is declared at creation; adding a field later is allowed; changing a field's type is
 not. The ABI does not invent a parallel schema language.
 
+`persia_collection_schema` is Rust's `Collection::schema_json`: the schema of the collection the handle's name
+reaches at the call, as SPEC §6.2's JSON with every option written out.
+
 ### Documents
 
 ```c

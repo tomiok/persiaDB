@@ -95,8 +95,8 @@ impl Node {
 #[tonic::async_trait]
 impl PersiaService for Node {
     /// `Db::create_collection_json` (ROADMAP 13.0.18). The response's schema is the stored one, read back from the
-    /// new collection, so its field ids are filled; a drop that wins the race to that read makes the call answer
-    /// `NOT_FOUND` for a collection it did create.
+    /// new collection with `schema_json` (ROADMAP 10.1.87), so its field ids are filled; a drop that wins the race
+    /// to that read makes the call answer `NOT_FOUND` for a collection it did create (ROADMAP 13.0.23).
     async fn create_collection(
         &self,
         request: Request<proto::CreateCollectionRequest>,
@@ -105,16 +105,9 @@ impl PersiaService for Node {
         let schema_json = request.into_inner().schema_json;
         let job = self.with_db(&id, |db| db.create_collection_json(schema_json))?;
         let created = job.await.map_err(|err| status::from_error(err, &id))?;
-        let schema = created
-            .schema()
+        let schema_json = created
+            .schema_json()
             .map_err(|err| status::from_error(err, &id))?;
-        // A stored schema always serializes; if one does not, the fault is the server's, and the create stands.
-        let schema_json = schema.to_json().map_err(|err| {
-            status::fault(
-                &format_args!("the schema of a created collection did not serialize: {err}"),
-                &id,
-            )
-        })?;
         let manifest_seq = self.manifest_seq(&id)?;
         Ok(Response::new(proto::CreateCollectionResponse {
             schema_json,

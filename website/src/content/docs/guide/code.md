@@ -24,7 +24,7 @@ This page quotes code that is on `main`. %%STATUS_NOW%%
 | Type | What it is |
 |---|---|
 | `Db` | One database file. `Db::open`, `OpenOptions::open` for the settings, `create_collection`, `create_collection_json`, `collection`, `collection_names`, `drop_collection`, `commit`, `refresh`, `backup`, `close`, and the blobs: `put_blob`, `get_blob`, `get_blob_range` |
-| `Collection` | One collection. `put`, `put_batch`, `put_json`, `put_struct`, `put_with_blob`, `get`, `get_json`, `get_struct`, `delete`, `commit`, `search`, `search_json`, `schema` |
+| `Collection` | One collection. `put`, `put_batch`, `put_json`, `put_struct`, `put_with_blob`, `get`, `get_json`, `get_struct`, `delete`, `commit`, `search`, `search_json`, `schema`, `schema_json` |
 | `SearchRequest` | A search built in code: `SearchRequest::new(q)` and its builders (`filter`, `filter_json`, `soft_filter`, `sort`, `limit`, `after`, `facets`, `explain`, `relax`, ...) |
 | `SearchResponse`, `Hit`, `Relaxation` | What a search returns: ranked hits, facet counts, and how the query was relaxed |
 | `Error`, `ErrorCode` | One opaque error with a stable code (`ErrorCode::NotFound`, `AlreadyExists`, `Conflict`, `InvalidArgument`, `Corrupt`, ...) |

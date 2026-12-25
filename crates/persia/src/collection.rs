@@ -4,7 +4,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use persia_engine::db::CollectionSnapshot;
-use persia_engine::schema::CollectionSchema;
+use persia_engine::schema::{CollectionSchema, SchemaError};
 use persia_engine::wal::Durability;
 
 use crate::db::{Db, Inner};
@@ -86,6 +86,27 @@ impl Collection {
         self.read(|c| Ok(c.schema().clone()))
     }
 
+    /// The collection's current schema as JSON text (SPEC §6.2): [`schema`](Self::schema) with every option written
+    /// out, its field ids and analyzer versions included, on this crate's error type.
+    ///
+    /// ```
+    /// # if cfg!(miri) { return Ok(()); } // real files: Miri's isolation has no filesystem
+    /// # let dir = tempfile::tempdir()?;
+    /// # let db = persia::Db::open(dir.path().join("app.persia"))?;
+    /// let notes = db.create_collection_json(r#"{"name": "notes", "fields": {"body": {"type": "text"}}}"#)?;
+    /// let json = notes.schema_json()?;
+    /// assert!(json.contains(r#""id":0"#)); // every option written out, the field ids included
+    /// assert_eq!(json, notes.schema()?.to_json()?); // the same text, without the engine's error type
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    /// As [`schema`](Self::schema). [`ErrorCode::Io`], the code of a broken invariant (ADR-0063 item 8), if the
+    /// schema does not serialize.
+    pub fn schema_json(&self) -> Result<String> {
+        self.read(|c| schema_json(c.schema()))
+    }
+
     /// Test hook: runs `f` while holding the database's writer mutex, as a long write would (ADR-0064 item 9); a
     /// panic in `f` poisons the writer as a write that panicked does.
     ///
@@ -122,6 +143,24 @@ impl Collection {
 /// The error of a call on a collection the database does not have.
 pub(crate) fn no_such_collection(name: &str) -> Error {
     Error::new(ErrorCode::NotFound, format!("no collection named {name:?}"))
+}
+
+/// A stored schema as JSON text, on this crate's error type ([`Collection::schema_json`]; ROADMAP 10.1.87).
+fn schema_json(schema: &CollectionSchema) -> Result<String> {
+    schema
+        .to_json()
+        .map_err(|err| unwritable_schema(schema.name(), err))
+}
+
+/// The failure to write a stored schema as JSON: `Io`, the code of an invariant that did not hold (ADR-0063 item 8,
+/// amended). The schema is the database's, not the caller's text, so [`Error::wrap`] would mislead: it gives
+/// `SchemaError::Json` the `InvalidArgument` of a schema text that does not parse.
+fn unwritable_schema(collection: &str, err: SchemaError) -> Error {
+    Error::with_source(
+        ErrorCode::Io,
+        format_args!("cannot write the schema of collection {collection:?} as JSON"),
+        err,
+    )
 }
 
 impl Db {
@@ -278,5 +317,32 @@ impl Inner {
             name,
             durability: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error as _;
+
+    use super::*;
+
+    /// No schema value is known to fail the writer (it has no error that depends on a value), so the mapping
+    /// `schema_json` uses is tested on the one error the writer can return.
+    #[test]
+    fn a_schema_that_does_not_serialize_is_io() {
+        let failure = SchemaError::Json("key must be a string".to_owned());
+        let text = failure.to_string();
+        // The writer's error under its own mapping is the caller's code: what `schema_json` must not answer.
+        assert_eq!(
+            Error::wrap(failure.clone()).code(),
+            ErrorCode::InvalidArgument
+        );
+        let err = unwritable_schema("notes", failure);
+        assert_eq!(err.code(), ErrorCode::Io, "{err}");
+        assert_eq!(
+            err.message(),
+            format!("cannot write the schema of collection \"notes\" as JSON: {text}")
+        );
+        assert_eq!(err.source().map(ToString::to_string), Some(text));
     }
 }

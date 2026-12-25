@@ -772,6 +772,10 @@ fn the_calls_that_do_no_io_answer_on_the_callers_thread() {
     assert!(again.hits > cache.hits, "{cache:?} -> {again:?}");
     assert_eq!(notes.name(), "notes");
     assert!(notes.schema().unwrap().field("body").is_some());
+    assert_eq!(
+        notes.schema_json().unwrap(),
+        notes.schema().unwrap().to_json().unwrap()
+    );
     assert_eq!(notes.durability(), persia::Durability::Fsync);
     let read: BTreeMap<String, String> = notes.to_struct(&seed).unwrap();
     assert_eq!(read["body"], "quick brown fox");

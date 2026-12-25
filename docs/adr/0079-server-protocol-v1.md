@@ -86,9 +86,9 @@ critic that checked their claims against the sources) laid out the options; the 
      the newest commit of a read-write node is `ABORTED` / `PERSIA_CONFLICT` (a writer publishes every commit it
      makes, so a larger seq comes from a replaced or restored file, another database, or the power-loss window of
      §8.6, the class a refresh that finds an older commit already reports as `Conflict`, ADR-0063 item 8; what a
-     reader behind `min_seq` answers is 13.2); a schema that does not serialize after a create is `INTERNAL` /
-     `PERSIA_IO`; an absent `BlobRef` is `INVALID_ARGUMENT` / `PERSIA_INVALID_ARGUMENT` (13.0.7: `GetBlob`). A call not served
-     yet is `UNIMPLEMENTED` without the key, as are the statuses tonic makes itself.
+     reader behind `min_seq` answers is 13.2); an absent `BlobRef` is `INVALID_ARGUMENT` /
+     `PERSIA_INVALID_ARGUMENT` (13.0.7: `GetBlob`). A call not served yet is `UNIMPLEMENTED` without the key, as are
+     the statuses tonic makes itself.
    - **The message policy.** A status message is for people and not stable. For the codes a request causes
      (`NOT_FOUND`, `ALREADY_EXISTS`, `INVALID_ARGUMENT`, `RESOURCE_EXHAUSTED`, `FAILED_PRECONDITION`,
      `DEADLINE_EXCEEDED`) it is the embedded message. For the others it is a fixed text with the code's name and the

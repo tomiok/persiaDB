@@ -170,3 +170,50 @@ fn calls_on_a_closed_database_fail_closed() {
     drop(db);
     assert_eq!(handle.schema().unwrap_err().code(), ErrorCode::Closed);
 }
+
+/// `schema_json` is `schema` as JSON (ROADMAP 10.1.87): it reads the collection the handle's name reaches at the
+/// call, never a text kept from the create, and fails as `schema` fails.
+#[test]
+fn schema_json_follows_the_handles_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let db = Db::open(&path).unwrap();
+    let handle = db.create_collection(products()).unwrap();
+    let first = handle.schema_json().unwrap();
+    assert_eq!(first, handle.schema().unwrap().to_json().unwrap());
+    // The stored schema, every option written out: the field ids are in it.
+    assert_eq!(CollectionSchema::from_json(&first).unwrap(), products());
+    assert!(first.contains(r#""id":"#), "{first}");
+
+    // A read-only open reads it too.
+    let reader = OpenOptions::new().read_only(true).open(&path).unwrap();
+    assert_eq!(
+        reader
+            .collection("products")
+            .unwrap()
+            .schema_json()
+            .unwrap(),
+        first
+    );
+    drop(reader);
+
+    db.drop_collection("products").unwrap();
+    let dropped = handle.schema_json().unwrap_err();
+    assert_eq!(dropped.code(), ErrorCode::NotFound, "{dropped}");
+    assert!(dropped.message().contains("products"), "{dropped}");
+
+    // A collection created again under the name is the one the old handle reads.
+    let again = SchemaBuilder::new("products")
+        .field("body", FieldKind::Text(TextOptions::default()))
+        .build()
+        .unwrap();
+    db.create_collection(again.clone()).unwrap();
+    let second = handle.schema_json().unwrap();
+    assert_ne!(second, first);
+    assert_eq!(second, again.to_json().unwrap());
+    assert_eq!(second, handle.schema().unwrap().to_json().unwrap());
+
+    db.close().unwrap();
+    let closed = handle.schema_json().unwrap_err();
+    assert_eq!(closed.code(), ErrorCode::Closed, "{closed}");
+}

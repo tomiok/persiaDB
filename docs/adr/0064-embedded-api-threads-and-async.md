@@ -2,7 +2,8 @@
 
 - Status: proposed; amended 2026-11-30 (ROADMAP 15.2.23: the search pool is the engine's own, four threads, not
   rayon's global pool); its "Cloud backends and 0.6.11" consequence resolved 2026-12-23 by ADR-0078; amended
-  2026-12-24 (ROADMAP 13.0.4: `persia-server` uses `AsyncDb`, `committed_seq` is public)
+  2026-12-24 (ROADMAP 13.0.4: `persia-server` uses `AsyncDb`, `committed_seq` is public); amended 2026-12-25
+  (ROADMAP 10.1.87, 13.0.23: `schema_json`, and a create that resolves to its stored schema's JSON)
 - Date: 2026-11-23
 - Related: SPEC §8.1, §8.2, §8.4, §8.5, §14; ROADMAP 10.1.6, 10.1.11, 10.2.1–10.2.3, 10.2.6; ADR-0029, ADR-0032,
   ADR-0063; `docs/sdk/c-abi.md`
@@ -392,3 +393,16 @@ Decided by the owner on 2026-12-24 (part 32, decisions 3 and 4), before the serv
    `Db::committed_seq` (ADR-0063, amendment of ROADMAP 13.0.4) that item 13 of the **ROADMAP 10.1.26 amendment**
    requires. That amendment's table row of hidden test hooks no longer lists it. Item 9's
    "`Db::committed_seq` shows the latest commit" now names the public call.
+
+## Amendment (2026-12-25): the async forms of `schema_json` and `create_collection_json_stored` (ROADMAP 10.1.87, 13.0.23)
+
+Decided by the owner on 2026-12-25 (part 33, decision D3), with ADR-0063's amendment of the same leaves. One row joins
+the table of the ROADMAP 10.1.26 amendment:
+
+| Call | Form | Dropping the future once the job has started |
+|---|---|---|
+| `AsyncCollection::schema_json()` | synchronous on `AsyncCollection`: a lookup in the published state and a text written from it on the caller's thread, as `schema()` | (no job) |
+
+1. **`AsyncCollection::schema_json`** is the synchronous form that item 13 of the ROADMAP 10.1.26 amendment
+   requires of a call that does no I/O of its own; item 14 there covers it as it covers `schema()`. Tested in
+   `crates/persia/tests/async_calls.rs`: it queues no job.
