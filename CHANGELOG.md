@@ -176,9 +176,10 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   stopping is refused with `UNAVAILABLE` and `PERSIA_CLOSED` and is not applied.
 - `persia-server` reads a request message of at most 17 MiB (17 825 792 bytes; ROADMAP 13.0.5, SPEC §12.2 "Message
   sizes", ADR-0079 item 8): one fixed limit for every call, with no flag, above the 16 MiB of the longest JSON text
-  the embedded `put_json` takes (SPEC §6.4.1). A longer message is refused from its declared length, before the
-  service runs, with tonic's `OUT_OF_RANGE` and no `persia-error-code`. A schema over its own 4 MiB, in a message
-  under the limit, is refused by the schema's rule (`INVALID_ARGUMENT`), not by the transport. The server does not
+  the embedded `put_json` takes (SPEC §6.4.1). A longer message is refused from its declared length, before its
+  body is read, with tonic's `OUT_OF_RANGE` and no `persia-error-code`: before the service runs for a unary call,
+  and in `Put` when the stream reaches that message. A schema over its own 4 MiB, in a message under the limit, is
+  refused by the schema's rule (`INVALID_ARGUMENT`), not by the transport. The server does not
   bound what it sends: a `Get` response can be larger than the text that was put (about six times at worst, some
   96 MiB for a document whose encoding is 16 MiB), so a client that reads large documents back raises its own
   receive limit (4 MiB by default in tonic). The size as a setting, a send limit, concurrency and deadlines are

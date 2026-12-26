@@ -214,6 +214,36 @@ fn put_batch_json_reads_every_text_before_it_puts_any() {
     assert!(c.get(&"x".repeat(513)).unwrap().is_none());
 }
 
+/// `put_batch_json` reserves nothing from the number of texts it is given (ROADMAP 13.0.5): through the server that
+/// number is a peer's, and a text with nothing in it is 2 bytes of a message. The texts here have no size, so the
+/// slice names more of them than any allocation holds: a call that sized its documents from `docs.len()` before it
+/// read a text panics on that capacity, where this one refuses the first text.
+#[test]
+fn put_batch_json_reserves_nothing_from_the_number_of_texts() {
+    const EMPTY: &str = "";
+    #[derive(Clone, Copy)]
+    struct NoText;
+    impl AsRef<str> for NoText {
+        fn as_ref(&self) -> &str {
+            EMPTY
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::open(dir.path().join("app.persia")).unwrap();
+    let c = notes(&db);
+
+    let err = c.put_batch_json(&[NoText; usize::MAX]).unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidArgument, "{err}");
+    assert!(
+        err.message().starts_with("document 0 of the batch: "),
+        "{err}"
+    );
+    // The writer is as it was.
+    c.put_batch_json(&[r#"{"id": "a", "body": "after"}"#])
+        .unwrap();
+    assert_eq!(body(&c, "a").as_deref(), Some("after"));
+}
+
 /// Whether the database can be written is checked before any text is read (ADR-0063, amended for ROADMAP 13.0.5,
 /// item 4): a read-only database answers `ReadOnly` whatever the texts hold, also for a collection that was dropped.
 #[test]

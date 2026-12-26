@@ -171,7 +171,9 @@ impl Collection {
     pub fn put_batch_json<S: AsRef<str>>(&self, docs: &[S]) -> Result<()> {
         self.db.check_writable("put documents")?;
         let schema = self.schema()?;
-        let mut read = Vec::with_capacity(docs.len());
+        // Not sized from `docs.len()`: the number of texts is the caller's, a peer's through the server, and a batch
+        // refused at its first text reserves no document for the texts after it.
+        let mut read = Vec::new();
         for (index, json) in docs.iter().enumerate() {
             let doc = Document::from_json(json.as_ref(), &schema)
                 .map_err(Error::wrap)

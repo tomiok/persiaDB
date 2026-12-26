@@ -4564,8 +4564,10 @@ come back in `get`'s own form, and a document written through the typed embedded
 times its encoding, some 96 MiB for an encoding of 16 MiB. The client's receive limit decides what it reads:
 tonic's default is 4 MiB, a response above it fails in the client and not in the server, and a client that reads
 large documents back raises it. Each open call, unary or `Put`, can hold one request message of the cap in the
-server's memory; until ROADMAP 13.0.12 nothing bounds the calls of a connection, the connections, or how long a
-message may stay incomplete.
+server's memory, and more once the message is decoded: a `documents_json` entry with no text is 2 bytes of a
+`PutRequest` and 24 bytes decoded (on a 64-bit target), so a message of such entries takes about twelve times the
+cap, and its stream holds it while the batch waits its turn. Until ROADMAP 13.0.12 nothing bounds the calls of a
+connection, the connections, or how long a message may stay incomplete.
 
 **Sequence numbers.** Every response carries `manifest_seq`: the newest committed manifest seq this node had
 published when the call returned. It is a lower bound for a later `min_seq`, not the snapshot an answer was read

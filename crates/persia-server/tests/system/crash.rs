@@ -257,6 +257,9 @@ struct Round {
     /// it keeps with no commit after it: the kill comes within milliseconds, the idle flush is 10 seconds away,
     /// and documents this small fill no memtable.
     quiet: bool,
+    /// Whether the kill also waits for an answered `Put` stream, whatever number of answers is drawn: in the round
+    /// with no committing call that every loop has, so that every loop shows a stream kept with no commit after it.
+    shows_a_stream: bool,
     /// The collections of earlier rounds that this round's clients put documents in. Nobody drops them: a client
     /// drops only what it created itself, in its own round.
     homes: Vec<String>,
@@ -597,6 +600,9 @@ struct Report {
     /// The rounds with no committing call, and those of them in which no response named a newer commit than the
     /// round's first listing: a count for the report, since a background commit is no failure.
     without_a_commit: (u64, u64),
+    /// The `Put` streams answered in the rounds with no committing call: what a kill keeps of them, it keeps with no
+    /// commit after it.
+    streams_without_a_commit: usize,
 }
 
 /// One round with clients: a server over what the last kill left, compared with the model; four clients; and the
@@ -617,8 +623,12 @@ fn round_with_clients(
         spread,
         ..round
     });
-    // The newest commit any answer named before the round's clients start.
-    let before = round.model.lock().unwrap().newest;
+    // The newest commit any answer named before the round's clients start, and the streams answered by then.
+    let (before, streams_before) = {
+        let model = round.model.lock().unwrap();
+        (model.newest, model.tally.streams)
+    };
+    let streams = || round.model.lock().unwrap().tally.streams - streams_before;
     let clients: Vec<_> = (0..4_u64)
         .map(|me| {
             let rng = Rng::new(seed, (round.number << 8) | (me + 1));
@@ -628,11 +638,12 @@ fn round_with_clients(
 
     let target = usize::try_from(rng.below(40)).unwrap();
     let delay = Duration::from_micros(rng.below(3_000));
+    let wanted = usize::from(round.shows_a_stream);
     let started = Instant::now();
-    while round.answers.load(Ordering::SeqCst) < target {
+    while round.answers.load(Ordering::SeqCst) < target || streams() < wanted {
         assert!(
             started.elapsed() < LIMIT,
-            "{context}: the clients got no answers"
+            "{context}: the clients did not get the answers the kill waits for"
         );
         std::thread::sleep(Duration::from_micros(200));
     }
@@ -649,6 +660,7 @@ fn round_with_clients(
         let newest = round.model.lock().unwrap().newest;
         report.without_a_commit.0 += 1;
         report.without_a_commit.1 += u64::from(newest == before);
+        report.streams_without_a_commit += streams();
     }
     verify(path, &context);
 }
@@ -690,6 +702,7 @@ fn a_killed_server_loses_nothing_it_answered() {
         let round = Round {
             number: round,
             quiet,
+            shows_a_stream: round == 2,
             homes: Vec::new(),
             spread: false,
             model: Arc::clone(&model),
@@ -715,12 +728,20 @@ fn a_killed_server_loses_nothing_it_answered() {
         assert_eq!(read, model.text(place), "{context}: {place:?} in the file");
     }
     db.close().unwrap();
+    // The binary's clause of 13.0.5's [T], "with no `Commit` after it", is shown by a stream answered in a round with
+    // no committing call, and the third round waits for one: a loop that reaches it never passes without one.
+    assert!(
+        rounds < 3 || report.streams_without_a_commit > 0,
+        "{context}: no Put stream was answered in a round with no committing call"
+    );
     println!(
         "crash loop: seed {seed}, {rounds} rounds ({} killed while starting; {} with no committing call, {} of \
-         them with no newer commit in any answer), {} answered calls, {} names, {} present, manifest_seq {seq}; {}",
+         them with no newer commit in any answer, {} Put streams answered in them), {} answered calls, {} names, \
+         {} present, manifest_seq {seq}; {}",
         report.killed_while_starting,
         report.without_a_commit.0,
         report.without_a_commit.1,
+        report.streams_without_a_commit,
         report.answered_calls,
         model.names.len(),
         names.len(),

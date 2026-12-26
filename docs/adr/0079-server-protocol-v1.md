@@ -182,7 +182,11 @@ critic that checked their claims against the sources) laid out the options; the 
      ROADMAP 10.1.89), and the client's receive limit, 4 MiB by default in tonic, decides what it reads. So
      `GetBlob` has no send-side bound either: 13.0.7 owns its check. Measured: a length prefix costs no memory
      until its bytes arrive, and each open stream can hold one message of the limit (64 streams, 1089 MiB), with
-     no bound on streams, connections or time until 13.0.12.
+     no bound on streams, connections or time until 13.0.12. Those messages held large documents. Decoded, a
+     message can take more than its length: a `documents_json` entry with no text is 2 bytes of the message and a
+     `String` of 24 bytes (64-bit), about twelve times the limit for a message of such entries (computed; found
+     in the review of 13.0.5), which the stream holds while its batch waits at the write gate. What bounds that
+     is 13.0.12's too.
    - **No new dependency.** No `Cargo.toml` gains a dependency or a feature, and `Cargo.lock` does not change.
      The handler reads the stream with `Streaming::message`, which names no stream trait; the write gate and the
      stop's signal are tokio's `sync`, a feature of the workspace's tokio entry. The tests send a client stream
