@@ -1,17 +1,22 @@
 //! The service over a tonic channel, served in this process by `persia_server::serve` on a loopback listener
 //! (ROADMAP 13.0.4: `Commit`, `Stats`, the calls not served yet, and the stop; ROADMAP 13.0.8, in `errors`: what a
-//! failure looks like to a client, and the request ids; ROADMAP 13.0.18, in `admin`: the collection calls).
+//! failure looks like to a client, and the request ids; ROADMAP 13.0.18, in `admin`: the collection calls; ROADMAP
+//! 13.0.5, in `put`, `documents`, `sizes` and `differential`: the document calls and the message size).
 //!
 //! A stop waits for the calls in flight and for every connection to end, up to its bound (SPEC §14). `Served`
 //! passes a bound that never passes, so a stop that needed it fails its test; the tests of the bound pass their
-//! own. No wait here depends on the wall clock, and each has a bound.
+//! own. No wait here depends on the wall clock but one client deadline, and each has a bound.
 
 #![allow(missing_docs, clippy::unwrap_used, clippy::panic)] // Tests: inputs are fixed.
 
 mod support;
 
+#[path = "grpc/differential.rs"]
+mod differential;
 #[path = "grpc/documents.rs"]
 mod documents;
+#[path = "grpc/put.rs"]
+mod put;
 #[path = "grpc/sizes.rs"]
 mod sizes;
 #[path = "grpc/stop.rs"]
@@ -32,6 +37,11 @@ use support::{Client, LIMIT, Runtime, parked};
 /// Far enough away that the database never commits by its own clock in a test: only a call or the close does.
 const NEVER: Duration = Duration::from_hours(24);
 
+/// The write gate of every server here (SPEC §12.2 "Load"): three permits, what the binary gives a database of
+/// four threads, whatever the threads of the test's database. No test here has more writes in flight at once, so
+/// the gate holds none of them back: the gate's own tests are unit tests of `src/service.rs`.
+const WRITE_PERMITS: usize = 3;
+
 /// A server on a free loopback port, over the database at `path`.
 struct Served {
     runtime: Runtime,
@@ -40,8 +50,8 @@ struct Served {
     serving: tokio::task::JoinHandle<anyhow::Result<()>>,
     dir: tempfile::TempDir,
     path: PathBuf,
-    /// A handle taken before the database went to the server: it writes documents while no call does (ROADMAP
-    /// 13.0.5).
+    /// A handle taken before the database went to the server: the tests put and read documents through it beside
+    /// the calls. A `Put` stream has no acknowledgment inside it, so a test waits for a message by reading here.
     notes: AsyncCollection,
 }
 
@@ -95,7 +105,10 @@ impl Served {
         let stopped = async move {
             stopped.await.ok();
         };
-        let options = ServeOptions { stop_bound };
+        let options = ServeOptions {
+            stop_bound,
+            write_permits: WRITE_PERMITS,
+        };
         let serving = runtime.spawn(persia_server::serve(db, listener, stopped, options));
         Self {
             runtime,
@@ -256,17 +269,11 @@ fn stats_carry_the_block_cache_counters() {
 
 #[test]
 fn the_calls_not_served_yet_answer_unimplemented_and_name_their_leaf() {
-    // The `Put` stream and the search and blob calls: four of the protocol's eleven.
+    // The search and blob calls: three of the protocol's eleven.
     let served = Served::start(OpenOptions::new());
     let mut client = served.client();
     let rt = &served.runtime;
-    let stream = tonic::codegen::tokio_stream::iter([proto::PutRequest::default()]);
     let answers = [
-        (
-            "Put",
-            "13.0.5",
-            rt.block_on(client.put(stream)).unwrap_err(),
-        ),
         (
             "Search",
             "13.0.6",
@@ -758,6 +765,7 @@ mod admin {
         // A bound that never passes, as `Served`'s: the stop below must not need it.
         let options = ServeOptions {
             stop_bound: Duration::MAX,
+            write_permits: WRITE_PERMITS,
         };
         let serving = runtime.spawn(persia_server::serve(db, listener, stopped, options));
         let mut client = runtime.client(addr);

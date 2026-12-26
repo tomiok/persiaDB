@@ -57,52 +57,22 @@ use tonic::metadata::MetadataMap;
 use tonic::transport::Endpoint;
 use tonic::{Code, Status};
 
-use support::Client;
+use support::{Client, Rng, seed};
 
 /// How long a wait may take. Only a failure takes this long.
 const LIMIT: Duration = Duration::from_secs(40);
 
 const REQUEST_ID: &str = "x-request-id";
 const ERROR_CODE: &str = "persia-error-code";
+const PUT_COUNT: &str = "persia-put-count";
 
 /// What the server's one warning says when the stop bound cut the wait for its connections (SPEC §14). The log's
 /// text is no promise of the server's: the tests read it to tell the two ways a stop ends.
 const CUT_AT_THE_BOUND: &str = "connections are still open";
 
-/// The seed of a run: `PERSIA_SYSTEM_SEED`, or a fixed one.
-fn seed() -> u64 {
-    std::env::var("PERSIA_SYSTEM_SEED").map_or(0x5EED_2026_1224, |seed| seed.parse().unwrap())
-}
-
 /// `default`, or the number in the environment variable `name`: how the long versions of the loops are asked for.
 fn count(name: &str, default: u64) -> u64 {
     std::env::var(name).map_or(default, |count| count.parse().unwrap())
-}
-
-/// xorshift64*: seeded, and no dependency.
-struct Rng(u64);
-
-impl Rng {
-    /// A generator for one `stream` of a seed: each client and each round has its own.
-    fn new(seed: u64, stream: u64) -> Self {
-        let mixed =
-            (seed ^ stream.wrapping_mul(0x9E37_79B9_7F4A_7C15)).wrapping_mul(0xD6E8_FEB8_6659_FD93);
-        Self(mixed | 1)
-    }
-
-    fn next(&mut self) -> u64 {
-        let mut x = self.0;
-        x ^= x >> 12;
-        x ^= x << 25;
-        x ^= x >> 27;
-        self.0 = x;
-        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
-    }
-
-    /// A number below `bound`.
-    fn below(&mut self, bound: u64) -> u64 {
-        self.next() % bound
-    }
 }
 
 /// The binary, with the flags every scenario gives it.
@@ -363,6 +333,14 @@ fn error_code(status: &Status) -> Option<&str> {
         .metadata()
         .get(ERROR_CODE)
         .map(|code| code.to_str().unwrap())
+}
+
+/// The `persia-put-count` of a `Put` status (SPEC §12.2): absent means the count is unknown, never zero.
+fn put_count(status: &Status) -> Option<&str> {
+    status
+        .metadata()
+        .get(PUT_COUNT)
+        .map(|count| count.to_str().unwrap())
 }
 
 /// Whether the service answered with this status: it came off the wire (a status the client's transport made, for

@@ -2,11 +2,10 @@
 //! SPEC names, a message of at most 1024 bytes and a request id, and goes on serving.
 
 use std::io::{Read as _, Write as _};
-use std::pin::Pin;
 
-use tonic::codegen::{Body as _, Service as _, http};
 use tonic::transport::Channel;
 
+use super::support::{framed, message, raw};
 use super::*;
 
 const SERVICE: &str = "/persia.v1.PersiaService";
@@ -288,56 +287,6 @@ fn hostile_request_ids_are_replaced_or_refused_by_the_transport_and_the_server_g
     session.finish(&[]);
 }
 
-/// One gRPC message as text: the compressed flag, the declared length, the payload. The body of [`raw`] is a
-/// `String` (the one body type the test's dependencies let it send without the generated client), so each of the
-/// five bytes before the payload must be below 0x80.
-fn framed(compressed: u8, declared: u32, payload: &str) -> String {
-    let mut bytes = vec![compressed];
-    bytes.extend(declared.to_be_bytes());
-    bytes.extend(payload.as_bytes());
-    String::from_utf8(bytes).unwrap()
-}
-
-/// One message whose declared length is its payload's.
-fn message(payload: &str) -> String {
-    framed(0, u32::try_from(payload.len()).unwrap(), payload)
-}
-
-/// A request the generated client would never send: any path, any body. The answer is the call's gRPC status,
-/// from the headers of a response that is only trailers, or from the trailers after the body.
-async fn raw(channel: &mut Channel, path: &str, body: String) -> Status {
-    std::future::poll_fn(|cx| channel.poll_ready(cx))
-        .await
-        .unwrap();
-    let request = http::Request::builder()
-        .method("POST")
-        .uri(path)
-        .header("content-type", "application/grpc")
-        .header("te", "trailers")
-        .body(tonic::body::Body::new(body))
-        .unwrap();
-    let (head, mut body) = channel.call(request).await.unwrap().into_parts();
-    assert_eq!(head.status, http::StatusCode::OK, "{path}");
-    if let Some(status) = Status::from_header_map(&head.headers) {
-        return status;
-    }
-    loop {
-        let frame = std::future::poll_fn(|cx| Pin::new(&mut body).poll_frame(cx))
-            .await
-            .unwrap_or_else(|| panic!("{path}: the response ended without a status"))
-            .unwrap();
-        if let Some(trailers) = frame.trailers_ref() {
-            let mut status = Status::from_header_map(trailers).unwrap();
-            // The request id of a response with a body is in its headers.
-            if let Some(id) = head.headers.get(REQUEST_ID) {
-                let id = id.to_str().unwrap().parse().unwrap();
-                status.metadata_mut().insert(REQUEST_ID, id);
-            }
-            return status;
-        }
-    }
-}
-
 #[test]
 fn messages_that_do_not_decode_and_unknown_methods_get_tonics_status() {
     let mut session = Session::start("raw");
@@ -376,8 +325,11 @@ fn messages_that_do_not_decode_and_unknown_methods_get_tonics_status() {
         let status = session.raw(&path, message(""));
         assert_status(&status, Code::Unimplemented, None, &path);
     }
+    // `Put` is served (ROADMAP 13.0.5): a first message that does not decode ends the stream with tonic's status,
+    // unchanged, and the count of what the stream put, which is nothing.
     let status = session.call("Put", message("\x0f"));
-    assert_status(&status, Code::Unimplemented, None, "Put");
+    assert_status(&status, Code::Internal, None, "Put");
+    assert_eq!(put_count(&status), Some("0"), "{status:?}");
 
     session.finish(&[]);
 }
@@ -439,8 +391,9 @@ fn noise_to_every_method_is_answered_with_a_status() {
         let context = format!("seed {seed}, noise {n}: {method} {noise:?}");
         let code = error_code(&status);
         let (grpc, code) = match status.code() {
-            // Noise is never a schema, nor the name of a collection.
-            Code::Ok if !matches!(*method, "CreateCollection" | "DropCollection") => {
+            // Noise is never a schema, nor the name of a collection that exists, and a `Put` message with no
+            // document is refused: only the calls that name nothing succeed.
+            Code::Ok if matches!(*method, "ListCollections" | "Commit" | "Stats") => {
                 (Code::Ok, None)
             }
             Code::InvalidArgument => (Code::InvalidArgument, INVALID),

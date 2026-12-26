@@ -5,7 +5,7 @@
   2026-12-24 (ROADMAP 13.0.4: `persia-server` uses `AsyncDb`, `committed_seq` is public); amended 2026-12-25
   (ROADMAP 10.1.87, 13.0.23: `schema_json`, and a create that resolves to its stored schema's JSON); amended
   2026-12-25 (ROADMAP 13.0.20: the server's stop is bounded, and refuses writes once it began); amended
-  2026-12-25 (ROADMAP 13.0.5: `AsyncCollection::put_batch_json`)
+  2026-12-25 (ROADMAP 13.0.5: `AsyncCollection::put_batch_json`, the server gates its writes)
 - Date: 2026-11-23
 - Related: SPEC §8.1, §8.2, §8.4, §8.5, §14; ROADMAP 10.1.6, 10.1.11, 10.2.1–10.2.3, 10.2.6; ADR-0029, ADR-0032,
   ADR-0063; `docs/sdk/c-abi.md`
@@ -447,10 +447,9 @@ Decided by the owner on 2026-12-25 (part 33, decision D1), before the document c
    before the transport is told to stop: the database is still there, a read and the `manifest_seq` of a call in
    flight are served, and a write is refused with `Closed` under the lock that queues one, so no write is queued
    once the stop began. One helper submits every write the server serves. A handler that waits on its client and
-   not on a job (the `Put` stream of ROADMAP 13.0.5, when it lands) is to watch a signal the stop sets, raced
-   against its read and never against a job: it is to read no further message and to be answered `Closed` once its
-   batch returned. "Answered" is what the server does: measured in part 33, a client still sending large messages
-   read a transport error in 13 of 75 stops.
+   not on a job (the `Put` stream of ROADMAP 13.0.5) watches a signal the stop sets, raced against its read and
+   never against a job: it reads no further message and is answered `Closed` once its batch returned. "Answered"
+   is what the server does: a client still sending large messages read a transport error in 13 of 75 stops.
 5. **What the refusal does not say.** It means "not applied" inside the server only. A write in flight whose job
    ends during the close is applied and answers `Closed` too (its `manifest_seq` is read after the job, from a node
    that is closing), so SPEC §12.2's rule stands: a write that failed `UNAVAILABLE` may have been applied.
@@ -462,10 +461,29 @@ Decided by the owner on 2026-12-25 (part 33, decision D1), before the document c
 7. **Nothing new is depended on.** The timer and the signal are tokio's `time` and `sync`, which the workspace
    entry turns on. No `spawn_blocking`, no facade call, no change to the signal handlers or to the close.
 
-## Amendment (2026-12-25): `AsyncCollection::put_batch_json` (ROADMAP 13.0.5)
+## Amendment (2026-12-25): `AsyncCollection::put_batch_json`; the server gates its writes (ROADMAP 13.0.5)
 
 Decided by the owner on 2026-12-25 (part 33, decision D4), before the server's first document call.
 
 1. **One more row of the ROADMAP 10.1.26 amendment's table**: `AsyncCollection::put_batch_json(Vec<String>)`, async;
    every text is read on the pool, before any document is put; dropping the future once the job has started: runs
    to its end. Its hidden `JobKind` is `PutBatchJson`, a write (ADR-0063, amendment of ROADMAP 13.0.5).
+2. **Item 3 of the ROADMAP 13.0.4 amendment, "It bounds what it submits", starts with the writes.** A write job
+   waits on the writer mutex (item 1) while it holds a pool thread, and reads share the pool (item 12): writes
+   submitted without a bound hold every thread, and a read then waits in the queue (measured in part 33 with 16
+   writers: a `get` at 34 ms, against tens of microseconds once fewer writes are submitted than the pool has
+   threads). So `persia-server` takes a permit before it submits a write job (`Commit`, `CreateCollection`,
+   `DropCollection`, `Delete`, each message of a `Put`), through the one helper that also checks the stop's phase
+   (amendment of ROADMAP 13.0.20), and holds it until the job returns. There are `max(1, threads - 1)` permits,
+   where `threads` is the `OpenOptions::async_threads` the server opens the database with, set explicitly to the
+   default's value (`min(4, cores)`): `AsyncDb` has no public getter for its pool's size, and `serve` takes the
+   gate's size in its options, beside the stop's bound, for a database a test opened.
+3. **A mitigation, not a promise.** With one thread the gate has one permit, the pool's size, and a read waits. A
+   write whose call was dropped (a reset, a client deadline) gives its permit back while its started job runs to
+   its end (item 13), so it is no longer counted. The server promises only that it bounds the writes it submits at
+   a time.
+4. **A `Put` stream has one job at a time**: the server reads a stream's next message only once the batch of the
+   one before returned. The wait for a permit and the read of the next message are raced against the stop's signal;
+   a job is never raced.
+5. **No facade change.** The gate is the server's (`tokio::sync::Semaphore`; tokio's `sync` is on in the workspace
+   entry). The queue itself, the calls, the streams and the connections stay unbounded until ROADMAP 13.0.12.

@@ -31,7 +31,7 @@ The intended product is an embedded, single-file, cloud-native search database.
 Think "SQLite for search": open a file, index documents, and get ranked results that, by default,
 never come back empty. That is the design in [SPEC §1](https://github.com/tomiok/persiaDB/blob/main/SPEC.md#1-goals-and-non-goals)
 and on the [overview](/guide/overview/). The local half of it runs today, as an alpha; object storage is not built,
-and the server is in development and does not serve documents or search yet.
+and the server is in development and does not serve search yet.
 [What is an embedded search database?](/guide/embedded-search/) defines that in-process, single-file shape,
 and separates it from running a search server.
 
@@ -104,7 +104,7 @@ The deployment is different as well. Meilisearch is a service you operate.
 Persia DB is specified as a library you open on a file, with a server only as a later option
 ([Server, cloud, and Kubernetes](/guide/server/), ROADMAP 13.0).
 Meilisearch is a released server. The Persia DB server is in development and is not released:
-it does not serve documents or search yet (ROADMAP 13.0.5, 13.0.6).
+it serves documents and does not serve search yet (ROADMAP 13.0.6).
 
 ## Lucene and Elasticsearch
 
@@ -113,7 +113,7 @@ an embedded index of segments in a directory.
 [Elasticsearch](https://www.elastic.co/elasticsearch) is a distributed server built on Lucene.
 Running it means operating a cluster, which is a different job from linking a library or opening one file.
 The Persia DB server embeds the same engine as the library, and segment bytes
-would stay the same in object storage. That server is in development: it does not serve documents or search yet.
+would stay the same in object storage. That server is in development: it does not serve search yet.
 
 ## When to pick which today
 

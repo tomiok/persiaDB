@@ -311,6 +311,30 @@ fn acknowledge_the_shutdown(peer: &mut std::net::TcpStream, context: &str) -> u3
     }
 }
 
+/// Creates the collection `kept` and puts the document `left` into it with no `Commit` after it: the seq the create
+/// answered, and the seq the `Put` answered.
+fn a_collection_and_a_put_that_no_call_commits(server: &Server, context: &str) -> (u64, u64) {
+    let runtime = support::Runtime::new();
+    let mut client = runtime.client(server.addr);
+    let created = runtime
+        .within(LIMIT, client.create_collection(named("kept")))
+        .unwrap_or_else(|status| panic!("{context}: {status}"))
+        .into_inner()
+        .manifest_seq;
+    // A document that no call commits: `Put` answers once it is durable in the WAL, and names the newest commit,
+    // which does not hold it.
+    let left = proto::PutRequest {
+        collection: "kept".to_owned(),
+        documents_json: vec![r#"{"id": "left"}"#.to_owned()],
+    };
+    let put = runtime
+        .within(LIMIT, client.put(support::sent(vec![left])))
+        .unwrap_or_else(|status| panic!("{context}: {status}"))
+        .into_inner()
+        .manifest_seq;
+    (created, put)
+}
+
 /// ROADMAP 13.0.20's [T], on the binary and its real bound (SPEC §14): peers that never end hold the stop for the
 /// bound's 5 seconds and no longer. Then the server closes the database without them and exits 0, with one
 /// warning in its log, and their connections end with the process.
@@ -323,23 +347,20 @@ fn acknowledge_the_shutdown(peer: &mut std::net::TcpStream, context: &str) -> u3
 /// This test waits 5 seconds of real time, by design: it is the one test of the bound the binary passes. The two
 /// numbers are written out, not read from the server: 5 s is the SPEC's, and 15 s is this test's ceiling for the
 /// bound, the close and a loaded machine. The time is counted from before the signal, so the stop cannot seem to
-/// end early. What the close commits is not shown here, since each write served today commits itself: the unit
-/// tests of `src/lib.rs` leave a put that no call committed behind a silent connection.
+/// end early.
+///
+/// The close's commit is shown by a `Put` that no call committed: the seq its answer named is below the one a
+/// read-only open finds after the exit. The binary keeps its background commits (an idle flush after 10 s), so
+/// here that commit is one made after the answer, the close's unless ten seconds passed first; that it is the
+/// close's is exact only in process, in the unit tests of `src/lib.rs`.
 #[test]
 fn a_stop_held_by_peers_that_never_end_closes_the_database_at_the_bound() {
     let context = "the bound";
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("app.persia");
     let mut server = Server::start(&path, context);
-    let created = {
-        let runtime = support::Runtime::new();
-        let mut client = runtime.client(server.addr);
-        runtime
-            .within(LIMIT, client.create_collection(named("kept")))
-            .unwrap()
-            .into_inner()
-            .manifest_seq
-    };
+    let (created, put) = a_collection_and_a_put_that_no_call_commits(&server, context);
+    assert_eq!(put, created, "{context}: the put committed nothing");
 
     let silent = accepted(server.addr, "the peer that sends nothing");
     let mut preface_only = accepted(server.addr, "the peer that sends the preface");
@@ -415,13 +436,21 @@ fn a_stop_held_by_peers_that_never_end_closes_the_database_at_the_bound() {
         "{context}: the call was ended before its connection: frames of types {frames_of_the_last:?}"
     );
 
-    // The database was closed: a read-only open finds the collection at a commit no older than the answered one,
-    // and the writer's lock is free.
+    // The database was closed: a read-only open finds the collection and the document that no call committed, at
+    // a commit above the one the `Put` named (the close's commit), and the writer's lock is free.
     verify(&path, context);
     let found = on_disk(&path);
     assert_eq!(found.collection_names().unwrap(), ["kept"], "{context}");
     let committed = found.committed_seq().unwrap();
-    assert!(committed >= created, "{context}: {created} -> {committed}");
+    assert!(
+        committed > put,
+        "{context}: no commit after the put: {put} -> {committed}"
+    );
+    let kept = found.collection("kept").unwrap();
+    assert!(
+        kept.get("left").unwrap().is_some(),
+        "{context}: the document of the answered put is gone"
+    );
     drop(found);
     let db = Db::open(&path).unwrap_or_else(|err| panic!("{context}: {err}"));
     db.close().unwrap();

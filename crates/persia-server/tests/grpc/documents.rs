@@ -56,7 +56,13 @@ pub(super) fn get(
 /// `refused` is a status the service made for an embedded refusal: the gRPC code, the embedded code's name, the
 /// embedded message, and a request id.
 #[track_caller]
-fn assert_refused(refused: &Status, code: Code, name: &str, embedded: &persia::Error, what: &str) {
+pub(super) fn assert_refused(
+    refused: &Status,
+    code: Code,
+    name: &str,
+    embedded: &persia::Error,
+    what: &str,
+) {
     assert_eq!(refused.code(), code, "{what}: {refused}");
     assert_eq!(
         text(refused.metadata(), ERROR_CODE),

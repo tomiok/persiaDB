@@ -50,23 +50,27 @@ pub struct DropCollectionResponse {
     #[prost(uint64, tag = "1")]
     pub manifest_seq: u64,
 }
-/// One message of the `Put` stream.
+/// One message of the `Put` stream: one batch (SPEC §12.2). A stream is its messages in order, not a transaction.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct PutRequest {
-    /// The collection the documents go to.
+    /// The collection the documents go to; the messages of one stream may name different collections.
     #[prost(string, tag = "1")]
     pub collection: ::prost::alloc::string::String,
-    /// The documents, each SPEC §6.4.1's JSON object. A document refers to a blob through its `blob` object; blob bytes
-    /// never travel here (`PutBlob` stores them first). How a message maps onto a batch, and what a failed stream put,
-    /// are ROADMAP 13.0.5.
+    /// The documents, each SPEC §6.4.1's JSON object: at least one, since a message with none is an invalid argument.
+    /// Every text is read before any document is put. A document refers to a blob through its `blob` object; blob
+    /// bytes never travel here (`PutBlob` stores them first). A message is at most the server's maximum message size
+    /// (SPEC §12.2).
     #[prost(string, repeated, tag = "2")]
     pub documents_json: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
-/// The response of `Put`, once the stream ends.
+/// The response of `Put`, once the stream ends: every document of every message was put, as the embedded put puts
+/// it, and this node's reads see it; the call asks for no commit. A failed call has no response: a status the
+/// service returns carries the metadata key `persia-put-count`, the number of documents of the messages put before
+/// the failing one, and a status without the key says nothing about what was put (SPEC §12.2).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct PutResponse {
-    /// The newest committed manifest seq this node had published when the call returned; it may not include the
-    /// documents yet (SPEC §12.2).
+    /// The newest committed manifest seq this node had published when the call returned; it may or may not include
+    /// the documents (SPEC §12.2).
     #[prost(uint64, tag = "1")]
     pub manifest_seq: u64,
 }
@@ -414,7 +418,8 @@ pub mod persia_service_client {
                 .insert(GrpcMethod::new("persia.v1.PersiaService", "DropCollection"));
             self.inner.unary(req, path, codec).await
         }
-        /// Puts documents: a client stream, each message one or more documents of one collection (ROADMAP 13.0.5).
+        /// Puts documents: a client stream. Each message is one batch of one collection, put in order; a status the
+        /// service returns says how many documents the messages put before the failing one held (SPEC §12.2).
         pub async fn put(
             &mut self,
             request: impl tonic::IntoStreamingRequest<Message = super::PutRequest>,
@@ -636,7 +641,8 @@ pub mod persia_service_server {
             tonic::Response<super::DropCollectionResponse>,
             tonic::Status,
         >;
-        /// Puts documents: a client stream, each message one or more documents of one collection (ROADMAP 13.0.5).
+        /// Puts documents: a client stream. Each message is one batch of one collection, put in order; a status the
+        /// service returns says how many documents the messages put before the failing one held (SPEC §12.2).
         async fn put(
             &self,
             request: tonic::Request<tonic::Streaming<super::PutRequest>>,

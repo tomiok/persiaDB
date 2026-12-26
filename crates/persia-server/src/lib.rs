@@ -1,11 +1,14 @@
 //! The Persia DB server (SPEC §12): the gRPC service of `persia.proto` over one embedded database.
 //!
-//! In development (ROADMAP 13.0). The server serves `Commit` and `Stats` (ROADMAP 13.0.4) and the collection calls,
-//! `CreateCollection`, `ListCollections` and `DropCollection` (ROADMAP 13.0.18); the document, search and blob calls
-//! answer `UNIMPLEMENTED` and name the ROADMAP leaf that wires them. A failure is a gRPC status whose
-//! code follows the embedded `ErrorCode`, named under the metadata key `persia-error-code`, and every response the
-//! service produces carries the call's `x-request-id` (ROADMAP 13.0.8; SPEC §12.2 "Errors" and "Request ids"). The
-//! binary's flags and exit statuses are SPEC §14's: [`Config`], [`Failure::exit_status`].
+//! In development (ROADMAP 13.0). The server serves `Commit` and `Stats` (ROADMAP 13.0.4), the collection calls,
+//! `CreateCollection`, `ListCollections` and `DropCollection` (ROADMAP 13.0.18), and the document calls, `Put`,
+//! `Delete` and `Get` (ROADMAP 13.0.5); the search and blob calls answer `UNIMPLEMENTED` and name the ROADMAP leaf
+//! that wires them. A failure is a gRPC status whose code follows the embedded `ErrorCode`, named under the metadata
+//! key `persia-error-code`; a `Put` status the service returns also carries `persia-put-count`, the documents of
+//! the messages put before the failing one; and every response the service produces carries the call's
+//! `x-request-id` (ROADMAP 13.0.8; SPEC §12.2 "Errors" and "Request ids"). A request message is at most 17 MiB
+//! (SPEC §12.2 "Message sizes"). The binary's flags and exit statuses are SPEC §14's: [`Config`],
+//! [`Failure::exit_status`].
 //!
 //! The library target exists for the binary and for the crate's tests, which run a server in their own process
 //! through [`serve`]. It is not a published API.
@@ -14,8 +17,11 @@
 //!
 //! Through [`persia::AsyncDb`], never `spawn_blocking` on a `Db` (ADR-0064, amended for ROADMAP 13.0.4). The
 //! engine's work runs on the database's own threads, which `AsyncDb::close` joins. The server's runtime only
-//! drives connections, so a call whose client went away is a dropped future, and a dropped future skips its
-//! queued job. Nothing bounds what is queued yet (ROADMAP 13.0.12).
+//! drives connections. A unary call whose client went away is a dropped future, and a dropped future skips its
+//! queued job; a `Put` stream whose client cancelled may instead read as ended (tonic reports a cancel as the end
+//! of the stream), so the end of a stream writes nothing. The server bounds the writes it submits at a time
+//! (ROADMAP 13.0.5: a `Put` stream has one batch in flight, and every write takes a permit of one gate); the queue
+//! itself, the calls and the connections are not bounded yet (ROADMAP 13.0.12).
 //!
 //! # Start and stop
 //!
@@ -70,6 +76,29 @@ pub struct ServeOptions {
     /// passes [`STOP_BOUND`]. A value, not a clock the tests could pause: the database's jobs run on its own
     /// threads, in real time, so a paused clock would run ahead of every one of them.
     pub stop_bound: Duration,
+    /// How many writes the server submits to the database at a time, at least one (SPEC §12.2 "Load"): the size of
+    /// the write gate. The binary passes [`write_permits`] of the `async_threads` it opens its database with. A
+    /// value of the caller's because a database has no public call for the size of its pool, and a test opens its
+    /// own.
+    pub write_permits: usize,
+}
+
+/// The size of the write gate for a database opened with `async_threads` threads (SPEC §14): one fewer than the
+/// threads, and at least one. With fewer writes submitted than the pool has threads, a thread is left for a read
+/// while the writes wait for the writer; with one thread the gate is the pool's size, and a read waits.
+#[must_use]
+pub const fn write_permits(async_threads: usize) -> usize {
+    let spared = async_threads.saturating_sub(1);
+    if spared == 0 { 1 } else { spared }
+}
+
+/// The async threads the server opens its database with (SPEC §14): `min(4, cores)`, the value
+/// `OpenOptions::async_threads` has by default, until ROADMAP 11.4.1 makes it a setting. The server sets it itself
+/// because it sizes its write gate from it ([`write_permits`]).
+fn async_threads() -> usize {
+    std::thread::available_parallelism()
+        .map_or(1, std::num::NonZeroUsize::get)
+        .min(4)
 }
 
 /// Why [`run`] failed.
@@ -143,12 +172,17 @@ pub fn run(config: &Config) -> Result<(), Failure> {
         let listener = TcpListener::bind(config.listen)
             .await
             .with_context(|| format!("listening on {}", config.listen))?;
-        let options = OpenOptions::new().create_if_missing(!config.must_exist);
+        // The threads are set, not left to the default, so that the gate below is sized for the pool that runs.
+        let threads = async_threads();
+        let options = OpenOptions::new()
+            .create_if_missing(!config.must_exist)
+            .async_threads(threads);
         let db = AsyncDb::open_with(options, &config.db)
             .await
             .map_err(Failure::Open)?;
         let bounded = ServeOptions {
             stop_bound: STOP_BOUND,
+            write_permits: write_permits(threads),
         };
         serve(db, listener, stop.received(), bounded)
             .await
@@ -162,7 +196,8 @@ pub fn run(config: &Config) -> Result<(), Failure> {
 }
 
 /// Serves `db` on `listener` until `stop` completes, waits for the connections for at most `options.stop_bound`,
-/// then closes `db`.
+/// then closes `db`. Meanwhile it submits at most `options.write_permits` writes to `db` at a time (SPEC §12.2
+/// "Load").
 ///
 /// When `stop` completes the server stops accepting, refuses writes, lets the calls in flight end, waits for every
 /// connection to end or for the bound, and closes the database: its final commit, its threads joined, its lock
@@ -191,7 +226,7 @@ pub async fn serve<F>(
 where
     F: Future<Output = ()>,
 {
-    let node = Arc::new(Node::opening());
+    let node = Arc::new(Node::opening(options.write_permits));
     node.ready(db);
     serve_node(node, listener, stop, options).await
 }
@@ -384,15 +419,20 @@ mod tests {
         output
     }
 
+    /// The write gate of these tests: as many permits as writes any of them has in flight at once.
+    const GATE: usize = 3;
+
     /// A bound that never passes: a stop that needed it fails its test.
     const UNBOUNDED: ServeOptions = ServeOptions {
         stop_bound: Duration::MAX,
+        write_permits: GATE,
     };
 
     /// A bound that passes about a millisecond after the stop. It orders nothing: it is for a stop beside a peer
     /// that can never end, which only the bound ends.
     const AT_ONCE: ServeOptions = ServeOptions {
         stop_bound: Duration::ZERO,
+        write_permits: GATE,
     };
 
     /// Far enough away that the database never commits by its own clock in a test: only a call or the close does.
@@ -449,7 +489,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("app.persia");
         block_on(async {
-            let node = Arc::new(Node::opening());
+            let node = Arc::new(Node::opening(GATE));
             node.ready(AsyncDb::open(&path).await.unwrap());
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             // A stop that has already completed: nothing connects.
@@ -476,7 +516,7 @@ mod tests {
         let path = dir.path().join("app.persia");
         block_on(async {
             let (db, _notes) = database(&path, 2).await;
-            let node = Arc::new(Node::opening());
+            let node = Arc::new(Node::opening(GATE));
             node.ready(db);
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
@@ -532,7 +572,7 @@ mod tests {
             notes.put(Document::new("unflushed")).await.unwrap();
             let before = db.committed_seq().unwrap();
             assert_eq!(on_disk(&path).committed_seq().unwrap(), before);
-            let node = Arc::new(Node::opening());
+            let node = Arc::new(Node::opening(GATE));
             node.ready(db);
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
@@ -577,7 +617,7 @@ mod tests {
             // One thread runs the database's jobs, and the held job has it.
             let (db, notes) = database(&path, 1).await;
             let before = db.committed_seq().unwrap();
-            let node = Arc::new(Node::opening());
+            let node = Arc::new(Node::opening(GATE));
             node.ready(db);
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
@@ -631,7 +671,7 @@ mod tests {
         let stopped = |name: &str, bound: Duration, with_peer: bool| {
             let path = dir.path().join(name);
             let drain = block_on(async {
-                let node = Arc::new(Node::opening());
+                let node = Arc::new(Node::opening(GATE));
                 node.ready(AsyncDb::open(&path).await.unwrap());
                 let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
                 let addr = listener.local_addr().unwrap();
@@ -693,7 +733,7 @@ mod tests {
             .build()
             .unwrap();
         let first_poll = runtime.block_on(async {
-            let node = Arc::new(Node::opening());
+            let node = Arc::new(Node::opening(GATE));
             node.ready(AsyncDb::open(&path).await.unwrap());
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let stop = std::future::pending::<()>();
@@ -718,6 +758,24 @@ mod tests {
             .unwrap_or_default();
         assert!(said.contains("timers are disabled"), "{said}");
         Db::open(&path).unwrap().close().unwrap();
+    }
+
+    /// SPEC §14 (ROADMAP 13.0.5): the server bounds the writes it submits at a time to one fewer than its
+    /// database's async threads, and at least one; the threads it sets itself are `min(4, cores)`. The numbers are
+    /// written out.
+    #[test]
+    fn the_write_gate_is_one_fewer_than_the_threads_and_at_least_one() {
+        assert_eq!(write_permits(1), 1);
+        assert_eq!(write_permits(2), 1);
+        assert_eq!(write_permits(4), 3);
+        assert_eq!(write_permits(3), 2);
+        // No database has a pool of no thread (`OpenOptions` refuses it); the gate has a permit all the same.
+        assert_eq!(write_permits(0), 1);
+
+        let threads = async_threads();
+        let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+        assert_eq!(threads, cores.min(4));
+        assert!((1..=4).contains(&threads), "{threads}");
     }
 
     /// One line for people: the chain is printed down to the first `persia::Error`, whose message already holds
