@@ -204,6 +204,22 @@ fn every_new_call_runs_on_the_pool_as_its_sync_form_does() {
         ran(&probe),
         (JobKind::SearchJson, Some(ErrorCode::InvalidArgument))
     );
+    // The search that resolves to its response's text (ROADMAP 13.0.6) is one search job, the text written inside
+    // it: the text `to_json` writes for the response the same request just resolved to (no write in between, so the
+    // hits' cursors are the same), and for a request that is not one, `search_json`'s error.
+    let text = block_on(notes.search_json_text(r#"{"q": "typed", "relax": false}"#)).unwrap();
+    assert_eq!(ran(&probe), (JobKind::SearchJson, None));
+    assert!(probe.quiet(), "one job for the search and its text");
+    assert_eq!(text, response.to_json().unwrap());
+    let same = block_on(notes.search_json_text(r#"{"query": "typed"}"#)).unwrap_err();
+    assert_eq!(
+        (same.code(), same.message()),
+        (ErrorCode::InvalidArgument, err.message())
+    );
+    assert_eq!(
+        ran(&probe),
+        (JobKind::SearchJson, Some(ErrorCode::InvalidArgument))
+    );
     // A value that cannot be written as JSON (a key that is not a string) is refused on the caller's thread.
     let unwritable = BTreeMap::from([((1, 2), 3)]);
     let err = block_on(notes.put_struct(&unwritable)).unwrap_err();
@@ -353,6 +369,10 @@ fn jobs_dropped_before_they_start_are_skipped_and_leave_nothing() {
         (
             JobKind::SearchJson,
             Box::new(notes.search_json(r#"{"q": "fox"}"#)),
+        ),
+        (
+            JobKind::SearchJson,
+            Box::new(notes.search_json_text(r#"{"q": "fox"}"#)),
         ),
         (
             JobKind::GetBlobRange,
@@ -540,6 +560,10 @@ fn a_started_read_has_its_token_set_when_its_future_is_dropped() {
             Box::new(|| Box::new(notes.search_json(r#"{"q": "fox"}"#))),
         ),
         (
+            JobKind::SearchJson,
+            Box::new(|| Box::new(notes.search_json_text(r#"{"q": "fox"}"#))),
+        ),
+        (
             JobKind::GetBlobRange,
             Box::new(|| Box::new(db.get_blob_range(blob.clone(), 0..1))),
         ),
@@ -593,6 +617,7 @@ fn jobs_still_queued_at_close_complete_with_closed() {
     let stored = db.create_collection_json_stored(r#"{"name": "stored", "fields": {}}"#);
     let batch = notes.put_batch_json(vec![r#"{"id": "queued"}"#.to_owned()]);
     let search = notes.search_json(r#"{"q": "fox"}"#);
+    let search_text = notes.search_json_text(r#"{"q": "fox"}"#);
     let closing = db.close();
     // Completed by the close itself, while the running job is still held.
     assert_eq!(block_on(backup).unwrap_err().code(), ErrorCode::Closed);
@@ -601,6 +626,7 @@ fn jobs_still_queued_at_close_complete_with_closed() {
     assert_eq!(block_on(stored).unwrap_err().code(), ErrorCode::Closed);
     assert_eq!(block_on(batch).unwrap_err().code(), ErrorCode::Closed);
     assert_eq!(block_on(search).unwrap_err().code(), ErrorCode::Closed);
+    assert_eq!(block_on(search_text).unwrap_err().code(), ErrorCode::Closed);
     // A call after the close is refused at once, and drops what it was given.
     let late = notes.put_with_blob(
         Document::new("late"),
@@ -999,5 +1025,115 @@ fn a_create_resolves_to_its_own_schema_whatever_ran_after_it() {
     assert_eq!(db.collection_names().unwrap(), ["notes"]);
 
     block_on(db.close()).unwrap();
+    released(&path);
+}
+
+/// ROADMAP 13.0.6 (ADR-0064, amended 2026-12-26): `AsyncCollection::search_json_text` resolves to what
+/// `Collection::search_json_text` returns, the same text for the same search and the same error, each from one
+/// search job of the pool.
+///
+/// Both sides are read-only opens of one closed file: they search the same snapshot with an empty memtable, so a
+/// hit's cursor, which holds the snapshot's seq and the memtable view's version (SPEC §7.4), is the same text on
+/// both. Both read a clock that does not move, so the relaxation budget (§7.6) cuts neither run of a request that
+/// relaxes.
+#[test]
+fn search_json_text_resolves_to_what_its_sync_form_returns() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let db = Db::open(&path).unwrap();
+    let notes = db
+        .create_collection_json(
+            r#"{"name": "notes", "fields": {"body": {"type": "text"},
+                "kind": {"type": "keyword", "facet": true, "stored": true},
+                "rank": {"type": "i64", "stored": true}}}"#,
+        )
+        .unwrap();
+    for i in 0..14 {
+        let kind = if i % 3 == 0 { "wild" } else { "tame" };
+        notes
+            .put_json(&format!(
+                r#"{{"id": "n{i:02}", "body": "quick brown fox number {i}", "kind": "{kind}", "rank": {i}}}"#
+            ))
+            .unwrap();
+    }
+    // A cursor of this session, taken before the close's commit: stale for every later open of the file.
+    let stale = notes
+        .search_json(r#"{"q": "fox", "relax": false, "limit": 2}"#)
+        .unwrap()
+        .next_cursor()
+        .unwrap()
+        .to_owned();
+    db.close().unwrap();
+
+    let still = || -> Arc<dyn persia_engine::db::Clock> {
+        Arc::new(persia_engine::db::ManualClock::new(1_700_000_000_000_000))
+    };
+    let sync_db = OpenOptions::new()
+        .read_only(true)
+        .clock(still())
+        .open(&path)
+        .unwrap();
+    let sync_notes = sync_db.collection("notes").unwrap();
+    let (probe, options) = Probe::new();
+    let (async_db, async_notes) = open(&path, options.read_only(true).clock(still()));
+
+    let top = r#"{"q": "fox", "relax": false, "limit": 2}"#;
+    let cursor = sync_notes
+        .search_json(top)
+        .unwrap()
+        .next_cursor()
+        .unwrap()
+        .to_owned();
+    let paged =
+        format!(r#"{{"q": "fox", "relax": false, "limit": 2, "search_after": "{cursor}"}}"#);
+    let requests = [
+        "{}",
+        top,
+        paged.as_str(),
+        r#"{"q": "quick fox"}"#,
+        // Matches only relaxed: no document holds "foks".
+        r#"{"q": "quick foks"}"#,
+        r#"{"q": "fox", "relax": false, "filter": {"term": ["kind", "wild"]}, "facets": ["kind"]}"#,
+        r#"{"q": "fox", "relax": false, "sort": [{"field": "rank", "order": "desc"}], "limit": 3}"#,
+        r#"{"q": "fox", "relax": false, "explain": true, "projection": "none", "limit": 1}"#,
+        r#"{"q": "fox", "relax": false, "limit": 0}"#,
+        r#"{"q": "no such word", "relax": false}"#,
+    ];
+    let mut relaxed = 0;
+    for request in requests {
+        let expected = sync_notes.search_json_text(request).unwrap();
+        let text = block_on(async_notes.search_json_text(request)).unwrap();
+        assert_eq!(ran(&probe), (JobKind::SearchJson, None), "{request}");
+        assert!(probe.quiet(), "one job: {request}");
+        assert_eq!(text, expected, "{request}");
+        let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        relaxed += usize::from(json["relaxation"]["level"] != "exact");
+    }
+    assert_eq!(relaxed, 1, "one request matched only relaxed");
+
+    let stale = format!(r#"{{"q": "fox", "relax": false, "limit": 2, "search_after": "{stale}"}}"#);
+    for (bad, code) in [
+        (r#"{"query": "fox"}"#, ErrorCode::InvalidArgument),
+        ("", ErrorCode::InvalidArgument),
+        (stale.as_str(), ErrorCode::InvalidArgument),
+        (
+            r#"{"q": "fox", "limit": 10000, "offset": 1}"#,
+            ErrorCode::Limit,
+        ),
+        (r#"{"q": "fox", "timeout_ms": 0}"#, ErrorCode::Cancelled),
+    ] {
+        let expected = sync_notes.search_json_text(bad).unwrap_err();
+        assert_eq!(expected.code(), code, "{bad}: {expected}");
+        let err = block_on(async_notes.search_json_text(bad)).unwrap_err();
+        assert_eq!(ran(&probe), (JobKind::SearchJson, Some(code)), "{bad}");
+        assert_eq!(
+            (err.code(), err.message()),
+            (expected.code(), expected.message()),
+            "{bad}"
+        );
+    }
+
+    block_on(async_db.close()).unwrap();
+    sync_db.close().unwrap();
     released(&path);
 }

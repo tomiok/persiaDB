@@ -424,9 +424,13 @@ fn noise_to_every_method_is_answered_with_a_status() {
             }
             Code::InvalidArgument => (Code::InvalidArgument, INVALID),
             Code::NotFound => (Code::NotFound, Some("PERSIA_NOT_FOUND")),
-            // `ListCollections` or `Get` with a `min_seq` the noise made up.
+            // `ListCollections`, `Get` or `Search` with a `min_seq` the noise made up.
             Code::Aborted => (Code::Aborted, Some("PERSIA_CONFLICT")),
-            Code::Unimplemented => (Code::Unimplemented, None),
+            // The blob calls are not served yet (ROADMAP 13.0.7). `Search` is (ROADMAP 13.0.6): noise names no
+            // collection that exists, so it answers `NOT_FOUND`, or one of the refusals above.
+            Code::Unimplemented if matches!(*method, "PutBlob" | "GetBlob") => {
+                (Code::Unimplemented, None)
+            }
             Code::Internal if code.is_none() => (Code::Internal, None),
             _ => panic!("{context}: {status:?}"),
         };

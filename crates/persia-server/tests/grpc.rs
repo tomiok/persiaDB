@@ -1,7 +1,8 @@
 //! The service over a tonic channel, served in this process by `persia_server::serve` on a loopback listener
 //! (ROADMAP 13.0.4: `Commit`, `Stats`, the calls not served yet, and the stop; ROADMAP 13.0.8, in `errors`: what a
 //! failure looks like to a client, and the request ids; ROADMAP 13.0.18, in `admin`: the collection calls; ROADMAP
-//! 13.0.5, in `put`, `documents`, `sizes` and `differential`: the document calls and the message size).
+//! 13.0.5, in `put`, `documents`, `sizes` and `differential`: the document calls and the message size; ROADMAP
+//! 13.0.6, in `search`: `Search`).
 //!
 //! A stop waits for the calls in flight and for every connection to end, up to its bound (SPEC §14). `Served`
 //! passes a bound that never passes, so a stop that needed it fails its test; the tests of the bound pass their
@@ -17,6 +18,8 @@ mod differential;
 mod documents;
 #[path = "grpc/put.rs"]
 mod put;
+#[path = "grpc/search.rs"]
+mod search;
 #[path = "grpc/sizes.rs"]
 mod sizes;
 #[path = "grpc/stop.rs"]
@@ -269,17 +272,11 @@ fn stats_carry_the_block_cache_counters() {
 
 #[test]
 fn the_calls_not_served_yet_answer_unimplemented_and_name_their_leaf() {
-    // The search and blob calls: three of the protocol's eleven.
+    // The blob calls: two of the protocol's eleven.
     let served = Served::start(OpenOptions::new());
     let mut client = served.client();
     let rt = &served.runtime;
     let answers = [
-        (
-            "Search",
-            "13.0.6",
-            rt.block_on(client.search(proto::SearchRequest::default()))
-                .unwrap_err(),
-        ),
         (
             "PutBlob",
             "13.0.7",
@@ -527,7 +524,7 @@ mod errors {
             .block_on(client.commit(proto::CommitRequest {}))
             .unwrap_err();
         let unserved = rt
-            .block_on(client.search(proto::SearchRequest::default()))
+            .block_on(client.put_blob(proto::PutBlobRequest::default()))
             .unwrap_err();
         assert_eq!(unserved.code(), Code::Unimplemented);
         assert_eq!(
@@ -576,8 +573,9 @@ mod errors {
                 .unwrap_err();
             assert_eq!(request_id(failed.metadata()), sent);
             let unserved = rt
-                .block_on(client.search(with_id(proto::SearchRequest::default(), sent)))
+                .block_on(client.put_blob(with_id(proto::PutBlobRequest::default(), sent)))
                 .unwrap_err();
+            assert_eq!(unserved.code(), Code::Unimplemented);
             assert_eq!(request_id(unserved.metadata()), sent);
         }
 
@@ -604,7 +602,7 @@ mod errors {
 
 /// The collection calls (ROADMAP 13.0.18; SPEC §12.2): `CreateCollection`, `ListCollections` and `DropCollection`
 /// over the channel, and what a read-only embedded open of the served file finds afterwards. `Search` over the
-/// channel is ROADMAP 13.0.6.
+/// channel of a collection made by `CreateCollection` is in `grpc/search.rs` (ROADMAP 13.0.6).
 mod admin {
     use persia::CollectionSchema;
 

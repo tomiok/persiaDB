@@ -102,10 +102,10 @@ follows the same rules: its calls and messages, the gRPC code of each embedded e
 `persia-error-code`, `x-request-id` and `persia-put-count`. So does the SPEC JSON both carry (schemas, documents,
 search requests and responses, in gRPC's `string` fields): its sections of the SPEC define it. The server ships with
 the release version of the workspace, so the server's version is the API's. `persia-server` is in development
-(ROADMAP 13.0): on `main` it serves part of the gRPC API (`Commit`, `Stats`, the collection admin calls and the
-document calls `Put`, `Delete` and `Get`) and answers `UNIMPLEMENTED` to the rest (search and blobs); this HTTP API
-is not written (ROADMAP 11.3.1, in M11), and the binary in the archives of `v0.1.0-alpha` is a placeholder that
-answers only `--version`. This section is the rule the server will follow.
+(ROADMAP 13.0): on `main` it serves part of the gRPC API (`Commit`, `Stats`, the collection admin calls, the
+document calls `Put`, `Delete` and `Get`, and `Search`) and answers `UNIMPLEMENTED` to the rest (the blob calls);
+this HTTP API is not written (ROADMAP 11.3.1, in M11), and the binary in the archives of `v0.1.0-alpha` is a
+placeholder that answers only `--version`. This section is the rule the server will follow.
 
 **What is not covered.** The text of error messages, log lines and metrics names (metrics follow the release
 notes), and the order of fields in a JSON object the SPEC does not fix (§6.4.1 and §7.5.2 fix theirs).

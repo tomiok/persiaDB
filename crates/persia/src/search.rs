@@ -959,6 +959,35 @@ impl Collection {
         self.search_json_with(json, RunOptions::new())
     }
 
+    /// [`search_json`](Self::search_json) that returns the response as its JSON text (SPEC §7.5.2; ROADMAP 13.0.6):
+    /// `search_json(json)?.to_json()` in one call, so byte for byte the text [`SearchResponse::to_json`] writes for
+    /// that search. A caller that only passes the text on (a server, a binding) takes it from here; one that reads
+    /// the hits calls [`search_json`](Self::search_json).
+    ///
+    /// ```
+    /// # if cfg!(miri) { return Ok(()); } // real files: Miri's isolation has no filesystem
+    /// # let dir = tempfile::tempdir()?;
+    /// # let db = persia::Db::open(dir.path().join("app.persia"))?;
+    /// let notes = db.create_collection_json(r#"{"name": "notes", "fields": {"body": {"type": "text"}}}"#)?;
+    /// notes.put_json(r#"{"id": "n1", "body": "hello world"}"#)?;
+    /// let request = r#"{"q": "hello", "limit": 5, "relax": false}"#;
+    /// let text = notes.search_json_text(request)?;
+    /// assert_eq!(text, notes.search_json(request)?.to_json()?);
+    /// let json: serde_json::Value = serde_json::from_str(&text)?;
+    /// assert_eq!(json["hits"][0]["document"]["id"], "n1");
+    /// assert_eq!(json["relaxation"]["level"], "exact");
+    /// let err = notes.search_json_text(r#"{"query": "hello"}"#).unwrap_err();
+    /// assert_eq!(err.code(), persia::ErrorCode::InvalidArgument);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    /// As [`search_json`](Self::search_json), then as [`SearchResponse::to_json`]: a response a search returned
+    /// always fits its schema, so the text of one is always written.
+    pub fn search_json_text(&self, json: &str) -> Result<String> {
+        self.search_json(json)?.to_json()
+    }
+
     /// [`search_json`](Self::search_json) that stops with [`ErrorCode::Cancelled`](crate::ErrorCode::Cancelled) once
     /// `token` is cancelled (the async API's `search_json`, ADR-0064 item 13).
     #[cfg(feature = "async")]

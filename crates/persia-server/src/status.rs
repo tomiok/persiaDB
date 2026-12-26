@@ -573,7 +573,7 @@ mod tests {
 
     #[test]
     fn a_call_not_served_yet_has_no_embedded_code() {
-        let status = unserved("Search", "13.0.6");
+        let status = unserved("PutBlob", "13.0.7");
         assert_eq!(status.code(), Code::Unimplemented);
         assert_eq!(key(&status), None);
     }

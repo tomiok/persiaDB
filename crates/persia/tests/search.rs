@@ -495,3 +495,109 @@ fn equal_text_scores_rank_by_the_collections_static_rank() {
         );
     }
 }
+
+/// ROADMAP 13.0.6 (ADR-0063, amended 2026-12-26): `search_json_text` is `search_json(json)?.to_json()` in one call,
+/// so its text is byte for byte `to_json`'s for the same search, and its errors are `search_json`'s, unchanged.
+///
+/// The clock is injected and does not move, so the relaxation budget (§7.6) cuts neither of the two runs of a
+/// request that relaxes: both write the same page whatever the machine's load.
+#[test]
+fn search_json_text_is_the_text_of_search_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let still = Arc::new(persia_engine::db::ManualClock::new(1_700_000_000_000_000));
+    let options = OpenOptions::new()
+        .clock(Arc::clone(&still) as Arc<dyn Clock>)
+        .hold_maintenance(true);
+    let db = options.open(dir.path().join("app.persia")).unwrap();
+    let c = items(&db, 25);
+    db.commit().unwrap();
+    // Part in a segment, part in the memtable.
+    for i in 25..31 {
+        c.put_json(&format!(
+            r#"{{"id": "d{i:03}", "title": "red shoe {i}", "brand": "acme", "rank": {i}}}"#
+        ))
+        .unwrap();
+    }
+
+    let first = c
+        .search_json(r#"{"q": "red shoe", "relax": false, "limit": 4}"#)
+        .unwrap();
+    let cursor = first.next_cursor().unwrap().to_owned();
+    let paged =
+        format!(r#"{{"q": "red shoe", "relax": false, "limit": 4, "search_after": "{cursor}"}}"#);
+    let requests = [
+        "{}",
+        r#"{"q": "red shoe", "relax": false}"#,
+        r#"{"q": "red shoe"}"#,
+        // Matches only relaxed: no document holds "shoos".
+        r#"{"q": "red shoos"}"#,
+        r#"{"q": "nothing at all like it", "relax": false}"#,
+        r#"{"q": "red", "relax": false, "filter": {"term": ["brand", "acme"]}, "facets": ["brand"]}"#,
+        r#"{"q": "shoe", "relax": false, "sort": [{"field": "rank", "order": "desc"}], "limit": 3, "offset": 2}"#,
+        r#"{"q": "red", "relax": false, "explain": true, "limit": 2}"#,
+        r#"{"q": "red", "relax": false, "projection": ["rank"], "limit": 2}"#,
+        r#"{"q": "red", "relax": false, "projection": "none", "limit": 2}"#,
+        r#"{"q": "red", "relax": false, "limit": 0}"#,
+        paged.as_str(),
+    ];
+    let mut with_hits = 0;
+    let mut relaxed = 0;
+    for request in requests {
+        let response = c.search_json(request).unwrap();
+        let expected = response.to_json().unwrap();
+        let text = c.search_json_text(request).unwrap();
+        assert_eq!(text, expected, "{request}");
+        // The text is the response JSON of SPEC §7.5.2, not some other rendering of the response.
+        let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            json["hits"].as_array().unwrap().len(),
+            response.hits.len(),
+            "{request}"
+        );
+        with_hits += usize::from(!response.hits.is_empty());
+        relaxed += usize::from(json["relaxation"]["level"] != "exact");
+    }
+    assert!(with_hits >= 8, "{with_hits} requests found hits");
+    assert_eq!(relaxed, 1, "one request matched only relaxed");
+
+    // Errors pass through unchanged: the code and the message `search_json` gives.
+    let unknown_key = r#"{"query": "red"}"#;
+    let window = r#"{"q": "red", "limit": 10000, "offset": 1}"#;
+    let garbled = r#"{"q": "red", "relax": false, "search_after": "not a token"}"#;
+    for (bad, code) in [
+        ("", ErrorCode::InvalidArgument),
+        ("not json", ErrorCode::InvalidArgument),
+        (unknown_key, ErrorCode::InvalidArgument),
+        (window, ErrorCode::Limit),
+        (garbled, ErrorCode::InvalidArgument),
+        (r#"{"q": "red", "timeout_ms": 0}"#, ErrorCode::Cancelled),
+    ] {
+        let expected = c.search_json(bad).unwrap_err();
+        assert_eq!(expected.code(), code, "{bad}: {expected}");
+        let err = c.search_json_text(bad).unwrap_err();
+        assert_eq!(
+            (err.code(), err.message()),
+            (expected.code(), expected.message()),
+            "{bad}"
+        );
+    }
+
+    // A stale cursor: a write between the pages. The page that was served before the write is refused after it.
+    assert!(c.search_json_text(&paged).is_ok());
+    c.put_json(r#"{"id": "late", "title": "red shoe late", "brand": "acme", "rank": 99}"#)
+        .unwrap();
+    let expected = c.search_json(&paged).unwrap_err();
+    assert_eq!(expected.code(), ErrorCode::InvalidArgument, "{expected}");
+    let stale = c.search_json_text(&paged).unwrap_err();
+    assert_eq!(
+        (stale.code(), stale.message()),
+        (expected.code(), expected.message())
+    );
+
+    // A closed database: the facade's own refusal, as for `search_json`.
+    db.close().unwrap();
+    assert_eq!(
+        c.search_json_text(r#"{"q": "red"}"#).unwrap_err().code(),
+        ErrorCode::Closed
+    );
+}

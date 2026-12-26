@@ -195,6 +195,47 @@ critic that checked their claims against the sources) laid out the options; the 
      tests do not pause tokio's clock (`test-util`): a paused clock advances whenever the runtime is idle, and
      the runtime is idle while a job runs on the database's threads (ADR-0064), so a bound around a database
      call would expire at once. The server does not turn on `persia`'s `test-hooks` either.
+9. **`Search` (ROADMAP 13.0.6; added 2026-12-26, part 35).** No message changes: the rules item 4 left open are
+   SPEC §12.2's. From this leaf on the calls not served yet are `PutBlob` and `GetBlob` (13.0.7).
+   - **The embedded call, with no validation of the server's own**, as `Delete` and `Get` (item 8). The handler
+     checks `min_seq`, looks the collection up by name, and queues `AsyncCollection::search_json_text`; it reads
+     `manifest_seq` after the search. So a `min_seq` above the newest commit is item 7's refusal also when the
+     collection does not exist or the request is not JSON, and an unknown collection with a request that is not
+     JSON is `NOT_FOUND`: the request's JSON is read on the database's thread, after the lookup.
+   - **Where the text is written.** `response_json` is the text `SearchResponse::to_json` writes (item 1). The
+     facade gains `search_json_text`, which writes it inside the search's job (ADR-0063 and ADR-0064, amended for
+     13.0.6): a page is work in proportion to its data (up to 10 000 hits with whole documents), and the
+     runtime's threads serve every other call. The alternative, awaiting `search_json` and calling `to_json` in the
+     handler, needed no facade change and put that work on the runtime. How long `to_json` takes for a large page
+     was not measured: the choice does not depend on the number.
+   - **The codes are item 7's table**, by the facade's classification: an unknown collection `NOT_FOUND`; a
+     request's JSON that is not valid (malformed, an unknown or repeated key, a value of another shape, an empty
+     text), one over 1 MiB, and a cursor that is stale, another collection's, another request's or garbled
+     `INVALID_ARGUMENT`; `offset + limit` over 10 000, more than 16 facets or sort keys, a facet's size and a
+     query limit `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`; a `timeout_ms` that passed `DEADLINE_EXCEEDED` with
+     `PERSIA_CANCELLED`. The request over 1 MiB is a fourth "too large" answer beside item 8's three. A client
+     cannot tell a stale cursor, after which it pages again from the top, from a malformed request by the code,
+     and a cursor goes stale by any write and by a merge, the server's own background work included. A code of
+     its own would change the facade's classification and the C ABI's table: ROADMAP 13.0.30, not this leaf.
+   - **A client that cancels or disconnects** adds no mechanism: the handler's future is dropped, a search still
+     queued is skipped, and one that has started stops at its next check (ADR-0064 item 13). The server's tests
+     show the queued half, through the block cache's counters, with no hook. That a search which has started stops
+     is the facade's test: showing it through the server needs `persia`'s `test-hooks`, a manifest change.
+   - **The stop is unchanged** (ADR-0064, amended for 13.0.20): a `Search` is a read, served until the database
+     closes, and one still queued then reads `PERSIA_CLOSED`. A search that is running at the bound holds the
+     close with no limit; cancelling the reads in flight at the bound is the stop's design, which 13.0.10 owns.
+   - **No bound on the response.** The server sets no send limit (item 8), `limit` reaches 10 000, and a hit
+     carries its whole document unless `projection` narrows it; tonic refuses a message of 4 GiB only after the
+     text is built in memory. A bound of this call's own was the alternative. One bound for every response is
+     13.0.12's, as for `Get`; until then the client's levers are `limit` and `projection`, and its receive limit,
+     4 MiB by default in tonic, decides what it reads.
+   - **The tests compare with the served database's own handle.** A hit's cursor holds its snapshot's seq and its
+     memtable view's version (SPEC §7.4), so a second database, which the differential test of item 8's calls
+     uses, would write another text for the same documents. The server's text is compared byte for byte with
+     `search_json(...).to_json()` on a handle taken before the database went to the server, with no write between
+     the two; a request that relaxes sets the largest budget (SPEC §7.6), so its page does not depend on the
+     machine's load. The tests read a response's fields with a JSON reader of their own (`tests/support/json.rs`):
+     the crate has no JSON dependency, and gains none.
 
 ## Alternatives
 

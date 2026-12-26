@@ -121,8 +121,9 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 - `persia-server` is a gRPC server (ROADMAP 13.0.4; SPEC §12.2, §14), no longer the placeholder of `v0.1.0-alpha`:
   `persia-server --db <PATH>` serves one database over `persia.proto` v1, through the embedded `AsyncDb` (ADR-0064
   amended). It serves `Commit`, `Stats`, `CreateCollection`, `ListCollections` and `DropCollection` (ROADMAP
-  13.0.18); the document calls came with ROADMAP 13.0.5 (below), and the search and blob calls answer
-  `UNIMPLEMENTED` and name the ROADMAP leaf that wires them. `CreateCollection` returns the schema its own call
+  13.0.18); the document calls came with ROADMAP 13.0.5 and `Search` with ROADMAP 13.0.6 (both below), and the blob
+  calls, `PutBlob` and `GetBlob`, answer `UNIMPLEMENTED` and name the ROADMAP leaf that wires them.
+  `CreateCollection` returns the schema its own call
   stored, with its field ids (ROADMAP 13.0.23); `ListCollections` returns every name in byte order, and refuses a
   `min_seq` above the node's newest commit with `ABORTED` and `PERSIA_CONFLICT`. Flags: `--db` (required; a missing
   database is created), `--must-exist`, `--listen <IP:PORT>` (default `127.0.0.1:7878`: loopback, since the server
@@ -204,6 +205,27 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   applying. The end of a stream writes nothing. The server bounds the writes it submits to the database at a time
   (`Commit`, `CreateCollection`, `DropCollection`, `Delete` and each `Put` message; ADR-0064 amended).
   `docs/stability.md` covers the third key name.
+- `Collection::search_json_text` and `AsyncCollection::search_json_text` (ROADMAP 13.0.6; ADR-0063 and ADR-0064
+  amended): `search_json` that returns the response as its JSON text (SPEC §7.5.2), byte for byte the text
+  `SearchResponse::to_json` writes for that search. The async form reads the request, runs the search and writes
+  the text in one job on the database's own threads, so an async caller writes no page on its own thread; dropping
+  its future cancels the search as it cancels `search_json`.
+- `persia-server` serves `Search` (ROADMAP 13.0.6; SPEC §12.2, ADR-0079 item 9): the embedded `search_json` of a
+  collection, validated by the embedded API alone. `response_json` is the text `SearchResponse::to_json` writes,
+  sent unchanged, so it carries the relaxation information (`relaxation`, and each hit's `level`, `step` and
+  `rank_score`). The call checks `min_seq` first: one above the node's newest commit is `ABORTED` with
+  `PERSIA_CONFLICT`, also when the collection does not exist or the request is not valid; then a name no
+  collection has is `NOT_FOUND`. A request's JSON that is not valid, one over 1 MiB, and a cursor that is stale,
+  another collection's, another request's or garbled are `INVALID_ARGUMENT`; `offset + limit` over 10 000 and the
+  other limits of a search are `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`; a `timeout_ms` that passed is
+  `DEADLINE_EXCEEDED` with `PERSIA_CANCELLED`. A cursor is refused after any write to its collection and after a
+  commit that publishes a new snapshot, a merge included (a `Commit` with nothing to flush publishes none): page
+  again from the top (the code does not tell a stale cursor from a malformed request; ROADMAP 13.0.30). A client
+  that cancels or disconnects stops its search: one still queued never runs, one that started stops at its next
+  check. A stopping server still serves `Search`, until its database closes. The server does not bound the
+  response: a page holds up to 10 000 hits with their whole documents, so a client keeps it small with `limit`
+  and `projection` and raises its own receive limit (4 MiB by default in tonic) for a larger one; a send limit is
+  ROADMAP 13.0.12. `PutBlob` and `GetBlob` are not served yet (ROADMAP 13.0.7).
 
 ### Changed
 

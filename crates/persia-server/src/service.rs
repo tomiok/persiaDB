@@ -380,11 +380,33 @@ impl PersiaService for Node {
         }))
     }
 
+    /// `AsyncCollection::search_json_text` (ROADMAP 13.0.6; SPEC §12.2), its text sent unchanged, with no check of
+    /// the server's own on the name or the request. The order is the contract's, as `Get`'s: `min_seq` first, so one
+    /// above the newest commit is refused also when the collection does not exist or the request is not one; then
+    /// the collection, looked up at this call; then the search, whose request JSON is read and whose response is
+    /// written on the database's thread, never on the runtime's; `manifest_seq` last.
+    ///
+    /// A client that went away drops this future, and with it the job's: a search still queued never runs, and one
+    /// that started has its token set (ADR-0064 item 13). A search is a read: a stopping node serves it (SPEC §14).
     async fn search(
         &self,
-        _request: Request<proto::SearchRequest>,
+        request: Request<proto::SearchRequest>,
     ) -> Result<Response<proto::SearchResponse>, Status> {
-        Err(status::unserved("Search", "13.0.6"))
+        let id = RequestId::of(&request);
+        let asked = request.into_inner();
+        self.at_least(asked.min_seq, &id)?;
+        let job = self
+            .with_db(&id, |db| {
+                db.collection(&asked.collection)
+                    .map(|collection| collection.search_json_text(asked.request_json))
+            })?
+            .map_err(|err| status::from_error(err, &id))?;
+        let response_json = job.await.map_err(|err| status::from_error(err, &id))?;
+        let manifest_seq = self.manifest_seq(&id)?;
+        Ok(Response::new(proto::SearchResponse {
+            response_json,
+            manifest_seq,
+        }))
     }
 
     async fn put_blob(
@@ -544,9 +566,21 @@ mod tests {
             .unwrap()
     }
 
+    /// A search request that does not relax and matches every document: no `q`.
+    const EVERY_DOCUMENT: &str = r#"{"relax": false}"#;
+
+    /// A `Search` of every document of `collection`.
+    fn searching(collection: &str) -> Request<proto::SearchRequest> {
+        Request::new(proto::SearchRequest {
+            collection: collection.to_owned(),
+            request_json: EVERY_DOCUMENT.to_owned(),
+            min_seq: 0,
+        })
+    }
+
     /// What each served call answers: its `manifest_seq`, or its status. `Delete` and `Get` name the document
-    /// `unflushed` of the collection `kept`, which the test of the stopping node has, and `Put` is a stream of one
-    /// message, the document `streamed` for that collection.
+    /// `unflushed` of the collection `kept`, which the test of the stopping node has, `Search` is a plain search of
+    /// every document of that collection, and `Put` is a stream of one message, the document `streamed` for it.
     fn answers(node: &Node) -> Vec<(&'static str, Result<u64, Status>)> {
         let schema_json = r#"{"name": "made", "fields": {}}"#.to_owned();
         let create = proto::CreateCollectionRequest { schema_json };
@@ -592,6 +626,11 @@ mod tests {
             (
                 "Get",
                 block_on(node.get(Request::new(get)))
+                    .map(|answer| answer.into_inner().manifest_seq),
+            ),
+            (
+                "Search",
+                block_on(node.search(searching("kept")))
                     .map(|answer| answer.into_inner().manifest_seq),
             ),
             (
@@ -722,6 +761,16 @@ mod tests {
             };
             let got = block_on(node.get(Request::new(get))).unwrap().into_inner();
             assert_eq!(got.document_json.as_deref(), Some(r#"{"id":"unflushed"}"#));
+            // A `Search` is a read (ROADMAP 13.0.6): it is answered, finds that document, and its text is the one
+            // the embedded handle writes for the same search, with no write between the two.
+            let mut search = searching("kept");
+            search.get_mut().min_seq = before;
+            let found = block_on(node.search(search)).unwrap().into_inner();
+            let embedded = block_on(kept.search_json(EVERY_DOCUMENT)).unwrap();
+            let hits: Vec<&str> = embedded.hits.iter().map(|hit| hit.document.id()).collect();
+            assert_eq!(hits, ["unflushed"]);
+            assert_eq!(found.response_json, embedded.to_json().unwrap());
+            assert_eq!(found.manifest_seq, before);
             node.stop();
         }
 
@@ -904,6 +953,134 @@ mod tests {
         within(node.delete(deleting())).unwrap();
         assert!(within(notes.get("kept")).unwrap().is_none());
         block_on(node.close()).unwrap();
+    }
+
+    /// What the block cache has served so far, hits and misses together: any read of a segment's blocks moves it.
+    fn cache_reads(node: &Node) -> u64 {
+        let cache = node
+            .with_db(&RequestId::generate(), AsyncDb::block_cache_stats)
+            .unwrap()
+            .unwrap();
+        cache.hits + cache.misses
+    }
+
+    /// A `Search` awaits its job (ROADMAP 13.0.6; SPEC §12.2): a call whose client went away while its search was
+    /// still queued runs no search. The handler's future is dropped, its job's future with it, and a queued job
+    /// whose future is dropped is skipped (ADR-0064 item 13).
+    ///
+    /// The order is forced, not raced: the pool's one thread is held, the handler is polled once, which queues its
+    /// job behind the held one, and it is dropped while the job is still queued. A marker job queued behind it
+    /// tells when the pool is past the search's place.
+    ///
+    /// What shows that the search did not run is the block cache: its hits plus its misses, which a search of a
+    /// segment moves and nothing else here does. The documents are committed, since the cache is the segments' and
+    /// a search of the memtable alone reads none of it; the node commits and merges nothing by itself; the held job
+    /// (a put with a blob) and the marker (a refresh, which a read-write database answers at once) read no segment,
+    /// which the test checks first; and the same search, awaited, moves the counters: the control.
+    ///
+    /// Not shown here: that a search which has *started* stops when its client goes away. That needs the pool's
+    /// test hook, which the server does not turn on; it is `persia`'s test (`tests/async_calls.rs`).
+    #[test]
+    fn a_search_dropped_before_its_job_starts_never_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let (node, notes) = node_with_one_thread(&dir.path().join("app.persia"));
+        for id in ["a", "b", "c"] {
+            block_on(notes.put(Document::new(id))).unwrap();
+        }
+        block_on(node.commit(Request::new(proto::CommitRequest {}))).unwrap();
+        let marker = || {
+            node.with_db(&RequestId::generate(), AsyncDb::refresh)
+                .unwrap()
+        };
+        let mut cx = Context::from_waker(Waker::noop());
+        let before = cache_reads(&node);
+
+        // The scaffolding alone, with no search: it reads nothing through the cache.
+        let hold = Hold::start(&notes);
+        let passed = marker();
+        within(hold.release()).unwrap();
+        within(passed).unwrap();
+        assert_eq!(
+            cache_reads(&node),
+            before,
+            "the held job or the marker read a segment: the counters prove nothing"
+        );
+
+        // The same, with a search queued behind the held job and dropped there.
+        let hold = Hold::start(&notes);
+        let mut search = node.search(searching("notes"));
+        assert!(
+            search.as_mut().poll(&mut cx).is_pending(),
+            "the handler awaits its job"
+        );
+        drop(search);
+        let passed = marker();
+        within(hold.release()).unwrap();
+        within(passed).unwrap();
+        assert_eq!(cache_reads(&node), before, "the dropped search ran");
+
+        // The control: the same search, awaited to its end, reads the segment.
+        let found = within(node.search(searching("notes")))
+            .unwrap()
+            .into_inner();
+        let after = cache_reads(&node);
+        assert!(
+            after > before,
+            "a search that ran moves the counters: {before} -> {after}"
+        );
+        let embedded = block_on(notes.search_json(EVERY_DOCUMENT)).unwrap();
+        assert_eq!(
+            embedded.hits.len(),
+            4,
+            "a, b, c and the held job's document"
+        );
+        assert_eq!(found.response_json, embedded.to_json().unwrap());
+        block_on(node.close()).unwrap();
+    }
+
+    /// SPEC §14 and §12.2 "Errors", on the handlers (ROADMAP 13.0.6): a stopping node queues a `Search`, as it
+    /// serves any read, and a search whose job is still queued when the database closes is answered
+    /// `PERSIA_CLOSED`; so is one that reaches the node once it is closing. Nothing in the stop cancels a search.
+    ///
+    /// The order is forced, not raced: the pool's one thread is held, the handler is polled once, which queues its
+    /// job behind the held one, and the close is polled once, which closes the pool while the held job still runs.
+    #[test]
+    fn a_search_still_queued_at_the_close_reads_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        let (node, notes) = node_with_one_thread(&path);
+        block_on(notes.put(Document::new("a"))).unwrap();
+
+        let hold = Hold::start(&notes);
+        let mut cx = Context::from_waker(Waker::noop());
+        // After the stop began: a write would be refused here, a read is queued.
+        node.stop();
+        let mut search = node.search(searching("notes"));
+        assert!(
+            search.as_mut().poll(&mut cx).is_pending(),
+            "a stopping node queues a search"
+        );
+        let mut close = std::pin::pin!(node.close());
+        assert!(
+            close.as_mut().poll(&mut cx).is_pending(),
+            "the close waits for the job that is running"
+        );
+
+        // Answered while the held job still runs: the close refused the queued search, it did not run it.
+        let refused = within(search).unwrap_err();
+        assert_eq!(refused.code(), Code::Unavailable, "{refused:?}");
+        assert_eq!(error_code(&refused), "PERSIA_CLOSED", "{refused:?}");
+        // A search that reaches the node now finds no database to queue on.
+        let late = block_on(node.search(searching("notes"))).unwrap_err();
+        assert_not_serving("Search", &late, "stopping");
+
+        let put = hold.release();
+        within(close).unwrap();
+        within(put).unwrap();
+        let db = persia::Db::open(&path).unwrap();
+        let notes = db.collection("notes").unwrap();
+        assert!(notes.get("a").unwrap().is_some() && notes.get("held").unwrap().is_some());
+        db.close().unwrap();
     }
 
     /// The id a handler puts in a status message is the one the response carries as `x-request-id`: the wrapper's,

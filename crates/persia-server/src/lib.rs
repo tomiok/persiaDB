@@ -1,14 +1,14 @@
 //! The Persia DB server (SPEC §12): the gRPC service of `persia.proto` over one embedded database.
 //!
 //! In development (ROADMAP 13.0). The server serves `Commit` and `Stats` (ROADMAP 13.0.4), the collection calls,
-//! `CreateCollection`, `ListCollections` and `DropCollection` (ROADMAP 13.0.18), and the document calls, `Put`,
-//! `Delete` and `Get` (ROADMAP 13.0.5); the search and blob calls answer `UNIMPLEMENTED` and name the ROADMAP leaf
-//! that wires them. A failure is a gRPC status whose code follows the embedded `ErrorCode`, named under the metadata
-//! key `persia-error-code`; a `Put` status the service returns also carries `persia-put-count`, the documents of
-//! the messages put before the failing one; and every response the service produces carries the call's
-//! `x-request-id` (ROADMAP 13.0.8; SPEC §12.2 "Errors" and "Request ids"). A request message is at most 17 MiB
-//! (SPEC §12.2 "Message sizes"). The binary's flags and exit statuses are SPEC §14's: [`Config`],
-//! [`Failure::exit_status`].
+//! `CreateCollection`, `ListCollections` and `DropCollection` (ROADMAP 13.0.18), the document calls, `Put`,
+//! `Delete` and `Get` (ROADMAP 13.0.5), and `Search` (ROADMAP 13.0.6); the blob calls, `PutBlob` and `GetBlob`,
+//! answer `UNIMPLEMENTED` and name the ROADMAP leaf that wires them. A failure is a gRPC status whose code follows
+//! the embedded `ErrorCode`, named under the metadata key `persia-error-code`; a `Put` status the service returns
+//! also carries `persia-put-count`, the documents of the messages put before the failing one; and every response
+//! the service produces carries the call's `x-request-id` (ROADMAP 13.0.8; SPEC §12.2 "Errors" and "Request ids").
+//! A request message is at most 17 MiB (SPEC §12.2 "Message sizes"). The binary's flags and exit statuses are SPEC
+//! §14's: [`Config`], [`Failure::exit_status`].
 //!
 //! The library target exists for the binary and for the crate's tests, which run a server in their own process
 //! through [`serve`]. It is not a published API.
@@ -18,10 +18,11 @@
 //! Through [`persia::AsyncDb`], never `spawn_blocking` on a `Db` (ADR-0064, amended for ROADMAP 13.0.4). The
 //! engine's work runs on the database's own threads, which `AsyncDb::close` joins. The server's runtime only
 //! drives connections. A unary call whose client went away is a dropped future, and a dropped future skips its
-//! queued job; a `Put` stream whose client cancelled may instead read as ended (tonic reports a cancel as the end
-//! of the stream), so the end of a stream writes nothing. The server bounds the writes it submits at a time
-//! (ROADMAP 13.0.5: a `Put` stream has one batch in flight, and every write takes a permit of one gate); the queue
-//! itself, the calls and the connections are not bounded yet (ROADMAP 13.0.12).
+//! queued job and cancels a search or a get that has started; a `Put` stream whose client cancelled may instead
+//! read as ended (tonic reports a cancel as the end of the stream), so the end of a stream writes nothing. The
+//! server bounds the writes it submits at a time (ROADMAP 13.0.5: a `Put` stream has one batch in flight, and every
+//! write takes a permit of one gate); the queue itself, the calls and the connections are not bounded yet (ROADMAP
+//! 13.0.12).
 //!
 //! # Start and stop
 //!

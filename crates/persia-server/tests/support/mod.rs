@@ -1,8 +1,11 @@
 //! Shared by the test binaries: a runtime built by hand (no `#[tokio::test]`), the generated client over a tonic
 //! `Channel` to a server on loopback, client streams for `Put` ([`sent`], [`fed`]), requests the generated client
-//! would never send ([`raw`]), and the seeded generator of the tests that draw numbers ([`Rng`], [`seed`]).
+//! would never send ([`raw`]), the seeded generator of the tests that draw numbers ([`Rng`], [`seed`]), and a reader
+//! of JSON text for the tests of `Search` ([`json`]).
 
 #![allow(dead_code, clippy::unwrap_used, clippy::panic)] // Each test binary uses its part; inputs are fixed.
+
+pub mod json;
 
 use std::future::Future;
 use std::net::SocketAddr;

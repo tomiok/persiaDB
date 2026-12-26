@@ -279,4 +279,55 @@ impl AsyncCollection {
             collection.search_json_cancellable(&json, token.cloned())
         })
     }
+
+    /// [`Collection::search_json_text`](crate::Collection::search_json_text) on the pool (ROADMAP 13.0.6): the
+    /// request JSON is read, the search run and the response's JSON text written on the pool's thread, so the
+    /// future resolves to the text [`SearchResponse::to_json`] writes for that search, and a caller on a runtime
+    /// writes no page there. Dropping the future of a search that has started sets its cancellation token, as for
+    /// [`search_json`](Self::search_json): the search stops soon after (SPEC §7.3), while a page that was already
+    /// ranked is read and written to its end, and the text is discarded. A `timeout_ms` runs from when the job
+    /// starts on the pool, not while it waits in the queue.
+    ///
+    /// ```
+    /// # use std::future::Future;
+    /// # fn block_on<F: Future>(future: F) -> F::Output {
+    /// #     struct Unpark(std::thread::Thread);
+    /// #     impl std::task::Wake for Unpark {
+    /// #         fn wake(self: std::sync::Arc<Self>) { self.0.unpark(); }
+    /// #     }
+    /// #     let waker = std::sync::Arc::new(Unpark(std::thread::current())).into();
+    /// #     let mut cx = std::task::Context::from_waker(&waker);
+    /// #     let mut future = std::pin::pin!(future);
+    /// #     loop {
+    /// #         match future.as_mut().poll(&mut cx) {
+    /// #             std::task::Poll::Ready(output) => return output,
+    /// #             std::task::Poll::Pending => std::thread::park(),
+    /// #         }
+    /// #     }
+    /// # }
+    /// # if cfg!(miri) { return Ok(()); } // real files: Miri's isolation has no filesystem
+    /// # let dir = tempfile::tempdir()?;
+    /// let db = block_on(persia::AsyncDb::open(dir.path().join("app.persia")))?;
+    /// let notes = block_on(db.create_collection_json(r#"{"name": "notes", "fields": {"body": {"type": "text"}}}"#))?;
+    /// block_on(notes.put_json(r#"{"id": "n1", "body": "hello world"}"#))?;
+    /// let request = r#"{"q": "hello", "limit": 5, "relax": false}"#;
+    /// let text = block_on(notes.search_json_text(request))?;
+    /// assert_eq!(text, block_on(notes.search_json(request))?.to_json()?);
+    /// let json: serde_json::Value = serde_json::from_str(&text)?;
+    /// assert_eq!(json["hits"][0]["document"]["id"], "n1");
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    /// As [`Collection::search_json_text`](crate::Collection::search_json_text);
+    /// [`ErrorCode::Closed`](crate::ErrorCode::Closed) if the database closed before the job started.
+    pub fn search_json_text(&self, json: impl Into<String>) -> JobFuture<String> {
+        let collection = self.collection.clone();
+        let json = json.into();
+        self.pool.submit(JobKind::SearchJson, move |token| {
+            collection
+                .search_json_cancellable(&json, token.cloned())?
+                .to_json()
+        })
+    }
 }
