@@ -92,9 +92,31 @@ impl Session {
         self.raw(&format!("{SERVICE}/{method}"), body)
     }
 
+    /// `Put` of a stream of `messages` that then ends: the response's `manifest_seq`.
+    fn put(&mut self, messages: Vec<proto::PutRequest>) -> Result<u64, Status> {
+        put(&self.runtime, &mut self.client, messages)
+    }
+
+    /// The text `Get` returns for the document `id` of `collection`; nothing for an id that has no document.
+    fn get(&mut self, collection: &str, id: &str) -> Result<Option<String>, Status> {
+        get(&self.runtime, &mut self.client, collection, id)
+    }
+
+    fn delete(&mut self, collection: &str, id: &str) -> Result<u64, Status> {
+        self.runtime
+            .within(LIMIT, self.client.delete(deleting(collection, id)))
+            .map(|deleted| deleted.into_inner().manifest_seq)
+    }
+
     /// The end of every scenario: the server never ended, it holds `names` and nothing else, it stops cleanly
     /// once the connection is closed, and the file holds the same.
     fn finish(self, names: &[&str]) {
+        self.finish_holding(names, &[]);
+    }
+
+    /// [`Session::finish`], for a scenario that put documents: after the stop the file also holds each of
+    /// `documents`, a collection and the id of a document with no fields.
+    fn finish_holding(self, names: &[&str], documents: &[(&str, &str)]) {
         let Self {
             mut server,
             runtime,
@@ -111,8 +133,12 @@ impl Session {
         drop((client, channel));
         drop(runtime);
         server.stop_cleanly("hostile");
-        let path = dir.path().join("app.persia");
-        assert_eq!(on_disk(&path).collection_names().unwrap(), names);
+        let found = on_disk(&dir.path().join("app.persia"));
+        assert_eq!(found.collection_names().unwrap(), names);
+        for (collection, id) in documents {
+            let text = found.collection(collection).unwrap().get_json(id).unwrap();
+            assert_eq!(text, Some(bare(id)), "{id:?} of {collection:?} in the file");
+        }
     }
 }
 
@@ -487,4 +513,301 @@ fn connections_that_do_not_speak_http2_are_closed() {
     }
     server.stop_cleanly("garbage");
     assert_eq!(on_disk(&path).collection_names().unwrap(), ["after"]);
+}
+
+/// A `PutRequest` by hand, for [`raw`]: the collection and one document, each a tag, a length and the text. Both
+/// lengths are below 0x80, one byte each, so the message stays text.
+fn put_by_hand(collection: &str, document: &str) -> String {
+    let length = |text: &str| {
+        let length = u8::try_from(text.len()).unwrap();
+        assert!(length < 0x80, "{text:?}");
+        char::from(length)
+    };
+    format!(
+        "\x0a{}{collection}\x12{}{document}",
+        length(collection),
+        length(document)
+    )
+}
+
+/// Bytes that break the framing of a `Put` stream after one whole message (SPEC §12.2 "Errors"): tonic's status
+/// for the stream reaches the handler, which returns it with its code unchanged, no `persia-error-code`, and the
+/// count of what the stream put before it, the first message's one document, which stays put.
+#[test]
+fn put_messages_that_break_the_framing_end_the_stream_with_its_count() {
+    let mut session = Session::start("framing");
+    session.create(with_name("notes")).unwrap();
+    for (id, what, broken, code) in [
+        (
+            "a",
+            // One byte above the maximum message size, 17 825 792 (SPEC §12.2 "Message sizes"), written out.
+            "a prefix that declares 17 825 793 bytes",
+            framed(0, 17_825_793, ""),
+            Code::OutOfRange,
+        ),
+        (
+            "b",
+            "fewer bytes than declared",
+            framed(0, 100, "abc"),
+            Code::Internal,
+        ),
+        (
+            "c",
+            "the compressed flag with no encoding",
+            framed(1, 2, "\x0a\x00"),
+            Code::Internal,
+        ),
+    ] {
+        let whole = message(&put_by_hand("notes", &bare(id)));
+        let status = session.call("Put", whole + &broken);
+        assert_status(&status, code, None, what);
+        assert_eq!(put_count(&status), Some("1"), "{what}: {status:?}");
+        // The message before the broken one was put, and the connection serves the next call.
+        assert_eq!(session.get("notes", id).unwrap(), Some(bare(id)), "{what}");
+    }
+    session.finish_holding(
+        &["notes"],
+        &[("notes", "a"), ("notes", "b"), ("notes", "c")],
+    );
+}
+
+/// Texts that are no document: the ones a probe of part 33 read on the database's threads, where each was refused
+/// as an invalid argument in under a millisecond.
+fn texts_that_are_no_document() -> Vec<(&'static str, String)> {
+    let unclosed = format!(r#"{{"id": "deep", "f": {}"#, r#"{"a": "#.repeat(500_000));
+    let objects = format!(
+        r#"{{"id": "deep", "f": {}1{}}}"#,
+        r#"{"a": "#.repeat(100_000),
+        "}".repeat(100_000)
+    );
+    let arrays = format!(
+        r#"{{"id": "arr", "f": {}{}}}"#,
+        "[".repeat(100_000),
+        "]".repeat(100_000)
+    );
+    let twice = format!(
+        r#"{{"id": "twice", {}}}"#,
+        vec![r#""f": 1"#; 10_000].join(", ")
+    );
+    vec![
+        ("2 MiB of open brackets", "[".repeat(2 << 20)),
+        ("500 000 nested objects, unclosed", unclosed),
+        ("100 000 nested objects, closed", objects),
+        ("100 000 nested arrays, closed", arrays),
+        ("3 MiB that is not JSON", "x".repeat(3 << 20)),
+        ("a NUL after the document", bare("nul") + "\0"),
+        ("the same key 10 000 times", twice),
+    ]
+}
+
+/// Hostile documents and ids (SPEC §6.4.1, §12.2): a document that is no document of the collection is refused
+/// whole with the embedded refusal's code, a bounded message and a count of nothing; `Delete` refuses the ids no
+/// document can have; `Get` has no document for them, which is no error; and none of them ends the server.
+#[test]
+fn hostile_documents_and_ids_are_refused_with_the_specs_status() {
+    let mut session = Session::start("documents");
+    session.create(with_name("notes")).unwrap();
+    let limit = Some("PERSIA_LIMIT");
+
+    let mut refused: Vec<_> = texts_that_are_no_document()
+        .into_iter()
+        .map(|(what, document)| (what, document, Code::InvalidArgument, INVALID))
+        .collect();
+    // An id above 512 bytes is a limit, not an invalid text.
+    refused.push((
+        "an id of 513 bytes",
+        bare(&"i".repeat(513)),
+        Code::ResourceExhausted,
+        limit,
+    ));
+    for (what, document, grpc, code) in refused {
+        let message = putting("notes", vec![document]);
+        let refused = session.put(vec![message]).unwrap_err();
+        assert_status(&refused, grpc, code, what);
+        assert_eq!(put_count(&refused), Some("0"), "{what}: {refused:?}");
+    }
+
+    // An id is 1 to 512 bytes of UTF-8 (SPEC §6.4.1), and a NUL is one of them: the document is put under it,
+    // read back with the NUL as JSON escapes it, and deleted.
+    let nul = r#"{"id":"a\u0000b"}"#;
+    session
+        .put(vec![putting("notes", vec![nul.to_owned()])])
+        .unwrap();
+    assert_eq!(session.get("notes", "a\0b").unwrap().as_deref(), Some(nul));
+    session.delete("notes", "a\0b").unwrap();
+    assert_eq!(session.get("notes", "a\0b").unwrap(), None);
+
+    // The ids no document can have. `Delete` refuses them, an empty one as invalid and a long one as a limit, with
+    // a message of at most 1024 bytes however long the id; `Get` has no document for them.
+    session
+        .put(vec![putting("notes", vec![bare("kept")])])
+        .unwrap();
+    let huge = "i".repeat(3 << 20);
+    for (what, id, grpc, code) in [
+        ("an empty id", "", Code::InvalidArgument, INVALID),
+        (
+            "an id of 513 bytes",
+            &"i".repeat(513),
+            Code::ResourceExhausted,
+            limit,
+        ),
+        (
+            "an id of 3 MiB",
+            huge.as_str(),
+            Code::ResourceExhausted,
+            limit,
+        ),
+    ] {
+        let refused = session.delete("notes", id).unwrap_err();
+        assert_status(&refused, grpc, code, what);
+        assert_eq!(session.get("notes", id).unwrap(), None, "{what}");
+    }
+    assert_eq!(session.get("notes", "kept").unwrap(), Some(bare("kept")));
+
+    session.finish_holding(&["notes"], &[("notes", "kept")]);
+}
+
+/// What a `PutRequest`, a `DeleteRequest` or a `GetRequest` of the collection `notes` adds to one document or id of
+/// 2 MiB to 256 MiB, in bytes: 7 for the collection (a tag, a length and `notes`), then a tag and a four-byte
+/// length. The refusals below name the length they found, which checks this number.
+const AROUND_ONE_TEXT: usize = 12;
+
+/// A message one byte above the maximum message size (SPEC §12.2 "Message sizes": 17 825 792 bytes, written out)
+/// is refused by the transport from its declared length, for the `Put` stream as for the unary calls, with no
+/// embedded code; the `Put` status carries its count, which is nothing. The same connection is served afterwards.
+#[test]
+fn oversize_documents_are_refused_and_the_server_goes_on() {
+    let mut session = Session::start("oversize");
+    session.create(with_name("notes")).unwrap();
+    let seq = session.stats(&[]).unwrap().into_inner().manifest_seq;
+
+    // No message here is read, so its text is no document and no id: only its length counts.
+    let text = "x".repeat(17_825_793 - AROUND_ONE_TEXT);
+    let deleting = session.delete("notes", &text).unwrap_err();
+    let getting = session.get("notes", &text).unwrap_err();
+    let putting = session.put(vec![putting("notes", vec![text])]).unwrap_err();
+    for (call, status) in [("Put", &putting), ("Delete", &deleting), ("Get", &getting)] {
+        assert_status(status, Code::OutOfRange, None, call);
+        // The limit, and the length the message declared.
+        assert!(status.message().contains("17825792"), "{call}: {status}");
+        assert!(status.message().contains("17825793"), "{call}: {status}");
+    }
+    assert_eq!(put_count(&putting), Some("0"), "{putting:?}");
+    // Only the `Put` handler counts: a unary call that the transport refused never reached the service.
+    assert_eq!(put_count(&deleting), None, "{deleting:?}");
+    assert_eq!(put_count(&getting), None, "{getting:?}");
+
+    // The server goes on, on the same connection, and nothing was written or committed.
+    assert_eq!(session.stats(&[]).unwrap().into_inner().manifest_seq, seq);
+    session.put(vec![putting_after()]).unwrap();
+    assert_eq!(session.get("notes", "after").unwrap(), Some(bare("after")));
+
+    session.finish_holding(&["notes"], &[("notes", "after")]);
+}
+
+/// The one document the oversize scenario puts once its refusals are read.
+fn putting_after() -> proto::PutRequest {
+    putting("notes", vec![bare("after")])
+}
+
+/// The answer of a call made beside the open streams, which must be one.
+fn served<T>(answer: Result<T, Status>, context: &str) -> T {
+    answer.unwrap_or_else(|status| panic!("{context}: a call beside the open streams: {status:?}"))
+}
+
+/// `Put` streams that their clients never end, and never feed (SPEC §12.2 "Load", "The stop"): each holds only
+/// itself. One connection has 100 open streams, 50 of which sent one message; 20 more connections have one silent
+/// stream each. Meanwhile another connection's calls are answered, writes among them: a stream between two
+/// messages holds no permit of the write gate. And the stop does not wait for them: the server answers every open
+/// stream and exits 0 with no warning, so no time is asserted, and the 50 messages are in the file.
+///
+/// Each stream is idle at the stop, so the answer expected is the service's, `PERSIA_CLOSED` with the stream's
+/// count; a status the transport made in its place carries nothing of the service's. The test prints how many of
+/// each it read.
+#[test]
+fn put_streams_that_never_end_or_never_send_hold_only_themselves() {
+    let context = "open streams";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let server = Server::start(&path, context);
+    let addr = server.addr;
+    // The connection of the calls that must be answered, on a runtime that runs only inside its calls: it is closed
+    // before the signal.
+    let runtime = support::Runtime::new();
+    let mut client = runtime.client(addr);
+    runtime
+        .within(LIMIT, client.create_collection(named("notes")))
+        .unwrap_or_else(|status| panic!("{context}: {status:?}"));
+
+    // The open streams, on threads of their own: their connections answer the server's shutdown while this thread
+    // waits for the exit. Every sender is kept to the end: no client ends its stream.
+    let streams = clients_runtime();
+    let mut senders = Vec::new();
+    // Each call, with the count its status must carry: the documents of the message it sent, if it sent one.
+    let mut calls = Vec::new();
+    let one = streams.block_on(connect(addr)).unwrap();
+    for n in 0..100 {
+        let (sender, stream) = support::fed();
+        let mut client = one.clone();
+        let call = streams.spawn(async move { client.put(stream).await });
+        if n % 2 == 0 {
+            let document = bare(&format!("d{n}"));
+            sender.send(putting("notes", vec![document])).unwrap();
+            calls.push(("1", call));
+        } else {
+            calls.push(("0", call));
+        }
+        senders.push(sender);
+    }
+    drop(one);
+    for _ in 0..20 {
+        let (sender, stream) = support::fed();
+        let mut client = streams.block_on(connect(addr)).unwrap();
+        let call = streams.spawn(async move { client.put(stream).await });
+        calls.push(("0", call));
+        senders.push(sender);
+    }
+
+    // The 50 messages are put: read on the other connection, since a stream acknowledges no message alone.
+    for n in (0..100).step_by(2) {
+        wait_for_the_document(&runtime, &mut client, "notes", &format!("d{n}"), context);
+    }
+    // With the streams open, 50 calls on the other connection are answered: writes, reads and commits.
+    for n in 0..10 {
+        let id = format!("other{n}");
+        let message = putting("notes", vec![bare(&id)]);
+        served(put(&runtime, &mut client, vec![message]), context);
+        let found = served(get(&runtime, &mut client, "notes", &id), context);
+        assert_eq!(found, Some(bare(&id)), "{context}");
+        let commit = client.commit(proto::CommitRequest {});
+        served(runtime.within(LIMIT, commit), context);
+        let delete = client.delete(deleting("notes", &id));
+        served(runtime.within(LIMIT, delete), context);
+        let stats = client.stats(proto::StatsRequest {});
+        served(runtime.within(LIMIT, stats), context);
+    }
+    drop(client);
+    drop(runtime);
+
+    server.stop_cleanly(context);
+    let mut endings: BTreeMap<&str, usize> = BTreeMap::new();
+    for (count, call) in calls {
+        let status = streams
+            .block_on(async { tokio::time::timeout(LIMIT, call).await })
+            .unwrap_or_else(|_| panic!("{context}: a stream did not end with the server"))
+            .unwrap()
+            .expect_err("a stream that its client never ended was answered with a response");
+        *endings
+            .entry(assert_ended_by_the_stop(&status, count, context))
+            .or_default() += 1;
+    }
+    drop(senders);
+
+    let found = on_disk(&path);
+    let notes = found.collection("notes").unwrap();
+    for n in (0..100).step_by(2) {
+        let id = format!("d{n}");
+        assert_eq!(notes.get_json(&id).unwrap(), Some(bare(&id)), "{context}");
+    }
+    println!("hostile: {context}: exit 0 with no warning; 120 streams ended with {endings:?}");
 }
