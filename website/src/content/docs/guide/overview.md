@@ -15,7 +15,7 @@ head:
 ---
 
 > **Status: alpha.** The embedded Rust API (`persia::Db`, `persia::Collection`) opens a local file, indexes, commits, and searches.
-> The server is in development and does not serve documents or search yet; the cloud storage backends and the SDKs are not built yet, and the on-disk format is unstable until v1.0.
+> The server is in development and does not serve search yet; the cloud storage backends and the SDKs are not built yet, and the on-disk format is unstable until v1.0.
 > There is no compatibility promise. Counts on the [milestones page](/guide/roadmap/) are read from
 > [PROGRESS.md](https://github.com/tomiok/persiaDB/blob/main/PROGRESS.md) when the site is built:
 > %%PROGRESS_SUMMARY%%.

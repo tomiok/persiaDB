@@ -158,6 +158,10 @@ not hold, or holds with another size or chunk size, rejects the whole batch firs
 logged), and a flush inside the batch publishes the prefix it made durable. A batch that returns nil is seen whole (SPEC §8.2.1, §8.4).
 Callers who need a durable point call `Commit` after the batch.
 
+The server's `Put` and Rust's `Collection::put_batch_json` follow another rule: every document's text is read
+before any document is put, so one that is not valid refuses the whole batch. Which rule this method takes is open
+until `persia-ffi` lands ([c-abi.md](./c-abi.md), "Documents").
+
 ### Search
 
 ```go

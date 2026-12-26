@@ -33,7 +33,7 @@ Two other audiences are explicitly secondary:
 | Analysis | Implemented in `persia-analysis`: tokenizers, normalizers, stemmers, analyzers (SPEC §6.3). | [persia-analysis](../../crates/persia-analysis/src/lib.rs) |
 | Blobs | Implemented in `persia-blob`: the content-addressed blob store, with upload staging (ADR-0034). The facade has `Db::put_blob`, `get_blob`, `get_blob_range` and `Collection::put_with_blob`. | [persia-blob](../../crates/persia-blob/src/lib.rs) |
 | CLI | The `persia` binary (`persia-cli`): `verify`, `container`, `store`, `inspect`, `dump`, `compact`, `gc`, `import`, `search`, `stats`, `bench`. | [main.rs](../../crates/persia-cli/src/main.rs) |
-| Proto, server | `persia-proto` has the protocol v1 (`persia.proto`, SPEC §12.2) and its committed generated code (ROADMAP 13.0.1–13.0.3). `persia-server` is a gRPC server in development (ROADMAP 13.0): it serves `Commit`, `Stats` and the collection admin calls (13.0.4, 13.0.18), answers `UNIMPLEMENTED` for the document, search and blob calls (13.0.5–13.0.7), and has no authentication or TLS yet (13.0.11). The `persia-server` in the `v0.1.0-alpha` archives is the earlier stub: it prints that it is not implemented and exits with status 1; it answers only `--version`. | [proto](../../crates/persia-proto/src/lib.rs), [server](../../crates/persia-server/src/main.rs) |
+| Proto, server | `persia-proto` has the protocol v1 (`persia.proto`, SPEC §12.2) and its committed generated code (ROADMAP 13.0.1–13.0.3). `persia-server` is a gRPC server in development (ROADMAP 13.0): it serves `Commit`, `Stats`, the collection admin calls and the document calls `Put`, `Delete` and `Get` (13.0.4, 13.0.18, 13.0.5), answers `UNIMPLEMENTED` for the search and blob calls (13.0.6, 13.0.7), and has no authentication or TLS yet (13.0.11). The `persia-server` in the `v0.1.0-alpha` archives is the earlier stub: it prints that it is not implemented and exits with status 1; it answers only `--version`. | [proto](../../crates/persia-proto/src/lib.rs), [server](../../crates/persia-server/src/main.rs) |
 | On-disk codecs | Implemented in `persia-format`: header, frames, checksums, integer blocks, `BlobId` / `BlobRef`. | [persia-format](../../crates/persia-format/src/lib.rs) |
 | Storage | `Storage` trait, memory and local backends, the single-file container, mapped reads. A read-only open maps its container and blob pack on a local disk by default, except on Windows; a read-write one maps neither (SPEC §4.7, ADR-0017 amended). | [persia-storage](../../crates/persia-storage/src/lib.rs), [`Storage`](../../crates/persia-storage/src/storage.rs) |
 | `persia-ffi`, `sdk/` | Not created. | SPEC §13, ADR-0018 |
@@ -150,6 +150,9 @@ Collected here. The language docs repeat one only when the answer changes that l
    keeps the documents before the rejected one (SPEC §8.2.1, §8.4). A blob reference the store does not hold
    (`NotFound`), or holds with another size or chunk size (`InvalidArgument`), rejects the whole batch before
    anything is logged (SPEC §9.6, the `Collection::put_batch` rustdoc). The SDK methods state the same.
+   `Collection::put_batch_json` (ROADMAP 13.0.5) is a second rule, for a batch given as JSON texts: a text that is
+   not a valid document refuses the whole call. Which rule the bindings' JSON array takes is open
+   ([c-abi.md](./c-abi.md), "Documents").
 4. **JSON spelling of `datetime`.** Resolved by SPEC §6.4.1: JSON reads an integer of microseconds or an
    RFC 3339 string with an offset, and writes RFC 3339 in UTC. The SDK keeps no private spelling.
 5. **Missing `get`.** Rust's `Collection::get` returns `Result<Option<Document>>`: a missing id is

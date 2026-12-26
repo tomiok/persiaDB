@@ -1,15 +1,24 @@
 //! The service over a tonic channel, served in this process by `persia_server::serve` on a loopback listener
 //! (ROADMAP 13.0.4: `Commit`, `Stats`, the calls not served yet, and the stop; ROADMAP 13.0.8, in `errors`: what a
-//! failure looks like to a client, and the request ids; ROADMAP 13.0.18, in `admin`: the collection calls).
+//! failure looks like to a client, and the request ids; ROADMAP 13.0.18, in `admin`: the collection calls; ROADMAP
+//! 13.0.5, in `put`, `documents`, `sizes` and `differential`: the document calls and the message size).
 //!
 //! A stop waits for the calls in flight and for every connection to end, up to its bound (SPEC §14). `Served`
 //! passes a bound that never passes, so a stop that needed it fails its test; the tests of the bound pass their
-//! own. No wait here depends on the wall clock, and each has a bound.
+//! own. No wait here depends on the wall clock but one client deadline, and each has a bound.
 
 #![allow(missing_docs, clippy::unwrap_used, clippy::panic)] // Tests: inputs are fixed.
 
 mod support;
 
+#[path = "grpc/differential.rs"]
+mod differential;
+#[path = "grpc/documents.rs"]
+mod documents;
+#[path = "grpc/put.rs"]
+mod put;
+#[path = "grpc/sizes.rs"]
+mod sizes;
 #[path = "grpc/stop.rs"]
 mod stop;
 
@@ -28,6 +37,11 @@ use support::{Client, LIMIT, Runtime, parked};
 /// Far enough away that the database never commits by its own clock in a test: only a call or the close does.
 const NEVER: Duration = Duration::from_hours(24);
 
+/// The write gate of every server here (SPEC §12.2 "Load"): three permits, what the binary gives a database of
+/// four threads, whatever the threads of the test's database. No test here has more writes in flight at once, so
+/// the gate holds none of them back: the gate's own tests are unit tests of `src/service.rs`.
+const WRITE_PERMITS: usize = 3;
+
 /// A server on a free loopback port, over the database at `path`.
 struct Served {
     runtime: Runtime,
@@ -36,8 +50,8 @@ struct Served {
     serving: tokio::task::JoinHandle<anyhow::Result<()>>,
     dir: tempfile::TempDir,
     path: PathBuf,
-    /// A handle taken before the database went to the server: it writes documents while no call does (ROADMAP
-    /// 13.0.5).
+    /// A handle taken before the database went to the server: the tests put and read documents through it beside
+    /// the calls. A `Put` stream has no acknowledgment inside it, so a test waits for a message by reading here.
     notes: AsyncCollection,
 }
 
@@ -49,6 +63,17 @@ impl Served {
 
     /// A server whose stop waits for its connections for at most `stop_bound`.
     fn start_bounded(options: OpenOptions, stop_bound: Duration) -> Self {
+        Self::start_with(options, r#"{"name": "notes", "fields": {}}"#, stop_bound)
+    }
+
+    /// [`Served::start`], with a `notes` collection of the schema `schema_json`, which names it `notes`: for the
+    /// tests whose documents have fields.
+    fn start_schema(options: OpenOptions, schema_json: &str) -> Self {
+        Self::start_with(options, schema_json, Duration::MAX)
+    }
+
+    /// A server over a new database whose one collection, `notes`, has the schema `schema_json`.
+    fn start_with(options: OpenOptions, schema_json: &str, stop_bound: Duration) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("app.persia");
         let runtime = Runtime::new();
@@ -58,8 +83,9 @@ impl Served {
             .block_on(AsyncDb::open_with(options, &path))
             .unwrap();
         let notes = runtime
-            .block_on(db.create_collection_json(r#"{"name": "notes", "fields": {}}"#))
+            .block_on(db.create_collection_json(schema_json))
             .unwrap();
+        assert_eq!(notes.name(), "notes");
         Self::serve(runtime, db, notes, dir, path, stop_bound)
     }
 
@@ -79,7 +105,10 @@ impl Served {
         let stopped = async move {
             stopped.await.ok();
         };
-        let options = ServeOptions { stop_bound };
+        let options = ServeOptions {
+            stop_bound,
+            write_permits: WRITE_PERMITS,
+        };
         let serving = runtime.spawn(persia_server::serve(db, listener, stopped, options));
         Self {
             runtime,
@@ -92,13 +121,16 @@ impl Served {
         }
     }
 
-    /// A server over a read-only open of a database that has the `notes` collection.
+    /// A server over a read-only open of a database that has the `notes` collection, and in it the document
+    /// `stored`, put and committed before the open.
     fn start_read_only() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("app.persia");
         let db = Db::open(&path).unwrap();
-        db.create_collection_json(r#"{"name": "notes", "fields": {}}"#)
+        let notes = db
+            .create_collection_json(r#"{"name": "notes", "fields": {}}"#)
             .unwrap();
+        notes.put(&Document::new("stored")).unwrap();
         db.close().unwrap();
         let runtime = Runtime::new();
         let db = runtime
@@ -237,29 +269,11 @@ fn stats_carry_the_block_cache_counters() {
 
 #[test]
 fn the_calls_not_served_yet_answer_unimplemented_and_name_their_leaf() {
-    // The document, search and blob calls: six of the protocol's eleven.
+    // The search and blob calls: three of the protocol's eleven.
     let served = Served::start(OpenOptions::new());
     let mut client = served.client();
     let rt = &served.runtime;
-    let stream = tonic::codegen::tokio_stream::iter([proto::PutRequest::default()]);
     let answers = [
-        (
-            "Put",
-            "13.0.5",
-            rt.block_on(client.put(stream)).unwrap_err(),
-        ),
-        (
-            "Delete",
-            "13.0.5",
-            rt.block_on(client.delete(proto::DeleteRequest::default()))
-                .unwrap_err(),
-        ),
-        (
-            "Get",
-            "13.0.5",
-            rt.block_on(client.get(proto::GetRequest::default()))
-                .unwrap_err(),
-        ),
         (
             "Search",
             "13.0.6",
@@ -426,28 +440,28 @@ mod errors {
     use super::*;
 
     const REQUEST_ID: &str = "x-request-id";
-    const ERROR_CODE: &str = "persia-error-code";
+    pub(super) const ERROR_CODE: &str = "persia-error-code";
 
-    fn text<'a>(metadata: &'a MetadataMap, key: &str) -> Option<&'a str> {
+    pub(super) fn text<'a>(metadata: &'a MetadataMap, key: &str) -> Option<&'a str> {
         metadata.get(key).map(|value| value.to_str().unwrap())
     }
 
     /// The response's id, which is exactly one value.
-    fn request_id(metadata: &MetadataMap) -> String {
+    pub(super) fn request_id(metadata: &MetadataMap) -> String {
         let mut ids = metadata.get_all(REQUEST_ID).iter();
         let id = ids.next().unwrap().to_str().unwrap().to_owned();
         assert!(ids.next().is_none(), "{metadata:?}");
         id
     }
 
-    fn is_generated(id: &str) -> bool {
+    pub(super) fn is_generated(id: &str) -> bool {
         id.len() == 32
             && id
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
     }
 
-    fn with_id<T>(message: T, id: &str) -> tonic::Request<T> {
+    pub(super) fn with_id<T>(message: T, id: &str) -> tonic::Request<T> {
         let mut request = tonic::Request::new(message);
         request
             .metadata_mut()
@@ -751,6 +765,7 @@ mod admin {
         // A bound that never passes, as `Served`'s: the stop below must not need it.
         let options = ServeOptions {
             stop_bound: Duration::MAX,
+            write_permits: WRITE_PERMITS,
         };
         let serving = runtime.spawn(persia_server::serve(db, listener, stopped, options));
         let mut client = runtime.client(addr);

@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "The Persia DB server: the gRPC service of persia.proto over the embedded engine. In development: Commit, Stats and the collection calls are served; documents, search and the HTTP/JSON gateway follow."
+description = "The Persia DB server: the gRPC service of persia.proto over the embedded engine. In development: Commit, Stats, the collection calls and the document calls are served; search, blobs and the HTTP/JSON gateway follow."
 repository.workspace = true
 homepage.workspace = true
 
@@ -19,7 +19,9 @@ persia-proto.workspace = true
 # outside the tests, never `zstd` (ADR-0005) or `tls-aws-lc`; `tls-ring` waits for 13.0.11.
 tonic = { workspace = true, features = ["server", "codegen"] }
 # The multi-thread scheduler, SIGINT/SIGTERM and Ctrl-C for the stop, and `select!` (`macros`, already on through
-# tonic's `server`). The runtime is built by hand, with no `#[tokio::main]`.
+# tonic's `server`). The runtime is built by hand, with no `#[tokio::main]`. The stop's bound (ROADMAP 13.0.20) is
+# `tokio::time`, which the workspace entry turns on. Never `test-util`, not even for the tests: a paused clock runs
+# ahead of every job on the database's threads (ADR-0079 item 8).
 tokio = { workspace = true, features = ["rt-multi-thread", "signal", "macros"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -27,7 +29,8 @@ clap.workspace = true
 anyhow.workspace = true
 
 [dev-dependencies]
-# The tests reach a server on 127.0.0.1:0 through the generated client over a tonic `Channel`.
+# The tests reach a server on 127.0.0.1:0 through the generated client over a tonic `Channel`. A client stream is
+# `tonic::codegen::tokio_stream` (tests/support/mod.rs): tokio-stream is not a direct dependency (ADR-0079 item 8).
 tonic = { workspace = true, features = ["channel"] }
 tempfile.workspace = true
 

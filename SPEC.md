@@ -4452,23 +4452,122 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
   with its commit, so a `DropCollection` of that name, or a drop followed by another create, that lands before
   the response is built changes neither the answer's code nor its schema. Its `manifest_seq` is read after, and
   may include such a later change.
-- `Put` is a client stream: each message names a collection and holds one or more documents' JSON. Blob bytes never
-  travel in `Put`; a document refers to a blob stored by `PutBlob` through its `blob` object (§9.5, §9.6). Whether
-  the messages of one stream may name different collections, what a message with no documents means, how a message
-  maps onto `put_batch` (its atomic visibility and partial failure) and how much a failed stream put are ROADMAP
-  13.0.5; a failed call returns a status and no `PutResponse`, so that count travels in the error status (13.0.8).
-- `Delete` and `Get` take a collection and an id. `Get` of an id that has no document returns no `document_json`
-  (the field is absent), as the embedded `get` returns none; it is not an error.
+- `Put` is a client stream of messages (ROADMAP 13.0.5). Blob bytes never travel in it: a document refers to a blob
+  stored by `PutBlob` through its `blob` object (§9.5, §9.6).
+  - **A message** names a collection and holds one or more documents' JSON (§6.4.1; its size: "Message sizes",
+    below). The messages of one stream may name different collections. The collection is looked up by name when
+    its message is put: a name no collection has is `NOT_FOUND`, so is a collection dropped meanwhile, and one
+    dropped and created again takes the later messages. The server reads every text of a message with the
+    collection's schema before it puts any document, then puts them as one `put_batch` (§8.2.1) in the message's
+    order: of two documents with one id the later stays. A message with no documents is refused, `INVALID_ARGUMENT`
+    with `PERSIA_INVALID_ARGUMENT`: a server that skipped a field it does not know ("Evolution", below) must not
+    acknowledge documents it never read. A stream with no messages puts nothing and succeeds.
+  - **A stream** is its messages in order and nothing more: no transaction ties them, and writes of other calls may
+    land between two of them. The server puts one message of a stream at a time and reads the next only once that
+    batch returned; the first failure ends the call. No message is acknowledged alone: a client learns what was
+    put from the `PutResponse` or from the count of a failed status, and from nothing else. Each message costs one
+    sync (§8.2.1), so a client sends its documents in batches. Order holds inside a stream only: two streams, or a
+    stream and another call, that write one id leave the write the writer made last. The end of a stream writes
+    nothing, so a stream its client cancels leaves the messages the server put and nothing more.
+  - **`PutResponse`** means every document of every message was put, not committed. A document is put as the
+    embedded `put_batch` puts it (§8.2.1; the server leaves the database's durability at its default, `Fsync`),
+    and every read on this node sees it from then on (§8.4). The call asks for no commit and waits for none; a
+    memtable that fills commits (§8.2 step 3), so `manifest_seq` may or may not include the documents.
+    Read-your-writes on another node is `Commit`, then its `manifest_seq` as `min_seq`. A message is seen whole
+    once it is put and not before, except a prefix that a flush inside it publishes (§8.4), and it stays put
+    whatever happens to the rest of its stream.
+  - **A failure** ends the call at the failing message: the messages before it stay put, and the server reads none
+    after it. The status is that message's ("Errors", below) and is sent at once, while the client may still be
+    sending. What the failing message leaves depends on the failure. A text that does not read as a valid document
+    of the collection (bad JSON, a field the schema refuses, a limit of §6.4.1), or a `blob` this database's store
+    does not hold (§9.6), refuses the whole message: none of its documents is put. A rejection met while the batch
+    is put (a limit of the memtable, a collection changed since the texts were read: ROADMAP 10.1.90) keeps the
+    documents before the rejected one, durable and visible, as §8.2.1 says of a batch whose document is rejected.
+    A failed write or sync leaves the message unseen, apart from a prefix that a flush inside it published, and
+    undecided until the server restarts (§8.2.1); until then a later write that reaches the writer answers
+    `UNAVAILABLE` with `PERSIA_POISONED`.
+  - **The count.** A failed call returns no `PutResponse`. Every status the `Put` handler returns carries the
+    metadata key `persia-put-count`: in decimal, the number of documents of the messages put before the failing
+    one, `0` included. That many documents, the first of the stream, were put as a `PutResponse` means it; a
+    document of the failing message is never counted, whatever that message left. The statuses tonic makes for the
+    stream itself (a message that does not decode or is above the maximum message size, a stream that ends inside
+    a message; "Errors", below) reach the handler, which returns them with their code and message unchanged and
+    adds the count. A status without the key says nothing about what was put: absent means unknown, never zero.
+  - **A call that ends with no answer of the service's** has no count: a client deadline that passes (tonic's
+    `CANCELLED`, with no request id either), a call its client cancels, a connection or a server that is lost.
+    Any message the server had received may then be put, at most one of them after the server saw the call end; a
+    server that is killed may keep a prefix of the batch it was writing (§8.2.1). Nothing is promised for a
+    connection lost without a reset: the server may not see that call end. A stream sent again, whole or from the
+    count on, leaves the same documents, since a put replaces the document of its id (§8.3), unless another call
+    wrote one of those ids in between.
+  - **The stop.** Once the stop begins (§14) the server reads no further message of an open stream, and puts none
+    it had read and not yet submitted. After the batch it is putting, the stream is answered `UNAVAILABLE` with
+    `PERSIA_CLOSED` and its count, the documents of every message put. A client that is still sending may read a
+    transport error in place of that answer, with no count.
+  - **Load.** The server bounds the writes it submits to the database at a time, over all calls (today one fewer
+    than the database's async threads, at least one; §14). That is a mitigation for reads that would queue behind
+    writes, not a promise that a read never waits, and a write whose call was dropped is not counted. A stream is
+    not read while its batch is put or waits its turn, so the transport's flow control holds a client that sends
+    faster than the server writes. The calls of one HTTP/2 connection share its flow-control window, so the other
+    calls of that connection may wait meanwhile: a client that puts in bulk and reads at the same time uses a
+    connection for each. Until ROADMAP 13.0.12 nothing bounds the streams of a connection, the connections, or how
+    long a stream stays open.
+- `Delete` and `Get` take a collection and a document id, and are the embedded `delete` and `get_json` of that
+  collection (§8.1), validated by the embedded API alone (ROADMAP 13.0.5). The collection is looked up by name at
+  each call: a name no collection has is `NOT_FOUND`, whatever its form, and so is a collection dropped while the
+  call waits; after a drop and a create the call reaches the new collection.
+  - `Delete` removes the document with that id. An id that has no document is not an error: the call succeeds, so
+    a retried `Delete` is safe (it is logged all the same, §8.3). An empty id is `INVALID_ARGUMENT` and one above
+    512 bytes `RESOURCE_EXHAUSTED` (§6.4.1). When the call returns, the delete is logged as the embedded `delete`
+    logs it (§8.2.1; the server leaves the database's durability at its default, `Fsync`) and no read on this node
+    sees the document any more (§8.4). The call asks for no commit, so `DeleteResponse.manifest_seq` may or may
+    not include the delete. A blob the document referred to is not removed with it: blobs are collected apart
+    (§9.5). `Delete` is a write: the stop refuses it ("Errors", below), and a read-only node (ROADMAP 13.2)
+    answers `FAILED_PRECONDITION`.
+  - `Get` returns the document in `document_json`: the output text of §6.4.1 as the embedded `get_json` writes it,
+    sent unchanged (`id`, then `blob`, then the fields in byte order of their names, so one document always gives
+    one text; its size: "Message sizes", below). An id that has no document returns no `document_json` (the field
+    is absent), as the embedded `get` returns none; it is not an error, and neither is an id no document can have
+    (empty, or above 512 bytes). `Get` checks `min_seq` first, so a `min_seq` above the newest commit is refused
+    ("Errors", below) also when the collection does not exist; then it looks the collection up, reads the node's
+    newest state, and reads `manifest_seq` last. The answer is never older than `min_seq`, and on the writer it
+    may hold a write newer than the `manifest_seq` returned with it.
 - `Search` takes a collection and a search request's JSON and returns the response's JSON. Its cursors stay inside
   the JSON (§7.4): a cursor belongs to its snapshot, so a cursor used after a write, or on another reader node, is
   refused.
 - `PutBlob` and `GetBlob` are unary (ROADMAP 13.0.7): the whole blob is one message, at most the server's maximum
-  message size (ROADMAP 13.0.12). A larger blob is refused with a limit error that names the cap; there are no ranges
-  and no resumed uploads. An empty `mime` in `PutBlob` is the embedded default, `application/octet-stream`. Streamed
-  blob calls (ROADMAP 11.2.5) are new calls beside these, never changes to them.
+  message size ("Message sizes", below, which bounds what the server reads and not what it sends). A `PutBlob`
+  message over that size is refused as any message is; a cap of the blob's own, its error, and what bounds a
+  `GetBlob` response are ROADMAP 13.0.7. There are no ranges and no resumed uploads. An empty `mime` in `PutBlob`
+  is the embedded default, `application/octet-stream`. Streamed blob calls (ROADMAP 11.2.5) are new calls beside
+  these, never changes to them.
 - `Commit` commits every collection (the embedded `Db::commit`); it names none.
 - `Stats` returns `manifest_seq` and the block cache's counters (hits, misses, entries, bytes, capacity, as the
   embedded `Db::block_cache_stats`); later counters are added as new fields.
+
+**Message sizes.** The server reads a request message of at most 17 MiB (17 825 792 bytes, the length a gRPC
+message's prefix declares). The cap is fixed and is the same for every call; ROADMAP 13.0.12 makes it a setting.
+It lets through every JSON text the embedded `put_json` takes: a `PutRequest` with one document of 16 MiB (§6.4.1)
+is at most 71 bytes longer than the document. A `PutRequest` holds as many documents as fit the cap, and a client
+sends more in further messages of the stream. "Too large" has three answers over the wire. A message over the cap
+is refused from its declared length, before its body is read, with tonic's `OUT_OF_RANGE` and no
+`persia-error-code` ("Errors", below): a unary call before the service runs, a `Put` when its stream reaches that
+message. In `Put` that status keeps its code and message, carries the stream's `persia-put-count`, and ends the
+call. A document whose text is over 16 MiB, in a message under the cap, is `INVALID_ARGUMENT`, as `put_json`
+refuses it (ROADMAP 10.1.88). A text of at most 16 MiB whose binary encoding (§6.4.2) is over 16 MiB is
+`RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`. The cap is the service's, not a call's: a schema over its own 4 MiB
+(§6.2.1), in a message under the cap, is refused by that rule, `INVALID_ARGUMENT`.
+
+The server does not bound what it sends. A `GetResponse` holds the text `get` writes (§6.4.1 "Output"), which can
+be longer than the text that was put and longer than `put_json` takes back (ROADMAP 10.1.89): numbers and dates
+come back in `get`'s own form, and a document written through the typed embedded API can read back as about six
+times its encoding, some 96 MiB for an encoding of 16 MiB. The client's receive limit decides what it reads:
+tonic's default is 4 MiB, a response above it fails in the client and not in the server, and a client that reads
+large documents back raises it. Each open call, unary or `Put`, can hold one request message of the cap in the
+server's memory, and more once the message is decoded: a `documents_json` entry with no text is 2 bytes of a
+`PutRequest` and 24 bytes decoded (on a 64-bit target), so a message of such entries takes about twelve times the
+cap, and its stream holds it while the batch waits its turn. Until ROADMAP 13.0.12 nothing bounds the calls of a
+connection, the connections, or how long a message may stay incomplete.
 
 **Sequence numbers.** Every response carries `manifest_seq`: the newest committed manifest seq this node had
 published when the call returned. It is a lower bound for a later `min_seq`, not the snapshot an answer was read
@@ -4499,22 +4598,26 @@ The metadata key `persia-error-code` holds the code's name (`PERSIA_NOT_FOUND`, 
 branch on, since several codes share a gRPC code. The service's own refusals carry it too: a node that is starting
 or stopping answers `UNAVAILABLE` with `PERSIA_CLOSED`; a `min_seq` above the newest commit of a read-write node
 (whose seqs come from no other node until ROADMAP 13.2) answers `ABORTED` with `PERSIA_CONFLICT`; an absent
-`BlobRef` answers `INVALID_ARGUMENT` with `PERSIA_INVALID_ARGUMENT`. No client meets a starting node yet: until
-ROADMAP 13.0.9 the server accepts only once its database is open, so during a start a client waits. A stopping
-node (§14) answers `PERSIA_CLOSED` to a write that reaches the service once the stop began, to any call that
-reaches it once the database is closing, and to a call whose job was still queued then. During a stop a client
-also sees the transport's refusals, which carry neither key and whose code is the client library's (observed with
-a tonic 0.14 client: a refused connection is `UNAVAILABLE`, a call started on a connection that was told to go
-away `CANCELLED`, a stream the stop cut `INTERNAL` or `CANCELLED`, and a call whose connection the server closed
-with no status `UNKNOWN`; that mapping depends on how the client is built, and tonic promises none of it; ROADMAP
-13.0.10). A call the server does not serve yet answers `UNIMPLEMENTED` without the key. So does tonic's handling
-before or around the service: a message that does not decode (`INTERNAL`), one larger than the maximum message
-size (`OUT_OF_RANGE`), an unknown method (`UNIMPLEMENTED`), a client deadline that passed (`CANCELLED`). Only
-`UNAVAILABLE` is worth retrying blindly, with backoff, as only `Transient` is in the embedded API; a poisoned
-writer stays unavailable until it is restarted.
+`BlobRef`, or a `Put` message with no documents, answers `INVALID_ARGUMENT` with `PERSIA_INVALID_ARGUMENT`. No
+client meets a starting node yet: until ROADMAP 13.0.9 the server accepts only once its database is open, so during
+a start a client waits. A stopping node (§14) answers `PERSIA_CLOSED` to a write that reaches the service once the
+stop began, to any call that reaches it once the database is closing, and to a call whose job was still queued
+then. During a stop a client also sees the transport's refusals, which carry none of the service's keys and whose
+code is the client library's (observed with a tonic 0.14 client: a refused connection is `UNAVAILABLE`, a call
+started on a connection that was told to go away `CANCELLED`, a stream the stop cut `INTERNAL` or `CANCELLED`, and
+a call whose connection the server closed with no status `UNKNOWN`; that mapping depends on how the client is
+built, and tonic promises none of it; ROADMAP 13.0.10). A call the server does not serve yet answers
+`UNIMPLEMENTED` without the key. So does tonic's handling before or around the service: a message that does not
+decode (`INTERNAL`), one larger than the maximum message size (`OUT_OF_RANGE`; "Message sizes", above), an unknown
+method (`UNIMPLEMENTED`), a client deadline that passed (`CANCELLED`). In a `Put` stream the first two, and a
+stream that ends inside a message (`INTERNAL`), reach the handler, which returns them with their code and message
+unchanged and adds `persia-put-count` ("Calls", above); they still carry no `persia-error-code`. A passed client
+deadline carries none of the three keys. Only `UNAVAILABLE` is worth retrying blindly, with backoff, as only
+`Transient` is in the embedded API; a poisoned writer stays unavailable until it is restarted.
 A write whose client gave up (`CANCELLED`, `DEADLINE_EXCEEDED`), that failed with `UNAVAILABLE`, `INTERNAL` or
 `DATA_LOSS`, or whose connection was closed with no status (`UNKNOWN` at a tonic client), may have been applied: a
-retried `Put` replaces the same documents, and a retried `CreateCollection` may answer `ALREADY_EXISTS`.
+retried `Put` replaces the same documents, a retried `Delete` succeeds again, and a retried `CreateCollection` may
+answer `ALREADY_EXISTS`.
 
 The status message is for people and not stable. For the codes a request causes (`NOT_FOUND`, `ALREADY_EXISTS`,
 `INVALID_ARGUMENT`, `RESOURCE_EXHAUSTED`, `FAILED_PRECONDITION`, `DEADLINE_EXCEEDED`), it is the embedded error's
@@ -4542,8 +4645,8 @@ with a `*_UNSPECIFIED = 0` value. The file imports nothing (no well-known types)
 field it does not know, so a request field whose loss would weaken a guarantee (a durability level, an expected blob
 id) is either echoed in the response, so the client sees what it got, or gated by a capability the server
 advertises. `persia.v1` stays the package through the 0.x releases, which may still break it (docs/stability.md);
-after 1.0 an incompatible change is a new package, `persia.v2`, served beside v1. Deadlines and the maximum message
-size are ROADMAP 13.0.12.
+after 1.0 an incompatible change is a new package, `persia.v2`, served beside v1. The maximum message size is fixed
+("Message sizes", above); that size as a setting, a limit on what the server sends, and deadlines are ROADMAP 13.0.12.
 
 ### 12.3 Auth and transport security
 TLS (rustls) optional-on by config; API keys / bearer tokens in v1; mTLS supported. No auth in embedded mode.
@@ -4608,25 +4711,27 @@ Server: flags → env (`PERSIA_*`) → optional TOML. Defaults MUST be productio
 Until ROADMAP 11.4.1 the server takes flags only: `--db <PATH>` (required; the open rule of §8.1, so a missing
 container is created), `--must-exist` (create nothing), `--listen <IP:PORT>` (default `127.0.0.1:7878`: loopback
 while the server has no authentication, ROADMAP 13.0.11; port 0 picks a free one), `--log-level`
-(`error`|`warn`|`info`|`debug`|`trace`, default `info`, plain text to standard error), `--version`. It serves
-read-write only until ROADMAP 13.2. It stops on SIGINT or SIGTERM (Ctrl-C on Windows), in this order (ROADMAP
-13.0.20). It stops accepting connections. From then on a write the server serves (`Commit`, `CreateCollection`,
-`DropCollection`; `Put` and `Delete` from ROADMAP 13.0.5, `PutBlob` from 13.0.7) that reaches the service is
-refused with `UNAVAILABLE` and `PERSIA_CLOSED` and is not applied; a read is still served, and so is a call in
-flight, until the database closes. The server waits for its connections to end, for at most the stop bound: 5
-seconds from the signal, a constant until ROADMAP 13.0.10 makes it a setting (with 11.4.1). A connection with no
-call in flight ends when its peer acknowledges the shutdown, so only a peer that never answers, one that connected
-and sent nothing, or a call that has not ended holds the wait to the bound. At the bound, or earlier once every
-connection has ended, the server closes the database: a job still queued is refused with `PERSIA_CLOSED`, a job
-that is running runs to its end, and the final commit is made. The close is never cut and the bound does not
-cover it, so a job that is running at the bound holds the stop past it. A write in flight whose job ends during
-the close is applied, and what its client reads is `PERSIA_CLOSED` or a closed connection: the status alone does
-not say that a write was not applied (§12.2 "Errors"). After the close a connection still open is closed with no
-status, which a client's library reports in its own way (§12.2 "Errors"), unless its `PERSIA_CLOSED` answer could
-still be written. The server exits 0, also when the bound cut the wait, which it logs as one warning. Whoever
-sends the signal and kills after a grace period allows for the bound and for the final commit. A second signal
-changes nothing (ROADMAP 13.0.10). A log line that cannot be written is dropped. Exit status: 2 for a usage error,
-3 when the open fails on corrupt bytes, 1 for any other failure.
+(`error`|`warn`|`info`|`debug`|`trace`, default `info`, plain text to standard error), `--version`. The maximum
+message size is fixed (§12.2 "Message sizes") until ROADMAP 13.0.12. It serves read-write only until ROADMAP 13.2.
+It stops on SIGINT or SIGTERM (Ctrl-C on Windows), in this order (ROADMAP 13.0.20). It stops accepting connections.
+From then on a write the server serves (`Put`, `Delete`, `Commit`, `CreateCollection`, `DropCollection`; `PutBlob`
+from ROADMAP 13.0.7) that reaches the service is refused with `UNAVAILABLE` and `PERSIA_CLOSED` and is not applied;
+a read is still served, and so is a call in flight, until the database closes. An open `Put` stream reads no
+further message: it is answered, once the batch it is applying has returned, with `PERSIA_CLOSED` and its count
+(§12.2). The server waits for its connections to end, for at most the stop bound: 5 seconds from the signal, a
+constant until ROADMAP 13.0.10 makes it a setting (with 11.4.1). A connection with no call in flight ends when its
+peer acknowledges the shutdown, so only a peer that never answers, one that connected and sent nothing, or a call
+that has not ended holds the wait to the bound. At the bound, or earlier once every connection has ended, the
+server closes the database: a job still queued is refused with `PERSIA_CLOSED`, a job that is running runs to its
+end, and the final commit is made. The close is never cut and the bound does not cover it, so a job that is running
+at the bound holds the stop past it. A write in flight whose job ends during the close is applied, and what its
+client reads is `PERSIA_CLOSED` or a closed connection: the status alone does not say that a write was not applied
+(§12.2 "Errors"). After the close a connection still open is closed with no status, which a client's library
+reports in its own way (§12.2 "Errors"), unless its `PERSIA_CLOSED` answer could still be written. The server exits
+0, also when the bound cut the wait, which it logs as one warning. Whoever sends the signal and kills after a grace
+period allows for the bound and for the final commit. A second signal changes nothing (ROADMAP 13.0.10). A log line
+that cannot be written is dropped. Exit status: 2 for a usage error, 3 when the open fails on corrupt bytes, 1 for
+any other failure.
 `PERSIA_LIB` is not a server knob. It is a runtime variable of the Go embedded SDK only
 (`persia_purego`, `docs/sdk/go.md`): the path of the shared library, read when that package's `Open`
 runs. The server does not read it, and a future server knob must not take that name.
@@ -4641,8 +4746,9 @@ apart from `cache_ram_bytes` and `cache_disk_*`, the caches of remote reads): un
 the open, at least 64 MiB, measured (ROADMAP 15.2.4 as revised by 15.2.25, ADR-0070 amended; the engine's first
 value was a fixed 8 MiB); every size is accepted, taken as it is, and 0 keeps nothing.
 Embedded only, with the cargo feature `async`: `async_threads`, the threads of a database's async pool
-(`OpenOptions::async_threads`), default `min(4, cores)`, 0 refused at open (ADR-0064); the server runs the default
-until ROADMAP 11.4.1.
+(`OpenOptions::async_threads`), default `min(4, cores)`, 0 refused at open (ADR-0064); the server sets
+`min(4, cores)` itself until ROADMAP 11.4.1 and bounds the writes it submits at a time from it: one fewer, and at
+least one (§12.2).
 
 ---
 

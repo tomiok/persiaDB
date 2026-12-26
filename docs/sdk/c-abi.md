@@ -307,6 +307,13 @@ A `put_batch` that returns success is seen whole from then on, and a failed one 
 the rejected one (SPEC §8.4). The ABI exposes one call so that rule is the core's alone. The JSON array is
 one buffer so the cgo call is one crossing, not one crossing per document.
 
+The Rust facade has a second batch rule for JSON. `Collection::put_batch_json` (ROADMAP 13.0.5; ADR-0063, amended)
+reads every text before it puts any document, so a text that is not a valid document refuses the whole call, and
+the server's `Put` puts each of its messages that way (SPEC §12.2). `persia_collection_put_batch` is not that call:
+as planned here, a rejected document keeps the ones before it. Which of the two rules the JSON array takes is
+decided when `persia-ffi` lands (ADR-0018). Until then a batch with one bad document gets two answers, one from a
+binding and one from the server, and a conformance scenario names the rule it expects (ROADMAP 14.1.2).
+
 Document JSON is an object with a string `id` (at most 512 bytes, SPEC §6.1) and the schema's fields.
 The core stores CBOR (SPEC §6.4). Unknown fields are rejected when the collection is strict, which is the
 default. Field types are `text`, `keyword`, `i64`, `f64`, `bool`, `datetime`, `stored`. `datetime` is an

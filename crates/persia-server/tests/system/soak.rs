@@ -1,11 +1,15 @@
-//! Many clients at once (SPEC §12.2 "Sequence numbers", "Errors", "Request ids"; ROADMAP 13.0.18), each on a
-//! connection of its own, against the binary.
+//! Many clients at once (SPEC §12.2 "Sequence numbers", "Errors", "Request ids"; ROADMAP 13.0.5, 13.0.18), each on
+//! a connection of its own, against the binary.
 
 use super::*;
 
 const CLIENTS: u64 = 8;
 /// The names every client creates and drops: where creates and drops of one name race.
 const SHARED: u64 = 5;
+/// The collection every client puts documents in, under ids of its own; nobody drops it.
+const DOCUMENTS: &str = "docs";
+/// How many ids each client puts: few, so that a stream often replaces a document, and a `Get` often finds one.
+const IDS: u64 = 6;
 
 /// What one client saw.
 #[derive(Debug, Default)]
@@ -16,8 +20,13 @@ struct Seen {
     shared: BTreeMap<String, i64>,
     /// The names of its own that it created and did not drop.
     own: BTreeSet<String>,
+    /// The documents of its own, each with the version its last answered `Put` stream held; none once its `Delete`
+    /// was answered.
+    documents: BTreeMap<String, Option<u64>>,
     /// How long each call took.
     latencies: Vec<Duration>,
+    /// How long each document call took: reported, like the others, and not asserted.
+    document_latencies: Vec<Duration>,
 }
 
 impl Seen {
@@ -60,6 +69,8 @@ fn returned(seq: u64, floor: u64, newest: &AtomicU64, context: &str) {
 /// a way the race allows.
 struct Churner {
     client: Client,
+    /// A second connection of this client's: a document that a `Put` on the first one answered is read on either.
+    other: Client,
     me: u64,
     seen: Seen,
     /// The newest seq this client was given.
@@ -163,6 +174,77 @@ impl Churner {
         let seq = committed.get_ref().manifest_seq;
         Some(self.seen.answer(&committed, seq, context))
     }
+
+    /// A `Put` stream of one to three messages, each of one or two documents under ids of this client's own that
+    /// differ, with a version of its own for each document: the step and its position in the stream. It succeeds:
+    /// nobody drops the collection.
+    async fn put(&mut self, step: u64, rng: &mut Rng, context: &str) -> Option<u64> {
+        let mut held = Vec::new();
+        let mut messages = Vec::new();
+        for _ in 0..=rng.below(3) {
+            let first = rng.below(IDS);
+            let texts = (0..=rng.below(2)).map(|n| {
+                let id = format!("c{}d{}", self.me, (first + n) % IDS);
+                let version = step * 100 + held.len() as u64;
+                let text = at_version(&id, version);
+                held.push((id, version));
+                text
+            });
+            messages.push(putting(DOCUMENTS, texts.collect()));
+        }
+        let put = self
+            .client
+            .put(support::sent(messages))
+            .await
+            .unwrap_or_else(|status| panic!("{context}: {status:?}"));
+        for (id, version) in held {
+            self.seen.documents.insert(id, Some(version));
+        }
+        let seq = put.get_ref().manifest_seq;
+        Some(self.seen.answer(&put, seq, context))
+    }
+
+    /// A `Delete` of the id `number` of this client's own, on its first connection. It succeeds whether or not the
+    /// id has a document (SPEC §12.2).
+    async fn delete(&mut self, number: u64, context: &str) -> Option<u64> {
+        let id = format!("c{}d{number}", self.me);
+        let deleted = self
+            .client
+            .delete(deleting(DOCUMENTS, &id))
+            .await
+            .unwrap_or_else(|status| panic!("{context}: {status:?}"));
+        self.seen.documents.insert(id, None);
+        let seq = deleted.get_ref().manifest_seq;
+        Some(self.seen.answer(&deleted, seq, context))
+    }
+
+    /// A `Get` of the id `number` of this client's own, at the newest seq this client was given, on its first
+    /// connection or on its second: the text of the last answered `Put` stream that held the id, on any connection
+    /// (SPEC §12.2: every read on this node sees it), and no document if none did or if its `Delete` was answered
+    /// since. Every write of the id was this client's, and each was answered before this call was sent.
+    async fn get(&mut self, number: u64, on_the_second: bool, context: &str) -> Option<u64> {
+        let id = format!("c{}d{number}", self.me);
+        let version = self.seen.documents.get(&id).copied().flatten();
+        let mut request = getting(DOCUMENTS, &id);
+        request.min_seq = self.last;
+        let client = if on_the_second {
+            &mut self.other
+        } else {
+            &mut self.client
+        };
+        let got = client
+            .get(request)
+            .await
+            .unwrap_or_else(|status| panic!("{context}: {status:?}"));
+        assert_eq!(
+            got.get_ref().document_json,
+            version.map(|version| at_version(&id, version)),
+            "{context}: Get of {id:?} on the client's {} connection is not what its answered calls left",
+            if on_the_second { "second" } else { "first" }
+        );
+        let seq = got.get_ref().manifest_seq;
+        Some(self.seen.answer(&got, seq, context))
+    }
 }
 
 /// How much one client does: `steps` calls, and none begun after `until`. A disk that is slow for a while (the
@@ -186,6 +268,7 @@ async fn churn(
 ) -> Seen {
     let mut churner = Churner {
         client: connect(addr).await.unwrap(),
+        other: connect(addr).await.unwrap(),
         me,
         seen: Seen::default(),
         last: 0,
@@ -199,7 +282,7 @@ async fn churn(
         let floor = newest.load(Ordering::SeqCst);
         let sent = Instant::now();
         let shared = format!("shared{}", rng.below(SHARED));
-        let call = rng.below(9);
+        let call = rng.below(14);
         // For the report of a soak that does not end: the call this client is waiting for.
         if let Some(doing) = doing.lock().unwrap().get_mut(usize::try_from(me).unwrap()) {
             *doing = format!("step {step} of {steps}, call {call} ({shared})");
@@ -210,15 +293,24 @@ async fn churn(
             4 | 5 => churner.create_own(step, &context).await,
             6 => churner.drop_own(&context).await,
             7 => churner.list(&context).await,
-            _ => churner.commit(&context).await,
+            8 => churner.commit(&context).await,
+            9 | 10 => churner.put(step, &mut rng, &context).await,
+            11 => churner.delete(rng.below(IDS), &context).await,
+            _ => {
+                let (number, on_the_second) = (rng.below(IDS), rng.below(2) == 1);
+                churner.get(number, on_the_second, &context).await
+            }
         };
         churner.seen.latencies.push(sent.elapsed());
+        if call > 8 {
+            churner.seen.document_latencies.push(sent.elapsed());
+        }
         if let Some(seq) = seq {
             returned(seq, floor, &newest, &context);
             let last = churner.last;
             assert!(
                 seq >= last,
-                "{context}: manifest_seq went back from {last} to {seq} on one connection"
+                "{context}: manifest_seq went back from {last} to {seq} for one client"
             );
             churner.last = seq;
         }
@@ -313,7 +405,11 @@ struct Total {
     ids: Vec<String>,
     /// The names the database must hold at the end.
     expected: BTreeSet<String>,
+    /// The documents the collection of documents must hold at the end, each with its version; none for an id whose
+    /// `Delete` was answered last. Each client has ids of its own.
+    documents: BTreeMap<String, Option<u64>>,
     latencies: Vec<Duration>,
+    document_latencies: Vec<Duration>,
 }
 
 impl Total {
@@ -326,8 +422,10 @@ impl Total {
                 *shared.entry(name).or_default() += net;
             }
             self.expected.extend(client.own);
+            self.documents.extend(client.documents);
             self.ids.extend(client.ids);
             self.latencies.extend(client.latencies);
+            self.document_latencies.extend(client.document_latencies);
         }
         for (name, net) in shared {
             assert!(
@@ -353,12 +451,62 @@ impl Total {
         responses
     }
 
+    /// The file after the stop holds every client's documents as its answered calls left them. Returns how many
+    /// documents that is.
+    fn assert_documents_are_kept(&self, db: &Db, context: &str) -> usize {
+        let collection = db.collection(DOCUMENTS).unwrap();
+        for (id, version) in &self.documents {
+            assert_eq!(
+                collection.get_json(id).unwrap(),
+                version.map(|version| at_version(id, version)),
+                "{context}: {id:?} in the file is not what the answered calls left"
+            );
+        }
+        self.documents.values().flatten().count()
+    }
+
     /// The latency below which `percent` of the calls ended.
     fn latency(&mut self, percent: usize) -> Duration {
-        self.latencies.sort_unstable();
-        let at = self.latencies.len().saturating_sub(1) * percent / 100;
-        self.latencies.get(at).copied().unwrap_or_default()
+        percentile(&mut self.latencies, percent)
     }
+}
+
+/// The latency below which `percent` of `latencies` are.
+fn percentile(latencies: &mut [Duration], percent: usize) -> Duration {
+    latencies.sort_unstable();
+    let at = latencies.len().saturating_sub(1) * percent / 100;
+    latencies.get(at).copied().unwrap_or_default()
+}
+
+/// Before the churn: the collection of the documents, which nobody drops, and creates of one name at once, six
+/// times. Adds the names they leave to `total`.
+fn collisions(
+    runtime: &tokio::runtime::Runtime,
+    addr: SocketAddr,
+    newest: &Arc<AtomicU64>,
+    total: &mut Total,
+    context: &str,
+) {
+    let hot: Vec<String> = (0..6).map(|n| format!("hot{n}")).collect();
+    runtime.block_on(async {
+        let mut clients = Vec::new();
+        for _ in 0..CLIENTS {
+            clients.push(connect(addr).await.unwrap());
+        }
+        let mut first = connect(addr).await.unwrap();
+        let created = first.create_collection(versioned(DOCUMENTS));
+        let created = tokio::time::timeout(LIMIT, created).await.unwrap();
+        let created = created.unwrap_or_else(|status| panic!("{context}: {status:?}"));
+        newest.fetch_max(created.get_ref().manifest_seq, Ordering::SeqCst);
+        for name in &hot {
+            let context = format!("{context}, {name}");
+            let colliding = collide(&clients, name, newest, &context);
+            let ids = tokio::time::timeout(LIMIT, colliding).await.unwrap();
+            total.ids.extend(ids);
+        }
+    });
+    total.expected.extend(hot);
+    total.expected.insert(DOCUMENTS.to_owned());
 }
 
 #[test]
@@ -375,24 +523,10 @@ fn many_clients_at_once_see_one_consistent_database() {
     let runtime = clients_runtime();
     let newest = Arc::new(AtomicU64::new(0));
     let mut total = Total::default();
+    collisions(&runtime, addr, &newest, &mut total, &context);
 
-    // Creates of one name at once, six times.
-    let hot: Vec<String> = (0..6).map(|n| format!("hot{n}")).collect();
-    runtime.block_on(async {
-        let mut clients = Vec::new();
-        for _ in 0..CLIENTS {
-            clients.push(connect(addr).await.unwrap());
-        }
-        for name in &hot {
-            let context = format!("{context}, {name}");
-            let colliding = collide(&clients, name, &newest, &context);
-            let ids = tokio::time::timeout(LIMIT, colliding).await.unwrap();
-            total.ids.extend(ids);
-        }
-    });
-    total.expected.extend(hot);
-
-    // Every client at once: creates and drops of shared names, of names of its own, listings and commits.
+    // Every client at once: creates and drops of shared names, of names of its own, listings and commits, and
+    // `Put` streams, deletes and reads of documents under ids of its own.
     let doing = Arc::new(Mutex::new(vec![
         String::new();
         usize::try_from(CLIENTS).unwrap()
@@ -445,16 +579,23 @@ fn many_clients_at_once_see_one_consistent_database() {
 
     drop(runtime);
     server.stop_cleanly(&context);
-    let names = on_disk(&path).collection_names().unwrap();
+    let found = on_disk(&path);
+    let names = found.collection_names().unwrap();
     assert_eq!(names, expected, "{context}");
+    let documents = total.assert_documents_are_kept(&found, &context);
     println!(
         "soak: seed {seed}, {CLIENTS} clients, {} of {} calls in {took:?} (p50 {:?}, p99 {:?}, max {:?}), \
-         {responses} request ids, {opens} read-only opens, {} collections",
+         {responses} request ids, {opens} read-only opens, {} collections; {} document calls (p50 {:?}, p99 {:?}, \
+         max {:?}), {documents} documents kept",
         total.latencies.len(),
         CLIENTS * steps,
         total.latency(50),
         total.latency(99),
         total.latency(100),
-        names.len()
+        names.len(),
+        total.document_latencies.len(),
+        percentile(&mut total.document_latencies, 50),
+        percentile(&mut total.document_latencies, 99),
+        percentile(&mut total.document_latencies, 100),
     );
 }

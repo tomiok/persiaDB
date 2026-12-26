@@ -453,7 +453,7 @@ mod tests {
 
         use crate::service::Node;
 
-        let service = WithRequestId::new(PersiaServiceServer::new(Node::opening()));
+        let service = WithRequestId::new(PersiaServiceServer::new(Node::opening(1)));
         let answer = |path: &str, id: &str| {
             let request = Request::builder()
                 .method("POST")
@@ -488,5 +488,45 @@ mod tests {
         );
         assert_eq!(id_of(&empty), "own-empty");
         assert!(empty.headers().get("persia-error-code").is_none());
+    }
+
+    /// The wrapper adds the id to a response and takes nothing from it: a status keeps its code, its embedded code
+    /// and the count of a `Put` (SPEC §12.2; ROADMAP 13.0.5) beside the id. A `Put` stream of no message, to a
+    /// node that is starting: the handler's refusal, with the count of a stream that put nothing.
+    #[test]
+    fn the_wrapper_keeps_a_statuss_metadata() {
+        use persia_proto::v1::persia_service_server::PersiaServiceServer;
+
+        use crate::service::Node;
+
+        let service = WithRequestId::new(PersiaServiceServer::new(Node::opening(1)));
+        let request = Request::builder()
+            .method("POST")
+            .uri("/persia.v1.PersiaService/Put")
+            .header("content-type", "application/grpc")
+            .header(KEY, "kept-put")
+            .body(tonic::body::Body::default())
+            .unwrap();
+        let response = block_on(service.clone().call(request)).unwrap();
+        let header = |name: &str| {
+            let mut values = response.headers().get_all(name).iter();
+            let value = values
+                .next()
+                .map(|value| value.to_str().unwrap().to_owned());
+            assert!(values.next().is_none(), "{name} twice");
+            value
+        };
+        assert_eq!(header("grpc-status").as_deref(), Some("14"), "UNAVAILABLE");
+        assert_eq!(
+            header("persia-error-code").as_deref(),
+            Some("PERSIA_CLOSED")
+        );
+        assert_eq!(header("persia-put-count").as_deref(), Some("0"));
+        assert_eq!(id_of(&response), "kept-put");
+        // The message as it travels, percent-encoded: it names the id the response carries.
+        assert_eq!(
+            header("grpc-message").as_deref(),
+            Some("PERSIA_CLOSED:%20the%20server%20is%20starting%20(request%20id%20kept-put)")
+        );
     }
 }

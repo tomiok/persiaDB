@@ -121,20 +121,20 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 - `persia-server` is a gRPC server (ROADMAP 13.0.4; SPEC §12.2, §14), no longer the placeholder of `v0.1.0-alpha`:
   `persia-server --db <PATH>` serves one database over `persia.proto` v1, through the embedded `AsyncDb` (ADR-0064
   amended). It serves `Commit`, `Stats`, `CreateCollection`, `ListCollections` and `DropCollection` (ROADMAP
-  13.0.18); the document, search and blob calls answer `UNIMPLEMENTED` and name the ROADMAP leaf that wires them.
-  `CreateCollection` returns the schema its own call stored, with its field ids (ROADMAP 13.0.23);
-  `ListCollections` returns every name in byte order, and refuses a `min_seq` above the node's newest commit with
-  `ABORTED` and `PERSIA_CONFLICT`. Flags: `--db` (required; a missing database is created), `--must-exist`,
-  `--listen <IP:PORT>` (default `127.0.0.1:7878`: loopback, since the server has no authentication yet),
-  `--log-level` and `--version`. It stops on SIGINT or SIGTERM (Ctrl-C on Windows; ROADMAP 13.0.20): it stops
-  accepting, refuses with `UNAVAILABLE` and `PERSIA_CLOSED` the writes that reach it from then on, serves reads and
-  the calls in flight, waits at most 5 seconds for its connections to end (a peer that never answers the shutdown,
-  or one that connected and sent nothing, holds that wait for 5 seconds and no longer; the close is not counted in
-  it), closes the database with its final commit, and exits 0, with a warning in the log when that bound cut the
-  wait. A connection still open after the close is closed with no status (a tonic client reads `UNKNOWN`) unless
-  its `PERSIA_CLOSED` answer could still be written. Exit status: 2 for a usage error, 3 when the open fails on
-  corrupt bytes, 1 for any other failure. The Windows archive of `persia-server` imports `ws2_32.dll` (Windows
-  Sockets).
+  13.0.18); the document calls came with ROADMAP 13.0.5 (below), and the search and blob calls answer
+  `UNIMPLEMENTED` and name the ROADMAP leaf that wires them. `CreateCollection` returns the schema its own call
+  stored, with its field ids (ROADMAP 13.0.23); `ListCollections` returns every name in byte order, and refuses a
+  `min_seq` above the node's newest commit with `ABORTED` and `PERSIA_CONFLICT`. Flags: `--db` (required; a missing
+  database is created), `--must-exist`, `--listen <IP:PORT>` (default `127.0.0.1:7878`: loopback, since the server
+  has no authentication yet), `--log-level` and `--version`. It stops on SIGINT or SIGTERM (Ctrl-C on Windows;
+  ROADMAP 13.0.20): it stops accepting, refuses with `UNAVAILABLE` and `PERSIA_CLOSED` the writes that reach it
+  from then on, serves reads and the calls in flight, waits at most 5 seconds for its connections to end (a peer
+  that never answers the shutdown, or one that connected and sent nothing, holds that wait for 5 seconds and no
+  longer; the close is not counted in it), closes the database with its final commit, and exits 0, with a warning
+  in the log when that bound cut the wait. A connection still open after the close is closed with no status (a
+  tonic client reads `UNKNOWN`) unless its `PERSIA_CLOSED` answer could still be written. Exit status: 2 for a
+  usage error, 3 when the open fails on corrupt bytes, 1 for any other failure. The Windows archive of
+  `persia-server` imports `ws2_32.dll` (Windows Sockets).
 - `persia-server` maps errors to gRPC statuses and gives every call a request id (ROADMAP 13.0.8; SPEC §12.2
   "Errors" and "Request ids", ADR-0079 item 7). A failed call's gRPC code follows the embedded `ErrorCode`
   (`NotFound` → `NOT_FOUND`, `AlreadyExists` → `ALREADY_EXISTS`, `Conflict` → `ABORTED`, `InvalidArgument` →
@@ -148,7 +148,7 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   to 1024 bytes. A request may send `x-request-id` (1 to 128 bytes of letters, digits, `-`, `_`, `.`, `:`); the
   server makes one otherwise, returns it on every response the service produces (in the initial metadata of a
   success, with the status of a failure), and records it in the call's `tracing` span. `docs/stability.md` covers
-  the codes and the two key names.
+  the codes and the key names (these two, and `persia-put-count`, which came with `Put`: below).
 - `Collection::schema_json` and `AsyncCollection::schema_json` (ROADMAP 10.1.87; ADR-0063 and ADR-0064 amended): a
   collection's schema as JSON on `persia::Result`, with every option, its field ids and its analyzer versions.
   `Collection::schema` followed by `CollectionSchema::to_json` returns an engine error type. `persia-server` no
@@ -158,6 +158,52 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   of `Collection::schema_json`. The text is the create's own: a drop of the collection, or another create of its
   name, that runs afterwards does not change it, where `Collection::schema` reads the collection the name reaches
   at that moment.
+- `Collection::put_batch_json` and `AsyncCollection::put_batch_json` (ROADMAP 13.0.5; ADR-0063 and ADR-0064
+  amended): `put_batch` of documents given as JSON texts, each read with the collection's schema. Every text is read
+  before any document is put, so a text that is not a valid document fails the call and puts nothing; its message
+  starts with the text's position, counted from 0 (`document 1 of the batch: ...`). A closed or read-only database
+  and a dropped collection are refused before a text is read. A document rejected while the batch is put keeps the
+  ones before it, as in `put_batch`.
+- `persia-server` serves `Delete` and `Get` (ROADMAP 13.0.5; SPEC §12.2, ADR-0079 item 8): the embedded `delete`
+  and `get_json` of a collection, validated by the embedded API alone. `Delete` of an id that has no document
+  succeeds, so a retried `Delete` is safe; an empty id is `INVALID_ARGUMENT`, one above 512 bytes
+  `RESOURCE_EXHAUSTED`, and a read-only node (ROADMAP 13.2) answers `FAILED_PRECONDITION`. The call asks for no
+  commit, so `DeleteResponse.manifest_seq` may or may not include the delete. `Get` returns the text the embedded
+  `get_json` writes, unchanged, and no `document_json` for an id that has no document or that no document can have
+  (empty, or above 512 bytes). It checks `min_seq` first: one above the node's newest commit is `ABORTED` with
+  `PERSIA_CONFLICT`, also when the collection does not exist. A name no collection has is `NOT_FOUND` for both
+  calls, and the collection is looked up at every call. A `Delete` that reaches the service once the server is
+  stopping is refused with `UNAVAILABLE` and `PERSIA_CLOSED` and is not applied.
+- `persia-server` reads a request message of at most 17 MiB (17 825 792 bytes; ROADMAP 13.0.5, SPEC §12.2 "Message
+  sizes", ADR-0079 item 8): one fixed limit for every call, with no flag, above the 16 MiB of the longest JSON text
+  the embedded `put_json` takes (SPEC §6.4.1). A longer message is refused from its declared length, before its
+  body is read, with tonic's `OUT_OF_RANGE` and no `persia-error-code`: before the service runs for a unary call,
+  and in `Put` when the stream reaches that message. A schema over its own 4 MiB, in a message under the limit, is
+  refused by the schema's rule (`INVALID_ARGUMENT`), not by the transport. The server does not
+  bound what it sends: a `Get` response can be larger than the text that was put (about six times at worst, some
+  96 MiB for a document whose encoding is 16 MiB), so a client that reads large documents back raises its own
+  receive limit (4 MiB by default in tonic). The size as a setting, a send limit, concurrency and deadlines are
+  ROADMAP 13.0.12.
+- `persia-server` serves `Put` (ROADMAP 13.0.5; SPEC §12.2, ADR-0079 item 8): a client stream whose messages are
+  each one batch for one collection (a stream may name several), put in order through `put_batch_json`; the server
+  reads the next message only once the batch returned. A message with no document is `INVALID_ARGUMENT`; a stream
+  with no message succeeds. `PutResponse` means every document of every message was put as the embedded `put_batch`
+  puts it (SPEC §8.2.1, §8.4), not committed: the call asks for no commit and waits for none, and a memtable that
+  fills commits, so `manifest_seq` may or may not include the documents. The first failure ends the call. A text
+  that does not read, or a document the schema refuses, refuses its whole message; a rejection met while the batch
+  is put (a limit of the memtable, a collection changed) keeps the documents before it; a failed write or sync
+  leaves the message unseen, apart from a prefix a flush inside it published, and undecided until the server
+  restarts, and later writes answer `PERSIA_POISONED`. "Too large" has three answers: a message over 17 MiB ends
+  the stream with tonic's `OUT_OF_RANGE` and no `persia-error-code`, a document's text over 16 MiB is
+  `INVALID_ARGUMENT`, and a text under 16 MiB whose encoding is over 16 MiB is `RESOURCE_EXHAUSTED` with
+  `PERSIA_LIMIT`. Every status the `Put` handler returns carries a third metadata key, `persia-put-count`: in
+  decimal, the number of documents of the messages put before the failing one, 0 included. tonic's own stream
+  errors carry it too, with their code and message unchanged; a status without the key says nothing about what was
+  put (a client deadline that passed is tonic's `CANCELLED`, with no count). A stream open when the server stops
+  reads no further message and is answered `UNAVAILABLE` with `PERSIA_CLOSED` and its count, after the batch it is
+  applying. The end of a stream writes nothing. The server bounds the writes it submits to the database at a time
+  (`Commit`, `CreateCollection`, `DropCollection`, `Delete` and each `Put` message; ADR-0064 amended).
+  `docs/stability.md` covers the third key name.
 
 ### Changed
 

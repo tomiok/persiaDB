@@ -2,14 +2,16 @@
 //!
 //! The database is an [`AsyncDb`] (ADR-0064, amended for ROADMAP 13.0.4): its work runs on the database's own
 //! threads, and a handler only queues a job and awaits it, so a call whose client went away drops its future,
-//! which skips a queued job. No handler uses `spawn_blocking`.
+//! which skips a queued job; a cancelled `Put` stream may read as ended instead, so the end of a stream writes
+//! nothing. No handler uses `spawn_blocking`.
 
+use std::future::Future;
 use std::sync::{PoisonError, RwLock};
 
-use persia::AsyncDb;
+use persia::{AsyncDb, JobFuture};
 use persia_proto::v1 as proto;
 use persia_proto::v1::persia_service_server::PersiaService;
-use tokio::sync::watch;
+use tokio::sync::{Semaphore, SemaphorePermit, watch};
 use tonic::{Request, Response, Status};
 
 use crate::request_id::RequestId;
@@ -40,14 +42,33 @@ pub(crate) struct Node {
     /// it reads no phase. Set after the phase has turned (a node that is starting has none to turn: see
     /// [`Node::ready`]), and never unset.
     stopping: watch::Sender<bool>,
+    /// The write gate (SPEC §12.2 "Load"; ADR-0064, amended for ROADMAP 13.0.5): a write holds one of its permits
+    /// from before its job is queued until the job returned, so the server has at most that many writes submitted
+    /// at a time. Never closed.
+    gate: Semaphore,
+}
+
+/// Where the `Put` loop takes the next message of its stream from: tonic's stream in the handler, and a queue that
+/// a unit test fills by hand, so the loop's order is tested with no network.
+pub(crate) trait Messages {
+    /// The next message; `None` once the stream ended; tonic's status for a stream that broke.
+    fn next(&mut self) -> impl Future<Output = Result<Option<proto::PutRequest>, Status>> + Send;
+}
+
+impl Messages for tonic::Streaming<proto::PutRequest> {
+    fn next(&mut self) -> impl Future<Output = Result<Option<proto::PutRequest>, Status>> + Send {
+        self.message()
+    }
 }
 
 impl Node {
-    /// A node whose database is not open yet.
-    pub(crate) fn opening() -> Self {
+    /// A node whose database is not open yet, which submits at most `write_permits` writes at a time, and at least
+    /// one: a gate of none would hold every write until the stop.
+    pub(crate) fn opening(write_permits: usize) -> Self {
         Self {
             phase: RwLock::new(Phase::Opening),
             stopping: watch::Sender::new(false),
+            gate: Semaphore::new(write_permits.clamp(1, Semaphore::MAX_PERMITS)),
         }
     }
 
@@ -77,14 +98,8 @@ impl Node {
     }
 
     /// Completes once the stop began, also for a waiter that starts later. For a handler to race against the read
-    /// of its client's next message, never against a job: a write that started runs to its end.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "its first user is the `Put` stream of ROADMAP 13.0.5; until then only the tests call it"
-        )
-    )]
+    /// of its client's next message and against its wait for the write gate, never against a job: a write that
+    /// started runs to its end.
     pub(crate) async fn stopping(&self) {
         let mut seen = self.stopping.subscribe();
         // The sender is this node's, which the borrow keeps alive: the wait ends only by the signal.
@@ -120,8 +135,8 @@ impl Node {
         }
     }
 
-    /// `f`, which queues a write, on a database that serves: every write the server serves is submitted through
-    /// here (SPEC §14). A stopping node refuses it under the read side of the lock that would queue it, so no
+    /// `f`, which queues a write, on a database that serves: the phase's half of [`Node::write`], which is the one
+    /// caller a write has. A stopping node refuses it under the read side of the lock that would queue it, so no
     /// write is queued once [`Node::stop`] has returned. The refusal says only that this call queued nothing: a
     /// write queued before the stop may still be applied during the close.
     fn for_write<T>(&self, id: &RequestId, f: impl FnOnce(&AsyncDb) -> T) -> Result<T, Status> {
@@ -130,6 +145,53 @@ impl Node {
             Phase::Opening => Err(status::not_serving("starting", id)),
             Phase::Stopping(_) | Phase::Closing => Err(status::not_serving("stopping", id)),
         }
+    }
+
+    /// What a write is answered once the stop's signal is set: its phase's refusal, so a node that the stop found
+    /// starting still answers that it is starting.
+    fn refused_at_the_stop(&self, id: &RequestId) -> Status {
+        match self.for_write(id, |_| ()) {
+            Err(refused) => refused,
+            // The signal without the phase: a `Node::ready` after a stop, an order `serve` never makes.
+            Ok(()) => status::not_serving("stopping", id),
+        }
+    }
+
+    /// A permit of the write gate, or the refusal of a write that was still waiting for one when the stop began.
+    /// The permit first: a write that finds one free is answered by its phase, in [`Node::for_write`].
+    async fn permit(&self, id: &RequestId) -> Result<SemaphorePermit<'_>, Status> {
+        tokio::select! {
+            biased;
+            permit = self.gate.acquire() => match permit {
+                Ok(permit) => Ok(permit),
+                // The gate is never closed; a closed one would have no permit to give.
+                Err(_) => Err(self.refused_at_the_stop(id)),
+            },
+            () = self.stopping() => Err(self.refused_at_the_stop(id)),
+        }
+    }
+
+    /// One write, from the gate to its job's end: every write the server serves goes through here (SPEC §14,
+    /// §12.2 "Load"). It takes a permit of the write gate, waiting for one while the server has as many writes
+    /// submitted as the gate has permits; then `queue` queues the job, on a database that serves
+    /// ([`Node::for_write`]); then the job is awaited, and the permit is given back once it returned.
+    ///
+    /// The wait for a permit ends when the stop begins, with the stop's refusal and nothing queued. The job is
+    /// never raced against anything: a write that was queued is awaited to its end, never dropped, since a job
+    /// dropped while it is queued is skipped and the answer would say that it ran.
+    ///
+    /// A handler that is dropped (its client reset the call) gives its permit back at once, while a job of its
+    /// that had started runs on, no longer counted.
+    async fn write<T>(
+        &self,
+        id: &RequestId,
+        queue: impl FnOnce(&AsyncDb) -> persia::Result<JobFuture<T>>,
+    ) -> Result<T, Status> {
+        let _permit = self.permit(id).await?;
+        let job = self
+            .for_write(id, queue)?
+            .map_err(|err| status::from_error(err, id))?;
+        job.await.map_err(|err| status::from_error(err, id))
     }
 
     /// The `manifest_seq` of a response (SPEC §12.2): the committed seq (§8.4), read once the call's own work has
@@ -148,6 +210,68 @@ impl Node {
         }
         Ok(())
     }
+
+    /// The `Put` call over `messages` (ROADMAP 13.0.5; SPEC §12.2): [`Node::put_messages`], and on every status it
+    /// returns, tonic's for a stream that broke included, the count of the documents the stream put
+    /// (`persia-put-count`). A status keeps its code, its message and its other metadata.
+    pub(crate) async fn put_stream<M: Messages>(
+        &self,
+        id: &RequestId,
+        messages: M,
+    ) -> Result<proto::PutResponse, Status> {
+        let mut put = 0;
+        match self.put_messages(id, messages, &mut put).await {
+            Ok(manifest_seq) => Ok(proto::PutResponse { manifest_seq }),
+            Err(status) => Err(status::with_put_count(status, put)),
+        }
+    }
+
+    /// The loop of `Put`: the messages of one stream, put in order, one at a time. `put` counts the documents of the
+    /// messages put so far: a message is counted once its batch returned, whole, and never before. Returns the
+    /// `manifest_seq` of the answer, read after the last batch returned.
+    ///
+    /// - One message is one `AsyncCollection::put_batch_json` job, through [`Node::write`]; its collection is looked
+    ///   up when the message is put, under the lock that queues the job. A message with no documents is refused.
+    /// - The next message is read only once the batch returned, so a stream has one job and one decoded message at
+    ///   a time, and the transport's flow control holds its client meanwhile.
+    /// - The first failure ends the call at once, with the rest of the stream unread. That holds for tonic's own
+    ///   status too (a message that does not decode or is above the maximum size, a stream that ends inside a
+    ///   message), which passes as it is: after it the decoder would read the refused body as the next prefix.
+    /// - The end of the stream writes nothing and asks for no commit: tonic reports a stream that its client
+    ///   cancelled as one that ended.
+    /// - Once the stop began no further message is read: the read is raced against the stop's signal, the stop
+    ///   first, and a message that was read is refused at the gate or by its phase. A job is never raced: the batch
+    ///   in flight returns and is counted before the stream is answered.
+    async fn put_messages<M: Messages>(
+        &self,
+        id: &RequestId,
+        mut messages: M,
+        put: &mut u64,
+    ) -> Result<u64, Status> {
+        loop {
+            let read = tokio::select! {
+                biased;
+                () = self.stopping() => return Err(self.refused_at_the_stop(id)),
+                read = messages.next() => read,
+            };
+            let Some(message) = read? else { break };
+            let proto::PutRequest {
+                collection,
+                documents_json,
+            } = message;
+            if documents_json.is_empty() {
+                return Err(status::invalid("a Put message holds no document"));
+            }
+            let documents = u64::try_from(documents_json.len()).unwrap_or(u64::MAX);
+            self.write(id, move |db| {
+                db.collection(&collection)
+                    .map(|collection| collection.put_batch_json(documents_json))
+            })
+            .await?;
+            *put = put.saturating_add(documents);
+        }
+        self.manifest_seq(id)
+    }
 }
 
 #[tonic::async_trait]
@@ -161,8 +285,9 @@ impl PersiaService for Node {
     ) -> Result<Response<proto::CreateCollectionResponse>, Status> {
         let id = RequestId::of(&request);
         let schema_json = request.into_inner().schema_json;
-        let job = self.for_write(&id, |db| db.create_collection_json_stored(schema_json))?;
-        let (_, schema_json) = job.await.map_err(|err| status::from_error(err, &id))?;
+        let (_, schema_json) = self
+            .write(&id, |db| Ok(db.create_collection_json_stored(schema_json)))
+            .await?;
         let manifest_seq = self.manifest_seq(&id)?;
         Ok(Response::new(proto::CreateCollectionResponse {
             schema_json,
@@ -194,33 +319,65 @@ impl PersiaService for Node {
     ) -> Result<Response<proto::DropCollectionResponse>, Status> {
         let id = RequestId::of(&request);
         let name = request.into_inner().name;
-        let job = self.for_write(&id, |db| db.drop_collection(name))?;
-        job.await.map_err(|err| status::from_error(err, &id))?;
+        self.write(&id, |db| Ok(db.drop_collection(name))).await?;
         let manifest_seq = self.manifest_seq(&id)?;
         Ok(Response::new(proto::DropCollectionResponse {
             manifest_seq,
         }))
     }
 
+    /// The `Put` stream (ROADMAP 13.0.5; SPEC §12.2): [`Node::put_stream`] over tonic's stream.
     async fn put(
         &self,
-        _request: Request<tonic::Streaming<proto::PutRequest>>,
+        request: Request<tonic::Streaming<proto::PutRequest>>,
     ) -> Result<Response<proto::PutResponse>, Status> {
-        Err(status::unserved("Put", "13.0.5"))
+        let id = RequestId::of(&request);
+        let answer = self.put_stream(&id, request.into_inner()).await?;
+        Ok(Response::new(answer))
     }
 
+    /// `AsyncCollection::delete` (ROADMAP 13.0.5; SPEC §12.2), with no check of the server's own on the name or the
+    /// id: the embedded call validates, so the delete of an id that has no document succeeds. A write: a stopping
+    /// node refuses it before the collection is looked up. The handle is looked up at this call, under the lock that
+    /// queues the job; the call asks for no commit, and `manifest_seq` is read after the job.
     async fn delete(
         &self,
-        _request: Request<proto::DeleteRequest>,
+        request: Request<proto::DeleteRequest>,
     ) -> Result<Response<proto::DeleteResponse>, Status> {
-        Err(status::unserved("Delete", "13.0.5"))
+        let id = RequestId::of(&request);
+        let named = request.into_inner();
+        self.write(&id, |db| {
+            db.collection(&named.collection)
+                .map(|collection| collection.delete(named.id))
+        })
+        .await?;
+        let manifest_seq = self.manifest_seq(&id)?;
+        Ok(Response::new(proto::DeleteResponse { manifest_seq }))
     }
 
+    /// `AsyncCollection::get_json` (ROADMAP 13.0.5; SPEC §12.2), its text sent unchanged, with no check of the
+    /// server's own on the name or the id. The order is the contract's: `min_seq` first, so one above the newest
+    /// commit is refused also when the collection does not exist; then the collection, looked up at this call; then
+    /// the read; `manifest_seq` last. A document that is not there is an absent field, never an empty text.
     async fn get(
         &self,
-        _request: Request<proto::GetRequest>,
+        request: Request<proto::GetRequest>,
     ) -> Result<Response<proto::GetResponse>, Status> {
-        Err(status::unserved("Get", "13.0.5"))
+        let id = RequestId::of(&request);
+        let named = request.into_inner();
+        self.at_least(named.min_seq, &id)?;
+        let job = self
+            .with_db(&id, |db| {
+                db.collection(&named.collection)
+                    .map(|collection| collection.get_json(named.id))
+            })?
+            .map_err(|err| status::from_error(err, &id))?;
+        let document_json = job.await.map_err(|err| status::from_error(err, &id))?;
+        let manifest_seq = self.manifest_seq(&id)?;
+        Ok(Response::new(proto::GetResponse {
+            document_json,
+            manifest_seq,
+        }))
     }
 
     async fn search(
@@ -249,8 +406,7 @@ impl PersiaService for Node {
         request: Request<proto::CommitRequest>,
     ) -> Result<Response<proto::CommitResponse>, Status> {
         let id = RequestId::of(&request);
-        let job = self.for_write(&id, AsyncDb::commit)?;
-        job.await.map_err(|err| status::from_error(err, &id))?;
+        self.write(&id, |db| Ok(db.commit())).await?;
         let manifest_seq = self.manifest_seq(&id)?;
         Ok(Response::new(proto::CommitResponse { manifest_seq }))
     }
@@ -281,14 +437,95 @@ impl PersiaService for Node {
 mod tests {
     #![allow(clippy::unwrap_used)] // Tests: inputs are fixed.
 
+    use std::collections::VecDeque;
     use std::future::Future;
-    use std::task::{Context, Waker};
+    use std::pin::pin;
+    use std::sync::{Arc, Mutex};
+    use std::task::{Context, Poll, Waker};
 
     use persia::{Document, OpenOptions};
     use tonic::Code;
 
     use super::*;
     use crate::test_hold::{Hold, within};
+
+    /// The write gate of the tests that are not about its size: three permits, as many as writes any of them has
+    /// in flight at once, and more than one, so that the gate is not what orders two writes.
+    const GATE: usize = 3;
+
+    /// One message of a `Put` stream: documents with these ids and no fields, for `collection`.
+    fn message(collection: &str, ids: &[&str]) -> proto::PutRequest {
+        proto::PutRequest {
+            collection: collection.to_owned(),
+            documents_json: ids
+                .iter()
+                .map(|id| format!(r#"{{"id": "{id}"}}"#))
+                .collect(),
+        }
+    }
+
+    /// What a [`Queue`] holds: the messages not read yet, and whether the stream ends after them.
+    #[derive(Default)]
+    struct Queued {
+        messages: VecDeque<proto::PutRequest>,
+        ended: bool,
+    }
+
+    /// A `Put` stream that a test hands over by hand, in place of tonic's: the source of the `Put` loop. A stream
+    /// that holds no message and has not ended is pending and wakes nobody: a test polls its handler by hand, or
+    /// waits for what does wake it (a job, the stop).
+    #[derive(Clone, Default)]
+    struct Queue(Arc<Mutex<Queued>>);
+
+    impl Queue {
+        /// A stream of `messages` that then ends.
+        fn ended(messages: impl IntoIterator<Item = proto::PutRequest>) -> Self {
+            let stream = Self::open(messages);
+            stream.0.lock().unwrap().ended = true;
+            stream
+        }
+
+        /// A stream of `messages` whose client then neither sends nor ends.
+        fn open(messages: impl IntoIterator<Item = proto::PutRequest>) -> Self {
+            let stream = Self::default();
+            stream.0.lock().unwrap().messages.extend(messages);
+            stream
+        }
+
+        /// One more message, as a client that sends it now.
+        fn send(&self, message: proto::PutRequest) {
+            self.0.lock().unwrap().messages.push_back(message);
+        }
+
+        /// How many messages the handler has not asked for yet.
+        fn unread(&self) -> usize {
+            self.0.lock().unwrap().messages.len()
+        }
+    }
+
+    impl Messages for Queue {
+        fn next(
+            &mut self,
+        ) -> impl Future<Output = Result<Option<proto::PutRequest>, Status>> + Send {
+            let stream = Arc::clone(&self.0);
+            std::future::poll_fn(move |_| {
+                let mut queued = stream.lock().unwrap();
+                match queued.messages.pop_front() {
+                    Some(message) => Poll::Ready(Ok(Some(message))),
+                    None if queued.ended => Poll::Ready(Ok(None)),
+                    None => Poll::Pending,
+                }
+            })
+        }
+    }
+
+    /// The `persia-put-count` of a status, if it carries one.
+    fn put_count(status: &Status) -> Option<&str> {
+        status
+            .metadata()
+            .get(status::PUT_COUNT_KEY)
+            .map(|count| count.to_str().unwrap())
+    }
 
     /// The handlers need no network and no particular runtime: `AsyncDb`'s futures are polled by any executor.
     fn block_on<F: Future>(future: F) -> F::Output {
@@ -307,13 +544,24 @@ mod tests {
             .unwrap()
     }
 
-    /// What each served call answers: its `manifest_seq`, or its status.
+    /// What each served call answers: its `manifest_seq`, or its status. `Delete` and `Get` name the document
+    /// `unflushed` of the collection `kept`, which the test of the stopping node has, and `Put` is a stream of one
+    /// message, the document `streamed` for that collection.
     fn answers(node: &Node) -> Vec<(&'static str, Result<u64, Status>)> {
         let schema_json = r#"{"name": "made", "fields": {}}"#.to_owned();
         let create = proto::CreateCollectionRequest { schema_json };
         let list = proto::ListCollectionsRequest { min_seq: 0 };
         let drop = proto::DropCollectionRequest {
             name: "kept".to_owned(),
+        };
+        let delete = proto::DeleteRequest {
+            collection: "kept".to_owned(),
+            id: "unflushed".to_owned(),
+        };
+        let get = proto::GetRequest {
+            collection: "kept".to_owned(),
+            id: "unflushed".to_owned(),
+            min_seq: 0,
         };
         vec![
             (
@@ -337,6 +585,24 @@ mod tests {
                     .map(|answer| answer.into_inner().manifest_seq),
             ),
             (
+                "Delete",
+                block_on(node.delete(Request::new(delete)))
+                    .map(|answer| answer.into_inner().manifest_seq),
+            ),
+            (
+                "Get",
+                block_on(node.get(Request::new(get)))
+                    .map(|answer| answer.into_inner().manifest_seq),
+            ),
+            (
+                "Put",
+                block_on(node.put_stream(
+                    &RequestId::generate(),
+                    Queue::ended([message("kept", &["streamed"])]),
+                ))
+                .map(|answer| answer.manifest_seq),
+            ),
+            (
                 "DropCollection",
                 block_on(node.drop_collection(Request::new(drop)))
                     .map(|answer| answer.into_inner().manifest_seq),
@@ -352,20 +618,29 @@ mod tests {
             .collect()
     }
 
-    /// `refused` is the refusal of a node that is `doing` ("starting" or "stopping").
+    /// `refused` says that the node is `doing` ("starting" or "stopping"): `UNAVAILABLE` as `PERSIA_CLOSED`.
     #[track_caller]
-    fn assert_not_serving(call: &str, refused: &Status, doing: &str) {
+    fn assert_closed(call: &str, refused: &Status, doing: &str) {
         assert_eq!(refused.code(), Code::Unavailable, "{call}");
         assert_eq!(error_code(refused), "PERSIA_CLOSED", "{call}");
         let text = format!("PERSIA_CLOSED: the server is {doing} (request id ");
         assert!(refused.message().starts_with(&text), "{call}: {refused:?}");
     }
 
+    /// `refused` is the refusal of a node that is `doing` ("starting" or "stopping") to a call that did nothing:
+    /// a `Put` carries the count of a stream that put nothing, and no other call carries a count.
+    #[track_caller]
+    fn assert_not_serving(call: &str, refused: &Status, doing: &str) {
+        assert_closed(call, refused, doing);
+        let count = (call == "Put").then_some("0");
+        assert_eq!(put_count(refused), count, "{call}: {refused:?}");
+    }
+
     #[test]
     fn a_node_serves_only_while_its_database_is_open() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("app.persia");
-        let node = Node::opening();
+        let node = Node::opening(GATE);
         for (call, starting) in refusals(&node) {
             assert_not_serving(call, &starting, "starting");
         }
@@ -408,7 +683,7 @@ mod tests {
         // Something to commit: a `Commit` that was served would move the seq.
         block_on(kept.put(Document::new("unflushed"))).unwrap();
         let before = db.committed_seq().unwrap();
-        let node = Node::opening();
+        let node = Node::opening(GATE);
         node.ready(db);
 
         let mut cx = Context::from_waker(Waker::noop());
@@ -427,7 +702,7 @@ mod tests {
         for _ in 0..2 {
             for (call, answer) in answers(&node) {
                 match call {
-                    "Commit" | "CreateCollection" | "DropCollection" => {
+                    "Commit" | "CreateCollection" | "DropCollection" | "Delete" | "Put" => {
                         assert_not_serving(call, &answer.unwrap_err(), "stopping");
                     }
                     // A read is answered, and no refused write moved the seq it carries.
@@ -439,17 +714,27 @@ mod tests {
                 .unwrap()
                 .into_inner();
             assert_eq!(listed.names, ["kept"]);
+            // The document the refused `Delete` named is still read, uncommitted as it is.
+            let get = proto::GetRequest {
+                collection: "kept".to_owned(),
+                id: "unflushed".to_owned(),
+                min_seq: before,
+            };
+            let got = block_on(node.get(Request::new(get))).unwrap().into_inner();
+            assert_eq!(got.document_json.as_deref(), Some(r#"{"id":"unflushed"}"#));
             node.stop();
         }
 
         block_on(node.close()).unwrap();
-        // The file holds nothing the refused create named, still has what the refused drop named, and the put
-        // that no call committed is in the close's final commit.
+        // The file holds nothing the refused create named, still has what the refused drop named and the document
+        // the refused delete named, has no document of the refused `Put`, and the put that no call committed is in
+        // the close's final commit.
         let db = persia::Db::open(&path).unwrap();
         assert_eq!(db.collection_names().unwrap(), ["kept"]);
         assert!(db.committed_seq().unwrap() > before);
         let kept = db.collection("kept").unwrap();
         assert!(kept.get("unflushed").unwrap().is_some());
+        assert!(kept.get("streamed").unwrap().is_none());
         db.close().unwrap();
     }
 
@@ -460,7 +745,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("app.persia");
 
-        let starting = Node::opening();
+        let starting = Node::opening(GATE);
         assert!(!is_stopping(&starting));
         starting.stop();
         assert!(is_stopping(&starting));
@@ -468,7 +753,7 @@ mod tests {
             assert_not_serving(call, &refused, "starting");
         }
 
-        let closing = Node::opening();
+        let closing = Node::opening(GATE);
         closing.ready(block_on(AsyncDb::open(&path)).unwrap());
         assert!(!is_stopping(&closing));
         block_on(closing.close()).unwrap();
@@ -493,7 +778,7 @@ mod tests {
         let db = block_on(AsyncDb::open_with(options, path)).unwrap();
         let notes =
             block_on(db.create_collection_json(r#"{"name": "notes", "fields": {}}"#)).unwrap();
-        let node = Node::opening();
+        let node = Node::opening(GATE);
         node.ready(db);
         (node, notes)
     }
@@ -579,6 +864,48 @@ mod tests {
         db.close().unwrap();
     }
 
+    /// A `Delete` awaits its job (ROADMAP 13.0.5): its answer says that the delete ran. So a call whose client went
+    /// away before the job started applies nothing: the handler's future is dropped, and a queued job whose future
+    /// is dropped is skipped (ADR-0064).
+    ///
+    /// The order is forced, not raced: the pool's one thread is held, the handler is polled once, which queues its
+    /// job behind the held one, and it is dropped while the job is still queued. A handler that answered without
+    /// awaiting its job would be ready at that poll.
+    #[test]
+    fn a_delete_dropped_before_its_job_starts_is_not_applied() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        let (node, notes) = node_with_one_thread(&path);
+        block_on(notes.put(Document::new("kept"))).unwrap();
+        let deleting = || {
+            Request::new(proto::DeleteRequest {
+                collection: "notes".to_owned(),
+                id: "kept".to_owned(),
+            })
+        };
+
+        let hold = Hold::start(&notes);
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut delete = node.delete(deleting());
+        assert!(
+            delete.as_mut().poll(&mut cx).is_pending(),
+            "the handler awaits its job"
+        );
+        drop(delete);
+        // Queued behind the dropped delete: once it has run, the pool is past the delete's place in its queue.
+        let marker = notes.get("kept");
+        within(hold.release()).unwrap();
+        assert!(
+            within(marker).unwrap().is_some(),
+            "the dropped delete was applied"
+        );
+
+        // The same call, awaited to its end, deletes the document: the dropped one named a document that is there.
+        within(node.delete(deleting())).unwrap();
+        assert!(within(notes.get("kept")).unwrap().is_none());
+        block_on(node.close()).unwrap();
+    }
+
     /// The id a handler puts in a status message is the one the response carries as `x-request-id`: the wrapper's,
     /// through tonic, to the handler. Over a real connection, to a node that never opens a database, since no
     /// served call can be made to fail with a code of the server's own state.
@@ -609,7 +936,7 @@ mod tests {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
             let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-            let service = WithRequestId::new(PersiaServiceServer::new(Node::opening()));
+            let service = WithRequestId::new(PersiaServiceServer::new(Node::opening(GATE)));
             let serving = tokio::spawn(Server::builder().serve_with_incoming_shutdown(
                 service,
                 TcpIncoming::from(listener),
@@ -620,7 +947,8 @@ mod tests {
             let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
             let mut client = PersiaServiceClient::new(endpoint.connect().await.unwrap());
 
-            // Every served call, with an id the server makes and with one the client sends.
+            // Every call served before the document calls, with an id the server makes and with one the client
+            // sends. The ids of `Delete` and `Get` are asserted over the channel, in `tests/grpc/documents.rs`.
             for id in [None, Some("client-7")] {
                 let create = proto::CreateCollectionRequest {
                     schema_json: r#"{"name": "made", "fields": {}}"#.to_owned(),
@@ -710,7 +1038,7 @@ mod tests {
             assert!(block_on(notes.get("b")).unwrap().is_some());
         }
         assert!(block_on(notes.get("a")).unwrap().is_some());
-        let node = Node::opening();
+        let node = Node::opening(GATE);
         node.ready(db);
 
         let stats = block_on(node.stats(Request::new(proto::StatsRequest {})))
@@ -801,7 +1129,7 @@ mod tests {
         let db = block_on(AsyncDb::open_with(options, dir.path().join("app.persia"))).unwrap();
         let notes =
             block_on(db.create_collection_json(r#"{"name": "notes", "fields": {}}"#)).unwrap();
-        let node = Node::opening();
+        let node = Node::opening(GATE);
         node.ready(db);
         let committed = || {
             node.with_db(&RequestId::generate(), AsyncDb::committed_seq)
@@ -870,5 +1198,300 @@ mod tests {
     #[test]
     fn a_create_answers_its_own_schema_after_a_drop_and_another_create() {
         a_create_answers_its_own_schema_after(Some(SECOND));
+    }
+
+    /// ROADMAP 13.0.5, on the `Put` loop (SPEC §12.2): a stream has one batch in flight, its next message is read
+    /// only once that batch returned, and its answer is given only after the last batch returned.
+    ///
+    /// The order is forced, not raced: the pool's one thread is held, and the handler is polled by hand over a
+    /// queue. The gate has three permits, so it is not the gate that holds the second message back.
+    #[test]
+    fn a_put_stream_queues_one_batch_at_a_time_and_answers_after_the_last() {
+        let id = RequestId::generate();
+        let mut cx = Context::from_waker(Waker::noop());
+
+        // Two messages: the second is not read while the first is put.
+        let dir = tempfile::tempdir().unwrap();
+        let (node, notes) = node_with_one_thread(&dir.path().join("app.persia"));
+        assert!(node.gate.available_permits() >= 2);
+        let hold = Hold::start(&notes);
+        let stream = Queue::ended([message("notes", &["d1"]), message("notes", &["d2"])]);
+        let mut put = pin!(node.put_stream(&id, stream.clone()));
+        assert!(put.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(stream.unread(), 1, "the handler asked for one message only");
+        // Queued behind the first batch. The second batch is queued only once the first returned, so behind this
+        // delete: a handler that had queued both batches would lose `d2` to it.
+        let delete = notes.delete("d2");
+        within(hold.release()).unwrap();
+        let answer = within(put).unwrap();
+        within(delete).unwrap();
+        assert_eq!(stream.unread(), 0);
+        for document in ["d1", "d2"] {
+            assert!(within(notes.get(document)).unwrap().is_some(), "{document}");
+        }
+        // Read last, and the call asked for no commit: the seq is the one a read finds now.
+        let committed = node.with_db(&id, AsyncDb::committed_seq).unwrap().unwrap();
+        assert_eq!(answer.manifest_seq, committed);
+        block_on(node.close()).unwrap();
+
+        // One message: the answer waits for its batch, which is queued behind the held job.
+        let dir = tempfile::tempdir().unwrap();
+        let (node, notes) = node_with_one_thread(&dir.path().join("app.persia"));
+        let hold = Hold::start(&notes);
+        let stream = Queue::ended([message("notes", &["d1"])]);
+        let mut put = pin!(node.put_stream(&id, stream.clone()));
+        assert!(put.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(stream.unread(), 0, "the batch is queued");
+        assert!(
+            put.as_mut().poll(&mut cx).is_pending(),
+            "answered before the last batch returned"
+        );
+        within(hold.release()).unwrap();
+        within(put).unwrap();
+        assert!(within(notes.get("d1")).unwrap().is_some());
+        block_on(node.close()).unwrap();
+    }
+
+    /// SPEC §12.2 "The stop" and §14, on the `Put` loop: a stream whose client neither sends nor ends is answered
+    /// when the stop begins, `PERSIA_CLOSED` with the count of what it put.
+    #[test]
+    fn the_stop_ends_a_put_stream_between_two_messages() {
+        let dir = tempfile::tempdir().unwrap();
+        let (node, notes) = node_with_one_thread(&dir.path().join("app.persia"));
+        let id = RequestId::generate();
+        let mut cx = Context::from_waker(Waker::noop());
+
+        let stream = Queue::open([message("notes", &["a"])]);
+        let mut put = pin!(node.put_stream(&id, stream));
+        assert!(put.as_mut().poll(&mut cx).is_pending());
+        // One thread: this read ran behind the batch, which has returned by now.
+        assert!(within(notes.get("a")).unwrap().is_some());
+        // The handler counts the batch and waits for its client, which never sends.
+        assert!(put.as_mut().poll(&mut cx).is_pending());
+
+        node.stop();
+        let refused = within(put).unwrap_err();
+        assert_closed("Put", &refused, "stopping");
+        assert_eq!(put_count(&refused), Some("1"), "{refused:?}");
+        block_on(node.close()).unwrap();
+    }
+
+    /// A gate of `PERMITS` over a database with one pool thread, no background commit, the collections `notes` and
+    /// `dropped`, and in `notes` the documents `unflushed` and `deleted`, put and not committed: something for a
+    /// `Commit` to commit, and something for a `Delete` to delete.
+    const PERMITS: usize = 2;
+
+    fn gated_node(path: &std::path::Path) -> (Node, persia::AsyncCollection) {
+        let options = OpenOptions::new()
+            .async_threads(1)
+            .idle_flush(NEVER)
+            .commit_interval(NEVER);
+        let db = block_on(AsyncDb::open_with(options, path)).unwrap();
+        let notes =
+            block_on(db.create_collection_json(r#"{"name": "notes", "fields": {}}"#)).unwrap();
+        block_on(db.create_collection_json(r#"{"name": "dropped", "fields": {}}"#)).unwrap();
+        for id in ["unflushed", "deleted"] {
+            block_on(notes.put(Document::new(id))).unwrap();
+        }
+        let node = Node::opening(PERMITS);
+        node.ready(db);
+        (node, notes)
+    }
+
+    /// A `DropCollection` of the collection `dropped`, and a `Delete` of the document `deleted` of `notes`.
+    fn dropping_dropped() -> Request<proto::DropCollectionRequest> {
+        Request::new(proto::DropCollectionRequest {
+            name: "dropped".to_owned(),
+        })
+    }
+
+    fn deleting_deleted() -> Request<proto::DeleteRequest> {
+        Request::new(proto::DeleteRequest {
+            collection: "notes".to_owned(),
+            id: "deleted".to_owned(),
+        })
+    }
+
+    /// SPEC §12.2 "Load" (ROADMAP 13.0.5): every write takes a permit of the gate before it queues its job, and a
+    /// read takes none. Permits and effects only: the server cannot count queued jobs.
+    ///
+    /// The order is forced, not raced. The test holds every permit and polls one handler of each write once. A
+    /// write that skipped the gate queued its job at that poll, so a marker job queued afterwards, on a pool of one
+    /// thread, has run behind it: once the marker returned, the write shows.
+    #[test]
+    fn every_write_takes_the_gate_and_a_read_takes_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let (node, notes) = gated_node(&dir.path().join("app.persia"));
+        let id = RequestId::generate();
+        let committed = || node.with_db(&id, AsyncDb::committed_seq).unwrap().unwrap();
+        let names = || {
+            node.with_db(&id, AsyncDb::collection_names)
+                .unwrap()
+                .unwrap()
+        };
+        let before = committed();
+        assert_eq!(names(), ["dropped", "notes"]);
+
+        let held = node
+            .gate
+            .try_acquire_many(u32::try_from(PERMITS).unwrap())
+            .unwrap();
+        assert_eq!(node.gate.available_permits(), 0);
+
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut commit = node.commit(Request::new(proto::CommitRequest {}));
+        let mut create = node.create_collection(creating_made());
+        let mut dropping = node.drop_collection(dropping_dropped());
+        let mut delete = node.delete(deleting_deleted());
+        let mut put = pin!(node.put_stream(&id, Queue::ended([message("notes", &["streamed"])])));
+        // In this order: the gate serves its waiters in the order they came.
+        assert!(commit.as_mut().poll(&mut cx).is_pending(), "Commit");
+        assert!(
+            create.as_mut().poll(&mut cx).is_pending(),
+            "CreateCollection"
+        );
+        assert!(
+            dropping.as_mut().poll(&mut cx).is_pending(),
+            "DropCollection"
+        );
+        assert!(delete.as_mut().poll(&mut cx).is_pending(), "Delete");
+        assert!(put.as_mut().poll(&mut cx).is_pending(), "Put");
+
+        // The marker, behind whatever a handler queued. None of the five writes is applied.
+        assert!(within(notes.get("unflushed")).unwrap().is_some());
+        assert_eq!(committed(), before, "a Commit, a create or a drop ran");
+        assert_eq!(names(), ["dropped", "notes"]);
+        assert!(within(notes.get("deleted")).unwrap().is_some());
+        assert!(within(notes.get("streamed")).unwrap().is_none());
+
+        // A read takes no permit: it is answered while the gate has none to give.
+        let get = proto::GetRequest {
+            collection: "notes".to_owned(),
+            id: "deleted".to_owned(),
+            min_seq: 0,
+        };
+        let got = block_on(node.get(Request::new(get))).unwrap().into_inner();
+        assert_eq!(got.document_json.as_deref(), Some(r#"{"id":"deleted"}"#));
+        let stats = block_on(node.stats(Request::new(proto::StatsRequest {}))).unwrap();
+        assert_eq!(stats.into_inner().manifest_seq, before);
+        assert_eq!(node.gate.available_permits(), 0);
+
+        // The permits are back: each handler runs to its end, in the order it waited, and its write is applied.
+        // With two permits for five writes, the third gets its permit when the first has ended.
+        drop(held);
+        let after = within(commit).unwrap().into_inner().manifest_seq;
+        assert!(after > before, "the Commit: {before} -> {after}");
+        within(create).unwrap();
+        assert_eq!(names(), ["dropped", "made", "notes"]);
+        within(dropping).unwrap();
+        assert_eq!(names(), ["made", "notes"]);
+        within(delete).unwrap();
+        assert!(within(notes.get("deleted")).unwrap().is_none());
+        within(put).unwrap();
+        assert!(within(notes.get("streamed")).unwrap().is_some());
+        // Every write gave its permit back.
+        assert_eq!(node.gate.available_permits(), PERMITS);
+        block_on(node.close()).unwrap();
+    }
+
+    /// SPEC §14 and §12.2 "The stop": the stop ends a write's wait for the gate, with `PERSIA_CLOSED` and nothing
+    /// queued, and it never cuts a job: a batch in flight returns and is counted before its stream is answered.
+    #[test]
+    fn a_wait_for_the_gate_ends_at_the_stop_and_a_job_is_never_cut() {
+        let id = RequestId::generate();
+        let mut cx = Context::from_waker(Waker::noop());
+
+        // (a) Writes waiting for a permit when the stop begins. The `Put` stream put one message first, while the
+        // gate had permits, so its count shows that the count is the stream's and not a constant.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        let (node, notes) = gated_node(&path);
+        let stream = Queue::open([message("notes", &["first"])]);
+        let mut put = pin!(node.put_stream(&id, stream.clone()));
+        assert!(put.as_mut().poll(&mut cx).is_pending());
+        assert!(within(notes.get("first")).unwrap().is_some());
+        // The handler counts its batch, gives its permit back, and waits for its client.
+        assert!(put.as_mut().poll(&mut cx).is_pending());
+        let permits = node
+            .gate
+            .try_acquire_many(u32::try_from(PERMITS).unwrap())
+            .unwrap();
+        stream.send(message("notes", &["second"]));
+        let mut commit = node.commit(Request::new(proto::CommitRequest {}));
+        let mut create = node.create_collection(creating_made());
+        let mut dropping = node.drop_collection(dropping_dropped());
+        let mut delete = node.delete(deleting_deleted());
+        assert!(put.as_mut().poll(&mut cx).is_pending(), "Put");
+        assert_eq!(stream.unread(), 0, "the second message waits at the gate");
+        assert!(commit.as_mut().poll(&mut cx).is_pending(), "Commit");
+        assert!(
+            create.as_mut().poll(&mut cx).is_pending(),
+            "CreateCollection"
+        );
+        assert!(
+            dropping.as_mut().poll(&mut cx).is_pending(),
+            "DropCollection"
+        );
+        assert!(delete.as_mut().poll(&mut cx).is_pending(), "Delete");
+        let before = node.with_db(&id, AsyncDb::committed_seq).unwrap().unwrap();
+
+        node.stop();
+        // The permits are still held: it is the stop that ends each wait.
+        let refused = within(put).unwrap_err();
+        assert_closed("Put", &refused, "stopping");
+        assert_eq!(put_count(&refused), Some("1"), "{refused:?}");
+        assert_not_serving("Commit", &within(commit).unwrap_err(), "stopping");
+        assert_not_serving("CreateCollection", &within(create).unwrap_err(), "stopping");
+        assert_not_serving("DropCollection", &within(dropping).unwrap_err(), "stopping");
+        assert_not_serving("Delete", &within(delete).unwrap_err(), "stopping");
+        assert_eq!(node.gate.available_permits(), 0);
+        drop(permits);
+        // No refused write was queued: the seq, the collections and the documents are as before the stop.
+        assert_eq!(
+            node.with_db(&id, AsyncDb::committed_seq).unwrap().unwrap(),
+            before
+        );
+        block_on(node.close()).unwrap();
+        let db = persia::Db::open(&path).unwrap();
+        assert_eq!(db.collection_names().unwrap(), ["dropped", "notes"]);
+        let found = db.collection("notes").unwrap();
+        assert!(found.get("first").unwrap().is_some());
+        assert!(found.get("second").unwrap().is_none());
+        assert!(found.get("deleted").unwrap().is_some());
+        db.close().unwrap();
+
+        // (b) A batch queued behind a held job when the stop begins: the stop does not end the wait for it.
+        let dir = tempfile::tempdir().unwrap();
+        let (node, notes) = node_with_one_thread(&dir.path().join("app.persia"));
+        let hold = Hold::start(&notes);
+        let stream = Queue::open([message("notes", &["a", "b"])]);
+        let mut put = pin!(node.put_stream(&id, stream));
+        assert!(put.as_mut().poll(&mut cx).is_pending());
+        node.stop();
+        assert!(
+            put.as_mut().poll(&mut cx).is_pending(),
+            "the stop cut a job that was queued"
+        );
+        within(hold.release()).unwrap();
+        let refused = within(put).unwrap_err();
+        assert_closed("Put", &refused, "stopping");
+        assert_eq!(
+            put_count(&refused),
+            Some("2"),
+            "the batch in flight is counted: {refused:?}"
+        );
+        // The stopping node still has its database: the batch is there.
+        for document in ["a", "b"] {
+            assert!(within(notes.get(document)).unwrap().is_some(), "{document}");
+        }
+        block_on(node.close()).unwrap();
+    }
+
+    /// A gate has at least one permit: one of none would hold every write until the stop.
+    #[test]
+    fn a_gate_has_at_least_one_permit() {
+        assert_eq!(Node::opening(0).gate.available_permits(), 1);
+        assert_eq!(Node::opening(1).gate.available_permits(), 1);
+        assert_eq!(Node::opening(3).gate.available_permits(), 3);
     }
 }

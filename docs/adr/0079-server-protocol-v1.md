@@ -2,9 +2,9 @@
 
 - Status: proposed
 - Date: 2026-12-24
-- Related: SPEC §6.2, §6.4.1, §7.1.4, §7.4, §7.5.2, §8.4, §9.1, §9.6, §12.1, §12.2, §13.2; ROADMAP
-  13.0.1–13.0.8, 13.0.12, 13.0.18, 11.1.2, 11.2.5, 11.3.1, 13.2, 14.1, 14.5; ADR-0003, ADR-0018 (item 8), ADR-0034
-  (item 5, amended here), ADR-0062 (item 1), ADR-0063, ADR-0064 (item 10), ADR-0065
+- Related: SPEC §6.2, §6.4.1, §7.1.4, §7.4, §7.5.2, §8.2.1, §8.4, §9.1, §9.6, §12.1, §12.2, §13.2, §14; ROADMAP
+  13.0.1–13.0.8, 13.0.12, 13.0.18, 13.0.20, 11.1.2, 11.2.5, 11.3.1, 13.2, 14.1, 14.5; ADR-0003, ADR-0018 (item 8),
+  ADR-0034 (item 5, amended here), ADR-0062 (item 1), ADR-0063, ADR-0064 (items 1, 10 and 13), ADR-0065
 
 ## Context
 
@@ -108,7 +108,93 @@ critic that checked their claims against the sources) laid out the options; the 
      13.0.12 turns one on) have no id. On a success the id is in the initial metadata; on a failure it travels with the
      status, a Trailers-Only response, which clients other than tonic read as trailing metadata.
    - **No golden file**: this is a wire contract, not an on-disk format. `docs/stability.md` covers the codes and the
-     two key names.
+     key names.
+8. **The document calls (ROADMAP 13.0.5; added 2026-12-25, part 34).** No message changes: the rules item 4 left to
+   13.0.5 are SPEC §12.2's, and the count of a failed `Put` is metadata, like item 7's keys.
+   - **`Put`'s rules.** A message is one batch, and a stream is its messages in order. Each message names its
+     collection, so a stream may name several: a handle is a name, looked up per message with no I/O, and shards
+     route by document id, so one collection per stream would buy nothing. A message is one `put_batch_json` job
+     of the facade (ADR-0063 and ADR-0064, amended for 13.0.5): every text is read before any document is put, so
+     a text that does not read refuses its whole message, which `put_batch` alone cannot promise. The bindings'
+     planned batch over one JSON array is `put_batch` and keeps a prefix there (`docs/sdk/c-abi.md`): ROADMAP
+     14.1 is told. A message with no documents is `INVALID_ARGUMENT` and a stream with no messages succeeds: an
+     older server skips a field it does not know (item 3), so a message that reads as empty is refused, never
+     acknowledged. The server reads a stream's next message only once the batch returned, which bounds a stream
+     to one job and one decoded message, and the first failure ends the call, tonic's own stream errors
+     included: after an oversize message tonic's decoder would read the refused body as the next prefix. Nothing
+     ties the messages together (ADR-0064 item 1: writes are ordered, not transactional), and no all-or-nothing
+     per message is promised: a rejection met while a batch is put keeps the documents before it, and a failed
+     write or sync leaves the message unseen, apart from a prefix a flush inside it published, and undecided
+     until a restart (SPEC §8.2.1). Changing either is a change of the engine's write path. `PutResponse` means
+     put, not committed: the call asks for no commit and waits for none (the commit policy is the database's,
+     and `Commit` is a call), and a memtable that fills commits, so `manifest_seq` may or may not include the
+     documents. The end of a stream writes nothing: tonic gives the handler the same end of stream for a client
+     that ended its stream and for one that cancelled it, and a job queued at the end ran for 6 of 200 cancelled
+     streams. At the stop (ADR-0064, amended for 13.0.20) the handler's read and its wait for the write gate are
+     raced against the stop's signal, never a job: the batch in flight ends and is counted, and the stream is
+     answered `PERSIA_CLOSED` with its count. The texts say "is answered", not that the client reads it: a
+     client still sending large messages read a transport error instead in 13 of 75 stops. Every write handler
+     (`Commit`, `CreateCollection`, `DropCollection`, `Delete`, `Put`) goes through one helper that checks the
+     phase and takes a permit of the write gate, `max(1, threads - 1)` permits (ADR-0064, amended for 13.0.5):
+     write jobs park on the writer mutex and can hold every thread of the database's pool, so a read then waits
+     in its queue (measured: a `get` at 34 ms against 45 µs). The gate is a mitigation, and the SPEC promises
+     only that the server bounds the writes it submits: on one core the gate is the pool's size, and a write
+     whose call was dropped runs on, uncounted. The transport keeps tonic's defaults: the calls of a connection
+     share one window of 1 MiB, and the streams of a connection, the connections and a stream's life are
+     unbounded until 13.0.12.
+   - **The count key.** `persia-put-count`, a third metadata key: ASCII, decimal, on every status the `Put`
+     handler returns, `0` included, the number of documents of the messages put before the failing one.
+     Documents, not messages: a gateway or an SDK batches its caller's input. A floor, not the exact number: the
+     facade's error carries no index, a failed sync leaves the failing message undecided in any case, and a
+     retry from the count is safe because a put replaces. It is a key and not `grpc-status-details-bin`, which
+     needs a message this file does not import (item 3), and not a field of `PutResponse`, which a failed call
+     does not send and whose arrival means everything was put. A failed status is sent at once, without reading
+     the rest of the stream: a tonic client got it with its keys in 3600 of 3600 calls, whatever it was still
+     sending (the response is Trailers-Only, and h2 follows it with `RST_STREAM(NO_ERROR)`). The statuses tonic
+     makes while the handler reads the stream (a message that does not decode or is too large, a stream cut
+     inside a message) pass through the handler, which adds the count and leaves their code and message as they
+     are. The one tonic makes around the service for a passed client deadline (`CANCELLED`) has no key at all.
+     Absent means unknown, never zero. `docs/stability.md` covers the key's name with item 7's two.
+   - **`Delete` and `Get`** are the embedded calls, with no validation of the server's own. The server looks
+     the collection up by name at each call (`AsyncDb::collection`: a lookup in the published state, no I/O) and
+     queues `AsyncCollection::delete` or `get_json`; the codes are item 7's table. So a `Delete` of an id that
+     has no document succeeds and a retry is safe, a name no collection has is `NOT_FOUND` whatever its form, an
+     empty id on `Delete` is `INVALID_ARGUMENT` and one above 512 bytes `RESOURCE_EXHAUSTED`, and a `Get` of an
+     id no document can have returns no document, as the embedded `get` does. A second validator in the server
+     would drift from the facade's. `Get` sends `get_json`'s text unchanged, like a search response (item 1); it
+     needs no facade addition, unlike the JSON of a stored schema (ROADMAP 10.1.87). `min_seq` is a floor: `Get`
+     checks it before it looks the collection up, reads the newest published state, then reads `manifest_seq`,
+     so a `min_seq` above the newest commit is item 7's refusal also when the collection does not exist. A
+     handle is looked up at every call and never cached: a handle is a name, so a cache would change nothing a
+     client sees. `Delete` goes through the write helper above.
+   - **Message sizes.** One receive limit, a constant of 17 MiB (17 825 792 bytes) set on the generated server
+     (`max_decoding_message_size`), with no flag. It is per service, not per method: tonic's generated server
+     has one limit, so the unary calls get it too. It lets through every JSON text the embedded `put_json` takes
+     (16 MiB, and at most 71 bytes of envelope), not every document the embedded API takes: a document written
+     through the typed API can have no JSON form of 16 MiB or less. tonic's 4 MiB until 13.0.12 would give
+     documents of 4 to 16 MiB a transport status where the embedded API accepts them; flags, a send limit,
+     concurrency, deadlines, header size and the connection limit stay in 13.0.12. An oversize message keeps
+     tonic's `OUT_OF_RANGE` without `persia-error-code` (item 7), refused from its five-byte prefix: before the
+     service runs for a unary call, inside `Streaming::message()` for `Put`. So "too large" has three answers
+     over the wire, the other two being a text over 16 MiB (`INVALID_ARGUMENT`; ROADMAP 10.1.88) and an encoding
+     over 16 MiB (`RESOURCE_EXHAUSTED`, `PERSIA_LIMIT`). No send limit: a document's `get` text can be longer
+     than what was put (measured: 5.0 MB in, 19.0 MB out; at worst about six times the encoding, some 96 MiB;
+     ROADMAP 10.1.89), and the client's receive limit, 4 MiB by default in tonic, decides what it reads. So
+     `GetBlob` has no send-side bound either: 13.0.7 owns its check. Measured: a length prefix costs no memory
+     until its bytes arrive, and each open stream can hold one message of the limit (64 streams, 1089 MiB), with
+     no bound on streams, connections or time until 13.0.12. Those messages held large documents. Decoded, a
+     message can take more than its length: a `documents_json` entry with no text is 2 bytes of the message and a
+     `String` of 24 bytes (64-bit), about twelve times the limit for a message of such entries (computed; found
+     in the review of 13.0.5), which the stream holds while its batch waits at the write gate. What bounds that
+     is 13.0.12's too.
+   - **No new dependency.** No `Cargo.toml` gains a dependency or a feature, and `Cargo.lock` does not change.
+     The handler reads the stream with `Streaming::message`, which names no stream trait; the write gate and the
+     stop's signal are tokio's `sync`, a feature of the workspace's tokio entry. The tests send a client stream
+     through `tonic::codegen::tokio_stream`, the re-export tonic's generated code names, behind two helpers of
+     `tests/support` (`sent`, `fed`): tokio-stream stays a transitive dependency, off the allowed list. The
+     tests do not pause tokio's clock (`test-util`): a paused clock advances whenever the runtime is idle, and
+     the runtime is idle while a job runs on the database's threads (ADR-0064), so a bound around a database
+     call would expire at once. The server does not turn on `persia`'s `test-hooks` either.
 
 ## Alternatives
 
@@ -128,7 +214,8 @@ critic that checked their claims against the sources) laid out the options; the 
 
 - One parser and one writer serve the embedded API, the C ABI, gRPC and the HTTP gateway: errors are identical, the
   SPEC's JSON payloads are the HTTP bodies byte for byte (how the typed fields and the `Put` stream map onto routes is
-  11.3.1), and a conformance scenario (14.1) carries one request across every transport.
+  11.3.1), and a conformance scenario (14.1) carries one request across every transport, except where the bindings'
+  pages differ: a `get` of a missing id, and a JSON batch with a document that is not valid (item 8).
 - Breaking-change detection (11.1.2) sees only the typed layer; the JSON shapes stay guarded by the SPEC's golden
   tests.
 - Go and Rust network clients build JSON, as the embedded bindings already do.

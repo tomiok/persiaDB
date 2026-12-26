@@ -1,12 +1,15 @@
-//! The binary as a system (SPEC §12.2, §14; ROADMAP 13.0.4, 13.0.8, 13.0.18, 13.0.20): a real `persia-server`
-//! process, real connections, and what `cli.rs` and `grpc.rs` leave out.
+//! The binary as a system (SPEC §12.2, §14; ROADMAP 13.0.4, 13.0.5, 13.0.8, 13.0.18, 13.0.20): a real
+//! `persia-server` process, real connections, and what `cli.rs` and `grpc.rs` leave out.
 //!
-//! - `crash`: `kill -9` in the middle of answered work, round after round on one file.
+//! - `crash`: `kill -9` in the middle of answered work (creates, drops, commits, `Put` streams and deletes), round
+//!   after round on one file.
 //! - `soak`: many clients at once, on names they share and names of their own, beside read-only embedded opens.
-//! - `stop`, `signals`: SIGTERM under load and under peers that never answer (the bound, ROADMAP 13.0.20); more
-//!   signals during the stop.
-//! - `hostile`: schemas, names, request ids, bytes that are not the protocol, connections that are not HTTP/2.
-//! - `files`: a second server on the same file, paths that name no database, a file removed under the server.
+//! - `stop`, `signals`: SIGTERM under load, under peers that never answer (the bound, ROADMAP 13.0.20) and under an
+//!   open `Put` stream; more signals during the stop.
+//! - `hostile`: schemas, names, documents, ids, request ids, `Put` streams that never end, bytes that are not the
+//!   protocol, connections that are not HTTP/2.
+//! - `files`: a second server on the same file, paths that name no database, a file removed or cut under the
+//!   server.
 //! - `resources`: a write the file system refuses, and a server out of file descriptors.
 //! - `defects`: what the scenarios found and is not fixed yet, as ignored tests with their ROADMAP leaves.
 //!
@@ -20,9 +23,9 @@
 //! The loops are short. The `slow` feature makes them longer, and each has a variable for more: the rounds of
 //! `PERSIA_SYSTEM_CRASH_ROUNDS` and `PERSIA_SYSTEM_STOP_ROUNDS`, the calls of each client of
 //! `PERSIA_SYSTEM_SOAK_STEPS`, the calls of `PERSIA_SYSTEM_NOISE`, and the limits of
-//! `PERSIA_SYSTEM_FILE_LIMITS=<first>..<last>`. `PERSIA_VERIFY_BIN=<path of the persia CLI>` runs `persia verify`
-//! on the file after every kill, and after the stops of `crash`, `stop` and the refused writes of `resources`
-//! ([`verify`]).
+//! `PERSIA_SYSTEM_FILE_LIMITS=<first>..<last>` (for the creates) and `PERSIA_SYSTEM_PUT_FILE_LIMITS=<first>..<last>`
+//! (for the puts). `PERSIA_VERIFY_BIN=<path of the persia CLI>` runs `persia verify` on the file after every kill,
+//! and after the stops of `crash`, `stop` and the refused writes of `resources` ([`verify`]).
 //!
 //! Linux only. The stop is a signal, and the refused write and the missing descriptors are `ulimit`'s, so the
 //! scenarios need a Unix; they were written and measured on Linux, and no other Unix has run them (ROADMAP 13.0.21).
@@ -51,58 +54,28 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use persia::{Db, OpenOptions};
+use persia::{Db, Document, OpenOptions};
 use persia_proto::v1 as proto;
 use tonic::metadata::MetadataMap;
 use tonic::transport::Endpoint;
 use tonic::{Code, Status};
 
-use support::Client;
+use support::{Client, Rng, seed};
 
 /// How long a wait may take. Only a failure takes this long.
 const LIMIT: Duration = Duration::from_secs(40);
 
 const REQUEST_ID: &str = "x-request-id";
 const ERROR_CODE: &str = "persia-error-code";
+const PUT_COUNT: &str = "persia-put-count";
 
 /// What the server's one warning says when the stop bound cut the wait for its connections (SPEC §14). The log's
 /// text is no promise of the server's: the tests read it to tell the two ways a stop ends.
 const CUT_AT_THE_BOUND: &str = "connections are still open";
 
-/// The seed of a run: `PERSIA_SYSTEM_SEED`, or a fixed one.
-fn seed() -> u64 {
-    std::env::var("PERSIA_SYSTEM_SEED").map_or(0x5EED_2026_1224, |seed| seed.parse().unwrap())
-}
-
 /// `default`, or the number in the environment variable `name`: how the long versions of the loops are asked for.
 fn count(name: &str, default: u64) -> u64 {
     std::env::var(name).map_or(default, |count| count.parse().unwrap())
-}
-
-/// xorshift64*: seeded, and no dependency.
-struct Rng(u64);
-
-impl Rng {
-    /// A generator for one `stream` of a seed: each client and each round has its own.
-    fn new(seed: u64, stream: u64) -> Self {
-        let mixed =
-            (seed ^ stream.wrapping_mul(0x9E37_79B9_7F4A_7C15)).wrapping_mul(0xD6E8_FEB8_6659_FD93);
-        Self(mixed | 1)
-    }
-
-    fn next(&mut self) -> u64 {
-        let mut x = self.0;
-        x ^= x >> 12;
-        x ^= x << 25;
-        x ^= x >> 27;
-        self.0 = x;
-        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
-    }
-
-    /// A number below `bound`.
-    fn below(&mut self, bound: u64) -> u64 {
-        self.next() % bound
-    }
 }
 
 /// The binary, with the flags every scenario gives it.
@@ -350,6 +323,101 @@ fn listing(min_seq: u64) -> proto::ListCollectionsRequest {
     proto::ListCollectionsRequest { min_seq }
 }
 
+/// Where a document is: its collection, then its id.
+type Place = (String, String);
+
+/// The create of a collection `name` whose documents hold one stored number, `v`: a scenario that puts one id more
+/// than once tells the versions apart by it.
+fn versioned(name: &str) -> proto::CreateCollectionRequest {
+    proto::CreateCollectionRequest {
+        schema_json: format!(
+            r#"{{"name": "{name}", "fields": {{"v": {{"type": "i64", "stored": true}}}}}}"#
+        ),
+    }
+}
+
+/// The text of the document `id` of a [`versioned`] collection at the version `v`. One text both ways: what a `Put`
+/// sends, and what `Get` returns for it (SPEC §6.4.1 "Output": the id, then the fields).
+fn at_version(id: &str, v: u64) -> String {
+    format!(r#"{{"id":"{id}","v":{v}}}"#)
+}
+
+/// The text of a document with this id and no fields, which is also the text `Get` returns for it.
+fn bare(id: &str) -> String {
+    format!(r#"{{"id":"{id}"}}"#)
+}
+
+/// One message of a `Put` stream: these documents' texts, for `collection`.
+fn putting(collection: &str, documents_json: Vec<String>) -> proto::PutRequest {
+    proto::PutRequest {
+        collection: collection.to_owned(),
+        documents_json,
+    }
+}
+
+fn deleting(collection: &str, id: &str) -> proto::DeleteRequest {
+    proto::DeleteRequest {
+        collection: collection.to_owned(),
+        id: id.to_owned(),
+    }
+}
+
+/// A `Get` that asks for no commit (`min_seq` 0): the node's newest state.
+fn getting(collection: &str, id: &str) -> proto::GetRequest {
+    proto::GetRequest {
+        collection: collection.to_owned(),
+        id: id.to_owned(),
+        min_seq: 0,
+    }
+}
+
+/// `Put` of a stream of `messages` that then ends: the response's `manifest_seq`.
+fn put(
+    runtime: &support::Runtime,
+    client: &mut Client,
+    messages: Vec<proto::PutRequest>,
+) -> Result<u64, Status> {
+    runtime
+        .within(LIMIT, client.put(support::sent(messages)))
+        .map(|put| put.into_inner().manifest_seq)
+}
+
+/// The text `Get` returns for the document `id` of `collection`; nothing for an id that has no document.
+fn get(
+    runtime: &support::Runtime,
+    client: &mut Client,
+    collection: &str,
+    id: &str,
+) -> Result<Option<String>, Status> {
+    runtime
+        .within(LIMIT, client.get(getting(collection, id)))
+        .map(|got| got.into_inner().document_json)
+}
+
+/// Waits until `Get` finds the document `id` of `collection`, on a connection that is not its stream's. A `Put`
+/// stream acknowledges no message alone, so this is how a scenario knows that the server put a message of a stream
+/// that is still open. A wait past [`LIMIT`] fails the test.
+fn wait_for_the_document(
+    runtime: &support::Runtime,
+    client: &mut Client,
+    collection: &str,
+    id: &str,
+    context: &str,
+) {
+    let started = Instant::now();
+    loop {
+        let found = get(runtime, client, collection, id)
+            .unwrap_or_else(|status| panic!("{context}: Get of {id:?}: {status:?}"));
+        if found.is_some() {
+            return;
+        }
+        assert!(
+            started.elapsed() < LIMIT,
+            "{context}: the server never put the document {id:?}"
+        );
+    }
+}
+
 /// The one `x-request-id` of a response, if it has any. Two of them is a failure of the server.
 fn request_id(metadata: &MetadataMap) -> Option<String> {
     let mut ids = metadata.get_all(REQUEST_ID).iter();
@@ -365,6 +433,14 @@ fn error_code(status: &Status) -> Option<&str> {
         .map(|code| code.to_str().unwrap())
 }
 
+/// The `persia-put-count` of a `Put` status (SPEC §12.2): absent means the count is unknown, never zero.
+fn put_count(status: &Status) -> Option<&str> {
+    status
+        .metadata()
+        .get(PUT_COUNT)
+        .map(|count| count.to_str().unwrap())
+}
+
 /// Whether the service answered with this status: it came off the wire (a status the client's transport made, for
 /// a connection that broke or a refused stream, has the error as its source) and carries a request id. The id
 /// alone does not say it: a response cut after its head gives the transport's status the head's metadata.
@@ -377,6 +453,28 @@ fn is_generated(id: &str) -> bool {
         && id
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// How a `Put` stream that was open when the stop began ended (SPEC §12.2 "The stop"), for a stream that was not
+/// sending then. The service answers it `UNAVAILABLE` as `PERSIA_CLOSED`, with `count`, the documents of every
+/// message it put, and an id the server made; a status the transport made in its place carries nothing of the
+/// service's. Returns which of the two it was, for the test's report: no test asserts that it is the first.
+fn assert_ended_by_the_stop(status: &Status, count: &str, context: &str) -> &'static str {
+    if answered(status) {
+        assert_eq!(status.code(), Code::Unavailable, "{context}: {status:?}");
+        assert_eq!(
+            error_code(status),
+            Some("PERSIA_CLOSED"),
+            "{context}: {status:?}"
+        );
+        assert_eq!(put_count(status), Some(count), "{context}: {status:?}");
+        let id = request_id(status.metadata()).unwrap();
+        assert!(is_generated(&id), "{context}: {status:?}");
+        "PERSIA_CLOSED"
+    } else {
+        assert_eq!(error_code(status), None, "{context}: {status:?}");
+        "a transport error"
+    }
 }
 
 /// Byte order, each name once (SPEC §12.2: `Db::collection_names`).

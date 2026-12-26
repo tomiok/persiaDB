@@ -96,7 +96,7 @@ Field types are `text`, `keyword`, `i64`, `f64`, `bool`, `datetime`, and `stored
 
 ## Documents and commits
 
-A `Collection` takes documents as a `persia::Document` (`put`, `put_batch`), as JSON (`put_json`), or as any `serde` type (`put_struct`). It reads them back with `get`, `get_json`, and `get_struct`, and removes one with `delete`. Documents are stored as CBOR (SPEC §6.4).
+A `Collection` takes documents as a `persia::Document` (`put`, `put_batch`), as JSON (`put_json`, `put_batch_json`), or as any `serde` type (`put_struct`). It reads them back with `get`, `get_json`, and `get_struct`, and removes one with `delete`. Documents are stored as CBOR (SPEC §6.4).
 
 `put` is an upsert by id, and `delete` writes a tombstone. A write that returned is visible to every later read on that database, committed or not (read-your-writes, SPEC §8.4). `commit` flushes every collection's writes into segments and publishes them. The database also commits in the background on its own thread, and at `Db::close`, which joins that thread.
 
@@ -222,7 +222,7 @@ persia stats app.persia
 
 ## What is not there yet
 
-- **Server.** The `persia-server` in the `v0.1.0-alpha` release is a placeholder binary: it prints "not implemented" and exits with status 1, whatever it is asked except `--version`. On `main` it is a gRPC server in development that serves only `Commit`, `Stats`, and the collection admin calls (`CreateCollection`, `ListCollections`, `DropCollection`). Documents, search, and blobs are not served over the network yet (ROADMAP 13.0.5–13.0.7), it has no authentication or TLS (13.0.11), and no HTTP server runs. See [Server, cloud, and Kubernetes](/guide/server/).
+- **Server.** The `persia-server` in the `v0.1.0-alpha` release is a placeholder binary: it prints "not implemented" and exits with status 1, whatever it is asked except `--version`. On `main` it is a gRPC server in development that serves `Commit`, `Stats`, the collection admin calls (`CreateCollection`, `ListCollections`, `DropCollection`), and the document calls (`Put`, `Delete`, `Get`). Search and blobs are not served over the network yet (ROADMAP 13.0.6, 13.0.7), it has no authentication or TLS (13.0.11), and no HTTP server runs. See [Server, cloud, and Kubernetes](/guide/server/).
 - **Object storage.** S3, GCS, and Azure Blob backends are M12. Kubernetes sharding and stateless query nodes are M13.
 - **SDKs.** Rust, Go, and TypeScript network clients follow the server (the TypeScript one speaks its HTTP/JSON gateway). Embedded Go, TypeScript, and Python bindings that open a file in-process are planned for v1.0 ([Embedded SDKs](/guide/sdks/)).
 - **A stable release.** `0.1.0-alpha` is a pre-release, and the on-disk format can change before v1.0.
@@ -249,7 +249,7 @@ No. Format version 1.0 is a draft until the v1.0 release (SPEC §15). There is n
 
 ### Is there a server, a cloud backend, or a client SDK?
 
-Not one to build on yet. The gRPC server (ROADMAP 13.0, in M13) is in development: on `main` it serves `Commit`, `Stats`, and the collection admin calls, and not documents or search yet (13.0.5, 13.0.6); the HTTP/JSON gateway is M11. S3, GCS, and Azure Blob are M12. Kubernetes sharding is M13. Rust and Go network clients are 14.2 and 14.3, compatibility is 14.4, and the TypeScript network client is 14.5, after M13 and the HTTP/JSON gateway (ROADMAP 11.3.1). Embedded Go, TypeScript, and Python bindings are scheduled for v1.0 as ROADMAP 14.6 ([Embedded SDKs](/guide/sdks/)). Embedded mode has no authentication (SPEC §12.3) and no config file (SPEC §14).
+Not one to build on yet. The gRPC server (ROADMAP 13.0, in M13) is in development: on `main` it serves `Commit`, `Stats`, the collection admin calls, and the document calls, and not search yet (13.0.6); the HTTP/JSON gateway is M11. S3, GCS, and Azure Blob are M12. Kubernetes sharding is M13. Rust and Go network clients are 14.2 and 14.3, compatibility is 14.4, and the TypeScript network client is 14.5, after M13 and the HTTP/JSON gateway (ROADMAP 11.3.1). Embedded Go, TypeScript, and Python bindings are scheduled for v1.0 as ROADMAP 14.6 ([Embedded SDKs](/guide/sdks/)). Embedded mode has no authentication (SPEC §12.3) and no config file (SPEC §14).
 
 ### Why is a query supposed to avoid empty results?
 

@@ -3,18 +3,24 @@
 //! The server maps the embedded [`ErrorCode`] and nothing else: it never looks at an error's sources, which are
 //! the engine's types. Every status of an embedded code carries the code's name under `persia-error-code`, the
 //! stable part a client branches on, since several codes share one gRPC code; a call that is not served yet has no
-//! embedded code, and no key.
+//! embedded code, and no key. A status of the `Put` stream also carries `persia-put-count`, the documents the stream
+//! put before it failed: [`with_put_count`].
 
 use std::borrow::Cow;
 use std::sync::Arc;
 
 use persia::ErrorCode;
+use tonic::metadata::MetadataValue;
 use tonic::{Code, Status};
 
 use crate::request_id::RequestId;
 
 /// The metadata key of the embedded code's name (`PERSIA_NOT_FOUND`, ...).
 pub(crate) const ERROR_CODE_KEY: &str = "persia-error-code";
+
+/// The metadata key of a `Put` status's count (SPEC §12.2): in decimal, the documents of the messages the stream put
+/// before the failing one.
+pub(crate) const PUT_COUNT_KEY: &str = "persia-put-count";
 
 /// The most bytes of a status message. A message travels in a header, percent-encoded (at most three bytes for
 /// one), and a client may refuse a header list above 16 KiB, which would lose the status with it.
@@ -140,6 +146,26 @@ pub(crate) fn ahead(min_seq: u64, committed: u64, id: &RequestId) -> Status {
     let code = ErrorCode::Conflict;
     let text = format!("min_seq {min_seq} is above the newest commit of this node, {committed}");
     server_side(grpc_code(code), code, &text, id)
+}
+
+/// The status of a request that the service itself refuses as invalid, which no embedded call would see (a `Put`
+/// message with no documents): `INVALID_ARGUMENT` as `InvalidArgument`, a code a request causes, so `text` is the
+/// whole message, as an embedded message is.
+pub(crate) fn invalid(text: &str) -> Status {
+    let code = ErrorCode::InvalidArgument;
+    made(grpc_code(code), code, text)
+}
+
+/// `status` with the count of a `Put` stream under [`PUT_COUNT_KEY`] (SPEC §12.2): the documents of the messages
+/// put before the failing one, `0` included. It is added to any status, the service's or one tonic made for the
+/// stream, and changes nothing else of it: the code, the message, the other metadata and the source stay. A count
+/// set twice holds the later value.
+pub(crate) fn with_put_count(mut status: Status, documents: u64) -> Status {
+    // Decimal digits: always a metadata value.
+    status
+        .metadata_mut()
+        .insert(PUT_COUNT_KEY, MetadataValue::from(documents));
+    status
 }
 
 /// The status of a call of `persia.proto` that the server does not serve yet; `leaf` is the ROADMAP leaf that
@@ -474,6 +500,75 @@ mod tests {
             ahead.message(),
             "PERSIA_CONFLICT: min_seq 9 is above the newest commit of this node, 7 (request id req-7)"
         );
+    }
+
+    /// The count of a `Put` status (SPEC §12.2; ROADMAP 13.0.5): the key holds the number in decimal, and the
+    /// status is otherwise the one it was, whether the service made it or tonic did.
+    #[test]
+    fn a_count_is_added_to_any_status_and_changes_nothing_else() {
+        fn count(status: &Status) -> Vec<&str> {
+            let values = status.metadata().get_all(PUT_COUNT_KEY);
+            values.iter().map(|value| value.to_str().unwrap()).collect()
+        }
+
+        // A status of the service: a real embedded error, with its code's name, its message and its source.
+        let dir = tempfile::tempdir().unwrap();
+        let db = persia::Db::open(dir.path().join("app.persia")).unwrap();
+        let missing = db.collection("absent").unwrap_err();
+        let message = missing.message().to_owned();
+        let plain = from_error(missing, &id());
+        assert_eq!(
+            count(&plain),
+            Vec::<&str>::new(),
+            "no count before one is added"
+        );
+        let counted = with_put_count(plain, 0);
+        assert_eq!(count(&counted), ["0"], "zero is a count");
+        assert_eq!(counted.code(), Code::NotFound);
+        assert_eq!(counted.message(), message);
+        assert_eq!(key(&counted), Some("PERSIA_NOT_FOUND"));
+        assert!(std::error::Error::source(&counted).is_some());
+        db.close().unwrap();
+
+        // The server's own refusal, and the largest count.
+        let counted = with_put_count(not_serving("stopping", &id()), u64::MAX);
+        assert_eq!(count(&counted), ["18446744073709551615"]);
+        assert_eq!(counted.code(), Code::Unavailable);
+        assert_eq!(
+            counted.message(),
+            "PERSIA_CLOSED: the server is stopping (request id req-7)"
+        );
+        assert_eq!(key(&counted), Some("PERSIA_CLOSED"));
+
+        // A status tonic made for the stream: it has no embedded code, and gets none.
+        let text = "Error, decoded message length too large: found 17825793 bytes, the limit is: 17825792 bytes";
+        let mut tonics = Status::out_of_range(text);
+        tonics
+            .metadata_mut()
+            .insert("x-other", "kept".parse().unwrap());
+        let counted = with_put_count(tonics, 12);
+        assert_eq!(count(&counted), ["12"]);
+        assert_eq!(counted.code(), Code::OutOfRange);
+        assert_eq!(counted.message(), text);
+        assert_eq!(key(&counted), None);
+        let other = counted.metadata().get("x-other").unwrap();
+        assert_eq!(other.to_str().unwrap(), "kept");
+        assert_eq!(counted.metadata().len(), 2, "{counted:?}");
+
+        // Set twice, the key holds one value: the later one.
+        let twice = with_put_count(with_put_count(counted, 3), 7);
+        assert_eq!(count(&twice), ["7"]);
+        assert_eq!(twice.metadata().len(), 2, "{twice:?}");
+    }
+
+    /// A refusal of the service's own, for a request no embedded call sees: the embedded code that fits, and the
+    /// text as the whole message, as an embedded message is.
+    #[test]
+    fn a_request_the_service_refuses_itself_is_an_invalid_argument() {
+        let status = invalid("a Put message holds no document");
+        assert_eq!(status.code(), Code::InvalidArgument);
+        assert_eq!(key(&status), Some("PERSIA_INVALID_ARGUMENT"));
+        assert_eq!(status.message(), "a Put message holds no document");
     }
 
     #[test]

@@ -140,6 +140,49 @@ impl Collection {
         self.put(&doc)
     }
 
+    /// [`put_batch`](Self::put_batch) of the documents the JSON texts `docs` hold (SPEC §6.4.1), each read with the
+    /// collection's schema. Every text is read before any document is put: a text that is not a valid document of
+    /// the schema fails the call, and nothing is put or logged. The error's message starts with the text's position
+    /// in `docs`, counted from 0 (`document 1 of the batch: ...` is the second text), as the message of a document
+    /// that [`put_batch`](Self::put_batch) rejects does. Whether the database can be written is checked before any
+    /// text is read. An empty `docs` puts nothing.
+    ///
+    /// ```
+    /// # if cfg!(miri) { return Ok(()); } // real files: Miri's isolation has no filesystem
+    /// # let dir = tempfile::tempdir()?;
+    /// # let db = persia::Db::open(dir.path().join("app.persia"))?;
+    /// let notes = db.create_collection_json(r#"{"name": "notes", "fields": {"body": {"type": "text"}}}"#)?;
+    /// notes.put_batch_json(&[r#"{"id": "a", "body": "one"}"#, r#"{"id": "b", "body": "two"}"#])?;
+    /// assert!(notes.get("a")?.is_some() && notes.get("b")?.is_some());
+    ///
+    /// // The second text is not JSON: the call fails, and "c" is not put.
+    /// let err = notes.put_batch_json(&[r#"{"id": "c", "body": "three"}"#, "not json"]).unwrap_err();
+    /// assert_eq!(err.code(), persia::ErrorCode::InvalidArgument);
+    /// assert!(notes.get("c")?.is_none());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    /// [`ErrorCode::Closed`](crate::ErrorCode::Closed) and [`ErrorCode::ReadOnly`](crate::ErrorCode::ReadOnly),
+    /// whatever the texts hold, then [`ErrorCode::NotFound`](crate::ErrorCode::NotFound) if the collection was
+    /// dropped, all before a text is read; [`ErrorCode::InvalidArgument`](crate::ErrorCode::InvalidArgument) for a
+    /// text that is not a valid document of the schema ([`ErrorCode::Limit`](crate::ErrorCode::Limit) past a limit),
+    /// with nothing put; then as [`put_batch`](Self::put_batch), whose rejected document keeps the ones before it.
+    pub fn put_batch_json<S: AsRef<str>>(&self, docs: &[S]) -> Result<()> {
+        self.db.check_writable("put documents")?;
+        let schema = self.schema()?;
+        // Not sized from `docs.len()`: the number of texts is the caller's, a peer's through the server, and a batch
+        // refused at its first text reserves no document for the texts after it.
+        let mut read = Vec::new();
+        for (index, json) in docs.iter().enumerate() {
+            let doc = Document::from_json(json.as_ref(), &schema)
+                .map_err(Error::wrap)
+                .map_err(|err| err.context(format_args!("document {index} of the batch")))?;
+            read.push(doc);
+        }
+        self.put_batch(&read)
+    }
+
     /// [`put`](Self::put) of `doc` with `blob` as its blob (SPEC §9.5, §9.6): bytes to store
     /// ([`Blob::from_reader`], [`Blob::from_path`]), which are stored and durable before the document is logged, or a
     /// [`Blob::Stored`] reference [`Db::put_blob`] returned, which must be in this database's store. Returns the

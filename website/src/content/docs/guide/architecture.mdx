@@ -19,7 +19,7 @@ import ArchitectureDiagram from '../../../components/ArchitectureDiagram.astro';
 The picture below is the intended layering in [SPEC §3](https://github.com/tomiok/persiaDB/blob/main/SPEC.md#3-architecture-overview).
 `persia-format`, `persia-storage`, `persia-engine`, and `persia-analysis` contain library code.
 %%ENGINE_SHORT%%
-`persia` is the embedded API an application calls: `Db`, `Collection`, and `Collection::search`. `persia-server` is a gRPC server in development: it reaches the database through `AsyncDb` and serves `Commit`, `Stats`, and the collection admin calls, not documents or search yet (ROADMAP 13.0.5, 13.0.6). `persia-proto` holds `persia.proto` and its generated Rust code (ROADMAP 13.0.1–13.0.3). %%BLOB_NOW%%
+`persia` is the embedded API an application calls: `Db`, `Collection`, and `Collection::search`. `persia-server` is a gRPC server in development: it reaches the database through `AsyncDb` and serves `Commit`, `Stats`, the collection admin calls, and the document calls (`Put`, `Delete`, `Get`), not search yet (ROADMAP 13.0.6). `persia-proto` holds `persia.proto` and its generated Rust code (ROADMAP 13.0.1–13.0.3). %%BLOB_NOW%%
 [`docs/architecture.md`](https://github.com/tomiok/persiaDB/blob/main/docs/architecture.md) is the contributor map (crate graph, write path, query
 path) and stays the place for that detail.
 
@@ -51,8 +51,8 @@ Three rules shape the rest of the design:
 | `persia-engine` | Schema, segments, WAL, commit, merge, query, BM25F, relaxation. | %%ENGINE_SHORT%% |
 | `persia-blob` | Content-addressed chunks, dedup, garbage collection. | %%BLOB_CELL%% |
 | `persia` | The embedded API: `Db`, `Collection`, `SearchRequest`, blobs, `ErrorCode`; `AsyncDb` with the `async` feature. | %%STATE_M10%% The one crate an application depends on. |
-| `persia-proto` | `persia.proto` and committed generated code. | The protocol v1 and its generated messages, client and server (ROADMAP 13.0.1–13.0.3); `persia-server` serves five of its calls (13.0.4, 13.0.18) |
-| `persia-server` | gRPC and HTTP. Roles: writer, reader, router. | In development (ROADMAP 13.0): a gRPC server over `AsyncDb` that serves `Commit`, `Stats`, and the collection admin calls. Documents, search, and blobs are not served yet (13.0.5–13.0.7); HTTP is M11, the roles are M13. The binary in the v0.1.0-alpha release is a placeholder that answers only `--version`. |
+| `persia-proto` | `persia.proto` and committed generated code. | The protocol v1 and its generated messages, client and server (ROADMAP 13.0.1–13.0.3); `persia-server` serves eight of its calls (13.0.4, 13.0.18, 13.0.5) |
+| `persia-server` | gRPC and HTTP. Roles: writer, reader, router. | In development (ROADMAP 13.0): a gRPC server over `AsyncDb` that serves `Commit`, `Stats`, the collection admin calls, and the document calls (`Put`, `Delete`, `Get`). Search and blobs are not served yet (13.0.6, 13.0.7); HTTP is M11, the roles are M13. The binary in the v0.1.0-alpha release is a placeholder that answers only `--version`. |
 | `persia-cli` | The `persia` command: `import` and `search` through the facade, `gc` of blobs, `verify`, `stats`, `compact`, `inspect` and `dump` of a container, a segment, or a collection's documents, sweeps of temporary and quarantine files, and a local `bench`. | In the tree (ROADMAP 10.4, ADR-0020). |
 
 Dependencies point downward only (`persia-format` at the bottom). `cargo xtask check-deps` enforces

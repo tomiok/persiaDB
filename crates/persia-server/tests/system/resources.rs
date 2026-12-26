@@ -6,7 +6,7 @@ const FAULT: &str = "the server could not complete the call; its log has the det
 
 /// A status about the server's own state: the gRPC code, the embedded code's name, and a message that says the
 /// code and the request id and nothing of the server's files.
-fn assert_server_side(status: &Status, grpc: Code, code: &str, context: &str) {
+pub(super) fn assert_server_side(status: &Status, grpc: Code, code: &str, context: &str) {
     assert_eq!(status.code(), grpc, "{context}: {status:?}");
     assert_eq!(error_code(status), Some(code), "{context}: {status:?}");
     let id = request_id(status.metadata()).unwrap();
@@ -121,12 +121,30 @@ fn assert_recovered(path: &Path, refused: &Refused, context: &str) {
     verify(path, context);
 }
 
+/// The stop of a server whose writer a refused write stopped. The close has nothing it may write, so 1 is as right
+/// as 0; never a panic's 101. The embedded message, which names the failure, is in the log under the id of the
+/// call that met it, `id`, and in no status.
+fn stop_after_a_refused_write(mut server: Server, id: &str, context: &str) {
+    assert!(server.is_running(), "{context}");
+    let (exit, log) = server.stop();
+    assert!(
+        matches!(exit.code(), Some(0 | 1)),
+        "{context}: {exit}: {log}"
+    );
+    assert!(!log.contains("panicked"), "{context}: {log}");
+    // The client's connection ended with its runtime, before the signal: the stop did not need its bound.
+    assert!(!log.contains(CUT_AT_THE_BOUND), "{context}: {log}");
+    let logged =
+        |line: &str| line.contains(id) && line.contains("PERSIA_IO") && line.contains("ERROR");
+    assert!(log.lines().any(logged), "{context}: {log}");
+}
+
 /// A server whose file may not grow past `blocks` 512-byte blocks. Returns what the limit refused.
 fn refused_at(blocks: u64) -> &'static str {
     let context = format!("{blocks} blocks");
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("app.persia");
-    let mut server = match Server::launch(command_with_file_limit(&path, blocks)) {
+    let server = match Server::launch(command_with_file_limit(&path, blocks)) {
         Ok(server) => server,
         Err((exit, log)) => {
             // The limit is below a new database's size: the open fails, with nothing corrupt (never 3), and
@@ -148,23 +166,7 @@ fn refused_at(blocks: u64) -> &'static str {
         }
         refused
     };
-    assert!(server.is_running(), "{context}");
-
-    // The stop: the close has nothing it may write, so 1 is as right as 0; never a panic's 101. The embedded
-    // message, which names the failure, is in the log under the call's id, and in no status.
-    let (exit, log) = server.stop();
-    assert!(
-        matches!(exit.code(), Some(0 | 1)),
-        "{context}: {exit}: {log}"
-    );
-    assert!(!log.contains("panicked"), "{context}: {log}");
-    // The client's connection ended with its runtime, before the signal: the stop did not need its bound.
-    assert!(!log.contains(CUT_AT_THE_BOUND), "{context}: {log}");
-    let logged = |line: &str| {
-        line.contains(&refused.id) && line.contains("PERSIA_IO") && line.contains("ERROR")
-    };
-    assert!(log.lines().any(logged), "{context}: {log}");
-
+    stop_after_a_refused_write(server, &refused.id, &context);
     assert_recovered(&path, &refused, &context);
     "a create was refused"
 }
@@ -186,6 +188,184 @@ fn a_write_the_file_system_refuses_fails_the_call_and_loses_nothing_answered() {
         *outcomes.entry(refused_at(blocks)).or_default() += 1;
     }
     println!("file limits: {outcomes:?}");
+}
+
+/// A collection `notes` whose documents hold one stored value, `s`: what fills the file under the limit.
+const STORED: &str = r#"{"name": "notes", "fields": {"s": {"type": "stored"}}}"#;
+
+/// The text of the document `id` of that collection, with 300 bytes of stored text: what a `Put` sends, and what
+/// `Get` returns for it.
+fn filling(id: &str) -> String {
+    format!(r#"{{"id":"{id}","s":"{}"}}"#, "x".repeat(300))
+}
+
+/// What a server under a file size limit answered to `Put` streams before the limit refused a write.
+struct RefusedPut {
+    /// The ids of the documents of the answered streams, and of the messages that the refused stream's count covers.
+    put: Vec<String>,
+    /// How many messages of the refused stream its count covers: the refusal failed the next one.
+    counted: usize,
+    /// The request id of the stream that met the refusal.
+    id: String,
+}
+
+/// Puts until the limit refuses a write, streams of three messages of two documents: the stream that meets the
+/// refusal answers `INTERNAL` as `PERSIA_IO`, with the count of the messages it put before (SPEC §12.2 "The
+/// count"). The message the refusal failed is undecided until a restart, and not judged.
+///
+/// No call commits here and no write pauses for the 10 seconds of the idle flush, so the write that the limit
+/// refuses is a stream's own.
+fn put_until_refused(runtime: &support::Runtime, client: &mut Client, context: &str) -> RefusedPut {
+    let mut kept = Vec::new();
+    for n in 0..2000 {
+        let ids = |message: usize| (0..2).map(move |document| format!("s{n}m{message}d{document}"));
+        let message = |message| putting("notes", ids(message).map(|id| filling(&id)).collect());
+        match put(runtime, client, (0..3).map(message).collect()) {
+            Ok(_) => kept.extend((0..3).flat_map(ids)),
+            Err(status) => {
+                assert_server_side(&status, Code::Internal, "PERSIA_IO", context);
+                let count = put_count(&status)
+                    .unwrap_or_else(|| panic!("{context}: no {PUT_COUNT}: {status:?}"));
+                // Whole messages, and never the one that failed.
+                let counted = match count {
+                    "0" => 0,
+                    "2" => 1,
+                    "4" => 2,
+                    _ => panic!("{context}: {PUT_COUNT} is {count}: {status:?}"),
+                };
+                kept.extend((0..counted).flat_map(ids));
+                let id = request_id(status.metadata()).unwrap();
+                return RefusedPut {
+                    put: kept,
+                    counted,
+                    id,
+                };
+            }
+        }
+    }
+    panic!("{context}: the limit refused no write");
+}
+
+/// After a refused write of a `Put` the writer stops writing (SPEC §4.5, §12.2): every later write answers
+/// `UNAVAILABLE` as `PERSIA_POISONED`, a `Put` with a count of nothing, and a `Delete` too; the collection calls
+/// and the seq are as [`assert_poisoned`] has them, at the commit of the one create.
+fn assert_poisoned_for_documents(
+    runtime: &support::Runtime,
+    client: &mut Client,
+    created: u64,
+    refused: &RefusedPut,
+    context: &str,
+) {
+    let collections = Refused {
+        answered: vec!["notes".to_owned()],
+        newest: created,
+        failed: String::new(),
+        id: refused.id.clone(),
+    };
+    assert_poisoned(runtime, client, &collections, context);
+    let later = putting("notes", vec![filling("later")]);
+    let later = put(runtime, client, vec![later]).unwrap_err();
+    let what = format!("{context}: put");
+    assert_server_side(&later, Code::Unavailable, "PERSIA_POISONED", &what);
+    assert_eq!(put_count(&later), Some("0"), "{what}: {later:?}");
+    if let Some(id) = refused.put.first() {
+        let delete = client.delete(deleting("notes", id));
+        let delete = runtime.within(LIMIT, delete).unwrap_err();
+        let what = format!("{context}: delete");
+        assert_server_side(&delete, Code::Unavailable, "PERSIA_POISONED", &what);
+    }
+}
+
+/// A server without the limit, over what the refused write of a `Put` left: every document of an answered stream
+/// and of a counted message is there, with its text, and the server is a writer again. The message that the
+/// refusal failed is not judged (SPEC §12.2: it is undecided until the server restarts).
+fn assert_documents_recovered(path: &Path, refused: &RefusedPut, context: &str) {
+    verify(path, context);
+    let server = Server::start(path, context);
+    {
+        let runtime = support::Runtime::new();
+        let mut client = runtime.client(server.addr);
+        for id in &refused.put {
+            let found = get(&runtime, &mut client, "notes", id)
+                .unwrap_or_else(|status| panic!("{context}: {status:?}"));
+            assert_eq!(
+                found,
+                Some(filling(id)),
+                "{context}: lost the document {id:?}, which a Put answered or counted"
+            );
+        }
+        let after = putting("notes", vec![filling("recovered")]);
+        put(&runtime, &mut client, vec![after])
+            .unwrap_or_else(|status| panic!("{context}: {status:?}"));
+    }
+    server.stop_cleanly(context);
+    verify(path, context);
+}
+
+/// A server whose file may not grow past `blocks` 512-byte blocks, and `Put` streams until the limit refuses a
+/// write. Returns what the limit refused.
+fn refused_put_at(blocks: u64) -> &'static str {
+    let context = format!("{blocks} blocks, puts");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let Ok(server) = Server::launch(command_with_file_limit(&path, blocks)) else {
+        // Below a new database's size: the test of the creates judges the refused open.
+        return "the open was refused";
+    };
+
+    let runtime = support::Runtime::new();
+    let mut client = runtime.client(server.addr);
+    let create = proto::CreateCollectionRequest {
+        schema_json: STORED.to_owned(),
+    };
+    let created = match runtime.within(LIMIT, client.create_collection(create)) {
+        Ok(created) => created.into_inner().manifest_seq,
+        Err(status) => {
+            // The limit refuses the collection's create, before any document: the test of the creates walks those.
+            assert_server_side(&status, Code::Internal, "PERSIA_IO", &context);
+            let id = request_id(status.metadata()).unwrap();
+            drop(client);
+            drop(runtime);
+            stop_after_a_refused_write(server, &id, &context);
+            return "the create was refused";
+        }
+    };
+    let refused = put_until_refused(&runtime, &mut client, &context);
+    // Twice: the answers do not change with the calls.
+    for _ in 0..2 {
+        assert_poisoned_for_documents(&runtime, &mut client, created, &refused, &context);
+    }
+    drop(client);
+    drop(runtime);
+    stop_after_a_refused_write(server, &refused.id, &context);
+
+    assert_documents_recovered(&path, &refused, &context);
+    match refused.counted {
+        0 => "a put was refused in its stream's first message",
+        1 => "a put was refused in its stream's second message",
+        _ => "a put was refused in its stream's third message",
+    }
+}
+
+/// The twin of the test above for documents: the limits walk the refusal through the writes of a `Put` stream.
+/// It is the one test of a writer that a failed write of a `Put` stopped: the server has no hook to fail a write
+/// in process.
+#[test]
+fn a_put_the_file_system_refuses_fails_the_stream_with_its_count_and_loses_nothing_answered() {
+    // Every limit of a range is `PERSIA_SYSTEM_PUT_FILE_LIMITS=<first>..<last>`.
+    let limits: Vec<u64> = match std::env::var("PERSIA_SYSTEM_PUT_FILE_LIMITS") {
+        Ok(range) => {
+            let (first, last) = range.split_once("..").unwrap();
+            (first.parse().unwrap()..=last.parse().unwrap()).collect()
+        }
+        Err(_) if cfg!(feature = "slow") => (24..=64).collect(),
+        Err(_) => vec![25, 26, 27, 29, 33, 64],
+    };
+    let mut outcomes: BTreeMap<&str, usize> = BTreeMap::new();
+    for blocks in limits {
+        *outcomes.entry(refused_put_at(blocks)).or_default() += 1;
+    }
+    println!("file limits, puts: {outcomes:?}");
 }
 
 /// The most file descriptors the server of the next test may have.
@@ -211,7 +391,8 @@ fn wait_until_out_of_descriptors(server: &Server) {
 }
 
 /// More connections than the server has file descriptors for. The connections it already has are served, writes
-/// included (a commit opens no file), and when the others go away it accepts again.
+/// included (a commit opens no file, and neither does a `Put` or a `Get`), and when the others go away it accepts
+/// again.
 #[test]
 fn a_server_out_of_file_descriptors_serves_the_connections_it_has() {
     let dir = tempfile::tempdir().unwrap();
@@ -240,6 +421,14 @@ fn a_server_out_of_file_descriptors_serves_the_connections_it_has() {
         runtime
             .within(LIMIT, client.commit(proto::CommitRequest {}))
             .unwrap();
+        // A document for the collection just created, with no commit after it, and its read: on the connection
+        // the server already has.
+        let document = putting(&name, vec![bare("during")]);
+        put(&runtime, &mut client, vec![document])
+            .unwrap_or_else(|status| panic!("{name}: {status:?}"));
+        let found = get(&runtime, &mut client, &name, "during");
+        let found = found.unwrap_or_else(|status| panic!("{name}: {status:?}"));
+        assert_eq!(found, Some(bare("during")), "{name}");
     }
     assert!(server.is_running());
 
