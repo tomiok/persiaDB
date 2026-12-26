@@ -157,8 +157,8 @@ pub struct BlobRef {
     /// The size of the blob's chunks in bytes (SPEC §9.1).
     #[prost(uint32, tag = "4")]
     pub chunk_size: u32,
-    /// The blob's annotations (SPEC §9.1); a key that appears twice is an error. A response lists them in key byte
-    /// order.
+    /// The blob's annotations (SPEC §9.1); a key that appears twice is an invalid argument. A response lists them in
+    /// key byte order.
     #[prost(message, repeated, tag = "5")]
     pub user_meta: ::prost::alloc::vec::Vec<MetaEntry>,
 }
@@ -172,34 +172,48 @@ pub struct MetaEntry {
     #[prost(string, tag = "2")]
     pub value: ::prost::alloc::string::String,
 }
-/// The request of `PutBlob`.
+/// The request of `PutBlob`. The blob is durable when the call answers, with no `Commit`; a blob no document names
+/// stays until a garbage collection, which the server never runs (SPEC §12.2).
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct PutBlobRequest {
-    /// The blob's bytes, whole; at most the server's maximum message size (SPEC §12.2).
+    /// The blob's bytes, whole: at most 16 MiB (16 777 216 bytes), the blob cap of both blob calls. More, in a
+    /// message the server reads, is `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT` (SPEC §12.2).
     #[prost(bytes = "vec", tag = "1")]
     pub data: ::prost::alloc::vec::Vec<u8>,
     /// The blob's media type (SPEC §9.1); empty for the default, `application/octet-stream`.
     #[prost(string, tag = "2")]
     pub mime: ::prost::alloc::string::String,
-    /// The blob's annotations (SPEC §9.1); a key that appears twice is an error.
+    /// The blob's annotations (SPEC §9.1); a key that appears twice is an invalid argument.
     #[prost(message, repeated, tag = "3")]
     pub user_meta: ::prost::alloc::vec::Vec<MetaEntry>,
+    /// The id the client expects the bytes to have (SPEC §9.6): 64 lowercase hex digits. Any other text, the empty
+    /// one too, is an invalid argument; an id the bytes do not have is an invalid argument and stores nothing. Absent
+    /// asks for no check. A server that checked it echoes it in the response.
+    #[prost(string, optional, tag = "4")]
+    pub expected_blob_id: ::core::option::Option<::prost::alloc::string::String>,
 }
 /// The response of `PutBlob`.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct PutBlobResponse {
-    /// The stored blob's reference, for a document's `blob` object; always present.
+    /// The stored blob's reference, for a document's `blob` object; always present. Bytes the database already holds
+    /// are one blob: the reference then carries this call's `mime` and `user_meta` and the stored blob's `chunk_size`.
     #[prost(message, optional, tag = "1")]
     pub blob_ref: ::core::option::Option<BlobRef>,
     /// The newest committed manifest seq this node had published when the call returned: a lower bound for a
-    /// later `min_seq`, not the snapshot the answer was read from (SPEC §12.2).
+    /// later `min_seq`, not the snapshot the answer was read from (SPEC §12.2). A blob does not move it.
     #[prost(uint64, tag = "2")]
     pub manifest_seq: u64,
+    /// The request's `expected_blob_id`, which the server checked against the bytes; absent when it checked none. A
+    /// client that sent one and reads none knows that the server did not check it (SPEC §12.2 "Evolution").
+    #[prost(string, optional, tag = "3")]
+    pub expected_blob_id: ::core::option::Option<::prost::alloc::string::String>,
 }
 /// The request of `GetBlob`.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct GetBlobRequest {
-    /// The reference of the blob to read; absent is an invalid argument.
+    /// The reference of the blob to read, every field as `PutBlob` or a document returned it; absent is an invalid
+    /// argument. A `size` over the blob cap, 16 MiB (16 777 216 bytes), is `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`,
+    /// also for a blob the database does not hold (SPEC §12.2).
     #[prost(message, optional, tag = "1")]
     pub blob_ref: ::core::option::Option<BlobRef>,
     /// Answer from a manifest at least this new; 0 asks for nothing (SPEC §12.2).
@@ -209,7 +223,7 @@ pub struct GetBlobRequest {
 /// The response of `GetBlob`.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct GetBlobResponse {
-    /// The blob's bytes, whole.
+    /// The blob's bytes, whole: at most 16 MiB, so more than the 4 MiB a tonic client reads by default (SPEC §12.2).
     #[prost(bytes = "vec", tag = "1")]
     pub data: ::prost::alloc::vec::Vec<u8>,
     /// The newest committed manifest seq this node had published when the call returned: a lower bound for a
@@ -507,7 +521,7 @@ pub mod persia_service_client {
                 .insert(GrpcMethod::new("persia.v1.PersiaService", "Search"));
             self.inner.unary(req, path, codec).await
         }
-        /// Stores a blob sent whole in one message, at most the server's maximum message size (ROADMAP 13.0.7).
+        /// Stores a blob sent whole in one message, at most 16 MiB of data; durable when it answers (ROADMAP 13.0.7).
         pub async fn put_blob(
             &mut self,
             request: impl tonic::IntoRequest<super::PutBlobRequest>,
@@ -532,7 +546,7 @@ pub mod persia_service_client {
                 .insert(GrpcMethod::new("persia.v1.PersiaService", "PutBlob"));
             self.inner.unary(req, path, codec).await
         }
-        /// Reads a blob back whole in one message, at most the server's maximum message size (ROADMAP 13.0.7).
+        /// Reads a blob back whole in one message, at most 16 MiB of data (ROADMAP 13.0.7).
         pub async fn get_blob(
             &mut self,
             request: impl tonic::IntoRequest<super::GetBlobRequest>,
@@ -662,12 +676,12 @@ pub mod persia_service_server {
             &self,
             request: tonic::Request<super::SearchRequest>,
         ) -> std::result::Result<tonic::Response<super::SearchResponse>, tonic::Status>;
-        /// Stores a blob sent whole in one message, at most the server's maximum message size (ROADMAP 13.0.7).
+        /// Stores a blob sent whole in one message, at most 16 MiB of data; durable when it answers (ROADMAP 13.0.7).
         async fn put_blob(
             &self,
             request: tonic::Request<super::PutBlobRequest>,
         ) -> std::result::Result<tonic::Response<super::PutBlobResponse>, tonic::Status>;
-        /// Reads a blob back whole in one message, at most the server's maximum message size (ROADMAP 13.0.7).
+        /// Reads a blob back whole in one message, at most 16 MiB of data (ROADMAP 13.0.7).
         async fn get_blob(
             &self,
             request: tonic::Request<super::GetBlobRequest>,

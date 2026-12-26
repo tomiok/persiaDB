@@ -1,14 +1,15 @@
 //! The Persia DB server (SPEC §12): the gRPC service of `persia.proto` over one embedded database.
 //!
-//! In development (ROADMAP 13.0). The server serves `Commit` and `Stats` (ROADMAP 13.0.4), the collection calls,
-//! `CreateCollection`, `ListCollections` and `DropCollection` (ROADMAP 13.0.18), the document calls, `Put`,
-//! `Delete` and `Get` (ROADMAP 13.0.5), and `Search` (ROADMAP 13.0.6); the blob calls, `PutBlob` and `GetBlob`,
-//! answer `UNIMPLEMENTED` and name the ROADMAP leaf that wires them. A failure is a gRPC status whose code follows
-//! the embedded `ErrorCode`, named under the metadata key `persia-error-code`; a `Put` status the service returns
-//! also carries `persia-put-count`, the documents of the messages put before the failing one; and every response
-//! the service produces carries the call's `x-request-id` (ROADMAP 13.0.8; SPEC §12.2 "Errors" and "Request ids").
-//! A request message is at most 17 MiB (SPEC §12.2 "Message sizes"). The binary's flags and exit statuses are SPEC
-//! §14's: [`Config`], [`Failure::exit_status`].
+//! In development (ROADMAP 13.0). The server serves the eleven calls of `persia.proto`: `Commit` and `Stats`
+//! (ROADMAP 13.0.4), the collection calls, `CreateCollection`, `ListCollections` and `DropCollection` (ROADMAP
+//! 13.0.18), the document calls, `Put`, `Delete` and `Get` (ROADMAP 13.0.5), `Search` (ROADMAP 13.0.6), and the
+//! unary blob calls, `PutBlob` and `GetBlob`, whose blob is one message of at most [`MAX_BLOB_BYTES`] of data
+//! (ROADMAP 13.0.7). A failure is a gRPC status whose code follows the embedded `ErrorCode`, named under the
+//! metadata key `persia-error-code`; a `Put` status the service returns also carries `persia-put-count`, the
+//! documents of the messages put before the failing one; and every response the service produces carries the
+//! call's `x-request-id` (ROADMAP 13.0.8; SPEC §12.2 "Errors" and "Request ids"). A request message is at most
+//! 17 MiB (SPEC §12.2 "Message sizes"). The binary's flags and exit statuses are SPEC §14's: [`Config`],
+//! [`Failure::exit_status`].
 //!
 //! The library target exists for the binary and for the crate's tests, which run a server in their own process
 //! through [`serve`]. It is not a published API.
@@ -32,6 +33,7 @@
 //! then drop the runtime, and with it any connection the bound left ([`serve`]; SPEC §14, ROADMAP 13.0.20).
 #![forbid(unsafe_code)]
 
+mod blobs;
 mod config;
 mod request_id;
 mod service;
@@ -67,8 +69,36 @@ pub const STOP_BOUND: Duration = Duration::from_secs(5);
 /// The largest request message the server reads, in bytes (SPEC §12.2 "Message sizes"): 17 MiB, above the 16 MiB
 /// of the longest JSON text `put_json` takes (SPEC §6.4.1) and the 71 bytes a `PutRequest` adds at most. tonic
 /// refuses a longer one from its five-byte prefix, with `OUT_OF_RANGE`. Fixed until ROADMAP 13.0.12 makes it a
-/// setting; what the server sends has no bound here.
+/// setting; what the server sends has no bound here, but a blob's ([`MAX_BLOB_BYTES`]).
 const MAX_REQUEST_BYTES: usize = 17 << 20;
+
+/// The blob cap (SPEC §12.2; ROADMAP 13.0.7): the most bytes of blob data one message carries, 16 MiB
+/// (16 777 216 bytes), one number for both unary blob calls. `PutBlob` refuses data over it and `GetBlob` a
+/// reference whose `size` is over it, each with `RESOURCE_EXHAUSTED` and `PERSIA_LIMIT`. So every blob `PutBlob`
+/// took fits a `GetBlob` answer, and a `GetBlob` answer is the one response the server bounds itself.
+///
+/// It is a cap of the data, not of the message, so that it does not move with a request's `mime` and `user_meta`:
+/// the largest request under it, 16 814 697 bytes, still fits the receive limit of 17 MiB (a constant assertion
+/// below). A message over that limit never reaches the service, and keeps tonic's `OUT_OF_RANGE`.
+pub const MAX_BLOB_BYTES: usize = 16 << 20;
+
+/// The longest `PutBlobRequest` the service does not refuse for a size, in bytes, as protobuf encodes it: data of
+/// [`MAX_BLOB_BYTES`], the longest `mime`, the most `user_meta` entries with the longest keys and values (SPEC
+/// §9.1), and an expected id. Each field is a one-byte tag, its length as a varint (four bytes for the data, two for
+/// a length of 128 to 16 383, one below that) and its bytes; a `user_meta` entry is such a field around its key's
+/// and its value's.
+const LARGEST_PUT_BLOB_REQUEST: usize = {
+    let data = 1 + 4 + MAX_BLOB_BYTES;
+    let mime = 1 + 2 + persia::BlobRef::MAX_MIME_LEN;
+    let key = 1 + 2 + persia::BlobRef::MAX_META_KEY_LEN;
+    let value = 1 + 2 + persia::BlobRef::MAX_META_VALUE_LEN;
+    let user_meta = persia::BlobRef::MAX_META_ENTRIES * (1 + 2 + key + value);
+    let expected_blob_id = 1 + 1 + persia::BlobId::HEX_LEN;
+    data + mime + user_meta + expected_blob_id
+};
+
+// The blob cap is reachable: no request it allows is refused by the receive limit first (SPEC §12.2).
+const _: () = assert!(LARGEST_PUT_BLOB_REQUEST <= MAX_REQUEST_BYTES);
 
 /// What [`serve`] is told beside the database, the listener and the stop.
 #[derive(Debug, Clone, Copy)]
@@ -777,6 +807,18 @@ mod tests {
         let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
         assert_eq!(threads, cores.min(4));
         assert!((1..=4).contains(&threads), "{threads}");
+    }
+
+    /// SPEC §12.2 (ROADMAP 13.0.7): the blob cap is 16 MiB of data, under a receive limit of 17 MiB, and the longest
+    /// `PutBlobRequest` the cap allows is 16 814 697 bytes, 1 011 095 under that limit. The numbers are written out:
+    /// they are the wire contract. That such a request encodes to that length is `persia-proto`'s test
+    /// (`the_largest_put_blob_request_fits_the_receive_limit`), which has the encoder.
+    #[test]
+    fn the_blob_cap_is_reachable_under_the_receive_limit() {
+        assert_eq!(MAX_BLOB_BYTES, 16_777_216);
+        assert_eq!(MAX_REQUEST_BYTES, 17_825_792);
+        assert_eq!(LARGEST_PUT_BLOB_REQUEST, 16_814_697);
+        assert_eq!(MAX_REQUEST_BYTES - LARGEST_PUT_BLOB_REQUEST, 1_011_095);
     }
 
     /// One line for people: the chain is printed down to the first `persia::Error`, whose message already holds

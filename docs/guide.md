@@ -55,8 +55,8 @@ M0 to M7 and M9 are done; M8, M10 and M12 to M15 are in progress; M11 is blocked
 
 The public facade `persia` exports `Db`, `OpenOptions` and `Collection` over that library code, with blobs stored in
 the local pack file (M10, in progress; released as `0.1.0-alpha`). `persia-server` is in progress (ROADMAP 13.0): a gRPC
-server that serves `Commit`, `Stats`, the collection admin calls, the document calls (`Put`, `Delete`, `Get`) and
-`Search`, and not yet blobs. Cloud storage and the rest of the server are still ahead.
+server that serves `Commit`, `Stats`, the collection admin calls, the document calls (`Put`, `Delete`, `Get`),
+`Search` and the unary blob calls. Cloud storage and the rest of the server are still ahead.
 
 The first tagged release, `v0.1.0-alpha`, is ROADMAP M10. Its format, 1.0, is frozen (SPEC §15): a file a later
 layout change writes cannot be misread by an older release, and the promise to keep reading old files starts at
@@ -138,7 +138,7 @@ SPEC §18.3).
 The Status column follows [`ROADMAP.md`](../ROADMAP.md). The embedded API (M10) is in progress, and most of these
 features are already public through `persia`: `Db`, `OpenOptions` and `Collection` open a file, write documents and
 blobs, search (`search`, `search_json`), and back up a live database (`Db::backup`). The cargo feature `async` adds
-`AsyncDb` and `AsyncCollection`. The server (ROADMAP 13.0) is in progress and serves part of its protocol.
+`AsyncDb` and `AsyncCollection`. The server (ROADMAP 13.0) is in progress and serves the calls of its protocol.
 Object-storage backends (M12), distribution (M13) and the network SDKs (M14) are planned; `Db::open` accepts only a
 local path or a `file://` URL today.
 
@@ -151,7 +151,7 @@ local path or a `file://` URL today.
 | Analyzers (`standard`, `en`, `es`, `pt`, …) | Done (M4) | SPEC §6.3 |
 | Crash-safe commit and recovery | Done (M2, M6); the 9 open M6 leaves are post-MVP (v1.1) | SPEC §4.5, §8.6 |
 | Blob storage | Done (M9): hashing, chunking, blob manifest, local pack file, remote layout, document integration (`put(doc, blob)` ordering), GC; follow-ups in ROADMAP 13.7 | SPEC §9 |
-| gRPC and HTTP server | In progress: gRPC (ROADMAP 13.0) serves `Commit`, `Stats`, the collection admin calls, the document calls and `Search` (13.0.4, 13.0.18, 13.0.5, 13.0.6); the blob calls (13.0.7), authentication and TLS (13.0.11) are not there yet. Planned: the HTTP/JSON gateway (M11, 11.3) | SPEC §12 |
+| gRPC and HTTP server | In progress: gRPC (ROADMAP 13.0) serves `Commit`, `Stats`, the collection admin calls, the document calls, `Search` and the unary blob calls (13.0.4, 13.0.18, 13.0.5, 13.0.6, 13.0.7); authentication and TLS (13.0.11) are not there yet. Planned: the HTTP/JSON gateway and blob streaming (M11, 11.3, 11.2.5) | SPEC §12 |
 | S3, GCS, Azure, replication | Planned (M12) | SPEC §10 |
 | Kubernetes, sharding | Planned (M13) | SPEC §11 |
 | Embedded Go, TypeScript, and Python bindings | Planned (14.6, v1.0). Design: ADR-0018, `docs/sdk/`. Duplicate leaves stay on M16 and 21.1. 16.4.1 and 16.6 stay v1.1. The Python HTTP client (21.2) stays v1.2. | SPEC §13.1 |
@@ -407,8 +407,8 @@ types live in `persia-format` (ROADMAP 1.10.1; their limits and binary encoding 
 
 The picture below is the intended layering in [SPEC §3](../SPEC.md#3-architecture-overview).
 The layers from `persia-format` up to the `persia` facade have code; the table below gives each crate's status.
-`persia-server` is in progress: a gRPC server that serves part of the protocol (ROADMAP 13.0.4, 13.0.18, 13.0.5, 13.0.6;
-see [Server](#server)); `persia-proto` holds the protocol and its generated code (13.0.1–13.0.3).
+`persia-server` is in progress: a gRPC server that serves the calls of the protocol (ROADMAP 13.0.4, 13.0.18, 13.0.5,
+13.0.6, 13.0.7; see [Server](#server)); `persia-proto` holds the protocol and its generated code (13.0.1–13.0.3).
 [`docs/architecture.md`](./architecture.md) is the contributor map (crate graph, write path, query
 path) and stays the place for that detail.
 
@@ -455,7 +455,7 @@ Three rules shape the rest of the design:
 | `persia-blob` | Content-addressed chunks, dedup, garbage collection. | Done (M9) |
 | `persia` | The embedded API: `Db`, `OpenOptions` and `Collection`; with the `async` feature, `AsyncDb` and `AsyncCollection`. | In progress (M10) |
 | `persia-proto` | `persia.proto` and committed generated code. | Protocol v1 and its generated code (ROADMAP 13.0.1–13.0.3) |
-| `persia-server` | gRPC and HTTP. Roles: writer, reader, router. | In progress (its gRPC core, 13.0): `Commit`, `Stats`, the collection admin calls, the document calls (`Put`, `Delete`, `Get`) and `Search` are served; the blob calls are not yet (13.0.7). HTTP and the roles are planned (M11, M13) |
+| `persia-server` | gRPC and HTTP. Roles: writer, reader, router. | In progress (its gRPC core, 13.0): `Commit`, `Stats`, the collection admin calls, the document calls (`Put`, `Delete`, `Get`), `Search` and the unary blob calls (`PutBlob`, `GetBlob`; at most 16 MiB of data each) are served. HTTP, blob streaming and the roles are planned (M11, M13) |
 | `persia-cli` | `persia container`, `store`, `inspect`, `dump`, `verify`, `stats`, `compact`, `gc`, `import`, `search`, `bench`. | Done (5.4.2, 5.4.3, 6.6.3, 10.4.1–10.4.5, 10.4.7, 10.4.8); `dump documents` with blobs planned (10.4.6, v1.1) |
 
 Dependencies point downward only (`persia-format` at the bottom). `cargo xtask check-deps` enforces
@@ -640,31 +640,36 @@ unstable (ROADMAP 10.5.2).
 
 ## Server, cloud, and Kubernetes
 
-**In progress and planned.** The server the query nodes run (ROADMAP 13.0) is in progress: `persia-server` serves part
-of its protocol over gRPC (see [Server](#server)). Nothing else here is running. Cloud backends (M12) do not need the
-server; distribution (M13) holds it. The rest of the server (M11: the HTTP/JSON gateway, configuration, metrics, blob
-streaming) is part of v1.0 too. Network SDKs (M14) follow the protocol.
+**In progress and planned.** The server the query nodes run (ROADMAP 13.0) is in progress: `persia-server` serves the
+calls of its protocol over gRPC (see [Server](#server)). Nothing else here is running. Cloud backends (M12) do not
+need the server; distribution (M13) holds it. The rest of the server (M11: the HTTP/JSON gateway, configuration,
+metrics, blob streaming) is part of v1.0 too. Network SDKs (M14) follow the protocol.
 Embedded Go, TypeScript, and Python bindings are scheduled for v1.0 (ROADMAP 14.6; ADR-0018, [`docs/sdk/`](./sdk/README.md)) and
 wait on the embedded API (M10), not on the server.
 
 ### Server
 
 **In progress.** `persia-server` in the repository is a gRPC server over the embedded engine, which it reaches through
-`persia`'s `AsyncDb` (ADR-0064). It serves nine calls of the service below: `Commit` and `Stats` (ROADMAP 13.0.4),
-`CreateCollection`, `ListCollections` and `DropCollection` (13.0.18), the document calls `Put`, `Delete` and `Get`
-(13.0.5), and `Search` (13.0.6), with gRPC error codes and request ids (13.0.8). `Put` is a client stream: each
-message is one batch of documents for one collection. A request message is at most 17 MiB (SPEC §12.2 "Message
-sizes"). `Search` takes the search request's JSON and answers the response's JSON, the text the embedded
-`search_json` writes, with the relaxation information; a search request is at most 1 MiB, and the server sets no
-bound on a response (`limit` and `projection` are the client's levers, SPEC §12.2). `PutBlob` and `GetBlob` (13.0.7)
-answer the gRPC status `UNIMPLEMENTED`. Not there yet: authentication and TLS
-(13.0.11), so the default listen address is loopback; health
-endpoints (13.0.9); the other limits (13.0.12); a container image (13.0.14); the HTTP/JSON gateway (11.3.1, in M11); reader nodes
-(13.2). Configuration is flags only (SPEC §14): `--db <PATH>` (required; a missing database is created unless
-`--must-exist` is given), `--listen <IP:PORT>` (default `127.0.0.1:7878`), `--log-level` and `--version`. On SIGINT or
-SIGTERM (Ctrl-C on Windows) it stops, closes the database and exits with status 0. The `persia-server` in the
-`v0.1.0-alpha` archives is the earlier placeholder, which answers only `--version`. The rest of this section is the
-design (SPEC §12), not what runs today.
+`persia`'s `AsyncDb` (ADR-0064). It serves the eleven calls of the service below: `Commit` and `Stats` (ROADMAP
+13.0.4), `CreateCollection`, `ListCollections` and `DropCollection` (13.0.18), the document calls `Put`, `Delete` and
+`Get` (13.0.5), `Search` (13.0.6), and the blob calls `PutBlob` and `GetBlob` (13.0.7), with gRPC error codes and
+request ids (13.0.8). `Put` is a client stream: each message is one batch of documents for one collection. A request
+message is at most 17 MiB (SPEC §12.2 "Message sizes"). `Search` takes the search request's JSON and answers the
+response's JSON, the text the embedded `search_json` writes, with the relaxation information; a search request is at
+most 1 MiB, and the server sets no bound on its response (`limit` and `projection` are the client's levers, SPEC
+§12.2). `PutBlob` and `GetBlob` are unary: one message carries a whole blob of at most 16 MiB (16 777 216 bytes)
+of data, and data over that cap is `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`. `PutBlob` answers once the blob is
+durable, with no `Commit`, and takes an optional `expected_blob_id` that its response echoes; the server never
+collects blobs, so a blob no document names stays until `persia gc` runs on a database no server holds. A client
+reads a blob over 4 MiB only with its own receive limit raised. From this server the gRPC status `UNIMPLEMENTED`
+means a method the protocol does not have. Not there yet: authentication and TLS (13.0.11), so the default listen
+address is loopback; health endpoints (13.0.9); the limits as settings (13.0.12); a container image (13.0.14);
+blob streaming with ranges (11.2.5) and the HTTP/JSON gateway (11.3.1), both in M11; reader nodes (13.2); the
+network clients (M14). Configuration is flags only (SPEC §14): `--db <PATH>` (required; a missing database
+is created unless `--must-exist` is given), `--listen <IP:PORT>` (default `127.0.0.1:7878`), `--log-level` and
+`--version`. On SIGINT or SIGTERM (Ctrl-C on Windows) it stops, closes the database and exits with status 0. The
+`persia-server` in the `v0.1.0-alpha` archives is the earlier placeholder, which answers only `--version`. The
+rest of this section is the design (SPEC §12), not what runs today.
 
 gRPC is the primary API; HTTP/JSON mirrors it for tooling. Both follow `persia.proto` (SPEC §12.1–§12.2,
 ADR-0079), package `persia.v1`. Schemas, documents, search requests and search responses travel as the SPEC's own JSON
@@ -680,7 +685,7 @@ service PersiaService {
   rpc Delete(DeleteRequest) returns (DeleteResponse);
   rpc Get(GetRequest) returns (GetResponse);                // a missing document is an absent field
   rpc Search(SearchRequest) returns (SearchResponse);       // the SPEC's search request and response JSON
-  rpc PutBlob(PutBlobRequest) returns (PutBlobResponse);    // whole blob, capped at the max message size
+  rpc PutBlob(PutBlobRequest) returns (PutBlobResponse);    // whole blob, at most 16 MiB of data
   rpc GetBlob(GetBlobRequest) returns (GetBlobResponse);
   rpc Commit(CommitRequest) returns (CommitResponse);
   rpc Stats(StatsRequest) returns (StatsResponse);
@@ -794,7 +799,7 @@ not here.
 | **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1.0-alpha` | M6, M7, M8, M9 | In progress, 117/124 |
 | **M11** Server | HTTP gateway, config, metrics, blob streaming (its gRPC core is 13.0) | M10 | Blocked, 0/9 |
 | **M12** Cloud | S3, GCS, Azure, cache, replicate | M2, M6, M9 | In progress, 5/56 |
-| **M13** Kubernetes | Server (13.0), lease, shards, router, Helm | M10, M12 | In progress, 12/64 |
+| **M13** Kubernetes | Server (13.0), lease, shards, router, Helm | M10, M12 | In progress, 12/65 |
 | **M14** SDKs | Network clients after M13 (Rust and Go 14.2–14.3, compatibility 14.4, TypeScript 14.5 also after M11's gateway); embedded SDKs after M10 (14.6) | M13 for the network clients and M11 for 14.5; M10 for 14.6 | In progress, 1/31 |
 | **M15** v1.0 | Benchmarks, hardening, format freeze | M1–M14 (benchmarks may start after M7) | In progress, 40/84 |
 
@@ -945,7 +950,7 @@ and Azurite. Documentation of IAM and request cost is part of the milestone.
 
 ### M13 — Distribution and Kubernetes
 
-In progress (12 of 64). Writer leases and fencing, reader refresh, hash sharding and the router,
+In progress (12 of 65). Writer leases and fencing, reader refresh, hash sharding and the router,
 role flags and discovery, the Helm chart, and a `kind` end-to-end test (ingest, query, kill the
 writer, fail over, roll). Resharding is a design record only for v1, with an optional prototype
 behind a flag.

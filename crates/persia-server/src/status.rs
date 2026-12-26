@@ -2,9 +2,10 @@
 //!
 //! The server maps the embedded [`ErrorCode`] and nothing else: it never looks at an error's sources, which are
 //! the engine's types. Every status of an embedded code carries the code's name under `persia-error-code`, the
-//! stable part a client branches on, since several codes share one gRPC code; a call that is not served yet has no
-//! embedded code, and no key. A status of the `Put` stream also carries `persia-put-count`, the documents the stream
-//! put before it failed: [`with_put_count`].
+//! stable part a client branches on, since several codes share one gRPC code. The service's own refusals carry the name
+//! of the embedded code that fits ([`not_serving`], [`ahead`], [`invalid`], [`limit`]); a status tonic makes itself
+//! has no embedded code, and no key. A status of the `Put` stream also carries `persia-put-count`, the documents the
+//! stream put before it failed: [`with_put_count`].
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -149,10 +150,19 @@ pub(crate) fn ahead(min_seq: u64, committed: u64, id: &RequestId) -> Status {
 }
 
 /// The status of a request that the service itself refuses as invalid, which no embedded call would see (a `Put`
-/// message with no documents): `INVALID_ARGUMENT` as `InvalidArgument`, a code a request causes, so `text` is the
-/// whole message, as an embedded message is.
+/// message with no documents, an absent `BlobRef`, a blob id that is not 64 lowercase hex digits, a repeated
+/// `user_meta` key): `INVALID_ARGUMENT` as `InvalidArgument`, a code a request causes, so `text` is the whole
+/// message, as an embedded message is.
 pub(crate) fn invalid(text: &str) -> Status {
     let code = ErrorCode::InvalidArgument;
+    made(grpc_code(code), code, text)
+}
+
+/// The status of a request that is over a limit of the service's own, which no embedded call would see (blob data
+/// over the blob cap, SPEC §12.2): `RESOURCE_EXHAUSTED` as `Limit`, a code a request causes, so `text` is the whole
+/// message, as an embedded message is. The request id travels beside it, as with every status the service makes.
+pub(crate) fn limit(text: &str) -> Status {
+    let code = ErrorCode::Limit;
     made(grpc_code(code), code, text)
 }
 
@@ -166,12 +176,6 @@ pub(crate) fn with_put_count(mut status: Status, documents: u64) -> Status {
         .metadata_mut()
         .insert(PUT_COUNT_KEY, MetadataValue::from(documents));
     status
-}
-
-/// The status of a call of `persia.proto` that the server does not serve yet; `leaf` is the ROADMAP leaf that
-/// wires it. It carries no `persia-error-code`: no embedded code means "not served".
-pub(crate) fn unserved(call: &str, leaf: &str) -> Status {
-    Status::unimplemented(format!("{call} is not served yet (ROADMAP {leaf})"))
 }
 
 #[cfg(test)]
@@ -571,11 +575,20 @@ mod tests {
         assert_eq!(status.message(), "a Put message holds no document");
     }
 
+    /// A limit of the service's own (the blob cap, SPEC §12.2): the embedded code a client already branches on for a
+    /// limit, and the text as the whole message. A long text is cut as any message is.
     #[test]
-    fn a_call_not_served_yet_has_no_embedded_code() {
-        let status = unserved("PutBlob", "13.0.7");
-        assert_eq!(status.code(), Code::Unimplemented);
-        assert_eq!(key(&status), None);
+    fn a_request_over_a_limit_of_the_services_own_is_a_limit() {
+        let text = "blob data of 16777217 bytes: one message carries at most 16777216";
+        let status = limit(text);
+        assert_eq!(status.code(), Code::ResourceExhausted);
+        assert_eq!(key(&status), Some("PERSIA_LIMIT"));
+        assert_eq!(status.message(), text);
+
+        let long = limit(&"x".repeat(5000));
+        assert_eq!(long.message().len(), MAX_MESSAGE);
+        assert!(long.message().ends_with(CUT));
+        assert_eq!(key(&long), Some("PERSIA_LIMIT"));
     }
 
     /// Every alignment of every character width against the limit: the cut is at most 1024 bytes, a prefix of the

@@ -35,9 +35,9 @@ service PersiaService {
   rpc Get(GetRequest) returns (GetResponse);
   // Runs a search request's JSON and returns the response's JSON (ROADMAP 13.0.6).
   rpc Search(SearchRequest) returns (SearchResponse);
-  // Stores a blob sent whole in one message, at most the server's maximum message size (ROADMAP 13.0.7).
+  // Stores a blob sent whole in one message, at most 16 MiB of data; durable when it answers (ROADMAP 13.0.7).
   rpc PutBlob(PutBlobRequest) returns (PutBlobResponse);
-  // Reads a blob back whole in one message, at most the server's maximum message size (ROADMAP 13.0.7).
+  // Reads a blob back whole in one message, at most 16 MiB of data (ROADMAP 13.0.7).
   rpc GetBlob(GetBlobRequest) returns (GetBlobResponse);
   // Commits every collection, as the embedded `Db::commit` does.
   rpc Commit(CommitRequest) returns (CommitResponse);
@@ -174,8 +174,8 @@ message BlobRef {
   string mime = 3;
   // The size of the blob's chunks in bytes (SPEC §9.1).
   uint32 chunk_size = 4;
-  // The blob's annotations (SPEC §9.1); a key that appears twice is an error. A response lists them in key byte
-  // order.
+  // The blob's annotations (SPEC §9.1); a key that appears twice is an invalid argument. A response lists them in
+  // key byte order.
   repeated MetaEntry user_meta = 5;
 }
 
@@ -187,28 +187,40 @@ message MetaEntry {
   string value = 2;
 }
 
-// The request of `PutBlob`.
+// The request of `PutBlob`. The blob is durable when the call answers, with no `Commit`; a blob no document names
+// stays until a garbage collection, which the server never runs (SPEC §12.2).
 message PutBlobRequest {
-  // The blob's bytes, whole; at most the server's maximum message size (SPEC §12.2).
+  // The blob's bytes, whole: at most 16 MiB (16 777 216 bytes), the blob cap of both blob calls. More, in a
+  // message the server reads, is `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT` (SPEC §12.2).
   bytes data = 1;
   // The blob's media type (SPEC §9.1); empty for the default, `application/octet-stream`.
   string mime = 2;
-  // The blob's annotations (SPEC §9.1); a key that appears twice is an error.
+  // The blob's annotations (SPEC §9.1); a key that appears twice is an invalid argument.
   repeated MetaEntry user_meta = 3;
+  // The id the client expects the bytes to have (SPEC §9.6): 64 lowercase hex digits. Any other text, the empty
+  // one too, is an invalid argument; an id the bytes do not have is an invalid argument and stores nothing. Absent
+  // asks for no check. A server that checked it echoes it in the response.
+  optional string expected_blob_id = 4;
 }
 
 // The response of `PutBlob`.
 message PutBlobResponse {
-  // The stored blob's reference, for a document's `blob` object; always present.
+  // The stored blob's reference, for a document's `blob` object; always present. Bytes the database already holds
+  // are one blob: the reference then carries this call's `mime` and `user_meta` and the stored blob's `chunk_size`.
   BlobRef blob_ref = 1;
   // The newest committed manifest seq this node had published when the call returned: a lower bound for a
-  // later `min_seq`, not the snapshot the answer was read from (SPEC §12.2).
+  // later `min_seq`, not the snapshot the answer was read from (SPEC §12.2). A blob does not move it.
   uint64 manifest_seq = 2;
+  // The request's `expected_blob_id`, which the server checked against the bytes; absent when it checked none. A
+  // client that sent one and reads none knows that the server did not check it (SPEC §12.2 "Evolution").
+  optional string expected_blob_id = 3;
 }
 
 // The request of `GetBlob`.
 message GetBlobRequest {
-  // The reference of the blob to read; absent is an invalid argument.
+  // The reference of the blob to read, every field as `PutBlob` or a document returned it; absent is an invalid
+  // argument. A `size` over the blob cap, 16 MiB (16 777 216 bytes), is `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`,
+  // also for a blob the database does not hold (SPEC §12.2).
   BlobRef blob_ref = 1;
   // Answer from a manifest at least this new; 0 asks for nothing (SPEC §12.2).
   uint64 min_seq = 2;
@@ -216,7 +228,7 @@ message GetBlobRequest {
 
 // The response of `GetBlob`.
 message GetBlobResponse {
-  // The blob's bytes, whole.
+  // The blob's bytes, whole: at most 16 MiB, so more than the 4 MiB a tonic client reads by default (SPEC §12.2).
   bytes data = 1;
   // The newest committed manifest seq this node had published when the call returned: a lower bound for a
   // later `min_seq`, not the snapshot the answer was read from (SPEC §12.2).

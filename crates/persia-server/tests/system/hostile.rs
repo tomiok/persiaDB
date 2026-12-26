@@ -340,7 +340,7 @@ fn messages_that_do_not_decode_and_unknown_methods_get_tonics_status() {
     let status = session.call("CreateCollection", framed(0, 0x7f7f_7f7f, "abc"));
     assert_status(&status, Code::OutOfRange, None, "2 GiB declared");
 
-    // An unknown method, in the service and outside it: `UNIMPLEMENTED`, as a call not served yet.
+    // An unknown method, in the service and outside it: `UNIMPLEMENTED`, which no call of the protocol answers.
     for path in [
         format!("{SERVICE}/Nope"),
         format!("{SERVICE}/"),
@@ -418,20 +418,27 @@ fn noise_to_every_method_is_answered_with_a_status() {
         let code = error_code(&status);
         let (grpc, code) = match status.code() {
             // Noise is never a schema, nor the name of a collection that exists, and a `Put` message with no
-            // document is refused: only the calls that name nothing succeed.
-            Code::Ok if matches!(*method, "ListCollections" | "Commit" | "Stats") => {
+            // document is refused: only the calls that name nothing succeed, and `PutBlob` (ROADMAP 13.0.7),
+            // whose noise is a blob when it decodes to bytes with a `mime` and annotations the store takes.
+            Code::Ok if matches!(*method, "ListCollections" | "Commit" | "Stats" | "PutBlob") => {
                 (Code::Ok, None)
             }
+            // Among the others: a `PutBlob` whose `mime`, annotations or expected id the noise broke, and a
+            // `GetBlob` with no reference or one that is not a reference. Noise is shorter than a blob id, so no
+            // `GetBlob` reaches the read: none is answered `OK`, and none is over the blob cap.
             Code::InvalidArgument => (Code::InvalidArgument, INVALID),
-            Code::NotFound => (Code::NotFound, Some("PERSIA_NOT_FOUND")),
-            // `ListCollections`, `Get` or `Search` with a `min_seq` the noise made up.
-            Code::Aborted => (Code::Aborted, Some("PERSIA_CONFLICT")),
-            // The blob calls are not served yet (ROADMAP 13.0.7). `Search` is (ROADMAP 13.0.6): noise names no
-            // collection that exists, so it answers `NOT_FOUND`, or one of the refusals above.
-            Code::Unimplemented if matches!(*method, "PutBlob" | "GetBlob") => {
-                (Code::Unimplemented, None)
+            // `Search` is served (ROADMAP 13.0.6): noise names no collection that exists.
+            Code::NotFound if !matches!(*method, "PutBlob" | "GetBlob") => {
+                (Code::NotFound, Some("PERSIA_NOT_FOUND"))
+            }
+            // A read with a `min_seq` the noise made up: `min_seq` is checked first.
+            Code::Aborted
+                if matches!(*method, "ListCollections" | "Get" | "Search" | "GetBlob") =>
+            {
+                (Code::Aborted, Some("PERSIA_CONFLICT"))
             }
             Code::Internal if code.is_none() => (Code::Internal, None),
+            // No call of the protocol answers `UNIMPLEMENTED` any more: every one is served.
             _ => panic!("{context}: {status:?}"),
         };
         assert_status(&status, grpc, code, &context);

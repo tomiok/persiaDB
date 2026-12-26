@@ -14,7 +14,7 @@ head:
       content: "gRPC server in development, object storage, Kubernetes | PersiaDB"
 ---
 
-**In development.** The repository's `persia-server` is a gRPC server over the embedded engine (ROADMAP 13.0, in M13) that serves nine calls of the protocol: `Commit`, `Stats`, `CreateCollection`, `ListCollections`, `DropCollection`, `Put`, `Delete`, `Get`, and `Search`. Blobs are not served over the network yet, and no client SDK exists. Nothing else on this page is running; the HTTP/JSON gateway, configuration, and metrics (M11) are part of v1.0 too.
+**In development.** The repository's `persia-server` is a gRPC server over the embedded engine (ROADMAP 13.0, in M13) that serves the eleven calls of the protocol: `CreateCollection`, `ListCollections`, `DropCollection`, `Put`, `Delete`, `Get`, `Search`, `PutBlob`, `GetBlob`, `Commit`, and `Stats`. A blob travels whole in one message, at most 16 MiB of data; there is no blob streaming yet, no authentication or TLS, and no client SDK exists. Nothing else on this page is running; the HTTP/JSON gateway, blob streaming, configuration, and metrics (M11) are part of v1.0 too.
 Cloud backends (M12) do not need the server; distribution (M13) holds its gRPC core (13.0). The network SDKs (M14,
 ROADMAP 14.2–14.5) follow the protocol, the TypeScript one (14.5) through the HTTP/JSON gateway (11.3.1); the embedded SDKs (ROADMAP 14.6) need only the embedded API (M10),
 see [Embedded SDKs](/guide/sdks/).
@@ -25,7 +25,8 @@ gRPC is the primary API; HTTP/JSON mirrors it for tooling. Both follow `persia.p
 ADR-0079), package `persia.v1`. Schemas, documents, search requests and search responses travel as the SPEC's own JSON
 inside `string` fields; only collection names, ids, sequence numbers and blob references are typed. The protocol and
 its generated Rust code are in the tree (`persia-proto`, ROADMAP 13.0.1–13.0.3), committed so a build does not need
-`protoc` (ADR-0003); the server serves part of it (13.0.4, 13.0.18, 13.0.5, 13.0.6), as listed below. The service:
+`protoc` (ADR-0003); the server serves all of it (13.0.4, 13.0.18, 13.0.5, 13.0.6, 13.0.7), as listed below. The
+service:
 
 ```proto
 service PersiaService {
@@ -36,22 +37,32 @@ service PersiaService {
   rpc Delete(DeleteRequest) returns (DeleteResponse);
   rpc Get(GetRequest) returns (GetResponse);                // a missing document is an absent field
   rpc Search(SearchRequest) returns (SearchResponse);       // the SPEC's search request and response JSON
-  rpc PutBlob(PutBlobRequest) returns (PutBlobResponse);    // whole blob, capped at the max message size
+  rpc PutBlob(PutBlobRequest) returns (PutBlobResponse);    // whole blob, at most 16 MiB of data
   rpc GetBlob(GetBlobRequest) returns (GetBlobResponse);
   rpc Commit(CommitRequest) returns (CommitResponse);
   rpc Stats(StatsRequest) returns (StatsResponse);
 }
 ```
 
-The server in the repository serves nine of these calls: `Commit` and `Stats` (ROADMAP 13.0.4), the collection admin
+The server in the repository serves all eleven calls: `Commit` and `Stats` (ROADMAP 13.0.4), the collection admin
 calls `CreateCollection`, `ListCollections` and `DropCollection` (13.0.18), the document calls `Put`, `Delete` and
-`Get` (13.0.5), and `Search` (13.0.6), with gRPC error codes and request ids (13.0.8). `Put` is a client stream: each
-message is one batch of documents for one collection. A request message is at most 17 MiB (SPEC §12.2 "Message
-sizes"). `Search` takes a search request's JSON and answers the response's JSON, the same text the embedded
-`search_json` writes, relaxation information included; a search request is at most 1 MiB, and the server sets no bound
-on a response, so `limit` and `projection` are what keep a page small. The blob calls `PutBlob` and `GetBlob` (13.0.7)
-are not served yet: they answer the gRPC status `UNIMPLEMENTED`. The server reaches the database through `persia`'s
-`AsyncDb` (ADR-0064).
+`Get` (13.0.5), `Search` (13.0.6), and the blob calls `PutBlob` and `GetBlob` (13.0.7), with gRPC error codes and
+request ids (13.0.8). `Put` is a client stream: each message is one batch of documents for one collection. A request
+message is at most 17 MiB (SPEC §12.2 "Message sizes"). `Search` takes a search request's JSON and answers the
+response's JSON, the same text the embedded `search_json` writes, relaxation information included; a search request is
+at most 1 MiB, and the server sets no bound on its response, so `limit` and `projection` are what keep a page small.
+The server reaches the database through `persia`'s `AsyncDb` (ADR-0064).
+
+`PutBlob` and `GetBlob` are unary: one message carries a whole blob, at most 16 MiB (16 777 216 bytes) of data, with
+no ranges and no resumed uploads. `PutBlob` data over that cap is refused with `RESOURCE_EXHAUSTED` and
+`PERSIA_LIMIT`, and so is a `GetBlob` of a reference whose `size` is over it; a larger blob is stored and read
+through the embedded API. `PutBlob` returns the blob's `BlobRef` once the blob is durable, with no `Commit`. Its
+optional `expected_blob_id` (64 lowercase hex digits) makes the server refuse bytes that do not have that id, and the
+response echoes the id the server checked. The same bytes put twice are one blob, though the second put still writes
+the blob's bytes to the pack file again. The server never collects blobs: one that no document names stays until
+`persia gc` runs, on a database no server holds, so put the document that names a blob before anyone runs it. A
+client reads a blob over 4 MiB only with its own receive limit raised (tonic's default is 4 MiB). Streamed blob calls
+with ranges are ROADMAP 11.2.5.
 
 It takes flags only (SPEC §14): `--db <PATH>` (required; a missing database is created), `--must-exist`,
 `--listen <IP:PORT>` (default `127.0.0.1:7878`), `--log-level`, and `--version`. It stops on SIGINT or SIGTERM (Ctrl-C

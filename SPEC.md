@@ -3787,13 +3787,14 @@ size, mime, chunk_size, user_meta)`, which checks the value rules of §9.1 (`Inv
 10.1.29, ADR-0063 amended); a put checks it against the store as any reference it is given (below).
 `expected_id` (optional) is checked against the computed id when the reader ends; a mismatch is
 `BlobIdMismatch { expected, actual }` (a caller error, not corruption) and binds nothing (ADR-0034). Over gRPC it is
-an optional field of `PutBlobRequest` that ROADMAP 13.0.7 adds (64 lowercase hex digits, as `BlobRef.blob_id`, §12.2);
-over HTTP the `Repr-Digest: sha-256=:<base64>:` header (RFC 9530). `expected_size` (optional, the whole blob's length
-in bytes) bounds the reader at one byte past it: a longer reader is `BlobSizeMismatch { expected, actual }` at that
-byte (`actual` = `expected_size + 1`; a resume whose kept run is already longer reports the kept run), before
-anything past the blob is staged. Otherwise `expected_id` is checked first, then the size. Both are checked before
-the last window is staged and before a resume's restage. A mismatch is a caller error, not corruption, and binds
-nothing. A resume needs one of the two (§9.4).
+`PutBlobRequest.expected_blob_id`, an optional field (64 lowercase hex digits, as `BlobRef.blob_id`), which the
+response echoes when the server checked it (§12.2; ROADMAP 13.0.7); the unary call has no expected size, since its
+message is the whole blob. Over HTTP it is the `Repr-Digest: sha-256=:<base64>:` header (RFC 9530). `expected_size`
+(optional, the whole blob's length in bytes) bounds the reader at one byte past it: a longer reader is
+`BlobSizeMismatch { expected, actual }` at that byte (`actual` = `expected_size + 1`; a resume whose kept run is
+already longer reports the kept run), before anything past the blob is staged. Otherwise `expected_id` is checked
+first, then the size. Both are checked before the last window is staged and before a resume's restage. A mismatch is a
+caller error, not corruption, and binds nothing. A resume needs one of the two (§9.4).
 A read-only handle holds a reader lease (§9.3): `ReaderLease::take_beside(path)` (or `take_in`), then
 `ReadOnlyBlobDatabase::with_lease(lease, db, path)` (or `with_lease_in`). `ReadOnlyBlobDatabase::open` does both
 around its document open; `with_pack_beside` and `with_pack_in` take the lease after the given documents. `lease()`
@@ -4575,12 +4576,77 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
     for one of the database's threads is skipped and never runs; one that has started stops at its next check
     (§7.3) and its result is discarded. Reading the documents of a page that was already ranked and writing its
     text are not interrupted. A search writes nothing, so nothing is left behind either way.
-- `PutBlob` and `GetBlob` are unary (ROADMAP 13.0.7): the whole blob is one message, at most the server's maximum
-  message size ("Message sizes", below, which bounds what the server reads and not what it sends). A `PutBlob`
-  message over that size is refused as any message is; a cap of the blob's own, its error, and what bounds a
-  `GetBlob` response are ROADMAP 13.0.7. There are no ranges and no resumed uploads. An empty `mime` in `PutBlob`
-  is the embedded default, `application/octet-stream`. Streamed blob calls (ROADMAP 11.2.5) are new calls beside
-  these, never changes to them.
+- `PutBlob` and `GetBlob` are unary (ROADMAP 13.0.7): the whole blob is one message. They are the embedded
+  `put_blob` and `get_blob_range` of the database (§9.6). There are no ranges and no resumed uploads. Streamed blob
+  calls (ROADMAP 11.2.5) are new calls beside these, never changes to them.
+  - **The blob cap.** One message carries at most 16 MiB (16 777 216 bytes) of blob data: one number for both
+    calls, the size a document's text may have (§6.4.1), and a cap of the data, not of the message, so it does not
+    move with a request's `mime` and `user_meta`. `PutBlob` data over the cap, in a message under the maximum
+    message size ("Message sizes", below), is `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`; the status message names
+    the data's size and the cap, and nothing is stored. A message over the maximum message size is refused as any
+    message is, with tonic's `OUT_OF_RANGE` and no `persia-error-code`. The longest request the cap allows (data of
+    the cap, the longest `mime` and `user_meta` of §9.1, an expected id) is 16 814 697 bytes, under the maximum
+    message size: no request the cap allows meets the transport's refusal. Every blob `PutBlob` took fits a
+    `GetBlob` answer. A blob over the cap is stored and read through the embedded API, or through the streamed
+    calls once they exist. The cap is fixed, as the maximum message size is; when ROADMAP 13.0.12 makes that size
+    a setting, a size set under the cap would leave `PutBlob` unable to reach the cap while `GetBlob` still sends
+    up to it, which that leaf settles.
+  - **`PutBlob`** stores `data` as a blob and returns its `BlobRef`, for a document's `blob` object (§6.4.1). Its
+    checks come in this order. First the request's own faults, which the server finds before the call waits for
+    anything: `data` over the cap; an `expected_blob_id` that is not an id (below); a `user_meta` key that appears
+    twice, `INVALID_ARGUMENT` (the embedded options would keep the last value, silently). Then the write's:
+    `PutBlob` is a write, so it takes its turn among the writes ("Load", above), the stop refuses it ("Errors",
+    below; §14), and a read-only node answers `FAILED_PRECONDITION`. So data over the cap is `PERSIA_LIMIT` also
+    during the stop. Then the store's checks, which are the embedded API's, with its codes and messages: a `mime`
+    that is not 1 to 255 bytes of printable ASCII, more than 32 `user_meta` entries, a key that is not 1 to 128
+    bytes, a value over 1024 bytes (§9.1; each `INVALID_ARGUMENT`), and the expected id against the bytes. A blob
+    refused there is not stored. An empty `mime` is no `mime` given: the blob gets the embedded default,
+    `application/octet-stream`.
+  - **Durable when it answers.** `PutBlob` answers once the blob is durable in the pack (§9.3, §9.5 step 1): no
+    `Commit` is needed, and the blob is there after a crash. `manifest_seq` is read after the blob is stored, as
+    in every call, and a blob does not move it: a blob is not a write of a collection. A call whose client went
+    away after the upload started stores the blob all the same.
+  - **The same bytes put twice are one blob**, by its id (§9.2). The second answer carries its own call's `mime`
+    and `user_meta`, which are no part of a blob's identity, and the stored blob's `chunk_size`; both references
+    read the blob. On disk the second put is not free: the blob's bytes are written to the pack again before the
+    put finds it bound, a small blob's as a large one's (only the empty blob has none to write), and those bytes
+    stay, through the server's stop too (§9.2, §9.3). The next read-write open of the database cuts them off only
+    when no other blob was stored after them; otherwise they stay until a pack rewrite (`persia gc`, §9.5). So a
+    client that puts the same 16 MiB again and again grows `<db>.blobs` by 16 MiB each time while the server
+    runs, and a server that also takes new blobs keeps those bytes across its restarts (ROADMAP 13.0.12).
+  - **A blob no document names** stays until a garbage collection (§9.5), which only `persia gc` runs, on a
+    database no server holds: the command takes the writer's lock. The server never collects, and gives a blob no
+    expiry. A client puts the document that names the blob (`Put`, whose `blob` object holds the `BlobRef`) before
+    anyone runs `persia gc` on the database.
+  - **`expected_blob_id`** (§9.6) is an optional field of `PutBlobRequest`: 64 lowercase hex digits, as
+    `BlobRef.blob_id`. Any other text, the empty text too, is `INVALID_ARGUMENT`, a refusal the server makes
+    itself. An id the bytes do not have is `INVALID_ARGUMENT` with the embedded message, and nothing is stored.
+    `PutBlobResponse.expected_blob_id` echoes the id the server checked, and is absent when it checked none: a
+    client that sent an id and reads no echo knows that the server did not check it ("Evolution", below), and
+    compares the `blob_id` it got with its own. There is no expected size: the message's data is the whole blob.
+  - **`GetBlob`** takes a `BlobRef` and returns the blob's bytes, whole. It checks `min_seq` first, as `Get` does,
+    so a `min_seq` above the newest commit is refused ("Errors", below) also when the reference is absent or
+    broken. Then, in this order:
+
+    | Refusal | gRPC code | `persia-error-code` |
+    |---|---|---|
+    | `min_seq` above the newest commit (checked first) | `ABORTED` | `PERSIA_CONFLICT` |
+    | No `BlobRef` | `INVALID_ARGUMENT` | `PERSIA_INVALID_ARGUMENT` |
+    | A `blob_id` that is not 64 lowercase hex digits; then a `user_meta` key that appears twice (the server's own checks) | `INVALID_ARGUMENT` | `PERSIA_INVALID_ARGUMENT` |
+    | A reference that breaks a value rule of §9.1, as `persia::blob_ref` refuses it (§9.6): a `chunk_size` of 0 or over 64 MiB, a `size` of more chunks than a blob may have (2^64 − 1 is one), a `mime` or a `user_meta` outside its limits | `INVALID_ARGUMENT` | `PERSIA_INVALID_ARGUMENT` |
+    | A `size` over the blob cap | `RESOURCE_EXHAUSTED` | `PERSIA_LIMIT` |
+    | A blob the database does not hold | `NOT_FOUND` | `PERSIA_NOT_FOUND` |
+    | A blob the database holds with another `size` or `chunk_size` (§9.6) | `INVALID_ARGUMENT` | `PERSIA_INVALID_ARGUMENT` |
+
+    An empty `mime` in a `GetBlob` reference is a fault of the fourth row, where an empty `mime` in `PutBlob` is
+    the default: a reference carries the `mime` it was returned with. `mime` and `user_meta` are checked for their
+    form and compared with nothing. The cap is checked on the `size` the reference gives, before anything is
+    queued or read, so a reference over the cap answers `PERSIA_LIMIT` also when the database does not hold its
+    blob, and a blob over the cap that the embedded API stored answers it too. The size is the caller's value and
+    cannot make the server read more than the cap: the read checks the reference against the stored blob before
+    it reads or reserves anything (§9.6). Then the server reads the whole blob and reads `manifest_seq` last.
+    `GetBlob` is a read: the stop still serves it (§14), and so does a read-only node. A client reads a blob over
+    4 MiB only with its own receive limit raised, as for `Get` ("Message sizes", below).
 - `Commit` commits every collection (the embedded `Db::commit`); it names none.
 - `Stats` returns `manifest_seq` and the block cache's counters (hits, misses, entries, bytes, capacity, as the
   embedded `Db::block_cache_stats`); later counters are added as new fields.
@@ -4589,30 +4655,44 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
 message's prefix declares). The cap is fixed and is the same for every call; ROADMAP 13.0.12 makes it a setting.
 It lets through every JSON text the embedded `put_json` takes: a `PutRequest` with one document of 16 MiB (§6.4.1)
 is at most 71 bytes longer than the document. A `PutRequest` holds as many documents as fit the cap, and a client
-sends more in further messages of the stream. "Too large" has four answers over the wire. A message over the cap
+sends more in further messages of the stream. "Too large" has five answers over the wire. A message over the cap
 is refused from its declared length, before its body is read, with tonic's `OUT_OF_RANGE` and no
 `persia-error-code` ("Errors", below): a unary call before the service runs, a `Put` when its stream reaches that
 message. In `Put` that status keeps its code and message, carries the stream's `persia-put-count`, and ends the
 call. A document whose text is over 16 MiB, in a message under the cap, is `INVALID_ARGUMENT`, as `put_json`
 refuses it (ROADMAP 10.1.88). A text of at most 16 MiB whose binary encoding (§6.4.2) is over 16 MiB is
 `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`. A search request's JSON over 1 MiB (§7.1.4), in a message under the cap,
-is `INVALID_ARGUMENT`, as `search_json` refuses it. The cap is the service's, not a call's: a schema over its own
-4 MiB (§6.2.1), in a message under the cap, is refused by that rule, `INVALID_ARGUMENT`.
+is `INVALID_ARGUMENT`, as `search_json` refuses it. Blob data over the blob cap of 16 MiB ("Calls", above), in a
+`PutBlob` message under the cap, or a `GetBlob` reference whose `size` is over it, is `RESOURCE_EXHAUSTED` with
+`PERSIA_LIMIT`, a refusal the service makes itself (ROADMAP 13.0.7). The cap of this paragraph is the service's,
+not a call's: a schema over its own 4 MiB (§6.2.1), in a message under the cap, is refused by that rule,
+`INVALID_ARGUMENT`.
 
-The server does not bound what it sends. A `GetResponse` holds the text `get` writes (§6.4.1 "Output"), which can
-be longer than the text that was put and longer than `put_json` takes back (ROADMAP 10.1.89): numbers and dates
-come back in `get`'s own form, and a document written through the typed embedded API can read back as about six
-times its encoding, some 96 MiB for an encoding of 16 MiB. The client's receive limit decides what it reads:
-tonic's default is 4 MiB, a response above it fails in the client and not in the server, and a client that reads
-large documents back raises it. A `SearchResponse` has no bound of the server's either (ROADMAP 13.0.6): a page
-holds up to 10 000 hits (§7.4), each with its whole document as `get` writes it unless `projection` narrows it
-(§7.5.1), and the server builds the whole text in memory before it sends it. A client keeps a page small with
-`limit` and `projection`, and its receive limit decides what it reads, as for `Get`. What bounds a response is
-ROADMAP 13.0.12. Each open call, unary or `Put`, can hold one request message of the cap in the
-server's memory, and more once the message is decoded: a `documents_json` entry with no text is 2 bytes of a
-`PutRequest` and 24 bytes decoded (on a 64-bit target), so a message of such entries takes about twelve times the
-cap, and its stream holds it while the batch waits its turn. Until ROADMAP 13.0.12 nothing bounds the calls of a
-connection, the connections, or how long a message may stay incomplete.
+The server bounds one response, `GetBlobResponse`: the blob cap holds its data to 16 MiB, since `GetBlob` refuses
+a larger blob before it reads it. That is still above a tonic client's default receive limit of 4 MiB, so a
+client that reads blobs over 4 MiB raises its own. The server bounds no other response, and sets no send limit.
+A `GetResponse` holds the text `get` writes (§6.4.1 "Output"), which can be longer than the text that was put and
+longer than `put_json` takes back (ROADMAP 10.1.89): numbers and dates come back in `get`'s own form, and a
+document written through the typed embedded API can read back as about six times its encoding, some 96 MiB for an
+encoding of 16 MiB. The client's receive limit decides what it reads: tonic's default is 4 MiB, a response above
+it fails in the client and not in the server, and a client that reads large documents back raises it. A
+`SearchResponse` has no bound of the server's either (ROADMAP 13.0.6): a page holds up to 10 000 hits (§7.4), each
+with its whole document as `get` writes it unless `projection` narrows it (§7.5.1), and the server builds the
+whole text in memory before it sends it. A client keeps a page small with `limit` and `projection`, and its
+receive limit decides what it reads, as for `Get`. What bounds those two responses is ROADMAP 13.0.12. Each open
+call, unary or `Put`, can hold one request message of the cap in the server's memory, and more once the message is
+decoded: a `documents_json` entry with no text is 2 bytes of a `PutRequest` and 24 bytes decoded (on a 64-bit
+target), so a message of such entries takes about twelve times the cap, and its stream holds it while the batch
+waits its turn. A blob message that is all `user_meta` entries costs more: the server decodes every entry and
+gathers them into a map, to find a key given twice, before the embedded API counts them against the 32 of §9.1,
+and `PutBlob` does so before it waits its turn among the writes and holds the map while it waits. Measured on
+2026-12-26 (Linux, a debug build, one request to a fresh server, peak resident memory above the 18 MiB of an
+idle one): a message of 16 000 000 bytes that is 2 000 000 entries of 8 bytes each took 168 MiB decoded, 731 MiB
+as a `PutBlob` and 302 MiB as the reference of a `GetBlob`, about 11, 48 and 20 times the message; each was
+refused, `INVALID_ARGUMENT`. A `GetBlob` in flight holds its answer, up to the blob cap, and the transport's
+encoded copy of it; a read takes no turn among the writes, so the `GetBlob` calls in flight multiply that. Until
+ROADMAP 13.0.12 nothing bounds the calls of a connection, the connections, or how long a message may stay
+incomplete.
 
 **Sequence numbers.** Every response carries `manifest_seq`: the newest committed manifest seq this node had
 published when the call returned. It is a lower bound for a later `min_seq`, not the snapshot an answer was read
@@ -4639,31 +4719,34 @@ follows the embedded `ErrorCode` (`docs/sdk/c-abi.md`):
 | `Limit` | `RESOURCE_EXHAUSTED` |
 | `Cancelled` | `DEADLINE_EXCEEDED` |
 
-The metadata key `persia-error-code` holds the code's name (`PERSIA_NOT_FOUND`, ...). It is the stable part to
-branch on, since several codes share a gRPC code. The service's own refusals carry it too: a node that is starting
-or stopping answers `UNAVAILABLE` with `PERSIA_CLOSED`; a `min_seq` above the newest commit of a read-write node
-(whose seqs come from no other node until ROADMAP 13.2) answers `ABORTED` with `PERSIA_CONFLICT`; an absent
-`BlobRef`, or a `Put` message with no documents, answers `INVALID_ARGUMENT` with `PERSIA_INVALID_ARGUMENT`. No
-client meets a starting node yet: until ROADMAP 13.0.9 the server accepts only once its database is open, so during
-a start a client waits. A stopping node (§14) answers `PERSIA_CLOSED` to a write that reaches the service once the
-stop began, to any call that reaches it once the database is closing, and to a call whose job was still queued
-then. During a stop a client also sees the transport's refusals, which carry none of the service's keys and whose
-code is the client library's (observed with a tonic 0.14 client: a refused connection is `UNAVAILABLE`, a call
-started on a connection that was told to go away `CANCELLED`, a stream the stop cut `INTERNAL` or `CANCELLED`, and
-a call whose connection the server closed with no status `UNKNOWN`; that mapping depends on how the client is
-built, and tonic promises none of it; ROADMAP 13.0.10). A call the server does not serve yet (`PutBlob` and
-`GetBlob`, ROADMAP 13.0.7) answers `UNIMPLEMENTED` without the key. So does tonic's handling before or around the
-service: a message that does not decode (`INTERNAL`), one larger than the maximum message size (`OUT_OF_RANGE`;
-"Message sizes", above), an unknown method (`UNIMPLEMENTED`), a client deadline that passed (`CANCELLED`). In a
-`Put` stream the first two, and a stream that ends inside a message (`INTERNAL`), reach the handler, which returns
-them with their code and message unchanged and adds `persia-put-count` ("Calls", above); they still carry no
-`persia-error-code`. A passed client deadline carries none of the three keys. Only `UNAVAILABLE` is worth retrying
-blindly, with backoff, as only `Transient` is in the embedded API; a poisoned writer stays unavailable until it is
-restarted.
+The metadata key `persia-error-code` holds the code's name (`PERSIA_NOT_FOUND`, ...). It is the stable part to branch
+on, since several codes share a gRPC code. The service's own refusals carry it too: a node that is starting or stopping
+answers `UNAVAILABLE` with `PERSIA_CLOSED`; a `min_seq` above the newest commit of a read-write node (whose seqs come
+from no other node until ROADMAP 13.2) answers `ABORTED` with `PERSIA_CONFLICT`; an absent `BlobRef`, a blob id that is
+not 64 lowercase hex digits (`BlobRef.blob_id`, `expected_blob_id`), a `user_meta` key that appears twice, or a `Put`
+message with no documents, answers `INVALID_ARGUMENT` with `PERSIA_INVALID_ARGUMENT`; blob data over the blob cap, or
+a `GetBlob` reference whose `size` is over it, answers `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT` ("Calls", above); the
+message of each is the service's own text, since no embedded call saw the request. No client meets a starting node yet:
+until ROADMAP 13.0.9 the server accepts only once its database is open, so during a start a client waits. A stopping
+node (§14) answers `PERSIA_CLOSED` to a write that reaches the service once the stop began, to any call that reaches
+it once the database is closing, and to a call whose job was still queued then. During a stop a client also sees the
+transport's refusals, which carry none of the service's keys and whose code is the client library's (observed with
+a tonic 0.14 client: a refused connection is `UNAVAILABLE`, a call started on a connection that was told to go away
+`CANCELLED`, a stream the stop cut `INTERNAL` or `CANCELLED`, and a call whose connection the server closed with no
+status `UNKNOWN`; that mapping depends on how the client is built, and tonic promises none of it; ROADMAP 13.0.10). The
+server serves every call of `persia.proto` (ROADMAP 13.0.7 wired the last two), so no status of the service's own is
+`UNIMPLEMENTED`: from this server that code means that the method is not one of the protocol's, as a client built from
+a later `persia.proto` would find, and it comes from tonic, without the key. tonic's other handling before or around
+the service has no key either: a message that does not decode (`INTERNAL`), one larger than the maximum message size
+(`OUT_OF_RANGE`; "Message sizes", above), a client deadline that passed (`CANCELLED`). In a `Put` stream the first
+two, and a stream that ends inside a message (`INTERNAL`), reach the handler, which returns them with their code and
+message unchanged and adds `persia-put-count` ("Calls", above); they still carry no `persia-error-code`. A passed
+client deadline carries none of the three keys. Only `UNAVAILABLE` is worth retrying blindly, with backoff, as only
+`Transient` is in the embedded API; a poisoned writer stays unavailable until it is restarted.
 A write whose client gave up (`CANCELLED`, `DEADLINE_EXCEEDED`), that failed with `UNAVAILABLE`, `INTERNAL` or
 `DATA_LOSS`, or whose connection was closed with no status (`UNKNOWN` at a tonic client), may have been applied: a
-retried `Put` replaces the same documents, a retried `Delete` succeeds again, and a retried `CreateCollection` may
-answer `ALREADY_EXISTS`.
+retried `Put` replaces the same documents, a retried `Delete` succeeds again, a retried `PutBlob` answers the same
+blob (one blob by its id), and a retried `CreateCollection` may answer `ALREADY_EXISTS`.
 
 The status message is for people and not stable. For the codes a request causes (`NOT_FOUND`, `ALREADY_EXISTS`,
 `INVALID_ARGUMENT`, `RESOURCE_EXHAUSTED`, `FAILED_PRECONDITION`, `DEADLINE_EXCEEDED`), it is the embedded error's
@@ -4690,7 +4773,8 @@ a Trailers-Only response, whose fields a client other than tonic reads as traili
 with a `*_UNSPECIFIED = 0` value. The file imports nothing (no well-known types). An older server skips a request
 field it does not know, so a request field whose loss would weaken a guarantee (a durability level, an expected blob
 id) is either echoed in the response, so the client sees what it got, or gated by a capability the server
-advertises. `persia.v1` stays the package through the 0.x releases, which may still break it (docs/stability.md);
+advertises. The expected blob id is echoed: `PutBlobResponse.expected_blob_id` (ROADMAP 13.0.7; "Calls", above).
+`persia.v1` stays the package through the 0.x releases, which may still break it (docs/stability.md);
 after 1.0 an incompatible change is a new package, `persia.v2`, served beside v1. The maximum message size is fixed
 ("Message sizes", above); that size as a setting, a limit on what the server sends, and deadlines are ROADMAP 13.0.12.
 
@@ -4758,12 +4842,13 @@ Until ROADMAP 11.4.1 the server takes flags only: `--db <PATH>` (required; the o
 container is created), `--must-exist` (create nothing), `--listen <IP:PORT>` (default `127.0.0.1:7878`: loopback
 while the server has no authentication, ROADMAP 13.0.11; port 0 picks a free one), `--log-level`
 (`error`|`warn`|`info`|`debug`|`trace`, default `info`, plain text to standard error), `--version`. The maximum
-message size is fixed (§12.2 "Message sizes") until ROADMAP 13.0.12. It serves read-write only until ROADMAP 13.2.
+message size and the blob cap are fixed (§12.2) until ROADMAP 13.0.12. It serves read-write only until ROADMAP 13.2.
 It stops on SIGINT or SIGTERM (Ctrl-C on Windows), in this order (ROADMAP 13.0.20). It stops accepting connections.
-From then on a write the server serves (`Put`, `Delete`, `Commit`, `CreateCollection`, `DropCollection`; `PutBlob`
-from ROADMAP 13.0.7) that reaches the service is refused with `UNAVAILABLE` and `PERSIA_CLOSED` and is not applied;
-a read (`Get`, `Search`, `ListCollections`, `Stats`) is still served, and so is a call in flight, until the
-database closes. An open `Put` stream reads no
+From then on a write (`Put`, `Delete`, `PutBlob`, `Commit`, `CreateCollection`, `DropCollection`) that reaches the
+service is refused with `UNAVAILABLE` and `PERSIA_CLOSED` and is not applied (a `PutBlob` whose request has a fault
+of its own is answered for that fault first: blob data over the blob cap is `PERSIA_LIMIT` during the stop too,
+§12.2); a read (`Get`, `Search`, `GetBlob`, `ListCollections`, `Stats`) is still served, and so is a call in
+flight, until the database closes. An open `Put` stream reads no
 further message: it is answered, once the batch it is applying has returned, with `PERSIA_CLOSED` and its count
 (§12.2). The server waits for its connections to end, for at most the stop bound: 5 seconds from the signal, a
 constant until ROADMAP 13.0.10 makes it a setting (with 11.4.1). A connection with no call in flight ends when its
