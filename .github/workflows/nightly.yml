@@ -19,12 +19,14 @@ jobs:
     # ROADMAP 0.2.3.1. A failing property test prints its seed and minimal input: rerun with them, since no failure
     # file outlives the runner (and the tests with `failure_persistence: None` write none). `--no-fail-fast` runs every
     # test binary and the doctests even when one fails (ROADMAP 15.2.59; xtask/src/repo_checks/nightly.rs).
+    # 240 minutes (ROADMAP 13.0.29): both runners were cut at 120 on 2026-12-26 with no failed test in what ran. Not a
+    # split of the job: the repository check pins its one `run` line.
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: 240
     env:
       PROPTEST_CASES: "10000"
     steps:
