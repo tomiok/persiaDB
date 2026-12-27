@@ -1,16 +1,17 @@
-//! The binary as a system (SPEC §12.2, §14; ROADMAP 13.0.4, 13.0.5, 13.0.8, 13.0.18, 13.0.20): a real
-//! `persia-server` process, real connections, and what `cli.rs` and `grpc.rs` leave out.
+//! The binary as a system (SPEC §12.2, §14; ROADMAP 13.0.4 to 13.0.8, 13.0.18, 13.0.20): a real `persia-server`
+//! process, real connections, and what `cli.rs` and `grpc.rs` leave out.
 //!
-//! - `crash`: `kill -9` in the middle of answered work (creates, drops, commits, `Put` streams and deletes), round
-//!   after round on one file.
+//! - `crash`: `kill -9` in the middle of answered work (creates, drops, commits, `Put` streams, deletes and
+//!   searches), round after round on one file; and the same for blobs, with no `Commit` ever sent.
 //! - `soak`: many clients at once, on names they share and names of their own, beside read-only embedded opens.
-//! - `stop`, `signals`: SIGTERM under load, under peers that never answer (the bound, ROADMAP 13.0.20) and under an
-//!   open `Put` stream; more signals during the stop.
-//! - `hostile`: schemas, names, documents, ids, request ids, `Put` streams that never end, bytes that are not the
-//!   protocol, connections that are not HTTP/2.
+//! - `stop`, `signals`: SIGTERM under load (`Search` and `PutBlob` among the calls), under peers that never answer
+//!   (the bound, ROADMAP 13.0.20) and under an open `Put` stream; more signals during the stop.
+//! - `hostile`: schemas, names, documents, ids, request ids, search requests, cursors, blob references and blobs,
+//!   `Put` streams that never end, bytes that are not the protocol, connections that are not HTTP/2.
 //! - `files`: a second server on the same file, paths that name no database, a file removed or cut under the
-//!   server.
-//! - `resources`: a write the file system refuses, and a server out of file descriptors.
+//!   server, a search of a cut file, and a blob of a cut pack.
+//! - `resources`: a write the file system refuses (a create's, a `Put`'s, a `PutBlob`'s), a server out of file
+//!   descriptors, and the peak memory of blob calls of the cap, measured.
 //! - `defects`: what the scenarios found and is not fixed yet, as ignored tests with their ROADMAP leaves.
 //!
 //! Every scenario that draws numbers draws them from [`Rng`], seeded by [`seed`]: `PERSIA_SYSTEM_SEED=<n>` replays a
@@ -25,7 +26,9 @@
 //! `PERSIA_SYSTEM_SOAK_STEPS`, the calls of `PERSIA_SYSTEM_NOISE`, and the limits of
 //! `PERSIA_SYSTEM_FILE_LIMITS=<first>..<last>` (for the creates) and `PERSIA_SYSTEM_PUT_FILE_LIMITS=<first>..<last>`
 //! (for the puts). `PERSIA_VERIFY_BIN=<path of the persia CLI>` runs `persia verify` on the file after every kill,
-//! and after the stops of `crash`, `stop` and the refused writes of `resources` ([`verify`]).
+//! and after the stops of `crash`, `stop` and the refused writes of `resources` ([`verify`]). The two loops that
+//! write blobs to disk have a variable only, which the feature leaves alone: the rounds of
+//! `PERSIA_SYSTEM_BLOB_CRASH_ROUNDS` and of `PERSIA_SYSTEM_BLOB_MEMORY_ROUNDS`.
 //!
 //! Linux only. The stop is a signal, and the refused write and the missing descriptors are `ulimit`'s, so the
 //! scenarios need a Unix; they were written and measured on Linux, and no other Unix has run them (ROADMAP 13.0.21).
@@ -60,6 +63,7 @@ use tonic::metadata::MetadataMap;
 use tonic::transport::Endpoint;
 use tonic::{Code, Status};
 
+use support::json::Json;
 use support::{Client, Rng, seed};
 
 /// How long a wait may take. Only a failure takes this long.
@@ -416,6 +420,189 @@ fn wait_for_the_document(
             "{context}: the server never put the document {id:?}"
         );
     }
+}
+
+/// The request JSON (SPEC §7.1.4) of a search for every document of a collection: `q` left out matches every
+/// document, `relax: false` runs the plain search, which has no time budget to truncate a page on a loaded machine
+/// (§7.6), and 10 000 is the largest page (§7.4). No scenario here holds more documents in one collection.
+const EVERY_DOCUMENT: &str = r#"{"relax": false, "limit": 10000}"#;
+
+/// A `Search` of `collection` with the request `request_json`, from a commit at least `min_seq`.
+fn searching(collection: &str, request_json: &str, min_seq: u64) -> proto::SearchRequest {
+    proto::SearchRequest {
+        collection: collection.to_owned(),
+        request_json: request_json.to_owned(),
+        min_seq,
+    }
+}
+
+/// The response JSON of a `Search` that asks for no commit (`min_seq` 0): the node's newest state.
+fn search(
+    runtime: &support::Runtime,
+    client: &mut Client,
+    collection: &str,
+    request_json: &str,
+) -> Result<String, Status> {
+    let request = searching(collection, request_json, 0);
+    runtime
+        .within(LIMIT, client.search(request))
+        .map(|found| found.into_inner().response_json)
+}
+
+/// The whole number a JSON number writes: the tests' reader keeps numbers as `f64`, exact for the versions and the
+/// sizes of these scenarios.
+#[track_caller]
+fn whole<T: std::str::FromStr>(number: &Json) -> T
+where
+    T::Err: std::fmt::Debug,
+{
+    format!("{:.0}", number.number()).parse().unwrap()
+}
+
+/// The documents of a search response's hits, in their order (SPEC §7.5.2): each hit's `document`.
+#[track_caller]
+fn hit_documents(response_json: &str) -> Vec<Json> {
+    let response = Json::parse(response_json);
+    let hits = response.at("hits").list();
+    hits.iter().map(|hit| hit.at("document").clone()).collect()
+}
+
+/// The ids of a search response's hits, sorted: what a search found, whatever its ranking.
+#[track_caller]
+fn hit_ids(response_json: &str) -> Vec<String> {
+    let mut ids: Vec<String> = hit_documents(response_json)
+        .iter()
+        .map(|document| document.at("id").text().to_owned())
+        .collect();
+    ids.sort_unstable();
+    ids
+}
+
+/// The `manifest_seq` of a `Stats`: the call every scenario asks a server that must still be serving.
+fn stats(runtime: &support::Runtime, client: &mut Client) -> Result<u64, Status> {
+    runtime
+        .within(LIMIT, client.stats(proto::StatsRequest {}))
+        .map(|stats| stats.into_inner().manifest_seq)
+}
+
+/// `len` bytes drawn from `rng`: two draws give two blobs, and no chunk of one repeats another.
+fn drawn_bytes(rng: &mut Rng, len: usize) -> Vec<u8> {
+    let mut drawn = Vec::with_capacity(len + 8);
+    while drawn.len() < len {
+        drawn.extend(rng.next().to_le_bytes());
+    }
+    drawn.truncate(len);
+    drawn
+}
+
+/// A `PutBlobRequest` of `data` with nothing else set: the embedded default `mime`, no annotation, no expected id.
+fn blob_of(data: Vec<u8>) -> proto::PutBlobRequest {
+    proto::PutBlobRequest {
+        data,
+        ..proto::PutBlobRequest::default()
+    }
+}
+
+/// A `GetBlob` of `reference` that asks for no commit (`min_seq` 0).
+fn getting_blob(reference: &proto::BlobRef) -> proto::GetBlobRequest {
+    proto::GetBlobRequest {
+        blob_ref: Some(reference.clone()),
+        min_seq: 0,
+    }
+}
+
+/// `client` with its receive limit raised to read a blob of the cap: tonic's default is 4 MiB, under the 16 MiB a
+/// `GetBlobResponse` may hold (SPEC §12.2 "Message sizes").
+fn reading_blobs(client: Client) -> Client {
+    client.max_decoding_message_size(usize::MAX)
+}
+
+fn put_blob(
+    runtime: &support::Runtime,
+    client: &mut Client,
+    request: proto::PutBlobRequest,
+) -> Result<proto::PutBlobResponse, Status> {
+    runtime
+        .within(LIMIT, client.put_blob(request))
+        .map(tonic::Response::into_inner)
+}
+
+/// The bytes `GetBlob` returns for `reference`, through a client of [`reading_blobs`].
+fn get_blob(
+    runtime: &support::Runtime,
+    client: &mut Client,
+    reference: &proto::BlobRef,
+) -> Result<Vec<u8>, Status> {
+    runtime
+        .within(LIMIT, client.get_blob(getting_blob(reference)))
+        .map(|got| got.into_inner().data)
+}
+
+/// The reference of an answered `PutBlob` of `data` (SPEC §12.2): always present, with the data's length and an id
+/// of 64 lowercase hex digits.
+#[track_caller]
+fn stored_reference(answer: proto::PutBlobResponse, data: &[u8], context: &str) -> proto::BlobRef {
+    let reference = answer
+        .blob_ref
+        .unwrap_or_else(|| panic!("{context}: a PutBlob answer without a reference"));
+    assert_eq!(
+        reference.size,
+        data.len() as u64,
+        "{context}: the size of {reference:?}"
+    );
+    let is_hex = |byte: u8| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte);
+    assert!(
+        reference.blob_id.len() == 64 && reference.blob_id.bytes().all(is_hex),
+        "{context}: the id of {reference:?}"
+    );
+    reference
+}
+
+/// The embedded reference that a reference of the protocol writes: for a read of the file through the embedded API.
+#[track_caller]
+fn as_embedded(reference: &proto::BlobRef) -> persia::BlobRef {
+    let user_meta: BTreeMap<String, String> = reference
+        .user_meta
+        .iter()
+        .map(|entry| (entry.key.clone(), entry.value.clone()))
+        .collect();
+    persia::blob_ref(
+        reference.blob_id.parse().unwrap(),
+        reference.size,
+        reference.mime.clone(),
+        reference.chunk_size,
+        user_meta,
+    )
+    .unwrap()
+}
+
+/// An embedded reference as the protocol writes it: the id's text, and the annotations in the byte order of their
+/// keys, which is the map's.
+fn as_proto(reference: &persia::BlobRef) -> proto::BlobRef {
+    let entry = |(key, value): (&String, &String)| proto::MetaEntry {
+        key: key.clone(),
+        value: value.clone(),
+    };
+    proto::BlobRef {
+        blob_id: reference.blob_id().to_string(),
+        size: reference.size(),
+        mime: reference.mime().to_owned(),
+        chunk_size: reference.chunk_size(),
+        user_meta: reference.user_meta().iter().map(entry).collect(),
+    }
+}
+
+/// The blob `reference` names, whole, as the embedded API reads it from an open database.
+#[track_caller]
+fn blob_in(db: &Db, reference: &proto::BlobRef) -> persia::Result<Vec<u8>> {
+    db.get_blob_range(&as_embedded(reference), 0..reference.size)
+}
+
+/// The pack file of the database at `db`, `<db>.blobs` (SPEC §9.3).
+fn pack_of(db: &Path) -> std::path::PathBuf {
+    let mut pack = db.as_os_str().to_owned();
+    pack.push(".blobs");
+    pack.into()
 }
 
 /// The one `x-request-id` of a response, if it has any. Two of them is a failure of the server.

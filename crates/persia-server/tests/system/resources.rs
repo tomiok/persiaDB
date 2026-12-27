@@ -1,4 +1,5 @@
-//! What the operating system refuses (SPEC §4.5, §12.2 "Errors"): a write, and a file descriptor.
+//! What the operating system refuses (SPEC §4.5, §12.2 "Errors"): a write, of the container and of the blob pack,
+//! and a file descriptor. And what the server takes of it: its peak memory under blob calls of the cap, measured.
 
 use super::*;
 
@@ -444,4 +445,229 @@ fn a_server_out_of_file_descriptors_serves_the_connections_it_has() {
     drop(runtime);
     server.stop_cleanly("descriptors");
     assert_eq!(on_disk(&path).collection_names().unwrap(), listed.names);
+}
+
+/// What a server under a file size limit answered to `PutBlob`s before the limit refused a write of the pack.
+struct RefusedBlob {
+    /// The blobs of the answered calls: each reference, with the bytes that were sent.
+    kept: Vec<(proto::BlobRef, Vec<u8>)>,
+    /// The request id of the call that met the refusal.
+    id: String,
+}
+
+/// Puts blobs of drawn sizes below `largest` until the limit refuses a write of the pack, `<db>.blobs`: that call
+/// answers `INTERNAL` as `PERSIA_IO`, the status of a failure of the server's own, whose message is the fixed text
+/// with the request id and names no file ([`assert_server_side`]). The blob the refusal failed is undecided until
+/// a restart (SPEC §12.2 "Errors": a write that failed with `INTERNAL` may have been applied), and not judged.
+fn put_blobs_until_refused(
+    runtime: &support::Runtime,
+    client: &mut Client,
+    rng: &mut Rng,
+    largest: u64,
+    context: &str,
+) -> RefusedBlob {
+    let mut kept = Vec::new();
+    for _ in 0..2000 {
+        let size = usize::try_from(rng.below(largest)).unwrap();
+        let data = drawn_bytes(rng, size);
+        match put_blob(runtime, client, blob_of(data.clone())) {
+            Ok(answer) => kept.push((stored_reference(answer, &data, context), data)),
+            Err(status) => {
+                assert_server_side(&status, Code::Internal, "PERSIA_IO", context);
+                let id = request_id(status.metadata()).unwrap();
+                return RefusedBlob { kept, id };
+            }
+        }
+    }
+    panic!("{context}: the limit refused no write");
+}
+
+/// Every blob of `kept` reads back whole through `GetBlob`.
+fn assert_blobs_read_back(
+    runtime: &support::Runtime,
+    client: &mut Client,
+    kept: &[(proto::BlobRef, Vec<u8>)],
+    context: &str,
+) {
+    for (reference, data) in kept {
+        let read = get_blob(runtime, client, reference).unwrap_or_else(|status| {
+            panic!("{context}: lost the blob {reference:?}, which a PutBlob answered: {status:?}")
+        });
+        // Not `assert_eq!`: a failure would print both blobs.
+        assert!(
+            read == *data,
+            "{context}: the blob {reference:?} is not the bytes that were put"
+        );
+    }
+}
+
+/// A server whose files may not grow past `blocks` 512-byte blocks, and `PutBlob`s until the limit refuses a write
+/// of the pack. Returns how many blobs were answered before.
+///
+/// What `Put` is held to above, for blobs. The call that meets the refusal answers a failure of the server's own,
+/// with no path in its message, and the server neither ends nor hangs: it goes on answering `Stats` and reading
+/// every blob it answered. The pack stops writing, as the container's writer does after a refused write (§4.5):
+/// every later `PutBlob` answers `UNAVAILABLE` as `PERSIA_POISONED` (§12.2 "Errors": a poisoned writer stays
+/// unavailable until it is restarted). The cause is in the log under the call's id. A server without the limit
+/// then finds every answered blob, and stores blobs again.
+fn refused_blob_at(blocks: u64, seed: u64) -> usize {
+    let context = format!("seed {seed}, {blocks} blocks, blobs");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let server = Server::launch(command_with_file_limit(&path, blocks))
+        .unwrap_or_else(|(exit, log)| panic!("{context}: the open was refused: {exit}: {log}"));
+    let mut rng = Rng::new(seed, 0x0B10_B000 | blocks);
+    // A new pack is 12 288 bytes (SPEC §9.3): blobs of at most a third of what the limit leaves after it, so that
+    // the refusal comes after a few of them and at a byte that the seed draws.
+    let largest = 1 + (blocks * 512).saturating_sub(12_288) / 3;
+
+    let runtime = support::Runtime::new();
+    let mut client = reading_blobs(runtime.client(server.addr));
+    let refused = put_blobs_until_refused(&runtime, &mut client, &mut rng, largest, &context);
+    // Twice: the answers do not change with the calls.
+    for _ in 0..2 {
+        let later = put_blob(&runtime, &mut client, blob_of(drawn_bytes(&mut rng, 100)));
+        let what = format!("{context}: a later PutBlob");
+        assert_server_side(
+            &later.unwrap_err(),
+            Code::Unavailable,
+            "PERSIA_POISONED",
+            &what,
+        );
+        assert_blobs_read_back(&runtime, &mut client, &refused.kept, &context);
+        stats(&runtime, &mut client).unwrap_or_else(|status| panic!("{context}: {status:?}"));
+    }
+    drop(client);
+    drop(runtime);
+    stop_after_a_refused_write(server, &refused.id, &context);
+
+    verify(&path, &context);
+    let server = Server::start(&path, &context);
+    {
+        let runtime = support::Runtime::new();
+        let mut client = reading_blobs(runtime.client(server.addr));
+        assert_blobs_read_back(&runtime, &mut client, &refused.kept, &context);
+        let data = drawn_bytes(&mut rng, 10_000);
+        let answer = put_blob(&runtime, &mut client, blob_of(data.clone()))
+            .unwrap_or_else(|status| panic!("{context}: no writer after the restart: {status:?}"));
+        let after = vec![(stored_reference(answer, &data, &context), data)];
+        assert_blobs_read_back(&runtime, &mut client, &after, &context);
+    }
+    server.stop_cleanly(&context);
+    verify(&path, &context);
+    refused.kept.len()
+}
+
+/// The twin of the tests above for blobs (ROADMAP 13.0.7): the limits walk the refusal through the writes of a
+/// `PutBlob`, the pack's frames. The smallest limit that opens a new database is 25 blocks, and a new pack is 24.
+#[test]
+fn a_blob_the_file_system_refuses_fails_the_call_and_loses_no_blob_answered() {
+    let seed = seed();
+    let mut answered = Vec::new();
+    for blocks in [25, 26, 27, 33, 64, 300] {
+        answered.push((blocks, refused_blob_at(blocks, seed)));
+    }
+    println!(
+        "file limits, blobs: seed {seed}: blobs answered before the refusal, by limit: {answered:?}"
+    );
+}
+
+/// The peak resident memory of the process `pid`, in kB: `VmHWM` of `/proc/<pid>/status`.
+fn peak_resident_kb(pid: u32) -> u64 {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
+    let peak = status.lines().find_map(|line| line.strip_prefix("VmHWM:"));
+    let peak = peak.unwrap().trim().trim_end_matches("kB").trim();
+    peak.parse().unwrap()
+}
+
+/// One measurement, and a loose ceiling (SPEC §12.2 "Message sizes"; the bound itself is ROADMAP 13.0.12's, not
+/// this test's): the peak resident memory of the server under blob calls of the cap. Eight clients at once, each
+/// on a connection of its own, each one round or the `PERSIA_SYSTEM_BLOB_MEMORY_ROUNDS` asked for: a `PutBlob` of
+/// 16 777 216 bytes of its own, then a `GetBlob` of that blob, compared with what was sent. So up to eight
+/// messages of 16 MiB are in the server at a time, in either direction, and the writes among them take their turn
+/// at the write gate.
+///
+/// Measured on 2026-12-26 (Linux x86-64, a debug build, 12 cores), each run of this test alone; the idle server
+/// was at 16 544 to 16 800 kB in all of them. The peak (`VmHWM`):
+///
+/// - one round (128 MiB written), 12 runs: 229 012 to 256 748 kB (224 to 251 MiB), 14 to 16 times the blob;
+/// - three rounds (384 MiB written), 16 runs: 305 384 to 404 056 kB (298 to 395 MiB), 19 to 25 times the blob and
+///   2.3 to 3.1 times the 128 MiB of eight blobs.
+///
+/// The ceiling is 2 GiB, five times the highest of them: the test fails for a server that holds several times
+/// what it does today, not for another interleaving.
+///
+/// One round is the default to write less: because of the disk, not of the server. Each `PutBlob` waits for its
+/// bytes to be durable, and the disk of the measurement (a SATA SSD, 95 % full) stalled now and then while runs
+/// followed each other. Of the 16 runs of three rounds, 4 took 14.7 s to 37.1 s for a load that took 4.7 s to
+/// 5.5 s in the other 12; two of them had one `PutBlob` of 22 s and of 30 s, where the slowest is 2 s otherwise,
+/// and `/proc/pressure/io` counted 13.7 s and 21.4 s of stall over them. The 12 runs of one round took 2.3 s to
+/// 2.6 s, but beside the other tests 3 of 20 runs of one round were slow as well (a target of 13 s to 36 s, not
+/// of 6 s). So the load has one bound of ten minutes, which tells a server that hangs from a slow disk and nothing
+/// finer. The blobs go to the test's own directory, which is removed.
+#[test]
+fn the_peak_memory_of_concurrent_blob_calls_of_the_cap_is_measured() {
+    const CLIENTS: u64 = 8;
+    const CEILING_KB: u64 = 2 << 20;
+    const BOUND: Duration = Duration::from_secs(600);
+    let seed = seed();
+    let rounds = count("PERSIA_SYSTEM_BLOB_MEMORY_ROUNDS", 1);
+    let context = "memory";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let server = Server::start(&path, context);
+    let (addr, pid) = (server.addr, server.process.child.id());
+    let idle = peak_resident_kb(pid);
+
+    let runtime = clients_runtime();
+    let started = Instant::now();
+    let clients: Vec<_> = (0..CLIENTS)
+        .map(|me| {
+            runtime.spawn(async move {
+                let mut client = reading_blobs(connect(addr).await.unwrap());
+                let mut rng = Rng::new(seed, 0x00B1_0B00 | me);
+                // The slowest `PutBlob` and the slowest `GetBlob` of this client.
+                let mut slowest = (Duration::ZERO, Duration::ZERO);
+                for round in 0..rounds {
+                    let data = drawn_bytes(&mut rng, 16_777_216);
+                    let sent = Instant::now();
+                    let answer = client.put_blob(blob_of(data.clone())).await;
+                    slowest.0 = slowest.0.max(sent.elapsed());
+                    let answer = answer.unwrap_or_else(|status| {
+                        panic!("client {me}, round {round}: PutBlob: {status:?}")
+                    });
+                    let what = format!("client {me}, round {round}");
+                    let reference = stored_reference(answer.into_inner(), &data, &what);
+                    let asked = Instant::now();
+                    let read = client.get_blob(getting_blob(&reference)).await;
+                    slowest.1 = slowest.1.max(asked.elapsed());
+                    let read = read.unwrap_or_else(|status| panic!("{what}: GetBlob: {status:?}"));
+                    assert!(read.into_inner().data == data, "{what}: not the bytes");
+                }
+                slowest
+            })
+        })
+        .collect();
+    let deadline = tokio::time::Instant::now() + BOUND;
+    let mut slowest = (Duration::ZERO, Duration::ZERO);
+    for client in clients {
+        let (put, get) = runtime
+            .block_on(async { tokio::time::timeout_at(deadline, client).await })
+            .unwrap_or_else(|_| panic!("{context}: a client did not end within {BOUND:?}"))
+            .unwrap_or_else(|panic| panic!("{context}: a client failed: {panic}"));
+        slowest = (slowest.0.max(put), slowest.1.max(get));
+    }
+    let took = started.elapsed();
+    let peak = peak_resident_kb(pid);
+    drop(runtime);
+    println!(
+        "resources: {context}: seed {seed}: {CLIENTS} clients, {rounds} rounds each of a PutBlob and a GetBlob of \
+         16777216 bytes, in {took:?}: the server's peak resident memory (VmHWM) is {peak} kB, {idle} kB when idle; \
+         the slowest PutBlob and GetBlob took {slowest:?}"
+    );
+    assert!(
+        peak < CEILING_KB,
+        "{context}: a peak of {peak} kB, over the ceiling of {CEILING_KB} kB"
+    );
+    server.stop_cleanly(context);
 }

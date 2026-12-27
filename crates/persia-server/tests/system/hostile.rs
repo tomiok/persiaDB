@@ -1,5 +1,6 @@
-//! Hostile input over the wire (SPEC §12.2 "Errors", "Request ids"): the server answers each with the status the
-//! SPEC names, a message of at most 1024 bytes and a request id, and goes on serving.
+//! Hostile input over the wire (SPEC §12.2 "Errors", "Request ids", "Message sizes"): the server answers each with
+//! the status the SPEC names, a message of at most 1024 bytes and a request id, and goes on serving. For `Search`,
+//! `PutBlob` and `GetBlob` (ROADMAP 13.0.6, 13.0.7), every case is followed by a `Stats` that must be answered.
 
 use std::io::{Read as _, Write as _};
 
@@ -106,6 +107,40 @@ impl Session {
         self.runtime
             .within(LIMIT, self.client.delete(deleting(collection, id)))
             .map(|deleted| deleted.into_inner().manifest_seq)
+    }
+
+    fn commit(&mut self) -> u64 {
+        let commit = self.client.commit(proto::CommitRequest {});
+        let committed = self.runtime.within(LIMIT, commit).unwrap();
+        committed.into_inner().manifest_seq
+    }
+
+    /// The response JSON of a `Search` of `collection` with the request `request_json`.
+    fn search(&mut self, collection: &str, request_json: &str) -> Result<String, Status> {
+        search(&self.runtime, &mut self.client, collection, request_json)
+    }
+
+    fn put_blob(
+        &mut self,
+        request: proto::PutBlobRequest,
+    ) -> Result<proto::PutBlobResponse, Status> {
+        put_blob(&self.runtime, &mut self.client, request)
+    }
+
+    /// The bytes `GetBlob` returns for `request`, which may hold any reference or none.
+    fn get_blob(&mut self, request: proto::GetBlobRequest) -> Result<Vec<u8>, Status> {
+        self.runtime
+            .within(LIMIT, self.client.get_blob(request))
+            .map(|got| got.into_inner().data)
+    }
+
+    /// The server still answers `Stats`, on the connection that carried the hostile request: what every case of
+    /// the scenarios of `Search` and of the blob calls ends with.
+    #[track_caller]
+    fn assert_serving(&mut self, context: &str) {
+        if let Err(status) = self.stats(&[]) {
+            panic!("{context}: no Stats after it: {status:?}");
+        }
     }
 
     /// The end of every scenario: the server never ended, it holds `names` and nothing else, it stops cleanly
@@ -821,4 +856,739 @@ fn put_streams_that_never_end_or_never_send_hold_only_themselves() {
         assert_eq!(notes.get_json(&id).unwrap(), Some(bare(&id)), "{context}");
     }
     println!("hostile: {context}: exit 0 with no warning; 120 streams ended with {endings:?}");
+}
+
+/// The create of a collection to search and to page: a text field, a keyword and a number to sort by.
+fn searched(name: &str) -> String {
+    format!(
+        r#"{{"name": "{name}", "fields": {{"title": {{"type": "text"}}, "brand": {{"type": "keyword"}}, "rank": {{"type": "i64"}}}}}}"#
+    )
+}
+
+/// Documents `first..last` of a [`searched`] collection: every title holds "red shoe", and `rank` is the number.
+fn shoes(first: usize, last: usize) -> Vec<String> {
+    let shoe = |n| {
+        format!(
+            r#"{{"id": "d{n:03}", "title": "red shoe number {n}", "brand": "acme", "rank": {n}}}"#
+        )
+    };
+    (first..last).map(shoe).collect()
+}
+
+/// A session whose collections `notes` and `other` hold the same 40 [`shoes`]: 30 committed, so in a segment, and
+/// 10 put after the commit, so in the memtable. A cursor names one or the other (SPEC §7.4).
+fn start_searched(context: &str) -> Session {
+    let mut session = Session::start(context);
+    for name in ["notes", "other"] {
+        session.create(searched(name)).unwrap();
+    }
+    let both = |first, last| {
+        vec![
+            putting("notes", shoes(first, last)),
+            putting("other", shoes(first, last)),
+        ]
+    };
+    session.put(both(0, 30)).unwrap();
+    session.commit();
+    session.put(both(30, 40)).unwrap();
+    session
+}
+
+/// Hostile search requests (SPEC §12.2 `Search` and "Message sizes", §7.1.4), to the binary: text that is no
+/// request, nested as deep as its megabyte allows, over the megabyte, and over the maximum message size. Each is
+/// refused with the code the SPEC names, a message of at most 1024 bytes and a request id; after each the server
+/// answers `Stats` on the same connection; and at the end the same search is answered as before, nothing was
+/// committed, and the server stops cleanly. The codes one by one, with the embedded messages, are the in-process
+/// test `search_refusals_map_to_their_codes`: here the requests are the ones that could end a process (a parser
+/// that recurses, a text that is copied whole into a message) and the process is the real one.
+#[test]
+fn hostile_search_requests_are_refused_with_the_specs_status() {
+    let mut session = start_searched("searches");
+    let good = r#"{"q": "red", "relax": false, "limit": 5}"#;
+    let found = hit_ids(&session.search("notes", good).unwrap());
+    assert_eq!(found.len(), 5);
+    let seq = session.stats(&[]).unwrap().into_inner().manifest_seq;
+
+    // A request of exactly `bytes` bytes that is one in every other way.
+    let sized = |bytes: usize| {
+        let filler = bytes - r#"{"q": "", "relax": false}"#.len();
+        format!(r#"{{"q": "{}", "relax": false}}"#, "a".repeat(filler))
+    };
+    let unclosed = format!(r#"{{"filter": {}"#, r#"{"not": "#.repeat(100_000));
+    let arrays = format!(r#"{{"q": {}{}}}"#, "[".repeat(400_000), "]".repeat(400_000));
+    let relax = format!(
+        r#"{{"relax": {}1{}}}"#,
+        r#"{"a": "#.repeat(100_000),
+        "}".repeat(100_000)
+    );
+    let twice = format!("{{{}}}", vec![r#""q": "red""#; 50_000].join(", "));
+    let digits = format!(r#"{{"q": "red", "limit": {}}}"#, "9".repeat(100_000));
+    for (what, request_json) in [
+        ("an empty text", String::new()),
+        ("text that is not JSON", "not json".to_owned()),
+        ("a NUL", "\0".to_owned()),
+        ("a NUL after the request", format!("{good}\0")),
+        (
+            "a byte order mark before the request",
+            format!("\u{feff}{good}"),
+        ),
+        ("two requests", format!("{good}{good}")),
+        (
+            "half of a surrogate pair in q",
+            r#"{"q": "\ud800"}"#.to_owned(),
+        ),
+        ("1 MiB of open brackets", "[".repeat(1 << 20)),
+        ("100 000 nested filters, unclosed", unclosed),
+        ("400 000 nested arrays for q, closed", arrays),
+        ("100 000 nested objects for relax, closed", relax),
+        ("the same key 50 000 times", twice),
+        ("a limit of 100 000 digits", digits),
+        // Over the megabyte of a request's text (§7.1.4), in a message under the maximum message size.
+        ("a request of 1 MiB and one byte", sized((1 << 20) + 1)),
+        ("3 MiB that is not JSON", "x".repeat(3 << 20)),
+        ("16 MiB of open brackets", "[".repeat(16 << 20)),
+        // The longest message the server reads, 17 825 792 bytes: it reaches the service.
+        (
+            "a message of the maximum size",
+            "x".repeat(17_825_792 - AROUND_ONE_TEXT),
+        ),
+    ] {
+        let refused = session.search("notes", &request_json).unwrap_err();
+        assert_status(&refused, Code::InvalidArgument, INVALID, what);
+        session.assert_serving(what);
+    }
+    // The megabyte itself is a request: read, and run. Its `q` is one word of a megabyte, which the cut of the text
+    // at 8 KiB would split and so leaves out (§7.1.1): no clause is left, the query matches every document, and the
+    // response says that the text was cut. The page is the default one, 20 of the 40 documents.
+    let longest = session.search("notes", &sized(1 << 20)).unwrap();
+    assert_eq!(hit_ids(&longest).len(), 20);
+    assert!(Json::parse(&longest).at("query_truncated").bool());
+
+    // A filter nested deeper than `max_depth`, 32 (§7.1.3): past a limit, which is not an invalid request.
+    let deep = format!(
+        r#"{{"relax": false, "filter": {}{{"exists": "title"}}{}}}"#,
+        r#"{"not": "#.repeat(40),
+        "}".repeat(40)
+    );
+    let refused = session.search("notes", &deep).unwrap_err();
+    let limit = Some("PERSIA_LIMIT");
+    assert_status(
+        &refused,
+        Code::ResourceExhausted,
+        limit,
+        "40 nested filters",
+    );
+    session.assert_serving("40 nested filters");
+
+    // One byte above the maximum message size: the transport's refusal, from the declared length, with no embedded
+    // code. A `SearchRequest` of the collection `notes` adds to its text what a `PutRequest` adds to one document.
+    let over = "x".repeat(17_825_793 - AROUND_ONE_TEXT);
+    let refused = session.search("notes", &over).unwrap_err();
+    drop(over);
+    assert_status(&refused, Code::OutOfRange, None, "17 MiB and one byte");
+    assert!(refused.message().contains("17825792"), "{refused}");
+    assert!(refused.message().contains("17825793"), "{refused}");
+    session.assert_serving("17 MiB and one byte");
+
+    // The server goes on, on the same connection: the same search finds the same documents, and no refused request
+    // wrote or committed anything.
+    assert_eq!(hit_ids(&session.search("notes", good).unwrap()), found);
+    assert_eq!(session.stats(&[]).unwrap().into_inner().manifest_seq, seq);
+    session.finish(&["notes", "other"]);
+}
+
+/// The alphabet of base64url (RFC 4648 §5), the text form of a cursor token (SPEC §7.4).
+const BASE64URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/// `bytes` as base64url without padding.
+fn base64url(bytes: &[u8]) -> String {
+    let mut text = String::new();
+    for group in bytes.chunks(3) {
+        let mut padded = [0_u8; 3];
+        for (to, from) in padded.iter_mut().zip(group) {
+            *to = *from;
+        }
+        let [first, second, third] = padded.map(u32::from);
+        let bits = first << 16 | second << 8 | third;
+        // One character more than the group has bytes.
+        for character in 0..=group.len() {
+            let digit = usize::try_from((bits >> (18 - 6 * character)) & 0x3f).unwrap();
+            text.push(char::from(*BASE64URL.get(digit).unwrap()));
+        }
+    }
+    text
+}
+
+/// The bytes that `text` writes in base64url without padding. For a token the server made.
+#[track_caller]
+fn from_base64url(text: &str) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let (mut bits, mut held) = (0_u32, 0);
+    for character in text.bytes() {
+        let digit = BASE64URL.iter().position(|digit| *digit == character);
+        bits = bits << 6 | u32::try_from(digit.unwrap()).unwrap();
+        held += 6;
+        if held >= 8 {
+            held -= 8;
+            bytes.push(u8::try_from(bits >> held).unwrap());
+            bits &= (1 << held) - 1;
+        }
+    }
+    bytes
+}
+
+/// CRC-32C (Castagnoli), bit by bit: the checksum that ends a cursor token (SPEC §7.4).
+fn crc32c(bytes: &[u8]) -> u32 {
+    let mut crc = !0_u32;
+    for byte in bytes {
+        crc ^= u32::from(*byte);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0x82F6_3B78
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+/// The token of a cursor whose bytes before the checksum are `body`: the checksum is right, whatever the body is.
+fn token_of(body: &[u8]) -> String {
+    let mut bytes = body.to_vec();
+    bytes.extend(crc32c(body).to_le_bytes());
+    base64url(&bytes)
+}
+
+/// The cursor tokens of a response's hits, in their order (SPEC §7.5.2).
+#[track_caller]
+fn cursors(response_json: &str) -> Vec<String> {
+    let response = Json::parse(response_json);
+    let hits = response.at("hits").list().iter();
+    hits.map(|hit| hit.at("cursor").text().to_owned()).collect()
+}
+
+/// The search the cursor scenario pages: sorted by a field, so that a cursor holds a sort value and a sort key.
+const PAGED: &str = r#""q": "red shoe", "relax": false, "sort": [{"field": "rank"}], "limit": 7"#;
+
+/// The request for the page of [`PAGED`] after `cursor`, a text that needs no JSON escape or is one already.
+fn page_after(cursor: &str) -> String {
+    format!(r#"{{{PAGED}, "search_after": "{cursor}"}}"#)
+}
+
+/// A page asked with a cursor that is none is refused as an invalid argument, and the server answers `Stats`.
+#[track_caller]
+fn assert_no_cursor(session: &mut Session, cursor: &str, what: &str) {
+    match session.search("notes", &page_after(cursor)) {
+        Ok(page) => panic!("{what}: a page for {cursor:?}: {page}"),
+        Err(refused) => assert_status(&refused, Code::InvalidArgument, INVALID, what),
+    }
+    session.assert_serving(what);
+}
+
+/// A real cursor cut at every length, the cursor with each character changed to a drawn one, and random bytes: as
+/// they are, behind the version byte, and behind it with the right checksum. None is a cursor.
+fn assert_damaged_text_is_no_cursor(session: &mut Session, first: &str, seed: u64) {
+    let mut rng = Rng::new(seed, 0x00C0_250A);
+    let characters = first.len();
+    for length in 1..characters {
+        let cut: String = first.chars().take(length).collect();
+        let what = format!("seed {seed}: the cursor cut to {length} of {characters} characters");
+        assert_no_cursor(session, &cut, &what);
+    }
+    for at in 0..characters {
+        let changed: String = first
+            .bytes()
+            .enumerate()
+            .map(|(position, character)| {
+                if position != at {
+                    return char::from(character);
+                }
+                // One of the 63 other characters.
+                let was = BASE64URL.iter().position(|digit| *digit == character);
+                let drawn = (was.unwrap() + 1 + usize::try_from(rng.below(63)).unwrap()) % 64;
+                char::from(*BASE64URL.get(drawn).unwrap())
+            })
+            .collect();
+        assert_ne!(changed, first);
+        let what = format!("seed {seed}: the cursor with character {at} changed: {changed}");
+        assert_no_cursor(session, &changed, &what);
+    }
+    for n in 0..64 {
+        let length = usize::try_from(rng.below(80)).unwrap();
+        let noise = drawn_bytes(&mut rng, length);
+        let versioned = [&[3][..], &noise].concat();
+        for (kind, token) in [
+            ("random bytes", base64url(&noise)),
+            ("random bytes behind the version", base64url(&versioned)),
+            ("random bytes with the right checksum", token_of(&versioned)),
+        ] {
+            let what = format!("seed {seed}, {n}: {kind}: {token}");
+            assert_no_cursor(session, &token, &what);
+        }
+    }
+}
+
+/// A real cursor with a byte left over, with its last bytes cut, and with one byte damaged, all behind the right
+/// checksum. The first two are refused; the last pages or is refused, and is refused when the damage is in what
+/// ties the cursor to its search. How many of the last paged, and how many were refused.
+fn assert_damaged_fields_page_or_are_refused(
+    session: &mut Session,
+    cursor: &str,
+    seed: u64,
+) -> (usize, usize) {
+    let (mut paged, mut refused) = (0, 0);
+    let bytes = from_base64url(cursor);
+    let body = bytes.get(..bytes.len() - 4).unwrap();
+    // Only one encoding is a cursor (§7.4): no byte left over, and no field cut short.
+    let longer = [body, &[0][..]].concat();
+    let what = format!("seed {seed}: a byte left over behind {cursor}");
+    assert_no_cursor(session, &token_of(&longer), &what);
+    for length in 0..body.len() {
+        let what = format!("seed {seed}: the first {length} bytes of {cursor}");
+        let cut = token_of(body.get(..length).unwrap());
+        assert_no_cursor(session, &cut, &what);
+    }
+    for at in 0..body.len() {
+        for mask in [0x01, 0x80, 0xff] {
+            let mut damaged = body.to_vec();
+            if let Some(byte) = damaged.get_mut(at) {
+                *byte ^= mask;
+            }
+            let token = token_of(&damaged);
+            let what = format!("seed {seed}: byte {at} of {cursor} xor {mask:#04x}: {token}");
+            match session.search("notes", &page_after(&token)) {
+                Ok(page) => {
+                    // A page: a response that reads as one. Never for a cursor whose damage is in what ties it to
+                    // its search: by the layout of §7.4, the version (byte 0), the snapshot's seq and the memtable
+                    // view's version (bytes 2 to 17), the collection's name behind its length (bytes 18 to 23, for
+                    // `notes`), and the request's fingerprint, the last eight bytes. Such a cursor is of another
+                    // snapshot, view, collection or request, which is an error.
+                    hit_ids(&page);
+                    let tied = at == 0 || (2..24).contains(&at) || at + 8 >= body.len();
+                    assert!(!tied, "{what}: a page for a cursor of another search");
+                    paged += 1;
+                }
+                Err(status) => {
+                    assert_status(&status, Code::InvalidArgument, INVALID, &what);
+                    refused += 1;
+                }
+            }
+            session.assert_serving(&what);
+        }
+    }
+    (paged, refused)
+}
+
+/// Hostile cursors (SPEC §7.4, §12.2 `Search`), to the binary. A token is text a client holds and sends back, so
+/// the server reads whatever comes: text that is no token, a real token cut at every length, a real token with
+/// each character changed, the token of another collection and of another request, and seeded random bytes, also
+/// behind the right version byte and with the right checksum, which only the decoder of the fields can refuse.
+/// Each is `INVALID_ARGUMENT`, and after each the server answers `Stats`.
+///
+/// The last part damages one byte of a real cursor and writes the right checksum behind it. The checksum finds
+/// damage, not forgery (§7.4), so such a token may be another cursor of the same search, which pages: the answer
+/// is a page or `INVALID_ARGUMENT`, never another status, and never a server that stopped answering. That is the
+/// search's own handling of a location or a sort value that no search of this collection gave out (in a run of
+/// this test, the 50 tokens that paged had their damage in the document's number or in the sort value, and the
+/// other 229 were refused). A token whose damage is in what ties it to its search is refused.
+///
+/// The test checks its own codec first, against the tokens the server made: their first byte is the version, 3,
+/// their last four bytes are the CRC-32C of the others, and writing them again gives the same text.
+#[test]
+fn hostile_cursors_are_refused_or_page_and_the_server_goes_on() {
+    let seed = seed();
+    let mut session = start_searched("cursors");
+    let top = format!("{{{PAGED}}}");
+    // The hits around the thirtieth document: the cursors of the last ones of the segment and of the first ones of
+    // the memtable.
+    let around = format!(r#"{{{PAGED}, "offset": 26}}"#);
+    let mut real = cursors(&session.search("notes", &top).unwrap());
+    real.extend(cursors(&session.search("notes", &around).unwrap()));
+    assert_eq!(real.len(), 14);
+    for cursor in &real {
+        // The control: each pages, and the test's codec reads it as the SPEC writes it.
+        let page = session.search("notes", &page_after(cursor)).unwrap();
+        assert!(!hit_ids(&page).is_empty(), "{cursor}");
+        let bytes = from_base64url(cursor);
+        let (body, checksum) = bytes.split_at(bytes.len() - 4);
+        assert_eq!(body.first(), Some(&3), "the version of {cursor}");
+        assert_eq!(crc32c(body).to_le_bytes(), checksum, "{cursor}");
+        assert_eq!(token_of(body), *cursor);
+    }
+    let first = real.first().unwrap().clone();
+    let foreign = cursors(&session.search("other", &top).unwrap());
+    let foreign = foreign.first().unwrap();
+    assert_ne!(*foreign, first);
+
+    // Text that is no token.
+    let standard = first.replace('-', "+").replace('_', "/");
+    for (what, cursor) in [
+        ("an empty cursor", String::new()),
+        ("text that is not base64url", "not a token".to_owned()),
+        ("a cursor with padding", format!("{first}=")),
+        ("a cursor with a space before it", format!(" {first}")),
+        ("a cursor with a line break after it", format!("{first}\\n")),
+        ("a cursor with a NUL after it", format!("{first}\\u0000")),
+        ("a cursor twice", format!("{first}{first}")),
+        ("a cursor of a megabyte", "A".repeat(1_000_000)),
+        ("one character", "A".to_owned()),
+        ("the cursor of another collection", foreign.clone()),
+    ] {
+        assert_no_cursor(&mut session, &cursor, what);
+    }
+    // In the standard alphabet, when that is another text.
+    if standard != first {
+        assert_no_cursor(&mut session, &standard, "the standard alphabet");
+    }
+    // The cursor of another request: the same collection and sort, another `q`.
+    let another = format!(
+        r#"{{"q": "shoe", "relax": false, "sort": [{{"field": "rank"}}], "limit": 7, "search_after": "{first}"}}"#
+    );
+    let refused = session.search("notes", &another).unwrap_err();
+    assert_status(&refused, Code::InvalidArgument, INVALID, "another request");
+    session.assert_serving("another request");
+
+    // A real cursor cut at every length and with each character changed, and random bytes.
+    assert_damaged_text_is_no_cursor(&mut session, &first, seed);
+
+    // A real cursor of the segment and one of the memtable, each with a byte left over, with its last bytes cut,
+    // and with one byte damaged, all behind the right checksum.
+    let (mut paged, mut refused) = (0, 0);
+    for cursor in [&first, real.last().unwrap()] {
+        let (answered, turned_away) =
+            assert_damaged_fields_page_or_are_refused(&mut session, cursor, seed);
+        paged += answered;
+        refused += turned_away;
+    }
+
+    // The real cursor still pages: nothing above wrote anything.
+    let page = session.search("notes", &page_after(&first)).unwrap();
+    assert_eq!(hit_ids(&page).len(), 7);
+    session.finish(&["notes", "other"]);
+    let characters = first.len();
+    println!(
+        "hostile cursors: seed {seed}: a cursor of {characters} characters; of the cursors with one damaged byte \
+         and the right checksum, {refused} were refused and {paged} paged"
+    );
+}
+
+/// The SHA-256 of no bytes: the id of the empty blob (SPEC §9.1).
+const EMPTY_ID: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+fn entry(key: &str, value: &str) -> proto::MetaEntry {
+    proto::MetaEntry {
+        key: key.to_owned(),
+        value: value.to_owned(),
+    }
+}
+
+/// `count` annotations under keys that differ.
+fn entries(count: usize) -> Vec<proto::MetaEntry> {
+    (0..count).map(|n| entry(&format!("k{n}"), "v")).collect()
+}
+
+/// A reference that is well formed and names no blob any database of these tests holds.
+fn unknown() -> proto::BlobRef {
+    proto::BlobRef {
+        blob_id: "ab".repeat(32),
+        size: 1000,
+        mime: "image/png".to_owned(),
+        chunk_size: 4 << 20,
+        user_meta: Vec::new(),
+    }
+}
+
+/// The reference the embedded API gives `data` with no option, taken on a database of its own: a blob's id, size
+/// and chunk size depend on its bytes and its options alone (SPEC §9.2).
+fn reference_of(data: &[u8]) -> proto::BlobRef {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::open(dir.path().join("twin.persia")).unwrap();
+    let stored = db.put_blob(data, &persia::PutBlobOptions::new()).unwrap();
+    db.close().unwrap();
+    as_proto(&stored)
+}
+
+/// Hostile blob references (SPEC §12.2 `GetBlob`, §9.1), to the binary: ids that are no id, sizes and chunk sizes
+/// no blob has, annotations and a `mime` outside their rules or as long as a message. Each is refused with the
+/// code of its row of the SPEC's table, a message of at most 1024 bytes and a request id; after each the server
+/// answers `Stats`. The table row by row, in its order and with its messages, is the in-process test
+/// `get_blob_refusals_map_to_their_codes_in_the_specs_order`.
+#[test]
+fn hostile_blob_references_are_refused_with_the_specs_status() {
+    let mut session = Session::start("references");
+    for (what, reference) in references_outside_the_rules() {
+        let refused = session.get_blob(getting_blob(&reference)).unwrap_err();
+        assert_status(&refused, Code::InvalidArgument, INVALID, what);
+        session.assert_serving(what);
+    }
+    hostile_blob_references_go_on(session);
+}
+
+/// The reference to no blob, changed.
+fn with(change: &dyn Fn(&mut proto::BlobRef)) -> proto::BlobRef {
+    let mut reference = unknown();
+    change(&mut reference);
+    reference
+}
+
+/// References that break a rule of a reference (SPEC §9.1): each is an invalid argument.
+fn references_outside_the_rules() -> Vec<(&'static str, proto::BlobRef)> {
+    vec![
+        ("an empty id", with(&|r| r.blob_id.clear())),
+        ("an id of 63 digits", with(&|r| r.blob_id = "a".repeat(63))),
+        ("an id of 65 digits", with(&|r| r.blob_id = "a".repeat(65))),
+        (
+            "an id in upper case",
+            with(&|r| r.blob_id = "AB".repeat(32)),
+        ),
+        (
+            "an id with a digit that is not hex",
+            with(&|r| r.blob_id = format!("g{}", "a".repeat(63))),
+        ),
+        (
+            "an id that ends in a NUL",
+            with(&|r| r.blob_id = format!("{}\0", "a".repeat(63))),
+        ),
+        (
+            "an id of 64 bytes that are 63 characters",
+            with(&|r| r.blob_id = format!("\u{e9}{}", "a".repeat(62))),
+        ),
+        (
+            "a path for an id",
+            with(&|r| r.blob_id = format!("{:/<64}", "../../etc/passwd")),
+        ),
+        ("an id of 1 MiB", with(&|r| r.blob_id = "a".repeat(1 << 20))),
+        ("a size of 2^64 - 1", with(&|r| r.size = u64::MAX)),
+        ("a chunk size of 0", with(&|r| r.chunk_size = 0)),
+        (
+            "a chunk size over 64 MiB",
+            with(&|r| r.chunk_size = u32::MAX),
+        ),
+        (
+            "a key twice",
+            with(&|r| r.user_meta = vec![entry("k", "1"), entry("k", "2")]),
+        ),
+        (
+            "a key 100 000 times",
+            with(&|r| r.user_meta = vec![entry("k", "v"); 100_000]),
+        ),
+        ("an empty mime", with(&|r| r.mime.clear())),
+        ("a mime of 256 bytes", with(&|r| r.mime = "m".repeat(256))),
+        (
+            "a mime with a NUL",
+            with(&|r| r.mime = String::from("a/b\0")),
+        ),
+        ("a mime of 16 MiB", with(&|r| r.mime = "m".repeat(16 << 20))),
+        (
+            "an empty key",
+            with(&|r| r.user_meta = vec![entry("", "v")]),
+        ),
+        (
+            "a key of 129 bytes",
+            with(&|r| r.user_meta = vec![entry(&"k".repeat(129), "v")]),
+        ),
+        (
+            "a value of 1025 bytes",
+            with(&|r| r.user_meta = vec![entry("k", &"v".repeat(1025))]),
+        ),
+    ]
+}
+
+/// The rest of `hostile_blob_references_are_refused_with_the_specs_status`: no reference, too many annotations, a
+/// size over the cap, references to no blob, and a held blob asked for with another size or chunk size.
+fn hostile_blob_references_go_on(mut session: Session) {
+    let limit = Some("PERSIA_LIMIT");
+    // No reference at all.
+    let none = proto::GetBlobRequest {
+        blob_ref: None,
+        min_seq: 0,
+    };
+    let refused = session.get_blob(none).unwrap_err();
+    assert_status(&refused, Code::InvalidArgument, INVALID, "no reference");
+    session.assert_serving("no reference");
+    // More annotations than a blob may have, 32 (§9.1). Only the code is asserted: the refusal's text and which
+    // layer makes it are changing (the fix-up of ROADMAP 13.0.7's batch).
+    let many = with(&|r| r.user_meta = entries(33));
+    let refused = session.get_blob(getting_blob(&many)).unwrap_err();
+    assert_eq!(refused.code(), Code::InvalidArgument, "{refused:?}");
+    session.assert_serving("33 annotations");
+
+    // A size over the blob cap, 16 777 216 bytes, is a limit, also for a blob the database does not hold; a
+    // reference with no fault names no blob.
+    let over = with(&|r| r.size = 16_777_217);
+    let refused = session.get_blob(getting_blob(&over)).unwrap_err();
+    assert_status(
+        &refused,
+        Code::ResourceExhausted,
+        limit,
+        "the cap and one byte",
+    );
+    session.assert_serving("the cap and one byte");
+    let not_found = Some("PERSIA_NOT_FOUND");
+    for (what, reference) in [
+        ("a reference to no blob", unknown()),
+        ("32 annotations", with(&|r| r.user_meta = entries(32))),
+    ] {
+        let refused = session.get_blob(getting_blob(&reference)).unwrap_err();
+        assert_status(&refused, Code::NotFound, not_found, what);
+        session.assert_serving(what);
+    }
+
+    // A blob the database holds, asked for with another size or chunk size (§9.6): the caller's fault. Its own
+    // reference reads it, whatever `mime` and annotations it carries: those are compared with nothing.
+    let data = drawn_bytes(&mut Rng::new(seed(), 0x0B10_B4EF), 1000);
+    let answer = session.put_blob(blob_of(data.clone())).unwrap();
+    let held = stored_reference(answer, &data, "references");
+    for (what, reference) in [
+        ("a held blob with one byte more", {
+            let mut longer = held.clone();
+            longer.size += 1;
+            longer
+        }),
+        ("a held blob with another chunk size", {
+            let mut chunked = held.clone();
+            chunked.chunk_size = 65_536;
+            chunked
+        }),
+    ] {
+        let refused = session.get_blob(getting_blob(&reference)).unwrap_err();
+        assert_status(&refused, Code::InvalidArgument, INVALID, what);
+        session.assert_serving(what);
+    }
+    let mut annotated = held.clone();
+    annotated.mime = String::from("text/plain");
+    annotated.user_meta = entries(32);
+    for reference in [&held, &annotated] {
+        let read = session.get_blob(getting_blob(reference)).unwrap();
+        assert!(read == data, "the held blob through {reference:?}");
+    }
+    session.finish(&[]);
+}
+
+/// The answer to a `GetBlob` of `reference` on a database that does not hold its blob.
+#[track_caller]
+fn assert_not_stored(session: &mut Session, reference: &proto::BlobRef, what: &str) {
+    match session.get_blob(getting_blob(reference)) {
+        Ok(_) => panic!("{what}: the refused blob was stored"),
+        Err(status) => assert_status(&status, Code::NotFound, Some("PERSIA_NOT_FOUND"), what),
+    }
+}
+
+/// Hostile blobs (SPEC §12.2 `PutBlob`, "The blob cap", "Message sizes"), to the binary: an expected id that is no
+/// id, or that the bytes do not have; a `mime` and annotations outside their rules; data of the cap and one byte;
+/// and a message over the maximum message size. Each is refused with the code the SPEC names, and stores nothing:
+/// the reference the embedded API gives the same bytes reads no blob. After each the server answers `Stats`. Then
+/// the same bytes with the id they do have are stored, the answer echoes the id it checked, and the blob reads
+/// back.
+#[test]
+fn hostile_blobs_are_refused_with_the_specs_status_and_store_nothing() {
+    let seed = seed();
+    let mut session = Session::start("blobs");
+    let mut rng = Rng::new(seed, 0x0B10_BBAD);
+    let data = drawn_bytes(&mut rng, 5000);
+    let other = drawn_bytes(&mut rng, 5000);
+    let reference = reference_of(&data);
+    let right = reference.blob_id.clone();
+    let wrong = reference_of(&other).blob_id;
+    let with = |change: &dyn Fn(&mut proto::PutBlobRequest)| {
+        let mut request = blob_of(data.clone());
+        change(&mut request);
+        request
+    };
+    let expecting = |id: String| with(&|request| request.expected_blob_id = Some(id.clone()));
+
+    let invalid = [
+        // An expected id that is no id (the server's own refusal), the empty text too.
+        ("an empty expected id", expecting(String::new())),
+        (
+            "an expected id that is a word",
+            expecting("nope".to_owned()),
+        ),
+        (
+            "the right id in upper case",
+            expecting(right.to_uppercase()),
+        ),
+        ("the right id and one digit", expecting(format!("{right}0"))),
+        (
+            "the right id and a line break",
+            expecting(format!("{right}\n")),
+        ),
+        ("the right id and a NUL", expecting(format!("{right}\0"))),
+        ("an expected id of 1 MiB", expecting("a".repeat(1 << 20))),
+        // An id that the bytes do not have: the embedded refusal.
+        ("the id of other bytes", expecting(wrong)),
+        ("the id of no bytes", expecting(EMPTY_ID.to_owned())),
+        ("an id of zeros", expecting("0".repeat(64))),
+        (
+            "a key twice",
+            with(&|r| r.user_meta = vec![entry("k", "1"), entry("k", "2")]),
+        ),
+        (
+            "a key 100 000 times",
+            with(&|r| r.user_meta = vec![entry("k", "v"); 100_000]),
+        ),
+        ("a mime of 256 bytes", with(&|r| r.mime = "m".repeat(256))),
+        ("a mime with a NUL", with(&|r| r.mime = "a/b\0".to_owned())),
+        ("a mime of 2 MiB", with(&|r| r.mime = "m".repeat(2 << 20))),
+        (
+            "an empty key",
+            with(&|r| r.user_meta = vec![entry("", "v")]),
+        ),
+        (
+            "a value of 1025 bytes",
+            with(&|r| r.user_meta = vec![entry("k", &"v".repeat(1025))]),
+        ),
+    ];
+    for (what, request) in invalid {
+        let context = format!("seed {seed}: {what}");
+        let refused = session.put_blob(request).unwrap_err();
+        assert_status(&refused, Code::InvalidArgument, INVALID, &context);
+        session.assert_serving(&context);
+        assert_not_stored(&mut session, &reference, &context);
+    }
+    // More annotations than a blob may have, 32 (§9.1). Only the code is asserted: the refusal's text is changing
+    // (the fix-up of ROADMAP 13.0.7's batch).
+    let refused = session
+        .put_blob(with(&|r| r.user_meta = entries(33)))
+        .unwrap_err();
+    assert_eq!(refused.code(), Code::InvalidArgument, "{refused:?}");
+    session.assert_serving("33 annotations");
+    assert_not_stored(&mut session, &reference, "33 annotations");
+
+    // Data of the cap and one byte, 16 777 217 bytes, in a message under the maximum message size: the service's
+    // limit, whose message names the size and the cap. It comes before the request's other faults.
+    let mut large = blob_of(vec![0x5a; 16_777_217]);
+    for faults in [false, true] {
+        if faults {
+            large.expected_blob_id = Some("nope".to_owned());
+            large.user_meta = vec![entry("k", "1"), entry("k", "2")];
+        }
+        let what = format!("the cap and one byte, other faults: {faults}");
+        let refused = session.put_blob(large.clone()).unwrap_err();
+        let limit = Some("PERSIA_LIMIT");
+        assert_status(&refused, Code::ResourceExhausted, limit, &what);
+        assert!(refused.message().contains("16777217"), "{refused}");
+        assert!(refused.message().contains("16777216"), "{refused}");
+        session.assert_serving(&what);
+    }
+    // A message of 17 825 793 bytes, one above the maximum: a `PutBlobRequest` with nothing but data is five bytes
+    // longer than its data. The transport's refusal, with no embedded code.
+    let mut over = blob_of(large.data);
+    over.data.resize(17_825_788, 0x5a);
+    let refused = session.put_blob(over).unwrap_err();
+    assert_status(&refused, Code::OutOfRange, None, "17 MiB and one byte");
+    assert!(refused.message().contains("17825792"), "{refused}");
+    assert!(refused.message().contains("17825793"), "{refused}");
+    session.assert_serving("17 MiB and one byte");
+    assert_not_stored(&mut session, &reference, "after the refusals");
+
+    // The same bytes with the id they have: stored, with the reference the embedded API gives them and the id the
+    // server checked; and read back.
+    let answer = session.put_blob(expecting(right.clone())).unwrap();
+    assert_eq!(answer.expected_blob_id, Some(right));
+    assert_eq!(answer.blob_ref.as_ref(), Some(&reference));
+    let read = session.get_blob(getting_blob(&reference)).unwrap();
+    assert!(read == data, "seed {seed}: not the bytes that were put");
+    session.finish(&[]);
 }

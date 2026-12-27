@@ -2,7 +2,10 @@
 //! put, delete and get; then the database opens again, has every collection whose create was answered, none whose
 //! drop was answered, every document of an answered `Put` stream unless a later `Delete` named it, none an answered
 //! `Delete` named unless a later `Put` held it, a prefix of a stream that was not answered, no collection nobody
-//! asked for, and a commit no older than any a response named.
+//! asked for, and a commit no older than any a response named. `Search` is held to what `Get` is held to, and to no
+//! more: it finds the documents the answers left, as `Get` reads them. A second scenario does the same for blobs
+//! (ROADMAP 13.0.7), with no `Commit` ever sent: every blob of an answered `PutBlob` reads back whole through
+//! `GetBlob`.
 //!
 //! Acknowledged means that the response arrived. What a kill cannot show is not asserted. SIGKILL keeps the page
 //! cache, so nothing here says that a sync ran, or that an answered put survives a power loss: that half is the
@@ -37,10 +40,11 @@ enum Doubt {
 /// What the scenario did with documents, for its report.
 #[derive(Debug, Default)]
 struct Tally {
-    /// The `Put` streams and the `Delete`s that were answered, and the `Get`s that were compared.
+    /// The `Put` streams and the `Delete`s that were answered, and the `Get`s and the `Search`es that were compared.
     streams: usize,
     deletes: usize,
     gets: usize,
+    searches: usize,
     /// The streams that got no answer, by what the next server read of them: nothing, a part, all.
     unanswered: [usize; 3],
     /// The `Delete`s that got no answer: how many, and how many of them the next server had applied.
@@ -141,6 +145,26 @@ impl Model {
         self.documents.keys().cloned().collect()
     }
 
+    /// The collections that hold documents or held some, each once, in byte order.
+    fn holding(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .documents
+            .keys()
+            .map(|(name, _)| name.clone())
+            .collect();
+        names.dedup();
+        names
+    }
+
+    /// The documents that the answers leave in `collection`: each id with its version, in the ids' byte order.
+    fn left_in(&self, collection: &str) -> Vec<(String, u64)> {
+        let documents = self.documents.iter();
+        documents
+            .filter(|((name, _), _)| name == collection)
+            .filter_map(|((_, id), version)| version.map(|version| (id.clone(), version)))
+            .collect()
+    }
+
     /// Compares what a server that just started reads, `found` for every place of [`Model::places`], with the
     /// model, and settles the writes in doubt.
     fn settle(&mut self, found: &BTreeMap<Place, Option<String>>, context: &str) {
@@ -180,12 +204,13 @@ impl Model {
         // A round with no committing call that found no collection created one, named for it.
         let made = |name: &&String| name.ends_with("home");
         format!(
-            "{} Put streams and {} Deletes answered, {} Gets compared, {} documents held at {} places; Put streams \
-             with no answer, read back as nothing, a part, all: {:?}; Deletes with no answer: {} ({} applied); \
-             collections created for a round with no committing call: {}",
+            "{} Put streams and {} Deletes answered, {} Gets and {} Searches compared, {} documents held at {} places; \
+             Put streams with no answer, read back as nothing, a part, all: {:?}; Deletes with no answer: {} ({} \
+             applied); collections created for a round with no committing call: {}",
             tally.streams,
             tally.deletes,
             tally.gets,
+            tally.searches,
             self.documents.values().flatten().count(),
             self.documents.len(),
             tally.unanswered,
@@ -317,7 +342,8 @@ impl Caller {
             7 => self.stats().await,
             9..=12 if reaches => self.put(step).await,
             13 if reaches => self.delete().await,
-            14 | 15 if reaches => self.get().await,
+            14 if reaches => self.get().await,
+            15 if reaches => self.search().await,
             _ => self.commit().await,
         }
     }
@@ -327,7 +353,8 @@ impl Caller {
         match self.rng.below(10) {
             0..=4 => self.put(step).await,
             5 => self.delete().await,
-            6 | 7 => self.get().await,
+            6 => self.get().await,
+            7 => self.search().await,
             8 => self.list().await,
             _ => self.stats().await,
         }
@@ -474,6 +501,60 @@ impl Caller {
         self.round.model.lock().unwrap().tally.gets += 1;
         Ok(got.manifest_seq)
     }
+
+    /// A `Search` held to what the `Get` above is held to, for an id of its own at the newest seq this client was
+    /// given. When the answers left a document there, the search filters by its version, and finds this client's
+    /// document with it: the filter may select other clients' documents too (a version is one client's round, step
+    /// and position), never another of this client's. When they left none, a search of every document of the
+    /// collection does not find the id. Every write of this id was this client's, and each was answered before
+    /// this call was sent.
+    async fn search(&mut self) -> Result<u64, Status> {
+        let collection = self.a_collection();
+        let id = format!("c{}d{}", self.me, self.rng.below(IDS));
+        let place = (collection, id);
+        let left = {
+            let model = self.round.model.lock().unwrap();
+            model.documents.get(&place).copied().flatten()
+        };
+        let request_json = left.map_or_else(
+            || EVERY_DOCUMENT.to_owned(),
+            |version| {
+                format!(
+                    r#"{{"filter": {{"term": ["v", {version}]}}, "relax": false, "limit": 10000}}"#
+                )
+            },
+        );
+        let request = searching(&place.0, &request_json, self.last);
+        let found = self.client.search(request).await?.into_inner();
+        let mine: Vec<(String, u64)> = versions(&found.response_json)
+            .into_iter()
+            .filter(|(id, _)| id.starts_with(&format!("c{}d", self.me)))
+            .filter(|(id, _)| left.is_some() || *id == place.1)
+            .collect();
+        let expected: Vec<(String, u64)> = left
+            .map(|version| (place.1.clone(), version))
+            .into_iter()
+            .collect();
+        let context = &self.round.context;
+        assert_eq!(
+            mine, expected,
+            "{context}: Search of {place:?} with {request_json} is not what the answered calls left"
+        );
+        self.round.model.lock().unwrap().tally.searches += 1;
+        Ok(found.manifest_seq)
+    }
+}
+
+/// The id and the version of each document a search found, in the ids' byte order (SPEC §7.5.2): the documents of
+/// a [`versioned`] collection, each with its `v`.
+#[track_caller]
+fn versions(response_json: &str) -> Vec<(String, u64)> {
+    let mut found: Vec<(String, u64)> = hit_documents(response_json)
+        .iter()
+        .map(|document| (document.at("id").text().to_owned(), whole(document.at("v"))))
+        .collect();
+    found.sort_unstable();
+    found
 }
 
 /// One client of a round, on a connection of its own.
@@ -549,6 +630,20 @@ fn recovered(server: &Server, model: &Mutex<Model>, context: &str) -> (Vec<Strin
         })
         .collect();
     model.settle(&found, context);
+    // `Search` is held to what the `Get`s just read, and to no more (SPEC §12.2: the embedded search of the node's
+    // newest state, the writes that returned and are not committed included): in every collection that holds
+    // documents or held some, a search of every document finds the ones the answers left, each once and at its
+    // version, and no other. The model is settled, so each place has one right answer.
+    for collection in model.holding() {
+        let response = search(&runtime, &mut client, &collection, EVERY_DOCUMENT)
+            .unwrap_or_else(|status| panic!("{context}: Search of {collection:?}: {status:?}"));
+        assert_eq!(
+            versions(&response),
+            model.left_in(&collection),
+            "{context}: Search of {collection:?} did not find what the answered calls left, as Get reads it"
+        );
+        model.tally.searches += 1;
+    }
     (listed.names, listed.manifest_seq)
 }
 
@@ -746,5 +841,420 @@ fn a_killed_server_loses_nothing_it_answered() {
         model.names.len(),
         names.len(),
         model.report(),
+    );
+}
+
+/// The one collection of the blob scenario: its documents have no fields, and each names a blob.
+const FILES: &str = "files";
+
+/// What the answers of the blob scenario say the database holds.
+#[derive(Default)]
+struct Blobs {
+    /// Every blob of an answered `PutBlob`: the reference the answer carried, and the bytes that were sent. The same
+    /// bytes answered twice are here twice, each with its own call's reference: both read the blob (SPEC §12.2).
+    answered: Vec<(proto::BlobRef, Vec<u8>)>,
+    /// The documents of the answered `Put`s: each id, with the place in `answered` of the blob it names.
+    named: BTreeMap<String, usize>,
+    /// The documents whose `Put` was sent and never answered: the kill came first. Each is there or is not, and the
+    /// next server's search says which.
+    in_doubt: BTreeMap<String, usize>,
+    /// For the report: the `PutBlob`s of bytes the database already held, the `GetBlob`s compared while the clients
+    /// ran, the blobs read back after the restarts, and the documents in doubt with those of them that were there.
+    again: usize,
+    reads: usize,
+    read_back: usize,
+    documents_in_doubt: (usize, usize),
+}
+
+/// The text of the document `id` that names the blob `reference`: no field, and the `blob` object of SPEC §6.4.1.
+fn naming(id: &str, reference: &proto::BlobRef) -> String {
+    let entries: Vec<String> = reference
+        .user_meta
+        .iter()
+        .map(|entry| format!(r#""{}": "{}""#, entry.key, entry.value))
+        .collect();
+    let user_meta = if entries.is_empty() {
+        String::new()
+    } else {
+        format!(r#", "user_meta": {{{}}}"#, entries.join(", "))
+    };
+    format!(
+        r#"{{"id": "{id}", "blob": {{"blob_id": "{}", "size": {}, "mime": "{}", "chunk_size": {}{user_meta}}}}}"#,
+        reference.blob_id, reference.size, reference.mime, reference.chunk_size
+    )
+}
+
+/// The reference that a document a search or a `Get` returned names: its `blob` object (SPEC §6.4.1 "Output").
+#[track_caller]
+fn named_by(document: &Json) -> proto::BlobRef {
+    let blob = document.at("blob");
+    let entry = |meta: &Json, key: &str| proto::MetaEntry {
+        key: key.to_owned(),
+        value: meta.at(key).text().to_owned(),
+    };
+    let user_meta = blob.get("user_meta").map_or_else(Vec::new, |meta| {
+        let keys = meta.keys().into_iter();
+        keys.map(|key| entry(meta, key)).collect()
+    });
+    proto::BlobRef {
+        blob_id: blob.at("blob_id").text().to_owned(),
+        size: whole(blob.at("size")),
+        mime: blob.at("mime").text().to_owned(),
+        chunk_size: whole(blob.at("chunk_size")),
+        user_meta,
+    }
+}
+
+/// The size of a blob of the scenario: nothing, one byte, the three sizes around the 64 KiB up to which a writer
+/// keeps a blob inside its manifest (SPEC §9.1.1), the three around one chunk of the default 4 MiB (§9.2), and
+/// drawn ones, most of them small. A round writes about 3 MiB to the pack.
+fn a_blob_size(rng: &mut Rng) -> usize {
+    let below = |rng: &mut Rng, bound: u64| usize::try_from(rng.below(bound)).unwrap();
+    match rng.below(16) {
+        0 => 0,
+        1 => 1,
+        2..=4 => 65_535 + below(rng, 3),
+        5 => 4_194_303 + below(rng, 3),
+        6..=10 => below(rng, 4096),
+        _ => below(rng, 300_000),
+    }
+}
+
+/// One client of the blob scenario: calls until the server stops answering. No call of it commits: no `Commit`, no
+/// create, no drop.
+struct BlobCaller {
+    client: Client,
+    rng: Rng,
+    me: u64,
+    round: u64,
+    state: Arc<Mutex<Blobs>>,
+    answers: Arc<AtomicUsize>,
+    context: String,
+}
+
+impl BlobCaller {
+    async fn run(mut self) {
+        for step in 0_u64.. {
+            let answer = match self.rng.below(8) {
+                0..=2 => self.put_new().await,
+                3 => self.put_again().await,
+                4 | 5 => self.name(step).await,
+                6 => self.read().await,
+                _ => self.stats().await,
+            };
+            if let Err(status) = answer {
+                return gone(&status, &self.context);
+            }
+            self.answers.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// One of the blobs whose `PutBlob` was answered, any client's and any round's: its place, its reference and
+    /// its bytes. None while no `PutBlob` was answered.
+    fn a_blob(&mut self) -> Option<(usize, proto::BlobRef, Vec<u8>)> {
+        let state = self.state.lock().unwrap();
+        let count = state.answered.len() as u64;
+        let at = usize::try_from(self.rng.below(count.max(1))).unwrap();
+        let (reference, data) = state.answered.get(at)?;
+        Some((at, reference.clone(), data.clone()))
+    }
+
+    /// `PutBlob` of `request`, whose answer must carry the reference of its bytes with the request's `mime`, the
+    /// embedded default for none (SPEC §12.2), and its annotations. The blob is answered from then on.
+    async fn put(&mut self, request: proto::PutBlobRequest) -> Result<proto::BlobRef, Status> {
+        let sent = request.clone();
+        let answer = self.client.put_blob(request).await?.into_inner();
+        let context = &self.context;
+        let reference = stored_reference(answer, &sent.data, context);
+        let mime = if sent.mime.is_empty() {
+            "application/octet-stream"
+        } else {
+            &sent.mime
+        };
+        assert_eq!(reference.mime, mime, "{context}: {reference:?}");
+        assert_eq!(reference.user_meta, sent.user_meta, "{context}");
+        let mut state = self.state.lock().unwrap();
+        state.answered.push((reference.clone(), sent.data));
+        Ok(reference)
+    }
+
+    /// A blob of new bytes: half of them with a `mime` and one annotation of their own.
+    async fn put_new(&mut self) -> Result<(), Status> {
+        let size = a_blob_size(&mut self.rng);
+        let mut request = blob_of(drawn_bytes(&mut self.rng, size));
+        if self.rng.below(2) == 0 {
+            request.mime = String::from("image/png");
+            request.user_meta = vec![proto::MetaEntry {
+                key: "client".to_owned(),
+                value: format!("r{}c{}", self.round, self.me),
+            }];
+        }
+        self.put(request).await.map(|_| ())
+    }
+
+    /// The bytes of an answered blob again, under another `mime`: one blob by its id (SPEC §12.2), so the answer
+    /// carries the id, the size and the chunk size of the first, and this call's `mime`.
+    async fn put_again(&mut self) -> Result<(), Status> {
+        let Some((_, first, data)) = self.a_blob() else {
+            return self.put_new().await;
+        };
+        let mut request = blob_of(data);
+        request.mime = String::from("application/x-again");
+        let again = self.put(request).await?;
+        let context = &self.context;
+        assert_eq!(
+            again.blob_id, first.blob_id,
+            "{context}: one blob by its id"
+        );
+        assert_eq!(again.chunk_size, first.chunk_size, "{context}: {again:?}");
+        self.state.lock().unwrap().again += 1;
+        Ok(())
+    }
+
+    /// A `Put` of one document that names an answered blob, into [`FILES`]. Until its answer it is in doubt.
+    async fn name(&mut self, step: u64) -> Result<(), Status> {
+        let Some((at, reference, _)) = self.a_blob() else {
+            return self.put_new().await;
+        };
+        let id = format!("r{}c{}s{step}", self.round, self.me);
+        let message = putting(FILES, vec![naming(&id, &reference)]);
+        self.state.lock().unwrap().in_doubt.insert(id.clone(), at);
+        self.client.put(support::sent(vec![message])).await?;
+        let mut state = self.state.lock().unwrap();
+        state.in_doubt.remove(&id);
+        state.named.insert(id, at);
+        Ok(())
+    }
+
+    /// `GetBlob` of an answered blob, while the others write: its bytes, whole.
+    async fn read(&mut self) -> Result<(), Status> {
+        let Some((_, reference, data)) = self.a_blob() else {
+            return self.stats().await;
+        };
+        let read = self.client.get_blob(getting_blob(&reference)).await?;
+        let context = &self.context;
+        // Not `assert_eq!`: a failure would print both blobs.
+        assert!(
+            read.into_inner().data == data,
+            "{context}: GetBlob of {reference:?} is not the bytes that were put"
+        );
+        self.state.lock().unwrap().reads += 1;
+        Ok(())
+    }
+
+    async fn stats(&mut self) -> Result<(), Status> {
+        self.client.stats(proto::StatsRequest {}).await.map(|_| ())
+    }
+}
+
+/// What a server that just started holds of the blob scenario, read through one connection that is closed again.
+/// Every blob of an answered `PutBlob` reads back whole through `GetBlob`. A search of every document of [`FILES`]
+/// finds every document of an answered `Put`, each once, and no document nobody put; each names the reference its
+/// `Put` sent, and that reference, taken from the hit, reads the blob's bytes. A document in doubt is settled by
+/// the search, as the listing settles a name in doubt in the scenario above: what a server that started reads
+/// stays read through the kills that follow.
+fn blobs_recovered(server: &Server, state: &Mutex<Blobs>, context: &str) {
+    let runtime = support::Runtime::new();
+    let mut client = reading_blobs(runtime.client(server.addr));
+    let mut state = state.lock().unwrap();
+    let state = &mut *state;
+    for (reference, data) in &state.answered {
+        let read = get_blob(&runtime, &mut client, reference).unwrap_or_else(|status| {
+            panic!("{context}: lost the blob {reference:?}, whose PutBlob was answered: {status:?}")
+        });
+        assert!(
+            read == *data,
+            "{context}: the blob {reference:?} is not the bytes that were put: {} bytes read",
+            read.len()
+        );
+        state.read_back += 1;
+    }
+
+    let response = search(&runtime, &mut client, FILES, EVERY_DOCUMENT)
+        .unwrap_or_else(|status| panic!("{context}: Search of {FILES:?}: {status:?}"));
+    let mut found = BTreeSet::new();
+    for document in hit_documents(&response) {
+        let id = document.at("id").text().to_owned();
+        let put = state.named.get(&id).or_else(|| state.in_doubt.get(&id));
+        let Some((reference, data)) = put.and_then(|at| state.answered.get(*at)) else {
+            panic!("{context}: Search found a document nobody put: {document:?}");
+        };
+        let named = named_by(&document);
+        assert_eq!(named, *reference, "{context}: the blob of {id:?}");
+        let read = get_blob(&runtime, &mut client, &named).unwrap_or_else(|status| {
+            panic!("{context}: the blob that the document {id:?} names: {status:?}")
+        });
+        assert!(
+            read == *data,
+            "{context}: the blob that the document {id:?} names is not the bytes that were put"
+        );
+        assert!(found.insert(id.clone()), "{context}: {id:?} found twice");
+    }
+    for id in state.named.keys() {
+        assert!(
+            found.contains(id),
+            "{context}: Search lost the document {id:?}, whose Put was answered"
+        );
+    }
+    for (id, at) in std::mem::take(&mut state.in_doubt) {
+        state.documents_in_doubt.0 += 1;
+        if found.contains(&id) {
+            state.documents_in_doubt.1 += 1;
+            state.named.insert(id, at);
+        }
+    }
+}
+
+/// The round's clients of the blob scenario, and the kill: after a drawn number of answers and a drawn delay, with
+/// calls in flight. The first round also waits for an answered `PutBlob` and an answered `Put` of a document that
+/// names a blob, whatever number is drawn, so that every loop shows both kept.
+fn blob_round(
+    runtime: &tokio::runtime::Runtime,
+    server: Server,
+    round: u64,
+    rng: &mut Rng,
+    state: &Arc<Mutex<Blobs>>,
+    context: &str,
+) -> usize {
+    let seed = seed();
+    let answers = Arc::new(AtomicUsize::new(0));
+    let clients: Vec<_> = (0..4_u64)
+        .map(|me| {
+            let rng = Rng::new(seed, 0xB10B_C11E_0000 | (round << 8) | me);
+            let (state, answers) = (Arc::clone(state), Arc::clone(&answers));
+            let (addr, context) = (server.addr, context.to_owned());
+            runtime.spawn(async move {
+                // The kill may come before the connection.
+                let Ok(client) = connect(addr).await else {
+                    return;
+                };
+                let caller = BlobCaller {
+                    client: reading_blobs(client),
+                    rng,
+                    me,
+                    round,
+                    state,
+                    answers,
+                    context,
+                };
+                caller.run().await;
+            })
+        })
+        .collect();
+
+    let target = usize::try_from(rng.below(24)).unwrap();
+    let delay = Duration::from_micros(rng.below(3_000));
+    let shown = || {
+        let state = state.lock().unwrap();
+        round != 0 || !(state.answered.is_empty() || state.named.is_empty())
+    };
+    let started = Instant::now();
+    while answers.load(Ordering::SeqCst) < target || !shown() {
+        assert!(
+            started.elapsed() < LIMIT,
+            "{context}: the clients did not get the answers the kill waits for"
+        );
+        std::thread::sleep(Duration::from_micros(200));
+    }
+    std::thread::sleep(delay);
+    server.kill();
+    for client in clients {
+        runtime
+            .block_on(async { tokio::time::timeout(LIMIT, client).await })
+            .unwrap_or_else(|_| panic!("{context}: a client did not see the server go"))
+            .unwrap_or_else(|panic| panic!("{context}: a client failed: {panic}"));
+    }
+    answers.load(Ordering::SeqCst)
+}
+
+/// The blob half of the kill scenario (SPEC §12.2 "Durable when it answers", §9.3; ROADMAP 13.0.7): `kill -9` while
+/// clients put blobs, put the same bytes again, put documents that name a blob, and read blobs; then the database
+/// opens again, and every blob of an answered `PutBlob` reads back whole through `GetBlob`, round after round on
+/// one file. No `Commit` is ever sent, in any round: the one call that commits is the create of the collection,
+/// answered before the first round's clients start, so every blob that a kill keeps, it keeps with no commit after
+/// its answer. `Search` is held to the contract the scenario above holds `Get` to: it finds every document of an
+/// answered `Put`, here with the blob it names.
+///
+/// As above, acknowledged means that the response arrived, and what a kill cannot show is not asserted: SIGKILL
+/// keeps the page cache, so nothing here says that a sync ran. A `PutBlob` that got no answer is not judged: its
+/// reference is the answer's, which never came.
+///
+/// `PERSIA_SYSTEM_BLOB_CRASH_ROUNDS=<n>` is the long loop; a round writes about 3 MiB of blobs to the test's own
+/// directory, which is removed.
+#[test]
+fn a_killed_server_keeps_every_blob_it_answered_with_no_commit() {
+    let rounds = count("PERSIA_SYSTEM_BLOB_CRASH_ROUNDS", 6);
+    let seed = seed();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let runtime = clients_runtime();
+    let state = Arc::new(Mutex::new(Blobs::default()));
+    let (mut answered_calls, mut killed_while_starting) = (0, 0);
+
+    for round in 0..rounds {
+        let context = format!("seed {seed}, blobs, round {round}");
+        let mut rng = Rng::new(seed, 0xB10B_0000 | round);
+        // The second round and one in five of the later ones kill the server while it starts, as the scenario above
+        // does: during the open of the container and of the pack that the first round left, or just after.
+        if round == 1 || (round > 1 && rng.below(5) == 0) {
+            killed_while_starting += 1;
+            let (mut starting, _listening) = Process::spawn(command(&path));
+            std::thread::sleep(Duration::from_micros(rng.below(10_000)));
+            starting.kill();
+            verify(&path, &context);
+            continue;
+        }
+        let server = Server::start(&path, &context);
+        if round == 0 {
+            let once = support::Runtime::new();
+            let mut client = once.client(server.addr);
+            once.within(LIMIT, client.create_collection(named(FILES)))
+                .unwrap_or_else(|status| panic!("{context}: {status:?}"));
+        }
+        blobs_recovered(&server, &state, &context);
+        answered_calls += blob_round(&runtime, server, round, &mut rng, &state, &context);
+        verify(&path, &context);
+    }
+
+    // What the last kill left: served again, stopped cleanly, and read by the embedded API as a writer.
+    let context = format!("seed {seed}, blobs, after {rounds} rounds");
+    let server = Server::start(&path, &context);
+    if rounds > 0 {
+        blobs_recovered(&server, &state, &context);
+    }
+    server.stop_cleanly(&context);
+    verify(&path, &context);
+    let state = state.lock().unwrap();
+    let db = Db::open(&path).unwrap();
+    for (reference, data) in &state.answered {
+        let read = blob_in(&db, reference)
+            .unwrap_or_else(|err| panic!("{context}: {reference:?} in the file: {err}"));
+        assert!(read == *data, "{context}: {reference:?} in the file");
+    }
+    if rounds > 0 {
+        let files = db.collection(FILES).unwrap();
+        for id in state.named.keys() {
+            let found = files.get_json(id).unwrap();
+            assert!(found.is_some(), "{context}: {id:?} in the file");
+        }
+    }
+    db.close().unwrap();
+    assert!(
+        rounds == 0 || !(state.answered.is_empty() || state.named.is_empty()),
+        "{context}: no PutBlob and no Put of a document that names a blob was answered"
+    );
+    let bytes: usize = state.answered.iter().map(|(_, data)| data.len()).sum();
+    println!(
+        "crash loop, blobs: seed {seed}, {rounds} rounds ({killed_while_starting} killed while starting), no Commit \
+         sent, {answered_calls} answered calls; {} PutBlobs answered ({bytes} bytes, {} of them of bytes already \
+         held), {} GetBlobs compared beside the writes, {} blobs read back after the restarts; {} documents that \
+         name a blob found by Search, {} Puts with no answer ({} applied)",
+        state.answered.len(),
+        state.again,
+        state.reads,
+        state.read_back,
+        state.named.len(),
+        state.documents_in_doubt.0,
+        state.documents_in_doubt.1,
     );
 }

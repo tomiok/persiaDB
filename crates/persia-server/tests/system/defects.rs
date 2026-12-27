@@ -102,3 +102,57 @@ fn a_server_out_of_file_descriptors_does_not_spin() {
     );
     server.stop_cleanly("descriptors");
 }
+
+/// SPEC §7.1.3 and §7.1.4, and the `Search` table of §12.2: a filter over a bound "is rejected with an error naming
+/// it", and "a filter past a limit is `LIMIT`", so `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`. `max_depth` is 32. A
+/// filter of nested `not`s answers that from 31 levels up to 125, with the message "nested deeper than 32 levels".
+/// From 126 levels on, the same fault of the same valid JSON answers `INVALID_ARGUMENT` with
+/// `PERSIA_INVALID_ARGUMENT` and "request: recursion limit exceeded at line 1 column 1036": the JSON reader's own
+/// bound of 128 levels refuses the text before the filter's limits are looked at, a bound the SPEC does not state.
+/// A client that branches on the code is told at 125 levels that its filter is past a limit and at 126 that its
+/// request is malformed. The failure is at 126 levels: `left: InvalidArgument, right: ResourceExhausted`.
+#[test]
+#[ignore = "ROADMAP 13.0.32: a filter nested 126 levels or deeper answers INVALID_ARGUMENT, not PERSIA_LIMIT"]
+fn a_filter_nested_past_max_depth_is_a_limit_at_every_depth() {
+    let context = "nested filters";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let server = Server::start(&path, context);
+    {
+        let runtime = support::Runtime::new();
+        let mut client = runtime.client(server.addr);
+        let create = proto::CreateCollectionRequest {
+            schema_json: r#"{"name": "notes", "fields": {"title": {"type": "text"}}}"#.to_owned(),
+        };
+        runtime
+            .within(LIMIT, client.create_collection(create))
+            .unwrap();
+        // Each is valid JSON of at most 800 KiB, under the megabyte of a request (§7.1.4).
+        for depth in [31, 40, 100, 125, 126, 127, 128, 1000, 100_000] {
+            let request = format!(
+                r#"{{"relax": false, "filter": {}{{"exists": "title"}}{}}}"#,
+                r#"{"not": "#.repeat(depth),
+                "}".repeat(depth)
+            );
+            let refused = search(&runtime, &mut client, "notes", &request)
+                .expect_err("a filter nested deeper than max_depth was run");
+            println!(
+                "nested filters: {depth} levels: {:?}, {:?}, {:?}",
+                refused.code(),
+                error_code(&refused),
+                refused.message()
+            );
+            assert_eq!(
+                refused.code(),
+                Code::ResourceExhausted,
+                "{context}: {depth} levels: {refused:?}"
+            );
+            assert_eq!(
+                error_code(&refused),
+                Some("PERSIA_LIMIT"),
+                "{context}: {depth} levels: {refused:?}"
+            );
+        }
+    }
+    server.stop_cleanly(context);
+}
