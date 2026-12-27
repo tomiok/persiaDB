@@ -150,9 +150,9 @@ pub(crate) fn ahead(min_seq: u64, committed: u64, id: &RequestId) -> Status {
 }
 
 /// The status of a request that the service itself refuses as invalid, which no embedded call would see (a `Put`
-/// message with no documents, an absent `BlobRef`, a blob id that is not 64 lowercase hex digits, a repeated
-/// `user_meta` key): `INVALID_ARGUMENT` as `InvalidArgument`, a code a request causes, so `text` is the whole
-/// message, as an embedded message is.
+/// message with no documents, an absent `BlobRef`, a blob id that is not 64 lowercase hex digits, more `user_meta`
+/// entries than a blob may have, a repeated `user_meta` key): `INVALID_ARGUMENT` as `InvalidArgument`, a code a
+/// request causes, so `text` is the whole message, as an embedded message is.
 pub(crate) fn invalid(text: &str) -> Status {
     let code = ErrorCode::InvalidArgument;
     made(grpc_code(code), code, text)

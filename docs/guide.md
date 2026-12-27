@@ -655,9 +655,9 @@ wait on the embedded API (M10), not on the server.
 `Get` (13.0.5), `Search` (13.0.6), and the blob calls `PutBlob` and `GetBlob` (13.0.7), with gRPC error codes and
 request ids (13.0.8). `Put` is a client stream: each message is one batch of documents for one collection. A request
 message is at most 17 MiB (SPEC §12.2 "Message sizes"). `Search` takes the search request's JSON and answers the
-response's JSON, the text the embedded `search_json` writes, with the relaxation information; a search request is at
-most 1 MiB, and the server sets no bound on its response (`limit` and `projection` are the client's levers, SPEC
-§12.2). `PutBlob` and `GetBlob` are unary: one message carries a whole blob of at most 16 MiB (16 777 216 bytes)
+response's JSON, the text the embedded `search_json_text` writes, with the relaxation information; a search request
+is at most 1 MiB, and the server sets no bound on its response (`limit` and `projection` are the client's levers,
+SPEC §12.2). `PutBlob` and `GetBlob` are unary: one message carries a whole blob of at most 16 MiB (16 777 216 bytes)
 of data, and data over that cap is `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`. `PutBlob` answers once the blob is
 durable, with no `Commit`, and takes an optional `expected_blob_id` that its response echoes; the server never
 collects blobs, so a blob no document names stays until `persia gc` runs on a database no server holds. A client

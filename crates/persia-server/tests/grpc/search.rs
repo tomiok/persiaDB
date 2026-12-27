@@ -11,8 +11,10 @@
 //! Every request here either does not relax (`"relax": false`) or sets the largest budget (`RELAXED`, 60 s, the
 //! tests' own limit for a wait), so no page depends on the machine's load.
 //!
-//! `Served` turns the background commits off, and no test here commits more than once before it searches, so no
-//! merge is due and nothing but the test's own writes moves a snapshot.
+//! `Served` turns the background commits off (the idle flush and the commit interval), and no test here leaves
+//! what the other background work starts at: a merge takes eight segments of one tier or a segment with deleted
+//! documents (SPEC §8.5), where the test that commits most, the cursor test, leaves two segments and deletes
+//! nothing. So nothing but a test's own writes and commits moves a snapshot.
 
 use tonic::Status;
 
@@ -756,8 +758,10 @@ fn a_client_that_drops_its_search_leaves_the_server_serving() {
         min_seq: 0,
     };
     let call = rt.spawn(async move { searching.search(asked).await });
-    // `Stats` queues no job. Its answers show that the server has read what this connection sent before them, the
-    // `Search`, and started it.
+    // `Stats` queues no job, so it is answered while the held job holds the database's one thread. Three answers
+    // give the server time to read the `Search`, which was sent first; they do not show that its handler ran,
+    // since the two calls are tasks of their own. What is shown is below: the search has no answer while the job
+    // is held.
     for _ in 0..3 {
         assert_eq!(served.stats(&mut client).manifest_seq, seq);
     }

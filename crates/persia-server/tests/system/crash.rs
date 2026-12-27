@@ -847,6 +847,11 @@ fn a_killed_server_loses_nothing_it_answered() {
 /// The one collection of the blob scenario: its documents have no fields, and each names a blob.
 const FILES: &str = "files";
 
+/// The most bytes of a blob that a writer binds in one step, inside its manifest (SPEC §9.1.1): 64 KiB, the blob
+/// store's `SMALL_BLOB_MAX`, which this crate cannot name. A longer blob is chunked: its bytes are staged in the
+/// pack and then bound, the path a kill can cut in two.
+const INLINE_MAX: usize = 65_536;
+
 /// What the answers of the blob scenario say the database holds.
 #[derive(Default)]
 struct Blobs {
@@ -864,6 +869,20 @@ struct Blobs {
     reads: usize,
     read_back: usize,
     documents_in_doubt: (usize, usize),
+}
+
+impl Blobs {
+    /// The answered `PutBlob`s of a blob over [`INLINE_MAX`]: the chunked ones.
+    fn chunked(&self) -> usize {
+        let chunked = |(_, data): &&(proto::BlobRef, Vec<u8>)| data.len() > INLINE_MAX;
+        self.answered.iter().filter(chunked).count()
+    }
+
+    /// What the first round waits for before its kill, so that every loop shows each kept: an answered `PutBlob`
+    /// of a chunked blob (and so an answered `PutBlob`), and an answered `Put` of a document that names a blob.
+    fn shows_each_kind(&self) -> bool {
+        self.chunked() > 0 && !self.named.is_empty()
+    }
 }
 
 /// The text of the document `id` that names the blob `reference`: no field, and the `blob` object of SPEC §6.4.1.
@@ -907,7 +926,8 @@ fn named_by(document: &Json) -> proto::BlobRef {
 
 /// The size of a blob of the scenario: nothing, one byte, the three sizes around the 64 KiB up to which a writer
 /// keeps a blob inside its manifest (SPEC §9.1.1), the three around one chunk of the default 4 MiB (§9.2), and
-/// drawn ones, most of them small. A round writes about 3 MiB to the pack.
+/// drawn ones, most of them small. One draw in sixteen is a blob of 4 MiB, so what a run writes to the pack is
+/// mostly how many of those its kills let through: the test has the measured totals.
 fn a_blob_size(rng: &mut Rng) -> usize {
     let below = |rng: &mut Rng, bound: u64| usize::try_from(rng.below(bound)).unwrap();
     match rng.below(16) {
@@ -1106,8 +1126,9 @@ fn blobs_recovered(server: &Server, state: &Mutex<Blobs>, context: &str) {
 }
 
 /// The round's clients of the blob scenario, and the kill: after a drawn number of answers and a drawn delay, with
-/// calls in flight. The first round also waits for an answered `PutBlob` and an answered `Put` of a document that
-/// names a blob, whatever number is drawn, so that every loop shows both kept.
+/// calls in flight. The first round also waits for an answered `PutBlob` of a blob over the 64 KiB a writer binds
+/// in one step, so a chunked one, and for an answered `Put` of a document that names a blob, whatever number is
+/// drawn, so that every loop shows each kept ([`Blobs::shows_each_kind`]).
 fn blob_round(
     runtime: &tokio::runtime::Runtime,
     server: Server,
@@ -1144,10 +1165,7 @@ fn blob_round(
 
     let target = usize::try_from(rng.below(24)).unwrap();
     let delay = Duration::from_micros(rng.below(3_000));
-    let shown = || {
-        let state = state.lock().unwrap();
-        round != 0 || !(state.answered.is_empty() || state.named.is_empty())
-    };
+    let shown = || round != 0 || state.lock().unwrap().shows_each_kind();
     let started = Instant::now();
     while answers.load(Ordering::SeqCst) < target || !shown() {
         assert!(
@@ -1179,8 +1197,11 @@ fn blob_round(
 /// keeps the page cache, so nothing here says that a sync ran. A `PutBlob` that got no answer is not judged: its
 /// reference is the answer's, which never came.
 ///
-/// `PERSIA_SYSTEM_BLOB_CRASH_ROUNDS=<n>` is the long loop; a round writes about 3 MiB of blobs to the test's own
-/// directory, which is removed.
+/// `PERSIA_SYSTEM_BLOB_CRASH_ROUNDS=<n>` is the long loop. Measured on 2026-12-26 (Linux, the default seed, the
+/// default 6 rounds; 11 runs, 8 of this test alone and 3 beside the other tests): 16 to 19 `PutBlob`s answered in
+/// a run, of 4 358 679 to 8 662 281 bytes in all (4.2 to 8.3 MiB; under 4.3 MiB in 10 of the 11), 2 or 3 of them
+/// of a blob over 64 KiB. Most of those bytes are one blob of 4 MiB, or two: the rest of a run is 160 to 280 KiB.
+/// The blobs go to the test's own directory, which is removed.
 #[test]
 fn a_killed_server_keeps_every_blob_it_answered_with_no_commit() {
     let rounds = count("PERSIA_SYSTEM_BLOB_CRASH_ROUNDS", 6);
@@ -1240,16 +1261,17 @@ fn a_killed_server_keeps_every_blob_it_answered_with_no_commit() {
     }
     db.close().unwrap();
     assert!(
-        rounds == 0 || !(state.answered.is_empty() || state.named.is_empty()),
-        "{context}: no PutBlob and no Put of a document that names a blob was answered"
+        rounds == 0 || state.shows_each_kind(),
+        "{context}: no PutBlob of a chunked blob, or no Put of a document that names a blob, was answered"
     );
     let bytes: usize = state.answered.iter().map(|(_, data)| data.len()).sum();
     println!(
         "crash loop, blobs: seed {seed}, {rounds} rounds ({killed_while_starting} killed while starting), no Commit \
-         sent, {answered_calls} answered calls; {} PutBlobs answered ({bytes} bytes, {} of them of bytes already \
-         held), {} GetBlobs compared beside the writes, {} blobs read back after the restarts; {} documents that \
-         name a blob found by Search, {} Puts with no answer ({} applied)",
+         sent, {answered_calls} answered calls; {} PutBlobs answered ({bytes} bytes; {} of them of a blob over \
+         64 KiB, {} of bytes already held), {} GetBlobs compared beside the writes, {} blobs read back after the \
+         restarts; {} documents that name a blob found by Search, {} Puts with no answer ({} applied)",
         state.answered.len(),
+        state.chunked(),
         state.again,
         state.reads,
         state.read_back,

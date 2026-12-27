@@ -4593,14 +4593,16 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
     up to it, which that leaf settles.
   - **`PutBlob`** stores `data` as a blob and returns its `BlobRef`, for a document's `blob` object (§6.4.1). Its
     checks come in this order. First the request's own faults, which the server finds before the call waits for
-    anything: `data` over the cap; an `expected_blob_id` that is not an id (below); a `user_meta` key that appears
-    twice, `INVALID_ARGUMENT` (the embedded options would keep the last value, silently). Then the write's:
-    `PutBlob` is a write, so it takes its turn among the writes ("Load", above), the stop refuses it ("Errors",
-    below; §14), and a read-only node answers `FAILED_PRECONDITION`. So data over the cap is `PERSIA_LIMIT` also
-    during the stop. Then the store's checks, which are the embedded API's, with its codes and messages: a `mime`
-    that is not 1 to 255 bytes of printable ASCII, more than 32 `user_meta` entries, a key that is not 1 to 128
-    bytes, a value over 1024 bytes (§9.1; each `INVALID_ARGUMENT`), and the expected id against the bytes. A blob
-    refused there is not stored. An empty `mime` is no `mime` given: the blob gets the embedded default,
+    anything: `data` over the cap; an `expected_blob_id` that is not an id (below); more than 32 `user_meta`
+    entries (§9.1), `INVALID_ARGUMENT`, counted before the server gathers them and whatever their keys ("Message
+    sizes", below); a `user_meta` key that appears twice, `INVALID_ARGUMENT` (the embedded options would keep the
+    last value, silently), whose message quotes the key, or gives the length of a key over 128 bytes. Then the
+    write's: `PutBlob` is a write, so it takes its turn among the writes ("Load", above), the stop refuses it
+    ("Errors", below; §14), and a read-only node answers `FAILED_PRECONDITION`. So data over the cap is
+    `PERSIA_LIMIT` also during the stop. Then the store's checks, which are the embedded API's, with its codes and
+    messages: a `mime` that is not 1 to 255 bytes of printable ASCII, a key that is not 1 to 128 bytes, a value
+    over 1024 bytes (§9.1; each `INVALID_ARGUMENT`), and the expected id against the bytes. A blob refused there
+    is not stored. An empty `mime` is no `mime` given: the blob gets the embedded default,
     `application/octet-stream`.
   - **Durable when it answers.** `PutBlob` answers once the blob is durable in the pack (§9.3, §9.5 step 1): no
     `Commit` is needed, and the blob is there after a crash. `manifest_seq` is read after the blob is stored, as
@@ -4632,8 +4634,8 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
     |---|---|---|
     | `min_seq` above the newest commit (checked first) | `ABORTED` | `PERSIA_CONFLICT` |
     | No `BlobRef` | `INVALID_ARGUMENT` | `PERSIA_INVALID_ARGUMENT` |
-    | A `blob_id` that is not 64 lowercase hex digits; then a `user_meta` key that appears twice (the server's own checks) | `INVALID_ARGUMENT` | `PERSIA_INVALID_ARGUMENT` |
-    | A reference that breaks a value rule of §9.1, as `persia::blob_ref` refuses it (§9.6): a `chunk_size` of 0 or over 64 MiB, a `size` of more chunks than a blob may have (2^64 − 1 is one), a `mime` or a `user_meta` outside its limits | `INVALID_ARGUMENT` | `PERSIA_INVALID_ARGUMENT` |
+    | A `blob_id` that is not 64 lowercase hex digits; then more than 32 `user_meta` entries; then a `user_meta` key that appears twice (the server's own checks) | `INVALID_ARGUMENT` | `PERSIA_INVALID_ARGUMENT` |
+    | A reference that breaks a value rule of §9.1, as `persia::blob_ref` refuses it (§9.6): a `chunk_size` of 0 or over 64 MiB, a `size` of more chunks than a blob may have (2^64 − 1 is one), a `mime`, a `user_meta` key or a `user_meta` value outside its limits | `INVALID_ARGUMENT` | `PERSIA_INVALID_ARGUMENT` |
     | A `size` over the blob cap | `RESOURCE_EXHAUSTED` | `PERSIA_LIMIT` |
     | A blob the database does not hold | `NOT_FOUND` | `PERSIA_NOT_FOUND` |
     | A blob the database holds with another `size` or `chunk_size` (§9.6) | `INVALID_ARGUMENT` | `PERSIA_INVALID_ARGUMENT` |
@@ -4669,8 +4671,10 @@ not a call's: a schema over its own 4 MiB (§6.2.1), in a message under the cap,
 `INVALID_ARGUMENT`.
 
 The server bounds one response, `GetBlobResponse`: the blob cap holds its data to 16 MiB, since `GetBlob` refuses
-a larger blob before it reads it. That is still above a tonic client's default receive limit of 4 MiB, so a
-client that reads blobs over 4 MiB raises its own. The server bounds no other response, and sets no send limit.
+a larger blob before it reads it. The longest one is 16 777 232 bytes: the data, the 5 bytes of its tag and
+length, and the 11 of the largest `manifest_seq`. That is what a client's receive limit must admit to read every
+blob the call returns: a limit of 17 MiB is enough, and tonic's default of 4 MiB is not, so a client that reads
+blobs over 4 MiB raises its own. The server bounds no other response, and sets no send limit.
 A `GetResponse` holds the text `get` writes (§6.4.1 "Output"), which can be longer than the text that was put and
 longer than `put_json` takes back (ROADMAP 10.1.89): numbers and dates come back in `get`'s own form, and a
 document written through the typed embedded API can read back as about six times its encoding, some 96 MiB for an
@@ -4683,16 +4687,21 @@ receive limit decides what it reads, as for `Get`. What bounds those two respons
 call, unary or `Put`, can hold one request message of the cap in the server's memory, and more once the message is
 decoded: a `documents_json` entry with no text is 2 bytes of a `PutRequest` and 24 bytes decoded (on a 64-bit
 target), so a message of such entries takes about twelve times the cap, and its stream holds it while the batch
-waits its turn. A blob message that is all `user_meta` entries costs more: the server decodes every entry and
-gathers them into a map, to find a key given twice, before the embedded API counts them against the 32 of §9.1,
-and `PutBlob` does so before it waits its turn among the writes and holds the map while it waits. Measured on
-2026-12-26 (Linux, a debug build, one request to a fresh server, peak resident memory above the 18 MiB of an
-idle one): a message of 16 000 000 bytes that is 2 000 000 entries of 8 bytes each took 168 MiB decoded, 731 MiB
-as a `PutBlob` and 302 MiB as the reference of a `GetBlob`, about 11, 48 and 20 times the message; each was
-refused, `INVALID_ARGUMENT`. A `GetBlob` in flight holds its answer, up to the blob cap, and the transport's
-encoded copy of it; a read takes no turn among the writes, so the `GetBlob` calls in flight multiply that. Until
-ROADMAP 13.0.12 nothing bounds the calls of a connection, the connections, or how long a message may stay
-incomplete.
+waits its turn. A blob message that is all `user_meta` entries costs more to decode: an entry with no key and no
+value is 2 bytes of a `PutBlobRequest` or of a `BlobRef` and 48 bytes decoded (one `MetaEntry` on a 64-bit
+target), so a message of such entries takes about 24 times the cap. That figure is computed from the generated
+types, not measured. Measured on 2026-12-26 (Linux, a debug build, one request to a fresh server, peak resident
+memory above the 18 MiB of an idle one): a message of 16 000 000 bytes that is 2 000 000 entries of 8 bytes each
+took 168 MiB, about 11 times the message, as a `PutBlob` and as the reference of a `GetBlob` alike; each was
+refused, `INVALID_ARGUMENT`. All of that is the transport's decoding, before any handler runs, and only ROADMAP
+13.0.12 bounds it. The service adds no copy of the entries to it: it counts them before it gathers them into a
+map, and refuses more than the 32 of §9.1 by their count ("Calls", above), so a `PutBlob` of such a message is
+refused before it waits its turn among the writes. A `PutBlob` whose client went away while its job was still
+queued gives its turn among the writes back at once, but its data stays in the database's queue until one of the
+database's threads reaches the job: the bound on the writes submitted ("Load", above) does not bound that memory.
+A `GetBlob` in flight holds its answer, up to the blob cap, and the transport's encoded copy of it; a read takes
+no turn among the writes, so the `GetBlob` calls in flight multiply that. Until ROADMAP 13.0.12 nothing bounds
+the calls of a connection, the connections, or how long a message may stay incomplete.
 
 **Sequence numbers.** Every response carries `manifest_seq`: the newest committed manifest seq this node had
 published when the call returned. It is a lower bound for a later `min_seq`, not the snapshot an answer was read
@@ -4723,10 +4732,11 @@ The metadata key `persia-error-code` holds the code's name (`PERSIA_NOT_FOUND`, 
 on, since several codes share a gRPC code. The service's own refusals carry it too: a node that is starting or stopping
 answers `UNAVAILABLE` with `PERSIA_CLOSED`; a `min_seq` above the newest commit of a read-write node (whose seqs come
 from no other node until ROADMAP 13.2) answers `ABORTED` with `PERSIA_CONFLICT`; an absent `BlobRef`, a blob id that is
-not 64 lowercase hex digits (`BlobRef.blob_id`, `expected_blob_id`), a `user_meta` key that appears twice, or a `Put`
-message with no documents, answers `INVALID_ARGUMENT` with `PERSIA_INVALID_ARGUMENT`; blob data over the blob cap, or
-a `GetBlob` reference whose `size` is over it, answers `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT` ("Calls", above); the
-message of each is the service's own text, since no embedded call saw the request. No client meets a starting node yet:
+not 64 lowercase hex digits (`BlobRef.blob_id`, `expected_blob_id`), more than 32 `user_meta` entries, a `user_meta`
+key that appears twice, or a `Put` message with no documents, answers `INVALID_ARGUMENT` with
+`PERSIA_INVALID_ARGUMENT`; blob data over the blob cap, or a `GetBlob` reference whose `size` is over it, answers
+`RESOURCE_EXHAUSTED` with `PERSIA_LIMIT` ("Calls", above); the message of each is the service's own text, since no
+embedded call saw the request. No client meets a starting node yet:
 until ROADMAP 13.0.9 the server accepts only once its database is open, so during a start a client waits. A stopping
 node (§14) answers `PERSIA_CLOSED` to a write that reaches the service once the stop began, to any call that reaches
 it once the database is closing, and to a call whose job was still queued then. During a stop a client also sees the

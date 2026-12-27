@@ -152,6 +152,48 @@ fn the_largest_put_blob_request_fits_the_receive_limit() {
     assert_eq!(data.encoded_len(), 16_777_221);
 }
 
+/// The longest `GetBlobResponse` (SPEC §12.2 "Message sizes"; ROADMAP 13.0.7): data of the blob cap, 16 MiB, and the
+/// largest `manifest_seq` encode to 16 777 232 bytes: a tag, a four-byte length and the bytes, then a tag and the ten
+/// bytes of the longest varint. A client's receive limit must admit that to read every blob `GetBlob` returns, and
+/// 17 MiB does. The number is written out, as SPEC §12.2 and `persia.proto` state it.
+#[test]
+fn the_largest_get_blob_response_is_16_777_232_bytes() {
+    let longest = GetBlobResponse {
+        data: vec![0; 16 << 20],
+        manifest_seq: u64::MAX,
+    };
+    assert_eq!(longest.encoded_len(), 16_777_232);
+    assert!(longest.encoded_len() <= 17 << 20);
+    // With a seq under 128, which is one byte: nine bytes fewer.
+    let usual = GetBlobResponse {
+        manifest_seq: 1,
+        ..longest
+    };
+    assert_eq!(usual.encoded_len(), 16_777_223);
+}
+
+/// What a blob message of nothing but annotations costs once it is decoded (SPEC §12.2 "Message sizes"): an entry
+/// with no key and no value is 2 bytes of a `PutBlobRequest` or of a `BlobRef`, a tag and a length of 0, and decodes
+/// to one `MetaEntry`, 48 bytes on a 64-bit target (two `String`s): 24 times its bytes on the wire.
+#[test]
+fn an_empty_annotation_is_two_bytes_on_the_wire() {
+    let entries = vec![MetaEntry::default(); 1000];
+    let request = PutBlobRequest {
+        user_meta: entries.clone(),
+        ..PutBlobRequest::default()
+    };
+    assert_eq!(request.encoded_len(), 2000);
+    let decoded = PutBlobRequest::decode(request.encode_to_vec().as_slice()).unwrap();
+    assert_eq!(decoded.user_meta.len(), 1000);
+    let reference = BlobRef {
+        user_meta: entries,
+        ..BlobRef::default()
+    };
+    assert_eq!(reference.encoded_len(), 2000);
+    #[cfg(target_pointer_width = "64")]
+    assert_eq!(size_of::<MetaEntry>(), 48);
+}
+
 #[test]
 fn a_repeated_annotation_key_reaches_the_server() {
     // A protobuf map would keep only the last value; repeated entries keep both, so the server can refuse the repeat

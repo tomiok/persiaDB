@@ -127,7 +127,8 @@ fn a_filter_nested_past_max_depth_is_a_limit_at_every_depth() {
         runtime
             .within(LIMIT, client.create_collection(create))
             .unwrap();
-        // Each is valid JSON of at most 800 KiB, under the megabyte of a request (§7.1.4).
+        // Each is valid JSON of at most about 879 KiB (100 000 levels of 9 bytes each), under the megabyte of a
+        // request (§7.1.4).
         for depth in [31, 40, 100, 125, 126, 127, 128, 1000, 100_000] {
             let request = format!(
                 r#"{{"relax": false, "filter": {}{{"exists": "title"}}{}}}"#,

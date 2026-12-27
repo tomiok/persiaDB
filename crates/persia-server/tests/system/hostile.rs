@@ -875,9 +875,18 @@ fn shoes(first: usize, last: usize) -> Vec<String> {
     (first..last).map(shoe).collect()
 }
 
+/// How long the server leaves a memtable that is not empty without a write before it flushes and commits it by
+/// itself (SPEC §8.2: the engine's `FlushPolicy::DEFAULT_IDLE`). The binary has no flag for it.
+const IDLE_FLUSH: Duration = Duration::from_secs(10);
+
 /// A session whose collections `notes` and `other` hold the same 40 [`shoes`]: 30 committed, so in a segment, and
 /// 10 put after the commit, so in the memtable. A cursor names one or the other (SPEC §7.4).
-fn start_searched(context: &str) -> Session {
+///
+/// The 10 are not committed, so the server commits them by itself once they have sat for [`IDLE_FLUSH`], which
+/// raises the committed seq and makes every cursor taken before it stale (SPEC §12.2 "Cursors"). The second value
+/// is a time before the last put was sent, so before the server counts the memtable as idle: until
+/// [`IDLE_FLUSH`] has passed since it, that commit cannot have happened.
+fn start_searched(context: &str) -> (Session, Instant) {
     let mut session = Session::start(context);
     for name in ["notes", "other"] {
         session.create(searched(name)).unwrap();
@@ -890,8 +899,9 @@ fn start_searched(context: &str) -> Session {
     };
     session.put(both(0, 30)).unwrap();
     session.commit();
+    let before_the_last_put = Instant::now();
     session.put(both(30, 40)).unwrap();
-    session
+    (session, before_the_last_put)
 }
 
 /// Hostile search requests (SPEC §12.2 `Search` and "Message sizes", §7.1.4), to the binary: text that is no
@@ -901,13 +911,25 @@ fn start_searched(context: &str) -> Session {
 /// committed, and the server stops cleanly. The codes one by one, with the embedded messages, are the in-process
 /// test `search_refusals_map_to_their_codes`: here the requests are the ones that could end a process (a parser
 /// that recurses, a text that is copied whole into a message) and the process is the real one.
+///
+/// "Nothing was committed" is the seq at the end against the seq at the start, so the test commits its documents
+/// first: the server commits by itself a memtable that sat for 10 seconds, and the requests here, megabytes each,
+/// can take longer than that on a loaded machine. With every memtable empty the server has nothing to commit on
+/// its own: no flush is due for an empty memtable, the two small segments of each collection are fewer than a
+/// merge takes (8 of one tier) and hold no deleted document, and the file has far less dead space than a container
+/// compaction starts at (1 MiB). Read from the engine (`CommitPolicy::due`, `MergePolicy`, `compact_if_due`).
 #[test]
 fn hostile_search_requests_are_refused_with_the_specs_status() {
-    let mut session = start_searched("searches");
+    let (mut session, _) = start_searched("searches");
+    let flushed = session.commit();
     let good = r#"{"q": "red", "relax": false, "limit": 5}"#;
     let found = hit_ids(&session.search("notes", good).unwrap());
     assert_eq!(found.len(), 5);
     let seq = session.stats(&[]).unwrap().into_inner().manifest_seq;
+    assert_eq!(
+        seq, flushed,
+        "a commit of the server's own after the test's"
+    );
 
     // A request of exactly `bytes` bytes that is one in every other way.
     let sized = |bytes: usize| {
@@ -1180,6 +1202,36 @@ fn assert_damaged_fields_page_or_are_refused(
     (paged, refused)
 }
 
+/// The page after a real cursor of [`start_searched`]'s documents, or nothing when the cursor went stale because
+/// the server committed the memtable by itself: the refusal is then the stale cursor's, `INVALID_ARGUMENT`, and it
+/// is accepted only once [`IDLE_FLUSH`] has passed since `before_the_last_put`. Before that nothing can have made
+/// the cursor stale, and a refusal fails the test.
+#[track_caller]
+fn page_unless_flushed(
+    session: &mut Session,
+    cursor: &str,
+    before_the_last_put: Instant,
+    what: &str,
+) -> Option<String> {
+    match session.search("notes", &page_after(cursor)) {
+        Ok(page) => Some(page),
+        Err(refused) => {
+            // Read after the answer: the time only grows, and the commit came before the answer.
+            let idle = before_the_last_put.elapsed();
+            assert_status(&refused, Code::InvalidArgument, INVALID, what);
+            assert!(
+                idle >= IDLE_FLUSH,
+                "{what}: a real cursor refused {idle:?} after the last put, before any idle flush: {refused:?}"
+            );
+            println!(
+                "hostile cursors: {what}: refused as stale {idle:?} after the last put: the server's idle flush \
+                 committed the memtable"
+            );
+            None
+        }
+    }
+}
+
 /// Hostile cursors (SPEC §7.4, §12.2 `Search`), to the binary. A token is text a client holds and sends back, so
 /// the server reads whatever comes: text that is no token, a real token cut at every length, a real token with
 /// each character changed, the token of another collection and of another request, and seeded random bytes, also
@@ -1195,10 +1247,16 @@ fn assert_damaged_fields_page_or_are_refused(
 ///
 /// The test checks its own codec first, against the tokens the server made: their first byte is the version, 3,
 /// their last four bytes are the CRC-32C of the others, and writing them again gives the same text.
+///
+/// The documents of the memtable are left uncommitted, so that the test has cursors of the memtable; the server
+/// commits them by itself once they sat for 10 seconds, and every real cursor is stale from then on. The test
+/// does not assume that it ends before that: where a real cursor must page, a stale refusal is accepted once those
+/// 10 seconds have passed since the last put, and only then ([`page_unless_flushed`]), and the run says so. In
+/// such a run the damaged cursors that would have paged are refused too, which the last part allows.
 #[test]
 fn hostile_cursors_are_refused_or_page_and_the_server_goes_on() {
     let seed = seed();
-    let mut session = start_searched("cursors");
+    let (mut session, before_the_last_put) = start_searched("cursors");
     let top = format!("{{{PAGED}}}");
     // The hits around the thirtieth document: the cursors of the last ones of the segment and of the first ones of
     // the memtable.
@@ -1208,8 +1266,11 @@ fn hostile_cursors_are_refused_or_page_and_the_server_goes_on() {
     assert_eq!(real.len(), 14);
     for cursor in &real {
         // The control: each pages, and the test's codec reads it as the SPEC writes it.
-        let page = session.search("notes", &page_after(cursor)).unwrap();
-        assert!(!hit_ids(&page).is_empty(), "{cursor}");
+        let control = format!("the control of {cursor}");
+        if let Some(page) = page_unless_flushed(&mut session, cursor, before_the_last_put, &control)
+        {
+            assert!(!hit_ids(&page).is_empty(), "{cursor}");
+        }
         let bytes = from_base64url(cursor);
         let (body, checksum) = bytes.split_at(bytes.len() - 4);
         assert_eq!(body.first(), Some(&3), "the version of {cursor}");
@@ -1262,9 +1323,12 @@ fn hostile_cursors_are_refused_or_page_and_the_server_goes_on() {
         refused += turned_away;
     }
 
-    // The real cursor still pages: nothing above wrote anything.
-    let page = session.search("notes", &page_after(&first)).unwrap();
-    assert_eq!(hit_ids(&page).len(), 7);
+    // The real cursor still pages: nothing above wrote anything. Only the server's own commit of the memtable,
+    // 10 seconds after the last put, can have made it stale.
+    let still = "the real cursor after the hostile ones";
+    if let Some(page) = page_unless_flushed(&mut session, &first, before_the_last_put, still) {
+        assert_eq!(hit_ids(&page).len(), 7);
+    }
     session.finish(&["notes", "other"]);
     let characters = first.len();
     println!(
@@ -1369,10 +1433,6 @@ fn references_outside_the_rules() -> Vec<(&'static str, proto::BlobRef)> {
             "a key twice",
             with(&|r| r.user_meta = vec![entry("k", "1"), entry("k", "2")]),
         ),
-        (
-            "a key 100 000 times",
-            with(&|r| r.user_meta = vec![entry("k", "v"); 100_000]),
-        ),
         ("an empty mime", with(&|r| r.mime.clear())),
         ("a mime of 256 bytes", with(&|r| r.mime = "m".repeat(256))),
         (
@@ -1395,6 +1455,38 @@ fn references_outside_the_rules() -> Vec<(&'static str, proto::BlobRef)> {
     ]
 }
 
+/// Annotations the server refuses by itself, with the whole message of each refusal (SPEC §12.2; ADR-0079 item
+/// 10): more than a blob may have, 32 (§9.1), counted before the server gathers them or looks at a key, so one key
+/// 100 000 times answers the count; and a key of a megabyte given twice, which is named by its length and not sent
+/// back.
+fn annotations_the_server_refuses() -> [(&'static str, Vec<proto::MetaEntry>, &'static str); 4] {
+    let megabyte = "k".repeat(1 << 20);
+    let mut shared = entries(32);
+    shared.push(entry("k0", "again"));
+    [
+        (
+            "33 annotations",
+            entries(33),
+            "33 user_meta entries, at most 32 allowed",
+        ),
+        (
+            "33 annotations under 32 keys",
+            shared,
+            "33 user_meta entries, at most 32 allowed",
+        ),
+        (
+            "a key 100 000 times",
+            vec![entry("k", "v"); 100_000],
+            "100000 user_meta entries, at most 32 allowed",
+        ),
+        (
+            "a key of 1 MiB twice",
+            vec![entry(&megabyte, "1"), entry(&megabyte, "2")],
+            "user_meta has a key of 1048576 bytes twice",
+        ),
+    ]
+}
+
 /// The rest of `hostile_blob_references_are_refused_with_the_specs_status`: no reference, too many annotations, a
 /// size over the cap, references to no blob, and a held blob asked for with another size or chunk size.
 fn hostile_blob_references_go_on(mut session: Session) {
@@ -1407,12 +1499,14 @@ fn hostile_blob_references_go_on(mut session: Session) {
     let refused = session.get_blob(none).unwrap_err();
     assert_status(&refused, Code::InvalidArgument, INVALID, "no reference");
     session.assert_serving("no reference");
-    // More annotations than a blob may have, 32 (§9.1). Only the code is asserted: the refusal's text and which
-    // layer makes it are changing (the fix-up of ROADMAP 13.0.7's batch).
-    let many = with(&|r| r.user_meta = entries(33));
-    let refused = session.get_blob(getting_blob(&many)).unwrap_err();
-    assert_eq!(refused.code(), Code::InvalidArgument, "{refused:?}");
-    session.assert_serving("33 annotations");
+    // More annotations than a blob may have, and a key of a megabyte twice: the server's own refusals.
+    for (what, user_meta, message) in annotations_the_server_refuses() {
+        let many = with(&|r| r.user_meta.clone_from(&user_meta));
+        let refused = session.get_blob(getting_blob(&many)).unwrap_err();
+        assert_status(&refused, Code::InvalidArgument, INVALID, what);
+        assert_eq!(refused.message(), message, "{what}");
+        session.assert_serving(what);
+    }
 
     // A size over the blob cap, 16 777 216 bytes, is a limit, also for a blob the database does not hold; a
     // reference with no fault names no blob.
@@ -1478,9 +1572,10 @@ fn assert_not_stored(session: &mut Session, reference: &proto::BlobRef, what: &s
 /// Hostile blobs (SPEC §12.2 `PutBlob`, "The blob cap", "Message sizes"), to the binary: an expected id that is no
 /// id, or that the bytes do not have; a `mime` and annotations outside their rules; data of the cap and one byte;
 /// and a message over the maximum message size. Each is refused with the code the SPEC names, and stores nothing:
-/// the reference the embedded API gives the same bytes reads no blob. After each the server answers `Stats`. Then
-/// the same bytes with the id they do have are stored, the answer echoes the id it checked, and the blob reads
-/// back.
+/// the reference the embedded API gives the same bytes reads no blob, and after the two refusals of data too large
+/// for a reference `GetBlob` would read, the database still has no pack file. After each the server answers
+/// `Stats`. Then the same bytes with the id they do have are stored, the answer echoes the id it checked, and the
+/// blob reads back.
 #[test]
 fn hostile_blobs_are_refused_with_the_specs_status_and_store_nothing() {
     let seed = seed();
@@ -1524,10 +1619,6 @@ fn hostile_blobs_are_refused_with_the_specs_status_and_store_nothing() {
             "a key twice",
             with(&|r| r.user_meta = vec![entry("k", "1"), entry("k", "2")]),
         ),
-        (
-            "a key 100 000 times",
-            with(&|r| r.user_meta = vec![entry("k", "v"); 100_000]),
-        ),
         ("a mime of 256 bytes", with(&|r| r.mime = "m".repeat(256))),
         ("a mime with a NUL", with(&|r| r.mime = "a/b\0".to_owned())),
         ("a mime of 2 MiB", with(&|r| r.mime = "m".repeat(2 << 20))),
@@ -1547,14 +1638,22 @@ fn hostile_blobs_are_refused_with_the_specs_status_and_store_nothing() {
         session.assert_serving(&context);
         assert_not_stored(&mut session, &reference, &context);
     }
-    // More annotations than a blob may have, 32 (§9.1). Only the code is asserted: the refusal's text is changing
-    // (the fix-up of ROADMAP 13.0.7's batch).
-    let refused = session
-        .put_blob(with(&|r| r.user_meta = entries(33)))
-        .unwrap_err();
-    assert_eq!(refused.code(), Code::InvalidArgument, "{refused:?}");
-    session.assert_serving("33 annotations");
-    assert_not_stored(&mut session, &reference, "33 annotations");
+    // More annotations than a blob may have, and a key of a megabyte twice: the server's own refusals.
+    for (what, user_meta, message) in annotations_the_server_refuses() {
+        let context = format!("seed {seed}: {what}");
+        let request = with(&|r| r.user_meta.clone_from(&user_meta));
+        let refused = session.put_blob(request).unwrap_err();
+        assert_status(&refused, Code::InvalidArgument, INVALID, &context);
+        assert_eq!(refused.message(), message, "{context}");
+        session.assert_serving(&context);
+        assert_not_stored(&mut session, &reference, &context);
+    }
+    // None of the refusals so far wrote anything: the database has no pack file yet, or an empty one. The two
+    // refusals below are of bytes whose reference `GetBlob` cannot be asked for (a size over the cap is its own
+    // refusal there), so what shows that they stored nothing is that the pack is still that.
+    let pack = pack_of(&session.dir.path().join("app.persia"));
+    let pack_len = || std::fs::metadata(&pack).map_or(0, |pack| pack.len());
+    assert_eq!(pack_len(), 0, "seed {seed}: a refused blob wrote a pack");
 
     // Data of the cap and one byte, 16 777 217 bytes, in a message under the maximum message size: the service's
     // limit, whose message names the size and the cap. It comes before the request's other faults.
@@ -1581,6 +1680,11 @@ fn hostile_blobs_are_refused_with_the_specs_status_and_store_nothing() {
     assert!(refused.message().contains("17825792"), "{refused}");
     assert!(refused.message().contains("17825793"), "{refused}");
     session.assert_serving("17 MiB and one byte");
+    // Nothing stored: neither the blob of the cap and one byte nor the data of the message over the maximum is in
+    // the pack, which a blob of any length but none would have grown; and the 5000 bytes of the earlier refusals
+    // are still no blob.
+    let len = pack_len();
+    assert_eq!(len, 0, "the large refusals wrote {len} bytes to the pack");
     assert_not_stored(&mut session, &reference, "after the refusals");
 
     // The same bytes with the id they have: stored, with the reference the embedded API gives them and the id the

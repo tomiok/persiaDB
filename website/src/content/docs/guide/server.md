@@ -49,8 +49,9 @@ calls `CreateCollection`, `ListCollections` and `DropCollection` (13.0.18), the 
 `Get` (13.0.5), `Search` (13.0.6), and the blob calls `PutBlob` and `GetBlob` (13.0.7), with gRPC error codes and
 request ids (13.0.8). `Put` is a client stream: each message is one batch of documents for one collection. A request
 message is at most 17 MiB (SPEC §12.2 "Message sizes"). `Search` takes a search request's JSON and answers the
-response's JSON, the same text the embedded `search_json` writes, relaxation information included; a search request is
-at most 1 MiB, and the server sets no bound on its response, so `limit` and `projection` are what keep a page small.
+response's JSON, the same text the embedded `search_json_text` writes, relaxation information included; a search
+request is at most 1 MiB, and the server sets no bound on its response, so `limit` and `projection` are what keep a
+page small.
 The server reaches the database through `persia`'s `AsyncDb` (ADR-0064).
 
 `PutBlob` and `GetBlob` are unary: one message carries a whole blob, at most 16 MiB (16 777 216 bytes) of data, with

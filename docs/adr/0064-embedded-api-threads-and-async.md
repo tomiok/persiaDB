@@ -6,7 +6,8 @@
   (ROADMAP 10.1.87, 13.0.23: `schema_json`, and a create that resolves to its stored schema's JSON); amended
   2026-12-25 (ROADMAP 13.0.20: the server's stop is bounded, and refuses writes once it began); amended
   2026-12-25 (ROADMAP 13.0.5: `AsyncCollection::put_batch_json`, the server gates its writes); amended
-  2026-12-26 (ROADMAP 13.0.6: `AsyncCollection::search_json_text`, the server's `Search`)
+  2026-12-26 (ROADMAP 13.0.6: `AsyncCollection::search_json_text`, the server's `Search`; ROADMAP 13.0.7: the
+  server's `PutBlob` is a gated write, its `GetBlob` a read)
 - Date: 2026-11-23
 - Related: SPEC §8.1, §8.2, §8.4, §8.5, §14; ROADMAP 10.1.6, 10.1.11, 10.2.1–10.2.3, 10.2.6; ADR-0029, ADR-0032,
   ADR-0063; `docs/sdk/c-abi.md`
@@ -518,3 +519,10 @@ Decided by the owner on 2026-12-26 (part 35, decisions 1 to 3 and 5), before the
 5. **No bound on the response.** The job builds the whole page in memory, and the server sets no send limit (the
    amendment of ROADMAP 13.0.5): a client keeps a page small with `limit` and `projection`. What bounds it is
    ROADMAP 13.0.12, with every other response.
+6. **The blob calls (ROADMAP 13.0.7) add no row and no mechanism.** The server's `PutBlob` is `AsyncDb::put_blob`
+   over the message's bytes, a write: the sixth that takes a permit of the write gate, through the same helper
+   (item 2 of the amendment of ROADMAP 13.0.5 lists five: `Commit`, `CreateCollection`, `DropCollection`, `Delete`,
+   each message of a `Put`), so the stop refuses it as it refuses them. A `PutBlob` whose handler is dropped once
+   its job has started runs to its end (the ROADMAP 10.1.26 amendment's table); one dropped while its job is still
+   queued is skipped, and its bytes stay in the queued job until the pool reaches it. The server's `GetBlob` is
+   `AsyncDb::get_blob_range` over the whole blob, a read: it takes no permit, and a stopping node serves it.

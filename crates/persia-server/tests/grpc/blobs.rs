@@ -5,7 +5,8 @@
 //! options on a database of its own ([`Twin`]: a blob's id, size and chunk size depend on its bytes and its options
 //! alone), an embedded refusal from the same call there, and a blob's bytes from a read-only embedded open of the
 //! *served* file ([`on_disk`]), which reads the pack the server writes. The checks the server makes itself (the
-//! cap, the two ids' form, a repeated key, an absent reference) have their codes and messages written out.
+//! cap, the two ids' form, the count of the annotations, a repeated key, an absent reference) have their codes and
+//! messages written out.
 //!
 //! The numbers are written out. A test that named the server's constant would follow a change of it.
 
@@ -125,7 +126,8 @@ fn as_embedded(reference: &proto::BlobRef) -> BlobRef {
 
 /// The options the embedded `put_blob` gets for `request`, as SPEC §12.2 says the server builds them: no `mime`
 /// option for an empty `mime`, every annotation, and the expected id when the request has one. For a request with
-/// no fault of its own (the server refuses a repeated key and an id that is not one before the embedded call).
+/// no fault of its own (the server refuses more than 32 annotations, a repeated key and an id that is not one before
+/// the embedded call).
 #[track_caller]
 fn options(request: &proto::PutBlobRequest) -> PutBlobOptions {
     let mut options = PutBlobOptions::new();
@@ -254,6 +256,74 @@ fn blobs_of_no_byte_one_byte_and_the_cap_round_trip() {
     assert_eq!(empty.blob_id, EMPTY_ID);
 
     drop((client, raised));
+    served.stop();
+}
+
+/// The bytes of a protobuf varint of `value`: seven bits a byte.
+fn varint_len(mut value: u64) -> usize {
+    let mut bytes = 1;
+    while value >= 0x80 {
+        value >>= 7;
+        bytes += 1;
+    }
+    bytes
+}
+
+/// The longest `GetBlobResponse` is 16 777 232 bytes (SPEC §12.2 "Message sizes"): data of the cap, the 5 bytes of
+/// its tag and length, and the 11 of the largest `manifest_seq`. A client whose receive limit is exactly that
+/// number reads a blob of the cap. The response the server sends here is shorter by what its `manifest_seq` saves
+/// (a seq of two bytes, after 128 commits, where the largest takes ten), and the test checks its arithmetic on that
+/// response from both sides: a client whose limit is the response's length reads it, and a client whose limit is
+/// one byte less refuses it, in the client, by its own limit. That data of the cap with a `manifest_seq` of
+/// 2^64 − 1 encodes to 16 777 232 bytes is `persia-proto`'s test, which has the encoder.
+///
+/// The seq itself is not compared: 128 creates leave enough dead space for a container compaction of the server's
+/// own, which commits and raises it (seen: a seq of 128 and a file of 1 630 928 bytes when the creates ended, 129
+/// and 62 768 bytes at the first answer). The response's length depends on the seq's length alone, two bytes from
+/// 128 to 16 383, which each answer is held to.
+#[test]
+fn a_receive_limit_of_the_longest_get_blob_response_reads_a_blob_of_the_cap() {
+    const LONGEST: usize = 16_777_232;
+    let _one = one_large_message();
+    let served = Served::start(OpenOptions::new());
+    let mut client = served.client();
+    // A seq that takes two bytes as a varint: each create is a commit.
+    let mut seq = served.stats(&mut client).manifest_seq;
+    while seq < 128 {
+        let request = proto::CreateCollectionRequest {
+            schema_json: format!(r#"{{"name": "c{seq}", "fields": {{}}}}"#),
+        };
+        let created = served.runtime.block_on(client.create_collection(request));
+        let after = created.unwrap().into_inner().manifest_seq;
+        assert!(after > seq, "a create that committed nothing");
+        seq = after;
+    }
+    assert_eq!(varint_len(seq), 2, "{seq}");
+    let data = bytes(16_777_216, 20);
+    let reference = stored(&served, &mut client, of(&data));
+
+    // The response as protobuf encodes it: a tag, a four-byte length and the data, then a tag and the seq.
+    let encoded = 1 + 4 + data.len() + 1 + varint_len(seq);
+    assert_eq!(encoded, 16_777_224);
+    assert!(encoded <= LONGEST);
+    assert_eq!(LONGEST, 1 + 4 + data.len() + 1 + varint_len(u64::MAX));
+    for (what, limit) in [("the longest response", LONGEST), ("this one", encoded)] {
+        let mut exact = served.client().max_decoding_message_size(limit);
+        let read = get_blob(&served, &mut exact, Some(&reference), seq).unwrap();
+        assert!(read.data == data, "{what}: not the bytes that were put");
+        let answered = read.manifest_seq;
+        assert!(answered >= seq, "{what}: {answered}");
+        assert_eq!(varint_len(answered), 2, "{what}: {answered}");
+    }
+    // One byte less: the client refuses the response by its own limit, which is no limit of the server's.
+    let mut short = served.client().max_decoding_message_size(encoded - 1);
+    let refused = get_blob(&served, &mut short, Some(&reference), seq).unwrap_err();
+    assert_eq!(refused.code(), Code::OutOfRange, "{refused}");
+    assert!(refused.message().contains("16777223"), "{refused}");
+    assert!(refused.message().contains("16777224"), "{refused}");
+    assert_eq!(text(refused.metadata(), ERROR_CODE), None, "{refused:?}");
+
+    drop((client, short));
     served.stop();
 }
 
@@ -700,10 +770,11 @@ fn an_expected_blob_id_is_checked_and_echoed() {
 }
 
 /// The details of a `PutBlob` (SPEC §12.2, §9.1): an empty `mime` is the embedded default, a `mime` and
-/// annotations are in the reference returned, a key given twice is the service's own `INVALID_ARGUMENT`, and the
-/// store's limits are the embedded refusals, with their codes and messages. No `PutBlob` moves `manifest_seq`,
-/// answered or refused.
+/// annotations are in the reference returned, more than 32 annotations and a key given twice are the service's own
+/// `INVALID_ARGUMENT`, and the store's limits are the embedded refusals, with their codes and messages. No `PutBlob`
+/// moves `manifest_seq`, answered or refused.
 #[test]
+#[allow(clippy::too_many_lines)] // one call for each rule of a `PutBlob`'s `mime` and annotations
 fn put_blob_stores_its_mime_and_annotations_and_refuses_as_the_embedded_api() {
     let served = Served::start(OpenOptions::new());
     let mut client = served.client();
@@ -769,10 +840,51 @@ fn put_blob_stores_its_mime_and_annotations_and_refuses_as_the_embedded_api() {
             "a key twice",
         );
     }
+    // A key of 129 bytes twice, one byte over the longest a key may be: named by its length, not sent back.
+    let long = "k".repeat(129);
+    let request = with("", vec![entry(&long, "1"), entry(&long, "2")]);
+    let refused = put_blob(&served, &mut client, request).unwrap_err();
+    assert_made(
+        &refused,
+        Code::InvalidArgument,
+        "PERSIA_INVALID_ARGUMENT",
+        "user_meta has a key of 129 bytes twice",
+        "a key of 129 bytes twice",
+    );
 
-    // The store's limits: the embedded refusal of the same options, its code and its message.
+    // 33 annotations, one more than a blob may have: the service's own refusal, by the count, in the format
+    // layer's words for the fault and without the embedded context in front of them. The count comes before the
+    // repeated key, and it is the entries that are counted, not their keys: 33 entries under 32 keys, which the
+    // embedded options would hold as 32 annotations and store, and 33 entries under one key, are refused alike.
     let mut one_more = full;
     one_more.push(entry("one-more", ""));
+    let same = twin.put(&with("", one_more.clone())).unwrap_err();
+    assert_eq!(same.code(), ErrorCode::InvalidArgument, "{same}");
+    assert!(
+        same.message()
+            .ends_with(": 33 user_meta entries, at most 32 allowed"),
+        "the embedded refusal ends with the words the server's is: {same}"
+    );
+    let mut shared = one_more.clone();
+    shared.truncate(32);
+    shared.push(entry(&shared.first().unwrap().key.clone(), "again"));
+    assert!(twin.put(&with("", shared.clone())).is_ok(), "32 keys");
+    for (what, user_meta) in [
+        ("33 annotations", one_more),
+        ("33 annotations under 32 keys", shared),
+        ("one key 33 times", vec![entry("k", "v"); 33]),
+    ] {
+        let refused = put_blob(&served, &mut client, with("", user_meta)).unwrap_err();
+        assert_made(
+            &refused,
+            Code::InvalidArgument,
+            "PERSIA_INVALID_ARGUMENT",
+            "33 user_meta entries, at most 32 allowed",
+            what,
+        );
+    }
+
+    // The store's limits: the embedded refusal of the same options, its code and its message.
     for (what, request) in [
         ("a mime of 256 bytes", with(&"m".repeat(256), vec![])),
         (
@@ -780,7 +892,6 @@ fn put_blob_stores_its_mime_and_annotations_and_refuses_as_the_embedded_api() {
             with("text/plain\n", vec![]),
         ),
         ("a mime that is not ASCII", with("téxt/plain", vec![])),
-        ("33 annotations", with("", one_more)),
         ("an empty key", with("", vec![entry("", "v")])),
         (
             "a key of 129 bytes",
@@ -815,7 +926,8 @@ fn put_blob_stores_its_mime_and_annotations_and_refuses_as_the_embedded_api() {
 }
 
 /// The refusals of `GetBlob`, one case for each row of SPEC §12.2, and the order between them: `min_seq`, the
-/// absent reference, the id's form and a key given twice, the value rules of SPEC §9.1, the cap, then the read.
+/// absent reference, the id's form, the count of the annotations and a key given twice, the value rules of SPEC
+/// §9.1, the cap, then the read.
 #[test]
 #[allow(clippy::too_many_lines)] // one table of refusals, a block of cases for each row of SPEC §12.2
 fn get_blob_refusals_map_to_their_codes_in_the_specs_order() {
@@ -929,6 +1041,38 @@ fn get_blob_refusals_map_to_their_codes_in_the_specs_order() {
         "{refused}"
     );
 
+    // 33 annotations, one more than a blob may have, with a chunk size of 0 and a size over the cap: the service's
+    // own refusal, by the count, before the repeated key, the value rules and the cap. Under 33 keys, under 32
+    // keys (a map of them would hold 32, and pass) and under one key, the answer is the same.
+    let numbered = |count: usize| -> Vec<proto::MetaEntry> {
+        (0..count).map(|n| entry(&format!("k{n}"), "v")).collect()
+    };
+    let mut shared = numbered(32);
+    shared.push(entry("k0", "again"));
+    for (what, user_meta) in [
+        ("33 annotations", numbered(33)),
+        ("33 annotations under 32 keys", shared),
+        ("one key 33 times", vec![entry("k", "v"); 33]),
+    ] {
+        let many = changed(&|r| {
+            r.user_meta.clone_from(&user_meta);
+            r.chunk_size = 0;
+            r.size = 1 << 40;
+        });
+        let refused = get_blob(&served, &mut client, Some(&many), seq).unwrap_err();
+        assert_made(
+            &refused,
+            Code::InvalidArgument,
+            "PERSIA_INVALID_ARGUMENT",
+            "33 user_meta entries, at most 32 allowed",
+            what,
+        );
+    }
+    // 32 are a blob's most: the held blob reads through a reference that carries them.
+    let most = changed(&|r| r.user_meta = numbered(32));
+    let read = get_blob(&served, &mut client, Some(&most), seq).unwrap();
+    assert!(read.data == data, "32 annotations: not the held blob");
+
     // A key given twice, with a size over the cap: the service's own refusal, before the value rules and the cap.
     let twice = changed(&|r| {
         r.user_meta = vec![entry("k", "v"), entry("k", "v")];
@@ -942,6 +1086,17 @@ fn get_blob_refusals_map_to_their_codes_in_the_specs_order() {
         "PERSIA_INVALID_ARGUMENT",
         r#"user_meta has the key "k" twice"#,
         "a key twice",
+    );
+    // A key of 129 bytes twice: named by its length.
+    let long = "k".repeat(129);
+    let twice = changed(&|r| r.user_meta = vec![entry(&long, "v"), entry(&long, "v")]);
+    let refused = get_blob(&served, &mut client, Some(&twice), seq).unwrap_err();
+    assert_made(
+        &refused,
+        Code::InvalidArgument,
+        "PERSIA_INVALID_ARGUMENT",
+        "user_meta has a key of 129 bytes twice",
+        "a key of 129 bytes twice",
     );
 
     // The value rules of SPEC §9.1: the refusal `persia::blob_ref` gives the same values, before the cap (each
@@ -1115,7 +1270,13 @@ fn drawn(rng: &mut Rng, earlier: &[Vec<u8>], twin: &Twin) -> proto::PutBlobReque
         8 => "m".repeat(256),
         _ => "not\tprintable".to_owned(),
     };
-    let user_meta = (0..rng.below(4))
+    // Up to three annotations; once in sixteen calls more than a blob may have, 33 to 36, which the server counts
+    // before it looks at a key.
+    let count = match rng.below(16) {
+        0 => 33 + rng.below(4),
+        _ => rng.below(4),
+    };
+    let user_meta = (0..count)
         .map(|n| {
             // Most keys are an entry's own; a few are one two entries can share, or one the store refuses.
             let key = match rng.below(24) {
@@ -1141,6 +1302,25 @@ fn drawn(rng: &mut Rng, earlier: &[Vec<u8>], twin: &Twin) -> proto::PutBlobReque
     }
 }
 
+/// Call `n` of the differential test. The first three are fixed in kind, with nothing but their bytes, so that both
+/// sides answer them under every seed: the empty blob, a blob under the 64 KiB a blob is bound in one step up to,
+/// and one over it. The fourth has 33 annotations under 32 keys, which the server refuses by their count under
+/// every seed. The test's assertions on what its sequence held then depend on no draw. The others are [`drawn`].
+fn call(n: usize, rng: &mut Rng, earlier: &[Vec<u8>], ids: &Twin) -> proto::PutBlobRequest {
+    match n {
+        0 => of(&[]),
+        1 => of(&bytes(2_000, rng.next())),
+        2 => of(&bytes(70_000, rng.next())),
+        3 => proto::PutBlobRequest {
+            user_meta: (0..33)
+                .map(|at| entry(&format!("key-{}", at % 32), "v"))
+                .collect(),
+            ..of(&bytes(1_000, rng.next()))
+        },
+        _ => drawn(rng, earlier, ids),
+    }
+}
+
 /// The first key that `entries` give a second time, if any: the one the server names when it refuses them.
 fn repeated_key(entries: &[proto::MetaEntry]) -> Option<&str> {
     entries.iter().enumerate().find_map(|(at, entry)| {
@@ -1152,15 +1332,35 @@ fn repeated_key(entries: &[proto::MetaEntry]) -> Option<&str> {
     })
 }
 
+/// The message of the server's own refusal of `entries`, if they break one of its two rules (SPEC §12.2), in the
+/// server's order. First the count: more than 32 annotations, whatever their keys; the embedded builder counts the
+/// keys it kept, which can be fewer, and only once it holds them all. Then a key given twice, which the embedded
+/// builder does not refuse (it keeps a key's last value): quoted, or named by its length when it is over 128 bytes.
+fn annotations_refused(entries: &[proto::MetaEntry]) -> Option<String> {
+    let annotations = entries.len();
+    if annotations > 32 {
+        return Some(format!(
+            "{annotations} user_meta entries, at most 32 allowed"
+        ));
+    }
+    let key = repeated_key(entries)?;
+    Some(if key.len() > 128 {
+        format!("user_meta has a key of {} bytes twice", key.len())
+    } else {
+        format!("user_meta has the key {key:?} twice")
+    })
+}
+
 /// The blob calls against the embedded API (SPEC §12.2): a seeded sequence of `PutBlob`s, each answered as the
 /// embedded `put_blob` of the same bytes and options answers on a database of its own: the reference field by
-/// field (the id, the size, the chunk size, the `mime`, the annotations), or the embedded code and message; a key
-/// given twice is the one refusal the server makes itself here. Then every blob is read through `GetBlob`, and its
-/// bytes are those the embedded `get_blob_range` reads from the served database's file and from the other database.
+/// field (the id, the size, the chunk size, the `mime`, the annotations), or the embedded code and message. Two
+/// refusals are the server's own here, and the test models them by its rule: more than 32 annotations, by their
+/// count, and then a key given twice. Then every blob is read through `GetBlob`, and its bytes are those the
+/// embedded `get_blob_range` reads from the served database's file and from the other database.
 ///
-/// The sequence is drawn from [`Rng`], seeded by [`seed`] (`PERSIA_SYSTEM_SEED=<n>` replays a run), after three
-/// calls whose kind is fixed (the empty blob, a small one and a larger one), and every assertion names the seed and
-/// the call.
+/// The sequence is drawn from [`Rng`], seeded by [`seed`] (`PERSIA_SYSTEM_SEED=<n>` replays a run), after four
+/// calls whose kind is fixed (the empty blob, a small one, a larger one, and one of 33 annotations under 32 keys),
+/// and every assertion names the seed and the call.
 #[test]
 fn the_blob_calls_answer_as_the_embedded_api_does() {
     const CALLS: usize = 60;
@@ -1174,17 +1374,9 @@ fn the_blob_calls_answer_as_the_embedded_api_does() {
 
     let mut blobs: Vec<(proto::BlobRef, Vec<u8>)> = Vec::new();
     let mut earlier: Vec<Vec<u8>> = Vec::new();
-    let (mut answered, mut refused) = (0, 0);
+    let (mut answered, mut refused, mut counted) = (0, 0, 0);
     for n in 0..CALLS {
-        // The first three calls are fixed in kind, with nothing but their bytes, so that both sides answer them
-        // under every seed: the empty blob, a blob under the 64 KiB a blob is bound in one step up to, and one
-        // over it. The assertions on what the sequence held, below, then depend on no draw.
-        let request = match n {
-            0 => of(&[]),
-            1 => of(&bytes(2_000, rng.next())),
-            2 => of(&bytes(70_000, rng.next())),
-            _ => drawn(&mut rng, &earlier, &ids),
-        };
+        let request = call(n, &mut rng, &earlier, &ids);
         let context = format!(
             "seed {seed}, call {n}: {} bytes, mime {:?}, {} annotations, expected {:?}",
             request.data.len(),
@@ -1193,17 +1385,18 @@ fn the_blob_calls_answer_as_the_embedded_api_does() {
             request.expected_blob_id
         );
         let answer = put_blob(&served, &mut client, request.clone());
-        // The server's own rule, which the embedded builder does not have (it keeps a key's last value): a key
-        // given twice is refused before the embedded call, so that call is not made on the other side either.
-        if let Some(key) = repeated_key(&request.user_meta) {
+        // The server's own rules for the annotations, each refused before the embedded call, so that call is not
+        // made on the other side either.
+        if let Some(message) = annotations_refused(&request.user_meta) {
             assert_made(
                 &answer.unwrap_err(),
                 Code::InvalidArgument,
                 "PERSIA_INVALID_ARGUMENT",
-                &format!("user_meta has the key {key:?} twice"),
+                &message,
                 &context,
             );
             refused += 1;
+            counted += usize::from(request.user_meta.len() > 32);
             continue;
         }
         match (answer, twin.put(&request)) {
@@ -1232,12 +1425,14 @@ fn the_blob_calls_answer_as_the_embedded_api_does() {
             }
         }
     }
-    // The sequence held answers and refusals, and answered blobs of each kind: the empty one, and one on each
-    // side of the 64 KiB threshold (the first three calls).
+    // The sequence held answers and refusals, a request refused by the count of its annotations (the fourth
+    // call), and answered blobs of each kind: the empty one, and one on each side of the 64 KiB threshold (the
+    // first three calls).
     assert!(
         answered > CALLS / 4 && refused > CALLS / 20,
         "seed {seed}: {answered} answered, {refused} refused"
     );
+    assert!(counted >= 1, "seed {seed}: no request over 32 annotations");
     let held = |kind: &dyn Fn(u64) -> bool| blobs.iter().any(|(reference, _)| kind(reference.size));
     assert!(held(&|size| size == 0), "seed {seed}: no empty blob");
     assert!(
@@ -1271,7 +1466,8 @@ fn the_blob_calls_answer_as_the_embedded_api_does() {
     drop(client);
     served.stop();
     println!(
-        "blob differential: seed {seed}, {CALLS} calls: {answered} answered, {refused} refused"
+        "blob differential: seed {seed}, {CALLS} calls: {answered} answered, {refused} refused, {counted} of them \
+         by the count of their annotations"
     );
 }
 

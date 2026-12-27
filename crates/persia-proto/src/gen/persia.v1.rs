@@ -124,7 +124,8 @@ pub struct SearchRequest {
     /// The collection to search.
     #[prost(string, tag = "1")]
     pub collection: ::prost::alloc::string::String,
-    /// The search request as SPEC §7.1.4's JSON.
+    /// The search request as SPEC §7.1.4's JSON: at most 1 MiB (1 048 576 bytes) of text. A longer one is an invalid
+    /// argument (SPEC §12.2).
     #[prost(string, tag = "2")]
     pub request_json: ::prost::alloc::string::String,
     /// Answer from a manifest at least this new; 0 asks for nothing (SPEC §12.2).
@@ -134,7 +135,8 @@ pub struct SearchRequest {
 /// The response of `Search`.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct SearchResponse {
-    /// The search response as SPEC §7.5.2's JSON: the text the embedded API writes, never re-serialized.
+    /// The search response as SPEC §7.5.2's JSON: the text the embedded API writes, never re-serialized. The server
+    /// does not bound it: a page of whole documents can be longer than a client's default receive limit (SPEC §12.2).
     #[prost(string, tag = "1")]
     pub response_json: ::prost::alloc::string::String,
     /// The newest committed manifest seq this node had published when the call returned: a lower bound for a
@@ -157,8 +159,8 @@ pub struct BlobRef {
     /// The size of the blob's chunks in bytes (SPEC §9.1).
     #[prost(uint32, tag = "4")]
     pub chunk_size: u32,
-    /// The blob's annotations (SPEC §9.1); a key that appears twice is an invalid argument. A response lists them in
-    /// key byte order.
+    /// The blob's annotations (SPEC §9.1): at most 32. More of them, or a key that appears twice, is an invalid
+    /// argument. A response lists them in key byte order.
     #[prost(message, repeated, tag = "5")]
     pub user_meta: ::prost::alloc::vec::Vec<MetaEntry>,
 }
@@ -183,7 +185,8 @@ pub struct PutBlobRequest {
     /// The blob's media type (SPEC §9.1); empty for the default, `application/octet-stream`.
     #[prost(string, tag = "2")]
     pub mime: ::prost::alloc::string::String,
-    /// The blob's annotations (SPEC §9.1); a key that appears twice is an invalid argument.
+    /// The blob's annotations (SPEC §9.1): at most 32. More of them, or a key that appears twice, is an invalid
+    /// argument.
     #[prost(message, repeated, tag = "3")]
     pub user_meta: ::prost::alloc::vec::Vec<MetaEntry>,
     /// The id the client expects the bytes to have (SPEC §9.6): 64 lowercase hex digits. Any other text, the empty
@@ -220,7 +223,9 @@ pub struct GetBlobRequest {
     #[prost(uint64, tag = "2")]
     pub min_seq: u64,
 }
-/// The response of `GetBlob`.
+/// The response of `GetBlob`. The longest one is 16 777 232 bytes: data of the blob cap and the largest `manifest_seq`.
+/// A client's receive limit must admit that to read every blob the call returns; a limit of 17 MiB is enough
+/// (SPEC §12.2 "Message sizes").
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct GetBlobResponse {
     /// The blob's bytes, whole: at most 16 MiB, so more than the 4 MiB a tonic client reads by default (SPEC §12.2).

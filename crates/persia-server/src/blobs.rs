@@ -1,10 +1,11 @@
 //! The blob reference of `persia.proto` and the embedded one, in both directions (SPEC §12.2, §9.1; ROADMAP 13.0.7).
 //!
-//! `BlobRef` is the one typed payload of the protocol (ADR-0079 item 2). Its two text forms the embedded API has no
-//! error for are checked here, each an `INVALID_ARGUMENT` the service makes itself: a blob id that is not 64
-//! lowercase hex digits (the id's parse error is not a `persia::Error`), and a `user_meta` key that appears twice
-//! (the embedded map would keep the last one, silently). Every other rule is the embedded API's, through
-//! `persia::blob_ref`.
+//! `BlobRef` is the one typed payload of the protocol (ADR-0079 item 2). Three faults of its wire form are checked
+//! here, each an `INVALID_ARGUMENT` the service makes itself: a blob id that is not 64 lowercase hex digits (the
+//! id's parse error is not a `persia::Error`), more `user_meta` entries than a blob may have (the embedded API has
+//! that rule for a map, and a message's entries are counted before one is built), and a `user_meta` key that
+//! appears twice (the embedded map would keep the last one, silently). Every other rule is the embedded API's,
+//! through `persia::blob_ref`.
 
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
@@ -23,14 +24,23 @@ pub(crate) fn blob_id(field: &str, text: &str) -> Result<BlobId, Status> {
         .map_err(|defect| status::invalid(&format!("invalid {field}: {defect}")))
 }
 
-/// The annotations `entries` list, as the map the embedded API takes (SPEC §9.1). A key that appears twice is
-/// refused, whatever its two values: a map would keep one of them and say nothing. The limits on the entries are
-/// not checked here: they are the embedded API's (ADR-0079 item 10), so a message of more entries than SPEC §9.1
-/// allows is gathered whole before it is refused. SPEC §12.2 "Message sizes" has what that costs in memory; what
-/// bounds it is ROADMAP 13.0.12's to decide.
+/// The annotations `entries` list, as the map the embedded API takes (SPEC §9.1), checked in this order (SPEC
+/// §12.2). More entries than a blob may have ([`BlobRef::MAX_META_ENTRIES`]) are refused by their count, before any
+/// map is built and whatever their keys: a message of the maximum size holds millions of entries, and a map of them
+/// was many times the message (ADR-0079 item 10). The text is the format layer's for the same fault. Then a key that
+/// appears twice is refused, whatever its two values: a map would keep one of them and say nothing. A repeated key
+/// longer than a key may be ([`BlobRef::MAX_META_KEY_LEN`]) is named by its length, not quoted: a status does not
+/// carry a peer's megabytes back. The lengths of the keys and of the values are not checked here: they are the
+/// embedded API's.
 pub(crate) fn user_meta(
     entries: Vec<proto::MetaEntry>,
 ) -> Result<BTreeMap<String, String>, Status> {
+    let count = entries.len();
+    if count > BlobRef::MAX_META_ENTRIES {
+        let max = BlobRef::MAX_META_ENTRIES;
+        let text = format!("{count} user_meta entries, at most {max} allowed");
+        return Err(status::invalid(&text));
+    }
     let mut map = BTreeMap::new();
     for proto::MetaEntry { key, value } in entries {
         match map.entry(key) {
@@ -38,7 +48,12 @@ pub(crate) fn user_meta(
                 free.insert(value);
             }
             Entry::Occupied(taken) => {
-                let text = format!("user_meta has the key {:?} twice", taken.key());
+                let key = taken.key();
+                let text = if key.len() > BlobRef::MAX_META_KEY_LEN {
+                    format!("user_meta has a key of {} bytes twice", key.len())
+                } else {
+                    format!("user_meta has the key {key:?} twice")
+                };
                 return Err(status::invalid(&text));
             }
         }
@@ -47,9 +62,10 @@ pub(crate) fn user_meta(
 }
 
 /// The embedded reference a request's `BlobRef` writes, checked in this order (SPEC §12.2): the form of `blob_id`,
-/// a repeated `user_meta` key, then the value rules of SPEC §9.1 (`persia::blob_ref`: the chunk size and the chunk
-/// count, the `mime`, which is never empty in a reference, and the limits of `user_meta`), whose refusal is the
-/// embedded one. Whether the database holds such a blob is the read's to say.
+/// the count of the `user_meta` entries, a repeated `user_meta` key, then the value rules of SPEC §9.1
+/// (`persia::blob_ref`: the chunk size and the chunk count, the `mime`, which is never empty in a reference, and the
+/// lengths of the keys and values of `user_meta`), whose refusal is the embedded one. Whether the database holds
+/// such a blob is the read's to say.
 pub(crate) fn from_proto(given: proto::BlobRef, id: &RequestId) -> Result<BlobRef, Status> {
     let proto::BlobRef {
         blob_id: text,
@@ -238,13 +254,78 @@ mod tests {
         assert_invalid(&refused, r#"user_meta has the key "" twice"#);
     }
 
-    /// The order of a reference's checks (SPEC §12.2): the id's form, then a repeated key, then the embedded value
-    /// rules, whose refusal is the embedded one, message and all.
+    /// `count` annotations under keys that differ.
+    fn entries(count: usize) -> Vec<proto::MetaEntry> {
+        (0..count).map(|n| entry(&format!("k{n}"), "v")).collect()
+    }
+
+    /// The count of the entries is the server's own check, the first of the annotations (SPEC §12.2; ADR-0079 item
+    /// 10): 32 entries pass, 33 are refused by their count, in the format layer's words for that fault, and the
+    /// count answers before a repeated key does.
+    #[test]
+    fn more_annotations_than_a_blob_may_have_are_refused_by_their_count() {
+        const TOO_MANY: &str = "33 user_meta entries, at most 32 allowed";
+        let most = user_meta(entries(32)).unwrap();
+        assert_eq!(most.len(), 32);
+        assert_invalid(&user_meta(entries(33)).unwrap_err(), TOO_MANY);
+        let far_more = user_meta(entries(100_000)).unwrap_err();
+        assert_invalid(&far_more, "100000 user_meta entries, at most 32 allowed");
+
+        // The words are the embedded API's for a map of 33, which says them behind its own context.
+        let map = entries(33).into_iter().map(|e| (e.key, e.value));
+        let embedded =
+            persia::blob_ref(EMPTY.parse().unwrap(), 1, "a/b", 1, map.collect()).unwrap_err();
+        assert_eq!(embedded.code(), persia::ErrorCode::InvalidArgument);
+        assert_eq!(
+            embedded.message(),
+            format!("cannot build the blob reference: invalid blob reference: {TOO_MANY}")
+        );
+
+        // 33 entries with a key twice: the count, not the key. A map of them holds 32 keys, so a count taken of
+        // the map would let them through to the repeated key, or to the store.
+        let mut repeated = entries(32);
+        repeated.push(entry("k0", "again"));
+        assert_invalid(&user_meta(repeated.clone()).unwrap_err(), TOO_MANY);
+        let one_key = vec![entry("k", "v"); 33];
+        assert_invalid(&user_meta(one_key).unwrap_err(), TOO_MANY);
+        let refused = from_proto(given(repeated), &RequestId::generate()).unwrap_err();
+        assert_invalid(&refused, TOO_MANY);
+        // 32 entries with a key twice: within the count, so the key.
+        let mut repeated = entries(31);
+        repeated.push(entry("k0", "again"));
+        let refused = user_meta(repeated).unwrap_err();
+        assert_invalid(&refused, r#"user_meta has the key "k0" twice"#);
+    }
+
+    /// A repeated key longer than a key may be, 128 bytes (SPEC §9.1), is named by its length in bytes and not
+    /// quoted: the status does not carry it back. A key of the limit is quoted, as a shorter one is.
+    #[test]
+    fn a_repeated_key_over_the_longest_is_named_by_its_length() {
+        let twice = |key: &str| user_meta(vec![entry(key, "1"), entry(key, "2")]).unwrap_err();
+        let longest = "k".repeat(128);
+        assert_invalid(
+            &twice(&longest),
+            &format!("user_meta has the key {longest:?} twice"),
+        );
+        for len in [129, 1024, 1 << 20] {
+            let refused = twice(&"k".repeat(len));
+            assert_invalid(
+                &refused,
+                &format!("user_meta has a key of {len} bytes twice"),
+            );
+        }
+        // Bytes, not characters: 65 characters of two bytes each are over the limit.
+        let refused = twice(&"é".repeat(65));
+        assert_invalid(&refused, "user_meta has a key of 130 bytes twice");
+    }
+
+    /// The order of a reference's checks (SPEC §12.2): the id's form, then the count of the annotations, then a
+    /// repeated key, then the embedded value rules, whose refusal is the embedded one, message and all.
     #[test]
     fn a_reference_is_checked_in_the_specs_order() {
         let id = RequestId::generate();
         // Every fault at once: the id's form is reported.
-        let mut every = given(vec![entry("k", "1"), entry("k", "2")]);
+        let mut every = given(vec![entry("k", "1"); 33]);
         every.blob_id = "nope".to_owned();
         every.chunk_size = 0;
         every.mime = String::new();
@@ -254,9 +335,14 @@ mod tests {
             "invalid blob_id: blob id must be 64 hex characters, got 4 bytes",
         );
 
-        // A well-formed id: the repeated key.
+        // A well-formed id: the count of the annotations.
         every.blob_id = EMPTY.to_owned();
         let refused = from_proto(every.clone(), &id).unwrap_err();
+        assert_invalid(&refused, "33 user_meta entries, at most 32 allowed");
+
+        // No more of them than a blob may have: the repeated key.
+        every.user_meta.truncate(2);
+        let refused = from_proto(every, &id).unwrap_err();
         assert_invalid(&refused, r#"user_meta has the key "k" twice"#);
 
         // No repeat: the embedded rules, one at a time, each with the embedded message.

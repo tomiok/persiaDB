@@ -43,9 +43,10 @@ critic that checked their claims against the sources) laid out the options; the 
    `persia.v2`, served beside v1.
 4. **The calls of SPEC §12.2**: Create, List and Drop collection; `Put` as a client stream of documents with no
    blob bytes, its per-stream rules left to 13.0.5; `Delete`; `Get`, where a missing document is an absent field
-   and not an error; `Search`; unary `PutBlob` and `GetBlob` capped at the maximum message size, with streamed blob
-   calls (11.2.5) added later as new calls; `Commit` with no collection, as `Db::commit` commits every collection;
-   `Stats` with `manifest_seq` and the block cache's counters; `ListCollections` never paged. Every response carries
+   and not an error; `Search`; unary `PutBlob` and `GetBlob` capped at the maximum message size (amended by item
+   10: the cap is 16 MiB of blob data), with streamed blob calls (11.2.5) added later as new calls; `Commit` with
+   no collection, as `Db::commit` commits every collection; `Stats` with `manifest_seq` and the block cache's
+   counters; `ListCollections` never paged. Every response carries
    `manifest_seq`, the newest committed manifest seq the node had published, a lower bound and not the snapshot read
    (on the writer a read also sees uncommitted writes, §8.4); `Get`, `Search`, `GetBlob` and `ListCollections`
    take `min_seq`, `0` meaning none. Over gRPC the expected blob id of §9.6 becomes an optional `PutBlobRequest`
@@ -264,19 +265,31 @@ critic that checked their claims against the sources) laid out the options; the 
     - **A few checks are the server's own**, made before the call waits for anything, with
       `PERSIA_INVALID_ARGUMENT` or `PERSIA_LIMIT` in the status (item 7): data over the cap; an absent `BlobRef`;
       an id (the expected one, or a reference's `blob_id`) that is not 64 lowercase hex digits, which has no
-      embedded counterpart because the embedded API takes a `BlobId`, not a text; a `user_meta` key that appears
-      twice, where the embedded options, a map, would keep the last value silently; and a reference's `size`
-      over the cap. Everything else is the embedded call with its codes and messages (`put_blob` with
-      `PutBlobOptions`; `persia::blob_ref` and `get_blob_range` over the whole blob): a second validator of
-      §9.1's value rules would drift from the facade's. An empty `mime` in a `PutBlob` request is no `mime`
-      given; in a `GetBlob` reference it is a fault, as `persia::blob_ref` has it. The conversions between the
-      wire's `BlobRef` and the facade's are in one module of the server. What that choice costs: the count of
-      `user_meta` entries (32, §9.1) is one of the embedded rules, so the server gathers every entry of a message
-      into a map before anything refuses it, and `PutBlob` holds that map while it waits for its turn. Measured
-      (SPEC §12.2 "Message sizes"): a message of 16 000 000 bytes that is 2 000 000 entries took about 48 times
-      its size as a `PutBlob` and about 20 times as a `GetBlob` reference, where the decoded message alone is
-      about 11 times. A count checked by the server before the map would bound it, as one more check of the
-      server's own; it is not made here, and 13.0.12 decides what a call may pin.
+      embedded counterpart because the embedded API takes a `BlobId`, not a text; more `user_meta` entries than
+      a blob may have (32, §9.1; below); a `user_meta` key that appears twice, where the embedded options, a
+      map, would keep the last value silently; and a reference's `size` over the cap. Everything else is the
+      embedded call with its codes and messages (`put_blob` with `PutBlobOptions`; `persia::blob_ref` and
+      `get_blob_range` over the whole blob): a second validator of §9.1's value rules would drift from the
+      facade's. An empty `mime` in a `PutBlob` request is no `mime` given; in a `GetBlob` reference it is a
+      fault, as `persia::blob_ref` has it. The conversions between the wire's `BlobRef` and the facade's are in
+      one module of the server.
+    - **The count of the `user_meta` entries is checked by the server, before it gathers them** (added in the
+      batch's review, 2026-12-26; a departure from "the server's own checks are the absent reference, the two
+      ids' form, the repeated key and the cap" as this item was first decided). The count is one of the embedded
+      rules, and left to the embedded API it was checked last: the server gathered every entry of a message into
+      a map, to find a key given twice, before anything counted them, and `PutBlob` held that map while it
+      waited for its turn among the writes. Measured before the change: a message of 16 000 000 bytes that is
+      2 000 000 entries took about 48 times its size as a `PutBlob` and about 20 times as a `GetBlob`
+      reference, where the decoded message alone is about 11 times (measured after the change: about 11 times
+      for both, SPEC §12.2 "Message sizes"). So both calls now refuse more than 32 entries by their count,
+      before any map is built and before the repeated key is looked for: `INVALID_ARGUMENT` with
+      `PERSIA_INVALID_ARGUMENT`, in the format layer's words for that fault ("33 user_meta entries, at most 32
+      allowed"), without the embedded context in front. The number is the
+      facade's constant (`BlobRef::MAX_META_ENTRIES`), not a second one, so the rule cannot drift. A message
+      of 33 entries that share keys is refused by its count too, where the embedded map would have held fewer
+      than 33. In the repeated key's message a key over 128 bytes, the longest a key may be, is named by its
+      length and not quoted: a status does not carry a peer's megabytes back. What the transport's decoding of
+      such a message costs, before any handler runs, is not changed by this: 13.0.12 bounds it.
     - **The order of `PutBlob`'s checks**: its own faults, then the write's (the gate, the stop, a read-only
       node), then the store's. So data over the cap is `PERSIA_LIMIT` also on a stopping or a read-only node,
       and a fault of the request never waits behind another write. `GetBlob` checks `min_seq` first, as `Get`

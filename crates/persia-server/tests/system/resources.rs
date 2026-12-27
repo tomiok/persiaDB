@@ -507,9 +507,10 @@ fn assert_blobs_read_back(
 /// What `Put` is held to above, for blobs. The call that meets the refusal answers a failure of the server's own,
 /// with no path in its message, and the server neither ends nor hangs: it goes on answering `Stats` and reading
 /// every blob it answered. The pack stops writing, as the container's writer does after a refused write (§4.5):
-/// every later `PutBlob` answers `UNAVAILABLE` as `PERSIA_POISONED` (§12.2 "Errors": a poisoned writer stays
-/// unavailable until it is restarted). The cause is in the log under the call's id. A server without the limit
-/// then finds every answered blob, and stores blobs again.
+/// every later `PutBlob` answers `UNAVAILABLE` as `PERSIA_POISONED`. The SPEC does not state that rule for blobs
+/// (§12.2 "Errors" says it of a poisoned writer, and §4.5 of the container's): the test pins what the server does
+/// today, until ROADMAP 13.0.33 states the rule. The cause is in the log under the call's id. A server without the
+/// limit then finds every answered blob, and stores blobs again.
 fn refused_blob_at(blocks: u64, seed: u64) -> usize {
     let context = format!("seed {seed}, {blocks} blocks, blobs");
     let dir = tempfile::tempdir().unwrap();
@@ -603,12 +604,17 @@ fn peak_resident_kb(pid: u32) -> u64 {
 /// 5.5 s in the other 12; two of them had one `PutBlob` of 22 s and of 30 s, where the slowest is 2 s otherwise,
 /// and `/proc/pressure/io` counted 13.7 s and 21.4 s of stall over them. The 12 runs of one round took 2.3 s to
 /// 2.6 s, but beside the other tests 3 of 20 runs of one round were slow as well (a target of 13 s to 36 s, not
-/// of 6 s). So the load has one bound of ten minutes, which tells a server that hangs from a slow disk and nothing
-/// finer. The blobs go to the test's own directory, which is removed.
+/// of 6 s). So a call of this test has a limit of its own, two minutes, and not the 40 seconds of [`LIMIT`] that
+/// the calls of the other tests wait: a `PutBlob` of 22 s or of 30 s is a slow disk, and too near 40 s for a limit
+/// that only a server that hangs should reach. The whole load has one bound of ten minutes. The blobs go to the
+/// test's own directory, which is removed.
 #[test]
 fn the_peak_memory_of_concurrent_blob_calls_of_the_cap_is_measured() {
     const CLIENTS: u64 = 8;
     const CEILING_KB: u64 = 2 << 20;
+    /// The most one `PutBlob` or `GetBlob` of this test may take: four times the slowest `PutBlob` seen on a
+    /// stalled disk, 30 s, where [`LIMIT`] is 40 s. Eight synced writes of 16 MiB at a time wait for the disk.
+    const CALL_LIMIT: Duration = Duration::from_secs(120);
     const BOUND: Duration = Duration::from_secs(600);
     let seed = seed();
     let rounds = count("PERSIA_SYSTEM_BLOB_MEMORY_ROUNDS", 1);
@@ -630,18 +636,22 @@ fn the_peak_memory_of_concurrent_blob_calls_of_the_cap_is_measured() {
                 let mut slowest = (Duration::ZERO, Duration::ZERO);
                 for round in 0..rounds {
                     let data = drawn_bytes(&mut rng, 16_777_216);
-                    let sent = Instant::now();
-                    let answer = client.put_blob(blob_of(data.clone())).await;
-                    slowest.0 = slowest.0.max(sent.elapsed());
-                    let answer = answer.unwrap_or_else(|status| {
-                        panic!("client {me}, round {round}: PutBlob: {status:?}")
-                    });
                     let what = format!("client {me}, round {round}");
+                    let sent = Instant::now();
+                    let put = client.put_blob(blob_of(data.clone()));
+                    let answer = tokio::time::timeout(CALL_LIMIT, put).await;
+                    slowest.0 = slowest.0.max(sent.elapsed());
+                    let answer = answer
+                        .unwrap_or_else(|_| panic!("{what}: a PutBlob of over {CALL_LIMIT:?}"))
+                        .unwrap_or_else(|status| panic!("{what}: PutBlob: {status:?}"));
                     let reference = stored_reference(answer.into_inner(), &data, &what);
                     let asked = Instant::now();
-                    let read = client.get_blob(getting_blob(&reference)).await;
+                    let get = client.get_blob(getting_blob(&reference));
+                    let read = tokio::time::timeout(CALL_LIMIT, get).await;
                     slowest.1 = slowest.1.max(asked.elapsed());
-                    let read = read.unwrap_or_else(|status| panic!("{what}: GetBlob: {status:?}"));
+                    let read = read
+                        .unwrap_or_else(|_| panic!("{what}: a GetBlob of over {CALL_LIMIT:?}"))
+                        .unwrap_or_else(|status| panic!("{what}: GetBlob: {status:?}"));
                     assert!(read.into_inner().data == data, "{what}: not the bytes");
                 }
                 slowest

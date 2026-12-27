@@ -412,11 +412,11 @@ impl PersiaService for Node {
 
     /// `AsyncDb::put_blob` of the message's bytes (ROADMAP 13.0.7; SPEC §12.2). The order is the contract's. The
     /// request's own faults come first, before anything waits or is queued: data over the blob cap
-    /// ([`MAX_BLOB_BYTES`]), an `expected_blob_id` that is not an id, a `user_meta` key given twice. Then the write
-    /// gate and the stop, as for every write ([`Node::write`]), so data over the cap is a limit also on a stopping
-    /// node. Then the store's checks, on the database's thread: the `mime`, the limits of `user_meta`, and the
-    /// expected id against the bytes; a blob refused there is not stored. `manifest_seq` is read last, and a blob
-    /// does not move it.
+    /// ([`MAX_BLOB_BYTES`]), an `expected_blob_id` that is not an id, more `user_meta` entries than a blob may have,
+    /// a `user_meta` key given twice ([`blobs::user_meta`]). Then the write gate and the stop, as for every write
+    /// ([`Node::write`]), so data over the cap is a limit also on a stopping node. Then the store's checks, on the
+    /// database's thread: the `mime`, the lengths of the keys and values of `user_meta`, and the expected id against
+    /// the bytes; a blob refused there is not stored. `manifest_seq` is read last, and a blob does not move it.
     ///
     /// An empty `mime` sets no option, so the blob gets the embedded default: the builder would store the empty
     /// text, which the store refuses. The answer is given once the blob is durable (SPEC §9.3), with no commit. It
@@ -1742,9 +1742,23 @@ mod tests {
     );
 
     /// The faults `PutBlob` finds in a request by itself (SPEC §12.2), alone and together: together they answer
-    /// the first of the order, the cap, then the expected id, then the repeated key.
-    fn put_blob_faults() -> [PutBlobFault; 5] {
+    /// the first of the order, the cap, then the expected id, then the count of the annotations, then the repeated
+    /// key.
+    #[allow(clippy::too_many_lines)] // one table: a request for each fault and for each order between two of them
+    fn put_blob_faults() -> [PutBlobFault; 8] {
         let over = || vec![0_u8; 16_777_217];
+        // 33 annotations, one more than a blob may have (SPEC §9.1): under keys that differ, or all under one key.
+        let many = |shared: bool| -> Vec<proto::MetaEntry> {
+            let entry = |n: usize| proto::MetaEntry {
+                key: if shared {
+                    "k".to_owned()
+                } else {
+                    format!("k{n}")
+                },
+                value: "v".to_owned(),
+            };
+            (0..33).map(entry).collect()
+        };
         let twice = || {
             ["1", "2"]
                 .map(|value| proto::MetaEntry {
@@ -1787,6 +1801,40 @@ mod tests {
                 r#"user_meta has the key "k" twice"#,
             ),
             (
+                "33 annotations",
+                proto::PutBlobRequest {
+                    data: SENT_BLOB.to_vec(),
+                    user_meta: many(false),
+                    ..proto::PutBlobRequest::default()
+                },
+                Code::InvalidArgument,
+                "PERSIA_INVALID_ARGUMENT",
+                "33 user_meta entries, at most 32 allowed",
+            ),
+            (
+                "one key 33 times",
+                proto::PutBlobRequest {
+                    data: SENT_BLOB.to_vec(),
+                    user_meta: many(true),
+                    ..proto::PutBlobRequest::default()
+                },
+                Code::InvalidArgument,
+                "PERSIA_INVALID_ARGUMENT",
+                "33 user_meta entries, at most 32 allowed",
+            ),
+            (
+                "an id that is not one, with 33 annotations",
+                proto::PutBlobRequest {
+                    data: SENT_BLOB.to_vec(),
+                    user_meta: many(false),
+                    expected_blob_id: Some("nope".to_owned()),
+                    ..proto::PutBlobRequest::default()
+                },
+                Code::InvalidArgument,
+                "PERSIA_INVALID_ARGUMENT",
+                "invalid expected_blob_id: blob id must be 64 hex characters, got 4 bytes",
+            ),
+            (
                 "an id that is not one, with a key twice",
                 proto::PutBlobRequest {
                     data: SENT_BLOB.to_vec(),
@@ -1821,10 +1869,10 @@ mod tests {
     }
 
     /// SPEC §12.2 (ROADMAP 13.0.7): `PutBlob` refuses a request for its own faults before the write gate and before
-    /// the phase. Data of the blob cap and one byte, an expected id that is not one, and a `user_meta` key given
-    /// twice are each answered at the handler's first poll while the gate has no permit to give, and answered the
-    /// same on a stopping node, where a well-formed `PutBlob` is refused as the write it is. All three at once
-    /// answer the cap: the order of the request's own checks.
+    /// the phase. Data of the blob cap and one byte, an expected id that is not one, 33 `user_meta` entries and a
+    /// `user_meta` key given twice are each answered at the handler's first poll while the gate has no permit to
+    /// give, and answered the same on a stopping node, where a well-formed `PutBlob` is refused as the write it is.
+    /// Together they answer the first of the order: the cap, the expected id, the count of the entries, the key.
     #[test]
     fn put_blob_refuses_its_own_faults_before_the_gate_and_the_stop() {
         let dir = tempfile::tempdir().unwrap();

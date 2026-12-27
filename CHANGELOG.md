@@ -232,22 +232,25 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   `PERSIA_LIMIT` and nothing is stored; a message over the 17 MiB receive limit stays tonic's `OUT_OF_RANGE`,
   which no request the cap allows meets. `PutBlob` answers once the blob is durable, with no `Commit`; it is a
   write, so it takes its turn among the writes, a stopping server refuses it and a read-only one answers
-  `FAILED_PRECONDITION`, and a blob does not move `manifest_seq`. An empty `mime` is the embedded default; a
-  `user_meta` key given twice is `INVALID_ARGUMENT`; a `mime` or `user_meta` outside the limits of SPEC §9.1 is
-  refused as the embedded API refuses it. The same bytes put twice are one blob, but the second put writes the
-  blob's bytes to `<db>.blobs` again: those bytes stay while the server runs, and across its restarts when another
-  blob was stored after them, until `persia gc` rewrites the pack. The server never collects: a blob no document
-  names stays until `persia gc`, which runs on a database no server holds. `persia.proto` gains two fields:
+  `FAILED_PRECONDITION`, and a blob does not move `manifest_seq`. An empty `mime` is the embedded default; more
+  than 32 `user_meta` entries, counted before the server gathers them, and a `user_meta` key given twice are each
+  `INVALID_ARGUMENT`, the server's own refusals; a `mime`, a `user_meta` key or a `user_meta` value outside the
+  limits of SPEC §9.1 is refused as the embedded API refuses it. The same bytes put twice are one blob, but the
+  second put writes the blob's bytes to `<db>.blobs` again: those bytes stay while the server runs, and across its
+  restarts when another blob was stored after them, until `persia gc` rewrites the pack. The server never
+  collects: a blob no document names stays until `persia gc`, which runs on a database no server holds.
+  `persia.proto` gains two fields:
   `optional string expected_blob_id = 4` in `PutBlobRequest` (64 lowercase hex digits; any other text is
   `INVALID_ARGUMENT`, and an id the bytes do not have is `INVALID_ARGUMENT` with nothing stored) and
   `optional string expected_blob_id = 3` in `PutBlobResponse`, the id the server checked, absent when it checked
   none, so a client can tell a server that skipped the field. `GetBlob` checks `min_seq` first (`ABORTED` with
-  `PERSIA_CONFLICT`), then the reference: an absent one, a `blob_id` that is not 64 lowercase hex digits, a
-  repeated `user_meta` key and a broken value rule are `INVALID_ARGUMENT`; a `size` over the cap is
-  `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`, also for a blob the database does not hold and for one the embedded
-  API stored over the cap; a blob the database does not hold is `NOT_FOUND`; one it holds with another `size` or
-  `chunk_size` is `INVALID_ARGUMENT`. A stopping server still serves `GetBlob`. A client reads a blob over 4 MiB
-  only with its own receive limit raised (tonic's default). Streamed blob calls with ranges are ROADMAP 11.2.5.
+  `PERSIA_CONFLICT`), then the reference: an absent one, a `blob_id` that is not 64 lowercase hex digits, more
+  than 32 `user_meta` entries, a repeated `user_meta` key and a broken value rule are `INVALID_ARGUMENT`; a `size`
+  over the cap is `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`, also for a blob the database does not hold and for one
+  the embedded API stored over the cap; a blob the database does not hold is `NOT_FOUND`; one it holds with
+  another `size` or `chunk_size` is `INVALID_ARGUMENT`. A stopping server still serves `GetBlob`. A client reads a
+  blob over 4 MiB only with its own receive limit raised (tonic's default): the longest `GetBlobResponse` is
+  16 777 232 bytes, so a limit of 17 MiB reads every blob. Streamed blob calls with ranges are ROADMAP 11.2.5.
 
 ### Changed
 
