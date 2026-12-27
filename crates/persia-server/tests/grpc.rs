@@ -1,7 +1,8 @@
 //! The service over a tonic channel, served in this process by `persia_server::serve` on a loopback listener
-//! (ROADMAP 13.0.4: `Commit`, `Stats`, the calls not served yet, and the stop; ROADMAP 13.0.8, in `errors`: what a
-//! failure looks like to a client, and the request ids; ROADMAP 13.0.18, in `admin`: the collection calls; ROADMAP
-//! 13.0.5, in `put`, `documents`, `sizes` and `differential`: the document calls and the message size).
+//! (ROADMAP 13.0.4: `Commit`, `Stats`, a method the service does not have, and the stop; ROADMAP 13.0.8, in
+//! `errors`: what a failure looks like to a client, and the request ids; ROADMAP 13.0.18, in `admin`: the collection
+//! calls; ROADMAP 13.0.5, in `put`, `documents`, `sizes` and `differential`: the document calls and the message
+//! size; ROADMAP 13.0.6, in `search`: `Search`; ROADMAP 13.0.7, in `blobs`: `PutBlob` and `GetBlob`).
 //!
 //! A stop waits for the calls in flight and for every connection to end, up to its bound (SPEC §14). `Served`
 //! passes a bound that never passes, so a stop that needed it fails its test; the tests of the bound pass their
@@ -11,12 +12,16 @@
 
 mod support;
 
+#[path = "grpc/blobs.rs"]
+mod blobs;
 #[path = "grpc/differential.rs"]
 mod differential;
 #[path = "grpc/documents.rs"]
 mod documents;
 #[path = "grpc/put.rs"]
 mod put;
+#[path = "grpc/search.rs"]
+mod search;
 #[path = "grpc/sizes.rs"]
 mod sizes;
 #[path = "grpc/stop.rs"]
@@ -267,41 +272,126 @@ fn stats_carry_the_block_cache_counters() {
     served.stop();
 }
 
+/// The path of a method `persia.proto` does not have: what a client built from a later protocol would call.
+const NO_SUCH_CALL: &str = "/persia.v1.PersiaService/NoSuchCall";
+
+/// A call to [`NO_SUCH_CALL`] with an empty message, and with the request id `id` if there is one: the status the
+/// server answers.
+fn no_such_call(
+    served: &Served,
+    channel: &mut tonic::transport::Channel,
+    id: Option<&str>,
+) -> tonic::Status {
+    let headers: Vec<(&str, &str)> = id.map(|id| ("x-request-id", id)).into_iter().collect();
+    let body = support::message("");
+    served
+        .runtime
+        .block_on(support::raw_with(channel, NO_SUCH_CALL, &headers, body))
+}
+
+/// Every call of `persia.proto` is served (ROADMAP 13.0.7 wired the last two), so the service itself never answers
+/// `UNIMPLEMENTED`. What still does is tonic's generated code, for a method the service does not have (SPEC §12.2
+/// "Errors"): `UNIMPLEMENTED` with no `persia-error-code`, since no embedded code means "no such call". The eleven
+/// calls of the protocol, sent empty, each get an answer of the service's instead: `OK`, or a status with an
+/// embedded code.
 #[test]
-fn the_calls_not_served_yet_answer_unimplemented_and_name_their_leaf() {
-    // The search and blob calls: three of the protocol's eleven.
+fn only_a_method_the_service_does_not_have_answers_unimplemented() {
     let served = Served::start(OpenOptions::new());
     let mut client = served.client();
     let rt = &served.runtime;
-    let answers = [
+    let mut channel = rt.channel(served.addr);
+
+    let unknown = no_such_call(&served, &mut channel, None);
+    assert_eq!(unknown.code(), Code::Unimplemented, "{unknown}");
+    assert_eq!(
+        errors::text(unknown.metadata(), errors::ERROR_CODE),
+        None,
+        "{unknown:?}"
+    );
+    // The same connection goes on: the refusal was of one call.
+    let other = rt.block_on(support::raw(
+        &mut channel,
+        "/persia.v1.OtherService/Commit",
+        support::message(""),
+    ));
+    assert_eq!(other.code(), Code::Unimplemented, "{other}");
+
+    // The eleven calls, each with the message that has nothing set. None is `UNIMPLEMENTED`, and a refusal names
+    // an embedded code: the request's fault, as the service or the embedded API found it.
+    let empty_stream = support::sent(Vec::<proto::PutRequest>::new());
+    let answers: [(&str, Result<(), tonic::Status>); 11] = [
+        (
+            "CreateCollection",
+            rt.block_on(client.create_collection(proto::CreateCollectionRequest::default()))
+                .map(drop),
+        ),
+        (
+            "ListCollections",
+            rt.block_on(client.list_collections(proto::ListCollectionsRequest::default()))
+                .map(drop),
+        ),
+        (
+            "DropCollection",
+            rt.block_on(client.drop_collection(proto::DropCollectionRequest::default()))
+                .map(drop),
+        ),
+        ("Put", rt.block_on(client.put(empty_stream)).map(drop)),
+        (
+            "Delete",
+            rt.block_on(client.delete(proto::DeleteRequest::default()))
+                .map(drop),
+        ),
+        (
+            "Get",
+            rt.block_on(client.get(proto::GetRequest::default()))
+                .map(drop),
+        ),
         (
             "Search",
-            "13.0.6",
             rt.block_on(client.search(proto::SearchRequest::default()))
-                .unwrap_err(),
+                .map(drop),
         ),
         (
             "PutBlob",
-            "13.0.7",
             rt.block_on(client.put_blob(proto::PutBlobRequest::default()))
-                .unwrap_err(),
+                .map(drop),
         ),
         (
             "GetBlob",
-            "13.0.7",
             rt.block_on(client.get_blob(proto::GetBlobRequest::default()))
-                .unwrap_err(),
+                .map(drop),
+        ),
+        (
+            "Commit",
+            rt.block_on(client.commit(proto::CommitRequest {}))
+                .map(drop),
+        ),
+        (
+            "Stats",
+            rt.block_on(client.stats(proto::StatsRequest {})).map(drop),
         ),
     ];
-    for (call, leaf, status) in answers {
-        assert_eq!(status.code(), Code::Unimplemented, "{call}: {status}");
-        assert_eq!(
-            status.message(),
-            format!("{call} is not served yet (ROADMAP {leaf})")
-        );
+    for (call, answer) in answers {
+        let code = match &answer {
+            Ok(()) => None,
+            Err(status) => {
+                assert_ne!(status.code(), Code::Unimplemented, "{call}: {status}");
+                let code = errors::text(status.metadata(), errors::ERROR_CODE);
+                assert!(code.is_some(), "{call}: no embedded code: {status:?}");
+                code
+            }
+        };
+        // What each answers to nothing: a schema that is no JSON, a name no collection has, an absent reference;
+        // an empty `Put` stream, an empty blob and the calls that take nothing succeed.
+        let expected = match call {
+            "CreateCollection" | "GetBlob" => Some("PERSIA_INVALID_ARGUMENT"),
+            "DropCollection" | "Delete" | "Get" | "Search" => Some("PERSIA_NOT_FOUND"),
+            _ => None,
+        };
+        assert_eq!(code, expected, "{call}: {answer:?}");
     }
 
-    drop(client);
+    drop((client, channel));
     served.stop();
 }
 
@@ -526,20 +616,26 @@ mod errors {
         let failed = rt
             .block_on(client.commit(proto::CommitRequest {}))
             .unwrap_err();
-        let unserved = rt
-            .block_on(client.search(proto::SearchRequest::default()))
-            .unwrap_err();
-        assert_eq!(unserved.code(), Code::Unimplemented);
+        // A method the service does not have: the generated code's own answer carries an id too.
+        let mut channel = rt.channel(served.addr);
+        let unknown = no_such_call(&served, &mut channel, None);
+        assert_eq!(unknown.code(), Code::Unimplemented);
         assert_eq!(
-            text(unserved.metadata(), ERROR_CODE),
+            text(unknown.metadata(), ERROR_CODE),
             None,
-            "no embedded code means \"not served\""
+            "no embedded code means \"no such call\""
         );
+        // A call the service refuses for the request's own fault (ROADMAP 13.0.7: a `GetBlob` with no reference).
+        let invalid = rt
+            .block_on(client.get_blob(proto::GetBlobRequest::default()))
+            .unwrap_err();
+        assert_eq!(invalid.code(), Code::InvalidArgument);
 
         let mut ids = vec![
             request_id(ok.metadata()),
             request_id(failed.metadata()),
-            request_id(unserved.metadata()),
+            request_id(unknown.metadata()),
+            request_id(invalid.metadata()),
         ];
         for _ in 0..20 {
             let again = rt.block_on(client.stats(proto::StatsRequest {})).unwrap();
@@ -551,7 +647,7 @@ mod errors {
         ids.dedup();
         assert_eq!(ids.len(), calls, "an id is one call's");
 
-        drop(client);
+        drop((client, channel));
         served.stop();
     }
 
@@ -560,6 +656,7 @@ mod errors {
         let served = Served::start_read_only();
         let mut client = served.client();
         let rt = &served.runtime;
+        let mut channel = rt.channel(served.addr);
         let longest = "L".repeat(128);
         for sent in [
             "req-1",
@@ -575,10 +672,16 @@ mod errors {
                 .block_on(client.commit(with_id(proto::CommitRequest {}, sent)))
                 .unwrap_err();
             assert_eq!(request_id(failed.metadata()), sent);
-            let unserved = rt
-                .block_on(client.search(with_id(proto::SearchRequest::default(), sent)))
+            // The generated code's own answer, for a method the service does not have, echoes it too.
+            let unknown = no_such_call(&served, &mut channel, Some(sent));
+            assert_eq!(unknown.code(), Code::Unimplemented);
+            assert_eq!(request_id(unknown.metadata()), sent);
+            // And so does a refusal the service makes itself (ROADMAP 13.0.7: a `GetBlob` with no reference).
+            let invalid = rt
+                .block_on(client.get_blob(with_id(proto::GetBlobRequest::default(), sent)))
                 .unwrap_err();
-            assert_eq!(request_id(unserved.metadata()), sent);
+            assert_eq!(invalid.code(), Code::InvalidArgument);
+            assert_eq!(request_id(invalid.metadata()), sent);
         }
 
         let too_long = "L".repeat(129);
@@ -597,14 +700,14 @@ mod errors {
             assert!(is_generated(&id), "{sent:?} -> {id:?}");
         }
 
-        drop(client);
+        drop((client, channel));
         served.stop();
     }
 }
 
 /// The collection calls (ROADMAP 13.0.18; SPEC §12.2): `CreateCollection`, `ListCollections` and `DropCollection`
 /// over the channel, and what a read-only embedded open of the served file finds afterwards. `Search` over the
-/// channel is ROADMAP 13.0.6.
+/// channel of a collection made by `CreateCollection` is in `grpc/search.rs` (ROADMAP 13.0.6).
 mod admin {
     use persia::CollectionSchema;
 

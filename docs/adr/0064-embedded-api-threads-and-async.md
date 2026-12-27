@@ -5,7 +5,9 @@
   2026-12-24 (ROADMAP 13.0.4: `persia-server` uses `AsyncDb`, `committed_seq` is public); amended 2026-12-25
   (ROADMAP 10.1.87, 13.0.23: `schema_json`, and a create that resolves to its stored schema's JSON); amended
   2026-12-25 (ROADMAP 13.0.20: the server's stop is bounded, and refuses writes once it began); amended
-  2026-12-25 (ROADMAP 13.0.5: `AsyncCollection::put_batch_json`, the server gates its writes)
+  2026-12-25 (ROADMAP 13.0.5: `AsyncCollection::put_batch_json`, the server gates its writes); amended
+  2026-12-26 (ROADMAP 13.0.6: `AsyncCollection::search_json_text`, the server's `Search`; ROADMAP 13.0.7: the
+  server's `PutBlob` is a gated write, its `GetBlob` a read)
 - Date: 2026-11-23
 - Related: SPEC §8.1, §8.2, §8.4, §8.5, §14; ROADMAP 10.1.6, 10.1.11, 10.2.1–10.2.3, 10.2.6; ADR-0029, ADR-0032,
   ADR-0063; `docs/sdk/c-abi.md`
@@ -487,3 +489,40 @@ Decided by the owner on 2026-12-25 (part 33, decision D4), before the server's f
    a job is never raced.
 5. **No facade change.** The gate is the server's (`tokio::sync::Semaphore`; tokio's `sync` is on in the workspace
    entry). The queue itself, the calls, the streams and the connections stay unbounded until ROADMAP 13.0.12.
+
+## Amendment (2026-12-26): `AsyncCollection::search_json_text`; the server's `Search` (ROADMAP 13.0.6)
+
+Decided by the owner on 2026-12-26 (part 35, decisions 1 to 3 and 5), before the server's `Search`.
+
+1. **One more row of the ROADMAP 10.1.26 amendment's table**: `AsyncCollection::search_json_text(impl Into<String>)`,
+   async, a read, resolves to a `String`; the request JSON is read, the search run and the response's JSON text
+   written on the pool (ADR-0063, amendment of ROADMAP 13.0.6). Dropping the future once the job has started: token
+   set, as for `search_json`; the search stops soon after (SPEC §7.3) with `Cancelled`, which nobody receives.
+   Reading the documents of a page that was already ranked and writing its text are not interrupted. A `timeout_ms`
+   runs from when the job starts, not while it is queued. Its hidden `JobKind` is `SearchJson`, a read: one kind for
+   both forms, as `get_json` and `get_struct` share `GetJson`.
+2. **The server's `Search` is that one future.** The handler checks `min_seq`, looks the collection up, queues the
+   job under the read side of its lock, awaits it, and reads `manifest_seq` (SPEC §12.2): the shape of `Get`. It
+   never calls `SearchResponse::to_json` itself, which would write a page on a thread of the runtime.
+3. **A client that cancels or disconnects adds no mechanism.** The handler's future is dropped (item 2 of the
+   ROADMAP 13.0.4 amendment), and its `JobFuture` with it: a search still queued is skipped, and one that has
+   started has its token set (item 13). The server tests the queued half (`src/service.rs`: a handler polled once
+   and dropped behind a held pool thread, observed through the block cache's counters, which a search of a segment
+   moves). That a search which has started stops is this crate's test, with the pool's hook
+   (`crates/persia/tests/async_calls.rs`); the server does not turn `test-hooks` on (ADR-0079 item 8), so it does
+   not show that half.
+4. **The stop is unchanged** (the amendment of ROADMAP 13.0.20). A `Search` is a read: a stopping node queues it
+   (item 4 there), a search still queued at the close resolves `Closed`, and a search that is running at the
+   bound holds the close, as any running job does (item 3 there). Nothing cancels a running read at the stop or at
+   the bound, and a request has no `timeout_ms` unless it sets one: cancelling the reads in flight is the stop's
+   design, ROADMAP 13.0.10.
+5. **No bound on the response.** The job builds the whole page in memory, and the server sets no send limit (the
+   amendment of ROADMAP 13.0.5): a client keeps a page small with `limit` and `projection`. What bounds it is
+   ROADMAP 13.0.12, with every other response.
+6. **The blob calls (ROADMAP 13.0.7) add no row and no mechanism.** The server's `PutBlob` is `AsyncDb::put_blob`
+   over the message's bytes, a write: the sixth that takes a permit of the write gate, through the same helper
+   (item 2 of the amendment of ROADMAP 13.0.5 lists five: `Commit`, `CreateCollection`, `DropCollection`, `Delete`,
+   each message of a `Put`), so the stop refuses it as it refuses them. A `PutBlob` whose handler is dropped once
+   its job has started runs to its end (the ROADMAP 10.1.26 amendment's table); one dropped while its job is still
+   queued is skipped, and its bytes stay in the queued job until the pool reaches it. The server's `GetBlob` is
+   `AsyncDb::get_blob_range` over the whole blob, a read: it takes no permit, and a stopping node serves it.

@@ -1,8 +1,11 @@
 //! Shared by the test binaries: a runtime built by hand (no `#[tokio::test]`), the generated client over a tonic
 //! `Channel` to a server on loopback, client streams for `Put` ([`sent`], [`fed`]), requests the generated client
-//! would never send ([`raw`]), and the seeded generator of the tests that draw numbers ([`Rng`], [`seed`]).
+//! would never send ([`raw`]), the seeded generator of the tests that draw numbers ([`Rng`], [`seed`]), and a reader
+//! of JSON text for the tests of `Search` ([`json`]).
 
 #![allow(dead_code, clippy::unwrap_used, clippy::panic)] // Each test binary uses its part; inputs are fixed.
+
+pub mod json;
 
 use std::future::Future;
 use std::net::SocketAddr;
@@ -153,16 +156,29 @@ pub fn message(payload: &str) -> String {
 /// A request the generated client would never send: any path, any body. The answer is the call's gRPC status,
 /// from the headers of a response that is only trailers, or from the trailers after the body.
 pub async fn raw(channel: &mut Channel, path: &str, body: String) -> Status {
+    raw_with(channel, path, &[], body).await
+}
+
+/// [`raw`], with these request headers beside the ones every gRPC request has: a request id, for a call to a
+/// method the generated client has no function for.
+pub async fn raw_with(
+    channel: &mut Channel,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: String,
+) -> Status {
     std::future::poll_fn(|cx| channel.poll_ready(cx))
         .await
         .unwrap();
-    let request = http::Request::builder()
+    let mut request = http::Request::builder()
         .method("POST")
         .uri(path)
         .header("content-type", "application/grpc")
-        .header("te", "trailers")
-        .body(tonic::body::Body::new(body))
-        .unwrap();
+        .header("te", "trailers");
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let request = request.body(tonic::body::Body::new(body)).unwrap();
     let (head, mut body) = channel.call(request).await.unwrap().into_parts();
     assert_eq!(head.status, http::StatusCode::OK, "{path}");
     if let Some(status) = Status::from_header_map(&head.headers) {

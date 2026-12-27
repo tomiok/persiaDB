@@ -121,8 +121,8 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 - `persia-server` is a gRPC server (ROADMAP 13.0.4; SPEC §12.2, §14), no longer the placeholder of `v0.1.0-alpha`:
   `persia-server --db <PATH>` serves one database over `persia.proto` v1, through the embedded `AsyncDb` (ADR-0064
   amended). It serves `Commit`, `Stats`, `CreateCollection`, `ListCollections` and `DropCollection` (ROADMAP
-  13.0.18); the document calls came with ROADMAP 13.0.5 (below), and the search and blob calls answer
-  `UNIMPLEMENTED` and name the ROADMAP leaf that wires them. `CreateCollection` returns the schema its own call
+  13.0.18); the document calls came with ROADMAP 13.0.5, `Search` with ROADMAP 13.0.6 and the blob calls, `PutBlob`
+  and `GetBlob`, with ROADMAP 13.0.7 (all below). `CreateCollection` returns the schema its own call
   stored, with its field ids (ROADMAP 13.0.23); `ListCollections` returns every name in byte order, and refuses a
   `min_seq` above the node's newest commit with `ABORTED` and `PERSIA_CONFLICT`. Flags: `--db` (required; a missing
   database is created), `--must-exist`, `--listen <IP:PORT>` (default `127.0.0.1:7878`: loopback, since the server
@@ -204,6 +204,53 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   applying. The end of a stream writes nothing. The server bounds the writes it submits to the database at a time
   (`Commit`, `CreateCollection`, `DropCollection`, `Delete` and each `Put` message; ADR-0064 amended).
   `docs/stability.md` covers the third key name.
+- `Collection::search_json_text` and `AsyncCollection::search_json_text` (ROADMAP 13.0.6; ADR-0063 and ADR-0064
+  amended): `search_json` that returns the response as its JSON text (SPEC §7.5.2), byte for byte the text
+  `SearchResponse::to_json` writes for that search. The async form reads the request, runs the search and writes
+  the text in one job on the database's own threads, so an async caller writes no page on its own thread; dropping
+  its future cancels the search as it cancels `search_json`.
+- `persia-server` serves `Search` (ROADMAP 13.0.6; SPEC §12.2, ADR-0079 item 9): the embedded `search_json` of a
+  collection, validated by the embedded API alone. `response_json` is the text `SearchResponse::to_json` writes,
+  sent unchanged, so it carries the relaxation information (`relaxation`, and each hit's `level`, `step` and
+  `rank_score`). The call checks `min_seq` first: one above the node's newest commit is `ABORTED` with
+  `PERSIA_CONFLICT`, also when the collection does not exist or the request is not valid; then a name no
+  collection has is `NOT_FOUND`. A request's JSON that is not valid, one over 1 MiB, and a cursor that is stale,
+  another collection's, another request's or garbled are `INVALID_ARGUMENT`; `offset + limit` over 10 000 and the
+  other limits of a search are `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`; a `timeout_ms` that passed is
+  `DEADLINE_EXCEEDED` with `PERSIA_CANCELLED`. A cursor is refused after any write to its collection and after a
+  commit that publishes a new snapshot, a merge included (a `Commit` with nothing to flush publishes none): page
+  again from the top (the code does not tell a stale cursor from a malformed request; ROADMAP 13.0.30). A client
+  that cancels or disconnects stops its search: one still queued never runs, one that started stops at its next
+  check. A stopping server still serves `Search`, until its database closes. The server does not bound the
+  response: a page holds up to 10 000 hits with their whole documents, so a client keeps it small with `limit`
+  and `projection` and raises its own receive limit (4 MiB by default in tonic) for a larger one; a send limit is
+  ROADMAP 13.0.12.
+- `persia-server` serves `PutBlob` and `GetBlob` (ROADMAP 13.0.7; SPEC §12.2, ADR-0079 item 10), so it serves
+  every call of `persia.proto` v1: from this server `UNIMPLEMENTED` now means a method the protocol does not have.
+  Both calls are unary, the embedded `put_blob` and `get_blob_range` over the whole blob, and one message carries
+  at most 16 MiB (16 777 216 bytes) of blob data. `PutBlob` data over that cap is `RESOURCE_EXHAUSTED` with
+  `PERSIA_LIMIT` and nothing is stored; a message over the 17 MiB receive limit stays tonic's `OUT_OF_RANGE`,
+  which no request the cap allows meets. `PutBlob` answers once the blob is durable, with no `Commit`; it is a
+  write, so it takes its turn among the writes, a stopping server refuses it and a read-only one answers
+  `FAILED_PRECONDITION`, and a blob does not move `manifest_seq`. An empty `mime` is the embedded default; more
+  than 32 `user_meta` entries, counted before the server gathers them, and a `user_meta` key given twice are each
+  `INVALID_ARGUMENT`, the server's own refusals; a `mime`, a `user_meta` key or a `user_meta` value outside the
+  limits of SPEC §9.1 is refused as the embedded API refuses it. The same bytes put twice are one blob, but the
+  second put writes the blob's bytes to `<db>.blobs` again: those bytes stay while the server runs, and across its
+  restarts when another blob was stored after them, until `persia gc` rewrites the pack. The server never
+  collects: a blob no document names stays until `persia gc`, which runs on a database no server holds.
+  `persia.proto` gains two fields:
+  `optional string expected_blob_id = 4` in `PutBlobRequest` (64 lowercase hex digits; any other text is
+  `INVALID_ARGUMENT`, and an id the bytes do not have is `INVALID_ARGUMENT` with nothing stored) and
+  `optional string expected_blob_id = 3` in `PutBlobResponse`, the id the server checked, absent when it checked
+  none, so a client can tell a server that skipped the field. `GetBlob` checks `min_seq` first (`ABORTED` with
+  `PERSIA_CONFLICT`), then the reference: an absent one, a `blob_id` that is not 64 lowercase hex digits, more
+  than 32 `user_meta` entries, a repeated `user_meta` key and a broken value rule are `INVALID_ARGUMENT`; a `size`
+  over the cap is `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`, also for a blob the database does not hold and for one
+  the embedded API stored over the cap; a blob the database does not hold is `NOT_FOUND`; one it holds with
+  another `size` or `chunk_size` is `INVALID_ARGUMENT`. A stopping server still serves `GetBlob`. A client reads a
+  blob over 4 MiB only with its own receive limit raised (tonic's default): the longest `GetBlobResponse` is
+  16 777 232 bytes, so a limit of 17 MiB reads every blob. Streamed blob calls with ranges are ROADMAP 11.2.5.
 
 ### Changed
 

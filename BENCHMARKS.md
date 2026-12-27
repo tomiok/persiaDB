@@ -424,7 +424,7 @@ Shared outputs, unless a row says otherwise: the correctness block, the trial hi
 | `open.cold` | Process start to ready, and ready to first query, cold cache. | Embedded headline; server as a second table |
 | `size.bytes` | Index bytes, and deployment bytes, after a quiescent commit. | Both |
 | `mem.rss` | RSS after open, during query, peak during index. | Both |
-| `blob.ingest` | Opaque blob write and ranged read (M9). | Embedded; server when its blob calls exist (13.0.7) |
+| `blob.ingest` | Opaque blob write and ranged read (M9). | Embedded; no server row yet (the unary blob calls are served since 13.0.7; ranged reads over the network are 11.2.5) |
 | `cloud.cache` | Object-storage backend, cold and warm, hit ratio (M12). | Server / storage. Not an embedded-library row |
 | `dist.readers` | Shard count fixed, reader count scaled (M13). | Server only |
 | `sdk.overhead` | Official SDK latency minus server-observed latency (M14). | Server only |

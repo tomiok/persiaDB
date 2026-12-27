@@ -56,7 +56,7 @@ pub enum JobKind {
     PutBatchJson,
     /// `AsyncCollection::get_json`, `AsyncCollection::get_struct`.
     GetJson,
-    /// `AsyncCollection::search_json`.
+    /// `AsyncCollection::search_json`, `AsyncCollection::search_json_text`.
     SearchJson,
 }
 

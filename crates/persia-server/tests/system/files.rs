@@ -1,4 +1,5 @@
-//! Two servers and one file, and a file that goes away or is cut (SPEC §4.5.1, §8.4, §12.2 "Errors", §14).
+//! Two servers and one file, and a file that goes away or is cut, the container or the blob pack (SPEC §4.5.1,
+//! §8.4, §9.3, §12.2 "Errors", §14).
 
 use super::*;
 
@@ -148,36 +149,23 @@ fn a_file_removed_under_the_server_does_not_hold_the_stop() {
     assert!(!log.contains(CUT_AT_THE_BOUND), "{log}");
 }
 
-/// A file cut under the server (ROADMAP 13.0.22's case in its local form; the in-process tests are
-/// `a_read_of_missing_bytes_is_the_servers_and_its_cause_is_logged` and
-/// `a_get_whose_segment_bytes_are_gone_answers_data_loss`, whose file this is). The file is built through the
-/// embedded API and closed, then the server is started on it, then it is cut to its first 16384 bytes: a process
-/// that wrote a file still reads what it wrote, and this server wrote none of it.
-///
-/// Every `Get` then returns its document, whole, or answers `DATA_LOSS` as `PERSIA_CORRUPT`: the server's
-/// failure, with the fixed text, the request id, and nothing of the file. Most fail (1994 of the 2000 in a run of
-/// this test); the test asks for half. The cause is in the binary's log, one `ERROR` line under the id of the call.
-///
-/// The server opens read-write, so it maps nothing and a cut file is an error, not a signal: it goes on, and
-/// SIGTERM stops it. What the close of a cut file answers is not this test's (ROADMAP 13.0.26): the exit status
-/// is 0 or 1, as for a file that was removed.
-#[test]
-fn a_file_cut_under_the_server_answers_data_loss_and_logs_the_cause() {
-    const DOCUMENTS: u32 = 2000;
-    const CUT: u64 = 16384;
-    let context = "a cut file";
+/// How many documents the database that is cut holds, and the length it is cut to: its header, its two superblock
+/// slots and the first bytes of its frames.
+const DOCUMENTS: u32 = 2000;
+const CUT: u64 = 16384;
 
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("app.persia");
-    let db = Db::open(&path).unwrap();
+/// A database to cut, built at `path` through the embedded API and left open with its collection `notes`: 2000
+/// documents in one batch, each a stored `body` of 12 words drawn from 256. The bodies differ, so the file is
+/// several times the cut whatever the compression makes of them, and its index stays small. The numbers are fixed,
+/// as the in-process tests have them: no seed.
+fn notes_to_cut(path: &Path) -> (Db, persia::Collection) {
+    let db = Db::open(path).unwrap();
     let notes = db
         .create_collection_json(
             r#"{"name": "notes", "fields": {"body": {"type": "text", "stored": true}}}"#,
         )
         .unwrap();
     let schema = notes.schema().unwrap();
-    // Bodies that differ, drawn from 256 words: the file is several times the cut whatever the compression makes
-    // of them, and its index stays small. The numbers are fixed, as the in-process tests have them: no seed.
     let mut drawn = 0x9e37_79b9_u32;
     let documents: Vec<Document> = (0..DOCUMENTS)
         .map(|n| {
@@ -193,6 +181,62 @@ fn a_file_cut_under_the_server_answers_data_loss_and_logs_the_cause() {
         .collect();
     // One batch: one sync, where a put for each document would sync 2000 times.
     notes.put_batch(&documents).unwrap();
+    (db, notes)
+}
+
+/// Closes the database of [`notes_to_cut`], starts a server on its file, and cuts the file under the server to
+/// its first [`CUT`] bytes: a process that wrote a file still reads what it wrote, and this server wrote none of
+/// it.
+fn serve_and_cut(db: Db, path: &Path, context: &str) -> Server {
+    db.close().unwrap();
+    // Under 1 MiB, so no compaction is ever due (SPEC §4.6) and nothing replaces the file while it is cut.
+    let len = std::fs::metadata(path).unwrap().len();
+    assert!((4 * CUT..1 << 20).contains(&len), "{len} bytes");
+    let server = Server::start(path, context);
+    let cut = std::fs::OpenOptions::new().write(true).open(path);
+    cut.unwrap().set_len(CUT).unwrap();
+    server
+}
+
+/// The stop of a server whose file was cut under it, and its log: 0 or 1, the close of a cut file (what that close
+/// answers is ROADMAP 13.0.26), never a signal's death or a panic's 101; and the cause of each failed call logged
+/// once, as an error with the embedded code's name `code`, under the call's id: `failed`, of which the first and
+/// the last are looked up.
+fn stop_after_the_cut(server: Server, failed: &[String], code: &str, context: &str) -> ExitStatus {
+    let (exit, log) = server.stop();
+    assert!(matches!(exit.code(), Some(0 | 1)), "{context}: {exit}");
+    assert!(!log.contains("panicked"), "{context}: {log}");
+    // The client's connection ended with its runtime, before the signal: the stop did not need its bound.
+    assert!(!log.contains(CUT_AT_THE_BOUND), "{context}: {log}");
+    for id in failed.first().into_iter().chain(failed.last()) {
+        let lines: Vec<&str> = log.lines().filter(|line| line.contains(id)).collect();
+        assert_eq!(lines.len(), 1, "{context}: the lines of {id}: {lines:#?}");
+        let logged = |line: &&str| line.contains("ERROR") && line.contains(code);
+        assert!(lines.iter().all(logged), "{context}: {lines:#?}");
+    }
+    exit
+}
+
+/// A file cut under the server (ROADMAP 13.0.22's case in its local form; the in-process tests are
+/// `a_read_of_missing_bytes_is_the_servers_and_its_cause_is_logged` and
+/// `a_get_whose_segment_bytes_are_gone_answers_data_loss`, whose file this is). The file is built through the
+/// embedded API and closed, then the server is started on it, then it is cut to its first 16384 bytes
+/// ([`notes_to_cut`], [`serve_and_cut`]).
+///
+/// Every `Get` then returns its document, whole, or answers `DATA_LOSS` as `PERSIA_CORRUPT`: the server's
+/// failure, with the fixed text, the request id, and nothing of the file. Most fail (1994 of the 2000 in a run of
+/// this test); the test asks for half. The cause is in the binary's log, one `ERROR` line under the id of the call.
+///
+/// The server opens read-write, so it maps nothing and a cut file is an error, not a signal: it goes on, and
+/// SIGTERM stops it. What the close of a cut file answers is not this test's (ROADMAP 13.0.26): the exit status
+/// is 0 or 1, as for a file that was removed.
+#[test]
+fn a_file_cut_under_the_server_answers_data_loss_and_logs_the_cause() {
+    let context = "a cut file";
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let (db, notes) = notes_to_cut(&path);
     // The text `Get` returns for each document, read before the file is closed.
     let texts: Vec<(String, String)> = (0..DOCUMENTS)
         .map(|n| {
@@ -201,14 +245,7 @@ fn a_file_cut_under_the_server_answers_data_loss_and_logs_the_cause() {
             (id, text)
         })
         .collect();
-    db.close().unwrap();
-    // Under 1 MiB, so no compaction is ever due (SPEC §4.6) and nothing replaces the file while it is cut.
-    let len = std::fs::metadata(&path).unwrap().len();
-    assert!((4 * CUT..1 << 20).contains(&len), "{len} bytes");
-
-    let mut server = Server::start(&path, context);
-    let cut = std::fs::OpenOptions::new().write(true).open(&path);
-    cut.unwrap().set_len(CUT).unwrap();
+    let mut server = serve_and_cut(db, &path, context);
 
     let directory = dir.path().display().to_string();
     let mut failed = Vec::new();
@@ -239,21 +276,187 @@ fn a_file_cut_under_the_server_answers_data_loss_and_logs_the_cause() {
     );
     assert!(server.is_running(), "{context}: {}", server.log());
 
-    let (exit, log) = server.stop();
-    // 0 or 1: the close of a cut file. Never a signal's death or a panic's 101.
-    assert!(matches!(exit.code(), Some(0 | 1)), "{context}: {exit}");
-    assert!(!log.contains("panicked"), "{context}: {log}");
-    // The client's connection ended with its runtime, before the signal: the stop did not need its bound.
-    assert!(!log.contains(CUT_AT_THE_BOUND), "{context}: {log}");
-    // The cause of each failed call is logged once, as an error, under the call's id: the first and the last.
-    for id in failed.first().into_iter().chain(failed.last()) {
-        let lines: Vec<&str> = log.lines().filter(|line| line.contains(id)).collect();
-        assert_eq!(lines.len(), 1, "{context}: the lines of {id}: {lines:#?}");
-        let logged = |line: &&str| line.contains("ERROR") && line.contains("PERSIA_CORRUPT");
-        assert!(lines.iter().all(logged), "{context}: {lines:#?}");
-    }
+    let exit = stop_after_the_cut(server, &failed, "PERSIA_CORRUPT", context);
     println!(
         "files: {context}: {} of {DOCUMENTS} reads answered DATA_LOSS, the others their document; {exit}",
+        failed.len()
+    );
+}
+
+/// `Search` on a file cut under the server (SPEC §12.2 "Errors"; ROADMAP 13.0.6, 13.0.22): the file of the test
+/// above, cut the same way. Before the file is closed the embedded API searches it, for a word of the bodies with
+/// and without the documents of the hits, for every document, and by a filter; the server is then asked the same.
+///
+/// Every `Search` then finds what the whole file held, the same ids, or answers `DATA_LOSS` as `PERSIA_CORRUPT`:
+/// the server's failure, with the fixed text, the request id, and nothing of the file. Never fewer hits, taken
+/// for an answer. After each the server answers `Stats`. The cause is in the binary's log, one `ERROR` line under
+/// the id of the call.
+#[test]
+fn a_search_of_a_file_cut_under_the_server_answers_data_loss_and_logs_the_cause() {
+    let context = "a search of a cut file";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let (db, notes) = notes_to_cut(&path);
+
+    // 64 of the 256 words, each asked for twice: with the ids alone, which a segment keeps apart from its
+    // documents (SPEC §7.5.1), and with the documents.
+    let mut requests: Vec<String> = Vec::new();
+    for word in (0..256).step_by(4) {
+        for projection in ["none", "all"] {
+            requests.push(format!(
+                r#"{{"q": "w{word:02x}", "relax": false, "limit": 10000, "projection": "{projection}"}}"#
+            ));
+        }
+    }
+    requests.push(EVERY_DOCUMENT.to_owned());
+    requests.push(r#"{"filter": {"exists": "body"}, "relax": false, "limit": 10000}"#.to_owned());
+    // What each finds in the whole file, read before the file is closed.
+    let held: Vec<Vec<String>> = requests
+        .iter()
+        .map(|request| hit_ids(&notes.search_json_text(request).unwrap()))
+        .collect();
+    assert!(held.iter().all(|ids| !ids.is_empty()), "{context}");
+    let mut server = serve_and_cut(db, &path, context);
+
+    let directory = dir.path().display().to_string();
+    let (mut failed, mut answered) = (Vec::new(), 0);
+    {
+        let runtime = support::Runtime::new();
+        let mut client = runtime.client(server.addr);
+        for (request, held) in requests.iter().zip(&held) {
+            let what = format!("{context}: {request}");
+            match search(&runtime, &mut client, "notes", request) {
+                Ok(response) => {
+                    assert_eq!(
+                        hit_ids(&response),
+                        *held,
+                        "{what}: answered, and not with what the file held"
+                    );
+                    answered += 1;
+                }
+                Err(status) => {
+                    resources::assert_server_side(&status, Code::DataLoss, "PERSIA_CORRUPT", &what);
+                    assert!(!status.message().contains(&directory), "{what}: {status}");
+                    assert!(!status.message().contains("offset"), "{what}: {status}");
+                    failed.push(request_id(status.metadata()).unwrap());
+                }
+            }
+            stats(&runtime, &mut client)
+                .unwrap_or_else(|status| panic!("{what}: no Stats after it: {status:?}"));
+        }
+    }
+    assert!(
+        failed.len() >= requests.len() / 2,
+        "{context}: {} of {} searches failed",
+        failed.len(),
+        requests.len()
+    );
+    assert!(server.is_running(), "{context}: {}", server.log());
+
+    let exit = stop_after_the_cut(server, &failed, "PERSIA_CORRUPT", context);
+    println!(
+        "files: {context}: {} of {} searches answered DATA_LOSS, {answered} what the file held; {exit}",
+        failed.len(),
+        requests.len()
+    );
+}
+
+/// `GetBlob` on a database whose pack, `<db>.blobs`, was cut under the server (SPEC §12.2 "Errors", §9.3; ROADMAP
+/// 13.0.7). The file is built through the embedded API, with five blobs put in the order of their sizes, and
+/// closed; then the server is started on it, and the pack is cut twice: to 100 000 bytes, which keeps the frames of
+/// the first three blobs and cuts the fourth's, and to 12 288, the length of a pack with no frame.
+///
+/// A `GetBlob` of a blob whose frames lie past the cut answers `INTERNAL` as `PERSIA_IO`, the row of `Io` in the
+/// SPEC's table: the read of bytes the file no longer has is the storage layer's failure, and the server's. Its
+/// message is the fixed text with the request id, with no path and no offset. A blob whose frames lie before the
+/// cut reads back whole. The empty blob has no chunk, so after the second cut it is not judged beyond that: its
+/// bytes, or the same failure. After each call the server answers `Stats`, and the cause is in its log, one
+/// `ERROR` line under the id of the call.
+///
+/// Then the pack is as the second cut left it, and a server started on it does not serve: the open fails on
+/// corrupt bytes, exit status 3 (SPEC §14), with one line.
+#[test]
+fn a_blob_whose_pack_was_cut_under_the_server_answers_internal_and_logs_the_cause() {
+    let context = "a cut pack";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let db = Db::open(&path).unwrap();
+    let mut rng = Rng::new(seed(), 0x0C07_B10B);
+    let blobs: Vec<(proto::BlobRef, Vec<u8>)> = [0, 100, 70_000, 200_000, 5_000_000]
+        .into_iter()
+        .map(|size| {
+            let data = drawn_bytes(&mut rng, size);
+            let stored = db.put_blob(&data[..], &persia::PutBlobOptions::new());
+            (as_proto(&stored.unwrap()), data)
+        })
+        .collect();
+    db.close().unwrap();
+    let pack = pack_of(&path);
+    let len = std::fs::metadata(&pack).unwrap().len();
+    assert!(len > 5_270_100, "{context}: a pack of {len} bytes");
+
+    let mut server = Server::start(&path, context);
+    let directory = dir.path().display().to_string();
+    let mut failed = Vec::new();
+    {
+        let runtime = support::Runtime::new();
+        let mut client = reading_blobs(runtime.client(server.addr));
+        // The control: the server reads every blob of the whole pack.
+        for (reference, data) in &blobs {
+            let read = get_blob(&runtime, &mut client, reference)
+                .unwrap_or_else(|status| panic!("{context}: before the cut: {status:?}"));
+            assert!(read == *data, "{context}: {reference:?} before the cut");
+        }
+        // Each cut, with how many of the first blobs have their frames before it, and from which blob on the
+        // frames lie past it.
+        for (cut, before, past) in [(100_000_u64, 3_usize, 3_usize), (12_288, 0, 1)] {
+            let file = std::fs::OpenOptions::new().write(true).open(&pack);
+            file.unwrap().set_len(cut).unwrap();
+            for (n, (reference, data)) in blobs.iter().enumerate() {
+                let what = format!("{context}: cut to {cut}, the blob of {} bytes", data.len());
+                match get_blob(&runtime, &mut client, reference) {
+                    Ok(read) => {
+                        assert!(read == *data, "{what}: answered, and not with its bytes");
+                        assert!(n < past, "{what}: answered, with its frames past the cut");
+                    }
+                    Err(status) => {
+                        resources::assert_server_side(&status, Code::Internal, "PERSIA_IO", &what);
+                        assert!(!status.message().contains(&directory), "{what}: {status}");
+                        assert!(!status.message().contains("offset"), "{what}: {status}");
+                        assert!(
+                            n >= before,
+                            "{what}: refused, with its frames before the cut"
+                        );
+                        failed.push(request_id(status.metadata()).unwrap());
+                    }
+                }
+                stats(&runtime, &mut client)
+                    .unwrap_or_else(|status| panic!("{what}: no Stats after it: {status:?}"));
+            }
+        }
+    }
+    assert!(
+        failed.len() >= 6,
+        "{context}: {} reads failed",
+        failed.len()
+    );
+    assert!(server.is_running(), "{context}: {}", server.log());
+    let exit = stop_after_the_cut(server, &failed, "PERSIA_IO", context);
+
+    // The pack that the cut left: no server serves it.
+    assert_eq!(std::fs::metadata(&pack).unwrap().len(), 12_288, "{context}");
+    let Err((refused, log)) = Server::launch(command(&path)) else {
+        panic!("{context}: a server serves a pack whose frames are gone");
+    };
+    assert_eq!(refused.code(), Some(3), "{context}: {log}");
+    assert!(log.starts_with("persia-server: "), "{context}: {log}");
+    assert_eq!(
+        log.lines().count(),
+        1,
+        "{context}: one line for people: {log}"
+    );
+    println!(
+        "files: {context}: {} of 10 reads answered INTERNAL, the others their blob; {exit}; then the open: {refused}",
         failed.len()
     );
 }

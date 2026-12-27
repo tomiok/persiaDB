@@ -6,16 +6,17 @@
 //! nothing. No handler uses `spawn_blocking`.
 
 use std::future::Future;
+use std::io;
 use std::sync::{PoisonError, RwLock};
 
-use persia::{AsyncDb, JobFuture};
+use persia::{AsyncDb, JobFuture, PutBlobOptions};
 use persia_proto::v1 as proto;
 use persia_proto::v1::persia_service_server::PersiaService;
 use tokio::sync::{Semaphore, SemaphorePermit, watch};
 use tonic::{Request, Response, Status};
 
 use crate::request_id::RequestId;
-use crate::status;
+use crate::{MAX_BLOB_BYTES, blobs, status};
 
 /// What a node's database is doing. The server holds the [`AsyncDb`] by value, never in an `Arc` it would have to
 /// unwrap: `AsyncDb::close` takes it, and connection tasks can outlive the stop's wait (ADR-0064, the amendments of
@@ -380,25 +381,122 @@ impl PersiaService for Node {
         }))
     }
 
+    /// `AsyncCollection::search_json_text` (ROADMAP 13.0.6; SPEC §12.2), its text sent unchanged, with no check of
+    /// the server's own on the name or the request. The order is the contract's, as `Get`'s: `min_seq` first, so one
+    /// above the newest commit is refused also when the collection does not exist or the request is not one; then
+    /// the collection, looked up at this call; then the search, whose request JSON is read and whose response is
+    /// written on the database's thread, never on the runtime's; `manifest_seq` last.
+    ///
+    /// A client that went away drops this future, and with it the job's: a search still queued never runs, and one
+    /// that started has its token set (ADR-0064 item 13). A search is a read: a stopping node serves it (SPEC §14).
     async fn search(
         &self,
-        _request: Request<proto::SearchRequest>,
+        request: Request<proto::SearchRequest>,
     ) -> Result<Response<proto::SearchResponse>, Status> {
-        Err(status::unserved("Search", "13.0.6"))
+        let id = RequestId::of(&request);
+        let asked = request.into_inner();
+        self.at_least(asked.min_seq, &id)?;
+        let job = self
+            .with_db(&id, |db| {
+                db.collection(&asked.collection)
+                    .map(|collection| collection.search_json_text(asked.request_json))
+            })?
+            .map_err(|err| status::from_error(err, &id))?;
+        let response_json = job.await.map_err(|err| status::from_error(err, &id))?;
+        let manifest_seq = self.manifest_seq(&id)?;
+        Ok(Response::new(proto::SearchResponse {
+            response_json,
+            manifest_seq,
+        }))
     }
 
+    /// `AsyncDb::put_blob` of the message's bytes (ROADMAP 13.0.7; SPEC §12.2). The order is the contract's. The
+    /// request's own faults come first, before anything waits or is queued: data over the blob cap
+    /// ([`MAX_BLOB_BYTES`]), an `expected_blob_id` that is not an id, more `user_meta` entries than a blob may have,
+    /// a `user_meta` key given twice ([`blobs::user_meta`]). Then the write gate and the stop, as for every write
+    /// ([`Node::write`]), so data over the cap is a limit also on a stopping node. Then the store's checks, on the
+    /// database's thread: the `mime`, the lengths of the keys and values of `user_meta`, and the expected id against
+    /// the bytes; a blob refused there is not stored. `manifest_seq` is read last, and a blob does not move it.
+    ///
+    /// An empty `mime` sets no option, so the blob gets the embedded default: the builder would store the empty
+    /// text, which the store refuses. The answer is given once the blob is durable (SPEC §9.3), with no commit. It
+    /// echoes the expected id only when it gave one to the store, which checked it (SPEC §12.2 "Evolution").
+    ///
+    /// A handler dropped after its job started lets the upload run to its end (ADR-0064, the blob amendment): the
+    /// blob is stored, and no document names it.
     async fn put_blob(
         &self,
-        _request: Request<proto::PutBlobRequest>,
+        request: Request<proto::PutBlobRequest>,
     ) -> Result<Response<proto::PutBlobResponse>, Status> {
-        Err(status::unserved("PutBlob", "13.0.7"))
+        let id = RequestId::of(&request);
+        let proto::PutBlobRequest {
+            data,
+            mime,
+            user_meta,
+            expected_blob_id,
+        } = request.into_inner();
+        if data.len() > MAX_BLOB_BYTES {
+            return Err(status::limit(&format!(
+                "blob data of {} bytes: a PutBlob message carries at most {MAX_BLOB_BYTES}",
+                data.len()
+            )));
+        }
+        let expected = expected_blob_id
+            .as_deref()
+            .map(|text| blobs::blob_id("expected_blob_id", text))
+            .transpose()?;
+        let mut options = PutBlobOptions::new();
+        for (key, value) in blobs::user_meta(user_meta)? {
+            options = options.user_meta(key, value);
+        }
+        if !mime.is_empty() {
+            options = options.mime(mime);
+        }
+        if let Some(expected) = expected {
+            options = options.expected_id(expected);
+        }
+        let stored = self
+            .write(&id, |db| Ok(db.put_blob(io::Cursor::new(data), options)))
+            .await?;
+        let manifest_seq = self.manifest_seq(&id)?;
+        Ok(Response::new(proto::PutBlobResponse {
+            blob_ref: Some(blobs::to_proto(&stored)),
+            manifest_seq,
+            expected_blob_id: expected.map(|checked| checked.to_string()),
+        }))
     }
 
+    /// `AsyncDb::get_blob_range` of the whole blob (ROADMAP 13.0.7; SPEC §12.2). The order is the contract's:
+    /// `min_seq` first, as for `Get`, so one above the newest commit is refused also when the reference is absent
+    /// or broken; then an absent reference; then the reference's own form and values ([`blobs::from_proto`]); then
+    /// the blob cap, on the `size` the reference gives, before anything is queued, so also for a blob the database
+    /// does not hold; then the read of `0..size`; `manifest_seq` last.
+    ///
+    /// The size is the caller's value, and it cannot make the server read more than the cap: the read checks the
+    /// reference against the stored blob before it reserves or reads anything (SPEC §9.6), so a `size` that is not
+    /// the stored one is refused there. A read takes no permit of the write gate, and a stopping node serves it.
     async fn get_blob(
         &self,
-        _request: Request<proto::GetBlobRequest>,
+        request: Request<proto::GetBlobRequest>,
     ) -> Result<Response<proto::GetBlobResponse>, Status> {
-        Err(status::unserved("GetBlob", "13.0.7"))
+        let id = RequestId::of(&request);
+        let proto::GetBlobRequest { blob_ref, min_seq } = request.into_inner();
+        self.at_least(min_seq, &id)?;
+        let Some(given) = blob_ref else {
+            return Err(status::invalid("a GetBlob request holds no blob_ref"));
+        };
+        let blob_ref = blobs::from_proto(given, &id)?;
+        let size = blob_ref.size();
+        // Compared as a length of this target: a size that does not fit one is over any cap.
+        if usize::try_from(size).map_or(true, |bytes| bytes > MAX_BLOB_BYTES) {
+            return Err(status::limit(&format!(
+                "a blob of {size} bytes: a GetBlob message carries at most {MAX_BLOB_BYTES}"
+            )));
+        }
+        let job = self.with_db(&id, |db| db.get_blob_range(blob_ref, 0..size))?;
+        let data = job.await.map_err(|err| status::from_error(err, &id))?;
+        let manifest_seq = self.manifest_seq(&id)?;
+        Ok(Response::new(proto::GetBlobResponse { data, manifest_seq }))
     }
 
     async fn commit(
@@ -443,7 +541,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::task::{Context, Poll, Waker};
 
-    use persia::{Document, OpenOptions};
+    use persia::{BlobRef, Document, OpenOptions};
     use tonic::Code;
 
     use super::*;
@@ -544,9 +642,53 @@ mod tests {
             .unwrap()
     }
 
+    /// A search request that does not relax and matches every document: no `q`.
+    const EVERY_DOCUMENT: &str = r#"{"relax": false}"#;
+
+    /// A `Search` of every document of `collection`.
+    fn searching(collection: &str) -> Request<proto::SearchRequest> {
+        Request::new(proto::SearchRequest {
+            collection: collection.to_owned(),
+            request_json: EVERY_DOCUMENT.to_owned(),
+            min_seq: 0,
+        })
+    }
+
+    /// The bytes of the blob the test of the stopping node has, which `GetBlob` reads, and of the one `PutBlob`
+    /// sends, which no node of these tests has before the call.
+    const KEPT_BLOB: &[u8] = b"a blob the database holds";
+    const SENT_BLOB: &[u8] = b"a blob a PutBlob sends";
+
+    /// The reference the embedded API gives `bytes` with the default options, taken on a database of its own: what
+    /// a `PutBlob` of those bytes answers, and what a `GetBlob` of them is asked with, without the calls under test.
+    fn reference_of(bytes: &[u8]) -> BlobRef {
+        let dir = tempfile::tempdir().unwrap();
+        let db = persia::Db::open(dir.path().join("app.persia")).unwrap();
+        let stored = db.put_blob(bytes, &PutBlobOptions::new()).unwrap();
+        db.close().unwrap();
+        stored
+    }
+
+    /// A `PutBlob` of `bytes` with nothing else set.
+    fn putting_blob(bytes: &[u8]) -> Request<proto::PutBlobRequest> {
+        Request::new(proto::PutBlobRequest {
+            data: bytes.to_vec(),
+            ..proto::PutBlobRequest::default()
+        })
+    }
+
+    /// A `GetBlob` of the blob `bytes` are, by the reference [`reference_of`] gives them.
+    fn getting_blob(bytes: &[u8]) -> Request<proto::GetBlobRequest> {
+        Request::new(proto::GetBlobRequest {
+            blob_ref: Some(blobs::to_proto(&reference_of(bytes))),
+            min_seq: 0,
+        })
+    }
+
     /// What each served call answers: its `manifest_seq`, or its status. `Delete` and `Get` name the document
-    /// `unflushed` of the collection `kept`, which the test of the stopping node has, and `Put` is a stream of one
-    /// message, the document `streamed` for that collection.
+    /// `unflushed` of the collection `kept`, which the test of the stopping node has, `Search` is a plain search of
+    /// every document of that collection, `Put` is a stream of one message, the document `streamed` for it,
+    /// `GetBlob` reads the blob [`KEPT_BLOB`], which that test has too, and `PutBlob` sends [`SENT_BLOB`].
     fn answers(node: &Node) -> Vec<(&'static str, Result<u64, Status>)> {
         let schema_json = r#"{"name": "made", "fields": {}}"#.to_owned();
         let create = proto::CreateCollectionRequest { schema_json };
@@ -595,12 +737,27 @@ mod tests {
                     .map(|answer| answer.into_inner().manifest_seq),
             ),
             (
+                "Search",
+                block_on(node.search(searching("kept")))
+                    .map(|answer| answer.into_inner().manifest_seq),
+            ),
+            (
                 "Put",
                 block_on(node.put_stream(
                     &RequestId::generate(),
                     Queue::ended([message("kept", &["streamed"])]),
                 ))
                 .map(|answer| answer.manifest_seq),
+            ),
+            (
+                "GetBlob",
+                block_on(node.get_blob(getting_blob(KEPT_BLOB)))
+                    .map(|answer| answer.into_inner().manifest_seq),
+            ),
+            (
+                "PutBlob",
+                block_on(node.put_blob(putting_blob(SENT_BLOB)))
+                    .map(|answer| answer.into_inner().manifest_seq),
             ),
             (
                 "DropCollection",
@@ -682,6 +839,9 @@ mod tests {
             block_on(db.create_collection_json(r#"{"name": "kept", "fields": {}}"#)).unwrap();
         // Something to commit: a `Commit` that was served would move the seq.
         block_on(kept.put(Document::new("unflushed"))).unwrap();
+        // A blob to read: the reference a database of its own gives the same bytes names it here too.
+        let held = block_on(db.put_blob(KEPT_BLOB, PutBlobOptions::new())).unwrap();
+        assert_eq!(held, reference_of(KEPT_BLOB));
         let before = db.committed_seq().unwrap();
         let node = Node::opening(GATE);
         node.ready(db);
@@ -702,7 +862,8 @@ mod tests {
         for _ in 0..2 {
             for (call, answer) in answers(&node) {
                 match call {
-                    "Commit" | "CreateCollection" | "DropCollection" | "Delete" | "Put" => {
+                    "Commit" | "CreateCollection" | "DropCollection" | "Delete" | "Put"
+                    | "PutBlob" => {
                         assert_not_serving(call, &answer.unwrap_err(), "stopping");
                     }
                     // A read is answered, and no refused write moved the seq it carries.
@@ -722,6 +883,30 @@ mod tests {
             };
             let got = block_on(node.get(Request::new(get))).unwrap().into_inner();
             assert_eq!(got.document_json.as_deref(), Some(r#"{"id":"unflushed"}"#));
+            // A `Search` is a read (ROADMAP 13.0.6): it is answered, finds that document, and its text is the one
+            // the embedded handle writes for the same search, with no write between the two.
+            let mut search = searching("kept");
+            search.get_mut().min_seq = before;
+            let found = block_on(node.search(search)).unwrap().into_inner();
+            let embedded = block_on(kept.search_json(EVERY_DOCUMENT)).unwrap();
+            let hits: Vec<&str> = embedded.hits.iter().map(|hit| hit.document.id()).collect();
+            assert_eq!(hits, ["unflushed"]);
+            assert_eq!(found.response_json, embedded.to_json().unwrap());
+            assert_eq!(found.manifest_seq, before);
+            // A `GetBlob` is a read (ROADMAP 13.0.7): it is answered with the blob's bytes, the ones the database's
+            // own handle reads for the same reference.
+            let mut blob = getting_blob(KEPT_BLOB);
+            blob.get_mut().min_seq = before;
+            let read = block_on(node.get_blob(blob)).unwrap().into_inner();
+            assert_eq!(read.data, KEPT_BLOB);
+            let whole = 0..held.size();
+            let embedded = node
+                .with_db(&RequestId::generate(), |db| {
+                    db.get_blob_range(held.clone(), whole)
+                })
+                .unwrap();
+            assert_eq!(read.data, block_on(embedded).unwrap());
+            assert_eq!(read.manifest_seq, before);
             node.stop();
         }
 
@@ -735,6 +920,15 @@ mod tests {
         let kept = db.collection("kept").unwrap();
         assert!(kept.get("unflushed").unwrap().is_some());
         assert!(kept.get("streamed").unwrap().is_none());
+        // Nor the blob of the refused `PutBlob`; the blob put before the stop is read whole.
+        let refused = reference_of(SENT_BLOB);
+        let not_stored = db.get_blob_range(&refused, 0..refused.size()).unwrap_err();
+        assert_eq!(
+            not_stored.code(),
+            persia::ErrorCode::NotFound,
+            "{not_stored}"
+        );
+        assert_eq!(db.get_blob_range(&held, 0..held.size()).unwrap(), KEPT_BLOB);
         db.close().unwrap();
     }
 
@@ -904,6 +1098,134 @@ mod tests {
         within(node.delete(deleting())).unwrap();
         assert!(within(notes.get("kept")).unwrap().is_none());
         block_on(node.close()).unwrap();
+    }
+
+    /// What the block cache has served so far, hits and misses together: any read of a segment's blocks moves it.
+    fn cache_reads(node: &Node) -> u64 {
+        let cache = node
+            .with_db(&RequestId::generate(), AsyncDb::block_cache_stats)
+            .unwrap()
+            .unwrap();
+        cache.hits + cache.misses
+    }
+
+    /// A `Search` awaits its job (ROADMAP 13.0.6; SPEC §12.2): a call whose client went away while its search was
+    /// still queued runs no search. The handler's future is dropped, its job's future with it, and a queued job
+    /// whose future is dropped is skipped (ADR-0064 item 13).
+    ///
+    /// The order is forced, not raced: the pool's one thread is held, the handler is polled once, which queues its
+    /// job behind the held one, and it is dropped while the job is still queued. A marker job queued behind it
+    /// tells when the pool is past the search's place.
+    ///
+    /// What shows that the search did not run is the block cache: its hits plus its misses, which a search of a
+    /// segment moves and nothing else here does. The documents are committed, since the cache is the segments' and
+    /// a search of the memtable alone reads none of it; the node commits and merges nothing by itself; the held job
+    /// (a put with a blob) and the marker (a refresh, which a read-write database answers at once) read no segment,
+    /// which the test checks first; and the same search, awaited, moves the counters: the control.
+    ///
+    /// Not shown here: that a search which has *started* stops when its client goes away. That needs the pool's
+    /// test hook, which the server does not turn on; it is `persia`'s test (`tests/async_calls.rs`).
+    #[test]
+    fn a_search_dropped_before_its_job_starts_never_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let (node, notes) = node_with_one_thread(&dir.path().join("app.persia"));
+        for id in ["a", "b", "c"] {
+            block_on(notes.put(Document::new(id))).unwrap();
+        }
+        block_on(node.commit(Request::new(proto::CommitRequest {}))).unwrap();
+        let marker = || {
+            node.with_db(&RequestId::generate(), AsyncDb::refresh)
+                .unwrap()
+        };
+        let mut cx = Context::from_waker(Waker::noop());
+        let before = cache_reads(&node);
+
+        // The scaffolding alone, with no search: it reads nothing through the cache.
+        let hold = Hold::start(&notes);
+        let passed = marker();
+        within(hold.release()).unwrap();
+        within(passed).unwrap();
+        assert_eq!(
+            cache_reads(&node),
+            before,
+            "the held job or the marker read a segment: the counters prove nothing"
+        );
+
+        // The same, with a search queued behind the held job and dropped there.
+        let hold = Hold::start(&notes);
+        let mut search = node.search(searching("notes"));
+        assert!(
+            search.as_mut().poll(&mut cx).is_pending(),
+            "the handler awaits its job"
+        );
+        drop(search);
+        let passed = marker();
+        within(hold.release()).unwrap();
+        within(passed).unwrap();
+        assert_eq!(cache_reads(&node), before, "the dropped search ran");
+
+        // The control: the same search, awaited to its end, reads the segment.
+        let found = within(node.search(searching("notes")))
+            .unwrap()
+            .into_inner();
+        let after = cache_reads(&node);
+        assert!(
+            after > before,
+            "a search that ran moves the counters: {before} -> {after}"
+        );
+        let embedded = block_on(notes.search_json(EVERY_DOCUMENT)).unwrap();
+        assert_eq!(
+            embedded.hits.len(),
+            4,
+            "a, b, c and the held job's document"
+        );
+        assert_eq!(found.response_json, embedded.to_json().unwrap());
+        block_on(node.close()).unwrap();
+    }
+
+    /// SPEC §14 and §12.2 "Errors", on the handlers (ROADMAP 13.0.6): a stopping node queues a `Search`, as it
+    /// serves any read, and a search whose job is still queued when the database closes is answered
+    /// `PERSIA_CLOSED`; so is one that reaches the node once it is closing. Nothing in the stop cancels a search.
+    ///
+    /// The order is forced, not raced: the pool's one thread is held, the handler is polled once, which queues its
+    /// job behind the held one, and the close is polled once, which closes the pool while the held job still runs.
+    #[test]
+    fn a_search_still_queued_at_the_close_reads_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        let (node, notes) = node_with_one_thread(&path);
+        block_on(notes.put(Document::new("a"))).unwrap();
+
+        let hold = Hold::start(&notes);
+        let mut cx = Context::from_waker(Waker::noop());
+        // After the stop began: a write would be refused here, a read is queued.
+        node.stop();
+        let mut search = node.search(searching("notes"));
+        assert!(
+            search.as_mut().poll(&mut cx).is_pending(),
+            "a stopping node queues a search"
+        );
+        let mut close = std::pin::pin!(node.close());
+        assert!(
+            close.as_mut().poll(&mut cx).is_pending(),
+            "the close waits for the job that is running"
+        );
+
+        // Answered while the held job still runs: the close refused the queued search, it did not run it.
+        let refused = within(search).unwrap_err();
+        assert_eq!(refused.code(), Code::Unavailable, "{refused:?}");
+        assert_eq!(error_code(&refused), "PERSIA_CLOSED", "{refused:?}");
+        // A search that reaches the node now finds no database to queue on.
+        let late = block_on(node.search(searching("notes"))).unwrap_err();
+        assert_not_serving("Search", &late, "stopping");
+
+        let put = hold.release();
+        within(close).unwrap();
+        within(put).unwrap();
+        let db = persia::Db::open(&path).unwrap();
+        let notes = db.collection("notes").unwrap();
+        assert!(notes.get("a").unwrap().is_some() && notes.get("held").unwrap().is_some());
+        db.close().unwrap();
     }
 
     /// The id a handler puts in a status message is the one the response carries as `x-request-id`: the wrapper's,
@@ -1344,6 +1666,7 @@ mod tests {
         let mut dropping = node.drop_collection(dropping_dropped());
         let mut delete = node.delete(deleting_deleted());
         let mut put = pin!(node.put_stream(&id, Queue::ended([message("notes", &["streamed"])])));
+        let mut put_blob = node.put_blob(putting_blob(SENT_BLOB));
         // In this order: the gate serves its waiters in the order they came.
         assert!(commit.as_mut().poll(&mut cx).is_pending(), "Commit");
         assert!(
@@ -1356,13 +1679,19 @@ mod tests {
         );
         assert!(delete.as_mut().poll(&mut cx).is_pending(), "Delete");
         assert!(put.as_mut().poll(&mut cx).is_pending(), "Put");
+        assert!(put_blob.as_mut().poll(&mut cx).is_pending(), "PutBlob");
 
-        // The marker, behind whatever a handler queued. None of the five writes is applied.
+        // The marker, behind whatever a handler queued. None of the six writes is applied.
         assert!(within(notes.get("unflushed")).unwrap().is_some());
         assert_eq!(committed(), before, "a Commit, a create or a drop ran");
         assert_eq!(names(), ["dropped", "notes"]);
         assert!(within(notes.get("deleted")).unwrap().is_some());
         assert!(within(notes.get("streamed")).unwrap().is_none());
+        // `GetBlob` is a read too: it is answered while the gate has no permit, and what it answers is that the
+        // database does not hold the blob the waiting `PutBlob` sends.
+        let not_stored = block_on(node.get_blob(getting_blob(SENT_BLOB))).unwrap_err();
+        assert_eq!(not_stored.code(), Code::NotFound, "{not_stored:?}");
+        assert_eq!(error_code(&not_stored), "PERSIA_NOT_FOUND");
 
         // A read takes no permit: it is answered while the gate has none to give.
         let get = proto::GetRequest {
@@ -1377,7 +1706,7 @@ mod tests {
         assert_eq!(node.gate.available_permits(), 0);
 
         // The permits are back: each handler runs to its end, in the order it waited, and its write is applied.
-        // With two permits for five writes, the third gets its permit when the first has ended.
+        // With two permits for six writes, the third gets its permit when the first has ended.
         drop(held);
         let after = within(commit).unwrap().into_inner().manifest_seq;
         assert!(after > before, "the Commit: {before} -> {after}");
@@ -1389,9 +1718,265 @@ mod tests {
         assert!(within(notes.get("deleted")).unwrap().is_none());
         within(put).unwrap();
         assert!(within(notes.get("streamed")).unwrap().is_some());
+        // The blob's reference is the one the embedded API gives those bytes, and the blob is read back.
+        let stored = within(put_blob).unwrap().into_inner();
+        assert_eq!(
+            stored.blob_ref,
+            Some(blobs::to_proto(&reference_of(SENT_BLOB)))
+        );
+        let read = block_on(node.get_blob(getting_blob(SENT_BLOB))).unwrap();
+        assert_eq!(read.into_inner().data, SENT_BLOB);
         // Every write gave its permit back.
         assert_eq!(node.gate.available_permits(), PERMITS);
         block_on(node.close()).unwrap();
+    }
+
+    /// One `PutBlob` request with a fault of its own: what it is, and the code, the name and the message of its
+    /// refusal.
+    type PutBlobFault = (
+        &'static str,
+        proto::PutBlobRequest,
+        Code,
+        &'static str,
+        &'static str,
+    );
+
+    /// The faults `PutBlob` finds in a request by itself (SPEC §12.2), alone and together: together they answer
+    /// the first of the order, the cap, then the expected id, then the count of the annotations, then the repeated
+    /// key.
+    #[allow(clippy::too_many_lines)] // one table: a request for each fault and for each order between two of them
+    fn put_blob_faults() -> [PutBlobFault; 8] {
+        let over = || vec![0_u8; 16_777_217];
+        // 33 annotations, one more than a blob may have (SPEC §9.1): under keys that differ, or all under one key.
+        let many = |shared: bool| -> Vec<proto::MetaEntry> {
+            let entry = |n: usize| proto::MetaEntry {
+                key: if shared {
+                    "k".to_owned()
+                } else {
+                    format!("k{n}")
+                },
+                value: "v".to_owned(),
+            };
+            (0..33).map(entry).collect()
+        };
+        let twice = || {
+            ["1", "2"]
+                .map(|value| proto::MetaEntry {
+                    key: "k".to_owned(),
+                    value: value.to_owned(),
+                })
+                .to_vec()
+        };
+        [
+            (
+                "data over the cap",
+                proto::PutBlobRequest {
+                    data: over(),
+                    ..proto::PutBlobRequest::default()
+                },
+                Code::ResourceExhausted,
+                "PERSIA_LIMIT",
+                "blob data of 16777217 bytes: a PutBlob message carries at most 16777216",
+            ),
+            (
+                "an expected id that is not one",
+                proto::PutBlobRequest {
+                    data: SENT_BLOB.to_vec(),
+                    expected_blob_id: Some(String::new()),
+                    ..proto::PutBlobRequest::default()
+                },
+                Code::InvalidArgument,
+                "PERSIA_INVALID_ARGUMENT",
+                "invalid expected_blob_id: blob id must be 64 hex characters, got 0 bytes",
+            ),
+            (
+                "a key twice",
+                proto::PutBlobRequest {
+                    data: SENT_BLOB.to_vec(),
+                    user_meta: twice(),
+                    ..proto::PutBlobRequest::default()
+                },
+                Code::InvalidArgument,
+                "PERSIA_INVALID_ARGUMENT",
+                r#"user_meta has the key "k" twice"#,
+            ),
+            (
+                "33 annotations",
+                proto::PutBlobRequest {
+                    data: SENT_BLOB.to_vec(),
+                    user_meta: many(false),
+                    ..proto::PutBlobRequest::default()
+                },
+                Code::InvalidArgument,
+                "PERSIA_INVALID_ARGUMENT",
+                "33 user_meta entries, at most 32 allowed",
+            ),
+            (
+                "one key 33 times",
+                proto::PutBlobRequest {
+                    data: SENT_BLOB.to_vec(),
+                    user_meta: many(true),
+                    ..proto::PutBlobRequest::default()
+                },
+                Code::InvalidArgument,
+                "PERSIA_INVALID_ARGUMENT",
+                "33 user_meta entries, at most 32 allowed",
+            ),
+            (
+                "an id that is not one, with 33 annotations",
+                proto::PutBlobRequest {
+                    data: SENT_BLOB.to_vec(),
+                    user_meta: many(false),
+                    expected_blob_id: Some("nope".to_owned()),
+                    ..proto::PutBlobRequest::default()
+                },
+                Code::InvalidArgument,
+                "PERSIA_INVALID_ARGUMENT",
+                "invalid expected_blob_id: blob id must be 64 hex characters, got 4 bytes",
+            ),
+            (
+                "an id that is not one, with a key twice",
+                proto::PutBlobRequest {
+                    data: SENT_BLOB.to_vec(),
+                    user_meta: twice(),
+                    expected_blob_id: Some("nope".to_owned()),
+                    ..proto::PutBlobRequest::default()
+                },
+                Code::InvalidArgument,
+                "PERSIA_INVALID_ARGUMENT",
+                "invalid expected_blob_id: blob id must be 64 hex characters, got 4 bytes",
+            ),
+            (
+                "every fault at once",
+                proto::PutBlobRequest {
+                    data: over(),
+                    mime: "\n".to_owned(),
+                    user_meta: twice(),
+                    expected_blob_id: Some("nope".to_owned()),
+                },
+                Code::ResourceExhausted,
+                "PERSIA_LIMIT",
+                "blob data of 16777217 bytes: a PutBlob message carries at most 16777216",
+            ),
+        ]
+    }
+
+    #[track_caller]
+    fn assert_fault(what: &str, refused: &Status, code: Code, name: &str, message: &str) {
+        assert_eq!(refused.code(), code, "{what}: {refused:?}");
+        assert_eq!(error_code(refused), name, "{what}");
+        assert_eq!(refused.message(), message, "{what}");
+    }
+
+    /// SPEC §12.2 (ROADMAP 13.0.7): `PutBlob` refuses a request for its own faults before the write gate and before
+    /// the phase. Data of the blob cap and one byte, an expected id that is not one, 33 `user_meta` entries and a
+    /// `user_meta` key given twice are each answered at the handler's first poll while the gate has no permit to
+    /// give, and answered the same on a stopping node, where a well-formed `PutBlob` is refused as the write it is.
+    /// Together they answer the first of the order: the cap, the expected id, the count of the entries, the key.
+    #[test]
+    fn put_blob_refuses_its_own_faults_before_the_gate_and_the_stop() {
+        let dir = tempfile::tempdir().unwrap();
+        let (node, _notes) = gated_node(&dir.path().join("app.persia"));
+        let faults = put_blob_faults;
+
+        // No permit to give: a handler that went to the gate first would be pending.
+        let held = node
+            .gate
+            .try_acquire_many(u32::try_from(PERMITS).unwrap())
+            .unwrap();
+        let mut cx = Context::from_waker(Waker::noop());
+        for (what, request, code, name, message) in faults() {
+            let mut call = node.put_blob(Request::new(request));
+            let Poll::Ready(answer) = call.as_mut().poll(&mut cx) else {
+                panic!("{what}: the handler waits for the gate");
+            };
+            assert_fault(what, &answer.unwrap_err(), code, name, message);
+        }
+        // The control: a well-formed `PutBlob` does wait there.
+        let mut waiting = node.put_blob(putting_blob(SENT_BLOB));
+        assert!(waiting.as_mut().poll(&mut cx).is_pending());
+        drop(waiting);
+        drop(held);
+
+        // A stopping node: the same answers, where a well-formed `PutBlob` is refused as a write.
+        node.stop();
+        for (what, request, code, name, message) in faults() {
+            let refused = block_on(node.put_blob(Request::new(request))).unwrap_err();
+            assert_fault(what, &refused, code, name, message);
+        }
+        let refused = block_on(node.put_blob(putting_blob(SENT_BLOB))).unwrap_err();
+        assert_not_serving("PutBlob", &refused, "stopping");
+
+        // A closing node has no database to ask, and the request's own faults are still answered first.
+        block_on(node.close()).unwrap();
+        for (what, request, code, name, message) in faults() {
+            let refused = block_on(node.put_blob(Request::new(request))).unwrap_err();
+            assert_fault(what, &refused, code, name, message);
+        }
+        let refused = block_on(node.put_blob(putting_blob(SENT_BLOB))).unwrap_err();
+        assert_not_serving("PutBlob", &refused, "stopping");
+    }
+
+    /// SPEC §12.2 (ROADMAP 13.0.7): `GetBlob` checks `min_seq` first, then the reference, then the cap, then reads;
+    /// a stopping node serves it, and a closing one answers `PERSIA_CLOSED` whatever the reference, since the
+    /// `min_seq` check asks the database first.
+    #[test]
+    fn get_blob_checks_in_the_specs_order_and_is_served_while_stopping() {
+        let dir = tempfile::tempdir().unwrap();
+        let (node, _notes) = gated_node(&dir.path().join("app.persia"));
+        let stored = block_on(node.put_blob(putting_blob(SENT_BLOB)))
+            .unwrap()
+            .into_inner();
+        let held = stored.blob_ref.unwrap();
+        let committed = stored.manifest_seq;
+        let asking = |blob_ref: Option<proto::BlobRef>, min_seq: u64| {
+            block_on(node.get_blob(Request::new(proto::GetBlobRequest { blob_ref, min_seq })))
+        };
+        let broken = proto::BlobRef {
+            blob_id: "nope".to_owned(),
+            size: u64::MAX,
+            chunk_size: 0,
+            ..proto::BlobRef::default()
+        };
+        let mut over = held.clone();
+        over.size = 16_777_217;
+
+        for _ in 0..2 {
+            // `min_seq` above the newest commit, whatever the reference.
+            for blob_ref in [None, Some(broken.clone()), Some(held.clone())] {
+                let ahead = asking(blob_ref, committed + 1).unwrap_err();
+                assert_eq!(ahead.code(), Code::Aborted, "{ahead:?}");
+                assert_eq!(error_code(&ahead), "PERSIA_CONFLICT");
+            }
+            let absent = asking(None, committed).unwrap_err();
+            assert_eq!(absent.code(), Code::InvalidArgument, "{absent:?}");
+            assert_eq!(absent.message(), "a GetBlob request holds no blob_ref");
+            // The id's form before the size: a broken reference over the cap is invalid, not a limit.
+            let invalid = asking(Some(broken.clone()), committed).unwrap_err();
+            assert_eq!(invalid.code(), Code::InvalidArgument, "{invalid:?}");
+            assert_eq!(error_code(&invalid), "PERSIA_INVALID_ARGUMENT");
+            // The cap before the read: the database holds this id, with another size.
+            let limit = asking(Some(over.clone()), committed).unwrap_err();
+            assert_eq!(limit.code(), Code::ResourceExhausted, "{limit:?}");
+            assert_eq!(error_code(&limit), "PERSIA_LIMIT");
+            assert_eq!(
+                limit.message(),
+                "a blob of 16777217 bytes: a GetBlob message carries at most 16777216"
+            );
+            let read = asking(Some(held.clone()), committed).unwrap().into_inner();
+            assert_eq!(
+                (read.data.as_slice(), read.manifest_seq),
+                (SENT_BLOB, committed)
+            );
+            // The second round is on a stopping node: the same answers.
+            node.stop();
+        }
+
+        block_on(node.close()).unwrap();
+        for blob_ref in [None, Some(broken), Some(over), Some(held)] {
+            let closed = asking(blob_ref, 0).unwrap_err();
+            assert_not_serving("GetBlob", &closed, "stopping");
+        }
     }
 
     /// SPEC §14 and §12.2 "The stop": the stop ends a write's wait for the gate, with `PERSIA_CLOSED` and nothing
@@ -1421,6 +2006,7 @@ mod tests {
         let mut create = node.create_collection(creating_made());
         let mut dropping = node.drop_collection(dropping_dropped());
         let mut delete = node.delete(deleting_deleted());
+        let mut put_blob = node.put_blob(putting_blob(SENT_BLOB));
         assert!(put.as_mut().poll(&mut cx).is_pending(), "Put");
         assert_eq!(stream.unread(), 0, "the second message waits at the gate");
         assert!(commit.as_mut().poll(&mut cx).is_pending(), "Commit");
@@ -1433,6 +2019,7 @@ mod tests {
             "DropCollection"
         );
         assert!(delete.as_mut().poll(&mut cx).is_pending(), "Delete");
+        assert!(put_blob.as_mut().poll(&mut cx).is_pending(), "PutBlob");
         let before = node.with_db(&id, AsyncDb::committed_seq).unwrap().unwrap();
 
         node.stop();
@@ -1444,6 +2031,7 @@ mod tests {
         assert_not_serving("CreateCollection", &within(create).unwrap_err(), "stopping");
         assert_not_serving("DropCollection", &within(dropping).unwrap_err(), "stopping");
         assert_not_serving("Delete", &within(delete).unwrap_err(), "stopping");
+        assert_not_serving("PutBlob", &within(put_blob).unwrap_err(), "stopping");
         assert_eq!(node.gate.available_permits(), 0);
         drop(permits);
         // No refused write was queued: the seq, the collections and the documents are as before the stop.
@@ -1458,6 +2046,14 @@ mod tests {
         assert!(found.get("first").unwrap().is_some());
         assert!(found.get("second").unwrap().is_none());
         assert!(found.get("deleted").unwrap().is_some());
+        // Nor the blob of the refused `PutBlob`.
+        let refused = reference_of(SENT_BLOB);
+        let not_stored = db.get_blob_range(&refused, 0..refused.size()).unwrap_err();
+        assert_eq!(
+            not_stored.code(),
+            persia::ErrorCode::NotFound,
+            "{not_stored}"
+        );
         db.close().unwrap();
 
         // (b) A batch queued behind a held job when the stop begins: the stop does not end the wait for it.

@@ -1,5 +1,6 @@
-//! SIGTERM under load (SPEC §14): clients call in a loop when the signal comes. The server ends the calls in
-//! flight, refuses the rest, closes the database and exits 0; what it answered is in the file.
+//! SIGTERM under load (SPEC §14): clients call in a loop when the signal comes, `Search` and `PutBlob` among their
+//! calls (ROADMAP 13.0.6, 13.0.7). The server ends the calls in flight, refuses the rest, closes the database and
+//! exits 0; what it answered is in the file, every blob of an answered `PutBlob` included.
 //!
 //! And SIGTERM under peers that never end (ROADMAP 13.0.20): the stop waits for them up to its bound, then closes
 //! the database without them.
@@ -54,49 +55,145 @@ struct Ended {
     put: Vec<Place>,
     /// The stream that was refused or lost, if the last call was one.
     stream: Option<Stream>,
+    /// The blobs of the answered `PutBlob`s: each reference, with the bytes that were sent.
+    blobs: Vec<(proto::BlobRef, Vec<u8>)>,
+    /// How many `Search`es were answered, each with the documents of an answered stream.
+    searches: usize,
     newest: u64,
-    /// The status of the last call.
+    /// The call that failed, and its status.
+    last: &'static str,
     status: Status,
 }
 
-/// One client: a create, a small `Put` stream for the collection it just created, a commit, a listing, and again,
-/// until a call fails. The connection is closed then, with the client: the stop waits for it.
+/// The size of a blob of the stop scenario: nothing, one byte, the sizes around the 64 KiB up to which a writer
+/// keeps a blob inside its manifest (SPEC §9.1.1), small ones, and one in eight above a megabyte, which is long
+/// enough to write that the signal finds some of them in flight.
+fn a_blob_size(rng: &mut Rng) -> usize {
+    let below = |rng: &mut Rng, bound: u64| usize::try_from(rng.below(bound)).unwrap();
+    match rng.below(8) {
+        0 => below(rng, 2),
+        1 => 65_535 + below(rng, 3),
+        2 => 1_000_000 + below(rng, 500_000),
+        _ => below(rng, 20_000),
+    }
+}
+
+/// The steps of a client's loop, by the step's number modulo six.
+const CREATE: u64 = 0;
+const PUT: u64 = 1;
+const SEARCH: u64 = 2;
+const COMMIT: u64 = 3;
+const PUT_BLOB: u64 = 4;
+
+/// The `Search` step of a client: every document of one of its collections, at the newest `manifest_seq` it was
+/// told. An answer is the ids of the stream that collection holds, and nothing else.
+async fn search_step(
+    client: &mut Client,
+    (collection, ids): &(String, Vec<String>),
+    newest: u64,
+    me: u64,
+) -> Result<u64, Status> {
+    let found = client
+        .search(searching(collection, EVERY_DOCUMENT, newest))
+        .await?
+        .into_inner();
+    assert_eq!(
+        hit_ids(&found.response_json),
+        *ids,
+        "client {me}: Search of {collection:?} did not find the documents of its answered stream"
+    );
+    Ok(found.manifest_seq)
+}
+
+/// The `PutBlob` step of a client: the answer's `manifest_seq`, and the reference it carries with the bytes sent.
+async fn put_blob_step(
+    client: &mut Client,
+    data: Vec<u8>,
+    context: &str,
+) -> Result<(u64, (proto::BlobRef, Vec<u8>)), Status> {
+    let answer = client.put_blob(blob_of(data.clone())).await?.into_inner();
+    let seq = answer.manifest_seq;
+    Ok((seq, (stored_reference(answer, &data, context), data)))
+}
+
+/// One client: a create, a small `Put` stream for the collection it just created, a `Search` of that collection or
+/// of the one before it, a commit, a `PutBlob`, a listing, and again, until a call fails. The connection is closed
+/// then, with the client: the stop waits for it.
+///
+/// Each collection is this client's own and holds the documents of one answered stream, so a `Search` that is
+/// answered has one right answer, before the signal and after it (SPEC §14: a read is still served): the ids of that
+/// stream. It searches the collection of this cycle, whose documents no call has committed yet, or the one of the
+/// cycle before, which a `Commit` followed.
 async fn client(addr: SocketAddr, me: u64, mut rng: Rng, answers: Arc<AtomicUsize>) -> Ended {
     let mut client = connect(addr).await.unwrap();
-    let (mut created, mut put) = (Vec::new(), Vec::new());
-    let mut newest = 0;
+    let (mut created, mut put, mut blobs) = (Vec::new(), Vec::new(), Vec::new());
+    // The collections that hold a stream, in the order created, each with the sorted ids of its documents.
+    let mut holding: Vec<(String, Vec<String>)> = Vec::new();
+    let (mut newest, mut searches) = (0, 0);
     let mut n = 0_u64;
     loop {
+        let step = n % 6;
         let name = format!("c{me}n{n}");
         // The step after a create: a stream for the collection of that create, which was answered.
-        let stream = (n % 4 == 1).then(|| small_stream(&mut rng, &format!("c{me}n{}", n - 1), n));
-        let answer = match (n % 4, &stream) {
-            (0, _) => client
-                .create_collection(named(&name))
-                .await
-                .map(|created| created.into_inner().manifest_seq),
-            (_, Some(stream)) => client
-                .put(support::sent(messages(stream)))
-                .await
-                .map(|put| put.into_inner().manifest_seq),
-            (2, _) => client
-                .commit(proto::CommitRequest {})
-                .await
-                .map(|committed| committed.into_inner().manifest_seq),
-            _ => client
-                .list_collections(listing(newest))
-                .await
-                .map(|listed| listed.into_inner().manifest_seq),
+        let stream = (step == PUT).then(|| small_stream(&mut rng, &format!("c{me}n{}", n - 1), n));
+        let blob = (step == PUT_BLOB).then(|| {
+            let size = a_blob_size(&mut rng);
+            drawn_bytes(&mut rng, size)
+        });
+        let (answer, last) = match step {
+            CREATE => (
+                client
+                    .create_collection(named(&name))
+                    .await
+                    .map(|created| created.into_inner().manifest_seq),
+                "CreateCollection",
+            ),
+            PUT => {
+                let sent = support::sent(messages(stream.as_ref().unwrap()));
+                let answer = client.put(sent).await;
+                (answer.map(|put| put.into_inner().manifest_seq), "Put")
+            }
+            SEARCH => {
+                let back = usize::try_from(rng.below(2)).unwrap();
+                let held = holding.iter().rev().nth(back).or(holding.last()).unwrap();
+                (search_step(&mut client, held, newest, me).await, "Search")
+            }
+            COMMIT => (
+                client
+                    .commit(proto::CommitRequest {})
+                    .await
+                    .map(|committed| committed.into_inner().manifest_seq),
+                "Commit",
+            ),
+            PUT_BLOB => {
+                let context = format!("client {me}, step {n}");
+                let answer = put_blob_step(&mut client, blob.unwrap(), &context).await;
+                let answer = answer.map(|(seq, stored)| {
+                    blobs.push(stored);
+                    seq
+                });
+                (answer, "PutBlob")
+            }
+            _ => (
+                client
+                    .list_collections(listing(newest))
+                    .await
+                    .map(|listed| listed.into_inner().manifest_seq),
+                "ListCollections",
+            ),
         };
         let seq = match answer {
             Ok(seq) => seq,
             Err(status) => {
                 return Ended {
                     created,
-                    in_doubt: n.is_multiple_of(4).then_some(name),
+                    in_doubt: (step == CREATE).then_some(name),
                     put,
                     stream,
+                    blobs,
+                    searches,
                     newest,
+                    last,
                     status,
                 };
             }
@@ -106,10 +203,20 @@ async fn client(addr: SocketAddr, me: u64, mut rng: Rng, answers: Arc<AtomicUsiz
             "client {me}: manifest_seq went back from {newest} to {seq}"
         );
         newest = seq;
-        if n.is_multiple_of(4) {
-            created.push(name);
+        match step {
+            CREATE => created.push(name),
+            SEARCH => searches += 1,
+            _ => {}
         }
-        put.extend(stream.into_iter().flatten().flatten());
+        if let Some(stream) = stream {
+            let documents: Vec<Place> = stream.into_iter().flatten().collect();
+            let mut ids: Vec<String> = documents.iter().map(|(_, id)| id.clone()).collect();
+            ids.sort_unstable();
+            if let Some((collection, _)) = documents.first() {
+                holding.push((collection.clone(), ids));
+            }
+            put.extend(documents);
+        }
         answers.fetch_add(1, Ordering::SeqCst);
         n += 1;
     }
@@ -126,8 +233,12 @@ struct Told {
     /// are in doubt, and not judged.
     counted: usize,
     documents_in_doubt: usize,
+    /// The blobs of the answered `PutBlob`s, each reference with the bytes that were sent, and how many `Search`es
+    /// were answered with the documents of an answered stream.
+    blobs: Vec<(proto::BlobRef, Vec<u8>)>,
+    searches: usize,
     newest: u64,
-    /// How each client's last call ended, for the report.
+    /// How each client's last call ended, for the report: the call, then its status.
     endings: Vec<String>,
 }
 
@@ -135,9 +246,12 @@ impl Told {
     /// Adds one client's ending. The service refuses a call during a stop only because it is stopping
     /// (`UNAVAILABLE` as `PERSIA_CLOSED`, with `persia-put-count` on a `Put`: a write that reached it once the stop
     /// began, any call once the database is closing; SPEC §14); any other failure of its own fails the test. A
-    /// failure the transport made carries nothing of the server's (SPEC §12.2 "Errors").
+    /// failure the transport made carries nothing of the server's (SPEC §12.2 "Errors"). The rule is one for every
+    /// call of the loop: for a `PutBlob`, whose requests here have no fault of their own, and for a `Search`, which
+    /// the stop serves until the database closes. A `PutBlob` that was refused or lost is in doubt, and not judged.
     fn add(&mut self, ended: Ended, context: &str) {
-        let status = &ended.status;
+        let (status, last) = (&ended.status, ended.last);
+        let context = &format!("{context}: {last}");
         if answered(status) {
             assert_eq!(status.code(), Code::Unavailable, "{context}: {status:?}");
             assert_eq!(
@@ -145,10 +259,14 @@ impl Told {
                 Some("PERSIA_CLOSED"),
                 "{context}: {status:?}"
             );
-            self.endings.push("PERSIA_CLOSED".to_owned());
+            self.endings.push(format!("{last}: PERSIA_CLOSED"));
         } else {
             assert_eq!(error_code(status), None, "{context}: {status:?}");
-            let ending = format!("transport {:?} ({})", status.code(), status.message());
+            let ending = format!(
+                "{last}: transport {:?} ({})",
+                status.code(),
+                status.message()
+            );
             self.endings.push(ending);
         }
         if let Some(stream) = ended.stream {
@@ -157,6 +275,8 @@ impl Told {
         self.acknowledged.extend(ended.created);
         self.in_doubt.extend(ended.in_doubt);
         self.documents.extend(ended.put);
+        self.blobs.extend(ended.blobs);
+        self.searches += ended.searches;
         self.newest = self.newest.max(ended.newest);
     }
 
@@ -183,7 +303,7 @@ impl Told {
                 documents, count,
                 "{context}: {PUT_COUNT} is {count}, which is no whole number of the stream's messages: {stream:?}"
             );
-            let ending = format!("PERSIA_CLOSED, {PUT_COUNT} {count}");
+            let ending = format!("Put: PERSIA_CLOSED, {PUT_COUNT} {count}");
             if let Some(last) = self.endings.last_mut() {
                 *last = ending;
             }
@@ -199,8 +319,8 @@ impl Told {
     }
 
     /// The file after the exit: the lock is released, and the final commit holds every answered create, every
-    /// document that was acknowledged or counted, and no collection nobody asked for. Returns how many creates that
-    /// were not answered are there all the same.
+    /// document that was acknowledged or counted, and no collection nobody asked for; and the file holds every blob
+    /// of an answered `PutBlob`, whole. Returns how many creates that were not answered are there all the same.
     fn assert_kept(&self, path: &Path, context: &str) -> usize {
         verify(path, context);
         let db = Db::open(path).unwrap_or_else(|err| panic!("{context}: {err}"));
@@ -226,8 +346,58 @@ impl Told {
                 "{context}: lost the document {id:?} of {collection:?}, which a Put answered or counted"
             );
         }
+        for (reference, data) in &self.blobs {
+            let read = blob_in(&db, reference).unwrap_or_else(|err| {
+                panic!("{context}: lost the blob {reference:?}, which a PutBlob answered: {err}")
+            });
+            // Not `assert_eq!`: a failure would print both blobs.
+            assert!(
+                read == *data,
+                "{context}: the blob {reference:?} in the file is not the bytes that were put"
+            );
+        }
         db.close().unwrap();
         names.difference(&self.acknowledged).count()
+    }
+
+    /// The restart: a server over the file that the stop left serves every blob of an answered `PutBlob`, whole,
+    /// through `GetBlob` (SPEC §12.2 "Durable when it answers"), and finds the documents that were acknowledged or
+    /// counted with a `Search` of every document of each collection that holds some. Then it stops cleanly.
+    fn assert_served_again(&self, path: &Path, context: &str) {
+        let server = Server::start(path, context);
+        {
+            let runtime = support::Runtime::new();
+            let mut client = reading_blobs(runtime.client(server.addr));
+            for (reference, data) in &self.blobs {
+                let read = get_blob(&runtime, &mut client, reference).unwrap_or_else(|status| {
+                    panic!("{context}: lost the blob {reference:?}, which a PutBlob answered: {status:?}")
+                });
+                assert!(
+                    read == *data,
+                    "{context}: GetBlob of {reference:?} after the restart is not the bytes that were put"
+                );
+            }
+            let mut held: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+            for (collection, id) in &self.documents {
+                held.entry(collection).or_default().push(id);
+            }
+            for (collection, ids) in held {
+                let response = search(&runtime, &mut client, collection, EVERY_DOCUMENT)
+                    .unwrap_or_else(|status| {
+                        panic!("{context}: Search of {collection:?}: {status:?}")
+                    });
+                let found = hit_ids(&response);
+                // A collection holds one stream, and what a count does not cover of it is in doubt: every
+                // document that was answered or counted is found, and the search may find the rest of the stream.
+                for id in ids {
+                    assert!(
+                        found.iter().any(|found| found == id),
+                        "{context}: Search of {collection:?} lost {id:?}, which a Put answered or counted"
+                    );
+                }
+            }
+        }
+        server.stop_cleanly(context);
     }
 }
 
@@ -286,16 +456,21 @@ fn sigterm_under_load_exits_zero_and_keeps_what_was_answered() {
                 .unwrap_or_else(|panic| panic!("{context}: a client failed: {panic}"));
             told.add(ended, &context);
         }
+        told.assert_served_again(&path, &context);
         let applied = told.assert_kept(&path, &context);
+        let bytes: usize = told.blobs.iter().map(|(_, data)| data.len()).sum();
         println!(
             "stop: {context}: exit 0 in {took:?} after {} answers, {} creates answered, {} in doubt \
-             ({applied} applied), {} documents answered or counted ({} counted), {} in doubt, endings {:?}",
+             ({applied} applied), {} documents answered or counted ({} counted), {} in doubt, {} Searches \
+             answered, {} PutBlobs answered ({bytes} bytes), endings {:?}",
             answers.load(Ordering::SeqCst),
             told.acknowledged.len(),
             told.in_doubt.len(),
             told.documents.len(),
             told.counted,
             told.documents_in_doubt,
+            told.searches,
+            told.blobs.len(),
             told.endings,
         );
     }

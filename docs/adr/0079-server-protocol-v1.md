@@ -43,9 +43,10 @@ critic that checked their claims against the sources) laid out the options; the 
    `persia.v2`, served beside v1.
 4. **The calls of SPEC §12.2**: Create, List and Drop collection; `Put` as a client stream of documents with no
    blob bytes, its per-stream rules left to 13.0.5; `Delete`; `Get`, where a missing document is an absent field
-   and not an error; `Search`; unary `PutBlob` and `GetBlob` capped at the maximum message size, with streamed blob
-   calls (11.2.5) added later as new calls; `Commit` with no collection, as `Db::commit` commits every collection;
-   `Stats` with `manifest_seq` and the block cache's counters; `ListCollections` never paged. Every response carries
+   and not an error; `Search`; unary `PutBlob` and `GetBlob` capped at the maximum message size (amended by item
+   10: the cap is 16 MiB of blob data), with streamed blob calls (11.2.5) added later as new calls; `Commit` with
+   no collection, as `Db::commit` commits every collection; `Stats` with `manifest_seq` and the block cache's
+   counters; `ListCollections` never paged. Every response carries
    `manifest_seq`, the newest committed manifest seq the node had published, a lower bound and not the snapshot read
    (on the writer a read also sees uncommitted writes, §8.4); `Get`, `Search`, `GetBlob` and `ListCollections`
    take `min_seq`, `0` meaning none. Over gRPC the expected blob id of §9.6 becomes an optional `PutBlobRequest`
@@ -195,6 +196,134 @@ critic that checked their claims against the sources) laid out the options; the 
      tests do not pause tokio's clock (`test-util`): a paused clock advances whenever the runtime is idle, and
      the runtime is idle while a job runs on the database's threads (ADR-0064), so a bound around a database
      call would expire at once. The server does not turn on `persia`'s `test-hooks` either.
+9. **`Search` (ROADMAP 13.0.6; added 2026-12-26, part 35).** No message changes: the rules item 4 left open are
+   SPEC §12.2's. From this leaf on the calls not served yet are `PutBlob` and `GetBlob` (13.0.7).
+   - **The embedded call, with no validation of the server's own**, as `Delete` and `Get` (item 8). The handler
+     checks `min_seq`, looks the collection up by name, and queues `AsyncCollection::search_json_text`; it reads
+     `manifest_seq` after the search. So a `min_seq` above the newest commit is item 7's refusal also when the
+     collection does not exist or the request is not JSON, and an unknown collection with a request that is not
+     JSON is `NOT_FOUND`: the request's JSON is read on the database's thread, after the lookup.
+   - **Where the text is written.** `response_json` is the text `SearchResponse::to_json` writes (item 1). The
+     facade gains `search_json_text`, which writes it inside the search's job (ADR-0063 and ADR-0064, amended for
+     13.0.6): a page is work in proportion to its data (up to 10 000 hits with whole documents), and the
+     runtime's threads serve every other call. The alternative, awaiting `search_json` and calling `to_json` in the
+     handler, needed no facade change and put that work on the runtime. How long `to_json` takes for a large page
+     was not measured: the choice does not depend on the number.
+   - **The codes are item 7's table**, by the facade's classification: an unknown collection `NOT_FOUND`; a
+     request's JSON that is not valid (malformed, an unknown or repeated key, a value of another shape, an empty
+     text), one over 1 MiB, and a cursor that is stale, another collection's, another request's or garbled
+     `INVALID_ARGUMENT`; `offset + limit` over 10 000, more than 16 facets or sort keys, a facet's size and a
+     query limit `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`; a `timeout_ms` that passed `DEADLINE_EXCEEDED` with
+     `PERSIA_CANCELLED`. The request over 1 MiB is a fourth "too large" answer beside item 8's three. A client
+     cannot tell a stale cursor, after which it pages again from the top, from a malformed request by the code,
+     and a cursor goes stale by any write and by a merge, the server's own background work included. A code of
+     its own would change the facade's classification and the C ABI's table: ROADMAP 13.0.30, not this leaf.
+   - **A client that cancels or disconnects** adds no mechanism: the handler's future is dropped, a search still
+     queued is skipped, and one that has started stops at its next check (ADR-0064 item 13). The server's tests
+     show the queued half, through the block cache's counters, with no hook. That a search which has started stops
+     is the facade's test: showing it through the server needs `persia`'s `test-hooks`, a manifest change.
+   - **The stop is unchanged** (ADR-0064, amended for 13.0.20): a `Search` is a read, served until the database
+     closes, and one still queued then reads `PERSIA_CLOSED`. A search that is running at the bound holds the
+     close with no limit; cancelling the reads in flight at the bound is the stop's design, which 13.0.10 owns.
+   - **No bound on the response.** The server sets no send limit (item 8), `limit` reaches 10 000, and a hit
+     carries its whole document unless `projection` narrows it; tonic refuses a message of 4 GiB only after the
+     text is built in memory. A bound of this call's own was the alternative. One bound for every response is
+     13.0.12's, as for `Get`; until then the client's levers are `limit` and `projection`, and its receive limit,
+     4 MiB by default in tonic, decides what it reads.
+   - **The tests compare with the served database's own handle.** A hit's cursor holds its snapshot's seq and its
+     memtable view's version (SPEC §7.4), so a second database, which the differential test of item 8's calls
+     uses, would write another text for the same documents. The server's text is compared byte for byte with
+     `search_json(...).to_json()` on a handle taken before the database went to the server, with no write between
+     the two; a request that relaxes sets the largest budget (SPEC §7.6), so its page does not depend on the
+     machine's load. The tests read a response's fields with a JSON reader of their own (`tests/support/json.rs`):
+     the crate has no JSON dependency, and gains none.
+10. **`PutBlob` and `GetBlob` (ROADMAP 13.0.7; added 2026-12-26, part 35).** The server now serves every call of
+    the service: none answers `UNIMPLEMENTED` any more, so item 7's "a call not served yet is `UNIMPLEMENTED`" and
+    item 9's list of calls not served have no case left. `UNIMPLEMENTED` is tonic's answer for a path the service
+    does not have, without `persia-error-code`; a client reads it as "this server is older than the call"
+    (SPEC §12.2, "Errors"). The helper that made the status for a call not served leaves the server with its last
+    caller.
+    - **The cap is 16 MiB of blob data, not "the maximum message size"** (this amends item 4). One number
+      (16 777 216 bytes; `MAX_BLOB_BYTES`, one constant) for both calls, and the size a document's text may
+      have. The alternative was tonic's `OUT_OF_RANGE` alone: a cap of "what fits the message", a number that
+      moves with a request's `mime` and `user_meta` and has no code a client can branch on. The receive limit
+      stays item 8's 17 MiB: the longest request the cap allows is 16 814 697 bytes (data of the cap, a `mime`
+      of 255 bytes, 32 `user_meta` entries of 128 and 1024 bytes, an expected id), which a constant assertion in
+      the server and a test of the encoded message in `persia-proto` both hold under it. So the transport's
+      `OUT_OF_RANGE` meets no request the cap allows, and data over the cap in a message under the limit is the
+      server's own refusal, `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`: a fifth "too large" answer beside item 8's
+      three and item 9's. Every blob `PutBlob` took fits a `GetBlob` answer. The cap is fixed until 13.0.12; a
+      message size set under the cap there would leave `PutBlob` unable to reach it while `GetBlob` still sends
+      up to it, which that leaf settles.
+    - **The expected id and its echo.** `PutBlobRequest.expected_blob_id = 4` is item 4's field, `optional` so
+      that an empty text is a fault and not "none". `PutBlobResponse.expected_blob_id = 3` echoes the id the
+      server checked, absent when it checked none: item 3's rule, since a server older than the field skips it
+      and stores the bytes unchecked. A client that sent an id and reads no echo compares the returned `blob_id`
+      itself. The alternatives were no echo (the blob is then stored by a server that skipped the field) and a
+      capability the server advertises (no such mechanism exists). There is no expected size: the message's
+      data is the whole blob.
+    - **A few checks are the server's own**, made before the call waits for anything, with
+      `PERSIA_INVALID_ARGUMENT` or `PERSIA_LIMIT` in the status (item 7): data over the cap; an absent `BlobRef`;
+      an id (the expected one, or a reference's `blob_id`) that is not 64 lowercase hex digits, which has no
+      embedded counterpart because the embedded API takes a `BlobId`, not a text; more `user_meta` entries than
+      a blob may have (32, §9.1; below); a `user_meta` key that appears twice, where the embedded options, a
+      map, would keep the last value silently; and a reference's `size` over the cap. Everything else is the
+      embedded call with its codes and messages (`put_blob` with `PutBlobOptions`; `persia::blob_ref` and
+      `get_blob_range` over the whole blob): a second validator of §9.1's value rules would drift from the
+      facade's. An empty `mime` in a `PutBlob` request is no `mime` given; in a `GetBlob` reference it is a
+      fault, as `persia::blob_ref` has it. The conversions between the wire's `BlobRef` and the facade's are in
+      one module of the server.
+    - **The count of the `user_meta` entries is checked by the server, before it gathers them** (added in the
+      batch's review, 2026-12-26; a departure from "the server's own checks are the absent reference, the two
+      ids' form, the repeated key and the cap" as this item was first decided). The count is one of the embedded
+      rules, and left to the embedded API it was checked last: the server gathered every entry of a message into
+      a map, to find a key given twice, before anything counted them, and `PutBlob` held that map while it
+      waited for its turn among the writes. Measured before the change: a message of 16 000 000 bytes that is
+      2 000 000 entries took about 48 times its size as a `PutBlob` and about 20 times as a `GetBlob`
+      reference, where the decoded message alone is about 11 times (measured after the change: about 11 times
+      for both, SPEC §12.2 "Message sizes"). So both calls now refuse more than 32 entries by their count,
+      before any map is built and before the repeated key is looked for: `INVALID_ARGUMENT` with
+      `PERSIA_INVALID_ARGUMENT`, in the format layer's words for that fault ("33 user_meta entries, at most 32
+      allowed"), without the embedded context in front. The number is the
+      facade's constant (`BlobRef::MAX_META_ENTRIES`), not a second one, so the rule cannot drift. A message
+      of 33 entries that share keys is refused by its count too, where the embedded map would have held fewer
+      than 33. In the repeated key's message a key over 128 bytes, the longest a key may be, is named by its
+      length and not quoted: a status does not carry a peer's megabytes back. What the transport's decoding of
+      such a message costs, before any handler runs, is not changed by this: 13.0.12 bounds it.
+    - **The order of `PutBlob`'s checks**: its own faults, then the write's (the gate, the stop, a read-only
+      node), then the store's. So data over the cap is `PERSIA_LIMIT` also on a stopping or a read-only node,
+      and a fault of the request never waits behind another write. `GetBlob` checks `min_seq` first, as `Get`
+      does, then the reference in SPEC §12.2's order, and the cap on the `size` the reference gives before
+      anything is queued: a reference over the cap is `PERSIA_LIMIT` also when the database does not hold its
+      blob. That size is the caller's and cannot make the server read more than the cap, because the read
+      checks the reference against the stored blob before it reads or reserves anything (§9.6).
+    - **Durable with no `Commit`.** `PutBlob` answers once the embedded `put_blob` returned, when the blob is
+      bound and durable (§9.5 step 1). A blob is not a write of a collection: it does not move `manifest_seq`,
+      and a test reopens the database after a stop with no `Commit` and reads the blob. What a kill leaves is
+      the system tests' crash scenario, which this leaf's tests do not run.
+    - **A second put of the same bytes is one blob and is not free on disk.** Measured (Linux, 2026-12-26, a
+      blob of 200 000 bytes): the pack is 212 480 bytes after the first put and grows by 200 064 with each later
+      put of the same bytes (412 544, 612 608), through the server's stop too; the next read-write open cut it
+      back to 212 480. With another blob of 100 000 bytes put after the duplicate (512 736), the reopen cut
+      nothing: the duplicate's 200 064 bytes stay until a pack rewrite (`persia gc`). A small blob is written
+      again as a large one is: one of 1 000 bytes gave 13 480, then 14 544 and 15 608, and 13 480 after the
+      reopen. Only the empty blob, which has no bytes, adds nothing (12 408 after each put). The server adds
+      nothing of its own before the write: the store's behaviour is the embedded API's (§9.2, §9.3). What bounds
+      a client that repeats a put is 13.0.12's, with the other limits.
+    - **The server never collects.** A blob no document names stays until `persia gc`, which takes the writer's
+      lock and so runs on a database no server holds (a collection through the embedded API is ROADMAP 10.1.47,
+      v1.1). `PutBlob` gives a blob no expiry: the client puts the document that names it before anyone runs
+      `persia gc`.
+    - **No send limit** (item 8): a `GetBlob` answer is at most the cap by the check above, the one response
+      the server bounds. A tonic client reads 4 MiB by default and raises its own limit for a larger blob. One
+      `GetBlob` holds its answer, one chunk's scratch and tonic's encoded copy, and reads are not gated: the
+      calls in flight multiply that, which 13.0.12 bounds.
+    - **The tests** compare each call with the embedded API on a second database fed the same calls (the
+      reference field by field, the bytes, codes and messages; a seeded sequence), read the served file through
+      a read-only embedded open while the server runs, and, inside the crate, read through the node's own
+      handle. A blob's reference holds nothing of the database it came from, unlike a search cursor (item 9),
+      so a second database is a fair twin here. The round trip at the cap sends and receives 16 MiB under the
+      lock the size tests already share.
 
 ## Alternatives
 

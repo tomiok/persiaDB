@@ -14,11 +14,12 @@ use super::put::{bare, batch, put, put_count};
 use super::support::{framed, message, raw};
 use super::*;
 
-/// Held by each test here for its whole run, so that one message of 17 to 19 MiB is resident at a time, with its
-/// copies in the client, the transport and the server, whatever the number of test threads.
+/// Held by each test here, and by the tests of `blobs` that send or read a blob of the cap, for its whole run, so
+/// that one message of 16 to 19 MiB is resident at a time, with its copies in the client, the transport and the
+/// server, whatever the number of test threads.
 static ONE_LARGE_MESSAGE: Mutex<()> = Mutex::new(());
 
-fn one_large_message() -> MutexGuard<'static, ()> {
+pub(super) fn one_large_message() -> MutexGuard<'static, ()> {
     // A test that failed while it held the lock left nothing behind it that the next one reads.
     ONE_LARGE_MESSAGE
         .lock()

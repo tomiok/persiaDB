@@ -787,3 +787,33 @@ cannot name (the gap ROADMAP 10.1.87 names for a schema's JSON). The owner decid
    Left as they are, each with its leaf: a text over 16 MiB is `InvalidArgument` where SPEC §6.4.1 lists the size
    under its limits (ROADMAP 10.1.88), and the texts are read with the schema the collection has before the writer
    is taken (ROADMAP 10.1.90, as `put_json`).
+
+## Amendment (2026-12-26): `search_json_text`, a search that returns its response as JSON text (ROADMAP 13.0.6)
+
+The server's `Search` returns the response's JSON as text, "the text `SearchResponse::to_json` writes, passed
+through unchanged" (SPEC §12.2). The facade had the two halves and no call for both: `search_json` returns a
+`SearchResponse`, and `SearchResponse::to_json` writes it. An async caller awaited `AsyncCollection::search_json`
+and then wrote the page on its own thread, which for `persia-server` is a thread of its runtime, the ones that
+serve every other call; the work is in proportion to the page (up to 10 000 hits, each with its whole document).
+`get_json` has no such step: it writes its text inside its job. The owner decided on 2026-12-26 (part 35,
+decision 1):
+
+1. **`Collection::search_json_text(&self, json: &str) -> Result<String>`** is `search_json(json)?.to_json()` in one
+   call: the response JSON of SPEC §7.5.2 for that search, byte for byte the text `to_json` writes, since it is
+   that call. It joins the JSON calls of item 4 (`put_json`, `get_json`, `search_json`, `schema_json`). Its errors
+   are `search_json`'s, unchanged, and then `to_json`'s `Io` for a broken invariant, which a response a search
+   returned never meets.
+2. **`AsyncCollection::search_json_text(&self, json: impl Into<String>) -> JobFuture<String>`** is its async form
+   (ADR-0064, amendment of ROADMAP 13.0.6): one job of the pool reads the request, runs the search and writes the
+   text, so the server's handler awaits one future and writes nothing itself, as for `Get`.
+3. **The synchronous call exists for the twin.** A synchronous caller could write the two calls itself. It is
+   there so that the async call has a synchronous form to be tested against, as ADR-0064 asks of every async call
+   (`get_json`, `put_batch_json` and `create_collection_json_stored` each have one).
+4. **No new type, and nothing parsed back.** `SearchResponse` stays the typed result and the one source of the
+   text (ADR-0065, amended). How long `to_json` takes for a large page was not measured: the decision does not
+   depend on the number, only on where the work runs.
+5. Additive: two lines of `crates/persia/public-api.txt`, a minor release (`docs/stability.md`), each with a doctest
+   (the amendment of ROADMAP 10.3.1). Tested in `crates/persia/tests/search.rs` (the text against
+   `search_json(json)?.to_json()` for a dozen requests, and errors that pass unchanged, a stale cursor among them)
+   and in `tests/async_calls.rs` (a search job of the pool, against the synchronous call on the same snapshot),
+   and through the server in `crates/persia-server/tests/grpc/search.rs` and `src/service.rs`.
