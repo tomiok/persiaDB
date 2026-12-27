@@ -74,7 +74,7 @@ health checks, observability, and the container image are the design.
 
 The `persia-server` binary in the released v0.1.0-alpha archives is the earlier placeholder: it answers only
 `--version`, and otherwise prints a line that starts "persia-server: not implemented" and exits with status 1.
-`persia-server` and `persia-proto` stay off crates.io until the server serves documents and search (13.0.5, 13.0.6).
+`persia-server` and `persia-proto` stay off crates.io until authentication and limits land (13.0.11, 13.0.12).
 
 Every response carries `manifest_seq`, the newest committed manifest the node had published. After a `Commit`, a read
 whose `min_seq` is the commit's `manifest_seq` sees everything that commit covers (read-your-writes). A failed call

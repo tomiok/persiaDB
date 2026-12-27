@@ -551,7 +551,10 @@ impl Caller {
 fn versions(response_json: &str) -> Vec<(String, u64)> {
     let mut found: Vec<(String, u64)> = hit_documents(response_json)
         .iter()
-        .map(|document| (document.at("id").text().to_owned(), whole(document.at("v"))))
+        .map(|document| {
+            let id = document.get("id").unwrap().as_str().unwrap();
+            (id.to_owned(), document.get("v").unwrap().as_u64().unwrap())
+        })
         .collect();
     found.sort_unstable();
     found
@@ -905,21 +908,23 @@ fn naming(id: &str, reference: &proto::BlobRef) -> String {
 
 /// The reference that a document a search or a `Get` returned names: its `blob` object (SPEC §6.4.1 "Output").
 #[track_caller]
-fn named_by(document: &Json) -> proto::BlobRef {
-    let blob = document.at("blob");
-    let entry = |meta: &Json, key: &str| proto::MetaEntry {
-        key: key.to_owned(),
-        value: meta.at(key).text().to_owned(),
+fn named_by(document: &Value) -> proto::BlobRef {
+    let blob = document.get("blob").unwrap().as_object().unwrap();
+    let entry = |(key, value): (&String, &Value)| proto::MetaEntry {
+        key: key.clone(),
+        value: value.as_str().unwrap().to_owned(),
     };
+    // The annotations in the byte order of their keys, which is the order of `serde_json`'s map and the one a
+    // reference of the protocol has. A blob of this scenario has one annotation at most ([`BlobCaller::put_new`]), so
+    // the order in which the text writes them has no case here.
     let user_meta = blob.get("user_meta").map_or_else(Vec::new, |meta| {
-        let keys = meta.keys().into_iter();
-        keys.map(|key| entry(meta, key)).collect()
+        meta.as_object().unwrap().iter().map(entry).collect()
     });
     proto::BlobRef {
-        blob_id: blob.at("blob_id").text().to_owned(),
-        size: whole(blob.at("size")),
-        mime: blob.at("mime").text().to_owned(),
-        chunk_size: whole(blob.at("chunk_size")),
+        blob_id: blob.get("blob_id").unwrap().as_str().unwrap().to_owned(),
+        size: blob.get("size").unwrap().as_u64().unwrap(),
+        mime: blob.get("mime").unwrap().as_str().unwrap().to_owned(),
+        chunk_size: u32::try_from(blob.get("chunk_size").unwrap().as_u64().unwrap()).unwrap(),
         user_meta,
     }
 }
@@ -1094,7 +1099,7 @@ fn blobs_recovered(server: &Server, state: &Mutex<Blobs>, context: &str) {
         .unwrap_or_else(|status| panic!("{context}: Search of {FILES:?}: {status:?}"));
     let mut found = BTreeSet::new();
     for document in hit_documents(&response) {
-        let id = document.at("id").text().to_owned();
+        let id = document.get("id").unwrap().as_str().unwrap().to_owned();
         let put = state.named.get(&id).or_else(|| state.in_doubt.get(&id));
         let Some((reference, data)) = put.and_then(|at| state.answered.get(*at)) else {
             panic!("{context}: Search found a document nobody put: {document:?}");

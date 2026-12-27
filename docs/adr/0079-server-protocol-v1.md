@@ -236,7 +236,11 @@ critic that checked their claims against the sources) laid out the options; the 
      `search_json(...).to_json()` on a handle taken before the database went to the server, with no write between
      the two; a request that relaxes sets the largest budget (SPEC §7.6), so its page does not depend on the
      machine's load. The tests read a response's fields with a JSON reader of their own (`tests/support/json.rs`):
-     the crate has no JSON dependency, and gains none.
+     the crate has no JSON dependency, and gains none. **Amended 2026-12-27 (part 36):** the tests read through
+     `serde_json`, a dev-dependency of the crate, and the reader of their own is deleted. The server still parses no
+     JSON text and has no direct JSON dependency outside its tests. `serde_json`'s `Value` sorts an object's keys (the
+     workspace does not turn `preserve_order` on, ADR-0065), so a test that checks the order of a response's keys
+     checks it on the response's text.
 10. **`PutBlob` and `GetBlob` (ROADMAP 13.0.7; added 2026-12-26, part 35).** The server now serves every call of
     the service: none answers `UNIMPLEMENTED` any more, so item 7's "a call not served yet is `UNIMPLEMENTED`" and
     item 9's list of calls not served have no case left. `UNIMPLEMENTED` is tonic's answer for a path the service

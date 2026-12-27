@@ -984,7 +984,7 @@ fn hostile_search_requests_are_refused_with_the_specs_status() {
     // response says that the text was cut. The page is the default one, 20 of the 40 documents.
     let longest = session.search("notes", &sized(1 << 20)).unwrap();
     assert_eq!(hit_ids(&longest).len(), 20);
-    assert!(Json::parse(&longest).at("query_truncated").bool());
+    assert!(parsed(&longest)["query_truncated"].as_bool().unwrap());
 
     // A filter nested deeper than `max_depth`, 32 (§7.1.3): past a limit, which is not an invalid request.
     let deep = format!(
@@ -1085,9 +1085,11 @@ fn token_of(body: &[u8]) -> String {
 /// The cursor tokens of a response's hits, in their order (SPEC §7.5.2).
 #[track_caller]
 fn cursors(response_json: &str) -> Vec<String> {
-    let response = Json::parse(response_json);
-    let hits = response.at("hits").list().iter();
-    hits.map(|hit| hit.at("cursor").text().to_owned()).collect()
+    let response = parsed(response_json);
+    let hits = response.get("hits").unwrap().as_array().unwrap();
+    hits.iter()
+        .map(|hit| hit.get("cursor").unwrap().as_str().unwrap().to_owned())
+        .collect()
 }
 
 /// The search the cursor scenario pages: sorted by a field, so that a cursor holds a sort value and a sort key.

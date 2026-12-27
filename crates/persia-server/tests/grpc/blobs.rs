@@ -19,8 +19,7 @@ use super::documents::{assert_refused, get};
 use super::errors::{ERROR_CODE, is_generated, request_id, text};
 use super::put::{batch, put};
 use super::sizes::one_large_message;
-use super::support::json::Json;
-use super::support::{Rng, seed};
+use super::support::{Rng, key_offset, keys_as_written, parsed, seed};
 use super::*;
 
 /// The `mime` of a blob that was given none: the embedded default (SPEC §9.6).
@@ -393,15 +392,6 @@ fn data_over_the_cap_is_a_limit_and_a_message_over_the_maximum_is_tonics() {
     db.close().unwrap();
 }
 
-/// The whole number a JSON number writes: the tests' reader keeps numbers as `f64`, exact for these sizes.
-#[track_caller]
-fn whole<T: std::str::FromStr>(number: &Json) -> T
-where
-    T::Err: std::fmt::Debug,
-{
-    format!("{:.0}", number.number()).parse().unwrap()
-}
-
 /// A document's reference read back through `GetBlob` (SPEC §12.2, §6.4.1): `PutBlob` stores the bytes, a `Put`
 /// puts a document whose `blob` object holds the reference, into a collection made by `CreateCollection`, `Get`
 /// returns the document, and the reference taken from its JSON reads the blob, byte for byte.
@@ -439,24 +429,34 @@ fn a_documents_blob_reference_reads_back_through_get_blob() {
     put(&served, &mut client, vec![batch("files", &[&document])]).unwrap();
 
     let got = get(&served, &mut client, "files", "cat", 0).unwrap();
-    let read = Json::parse(&got.document_json.unwrap());
-    assert_eq!(read.keys(), ["id", "blob", "title"]);
-    let blob = read.at("blob");
+    let document_json = got.document_json.unwrap();
+    let read = parsed(&document_json);
+    // Every order of keys below is the text's: `serde_json` sorts the keys of the value it reads, so the keys of
+    // an object are put in the order of their byte offsets in the text the server sent. The first object after the
+    // document's `"blob"` is the blob, and the first after the blob's `"user_meta"` is the annotations.
     assert_eq!(
-        blob.keys(),
+        keys_as_written(&document_json, &read),
+        ["id", "blob", "title"]
+    );
+    let blob = &read["blob"];
+    let blob_text = document_json
+        .get(key_offset(&document_json, "blob")..)
+        .unwrap();
+    assert_eq!(
+        keys_as_written(blob_text, blob),
         ["blob_id", "chunk_size", "mime", "size", "user_meta"],
         "the keys of SPEC §6.4.1's output, in byte order"
     );
-    let meta = blob.at("user_meta");
+    let meta = &blob["user_meta"];
+    let meta_text = blob_text.get(key_offset(blob_text, "user_meta")..).unwrap();
     let from_document = proto::BlobRef {
-        blob_id: blob.at("blob_id").text().to_owned(),
-        size: whole(blob.at("size")),
-        mime: blob.at("mime").text().to_owned(),
-        chunk_size: whole(blob.at("chunk_size")),
-        user_meta: meta
-            .keys()
+        blob_id: blob["blob_id"].as_str().unwrap().to_owned(),
+        size: blob["size"].as_u64().unwrap(),
+        mime: blob["mime"].as_str().unwrap().to_owned(),
+        chunk_size: u32::try_from(blob["chunk_size"].as_u64().unwrap()).unwrap(),
+        user_meta: keys_as_written(meta_text, meta)
             .into_iter()
-            .map(|key| entry(key, meta.at(key).text()))
+            .map(|key| entry(key, meta[key].as_str().unwrap()))
             .collect(),
     };
     assert_eq!(from_document, reference, "the reference PutBlob returned");
