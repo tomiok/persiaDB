@@ -7,12 +7,13 @@ use std::ops::Bound;
 use serde_json::Value as J;
 
 use crate::document::datetime;
-use crate::document::json::{Strict, integer, json_kind};
+use crate::document::json::{integer, json_kind};
 use crate::document::{DocumentError, MAX_KEYWORD_LEN};
 use crate::schema::{CollectionSchema, Field, FieldId, FieldType};
 
 use super::ast::field_of;
 use super::limits::{QueryLimits, Usage};
+use super::nesting::{self, Root, Unread};
 use super::{MAX_SHOWN, QueryError, shown_name};
 
 /// Longest filter JSON [`Filter::from_json`] reads, in bytes (SPEC §7.1.2).
@@ -127,7 +128,11 @@ impl Filter {
     ///
     /// # Errors
     /// [`QueryError::FilterSyntax`] for JSON that is malformed, has duplicate keys or is not of the DSL's shape;
-    /// otherwise the errors of [`Filter::validate`] and of values that do not fit their field.
+    /// [`QueryError::TooDeep`] for filters nested past the 126 arrays and objects the reader admits (SPEC §7.1.2,
+    /// ROADMAP 13.0.32), as for every filter past `max_depth`: the reader stops there, whatever the text holds after,
+    /// and the limit named is the smaller of `max_depth` and the levels it found the filter nested deeper than. Other
+    /// nesting past that bound (inside a `term`'s value, say) is [`QueryError::FilterSyntax`], as at every depth.
+    /// Otherwise the errors of [`Filter::validate`] and of values that do not fit their field.
     // Engine detail, hidden from the public API of `persia`, which re-exports this type: `QueryLimits` is the engine's
     // (ROADMAP 10.1.29, ADR-0063). A search checks the filters of its request.
     #[doc(hidden)]
@@ -142,12 +147,18 @@ impl Filter {
                 json.len()
             )));
         }
-        let Strict(value) = serde_json::from_str(json).map_err(|e| syntax(e.to_string()))?;
+        // The reader bounds the nesting (SPEC §7.1.2), so the parser below, which recurses before `max_depth` is
+        // checked, never recurses deeper than the reader admitted.
+        let value = nesting::read(json, Root::Filter, limits).map_err(|unread| match unread {
+            Unread::TooDeep { limit } => QueryError::TooDeep { limit },
+            Unread::Syntax(message) => syntax(message),
+        })?;
         Self::from_value(&value, schema, limits)
     }
 
     /// [`Self::from_json`] for the `filter` or `soft_filter` of a request already parsed (SPEC §7.1): its text is
-    /// bounded by the request's, and its reader rejected repeated keys at every depth.
+    /// bounded by the request's, and its reader rejected repeated keys at every depth and bounded the nesting (SPEC
+    /// §7.1.2), which is what bounds the recursion here: the parse comes before the check of `max_depth`.
     pub(crate) fn from_value(
         value: &J,
         schema: &CollectionSchema,

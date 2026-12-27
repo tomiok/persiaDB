@@ -47,6 +47,7 @@ mod compile;
 mod filter;
 mod fit;
 mod limits;
+pub(crate) mod nesting;
 
 use crate::schema::{FieldId, FieldType};
 
@@ -179,10 +180,12 @@ pub enum QueryError {
         /// The limit.
         limit: usize,
     },
-    /// Nesting deeper than [`QueryLimits::max_depth`].
+    /// Nesting deeper than [`QueryLimits::max_depth`]. A filter's JSON text nested past the 126 arrays and objects
+    /// its reader admits (SPEC §7.1.2) is this error too.
     #[error("nested deeper than {limit} levels")]
     TooDeep {
-        /// The limit.
+        /// The limit: `max_depth`, or, from a JSON reader whose bound stopped it at fewer levels than a larger
+        /// `max_depth`, the levels it found the filter nested deeper than.
         limit: usize,
     },
     /// A `text` field whose analyzer the registry lacks.

@@ -1124,16 +1124,17 @@ fn filters_are_within_the_limits() {
         ),
         Err(QueryError::TooManyClauses { limit: 5 })
     );
-    // JSON nested past serde_json's recursion limit is a syntax error, not a stack overflow.
+    // A filter nested past the bound of the JSON reader (SPEC §7.1.2: 126 arrays and objects) is past `max_depth`
+    // too, and answers so (ROADMAP 13.0.32): the limit, not a syntax error, and not a stack overflow.
     let deep = format!(
         "{}{{\"exists\": \"brand\"}}{}",
         "{\"not\": ".repeat(10_000),
         "}".repeat(10_000)
     );
-    assert!(matches!(
+    assert_eq!(
         Filter::from_json(&deep, &schema, &QueryLimits::default()),
-        Err(QueryError::FilterSyntax(_))
-    ));
+        Err(QueryError::TooDeep { limit: 32 })
+    );
 }
 
 #[test]

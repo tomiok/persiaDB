@@ -425,6 +425,18 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   `Io` too, as `SearchResponse::to_json` does, where they answered `InvalidArgument` or `Limit`. No signature
   changes. For `persia-server` it means no storage `NotFound` or `InvalidInput` reaches a caller's code (SPEC
   §12.2 "Errors").
+- `persia`, `persia-server`: a filter nested too deep is `Limit` at every depth (ROADMAP 13.0.32; SPEC §7.1.2,
+  §7.1.4). Past the 32 levels of `max_depth` it was `Limit` ("nested deeper than 32 levels") only while the JSON
+  parser could still read the text: from 126 nested `not`s in a request (127 in a filter given to `filter_json` or
+  `soft_filter_json`), and from 63 and 64 levels of `and` or `or`, the same fault answered `InvalidArgument`
+  ("recursion limit exceeded"), `INVALID_ARGUMENT` over gRPC, so a client that branches on the code was told at one
+  depth that a limit was passed and at the next that its request was malformed. The request and filter readers now
+  count the nesting themselves, at most 126 arrays and objects from the text's root: past that, the nesting of
+  filters answers as every filter past `max_depth` does (`RESOURCE_EXHAUSTED` with `PERSIA_LIMIT` from `Search`),
+  also when the text is malformed further on, such as 100 000 nested filters never closed, which was
+  `InvalidArgument`. Any other nesting past the bound (a deep `q`, `sort` or `relax`, a deep value inside a `term`)
+  stays `InvalidArgument`, as at every depth, with a message that states the bound. A filter within the limits
+  reads as before, and `put_json` is unchanged.
 
 ## [0.1.0-alpha] - 2026-12-14
 

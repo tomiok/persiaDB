@@ -960,7 +960,6 @@ fn hostile_search_requests_are_refused_with_the_specs_status() {
             r#"{"q": "\ud800"}"#.to_owned(),
         ),
         ("1 MiB of open brackets", "[".repeat(1 << 20)),
-        ("100 000 nested filters, unclosed", unclosed),
         ("400 000 nested arrays for q, closed", arrays),
         ("100 000 nested objects for relax, closed", relax),
         ("the same key 50 000 times", twice),
@@ -1001,6 +1000,16 @@ fn hostile_search_requests_are_refused_with_the_specs_status() {
         "40 nested filters",
     );
     session.assert_serving("40 nested filters");
+    // Nested past what the JSON reader admits too (§7.1.2: 126 arrays and objects), and never closed: the reader stops
+    // at the first fault it meets, which is the nesting, so this is the same limit (§7.1.4, ROADMAP 13.0.32).
+    let refused = session.search("notes", &unclosed).unwrap_err();
+    assert_status(
+        &refused,
+        Code::ResourceExhausted,
+        limit,
+        "100 000 nested filters, unclosed",
+    );
+    session.assert_serving("100 000 nested filters, unclosed");
 
     // One byte above the maximum message size: the transport's refusal, from the declared length, with no embedded
     // code. A `SearchRequest` of the collection `notes` adds to its text what a `PutRequest` adds to one document.

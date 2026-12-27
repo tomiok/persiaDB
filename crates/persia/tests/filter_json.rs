@@ -415,3 +415,103 @@ fn a_filter_past_max_depth_is_a_limit() {
     );
     assert_eq!(code_of(&c, &nested(32)), ErrorCode::Limit);
 }
+
+/// ROADMAP 13.0.32 (SPEC §7.1.2, §7.1.4): the JSON reader admits 126 arrays and objects, and a filter nested past
+/// that is past `max_depth` too, so it has the one code at every depth, through `filter_json`, `soft_filter_json` and
+/// `search_json` alike. It was `InvalidArgument` from 126 `not`s on in a request and from 127 on alone, and from 63
+/// and 64 levels of `and` or `or`.
+#[test]
+fn a_filter_nested_past_the_readers_bound_is_a_limit_at_every_depth() {
+    let (_dir, _db, c) = items();
+    let nots = |n: usize, leaf: &str| format!("{}{leaf}{}", r#"{"not":"#.repeat(n), "}".repeat(n));
+    let lists = |op: &str, n: usize, leaf: &str| {
+        format!(
+            "{}{leaf}{}",
+            format!(r#"{{"{op}":["#).repeat(n),
+            "]}".repeat(n)
+        )
+    };
+    let exists = r#"{"exists":"brand"}"#;
+    for depth in [32, 100, 125, 126, 127, 128, 1_000, 100_000] {
+        assert_eq!(
+            code_of(&c, &nots(depth, exists)),
+            ErrorCode::Limit,
+            "{depth} nots"
+        );
+    }
+    for depth in [32, 62, 63, 64, 65, 128, 1_000, 100_000] {
+        for op in ["and", "or"] {
+            let filter = lists(op, depth, exists);
+            assert_eq!(code_of(&c, &filter), ErrorCode::Limit, "{depth} of {op}");
+        }
+    }
+    // A leaf is written with up to three arrays and objects of its own, which can be the ones the reader refuses.
+    for leaf in [
+        r#"{"term":["brand","acme"]}"#,
+        r#"{"terms":["brand",["acme","zeta"]]}"#,
+        r#"{"range":["stock",{"gte":2}]}"#,
+    ] {
+        for depth in 120..=130 {
+            let filter = nots(depth, leaf);
+            assert_eq!(
+                code_of(&c, &filter),
+                ErrorCode::Limit,
+                "{depth} nots, {leaf}"
+            );
+        }
+        for depth in 58..=66 {
+            let filter = lists("or", depth, leaf);
+            assert_eq!(
+                code_of(&c, &filter),
+                ErrorCode::Limit,
+                "{depth} of or, {leaf}"
+            );
+        }
+    }
+    // Never closed: the reader stops at the first fault it meets, which is the nesting.
+    let unclosed = r#"{"not":"#.repeat(100_000);
+    assert_eq!(code_of(&c, &unclosed), ErrorCode::Limit);
+}
+
+/// The other side of ROADMAP 13.0.32: arrays and objects that are not filter nesting are text of another shape at
+/// every depth, under the reader's bound and past it, never a limit.
+#[test]
+fn nesting_that_is_not_filter_nesting_is_an_invalid_argument_at_every_depth() {
+    let (_dir, _db, c) = items();
+    for depth in [2, 100, 123, 124, 125, 126, 127, 128, 200, 1_000, 100_000] {
+        let arrays = format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+        for (what, filter) in [
+            (
+                "a term's value",
+                format!(r#"{{"term":["brand",{arrays}]}}"#),
+            ),
+            (
+                "a value of terms",
+                format!(r#"{{"terms":["brand",[{arrays}]]}}"#),
+            ),
+            (
+                "a range's bound",
+                format!(r#"{{"range":["stock",{{"gte":{arrays}}}]}}"#),
+            ),
+            (
+                "an array in an and's list",
+                format!(r#"{{"and":[{arrays}]}}"#),
+            ),
+            (
+                "arrays for a not's filter",
+                format!(r#"{{"not":{arrays}}}"#),
+            ),
+            ("arrays for the filter", arrays.clone()),
+        ] {
+            let code = code_of(&c, &filter);
+            assert_eq!(code, ErrorCode::InvalidArgument, "{what}, {depth} deep");
+        }
+        for key in ["q", "sort", "relax", "fields", "facets", "projection"] {
+            let code = c
+                .search_json(&format!(r#"{{"{key}":{arrays}}}"#))
+                .unwrap_err()
+                .code();
+            assert_eq!(code, ErrorCode::InvalidArgument, "{key}, {depth} deep");
+        }
+    }
+}

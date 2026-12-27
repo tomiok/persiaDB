@@ -12,7 +12,8 @@
 //!   server, a search of a cut file, and a blob of a cut pack.
 //! - `resources`: a write the file system refuses (a create's, a `Put`'s, a `PutBlob`'s), a server out of file
 //!   descriptors, and the peak memory of blob calls of the cap, measured.
-//! - `defects`: what the scenarios found and is not fixed yet, as ignored tests with their ROADMAP leaves.
+//! - `defects`: what the scenarios found and is not fixed yet, as ignored tests with their ROADMAP leaves, and the
+//!   tests of the ones fixed since, which run.
 //!
 //! Every scenario that draws numbers draws them from [`Rng`], seeded by [`seed`]: `PERSIA_SYSTEM_SEED=<n>` replays a
 //! run, and the default seed is fixed. The seeded loops name the seed in the failures of their own assertions; a

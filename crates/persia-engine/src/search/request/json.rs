@@ -14,7 +14,8 @@ use serde_json::{Map, Value as J};
 
 use super::query::{QueryRequest, QueryRequestError};
 use crate::db::Cursor;
-use crate::document::json::{Strict, json_kind};
+use crate::document::json::json_kind;
+use crate::query::nesting::{self, Root, Unread};
 use crate::query::{DefaultFields, Filter, MAX_SHOWN, QueryError, QueryLimits, shown_name};
 use crate::relax::RelaxOptions;
 use crate::schema::{CollectionSchema, Field};
@@ -72,9 +73,12 @@ impl QueryRequest {
     ///
     /// # Errors
     /// [`QueryRequestError::Json`] for JSON longer than [`MAX_REQUEST_JSON_LEN`], malformed, not an object, with an
-    /// unknown or repeated key, `null` for a key, or a value of another shape than its key's;
+    /// unknown or repeated key, `null` for a key, or a value of another shape than its key's, which a value nested
+    /// past the 126 arrays and objects the reader admits is too (SPEC §7.1.2) unless that nesting is a filter's;
     /// [`QueryRequestError::Query`] for `fields`, a filter or a sort or facet field that does not fit the schema or
-    /// the limits; [`QueryRequestError::Relax`] for a `relax` that is not its form or breaks a rule;
+    /// the limits, and for the filters of `filter` or `soft_filter` nested past the reader's bound
+    /// ([`QueryError::TooDeep`], as for every filter past `max_depth`, whatever the text holds after; ROADMAP
+    /// 13.0.32); [`QueryRequestError::Relax`] for a `relax` that is not its form or breaks a rule;
     /// [`QueryRequestError::Cursor`] for a `search_after` that is not a cursor token;
     /// [`QueryRequestError::Request`] for a sort or a facet the schema does not allow, or too many of them, and for a
     /// `projection` name that is not a stored field (or, in a `strict` collection, not a field at all).
@@ -89,7 +93,12 @@ impl QueryRequest {
                 json.len()
             )));
         }
-        let Strict(value) = serde_json::from_str(json).map_err(|e| shape(e.to_string()))?;
+        // The reader bounds the nesting (SPEC §7.1.2, §7.1.4): past it, nesting of `filter` or `soft_filter` filters
+        // is a filter past `max_depth`, and any other is text of another shape, as at every depth.
+        let value = nesting::read(json, Root::Request, limits).map_err(|unread| match unread {
+            Unread::TooDeep { limit } => QueryError::TooDeep { limit }.into(),
+            Unread::Syntax(message) => shape(message),
+        })?;
         let J::Object(object) = value else {
             return Err(shape(format!(
                 "expected an object, found {}",

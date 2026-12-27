@@ -1646,6 +1646,35 @@ two bounds equal with either side exclusive (`gt`/`lt`). `gte` 5 and `lte` 5 is 
 another type, an unknown field, an unknown operator or bound, and filter JSON longer than
 1 MiB are errors: filters are written by programs, so unlike `q` they fail explicitly.
 
+The reader bounds the nesting of the text itself (ROADMAP 13.0.32): at most 126 arrays and objects are open at once,
+counted from the text's root (in a request, §7.1.4, the request's own object is the first), and the 127th is refused
+where it opens. What that answers depends on what the reader was reading there. On a *path of filter nesting* it is a
+filter nested too deep: the error of `max_depth` (§7.1.3), `LIMIT` (§7.1.4), as at every depth past `max_depth`, so a
+client that branches on the code is told the same at 33 levels and at 100 000. The path is: an object where a filter
+is expected (the root of a filter's text; in a request, the value of `filter` or `soft_filter`); in such an object,
+the value of `not`, where a filter is expected again, and the value of `and` or `or`, where a list is expected: an
+array, each element of which is a place where a filter is expected; and a leaf's own arrays and objects: the
+`[field, value]` array of a `term`, `terms` or `range`, and an array directly in that of a `terms` (its values) or an
+object directly in that of a `range` (its bounds). Anything else leaves the path for good: the value of any other
+key, an array where an object is expected or an object where an array is, an array nested in the list of an `and` or
+`or`, and whatever a `term`'s value, a value of `terms` or a bound of a `range` nests. Off the path the 127th is what
+such text is at every depth, text that is not a filter (`INVALID_ARGUMENT`), with a message of the reader's own that
+states the bound. The reader stops at the first fault it meets, in text order: text that is also malformed after the
+point where the bound refuses it on a path of filter nesting (filters nested 100 000 deep and never closed) is the
+filter's limit, and text malformed before that point is malformed. The same holds for a fault of another kind: a filter
+nested past the bound that also names an unknown field, or whose leaf has the wrong shape, is the filter's limit,
+where under the bound it is that other fault.
+
+No filter within the default limits comes near the bound: 32 levels are at most 65 arrays and objects, 66 in a
+request. The bound caps what a larger `max_depth` (§7.1.3) admits from JSON text: a filter built in code is held to
+`max_depth` alone, one read from text also to the 126 arrays and objects, which admit every filter of up to 62 levels
+and none of more than 126. The error then names the smaller of `max_depth` and the levels the filter is certainly
+nested deeper than where the reader stopped: the `not`, `and` and `or` nodes open above the array or object it
+refused, not counting an `and` or `or` whose own list is the one refused, which may be empty. So "nested deeper than
+N levels" is true of the filter whatever `max_depth` is, and at the default it always names `max_depth`, since 126
+arrays and objects of filter nesting are at least 62 levels. The JSON parser's own bound, one array or object later,
+stays behind the reader's as the stack's backstop; its error is never the answer.
+
 #### 7.1.3 Limits
 Queries and filters are bounded; a hand-built query or a filter over a bound is rejected with an error naming it, and
 user text is cut (§7.1.1). The relaxation cascade (§7.6) holds each step after L0 to the same limits as the query
@@ -1685,7 +1714,7 @@ compilation's, which see only those. Defaults, configurable per engine:
 | `max_terms` | 1024 | leaf terms: per `term`, `prefix` and `fuzzy`, per field of a `combined`, per `phrase` term, per filter value (`terms` values, range bounds) |
 | `max_clauses` | 1024 | query and filter nodes, at every level |
 | `max_expansions` | 1024 | the `max_expansions` of every `prefix` and `fuzzy`, summed |
-| `max_depth` | 32 | nesting: a leaf is 1, a node one more than its deepest child |
+| `max_depth` | 32 | nesting: a leaf is 1, a node one more than its deepest child (a filter's JSON text is also held to §7.1.2's 126 arrays and objects) |
 | `max_text_len` | 8 KiB | bytes of `q` compiled (a cut reads one character past them and, to find an `OR` after them, the whitespace there, the 2 bytes of `OR` and the character after them, §7.1.1) |
 
 #### 7.1.4 Request JSON
@@ -1717,7 +1746,11 @@ id and the blob reference only) or a list of names; `[]` is an error, since it n
 so are a repeated name, another string, and a name §7.5.1 refuses (an invalid argument that names it).
 The 1 MiB bound is that of a filter's JSON (§7.1.2), which the
 request holds: inside a request, the request's bound is the one that applies to `filter`, `soft_filter` and `relax`
-(§7.6's 64 KiB is for a `relax` read on its own). A `filter` and a `soft_filter` are each held to §7.1.3's limits
+(§7.6's 64 KiB is for a `relax` read on its own). The nesting bound is §7.1.2's too, 126 arrays and objects counted
+from the request's own object (ROADMAP 13.0.32), with its two answers: past it, the nesting of the filters of
+`filter` or `soft_filter` is a filter past `max_depth`, `LIMIT`, and any other nesting (a deep `q`, `sort`, `facets`
+or `relax`, the value of an unknown key, a deep value inside a `term`) is a value of another shape,
+`INVALID_ARGUMENT`, as it is at every depth. A `filter` and a `soft_filter` are each held to §7.1.3's limits
 when parsed. When the request runs, the compiled `q` joined to both (§7.1.1) is held to them again, since the filters
 add their nodes, their terms and a level of depth, and a query over a limit is an error that names it. A page whose
 `offset + limit` is over 10 000 (§7.4), and a cursor that does not fit the search, are errors of the run.
@@ -1751,7 +1784,10 @@ the embedded API does not change; the request JSON's filters and every search ar
 the same filter inside a request JSON therefore select the same documents, rank them alike and page with the same
 cursors, and fail alike: text that is not a filter (malformed, a repeated key, an unknown operator or field, a value of
 another type, longer than 1 MiB) is `INVALID_ARGUMENT`, and a filter past a limit is `LIMIT`, as every query past a
-§7.1.3 limit is (ADR-0063 item 8). Either setter takes its request's one hard or soft filter, as the typed setters do:
+§7.1.3 limit is (ADR-0063 item 8). A filter nested past the reader's bound (§7.1.2) is past `max_depth`, so it is
+`LIMIT` at every depth, also when its text is malformed after the point where the reader stops (never closed, say):
+the reader answers the first fault it meets. Either setter takes its request's one hard or soft filter, as the typed
+setters do:
 the later call is the one kept. The filter's text is parsed when the request runs, not by the setter, since a request
 names no schema until then (as `fields` does, by name); the API has no parser that returns a typed filter.
 
@@ -4554,10 +4590,10 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
     |---|---|---|
     | `min_seq` above the newest commit (checked first) | `ABORTED` | `PERSIA_CONFLICT` |
     | No collection of that name | `NOT_FOUND` | `PERSIA_NOT_FOUND` |
-    | A request's JSON that is not valid (§7.1.4): malformed, an unknown or repeated key, a value of another shape, an empty text | `INVALID_ARGUMENT` | `PERSIA_INVALID_ARGUMENT` |
+    | A request's JSON that is not valid (§7.1.4): malformed, an unknown or repeated key, a value of another shape (nested past the reader's bound of §7.1.2 too, unless that nesting is a filter's), an empty text | `INVALID_ARGUMENT` | `PERSIA_INVALID_ARGUMENT` |
     | A request's JSON over 1 MiB (§7.1.4) | `INVALID_ARGUMENT` | `PERSIA_INVALID_ARGUMENT` |
     | A cursor that is stale, another collection's, another request's, or garbled (§7.4) | `INVALID_ARGUMENT` | `PERSIA_INVALID_ARGUMENT` |
-    | `offset + limit` over 10 000 (§7.4), more than 16 facets or sort keys, a facet's size, a query limit of §7.1.3 | `RESOURCE_EXHAUSTED` | `PERSIA_LIMIT` |
+    | `offset + limit` over 10 000 (§7.4), more than 16 facets or sort keys, a facet's size, a query limit of §7.1.3 (a filter nested deeper than `max_depth` at every depth, past the reader's bound of §7.1.2 and never closed too) | `RESOURCE_EXHAUSTED` | `PERSIA_LIMIT` |
     | The request's `timeout_ms` passed (§7.1.4) | `DEADLINE_EXCEEDED` | `PERSIA_CANCELLED` |
 
     `timeout_ms` runs from when the search starts on the database's thread, not while it waits for one. A client's

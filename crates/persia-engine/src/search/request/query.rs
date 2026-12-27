@@ -500,7 +500,9 @@ pub enum QueryResults {
 #[non_exhaustive]
 pub enum QueryRequestError {
     /// The JSON is not a request (SPEC §7.1): malformed, longer than [`super::MAX_REQUEST_JSON_LEN`], not an object,
-    /// with an unknown or repeated key, `null` for a key, or a key of another shape than its own.
+    /// with an unknown or repeated key, `null` for a key, or a key of another shape than its own (nested past the
+    /// reader's 126 arrays and objects too, SPEC §7.1.2, unless that nesting is a filter's, which is
+    /// [`QueryError::TooDeep`]).
     #[error("request: {0}")]
     Json(String),
     /// `fields`, `filter` or `soft_filter` does not fit the schema or the limits, or the query with its filters is

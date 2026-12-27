@@ -1,6 +1,6 @@
 //! The defects the scenarios found and this crate has not fixed yet, each as the test that fails until it is. They
 //! are ignored, each with its ROADMAP leaf; `cargo test -p persia-server --test system defects:: -- --ignored` runs
-//! them.
+//! them. The test of a defect fixed since stays here under the name its leaf gives it, no longer ignored.
 
 use std::os::unix::process::ExitStatusExt as _;
 
@@ -103,16 +103,15 @@ fn a_server_out_of_file_descriptors_does_not_spin() {
     server.stop_cleanly("descriptors");
 }
 
-/// SPEC §7.1.3 and §7.1.4, and the `Search` table of §12.2: a filter over a bound "is rejected with an error naming
-/// it", and "a filter past a limit is `LIMIT`", so `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`. `max_depth` is 32. A
-/// filter of nested `not`s answers that from 31 levels up to 125, with the message "nested deeper than 32 levels".
-/// From 126 levels on, the same fault of the same valid JSON answers `INVALID_ARGUMENT` with
-/// `PERSIA_INVALID_ARGUMENT` and "request: recursion limit exceeded at line 1 column 1036": the JSON reader's own
-/// bound of 128 levels refuses the text before the filter's limits are looked at, a bound the SPEC does not state.
-/// A client that branches on the code is told at 125 levels that its filter is past a limit and at 126 that its
-/// request is malformed. The failure is at 126 levels: `left: InvalidArgument, right: ResourceExhausted`.
+/// Fixed (ROADMAP 13.0.32), so it runs. SPEC §7.1.3 and §7.1.4, and the `Search` table of §12.2: a filter over a
+/// bound "is rejected with an error naming it", and "a filter past a limit is `LIMIT`", so `RESOURCE_EXHAUSTED` with
+/// `PERSIA_LIMIT`. `max_depth` is 32. A filter of nested `not`s answered that from 31 levels up to 125, with the
+/// message "nested deeper than 32 levels", and from 126 levels on the same fault of the same valid JSON answered
+/// `INVALID_ARGUMENT`: the JSON reader's own bound of 128 levels refused the text before the filter's limits were
+/// looked at, so a client that branches on the code was told at 125 levels that its filter is past a limit and at
+/// 126 that its request is malformed. The request reader now counts the nesting itself (SPEC §7.1.2: 126 arrays and
+/// objects) and answers a filter nested past it as past `max_depth`.
 #[test]
-#[ignore = "ROADMAP 13.0.32: a filter nested 126 levels or deeper answers INVALID_ARGUMENT, not PERSIA_LIMIT"]
 fn a_filter_nested_past_max_depth_is_a_limit_at_every_depth() {
     let context = "nested filters";
     let dir = tempfile::tempdir().unwrap();
