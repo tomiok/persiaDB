@@ -12,6 +12,9 @@
 //!   server, a search of a cut file, and a blob of a cut pack.
 //! - `resources`: a write the file system refuses (a create's, a `Put`'s, a `PutBlob`'s), a server out of file
 //!   descriptors, and the peak memory of blob calls of the cap, measured.
+//! - `limits`: the message limits under the binary's flags (ROADMAP 13.0.12): a raw peer (`peer`) that declares a
+//!   length and sends nothing, a kill after a refusal, a restart under another limit, load beside a refusal, the
+//!   stop; and the filter nesting bound (ROADMAP 13.0.32) in every shape of chain.
 //! - `defects`: what the scenarios found and is not fixed yet, as ignored tests with their ROADMAP leaves, and the
 //!   tests of the ones fixed since, which run.
 //!
@@ -44,6 +47,8 @@ mod crash;
 mod defects;
 mod files;
 mod hostile;
+mod limits;
+mod peer;
 mod resources;
 mod signals;
 mod soak;

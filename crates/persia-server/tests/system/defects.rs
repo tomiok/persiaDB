@@ -156,3 +156,98 @@ fn a_filter_nested_past_max_depth_is_a_limit_at_every_depth() {
     }
     server.stop_cleanly(context);
 }
+
+/// A client stream that hands the generated client one message at a time: after each message it is pending once,
+/// and wakes itself. tonic's encoder sends what it has when its source is pending, so every message leaves as a
+/// DATA frame of its own, as the messages of a client that makes them one by one do (documents read from a queue,
+/// say). A stream that has all its messages ready ([`support::sent`]) is coalesced into frames of 32 KiB.
+struct OneAtATime<T> {
+    messages: std::vec::IntoIter<T>,
+    /// Whether the next poll hands out a message.
+    ready: bool,
+}
+
+impl<T: Unpin> tonic::codegen::tokio_stream::Stream for OneAtATime<T> {
+    type Item = T;
+
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<T>> {
+        if self.ready {
+            self.ready = false;
+            return std::task::Poll::Ready(self.messages.next());
+        }
+        self.ready = true;
+        cx.waker().wake_by_ref();
+        std::task::Poll::Pending
+    }
+}
+
+/// SPEC §12.2 "Load": "A stream is not read while its batch is put or waits its turn, so the transport's flow
+/// control holds a client that sends faster than the server writes." It does not hold this client: the transport
+/// ends its connection. Found by the raw peer of `limits`
+/// (`one_byte_frames_with_no_pause_end_their_connection_or_are_served`), and reproduced here with the generated
+/// client and well-formed messages.
+///
+/// A `Put` stream of 3 000 messages of one small document each, every message a DATA frame of its own (25 bytes:
+/// the prefix and a `PutRequest` of `notes` and `{"id":"d0"}`), as a client sends them that makes its messages one
+/// by one. The server puts one message at a time, a sync each (1.2 ms here), and does not read the stream
+/// meanwhile, so the frames wait in the transport. h2 (0.4.21, under tonic 0.14.11 and hyper 1.13.1) charges a
+/// connection 256 bytes less its length for every DATA frame under 256 bytes that no handler has read, against a
+/// budget of half the connection window (524 288 of hyper's 1 MiB), and past it ends the connection: GOAWAY with
+/// `ENHANCE_YOUR_CALM` (11) and the debug data `too_many_data_frames`. The window of 1 MiB is never near: 2 300
+/// frames of 25 bytes are 57 KiB.
+///
+/// Measured on 2026-12-27 (Linux x86-64, a debug build): the call fails after 20 to 74 ms with tonic's `Unknown`,
+/// "transport error" (a broken pipe), no `persia-put-count` and no request id; every other call of the connection
+/// goes with it. A raw peer that sends the same frames is cut after 2 321 to 2 325 of them (three runs), with 14
+/// to 17 documents put; the server logs nothing at `info`. The same stream of 2 000 messages is put, in 2.3 s; of
+/// 2 600, cut. The same messages handed to the client all at once ([`support::sent`]) are coalesced into frames
+/// of 32 KiB and put, which is why no other scenario met it.
+///
+/// The test asks for what the SPEC says: the stream is put, all of it. Whichever way the leaf goes (the handler
+/// reads ahead within a bound, the transport's budget is raised, or the SPEC states the bound and what a client
+/// does about it), this is its test.
+#[test]
+#[ignore = "ROADMAP 13.0.37: a Put stream of many small messages is cut by the transport \
+            (too_many_data_frames), not held by flow control"]
+fn a_put_stream_of_small_messages_sent_faster_than_they_are_written_is_put() {
+    const MESSAGES: usize = 3_000;
+    let context = "small messages";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let server = Server::start(&path, context);
+    let runtime = support::Runtime::new();
+    let mut client = runtime.client(server.addr);
+    runtime
+        .within(LIMIT, client.create_collection(named("notes")))
+        .unwrap();
+    let messages: Vec<_> = (0..MESSAGES)
+        .map(|n| putting("notes", vec![bare(&format!("d{n}"))]))
+        .collect();
+    let stream = OneAtATime {
+        messages: messages.into_iter(),
+        ready: false,
+    };
+    let started = Instant::now();
+    let answer = runtime.within(LIMIT, client.put(stream));
+    let took = started.elapsed();
+    // On a connection of its own: the stream's may be gone.
+    let mut other = runtime.client(server.addr);
+    let found = search(&runtime, &mut other, "notes", EVERY_DOCUMENT).unwrap();
+    let there = hit_ids(&found).len();
+    if let Err(status) = answer {
+        panic!(
+            "{context}: a stream of {MESSAGES} messages of one document each was not put: after {took:?}, with \
+             {there} documents there, the client read {status:?} (persia-put-count: {:?})",
+            put_count(&status)
+        );
+    }
+    assert_eq!(
+        there, MESSAGES,
+        "{context}: the documents of an answered stream"
+    );
+    drop((client, other, runtime));
+    server.stop_cleanly(context);
+}

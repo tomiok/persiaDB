@@ -576,7 +576,7 @@ fn a_blob_the_file_system_refuses_fails_the_call_and_loses_no_blob_answered() {
 }
 
 /// The peak resident memory of the process `pid`, in kB: `VmHWM` of `/proc/<pid>/status`.
-fn peak_resident_kb(pid: u32) -> u64 {
+pub(super) fn peak_resident_kb(pid: u32) -> u64 {
     let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
     let peak = status.lines().find_map(|line| line.strip_prefix("VmHWM:"));
     let peak = peak.unwrap().trim().trim_end_matches("kB").trim();
