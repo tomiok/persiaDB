@@ -3,8 +3,9 @@
 - Status: proposed
 - Date: 2026-12-24
 - Related: SPEC §6.2, §6.4.1, §7.1.4, §7.4, §7.5.2, §8.2.1, §8.4, §9.1, §9.6, §12.1, §12.2, §13.2, §14; ROADMAP
-  13.0.1–13.0.8, 13.0.12, 13.0.18, 13.0.20, 11.1.2, 11.2.5, 11.3.1, 13.2, 14.1, 14.5; ADR-0003, ADR-0018 (item 8),
-  ADR-0034 (item 5, amended here), ADR-0062 (item 1), ADR-0063, ADR-0064 (items 1, 10 and 13), ADR-0065
+  13.0.1–13.0.8, 13.0.12, 13.0.18, 13.0.20, 13.0.31, 13.0.34–13.0.36, 11.1.2, 11.2.5, 11.3.1, 13.2, 14.1, 14.5;
+  ADR-0003, ADR-0018 (item 8), ADR-0034 (item 5, amended here), ADR-0062 (item 1), ADR-0063, ADR-0064 (items 1, 10
+  and 13), ADR-0065
 
 ## Context
 
@@ -73,10 +74,11 @@ critic that checked their claims against the sources) laid out the options; the 
      so the mapping has a wildcard arm (`UNKNOWN`), and a test over `ErrorCode::ALL` fails while a code has no row.
    - **`Poisoned` is `UNAVAILABLE`**, the code it should keep: a poisoned writer needs a restart, after which a retry
      succeeds. Until the readiness probe of ROADMAP 13.0.9 fails on a poisoned writer (ROADMAP 13.0.19), a client
-     retries up to its own deadline. **`Limit` is `RESOURCE_EXHAUSTED`**, although tonic itself answers `OUT_OF_RANGE` to a
-     message above the maximum size. **`Cancelled` is `DEADLINE_EXCEEDED`**: the embedded code is a search's own
-     time budget; tonic's answer to a client deadline that passed is `CANCELLED`, and whether that deadline feeds the
-     search's budget is 13.0.12.
+     retries up to its own deadline. **`Limit` is `RESOURCE_EXHAUSTED`**, although tonic itself answers
+     `OUT_OF_RANGE` to a message above the maximum size (amended by item 11: the server answers that message
+     `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT` too). **`Cancelled` is `DEADLINE_EXCEEDED`**: the embedded code is a
+     search's own time budget; tonic's answer to a client deadline that passed is `CANCELLED`, and whether that
+     deadline feeds the search's budget is 13.0.12.
    - **Two metadata keys.** `persia-error-code` on a failure holds the code's name (`PERSIA_NOT_FOUND`, ...), the part
      to branch on, since several codes share a gRPC code. `x-request-id` is on a request (optional) and on every
      response the service produces.
@@ -155,7 +157,10 @@ critic that checked their claims against the sources) laid out the options; the 
      makes while the handler reads the stream (a message that does not decode or is too large, a stream cut
      inside a message) pass through the handler, which adds the count and leaves their code and message as they
      are. The one tonic makes around the service for a passed client deadline (`CANCELLED`) has no key at all.
-     Absent means unknown, never zero. `docs/stability.md` covers the key's name with item 7's two.
+     Absent means unknown, never zero. `docs/stability.md` covers the key's name with item 7's two. **Amended
+     2026-12-27 (part 36):** the status of a message that is too large still passes through the handler, which adds
+     the count, but it no longer keeps its code and message: the service that adds the request id rewrites it to
+     `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`, and keeps the count (item 11).
    - **`Delete` and `Get`** are the embedded calls, with no validation of the server's own. The server looks
      the collection up by name at each call (`AsyncDb::collection`: a lookup in the published state, no I/O) and
      queues `AsyncCollection::delete` or `get_json`; the codes are item 7's table. So a `Delete` of an id that
@@ -187,7 +192,13 @@ critic that checked their claims against the sources) laid out the options; the 
      message can take more than its length: a `documents_json` entry with no text is 2 bytes of the message and a
      `String` of 24 bytes (64-bit), about twelve times the limit for a message of such entries (computed; found
      in the review of 13.0.5), which the stream holds while its batch waits at the write gate. What bounds that
-     is 13.0.12's too.
+     is 13.0.12's too. **Amended 2026-12-27 (part 36):** item 11 decides the message half of 13.0.12. The receive
+     limit is a flag, `--max-request-bytes`, with this constant as its default; an oversize message is
+     `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`, no longer tonic's `OUT_OF_RANGE`; the responses of `Get`, `Search`
+     and `GetBlob` are bounded by `--max-response-bytes`; a `Put` message holds at most 10 000 documents, so a
+     stream no longer holds a message of empty entries while its batch waits at the write gate. The decoding itself
+     stays unbounded (ROADMAP 13.0.34), and concurrency, deadlines, the header size and the connection limit stay in
+     13.0.12.
    - **No new dependency.** No `Cargo.toml` gains a dependency or a feature, and `Cargo.lock` does not change.
      The handler reads the stream with `Streaming::message`, which names no stream trait; the write gate and the
      stop's signal are tokio's `sync`, a feature of the workspace's tokio entry. The tests send a client stream
@@ -229,7 +240,11 @@ critic that checked their claims against the sources) laid out the options; the 
      carries its whole document unless `projection` narrows it; tonic refuses a message of 4 GiB only after the
      text is built in memory. A bound of this call's own was the alternative. One bound for every response is
      13.0.12's, as for `Get`; until then the client's levers are `limit` and `projection`, and its receive limit,
-     4 MiB by default in tonic, decides what it reads.
+     4 MiB by default in tonic, decides what it reads. **Amended 2026-12-27 (part 36):** not one bound for every
+     response. Item 11 bounds three by `--max-response-bytes`, the ones that carry stored data back: `Get` and
+     `Search`, each by a check of its handler once its text is built, and `GetBlob` through the blob cap. The other
+     responses are not checked, so no write is refused for its answer after it was applied. The server still sets no
+     send limit of tonic's.
    - **The tests compare with the served database's own handle.** A hit's cursor holds its snapshot's seq and its
      memtable view's version (SPEC §7.4), so a second database, which the differential test of item 8's calls
      uses, would write another text for the same documents. The server's text is compared byte for byte with
@@ -258,7 +273,14 @@ critic that checked their claims against the sources) laid out the options; the 
       server's own refusal, `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`: a fifth "too large" answer beside item 8's
       three and item 9's. Every blob `PutBlob` took fits a `GetBlob` answer. The cap is fixed until 13.0.12; a
       message size set under the cap there would leave `PutBlob` unable to reach it while `GetBlob` still sends
-      up to it, which that leaf settles.
+      up to it, which that leaf settles. **Amended 2026-12-27 (part 36):** item 11 settles it. The cap is the
+      smaller of 16 MiB and `--max-response-bytes` less 16 bytes, so every blob `PutBlob` took still fits a
+      `GetBlob` answer, at any setting. What this item says of the request holds at the default limits: a constant
+      assertion keeps the largest legal `PutBlob` request, 16 814 697 bytes, under the default request limit of
+      17 MiB. An operator who lowers `--max-request-bytes` under the cap chose the smaller bound: `PutBlob` then
+      takes what fits a message, the moving number this item turned down as the cap, and the message over the limit
+      has the cap's own code, since the transport's refusal is `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT` now, no
+      longer `OUT_OF_RANGE`.
     - **The expected id and its echo.** `PutBlobRequest.expected_blob_id = 4` is item 4's field, `optional` so
       that an empty text is a fault and not "none". `PutBlobResponse.expected_blob_id = 3` echoes the id the
       server checked, absent when it checked none: item 3's rule, since a server older than the field skips it
@@ -293,7 +315,9 @@ critic that checked their claims against the sources) laid out the options; the 
       of 33 entries that share keys is refused by its count too, where the embedded map would have held fewer
       than 33. In the repeated key's message a key over 128 bytes, the longest a key may be, is named by its
       length and not quoted: a status does not carry a peer's megabytes back. What the transport's decoding of
-      such a message costs, before any handler runs, is not changed by this: 13.0.12 bounds it.
+      such a message costs, before any handler runs, is not changed by this: 13.0.12 bounds it. **Amended 2026-12-27
+      (part 36):** the half of 13.0.12 that item 11 decides does not bound it. A bound on a message before it is
+      decoded is ROADMAP 13.0.34; until then the operator's lever is a lower `--max-request-bytes`.
     - **The order of `PutBlob`'s checks**: its own faults, then the write's (the gate, the stop, a read-only
       node), then the store's. So data over the cap is `PERSIA_LIMIT` also on a stopping or a read-only node,
       and a fault of the request never waits behind another write. `GetBlob` checks `min_seq` first, as `Get`
@@ -313,7 +337,9 @@ critic that checked their claims against the sources) laid out the options; the 
       again as a large one is: one of 1 000 bytes gave 13 480, then 14 544 and 15 608, and 13 480 after the
       reopen. Only the empty blob, which has no bytes, adds nothing (12 408 after each put). The server adds
       nothing of its own before the write: the store's behaviour is the embedded API's (§9.2, §9.3). What bounds
-      a client that repeats a put is 13.0.12's, with the other limits.
+      a client that repeats a put is 13.0.12's, with the other limits. **Amended 2026-12-27 (part 36):** no limit of
+      13.0.12 bounds it. The fix is the store's own, which looks a blob up before it stages it: ROADMAP 13.0.31
+      (item 11).
     - **The server never collects.** A blob no document names stays until `persia gc`, which takes the writer's
       lock and so runs on a database no server holds (a collection through the embedded API is ROADMAP 10.1.47,
       v1.1). `PutBlob` gives a blob no expiry: the client puts the document that names it before anyone runs
@@ -321,13 +347,122 @@ critic that checked their claims against the sources) laid out the options; the 
     - **No send limit** (item 8): a `GetBlob` answer is at most the cap by the check above, the one response
       the server bounds. A tonic client reads 4 MiB by default and raises its own limit for a larger blob. One
       `GetBlob` holds its answer, one chunk's scratch and tonic's encoded copy, and reads are not gated: the
-      calls in flight multiply that, which 13.0.12 bounds.
+      calls in flight multiply that, which 13.0.12 bounds. **Amended 2026-12-27 (part 36):** a `GetBlob` answer is
+      no longer the one response the server bounds: item 11 bounds `Get` and `Search` answers too, each by a check
+      of its handler, and the cap of this item follows from that limit. tonic's own send limit stays unset.
     - **The tests** compare each call with the embedded API on a second database fed the same calls (the
       reference field by field, the bytes, codes and messages; a seeded sequence), read the served file through
       a read-only embedded open while the server runs, and, inside the crate, read through the node's own
       handle. A blob's reference holds nothing of the database it came from, unlike a search cursor (item 9),
       so a second database is a fair twin here. The round trip at the cap sends and receives 16 MiB under the
       lock the size tests already share.
+11. **The message limits (ROADMAP 13.0.12, its message half; added 2026-12-27, part 36).** No message changes.
+    13.0.12 is two halves that share little code. This item decides the messages: the two size settings, the code of
+    an oversize message, the send limit, the blob cap's relation to them, a cap on the documents of a `Put` message,
+    and what stays unbounded. The load half (concurrent requests, connections, deadlines, the size of the request
+    headers) is decided and built with 13.0.24, and the leaf stays open for it. Items 7 to 10 are amended at the
+    sentences this item changes. The owner chose on 2026-12-27. Below, "read" marks a fact read in the locked
+    sources of tonic 0.14.11 and prost 0.14.6, and "inferred" one derived from them and not run.
+    - **Two flags.** `--max-request-bytes`, the longest request message the server reads, default 17 825 792 (item
+      8's constant), and `--max-response-bytes`, the longest `Get`, `Search` or `GetBlob` response it sends, default
+      134 217 728 (128 MiB). Flags only, as every setting until 11.4.1. Each takes a count of bytes in decimal
+      digits, from 1 024 to 4 294 967 295, and anything else is a usage error (exit status 2). The upper end is the
+      largest length a gRPC message's prefix declares (read), so no value promises more than the transport carries;
+      the floor keeps the blob cap's subtraction (below) above zero. No unit suffixes: one form to parse, to
+      document and to compare. Two flags, not one for both directions: a document reads back longer than it was put
+      (item 8: 5.0 MB in, 19.0 MB out), so one number would either refuse such a `Get` at the default or raise what
+      the server reads with it. 128 MiB is above the longest text SPEC §12.2 computes for one document (some 96 MiB
+      for an encoding of 16 MiB; computed, and not shown to be the maximum), so the documents that figure covers
+      read back at the default.
+    - **An oversize message is `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`** (this amends items 7 and 8), for a unary
+      call and for a `Put` stream alike, with its `x-request-id`, and in `Put` with its `persia-put-count` as
+      before. The alternative was to keep tonic's `OUT_OF_RANGE` with no key. "Too large" now has one code a client
+      branches on wherever the server draws the bound: the message, a `Put` message's documents, the blob cap, a
+      response, a document's encoding, a query limit. The texts the facade refuses for their length keep
+      `INVALID_ARGUMENT` (ROADMAP 10.1.88). The status message is the service's own: it names the limit and the
+      flag, not the length the message declared. That length exists only in tonic's text, and reading it there would
+      make the server depend on a dependency's wording.
+    - **Where the status is rewritten.** tonic still refuses the message, from its five-byte prefix (item 8). Its
+      refusal leaves as a Trailers-Only response, with `grpc-status` in the headers (read), and the service that
+      adds `x-request-id` (item 7) wraps the generated server and already edits those headers. So the rewrite is
+      there: a response whose status is `OUT_OF_RANGE` and that has no `persia-error-code` becomes
+      `RESOURCE_EXHAUSTED` with the key and the service's message, and keeps its other metadata. `Put`'s oversize
+      status leaves by the same path with the count its handler added, which the rewrite keeps. The rewrite goes by
+      the code, not by tonic's text. That is sound because the receive limit is the only source of `OUT_OF_RANGE`
+      this server can reach (read): item 7's table has no row for that code, a client cannot make the service
+      produce it, and tonic's other source is its own send limit, which the server never sets (below). One place
+      serves every call: a rewrite in the `Put` handler would leave the unary calls, whose handlers never see the
+      message.
+    - **The send limit is three handlers' check** (this amends item 8's "no send limit", item 9's "one bound for
+      every response" and item 10's "the one response the server bounds"). `Get`, `Search` and `GetBlob` are held to
+      `--max-response-bytes`: the responses that carry stored data back. `Get` and `Search` compare their response's
+      encoded length with the limit before they return: over it, `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`, and a
+      message that names both numbers and the flag, and for `Search` the client's levers, `limit` and `projection`.
+      `GetBlob` is held to it before it reads, by the blob cap (below). The exact length is prost's, which the
+      server does not depend on: `persia-proto` gains one function that returns a message's encoded length, a source
+      change with no manifest change, so a test of "one byte under, one byte over" is exact.
+    - **tonic's own send limit stays unset** (`max_encoding_message_size`). It is the wrong tool (read): it fires
+      after the handler returned and after the whole message was encoded, so it saves nothing; its status travels in
+      the body's trailers, where the wrapping service cannot rewrite it, so a client would read `OUT_OF_RANGE` with
+      no key, and a tonic client no request id with it (inferred); and its code is the receive limit's, which would
+      make the rewrite above ambiguous.
+    - **The other responses are not checked**, so no write is refused for its answer after it was applied. `Put`,
+      `Delete`, `DropCollection` and `Commit` answer a `manifest_seq` alone, 11 bytes at most; `CreateCollection`
+      echoes the stored schema, about 4 MiB at most (SPEC §6.2.1); `PutBlob` answers its reference, about 37 KiB at
+      most; `ListCollections` the names, 64 bytes each at most, as many as there are collections; `Stats` a few
+      numbers. A check there would refuse a call that has already changed the database, or bound an answer that has
+      a bound of its own.
+    - **`Get` and `Search` check after their work is done.** The text is already built in memory when it is
+      measured: nothing in the facade or the engine bounds the text a job writes (read). So the limit bounds what
+      the server sends, not what one call builds. A bound while the text is written is a counting writer in the
+      facade, with an amendment of ADR-0063: ROADMAP 13.0.35, not this leaf.
+    - **The blob cap is the smaller of 16 MiB and `--max-response-bytes` less 16 bytes** (this amends item 10, whose
+      cap was one constant). The 16 bytes are the 5 of the data's tag and length and the 11 of the largest
+      `manifest_seq`, the arithmetic of the longest `GetBlobResponse`; an upper bound for shorter data, and a
+      checked subtraction. `PutBlob` refuses data it could not send back, and `GetBlob` a reference over the cap,
+      both `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT` as before: every blob `PutBlob` took fits a `GetBlob` answer, at
+      any setting. Their message names the size and the cap, and the flag when the flag is what holds the cap under
+      16 MiB. A `--max-request-bytes` under the cap gets no rule of its own: the message is refused by its size,
+      with the same code. At such a setting `PutBlob`'s effective cap is "what fits the message", the moving number
+      item 10 turned down as the cap. So item 10's cap holds at the defaults, where a constant assertion keeps the
+      largest legal `PutBlob` request, 16 814 697 bytes, under the default 17 MiB, and an operator who lowers the
+      request limit under it chose the smaller bound. Not chosen: a server that refuses to start when a flag is
+      under the cap (the request limit could then only be raised, and lowering it is the lever on the decoding,
+      below); a third flag for the cap (one more promise, and three flags to keep consistent). A blob stored under a
+      larger setting, or through the embedded API, and over the running server's cap answers `PERSIA_LIMIT` to
+      `GetBlob`, as a blob over 16 MiB did before.
+    - **A `Put` message holds at most 10 000 documents.** A constant, the number a `Search` page has. More is
+      `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`, checked beside "a message with no documents", before the write gate,
+      with the stream's count as for the other refusals of a message. This is a check of the server's own, where
+      item 8 left the validation of a message to the facade alone. It bounds what a stream holds while its batch
+      waits its turn, and the length of one write job: before it, a message of empty texts waited at the gate for
+      the facade's refusal. It does not bound the decoding (next).
+    - **The decoding of a message is not bounded here.** tonic buffers a whole message and prost decodes all of it
+      before any handler runs, one element at a time with no limit on their count, and the generated server builds
+      its codec itself (read). A bound before the decoding therefore needs a codec of the repository's own, which
+      reads untrusted bytes and so needs a fuzz target: ROADMAP 13.0.34. Until then the cost is what SPEC §12.2
+      states, a multiple of `--max-request-bytes`, and lowering that flag is the operator's lever, which is why the
+      flag may go under the blob cap. Raising it has a cost too: tonic reserves a message's declared length when the
+      five-byte prefix arrives (read). On Linux that takes no memory until the bytes come (item 8, measured); where
+      an allocator commits at once, a raised limit lets five bytes ask for that much (inferred, not run).
+    - **The figures are measured by a test.** The figures of SPEC §12.2 before this item were computed by hand
+      (about twelve times the limit for a `Put` message of empty texts, about 24 times for a blob message of empty
+      `user_meta` entries, which count the elements only) or measured by hand in part 35 (168 MiB above an idle
+      18 MiB for a message of 16 000 000 bytes). From this item on a system test measures them
+      (`tests/system/resources.rs`: a fresh server for each case, since the peak of resident memory is a lifetime's;
+      a `Put` message of empty texts and a `PutBlob` of `user_meta` entries, each at the default limit and at a
+      lowered one), prints the figures and asserts a loose ceiling only; the SPEC states what it prints. Its first
+      figures (2026-12-27, Linux x86-64, a debug build, four runs): at the default limit about 221 MiB above the idle
+      server for the `Put` message (12.9 to 13.0 times the message), 425 MiB for a `PutBlob` of entries with no key
+      and no value (24.9 times), and 254 to 255 MiB for a `PutBlob` of entries of 8 bytes (14.9 times, where the
+      measurement by hand had about 11 for a message of 16 000 000 bytes); at a limit of 1 MiB the same multiples to
+      within half a time, so a lowered limit lowers the memory in proportion.
+    - **A put repeated is not a limit's to bound.** Item 10 left "what bounds a client that repeats a put" to
+      13.0.12. No limit of that leaf does: the fix is the store's own, which looks a blob up before it stages it,
+      ROADMAP 13.0.31.
+    - **What stays in 13.0.12** is the load half: a bound on the requests in flight, a bound on the connections
+      (with the accept loop of 13.0.24), a deadline for a call, and the size of the request headers set explicitly.
+      Found beside it: tonic passes no limit for HTTP/2's count of locally reset streams (ROADMAP 13.0.36).
 
 ## Alternatives
 

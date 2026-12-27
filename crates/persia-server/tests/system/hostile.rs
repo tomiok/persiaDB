@@ -11,6 +11,7 @@ use super::*;
 
 const SERVICE: &str = "/persia.v1.PersiaService";
 const INVALID: Option<&str> = Some("PERSIA_INVALID_ARGUMENT");
+const TOO_LARGE: Option<&str> = Some("PERSIA_LIMIT");
 
 /// A status the service or the generated code made: it has a generated request id and a bounded message, and
 /// its code, with the embedded code's name when `code` is one.
@@ -22,6 +23,19 @@ fn assert_status(status: &Status, grpc: Code, code: Option<&str>, context: &str)
     assert!(is_generated(&id), "{context}: {id:?}");
     let bytes = status.message().len();
     assert!(bytes <= 1024, "{context}: a message of {bytes} bytes");
+}
+
+/// The refusal of a request message over the default request limit, 17 825 792 bytes (SPEC §12.2 "Message sizes";
+/// ROADMAP 13.0.12): the service's own status, `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`, whose message names the
+/// limit and its flag and not the length the message declared. The number is written out: a test that named the
+/// server's constant would follow a change of it.
+fn assert_oversize(status: &Status, context: &str) {
+    assert_status(status, Code::ResourceExhausted, TOO_LARGE, context);
+    assert_eq!(
+        status.message(),
+        "a request message longer than 17825792 bytes: the server reads at most that (--max-request-bytes)",
+        "{context}"
+    );
 }
 
 /// A server and one connection to it: the generated client and, on the same connection, requests the generated
@@ -208,11 +222,11 @@ fn with_name(name: &str) -> String {
 fn hostile_schemas_are_refused_with_the_specs_status() {
     let mut session = Session::start("schemas");
 
-    // Above the server's maximum message size, 17 MiB (SPEC §12.2 "Message sizes"): refused before the service
-    // sees it, without an embedded code. The number is written out: a test that named the server's constant
-    // would follow a change of it.
+    // Above the server's default request limit, 17 MiB (SPEC §12.2 "Message sizes"): refused for the message's
+    // size before its handler sees it, with the service's own status. The number is written out: a test that
+    // named the server's constant would follow a change of it.
     let refused = session.create("x".repeat(17_825_792)).unwrap_err();
-    assert_status(&refused, Code::OutOfRange, None, "17 MiB");
+    assert_oversize(&refused, "17 MiB");
 
     let deep = format!(
         r#"{{"name": "deep", "fields": {}"#,
@@ -371,9 +385,11 @@ fn messages_that_do_not_decode_and_unknown_methods_get_tonics_status() {
         let status = session.call("CreateCollection", body);
         assert_status(&status, Code::Internal, None, what);
     }
-    // A declared length above the maximum message size: `OUT_OF_RANGE`, with nothing read.
+    // A declared length above the request limit: the refusal of the message's size, with nothing read. Its
+    // message names the limit, not the 2 GiB the prefix declared.
     let status = session.call("CreateCollection", framed(0, 0x7f7f_7f7f, "abc"));
-    assert_status(&status, Code::OutOfRange, None, "2 GiB declared");
+    assert_oversize(&status, "2 GiB declared");
+    assert!(!status.message().contains("2139062143"), "{status}");
 
     // An unknown method, in the service and outside it: `UNIMPLEMENTED`, which no call of the protocol answers.
     for path in [
@@ -578,35 +594,43 @@ fn put_by_hand(collection: &str, document: &str) -> String {
 
 /// Bytes that break the framing of a `Put` stream after one whole message (SPEC §12.2 "Errors"): tonic's status
 /// for the stream reaches the handler, which returns it with its code unchanged, no `persia-error-code`, and the
-/// count of what the stream put before it, the first message's one document, which stays put.
+/// count of what the stream put before it, the first message's one document, which stays put. A prefix that
+/// declares more than the request limit is the one that leaves as the service's own refusal, `RESOURCE_EXHAUSTED`
+/// with `PERSIA_LIMIT`, with the same count (SPEC §12.2 "Message sizes").
 #[test]
 fn put_messages_that_break_the_framing_end_the_stream_with_its_count() {
     let mut session = Session::start("framing");
     session.create(with_name("notes")).unwrap();
-    for (id, what, broken, code) in [
+    for (id, what, broken, code, name) in [
         (
             "a",
-            // One byte above the maximum message size, 17 825 792 (SPEC §12.2 "Message sizes"), written out.
+            // One byte above the default request limit, 17 825 792 (SPEC §12.2 "Message sizes"), written out.
             "a prefix that declares 17 825 793 bytes",
             framed(0, 17_825_793, ""),
-            Code::OutOfRange,
+            Code::ResourceExhausted,
+            TOO_LARGE,
         ),
         (
             "b",
             "fewer bytes than declared",
             framed(0, 100, "abc"),
             Code::Internal,
+            None,
         ),
         (
             "c",
             "the compressed flag with no encoding",
             framed(1, 2, "\x0a\x00"),
             Code::Internal,
+            None,
         ),
     ] {
         let whole = message(&put_by_hand("notes", &bare(id)));
         let status = session.call("Put", whole + &broken);
-        assert_status(&status, code, None, what);
+        assert_status(&status, code, name, what);
+        if name.is_some() {
+            assert_oversize(&status, what);
+        }
         assert_eq!(put_count(&status), Some("1"), "{what}: {status:?}");
         // The message before the broken one was put, and the connection serves the next call.
         assert_eq!(session.get("notes", id).unwrap(), Some(bare(id)), "{what}");
@@ -715,12 +739,13 @@ fn hostile_documents_and_ids_are_refused_with_the_specs_status() {
 
 /// What a `PutRequest`, a `DeleteRequest` or a `GetRequest` of the collection `notes` adds to one document or id of
 /// 2 MiB to 256 MiB, in bytes: 7 for the collection (a tag, a length and `notes`), then a tag and a four-byte
-/// length. The refusals below name the length they found, which checks this number.
+/// length. The test below measures one such message, which checks this number.
 const AROUND_ONE_TEXT: usize = 12;
 
-/// A message one byte above the maximum message size (SPEC §12.2 "Message sizes": 17 825 792 bytes, written out)
-/// is refused by the transport from its declared length, for the `Put` stream as for the unary calls, with no
-/// embedded code; the `Put` status carries its count, which is nothing. The same connection is served afterwards.
+/// A message one byte above the default request limit (SPEC §12.2 "Message sizes": 17 825 792 bytes, written out)
+/// is refused from its declared length, for the `Put` stream as for the unary calls, with the service's own status,
+/// `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`; the `Put` status carries its count, which is nothing. The same
+/// connection is served afterwards.
 #[test]
 fn oversize_documents_are_refused_and_the_server_goes_on() {
     let mut session = Session::start("oversize");
@@ -729,14 +754,18 @@ fn oversize_documents_are_refused_and_the_server_goes_on() {
 
     // No message here is read, so its text is no document and no id: only its length counts.
     let text = "x".repeat(17_825_793 - AROUND_ONE_TEXT);
+    let measured = persia_proto::encoded_len(&persia_proto::v1::DeleteRequest {
+        collection: "notes".to_owned(),
+        id: text.clone(),
+    });
+    assert_eq!(measured, 17_825_793);
     let deleting = session.delete("notes", &text).unwrap_err();
     let getting = session.get("notes", &text).unwrap_err();
     let putting = session.put(vec![putting("notes", vec![text])]).unwrap_err();
     for (call, status) in [("Put", &putting), ("Delete", &deleting), ("Get", &getting)] {
-        assert_status(status, Code::OutOfRange, None, call);
-        // The limit, and the length the message declared.
-        assert!(status.message().contains("17825792"), "{call}: {status}");
-        assert!(status.message().contains("17825793"), "{call}: {status}");
+        // The limit and its flag, and not the length the message declared.
+        assert_oversize(status, call);
+        assert!(!status.message().contains("17825793"), "{call}: {status}");
     }
     assert_eq!(put_count(&putting), Some("0"), "{putting:?}");
     // Only the `Put` handler counts: a unary call that the transport refused never reached the service.
@@ -1011,14 +1040,14 @@ fn hostile_search_requests_are_refused_with_the_specs_status() {
     );
     session.assert_serving("100 000 nested filters, unclosed");
 
-    // One byte above the maximum message size: the transport's refusal, from the declared length, with no embedded
-    // code. A `SearchRequest` of the collection `notes` adds to its text what a `PutRequest` adds to one document.
+    // One byte above the default request limit: the refusal of the message's size, from the declared length, the
+    // service's own status. A `SearchRequest` of the collection `notes` adds to its text what a `PutRequest` adds
+    // to one document.
     let over = "x".repeat(17_825_793 - AROUND_ONE_TEXT);
     let refused = session.search("notes", &over).unwrap_err();
     drop(over);
-    assert_status(&refused, Code::OutOfRange, None, "17 MiB and one byte");
-    assert!(refused.message().contains("17825792"), "{refused}");
-    assert!(refused.message().contains("17825793"), "{refused}");
+    assert_oversize(&refused, "17 MiB and one byte");
+    assert!(!refused.message().contains("17825793"), "{refused}");
     session.assert_serving("17 MiB and one byte");
 
     // The server goes on, on the same connection: the same search finds the same documents, and no refused request
@@ -1683,13 +1712,13 @@ fn hostile_blobs_are_refused_with_the_specs_status_and_store_nothing() {
         session.assert_serving(&what);
     }
     // A message of 17 825 793 bytes, one above the maximum: a `PutBlobRequest` with nothing but data is five bytes
-    // longer than its data. The transport's refusal, with no embedded code.
+    // longer than its data. The refusal of the message's size, which names the request limit and not the blob cap.
     let mut over = blob_of(large.data);
     over.data.resize(17_825_788, 0x5a);
+    assert_eq!(persia_proto::encoded_len(&over), 17_825_793);
     let refused = session.put_blob(over).unwrap_err();
-    assert_status(&refused, Code::OutOfRange, None, "17 MiB and one byte");
-    assert!(refused.message().contains("17825792"), "{refused}");
-    assert!(refused.message().contains("17825793"), "{refused}");
+    assert_oversize(&refused, "17 MiB and one byte");
+    assert!(!refused.message().contains("17825793"), "{refused}");
     session.assert_serving("17 MiB and one byte");
     // Nothing stored: neither the blob of the cap and one byte nor the data of the message over the maximum is in
     // the pack, which a blob of any length but none would have grown; and the 5000 bytes of the earlier refusals

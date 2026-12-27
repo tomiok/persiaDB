@@ -816,9 +816,10 @@ fn a_client_that_drops_its_search_leaves_the_server_serving() {
     served.stop();
 }
 
-/// A response has no bound of the server's (SPEC §12.2 "Message sizes"): the client's receive limit decides what
-/// it reads. A page over tonic's default of 4 MiB fails in the client, with tonic's status and none of the
-/// service's keys, and the same client reads it once `projection` narrows the page.
+/// A response under the server's response limit is sent (SPEC §12.2 "Message sizes"), and the client's receive limit
+/// decides what it reads. A page over tonic's default of 4 MiB fails in the client, with the client's own
+/// `OUT_OF_RANGE` and none of the service's keys, and the same client reads it once `projection` narrows the page.
+/// The server's own bound on a page is in `limits`.
 #[test]
 fn a_page_over_the_clients_receive_limit_fails_in_the_client() {
     let served = Served::start_schema(OpenOptions::new(), TITLED);

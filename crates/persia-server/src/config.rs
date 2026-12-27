@@ -3,6 +3,8 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
+use crate::limits::{self, DEFAULT_MAX_REQUEST_BYTES, DEFAULT_MAX_RESPONSE_BYTES};
+
 /// The server's flags (SPEC §14). Every flag is a promise (`docs/stability.md`): a new one states its default here
 /// and in the SPEC first.
 ///
@@ -32,6 +34,27 @@ pub struct Config {
     /// The least severe level that is logged, as plain text to standard error.
     #[arg(long, value_name = "LEVEL", value_enum, default_value_t = LogLevel::Info)]
     pub log_level: LogLevel,
+
+    /// The longest request message the server reads, in bytes: a plain count from 1024 to 4294967295. A longer
+    /// message is refused (`RESOURCE_EXHAUSTED`, `PERSIA_LIMIT`). It bounds the memory one message can take.
+    #[arg(
+        long,
+        value_name = "BYTES",
+        default_value_t = DEFAULT_MAX_REQUEST_BYTES,
+        value_parser = limits::parse_bytes
+    )]
+    pub max_request_bytes: u32,
+
+    /// The longest `Get`, `Search` or `GetBlob` response the server sends, in bytes: a plain count from 1024 to
+    /// 4294967295. A longer one is refused (`RESOURCE_EXHAUSTED`, `PERSIA_LIMIT`). One blob message carries at most
+    /// 16 bytes less than this, and at most 16 MiB.
+    #[arg(
+        long,
+        value_name = "BYTES",
+        default_value_t = DEFAULT_MAX_RESPONSE_BYTES,
+        value_parser = limits::parse_bytes
+    )]
+    pub max_response_bytes: u32,
 }
 
 /// The default of `--listen` (SPEC §14).
@@ -89,6 +112,8 @@ mod tests {
                 must_exist: false,
                 listen: "127.0.0.1:7878".parse().unwrap(),
                 log_level: LogLevel::Info,
+                max_request_bytes: 17_825_792,
+                max_response_bytes: 134_217_728,
             }
         );
         assert!(config.listen.ip().is_loopback());
@@ -104,8 +129,14 @@ mod tests {
             "[::1]:0",
             "--log-level",
             "trace",
+            "--max-request-bytes",
+            "1048576",
+            "--max-response-bytes",
+            "2097152",
         ])
         .unwrap();
+        assert_eq!(config.max_request_bytes, 1_048_576);
+        assert_eq!(config.max_response_bytes, 2_097_152);
         assert_eq!(config.db, PathBuf::from("/data/app.persia"));
         assert!(config.must_exist);
         assert_eq!(config.listen, "[::1]:0".parse().unwrap());
@@ -149,6 +180,59 @@ mod tests {
             let err = parse(args).unwrap_err();
             assert_eq!(err.kind(), kind, "{args:?}");
             assert_eq!(err.exit_code(), 2, "{args:?}");
+        }
+    }
+
+    /// SPEC §14 (ROADMAP 13.0.12): each size flag takes a plain count of bytes from 1 024 to 4 294 967 295, both
+    /// ends included, and one flag does not move the other.
+    #[test]
+    fn a_size_flag_takes_both_ends_of_its_range() {
+        for (text, bytes) in [("1024", 1_024), ("4294967295", u32::MAX), ("65536", 65_536)] {
+            let config = parse(&["--db", "x", "--max-request-bytes", text]).unwrap();
+            assert_eq!(config.max_request_bytes, bytes, "{text}");
+            assert_eq!(config.max_response_bytes, 134_217_728, "{text}");
+
+            let config = parse(&["--db", "x", "--max-response-bytes", text]).unwrap();
+            assert_eq!(config.max_response_bytes, bytes, "{text}");
+            assert_eq!(config.max_request_bytes, 17_825_792, "{text}");
+        }
+    }
+
+    /// SPEC §14: a value outside the range, or of any other form than decimal digits, is a usage error (exit
+    /// status 2), and so is a flag with no value.
+    #[test]
+    fn a_size_flag_outside_its_range_or_of_another_form_is_a_usage_error() {
+        for flag in ["--max-request-bytes", "--max-response-bytes"] {
+            for text in [
+                "1023",
+                "0",
+                "4294967296",
+                "99999999999999999999",
+                "",
+                "-1",
+                "+1024",
+                "1024.5",
+                "1e6",
+                "0x1000",
+                "17MiB",
+                "17m",
+                "1_048_576",
+                "1,048,576",
+                "many",
+            ] {
+                let err = parse(&["--db", "x", &format!("{flag}={text}")]).unwrap_err();
+                assert_eq!(err.kind(), ErrorKind::ValueValidation, "{flag}={text}");
+                assert_eq!(err.exit_code(), 2, "{flag}={text}");
+                let said = err.to_string();
+                assert!(said.contains(flag), "{said}");
+                assert!(
+                    said.contains("a count of bytes from 1024 to 4294967295"),
+                    "{said}"
+                );
+            }
+            let err = parse(&["--db", "x", flag]).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::InvalidValue, "{flag} alone");
+            assert_eq!(err.exit_code(), 2, "{flag} alone");
         }
     }
 }

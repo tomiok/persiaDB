@@ -1,6 +1,8 @@
 //! What the operating system refuses (SPEC §4.5, §12.2 "Errors"): a write, of the container and of the blob pack,
-//! and a file descriptor. And what the server takes of it: its peak memory under blob calls of the cap, measured.
+//! and a file descriptor. And what the server takes of it: its peak memory under blob calls of the cap, and the memory
+//! of one decoded message of small entries, both measured.
 
+use super::support::{message, raw};
 use super::*;
 
 const FAULT: &str = "the server could not complete the call; its log has the details";
@@ -680,4 +682,127 @@ fn the_peak_memory_of_concurrent_blob_calls_of_the_cap_is_measured() {
         "{context}: a peak of {peak} kB, over the ceiling of {CEILING_KB} kB"
     );
     server.stop_cleanly(context);
+}
+
+/// One shape of a message that is all small entries: what a decoded message costs depends on it.
+struct Shape {
+    /// The call the message is sent to.
+    call: &'static str,
+    /// What one entry is, for the printed line.
+    entry: &'static str,
+    /// One entry as it is encoded: a tag, a length, and the entry's own fields.
+    encoded: &'static str,
+    /// The gRPC code of the refusal, and its `persia-error-code`.
+    refusal: (Code, &'static str),
+}
+
+/// What one request message of small entries takes in the server once the transport decoded it (SPEC §12.2
+/// "Message sizes"; ROADMAP 13.0.12, ADR-0079 item 11): the figures of the SPEC are the ones this test prints. The
+/// decoding comes before any handler, so the handler's refusal of such a message (a `Put` message over 10 000
+/// documents, a blob with more than 32 `user_meta` entries) does not bound it; the bound is ROADMAP 13.0.34.
+///
+/// Three shapes, each a message that is entries and nothing else, filled to the request limit:
+///
+/// - `Put`: `documents_json` entries with no text, 2 bytes each on the wire (a tag and a length of 0);
+/// - `PutBlob`: `user_meta` entries with no key and no value, 2 bytes each (a tag and a length of 0);
+/// - `PutBlob`: `user_meta` entries with a key of one byte and a value of one byte, 8 bytes each (a tag, a length
+///   of 6, and for each of the two a tag, a length and the byte).
+///
+/// Each at the default request limit (17 825 792 bytes) and at a lowered one (`--max-request-bytes 1048576`), on a
+/// server of its own: `VmHWM` is the peak of a process's whole life, so one process gives one figure. The message
+/// is sent as bytes made by hand, so the test process builds no entry. The figure is the peak after the call less
+/// the peak before it, of a debug build; it holds the transport's buffer of the message beside what was decoded.
+///
+/// The test prints the figures and asserts a loose ceiling only: 64 times the message and 64 MiB above the idle
+/// server, against a server that holds several times what it does today, not against an allocator's rounding.
+#[test]
+fn the_memory_of_a_decoded_message_of_small_entries_is_measured() {
+    const SHAPES: [Shape; 3] = [
+        Shape {
+            call: "Put",
+            entry: "documents_json entries with no text",
+            encoded: "\x12\x00",
+            refusal: (Code::ResourceExhausted, "PERSIA_LIMIT"),
+        },
+        Shape {
+            call: "PutBlob",
+            entry: "user_meta entries with no key and no value",
+            encoded: "\x1a\x00",
+            refusal: (Code::InvalidArgument, "PERSIA_INVALID_ARGUMENT"),
+        },
+        Shape {
+            call: "PutBlob",
+            entry: "user_meta entries with a key and a value of one byte each",
+            encoded: "\x1a\x06\x0a\x01k\x12\x01v",
+            refusal: (Code::InvalidArgument, "PERSIA_INVALID_ARGUMENT"),
+        },
+    ];
+    /// The default of `--max-request-bytes`, written out, and the lowered setting.
+    const LIMITS: [u32; 2] = [17_825_792, 1_048_576];
+    const SLACK_KB: u64 = 64 << 10;
+
+    let context = "decoded";
+    for shape in &SHAPES {
+        for limit in LIMITS {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("app.persia");
+            let mut command = command(&path);
+            command.args(["--max-request-bytes", &limit.to_string()]);
+            let server = Server::launch(command).unwrap_or_else(|(exit, log)| {
+                panic!("{context}: the server ended ({exit}) before it listened:\n{log}")
+            });
+            let pid = server.process.child.id();
+
+            // As many whole entries as the limit holds: a message of the limit, or under it by less than an entry.
+            let entries = usize::try_from(limit).unwrap() / shape.encoded.len();
+            let payload = shape.encoded.repeat(entries);
+            let bytes = u64::try_from(payload.len()).unwrap();
+            let runtime = support::Runtime::new();
+            let mut channel = runtime.channel(server.addr);
+            // A call first, so that the idle figure holds a served connection and not only the start.
+            let path_of = |call: &str| format!("/persia.v1.PersiaService/{call}");
+            let answered = runtime.within(LIMIT, raw(&mut channel, &path_of("Stats"), message("")));
+            assert_eq!(answered.code(), Code::Ok, "{context}: {answered:?}");
+            let idle = peak_resident_kb(pid);
+
+            let body = message(&payload);
+            drop(payload);
+            let refused = runtime.within(LIMIT, raw(&mut channel, &path_of(shape.call), body));
+            let peak = peak_resident_kb(pid);
+            let what = format!(
+                "{} of {entries} {} ({} bytes each)",
+                shape.call,
+                shape.entry,
+                shape.encoded.len()
+            );
+            assert_eq!(refused.code(), shape.refusal.0, "{what}: {refused:?}");
+            assert_eq!(
+                error_code(&refused),
+                Some(shape.refusal.1),
+                "{what}: {refused:?}"
+            );
+            assert!(
+                refused.message().contains(&entries.to_string()),
+                "{what}: the refusal counts the entries: {refused:?}"
+            );
+
+            let above = peak.saturating_sub(idle);
+            // In tenths, so that the line needs no float: kB above idle over the message's kB.
+            let tenths = above * 1024 * 10 / bytes;
+            println!(
+                "resources: {context}: {what}, a message of {bytes} bytes at --max-request-bytes {limit}: the \
+                 server's peak resident memory (VmHWM) is {peak} kB, {idle} kB before the call: {above} kB \
+                 above it, {}.{} times the message",
+                tenths / 10,
+                tenths % 10
+            );
+            let ceiling = 64 * bytes / 1024 + SLACK_KB;
+            assert!(
+                above < ceiling,
+                "{what}: {above} kB above idle, over the ceiling of {ceiling} kB"
+            );
+            drop((channel, runtime));
+            server.stop_cleanly(&what);
+        }
+    }
 }

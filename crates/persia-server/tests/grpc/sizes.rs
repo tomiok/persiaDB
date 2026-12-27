@@ -1,8 +1,8 @@
-//! Message sizes over the channel (SPEC §12.2 "Message sizes"; ROADMAP 13.0.5): the server reads a request message
-//! of at most 17 MiB, 17 825 792 bytes, and does not bound what it sends. A document that is too large has three
-//! answers: tonic's `OUT_OF_RANGE` for a message over the limit, which in `Put` ends the stream with its count; the
-//! embedded `INVALID_ARGUMENT` for a text over 16 MiB; and the embedded `PERSIA_LIMIT` for a text under 16 MiB whose
-//! stored encoding is over it.
+//! Message sizes over the channel at the default limits (SPEC §12.2 "Message sizes"; ROADMAP 13.0.5, 13.0.12): the
+//! server reads a request message of at most 17 MiB, 17 825 792 bytes. A document that is too large has three
+//! answers: the service's `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT` for a message over the request limit, which in
+//! `Put` ends the stream with its count; the embedded `INVALID_ARGUMENT` for a text over 16 MiB; and the embedded
+//! `PERSIA_LIMIT` for a text under 16 MiB whose stored encoding is over it. The lowered settings are in `limits`.
 //!
 //! The numbers are written out. A test that named the server's constant would follow a change of it.
 
@@ -28,12 +28,36 @@ pub(super) fn one_large_message() -> MutexGuard<'static, ()> {
 
 /// What a `DeleteRequest` or a `GetRequest` of the collection `notes` adds to its id, in bytes: 7 for the
 /// collection (a tag, a length and `notes`), and a tag and a four-byte length for an id of 2 MiB to 256 MiB. A
-/// `min_seq` of 0 is not written. The refusal below names the length it found, which checks this number.
+/// `min_seq` of 0 is not written. The test below measures the messages it sends, which checks this number.
 const AROUND_THE_ID: usize = 12;
 
-/// The limit is on the message's declared length, and tonic checks it before the service runs: a message of
-/// exactly 17 825 792 bytes reaches the service, which answers as it does for any id of that size, and one byte
-/// more is refused by the transport, with no embedded code.
+/// The refusal of a request message over a request limit of `max` bytes (SPEC §12.2 "Message sizes"; ROADMAP
+/// 13.0.12): `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`, the call's request id, and the service's own text, which
+/// names the limit and the flag and not the length the message declared.
+#[track_caller]
+pub(super) fn assert_oversize(status: &tonic::Status, max: u32, what: &str) {
+    assert_eq!(status.code(), Code::ResourceExhausted, "{what}: {status}");
+    assert_eq!(
+        text(status.metadata(), ERROR_CODE),
+        Some("PERSIA_LIMIT"),
+        "{what}: {status:?}"
+    );
+    assert_eq!(
+        status.message(),
+        format!(
+            "a request message longer than {max} bytes: the server reads at most that (--max-request-bytes)"
+        ),
+        "{what}"
+    );
+    assert!(
+        !request_id(status.metadata()).is_empty(),
+        "{what}: {status:?}"
+    );
+}
+
+/// The limit is on the message's declared length, and tonic checks it before a handler runs: a message of
+/// exactly 17 825 792 bytes reaches its handler, which answers as it does for any id of that size, and one byte
+/// more is refused for its size, with the service's own status.
 #[test]
 fn an_oversize_unary_request_is_refused_before_the_service_runs() {
     let _one = one_large_message();
@@ -44,6 +68,13 @@ fn an_oversize_unary_request_is_refused_before_the_service_runs() {
     // A message of 17 825 792 bytes: the service answers. Such an id is far above an id's 512 bytes, which the
     // embedded `delete` refuses and for which `get` has no document.
     let mut id = "i".repeat(17_825_792 - AROUND_THE_ID);
+    let measured = |id: &str| {
+        persia_proto::encoded_len(&proto::DeleteRequest {
+            collection: "notes".to_owned(),
+            id: id.to_owned(),
+        })
+    };
+    assert_eq!(measured(&id), 17_825_792);
     let refused = delete(&served, &mut client, "notes", &id).unwrap_err();
     assert_eq!(refused.code(), Code::ResourceExhausted, "{refused}");
     assert_eq!(
@@ -54,25 +85,20 @@ fn an_oversize_unary_request_is_refused_before_the_service_runs() {
     let got = get(&served, &mut client, "notes", &id, 0).unwrap();
     assert_eq!((got.document_json, got.manifest_seq), (None, seq));
 
-    // One byte more, 17 825 793: tonic's refusal.
+    // One byte more, 17 825 793: the refusal of the message's size.
     id.push('i');
+    assert_eq!(measured(&id), 17_825_793);
     let to_delete = delete(&served, &mut client, "notes", &id).unwrap_err();
     let to_get = get(&served, &mut client, "notes", &id, 0).unwrap_err();
     drop(id);
     for (call, status) in [("Delete", to_delete), ("Get", to_get)] {
-        assert_eq!(status.code(), Code::OutOfRange, "{call}: {status}");
-        assert_eq!(
-            text(status.metadata(), ERROR_CODE),
-            None,
-            "{call}: no embedded code, the service did not run"
-        );
+        assert_oversize(&status, 17_825_792, call);
         assert!(
             is_generated(&request_id(status.metadata())),
             "{call}: {status:?}"
         );
-        // The limit, and the length the message declared.
-        assert!(status.message().contains("17825792"), "{call}: {status}");
-        assert!(status.message().contains("17825793"), "{call}: {status}");
+        // The limit, and not the length the message declared.
+        assert!(!status.message().contains("17825793"), "{call}: {status}");
     }
     // The server goes on, and nothing was written.
     assert_eq!(served.stats(&mut client).manifest_seq, seq);
@@ -81,9 +107,10 @@ fn an_oversize_unary_request_is_refused_before_the_service_runs() {
     served.stop();
 }
 
-/// The server does not bound what it sends: `get` writes a number in its own form, so a text of 5 000 016 bytes
-/// reads back as 19 000 016, above the 17 825 792 the server itself reads. The client's receive limit decides: a
-/// default tonic client, at 4 MiB, refuses the response itself, and one that raised its limit reads it.
+/// What the server sends is not bound by what it reads: `get` writes a number in its own form, so a text of
+/// 5 000 016 bytes reads back as 19 000 016, above the 17 825 792 the server itself reads and under the default
+/// response limit of 128 MiB. The client's receive limit decides: a default tonic client, at 4 MiB, refuses the
+/// response itself, with its own `OUT_OF_RANGE`, and one that raised its limit reads it.
 #[test]
 fn a_document_whose_text_grew_is_read_back() {
     let _one = one_large_message();
@@ -145,18 +172,19 @@ fn document(id: &str, len: usize) -> String {
 
 /// What a `PutRequest` of the collection `notes` adds to a document of 16 MiB and a second one of 16 KiB to
 /// 2 MiB, in bytes: 7 for the collection, a tag and a four-byte length for the first text, a tag and a
-/// three-byte length for the second. The refusal of a message one byte over the limit names the length it found,
-/// which checks this number.
+/// three-byte length for the second. `of_two_documents` measures the message it builds, which checks this number.
 const AROUND_TWO_DOCUMENTS: usize = 16;
 
 /// A `PutRequest` of exactly `len` bytes: a document of 16 MiB, the largest text a document may have, and a
 /// second document sized to the byte. One document cannot fill such a message: its text would be over 16 MiB.
 fn of_two_documents(len: usize, large: &str, filler: &str) -> proto::PutRequest {
     let rest = len - AROUND_TWO_DOCUMENTS - 16_777_216;
-    proto::PutRequest {
+    let message = proto::PutRequest {
         collection: "notes".to_owned(),
         documents_json: vec![document(large, 16_777_216), document(filler, rest)],
-    }
+    };
+    assert_eq!(persia_proto::encoded_len(&message), len);
+    message
 }
 
 /// Whether `notes` has the document `id`, read through the embedded handle.
@@ -228,9 +256,9 @@ fn a_message_of_exactly_the_maximum_is_applied() {
     served.stop();
 }
 
-/// One byte more, 17 825 793, and tonic refuses the message before the service reads it: the stream ends with
-/// tonic's `OUT_OF_RANGE`, which has no embedded code, and with the count of the message before it. Nothing of
-/// the refused message is put.
+/// One byte more, 17 825 793, and the message is refused before the handler reads it: the stream ends with the
+/// service's refusal of the message's size, `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`, and with the count of the
+/// message before it. Nothing of the refused message is put.
 #[test]
 fn a_message_one_byte_over_the_maximum_ends_the_stream_with_its_count() {
     let _one = one_large_message();
@@ -243,15 +271,9 @@ fn a_message_one_byte_over_the_maximum_ends_the_stream_with_its_count() {
         of_two_documents(17_825_793, "large", "filler"),
     ];
     let status = put(&served, &mut client, messages).unwrap_err();
-    assert_eq!(status.code(), Code::OutOfRange, "{status}");
-    assert_eq!(
-        text(status.metadata(), ERROR_CODE),
-        None,
-        "no embedded code: the refusal is tonic's"
-    );
-    // The limit, and the length the message declared.
-    assert!(status.message().contains("17825792"), "{status}");
-    assert!(status.message().contains("17825793"), "{status}");
+    assert_oversize(&status, 17_825_792, "a later message");
+    // The limit, and not the length the message declared.
+    assert!(!status.message().contains("17825793"), "{status}");
     assert_eq!(put_count(&status), Some("1"), "{status:?}");
     assert!(is_generated(&request_id(status.metadata())), "{status:?}");
 
@@ -321,9 +343,8 @@ fn an_oversize_message_ends_the_stream_and_nothing_inside_it_is_read() {
     let status = served
         .runtime
         .block_on(raw(&mut channel, "/persia.v1.PersiaService/Put", body));
-    assert_eq!(status.code(), Code::OutOfRange, "{status}");
-    assert_eq!(text(status.metadata(), ERROR_CODE), None, "{status:?}");
-    assert!(status.message().contains("17825793"), "{status}");
+    assert_oversize(&status, 17_825_792, "a first message");
+    assert!(!status.message().contains("17825793"), "{status}");
     assert_eq!(put_count(&status), Some("0"), "{status:?}");
     assert!(is_generated(&request_id(status.metadata())), "{status:?}");
     assert!(!has(&served, "z"));

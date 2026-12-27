@@ -123,6 +123,10 @@ fn help_names_every_flag_and_exits_zero() {
             "[default: 127.0.0.1:7878]",
             "--log-level <LEVEL>",
             "[default: info]",
+            "--max-request-bytes <BYTES>",
+            "[default: 17825792]",
+            "--max-response-bytes <BYTES>",
+            "[default: 134217728]",
             "--version",
         ] {
             assert!(help.contains(part), "{flag}: {part} in\n{help}");
@@ -409,4 +413,165 @@ fn the_log_level_flag_sets_what_is_logged() {
     assert!(log.contains("DEBUG"), "{log}");
     assert!(log.contains("stopped"), "{log}");
     assert_eq!(stdout, "");
+}
+
+/// SPEC §14 (ROADMAP 13.0.12): each size flag takes a plain count of bytes from 1 024 to 4 294 967 295. A value
+/// one outside either end, or of any other form, is a usage error: exit status 2, a line that names the flag and
+/// the range, and nothing opened.
+#[test]
+fn a_size_flag_outside_its_range_or_of_another_form_exits_with_two() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("app.persia");
+    let db = db.to_str().unwrap();
+    for flag in ["--max-request-bytes", "--max-response-bytes"] {
+        for value in [
+            "1023",
+            "4294967296",
+            "0",
+            "",
+            "-1",
+            "+1024",
+            "17MiB",
+            "17m",
+            "1e6",
+            "0x1000",
+            "1_048_576",
+            "16777216.0",
+            "many",
+        ] {
+            let given = format!("{flag}={value}");
+            let out = run(&["--db", db, &given]);
+            assert_eq!(out.status.code(), Some(2), "{given}");
+            assert_eq!(out.stdout, b"", "{given}");
+            let stderr = String::from_utf8(out.stderr).unwrap();
+            assert!(stderr.contains(flag), "{given}: {stderr}");
+            assert!(
+                stderr.contains("a count of bytes from 1024 to 4294967295"),
+                "{given}: {stderr}"
+            );
+        }
+        // The flag with no value.
+        let out = run(&["--db", db, flag]);
+        assert_eq!(out.status.code(), Some(2), "{flag} alone");
+    }
+    assert_eq!(entries(dir.path()), Vec::<String>::new(), "nothing opened");
+}
+
+/// What a started server answers a `Get` whose id is `id_len` bytes, in a collection it does not have, and a
+/// `PutBlob` of `blob_len` bytes: the code, the `persia-error-code` and the message of each refusal, `None` for an
+/// answer.
+#[cfg(unix)]
+fn probed(
+    started: &Started,
+    id_len: usize,
+    blob_len: usize,
+) -> [Option<(tonic::Code, String, String)>; 2] {
+    let runtime = support::Runtime::new();
+    let mut client = runtime.client(started.addr);
+    let refusal = |status: tonic::Status| {
+        let name = status.metadata().get("persia-error-code").unwrap();
+        let name = name.to_str().unwrap().to_owned();
+        (status.code(), name, status.message().to_owned())
+    };
+    let get = runtime.block_on(client.get(proto::GetRequest {
+        collection: "none".to_owned(),
+        id: "i".repeat(id_len),
+        min_seq: 0,
+    }));
+    let put_blob = runtime.block_on(client.put_blob(proto::PutBlobRequest {
+        data: vec![7; blob_len],
+        ..proto::PutBlobRequest::default()
+    }));
+    [get.err().map(refusal), put_blob.err().map(refusal)]
+}
+
+/// SPEC §14 (ROADMAP 13.0.12): the two size flags reach the server, at both ends of their range, and their
+/// defaults are 17 MiB and 128 MiB. With `--max-request-bytes 1024` a request message of more than 1 024 bytes is
+/// refused for its size; with `--max-response-bytes 1024` the blob cap is 1 008 bytes; with neither flag both
+/// requests are served.
+#[cfg(unix)]
+#[test]
+fn the_size_flags_set_the_message_limits_and_default_to_17_and_128_mib() {
+    let not_found = |refused: &Option<(tonic::Code, String, String)>| {
+        let (code, name, _) = refused.as_ref().unwrap();
+        assert_eq!(
+            (*code, name.as_str()),
+            (tonic::Code::NotFound, "PERSIA_NOT_FOUND")
+        );
+    };
+    let limit = |refused: &Option<(tonic::Code, String, String)>, message: &str| {
+        let (code, name, said) = refused.as_ref().unwrap();
+        assert_eq!(
+            (*code, name.as_str()),
+            (tonic::Code::ResourceExhausted, "PERSIA_LIMIT")
+        );
+        assert_eq!(said, message);
+    };
+    let stopped = |mut started: Started| {
+        let exit = started.signalled("-TERM");
+        let (log, _) = started.output();
+        assert_eq!(exit.code(), Some(0), "{log}");
+    };
+    let dir = tempfile::tempdir().unwrap();
+
+    // The smallest request limit and the largest response limit.
+    let path = dir.path().join("request.persia");
+    let flags = [
+        "--max-request-bytes",
+        "1024",
+        "--max-response-bytes",
+        "4294967295",
+    ];
+    let started = start_with(&path, &flags);
+    started.answers(&path);
+    // A `GetRequest` of the collection `none` is its id and nine bytes: 1 024 bytes, then 1 025.
+    let [get, put_blob] = probed(&started, 1_015, 1_009);
+    not_found(&get);
+    assert_eq!(
+        put_blob, None,
+        "a blob of 1 009 bytes, in a message of 1 012"
+    );
+    let [get, put_blob] = probed(&started, 1_016, 1_022);
+    for refused in [&get, &put_blob] {
+        limit(
+            refused,
+            "a request message longer than 1024 bytes: the server reads at most that (--max-request-bytes)",
+        );
+    }
+    stopped(started);
+
+    // The largest request limit and the smallest response limit: a blob cap of 1 008 bytes.
+    let path = dir.path().join("response.persia");
+    let flags = [
+        "--max-request-bytes",
+        "4294967295",
+        "--max-response-bytes",
+        "1024",
+    ];
+    let started = start_with(&path, &flags);
+    let [get, put_blob] = probed(&started, 1_016, 1_008);
+    not_found(&get);
+    assert_eq!(put_blob, None, "a blob of the cap");
+    let [_, put_blob] = probed(&started, 1, 1_009);
+    limit(
+        &put_blob,
+        "blob data of 1009 bytes: a PutBlob message carries at most 1008 (16 bytes under \
+         --max-response-bytes)",
+    );
+    stopped(started);
+
+    // Neither flag: both are served, and the limits are the defaults, 17 825 792 and 134 217 728 bytes. A blob of
+    // 16 MiB is within the cap only with a response limit of at least 16 MiB and 16 bytes, and a message that
+    // holds it only with a request limit above it.
+    let path = dir.path().join("default.persia");
+    let started = start(&path);
+    let [get, put_blob] = probed(&started, 1_016, 16_777_216);
+    not_found(&get);
+    assert_eq!(put_blob, None, "a blob of 16 MiB at the defaults");
+    let [_, put_blob] = probed(&started, 1, 16_777_217);
+    limit(
+        &put_blob,
+        "blob data of 16777217 bytes: a PutBlob message carries at most 16777216",
+    );
+    stopped(started);
 }

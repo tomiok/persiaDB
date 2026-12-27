@@ -229,3 +229,37 @@ fn stats_carry_the_block_cache_counters() {
     };
     round_trip(&stats);
 }
+
+/// The blob cap's arithmetic (SPEC §12.2 "Message sizes"; ROADMAP 13.0.12): a `GetBlobResponse` is at most 16 bytes
+/// longer than its data, whatever the data's length up to 16 MiB and whatever the seq, so data of at most "the
+/// response limit less 16 bytes" fits a response of that limit. Measured through `persia_proto::encoded_len`, the
+/// function the server measures its responses with, at each length where the data's length takes one byte more.
+#[test]
+fn a_get_blob_response_is_at_most_16_bytes_longer_than_its_data() {
+    for bytes in [
+        0,
+        1,
+        127,
+        128,
+        1_008,
+        16_383,
+        16_384,
+        2_097_151,
+        2_097_152,
+        16 << 20,
+    ] {
+        let response = GetBlobResponse {
+            data: vec![0; bytes],
+            manifest_seq: u64::MAX,
+        };
+        let encoded = persia_proto::encoded_len(&response);
+        assert_eq!(encoded, response.encode_to_vec().len(), "{bytes}");
+        assert!(encoded <= bytes + 16, "{bytes}: {encoded}");
+    }
+    // The bound is met: 16 bytes exactly from 2 MiB of data on, where the length takes four bytes.
+    let longest = GetBlobResponse {
+        data: vec![0; 2_097_152],
+        manifest_seq: u64::MAX,
+    };
+    assert_eq!(persia_proto::encoded_len(&longest), 2_097_152 + 16);
+}

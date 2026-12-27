@@ -18,7 +18,7 @@ use tonic::Status;
 use super::documents::{assert_refused, get};
 use super::errors::{ERROR_CODE, is_generated, request_id, text};
 use super::put::{batch, put};
-use super::sizes::one_large_message;
+use super::sizes::{assert_oversize, one_large_message};
 use super::support::{Rng, key_offset, keys_as_written, parsed, seed};
 use super::*;
 
@@ -329,10 +329,10 @@ fn a_receive_limit_of_the_longest_get_blob_response_reads_a_blob_of_the_cap() {
 /// ROADMAP 13.0.7's own [T], the two refusals of a blob that is too large (SPEC §12.2 "Message sizes"). Data of the
 /// cap and one byte, in a message under the maximum message size, is the service's `RESOURCE_EXHAUSTED` with
 /// `PERSIA_LIMIT`, whose message names the size and the cap; so is the data of the longest message the server reads,
-/// 17 825 792 bytes. One byte of message more and tonic refuses it before the service runs, `OUT_OF_RANGE` with no
-/// embedded code. Neither stores anything.
+/// 17 825 792 bytes. One byte of message more and the message is refused for its size before the handler runs, with
+/// the same code and the request limit's message (ROADMAP 13.0.12). Neither stores anything.
 #[test]
-fn data_over_the_cap_is_a_limit_and_a_message_over_the_maximum_is_tonics() {
+fn data_over_the_cap_is_a_limit_and_so_is_a_message_over_the_maximum() {
     let _one = one_large_message();
     let served = Served::start(OpenOptions::new());
     let mut client = served.client();
@@ -366,19 +366,16 @@ fn data_over_the_cap_is_a_limit_and_a_message_over_the_maximum_is_tonics() {
         "the longest message",
     );
 
-    // One byte more, a message of 17 825 793: tonic's refusal, which names the limit and the declared length.
+    // One byte more, a message of 17 825 793: the refusal of the message's size, which names the request limit
+    // and its flag, not the declared length and not the blob cap.
     data.push(7);
-    let refused = put_blob(&served, &mut client, of(&data)).unwrap_err();
+    let request = of(&data);
     drop(data);
-    assert_eq!(refused.code(), Code::OutOfRange, "{refused}");
-    assert_eq!(
-        text(refused.metadata(), ERROR_CODE),
-        None,
-        "no embedded code, the service did not run"
-    );
+    assert_eq!(persia_proto::encoded_len(&request), 17_825_793);
+    let refused = put_blob(&served, &mut client, request).unwrap_err();
+    assert_oversize(&refused, 17_825_792, "a message of 17 825 793 bytes");
     assert!(is_generated(&request_id(refused.metadata())), "{refused:?}");
-    assert!(refused.message().contains("17825792"), "{refused}");
-    assert!(refused.message().contains("17825793"), "{refused}");
+    assert!(!refused.message().contains("17825793"), "{refused}");
 
     // Nothing was stored: the server made no pack, moved no seq and goes on; after its stop the file holds
     // neither blob.

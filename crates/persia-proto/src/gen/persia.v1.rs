@@ -56,10 +56,11 @@ pub struct PutRequest {
     /// The collection the documents go to; the messages of one stream may name different collections.
     #[prost(string, tag = "1")]
     pub collection: ::prost::alloc::string::String,
-    /// The documents, each SPEC §6.4.1's JSON object: at least one, since a message with none is an invalid argument.
-    /// Every text is read before any document is put. A document refers to a blob through its `blob` object; blob
-    /// bytes never travel here (`PutBlob` stores them first). A message is at most the server's maximum message size
-    /// (SPEC §12.2).
+    /// The documents, each SPEC §6.4.1's JSON object: from one to 10 000. A message with none is an invalid argument,
+    /// and one with more is `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`. Every text is read before any document is put. A
+    /// document refers to a blob through its `blob` object; blob bytes never travel here (`PutBlob` stores them
+    /// first). A message longer than the server's `--max-request-bytes` (17 MiB by default) is `RESOURCE_EXHAUSTED`
+    /// with `PERSIA_LIMIT` too, as a request message of any call is (SPEC §12.2).
     #[prost(string, repeated, tag = "2")]
     pub documents_json: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
@@ -109,8 +110,9 @@ pub struct GetRequest {
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct GetResponse {
     /// The document as SPEC §6.4.1's JSON, the text the embedded `get_json` writes; absent when the collection has no
-    /// document with that id. It can be longer than the text that was put, and than a client's default receive limit
-    /// (SPEC §12.2).
+    /// document with that id. It can be longer than the text that was put, and than a client's default receive limit.
+    /// A response over the server's `--max-response-bytes` (128 MiB by default) is refused, `RESOURCE_EXHAUSTED` with
+    /// `PERSIA_LIMIT` (SPEC §12.2).
     #[prost(string, optional, tag = "1")]
     pub document_json: ::core::option::Option<::prost::alloc::string::String>,
     /// The newest committed manifest seq this node had published when the call returned: a lower bound for a
@@ -135,8 +137,10 @@ pub struct SearchRequest {
 /// The response of `Search`.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct SearchResponse {
-    /// The search response as SPEC §7.5.2's JSON: the text the embedded API writes, never re-serialized. The server
-    /// does not bound it: a page of whole documents can be longer than a client's default receive limit (SPEC §12.2).
+    /// The search response as SPEC §7.5.2's JSON: the text the embedded API writes, never re-serialized. A page of
+    /// whole documents can be longer than a client's default receive limit, and a response over the server's
+    /// `--max-response-bytes` (128 MiB by default) is refused, `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`: `limit` and
+    /// `projection` keep a page small (SPEC §12.2).
     #[prost(string, tag = "1")]
     pub response_json: ::prost::alloc::string::String,
     /// The newest committed manifest seq this node had published when the call returned: a lower bound for a
@@ -178,8 +182,8 @@ pub struct MetaEntry {
 /// stays until a garbage collection, which the server never runs (SPEC §12.2).
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct PutBlobRequest {
-    /// The blob's bytes, whole: at most 16 MiB (16 777 216 bytes), the blob cap of both blob calls. More, in a
-    /// message the server reads, is `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT` (SPEC §12.2).
+    /// The blob's bytes, whole: at most the blob cap of both blob calls, 16 MiB (16 777 216 bytes), or less where the
+    /// server's `--max-response-bytes` sets it lower. More is `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT` (SPEC §12.2).
     #[prost(bytes = "vec", tag = "1")]
     pub data: ::prost::alloc::vec::Vec<u8>,
     /// The blob's media type (SPEC §9.1); empty for the default, `application/octet-stream`.
@@ -215,17 +219,18 @@ pub struct PutBlobResponse {
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct GetBlobRequest {
     /// The reference of the blob to read, every field as `PutBlob` or a document returned it; absent is an invalid
-    /// argument. A `size` over the blob cap, 16 MiB (16 777 216 bytes), is `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`,
-    /// also for a blob the database does not hold (SPEC §12.2).
+    /// argument. A `size` over the blob cap (16 MiB, 16 777 216 bytes, or less where the server's
+    /// `--max-response-bytes` sets it lower) is `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`, also for a blob the database
+    /// does not hold (SPEC §12.2).
     #[prost(message, optional, tag = "1")]
     pub blob_ref: ::core::option::Option<BlobRef>,
     /// Answer from a manifest at least this new; 0 asks for nothing (SPEC §12.2).
     #[prost(uint64, tag = "2")]
     pub min_seq: u64,
 }
-/// The response of `GetBlob`. The longest one is 16 777 232 bytes: data of the blob cap and the largest `manifest_seq`.
-/// A client's receive limit must admit that to read every blob the call returns; a limit of 17 MiB is enough
-/// (SPEC §12.2 "Message sizes").
+/// The response of `GetBlob`. The longest one is 16 777 232 bytes: data of 16 MiB, the most the blob cap is, and the
+/// largest `manifest_seq`. A client's receive limit must admit that to read every blob the call returns; a limit of
+/// 17 MiB is enough (SPEC §12.2 "Message sizes").
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct GetBlobResponse {
     /// The blob's bytes, whole: at most 16 MiB, so more than the 4 MiB a tonic client reads by default (SPEC §12.2).

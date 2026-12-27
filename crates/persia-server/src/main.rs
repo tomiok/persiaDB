@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! persia-server --db <PATH> [--must-exist] [--listen <IP:PORT>] [--log-level <LEVEL>]
+//!               [--max-request-bytes <BYTES>] [--max-response-bytes <BYTES>]
 //! persia-server --version
 //! ```
 //!
