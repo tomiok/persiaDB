@@ -38,6 +38,7 @@
 
 mod blobs;
 mod config;
+mod give_way;
 mod limits;
 mod request_id;
 mod service;
@@ -57,10 +58,12 @@ use anyhow::Context as _;
 use persia::{AsyncDb, ErrorCode, OpenOptions};
 use persia_proto::v1::persia_service_server::PersiaServiceServer;
 use tokio::net::TcpListener;
+use tonic::codegen::tokio_stream::StreamExt;
 use tonic::transport::Server;
 use tonic::transport::server::TcpIncoming;
 
 pub use config::{Config, DEFAULT_LISTEN, LogLevel};
+use give_way::GivingWay;
 use limits::Limits;
 pub use limits::{
     DEFAULT_MAX_REQUEST_BYTES, DEFAULT_MAX_RESPONSE_BYTES, MAX_PUT_DOCUMENTS, MIN_MESSAGE_BYTES,
@@ -338,7 +341,11 @@ where
     let timer = tokio::time::sleep(Duration::MAX);
     tokio::pin!(timer);
     tracing::info!("listening on {addr}");
-    let incoming = TcpIncoming::from(listener).with_nodelay(Some(true));
+    // Each connection gives way to its calls after a read (ROADMAP 13.0.37): see `give_way`.
+    let incoming = StreamExt::map(
+        TcpIncoming::from(listener).with_nodelay(Some(true)),
+        |connection| connection.map(GivingWay::new),
+    );
     let (tell, begun) = tokio::sync::oneshot::channel::<()>();
     let stopping = Arc::clone(node);
     // What the transport is given as its stop: the phase turns first, so no write is queued once the transport

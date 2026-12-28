@@ -4570,10 +4570,13 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
     that sends faster than the server writes. That does not hold for a client that sends many small messages, each
     in a frame of its own: the transport charges a connection for every DATA frame under 256 bytes that no call has
     read yet (256 bytes less the frame's length, against 524 288), and past that it ends the connection, with no
-    status of the service. Reading ahead does not prevent it yet: the transport takes such frames in before the
-    call is run to read them, and a stream of 3 000 one-document messages is still cut after some 2 300 (measured;
-    ROADMAP 13.0.37 stays open). A client puts several documents in one message: a frame of 256 bytes or more is
-    not charged. The calls of one HTTP/2 connection share its flow-control window, so the other calls of that
+    status of the service. So that a call reads its frames in time, each connection gives way to its calls after every read of
+    its socket that brought bytes: the calls it woke run before it reads more. With that and the reading ahead a
+    stream of 3 000 one-document messages, each a frame of its own, is put (tested); with either alone the
+    transport ended it after some 2 300 frames (measured). Past the bound of the reading ahead the stream is not
+    read, so a client that keeps sending such frames faster than the server writes, with 10 000 documents already
+    waiting, is still ended by the transport. A client puts several documents in one message: a frame of 256 bytes
+    or more is not charged. The calls of one HTTP/2 connection share its flow-control window, so the other calls of that
     connection may wait meanwhile: a client that puts in bulk and reads at the same time uses a connection for each.
     Until ROADMAP 13.0.12 nothing bounds the streams of a connection, the connections, or how long a stream stays
     open.

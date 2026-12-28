@@ -412,12 +412,15 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   the messages waiting are under 1 MiB and the documents of the messages waiting are under 10 000. A stream still
   has one batch at a time, in order. A message refused for its count, and a stream that broke, are answered in
   their turn, once the messages before them were put, with their count; before, a `Put` entry above says, the next
-  message was read only once the batch returned. This alone does not yet keep the transport from ending the
-  connection of a client that sends many messages under 256 bytes, each in a frame of its own: 13.0.37 stays open,
-  and such a client puts several documents in one message.
+  message was read only once the batch returned. Each connection also gives way to
+  its calls after a read of its socket, so a call reads its frames before the connection takes in more.
 
 ### Fixed
 
+- `persia-server` puts a `Put` stream of many small messages, each in an HTTP/2 frame of its own, sent faster than
+  they are written (ROADMAP 13.0.37; SPEC §12.2 "Load"): the transport ended such a connection after some 2 300
+  frames, with no status of the service and no count. A stream that still sends such frames with 10 000 documents
+  waiting is ended as before; a client puts several documents in one message.
 - `persia_storage::retry::RetryPolicy::run_put_if_absent` no longer reports a read-back that finds no object as
   `NotFound` (SPEC §10.1): after an `AlreadyExists` whose object is gone (deleted, or a conflict with a write in
   flight), it repeats the create within the policy's attempts, and past them the error is `Transient`, never

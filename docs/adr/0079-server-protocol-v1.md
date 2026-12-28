@@ -136,9 +136,13 @@ critic that checked their claims against the sources) laid out the options; the 
      Reading ahead is needed for such a stream and is not enough (measured 2026-12-28, Linux x86-64, a debug build, a
      stream of 3 000 one-document messages, each a frame of its own). With it alone the stream was cut in 5 runs of 5;
      in a run logged at `trace` the handler read no frame before the transport had taken in the 2 297 that ended the
-     connection. With it and a connection that returns to the scheduler after each read of its socket (an experiment,
-     not landed) the stream was put in 5 runs of 5; with that connection and no read-ahead it was cut in 2 of 2. What
-     makes the transport let the call run is not decided, and 13.0.37 stays open. Nothing
+     connection. With it and a connection that returns to the scheduler after each read of its socket the stream was put in 5
+     runs of 5; with that connection and no read-ahead it was cut in 2 of 2. So both land: each connection the server
+     accepts is wrapped (`src/give_way.rs`), and after a read that brought bytes its next read answers `Pending` once
+     with the task woken, so the handlers it woke run before it reads more. The cost is one more poll of the
+     connection's task for each read of its socket; it was not measured. Why the handler does not run earlier by itself
+     was not established. Past the bound of the reading ahead the transport's bound applies as before, which SPEC
+     §12.2 "Load" states. Nothing
      ties the messages together (ADR-0064 item 1: writes are ordered, not transactional), and no all-or-nothing
      per message is promised: a rejection met while a batch is put keeps the documents before it, and a failed
      write or sync leaves the message unseen, apart from a prefix a flush inside it published, and undecided
