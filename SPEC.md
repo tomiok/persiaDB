@@ -4503,22 +4503,19 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
     sends more documents in further messages of the stream. The cap is a constant, the bound of a `Search` page
     (§7.4), and counts the entries of `documents_json`, whatever their texts. It bounds what a stream holds while
     its batch waits its turn, and the length of one write job; it does not bound the decoding of the message, which
-    comes before any check ("Message sizes", below). The server checks both counts when the message's turn comes,
-    once every message before it in the stream was put: before the message waits its turn among the writes ("Load",
-    below), before the stop's refusal of a write, and before the collection is looked up or a text is read. So a
-    message over the cap is `PERSIA_LIMIT` also when no collection has the name it gives, and so is one the server
-    had read when the stop began. Either refusal ends the call as every failure does, with the stream's count
-    (below). A stream with no messages puts nothing and succeeds.
+    comes before any check ("Message sizes", below). The server checks both counts as soon as it has read the
+    message: before the message waits its turn among the writes ("Load", below), before the stop's refusal of a
+    write, and before the collection is looked up or a text is read. So a message over the cap is `PERSIA_LIMIT`
+    also when no collection has the name it gives, and so is one the server had read when the stop began. Either
+    refusal ends the call as every failure does, with the stream's count (below). A stream with no messages puts
+    nothing and succeeds.
   - **A stream** is its messages in order and nothing more: no transaction ties them, and writes of other calls may
-    land between two of them. The server puts one message of a stream at a time, in the stream's order. It may read
-    later messages while a batch is put ("Load", below), and it puts none of them before that batch returned. The
-    first failure ends the call. A failure the server read ahead (a message it refuses for its count, a stream that
-    broke) is answered in its turn: once every message before it was put, with their count, and with nothing after
-    it put. No message is acknowledged alone: a client learns what was put from the `PutResponse` or from the count
-    of a failed status, and from nothing else. Each message costs one sync (§8.2.1), so a client sends its documents
-    in batches. Order holds inside a stream only: two streams, or a stream and another call, that write one id leave
-    the write the writer made last. The end of a stream writes nothing, so a stream its client cancels leaves the
-    messages the server put and nothing more.
+    land between two of them. The server puts one message of a stream at a time and reads the next only once that
+    batch returned; the first failure ends the call. No message is acknowledged alone: a client learns what was
+    put from the `PutResponse` or from the count of a failed status, and from nothing else. Each message costs one
+    sync (§8.2.1), so a client sends its documents in batches. Order holds inside a stream only: two streams, or a
+    stream and another call, that write one id leave the write the writer made last. The end of a stream writes
+    nothing, so a stream its client cancels leaves the messages the server put and nothing more.
   - **`PutResponse`** means every document of every message was put, not committed. A document is put as the
     embedded `put_batch` puts it (§8.2.1; the server leaves the database's durability at its default, `Fsync`),
     and every read on this node sees it from then on (§8.4). The call asks for no commit and waits for none; a
@@ -4554,29 +4551,19 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
     wrote one of those ids in between.
   - **The stop.** Once the stop begins (§14) the server reads no further message of an open stream, and puts none
     it had read and not yet submitted. After the batch it is putting, the stream is answered `UNAVAILABLE` with
-    `PERSIA_CLOSED` and its count, the documents of every message put; when the next message it had read is one
-    whose count of documents it refuses ("A message", above), the stream is answered for that count instead. A
-    client that is still sending may read a transport error in place of that answer, with no count.
+    `PERSIA_CLOSED` and its count, the documents of every message put; a message it had read whose count of
+    documents it refuses ("A message", above) is answered for that count instead. A client that is still sending may
+    read a transport error in place of that answer, with no count.
   - **Load.** The server bounds the writes it submits to the database at a time, over all calls (today one fewer
     than the database's async threads, at least one; §14). That is a mitigation for reads that would queue behind
-    writes, not a promise that a read never waits, and a write whose call was dropped is not counted. While a batch
-    of a stream is put or waits its turn, the server reads the stream ahead, within a bound (ROADMAP 13.0.37): it
-    reads the next message while the encoded bytes of the message being put and of the messages read and not yet
-    put are under 1 MiB (1 048 576) together, and the documents of the messages read and not yet put are under
-    10 000. So a stream holds, decoded, the message being put, messages waiting of under 1 MiB and under 10 000
-    documents, and the one message whose read reached the bound; behind a message of 1 MiB or more nothing is read
-    ahead. The server reads nothing behind a message it will refuse for its count, and nothing once the stop began.
-    Both numbers are constants. At the bound the stream is not read, so the transport's flow control holds a client
-    that sends faster than the server writes. That does not hold for a client that sends many small messages, each
-    in a frame of its own: the transport charges a connection for every DATA frame under 256 bytes that no call has
-    read yet (256 bytes less the frame's length, against 524 288), and past that it ends the connection, with no
-    status of the service. Reading ahead does not prevent it yet: the transport takes such frames in before the
-    call is run to read them, and a stream of 3 000 one-document messages is still cut after some 2 300 (measured;
-    ROADMAP 13.0.37 stays open). A client puts several documents in one message: a frame of 256 bytes or more is
-    not charged. The calls of one HTTP/2 connection share its flow-control window, so the other calls of that
-    connection may wait meanwhile: a client that puts in bulk and reads at the same time uses a connection for each.
-    Until ROADMAP 13.0.12 nothing bounds the streams of a connection, the connections, or how long a stream stays
-    open.
+    writes, not a promise that a read never waits, and a write whose call was dropped is not counted. A stream is
+    not read while its batch is put or waits its turn, so the transport's flow control holds a client that sends
+    faster than the server writes. That does not hold for a stream of many small messages, each in a frame of its
+    own: the transport ends the connection first, with no status of the service (some 2 300 one-document messages,
+    measured; ROADMAP 13.0.37). The calls of one HTTP/2 connection share its flow-control window, so the other
+    calls of that connection may wait meanwhile: a client that puts in bulk and reads at the same time uses a
+    connection for each. Until ROADMAP 13.0.12 nothing bounds the streams of a connection, the connections, or how
+    long a stream stays open.
 - `Delete` and `Get` take a collection and a document id, and are the embedded `delete` and `get_json` of that
   collection (§8.1), validated by the embedded API alone (ROADMAP 13.0.5). The collection is looked up by name at
   each call: a name no collection has is `NOT_FOUND`, whatever its form, and so is a collection dropped while the
@@ -4774,9 +4761,7 @@ length, which keep its code. The first, the second, the blob cap's and the last 
 itself, with its own messages.
 
 Each open call, unary or `Put`, can hold one request message of the limit in the server's memory, and more once the
-message is decoded. A `Put` call holds, beside that message, what it read ahead of its batch ("Load", above):
-messages of under 1 MiB in all, encoded.
-The transport buffers a whole message and decodes all of it before any handler runs, so no check
+message is decoded. The transport buffers a whole message and decodes all of it before any handler runs, so no check
 of a handler bounds the decoding: not the cap on a `Put` message's documents, and not the count of a blob's
 `user_meta` entries ("Calls", above), which refuse a message only once it is decoded. What one message can take is a
 multiple of `--max-request-bytes` that depends on the message's shape; the figures are below. Lowering

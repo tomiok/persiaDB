@@ -409,14 +409,6 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   it, such as `anyhow`'s `{:#}`, repeats the causes it holds, as it did before.
 - `scripts/dist.sh` allows `ws2_32.dll` (Windows Sockets) in a Windows release binary, for the server's TCP listener
   (ROADMAP 13.0.4).
-- `persia-server` reads a `Put` stream ahead of the batch it is putting, within a bound (ROADMAP 13.0.37; SPEC §12.2
-  "Load", ADR-0079 item 8 amended): the next message is read while the encoded bytes of the message being put and of
-  the messages waiting are under 1 MiB and the documents of the messages waiting are under 10 000. A stream still
-  has one batch at a time, in order. A message refused for its count, and a stream that broke, are answered in
-  their turn, once the messages before them were put, with their count; before, a `Put` entry above says, the next
-  message was read only once the batch returned. This alone does not yet keep the transport from ending the
-  connection of a client that sends many messages under 256 bytes, each in a frame of its own: 13.0.37 stays open,
-  and such a client puts several documents in one message.
 
 ### Fixed
 

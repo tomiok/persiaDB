@@ -124,21 +124,7 @@ critic that checked their claims against the sources) laid out the options; the 
      older server skips a field it does not know (item 3), so a message that reads as empty is refused, never
      acknowledged. The server reads a stream's next message only once the batch returned, which bounds a stream
      to one job and one decoded message, and the first failure ends the call, tonic's own stream errors
-     included: after an oversize message tonic's decoder would read the refused body as the next prefix.
-     **Amended 2026-12-28 (part 37; ROADMAP 13.0.37):** the server reads a stream while its batch is put, within a
-     bound, and still queues one job a stream at a time. It reads the next message while the encoded bytes of the
-     message in flight and of the messages waiting are under 1 MiB and the documents of the messages waiting are under
-     10 000; it reads nothing behind a message its count refuses, and nothing once the stop began. A failure that was
-     read ahead, tonic's status included, is answered in its turn, after the messages before it were put. The reason is
-     the transport's bound on small frames: h2 (0.4.21, read) charges a connection 256 bytes less its length for every
-     DATA frame under 256 bytes that no handler has read, against half the connection window, and past it ends the
-     connection (`too_many_data_frames`); hyper 1.13.1 and tonic 0.14.11 expose no setting for that budget (read).
-     Reading ahead is needed for such a stream and is not enough (measured 2026-12-28, Linux x86-64, a debug build, a
-     stream of 3 000 one-document messages, each a frame of its own). With it alone the stream was cut in 5 runs of 5;
-     in a run logged at `trace` the handler read no frame before the transport had taken in the 2 297 that ended the
-     connection. With it and a connection that returns to the scheduler after each read of its socket (an experiment,
-     not landed) the stream was put in 5 runs of 5; with that connection and no read-ahead it was cut in 2 of 2. What
-     makes the transport let the call run is not decided, and 13.0.37 stays open. Nothing
+     included: after an oversize message tonic's decoder would read the refused body as the next prefix. Nothing
      ties the messages together (ADR-0064 item 1: writes are ordered, not transactional), and no all-or-nothing
      per message is promised: a rejection met while a batch is put keeps the documents before it, and a failed
      write or sync leaves the message unseen, apart from a prefix a flush inside it published, and undecided
