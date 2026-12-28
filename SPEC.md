@@ -4558,11 +4558,18 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
     than the database's async threads, at least one; §14). That is a mitigation for reads that would queue behind
     writes, not a promise that a read never waits, and a write whose call was dropped is not counted. A stream is
     not read while its batch is put or waits its turn, so the transport's flow control holds a client that sends
-    faster than the server writes. That does not hold for a stream of many small messages, each in a frame of its
-    own: the transport ends the connection first, with no status of the service (some 2 300 one-document messages,
-    measured; ROADMAP 13.0.37). The calls of one HTTP/2 connection share its flow-control window, so the other
-    calls of that connection may wait meanwhile: a client that puts in bulk and reads at the same time uses a
-    connection for each. Until ROADMAP 13.0.12 nothing bounds the streams of a connection, the connections, or how
+    faster than the server writes. The transport also charges a connection for every DATA frame under 256 bytes that no call has read yet
+    (256 bytes less the frame's length), against half the connection's flow-control window, and past that it ends
+    the connection, with no status of the service. The server sets the connection's window to 32 MiB (33 554 432;
+    a stream's stays 1 MiB), so that charge may reach 16 MiB (ROADMAP 13.0.37): a stream holds at most 1 MiB
+    unread, so one stream of messages of 16 bytes or more, each in a frame of its own, is held by flow control and
+    never ended (65 536 frames of 16 bytes charge 15 MiB; a stream of 3 000 one-document messages is put, tested;
+    at a window of 1 MiB the transport ended it after some 2 300). Frames shorter than that, or several such
+    streams on one connection, can still reach the charge (two streams of 25-byte frames: 18 MiB), and that
+    connection is ended; a client puts several documents in one message, since a frame of 256 bytes or more is not
+    charged. Both windows are constants. The calls of one HTTP/2 connection share its window, so with 32 streams
+    unread the other calls of that connection may wait: a client that puts in bulk and reads at the same time
+    uses a connection for each. Until ROADMAP 13.0.12 nothing bounds the streams of a connection, the connections, or how
     long a stream stays open.
 - `Delete` and `Get` take a collection and a document id, and are the embedded `delete` and `get_json` of that
   collection (§8.1), validated by the embedded API alone (ROADMAP 13.0.5). The collection is looked up by name at

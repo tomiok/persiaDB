@@ -124,7 +124,21 @@ critic that checked their claims against the sources) laid out the options; the 
      older server skips a field it does not know (item 3), so a message that reads as empty is refused, never
      acknowledged. The server reads a stream's next message only once the batch returned, which bounds a stream
      to one job and one decoded message, and the first failure ends the call, tonic's own stream errors
-     included: after an oversize message tonic's decoder would read the refused body as the next prefix. Nothing
+     included: after an oversize message tonic's decoder would read the refused body as the next prefix. 
+     **Amended 2026-12-28 (part 37; ROADMAP 13.0.37):** flow control did not hold a stream of small messages. h2
+     (0.4.21, read) charges a connection 256 bytes less its length for every DATA frame under 256 bytes that no
+     handler has read, against half the target connection window, and past it ends the connection
+     (`too_many_data_frames`); at hyper's window of 1 MiB a stream of 3 000 one-document messages, each a frame of
+     25 bytes, was ended after some 2 300. hyper 1.13.1 and tonic 0.14.11 expose no setting for that budget (read),
+     so the server sets what it follows from: a connection window of 32 MiB, the stream window unchanged at 1 MiB.
+     One stream of frames of 16 bytes or more then meets its own window first. Two other fixes were tried and
+     dropped. A handler that reads its stream ahead of the batch in flight was not enough alone (5 runs of 5 ended):
+     the connection took in the frames before the handler ran. With a connection that also returned to the scheduler
+     after each read the stream was put when run alone, and ended in 1 of 5 runs of the whole system suite: it
+     depends on which task runs first, where the window is arithmetic. The cost: a connection may hold 32 MiB of
+     unread request bytes over its streams where it held 1 MiB; a stream still holds 1 MiB, so the bound on the
+     calls in flight (ROADMAP 13.0.12) is what bounds the sum. Not run: a stream long enough to meet its window
+     (41 943 frames of 25 bytes), which is computed from h2's rule. Nothing
      ties the messages together (ADR-0064 item 1: writes are ordered, not transactional), and no all-or-nothing
      per message is promised: a rejection met while a batch is put keeps the documents before it, and a failed
      write or sync leaves the message unseen, apart from a prefix a flush inside it published, and undecided

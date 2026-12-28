@@ -74,6 +74,28 @@ use service::Node;
 /// It bounds the wait for connections only: the close that follows, with its final commit, is never cut.
 pub const STOP_BOUND: Duration = Duration::from_secs(5);
 
+/// The flow-control window of one HTTP/2 stream (SPEC §12.2 "Load"): what a call may send before the server read it.
+/// hyper's default, 1 MiB, stated here because [`CONNECTION_WINDOW`] is sized against it.
+const STREAM_WINDOW: u32 = 1 << 20;
+
+/// The flow-control window of one HTTP/2 connection (SPEC §12.2 "Load"; ROADMAP 13.0.37; ADR-0079 item 8): 32 MiB.
+///
+/// Not for the bytes: the transport charges a connection for every DATA frame under 256 bytes that no call has read
+/// yet, 256 bytes less its length, against half this window, and ends the connection past that (h2 0.4.21,
+/// `too_many_data_frames`); no setting of hyper's or tonic's reaches that budget itself. At hyper's window of 1 MiB
+/// some 2 300 one-document `Put` messages, each a frame of 25 bytes, ended their connection while a batch was
+/// written. With 16 MiB to charge, one stream of frames of 16 bytes or more meets [`STREAM_WINDOW`] first, and its
+/// client is held instead: the assertion below is that sum.
+const CONNECTION_WINDOW: u32 = 32 << 20;
+
+/// The shortest frame a stream may send, each alone, and be held by flow control and never ended (SPEC §12.2).
+const SHORTEST_HELD_FRAME: u32 = 16;
+
+// A stream's window full of the shortest such frames charges no more than half the connection's window.
+const _: () = assert!(
+    (STREAM_WINDOW / SHORTEST_HELD_FRAME) * (256 - SHORTEST_HELD_FRAME) <= CONNECTION_WINDOW / 2
+);
+
 /// The most the blob cap is (SPEC §12.2; ROADMAP 13.0.7): 16 MiB (16 777 216 bytes) of blob data in one message, one
 /// number for both unary blob calls. The cap of a running server is the smaller of this and its response limit less
 /// 16 bytes (ROADMAP 13.0.12), so this at the default limits. `PutBlob` refuses data over the cap and `GetBlob` a
@@ -357,11 +379,10 @@ where
     let limits = node.limits();
     let service = PersiaServiceServer::from_arc(Arc::clone(node))
         .max_decoding_message_size(limits.max_request_bytes());
-    let serving = Server::builder().serve_with_incoming_shutdown(
-        WithRequestId::new(service, limits),
-        incoming,
-        stop,
-    );
+    let serving = Server::builder()
+        .initial_connection_window_size(CONNECTION_WINDOW)
+        .initial_stream_window_size(STREAM_WINDOW)
+        .serve_with_incoming_shutdown(WithRequestId::new(service, limits), incoming, stop);
     tokio::pin!(serving);
     // Never ready before the stop began: a serving that ends by itself (it failed) is not cut by a timer.
     let bound_passed = async {
