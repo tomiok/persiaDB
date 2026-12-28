@@ -391,7 +391,12 @@ critic that checked their claims against the sources) laid out the options; the 
       (item 8: 5.0 MB in, 19.0 MB out), so one number would either refuse such a `Get` at the default or raise what
       the server reads with it. 128 MiB is above the longest text SPEC §12.2 computes for one document (some 96 MiB
       for an encoding of 16 MiB; computed, and not shown to be the maximum), so the documents that figure covers
-      read back at the default.
+      read back at the default. **Amended 2026-12-28 (part 37):** `--max-request-bytes` ends at 1 073 741 824
+      (1 GiB), not at 4 294 967 295; `--max-response-bytes` keeps its range. tonic reserves the length a request's
+      prefix declares, up to the limit (read; "The decoding of a message is not bounded here", below), and where
+      the reservation fails the process ends (inferred), so a limit of 4 GiB was a setting most machines cannot
+      serve. 1 GiB still raises the default 60 times over. A value above it is a usage error that names the flag's
+      own range. The server sends what it built itself, so the response limit reserves nothing for a peer's number.
     - **An oversize message is `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`** (this amends items 7 and 8), for a unary
       call and for a `Put` stream alike, with its `x-request-id`, and in `Put` with its `persia-put-count` as
       before. The alternative was to keep tonic's `OUT_OF_RANGE` with no key. "Too large" now has one code a client

@@ -71,7 +71,8 @@ with ranges are ROADMAP 11.2.5.
 It takes flags only (SPEC §14): `--db <PATH>` (required; a missing database is created), `--must-exist`,
 `--listen <IP:PORT>` (default `127.0.0.1:7878`), `--log-level`, `--max-request-bytes <BYTES>` (default `17825792`,
 17 MiB), `--max-response-bytes <BYTES>` (default `134217728`, 128 MiB), and `--version`. The two sizes are plain
-counts of bytes, from 1 024 to 4 294 967 295, with no unit suffix; any other value is a usage error. It stops on
+counts of bytes with no unit suffix, from 1 024 to 1 073 741 824 (1 GiB) for requests and from 1 024 to
+4 294 967 295 for responses; any other value is a usage error. It stops on
 SIGINT or SIGTERM (Ctrl-C on Windows), closes the database, and exits with status 0. Authentication and TLS
 (13.0.11), health endpoints (13.0.9), the limits on load, such as concurrent requests, connections and deadlines
 (13.0.12), a container image (13.0.14), the HTTP/JSON gateway (11.3.1), and reader nodes (13.2) are not there

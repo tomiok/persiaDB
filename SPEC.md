@@ -4738,10 +4738,13 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
 
 **Message sizes.** Two settings of the server bound a message (§14; ROADMAP 13.0.12): `--max-request-bytes`, the
 longest request message the server reads, and `--max-response-bytes`, the longest `Get`, `Search` or `GetBlob`
-response it sends. Each is a count of bytes from 1 024 to 4 294 967 295, and bounds the length a gRPC message's
-prefix declares: the encoded message, without the five bytes of the prefix. A message of exactly the limit passes,
-and one a byte longer is refused. The largest value is the largest length a prefix declares, and the smallest keeps
-the blob cap above zero ("Calls", above).
+response it sends. Each is a count of bytes, the request limit from 1 024 to 1 073 741 824 (1 GiB) and the response
+limit from 1 024 to 4 294 967 295, and bounds the length a gRPC message's prefix declares: the encoded message,
+without the five bytes of the prefix. A message of exactly the limit passes, and one a byte longer is refused. The
+response limit's largest value is the largest length a prefix declares, and the smallest value of either keeps the
+blob cap above zero ("Calls", above). The request limit's largest value is lower because the transport reserves the
+length a request's prefix declares, up to the limit, before any byte of the body (below): a limit of 4 GiB would be
+a setting most machines cannot serve, and 1 GiB still raises the default 60 times over.
 
 The request limit is 17 MiB (17 825 792 bytes) by default, and is the same for every call. A request message over it
 is refused from its declared length, before its body is read: `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT` and the
@@ -4787,7 +4790,8 @@ byte of the body. On Linux that reservation took no memory until the bytes came 
 an allocator commits memory when it is reserved, a raised limit would let five bytes ask for that much, and where the
 system refuses the reservation (strict overcommit, an address-space limit, a declared length above memory and swap)
 the allocation fails, which ends the process: with the flag raised that far, five bytes from any peer could stop the
-server. Both are inferred from the transport's code, and were not run; the default limit is not affected. A prefix
+server. Both are inferred from the transport's code, and were not run; the default limit is not affected. The flag's
+largest value, 1 GiB, bounds one such reservation and not their sum: every open call can declare one. A prefix
 that sets the compressed flag is refused for the flag before its length is looked at, so such a message over the
 limit answers `INTERNAL`, not `PERSIA_LIMIT` (read in the transport's code, not run; ROADMAP 13.0.34).
 
@@ -5012,8 +5016,10 @@ while the server has no authentication, ROADMAP 13.0.11; port 0 picks a free one
 (default `17825792`, 17 MiB: the longest request message the server reads), `--max-response-bytes <BYTES>` (default
 `134217728`, 128 MiB: the longest `Get`, `Search` or `GetBlob` response it sends), `--version`. The two sizes are
 the message limits of §12.2 "Message sizes" (ROADMAP 13.0.12). Each takes a count of bytes written in decimal digits
-alone, from 1 024 to 4 294 967 295 (the largest length a gRPC message's prefix declares): no sign, no separator and
-no unit suffix, and a value of another form or outside that range is a usage error. The blob cap follows from
+alone: `--max-request-bytes` from 1 024 to 1 073 741 824 (1 GiB: the transport reserves the length a request's prefix
+declares, up to the limit, §12.2), `--max-response-bytes` from 1 024 to 4 294 967 295 (the largest length a gRPC
+message's prefix declares). No sign, no separator and no unit suffix: a value of another form or outside its flag's
+range is a usage error. The blob cap follows from
 `--max-response-bytes`: the smaller of 16 MiB and that limit less 16 bytes (§12.2). Raising `--max-request-bytes`
 raises the memory one request message can take in the server, and lowering it is the operator's bound on that memory
 (§12.2). The limits on load (concurrent requests, connections, deadlines, the size of the request headers) are not

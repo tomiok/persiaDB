@@ -671,7 +671,8 @@ load, such as concurrent requests, connections and deadlines (13.0.12); a contai
 with ranges (11.2.5) and the HTTP/JSON gateway (11.3.1), both in M11; reader nodes (13.2); the network clients (M14).
 Configuration is flags only (SPEC §14): `--db <PATH>` (required; a missing database is created unless `--must-exist`
 is given), `--listen <IP:PORT>` (default `127.0.0.1:7878`), `--log-level`, `--max-request-bytes <BYTES>` and
-`--max-response-bytes <BYTES>` (each a plain count of bytes from 1 024 to 4 294 967 295, with no unit suffix), and
+`--max-response-bytes <BYTES>` (each a plain count of bytes with no unit suffix, from 1 024 to 1 073 741 824 for
+requests and to 4 294 967 295 for responses), and
 `--version`. On SIGINT or SIGTERM (Ctrl-C on Windows) it stops, closes the database and exits with status 0. The
 `persia-server` in the `v0.1.0-alpha` archives is the earlier placeholder, which answers only `--version`. The
 rest of this section is the design (SPEC §12), not what runs today.
