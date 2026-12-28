@@ -130,15 +130,16 @@ critic that checked their claims against the sources) laid out the options; the 
      handler has read, against half the target connection window, and past it ends the connection
      (`too_many_data_frames`); at hyper's window of 1 MiB a stream of 3 000 one-document messages, each a frame of
      25 bytes, was ended after some 2 300. hyper 1.13.1 and tonic 0.14.11 expose no setting for that budget (read),
-     so the server sets what it follows from: a connection window of 32 MiB, the stream window unchanged at 1 MiB.
+     so the server sets what it follows from: a stream window of 64 KiB and a connection window of 2 MiB, the smallest pair for frames of 16 bytes (owner, 2026-12-28: as small as the rule allows; hyper's were 1 MiB each).
      One stream of frames of 16 bytes or more then meets its own window first. Two other fixes were tried and
      dropped. A handler that reads its stream ahead of the batch in flight was not enough alone (5 runs of 5 ended):
      the connection took in the frames before the handler ran. With a connection that also returned to the scheduler
      after each read the stream was put when run alone, and ended in 1 of 5 runs of the whole system suite: it
-     depends on which task runs first, where the window is arithmetic. The cost: a connection may hold 32 MiB of
-     unread request bytes where it held 1 MiB, and 16 MiB of small-frame charge where it held 512 KiB; the connection
-     limit (ROADMAP 13.0.12, 13.0.24) is what bounds the sum over connections. Not run: a stream long enough to meet its window
-     (41 943 frames of 25 bytes), which is computed from h2's rule. Nothing
+     depends on which task runs first, where the window is arithmetic. The cost: a connection may hold 2 MiB of
+     unread request bytes where it held 1 MiB, and 1 MiB of small-frame charge where it held 512 KiB; a message
+     longer than 64 KiB needs a window update for each 64 KiB, which was not measured over a slow link; the connection
+     limit (ROADMAP 13.0.12, 13.0.24) is what bounds the sum over connections. The tested stream meets its window (3 000 frames of 25 bytes or more are over 64 KiB), so the holding is run, not
+     only computed. Nothing
      ties the messages together (ADR-0064 item 1: writes are ordered, not transactional), and no all-or-nothing
      per message is promised: a rejection met while a batch is put keeps the documents before it, and a failed
      write or sync leaves the message unseen, apart from a prefix a flush inside it published, and undecided
@@ -157,7 +158,7 @@ critic that checked their claims against the sources) laid out the options; the 
      in its queue (measured: a `get` at 34 ms against 45 µs). The gate is a mitigation, and the SPEC promises
      only that the server bounds the writes it submits: on one core the gate is the pool's size, and a write
      whose call was dropped runs on, uncounted. The transport keeps tonic's defaults: the calls of a connection
-     share one window of 1 MiB (32 MiB since ROADMAP 13.0.37, amended above), and the streams of a connection, the connections and a stream's life are
+     share one window of 1 MiB (2 MiB, and 64 KiB a stream, since ROADMAP 13.0.37, amended above), and the streams of a connection, the connections and a stream's life are
      unbounded until 13.0.12.
    - **The count key.** `persia-put-count`, a third metadata key: ASCII, decimal, on every status the `Put`
      handler returns, `0` included, the number of documents of the messages put before the failing one.

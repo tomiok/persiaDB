@@ -415,7 +415,7 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 - `persia-server` puts a `Put` stream of many small messages, each in an HTTP/2 frame of its own, sent faster than
   they are written (ROADMAP 13.0.37; SPEC §12.2 "Load", ADR-0079 item 8 amended): the transport ended such a
   connection after some 2 300 frames, with no status of the service and no count. The server now sets the
-  connection's flow-control window to 32 MiB (a stream's stays 1 MiB), so one stream of frames of 16 bytes or more
+  stream's flow-control window to 64 KiB and the connection's to 2 MiB (they were 1 MiB each), so one stream of frames of 16 bytes or more
   is held by flow control. Shorter frames, or several such streams on one connection, can still end it; a client
   puts several documents in one message.
 - `persia_storage::retry::RetryPolicy::run_put_if_absent` no longer reports a read-back that finds no object as

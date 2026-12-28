@@ -4560,16 +4560,18 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
     not read while its batch is put or waits its turn, so the transport's flow control holds a client that sends
     faster than the server writes. The transport also charges a connection for every DATA frame under 256 bytes that no call has read yet
     (256 bytes less the frame's length), against half the connection's flow-control window, and past that it ends
-    the connection, with no status of the service. The server sets the connection's window to 32 MiB (33 554 432;
-    a stream's stays 1 MiB), so that charge may reach 16 MiB (ROADMAP 13.0.37): a stream holds at most 1 MiB
-    unread, so one stream of messages of 16 bytes or more, each in a frame of its own, is held by flow control and
-    never ended (65 536 frames of 16 bytes charge 15 MiB; a stream of 3 000 one-document messages is put, tested;
+    the connection, with no status of the service. The server sets a stream's window to 64 KiB (65 536) and the connection's to 2 MiB (2 097 152), the
+    smallest pair that holds what follows, so that charge may reach 1 MiB (ROADMAP 13.0.37): a stream holds at
+    most 64 KiB unread, so one stream of messages of 16 bytes or more, each in a frame of its own, is held by flow control and
+    never ended (4 096 frames of 16 bytes charge 983 040; a stream of 3 000 one-document messages, more than its window, is
+    put, tested;
     at a window of 1 MiB the transport ended it after some 2 300). Frames shorter than that, or several such
-    streams on one connection, can still reach the charge (two streams of 25-byte frames: 18 MiB), and that
+    streams on one connection, can still reach the charge (two streams of 25-byte frames: 1 210 902), and that
     connection is ended; a client puts several documents in one message, since a frame of 256 bytes or more is not
-    charged. Both windows are constants. A connection can therefore hold 32 MiB of request bytes
-    no call has read, where it held 1 MiB, and the transport's bookkeeping for up to 16 MiB of charged small
-    frames; nothing bounds the connections until ROADMAP 13.0.12, so nothing bounds the sum. The transport also
+    charged. Both windows are constants. A connection can therefore hold 2 MiB of request bytes
+    no call has read, where it held 1 MiB, and the transport's bookkeeping for up to 1 MiB of charged small
+    frames, where it held 512 KiB; a message longer than a stream's window is sent in as many rounds of window
+    updates; nothing bounds the connections until ROADMAP 13.0.12, so nothing bounds the sum. The transport also
     ends a connection that sent more than 100 empty DATA frames that did not end a stream, whatever the windows. The calls of one HTTP/2 connection share its window, so with 32 streams
     unread the other calls of that connection may wait: a client that puts in bulk and reads at the same time
     uses a connection for each. Until ROADMAP 13.0.12 nothing bounds the streams of a connection, the connections, or how
