@@ -666,7 +666,7 @@ less than `--max-response-bytes` where that is smaller, and data over that cap i
 `expected_blob_id` that its response echoes; the server never collects blobs, so a blob no document names stays until
 `persia gc` runs on a database no server holds. A client reads a blob over 4 MiB only with its own receive limit
 raised. From this server the gRPC status `UNIMPLEMENTED` means a method the protocol does not have. Not there yet:
-authentication and TLS (13.0.11), so the default listen address is loopback; health endpoints (13.0.9); a
+authentication and TLS (13.0.11), so the default listen address is loopback; a
 container image (13.0.14); blob streaming
 with ranges (11.2.5) and the HTTP/JSON gateway (11.3.1), both in M11; reader nodes (13.2); the network clients (M14).
 Configuration is flags only (SPEC §14): `--db <PATH>` (required; a missing database is created unless `--must-exist`
@@ -678,7 +678,9 @@ count: `--max-connections <COUNT>` (default 512; at the limit a new connection w
 `PERSIA_TRANSIENT`, worth retrying with backoff) and `--request-timeout <SECONDS>` (default 300; the longest a call
 waits for its turn among the writes or for the next message of its `Put` stream, then `DEADLINE_EXCEEDED`; a write
 or a read that has started is never cut by it), and
-`--version`. On SIGINT or SIGTERM (Ctrl-C on Windows) it stops, closes the database and exits with status 0. The
+`--version`. Two health checks are answered on the same port as plain HTTP (13.0.9; SPEC §12.2 "Health"): `GET /livez`
+is 200 while the process serves, and `GET /readyz` is 200 while the server serves calls and 503 while the database
+opens, once the stop began, and after a call was answered `PERSIA_POISONED`. On SIGINT or SIGTERM (Ctrl-C on Windows) it stops, closes the database and exits with status 0. The
 `persia-server` in the `v0.1.0-alpha` archives is the earlier placeholder, which answers only `--version`. The
 rest of this section is the design (SPEC §12), not what runs today.
 

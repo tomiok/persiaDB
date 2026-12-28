@@ -255,6 +255,13 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   another `size` or `chunk_size` is `INVALID_ARGUMENT`. A stopping server still serves `GetBlob`. A client reads a
   blob over 4 MiB only with its own receive limit raised (tonic's default): the longest `GetBlobResponse` is
   16 777 232 bytes, so a limit of 17 MiB reads every blob. Streamed blob calls with ranges are ROADMAP 11.2.5.
+- `persia-server` answers two health checks on its gRPC port, as plain HTTP over HTTP/1.1 and HTTP/2 (ROADMAP
+  13.0.9, 13.0.19; SPEC §12.2 "Health", ADR-0079 item 13): `GET` or `HEAD` of `/livez` is 200 while the process
+  serves its connections, and of `/readyz` 200 while the server serves calls and 503 while the database opens, once
+  the stop began, and from the first call answered `PERSIA_POISONED` on. An answer has no body. The server now
+  accepts connections before its database is open, so a check is answered during recovery; a call that arrives
+  then is answered `UNAVAILABLE` with `PERSIA_CLOSED`, where it waited, and the "listening on" log line still comes
+  once the database serves. A stop during the open stays a stop.
 - `persia-server` takes three flags for its limits on load (ROADMAP 13.0.12, the half that is about load, with
   13.0.24 and 13.0.36; SPEC §12.2 "Load limits", §14, ADR-0079 item 12), each a plain count in decimal digits.
   `--max-connections` (default 512, from 1 to 65 536): the connections the server holds; at the limit a new
@@ -295,6 +302,10 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 
 ### Changed
 
+- `persia-server` accepts HTTP/1.1 beside HTTP/2, for its health checks (ROADMAP 13.0.9; SPEC §12.2 "Health"). The
+  transport now reads a connection's first bytes before it writes: a peer that connected and never spoke is sent
+  nothing, where it was sent the HTTP/2 settings, and is dropped when the stop begins, where it held the stop to
+  its 5-second bound.
 - `Db::open`, `OpenOptions::open` and `backup` refuse a malformed `s3://`, `gs://` or `az://` URL with
   `InvalidArgument`, saying which rule it breaks (an uppercase or too-short bucket, a missing Azure container, a query,
   a `..` in the prefix), instead of `Unsupported` (ROADMAP 12.1.2). A well-formed one is still `Unsupported`: those

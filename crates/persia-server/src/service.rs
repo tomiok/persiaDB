@@ -7,6 +7,7 @@
 
 use std::future::Future;
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{PoisonError, RwLock};
 use std::time::Duration;
 
@@ -56,6 +57,9 @@ pub(crate) struct Node {
     /// stream's next message. Never a job's bound. `None` times nothing, and makes no timer: a unit test's runtime
     /// may have no clock.
     request_timeout: Option<Duration>,
+    /// Whether a call was answered `Poisoned` (SPEC §12.2 "Health"; ROADMAP 13.0.19): a poisoned writer needs a
+    /// restart, so from the first such answer on the node is not ready, and stays so. Never unset.
+    poisoned: AtomicBool,
 }
 
 /// What the refusal of a `Search` response over the response limit adds to its text: the client's levers on a page's
@@ -87,6 +91,7 @@ impl Node {
             gate: Semaphore::new(write_permits.clamp(1, Semaphore::MAX_PERMITS)),
             limits: Limits::DEFAULT,
             request_timeout: None,
+            poisoned: AtomicBool::new(false),
         }
     }
 
@@ -120,28 +125,76 @@ impl Node {
         self.limits
     }
 
-    /// The database is open: calls are served from now on.
+    /// The database is open: calls are served from now on, unless the stop came first.
     ///
-    /// To be called before any [`Node::stop`], as `serve` does: it accepts nothing before this call. A stop that
-    /// found the node starting set only the signal, and this call would then serve writes on a node whose signal
-    /// says that it stops. A server that accepts before its open ends can make that order, and has to settle it
-    /// (ROADMAP 13.0.9).
-    pub(crate) fn ready(&self, db: AsyncDb) {
-        *self.phase.write().unwrap_or_else(PoisonError::into_inner) = Phase::Ready(db);
+    /// A server accepts before its open ends (SPEC §12.2 "Health"; ROADMAP 13.0.9), so a stop can find the node
+    /// starting, and the open's end must not undo it:
+    /// - a node that is starting and was not stopped serves, and `None` is returned;
+    /// - a node that was stopped while it was starting takes the database as a stopping node does, so reads are
+    ///   served, writes are refused, and [`Node::close`] closes it: `None`;
+    /// - a node that already has a database, or whose close has run, does not take this one: it is returned, for
+    ///   the caller to close.
+    ///
+    /// The signal is read under the lock that [`Node::stop`] sets it under, so no stop falls between the check
+    /// and the phase.
+    pub(crate) fn ready(&self, db: AsyncDb) -> Option<AsyncDb> {
+        let mut phase = self.phase.write().unwrap_or_else(PoisonError::into_inner);
+        if !matches!(*phase, Phase::Opening) {
+            return Some(db);
+        }
+        *phase = if *self.stopping.borrow() {
+            Phase::Stopping(db)
+        } else {
+            Phase::Ready(db)
+        };
+        None
+    }
+
+    /// Whether the node holds a database, serving or stopping: what its close will close.
+    pub(crate) fn has_database(&self) -> bool {
+        matches!(
+            *self.phase.read().unwrap_or_else(PoisonError::into_inner),
+            Phase::Ready(_) | Phase::Stopping(_)
+        )
+    }
+
+    /// Whether the node serves calls (SPEC §12.2 "Health"): its database is open, the stop has not begun, and no
+    /// call was answered `Poisoned`. What `/readyz` reports.
+    pub(crate) fn is_ready(&self) -> bool {
+        let serving = matches!(
+            *self.phase.read().unwrap_or_else(PoisonError::into_inner),
+            Phase::Ready(_)
+        );
+        serving && !self.poisoned.load(Ordering::Relaxed)
+    }
+
+    /// The status of a failed embedded call ([`status::from_error`]), which also notes a `Poisoned` failure: the
+    /// node is not ready from then on (ROADMAP 13.0.19). Every embedded failure of a handler goes through here.
+    fn failed(&self, err: persia::Error, id: &RequestId) -> Status {
+        self.note(err.code());
+        status::from_error(err, id)
+    }
+
+    /// Notes the code of a failed embedded call: the first `Poisoned` makes the node not ready, for good.
+    fn note(&self, code: persia::ErrorCode) {
+        if code == persia::ErrorCode::Poisoned && !self.poisoned.swap(true, Ordering::Relaxed) {
+            tracing::error!(
+                "the database is poisoned: the server is not ready until it is restarted"
+            );
+        }
     }
 
     /// The stop began (SPEC §14): from now on a write is refused, while reads and the calls in flight are served
     /// until [`Node::close`]. Only a node that serves turns: one that is starting, stopping or closing keeps its
     /// phase. In every phase [`Node::stopping`] is ready afterwards.
     pub(crate) fn stop(&self) {
-        {
-            let mut phase = self.phase.write().unwrap_or_else(PoisonError::into_inner);
-            *phase = match std::mem::replace(&mut *phase, Phase::Closing) {
-                Phase::Ready(db) => Phase::Stopping(db),
-                other => other,
-            };
-        }
-        // After the phase: whoever sees the signal finds its next write refused.
+        let mut phase = self.phase.write().unwrap_or_else(PoisonError::into_inner);
+        *phase = match std::mem::replace(&mut *phase, Phase::Closing) {
+            Phase::Ready(db) => Phase::Stopping(db),
+            other => other,
+        };
+        // After the phase: whoever sees the signal finds its next write refused. Under the lock: a database that
+        // arrives now ([`Node::ready`]) either came before this stop or sees its signal.
         self.stopping.send_replace(true);
     }
 
@@ -242,15 +295,15 @@ impl Node {
         let _permit = self.permit(id).await?;
         let job = self
             .for_write(id, queue)?
-            .map_err(|err| status::from_error(err, id))?;
-        job.await.map_err(|err| status::from_error(err, id))
+            .map_err(|err| self.failed(err, id))?;
+        job.await.map_err(|err| self.failed(err, id))
     }
 
     /// The `manifest_seq` of a response (SPEC §12.2): the committed seq (§8.4), read once the call's own work has
     /// completed, so a call that commits returns a seq that includes its commit.
     fn manifest_seq(&self, id: &RequestId) -> Result<u64, Status> {
         self.with_db(id, AsyncDb::committed_seq)?
-            .map_err(|err| status::from_error(err, id))
+            .map_err(|err| self.failed(err, id))
     }
 
     /// Refuses a read whose `min_seq` this node cannot serve (SPEC §12.2): the node answers from its newest commit,
@@ -368,7 +421,7 @@ impl PersiaService for Node {
         self.at_least(request.into_inner().min_seq, &id)?;
         let names = self
             .with_db(&id, AsyncDb::collection_names)?
-            .map_err(|err| status::from_error(err, &id))?;
+            .map_err(|err| self.failed(err, &id))?;
         let manifest_seq = self.manifest_seq(&id)?;
         Ok(Response::new(proto::ListCollectionsResponse {
             names,
@@ -439,8 +492,8 @@ impl PersiaService for Node {
                 db.collection(&named.collection)
                     .map(|collection| collection.get_json(named.id))
             })?
-            .map_err(|err| status::from_error(err, &id))?;
-        let document_json = job.await.map_err(|err| status::from_error(err, &id))?;
+            .map_err(|err| self.failed(err, &id))?;
+        let document_json = job.await.map_err(|err| self.failed(err, &id))?;
         let manifest_seq = self.manifest_seq(&id)?;
         let response = proto::GetResponse {
             document_json,
@@ -473,8 +526,8 @@ impl PersiaService for Node {
                 db.collection(&asked.collection)
                     .map(|collection| collection.search_json_text(asked.request_json))
             })?
-            .map_err(|err| status::from_error(err, &id))?;
-        let response_json = job.await.map_err(|err| status::from_error(err, &id))?;
+            .map_err(|err| self.failed(err, &id))?;
+        let response_json = job.await.map_err(|err| self.failed(err, &id))?;
         let manifest_seq = self.manifest_seq(&id)?;
         let response = proto::SearchResponse {
             response_json,
@@ -567,7 +620,7 @@ impl PersiaService for Node {
         self.limits
             .admit_blob("a blob", "GetBlob", size, usize::try_from(size).ok())?;
         let job = self.with_db(&id, |db| db.get_blob_range(blob_ref, 0..size))?;
-        let data = job.await.map_err(|err| status::from_error(err, &id))?;
+        let data = job.await.map_err(|err| self.failed(err, &id))?;
         let manifest_seq = self.manifest_seq(&id)?;
         Ok(Response::new(proto::GetBlobResponse { data, manifest_seq }))
     }
@@ -589,7 +642,7 @@ impl PersiaService for Node {
         let id = RequestId::of(&request);
         let cache = self
             .with_db(&id, AsyncDb::block_cache_stats)?
-            .map_err(|err| status::from_error(err, &id))?;
+            .map_err(|err| self.failed(err, &id))?;
         let manifest_seq = self.manifest_seq(&id)?;
         Ok(Response::new(proto::StatsResponse {
             manifest_seq,
@@ -2508,5 +2561,94 @@ mod tests {
 
         // A node with no timeout makes no timer: the other tests here run with no clock.
         assert_eq!(Node::opening(1).request_timeout, None);
+    }
+    /// SPEC §12.2 "Health" (ROADMAP 13.0.9, 13.0.19): a node is ready only while its database is open, the stop
+    /// has not begun, and no call was answered `Poisoned`; a poisoned node stays not ready.
+    #[test]
+    fn a_node_is_ready_only_while_it_serves_and_was_never_poisoned() {
+        use persia::ErrorCode;
+        let dir = tempfile::tempdir().unwrap();
+
+        let node = Node::opening(GATE);
+        assert!(!node.is_ready(), "starting");
+        let db = block_on(AsyncDb::open(dir.path().join("a.persia"))).unwrap();
+        assert!(node.ready(db).is_none());
+        assert!(node.is_ready(), "serving");
+        // No other failure makes a node not ready: a request's fault, a fault of the storage, a transient one.
+        for code in [
+            ErrorCode::NotFound,
+            ErrorCode::InvalidArgument,
+            ErrorCode::Limit,
+            ErrorCode::Io,
+            ErrorCode::Corrupt,
+            ErrorCode::Transient,
+            ErrorCode::Closed,
+            ErrorCode::Cancelled,
+        ] {
+            node.note(code);
+            assert!(node.is_ready(), "{code:?}");
+        }
+        node.note(ErrorCode::Poisoned);
+        assert!(!node.is_ready(), "poisoned");
+        node.note(ErrorCode::NotFound);
+        assert!(!node.is_ready(), "a poisoned node stays not ready");
+        block_on(node.close()).unwrap();
+        assert!(!node.is_ready(), "closed");
+
+        let node = Node::opening(GATE);
+        let db = block_on(AsyncDb::open(dir.path().join("b.persia"))).unwrap();
+        assert!(node.ready(db).is_none());
+        node.stop();
+        assert!(!node.is_ready(), "stopping");
+        block_on(node.close()).unwrap();
+    }
+
+    /// ROADMAP 13.0.9: a server accepts before its open ends, so a stop can come first, and the open's end must not
+    /// undo it. A node stopped while it was starting takes its database as a stopping node: reads are served,
+    /// writes are refused, and the close closes it. A node whose close has run, or that has a database, takes none.
+    #[test]
+    fn a_database_that_arrives_after_the_stop_does_not_undo_the_stop() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+
+        // The stop, then the database.
+        let node = Node::opening(GATE);
+        node.stop();
+        assert!(
+            node.ready(block_on(AsyncDb::open(&path)).unwrap())
+                .is_none()
+        );
+        assert!(!node.is_ready());
+        let refused = within(node.commit(Request::new(proto::CommitRequest {}))).unwrap_err();
+        assert_closed("Commit", &refused, "stopping");
+        within(node.stats(Request::new(proto::StatsRequest {}))).unwrap();
+        block_on(node.close()).unwrap();
+        // The close closed it: its lock is free.
+        persia::Db::open(&path).unwrap().close().unwrap();
+
+        // The close, then the database: the node does not take it.
+        let node = Node::opening(GATE);
+        block_on(node.close()).unwrap();
+        let refused = node
+            .ready(block_on(AsyncDb::open(&path)).unwrap())
+            .expect("a closed node takes no database");
+        block_on(refused.close()).unwrap();
+        for (call, refused) in refusals(&node) {
+            assert_not_serving(call, &refused, "stopping");
+        }
+
+        // A second database: the node keeps its first.
+        let node = Node::opening(GATE);
+        assert!(
+            node.ready(block_on(AsyncDb::open(&path)).unwrap())
+                .is_none()
+        );
+        let other = block_on(AsyncDb::open(dir.path().join("other.persia"))).unwrap();
+        let refused = node
+            .ready(other)
+            .expect("a serving node takes no second database");
+        block_on(refused.close()).unwrap();
+        assert!(node.is_ready());
+        block_on(node.close()).unwrap();
     }
 }

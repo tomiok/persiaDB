@@ -4775,6 +4775,35 @@ charged small frames a connection (512 MiB); and at most 128 calls that each ass
 most `--max-request-bytes`, 17 MiB, so 2 176 MiB of messages being read. An operator lowers the three numbers
 together: the sum is `--max-connections` times 2 MiB, and `--max-concurrent-requests` times `--max-request-bytes`.
 
+**Health.** The server answers two health checks on the port of the gRPC service, as plain HTTP, over HTTP/1.1 and
+over HTTP/2 (ROADMAP 13.0.9, 13.0.19): `GET` or `HEAD` of `/livez` and of `/readyz`. An answer is a status with no
+body. Any other method on the two paths is 405 with `allow: GET, HEAD`, and any other path is the gRPC service's.
+
+- `/livez` is 200 whenever it is answered: the process runs and serves its connections. It says nothing about the
+  database.
+- `/readyz` is 200 while the server serves calls, and 503 otherwise: while the database opens (recovery is part of
+  the open, §8.6), once the stop began (§14; the listener is closed then, so only a connection that is already open
+  can ask), and from the first call that was answered `PERSIA_POISONED` on, for as long as the process lives: a
+  poisoned writer needs a restart ("Errors", below). `/livez` stays 200 for a poisoned server (whether it should
+  fail too, so that an orchestrator which restarts only on liveness restarts the node, is ROADMAP 13.0.43).
+- A health check is not a call: it has no request id and takes no place among the `--max-concurrent-requests`, so
+  a server at that limit answers its checks. Its connection is one of the `--max-connections`, so at that limit a
+  check waits with every other connection.
+
+For the checks to be answered while the database opens, the server accepts connections before the open ends
+(§14). A call that arrives meanwhile is answered `UNAVAILABLE` with `PERSIA_CLOSED` ("the server is starting")
+instead of waiting in the listen queue, and the "listening on" line is logged once the database serves. A stop
+that comes during the open stays a stop: the open runs to its end, the database it returns is closed without
+having served a write, and the server exits 0.
+
+The server therefore accepts HTTP/1.1 beside HTTP/2, and the transport reads a connection's first bytes to tell
+them apart. Only the two checks are a contract over HTTP/1.1: the calls need HTTP/2, and an HTTP/1.1 request for
+another path gets whatever the gRPC service answers (observed: 200 with a `grpc-status` header). Three things
+follow for a peer that is no gRPC client (observed with hyper 1.13.1; constants of the transport, not settings):
+the server sends nothing to a peer that has not spoken, where it sent its HTTP/2 settings first; a peer that
+connected and never spoke is dropped when the stop begins, so it no longer holds the stop to its bound (§14); and
+an HTTP/1.1 connection that is kept alive is closed after 30 seconds without a request.
+
 **Message sizes.** Two settings of the server bound a message (§14; ROADMAP 13.0.12): `--max-request-bytes`, the
 longest request message the server reads, and `--max-response-bytes`, the longest `Get`, `Search` or `GetBlob`
 response it sends. Each is a count of bytes, the request limit from 1 024 to 1 073 741 824 (1 GiB) and the response
@@ -4929,9 +4958,8 @@ key that appears twice, or a `Put` message with no documents, answers `INVALID_A
 documents, blob data over the blob cap, a `GetBlob` reference whose `size` is over it, or a `Get` or `Search`
 response over `--max-response-bytes`, answers `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT` ("Calls" and "Message sizes",
 above); a call over `--max-concurrent-requests` answers `UNAVAILABLE` with `PERSIA_TRANSIENT`, and a wait that passed
-`--request-timeout` `DEADLINE_EXCEEDED` with `PERSIA_CANCELLED` ("Load limits", above); the message of each is the service's own text, since no embedded call refused the request. No client meets a
-starting node yet:
-until ROADMAP 13.0.9 the server accepts only once its database is open, so during a start a client waits. A stopping
+`--request-timeout` `DEADLINE_EXCEEDED` with `PERSIA_CANCELLED` ("Load limits", above); the message of each is the service's own text, since no embedded call refused the request. A client meets a
+starting node while the database opens, since the server accepts before its open ends ("Health", above). A stopping
 node (§14) answers `PERSIA_CLOSED` to a write that reaches the service once the stop began, to any call that reaches
 it once the database is closing, and to a call whose job was still queued then. During a stop a client also sees the
 transport's refusals, which carry none of the service's keys and whose code is the client library's (observed with
@@ -4950,7 +4978,8 @@ service's own refusal above, `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`, the reque
 count ("Message sizes", above). So no status of this server is `OUT_OF_RANGE`: a tonic client that reads that code
 met its own receive limit, on a response longer than that limit admits. Only `UNAVAILABLE` is worth retrying
 blindly, with backoff, as only
-`Transient` is in the embedded API; a poisoned writer stays unavailable until it is restarted.
+`Transient` is in the embedded API; a poisoned writer stays unavailable until it is restarted, and `/readyz` reports
+the server not ready from its first such answer on ("Health", above).
 A write whose client gave up (`CANCELLED`, `DEADLINE_EXCEEDED`), that failed with `UNAVAILABLE`, `INTERNAL` or
 `DATA_LOSS`, or whose connection was closed with no status (`UNKNOWN` at a tonic client), may have been applied: a
 retried `Put` replaces the same documents, a retried `Delete` succeeds again, a retried `PutBlob` answers the same
@@ -5068,6 +5097,9 @@ serves at a time, and the streams of one connection) and `--request-timeout <SEC
 another form or outside its flag's range is a usage error. The process needs a file descriptor for each connection
 beside those of its database, so `--max-connections` belongs under the descriptor limit it runs with; where it is
 not, the server waits and accepts again once a descriptor is free (§12.2). It serves read-write only until ROADMAP 13.2.
+It binds its address, then opens the database, so an address in use creates no file; it accepts connections from
+the bind on, and answers the health checks `/livez` and `/readyz` on the same port while the database opens and
+afterwards (§12.2 "Health"; ROADMAP 13.0.9). An open that fails ends the server with the open's exit status, below.
 It stops on SIGINT or SIGTERM (Ctrl-C on Windows), in this order (ROADMAP 13.0.20). It stops accepting connections.
 From then on a write (`Put`, `Delete`, `PutBlob`, `Commit`, `CreateCollection`, `DropCollection`) that reaches the
 service is refused with `UNAVAILABLE` and `PERSIA_CLOSED` and is not applied (a request message of a unary call over
@@ -5078,8 +5110,8 @@ flight, until the database closes. An open `Put` stream reads no
 further message: it is answered, once the batch it is applying has returned, with `PERSIA_CLOSED` and its count
 (§12.2). The server waits for its connections to end, for at most the stop bound: 5 seconds from the signal, a
 constant until ROADMAP 13.0.10 makes it a setting (with 11.4.1). A connection with no call in flight ends when its
-peer acknowledges the shutdown, so only a peer that never answers, one that connected and sent nothing, or a call
-that has not ended holds the wait to the bound. At the bound, or earlier once every connection has ended, the
+peer acknowledges the shutdown, so only a peer that never answers or a call that has not ended holds the wait to
+the bound; a peer that connected and never sent a byte is dropped when the stop begins (§12.2 "Health"). At the bound, or earlier once every connection has ended, the
 server closes the database: a job still queued is refused with `PERSIA_CLOSED`, a job that is running runs to its
 end, and the final commit is made. The close is never cut and the bound does not cover it, so a job that is running
 at the bound holds the stop past it: a `Search` too, since nothing cancels a read that is running at the stop or at

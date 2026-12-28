@@ -7,6 +7,9 @@
 //!
 //! The same service turns the transport's refusal of a request message over the request limit into the service's
 //! own (SPEC §12.2 "Message sizes"; ROADMAP 13.0.12): [`rewrite_oversize`].
+//!
+//! It also holds the limit on the calls served at a time (SPEC §12.2 "Load limits") and answers the health checks
+//! (SPEC §12.2 "Health"), since it is the one place every request of every connection passes.
 
 use std::fmt;
 use std::hash::{BuildHasher as _, RandomState};
@@ -19,7 +22,8 @@ use tonic::codegen::{BoxFuture, Context, Poll, Service};
 use tracing::Instrument as _;
 
 use crate::limits::Limits;
-use crate::status;
+use crate::service::Node;
+use crate::{health, status};
 
 /// The metadata key of a request id, on a request and on its response.
 pub(crate) const KEY: &str = "x-request-id";
@@ -142,7 +146,7 @@ pub(crate) fn rewrite_oversize<T>(response: &mut Response<T>, limits: Limits) {
 /// A service that gives each request its [`RequestId`] before `S` sees it, runs the call in a `tracing` span that
 /// records the method and the id, and returns the id as `x-request-id` on the response `S` produces. On the way
 /// back it also makes the refusal of an oversize request message the service's own ([`rewrite_oversize`]).
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(crate) struct WithRequestId<S> {
     inner: S,
     /// For the request limit, which the refusal of an oversize message names.
@@ -152,6 +156,9 @@ pub(crate) struct WithRequestId<S> {
     calls: Arc<Semaphore>,
     /// The size of `calls`, which the refusal of a call over it names.
     max_calls: usize,
+    /// The node whose readiness `/readyz` reports (SPEC §12.2 "Health"); without one the service answers no health
+    /// check, and the two paths are the inner service's, as any other.
+    node: Option<Arc<Node>>,
 }
 
 impl<S> WithRequestId<S> {
@@ -162,7 +169,14 @@ impl<S> WithRequestId<S> {
             limits,
             calls: Arc::new(Semaphore::new(Semaphore::MAX_PERMITS)),
             max_calls: Semaphore::MAX_PERMITS,
+            node: None,
         }
+    }
+
+    /// The service that also answers the health checks, `/livez` and `/readyz`, for `node` (SPEC §12.2 "Health").
+    pub(crate) fn probed(mut self, node: Arc<Node>) -> Self {
+        self.node = Some(node);
+        self
     }
 
     /// The service that serves at most `max_calls` calls at a time, at least one: `--max-concurrent-requests`.
@@ -190,6 +204,14 @@ where
     }
 
     fn call(&mut self, mut request: Request<ReqBody>) -> Self::Future {
+        // A health check first: before the limit on calls, which a probe must not count against or be refused by,
+        // and with no span and no id, since a probe is not a call of the service (SPEC §12.2 "Health").
+        if let Some(node) = &self.node
+            && let Some(answer) =
+                health::answer(request.method(), request.uri().path(), || node.is_ready())
+        {
+            return Box::pin(std::future::ready(Ok(answer)));
+        }
         let (id, replaced) = RequestId::read(request.headers());
         // An error-level span, so that it exists at every `--log-level`: a failure logged inside it names its call.
         // The path is the client's text, so it is recorded escaped (`?`): a quote, a brace or a control character

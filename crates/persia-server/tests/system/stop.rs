@@ -615,12 +615,14 @@ fn read_frame(peer: &mut std::net::TcpStream) -> std::io::Result<(u8, u8, Vec<u8
     Ok((kind, flags, payload))
 }
 
-/// A raw connection that the server has accepted: the transport sends its settings frame before it reads anything,
-/// so a peer that sent nothing can read it. A connection still in the listen backlog would be reset by the stop
-/// and hold nothing. The frame is read whole, so what the peer reads next starts at a frame.
+/// A raw connection that the server has accepted, and that has sent the HTTP/2 preface: the transport reads before
+/// it writes, to tell HTTP/1 from HTTP/2 (SPEC §12.2 "Health"), and answers the preface with its settings frame,
+/// which is read here. A connection still in the listen backlog would be reset by the stop and hold nothing. The
+/// frame is read whole, so what the peer reads next starts at a frame.
 fn accepted(addr: SocketAddr, context: &str) -> std::net::TcpStream {
     let mut peer = std::net::TcpStream::connect(addr).unwrap();
     peer.set_read_timeout(Some(LIMIT)).unwrap();
+    peer.write_all(PREFACE).unwrap();
     let (kind, flags, _) = read_frame(&mut peer).unwrap_or_else(|err| panic!("{context}: {err}"));
     assert_eq!((kind, flags & ACK), (SETTINGS, 0), "{context}");
     peer
@@ -736,11 +738,13 @@ fn a_stop_held_by_peers_that_never_end_closes_the_database_at_the_bound() {
     let (created, put) = a_collection_and_a_put_that_no_call_commits(&server, context);
     assert_eq!(put, created, "{context}: the put committed nothing");
 
-    let silent = accepted(server.addr, "the peer that sends nothing");
-    let mut preface_only = accepted(server.addr, "the peer that sends the preface");
-    preface_only.write_all(PREFACE).unwrap();
+    // The first peer sends nothing, so the server sends it nothing: that it was accepted follows from the peers
+    // after it, which the listener takes in the order of their connects. It does not hold the stop: the transport
+    // drops a connection that has not spoken when it is told to stop. The other three hold it.
+    let silent = std::net::TcpStream::connect(server.addr).unwrap();
+    silent.set_read_timeout(Some(LIMIT)).unwrap();
+    let preface_only = accepted(server.addr, "the peer that sends the preface");
     let handshake = |peer: &mut std::net::TcpStream| {
-        peer.write_all(PREFACE).unwrap();
         peer.write_all(&frame(SETTINGS, 0, 0, &[])).unwrap();
         peer.write_all(&frame(SETTINGS, ACK, 0, &[])).unwrap();
     };

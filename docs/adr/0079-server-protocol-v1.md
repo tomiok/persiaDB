@@ -517,6 +517,28 @@ critic that checked their claims against the sources) laid out the options; the 
       service's keys (SPEC §12.2 "Errors", as before). Answering it from the service would be a race of two timers
       of one length (ROADMAP 13.0.42).
 
+13. **Health (ROADMAP 13.0.9, 13.0.19; added 2026-12-28, part 38).** `/livez` and `/readyz` as plain HTTP on the
+    gRPC port (SPEC §12.2 "Health").
+    - **No router, no second listener, no new dependency.** hyper's HTTP/1 is already built with tonic's `server`
+      feature, so `accept_http1(true)` lets a probe's `GET` reach the request-id service, which sees every request
+      of every connection and answers the two paths itself with a status and an empty body. axum's router (tonic's
+      `router` feature) would add a dependency for two fixed paths, and a second port would add a flag, a socket
+      and a second thing to secure.
+    - **Before the limit on calls and with no request id.** A probe is not a call: a server at
+      `--max-concurrent-requests` must still say that it is alive.
+    - **The server accepts before its open ends**, or a probe during a long recovery would wait in the listen
+      queue and read as a dead server. So the `Opening` phase is reachable, and a stop can come before the
+      database: `Node::ready` takes the database of a stopped node as a stopping node does, under the lock the
+      stop sets its signal under, and a node whose close has run gives the database back to be closed. The open
+      is awaited, never dropped. The "listening on" line moves to the moment the database serves, so that whoever
+      waits for it (the tests, a script) still finds a server that answers calls.
+    - **Not ready once a call was answered `Poisoned`**, noted where a handler turns an embedded error into a
+      status. The database has no call that says "poisoned", and the first answer is when a client first sees it.
+    - **What accepting HTTP/1 changed in the transport** (observed, hyper 1.13.1 and hyper-util 0.1.22): the server
+      reads before it writes, so a peer that never spoke gets no settings frame and is dropped at the stop, where
+      it held the stop to its bound; an idle kept-alive HTTP/1 connection is closed after hyper's 30 s header-read
+      timeout, which tonic does not let a server set.
+
 ## Alternatives
 
 - **Typed messages for every payload.** Typed clients and breaking-change detection inside the payloads, but a second

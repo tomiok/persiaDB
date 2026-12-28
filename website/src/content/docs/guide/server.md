@@ -77,9 +77,12 @@ counts of bytes with no unit suffix, from 1 024 to 1 073 741 824 (1 GiB) for req
 to be accepted), `--max-concurrent-requests <COUNT>` (default `128`; a call over it is refused at once,
 `UNAVAILABLE` with `PERSIA_TRANSIENT`, worth retrying with backoff) and `--request-timeout <SECONDS>` (default
 `300`; the longest a call waits for its turn among the writes or for the next message of its `Put` stream, then
-`DEADLINE_EXCEEDED`; a write or a read that has started is never cut by it). It stops on
+`DEADLINE_EXCEEDED`; a write or a read that has started is never cut by it). Two health checks are answered on the same port
+as plain HTTP (13.0.9; SPEC §12.2 "Health"): `GET /livez` is 200 while the process serves, and `GET /readyz` is 200
+while the server serves calls and 503 while the database opens, once the stop began, and after a call was answered
+`PERSIA_POISONED`. It stops on
 SIGINT or SIGTERM (Ctrl-C on Windows), closes the database, and exits with status 0. Authentication and TLS
-(13.0.11), health endpoints (13.0.9), a container image (13.0.14), the HTTP/JSON gateway (11.3.1), and reader nodes (13.2) are not there
+(13.0.11), a container image (13.0.14), the HTTP/JSON gateway (11.3.1), and reader nodes (13.2) are not there
 yet; the default listen address is loopback because the server has no authentication. The paragraphs below on TLS,
 health checks, observability, and the container image are the design.
 

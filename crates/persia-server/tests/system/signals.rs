@@ -1,6 +1,6 @@
 //! Signals at another moment than a quiet server (SPEC §14).
 
-use std::io::Read as _;
+use std::io::{Read as _, Write as _};
 
 use super::*;
 
@@ -20,11 +20,16 @@ fn more_signals_do_not_cut_the_stop() {
             .within(LIMIT, client.create_collection(named("kept")))
             .unwrap();
     }
-    // The connection is accepted before the signal: the transport sends its settings frame (a 9-byte header first)
-    // before it reads anything, so a peer that sent nothing can read it. A connection still in the listen backlog
-    // would be reset by the stop and hold nothing.
+    // The connection is accepted before the signal: the peer opens HTTP/2 (the preface and an empty SETTINGS
+    // frame) and reads the transport's settings frame (a 9-byte header first), then says nothing more, so it never
+    // acknowledges the shutdown and holds the stop. A peer that sent nothing would be dropped at the stop, and a
+    // connection still in the listen backlog would be reset by it: neither holds anything.
     let mut silent = std::net::TcpStream::connect(server.addr).unwrap();
     silent.set_read_timeout(Some(LIMIT)).unwrap();
+    silent.write_all(stop::PREFACE).unwrap();
+    silent
+        .write_all(&stop::frame(stop::SETTINGS, 0, 0, &[]))
+        .unwrap();
     silent.read_exact(&mut [0; 9]).unwrap();
     server.signal("-TERM");
     let started = Instant::now();

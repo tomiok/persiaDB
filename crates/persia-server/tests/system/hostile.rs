@@ -517,8 +517,8 @@ fn garbage(addr: SocketAddr, bytes: &[u8], context: &str) -> usize {
     answer.len()
 }
 
-/// Bytes that are not HTTP/2, or break its framing: the server closes the connection by itself, serves the
-/// others, and none of them holds its stop.
+/// Bytes that are not HTTP/2, or break its framing, and an HTTP/1 request that is no health check: the server
+/// closes the connection by itself, serves the others, and none of them holds its stop.
 #[test]
 fn connections_that_do_not_speak_http2_are_closed() {
     let seed = seed();
@@ -544,9 +544,12 @@ fn connections_that_do_not_speak_http2_are_closed() {
     let hello =
         b"\x16\x03\x01\x02\x00\x01\x00\x01\xfc\x03\x03aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     for (what, bytes) in [
+        // HTTP/1 is spoken since the health checks (SPEC §12.2 "Health"): the request is answered, and the
+        // connection closed because the request asks for that. Without `Connection: close` the server keeps it for
+        // the next request, for the transport's 30 seconds.
         (
             "HTTP/1.1",
-            &b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"[..],
+            &b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"[..],
         ),
         ("a TLS hello", &hello[..]),
         ("64 KiB of noise", &noise),

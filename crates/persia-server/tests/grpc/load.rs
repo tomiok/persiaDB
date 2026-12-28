@@ -20,10 +20,25 @@ fn assert_refused(refused: &Status, code: Code, name: &str, what: &str) {
     assert!(!request_id(refused.metadata()).is_empty(), "{what}");
 }
 
+/// The status of a health check over HTTP/1.1, on a connection of its own that the server closes after it. On
+/// the test's runtime, which also drives the server: a blocking read here would wait for a server that cannot run.
+async fn probe(addr: SocketAddr, path: &str) -> u16 {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let request = format!("GET {path} HTTP/1.1\r\nhost: persia\r\nconnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).await.unwrap();
+    // The answer of a health check, not the gRPC service's: that one is a 200 too, with its status in a header.
+    assert!(!answer.contains("grpc-status"), "{answer}");
+    let status = answer.strip_prefix("HTTP/1.1 ").unwrap();
+    status.split(' ').next().unwrap().parse().unwrap()
+}
+
 /// A call over `--max-concurrent-requests` is `UNAVAILABLE` with `PERSIA_TRANSIENT` and a request id, at once, and
 /// it is the call that is refused, not its connection: after 1 500 refusals, more than the 1 024 streams a
 /// connection may have reset for its own errors, the same connection is served as soon as a place is free. An open
-/// `Put` stream holds its place for as long as it is open.
+/// `Put` stream holds its place for as long as it is open. The health checks are answered at the limit.
 #[test]
 fn a_call_over_the_limit_is_unavailable_and_its_connection_stays() {
     let served = Served::start_loaded(Load {
@@ -52,6 +67,10 @@ fn a_call_over_the_limit_is_unavailable_and_its_connection_stays() {
             "call {n}: {refused}"
         );
     }
+
+    // A health check is not a call: the server at its limit answers both (SPEC §12.2 "Health").
+    assert_eq!(rt.within(LIMIT, probe(served.addr, "/livez")), 200);
+    assert_eq!(rt.within(LIMIT, probe(served.addr, "/readyz")), 200);
 
     // The stream ends: its place is free, and the connection that was refused 1 500 times is served.
     drop(sender);
