@@ -193,6 +193,57 @@ fn a_write_the_file_system_refuses_fails_the_call_and_loses_nothing_answered() {
     println!("file limits: {outcomes:?}");
 }
 
+/// ROADMAP 13.0.19's [T], on the binary and with a real fault (SPEC §12.2 "Health"): a server whose writer a
+/// refused write poisoned is not ready, and stays so. `/readyz` over HTTP/1.1 is 200 while the server serves; it is
+/// 503 from the first call answered `PERSIA_POISONED` on, for `GET` and `HEAD`, check after check, with reads
+/// served between the checks; and `/livez` is 200 throughout (whether it should fail too is ROADMAP 13.0.43).
+///
+/// What `/readyz` answers between the refused write (`PERSIA_IO`) and the first `PERSIA_POISONED` answer is
+/// printed, not asserted: the SPEC counts from the first poisoned answer.
+#[test]
+fn a_server_whose_writer_is_poisoned_is_not_ready_and_stays_so() {
+    let context = "the health of a poisoned server";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    // 64 blocks: the open fits, and a create is refused after some were answered (the limits of the test above).
+    let server = Server::launch(command_with_file_limit(&path, 64))
+        .unwrap_or_else(|(exit, log)| panic!("{context}: the server ended ({exit}):\n{log}"));
+    let addr = server.addr;
+    assert_eq!(load::health(addr, "/readyz", context), 200, "{context}");
+    assert_eq!(load::health(addr, "/livez", context), 200, "{context}");
+
+    let (refused, between) = {
+        let runtime = support::Runtime::new();
+        let mut client = runtime.client(addr);
+        let refused = create_until_refused(&runtime, &mut client, context);
+        let between = load::health(addr, "/readyz", context);
+        assert_eq!(load::health(addr, "/livez", context), 200, "{context}");
+
+        assert_poisoned(&runtime, &mut client, &refused, context);
+        for round in 0..3 {
+            let what = format!("{context}: round {round}");
+            for method in ["GET", "HEAD"] {
+                let (ready, answer) = load::probe(addr, method, "/readyz", &what);
+                assert_eq!(ready, 503, "{what}: {method} /readyz: {answer:?}");
+                let (alive, answer) = load::probe(addr, method, "/livez", &what);
+                assert_eq!(alive, 200, "{what}: {method} /livez: {answer:?}");
+            }
+            // Reads are served meanwhile, and a served call does not make the server ready again.
+            stats(&runtime, &mut client).unwrap_or_else(|status| panic!("{what}: {status:?}"));
+        }
+        // Still poisoned, and still not ready after more poisoned answers.
+        assert_poisoned(&runtime, &mut client, &refused, context);
+        assert_eq!(load::health(addr, "/readyz", context), 503, "{context}");
+        (refused, between)
+    };
+    stop_after_a_refused_write(server, &refused.id, context);
+    println!(
+        "health: {context}: {} creates answered, then PERSIA_IO; /readyz answered {between} before the first \
+         PERSIA_POISONED answer, and 503 after it; /livez 200 throughout",
+        refused.answered.len()
+    );
+}
+
 /// A collection `notes` whose documents hold one stored value, `s`: what fills the file under the limit.
 const STORED: &str = r#"{"name": "notes", "fields": {"s": {"type": "stored"}}}"#;
 

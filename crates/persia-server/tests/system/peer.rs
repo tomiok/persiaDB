@@ -347,6 +347,76 @@ impl Peer {
         stream
     }
 
+    /// Starts a request that is no gRPC call of [`Peer::open`], on a new stream: one HEADERS frame of `block`, a
+    /// header block the test encoded, which ends the stream if `end`. For the requests of `load`: a health check
+    /// over HTTP/2, a header list over the transport's limit, a block that is no request at all.
+    #[track_caller]
+    pub(super) fn request(&mut self, block: &[u8], end: bool) -> u32 {
+        let stream = self.next;
+        self.next += 2;
+        let flags = if end {
+            END_HEADERS | END_STREAM
+        } else {
+            END_HEADERS
+        };
+        self.write(&frame(HEADERS, flags, stream, block));
+        stream
+    }
+
+    /// Reads until the server reset `stream`: the error code of its `RST_STREAM`. A connection that ends first
+    /// fails the test.
+    #[track_caller]
+    pub(super) fn reset_of(&mut self, stream: u32) -> u32 {
+        loop {
+            if let Some(code) = self.answers.get(&stream).and_then(|answer| answer.reset) {
+                return code;
+            }
+            self.read();
+        }
+    }
+
+    /// Reads until the connection ended, taking in every frame before its end: how it ended, the end of the stream
+    /// or a reset. A connection still open at the read's limit fails the test.
+    #[track_caller]
+    pub(super) fn until_closed(&mut self) -> &'static str {
+        use std::io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset, UnexpectedEof};
+        loop {
+            match self.take() {
+                Ok(()) => {}
+                Err(err) if err.kind() == UnexpectedEof => return "the end of its stream",
+                Err(err)
+                    if matches!(err.kind(), ConnectionReset | ConnectionAborted | BrokenPipe) =>
+                {
+                    return "a reset";
+                }
+                Err(err) => panic!("{}: the connection did not end: {err}", self.context),
+            }
+        }
+    }
+
+    /// Whether the server sent this peer nothing for `wait`, counted from this call: no byte is waiting to be read
+    /// when it ends. Real time, for the one thing no event tells: that a connection is left unanswered.
+    #[track_caller]
+    pub(super) fn is_sent_nothing_for(&mut self, wait: Duration) -> bool {
+        self.socket.set_read_timeout(Some(wait)).unwrap();
+        let read = self.socket.peek(&mut [0_u8; 1]);
+        self.socket.set_read_timeout(Some(LIMIT)).unwrap();
+        match read {
+            Err(err) => {
+                assert!(
+                    matches!(
+                        err.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ),
+                    "{}: {err}",
+                    self.context
+                );
+                true
+            }
+            Ok(_) => false,
+        }
+    }
+
     /// One DATA frame of `bytes` on `stream`, which it ends if `end`.
     #[track_caller]
     pub(super) fn send(&mut self, stream: u32, bytes: &[u8], end: bool) {

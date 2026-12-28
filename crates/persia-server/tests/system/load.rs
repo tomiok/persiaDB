@@ -1,0 +1,678 @@
+//! The limits on load and the health checks, on the binary (SPEC §12.2 "Load limits" and "Health", §14; ROADMAP
+//! 13.0.9, 13.0.12, 13.0.19, 13.0.24, 13.0.36): what `tests/grpc/load.rs` shows in process, shown once more through
+//! the flags of a real process and real sockets, and what only real time or raw frames show: the ten seconds of a
+//! peer that never speaks, the 1 024 streams a connection may make the server reset, a header list over the
+//! transport's limit, and the health checks over HTTP/1.1 and during a stop.
+//!
+//! Two tests wait in real time by design, since what they test is a timeout: the silent peer (10 s) and the request
+//! timeout (1 s, twice). One more waits 300 ms for something that must not come (a connection over the limit is
+//! sent nothing), which no event can tell. Every other step waits for an event.
+
+use std::io::{Read as _, Write as _};
+use std::net::TcpStream;
+
+use super::peer::{Peer, prefixed, put_request};
+use super::*;
+
+/// A server over a new database, started with `flags` after the ones every scenario gives. The directory is
+/// returned with it: the database lives as long as the test holds it.
+fn started(flags: &[&str], context: &str) -> (tempfile::TempDir, Server) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut command = command(&dir.path().join("app.persia"));
+    command.args(flags);
+    let server = Server::launch(command).unwrap_or_else(|(exit, log)| {
+        panic!("{context}: the server ended ({exit}) before it listened:\n{log}")
+    });
+    (dir, server)
+}
+
+/// A `Stats` on a raw peer, which must be served.
+#[track_caller]
+fn served(peer: &mut Peer, context: &str) {
+    let status = peer.call("Stats", None, &prefixed(&[])).status(context);
+    assert_eq!(status.code(), Code::Ok, "{context}: {status:?}");
+}
+
+/// The status of the first line of an HTTP/1.1 answer.
+#[track_caller]
+fn status_of(answer: &str, context: &str) -> u16 {
+    let line = answer
+        .strip_prefix("HTTP/1.1 ")
+        .unwrap_or_else(|| panic!("{context}: not an HTTP/1.1 answer: {answer:?}"));
+    line.split(' ').next().unwrap().parse().unwrap()
+}
+
+/// One health check over HTTP/1.1 on a connection of its own, which the server closes after its answer
+/// (`connection: close`): the status and the whole answer. An answer is a head and no body, and it is the health
+/// check's, not the gRPC service's: a probe is not a call, so it has neither a gRPC status nor a request id
+/// (SPEC §12.2 "Health").
+#[track_caller]
+pub(super) fn probe(addr: SocketAddr, method: &str, path: &str, context: &str) -> (u16, String) {
+    let context = format!("{context}: {method} {path}");
+    let mut stream = TcpStream::connect(addr).unwrap();
+    stream.set_read_timeout(Some(LIMIT)).unwrap();
+    let request = format!("{method} {path} HTTP/1.1\r\nhost: persia\r\nconnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut answer = String::new();
+    stream
+        .read_to_string(&mut answer)
+        .unwrap_or_else(|err| panic!("{context}: {err} after {answer:?}"));
+    let status = status_of(&answer, &context);
+    let (head, body) = answer
+        .split_once("\r\n\r\n")
+        .unwrap_or_else(|| panic!("{context}: a head that does not end: {answer:?}"));
+    assert_eq!(body, "", "{context}: a body: {answer:?}");
+    let head = head.to_ascii_lowercase();
+    assert!(!head.contains("grpc-status"), "{context}: {answer:?}");
+    assert!(!head.contains(REQUEST_ID), "{context}: {answer:?}");
+    (status, answer)
+}
+
+/// The status of a `GET` health check over HTTP/1.1.
+#[track_caller]
+pub(super) fn health(addr: SocketAddr, path: &str, context: &str) -> u16 {
+    probe(addr, "GET", path, context).0
+}
+
+/// A header block (RFC 7541) by hand, as [`Peer::open`] writes one: `method` and `:scheme http` from the static
+/// table (0x82 is `:method GET`, 0x83 `:method POST`), `:path` and `:authority` as literals, then each of `fields`
+/// as a literal with a new name that the dynamic table does not take. No Huffman coding.
+fn block(method: u8, path: &str, fields: &[(&str, &str)]) -> Vec<u8> {
+    fn text(block: &mut Vec<u8>, text: &str) {
+        let length = u8::try_from(text.len()).unwrap();
+        assert!(length < 0x7f, "{text:?}");
+        block.push(length);
+        block.extend_from_slice(text.as_bytes());
+    }
+    let mut block = vec![method, 0x86, 0x04];
+    text(&mut block, path);
+    block.push(0x01);
+    text(&mut block, "localhost");
+    for (name, value) in fields {
+        block.push(0x00);
+        text(&mut block, name);
+        text(&mut block, value);
+    }
+    block
+}
+
+const GET: u8 = 0x82;
+const POST: u8 = 0x83;
+
+/// The `:status` of a health check over HTTP/2 on `peer`: a `GET` of `path` on a new stream, answered by a header
+/// block that ends the stream, or by one and an empty DATA frame.
+#[track_caller]
+fn health_over_http2(peer: &mut Peer, path: &str, context: &str) -> String {
+    let stream = peer.request(&block(GET, path, &[]), true);
+    let answer = peer.answer(stream);
+    assert!(answer.data.is_empty(), "{context}: a body: {answer:?}");
+    let statuses: Vec<&str> = answer
+        .fields
+        .iter()
+        .filter(|(name, _)| name == ":status")
+        .map(|(_, value)| value.as_str())
+        .collect();
+    let [status] = statuses.as_slice() else {
+        panic!("{context}: not one :status: {answer:?}");
+    };
+    (*status).to_owned()
+}
+
+/// `--max-connections 2` on the binary (SPEC §12.2 "Load limits"; ROADMAP 13.0.12, 13.0.24): two connections are
+/// served at once; a third is answered by the operating system and sent nothing by the server, not even the
+/// transport's settings, while both live; when one ends, the third is served, its call included, which waited in
+/// the socket meanwhile.
+#[test]
+fn a_third_connection_at_a_limit_of_two_is_sent_nothing_until_one_ends() {
+    let context = "--max-connections 2";
+    let (_dir, server) = started(&["--max-connections", "2"], context);
+
+    let mut first = Peer::connect(server.addr, "the first connection");
+    let mut second = Peer::connect(server.addr, "the second connection");
+    // Both hold a place at once: each is served while the other is open.
+    served(&mut first, context);
+    served(&mut second, context);
+    served(&mut first, context);
+
+    // The third connects to the listen queue and writes its handshake and a whole call there.
+    let mut third = Peer::connect(server.addr, "the third connection");
+    let stream = third.open("Stats", None);
+    third.send(stream, &prefixed(&[]), true);
+    assert!(
+        third.is_sent_nothing_for(Duration::from_millis(300)),
+        "{context}: the server answered a third connection"
+    );
+    // The two it holds are served meanwhile.
+    served(&mut second, context);
+
+    drop(first);
+    let status = third.answer(stream).status(context);
+    assert_eq!(status.code(), Code::Ok, "{context}: {status:?}");
+    served(&mut second, context);
+
+    drop((second, third));
+    server.stop_cleanly(context);
+}
+
+/// The silent-peer bound on the binary (SPEC §12.2 "Load limits": 10 seconds, a constant). A peer that connects and
+/// sends nothing is closed by the server after 10 s; a peer that sent the HTTP/2 preface and its settings is still
+/// open then, and served. And what the bound is for: under `--max-connections 2` the two hold both places, so a
+/// third connection waits, and it is served once the silent one was closed, not before.
+///
+/// This test waits 10 seconds of real time, by design. Both clocks start before the connect, and the server's
+/// timer starts at the accept, so the close can never seem early: at least 10 s, and 20 s is this test's ceiling
+/// for a loaded machine.
+#[test]
+fn a_peer_that_sends_nothing_is_closed_after_ten_seconds_and_frees_its_place() {
+    let context = "the silent peer";
+    let (_dir, server) = started(&["--max-connections", "2"], context);
+
+    let connected = Instant::now();
+    let mut silent = TcpStream::connect(server.addr).unwrap();
+    silent.set_read_timeout(Some(LIMIT)).unwrap();
+    let mut speaking = Peer::connect(server.addr, "the peer that spoke");
+    // Its handshake was taken in: it has spoken, and it is one of the two.
+    speaking.round_trip();
+    let mut third = Peer::connect(server.addr, "the third connection");
+    let stream = third.open("Stats", None);
+    third.send(stream, &prefixed(&[]), true);
+
+    // The server sends a peer that never spoke nothing, and then closes it.
+    let mut sent = Vec::new();
+    let ending = match silent.read_to_end(&mut sent) {
+        Ok(_) => "the end of its stream",
+        Err(err) if err.kind() == std::io::ErrorKind::ConnectionReset => "a reset",
+        Err(err) => panic!("{context}: the silent peer was not closed: {err}"),
+    };
+    let closed = connected.elapsed();
+    assert!(sent.is_empty(), "{context}: the server sent {sent:?}");
+    assert!(
+        closed >= Duration::from_secs(10),
+        "{context}: closed after {closed:?}, before the bound"
+    );
+    assert!(
+        closed < Duration::from_secs(20),
+        "{context}: closed after {closed:?}"
+    );
+
+    // Its place is free: the third connection is served, and it was not before the close.
+    let status = third.answer(stream).status(context);
+    assert_eq!(status.code(), Code::Ok, "{context}: {status:?}");
+    let third_served = connected.elapsed();
+    assert!(
+        third_served >= Duration::from_secs(10),
+        "{context}: the third connection was served after {third_served:?}, while the silent one held its place"
+    );
+
+    // The peer that spoke and then sent nothing of a call is still open, and served.
+    speaking.round_trip();
+    served(&mut speaking, context);
+    assert!(speaking.goaways.is_empty(), "{:?}", speaking.goaways);
+
+    drop((speaking, third));
+    let log = server.log();
+    server.stop_cleanly(context);
+    println!(
+        "load: {context}: read {ending} after {closed:?}; the third connection was served after {third_served:?}; \
+         the log before the stop:\n{log}"
+    );
+}
+
+/// `--max-concurrent-requests 1` on the binary (SPEC §12.2 "Load limits"): while a `Put` stream is open on one
+/// connection, a call on another is `UNAVAILABLE` with `PERSIA_TRANSIENT` and a request id, and the health checks
+/// are answered; once the stream ended, the same connection is served.
+///
+/// The stream's place is taken when the service is called with its headers. The stream acknowledges nothing, and
+/// no other call can look (it would be refused), so the event is the transport's: the holder is a raw peer, and
+/// the acknowledgement of a second PING, sent after the first's was read, is written by a poll of the connection
+/// that began after the one that took the HEADERS frame, which called the service before it returned.
+#[test]
+fn a_call_beside_an_open_put_stream_at_a_limit_of_one_is_unavailable_until_the_stream_ends() {
+    let context = "--max-concurrent-requests 1";
+    let (_dir, server) = started(&["--max-concurrent-requests", "1"], context);
+    let runtime = support::Runtime::new();
+    let mut other = runtime.client(server.addr);
+    runtime
+        .within(LIMIT, other.create_collection(named("notes")))
+        .unwrap_or_else(|status| panic!("{context}: {status:?}"));
+
+    let mut holder = Peer::connect(server.addr, "the connection of the stream");
+    let stream = holder.open("Put", None);
+    let message = prefixed(&put_request("notes", &[bare("a")]));
+    holder.send(stream, &message, false);
+    holder.round_trip();
+    holder.round_trip();
+
+    // Refused, each time, for as long as the stream is open: with the server's own id, and with the client's.
+    for n in 0..20 {
+        let refused = stats(&runtime, &mut other).unwrap_err();
+        let what = format!("{context}: call {n}: {refused:?}");
+        assert!(answered(&refused), "{what}");
+        assert_eq!(refused.code(), Code::Unavailable, "{what}");
+        assert_eq!(error_code(&refused), Some("PERSIA_TRANSIENT"), "{what}");
+        assert!(
+            is_generated(&request_id(refused.metadata()).unwrap()),
+            "{what}"
+        );
+        assert!(
+            refused
+                .message()
+                .contains("at most 1 calls at a time (--max-concurrent-requests)"),
+            "{what}"
+        );
+    }
+    let mut named_call = tonic::Request::new(proto::StatsRequest {});
+    let id = "load-refused-1".parse().unwrap();
+    named_call.metadata_mut().insert(REQUEST_ID, id);
+    let refused = runtime.within(LIMIT, other.stats(named_call)).unwrap_err();
+    assert_eq!(refused.code(), Code::Unavailable, "{context}: {refused:?}");
+    assert_eq!(
+        request_id(refused.metadata()).as_deref(),
+        Some("load-refused-1"),
+        "{context}: {refused:?}"
+    );
+
+    // A health check is not a call: the server at its limit answers both.
+    assert_eq!(health(server.addr, "/livez", context), 200, "{context}");
+    assert_eq!(health(server.addr, "/readyz", context), 200, "{context}");
+
+    // The stream ends and is answered: its place was given back before the answer, so the next call is served.
+    holder.send(stream, &[], true);
+    let put = holder.answer(stream).status(context);
+    assert_eq!(put.code(), Code::Ok, "{context}: {put:?}");
+    stats(&runtime, &mut other).unwrap_or_else(|status| panic!("{context}: {status:?}"));
+    let kept = get(&runtime, &mut other, "notes", "a")
+        .unwrap_or_else(|status| panic!("{context}: {status:?}"));
+    assert_eq!(kept, Some(bare("a")), "{context}");
+
+    drop((holder, other, runtime));
+    server.stop_cleanly(context);
+}
+
+/// The status of a `Put` stream that waited `--request-timeout 1` for its client: `DEADLINE_EXCEEDED` as
+/// `PERSIA_CANCELLED`, the service's own answer with a request id, and the count `count`.
+#[track_caller]
+fn assert_timed_out(status: &Status, count: &str, context: &str) {
+    assert!(answered(status), "{context}: {status:?}");
+    assert_eq!(
+        status.code(),
+        Code::DeadlineExceeded,
+        "{context}: {status:?}"
+    );
+    assert_eq!(
+        error_code(status),
+        Some("PERSIA_CANCELLED"),
+        "{context}: {status:?}"
+    );
+    assert_eq!(put_count(status), Some(count), "{context}: {status:?}");
+    assert!(
+        is_generated(&request_id(status.metadata()).unwrap()),
+        "{context}: {status:?}"
+    );
+    assert_eq!(
+        status.message(),
+        "waited more than 1 s for the stream's next message (--request-timeout)",
+        "{context}"
+    );
+}
+
+/// `--request-timeout 1` on the binary (SPEC §12.2 "Load limits"): a `Put` stream whose client sent two documents
+/// and then nothing is ended about a second later, `DEADLINE_EXCEEDED` with `PERSIA_CANCELLED` and
+/// `persia-put-count: 2`; the documents it put stay, and its connection serves the next call. A stream whose client
+/// never sent a first message is ended the same way, with a count of 0. A stream whose client keeps sending is
+/// timed per message and never as a whole: one that is open for more than two timeouts is answered.
+///
+/// Real time, by design: about a second for each of the two timeouts, and 2.4 s for the stream that lives. The
+/// clocks start before the client sends, so a stream cannot seem to end early; 15 s is the ceiling for a loaded
+/// machine. The stream that lives sends every 400 ms against a timeout of 1 000 ms: a machine that stalls the
+/// client for 600 ms fails it, which is the documented margin.
+#[test]
+fn a_put_stream_whose_client_stops_sending_is_ended_at_the_request_timeout_with_its_count() {
+    let context = "--request-timeout 1";
+    let (_dir, server) = started(&["--request-timeout", "1"], context);
+    let runtime = support::Runtime::new();
+    let mut client = runtime.client(server.addr);
+    runtime
+        .within(LIMIT, client.create_collection(named("notes")))
+        .unwrap_or_else(|status| panic!("{context}: {status:?}"));
+    let ceiling = Duration::from_secs(15);
+    let timeout = Duration::from_secs(1);
+
+    // One message, then nothing. The sender is kept: the client neither sends nor ends its stream.
+    let (sender, stream) = support::fed();
+    let began = Instant::now();
+    sender
+        .send(putting("notes", vec![bare("a"), bare("b")]))
+        .unwrap();
+    let ended = runtime.within(LIMIT, client.put(stream)).unwrap_err();
+    let after_a_message = began.elapsed();
+    assert_timed_out(&ended, "2", context);
+    assert!(
+        (timeout..ceiling).contains(&after_a_message),
+        "{context}: ended after {after_a_message:?}"
+    );
+    drop(sender);
+    for id in ["a", "b"] {
+        let kept = get(&runtime, &mut client, "notes", id)
+            .unwrap_or_else(|status| panic!("{context}: {status:?}"));
+        assert_eq!(kept, Some(bare(id)), "{context}: what the stream put stays");
+    }
+
+    // No message at all: the wait for the first is timed too.
+    let (sender, stream) = support::fed::<proto::PutRequest>();
+    let began = Instant::now();
+    let ended = runtime.within(LIMIT, client.put(stream)).unwrap_err();
+    let with_no_message = began.elapsed();
+    assert_timed_out(&ended, "0", context);
+    assert!(
+        (timeout..ceiling).contains(&with_no_message),
+        "{context}: ended after {with_no_message:?}"
+    );
+    drop(sender);
+
+    // Six messages, 400 ms apart, then the end: open for 2.4 s, more than two timeouts, and answered.
+    let (sender, stream) = support::fed();
+    let began = Instant::now();
+    let feeding = runtime.spawn(async move {
+        for n in 0..6 {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            sender
+                .send(putting("notes", vec![bare(&format!("slow{n}"))]))
+                .unwrap();
+        }
+    });
+    runtime
+        .within(LIMIT, client.put(stream))
+        .unwrap_or_else(|status| {
+            panic!("{context}: a stream whose client kept sending: {status:?}")
+        });
+    let alive = began.elapsed();
+    runtime.within(LIMIT, feeding).unwrap();
+    assert!(
+        alive >= Duration::from_millis(2_400),
+        "{context}: the stream was answered after {alive:?}"
+    );
+    let kept = get(&runtime, &mut client, "notes", "slow5")
+        .unwrap_or_else(|status| panic!("{context}: {status:?}"));
+    assert_eq!(kept, Some(bare("slow5")), "{context}");
+
+    drop((client, runtime));
+    server.stop_cleanly(context);
+    println!(
+        "load: {context}: a stream that stopped after a message ended after {after_a_message:?}, one with no \
+         message after {with_no_message:?}; one that kept sending was answered after {alive:?}"
+    );
+}
+
+/// HTTP/2's `PROTOCOL_ERROR` and `ENHANCE_YOUR_CALM` (RFC 9113 §7).
+const PROTOCOL_ERROR: u32 = 0x1;
+const ENHANCE_YOUR_CALM: u32 = 0xb;
+
+/// ROADMAP 13.0.36's [T], on the binary (SPEC §12.2 "Load limits": "a connection on which the server had to reset
+/// more than 1 024 streams for the peer's protocol errors is ended"). A raw peer opens streams whose header block
+/// is no request (`:method POST` and nothing else: no `:scheme`, no `:path`), a stream error that the transport
+/// answers with `RST_STREAM(PROTOCOL_ERROR)`. The server resets 1 024 of them, one by one, and still serves a call
+/// on that connection after the last; the next one ends the connection, with a GOAWAY that says why. A client on
+/// another connection is served before, between and after.
+#[test]
+fn a_connection_that_makes_the_server_reset_more_than_1024_streams_is_ended() {
+    let context = "locally reset streams";
+    let (_dir, server) = started(&[], context);
+    let runtime = support::Runtime::new();
+    let mut other = runtime.client(server.addr);
+    stats(&runtime, &mut other).unwrap_or_else(|status| panic!("{context}: {status:?}"));
+
+    let mut peer = Peer::connect(server.addr, context);
+    served(&mut peer, context);
+    let malformed = [POST];
+    for n in 0..1_024 {
+        let stream = peer.request(&malformed, true);
+        // Each reset is read before the next stream is opened: the server holds none of them unsent.
+        assert_eq!(
+            peer.reset_of(stream),
+            PROTOCOL_ERROR,
+            "{context}: stream {stream}, the reset {n}"
+        );
+        assert!(
+            peer.goaways.is_empty(),
+            "{context}: ended after {n} resets: {:?}",
+            peer.goaways
+        );
+    }
+    // 1 024 resets are within the limit: the connection is whole, and served.
+    served(&mut peer, context);
+    assert!(peer.goaways.is_empty(), "{context}: {:?}", peer.goaways);
+    stats(&runtime, &mut other).unwrap_or_else(|status| panic!("{context}: {status:?}"));
+
+    // One more is over it.
+    let over = peer.request(&malformed, true);
+    peer.until_goaway();
+    let ending = peer.until_closed();
+    let [(last, code, debug)] = peer.goaways.as_slice() else {
+        panic!("{context}: not one GOAWAY: {:?}", peer.goaways);
+    };
+    assert_eq!(*code, ENHANCE_YOUR_CALM, "{context}: {:?}", peer.goaways);
+    assert_eq!(
+        debug, "too_many_internal_resets",
+        "{context}: {:?}",
+        peer.goaways
+    );
+
+    // The server is whole: the other connection is served, and so is a new one.
+    stats(&runtime, &mut other).unwrap_or_else(|status| panic!("{context}: {status:?}"));
+    let mut later = Peer::connect(server.addr, "a connection after the ended one");
+    served(&mut later, context);
+
+    drop((later, other, runtime));
+    let log = server.log();
+    server.stop_cleanly(context);
+    println!(
+        "load: {context}: 1 024 resets, a served call, then on stream {over} a GOAWAY (last stream {last}, code \
+         {code:#x}, {debug:?}) and {ending}; the log before the stop:\n{log}"
+    );
+}
+
+/// A gRPC `Stats` whose header block carries `fillers` more fields `a: b`, each 34 bytes of header list (RFC 9113
+/// §6.5.2: the name, the value, and 32) and five bytes of the block, so a list over the limit fits one frame.
+fn stats_with_fillers(peer: &mut Peer, fillers: usize) -> u32 {
+    let mut fields = vec![("content-type", "application/grpc"), ("te", "trailers")];
+    fields.extend(std::iter::repeat_n(("a", "b"), fillers));
+    let block = block(POST, "/persia.v1.PersiaService/Stats", &fields);
+    let stream = peer.request(&block, false);
+    peer.send(stream, &prefixed(&[]), true);
+    stream
+}
+
+/// A request whose header list is over 16 384 bytes (SPEC §12.2 "Load limits": "a call over it fails with no
+/// status of the service"). On the wire, read by a raw peer: the transport answers the stream itself, HTTP 431
+/// with no gRPC status and no request id, and the connection stays and serves the next call. A list under the
+/// limit, 400 such fields, is served. And what a client of the generated code reads for a 20 000-byte metadata
+/// value is recorded: a status its own transport made, not one the service answered. The server serves on.
+#[test]
+fn a_header_list_over_the_limit_fails_the_call_with_no_status_of_the_service() {
+    let context = "a header list over 16 384 bytes";
+    let (_dir, server) = started(&[], context);
+
+    let mut peer = Peer::connect(server.addr, context);
+    // 400 fields are 13 600 bytes of list beside the call's own headers: under the limit.
+    let under = stats_with_fillers(&mut peer, 400);
+    let status = peer.answer(under).status(context);
+    assert_eq!(status.code(), Code::Ok, "{context}: {status:?}");
+    // 500 fields are 17 000 bytes: over it.
+    let over = stats_with_fillers(&mut peer, 500);
+    let answer = peer.answer(over);
+    let names: Vec<&str> = answer
+        .fields
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect();
+    assert_eq!(
+        answer.fields.first(),
+        Some(&(":status".to_owned(), "431".to_owned())),
+        "{context}: {answer:?}"
+    );
+    assert!(
+        !names.contains(&"grpc-status") && !names.contains(&REQUEST_ID),
+        "{context}: {answer:?}"
+    );
+    assert!(answer.data.is_empty(), "{context}: {answer:?}");
+    // The call failed, not its connection.
+    served(&mut peer, context);
+    assert!(peer.goaways.is_empty(), "{context}: {:?}", peer.goaways);
+
+    // The generated client, with one metadata value of 20 000 bytes.
+    let runtime = support::Runtime::new();
+    let mut client = runtime.client(server.addr);
+    let mut call = tonic::Request::new(proto::StatsRequest {});
+    let filler = "a".repeat(20_000).parse().unwrap();
+    call.metadata_mut().insert("x-filler", filler);
+    let failed = runtime.within(LIMIT, client.stats(call)).unwrap_err();
+    assert!(!answered(&failed), "{context}: {failed:?}");
+    assert_eq!(error_code(&failed), None, "{context}: {failed:?}");
+    assert_eq!(request_id(failed.metadata()), None, "{context}: {failed:?}");
+    // The same client is served next, and so is the raw peer.
+    stats(&runtime, &mut client).unwrap_or_else(|status| panic!("{context}: {status:?}"));
+    served(&mut peer, context);
+
+    drop((peer, client, runtime));
+    server.stop_cleanly(context);
+    println!(
+        "load: {context}: the raw peer read {:?}; the generated client read {:?}: {:?}",
+        answer.fields,
+        failed.code(),
+        failed.message()
+    );
+}
+
+/// The health checks on the binary, over HTTP/1.1 (SPEC §12.2 "Health"; ROADMAP 13.0.9): a serving server answers
+/// `GET` and `HEAD` of `/livez` and of `/readyz` with 200 and no body, any other method with 405 and
+/// `allow: GET, HEAD`, and the gRPC service beside them serves on. Over HTTP/2 the same two paths answer 200.
+#[test]
+fn the_health_checks_of_a_serving_server_answer_over_http1() {
+    let context = "health";
+    let (_dir, server) = started(&[], context);
+    let addr = server.addr;
+
+    for path in ["/livez", "/readyz"] {
+        for method in ["GET", "HEAD"] {
+            let (status, answer) = probe(addr, method, path, context);
+            assert_eq!(status, 200, "{context}: {method} {path}: {answer:?}");
+        }
+        for method in ["POST", "PUT", "DELETE"] {
+            let (status, answer) = probe(addr, method, path, context);
+            assert_eq!(status, 405, "{context}: {method} {path}: {answer:?}");
+            assert!(
+                answer
+                    .to_ascii_lowercase()
+                    .contains("\r\nallow: get, head\r\n"),
+                "{context}: {method} {path}: {answer:?}"
+            );
+        }
+    }
+
+    let mut peer = Peer::connect(addr, context);
+    served(&mut peer, context);
+    for path in ["/livez", "/readyz"] {
+        assert_eq!(health_over_http2(&mut peer, path, context), "200", "{path}");
+    }
+    served(&mut peer, context);
+
+    drop(peer);
+    server.stop_cleanly(context);
+}
+
+/// The head of the next answer on an HTTP/1.1 connection that stays open, up to its empty line; or how the
+/// connection ended before a whole head came.
+fn next_head(stream: &mut TcpStream) -> Result<String, &'static str> {
+    let mut head = Vec::new();
+    let mut byte = [0_u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        match stream.read(&mut byte) {
+            Ok(0) => return Err("the end of its stream"),
+            Ok(_) => head.extend_from_slice(&byte),
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::BrokenPipe
+                ) =>
+            {
+                return Err("a reset");
+            }
+            Err(err) => panic!("no answer and no end: {err}"),
+        }
+    }
+    Ok(String::from_utf8(head).unwrap())
+}
+
+const KEPT_ALIVE: &[u8] = b"GET /readyz HTTP/1.1\r\nhost: persia\r\n\r\n";
+
+/// Readiness during a stop (SPEC §12.2 "Health": 503 "once the stop began (§14; the listener is closed then, so
+/// only a connection that is already open can ask)"). A raw HTTP/2 peer that never acknowledges the shutdown's
+/// PING holds the stop and may still open streams: after the server's GOAWAY, its `/readyz` answers 503 and its
+/// `/livez` 200. An HTTP/1.1 connection that was kept alive since before the signal is asked too: it never reads
+/// a 200; whether it reads a 503 or its end (the transport closes an idle HTTP/1 connection at the stop) is
+/// printed, not asserted, since the signal reaches each connection's task by itself.
+///
+/// The peers end their connections within the stop's bound of 5 s, so the server exits 0; the warning of the
+/// bound is not asserted, since a machine that stalls this test for 5 s would get it.
+#[test]
+fn readiness_is_503_once_the_stop_began_on_a_connection_that_was_open() {
+    let context = "health during the stop";
+    let (_dir, mut server) = started(&[], context);
+    let addr = server.addr;
+
+    let mut kept = TcpStream::connect(addr).unwrap();
+    kept.set_read_timeout(Some(LIMIT)).unwrap();
+    kept.write_all(KEPT_ALIVE).unwrap();
+    let head = next_head(&mut kept).unwrap_or_else(|ending| panic!("{context}: {ending}"));
+    assert_eq!(status_of(&head, context), 200, "{context}: {head:?}");
+
+    let mut holder = Peer::connect(addr, context);
+    holder.acknowledges_pings = false;
+    served(&mut holder, context);
+    assert_eq!(health_over_http2(&mut holder, "/readyz", context), "200");
+
+    server.signal("-TERM");
+    holder.until_goaway();
+
+    // The connection that was kept alive: a write to a connection the server closed may fail, and then the read
+    // tells how it ended.
+    let wrote = kept.write_all(KEPT_ALIVE);
+    let over_http1 = match next_head(&mut kept) {
+        Ok(head) => {
+            assert_eq!(
+                status_of(&head, context),
+                503,
+                "{context}: after the stop began: {head:?}"
+            );
+            "503".to_owned()
+        }
+        Err(ending) => format!("no answer, {ending} (the write: {wrote:?})"),
+    };
+
+    for _ in 0..3 {
+        assert_eq!(
+            health_over_http2(&mut holder, "/readyz", context),
+            "503",
+            "{context}"
+        );
+        assert_eq!(
+            health_over_http2(&mut holder, "/livez", context),
+            "200",
+            "{context}"
+        );
+    }
+
+    drop((holder, kept));
+    let exit = server.exit();
+    let log = server.log();
+    assert_eq!(exit.code(), Some(0), "{context}: {log}");
+    assert!(
+        log.contains("stopped") && !log.contains("panicked"),
+        "{context}: {log}"
+    );
+    println!(
+        "load: {context}: /readyz over HTTP/2 answered 503 and /livez 200; the kept-alive HTTP/1.1 connection \
+         read: {over_http1}"
+    );
+}

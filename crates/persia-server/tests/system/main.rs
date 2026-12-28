@@ -15,6 +15,10 @@
 //! - `limits`: the message limits under the binary's flags (ROADMAP 13.0.12): a raw peer (`peer`) that declares a
 //!   length and sends nothing, a kill after a refusal, a restart under another limit, load beside a refusal, the
 //!   stop; and the filter nesting bound (ROADMAP 13.0.32) in every shape of chain.
+//! - `load`: the limits on load under the binary's flags (ROADMAP 13.0.12, 13.0.24, 13.0.36): connections, a peer
+//!   that never speaks, concurrent calls, the request timeout, the streams a connection may make the server reset,
+//!   a header list over the transport's limit; and the health checks (ROADMAP 13.0.9, 13.0.19) over HTTP/1.1, of
+//!   a poisoned server (in `resources`) and during a stop.
 //! - `defects`: what the scenarios found and is not fixed yet, as ignored tests with their ROADMAP leaves, and the
 //!   tests of the ones fixed since, which run.
 //!
@@ -48,6 +52,7 @@ mod defects;
 mod files;
 mod hostile;
 mod limits;
+mod load;
 mod peer;
 mod resources;
 mod signals;
