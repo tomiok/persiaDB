@@ -257,7 +257,7 @@ fn a_call_beside_an_open_put_stream_at_a_limit_of_one_is_unavailable_until_the_s
         assert!(
             refused
                 .message()
-                .contains("at most 1 calls at a time (--max-concurrent-requests)"),
+                .contains("concurrent calls, 1 (--max-concurrent-requests)"),
             "{what}"
         );
     }
@@ -370,12 +370,13 @@ fn a_put_stream_whose_client_stops_sending_is_ended_at_the_request_timeout_with_
     );
     drop(sender);
 
-    // Six messages, 400 ms apart, then the end: open for 2.4 s, more than two timeouts, and answered.
+    // Twelve messages, 200 ms apart, then the end: open for 2.4 s, more than two timeouts, and answered. A stall
+    // of 800 ms between two of them still passes.
     let (sender, stream) = support::fed();
     let began = Instant::now();
     let feeding = runtime.spawn(async move {
-        for n in 0..6 {
-            tokio::time::sleep(Duration::from_millis(400)).await;
+        for n in 0..12 {
+            tokio::time::sleep(Duration::from_millis(200)).await;
             sender
                 .send(putting("notes", vec![bare(&format!("slow{n}"))]))
                 .unwrap();
@@ -392,9 +393,9 @@ fn a_put_stream_whose_client_stops_sending_is_ended_at_the_request_timeout_with_
         alive >= Duration::from_millis(2_400),
         "{context}: the stream was answered after {alive:?}"
     );
-    let kept = get(&runtime, &mut client, "notes", "slow5")
+    let kept = get(&runtime, &mut client, "notes", "slow11")
         .unwrap_or_else(|status| panic!("{context}: {status:?}"));
-    assert_eq!(kept, Some(bare("slow5")), "{context}");
+    assert_eq!(kept, Some(bare("slow11")), "{context}");
 
     drop((client, runtime));
     server.stop_cleanly(context);
@@ -675,4 +676,80 @@ fn readiness_is_503_once_the_stop_began_on_a_connection_that_was_open() {
         "load: {context}: /readyz over HTTP/2 answered 503 and /livez 200; the kept-alive HTTP/1.1 connection \
          read: {over_http1}"
     );
+}
+
+/// SPEC §12.2 "Health": over HTTP/1.1 the server answers its two health checks and nothing else. A well-formed
+/// `CreateCollection` posted over HTTP/1.1, with gRPC's content type or with one a web page may send, is refused
+/// with 505 and creates nothing: the transport's library would run it, since it checks neither the version nor the
+/// content type (found in the review of part 38).
+#[test]
+fn a_call_over_http1_is_refused_and_writes_nothing() {
+    let context = "a call over HTTP/1.1";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let server = Server::start(&path, context);
+
+    // One gRPC message: the five-byte prefix, then field 1 (`schema_json`) of a `CreateCollectionRequest`.
+    let schema = r#"{"name": "posted", "fields": {}}"#;
+    let mut message = vec![0x0a, u8::try_from(schema.len()).unwrap()];
+    message.extend_from_slice(schema.as_bytes());
+    let mut body = vec![0];
+    body.extend_from_slice(&u32::try_from(message.len()).unwrap().to_be_bytes());
+    body.extend_from_slice(&message);
+
+    for content_type in ["application/grpc", "text/plain"] {
+        let mut stream = TcpStream::connect(server.addr).unwrap();
+        stream.set_read_timeout(Some(LIMIT)).unwrap();
+        let head = format!(
+            "POST /persia.v1.PersiaService/CreateCollection HTTP/1.1\r\nhost: persia\r\n\
+             content-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(head.as_bytes()).unwrap();
+        stream.write_all(&body).unwrap();
+        let mut answer = String::new();
+        // The server may close before it read the body: what it sent first is the answer.
+        let _ = stream.read_to_string(&mut answer);
+        assert_eq!(
+            status_of(&answer, context),
+            505,
+            "{context}, {content_type}: {answer:?}"
+        );
+        assert!(
+            !answer.to_ascii_lowercase().contains("grpc-status"),
+            "{context}, {content_type}: the service answered: {answer:?}"
+        );
+    }
+    // A `GET` of a call's path, and of any path that is no health check.
+    for target in ["/persia.v1.PersiaService/Stats", "/"] {
+        let mut stream = TcpStream::connect(server.addr).unwrap();
+        stream.set_read_timeout(Some(LIMIT)).unwrap();
+        let head = format!("GET {target} HTTP/1.1\r\nhost: persia\r\nconnection: close\r\n\r\n");
+        stream.write_all(head.as_bytes()).unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        assert_eq!(
+            status_of(&answer, context),
+            505,
+            "{context}, {target}: {answer:?}"
+        );
+    }
+
+    {
+        let runtime = support::Runtime::new();
+        let mut client = runtime.client(server.addr);
+        let listed = runtime
+            .within(
+                LIMIT,
+                client.list_collections(proto::ListCollectionsRequest { min_seq: 0 }),
+            )
+            .unwrap()
+            .into_inner();
+        assert_eq!(
+            listed.names,
+            Vec::<String>::new(),
+            "{context}: a collection was created"
+        );
+    }
+    server.stop_cleanly(context);
 }

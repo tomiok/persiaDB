@@ -84,7 +84,7 @@ while the server serves calls and 503 while the database opens, once the stop be
 SIGINT or SIGTERM (Ctrl-C on Windows), closes the database, and exits with status 0. Authentication and TLS
 (13.0.11), a container image (13.0.14), the HTTP/JSON gateway (11.3.1), and reader nodes (13.2) are not there
 yet; the default listen address is loopback because the server has no authentication. The paragraphs below on TLS,
-health checks, observability, and the container image are the design.
+observability, and the container image are the design.
 
 The `persia-server` binary in the released v0.1.0-alpha archives is the earlier placeholder: it answers only
 `--version`, and otherwise prints a line that starts "persia-server: not implemented" and exits with status 1.

@@ -63,7 +63,7 @@ fn a_call_over_the_limit_is_unavailable_and_its_connection_stays() {
         assert!(
             refused
                 .message()
-                .contains("at most 1 calls at a time (--max-concurrent-requests)"),
+                .contains("concurrent calls, 1 (--max-concurrent-requests)"),
             "call {n}: {refused}"
         );
     }
@@ -87,11 +87,14 @@ fn a_call_over_the_limit_is_unavailable_and_its_connection_stays() {
 #[test]
 fn a_put_stream_that_waits_for_its_client_past_the_timeout_is_ended_with_its_count() {
     let served = Served::start_loaded(Load {
-        request_timeout: Duration::from_millis(200),
+        request_timeout: Duration::from_secs(1),
         ..Load::DEFAULT
     });
     let rt = &served.runtime;
     let mut client = served.client();
+    // The connection is made and used first: the timeout below also times the read of the first message, and on a
+    // slow machine the connect and the handshake must not count against it.
+    served.commit(&mut client);
 
     let (sender, stream) = fed();
     sender
@@ -103,7 +106,7 @@ fn a_put_stream_that_waits_for_its_client_past_the_timeout_is_ended_with_its_cou
     assert_eq!(put_count(&refused), Some("2"), "{refused:?}");
     assert_eq!(
         refused.message(),
-        "waited more than 0 s for the stream's next message (--request-timeout)"
+        "waited more than 1 s for the stream's next message (--request-timeout)"
     );
     seen(&served, &served.notes, "b");
 

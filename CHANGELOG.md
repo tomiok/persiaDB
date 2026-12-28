@@ -261,7 +261,8 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   the stop began, and from the first call answered `PERSIA_POISONED` on. An answer has no body. The server now
   accepts connections before its database is open, so a check is answered during recovery; a call that arrives
   then is answered `UNAVAILABLE` with `PERSIA_CLOSED`, where it waited, and the "listening on" log line still comes
-  once the database serves. A stop during the open stays a stop.
+  once the database serves. A stop during the open stays a stop. Over HTTP/1.1 the server answers the two checks
+  and nothing else: any other request is refused with 505 and reaches no call.
 - `persia-server` takes three flags for its limits on load (ROADMAP 13.0.12, the half that is about load, with
   13.0.24 and 13.0.36; SPEC §12.2 "Load limits", §14, ADR-0079 item 12), each a plain count in decimal digits.
   `--max-connections` (default 512, from 1 to 65 536): the connections the server holds; at the limit a new

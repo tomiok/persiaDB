@@ -253,7 +253,7 @@ impl Node {
     fn refused_at_the_stop(&self, id: &RequestId) -> Status {
         match self.for_write(id, |_| ()) {
             Err(refused) => refused,
-            // The signal without the phase: a `Node::ready` after a stop, an order `serve` never makes.
+            // The signal without the phase: only a waiter whose gate was closed, which no path does.
             Ok(()) => status::not_serving("stopping", id),
         }
     }

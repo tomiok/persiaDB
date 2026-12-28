@@ -173,8 +173,9 @@ pub(crate) fn limit(text: &str) -> Status {
 /// the one code worth retrying blindly. The call was not started, and nothing of it was read.
 pub(crate) fn overloaded(max: usize, id: &RequestId) -> Status {
     let code = ErrorCode::Transient;
-    let text =
-        format!("the server serves at most {max} calls at a time (--max-concurrent-requests)");
+    let text = format!(
+        "the server is at its limit of concurrent calls, {max} (--max-concurrent-requests)"
+    );
     server_side(grpc_code(code), code, &text, id)
 }
 

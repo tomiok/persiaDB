@@ -524,6 +524,11 @@ critic that checked their claims against the sources) laid out the options; the 
       of every connection and answers the two paths itself with a status and an empty body. axum's router (tonic's
       `router` feature) would add a dependency for two fixed paths, and a second port would add a flag, a socket
       and a second thing to secure.
+    - **Nothing else over HTTP/1: 505.** tonic 0.14.11 checks neither the HTTP version nor the content type of a
+      call, so with HTTP/1 accepted a `POST` of a well-formed message ran the call (found in this part's review, by
+      a run: a `CreateCollection` posted with `text/plain` created the collection). A browser sends such a request
+      across origins with no preflight, to a server that has no authentication yet. The request-id service refuses
+      every request that is neither a health check nor HTTP/2.
     - **Before the limit on calls and with no request id.** A probe is not a call: a server at
       `--max-concurrent-requests` must still say that it is alive.
     - **The server accepts before its open ends**, or a probe during a long recovery would wait in the listen

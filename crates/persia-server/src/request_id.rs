@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use tokio::sync::Semaphore;
-use tonic::codegen::http::{HeaderMap, HeaderValue, Request, Response};
+use tonic::codegen::http::{HeaderMap, HeaderValue, Request, Response, StatusCode, Version};
 use tonic::codegen::{BoxFuture, Context, Poll, Service};
 use tracing::Instrument as _;
 
@@ -206,11 +206,20 @@ where
     fn call(&mut self, mut request: Request<ReqBody>) -> Self::Future {
         // A health check first: before the limit on calls, which a probe must not count against or be refused by,
         // and with no span and no id, since a probe is not a call of the service (SPEC §12.2 "Health").
-        if let Some(node) = &self.node
-            && let Some(answer) =
+        if let Some(node) = &self.node {
+            if let Some(answer) =
                 health::answer(request.method(), request.uri().path(), || node.is_ready())
-        {
-            return Box::pin(std::future::ready(Ok(answer)));
+            {
+                return Box::pin(std::future::ready(Ok(answer)));
+            }
+            // Nothing else is served over HTTP/1: the transport accepts it for the health checks alone, and tonic
+            // would run a call over it whatever its content type, so a web page could post one to a server on
+            // loopback. A call needs HTTP/2, which no browser speaks in cleartext (SPEC §12.2 "Health").
+            if request.version() != Version::HTTP_2 {
+                let mut refused = Response::new(ResBody::default());
+                *refused.status_mut() = StatusCode::HTTP_VERSION_NOT_SUPPORTED;
+                return Box::pin(std::future::ready(Ok(refused)));
+            }
         }
         let (id, replaced) = RequestId::read(request.headers());
         // An error-level span, so that it exists at every `--log-level`: a failure logged inside it names its call.
@@ -874,8 +883,8 @@ mod tests {
             assert_eq!(header(status::ERROR_CODE_KEY), "PERSIA_TRANSIENT");
             assert_eq!(id_of(&refused), "third");
             assert!(
-                header("grpc-message").contains("at%20most%202%20calls%20at%20a%20time")
-                    || header("grpc-message").contains("at most 2 calls at a time"),
+                header("grpc-message").contains("concurrent%20calls,%202%20")
+                    || header("grpc-message").contains("concurrent calls, 2 "),
                 "{}",
                 header("grpc-message")
             );

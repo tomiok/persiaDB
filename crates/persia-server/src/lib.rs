@@ -337,15 +337,23 @@ where
     F: Future<Output = ()>,
 {
     let node = Arc::new(node_of(options));
-    let addr = listener
-        .local_addr()
-        .context("reading the listener's address")?;
+    // No early return from here on: every path below closes the database.
+    let addr = listener.local_addr().ok();
     // A new node takes its database: nothing stopped or closed it yet.
     if let Some(refused) = node.ready(db) {
         refused.close().await.context("closing the database")?;
     }
-    tracing::info!("listening on {addr}");
+    log_listening(addr);
     serve_node(node, listener, stop, options).await
+}
+
+/// The line that says the server answers calls, with its address where the system gives one.
+fn log_listening(addr: Option<std::net::SocketAddr>) {
+    if let Some(addr) = addr {
+        tracing::info!("listening on {addr}");
+    } else {
+        tracing::info!("listening");
+    }
 }
 
 /// A node that is starting, with the limits of `options`.
@@ -378,10 +386,9 @@ where
     F: Future<Output = ()>,
 {
     let node = Arc::new(node_of(options));
-    let addr = listener
-        .local_addr()
-        .context("reading the listener's address")?;
-    tracing::debug!("accepting on {addr} while the database opens");
+    // No early return from here on: `open` may already run, and is awaited to its end below.
+    let addr = listener.local_addr().ok();
+    tracing::debug!("accepting while the database opens");
     let (fail, failed) = tokio::sync::oneshot::channel::<()>();
     // The serving stops at the caller's stop, or when the open failed: nothing is left to serve then. An open
     // that succeeded drops its sender, which is not a stop: only a sent value matches.
@@ -405,7 +412,7 @@ where
             // The node took it. It serves, unless the stop came during the open: then its close closes it.
             None => {
                 if opener.is_ready() {
-                    tracing::info!("listening on {addr}");
+                    log_listening(addr);
                 }
                 Ok(())
             }
@@ -422,8 +429,13 @@ where
     };
     let serving = serve_node(Arc::clone(&node), listener, stop, options);
     let (served, open_ended) = tokio::join!(serving, opening);
-    // The open's failure first: it is why the serving ended.
-    open_ended?;
+    // The open's failure first: it is why the serving ended. A failure of the serving beside it is logged, not lost.
+    if let Err(failure) = open_ended {
+        if let Err(err) = served {
+            tracing::error!("serving while the open failed: {err:#}");
+        }
+        return Err(failure);
+    }
     served.map_err(Failure::Other)
 }
 
@@ -521,7 +533,7 @@ where
         .http2_max_header_list_size(MAX_HEADER_LIST_BYTES)
         .http2_max_local_error_reset_streams(Some(MAX_LOCAL_RESET_STREAMS))
         // Plain HTTP/1 beside HTTP/2, for the health checks alone: a probe is an HTTP/1 `GET` (SPEC §12.2
-        // "Health"). The gRPC service needs HTTP/2, and answers nothing useful over HTTP/1.
+        // "Health"). Every other request over HTTP/1 is refused by the request-id service: tonic would serve it.
         .accept_http1(true)
         .serve_with_incoming_shutdown(
             WithRequestId::new(service, limits)
@@ -549,10 +561,13 @@ where
             Ok(Drain::Ended)
         }
         () = bound_passed => {
-            // No count: the transport keeps none of its connections.
-            tracing::warn!(
-                "stopping: connections are still open after {bound:?}; closing the database without them"
-            );
+            // No count: the transport keeps none of its connections. Not for a node with no database, whose open
+            // failed: it has none to close, and its failure is reported by the open.
+            if node.has_database() {
+                tracing::warn!(
+                    "stopping: connections are still open after {bound:?}; closing the database without them"
+                );
+            }
             Ok(Drain::Cut)
         }
     }
