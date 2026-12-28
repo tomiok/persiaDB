@@ -209,7 +209,7 @@ impl<T: Unpin> tonic::codegen::tokio_stream::Stream for OneAtATime<T> {
 /// The paragraphs above are the server at hyper's connection window of 1 MiB. The fix (2026-12-28) is the window:
 /// 32 MiB for a connection, so the budget is 16 MiB and one stream of frames of 16 bytes or more meets its own
 /// window of 1 MiB first (`CONNECTION_WINDOW` in `src/lib.rs`; ADR-0079 item 8 names the two fixes tried before
-/// it). This stream charges 693 000 of it. The stream is put, all of it.
+/// it). This stream charges at most 693 000 of it (3 000 frames of 25 bytes or more, 231 each). The stream is put, all of it.
 #[test]
 fn a_put_stream_of_small_messages_sent_faster_than_they_are_written_is_put() {
     const MESSAGES: usize = 3_000;

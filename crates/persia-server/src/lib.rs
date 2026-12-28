@@ -91,9 +91,14 @@ const CONNECTION_WINDOW: u32 = 32 << 20;
 /// The shortest frame a stream may send, each alone, and be held by flow control and never ended (SPEC §12.2).
 const SHORTEST_HELD_FRAME: u32 = 16;
 
-// A stream's window full of the shortest such frames charges no more than half the connection's window.
+// A stream's window full of the shortest such frames charges no more than half the connection's window, and one
+// byte shorter charges more: 16 is the shortest, not a round number under it.
 const _: () = assert!(
     (STREAM_WINDOW / SHORTEST_HELD_FRAME) * (256 - SHORTEST_HELD_FRAME) <= CONNECTION_WINDOW / 2
+);
+const _: () = assert!(
+    (STREAM_WINDOW / (SHORTEST_HELD_FRAME - 1)) * (256 - (SHORTEST_HELD_FRAME - 1))
+        > CONNECTION_WINDOW / 2
 );
 
 /// The most the blob cap is (SPEC §12.2; ROADMAP 13.0.7): 16 MiB (16 777 216 bytes) of blob data in one message, one
@@ -140,8 +145,8 @@ pub struct ServeOptions {
     /// own.
     pub write_permits: usize,
     /// The longest request message the server reads, in bytes (SPEC §12.2 "Message sizes"): `--max-request-bytes`,
-    /// whose default is [`DEFAULT_MAX_REQUEST_BYTES`]. The binary's flag holds it to 1 024 and above; a test may pass
-    /// less.
+    /// whose default is [`DEFAULT_MAX_REQUEST_BYTES`]. The binary's flag holds it to 1 024 through 1 073 741 824; a caller
+    /// of the library may pass any value, and a test passes less.
     pub max_request_bytes: u32,
     /// The longest `Get`, `Search` or `GetBlob` response the server sends, in bytes (SPEC §12.2 "Message sizes"):
     /// `--max-response-bytes`, whose default is [`DEFAULT_MAX_RESPONSE_BYTES`]. The blob cap follows from it.

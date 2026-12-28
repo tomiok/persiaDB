@@ -4567,7 +4567,10 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
     at a window of 1 MiB the transport ended it after some 2 300). Frames shorter than that, or several such
     streams on one connection, can still reach the charge (two streams of 25-byte frames: 18 MiB), and that
     connection is ended; a client puts several documents in one message, since a frame of 256 bytes or more is not
-    charged. Both windows are constants. The calls of one HTTP/2 connection share its window, so with 32 streams
+    charged. Both windows are constants. A connection can therefore hold 32 MiB of request bytes
+    no call has read, where it held 1 MiB, and the transport's bookkeeping for up to 16 MiB of charged small
+    frames; nothing bounds the connections until ROADMAP 13.0.12, so nothing bounds the sum. The transport also
+    ends a connection that sent more than 100 empty DATA frames that did not end a stream, whatever the windows. The calls of one HTTP/2 connection share its window, so with 32 streams
     unread the other calls of that connection may wait: a client that puts in bulk and reads at the same time
     uses a connection for each. Until ROADMAP 13.0.12 nothing bounds the streams of a connection, the connections, or how
     long a stream stays open.
