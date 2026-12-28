@@ -666,13 +666,18 @@ less than `--max-response-bytes` where that is smaller, and data over that cap i
 `expected_blob_id` that its response echoes; the server never collects blobs, so a blob no document names stays until
 `persia gc` runs on a database no server holds. A client reads a blob over 4 MiB only with its own receive limit
 raised. From this server the gRPC status `UNIMPLEMENTED` means a method the protocol does not have. Not there yet:
-authentication and TLS (13.0.11), so the default listen address is loopback; health endpoints (13.0.9); the limits on
-load, such as concurrent requests, connections and deadlines (13.0.12); a container image (13.0.14); blob streaming
+authentication and TLS (13.0.11), so the default listen address is loopback; health endpoints (13.0.9); a
+container image (13.0.14); blob streaming
 with ranges (11.2.5) and the HTTP/JSON gateway (11.3.1), both in M11; reader nodes (13.2); the network clients (M14).
 Configuration is flags only (SPEC §14): `--db <PATH>` (required; a missing database is created unless `--must-exist`
 is given), `--listen <IP:PORT>` (default `127.0.0.1:7878`), `--log-level`, `--max-request-bytes <BYTES>` and
 `--max-response-bytes <BYTES>` (each a plain count of bytes with no unit suffix, from 1 024 to 1 073 741 824 for
-requests and to 4 294 967 295 for responses), and
+requests and to 4 294 967 295 for responses), three limits on load (13.0.12; SPEC §12.2 "Load limits"), each a plain
+count: `--max-connections <COUNT>` (default 512; at the limit a new connection waits to be accepted),
+`--max-concurrent-requests <COUNT>` (default 128; a call over it is refused at once, `UNAVAILABLE` with
+`PERSIA_TRANSIENT`, worth retrying with backoff) and `--request-timeout <SECONDS>` (default 300; the longest a call
+waits for its turn among the writes or for the next message of its `Put` stream, then `DEADLINE_EXCEEDED`; a write
+or a read that has started is never cut by it), and
 `--version`. On SIGINT or SIGTERM (Ctrl-C on Windows) it stops, closes the database and exits with status 0. The
 `persia-server` in the `v0.1.0-alpha` archives is the earlier placeholder, which answers only `--version`. The
 rest of this section is the design (SPEC §12), not what runs today.

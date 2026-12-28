@@ -129,6 +129,10 @@ fn help_names_every_flag_and_exits_zero() {
             "[default: 134217728]",
             "--max-connections <COUNT>",
             "[default: 512]",
+            "--max-concurrent-requests <COUNT>",
+            "[default: 128]",
+            "--request-timeout <SECONDS>",
+            "[default: 300]",
             "--version",
         ] {
             assert!(help.contains(part), "{flag}: {part} in\n{help}");
@@ -455,6 +459,63 @@ fn a_size_flag_outside_its_range_or_of_another_form_exits_with_two() {
             "many",
         ];
         for value in outside.iter().chain(above) {
+            let given = format!("{flag}={value}");
+            let out = run(&["--db", db, &given]);
+            assert_eq!(out.status.code(), Some(2), "{given}");
+            assert_eq!(out.stdout, b"", "{given}");
+            let stderr = String::from_utf8(out.stderr).unwrap();
+            assert!(stderr.contains(flag), "{given}: {stderr}");
+            assert!(stderr.contains(range), "{given}: {stderr}");
+        }
+        // The flag with no value.
+        let out = run(&["--db", db, flag]);
+        assert_eq!(out.status.code(), Some(2), "{flag} alone");
+    }
+    assert_eq!(entries(dir.path()), Vec::<String>::new(), "nothing opened");
+}
+
+/// SPEC §14 (ROADMAP 13.0.12): each load flag takes a plain count from 1 to its own largest value, 65 536 for
+/// `--max-connections` and `--max-concurrent-requests` and 86 400 for `--request-timeout`. A value one outside
+/// either end, or of any other form, is a usage error: exit status 2, a line that names the flag and its range, and
+/// nothing opened. Each end of a range is accepted by the parser's own tests (`src/limits.rs`).
+#[test]
+fn a_load_flag_outside_its_range_or_of_another_form_exits_with_two() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("app.persia");
+    let db = db.to_str().unwrap();
+    let flags = [
+        (
+            "--max-connections",
+            "a count of connections from 1 to 65536",
+            "65537",
+        ),
+        (
+            "--max-concurrent-requests",
+            "a count of calls from 1 to 65536",
+            "65537",
+        ),
+        (
+            "--request-timeout",
+            "a count of seconds from 1 to 86400",
+            "86401",
+        ),
+    ];
+    for (flag, range, above) in flags {
+        for value in [
+            "0",
+            above,
+            "4294967296",
+            "",
+            "-1",
+            "+1",
+            "5m",
+            "30s",
+            "1e3",
+            "0x10",
+            "1_000",
+            "1.0",
+            "many",
+        ] {
             let given = format!("{flag}={value}");
             let out = run(&["--db", db, &given]);
             assert_eq!(out.status.code(), Some(2), "{given}");

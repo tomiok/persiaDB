@@ -13,6 +13,7 @@ use std::hash::{BuildHasher as _, RandomState};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
+use tokio::sync::Semaphore;
 use tonic::codegen::http::{HeaderMap, HeaderValue, Request, Response};
 use tonic::codegen::{BoxFuture, Context, Poll, Service};
 use tracing::Instrument as _;
@@ -146,11 +147,30 @@ pub(crate) struct WithRequestId<S> {
     inner: S,
     /// For the request limit, which the refusal of an oversize message names.
     limits: Limits,
+    /// The calls the server serves at a time, over all connections (SPEC §12.2 "Load limits"): one permit a call,
+    /// tried and never waited for. Shared by every clone, and the transport makes one for each connection.
+    calls: Arc<Semaphore>,
+    /// The size of `calls`, which the refusal of a call over it names.
+    max_calls: usize,
 }
 
 impl<S> WithRequestId<S> {
-    pub(crate) const fn new(inner: S, limits: Limits) -> Self {
-        Self { inner, limits }
+    /// The service around `inner`, with no bound on its calls until [`WithRequestId::at_most`] sets one.
+    pub(crate) fn new(inner: S, limits: Limits) -> Self {
+        Self {
+            inner,
+            limits,
+            calls: Arc::new(Semaphore::new(Semaphore::MAX_PERMITS)),
+            max_calls: Semaphore::MAX_PERMITS,
+        }
+    }
+
+    /// The service that serves at most `max_calls` calls at a time, at least one: `--max-concurrent-requests`.
+    pub(crate) fn at_most(mut self, max_calls: usize) -> Self {
+        let max_calls = max_calls.clamp(1, Semaphore::MAX_PERMITS);
+        self.calls = Arc::new(Semaphore::new(max_calls));
+        self.max_calls = max_calls;
+        self
     }
 }
 
@@ -158,6 +178,8 @@ impl<S, ReqBody, ResBody> Service<Request<ReqBody>> for WithRequestId<S>
 where
     S: Service<Request<ReqBody>, Response = Response<ResBody>>,
     S::Future: Send + 'static,
+    S::Error: Send + 'static,
+    ResBody: Default + Send + 'static,
 {
     type Response = S::Response;
     type Error = S::Error;
@@ -176,11 +198,24 @@ where
         if let Some(len) = replaced {
             span.in_scope(|| tracing::debug!(len, "replaced an x-request-id that breaks the rule"));
         }
+        // A place among the calls first, tried and never waited for: a call over the limit is answered here, before
+        // the service reads anything of it (SPEC §12.2 "Load limits"). Its answer has the id, as every answer has.
+        let Ok(place) = Arc::clone(&self.calls).try_acquire_owned() else {
+            let refusal = status::overloaded(self.max_calls, &id);
+            span.in_scope(|| tracing::debug!("refused: the server is at its limit of calls"));
+            let mut response = refusal.into_http();
+            if let Ok(value) = HeaderValue::from_str(id.as_str()) {
+                response.headers_mut().insert(KEY, value);
+            }
+            return Box::pin(std::future::ready(Ok(response)));
+        };
         request.extensions_mut().insert(id.clone());
         let call = self.inner.call(request);
         let limits = self.limits;
         Box::pin(
             async move {
+                // Held until the service answered: a `Put` stream counts for as long as it is open.
+                let _place = place;
                 let mut response = call.await?;
                 rewrite_oversize(&mut response, limits);
                 // An id is ASCII by its rule, so it is always a header value.
@@ -769,5 +804,78 @@ mod tests {
             read.message(),
             "a request message longer than 1024 bytes: the server reads at most that (--max-request-bytes)"
         );
+    }
+    /// SPEC §12.2 "Load limits": a call over the limit is answered at once, `UNAVAILABLE` with `PERSIA_TRANSIENT`
+    /// and its request id, and never reaches the service; a call that ended gives its place back; and the limit is
+    /// one for every clone, as the transport makes a clone for each connection.
+    #[test]
+    fn a_call_over_the_limit_is_refused_at_once_and_never_reaches_the_service() {
+        /// A service that counts its calls and never answers one.
+        #[derive(Clone)]
+        struct Never(Arc<AtomicU64>);
+
+        impl Service<Request<()>> for Never {
+            type Response = Response<()>;
+            type Error = std::convert::Infallible;
+            type Future = BoxFuture<Self::Response, Self::Error>;
+
+            fn poll_ready(&mut self, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+                Poll::Ready(Ok(()))
+            }
+
+            fn call(&mut self, _: Request<()>) -> Self::Future {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                Box::pin(std::future::pending())
+            }
+        }
+
+        let reached = Arc::new(AtomicU64::new(0));
+        let mut service =
+            WithRequestId::new(Never(Arc::clone(&reached)), Limits::DEFAULT).at_most(2);
+        let mut another_connection = service.clone();
+        let request = |id: &'static str| {
+            let mut request = Request::new(());
+            *request.uri_mut() = "/persia.v1.PersiaService/Commit".parse().unwrap();
+            request
+                .headers_mut()
+                .insert(KEY, HeaderValue::from_static(id));
+            request
+        };
+        let first = service.call(request("first"));
+        let second = another_connection.call(request("second"));
+        assert_eq!(reached.load(Ordering::Relaxed), 2);
+
+        for _ in 0..3 {
+            let refused = block_on(service.call(request("third"))).unwrap();
+            let header = |name: &str| refused.headers().get(name).unwrap().to_str().unwrap();
+            assert_eq!(header(GRPC_STATUS), "14", "UNAVAILABLE");
+            assert_eq!(header(status::ERROR_CODE_KEY), "PERSIA_TRANSIENT");
+            assert_eq!(id_of(&refused), "third");
+            assert!(
+                header("grpc-message").contains("at%20most%202%20calls%20at%20a%20time")
+                    || header("grpc-message").contains("at most 2 calls at a time"),
+                "{}",
+                header("grpc-message")
+            );
+        }
+        assert_eq!(
+            reached.load(Ordering::Relaxed),
+            2,
+            "a refused call was served"
+        );
+
+        // A call that ended, here one whose client went away, gives its place back.
+        drop(first);
+        let third = another_connection.call(request("third"));
+        assert_eq!(reached.load(Ordering::Relaxed), 3);
+        drop((second, third));
+
+        // A limit of none would refuse every call: it is one.
+        let mut one = WithRequestId::new(Never(Arc::clone(&reached)), Limits::DEFAULT).at_most(0);
+        let held = one.call(request("held"));
+        assert_eq!(reached.load(Ordering::Relaxed), 4);
+        let refused = block_on(one.call(request("over"))).unwrap();
+        assert_eq!(refused.headers().get(GRPC_STATUS).unwrap(), "14");
+        drop(held);
     }
 }

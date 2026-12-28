@@ -25,8 +25,9 @@
 //! queued job and cancels a search or a get that has started; a `Put` stream whose client cancelled may instead
 //! read as ended (tonic reports a cancel as the end of the stream), so the end of a stream writes nothing. The
 //! server bounds the writes it submits at a time (ROADMAP 13.0.5: a `Put` stream has one batch in flight, and every
-//! write takes a permit of one gate); the queue itself, the calls and the connections are not bounded yet (ROADMAP
-//! 13.0.12, its half about load).
+//! write takes a permit of one gate), its connections, the calls it serves at a time, and how long a call waits for
+//! the gate or for its client's next message (ROADMAP 13.0.12, its half about load; SPEC §12.2 "Load limits"). The
+//! database's queue itself is not bounded.
 //!
 //! # Start and stop
 //!
@@ -64,8 +65,9 @@ pub use config::{Config, DEFAULT_LISTEN, LogLevel};
 use incoming::Incoming;
 use limits::Limits;
 pub use limits::{
-    DEFAULT_MAX_CONNECTIONS, DEFAULT_MAX_REQUEST_BYTES, DEFAULT_MAX_RESPONSE_BYTES,
-    MAX_PUT_DOCUMENTS, MIN_MESSAGE_BYTES,
+    DEFAULT_MAX_CONCURRENT_REQUESTS, DEFAULT_MAX_CONNECTIONS, DEFAULT_MAX_REQUEST_BYTES,
+    DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_REQUEST_TIMEOUT_SECONDS, MAX_PUT_DOCUMENTS,
+    MIN_MESSAGE_BYTES,
 };
 use request_id::WithRequestId;
 use service::Node;
@@ -108,6 +110,15 @@ const _: () = assert!(
     (STREAM_WINDOW / (SHORTEST_HELD_FRAME - 1)) * (256 - (SHORTEST_HELD_FRAME - 1))
         > CONNECTION_WINDOW / 2
 );
+
+/// The longest header list of a request, in bytes (SPEC §12.2 "Load limits"): 16 384, the transport's default, set
+/// explicitly so that a new version of the transport does not move it.
+const MAX_HEADER_LIST_BYTES: u32 = 16 << 10;
+
+/// The most streams of one connection the server may have to reset for its peer's protocol errors before the
+/// connection is ended (SPEC §12.2 "Load limits"; ROADMAP 13.0.36): 1 024, hyper's own default, which tonic replaces
+/// with "no limit" unless a server sets one.
+const MAX_LOCAL_RESET_STREAMS: usize = 1024;
 
 /// The most the blob cap is (SPEC §12.2; ROADMAP 13.0.7): 16 MiB (16 777 216 bytes) of blob data in one message, one
 /// number for both unary blob calls. The cap of a running server is the smaller of this and its response limit less
@@ -165,6 +176,14 @@ pub struct ServeOptions {
     /// How long a connection's peer may send nothing after its accept: the binary passes [`SILENT_PEER_BOUND`]. A
     /// value for the reason `stop_bound` is one.
     pub silent_peer_bound: Duration,
+    /// The most calls the server serves at a time over all connections, at least one, and the most streams of one
+    /// connection (SPEC §12.2 "Load limits"): `--max-concurrent-requests`, whose default is
+    /// [`DEFAULT_MAX_CONCURRENT_REQUESTS`].
+    pub max_concurrent_requests: usize,
+    /// The longest a call waits for the write gate or for its stream's next message (SPEC §12.2 "Load limits"):
+    /// `--request-timeout`, whose default is [`DEFAULT_REQUEST_TIMEOUT_SECONDS`]. A value for the reason
+    /// `stop_bound` is one; a job is never timed.
+    pub request_timeout: Duration,
 }
 
 /// The size of the write gate for a database opened with `async_threads` threads (SPEC §14): one fewer than the
@@ -271,6 +290,8 @@ pub fn run(config: &Config) -> Result<(), Failure> {
             max_response_bytes: config.max_response_bytes,
             max_connections: config.max_connections,
             silent_peer_bound: SILENT_PEER_BOUND,
+            max_concurrent_requests: config.max_concurrent_requests,
+            request_timeout: Duration::from_secs(u64::from(config.request_timeout_seconds)),
         };
         serve(db, listener, stop.received(), bounded)
             .await
@@ -316,7 +337,11 @@ where
     F: Future<Output = ()>,
 {
     let limits = Limits::new(options.max_request_bytes, options.max_response_bytes);
-    let node = Arc::new(Node::opening(options.write_permits).limited(limits));
+    let node = Arc::new(
+        Node::opening(options.write_permits)
+            .limited(limits)
+            .timed(options.request_timeout),
+    );
     node.ready(db);
     serve_node(node, listener, stop, options).await
 }
@@ -406,7 +431,16 @@ where
     let serving = Server::builder()
         .initial_connection_window_size(CONNECTION_WINDOW)
         .initial_stream_window_size(STREAM_WINDOW)
-        .serve_with_incoming_shutdown(WithRequestId::new(service, limits), incoming, stop);
+        // The streams of one connection: the same number as the calls of the whole server, so one connection can
+        // take every place and no more (SPEC §12.2 "Load limits"). A count over a `u32` is the protocol's largest.
+        .max_concurrent_streams(u32::try_from(options.max_concurrent_requests).unwrap_or(u32::MAX))
+        .http2_max_header_list_size(MAX_HEADER_LIST_BYTES)
+        .http2_max_local_error_reset_streams(Some(MAX_LOCAL_RESET_STREAMS))
+        .serve_with_incoming_shutdown(
+            WithRequestId::new(service, limits).at_most(options.max_concurrent_requests),
+            incoming,
+            stop,
+        );
     tokio::pin!(serving);
     // Never ready before the stop began: a serving that ends by itself (it failed) is not cut by a timer.
     let bound_passed = async {
@@ -529,6 +563,8 @@ mod tests {
         max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
         max_connections: DEFAULT_MAX_CONNECTIONS,
         silent_peer_bound: Duration::MAX,
+        max_concurrent_requests: DEFAULT_MAX_CONCURRENT_REQUESTS,
+        request_timeout: Duration::MAX,
     };
 
     /// A bound that passes about a millisecond after the stop. It orders nothing: it is for a stop beside a peer
@@ -540,6 +576,8 @@ mod tests {
         max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
         max_connections: DEFAULT_MAX_CONNECTIONS,
         silent_peer_bound: Duration::MAX,
+        max_concurrent_requests: DEFAULT_MAX_CONCURRENT_REQUESTS,
+        request_timeout: Duration::MAX,
     };
 
     /// Far enough away that the database never commits by its own clock in a test: only a call or the close does.

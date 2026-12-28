@@ -72,7 +72,7 @@ fn has(served: &Served, collection: &AsyncCollection, id: &str) -> bool {
 /// Waits until the document `id` reads back through the embedded handle: the one way a test knows that the server
 /// put a message of a stream that is still open. Each read drives the runtime, so the server's tasks run meanwhile.
 #[track_caller]
-fn seen(served: &Served, collection: &AsyncCollection, id: &str) {
+pub(super) fn seen(served: &Served, collection: &AsyncCollection, id: &str) {
     let started = Instant::now();
     while !has(served, collection, id) {
         assert!(

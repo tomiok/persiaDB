@@ -163,6 +163,16 @@ pub(crate) fn parse_response_bytes(text: &str) -> Result<u32, String> {
 /// The default of `--max-connections` (SPEC §14, §12.2 "Load limits"): the connections the server holds at a time.
 pub const DEFAULT_MAX_CONNECTIONS: usize = 512;
 
+/// The default of `--max-concurrent-requests` (SPEC §14, §12.2 "Load limits"): the calls the server serves at a time
+/// over all connections, and the streams one connection may have open.
+pub const DEFAULT_MAX_CONCURRENT_REQUESTS: usize = 128;
+
+/// The default of `--request-timeout` (SPEC §14, §12.2 "Load limits"), in seconds.
+pub const DEFAULT_REQUEST_TIMEOUT_SECONDS: u32 = 300;
+
+/// The largest value of `--request-timeout` (SPEC §14), in seconds: one day.
+pub(crate) const MAX_REQUEST_TIMEOUT_SECONDS: u32 = 86_400;
+
 /// The largest value of a count flag (SPEC §14): 65 536, above any number of connections or calls one process serves
 /// well, and small enough that every count is a length on every target.
 pub(crate) const MAX_COUNT: u32 = 65_536;
@@ -170,6 +180,16 @@ pub(crate) const MAX_COUNT: u32 = 65_536;
 /// The value of `--max-connections` (SPEC §14): [`parse_count`] of connections.
 pub(crate) fn parse_connections(text: &str) -> Result<usize, String> {
     parse_count(text, "connections", MAX_COUNT).and_then(as_length)
+}
+
+/// The value of `--max-concurrent-requests` (SPEC §14): [`parse_count`] of calls.
+pub(crate) fn parse_concurrent_requests(text: &str) -> Result<usize, String> {
+    parse_count(text, "calls", MAX_COUNT).and_then(as_length)
+}
+
+/// The value of `--request-timeout` (SPEC §14): [`parse_count`] of seconds, up to a day.
+pub(crate) fn parse_timeout_seconds(text: &str) -> Result<u32, String> {
+    parse_count(text, "seconds", MAX_REQUEST_TIMEOUT_SECONDS)
 }
 
 /// A count that a flag's range holds, as a length. It fits on every target the server builds for; the refusal is
@@ -409,5 +429,53 @@ mod tests {
         }
         // What the request limit refuses above its ceiling, the response limit takes.
         assert_eq!(parse_response_bytes("1073741825"), Ok(1_073_741_825));
+    }
+    /// SPEC §14: the load flags' defaults and ranges are the contract, so they are written out; each end of a range
+    /// is accepted and one outside it is not.
+    #[test]
+    fn the_load_flags_take_a_count_within_their_range() {
+        fn out_of_range<T>(range: &str) -> Result<T, String> {
+            Err(format!("out of range: {range}"))
+        }
+        assert_eq!(DEFAULT_MAX_CONNECTIONS, 512);
+        assert_eq!(DEFAULT_MAX_CONCURRENT_REQUESTS, 128);
+        assert_eq!(DEFAULT_REQUEST_TIMEOUT_SECONDS, 300);
+        assert_eq!(MAX_COUNT, 65_536);
+        assert_eq!(MAX_REQUEST_TIMEOUT_SECONDS, 86_400);
+
+        assert_eq!(parse_connections("1"), Ok(1));
+        assert_eq!(parse_connections("512"), Ok(512));
+        assert_eq!(parse_connections("65536"), Ok(65_536));
+        assert_eq!(parse_concurrent_requests("1"), Ok(1));
+        assert_eq!(parse_concurrent_requests("65536"), Ok(65_536));
+        assert_eq!(parse_timeout_seconds("1"), Ok(1));
+        assert_eq!(parse_timeout_seconds("86400"), Ok(86_400));
+
+        let connections = "a count of connections from 1 to 65536";
+        let calls = "a count of calls from 1 to 65536";
+        let seconds = "a count of seconds from 1 to 86400";
+        for text in ["0", "65537", "99999999999"] {
+            assert_eq!(parse_connections(text), out_of_range(connections), "{text}");
+            assert_eq!(
+                parse_concurrent_requests(text),
+                out_of_range(calls),
+                "{text}"
+            );
+        }
+        for text in ["0", "86401", "99999999999"] {
+            assert_eq!(parse_timeout_seconds(text), out_of_range(seconds), "{text}");
+        }
+        for text in ["", "+1", "-1", "1s", "1.0", "1_000", " 1", "0x1"] {
+            assert_eq!(
+                parse_timeout_seconds(text),
+                Err(format!("{seconds}, in decimal digits alone")),
+                "{text:?}"
+            );
+            assert_eq!(
+                parse_connections(text),
+                Err(format!("{connections}, in decimal digits alone")),
+                "{text:?}"
+            );
+        }
     }
 }

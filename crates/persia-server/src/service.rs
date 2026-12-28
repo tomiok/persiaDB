@@ -8,6 +8,7 @@
 use std::future::Future;
 use std::io;
 use std::sync::{PoisonError, RwLock};
+use std::time::Duration;
 
 use persia::{AsyncDb, JobFuture, PutBlobOptions};
 use persia_proto::v1 as proto;
@@ -51,6 +52,10 @@ pub(crate) struct Node {
     /// The message limits (SPEC §12.2 "Message sizes"): the response limit, which `Get` and `Search` check, and
     /// the blob cap that follows from it. The request limit is the transport's to enforce.
     limits: Limits,
+    /// The request timeout (SPEC §12.2 "Load limits"): the longest a call waits for the write gate or for its
+    /// stream's next message. Never a job's bound. `None` times nothing, and makes no timer: a unit test's runtime
+    /// may have no clock.
+    request_timeout: Option<Duration>,
 }
 
 /// What the refusal of a `Search` response over the response limit adds to its text: the client's levers on a page's
@@ -81,6 +86,7 @@ impl Node {
             stopping: watch::Sender::new(false),
             gate: Semaphore::new(write_permits.clamp(1, Semaphore::MAX_PERMITS)),
             limits: Limits::DEFAULT,
+            request_timeout: None,
         }
     }
 
@@ -88,6 +94,25 @@ impl Node {
     pub(crate) fn limited(mut self, limits: Limits) -> Self {
         self.limits = limits;
         self
+    }
+
+    /// The node with this request timeout (SPEC §12.2 "Load limits"), set before it serves. The runtime that drives
+    /// its calls then needs its time driver.
+    pub(crate) fn timed(mut self, request_timeout: Duration) -> Self {
+        self.request_timeout = Some(request_timeout);
+        self
+    }
+
+    /// Completes once a wait that began at the first poll has lasted the request timeout: never, on a node that has
+    /// none. For a handler to race against the two waits the stop's signal ends, and never against a job.
+    async fn timed_out(&self) -> Duration {
+        match self.request_timeout {
+            Some(timeout) => {
+                tokio::time::sleep(timeout).await;
+                timeout
+            }
+            None => std::future::pending().await,
+        }
     }
 
     /// The node's message limits: the transport and the request-id service are built from them.
@@ -181,6 +206,7 @@ impl Node {
     }
 
     /// A permit of the write gate, or the refusal of a write that was still waiting for one when the stop began.
+    /// A write that waited for one longer than the request timeout is refused too (SPEC §12.2 "Load limits").
     /// The permit first: a write that finds one free is answered by its phase, in [`Node::for_write`].
     async fn permit(&self, id: &RequestId) -> Result<SemaphorePermit<'_>, Status> {
         tokio::select! {
@@ -191,6 +217,9 @@ impl Node {
                 Err(_) => Err(self.refused_at_the_stop(id)),
             },
             () = self.stopping() => Err(self.refused_at_the_stop(id)),
+            timeout = self.timed_out() => {
+                Err(status::waited_too_long("its turn among the writes", timeout))
+            }
         }
     }
 
@@ -269,6 +298,8 @@ impl Node {
     /// - Once the stop began no further message is read: the read is raced against the stop's signal, the stop
     ///   first, and a message that was read is refused at the gate or by its phase. A job is never raced: the batch
     ///   in flight returns and is counted before the stream is answered.
+    /// - The read of each message, the first included, is also raced against the request timeout (SPEC §12.2 "Load
+    ///   limits"), which counts from when that read began: a stream is timed per message, never as a whole.
     async fn put_messages<M: Messages>(
         &self,
         id: &RequestId,
@@ -280,6 +311,9 @@ impl Node {
                 biased;
                 () = self.stopping() => return Err(self.refused_at_the_stop(id)),
                 read = messages.next() => read,
+                timeout = self.timed_out() => {
+                    return Err(status::waited_too_long("the stream's next message", timeout));
+                }
             };
             let Some(message) = read? else { break };
             let proto::PutRequest {
@@ -584,7 +618,7 @@ mod tests {
     use tonic::Code;
 
     use super::*;
-    use crate::test_hold::{Hold, within};
+    use crate::test_hold::{Hold, LIMIT, within};
 
     /// The write gate of the tests that are not about its size: three permits, as many as writes any of them has
     /// in flight at once, and more than one, so that the gate is not what orders two writes.
@@ -1376,7 +1410,7 @@ mod tests {
             stop.send(()).unwrap();
             serving.await.unwrap().unwrap();
         };
-        let limit = std::time::Duration::from_secs(60);
+        let limit = Duration::from_secs(60);
         runtime
             .block_on(async { tokio::time::timeout(limit, test).await })
             .unwrap();
@@ -1454,7 +1488,7 @@ mod tests {
     const SECOND: &str = r#"{"name": "raced", "fields": {"views": {"type": "i64"}}}"#;
 
     /// Far enough away that the database never commits by its own clock in a test: only a call or the close does.
-    const NEVER: std::time::Duration = std::time::Duration::from_hours(24);
+    const NEVER: Duration = Duration::from_hours(24);
 
     /// The text the database stores for the schema `json`, read on a database of its own through a handle: what
     /// `CreateCollection` must answer for it, taken without the call the handler makes.
@@ -2376,5 +2410,103 @@ mod tests {
              --max-response-bytes)",
         );
         block_on(smaller.close()).unwrap();
+    }
+    /// SPEC §12.2 "Load limits": the request timeout ends a wait for the write gate and a wait for a stream's next
+    /// message, each `DEADLINE_EXCEEDED` with `PERSIA_CANCELLED` and nothing submitted, a `Put` stream's with its
+    /// count; and it never ends a job, however long the job takes.
+    #[test]
+    fn the_request_timeout_ends_a_wait_and_never_a_job() {
+        // A wait that the timeout did not end fails its case here, where it would otherwise hang the test.
+        async fn soon<F: Future>(waiting: F) -> F::Output {
+            tokio::time::timeout(LIMIT, waiting)
+                .await
+                .expect("the wait did not end at the request timeout")
+        }
+        #[track_caller]
+        fn assert_timed_out(call: &str, refused: &Status, waiting_for: &str) {
+            assert_eq!(
+                refused.code(),
+                Code::DeadlineExceeded,
+                "{call}: {refused:?}"
+            );
+            assert_eq!(error_code(refused), "PERSIA_CANCELLED", "{call}");
+            assert_eq!(
+                refused.message(),
+                format!("waited more than 0 s for {waiting_for} (--request-timeout)"),
+                "{call}"
+            );
+        }
+        const TIMEOUT: Duration = Duration::from_millis(50);
+        // The timeout is a tokio timer, so these calls run on a runtime with a clock.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let id = RequestId::generate();
+
+        // (a) Writes that wait for the gate: every permit is held for the whole case.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        let (node, _notes) = gated_node(&path);
+        let node = node.timed(TIMEOUT);
+        let permits = node
+            .gate
+            .try_acquire_many(u32::try_from(PERMITS).unwrap())
+            .unwrap();
+        let before = node.with_db(&id, AsyncDb::committed_seq).unwrap().unwrap();
+        runtime.block_on(async {
+            let refused = soon(node.commit(Request::new(proto::CommitRequest {})))
+                .await
+                .unwrap_err();
+            assert_timed_out("Commit", &refused, "its turn among the writes");
+            let refused = soon(node.delete(deleting_deleted())).await.unwrap_err();
+            assert_timed_out("Delete", &refused, "its turn among the writes");
+            let stream = Queue::open([message("notes", &["second"])]);
+            let refused = soon(node.put_stream(&id, stream)).await.unwrap_err();
+            assert_timed_out("Put", &refused, "its turn among the writes");
+            assert_eq!(put_count(&refused), Some("0"), "{refused:?}");
+        });
+        drop(permits);
+        // Nothing of a wait that timed out was submitted.
+        assert_eq!(
+            node.with_db(&id, AsyncDb::committed_seq).unwrap().unwrap(),
+            before
+        );
+        block_on(node.close()).unwrap();
+        let db = persia::Db::open(&path).unwrap();
+        let found = db.collection("notes").unwrap();
+        assert!(found.get("second").unwrap().is_none());
+        assert!(found.get("deleted").unwrap().is_some());
+        db.close().unwrap();
+
+        // (b) A stream whose client sent one message and then nothing: timed from the read of the second.
+        let dir = tempfile::tempdir().unwrap();
+        let (node, notes) = node_with_one_thread(&dir.path().join("app.persia"));
+        let node = node.timed(TIMEOUT);
+        let refused = runtime.block_on(async {
+            let stream = Queue::open([message("notes", &["a"])]);
+            soon(node.put_stream(&id, stream)).await.unwrap_err()
+        });
+        assert_timed_out("Put", &refused, "the stream's next message");
+        assert_eq!(put_count(&refused), Some("1"), "{refused:?}");
+        assert!(within(notes.get("a")).unwrap().is_some());
+
+        // (c) A batch queued behind a held job for several timeouts: the job is not timed, and it is answered.
+        let hold = Hold::start(&notes);
+        runtime.block_on(async {
+            let stream = Queue::ended([message("notes", &["b", "c"])]);
+            let mut put = pin!(node.put_stream(&id, stream));
+            let waited = tokio::time::timeout(TIMEOUT * 6, put.as_mut()).await;
+            assert!(waited.is_err(), "the timeout ended a job: {waited:?}");
+            within(hold.release()).unwrap();
+            soon(put).await.unwrap();
+        });
+        for document in ["b", "c"] {
+            assert!(within(notes.get(document)).unwrap().is_some(), "{document}");
+        }
+        block_on(node.close()).unwrap();
+
+        // A node with no timeout makes no timer: the other tests here run with no clock.
+        assert_eq!(Node::opening(1).request_timeout, None);
     }
 }

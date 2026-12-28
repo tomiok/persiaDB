@@ -1,0 +1,121 @@
+//! The limits on load, over the channel (SPEC §12.2 "Load limits", §14; ROADMAP 13.0.12): a server started with a
+//! lowered `--max-concurrent-requests`, `--request-timeout` or `--max-connections`, as the binary's flags set them.
+
+use tonic::Status;
+
+use super::errors::{ERROR_CODE, request_id, text};
+use super::put::{bare, batch, put_count, seen};
+use super::support::fed;
+use super::*;
+
+/// A status of the service's own: its code, its name, and a request id.
+#[track_caller]
+fn assert_refused(refused: &Status, code: Code, name: &str, what: &str) {
+    assert_eq!(refused.code(), code, "{what}: {refused}");
+    assert_eq!(
+        text(refused.metadata(), ERROR_CODE),
+        Some(name),
+        "{what}: {refused:?}"
+    );
+    assert!(!request_id(refused.metadata()).is_empty(), "{what}");
+}
+
+/// A call over `--max-concurrent-requests` is `UNAVAILABLE` with `PERSIA_TRANSIENT` and a request id, at once, and
+/// it is the call that is refused, not its connection: after 1 500 refusals, more than the 1 024 streams a
+/// connection may have reset for its own errors, the same connection is served as soon as a place is free. An open
+/// `Put` stream holds its place for as long as it is open.
+#[test]
+fn a_call_over_the_limit_is_unavailable_and_its_connection_stays() {
+    let served = Served::start_loaded(Load {
+        max_concurrent_requests: 1,
+        ..Load::DEFAULT
+    });
+    let rt = &served.runtime;
+    // Two connections: the streams of one are bounded by the same number, by the transport.
+    let mut holder = served.client();
+    let mut other = served.client();
+
+    let (sender, stream) = fed();
+    let call = rt.spawn(async move { holder.put(stream).await });
+    sender.send(batch("notes", &[bare("a")])).unwrap();
+    seen(&served, &served.notes, "a");
+
+    for n in 0..1_500 {
+        let refused = rt
+            .within(LIMIT, other.stats(proto::StatsRequest {}))
+            .unwrap_err();
+        assert_refused(&refused, Code::Unavailable, "PERSIA_TRANSIENT", "Stats");
+        assert!(
+            refused
+                .message()
+                .contains("at most 1 calls at a time (--max-concurrent-requests)"),
+            "call {n}: {refused}"
+        );
+    }
+
+    // The stream ends: its place is free, and the connection that was refused 1 500 times is served.
+    drop(sender);
+    rt.within(LIMIT, call).unwrap().unwrap();
+    rt.within(LIMIT, other.stats(proto::StatsRequest {}))
+        .unwrap();
+    drop(other);
+    served.stop();
+}
+
+/// A `Put` stream whose client sent one message and then nothing is ended once it waited `--request-timeout` for
+/// the next: `DEADLINE_EXCEEDED` with `PERSIA_CANCELLED`, the count of what it put, and a request id. The message
+/// it put stays, and the connection serves the next call.
+#[test]
+fn a_put_stream_that_waits_for_its_client_past_the_timeout_is_ended_with_its_count() {
+    let served = Served::start_loaded(Load {
+        request_timeout: Duration::from_millis(200),
+        ..Load::DEFAULT
+    });
+    let rt = &served.runtime;
+    let mut client = served.client();
+
+    let (sender, stream) = fed();
+    sender
+        .send(batch("notes", &[bare("a"), bare("b")]))
+        .unwrap();
+    // The sender is kept: the client neither sends nor ends its stream.
+    let refused = rt.within(LIMIT, client.put(stream)).unwrap_err();
+    assert_refused(&refused, Code::DeadlineExceeded, "PERSIA_CANCELLED", "Put");
+    assert_eq!(put_count(&refused), Some("2"), "{refused:?}");
+    assert_eq!(
+        refused.message(),
+        "waited more than 0 s for the stream's next message (--request-timeout)"
+    );
+    seen(&served, &served.notes, "b");
+
+    served.commit(&mut client);
+    drop((sender, client));
+    served.stop();
+}
+
+/// At `--max-connections` the server accepts nothing: a second client's call waits, and is served once the first
+/// client's connection ended.
+#[test]
+fn a_connection_over_the_limit_waits_until_one_ends() {
+    let served = Served::start_loaded(Load {
+        max_connections: 1,
+        ..Load::DEFAULT
+    });
+    let rt = &served.runtime;
+    let mut first = served.client();
+    served.commit(&mut first);
+
+    // The second connects to the listen queue; its call is not answered while the first connection lives.
+    let mut second = served.client();
+    let mut waiting = rt.spawn(async move { second.stats(proto::StatsRequest {}).await });
+    let waited =
+        rt.block_on(async { tokio::time::timeout(Duration::from_millis(300), &mut waiting).await });
+    assert!(
+        waited.is_err(),
+        "a second connection was served: {waited:?}"
+    );
+
+    drop(first);
+    rt.within(LIMIT, waiting).unwrap().unwrap();
+    served.stop();
+}
