@@ -75,18 +75,19 @@ use service::Node;
 pub const STOP_BOUND: Duration = Duration::from_secs(5);
 
 /// The flow-control window of one HTTP/2 stream (SPEC §12.2 "Load"): what a call may send before the server read it.
-/// hyper's default, 1 MiB, stated here because [`CONNECTION_WINDOW`] is sized against it.
-const STREAM_WINDOW: u32 = 1 << 20;
+/// 64 KiB, where hyper's default is 1 MiB: [`CONNECTION_WINDOW`] is 32 times this, so the smaller this is, the less a
+/// connection holds unread. A longer message is sent in rounds of window updates.
+const STREAM_WINDOW: u32 = 64 << 10;
 
-/// The flow-control window of one HTTP/2 connection (SPEC §12.2 "Load"; ROADMAP 13.0.37; ADR-0079 item 8): 32 MiB.
+/// The flow-control window of one HTTP/2 connection (SPEC §12.2 "Load"; ROADMAP 13.0.37; ADR-0079 item 8): 2 MiB.
 ///
 /// Not for the bytes: the transport charges a connection for every DATA frame under 256 bytes that no call has read
 /// yet, 256 bytes less its length, against half this window, and ends the connection past that (h2 0.4.21,
 /// `too_many_data_frames`); no setting of hyper's or tonic's reaches that budget itself. At hyper's window of 1 MiB
 /// some 2 300 one-document `Put` messages, each a frame of 25 bytes, ended their connection while a batch was
-/// written. With 16 MiB to charge, one stream of frames of 16 bytes or more meets [`STREAM_WINDOW`] first, and its
+/// written. With 1 MiB to charge, one stream of frames of 16 bytes or more meets [`STREAM_WINDOW`] first, and its
 /// client is held instead: the assertion below is that sum.
-const CONNECTION_WINDOW: u32 = 32 << 20;
+const CONNECTION_WINDOW: u32 = 2 << 20;
 
 /// The shortest frame a stream may send, each alone, and be held by flow control and never ended (SPEC §12.2).
 const SHORTEST_HELD_FRAME: u32 = 16;

@@ -399,7 +399,7 @@ fn an_oversize_message_split_across_frames_is_refused_and_the_rest_of_it_is_igno
 
 /// `whole` on a new stream of `method`, one byte in each DATA frame, the last of which ends the stream. After every
 /// 32 frames the peer waits for the acknowledgement of a PING: the transport bounds the small DATA frames it holds
-/// that no handler has read yet (h2's `too_many_data_frames`, some 65 800 frames of one byte on this server since ROADMAP 13.0.37, some 2 000
+/// that no handler has read yet (h2's `too_many_data_frames`, some 4 100 frames of one byte on this server since ROADMAP 13.0.37, some 2 000
 /// before), and a
 /// peer that waits is never near it. The peer that does not wait is
 /// `one_byte_frames_with_no_pause_end_their_connection_or_are_served`.
@@ -480,9 +480,9 @@ fn a_message_of_exactly_the_limit_sent_byte_by_byte_is_served() {
 /// window of 1 MiB (a budget of 524 288), the four rounds of one run ended both ways: two answered, two cut (one
 /// read the GOAWAY, one a reset that overtook it), and the same bound cut a well-formed `Put` stream of small
 /// messages (`defects`, `a_put_stream_of_small_messages_sent_faster_than_they_are_written_is_put`). Since ROADMAP
-/// 13.0.37 the window is 32 MiB and the budget 16 MiB: these 4 101 frames charge at most 1 045 755 of it, so every
+/// 13.0.37 the window is 2 MiB and the budget 1 048 576: these 4 101 frames charge at most 1 045 755 of it, so every
 /// round is answered, and the branches for a connection that was ended stay for a transport whose rule moves. A
-/// test that still reaches the bound (more than 65 793 unread frames of one byte) is ROADMAP 13.0.39.
+/// test that still reaches the bound (more than 4 112 unread frames of one byte) is ROADMAP 13.0.39.
 #[test]
 fn one_byte_frames_with_no_pause_end_their_connection_or_are_served() {
     /// `ENHANCE_YOUR_CALM` (RFC 9113 §7).
