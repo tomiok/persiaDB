@@ -444,7 +444,8 @@ critic that checked their claims against the sources) laid out the options; the 
       states, a multiple of `--max-request-bytes`, and lowering that flag is the operator's lever, which is why the
       flag may go under the blob cap. Raising it has a cost too: tonic reserves a message's declared length when the
       five-byte prefix arrives (read). On Linux that takes no memory until the bytes come (item 8, measured); where
-      an allocator commits at once, a raised limit lets five bytes ask for that much (inferred, not run).
+      an allocator commits at once, a raised limit lets five bytes ask for that much, and where the system refuses the
+      reservation the allocation fails and the process ends (both inferred, not run).
     - **The figures are measured by a test.** The figures of SPEC §12.2 before this item were computed by hand
       (about twelve times the limit for a `Put` message of empty texts, about 24 times for a blob message of empty
       `user_meta` entries, which count the elements only) or measured by hand in part 35 (168 MiB above an idle

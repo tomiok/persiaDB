@@ -5,12 +5,11 @@
 //! 13.0.18), the document calls, `Put`, `Delete` and `Get` (ROADMAP 13.0.5), `Search` (ROADMAP 13.0.6), and the
 //! unary blob calls, `PutBlob` and `GetBlob`, whose blob is one message of at most [`MAX_BLOB_BYTES`] of data (ROADMAP
 //! 13.0.7), or less where the response limit is set under it. A failure is a gRPC status whose code follows the
-//! embedded `ErrorCode`, named under the
-//! metadata key `persia-error-code`; a `Put` status the service returns also carries `persia-put-count`, the
-//! documents of the messages put before the failing one; and every response the service produces carries the
-//! call's `x-request-id` (ROADMAP 13.0.8; SPEC §12.2 "Errors" and "Request ids"). Two settings bound a message
-//! (ROADMAP
-//! 13.0.12; SPEC §12.2 "Message sizes"): a request message is at most `--max-request-bytes` long, 17 MiB by default,
+//! embedded `ErrorCode`, named under the metadata key `persia-error-code`; a `Put` status the service returns also
+//! carries `persia-put-count`, the documents of the messages put before the failing one; and every response the
+//! service produces carries the call's `x-request-id` (ROADMAP 13.0.8; SPEC §12.2 "Errors" and "Request ids"). Two
+//! settings bound a message (ROADMAP 13.0.12; SPEC §12.2 "Message sizes"): a request message is at most
+//! `--max-request-bytes` long, 17 MiB by default,
 //! and a `Get`, `Search` or `GetBlob` response at most `--max-response-bytes`, 128 MiB by default; a `Put` message
 //! holds at most [`MAX_PUT_DOCUMENTS`] documents. What is over one of them is `RESOURCE_EXHAUSTED` with
 //! `PERSIA_LIMIT`. The binary's flags and exit statuses are SPEC §14's: [`Config`], [`Failure::exit_status`].
@@ -838,8 +837,7 @@ mod tests {
     }
 
     /// SPEC §12.2 (ROADMAP 13.0.7): the blob cap is 16 MiB of data, under a default request limit of 17 MiB, and the
-    /// longest
-    /// `PutBlobRequest` the cap allows is 16 814 697 bytes, 1 011 095 under that limit. The numbers are written out:
+    /// longest `PutBlobRequest` the cap allows is 16 814 697 bytes, 1 011 095 under that limit. The numbers are written out:
     /// they are the wire contract. That such a request encodes to that length is `persia-proto`'s test
     /// (`the_largest_put_blob_request_fits_the_receive_limit`), which has the encoder.
     #[test]

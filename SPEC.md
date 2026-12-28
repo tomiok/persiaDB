@@ -4558,7 +4558,9 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
     than the database's async threads, at least one; §14). That is a mitigation for reads that would queue behind
     writes, not a promise that a read never waits, and a write whose call was dropped is not counted. A stream is
     not read while its batch is put or waits its turn, so the transport's flow control holds a client that sends
-    faster than the server writes. The calls of one HTTP/2 connection share its flow-control window, so the other
+    faster than the server writes. That does not hold for a stream of many small messages, each in a frame of its
+    own: the transport ends the connection first, with no status of the service (some 2 300 one-document messages,
+    measured; ROADMAP 13.0.37). The calls of one HTTP/2 connection share its flow-control window, so the other
     calls of that connection may wait meanwhile: a client that puts in bulk and reads at the same time uses a
     connection for each. Until ROADMAP 13.0.12 nothing bounds the streams of a connection, the connections, or how
     long a stream stays open.
@@ -4764,8 +4766,12 @@ multiple of `--max-request-bytes` that depends on the message's shape; the figur
 bound on a message before it is decoded is ROADMAP 13.0.34. Raising the flag raises that memory with it, and has a
 cost of its own: the transport reserves a message's declared length when its five-byte prefix arrives, before any
 byte of the body. On Linux that reservation took no memory until the bytes came (measured, ADR-0079 item 8). Where
-an allocator commits memory when it is reserved, a raised limit would let five bytes ask for that much: that is
-inferred from the transport's code, and was not run.
+an allocator commits memory when it is reserved, a raised limit would let five bytes ask for that much, and where the
+system refuses the reservation (strict overcommit, an address-space limit, a declared length above memory and swap)
+the allocation fails, which ends the process: with the flag raised that far, five bytes from any peer could stop the
+server. Both are inferred from the transport's code, and were not run; the default limit is not affected. A prefix
+that sets the compressed flag is refused for the flag before its length is looked at, so such a message over the
+limit answers `INTERNAL`, not `PERSIA_LIMIT` (read in the transport's code, not run; ROADMAP 13.0.34).
 
 The figures are measured by a system test, which prints them (`tests/system/resources.rs` of `persia-server`,
 `the_memory_of_a_decoded_message_of_small_entries_is_measured`; ADR-0079 item 11): on Linux, a debug build of the

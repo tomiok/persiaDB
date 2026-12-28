@@ -464,7 +464,8 @@ fn a_message_of_exactly_the_limit_sent_byte_by_byte_is_served() {
     server.stop_cleanly(context);
 }
 
-/// The transport's own bound, which the SPEC does not state, and what holds on both sides of it. A peer sends a
+/// A characterisation, not a pass-or-fail of one outcome: either outcome passes, and each is held to what it means.
+/// The transport's own bound, and what holds on both sides of it (SPEC §12.2 "Load"; ROADMAP 13.0.37). A peer sends a
 /// `Put` message of exactly `--max-request-bytes 4096` in 4 101 DATA frames of one byte with no pause. h2 (0.4.21)
 /// charges a connection for each DATA frame under 256 bytes that no handler has read yet, and when the charge is
 /// over its budget it ends the connection: GOAWAY with `ENHANCE_YOUR_CALM` (11) and the debug data
@@ -542,6 +543,33 @@ fn mapped_kb(pid: u32) -> u64 {
     let mapped = status.lines().find_map(|line| line.strip_prefix("VmSize:"));
     let mapped = mapped.unwrap().trim().trim_end_matches("kB").trim();
     mapped.parse().unwrap()
+}
+
+/// Why this machine cannot run the test of the 4 GiB reservations, if it cannot: the kernel must be on its default
+/// overcommit (`vm.overcommit_memory` 0), under which one reservation is refused only when it is larger than memory
+/// and swap together. Anywhere else the reservation may fail, which ends the server (SPEC §12.2 "Message sizes").
+fn cannot_reserve_4_gib() -> Option<String> {
+    /// One reservation is 4 GiB; the room above it is for what the machine already uses.
+    const NEEDED_KB: u64 = 6 << 20;
+    let overcommit = std::fs::read_to_string("/proc/sys/vm/overcommit_memory").unwrap();
+    if overcommit.trim() != "0" {
+        return Some(format!(
+            "vm.overcommit_memory is {}, not 0",
+            overcommit.trim()
+        ));
+    }
+    let meminfo = std::fs::read_to_string("/proc/meminfo").unwrap();
+    let kb = |name: &str| -> u64 {
+        let line = meminfo.lines().find_map(|line| line.strip_prefix(name));
+        line.unwrap()
+            .trim()
+            .trim_end_matches("kB")
+            .trim()
+            .parse()
+            .unwrap()
+    };
+    let total = kb("MemTotal:") + kb("SwapTotal:");
+    (total < NEEDED_KB).then(|| format!("memory and swap are {total} kB, under {NEEDED_KB} kB"))
 }
 
 /// SPEC §12.2 "Message sizes" and "Load": refusals for size cost the server nothing that lasts. At
@@ -665,14 +693,19 @@ fn wait_until_mapped(server: &mut Server, before_kb: u64, more_kb: u64, context:
 /// are 8 GiB, so a server that touched what it reserved would be over it 128 times. Meanwhile another connection
 /// is served, a write among its calls, and the server stops cleanly once the peer is gone.
 ///
-/// Linux, with the kernel's default overcommit: the SPEC's other case (an allocator that commits what it
-/// reserves) is not run here either.
+/// Linux, with the kernel's default overcommit: the SPEC's other cases (an allocator that commits what it
+/// reserves, a system that refuses the reservation) are not run here either, and on a machine where the
+/// reservation could fail the test prints why and runs nothing ([`cannot_reserve_4_gib`]).
 #[test]
 fn a_declared_4_gib_message_that_never_comes_takes_no_resident_memory() {
     const CEILING_KB: u64 = 64 << 10;
     /// Two reservations of 4 GiB less a byte, with room for what the server unmapped meanwhile.
     const RESERVED_KB: u64 = 8_000_000;
     let context = "4 GiB declared";
+    if let Some(reason) = cannot_reserve_4_gib() {
+        println!("limits: {context}: not run on this machine: {reason}");
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("app.persia");
     let mut server = limited(&path, &[(REQUEST_FLAG, u32::MAX)], context);
