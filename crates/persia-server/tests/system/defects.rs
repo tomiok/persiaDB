@@ -184,16 +184,17 @@ impl<T: Unpin> tonic::codegen::tokio_stream::Stream for OneAtATime<T> {
     }
 }
 
-/// SPEC §12.2 "Load": "A stream is not read while its batch is put or waits its turn, so the transport's flow
-/// control holds a client that sends faster than the server writes." It does not hold this client: the transport
-/// ends its connection. Found by the raw peer of `limits`
+/// SPEC §12.2 "Load": at the bound of what a stream reads ahead, "the transport's flow control holds a client that
+/// sends faster than the server writes". It does not hold this client: the transport ends its connection. Found
+/// by the raw peer of `limits`
 /// (`one_byte_frames_with_no_pause_end_their_connection_or_are_served`), and reproduced here with the generated
 /// client and well-formed messages.
 ///
 /// A `Put` stream of 3 000 messages of one small document each, every message a DATA frame of its own (25 bytes:
 /// the prefix and a `PutRequest` of `notes` and `{"id":"d0"}`), as a client sends them that makes its messages one
-/// by one. The server puts one message at a time, a sync each (1.2 ms here), and does not read the stream
-/// meanwhile, so the frames wait in the transport. h2 (0.4.21, under tonic 0.14.11 and hyper 1.13.1) charges a
+/// by one. The server puts one message at a time, a sync each (1.2 ms here), and when this was found it did not
+/// read the stream meanwhile, so the frames waited in the transport.
+/// h2 (0.4.21, under tonic 0.14.11 and hyper 1.13.1) charges a
 /// connection 256 bytes less its length for every DATA frame under 256 bytes that no handler has read, against a
 /// budget of half the connection window (524 288 of hyper's 1 MiB), and past it ends the connection: GOAWAY with
 /// `ENHANCE_YOUR_CALM` (11) and the debug data `too_many_data_frames`. The window of 1 MiB is never near: 2 300
@@ -206,9 +207,13 @@ impl<T: Unpin> tonic::codegen::tokio_stream::Stream for OneAtATime<T> {
 /// 2 600, cut. The same messages handed to the client all at once ([`support::sent`]) are coalesced into frames
 /// of 32 KiB and put, which is why no other scenario met it.
 ///
-/// The test asks for what the SPEC says: the stream is put, all of it. Whichever way the leaf goes (the handler
-/// reads ahead within a bound, the transport's budget is raised, or the SPEC states the bound and what a client
-/// does about it), this is its test.
+/// Since 2026-12-28 the handler reads the stream ahead of its batch (under 1 MiB of messages and under 10 000
+/// documents waiting, SPEC §12.2 "Load"; this stream is 75 KiB and 3 000 documents). The stream needs that, and it
+/// is not enough: the test still failed in 5 runs of 5, the same way after 24 to 26 ms. In a run logged at `trace`
+/// the handler read no frame before the transport had taken in the 2 297 that ended the connection.
+///
+/// The test asks for what the leaf asks: the stream is put, all of it. Whatever makes the transport let the call
+/// read its frames, or a SPEC that states the bound and what a client does about it, this is its test.
 #[test]
 #[ignore = "ROADMAP 13.0.37: a Put stream of many small messages is cut by the transport \
             (too_many_data_frames), not held by flow control"]

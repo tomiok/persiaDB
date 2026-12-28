@@ -2,8 +2,9 @@
 //!
 //! Two settings, [`Limits`], and what follows from them: the refusal of a request message over the request limit
 //! (made by the transport, rewritten by the request-id service), the check of a `Get` or `Search` response against
-//! the response limit, and the blob cap. One constant beside them: the documents of a `Put` message. Every refusal
-//! here is `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`, and its message is the service's own text.
+//! the response limit, and the blob cap. Two constants beside them: the documents of a `Put` message, and how far a
+//! `Put` stream is read ahead of its batch. Every refusal here is `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`, and its
+//! message is the service's own text.
 
 use tonic::Status;
 
@@ -26,6 +27,13 @@ pub const MIN_MESSAGE_BYTES: u32 = 1024;
 /// setting. It bounds what a stream holds while its batch waits its turn and the length of one write job, not the
 /// decoding of the message, which comes before any handler (ROADMAP 13.0.34).
 pub const MAX_PUT_DOCUMENTS: usize = 10_000;
+
+/// How far a `Put` stream is read ahead of its batch in flight (SPEC §12.2 "Load"; ROADMAP 13.0.37): the server
+/// reads the stream's next message while the encoded bytes of the message in flight and of the messages waiting are
+/// under this, 1 MiB, and the documents of the messages waiting are under [`MAX_PUT_DOCUMENTS`]. A constant, not a
+/// setting. So a stream of small messages is read while its batch is put, until that much waits, and a stream of
+/// messages of 1 MiB or more is not read ahead at all.
+pub(crate) const PUT_READ_AHEAD_BYTES: usize = 1 << 20;
 
 /// What a `GetBlobResponse` adds to its data at most (SPEC §12.2): the 5 bytes of the data's tag and length (the
 /// length of at most 16 MiB takes four) and the 11 of the largest `manifest_seq`. `persia-proto` has the test.
@@ -182,6 +190,7 @@ mod tests {
         assert_eq!(DEFAULT_MAX_RESPONSE_BYTES, 134_217_728);
         assert_eq!(MIN_MESSAGE_BYTES, 1_024);
         assert_eq!(MAX_PUT_DOCUMENTS, 10_000);
+        assert_eq!(PUT_READ_AHEAD_BYTES, 1_048_576);
         assert_eq!(
             Limits::DEFAULT,
             Limits::new(17_825_792, 134_217_728),

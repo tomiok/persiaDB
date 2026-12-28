@@ -5,8 +5,10 @@
 //! which skips a queued job; a cancelled `Put` stream may read as ended instead, so the end of a stream writes
 //! nothing. No handler uses `spawn_blocking`.
 
+use std::collections::VecDeque;
 use std::future::Future;
 use std::io;
+use std::pin::pin;
 use std::sync::{PoisonError, RwLock};
 
 use persia::{AsyncDb, JobFuture, PutBlobOptions};
@@ -255,52 +257,185 @@ impl Node {
     ///
     /// - One message is one `AsyncCollection::put_batch_json` job, through [`Node::write`]; its collection is looked
     ///   up when the message is put, under the lock that queues the job. A message with no documents is refused,
-    ///   and so is one with more than [`limits::MAX_PUT_DOCUMENTS`]: both by their count, as soon as the message is
-    ///   read, so before the gate, the stop's refusal of a write and the collection's lookup (SPEC §12.2).
-    /// - The next message is read only once the batch returned, so a stream has one job and one decoded message at
-    ///   a time, and the transport's flow control holds its client meanwhile.
-    /// - The first failure ends the call at once, with the rest of the stream unread. That holds for tonic's own
-    ///   status too (a message that does not decode or is over the request limit, a stream that ends inside a
-    ///   message), which passes as it is: after it the decoder would read the refused body as the next prefix. The
-    ///   status of a message over the request limit becomes the service's own on its way out, with its count
-    ///   (`request_id::rewrite_oversize`).
+    ///   and so is one with more than [`limits::MAX_PUT_DOCUMENTS`]: both by their count, when the message's turn
+    ///   comes, so before the gate, the stop's refusal of a write and the collection's lookup, and after every
+    ///   message before it was put and counted (SPEC §12.2).
+    /// - A stream has one job at a time: the next batch is queued only once the batch in flight returned. While
+    ///   that batch is put or waits its turn, the loop reads ahead ([`Node::put_reading_ahead`]), within the bound
+    ///   of [`ReadAhead`]: a client's small frames must not wait unread in the transport, which ends a connection
+    ///   that has too many of them (ROADMAP 13.0.37). At the bound the stream is not read, and the transport's flow
+    ///   control holds its client.
+    /// - The first failure ends the call at once, with the rest of the stream unread or dropped. That holds for
+    ///   tonic's own status too (a message that does not decode or is over the request limit, a stream that ends
+    ///   inside a message), which passes as it is: after it the decoder would read the refused body as the next
+    ///   prefix, so nothing is read after it. A status that was read ahead is returned in its turn: once every
+    ///   message read before it was put and counted. The status of a message over the request limit becomes the
+    ///   service's own on its way out, with its count (`request_id::rewrite_oversize`).
     /// - The end of the stream writes nothing and asks for no commit: tonic reports a stream that its client
-    ///   cancelled as one that ended.
-    /// - Once the stop began no further message is read: the read is raced against the stop's signal, the stop
-    ///   first, and a message that was read is refused at the gate or by its phase. A job is never raced: the batch
-    ///   in flight returns and is counted before the stream is answered.
+    ///   cancelled as one that ended. An end that was read ahead is acted on in its turn too.
+    /// - Once the stop began no further message is read: with nothing waiting the read is raced against the stop's
+    ///   signal, the stop first, and the read ahead ends at the signal. A message that was read is refused at the
+    ///   gate or by its phase. A job is never raced against the stop: the batch in flight returns and is counted
+    ///   before the stream is answered.
     async fn put_messages<M: Messages>(
         &self,
         id: &RequestId,
         mut messages: M,
         put: &mut u64,
     ) -> Result<u64, Status> {
+        let mut ahead = ReadAhead::default();
         loop {
-            let read = tokio::select! {
-                biased;
-                () = self.stopping() => return Err(self.refused_at_the_stop(id)),
-                read = messages.next() => read,
+            let message = if let Some(message) = ahead.pop() {
+                message
+            } else if let Some(end) = ahead.end.take() {
+                end?;
+                break;
+            } else {
+                let read = tokio::select! {
+                    biased;
+                    () = self.stopping() => return Err(self.refused_at_the_stop(id)),
+                    read = messages.next() => read,
+                };
+                let Some(message) = read? else { break };
+                message
             };
-            let Some(message) = read? else { break };
+            // Before the message waits at the gate: a stream never holds a batch over the cap while that batch
+            // waits its turn (SPEC §12.2; ROADMAP 13.0.12).
+            admit_count(&message)?;
+            let in_flight = persia_proto::encoded_len(&message);
             let proto::PutRequest {
                 collection,
                 documents_json,
             } = message;
-            if documents_json.is_empty() {
-                return Err(status::invalid("a Put message holds no document"));
-            }
-            // Beside the other count, before the message waits at the gate: a stream never holds more than the
-            // cap's documents while its batch waits its turn (SPEC §12.2; ROADMAP 13.0.12).
-            limits::admit_documents(documents_json.len())?;
             let documents = u64::try_from(documents_json.len()).unwrap_or(u64::MAX);
-            self.write(id, move |db| {
+            let job = self.write(id, move |db| {
                 db.collection(&collection)
                     .map(|collection| collection.put_batch_json(documents_json))
-            })
-            .await?;
+            });
+            self.put_reading_ahead(job, in_flight, &mut messages, &mut ahead)
+                .await?;
             *put = put.saturating_add(documents);
         }
         self.manifest_seq(id)
+    }
+
+    /// Awaits `job`, the write of a `Put` message of `in_flight` encoded bytes, and reads its stream ahead
+    /// meanwhile, into `ahead` and while `ahead` has room (SPEC §12.2 "Load"; ROADMAP 13.0.37).
+    ///
+    /// The job is polled first and is never dropped: it is awaited to its end whatever the stream does. What is
+    /// dropped, when the job returns first, is the read of that round, and a dropped read loses nothing: tonic's
+    /// `Streaming::message` is a `poll_fn` over the stream's `poll_next` (read in tonic 0.14.11,
+    /// `src/codec/decode.rs`), so every byte it took is in the stream, not in the future. The loop's other read is
+    /// dropped the same way when the stop wins its race.
+    ///
+    /// The stop ends the reading and nothing else: the job goes on, and what was read is refused in its turn.
+    async fn put_reading_ahead<M: Messages, T>(
+        &self,
+        job: impl Future<Output = Result<T, Status>>,
+        in_flight: usize,
+        messages: &mut M,
+        ahead: &mut ReadAhead,
+    ) -> Result<T, Status> {
+        let mut job = pin!(job);
+        while ahead.has_room(in_flight) {
+            tokio::select! {
+                biased;
+                done = &mut job => return done,
+                () = self.stopping() => ahead.open = false,
+                read = messages.next() => ahead.push(read),
+            }
+        }
+        job.await
+    }
+}
+
+/// Refuses a `Put` message by the count of its documents (SPEC §12.2): none, or more than
+/// [`limits::MAX_PUT_DOCUMENTS`].
+fn admit_count(message: &proto::PutRequest) -> Result<(), Status> {
+    if message.documents_json.is_empty() {
+        return Err(status::invalid("a Put message holds no document"));
+    }
+    limits::admit_documents(message.documents_json.len())
+}
+
+/// What a `Put` stream read ahead of its batch in flight (SPEC §12.2 "Load"; ROADMAP 13.0.37): the messages that
+/// wait their turn, in the stream's order, and the read that ended the reading, if one did.
+///
+/// The bound: the stream is read while the encoded bytes of the message in flight and of the messages waiting are
+/// under [`limits::PUT_READ_AHEAD_BYTES`], and the documents of the messages waiting are under
+/// [`limits::MAX_PUT_DOCUMENTS`]. So a stream holds the message in flight, messages waiting of less than that many
+/// bytes and documents, and the one message whose read reached the bound; a message of the bound's bytes or more
+/// in flight has nothing read behind it.
+///
+/// The count of the messages waiting is bounded too, by the documents: every message read behind one that has no
+/// document would be dropped unput, so such a message ends the reading, and each message waiting before it has a
+/// document.
+struct ReadAhead {
+    waiting: VecDeque<proto::PutRequest>,
+    /// The encoded bytes of the messages waiting.
+    bytes: usize,
+    /// The documents of the messages waiting.
+    documents: usize,
+    /// Whether the stream may be read further. Not after its end or tonic's status, not behind a message that its
+    /// count refuses (what follows it is never put), and not once the stop began.
+    open: bool,
+    /// The read that ended the stream, once made: its end, or tonic's status. Acted on when nothing waits.
+    end: Option<Result<(), Status>>,
+}
+
+impl Default for ReadAhead {
+    fn default() -> Self {
+        Self {
+            waiting: VecDeque::new(),
+            bytes: 0,
+            documents: 0,
+            open: true,
+            end: None,
+        }
+    }
+}
+
+impl ReadAhead {
+    /// Whether the stream is read now, behind a message of `in_flight` encoded bytes.
+    fn has_room(&self, in_flight: usize) -> bool {
+        self.open
+            && in_flight.saturating_add(self.bytes) < limits::PUT_READ_AHEAD_BYTES
+            && self.documents < limits::MAX_PUT_DOCUMENTS
+    }
+
+    /// Takes in one read of the stream.
+    fn push(&mut self, read: Result<Option<proto::PutRequest>, Status>) {
+        match read {
+            Ok(Some(message)) => {
+                if admit_count(&message).is_err() {
+                    self.open = false;
+                }
+                // Saturating: a sum that fits no `usize` is over the bound.
+                self.bytes = self
+                    .bytes
+                    .saturating_add(persia_proto::encoded_len(&message));
+                self.documents = self.documents.saturating_add(message.documents_json.len());
+                self.waiting.push_back(message);
+            }
+            Ok(None) => {
+                self.open = false;
+                self.end = Some(Ok(()));
+            }
+            Err(status) => {
+                self.open = false;
+                self.end = Some(Err(status));
+            }
+        }
+    }
+
+    /// The message whose turn it is, if one waits.
+    fn pop(&mut self) -> Option<proto::PutRequest> {
+        let message = self.waiting.pop_front()?;
+        self.bytes = self
+            .bytes
+            .saturating_sub(persia_proto::encoded_len(&message));
+        self.documents = self.documents.saturating_sub(message.documents_json.len());
+        Some(message)
     }
 }
 
@@ -601,11 +736,15 @@ mod tests {
         }
     }
 
-    /// What a [`Queue`] holds: the messages not read yet, and whether the stream ends after them.
+    /// What a [`Queue`] holds: the messages not read yet, and what the stream does after them: it breaks with
+    /// `broken`, as tonic's stream does with its own status, or it ends, or neither.
     #[derive(Default)]
     struct Queued {
         messages: VecDeque<proto::PutRequest>,
+        broken: Option<Status>,
         ended: bool,
+        /// Whether the handler was given the stream's last read: its status, or its end.
+        finished: bool,
     }
 
     /// A `Put` stream that a test hands over by hand, in place of tonic's: the source of the `Put` loop. A stream
@@ -619,6 +758,13 @@ mod tests {
         fn ended(messages: impl IntoIterator<Item = proto::PutRequest>) -> Self {
             let stream = Self::open(messages);
             stream.0.lock().unwrap().ended = true;
+            stream
+        }
+
+        /// A stream of `messages` that then breaks with `status`, and ends after it as tonic's does.
+        fn broken(messages: impl IntoIterator<Item = proto::PutRequest>, status: Status) -> Self {
+            let stream = Self::ended(messages);
+            stream.0.lock().unwrap().broken = Some(status);
             stream
         }
 
@@ -638,6 +784,11 @@ mod tests {
         fn unread(&self) -> usize {
             self.0.lock().unwrap().messages.len()
         }
+
+        /// Whether the handler has read the stream to its last read: its status, or its end.
+        fn finished(&self) -> bool {
+            self.0.lock().unwrap().finished
+        }
     }
 
     impl Messages for Queue {
@@ -647,11 +798,18 @@ mod tests {
             let stream = Arc::clone(&self.0);
             std::future::poll_fn(move |_| {
                 let mut queued = stream.lock().unwrap();
-                match queued.messages.pop_front() {
-                    Some(message) => Poll::Ready(Ok(Some(message))),
-                    None if queued.ended => Poll::Ready(Ok(None)),
-                    None => Poll::Pending,
+                if let Some(message) = queued.messages.pop_front() {
+                    return Poll::Ready(Ok(Some(message)));
                 }
+                if let Some(status) = queued.broken.take() {
+                    queued.finished = true;
+                    return Poll::Ready(Err(status));
+                }
+                if queued.ended {
+                    queued.finished = true;
+                    return Poll::Ready(Ok(None));
+                }
+                Poll::Pending
             })
         }
     }
@@ -1562,33 +1720,40 @@ mod tests {
         a_create_answers_its_own_schema_after(Some(SECOND));
     }
 
-    /// ROADMAP 13.0.5, on the `Put` loop (SPEC §12.2): a stream has one batch in flight, its next message is read
-    /// only once that batch returned, and its answer is given only after the last batch returned.
+    /// ROADMAP 13.0.5 and 13.0.37, on the `Put` loop (SPEC §12.2): a stream has one batch in flight, the next is
+    /// queued only once that batch returned, and the answer is given only after the last batch returned. The
+    /// stream is read meanwhile: small messages, and the end behind them, are read while the first batch is held.
     ///
     /// The order is forced, not raced: the pool's one thread is held, and the handler is polled by hand over a
-    /// queue. The gate has three permits, so it is not the gate that holds the second message back.
+    /// queue. The gate has three permits, so it is not the gate that holds the second batch back.
     #[test]
-    fn a_put_stream_queues_one_batch_at_a_time_and_answers_after_the_last() {
+    fn a_put_stream_reads_ahead_of_its_batch_and_queues_one_batch_at_a_time() {
         let id = RequestId::generate();
         let mut cx = Context::from_waker(Waker::noop());
 
-        // Two messages: the second is not read while the first is put.
+        // Five messages: all are read while the first is put, and none of the four is queued.
         let dir = tempfile::tempdir().unwrap();
         let (node, notes) = node_with_one_thread(&dir.path().join("app.persia"));
         assert!(node.gate.available_permits() >= 2);
         let hold = Hold::start(&notes);
-        let stream = Queue::ended([message("notes", &["d1"]), message("notes", &["d2"])]);
+        let stream = Queue::ended(["d1", "d2", "d3", "d4", "d5"].map(|d| message("notes", &[d])));
         let mut put = pin!(node.put_stream(&id, stream.clone()));
         assert!(put.as_mut().poll(&mut cx).is_pending());
-        assert_eq!(stream.unread(), 1, "the handler asked for one message only");
-        // Queued behind the first batch. The second batch is queued only once the first returned, so behind this
-        // delete: a handler that had queued both batches would lose `d2` to it.
-        let delete = notes.delete("d2");
+        assert_eq!(stream.unread(), 0, "the stream is read while a batch waits");
+        assert!(stream.finished(), "and its end behind the messages");
+        assert!(
+            put.as_mut().poll(&mut cx).is_pending(),
+            "answered at the end that was read ahead, before the batches returned"
+        );
+        // Queued behind the first batch. Each later batch is queued only once the one before it returned, so
+        // behind these deletes: a handler that had queued the batches it read would lose the documents to them.
+        let deletes = ["d2", "d3", "d4", "d5"].map(|document| notes.delete(document));
         within(hold.release()).unwrap();
         let answer = within(put).unwrap();
-        within(delete).unwrap();
-        assert_eq!(stream.unread(), 0);
-        for document in ["d1", "d2"] {
+        for delete in deletes {
+            within(delete).unwrap();
+        }
+        for document in ["d1", "d2", "d3", "d4", "d5"] {
             assert!(within(notes.get(document)).unwrap().is_some(), "{document}");
         }
         // Read last, and the call asked for no commit: the seq is the one a read finds now.
@@ -1614,6 +1779,185 @@ mod tests {
         block_on(node.close()).unwrap();
     }
 
+    /// One message of a `Put` stream for `notes` whose encoding is exactly `bytes` long: one document, `id`, its
+    /// text padded with spaces, which JSON allows.
+    fn message_of_bytes(id: &str, bytes: usize) -> proto::PutRequest {
+        let padded = |pad: usize| proto::PutRequest {
+            collection: "notes".to_owned(),
+            documents_json: vec![format!(r#"{{"id": "{id}"{}}}"#, " ".repeat(pad))],
+        };
+        // The length's own varint grows with the pad, so the pad is found, not computed.
+        let bare = persia_proto::encoded_len(&padded(0));
+        let message = (bytes.saturating_sub(bare + 4)..=bytes)
+            .map(padded)
+            .find(|message| persia_proto::encoded_len(message) == bytes);
+        message.unwrap_or_else(|| panic!("no message of {bytes} bytes"))
+    }
+
+    /// How many messages of `stream` the `Put` loop leaves unread while its first batch is held, and whether it
+    /// read the stream's end. Then the batch is released, and the whole stream is put: the bound holds a read back,
+    /// it refuses nothing.
+    fn unread_behind_a_held_batch(stream: Vec<proto::PutRequest>) -> (usize, bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let (node, notes) = node_with_one_thread(&dir.path().join("app.persia"));
+        let id = RequestId::generate();
+        let mut cx = Context::from_waker(Waker::noop());
+        let hold = Hold::start(&notes);
+        let stream = Queue::ended(stream);
+        let mut put = pin!(node.put_stream(&id, stream.clone()));
+        assert!(put.as_mut().poll(&mut cx).is_pending());
+        let unread = (stream.unread(), stream.finished());
+        // A later poll reads no further: the bound is the same while the same batch is in flight.
+        assert!(put.as_mut().poll(&mut cx).is_pending());
+        assert_eq!((stream.unread(), stream.finished()), unread);
+        within(hold.release()).unwrap();
+        within(put).unwrap();
+        assert!(stream.finished());
+        block_on(node.close()).unwrap();
+        unread
+    }
+
+    /// ROADMAP 13.0.37 (SPEC §12.2 "Load"): the stream is read ahead while the encoded bytes of the message in
+    /// flight and of the messages waiting are under 1 MiB (1 048 576). At exactly 1 MiB it is not read; one byte
+    /// under, one more message is read, the one that reaches the bound. A message of 1 MiB in flight has nothing
+    /// read behind it.
+    #[test]
+    fn a_put_stream_is_read_ahead_while_under_1_mib_is_held() {
+        const MIB: usize = 1_048_576;
+        assert_eq!(limits::PUT_READ_AHEAD_BYTES, MIB);
+        let small = |id: &str| message("notes", &[id]);
+        // (the bytes of the first message, of the second), and how many of the four messages stay unread.
+        let cases = [
+            // In flight alone is at the bound: nothing is read ahead.
+            (MIB, 100, 3),
+            (MIB + 1, 100, 3),
+            // One byte under: the second message is read, and with it the bound is reached.
+            (MIB - 1, 100, 2),
+            // In flight and waiting together, at the bound and one byte under it.
+            (100, MIB - 100, 2),
+            (100, MIB - 101, 1),
+        ];
+        for (first, second, unread) in cases {
+            let stream = vec![
+                message_of_bytes("a", first),
+                message_of_bytes("b", second),
+                small("c"),
+                small("d"),
+            ];
+            assert_eq!(persia_proto::encoded_len(&stream[0]), first);
+            assert_eq!(persia_proto::encoded_len(&stream[1]), second);
+            assert_eq!(
+                unread_behind_a_held_batch(stream),
+                (unread, false),
+                "{first} bytes in flight, then {second}"
+            );
+        }
+    }
+
+    /// ROADMAP 13.0.37 (SPEC §12.2 "Load"): the stream is read ahead while the documents of the messages waiting
+    /// are under 10 000. At exactly 10 000 it is not read; at 9 999, one more message is read. The documents of
+    /// the message in flight do not count.
+    #[test]
+    fn a_put_stream_is_read_ahead_while_under_10_000_documents_wait() {
+        let small = |id: &str| message("notes", &[id]);
+        let stream = |first: usize, second: usize| {
+            vec![
+                message_of("notes", first),
+                message_of("notes", second),
+                small("c"),
+                small("d"),
+            ]
+        };
+        assert_eq!(
+            unread_behind_a_held_batch(stream(1, 10_000)),
+            (2, false),
+            "10 000 documents wait"
+        );
+        assert_eq!(
+            unread_behind_a_held_batch(stream(1, 9_999)),
+            (1, false),
+            "9 999 documents wait, then 10 000"
+        );
+        assert_eq!(
+            unread_behind_a_held_batch(stream(10_000, 9_997)),
+            (0, true),
+            "10 000 documents in flight, 9 997 and then 9 999 waiting, then the end"
+        );
+    }
+
+    /// ROADMAP 13.0.37 (SPEC §12.2): a status of tonic's that was read ahead is returned in its turn, once every
+    /// message read before it was put, with their count.
+    #[test]
+    fn a_broken_put_stream_read_ahead_is_answered_after_the_messages_before_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (node, notes) = node_with_one_thread(&dir.path().join("app.persia"));
+        let id = RequestId::generate();
+        let mut cx = Context::from_waker(Waker::noop());
+
+        let hold = Hold::start(&notes);
+        let stream = Queue::broken(
+            [message("notes", &["a"]), message("notes", &["b", "c"])],
+            Status::internal("the stream broke"),
+        );
+        let mut put = pin!(node.put_stream(&id, stream.clone()));
+        assert!(put.as_mut().poll(&mut cx).is_pending());
+        assert!(stream.finished(), "the status was read ahead");
+        assert!(
+            put.as_mut().poll(&mut cx).is_pending(),
+            "answered with the status before the messages read before it were put"
+        );
+        within(hold.release()).unwrap();
+        let broke = within(put).unwrap_err();
+        assert_eq!(broke.code(), Code::Internal, "{broke:?}");
+        assert_eq!(broke.message(), "the stream broke");
+        assert_eq!(put_count(&broke), Some("3"), "{broke:?}");
+        for document in ["a", "b", "c"] {
+            assert!(within(notes.get(document)).unwrap().is_some(), "{document}");
+        }
+        block_on(node.close()).unwrap();
+    }
+
+    /// ROADMAP 13.0.37 (SPEC §12.2 "A message"): a message with no document that was read ahead is refused when
+    /// its turn comes, after the messages before it were put, with their count; nothing is read behind it.
+    #[test]
+    fn a_put_message_with_no_document_read_ahead_is_refused_in_its_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let (node, notes) = node_with_one_thread(&dir.path().join("app.persia"));
+        let id = RequestId::generate();
+        let mut cx = Context::from_waker(Waker::noop());
+
+        let hold = Hold::start(&notes);
+        let stream = Queue::ended([
+            message("notes", &["a"]),
+            message("notes", &["b", "c"]),
+            message("notes", &[]),
+            message("notes", &["after"]),
+        ]);
+        let mut put = pin!(node.put_stream(&id, stream.clone()));
+        assert!(put.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(stream.unread(), 1, "nothing is read behind the refused one");
+        assert!(
+            put.as_mut().poll(&mut cx).is_pending(),
+            "refused before the messages read before it were put"
+        );
+        within(hold.release()).unwrap();
+        let refused = within(put).unwrap_err();
+        assert_fault(
+            "no document",
+            &refused,
+            Code::InvalidArgument,
+            "PERSIA_INVALID_ARGUMENT",
+            "a Put message holds no document",
+        );
+        assert_eq!(put_count(&refused), Some("3"), "{refused:?}");
+        assert_eq!(stream.unread(), 1);
+        for document in ["a", "b", "c"] {
+            assert!(within(notes.get(document)).unwrap().is_some(), "{document}");
+        }
+        assert!(within(notes.get("after")).unwrap().is_none());
+        block_on(node.close()).unwrap();
+    }
+
     /// SPEC §12.2 "The stop" and §14, on the `Put` loop: a stream whose client neither sends nor ends is answered
     /// when the stop begins, `PERSIA_CLOSED` with the count of what it put.
     #[test]
@@ -1636,6 +1980,53 @@ mod tests {
         assert_closed("Put", &refused, "stopping");
         assert_eq!(put_count(&refused), Some("1"), "{refused:?}");
         block_on(node.close()).unwrap();
+    }
+
+    /// SPEC §12.2 "The stop" (ROADMAP 13.0.37): once the stop began the stream is not read, also while a batch is
+    /// in flight. That batch returns and is counted; a message that was read ahead before the stop is refused in
+    /// its turn and is not applied.
+    #[test]
+    fn the_stop_ends_the_read_ahead_and_refuses_what_was_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        let (node, notes) = node_with_one_thread(&path);
+        let id = RequestId::generate();
+        let mut cx = Context::from_waker(Waker::noop());
+
+        let hold = Hold::start(&notes);
+        let stream = Queue::open([message("notes", &["a", "b"])]);
+        let mut put = pin!(node.put_stream(&id, stream.clone()));
+        assert!(put.as_mut().poll(&mut cx).is_pending());
+        stream.send(message("notes", &["ahead"]));
+        assert!(put.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(stream.unread(), 0, "read ahead, before the stop");
+
+        node.stop();
+        stream.send(message("notes", &["late"]));
+        assert!(
+            put.as_mut().poll(&mut cx).is_pending(),
+            "the stop cut a job that was queued"
+        );
+        assert_eq!(stream.unread(), 1, "read after the stop began");
+        within(hold.release()).unwrap();
+        let refused = within(put).unwrap_err();
+        assert_closed("Put", &refused, "stopping");
+        assert_eq!(
+            put_count(&refused),
+            Some("2"),
+            "the batch in flight is counted: {refused:?}"
+        );
+        assert_eq!(stream.unread(), 1);
+        block_on(node.close()).unwrap();
+        let db = persia::Db::open(&path).unwrap();
+        let found = db.collection("notes").unwrap();
+        for document in ["a", "b"] {
+            assert!(found.get(document).unwrap().is_some(), "{document}");
+        }
+        for document in ["ahead", "late"] {
+            assert!(found.get(document).unwrap().is_none(), "{document}");
+        }
+        db.close().unwrap();
     }
 
     /// A gate of `PERMITS` over a database with one pool thread, no background commit, the collections `notes` and
