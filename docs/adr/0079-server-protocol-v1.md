@@ -485,6 +485,38 @@ critic that checked their claims against the sources) laid out the options; the 
       (with the accept loop of 13.0.24), a deadline for a call, and the size of the request headers set explicitly.
       Found beside it: tonic passes no limit for HTTP/2's count of locally reset streams (ROADMAP 13.0.36).
 
+12. **The load limits (ROADMAP 13.0.12, its load half, with 13.0.24 and 13.0.36; added 2026-12-28, part 38).** No
+    message changes. Three flags (SPEC §12.2 "Load limits", §14): `--max-connections` (512), `--max-concurrent-requests`
+    (128), `--request-timeout` (300 s).
+    - **What the transport does by a setting, and what is the server's own code** (read in tonic 0.14.11, hyper
+      1.13.1 and hyper-util 0.1.22). By a setting: the streams of a connection, the header list (16 384 bytes, hyper's
+      default written out), and the locally reset streams, which tonic passed to hyper as "no limit" over hyper's
+      default of 1 024 and now passes as 1 024 (13.0.36). The server's own: the other three.
+    - **Connections: a listener the server owns.** tonic's accept loop takes any stream of connections and tries
+      again at once when the stream yields an error, which is the spin of 13.0.24. The server's stream never yields
+      one: it waits 100 ms after an accept that failed for want of descriptors or memory, and takes a permit of a
+      semaphore before each accept, which the connection holds until the transport drops it. At the limit a
+      connection waits in the listen queue. The alternative, to accept and close at once, needs a descriptor for
+      every refusal, which is what the server lacks when the limit is there to protect its descriptors; and a
+      client's library reads a closed connection and a slow connect alike, as `UNAVAILABLE`.
+    - **The peer that never speaks: a timer of the server's own on the connection's first byte**, 10 s. hyper has a
+      header-read timeout (30 s, which tonic does not let a server set) only for HTTP/1 and for the detection of the
+      protocol, so only on a server that accepts HTTP/1; the server's timer does not depend on that.
+    - **Concurrent requests: one semaphore over all connections, in the request-id service**, tried and never waited
+      for. tonic's `concurrency_limit_per_connection` counts one connection, and its refusal (`load_shed`) is made
+      around the service: `RESOURCE_EXHAUSTED` with no `persia-error-code` and no request id. The refusal is
+      `UNAVAILABLE` with `PERSIA_TRANSIENT`: the one code worth retrying blindly, and `RESOURCE_EXHAUSTED` is taken
+      by `PERSIA_LIMIT`, which a retry never cures. A call that waited for a permit instead would be a queue with
+      no bound of its own.
+    - **The request timeout bounds waits, never a job** (ADR-0064): the wait for the write gate and the read of a
+      `Put` stream's next message, the two places the stop's signal already ends. tonic's `Server::timeout` is not
+      used: it drops the handler in the middle of a job, a write then runs on unanswered, and its status is
+      `CANCELLED` from around the service. A read has no wait of the server's own, so the setting bounds none.
+    - **A client's `grpc-timeout` stays tonic's.** tonic installs its timeout service around every service whether
+      a server timeout is set or not, and no setting removes it; the answer is `CANCELLED` with none of the
+      service's keys (SPEC §12.2 "Errors", as before). Answering it from the service would be a race of two timers
+      of one length (ROADMAP 13.0.42).
+
 ## Alternatives
 
 - **Typed messages for every payload.** Typed clients and breaking-change detection inside the payloads, but a second
