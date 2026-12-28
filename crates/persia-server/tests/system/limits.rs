@@ -399,7 +399,8 @@ fn an_oversize_message_split_across_frames_is_refused_and_the_rest_of_it_is_igno
 
 /// `whole` on a new stream of `method`, one byte in each DATA frame, the last of which ends the stream. After every
 /// 32 frames the peer waits for the acknowledgement of a PING: the transport bounds the small DATA frames it holds
-/// that no handler has read yet (h2's `too_many_data_frames`, some 2 000 frames of one byte on this server), and a
+/// that no handler has read yet (h2's `too_many_data_frames`, some 65 800 frames of one byte on this server since ROADMAP 13.0.37, some 2 000
+/// before), and a
 /// peer that waits is never near it. The peer that does not wait is
 /// `one_byte_frames_with_no_pause_end_their_connection_or_are_served`.
 fn byte_by_byte(peer: &mut Peer, method: &str, id: &str, whole: &[u8]) -> Answer {
@@ -475,10 +476,13 @@ fn a_message_of_exactly_the_limit_sent_byte_by_byte_is_served() {
 /// - the call is answered, `OK`, and its document is there;
 /// - the connection is ended before the message is whole, and nothing of the document is there.
 ///
-/// Either way the server serves the next connection, and stops cleanly at the end. On 2026-12-27 the four rounds
-/// of one run ended both ways: two answered, two cut (one read the GOAWAY, one a reset that overtook it). The same
-/// bound cuts a well-formed `Put` stream of small messages: `defects`,
-/// `a_put_stream_of_small_messages_sent_faster_than_they_are_written_is_put`.
+/// Either way the server serves the next connection, and stops cleanly at the end. On 2026-12-27, at a connection
+/// window of 1 MiB (a budget of 524 288), the four rounds of one run ended both ways: two answered, two cut (one
+/// read the GOAWAY, one a reset that overtook it), and the same bound cut a well-formed `Put` stream of small
+/// messages (`defects`, `a_put_stream_of_small_messages_sent_faster_than_they_are_written_is_put`). Since ROADMAP
+/// 13.0.37 the window is 32 MiB and the budget 16 MiB: these 4 101 frames charge at most 1 045 755 of it, so every
+/// round is answered, and the branches for a connection that was ended stay for a transport whose rule moves. A
+/// test that still reaches the bound (more than 65 793 unread frames of one byte) is ROADMAP 13.0.39.
 #[test]
 fn one_byte_frames_with_no_pause_end_their_connection_or_are_served() {
     /// `ENHANCE_YOUR_CALM` (RFC 9113 §7).
@@ -545,12 +549,12 @@ fn mapped_kb(pid: u32) -> u64 {
     mapped.parse().unwrap()
 }
 
-/// Why this machine cannot run the test of the 4 GiB reservations, if it cannot: the kernel must be on its default
+/// Why this machine cannot run the test of the 1 GiB reservations, if it cannot: the kernel must be on its default
 /// overcommit (`vm.overcommit_memory` 0), under which one reservation is refused only when it is larger than memory
 /// and swap together. Anywhere else the reservation may fail, which ends the server (SPEC §12.2 "Message sizes").
-fn cannot_reserve_4_gib() -> Option<String> {
-    /// One reservation is 4 GiB; the room above it is for what the machine already uses.
-    const NEEDED_KB: u64 = 6 << 20;
+fn cannot_reserve_1_gib() -> Option<String> {
+    /// One reservation is 1 GiB; the room above it is for what the machine already uses.
+    const NEEDED_KB: u64 = 3 << 20;
     let overcommit = std::fs::read_to_string("/proc/sys/vm/overcommit_memory").unwrap();
     if overcommit.trim() != "0" {
         return Some(format!(
@@ -683,32 +687,34 @@ fn wait_until_mapped(server: &mut Server, before_kb: u64, more_kb: u64, context:
     }
 }
 
-/// SPEC §12.2 "Message sizes", on a raised limit: "the transport reserves a message's declared length when its
-/// five-byte prefix arrives, before any byte of the body. On Linux that reservation took no memory until the bytes
-/// came". At `--max-request-bytes 4294967295` a raw peer declares 4 294 967 295 bytes on a `Get` and on a `Put`
-/// stream and sends nothing after either prefix. The test waits for the reservations themselves, 8 GiB of address
-/// space (`VmSize`; the wait is on at least 7.6 GiB, and is the one way to know that the server read the
-/// prefixes: nothing answers them), and then holds the server's peak resident memory (`VmHWM`, as `resources`
+/// SPEC §12.2 "Message sizes", on the limit at its largest value: "the transport reserves a message's declared
+/// length when its five-byte prefix arrives, before any byte of the body. On Linux that reservation took no memory
+/// until the bytes came". At `--max-request-bytes 1073741824` a raw peer declares 1 073 741 824 bytes on a `Get` and
+/// on a `Put` stream and sends nothing after either prefix. The test waits for the reservations themselves, 2 GiB
+/// of address space (`VmSize`; the wait is on at least 1.9 GiB, and is the one way to know that the server read
+/// the prefixes: nothing answers them), and then holds the server's peak resident memory (`VmHWM`, as `resources`
 /// reads it) to 64 MiB above what it was before them. The bound is loose and stated: the two messages declared
-/// are 8 GiB, so a server that touched what it reserved would be over it 128 times. Meanwhile another connection
+/// are 2 GiB, so a server that touched what it reserved would be over it 32 times. Meanwhile another connection
 /// is served, a write among its calls, and the server stops cleanly once the peer is gone.
 ///
 /// Linux, with the kernel's default overcommit: the SPEC's other cases (an allocator that commits what it
 /// reserves, a system that refuses the reservation) are not run here either, and on a machine where the
-/// reservation could fail the test prints why and runs nothing ([`cannot_reserve_4_gib`]).
+/// reservation could fail the test prints why and runs nothing ([`cannot_reserve_1_gib`]).
 #[test]
-fn a_declared_4_gib_message_that_never_comes_takes_no_resident_memory() {
+fn a_declared_1_gib_message_that_never_comes_takes_no_resident_memory() {
     const CEILING_KB: u64 = 64 << 10;
-    /// Two reservations of 4 GiB less a byte, with room for what the server unmapped meanwhile.
-    const RESERVED_KB: u64 = 8_000_000;
-    let context = "4 GiB declared";
-    if let Some(reason) = cannot_reserve_4_gib() {
+    /// The flag at its largest value (SPEC §14), which is also what each prefix declares.
+    const LARGEST: u32 = 1 << 30;
+    /// Two reservations of 1 GiB, with room for what the server unmapped meanwhile.
+    const RESERVED_KB: u64 = 2_000_000;
+    let context = "1 GiB declared";
+    if let Some(reason) = cannot_reserve_1_gib() {
         println!("limits: {context}: not run on this machine: {reason}");
         return;
     }
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("app.persia");
-    let mut server = limited(&path, &[(REQUEST_FLAG, u32::MAX)], context);
+    let mut server = limited(&path, &[(REQUEST_FLAG, LARGEST)], context);
     let pid = server.process.child.id();
     {
         let runtime = support::Runtime::new();
@@ -722,12 +728,12 @@ fn a_declared_4_gib_message_that_never_comes_takes_no_resident_memory() {
 
     for method in ["Get", "Put"] {
         let stream = peer.open(method, None);
-        peer.send(stream, &prefix(u32::MAX), false);
+        peer.send(stream, &prefix(LARGEST), false);
     }
     let mapped = wait_until_mapped(&mut server, mapped_before, RESERVED_KB, context);
     let peak = peak_resident_kb(pid);
     println!(
-        "limits: {context}: two prefixes of 4294967295 bytes at --max-request-bytes 4294967295, nothing sent after \
+        "limits: {context}: two prefixes of 1073741824 bytes at --max-request-bytes 1073741824, nothing sent after \
          them: the server mapped {mapped} kB (VmSize), {mapped_before} kB before; its peak resident memory (VmHWM) \
          is {peak} kB, {idle} kB before"
     );

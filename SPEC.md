@@ -4558,11 +4558,21 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
     than the database's async threads, at least one; §14). That is a mitigation for reads that would queue behind
     writes, not a promise that a read never waits, and a write whose call was dropped is not counted. A stream is
     not read while its batch is put or waits its turn, so the transport's flow control holds a client that sends
-    faster than the server writes. That does not hold for a stream of many small messages, each in a frame of its
-    own: the transport ends the connection first, with no status of the service (some 2 300 one-document messages,
-    measured; ROADMAP 13.0.37). The calls of one HTTP/2 connection share its flow-control window, so the other
-    calls of that connection may wait meanwhile: a client that puts in bulk and reads at the same time uses a
-    connection for each. Until ROADMAP 13.0.12 nothing bounds the streams of a connection, the connections, or how
+    faster than the server writes. The transport also charges a connection for every DATA frame under 256 bytes that no call has read yet
+    (256 bytes less the frame's length), against half the connection's flow-control window, and past that it ends
+    the connection, with no status of the service. The server sets the connection's window to 32 MiB (33 554 432;
+    a stream's stays 1 MiB), so that charge may reach 16 MiB (ROADMAP 13.0.37): a stream holds at most 1 MiB
+    unread, so one stream of messages of 16 bytes or more, each in a frame of its own, is held by flow control and
+    never ended (65 536 frames of 16 bytes charge 15 MiB; a stream of 3 000 one-document messages is put, tested;
+    at a window of 1 MiB the transport ended it after some 2 300). Frames shorter than that, or several such
+    streams on one connection, can still reach the charge (two streams of 25-byte frames: 18 MiB), and that
+    connection is ended; a client puts several documents in one message, since a frame of 256 bytes or more is not
+    charged. Both windows are constants. A connection can therefore hold 32 MiB of request bytes
+    no call has read, where it held 1 MiB, and the transport's bookkeeping for up to 16 MiB of charged small
+    frames; nothing bounds the connections until ROADMAP 13.0.12, so nothing bounds the sum. The transport also
+    ends a connection that sent more than 100 empty DATA frames that did not end a stream, whatever the windows. The calls of one HTTP/2 connection share its window, so with 32 streams
+    unread the other calls of that connection may wait: a client that puts in bulk and reads at the same time
+    uses a connection for each. Until ROADMAP 13.0.12 nothing bounds the streams of a connection, the connections, or how
     long a stream stays open.
 - `Delete` and `Get` take a collection and a document id, and are the embedded `delete` and `get_json` of that
   collection (§8.1), validated by the embedded API alone (ROADMAP 13.0.5). The collection is looked up by name at
@@ -4722,10 +4732,13 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
 
 **Message sizes.** Two settings of the server bound a message (§14; ROADMAP 13.0.12): `--max-request-bytes`, the
 longest request message the server reads, and `--max-response-bytes`, the longest `Get`, `Search` or `GetBlob`
-response it sends. Each is a count of bytes from 1 024 to 4 294 967 295, and bounds the length a gRPC message's
-prefix declares: the encoded message, without the five bytes of the prefix. A message of exactly the limit passes,
-and one a byte longer is refused. The largest value is the largest length a prefix declares, and the smallest keeps
-the blob cap above zero ("Calls", above).
+response it sends. Each is a count of bytes, the request limit from 1 024 to 1 073 741 824 (1 GiB) and the response
+limit from 1 024 to 4 294 967 295, and bounds the length a gRPC message's prefix declares: the encoded message,
+without the five bytes of the prefix. A message of exactly the limit passes, and one a byte longer is refused. The
+response limit's largest value is the largest length a prefix declares, and the smallest value of either keeps the
+blob cap above zero ("Calls", above). The request limit's largest value is lower because the transport reserves the
+length a request's prefix declares, up to the limit, before any byte of the body (below): a limit of 4 GiB would be
+a setting most machines cannot serve, and 1 GiB still raises the default 60 times over.
 
 The request limit is 17 MiB (17 825 792 bytes) by default, and is the same for every call. A request message over it
 is refused from its declared length, before its body is read: `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT` and the
@@ -4769,7 +4782,8 @@ byte of the body. On Linux that reservation took no memory until the bytes came 
 an allocator commits memory when it is reserved, a raised limit would let five bytes ask for that much, and where the
 system refuses the reservation (strict overcommit, an address-space limit, a declared length above memory and swap)
 the allocation fails, which ends the process: with the flag raised that far, five bytes from any peer could stop the
-server. Both are inferred from the transport's code, and were not run; the default limit is not affected. A prefix
+server. Both are inferred from the transport's code, and were not run; the default limit is not affected. The flag's
+largest value, 1 GiB, bounds one such reservation and not their sum: every open call can declare one. A prefix
 that sets the compressed flag is refused for the flag before its length is looked at, so such a message over the
 limit answers `INTERNAL`, not `PERSIA_LIMIT` (read in the transport's code, not run; ROADMAP 13.0.34).
 
@@ -4994,8 +5008,10 @@ while the server has no authentication, ROADMAP 13.0.11; port 0 picks a free one
 (default `17825792`, 17 MiB: the longest request message the server reads), `--max-response-bytes <BYTES>` (default
 `134217728`, 128 MiB: the longest `Get`, `Search` or `GetBlob` response it sends), `--version`. The two sizes are
 the message limits of §12.2 "Message sizes" (ROADMAP 13.0.12). Each takes a count of bytes written in decimal digits
-alone, from 1 024 to 4 294 967 295 (the largest length a gRPC message's prefix declares): no sign, no separator and
-no unit suffix, and a value of another form or outside that range is a usage error. The blob cap follows from
+alone: `--max-request-bytes` from 1 024 to 1 073 741 824 (1 GiB: the transport reserves the length a request's prefix
+declares, up to the limit, §12.2), `--max-response-bytes` from 1 024 to 4 294 967 295 (the largest length a gRPC
+message's prefix declares). No sign, no separator and no unit suffix: a value of another form or outside its flag's
+range is a usage error. The blob cap follows from
 `--max-response-bytes`: the smaller of 16 MiB and that limit less 16 bytes (§12.2). Raising `--max-request-bytes`
 raises the memory one request message can take in the server, and lowering it is the operator's bound on that memory
 (§12.2). The limits on load (concurrent requests, connections, deadlines, the size of the request headers) are not

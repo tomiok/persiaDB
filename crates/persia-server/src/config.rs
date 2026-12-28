@@ -35,13 +35,13 @@ pub struct Config {
     #[arg(long, value_name = "LEVEL", value_enum, default_value_t = LogLevel::Info)]
     pub log_level: LogLevel,
 
-    /// The longest request message the server reads, in bytes: a plain count from 1024 to 4294967295. A longer
-    /// message is refused (`RESOURCE_EXHAUSTED`, `PERSIA_LIMIT`). It bounds the memory one message can take.
+    /// The longest request message the server reads, in bytes: a plain count from 1024 to 1073741824 (1 GiB). A
+    /// longer message is refused (`RESOURCE_EXHAUSTED`, `PERSIA_LIMIT`). It bounds the memory one message can take.
     #[arg(
         long,
         value_name = "BYTES",
         default_value_t = DEFAULT_MAX_REQUEST_BYTES,
-        value_parser = limits::parse_bytes
+        value_parser = limits::parse_request_bytes
     )]
     pub max_request_bytes: u32,
 
@@ -52,7 +52,7 @@ pub struct Config {
         long,
         value_name = "BYTES",
         default_value_t = DEFAULT_MAX_RESPONSE_BYTES,
-        value_parser = limits::parse_bytes
+        value_parser = limits::parse_response_bytes
     )]
     pub max_response_bytes: u32,
 }
@@ -183,27 +183,52 @@ mod tests {
         }
     }
 
-    /// SPEC §14 (ROADMAP 13.0.12): each size flag takes a plain count of bytes from 1 024 to 4 294 967 295, both
-    /// ends included, and one flag does not move the other.
+    /// SPEC §14 (ROADMAP 13.0.12): each size flag takes a plain count of bytes from 1 024 to its own largest
+    /// value, 1 073 741 824 for the request limit and 4 294 967 295 for the response limit, both ends included,
+    /// and one flag does not move the other.
     #[test]
     fn a_size_flag_takes_both_ends_of_its_range() {
-        for (text, bytes) in [("1024", 1_024), ("4294967295", u32::MAX), ("65536", 65_536)] {
+        for (text, bytes) in [
+            ("1024", 1_024),
+            ("1073741824", 1_073_741_824),
+            ("1073741823", 1_073_741_823),
+            ("65536", 65_536),
+        ] {
             let config = parse(&["--db", "x", "--max-request-bytes", text]).unwrap();
             assert_eq!(config.max_request_bytes, bytes, "{text}");
             assert_eq!(config.max_response_bytes, 134_217_728, "{text}");
-
+        }
+        for (text, bytes) in [
+            ("1024", 1_024),
+            ("4294967295", u32::MAX),
+            ("1073741825", 1_073_741_825),
+            ("65536", 65_536),
+        ] {
             let config = parse(&["--db", "x", "--max-response-bytes", text]).unwrap();
             assert_eq!(config.max_response_bytes, bytes, "{text}");
             assert_eq!(config.max_request_bytes, 17_825_792, "{text}");
         }
     }
 
-    /// SPEC §14: a value outside the range, or of any other form than decimal digits, is a usage error (exit
-    /// status 2), and so is a flag with no value.
+    /// SPEC §14: a value outside the flag's own range, or of any other form than decimal digits, is a usage error
+    /// (exit status 2) that names the flag and its range, and so is a flag with no value. The request limit ends
+    /// at 1 073 741 824: one byte more is refused, and so is the response limit's largest value.
     #[test]
     fn a_size_flag_outside_its_range_or_of_another_form_is_a_usage_error() {
-        for flag in ["--max-request-bytes", "--max-response-bytes"] {
-            for text in [
+        let flags: [(&str, &str, &[&str]); 2] = [
+            (
+                "--max-request-bytes",
+                "a count of bytes from 1024 to 1073741824",
+                &["1073741825", "4294967295"],
+            ),
+            (
+                "--max-response-bytes",
+                "a count of bytes from 1024 to 4294967295",
+                &[],
+            ),
+        ];
+        for (flag, range, above) in flags {
+            let outside = [
                 "1023",
                 "0",
                 "4294967296",
@@ -219,16 +244,14 @@ mod tests {
                 "1_048_576",
                 "1,048,576",
                 "many",
-            ] {
+            ];
+            for text in outside.iter().chain(above) {
                 let err = parse(&["--db", "x", &format!("{flag}={text}")]).unwrap_err();
                 assert_eq!(err.kind(), ErrorKind::ValueValidation, "{flag}={text}");
                 assert_eq!(err.exit_code(), 2, "{flag}={text}");
                 let said = err.to_string();
                 assert!(said.contains(flag), "{said}");
-                assert!(
-                    said.contains("a count of bytes from 1024 to 4294967295"),
-                    "{said}"
-                );
+                assert!(said.contains(range), "{flag}={text}: {said}");
             }
             let err = parse(&["--db", "x", flag]).unwrap_err();
             assert_eq!(err.kind(), ErrorKind::InvalidValue, "{flag} alone");

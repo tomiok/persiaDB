@@ -124,7 +124,21 @@ critic that checked their claims against the sources) laid out the options; the 
      older server skips a field it does not know (item 3), so a message that reads as empty is refused, never
      acknowledged. The server reads a stream's next message only once the batch returned, which bounds a stream
      to one job and one decoded message, and the first failure ends the call, tonic's own stream errors
-     included: after an oversize message tonic's decoder would read the refused body as the next prefix. Nothing
+     included: after an oversize message tonic's decoder would read the refused body as the next prefix.
+     **Amended 2026-12-28 (part 37; ROADMAP 13.0.37):** flow control did not hold a stream of small messages. h2
+     (0.4.21, read) charges a connection 256 bytes less its length for every DATA frame under 256 bytes that no
+     handler has read, against half the target connection window, and past it ends the connection
+     (`too_many_data_frames`); at hyper's window of 1 MiB a stream of 3 000 one-document messages, each a frame of
+     25 bytes, was ended after some 2 300. hyper 1.13.1 and tonic 0.14.11 expose no setting for that budget (read),
+     so the server sets what it follows from: a connection window of 32 MiB, the stream window unchanged at 1 MiB.
+     One stream of frames of 16 bytes or more then meets its own window first. Two other fixes were tried and
+     dropped. A handler that reads its stream ahead of the batch in flight was not enough alone (5 runs of 5 ended):
+     the connection took in the frames before the handler ran. With a connection that also returned to the scheduler
+     after each read the stream was put when run alone, and ended in 1 of 5 runs of the whole system suite: it
+     depends on which task runs first, where the window is arithmetic. The cost: a connection may hold 32 MiB of
+     unread request bytes where it held 1 MiB, and 16 MiB of small-frame charge where it held 512 KiB; the connection
+     limit (ROADMAP 13.0.12, 13.0.24) is what bounds the sum over connections. Not run: a stream long enough to meet its window
+     (41 943 frames of 25 bytes), which is computed from h2's rule. Nothing
      ties the messages together (ADR-0064 item 1: writes are ordered, not transactional), and no all-or-nothing
      per message is promised: a rejection met while a batch is put keeps the documents before it, and a failed
      write or sync leaves the message unseen, apart from a prefix a flush inside it published, and undecided
@@ -143,7 +157,7 @@ critic that checked their claims against the sources) laid out the options; the 
      in its queue (measured: a `get` at 34 ms against 45 µs). The gate is a mitigation, and the SPEC promises
      only that the server bounds the writes it submits: on one core the gate is the pool's size, and a write
      whose call was dropped runs on, uncounted. The transport keeps tonic's defaults: the calls of a connection
-     share one window of 1 MiB, and the streams of a connection, the connections and a stream's life are
+     share one window of 1 MiB (32 MiB since ROADMAP 13.0.37, amended above), and the streams of a connection, the connections and a stream's life are
      unbounded until 13.0.12.
    - **The count key.** `persia-put-count`, a third metadata key: ASCII, decimal, on every status the `Put`
      handler returns, `0` included, the number of documents of the messages put before the failing one.
@@ -373,7 +387,12 @@ critic that checked their claims against the sources) laid out the options; the 
       (item 8: 5.0 MB in, 19.0 MB out), so one number would either refuse such a `Get` at the default or raise what
       the server reads with it. 128 MiB is above the longest text SPEC §12.2 computes for one document (some 96 MiB
       for an encoding of 16 MiB; computed, and not shown to be the maximum), so the documents that figure covers
-      read back at the default.
+      read back at the default. **Amended 2026-12-28 (part 37):** `--max-request-bytes` ends at 1 073 741 824
+      (1 GiB), not at 4 294 967 295; `--max-response-bytes` keeps its range. tonic reserves the length a request's
+      prefix declares, up to the limit (read; "The decoding of a message is not bounded here", below), and where
+      the reservation fails the process ends (inferred), so a limit of 4 GiB was a setting most machines cannot
+      serve. 1 GiB still raises the default 60 times over. A value above it is a usage error that names the flag's
+      own range. The server sends what it built itself, so the response limit reserves nothing for a peer's number.
     - **An oversize message is `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`** (this amends items 7 and 8), for a unary
       call and for a `Put` stream alike, with its `x-request-id`, and in `Put` with its `persia-put-count` as
       before. The alternative was to keep tonic's `OUT_OF_RANGE` with no key. "Too large" now has one code a client

@@ -184,9 +184,9 @@ impl<T: Unpin> tonic::codegen::tokio_stream::Stream for OneAtATime<T> {
     }
 }
 
-/// SPEC §12.2 "Load": "A stream is not read while its batch is put or waits its turn, so the transport's flow
-/// control holds a client that sends faster than the server writes." It does not hold this client: the transport
-/// ends its connection. Found by the raw peer of `limits`
+/// Fixed (ROADMAP 13.0.37), so it runs. SPEC §12.2 "Load" said: "A stream is not read while its batch is put or
+/// waits its turn, so the transport's flow control holds a client that sends faster than the server writes." It
+/// did not hold this client: the transport ended its connection. Found by the raw peer of `limits`
 /// (`one_byte_frames_with_no_pause_end_their_connection_or_are_served`), and reproduced here with the generated
 /// client and well-formed messages.
 ///
@@ -206,12 +206,11 @@ impl<T: Unpin> tonic::codegen::tokio_stream::Stream for OneAtATime<T> {
 /// 2 600, cut. The same messages handed to the client all at once ([`support::sent`]) are coalesced into frames
 /// of 32 KiB and put, which is why no other scenario met it.
 ///
-/// The test asks for what the SPEC says: the stream is put, all of it. Whichever way the leaf goes (the handler
-/// reads ahead within a bound, the transport's budget is raised, or the SPEC states the bound and what a client
-/// does about it), this is its test.
+/// The paragraphs above are the server at hyper's connection window of 1 MiB. The fix (2026-12-28) is the window:
+/// 32 MiB for a connection, so the budget is 16 MiB and one stream of frames of 16 bytes or more meets its own
+/// window of 1 MiB first (`CONNECTION_WINDOW` in `src/lib.rs`; ADR-0079 item 8 names the two fixes tried before
+/// it). This stream charges at most 693 000 of it (3 000 frames of 25 bytes or more, 231 each). The stream is put, all of it.
 #[test]
-#[ignore = "ROADMAP 13.0.37: a Put stream of many small messages is cut by the transport \
-            (too_many_data_frames), not held by flow control"]
 fn a_put_stream_of_small_messages_sent_faster_than_they_are_written_is_put() {
     const MESSAGES: usize = 3_000;
     let context = "small messages";

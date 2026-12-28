@@ -143,17 +143,34 @@ pub(crate) fn admit_documents(count: usize) -> Result<(), Status> {
     )))
 }
 
+/// The largest value of `--max-request-bytes` (SPEC §14): 1 GiB, 1 073 741 824 bytes. Under the largest length a
+/// gRPC message's prefix declares on purpose: the transport reserves the length a prefix declares, up to the limit,
+/// before any byte of the body, and where that reservation fails the process ends (SPEC §12.2 "Message sizes"). A
+/// limit of 4 GiB is a setting most machines cannot serve; this one still raises the default 60 times over.
+pub(crate) const MAX_REQUEST_BYTES_CEILING: u32 = 1 << 30;
+
+/// The value of `--max-request-bytes` (SPEC §14): [`parse_bytes`] up to [`MAX_REQUEST_BYTES_CEILING`].
+pub(crate) fn parse_request_bytes(text: &str) -> Result<u32, String> {
+    parse_bytes(text, MAX_REQUEST_BYTES_CEILING)
+}
+
+/// The value of `--max-response-bytes` (SPEC §14): [`parse_bytes`] up to 4 294 967 295, the largest length a gRPC
+/// message's prefix declares.
+pub(crate) fn parse_response_bytes(text: &str) -> Result<u32, String> {
+    parse_bytes(text, u32::MAX)
+}
+
 /// The value of a size flag (SPEC §14): a count of bytes in decimal digits alone, from [`MIN_MESSAGE_BYTES`] to
-/// 4 294 967 295, the largest length a gRPC message's prefix declares. No sign, no separator, no unit suffix: one
-/// form to parse, to document and to compare. Anything else is a usage error, with this text.
-pub(crate) fn parse_bytes(text: &str) -> Result<u32, String> {
-    let range = format!("a count of bytes from {MIN_MESSAGE_BYTES} to {}", u32::MAX);
+/// `max`, the flag's own largest value. No sign, no separator, no unit suffix: one form to parse, to document and
+/// to compare. Anything else is a usage error, with this text, which names the flag's own range.
+fn parse_bytes(text: &str, max: u32) -> Result<u32, String> {
+    let range = format!("a count of bytes from {MIN_MESSAGE_BYTES} to {max}");
     // `str::parse` would take a leading `+`.
     if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(format!("{range}, in decimal digits alone"));
     }
     match text.parse::<u32>() {
-        Ok(bytes) if bytes >= MIN_MESSAGE_BYTES => Ok(bytes),
+        Ok(bytes) if (MIN_MESSAGE_BYTES..=max).contains(&bytes) => Ok(bytes),
         // Digits that fit no `u32` are above the range, and fewer than the floor below it.
         _ => Err(format!("out of range: {range}")),
     }
@@ -181,6 +198,7 @@ mod tests {
         assert_eq!(DEFAULT_MAX_REQUEST_BYTES, 17_825_792);
         assert_eq!(DEFAULT_MAX_RESPONSE_BYTES, 134_217_728);
         assert_eq!(MIN_MESSAGE_BYTES, 1_024);
+        assert_eq!(MAX_REQUEST_BYTES_CEILING, 1_073_741_824);
         assert_eq!(MAX_PUT_DOCUMENTS, 10_000);
         assert_eq!(
             Limits::DEFAULT,
@@ -292,47 +310,71 @@ mod tests {
         assert!(admit_documents(usize::MAX).is_err());
     }
 
-    /// SPEC §14: decimal digits alone, from 1 024 to 4 294 967 295.
+    /// SPEC §14: decimal digits alone, from 1 024 to 1 073 741 824 for the request limit and to 4 294 967 295 for
+    /// the response limit, and each usage error names its own flag's range.
     #[test]
     fn a_size_flag_is_a_plain_count_of_bytes_in_its_range() {
-        assert_eq!(parse_bytes("1024"), Ok(1_024));
-        assert_eq!(parse_bytes("4294967295"), Ok(u32::MAX));
-        assert_eq!(parse_bytes("17825792"), Ok(DEFAULT_MAX_REQUEST_BYTES));
-        // Digits alone: zeros in front change no number.
-        assert_eq!(parse_bytes("0001024"), Ok(1_024));
-        for outside in ["0", "1", "1023", "4294967296", "99999999999999999999999"] {
-            let said = parse_bytes(outside).unwrap_err();
-            assert_eq!(
-                said, "out of range: a count of bytes from 1024 to 4294967295",
-                "{outside}"
-            );
+        const REQUEST: &str = "a count of bytes from 1024 to 1073741824";
+        const RESPONSE: &str = "a count of bytes from 1024 to 4294967295";
+        type Parser = fn(&str) -> Result<u32, String>;
+        let flags: [(Parser, &str, &str, u32, &[&str]); 2] = [
+            (
+                parse_request_bytes,
+                REQUEST,
+                "1073741824",
+                1_073_741_824,
+                &["1073741825", "2147483648", "4294967295", "4294967296"],
+            ),
+            (
+                parse_response_bytes,
+                RESPONSE,
+                "4294967295",
+                u32::MAX,
+                &["4294967296"],
+            ),
+        ];
+        for (parse, range, largest, largest_bytes, above) in flags {
+            assert_eq!(parse("1024"), Ok(1_024));
+            assert_eq!(parse(largest), Ok(largest_bytes));
+            assert_eq!(parse("1073741823"), Ok(1_073_741_823));
+            assert_eq!(parse("17825792"), Ok(DEFAULT_MAX_REQUEST_BYTES));
+            // Digits alone: zeros in front change no number.
+            assert_eq!(parse("0001024"), Ok(1_024));
+            let below = ["0", "1", "1023", "99999999999999999999999"];
+            for outside in below.iter().chain(above) {
+                let said = parse(outside).unwrap_err();
+                assert_eq!(said, format!("out of range: {range}"), "{outside}");
+            }
+            for form in [
+                "",
+                " ",
+                "+1024",
+                "-1024",
+                "1024 ",
+                " 1024",
+                "1_024",
+                "1,024",
+                "1.024",
+                "1024.0",
+                "1e6",
+                "0x400",
+                "1k",
+                "1K",
+                "1KiB",
+                "17MiB",
+                "17m",
+                "max",
+                "１０２４",
+            ] {
+                let said = parse(form).unwrap_err();
+                assert_eq!(
+                    said,
+                    format!("{range}, in decimal digits alone"),
+                    "{form:?}"
+                );
+            }
         }
-        for form in [
-            "",
-            " ",
-            "+1024",
-            "-1024",
-            "1024 ",
-            " 1024",
-            "1_024",
-            "1,024",
-            "1.024",
-            "1024.0",
-            "1e6",
-            "0x400",
-            "1k",
-            "1K",
-            "1KiB",
-            "17MiB",
-            "17m",
-            "max",
-            "１０２４",
-        ] {
-            let said = parse_bytes(form).unwrap_err();
-            assert_eq!(
-                said, "a count of bytes from 1024 to 4294967295, in decimal digits alone",
-                "{form:?}"
-            );
-        }
+        // What the request limit refuses above its ceiling, the response limit takes.
+        assert_eq!(parse_response_bytes("1073741825"), Ok(1_073_741_825));
     }
 }

@@ -259,7 +259,9 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   §12.2 "Message sizes", §14, ADR-0079 item 11): `--max-request-bytes`, the longest request message it reads
   (default 17 825 792, 17 MiB), and `--max-response-bytes`, the longest `Get`, `Search` or `GetBlob` response it
   sends (default 134 217 728, 128 MiB). Each takes a plain count of bytes in decimal digits, from 1 024 to
-  4 294 967 295; a unit suffix, a sign, a separator or a value outside that range is a usage error (exit status 2).
+  1 073 741 824 (1 GiB) for `--max-request-bytes` and from 1 024 to 4 294 967 295 for `--max-response-bytes`; a unit
+  suffix, a sign, a separator or a value outside the flag's range is a usage error (exit status 2). The request limit
+  ends at 1 GiB because the transport reserves the length a request's prefix declares, up to the limit.
   A request message over the limit is refused with `RESOURCE_EXHAUSTED` and `PERSIA_LIMIT`, for a unary call and a
   `Put` stream alike, with its `x-request-id` and in `Put` with `persia-put-count`. The status message names the
   limit and the flag, not the length the message declared. Lowering `--max-request-bytes` is how an operator bounds
@@ -410,6 +412,12 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 
 ### Fixed
 
+- `persia-server` puts a `Put` stream of many small messages, each in an HTTP/2 frame of its own, sent faster than
+  they are written (ROADMAP 13.0.37; SPEC §12.2 "Load", ADR-0079 item 8 amended): the transport ended such a
+  connection after some 2 300 frames, with no status of the service and no count. The server now sets the
+  connection's flow-control window to 32 MiB (a stream's stays 1 MiB), so one stream of frames of 16 bytes or more
+  is held by flow control. Shorter frames, or several such streams on one connection, can still end it; a client
+  puts several documents in one message.
 - `persia_storage::retry::RetryPolicy::run_put_if_absent` no longer reports a read-back that finds no object as
   `NotFound` (SPEC §10.1): after an `AlreadyExists` whose object is gone (deleted, or a conflict with a write in
   flight), it repeats the create within the policy's attempts, and past them the error is `Transient`, never

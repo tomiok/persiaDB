@@ -1919,12 +1919,9 @@ fn transport_failures_and_stalls_show_no_secret() {
         assert_capture_clean(&wire);
     }
     // A refused connection (nothing listens): the endpoint, not a secret, is what the transport saw.
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let closed = format!("http://{}", listener.local_addr().unwrap());
-    drop(listener);
     let clock = manual_clock();
     let options = scripted_options(&clock)
-        .endpoint(closed)
+        .endpoint(common::REFUSED_ENDPOINT)
         .credentials(aws_keys());
     let store = CloudStorage::open(&url("s3://bucket/apps"), options).unwrap();
     let err = store.get(&key("refused")).unwrap_err();

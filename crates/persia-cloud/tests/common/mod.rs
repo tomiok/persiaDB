@@ -28,6 +28,12 @@ use persia_cloud::{CloudOptions, CloudStorage, Environment};
 use persia_storage::CloudUrl;
 use persia_storage::retry::{ManualClock, RetryPolicy};
 
+/// An endpoint whose connections are refused: nothing listens on TCP port 1 of the loopback address, and no test is
+/// ever given it, since a bind to port 0 takes an ephemeral port. A port that a listener bound and gave back is not
+/// such an endpoint: the tests of one binary run in parallel, and another test's server can be given the freed port
+/// (ROADMAP 12.1.36).
+pub const REFUSED_ENDPOINT: &str = "http://127.0.0.1:1";
+
 /// The seed of a test: `PERSIA_TEST_SEED` when set (to replay a failure), `default` otherwise. Printed either way.
 pub fn seed(test: &str, default: u64) -> u64 {
     let seed = std::env::var("PERSIA_TEST_SEED")

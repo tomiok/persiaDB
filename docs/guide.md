@@ -671,7 +671,8 @@ load, such as concurrent requests, connections and deadlines (13.0.12); a contai
 with ranges (11.2.5) and the HTTP/JSON gateway (11.3.1), both in M11; reader nodes (13.2); the network clients (M14).
 Configuration is flags only (SPEC §14): `--db <PATH>` (required; a missing database is created unless `--must-exist`
 is given), `--listen <IP:PORT>` (default `127.0.0.1:7878`), `--log-level`, `--max-request-bytes <BYTES>` and
-`--max-response-bytes <BYTES>` (each a plain count of bytes from 1 024 to 4 294 967 295, with no unit suffix), and
+`--max-response-bytes <BYTES>` (each a plain count of bytes with no unit suffix, from 1 024 to 1 073 741 824 for
+requests and to 4 294 967 295 for responses), and
 `--version`. On SIGINT or SIGTERM (Ctrl-C on Windows) it stops, closes the database and exits with status 0. The
 `persia-server` in the `v0.1.0-alpha` archives is the earlier placeholder, which answers only `--version`. The
 rest of this section is the design (SPEC §12), not what runs today.
@@ -803,8 +804,8 @@ not here.
 | **M9** Blobs | Pack file, remote blobs, GC | M1, M2 | Done, 44/44 |
 | **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1.0-alpha` | M6, M7, M8, M9 | In progress, 117/125 |
 | **M11** Server | HTTP gateway, config, metrics, blob streaming (its gRPC core is 13.0) | M10 | Blocked, 0/9 |
-| **M12** Cloud | S3, GCS, Azure, cache, replicate | M2, M6, M9 | In progress, 5/57 |
-| **M13** Kubernetes | Server (13.0), lease, shards, router, Helm | M10, M12 | In progress, 16/71 |
+| **M12** Cloud | S3, GCS, Azure, cache, replicate | M2, M6, M9 | In progress, 6/57 |
+| **M13** Kubernetes | Server (13.0), lease, shards, router, Helm | M10, M12 | In progress, 18/74 |
 | **M14** SDKs | Network clients after M13 (Rust and Go 14.2–14.3, compatibility 14.4, TypeScript 14.5 also after M11's gateway); embedded SDKs after M10 (14.6) | M13 for the network clients and M11 for 14.5; M10 for 14.6 | In progress, 1/31 |
 | **M15** v1.0 | Benchmarks, hardening, format freeze | M1–M14 (benchmarks may start after M7) | In progress, 40/85 |
 
@@ -949,13 +950,13 @@ with its protocol, collection admin calls, health checks, authentication, TLS, l
 
 ### M12 — Cloud storage backends
 
-In progress (5 of 57). S3, GCS, and Azure through one synchronous storage layer (the persia-cloud crate), the remote commit
+In progress (6 of 57). S3, GCS, and Azure through one synchronous storage layer (the persia-cloud crate), the remote commit
 protocol, a block cache, replicated mode, and conformance tests against MinIO, fake-gcs-server,
 and Azurite. Documentation of IAM and request cost is part of the milestone.
 
 ### M13 — Distribution and Kubernetes
 
-In progress (16 of 71). Writer leases and fencing, reader refresh, hash sharding and the router,
+In progress (18 of 74). Writer leases and fencing, reader refresh, hash sharding and the router,
 role flags and discovery, the Helm chart, and a `kind` end-to-end test (ingest, query, kill the
 writer, fail over, roll). Resharding is a design record only for v1, with an optional prototype
 behind a flag.

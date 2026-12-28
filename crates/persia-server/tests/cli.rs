@@ -415,16 +415,29 @@ fn the_log_level_flag_sets_what_is_logged() {
     assert_eq!(stdout, "");
 }
 
-/// SPEC §14 (ROADMAP 13.0.12): each size flag takes a plain count of bytes from 1 024 to 4 294 967 295. A value
-/// one outside either end, or of any other form, is a usage error: exit status 2, a line that names the flag and
-/// the range, and nothing opened.
+/// SPEC §14 (ROADMAP 13.0.12): each size flag takes a plain count of bytes from 1 024 to its own largest value,
+/// 1 073 741 824 for `--max-request-bytes` and 4 294 967 295 for `--max-response-bytes`. A value one outside either
+/// end, or of any other form, is a usage error: exit status 2, a line that names the flag and its range, and
+/// nothing opened.
 #[test]
 fn a_size_flag_outside_its_range_or_of_another_form_exits_with_two() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("app.persia");
     let db = db.to_str().unwrap();
-    for flag in ["--max-request-bytes", "--max-response-bytes"] {
-        for value in [
+    let flags: [(&str, &str, &[&str]); 2] = [
+        (
+            "--max-request-bytes",
+            "a count of bytes from 1024 to 1073741824",
+            &["1073741825", "4294967295"],
+        ),
+        (
+            "--max-response-bytes",
+            "a count of bytes from 1024 to 4294967295",
+            &[],
+        ),
+    ];
+    for (flag, range, above) in flags {
+        let outside = [
             "1023",
             "4294967296",
             "0",
@@ -438,17 +451,15 @@ fn a_size_flag_outside_its_range_or_of_another_form_exits_with_two() {
             "1_048_576",
             "16777216.0",
             "many",
-        ] {
+        ];
+        for value in outside.iter().chain(above) {
             let given = format!("{flag}={value}");
             let out = run(&["--db", db, &given]);
             assert_eq!(out.status.code(), Some(2), "{given}");
             assert_eq!(out.stdout, b"", "{given}");
             let stderr = String::from_utf8(out.stderr).unwrap();
             assert!(stderr.contains(flag), "{given}: {stderr}");
-            assert!(
-                stderr.contains("a count of bytes from 1024 to 4294967295"),
-                "{given}: {stderr}"
-            );
+            assert!(stderr.contains(range), "{given}: {stderr}");
         }
         // The flag with no value.
         let out = run(&["--db", db, flag]);
@@ -485,10 +496,10 @@ fn probed(
     [get.err().map(refusal), put_blob.err().map(refusal)]
 }
 
-/// SPEC §14 (ROADMAP 13.0.12): the two size flags reach the server, at both ends of their range, and their
-/// defaults are 17 MiB and 128 MiB. With `--max-request-bytes 1024` a request message of more than 1 024 bytes is
-/// refused for its size; with `--max-response-bytes 1024` the blob cap is 1 008 bytes; with neither flag both
-/// requests are served.
+/// SPEC §14 (ROADMAP 13.0.12): the two size flags reach the server, at both ends of their ranges (1 073 741 824 is
+/// the request limit's largest value, 4 294 967 295 the response limit's), and their defaults are 17 MiB and
+/// 128 MiB. With `--max-request-bytes 1024` a request message of more than 1 024 bytes is refused for its size; with
+/// `--max-response-bytes 1024` the blob cap is 1 008 bytes; with neither flag both requests are served.
 #[cfg(unix)]
 #[test]
 fn the_size_flags_set_the_message_limits_and_default_to_17_and_128_mib() {
@@ -544,7 +555,7 @@ fn the_size_flags_set_the_message_limits_and_default_to_17_and_128_mib() {
     let path = dir.path().join("response.persia");
     let flags = [
         "--max-request-bytes",
-        "4294967295",
+        "1073741824",
         "--max-response-bytes",
         "1024",
     ];
