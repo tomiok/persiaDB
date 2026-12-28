@@ -163,6 +163,8 @@ impl Served {
             write_permits: WRITE_PERMITS,
             max_request_bytes,
             max_response_bytes,
+            max_connections: persia_server::DEFAULT_MAX_CONNECTIONS,
+            silent_peer_bound: Duration::MAX,
         };
         let serving = runtime.spawn(persia_server::serve(db, listener, stopped, options));
         Self {
@@ -921,6 +923,8 @@ mod admin {
             write_permits: WRITE_PERMITS,
             max_request_bytes: DEFAULT_MAX_REQUEST_BYTES,
             max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
+            max_connections: persia_server::DEFAULT_MAX_CONNECTIONS,
+            silent_peer_bound: Duration::MAX,
         };
         let serving = runtime.spawn(persia_server::serve(db, listener, stopped, options));
         let mut client = runtime.client(addr);

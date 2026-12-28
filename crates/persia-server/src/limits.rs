@@ -160,6 +160,39 @@ pub(crate) fn parse_response_bytes(text: &str) -> Result<u32, String> {
     parse_bytes(text, u32::MAX)
 }
 
+/// The default of `--max-connections` (SPEC §14, §12.2 "Load limits"): the connections the server holds at a time.
+pub const DEFAULT_MAX_CONNECTIONS: usize = 512;
+
+/// The largest value of a count flag (SPEC §14): 65 536, above any number of connections or calls one process serves
+/// well, and small enough that every count is a length on every target.
+pub(crate) const MAX_COUNT: u32 = 65_536;
+
+/// The value of `--max-connections` (SPEC §14): [`parse_count`] of connections.
+pub(crate) fn parse_connections(text: &str) -> Result<usize, String> {
+    parse_count(text, "connections", MAX_COUNT).and_then(as_length)
+}
+
+/// A count that a flag's range holds, as a length. It fits on every target the server builds for; the refusal is
+/// for one where it would not.
+fn as_length(count: u32) -> Result<usize, String> {
+    usize::try_from(count).map_err(|_| format!("{count} is more than this machine can count"))
+}
+
+/// The value of a count flag (SPEC §14): decimal digits alone, from 1 to `max`. The form of [`parse_bytes`], with
+/// the flag's own noun and range in its usage error.
+fn parse_count(text: &str, what: &str, max: u32) -> Result<u32, String> {
+    let range = format!("a count of {what} from 1 to {max}");
+    // `str::parse` would take a leading `+`.
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(format!("{range}, in decimal digits alone"));
+    }
+    match text.parse::<u32>() {
+        Ok(count) if (1..=max).contains(&count) => Ok(count),
+        // Digits that fit no `u32` are above the range, and zero is below it.
+        _ => Err(format!("out of range: {range}")),
+    }
+}
+
 /// The value of a size flag (SPEC §14): a count of bytes in decimal digits alone, from [`MIN_MESSAGE_BYTES`] to
 /// `max`, the flag's own largest value. No sign, no separator, no unit suffix: one form to parse, to document and
 /// to compare. Anything else is a usage error, with this text, which names the flag's own range.

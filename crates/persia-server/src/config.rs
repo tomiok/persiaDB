@@ -3,7 +3,9 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
-use crate::limits::{self, DEFAULT_MAX_REQUEST_BYTES, DEFAULT_MAX_RESPONSE_BYTES};
+use crate::limits::{
+    self, DEFAULT_MAX_CONNECTIONS, DEFAULT_MAX_REQUEST_BYTES, DEFAULT_MAX_RESPONSE_BYTES,
+};
 
 /// The server's flags (SPEC §14). Every flag is a promise (`docs/stability.md`): a new one states its default here
 /// and in the SPEC first.
@@ -55,6 +57,16 @@ pub struct Config {
         value_parser = limits::parse_response_bytes
     )]
     pub max_response_bytes: u32,
+
+    /// The most connections the server holds at a time: a plain count from 1 to 65536. At the limit a new connection
+    /// waits to be accepted until one ends.
+    #[arg(
+        long,
+        value_name = "COUNT",
+        default_value_t = DEFAULT_MAX_CONNECTIONS,
+        value_parser = limits::parse_connections
+    )]
+    pub max_connections: usize,
 }
 
 /// The default of `--listen` (SPEC §14).
@@ -114,6 +126,7 @@ mod tests {
                 log_level: LogLevel::Info,
                 max_request_bytes: 17_825_792,
                 max_response_bytes: 134_217_728,
+                max_connections: 512,
             }
         );
         assert!(config.listen.ip().is_loopback());
@@ -133,10 +146,13 @@ mod tests {
             "1048576",
             "--max-response-bytes",
             "2097152",
+            "--max-connections",
+            "7",
         ])
         .unwrap();
         assert_eq!(config.max_request_bytes, 1_048_576);
         assert_eq!(config.max_response_bytes, 2_097_152);
+        assert_eq!(config.max_connections, 7);
         assert_eq!(config.db, PathBuf::from("/data/app.persia"));
         assert!(config.must_exist);
         assert_eq!(config.listen, "[::1]:0".parse().unwrap());

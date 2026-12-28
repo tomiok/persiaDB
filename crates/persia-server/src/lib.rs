@@ -38,6 +38,7 @@
 
 mod blobs;
 mod config;
+mod incoming;
 mod limits;
 mod request_id;
 mod service;
@@ -58,12 +59,13 @@ use persia::{AsyncDb, ErrorCode, OpenOptions};
 use persia_proto::v1::persia_service_server::PersiaServiceServer;
 use tokio::net::TcpListener;
 use tonic::transport::Server;
-use tonic::transport::server::TcpIncoming;
 
 pub use config::{Config, DEFAULT_LISTEN, LogLevel};
+use incoming::Incoming;
 use limits::Limits;
 pub use limits::{
-    DEFAULT_MAX_REQUEST_BYTES, DEFAULT_MAX_RESPONSE_BYTES, MAX_PUT_DOCUMENTS, MIN_MESSAGE_BYTES,
+    DEFAULT_MAX_CONNECTIONS, DEFAULT_MAX_REQUEST_BYTES, DEFAULT_MAX_RESPONSE_BYTES,
+    MAX_PUT_DOCUMENTS, MIN_MESSAGE_BYTES,
 };
 use request_id::WithRequestId;
 use service::Node;
@@ -73,6 +75,11 @@ use service::Node;
 ///
 /// It bounds the wait for connections only: the close that follows, with its final commit, is never cut.
 pub const STOP_BOUND: Duration = Duration::from_secs(5);
+
+/// How long a connection's peer may send nothing after its accept before the server closes it (SPEC §12.2 "Load
+/// limits"): 10 seconds, a constant. Without it, peers that connect and say nothing would hold `--max-connections`.
+/// A peer that has sent a byte is not timed again.
+pub const SILENT_PEER_BOUND: Duration = Duration::from_secs(10);
 
 /// The flow-control window of one HTTP/2 stream (SPEC §12.2 "Load"): what a call may send before the server read it.
 /// 64 KiB, where hyper's default is 1 MiB: [`CONNECTION_WINDOW`] is 32 times this, so the smaller this is, the less a
@@ -152,6 +159,12 @@ pub struct ServeOptions {
     /// The longest `Get`, `Search` or `GetBlob` response the server sends, in bytes (SPEC §12.2 "Message sizes"):
     /// `--max-response-bytes`, whose default is [`DEFAULT_MAX_RESPONSE_BYTES`]. The blob cap follows from it.
     pub max_response_bytes: u32,
+    /// The most connections the server holds at a time, at least one (SPEC §12.2 "Load limits"): `--max-connections`,
+    /// whose default is [`DEFAULT_MAX_CONNECTIONS`]. At the limit the server accepts nothing until one ends.
+    pub max_connections: usize,
+    /// How long a connection's peer may send nothing after its accept: the binary passes [`SILENT_PEER_BOUND`]. A
+    /// value for the reason `stop_bound` is one.
+    pub silent_peer_bound: Duration,
 }
 
 /// The size of the write gate for a database opened with `async_threads` threads (SPEC §14): one fewer than the
@@ -256,6 +269,8 @@ pub fn run(config: &Config) -> Result<(), Failure> {
             write_permits: write_permits(threads),
             max_request_bytes: config.max_request_bytes,
             max_response_bytes: config.max_response_bytes,
+            max_connections: config.max_connections,
+            silent_peer_bound: SILENT_PEER_BOUND,
         };
         serve(db, listener, stop.received(), bounded)
             .await
@@ -316,7 +331,7 @@ async fn serve_node<F>(
 where
     F: Future<Output = ()>,
 {
-    let served = accept(&node, listener, stop, options.stop_bound).await;
+    let served = accept(&node, listener, stop, options).await;
     tracing::info!("stopping: closing the database");
     // Outside every race, whatever the wait returned: the bound covers the wait for connections only. A close
     // that is cut finishes on a detached thread, which the process's exit would kill in its final commit.
@@ -352,11 +367,12 @@ async fn accept<F>(
     node: &Arc<Node>,
     listener: TcpListener,
     stop: F,
-    bound: Duration,
+    options: ServeOptions,
 ) -> anyhow::Result<Drain>
 where
     F: Future<Output = ()>,
 {
+    let bound = options.stop_bound;
     let addr = listener
         .local_addr()
         .context("reading the listener's address")?;
@@ -366,7 +382,9 @@ where
     let timer = tokio::time::sleep(Duration::MAX);
     tokio::pin!(timer);
     tracing::info!("listening on {addr}");
-    let incoming = TcpIncoming::from(listener).with_nodelay(Some(true));
+    // The server's own listener, not tonic's: it holds the limit on connections, waits after an accept the system
+    // refused, and times a peer that never speaks (SPEC §12.2 "Load limits"; ROADMAP 13.0.24).
+    let incoming = Incoming::new(listener, options.max_connections, options.silent_peer_bound);
     let (tell, begun) = tokio::sync::oneshot::channel::<()>();
     let stopping = Arc::clone(node);
     // What the transport is given as its stop: the phase turns first, so no write is queued once the transport
@@ -509,6 +527,8 @@ mod tests {
         write_permits: GATE,
         max_request_bytes: DEFAULT_MAX_REQUEST_BYTES,
         max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
+        max_connections: DEFAULT_MAX_CONNECTIONS,
+        silent_peer_bound: Duration::MAX,
     };
 
     /// A bound that passes about a millisecond after the stop. It orders nothing: it is for a stop beside a peer
@@ -518,6 +538,8 @@ mod tests {
         write_permits: GATE,
         max_request_bytes: DEFAULT_MAX_REQUEST_BYTES,
         max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
+        max_connections: DEFAULT_MAX_CONNECTIONS,
+        silent_peer_bound: Duration::MAX,
     };
 
     /// Far enough away that the database never commits by its own clock in a test: only a call or the close does.
@@ -766,7 +788,11 @@ mod tests {
                     let stop = async move {
                         stopped.await.ok();
                     };
-                    accept(&accepting, listener, stop, bound).await
+                    let options = ServeOptions {
+                        stop_bound: bound,
+                        ..UNBOUNDED
+                    };
+                    accept(&accepting, listener, stop, options).await
                 });
                 let peer = if with_peer {
                     Some(silent_connection(addr).await)

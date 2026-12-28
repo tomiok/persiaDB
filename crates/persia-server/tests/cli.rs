@@ -127,6 +127,8 @@ fn help_names_every_flag_and_exits_zero() {
             "[default: 17825792]",
             "--max-response-bytes <BYTES>",
             "[default: 134217728]",
+            "--max-connections <COUNT>",
+            "[default: 512]",
             "--version",
         ] {
             assert!(help.contains(part), "{flag}: {part} in\n{help}");

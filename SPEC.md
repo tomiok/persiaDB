@@ -4743,10 +4743,11 @@ server queues none of it.
   until the transport has dropped it. A connection whose peer has sent no byte 10 seconds after its accept is
   closed (a constant): without that, peers that connect and send nothing would hold the limit. A peer that has
   spoken may then stay idle for as long as it likes, as a client's pooled connection does, and counts. An accept
-  that the operating system refuses for want of file descriptors or memory (`EMFILE`, `ENFILE`, `ENOBUFS`,
-  `ENOMEM`) is tried again after 100 ms, not at once (ROADMAP 13.0.24: the transport's own loop retried with no
-  pause, which took a whole core); the connections the server holds are served meanwhile. Any other failed accept
-  (a connection its peer already reset) is tried again at once.
+  that fails is tried again after 100 ms, not at once: for want of file descriptors or memory (`EMFILE`, `ENFILE`,
+  `ENOBUFS`, `ENOMEM`) or for any reason the server does not know (ROADMAP 13.0.24: the transport's own loop
+  retried with no pause, which took a whole core); the connections the server holds are served meanwhile, and a
+  run of such failures is logged as one warning. Only an accept that failed for its own connection, which its peer
+  reset or aborted first, is tried again at once: the next one is another connection.
 - **Concurrent requests.** The server serves at most `--max-concurrent-requests` calls at a time, over all
   connections (default 128). A call over that is answered at once, `UNAVAILABLE` with `PERSIA_TRANSIENT`, before its
   request message is read, and waits nowhere: it is worth retrying with backoff ("Errors", below). A call counts

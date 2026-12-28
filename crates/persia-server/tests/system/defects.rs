@@ -76,11 +76,11 @@ fn cpu_ticks(pid: u32) -> u64 {
         .sum()
 }
 
-/// A server with more pending connections than file descriptors retries the failed accept (`EMFILE`) with no pause
-/// (tonic's accept loop), which takes a whole core until a descriptor is free: about 100 ticks in the second
-/// measured here, against 0 for an idle server.
+/// Fixed (ROADMAP 13.0.24), so it runs. A server with more pending connections than file descriptors retried the
+/// failed accept (`EMFILE`) with no pause (tonic's accept loop), which took a whole core until a descriptor was free:
+/// about 100 ticks in the second measured here, against 0 for an idle server. The server now accepts on a listener of
+/// its own, which waits 100 ms after an accept the system refused (SPEC §12.2 "Load limits").
 #[test]
-#[ignore = "ROADMAP 13.0.24: the accept loop spins while the process is out of file descriptors"]
 fn a_server_out_of_file_descriptors_does_not_spin() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("app.persia");
