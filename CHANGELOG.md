@@ -126,7 +126,8 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   stored, with its field ids (ROADMAP 13.0.23); `ListCollections` returns every name in byte order, and refuses a
   `min_seq` above the node's newest commit with `ABORTED` and `PERSIA_CONFLICT`. Flags: `--db` (required; a missing
   database is created), `--must-exist`, `--listen <IP:PORT>` (default `127.0.0.1:7878`: loopback, since the server
-  has no authentication yet), `--log-level` and `--version`. It stops on SIGINT or SIGTERM (Ctrl-C on Windows;
+  has no authentication yet), `--log-level` and `--version`; the two flags of the message limits came with ROADMAP
+  13.0.12 (below). It stops on SIGINT or SIGTERM (Ctrl-C on Windows;
   ROADMAP 13.0.20): it stops accepting, refuses with `UNAVAILABLE` and `PERSIA_CLOSED` the writes that reach it
   from then on, serves reads and the calls in flight, waits at most 5 seconds for its connections to end (a peer
   that never answers the shutdown, or one that connected and sent nothing, holds that wait for 5 seconds and no
@@ -174,16 +175,16 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   `PERSIA_CONFLICT`, also when the collection does not exist. A name no collection has is `NOT_FOUND` for both
   calls, and the collection is looked up at every call. A `Delete` that reaches the service once the server is
   stopping is refused with `UNAVAILABLE` and `PERSIA_CLOSED` and is not applied.
-- `persia-server` reads a request message of at most 17 MiB (17 825 792 bytes; ROADMAP 13.0.5, SPEC §12.2 "Message
-  sizes", ADR-0079 item 8): one fixed limit for every call, with no flag, above the 16 MiB of the longest JSON text
-  the embedded `put_json` takes (SPEC §6.4.1). A longer message is refused from its declared length, before its
-  body is read, with tonic's `OUT_OF_RANGE` and no `persia-error-code`: before the service runs for a unary call,
-  and in `Put` when the stream reaches that message. A schema over its own 4 MiB, in a message under the limit, is
-  refused by the schema's rule (`INVALID_ARGUMENT`), not by the transport. The server does not
-  bound what it sends: a `Get` response can be larger than the text that was put (about six times at worst, some
+- `persia-server` reads a request message of at most 17 MiB by default (17 825 792 bytes; ROADMAP 13.0.5, SPEC §12.2
+  "Message sizes", ADR-0079 items 8 and 11): one limit for every call, above the 16 MiB of the longest JSON text the
+  embedded `put_json` takes (SPEC §6.4.1), and a setting, `--max-request-bytes` (ROADMAP 13.0.12, below). A longer
+  message is refused from its declared length, before its body is read, with `RESOURCE_EXHAUSTED` and
+  `PERSIA_LIMIT`: before its handler runs for a unary call, and in `Put` when the stream reaches that message. A
+  schema over its own 4 MiB, in a message under the limit, is refused by the schema's rule (`INVALID_ARGUMENT`), not
+  by the message's size. A `Get` response can be larger than the text that was put (about six times at worst, some
   96 MiB for a document whose encoding is 16 MiB), so a client that reads large documents back raises its own
-  receive limit (4 MiB by default in tonic). The size as a setting, a send limit, concurrency and deadlines are
-  ROADMAP 13.0.12.
+  receive limit (4 MiB by default in tonic); what the server itself sends is bounded by `--max-response-bytes`
+  (below). Concurrency and deadlines are ROADMAP 13.0.12.
 - `persia-server` serves `Put` (ROADMAP 13.0.5; SPEC §12.2, ADR-0079 item 8): a client stream whose messages are
   each one batch for one collection (a stream may name several), put in order through `put_batch_json`; the server
   reads the next message only once the batch returned. A message with no document is `INVALID_ARGUMENT`; a stream
@@ -193,12 +194,14 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   that does not read, or a document the schema refuses, refuses its whole message; a rejection met while the batch
   is put (a limit of the memtable, a collection changed) keeps the documents before it; a failed write or sync
   leaves the message unseen, apart from a prefix a flush inside it published, and undecided until the server
-  restarts, and later writes answer `PERSIA_POISONED`. "Too large" has three answers: a message over 17 MiB ends
-  the stream with tonic's `OUT_OF_RANGE` and no `persia-error-code`, a document's text over 16 MiB is
-  `INVALID_ARGUMENT`, and a text under 16 MiB whose encoding is over 16 MiB is `RESOURCE_EXHAUSTED` with
-  `PERSIA_LIMIT`. Every status the `Put` handler returns carries a third metadata key, `persia-put-count`: in
-  decimal, the number of documents of the messages put before the failing one, 0 included. tonic's own stream
-  errors carry it too, with their code and message unchanged; a status without the key says nothing about what was
+  restarts, and later writes answer `PERSIA_POISONED`. "Too large" has four answers: a message over the request
+  limit (17 MiB by default) ends the stream with `RESOURCE_EXHAUSTED` and `PERSIA_LIMIT`, and so does a message of
+  more than 10 000 documents (ROADMAP 13.0.12, below); a document's text over 16 MiB is `INVALID_ARGUMENT`; and a
+  text under 16 MiB whose encoding is over 16 MiB is `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`. Every status the
+  `Put` handler returns carries a third metadata key, `persia-put-count`: in
+  decimal, the number of documents of the messages put before the failing one, 0 included. tonic's own stream errors
+  (a message that does not decode, a stream that ends inside a message) carry it too, with their code and message
+  unchanged; a status without the key says nothing about what was
   put (a client deadline that passed is tonic's `CANCELLED`, with no count). A stream open when the server stops
   reads no further message and is answered `UNAVAILABLE` with `PERSIA_CLOSED` and its count, after the batch it is
   applying. The end of a stream writes nothing. The server bounds the writes it submits to the database at a time
@@ -221,16 +224,17 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   commit that publishes a new snapshot, a merge included (a `Commit` with nothing to flush publishes none): page
   again from the top (the code does not tell a stale cursor from a malformed request; ROADMAP 13.0.30). A client
   that cancels or disconnects stops its search: one still queued never runs, one that started stops at its next
-  check. A stopping server still serves `Search`, until its database closes. The server does not bound the
-  response: a page holds up to 10 000 hits with their whole documents, so a client keeps it small with `limit`
-  and `projection` and raises its own receive limit (4 MiB by default in tonic) for a larger one; a send limit is
-  ROADMAP 13.0.12.
+  check. A stopping server still serves `Search`, until its database closes. A page holds up to 10 000 hits with
+  their whole documents, and a response over `--max-response-bytes` (128 MiB by default; ROADMAP 13.0.12, below) is
+  refused with `RESOURCE_EXHAUSTED` and `PERSIA_LIMIT`: a client keeps a page small with `limit` and `projection`,
+  and raises its own receive limit (4 MiB by default in tonic) for a response over that.
 - `persia-server` serves `PutBlob` and `GetBlob` (ROADMAP 13.0.7; SPEC §12.2, ADR-0079 item 10), so it serves
   every call of `persia.proto` v1: from this server `UNIMPLEMENTED` now means a method the protocol does not have.
   Both calls are unary, the embedded `put_blob` and `get_blob_range` over the whole blob, and one message carries
-  at most 16 MiB (16 777 216 bytes) of blob data. `PutBlob` data over that cap is `RESOURCE_EXHAUSTED` with
-  `PERSIA_LIMIT` and nothing is stored; a message over the 17 MiB receive limit stays tonic's `OUT_OF_RANGE`,
-  which no request the cap allows meets. `PutBlob` answers once the blob is durable, with no `Commit`; it is a
+  at most 16 MiB (16 777 216 bytes) of blob data, or 16 bytes less than `--max-response-bytes` where that is smaller
+  (ROADMAP 13.0.12, below). `PutBlob` data over that cap is `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT` and nothing is
+  stored; a message over the request limit is refused with the same code, which at the default limits no request the
+  cap allows meets. `PutBlob` answers once the blob is durable, with no `Commit`; it is a
   write, so it takes its turn among the writes, a stopping server refuses it and a read-only one answers
   `FAILED_PRECONDITION`, and a blob does not move `manifest_seq`. An empty `mime` is the embedded default; more
   than 32 `user_meta` entries, counted before the server gathers them, and a `user_meta` key given twice are each
@@ -251,6 +255,30 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   another `size` or `chunk_size` is `INVALID_ARGUMENT`. A stopping server still serves `GetBlob`. A client reads a
   blob over 4 MiB only with its own receive limit raised (tonic's default): the longest `GetBlobResponse` is
   16 777 232 bytes, so a limit of 17 MiB reads every blob. Streamed blob calls with ranges are ROADMAP 11.2.5.
+- `persia-server` takes two flags for its message limits (ROADMAP 13.0.12, the half that is about messages; SPEC
+  §12.2 "Message sizes", §14, ADR-0079 item 11): `--max-request-bytes`, the longest request message it reads
+  (default 17 825 792, 17 MiB), and `--max-response-bytes`, the longest `Get`, `Search` or `GetBlob` response it
+  sends (default 134 217 728, 128 MiB). Each takes a plain count of bytes in decimal digits, from 1 024 to
+  4 294 967 295; a unit suffix, a sign, a separator or a value outside that range is a usage error (exit status 2).
+  A request message over the limit is refused with `RESOURCE_EXHAUSTED` and `PERSIA_LIMIT`, for a unary call and a
+  `Put` stream alike, with its `x-request-id` and in `Put` with `persia-put-count`. The status message names the
+  limit and the flag, not the length the message declared. Lowering `--max-request-bytes` is how an operator bounds
+  the memory one message can take: the transport decodes a whole message before any handler runs, and a decoded
+  message can take a multiple of its length: measured by a system test, a message of the default limit that is all
+  empty entries took about 221 MiB as a `Put` (13 times the message) and 425 MiB as a `PutBlob` of `user_meta` entries
+  (25 times), on Linux in a debug build (a bound before the decoding is ROADMAP 13.0.34). Raising it raises that
+  memory. The limits on load (concurrent requests, connections, deadlines) are still ROADMAP 13.0.12.
+- `persia-server` bounds the responses that carry stored data back (ROADMAP 13.0.12; SPEC §12.2 "Message sizes",
+  ADR-0079 item 11). A `Get` or `Search` response longer than `--max-response-bytes` is refused with
+  `RESOURCE_EXHAUSTED` and `PERSIA_LIMIT`; the status message names the response's length, the limit and the flag,
+  and for `Search` the client's levers, `limit` and `projection`. The check comes once the response's text is built
+  (a bound while it is written is ROADMAP 13.0.35). `GetBlob` is bounded before it reads, by the blob cap, the
+  smaller of 16 MiB and `--max-response-bytes` less 16 bytes: `PutBlob` refuses data over it and `GetBlob` a
+  reference whose `size` is over it, so every blob `PutBlob` took fits a `GetBlob` answer. No other response is
+  checked, so no write is refused for its answer after it was applied.
+- `persia-server` refuses a `Put` message of more than 10 000 documents (ROADMAP 13.0.12; SPEC §12.2, ADR-0079
+  item 11): `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`, before the message waits its turn among the writes, and the
+  status carries the stream's `persia-put-count`. A client sends more documents in further messages of the stream.
 
 ### Changed
 
@@ -425,6 +453,18 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   `Io` too, as `SearchResponse::to_json` does, where they answered `InvalidArgument` or `Limit`. No signature
   changes. For `persia-server` it means no storage `NotFound` or `InvalidInput` reaches a caller's code (SPEC
   §12.2 "Errors").
+- `persia`, `persia-server`: a filter nested too deep is `Limit` at every depth (ROADMAP 13.0.32; SPEC §7.1.2,
+  §7.1.4). Past the 32 levels of `max_depth` it was `Limit` ("nested deeper than 32 levels") only while the JSON
+  parser could still read the text: from 126 nested `not`s in a request (127 in a filter given to `filter_json` or
+  `soft_filter_json`), and from 63 and 64 levels of `and` or `or`, the same fault answered `InvalidArgument`
+  ("recursion limit exceeded"), `INVALID_ARGUMENT` over gRPC, so a client that branches on the code was told at one
+  depth that a limit was passed and at the next that its request was malformed. The request and filter readers now
+  count the nesting themselves, at most 126 arrays and objects from the text's root: past that, the nesting of
+  filters answers as every filter past `max_depth` does (`RESOURCE_EXHAUSTED` with `PERSIA_LIMIT` from `Search`),
+  also when the text is malformed further on, such as 100 000 nested filters never closed, which was
+  `InvalidArgument`. Any other nesting past the bound (a deep `q`, `sort` or `relax`, a deep value inside a `term`)
+  stays `InvalidArgument`, as at every depth, with a message that states the bound. A filter within the limits
+  reads as before, and `put_json` is unchanged.
 
 ## [0.1.0-alpha] - 2026-12-14
 

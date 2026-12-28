@@ -565,19 +565,19 @@ fn a_put_stream_open_at_the_stop_is_answered_and_what_it_put_is_kept() {
 }
 
 /// HTTP/2's client preface (RFC 9113 §3.4), and the frame types and the flag the raw peers use (§6).
-const PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
-const HEADERS: u8 = 1;
-const RST_STREAM: u8 = 3;
-const SETTINGS: u8 = 4;
-const PING: u8 = 6;
-const GOAWAY: u8 = 7;
+pub(super) const PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+pub(super) const HEADERS: u8 = 1;
+pub(super) const RST_STREAM: u8 = 3;
+pub(super) const SETTINGS: u8 = 4;
+pub(super) const PING: u8 = 6;
+pub(super) const GOAWAY: u8 = 7;
 /// `ACK` on SETTINGS and PING.
-const ACK: u8 = 0x1;
+pub(super) const ACK: u8 = 0x1;
 /// `END_HEADERS` on HEADERS, without `END_STREAM`: the request's body is still to come.
-const END_HEADERS: u8 = 0x4;
+pub(super) const END_HEADERS: u8 = 0x4;
 
 /// One HTTP/2 frame: its 9-byte header (length, type, flags, stream), then the payload.
-fn frame(kind: u8, flags: u8, stream: u32, payload: &[u8]) -> Vec<u8> {
+pub(super) fn frame(kind: u8, flags: u8, stream: u32, payload: &[u8]) -> Vec<u8> {
     let [_, high, middle, low] = u32::try_from(payload.len()).unwrap().to_be_bytes();
     let mut bytes = vec![high, middle, low, kind, flags];
     bytes.extend_from_slice(&stream.to_be_bytes());

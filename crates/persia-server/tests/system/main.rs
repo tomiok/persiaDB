@@ -12,7 +12,11 @@
 //!   server, a search of a cut file, and a blob of a cut pack.
 //! - `resources`: a write the file system refuses (a create's, a `Put`'s, a `PutBlob`'s), a server out of file
 //!   descriptors, and the peak memory of blob calls of the cap, measured.
-//! - `defects`: what the scenarios found and is not fixed yet, as ignored tests with their ROADMAP leaves.
+//! - `limits`: the message limits under the binary's flags (ROADMAP 13.0.12): a raw peer (`peer`) that declares a
+//!   length and sends nothing, a kill after a refusal, a restart under another limit, load beside a refusal, the
+//!   stop; and the filter nesting bound (ROADMAP 13.0.32) in every shape of chain.
+//! - `defects`: what the scenarios found and is not fixed yet, as ignored tests with their ROADMAP leaves, and the
+//!   tests of the ones fixed since, which run.
 //!
 //! Every scenario that draws numbers draws them from [`Rng`], seeded by [`seed`]: `PERSIA_SYSTEM_SEED=<n>` replays a
 //! run, and the default seed is fixed. The seeded loops name the seed in the failures of their own assertions; a
@@ -43,6 +47,8 @@ mod crash;
 mod defects;
 mod files;
 mod hostile;
+mod limits;
+mod peer;
 mod resources;
 mod signals;
 mod soak;
@@ -59,12 +65,12 @@ use std::time::{Duration, Instant};
 
 use persia::{Db, Document, OpenOptions};
 use persia_proto::v1 as proto;
+use serde_json::Value;
 use tonic::metadata::MetadataMap;
 use tonic::transport::Endpoint;
 use tonic::{Code, Status};
 
-use support::json::Json;
-use support::{Client, Rng, seed};
+use support::{Client, Rng, parsed, seed};
 
 /// How long a wait may take. Only a failure takes this long.
 const LIMIT: Duration = Duration::from_secs(40);
@@ -449,22 +455,14 @@ fn search(
         .map(|found| found.into_inner().response_json)
 }
 
-/// The whole number a JSON number writes: the tests' reader keeps numbers as `f64`, exact for the versions and the
-/// sizes of these scenarios.
-#[track_caller]
-fn whole<T: std::str::FromStr>(number: &Json) -> T
-where
-    T::Err: std::fmt::Debug,
-{
-    format!("{:.0}", number.number()).parse().unwrap()
-}
-
 /// The documents of a search response's hits, in their order (SPEC §7.5.2): each hit's `document`.
 #[track_caller]
-fn hit_documents(response_json: &str) -> Vec<Json> {
-    let response = Json::parse(response_json);
-    let hits = response.at("hits").list();
-    hits.iter().map(|hit| hit.at("document").clone()).collect()
+fn hit_documents(response_json: &str) -> Vec<Value> {
+    let response = parsed(response_json);
+    let hits = response.get("hits").unwrap().as_array().unwrap();
+    hits.iter()
+        .map(|hit| hit.get("document").unwrap().clone())
+        .collect()
 }
 
 /// The ids of a search response's hits, sorted: what a search found, whatever its ranking.
@@ -472,7 +470,7 @@ fn hit_documents(response_json: &str) -> Vec<Json> {
 fn hit_ids(response_json: &str) -> Vec<String> {
     let mut ids: Vec<String> = hit_documents(response_json)
         .iter()
-        .map(|document| document.at("id").text().to_owned())
+        .map(|document| document.get("id").unwrap().as_str().unwrap().to_owned())
         .collect();
     ids.sort_unstable();
     ids

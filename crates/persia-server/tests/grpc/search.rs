@@ -4,8 +4,9 @@
 //! What the server must answer is taken from the embedded API on the *served* database's own handle (`Served`
 //! keeps one), with no write between the two searches: a hit's cursor holds its snapshot's seq and its memtable
 //! view's version (SPEC §7.4), so a second database would write another text for the same documents. The fields of
-//! a response are read with the tests' own JSON reader ([`Json`]): the server never parses the text, and the crate
-//! has no JSON dependency.
+//! a response are read through `serde_json`, a dev-dependency of the crate: the server never parses the text, and the
+//! crate has no direct JSON dependency outside its tests. `serde_json`'s `Value` sorts an object's keys, so the tests that
+//! check the order of a response's keys read it from the response's text ([`keys_as_written`]).
 //!
 //! A search that relaxes has a time budget, 50 ms by default, that truncates its page when it passes (SPEC §7.6).
 //! Every request here either does not relax (`"relax": false`) or sets the largest budget (`RELAXED`, 60 s, the
@@ -16,12 +17,13 @@
 //! documents (SPEC §8.5), where the test that commits most, the cursor test, leaves two segments and deletes
 //! nothing. So nothing but a test's own writes and commits moves a snapshot.
 
+use serde_json::{Value, json};
 use tonic::Status;
 
 use super::documents::assert_refused;
 use super::errors::{ERROR_CODE, is_generated, request_id, text};
 use super::put::{TITLED, batch, put};
-use super::support::json::Json;
+use super::support::{key_offset, keys_as_written, parsed};
 use super::*;
 
 /// A `notes` collection to search: a text field, a keyword to filter and count by, a number to sort by.
@@ -77,19 +79,21 @@ fn embedded_refusal(
 }
 
 /// The ids of a response's hits, in their order.
-fn ids(response: &Json) -> Vec<&str> {
-    response
-        .at("hits")
-        .list()
-        .iter()
-        .map(|hit| hit.at("document").at("id").text())
+fn ids(response: &Value) -> Vec<&str> {
+    let hits = response.get("hits").unwrap().as_array().unwrap();
+    hits.iter()
+        .map(|hit| {
+            let document = hit.get("document").unwrap();
+            document.get("id").unwrap().as_str().unwrap()
+        })
         .collect()
 }
 
 /// The cursor of a response's last hit: where the next page starts (SPEC §7.4).
-fn last_cursor(response: &Json) -> String {
-    let hits = response.at("hits").list();
-    hits.last().unwrap().at("cursor").text().to_owned()
+fn last_cursor(response: &Value) -> String {
+    let hits = response.get("hits").unwrap().as_array().unwrap();
+    let cursor = hits.last().unwrap().get("cursor").unwrap();
+    cursor.as_str().unwrap().to_owned()
 }
 
 /// Documents `first..last` of the searched collection: every title holds "red shoe", every third brand is `acme`.
@@ -151,6 +155,7 @@ fn start_searched() -> (Served, Client) {
 /// §7.6: for a query that matches only relaxed, what was relaxed and each hit's level; for one that matches as
 /// written, `exact` with nothing applied; and for a plain search, no level on the hits.
 #[test]
+#[allow(clippy::too_many_lines)] // one collection through a search of each kind, each with its response's fields
 fn a_search_of_a_collection_made_over_the_channel_carries_the_relaxation() {
     let served = Served::start(OpenOptions::new());
     let mut client = served.client();
@@ -182,72 +187,97 @@ fn a_search_of_a_collection_made_over_the_channel_carries_the_relaxation() {
     let request = format!(r#"{{"q": "red shoes", "relax": {RELAXED}}}"#);
     let found = search(&served, &mut client, "shoes", &request, 0).unwrap();
     assert_eq!(found.manifest_seq, seq, "read after the search");
-    let response = Json::parse(&found.response_json);
+    let response = parsed(&found.response_json);
+    // The order is the text's: `serde_json` sorts the keys of the value it reads.
     assert_eq!(
-        response.keys(),
+        keys_as_written(&found.response_json, &response),
         ["hits", "facets", "relaxation", "query_truncated"],
         "the keys of SPEC §7.5.2, in its order"
     );
     assert_eq!(ids(&response), ["a"]);
-    let relaxation = response.at("relaxation");
-    assert_eq!(relaxation.at("level").text(), "exact");
-    assert_eq!(relaxation.at("applied").list(), []);
-    assert_eq!(relaxation.at("original").text(), "red shoes");
-    assert_eq!(relaxation.at("effective").text(), "red shoes");
-    assert!(!relaxation.at("truncated").bool());
-    assert!(!relaxation.at("filters_dropped").bool());
-    assert_eq!(relaxation.get("fallback"), None, "absent, never null");
-    let hit = &response.at("hits").list()[0];
+    let relaxation = &response["relaxation"];
+    assert_eq!(relaxation["level"].as_str().unwrap(), "exact");
+    assert_eq!(relaxation["applied"], json!([]));
+    assert_eq!(relaxation["original"].as_str().unwrap(), "red shoes");
+    assert_eq!(relaxation["effective"].as_str().unwrap(), "red shoes");
+    assert!(!relaxation["truncated"].as_bool().unwrap());
+    assert!(!relaxation["filters_dropped"].as_bool().unwrap());
+    let fallback = relaxation.as_object().unwrap().get("fallback");
+    assert_eq!(fallback, None, "absent, never null");
+    let hit = &response["hits"].as_array().unwrap()[0];
     assert_eq!(
-        hit.at("document"),
-        &Json::parse(r#"{"id": "a", "price": 80, "title": "red shoes"}"#),
+        hit["document"],
+        json!({"id": "a", "price": 80, "title": "red shoes"}),
+        "the document as `get` writes it"
+    );
+    // And its keys in the order `get` writes them, read from the text: the first object after the response's
+    // `"hits"` is the first hit, and the first after that hit's `"document"` is the document.
+    let raw = found.response_json.as_str();
+    let first_hit = raw.get(key_offset(raw, "hits")..).unwrap();
+    let document = first_hit.get(key_offset(first_hit, "document")..).unwrap();
+    assert_eq!(
+        keys_as_written(document, &hit["document"]),
+        ["id", "price", "title"],
         "the document as `get` writes it"
     );
     // A hit of a relaxed search states its level, also when the search stopped at L0.
-    assert_eq!(hit.at("level").text(), "exact");
-    assert_eq!(hit.at("step").number(), 0.0);
-    assert!(hit.at("rank_score").number() > 0.0, "{hit:?}");
-    assert!(!response.at("query_truncated").bool());
+    assert_eq!(hit["level"].as_str().unwrap(), "exact");
+    assert_eq!(hit["step"].as_u64().unwrap(), 0);
+    assert!(hit["rank_score"].as_f64().unwrap() > 0.0, "{hit:?}");
+    assert!(!response["query_truncated"].as_bool().unwrap());
 
     // A query that matches only relaxed: no title holds "shoez". As written it finds nothing, which is not an
     // error, and a plain search's hits would have no level.
     let request = r#"{"q": "red shoez", "relax": false}"#;
     let found = search(&served, &mut client, "shoes", request, 0).unwrap();
-    let response = Json::parse(&found.response_json);
+    let response = parsed(&found.response_json);
     assert_eq!(ids(&response), Vec::<&str>::new());
-    let relaxation = response.at("relaxation");
-    assert_eq!(relaxation.at("level").text(), "exact");
-    assert_eq!(relaxation.at("applied").list(), []);
+    let relaxation = &response["relaxation"];
+    assert_eq!(relaxation["level"].as_str().unwrap(), "exact");
+    assert_eq!(relaxation["applied"], json!([]));
 
     let request = format!(r#"{{"q": "red shoez", "relax": {RELAXED}}}"#);
     let found = search(&served, &mut client, "shoes", &request, 0).unwrap();
-    let response = Json::parse(&found.response_json);
-    let relaxation = response.at("relaxation");
-    assert_ne!(relaxation.at("level").text(), "exact", "{response:?}");
-    assert!(!relaxation.at("applied").list().is_empty(), "{response:?}");
-    assert_eq!(relaxation.at("original").text(), "red shoez");
-    assert!(!relaxation.at("truncated").bool(), "{response:?}");
+    let response = parsed(&found.response_json);
+    let relaxation = &response["relaxation"];
+    assert_ne!(
+        relaxation["level"].as_str().unwrap(),
+        "exact",
+        "{response:?}"
+    );
+    assert!(
+        !relaxation["applied"].as_array().unwrap().is_empty(),
+        "{response:?}"
+    );
+    assert_eq!(relaxation["original"].as_str().unwrap(), "red shoez");
+    assert!(!relaxation["truncated"].as_bool().unwrap(), "{response:?}");
     let found_ids = ids(&response);
     assert_eq!(
         found_ids.first(),
         Some(&"a"),
         "the closest document first: {response:?}"
     );
-    for hit in response.at("hits").list() {
+    for hit in response["hits"].as_array().unwrap() {
         // What the relaxation did to find this hit: a level past L0, and the step that found it.
-        assert_ne!(hit.at("level").text(), "exact", "{hit:?}");
-        assert!(hit.at("step").number() >= 1.0, "{hit:?}");
-        assert!(hit.get("rank_score").is_some(), "{hit:?}");
+        assert_ne!(hit["level"].as_str().unwrap(), "exact", "{hit:?}");
+        assert!(hit["step"].as_u64().unwrap() >= 1, "{hit:?}");
+        assert!(
+            hit.as_object().unwrap().get("rank_score").is_some(),
+            "{hit:?}"
+        );
     }
 
     // A plain search of a query that matches: `exact`, and its hits have no level, step or rank score.
     let request = r#"{"q": "red shoes", "relax": false}"#;
     let found = search(&served, &mut client, "shoes", request, 0).unwrap();
-    let response = Json::parse(&found.response_json);
+    let response = parsed(&found.response_json);
     assert_eq!(ids(&response), ["a"]);
-    assert_eq!(response.at("relaxation").at("level").text(), "exact");
+    assert_eq!(response["relaxation"]["level"].as_str().unwrap(), "exact");
+    // The order is the text's again: the first object after the response's `"hits"` is the first hit.
+    let raw = found.response_json.as_str();
+    let first_hit = raw.get(key_offset(raw, "hits")..).unwrap();
     assert_eq!(
-        response.at("hits").list()[0].keys(),
+        keys_as_written(first_hit, &response["hits"].as_array().unwrap()[0]),
         ["document", "score", "sort", "cursor"]
     );
 
@@ -256,7 +286,7 @@ fn a_search_of_a_collection_made_over_the_channel_carries_the_relaxation() {
     assert!(committed > seq, "{seq} -> {committed}");
     let found = search(&served, &mut client, "shoes", request, committed).unwrap();
     assert_eq!(found.manifest_seq, committed);
-    assert_eq!(ids(&Json::parse(&found.response_json)), ["a"]);
+    assert_eq!(ids(&parsed(&found.response_json)), ["a"]);
     let reader = on_disk(&served.path);
     let read = reader.collection("shoes").unwrap();
     assert_eq!(read.search_json(request).unwrap().hits.len(), 1);
@@ -275,7 +305,7 @@ fn the_response_is_the_embedded_text_byte_for_byte() {
     let top = r#"{"q": "red shoe", "relax": false, "limit": 4}"#;
     let second = format!(
         r#"{{"q": "red shoe", "relax": false, "limit": 4, "search_after": "{}"}}"#,
-        last_cursor(&Json::parse(&embedded(&served, &served.notes, top)))
+        last_cursor(&parsed(&embedded(&served, &served.notes, top)))
     );
     let relaxed = format!(r#"{{"q": "red shoe", "relax": {RELAXED}}}"#);
     let only_relaxed = format!(r#"{{"q": "red shoez", "relax": {RELAXED}, "limit": 5}}"#);
@@ -304,9 +334,9 @@ fn the_response_is_the_embedded_text_byte_for_byte() {
         let found = search(&served, &mut client, "notes", request, seq).unwrap();
         assert_eq!(found.response_json, expected, "{request}");
         assert_eq!(found.manifest_seq, seq, "{request}");
-        let response = Json::parse(&found.response_json);
-        with_hits += usize::from(!response.at("hits").list().is_empty());
-        relaxations += usize::from(response.at("relaxation").at("level").text() != "exact");
+        let response = parsed(&found.response_json);
+        with_hits += usize::from(!response["hits"].as_array().unwrap().is_empty());
+        relaxations += usize::from(response["relaxation"]["level"].as_str().unwrap() != "exact");
     }
     // The requests held what they were chosen for: pages with hits, a page with none, and a relaxed page.
     assert_eq!(
@@ -316,11 +346,11 @@ fn the_response_is_the_embedded_text_byte_for_byte() {
     );
     assert_eq!(relaxations, 1, "one request matched only relaxed");
     // The second page is the one after the first: the cursor travelled through the server unchanged.
-    let first = Json::parse(&embedded(&served, &served.notes, top));
+    let first = parsed(&embedded(&served, &served.notes, top));
     let after = search(&served, &mut client, "notes", &second, 0).unwrap();
-    let after = Json::parse(&after.response_json);
+    let after = parsed(&after.response_json);
     let whole = r#"{"q": "red shoe", "relax": false, "limit": 8}"#;
-    let whole = Json::parse(&embedded(&served, &served.notes, whole));
+    let whole = parsed(&embedded(&served, &served.notes, whole));
     assert_eq!([ids(&first), ids(&after)].concat(), ids(&whole));
 
     drop(client);
@@ -340,7 +370,7 @@ fn search_min_seq_is_checked_first_and_a_commit_serves_it() {
     let found = search(&served, &mut client, "notes", request, seq).unwrap();
     assert_eq!(found.manifest_seq, seq);
     assert_eq!(
-        ids(&Json::parse(&found.response_json)).len(),
+        ids(&parsed(&found.response_json)).len(),
         31,
         "the 6 documents no call committed are found too"
     );
@@ -383,7 +413,7 @@ fn search_min_seq_is_checked_first_and_a_commit_serves_it() {
     assert_eq!(committed, seq + 1, "one commit");
     let found = search(&served, &mut client, "notes", request, committed).unwrap();
     assert_eq!(found.manifest_seq, committed);
-    assert_eq!(ids(&Json::parse(&found.response_json)).len(), 31);
+    assert_eq!(ids(&parsed(&found.response_json)).len(), 31);
     assert_eq!(
         search(&served, &mut client, "notes", request, committed + 1)
             .unwrap_err()
@@ -483,25 +513,25 @@ fn search_refusals_map_to_their_codes() {
         same,
         "a request of 1 MiB is answered as the embedded API answers it"
     );
-    let response = Json::parse(&found.response_json);
+    let response = parsed(&found.response_json);
     assert_eq!(ids(&response), [] as [&str; 0]);
-    assert!(response.at("query_truncated").bool());
+    assert!(response["query_truncated"].as_bool().unwrap());
 
     // Cursors (SPEC §7.4). One of this collection and this request pages; a garbled one, another collection's and
     // another request's are refused.
-    let first = Json::parse(&embedded(&served, &served.notes, good));
+    let first = parsed(&embedded(&served, &served.notes, good));
     let cursor = last_cursor(&first);
     let paged = |cursor: &str| {
         format!(r#"{{"q": "red", "relax": false, "limit": 3, "search_after": "{cursor}"}}"#)
     };
     let next = search(&served, &mut client, "notes", &paged(&cursor), 0).unwrap();
-    assert_eq!(ids(&Json::parse(&next.response_json)).len(), 3);
+    assert_eq!(ids(&parsed(&next.response_json)).len(), 3);
     let mut flipped = cursor.clone().into_bytes();
     let last = flipped.last_mut().unwrap();
     *last = if *last == b'A' { b'B' } else { b'A' };
     let flipped = String::from_utf8(flipped).unwrap();
     let cut = cursor.get(..cursor.len() / 2).unwrap();
-    let foreign = last_cursor(&Json::parse(&embedded(&served, &other, good)));
+    let foreign = last_cursor(&parsed(&embedded(&served, &other, good)));
     assert_ne!(foreign, cursor);
     let another_request =
         format!(r#"{{"q": "shoe", "relax": false, "limit": 3, "search_after": "{cursor}"}}"#);
@@ -569,7 +599,7 @@ fn search_refusals_map_to_their_codes() {
     // The largest window is a page.
     let request = r#"{"q": "red", "relax": false, "limit": 10000}"#;
     let found = search(&served, &mut client, "notes", request, 0).unwrap();
-    assert_eq!(ids(&Json::parse(&found.response_json)).len(), 8);
+    assert_eq!(ids(&parsed(&found.response_json)).len(), 8);
 
     // A timeout that has passed (SPEC §7.1.4): 0 has passed at the search's first read, on any clock, so the case
     // needs no wait. It is the search's own deadline, `DEADLINE_EXCEEDED`, not tonic's `CANCELLED`.
@@ -606,7 +636,7 @@ fn search_refusals_map_to_their_codes() {
     // No refused search wrote or committed anything, and the same connection still searches.
     assert_eq!(served.stats(&mut client).manifest_seq, seq);
     let found = search(&served, &mut client, "notes", good, seq).unwrap();
-    assert_eq!(ids(&Json::parse(&found.response_json)).len(), 3);
+    assert_eq!(ids(&parsed(&found.response_json)).len(), 3);
     assert!(rt.block_on(other.get("d000")).unwrap().is_some());
 
     drop(client);
@@ -631,7 +661,7 @@ fn a_cursor_pages_through_the_hits_and_a_stale_one_is_refused() {
     for page in 0.. {
         assert!(page < 10, "the paging ends");
         let found = search(&served, &mut client, "notes", &request, 0).unwrap();
-        let response = Json::parse(&found.response_json);
+        let response = parsed(&found.response_json);
         let page_ids = ids(&response);
         if page_ids.is_empty() {
             break;
@@ -651,7 +681,7 @@ fn a_cursor_pages_through_the_hits_and_a_stale_one_is_refused() {
     let second = format!(r#"{{{sorted}, "search_after": "{}"}}"#, cursors[0]);
     let found = search(&served, &mut client, "notes", &second, 0).unwrap();
     assert_eq!(
-        ids(&Json::parse(&found.response_json)),
+        ids(&parsed(&found.response_json)),
         expected[7..14]
             .iter()
             .map(String::as_str)
@@ -674,7 +704,7 @@ fn a_cursor_pages_through_the_hits_and_a_stale_one_is_refused() {
     // A search from the top, and the request for the page after its last hit.
     let next_page = |served: &Served, client: &mut Client| {
         let found = search(served, client, "notes", &top, 0).unwrap();
-        let response = Json::parse(&found.response_json);
+        let response = parsed(&found.response_json);
         assert_eq!(ids(&response).len(), 7);
         format!(
             r#"{{{sorted}, "search_after": "{}"}}"#,
@@ -687,7 +717,7 @@ fn a_cursor_pages_through_the_hits_and_a_stale_one_is_refused() {
     // A search from the top is served, finds the new document, and its cursor pages.
     let fresh = next_page(&served, &mut client);
     let found = search(&served, &mut client, "notes", &fresh, 0).unwrap();
-    assert_eq!(ids(&Json::parse(&found.response_json)).len(), 7);
+    assert_eq!(ids(&parsed(&found.response_json)).len(), 7);
     // A commit that flushes moves the snapshot: the cursor from before it is stale too, with no write of a
     // document.
     let flushed = served.commit(&mut client);
@@ -703,7 +733,7 @@ fn a_cursor_pages_through_the_hits_and_a_stale_one_is_refused() {
     assert_eq!(served.commit(&mut client), flushed, "nothing to flush");
     let after = search(&served, &mut client, "notes", &kept, 0).unwrap();
     assert_eq!(after.response_json, before.response_json);
-    assert_eq!(ids(&Json::parse(&after.response_json)).len(), 7);
+    assert_eq!(ids(&parsed(&after.response_json)).len(), 7);
 
     // A commit that publishes a snapshot with no write to the cursor's collection, here a collection created
     // beside it (SPEC §8.4): the cursor records its snapshot's seq (§7.4), so it is stale.
@@ -777,7 +807,7 @@ fn a_client_that_drops_its_search_leaves_the_server_serving() {
     let mut fresh = served.client();
     for client in [&mut client, &mut fresh] {
         let found = search(&served, client, "notes", request, seq).unwrap();
-        assert_eq!(ids(&Json::parse(&found.response_json)), ["a"]);
+        assert_eq!(ids(&parsed(&found.response_json)), ["a"]);
         assert_eq!(found.manifest_seq, seq);
         assert_eq!(served.stats(client).manifest_seq, seq);
     }
@@ -786,9 +816,10 @@ fn a_client_that_drops_its_search_leaves_the_server_serving() {
     served.stop();
 }
 
-/// A response has no bound of the server's (SPEC §12.2 "Message sizes"): the client's receive limit decides what
-/// it reads. A page over tonic's default of 4 MiB fails in the client, with tonic's status and none of the
-/// service's keys, and the same client reads it once `projection` narrows the page.
+/// A response under the server's response limit is sent (SPEC §12.2 "Message sizes"), and the client's receive limit
+/// decides what it reads. A page over tonic's default of 4 MiB fails in the client, with the client's own
+/// `OUT_OF_RANGE` and none of the service's keys, and the same client reads it once `projection` narrows the page.
+/// The server's own bound on a page is in `limits`.
 #[test]
 fn a_page_over_the_clients_receive_limit_fails_in_the_client() {
     let served = Served::start_schema(OpenOptions::new(), TITLED);
@@ -814,10 +845,10 @@ fn a_page_over_the_clients_receive_limit_fails_in_the_client() {
         found.response_json,
         embedded(&served, &served.notes, narrowed)
     );
-    assert_eq!(ids(&Json::parse(&found.response_json)).len(), 5);
+    assert_eq!(ids(&parsed(&found.response_json)).len(), 5);
     let fewer = r#"{"q": "red", "relax": false, "limit": 3}"#;
     let found = search(&served, &mut client, "notes", fewer, 0).unwrap();
-    assert_eq!(ids(&Json::parse(&found.response_json)).len(), 3);
+    assert_eq!(ids(&parsed(&found.response_json)).len(), 3);
     // And a client that raises its limit reads the whole page.
     let mut raised = served.client().max_decoding_message_size(8 << 20);
     let found = search(&served, &mut raised, "notes", request, 0).unwrap();

@@ -17,7 +17,8 @@ pub struct QueryLimits {
     pub max_clauses: usize,
     /// Most terms the prefix and fuzzy queries may expand to, together (the sum of their `max_expansions`).
     pub max_expansions: usize,
-    /// Deepest nesting: a leaf is 1, a node is one more than its deepest child.
+    /// Deepest nesting: a leaf is 1, a node is one more than its deepest child. A filter read from JSON text is also
+    /// held to the 126 arrays and objects its reader admits (SPEC §7.1.2), whatever this is.
     pub max_depth: usize,
     /// Longest user text [`super::QueryCompiler::compile`] reads, in bytes; the rest is left out.
     pub max_text_len: usize,

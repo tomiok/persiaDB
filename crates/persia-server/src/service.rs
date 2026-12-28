@@ -15,8 +15,9 @@ use persia_proto::v1::persia_service_server::PersiaService;
 use tokio::sync::{Semaphore, SemaphorePermit, watch};
 use tonic::{Request, Response, Status};
 
+use crate::limits::{self, Limits};
 use crate::request_id::RequestId;
-use crate::{MAX_BLOB_BYTES, blobs, status};
+use crate::{blobs, status};
 
 /// What a node's database is doing. The server holds the [`AsyncDb`] by value, never in an `Arc` it would have to
 /// unwrap: `AsyncDb::close` takes it, and connection tasks can outlive the stop's wait (ADR-0064, the amendments of
@@ -47,7 +48,15 @@ pub(crate) struct Node {
     /// from before its job is queued until the job returned, so the server has at most that many writes submitted
     /// at a time. Never closed.
     gate: Semaphore,
+    /// The message limits (SPEC §12.2 "Message sizes"): the response limit, which `Get` and `Search` check, and
+    /// the blob cap that follows from it. The request limit is the transport's to enforce.
+    limits: Limits,
 }
+
+/// What the refusal of a `Search` response over the response limit adds to its text: the client's levers on a page's
+/// size (SPEC §12.2 "Message sizes").
+const SEARCH_LEVERS: &str =
+    "; a smaller limit or a projection in the request makes the page shorter";
 
 /// Where the `Put` loop takes the next message of its stream from: tonic's stream in the handler, and a queue that
 /// a unit test fills by hand, so the loop's order is tested with no network.
@@ -64,13 +73,26 @@ impl Messages for tonic::Streaming<proto::PutRequest> {
 
 impl Node {
     /// A node whose database is not open yet, which submits at most `write_permits` writes at a time, and at least
-    /// one: a gate of none would hold every write until the stop.
+    /// one: a gate of none would hold every write until the stop. Its message limits are the defaults of SPEC §14
+    /// until [`Node::limited`] sets others.
     pub(crate) fn opening(write_permits: usize) -> Self {
         Self {
             phase: RwLock::new(Phase::Opening),
             stopping: watch::Sender::new(false),
             gate: Semaphore::new(write_permits.clamp(1, Semaphore::MAX_PERMITS)),
+            limits: Limits::DEFAULT,
         }
+    }
+
+    /// The node with these message limits (SPEC §12.2 "Message sizes"), set before it serves.
+    pub(crate) fn limited(mut self, limits: Limits) -> Self {
+        self.limits = limits;
+        self
+    }
+
+    /// The node's message limits: the transport and the request-id service are built from them.
+    pub(crate) const fn limits(&self) -> Limits {
+        self.limits
     }
 
     /// The database is open: calls are served from now on.
@@ -232,12 +254,16 @@ impl Node {
     /// `manifest_seq` of the answer, read after the last batch returned.
     ///
     /// - One message is one `AsyncCollection::put_batch_json` job, through [`Node::write`]; its collection is looked
-    ///   up when the message is put, under the lock that queues the job. A message with no documents is refused.
+    ///   up when the message is put, under the lock that queues the job. A message with no documents is refused,
+    ///   and so is one with more than [`limits::MAX_PUT_DOCUMENTS`]: both by their count, as soon as the message is
+    ///   read, so before the gate, the stop's refusal of a write and the collection's lookup (SPEC §12.2).
     /// - The next message is read only once the batch returned, so a stream has one job and one decoded message at
     ///   a time, and the transport's flow control holds its client meanwhile.
     /// - The first failure ends the call at once, with the rest of the stream unread. That holds for tonic's own
-    ///   status too (a message that does not decode or is above the maximum size, a stream that ends inside a
-    ///   message), which passes as it is: after it the decoder would read the refused body as the next prefix.
+    ///   status too (a message that does not decode or is over the request limit, a stream that ends inside a
+    ///   message), which passes as it is: after it the decoder would read the refused body as the next prefix. The
+    ///   status of a message over the request limit becomes the service's own on its way out, with its count
+    ///   (`request_id::rewrite_oversize`).
     /// - The end of the stream writes nothing and asks for no commit: tonic reports a stream that its client
     ///   cancelled as one that ended.
     /// - Once the stop began no further message is read: the read is raced against the stop's signal, the stop
@@ -263,6 +289,9 @@ impl Node {
             if documents_json.is_empty() {
                 return Err(status::invalid("a Put message holds no document"));
             }
+            // Beside the other count, before the message waits at the gate: a stream never holds more than the
+            // cap's documents while its batch waits its turn (SPEC §12.2; ROADMAP 13.0.12).
+            limits::admit_documents(documents_json.len())?;
             let documents = u64::try_from(documents_json.len()).unwrap_or(u64::MAX);
             self.write(id, move |db| {
                 db.collection(&collection)
@@ -359,7 +388,11 @@ impl PersiaService for Node {
     /// `AsyncCollection::get_json` (ROADMAP 13.0.5; SPEC §12.2), its text sent unchanged, with no check of the
     /// server's own on the name or the id. The order is the contract's: `min_seq` first, so one above the newest
     /// commit is refused also when the collection does not exist; then the collection, looked up at this call; then
-    /// the read; `manifest_seq` last. A document that is not there is an absent field, never an empty text.
+    /// the read; then `manifest_seq`. A document that is not there is an absent field, never an empty text.
+    ///
+    /// Last, the response's length against the response limit (SPEC §12.2 "Message sizes"; ROADMAP 13.0.12): the
+    /// exact length of the encoded response, measured once the text is built. The limit bounds what is sent, not
+    /// what the read built (ROADMAP 13.0.35).
     async fn get(
         &self,
         request: Request<proto::GetRequest>,
@@ -375,17 +408,22 @@ impl PersiaService for Node {
             .map_err(|err| status::from_error(err, &id))?;
         let document_json = job.await.map_err(|err| status::from_error(err, &id))?;
         let manifest_seq = self.manifest_seq(&id)?;
-        Ok(Response::new(proto::GetResponse {
+        let response = proto::GetResponse {
             document_json,
             manifest_seq,
-        }))
+        };
+        self.limits
+            .admit_response("Get", persia_proto::encoded_len(&response), "")?;
+        Ok(Response::new(response))
     }
 
     /// `AsyncCollection::search_json_text` (ROADMAP 13.0.6; SPEC §12.2), its text sent unchanged, with no check of
     /// the server's own on the name or the request. The order is the contract's, as `Get`'s: `min_seq` first, so one
     /// above the newest commit is refused also when the collection does not exist or the request is not one; then
     /// the collection, looked up at this call; then the search, whose request JSON is read and whose response is
-    /// written on the database's thread, never on the runtime's; `manifest_seq` last.
+    /// written on the database's thread, never on the runtime's; then `manifest_seq`; last, the response's length
+    /// against the response limit, as `Get` checks it, with the client's levers in the refusal (SPEC §12.2 "Message
+    /// sizes"; ROADMAP 13.0.12).
     ///
     /// A client that went away drops this future, and with it the job's: a search still queued never runs, and one
     /// that started has its token set (ADR-0064 item 13). A search is a read: a stopping node serves it (SPEC §14).
@@ -404,15 +442,21 @@ impl PersiaService for Node {
             .map_err(|err| status::from_error(err, &id))?;
         let response_json = job.await.map_err(|err| status::from_error(err, &id))?;
         let manifest_seq = self.manifest_seq(&id)?;
-        Ok(Response::new(proto::SearchResponse {
+        let response = proto::SearchResponse {
             response_json,
             manifest_seq,
-        }))
+        };
+        self.limits.admit_response(
+            "Search",
+            persia_proto::encoded_len(&response),
+            SEARCH_LEVERS,
+        )?;
+        Ok(Response::new(response))
     }
 
     /// `AsyncDb::put_blob` of the message's bytes (ROADMAP 13.0.7; SPEC §12.2). The order is the contract's. The
     /// request's own faults come first, before anything waits or is queued: data over the blob cap
-    /// ([`MAX_BLOB_BYTES`]), an `expected_blob_id` that is not an id, more `user_meta` entries than a blob may have,
+    /// ([`Limits::blob_cap`]), an `expected_blob_id` that is not an id, more `user_meta` entries than a blob may have,
     /// a `user_meta` key given twice ([`blobs::user_meta`]). Then the write gate and the stop, as for every write
     /// ([`Node::write`]), so data over the cap is a limit also on a stopping node. Then the store's checks, on the
     /// database's thread: the `mime`, the lengths of the keys and values of `user_meta`, and the expected id against
@@ -435,12 +479,9 @@ impl PersiaService for Node {
             user_meta,
             expected_blob_id,
         } = request.into_inner();
-        if data.len() > MAX_BLOB_BYTES {
-            return Err(status::limit(&format!(
-                "blob data of {} bytes: a PutBlob message carries at most {MAX_BLOB_BYTES}",
-                data.len()
-            )));
-        }
+        let size = u64::try_from(data.len()).unwrap_or(u64::MAX);
+        self.limits
+            .admit_blob("blob data", "PutBlob", size, Some(data.len()))?;
         let expected = expected_blob_id
             .as_deref()
             .map(|text| blobs::blob_id("expected_blob_id", text))
@@ -487,12 +528,10 @@ impl PersiaService for Node {
         };
         let blob_ref = blobs::from_proto(given, &id)?;
         let size = blob_ref.size();
-        // Compared as a length of this target: a size that does not fit one is over any cap.
-        if usize::try_from(size).map_or(true, |bytes| bytes > MAX_BLOB_BYTES) {
-            return Err(status::limit(&format!(
-                "a blob of {size} bytes: a GetBlob message carries at most {MAX_BLOB_BYTES}"
-            )));
-        }
+        // Compared as a length of this target: a size that does not fit one is over any cap. The cap is how this
+        // call keeps the response limit: an answer whose data is within it is within the limit (SPEC §12.2).
+        self.limits
+            .admit_blob("a blob", "GetBlob", size, usize::try_from(size).ok())?;
         let job = self.with_db(&id, |db| db.get_blob_range(blob_ref, 0..size))?;
         let data = job.await.map_err(|err| status::from_error(err, &id))?;
         let manifest_seq = self.manifest_seq(&id)?;
@@ -1258,7 +1297,8 @@ mod tests {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
             let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-            let service = WithRequestId::new(PersiaServiceServer::new(Node::opening(GATE)));
+            let node = PersiaServiceServer::new(Node::opening(GATE));
+            let service = WithRequestId::new(node, Limits::DEFAULT);
             let serving = tokio::spawn(Server::builder().serve_with_incoming_shutdown(
                 service,
                 TcpIncoming::from(listener),
@@ -2089,5 +2129,252 @@ mod tests {
         assert_eq!(Node::opening(0).gate.available_permits(), 1);
         assert_eq!(Node::opening(1).gate.available_permits(), 1);
         assert_eq!(Node::opening(3).gate.available_permits(), 3);
+    }
+    /// One message of a `Put` stream with `count` documents for `collection`, each with an id of its own.
+    fn message_of(collection: &str, count: usize) -> proto::PutRequest {
+        proto::PutRequest {
+            collection: collection.to_owned(),
+            documents_json: (0..count).map(|n| format!(r#"{{"id": "n{n}"}}"#)).collect(),
+        }
+    }
+
+    /// SPEC §12.2 (ROADMAP 13.0.12): a `Put` message holds at most 10 000 documents. 10 001 are refused by their
+    /// count, `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT` and the stream's count, at the handler's first poll while
+    /// the gate has no permit to give: before the message waits its turn among the writes, and before the
+    /// collection is looked up, so also for a name no collection has. 10 000 are a write like any other: they wait
+    /// at the gate, and are put once it has a permit.
+    #[test]
+    fn a_put_message_over_10_000_documents_is_refused_before_the_gate() {
+        const SAID: &str = "a Put message of 10001 documents: a message holds at most 10000";
+        let dir = tempfile::tempdir().unwrap();
+        let (node, notes) = gated_node(&dir.path().join("app.persia"));
+        let id = RequestId::generate();
+        let mut cx = Context::from_waker(Waker::noop());
+
+        // No permit to give: a handler that went to the gate first would be pending.
+        let held = node
+            .gate
+            .try_acquire_many(u32::try_from(PERMITS).unwrap())
+            .unwrap();
+        for collection in ["notes", "no-such-collection"] {
+            let stream = Queue::ended([message_of(collection, 10_001)]);
+            let mut put = pin!(node.put_stream(&id, stream));
+            let Poll::Ready(answer) = put.as_mut().poll(&mut cx) else {
+                panic!("{collection}: the handler waits for the gate");
+            };
+            let refused = answer.unwrap_err();
+            assert_fault(
+                collection,
+                &refused,
+                Code::ResourceExhausted,
+                "PERSIA_LIMIT",
+                SAID,
+            );
+            assert_eq!(put_count(&refused), Some("0"), "{refused:?}");
+        }
+        // The control, and the other side of the cap: 10 000 documents do wait there.
+        let stream = Queue::ended([message_of("notes", 10_000)]);
+        let mut put = pin!(node.put_stream(&id, stream));
+        assert!(put.as_mut().poll(&mut cx).is_pending());
+        assert!(within(notes.get("n0")).unwrap().is_none());
+        drop(held);
+        within(put).unwrap();
+        for document in ["n0", "n9999"] {
+            assert!(within(notes.get(document)).unwrap().is_some(), "{document}");
+        }
+        assert!(within(notes.get("n10000")).unwrap().is_none());
+
+        // In a later message: the stream ends there, with the count of the messages before it, and the rest of
+        // the stream is not read.
+        let stream = Queue::ended([
+            message("notes", &["first", "second"]),
+            message_of("notes", 10_001),
+            message("notes", &["after"]),
+        ]);
+        let refused = within(node.put_stream(&id, stream.clone())).unwrap_err();
+        assert_fault(
+            "a later message",
+            &refused,
+            Code::ResourceExhausted,
+            "PERSIA_LIMIT",
+            SAID,
+        );
+        assert_eq!(put_count(&refused), Some("2"), "{refused:?}");
+        assert_eq!(
+            stream.unread(),
+            1,
+            "the stream is not read past the refusal"
+        );
+        assert!(within(notes.get("second")).unwrap().is_some());
+        assert!(within(notes.get("n10000")).unwrap().is_none());
+        assert!(within(notes.get("after")).unwrap().is_none());
+        assert_eq!(node.gate.available_permits(), PERMITS);
+        block_on(node.close()).unwrap();
+    }
+
+    /// SPEC §12.2 "Message sizes" (ROADMAP 13.0.12): `Get` and `Search` check their response's encoded length
+    /// against the response limit, last. A response of exactly the limit is answered, and one a byte over it is
+    /// refused, `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`: the message names the length, the limit and the flag, and
+    /// for `Search` the client's levers. An absent document, and a refusal that comes earlier in the order, are
+    /// not held to it.
+    #[test]
+    fn get_and_search_hold_their_responses_to_the_response_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let (node, _notes) = gated_node(&dir.path().join("app.persia"));
+        let getting = |id: &str| {
+            Request::new(proto::GetRequest {
+                collection: "notes".to_owned(),
+                id: id.to_owned(),
+                min_seq: 0,
+            })
+        };
+        let got = block_on(node.get(getting("unflushed")))
+            .unwrap()
+            .into_inner();
+        let get_len = persia_proto::encoded_len(&got);
+        let found = block_on(node.search(searching("notes")))
+            .unwrap()
+            .into_inner();
+        let search_len = persia_proto::encoded_len(&found);
+        assert!(got.document_json.is_some() && get_len < search_len);
+        let limit = |bytes: usize| Limits::new(1_024, u32::try_from(bytes).unwrap());
+
+        // `Get`: exactly the limit, then one byte over it.
+        let node = node.limited(limit(get_len));
+        let exact = block_on(node.get(getting("unflushed")))
+            .unwrap()
+            .into_inner();
+        assert_eq!(exact, got);
+        let node = node.limited(limit(get_len - 1));
+        let refused = block_on(node.get(getting("unflushed"))).unwrap_err();
+        assert_fault(
+            "Get",
+            &refused,
+            Code::ResourceExhausted,
+            "PERSIA_LIMIT",
+            &format!(
+                "a Get response of {get_len} bytes: the server sends at most {} (--max-response-bytes)",
+                get_len - 1
+            ),
+        );
+        // A document that is not there is a response of the seq alone, and an earlier refusal keeps its code.
+        let absent = block_on(node.get(getting("absent"))).unwrap().into_inner();
+        assert_eq!(absent.document_json, None);
+        let mut ahead = getting("unflushed");
+        ahead.get_mut().min_seq = u64::MAX;
+        let conflict = block_on(node.get(ahead)).unwrap_err();
+        assert_eq!(error_code(&conflict), "PERSIA_CONFLICT");
+
+        // `Search`: the same two sides, and the levers in the text.
+        let node = node.limited(limit(search_len));
+        let exact = block_on(node.search(searching("notes")))
+            .unwrap()
+            .into_inner();
+        assert_eq!(exact, found);
+        let node = node.limited(limit(search_len - 1));
+        let refused = block_on(node.search(searching("notes"))).unwrap_err();
+        assert_fault(
+            "Search",
+            &refused,
+            Code::ResourceExhausted,
+            "PERSIA_LIMIT",
+            &format!(
+                "a Search response of {search_len} bytes: the server sends at most {} \
+                 (--max-response-bytes); a smaller limit or a projection in the request makes the page shorter",
+                search_len - 1
+            ),
+        );
+        let missing = block_on(node.search(searching("no-such-collection"))).unwrap_err();
+        assert_eq!(error_code(&missing), "PERSIA_NOT_FOUND");
+        block_on(node.close()).unwrap();
+    }
+
+    /// SPEC §12.2 (ROADMAP 13.0.12): the blob cap follows from the response limit, 16 bytes under it where that is
+    /// under 16 MiB. `PutBlob` takes data of the cap and refuses one byte more, before the gate, and stores
+    /// nothing; `GetBlob` reads a reference of the cap and refuses one whose `size` is a byte over it, before it
+    /// reads; both name `--max-response-bytes`. The answer of the largest blob fits the response limit.
+    #[test]
+    fn the_blob_cap_follows_from_a_lowered_response_limit() {
+        const LIMIT: u32 = 4_096;
+        const CAP: usize = 4_080;
+        let dir = tempfile::tempdir().unwrap();
+        let (node, _notes) = gated_node(&dir.path().join("app.persia"));
+        let node = node.limited(Limits::new(1_024, LIMIT));
+        let at_the_cap = vec![7_u8; CAP];
+        let over = vec![7_u8; CAP + 1];
+
+        // Over the cap: refused with no permit to give, so before the gate.
+        let held = node
+            .gate
+            .try_acquire_many(u32::try_from(PERMITS).unwrap())
+            .unwrap();
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut call = node.put_blob(putting_blob(&over));
+        let Poll::Ready(answer) = call.as_mut().poll(&mut cx) else {
+            panic!("the handler waits for the gate");
+        };
+        assert_fault(
+            "PutBlob",
+            &answer.unwrap_err(),
+            Code::ResourceExhausted,
+            "PERSIA_LIMIT",
+            "blob data of 4081 bytes: a PutBlob message carries at most 4080 (16 bytes under \
+             --max-response-bytes)",
+        );
+        drop(call);
+        drop(held);
+
+        // At the cap: stored, and read back in a response within the limit.
+        let stored = block_on(node.put_blob(putting_blob(&at_the_cap)))
+            .unwrap()
+            .into_inner();
+        let held = stored.blob_ref.unwrap();
+        assert_eq!(held.size, 4_080);
+        let asking = |blob_ref: proto::BlobRef| {
+            block_on(node.get_blob(Request::new(proto::GetBlobRequest {
+                blob_ref: Some(blob_ref),
+                min_seq: 0,
+            })))
+        };
+        let read = asking(held.clone()).unwrap().into_inner();
+        assert_eq!(read.data, at_the_cap);
+        assert!(persia_proto::encoded_len(&read) <= 4_096);
+
+        // A reference a byte over the cap, of a blob the database does not hold: the cap, not the read.
+        let mut larger = blobs::to_proto(&reference_of(&over));
+        assert_eq!(larger.size, 4_081);
+        let refused = asking(larger.clone()).unwrap_err();
+        assert_fault(
+            "GetBlob",
+            &refused,
+            Code::ResourceExhausted,
+            "PERSIA_LIMIT",
+            "a blob of 4081 bytes: a GetBlob message carries at most 4080 (16 bytes under \
+             --max-response-bytes)",
+        );
+        // The same reference within the cap is the read's to refuse: the database has no such blob.
+        larger.size = 4_080;
+        assert_ne!(asking(larger).unwrap_err().code(), Code::ResourceExhausted);
+        block_on(node.close()).unwrap();
+
+        // A blob that a server with a larger limit stored is over the cap of one with a smaller: `PERSIA_LIMIT`.
+        let options = OpenOptions::new().async_threads(1);
+        let db = block_on(AsyncDb::open_with(options, dir.path().join("app.persia"))).unwrap();
+        let smaller = Node::opening(PERMITS).limited(Limits::new(1_024, LIMIT - 1));
+        smaller.ready(db);
+        let refused = block_on(smaller.get_blob(Request::new(proto::GetBlobRequest {
+            blob_ref: Some(held),
+            min_seq: 0,
+        })))
+        .unwrap_err();
+        assert_fault(
+            "GetBlob of a stored blob",
+            &refused,
+            Code::ResourceExhausted,
+            "PERSIA_LIMIT",
+            "a blob of 4080 bytes: a GetBlob message carries at most 4079 (16 bytes under \
+             --max-response-bytes)",
+        );
+        block_on(smaller.close()).unwrap();
     }
 }

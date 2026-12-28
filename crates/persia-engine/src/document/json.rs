@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use persia_format::{BlobId, BlobRef};
-use serde::de::{self, MapAccess, SeqAccess, Visitor};
+use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Number, Value as J};
@@ -358,18 +358,69 @@ fn entry<'a>(field: &Field, value: &'a Value) -> Result<Entry<'a>, DocumentError
     })
 }
 
-/// A JSON value that rejects duplicate object keys at every level (`serde_json` keeps the last one).
+/// A JSON value that rejects duplicate object keys at every level (`serde_json` keeps the last one). Its nesting has
+/// no bound but `serde_json`'s own ([`Unbounded`]): the document reader holds a stored value to
+/// [`super::MAX_STORED_DEPTH`] after the read.
 pub(crate) struct Strict(pub(crate) J);
 
 impl<'de> Deserialize<'de> for Strict {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_any(StrictVisitor).map(Strict)
+        StrictSeed(Unbounded).deserialize(deserializer).map(Strict)
     }
 }
 
-struct StrictVisitor;
+/// An array or an object: what JSON nests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Container {
+    Array,
+    Object,
+}
 
-impl<'de> Visitor<'de> for StrictVisitor {
+/// Where a value sits in the text it is read from, as [`StrictSeed`] hands it down from each array and object to the
+/// values inside: what a reader that bounds the nesting itself knows when an array or an object opens. The request and
+/// filter readers count with it (`query::nesting`, SPEC §7.1.2); the document reader does not ([`Unbounded`]).
+pub(crate) trait Nesting: Copy {
+    /// Whether an array or an object may open at this value. The error is the message that refuses it.
+    fn open(self, container: Container) -> Result<(), &'static str>;
+    /// Where an element of the array open at this value sits.
+    fn element(self) -> Self;
+    /// Where the value of `key` of the object open at this value sits.
+    fn value_of(self, key: &str) -> Self;
+}
+
+/// No bound and nothing counted: [`Strict`]'s nesting.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Unbounded;
+
+impl Nesting for Unbounded {
+    fn open(self, _: Container) -> Result<(), &'static str> {
+        Ok(())
+    }
+
+    fn element(self) -> Self {
+        self
+    }
+
+    fn value_of(self, _: &str) -> Self {
+        self
+    }
+}
+
+/// Reads the JSON value at `N` as [`Strict`] reads one (no key repeated at any level), opening only the arrays and
+/// objects `N` admits. A seed, since `serde` hands a visitor no state but the one it is built with.
+pub(crate) struct StrictSeed<N>(pub(crate) N);
+
+impl<'de, N: Nesting> DeserializeSeed<'de> for StrictSeed<N> {
+    type Value = J;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<J, D::Error> {
+        deserializer.deserialize_any(StrictVisitor(self.0))
+    }
+}
+
+struct StrictVisitor<N>(N);
+
+impl<'de, N: Nesting> Visitor<'de> for StrictVisitor<N> {
     type Value = J;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -411,20 +462,22 @@ impl<'de> Visitor<'de> for StrictVisitor {
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<J, A::Error> {
+        self.0.open(Container::Array).map_err(de::Error::custom)?;
         let mut items = Vec::new();
-        while let Some(Strict(item)) = seq.next_element()? {
+        while let Some(item) = seq.next_element_seed(StrictSeed(self.0.element()))? {
             items.push(item);
         }
         Ok(J::Array(items))
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut access: A) -> Result<J, A::Error> {
+        self.0.open(Container::Object).map_err(de::Error::custom)?;
         let mut map = Map::new();
         while let Some(key) = access.next_key::<String>()? {
             if map.contains_key(&key) {
                 return Err(de::Error::custom(format_args!("duplicate key {key:?}")));
             }
-            let Strict(value) = access.next_value()?;
+            let value = access.next_value_seed(StrictSeed(self.0.value_of(&key)))?;
             map.insert(key, value);
         }
         Ok(J::Object(map))

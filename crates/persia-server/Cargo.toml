@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "The Persia DB server: the gRPC service of persia.proto over the embedded engine. In development: Commit, Stats, the collection calls and the document calls are served; search, blobs and the HTTP/JSON gateway follow."
+description = "The Persia DB server: the gRPC service of persia.proto over the embedded engine. In development: every call of persia.proto v1 is served; authentication, limits and the HTTP/JSON gateway follow."
 repository.workspace = true
 homepage.workspace = true
 
@@ -33,6 +33,9 @@ anyhow.workspace = true
 # `tonic::codegen::tokio_stream` (tests/support/mod.rs): tokio-stream is not a direct dependency (ADR-0079 item 8).
 tonic = { workspace = true, features = ["channel"] }
 tempfile.workspace = true
+# The tests read the JSON text a response carries (a search response, a document). The server itself never
+# parses it, so this is a dev-dependency only (ADR-0079 item 9, amended 2026-12-27).
+serde_json.workspace = true
 
 [features]
 # Extended property tests: gate them with #[cfg(feature = "slow")]; nightly CI runs them.

@@ -47,15 +47,18 @@ service PersiaService {
 The server in the repository serves all eleven calls: `Commit` and `Stats` (ROADMAP 13.0.4), the collection admin
 calls `CreateCollection`, `ListCollections` and `DropCollection` (13.0.18), the document calls `Put`, `Delete` and
 `Get` (13.0.5), `Search` (13.0.6), and the blob calls `PutBlob` and `GetBlob` (13.0.7), with gRPC error codes and
-request ids (13.0.8). `Put` is a client stream: each message is one batch of documents for one collection. A request
-message is at most 17 MiB (SPEC §12.2 "Message sizes"). `Search` takes a search request's JSON and answers the
-response's JSON, the same text the embedded `search_json_text` writes, relaxation information included; a search
-request is at most 1 MiB, and the server sets no bound on its response, so `limit` and `projection` are what keep a
-page small.
+request ids (13.0.8). `Put` is a client stream: each message is one batch of at most 10 000 documents for one
+collection. Two flags bound a message (13.0.12; SPEC §12.2 "Message sizes"): `--max-request-bytes`, the longest
+request message the server reads (17 MiB by default), and `--max-response-bytes`, the longest `Get`, `Search` or
+`GetBlob` response it sends (128 MiB by default). A message, a batch or a response over its limit is refused with
+`RESOURCE_EXHAUSTED` and `PERSIA_LIMIT`. `Search` takes a search request's JSON and answers the response's JSON, the
+same text the embedded `search_json_text` writes, relaxation information included; a search request is at most 1 MiB,
+and `limit` and `projection` are what keep a page small and its response under the limit.
 The server reaches the database through `persia`'s `AsyncDb` (ADR-0064).
 
 `PutBlob` and `GetBlob` are unary: one message carries a whole blob, at most 16 MiB (16 777 216 bytes) of data, with
-no ranges and no resumed uploads. `PutBlob` data over that cap is refused with `RESOURCE_EXHAUSTED` and
+no ranges and no resumed uploads. A server whose `--max-response-bytes` is set under that carries 16 bytes less than
+that limit. `PutBlob` data over that cap is refused with `RESOURCE_EXHAUSTED` and
 `PERSIA_LIMIT`, and so is a `GetBlob` of a reference whose `size` is over it; a larger blob is stored and read
 through the embedded API. `PutBlob` returns the blob's `BlobRef` once the blob is durable, with no `Commit`. Its
 optional `expected_blob_id` (64 lowercase hex digits) makes the server refuse bytes that do not have that id, and the
@@ -66,15 +69,18 @@ client reads a blob over 4 MiB only with its own receive limit raised (tonic's d
 with ranges are ROADMAP 11.2.5.
 
 It takes flags only (SPEC §14): `--db <PATH>` (required; a missing database is created), `--must-exist`,
-`--listen <IP:PORT>` (default `127.0.0.1:7878`), `--log-level`, and `--version`. It stops on SIGINT or SIGTERM (Ctrl-C
-on Windows), closes the database, and exits with status 0. Authentication and TLS (13.0.11), health endpoints (13.0.9),
-the other limits (13.0.12), a container image (13.0.14), the HTTP/JSON gateway (11.3.1), and reader nodes (13.2) are not there
+`--listen <IP:PORT>` (default `127.0.0.1:7878`), `--log-level`, `--max-request-bytes <BYTES>` (default `17825792`,
+17 MiB), `--max-response-bytes <BYTES>` (default `134217728`, 128 MiB), and `--version`. The two sizes are plain
+counts of bytes, from 1 024 to 4 294 967 295, with no unit suffix; any other value is a usage error. It stops on
+SIGINT or SIGTERM (Ctrl-C on Windows), closes the database, and exits with status 0. Authentication and TLS
+(13.0.11), health endpoints (13.0.9), the limits on load, such as concurrent requests, connections and deadlines
+(13.0.12), a container image (13.0.14), the HTTP/JSON gateway (11.3.1), and reader nodes (13.2) are not there
 yet; the default listen address is loopback because the server has no authentication. The paragraphs below on TLS,
 health checks, observability, and the container image are the design.
 
 The `persia-server` binary in the released v0.1.0-alpha archives is the earlier placeholder: it answers only
 `--version`, and otherwise prints a line that starts "persia-server: not implemented" and exits with status 1.
-`persia-server` and `persia-proto` stay off crates.io until the server serves documents and search (13.0.5, 13.0.6).
+`persia-server` and `persia-proto` stay off crates.io until authentication and limits land (13.0.11, 13.0.12).
 
 Every response carries `manifest_seq`, the newest committed manifest the node had published. After a `Commit`, a read
 whose `min_seq` is the commit's `manifest_seq` sees everything that commit covers (read-your-writes). A failed call

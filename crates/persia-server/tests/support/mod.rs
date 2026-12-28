@@ -1,11 +1,10 @@
 //! Shared by the test binaries: a runtime built by hand (no `#[tokio::test]`), the generated client over a tonic
 //! `Channel` to a server on loopback, client streams for `Put` ([`sent`], [`fed`]), requests the generated client
-//! would never send ([`raw`]), the seeded generator of the tests that draw numbers ([`Rng`], [`seed`]), and a reader
-//! of JSON text for the tests of `Search` ([`json`]).
+//! would never send ([`raw`]), the seeded generator of the tests that draw numbers ([`Rng`], [`seed`]), and the
+//! reading of JSON text through `serde_json` for the tests that assert on a response's fields ([`parsed`],
+//! [`keys_as_written`]).
 
 #![allow(dead_code, clippy::unwrap_used, clippy::panic)] // Each test binary uses its part; inputs are fixed.
-
-pub mod json;
 
 use std::future::Future;
 use std::net::SocketAddr;
@@ -13,6 +12,7 @@ use std::pin::Pin;
 use std::time::Duration;
 
 use persia_proto::v1::persia_service_client::PersiaServiceClient;
+use serde_json::Value;
 use tonic::Status;
 use tonic::codegen::tokio_stream::wrappers::UnboundedReceiverStream;
 use tonic::codegen::tokio_stream::{self, Stream};
@@ -199,6 +199,67 @@ pub async fn raw_with(
             return status;
         }
     }
+}
+
+/// The JSON value `text` holds, read by `serde_json`. Text that is not one JSON value fails the test that reads it.
+#[track_caller]
+pub fn parsed(text: &str) -> Value {
+    serde_json::from_str(text).unwrap_or_else(|error| panic!("not JSON ({error}): {text}"))
+}
+
+/// Where the first JSON object in `text` writes its key `key`: the byte offset of the key's opening quote. Only the
+/// keys of that object itself count, not those of a value nested in it, and the search ends where the object does:
+/// an object without the key fails the test. The text from this offset on starts with the key, so the first object
+/// in it is the key's value, or the first item of an array that is its value.
+#[track_caller]
+pub fn key_offset(text: &str, key: &str) -> usize {
+    let quoted = format!("\"{key}\"");
+    let start = text.find('{').unwrap();
+    let mut depth = 0_usize;
+    let mut bytes = text.bytes().enumerate().skip(start);
+    while let Some((at, byte)) = bytes.next() {
+        match byte {
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' if depth == 1 => break,
+            b'}' | b']' => depth -= 1,
+            b'"' => {
+                // Of the object's own strings, a key is the one a colon follows.
+                let named = text.get(at..).unwrap().strip_prefix(quoted.as_str());
+                if depth == 1 && named.is_some_and(|rest| rest.trim_start().starts_with(':')) {
+                    return at;
+                }
+                // The rest of the string: a quote inside it is escaped.
+                while let Some((_, byte)) = bytes.next() {
+                    match byte {
+                        b'\\' => {
+                            bytes.next();
+                        }
+                        b'"' => break,
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    panic!("no key {key:?} in the first object of {text}");
+}
+
+/// The keys of `object` in the order in which the first JSON object in `text`, the text `object` was read from,
+/// writes them: by the byte offset of each ([`key_offset`]). `serde_json`'s `Value` sorts an object's keys (the
+/// workspace does not turn `preserve_order` on), so a test that checks the order of a response's keys reads it from
+/// the response's text. Every key of `object` has to be in the text, and a key the test does not expect is in the
+/// answer.
+#[track_caller]
+pub fn keys_as_written<'a>(text: &str, object: &'a Value) -> Vec<&'a str> {
+    let mut keys: Vec<&str> = object
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_by_key(|key| key_offset(text, key));
+    keys
 }
 
 /// The seed of a run: `PERSIA_SYSTEM_SEED`, or a fixed one. One variable for every seeded test of the crate, the

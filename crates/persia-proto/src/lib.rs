@@ -27,3 +27,23 @@ pub mod v1 {
     #![allow(clippy::pedantic, unused_qualifications)]
     include!("gen/persia.v1.rs");
 }
+
+/// The length of `message` as protobuf encodes it, in bytes: what a gRPC message's five-byte prefix declares for it,
+/// without the prefix. The server compares it with its response limit before it sends a `Get` or a `Search`
+/// response (SPEC §12.2 "Message sizes"; ADR-0079 item 11). The message is measured, not encoded: no copy is made.
+///
+/// ```
+/// use persia_proto::v1::GetResponse;
+/// use prost::Message;
+///
+/// let response = GetResponse { document_json: Some(r#"{"id": "a"}"#.into()), manifest_seq: 7 };
+/// // One byte of tag and one of length for the text, its 11 bytes, and a tag and a one-byte varint for the seq.
+/// assert_eq!(persia_proto::encoded_len(&response), 2 + 11 + 2);
+/// assert_eq!(persia_proto::encoded_len(&response), response.encode_to_vec().len());
+/// // Default values are not written, so an empty message has no bytes.
+/// assert_eq!(persia_proto::encoded_len(&GetResponse::default()), 0);
+/// ```
+#[must_use]
+pub fn encoded_len(message: &impl prost::Message) -> usize {
+    message.encoded_len()
+}

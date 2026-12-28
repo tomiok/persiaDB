@@ -11,7 +11,9 @@
 //! 3. A decoded cursor is checked against the search it is given to (ADR-0062 decision 12): a relaxed search's token
 //!    under `relax: false` or under other settings, and a token of another sort's value types, are refused.
 //! 4. Nesting far deeper than any limit is an error, not a stack overflow; a filter exactly at `max_depth` parses and
-//!    one level more is `TooDeep` (SPEC §7.1.3).
+//!    one level more is `TooDeep` (SPEC §7.1.3). So is every level after it (ROADMAP 13.0.32; SPEC §7.1.2, §7.1.4):
+//!    the reader admits 126 arrays and objects, and past them nesting of filters is `TooDeep`, in a request and in a
+//!    filter's text alone, closed or not, while any other nesting is the syntax error it is at every depth.
 //! 5. Huge numbers are the error of their key, never a panic or an overflow; `offset + limit` at `usize::MAX` is a
 //!    `Window` error of the run (SPEC §7.4).
 //! 6. `search_after` with an `offset` skips `offset` hits after the cursor (SPEC §7.4: "only hits that rank after the
@@ -34,7 +36,7 @@ use persia_engine::db::{
     SegmentIds, StepCursor, Threads,
 };
 use persia_engine::document::{Document, Value};
-use persia_engine::query::{QueryError, QueryLimits};
+use persia_engine::query::{Filter, QueryError, QueryLimits};
 use persia_engine::relax::{RelaxOptions, RelaxPlan};
 use persia_engine::schema::{
     CollectionSchema, FieldId, FieldKind, FilterRelaxation, KeywordOptions, RelaxationConfig,
@@ -745,6 +747,475 @@ fn nesting_far_past_every_limit_is_an_error_not_a_stack_overflow() {
             assert_ne!(got, "ok", "{depth}: {}", &json[..json.len().min(60)]);
         }
     }
+}
+
+// --- 4b: the reader's nesting bound (ROADMAP 13.0.32; SPEC §7.1.2, §7.1.4) ----------------------------------------------
+
+/// The operators of a chain of nested filter nodes.
+#[derive(Debug, Clone, Copy)]
+enum Chain {
+    Not,
+    And,
+    Or,
+    /// `not`, `and`, `or`, in turn.
+    Mixed,
+}
+
+const CHAINS: [Chain; 4] = [Chain::Not, Chain::And, Chain::Or, Chain::Mixed];
+
+/// The leaves of the filter DSL (SPEC §7.1.2) by the arrays and objects each is written with: one, two
+/// (`[field, value]`) and three (`[field, [values]]`, `[field, {bounds}]`).
+const LEAVES: [&str; 4] = [
+    r#"{"exists":"brand"}"#,
+    r#"{"term":["brand","nike"]}"#,
+    r#"{"terms":["brand",["nike","acme"]]}"#,
+    r#"{"range":["price",{"lte":100}]}"#,
+];
+
+impl Chain {
+    fn op(self, level: usize) -> &'static str {
+        match self {
+            Self::Not => "not",
+            Self::And => "and",
+            Self::Or => "or",
+            Self::Mixed => ["not", "and", "or"][level % 3],
+        }
+    }
+}
+
+/// `levels` nested nodes of `chain` around `leaf`, closed: a filter `levels + 1` deep (SPEC §7.1.3: a leaf is 1, a
+/// node one more than its deepest child). No whitespace, so 100 000 levels stay under the megabyte.
+fn nested(chain: Chain, levels: usize, leaf: &str) -> String {
+    let mut json = unclosed(chain, levels);
+    json.push_str(leaf);
+    for level in (0..levels).rev() {
+        json.push_str(if chain.op(level) == "not" { "}" } else { "]}" });
+    }
+    json
+}
+
+/// The opening half of [`nested`]: `levels` nodes, none closed.
+fn unclosed(chain: Chain, levels: usize) -> String {
+    let mut json = String::with_capacity(levels * 10 + 40);
+    for level in 0..levels {
+        match chain.op(level) {
+            "not" => json.push_str("{\"not\":"),
+            op => {
+                json.push_str("{\"");
+                json.push_str(op);
+                json.push_str("\":[");
+            }
+        }
+    }
+    json
+}
+
+/// The arrays and objects `json` opens: none of the texts built here holds a bracket inside a string.
+fn containers(json: &str) -> usize {
+    json.bytes().filter(|b| matches!(b, b'{' | b'[')).count()
+}
+
+/// What a reader answered.
+#[derive(Debug, Clone, PartialEq)]
+enum Answer {
+    Parsed,
+    /// `QueryError::TooDeep { limit }`: a limit (`LIMIT`, SPEC §7.1.4).
+    TooDeep(usize),
+    /// Text that is not a request or a filter: malformed, or of another shape (`INVALID_ARGUMENT`), with its message.
+    Invalid(String),
+    Other(String),
+}
+
+fn query_answer(error: QueryError) -> Answer {
+    match error {
+        QueryError::TooDeep { limit } => Answer::TooDeep(limit),
+        e @ (QueryError::FilterSyntax(_) | QueryError::FilterValue { .. }) => {
+            Answer::Invalid(e.to_string())
+        }
+        other => Answer::Other(format!("{other:?}")),
+    }
+}
+
+/// How the three readers answer `filter`: as a request's `filter`, as its `soft_filter`, and as a filter's text alone
+/// (`Filter::from_json`, which the embedded API's `filter_json` reads with).
+fn answers(filter: &str, limits: &QueryLimits) -> [(&'static str, Answer); 3] {
+    let schema = schema();
+    let in_request = |key: &str| {
+        let json = format!("{{\"{key}\":{filter}}}");
+        assert!(json.len() <= persia_engine::search::request::MAX_REQUEST_JSON_LEN);
+        request_answer(&json, limits)
+    };
+    assert!(filter.len() <= persia_engine::query::MAX_FILTER_JSON_LEN);
+    let alone = match Filter::from_json(filter, &schema, limits) {
+        Ok(_) => Answer::Parsed,
+        Err(e) => query_answer(e),
+    };
+    [
+        ("filter", in_request("filter")),
+        ("soft_filter", in_request("soft_filter")),
+        ("alone", alone),
+    ]
+}
+
+fn request_answer(json: &str, limits: &QueryLimits) -> Answer {
+    match QueryRequest::from_json(json, &schema(), limits) {
+        Ok(_) => Answer::Parsed,
+        Err(QueryRequestError::Query(e)) => query_answer(e),
+        Err(e @ (QueryRequestError::Json(_) | QueryRequestError::Relax(_))) => {
+            Answer::Invalid(e.to_string())
+        }
+        Err(other) => Answer::Other(format!("{other:?}")),
+    }
+}
+
+#[test]
+fn a_filter_nested_past_the_readers_bound_is_too_deep_at_every_depth() {
+    let limits = QueryLimits::default();
+    assert_eq!(limits.max_depth, 32);
+    let leaf = LEAVES[0];
+    // `not`: one object a level. Today's flip was at 126 levels in a request and 127 alone (ROADMAP 13.0.32).
+    // `and`, `or`: an object and an array a level, so the flip was at 63 levels in a request and 64 alone.
+    let cases = [
+        (Chain::Not, [32, 125, 126, 127, 128, 1_000, 100_000]),
+        (Chain::Or, [32, 62, 63, 64, 128, 1_000, 100_000]),
+        (Chain::And, [32, 62, 63, 64, 128, 1_000, 100_000]),
+        (Chain::Mixed, [32, 83, 84, 85, 128, 1_000, 100_000]),
+    ];
+    for (chain, depths) in cases {
+        for (reader, answer) in answers(&nested(chain, 31, leaf), &limits) {
+            assert_eq!(answer, Answer::Parsed, "{chain:?}, 31 levels, {reader}");
+        }
+        for levels in depths {
+            for (reader, answer) in answers(&nested(chain, levels, leaf), &limits) {
+                assert_eq!(
+                    answer,
+                    Answer::TooDeep(32),
+                    "{chain:?}, {levels} levels, {reader}"
+                );
+            }
+        }
+    }
+}
+
+/// The property ROADMAP 13.0.32 is about: at no depth does a filter that is only nested too deep answer as text that
+/// is not a filter. Every chain, around every leaf, at every depth from 1 to 300, in a request and alone.
+#[test]
+fn every_depth_of_filter_nesting_parses_or_is_too_deep() {
+    let limits = QueryLimits::default();
+    let mut wrong = Vec::new();
+    for chain in CHAINS {
+        for leaf in LEAVES {
+            for levels in 1..=300 {
+                // The leaf is one level more than its `levels` nodes.
+                let expected = if levels < limits.max_depth {
+                    Answer::Parsed
+                } else {
+                    Answer::TooDeep(limits.max_depth)
+                };
+                for (reader, answer) in answers(&nested(chain, levels, leaf), &limits) {
+                    if answer != expected {
+                        wrong.push(format!(
+                            "{chain:?} x {levels} around {leaf}, {reader}: {answer:?}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} answers are neither the filter nor TooDeep(32), the first of them:\n{}",
+        wrong.len(),
+        wrong[..wrong.len().min(12)].join("\n")
+    );
+}
+
+/// SPEC §7.1.2: the reader admits 126 arrays and objects from the text's root and refuses the 127th, which caps what
+/// a larger `max_depth` admits from JSON text. The error then names the levels the filter is certainly nested deeper
+/// than, so its sentence is true: fewer than the levels of the text, and never more than `max_depth`.
+#[test]
+fn the_readers_bound_caps_a_larger_max_depth_with_a_true_limit() {
+    let limits = QueryLimits {
+        max_depth: 1_000,
+        max_clauses: 4_096,
+        ..QueryLimits::default()
+    };
+    for chain in CHAINS {
+        for leaf in LEAVES {
+            for levels in 1..=300 {
+                let filter = nested(chain, levels, leaf);
+                for (reader, answer) in answers(&filter, &limits) {
+                    // A request is one object around its filter.
+                    let open = containers(&filter) + usize::from(reader != "alone");
+                    let context =
+                        format!("{chain:?} x {levels} around {leaf}, {reader}: {open} open");
+                    if open <= 126 {
+                        assert_eq!(answer, Answer::Parsed, "{context}");
+                        continue;
+                    }
+                    let Answer::TooDeep(limit) = answer else {
+                        panic!("{context}: {answer:?}");
+                    };
+                    // The filter is `levels + 1` deep: "nested deeper than {limit} levels" is true of it.
+                    assert!(limit <= levels, "{context}: names {limit}");
+                    // 126 open arrays and objects of filter nesting are at least 62 levels, so the default
+                    // `max_depth` is always the smaller of the two.
+                    assert!(limit >= 62, "{context}: names {limit}");
+                }
+            }
+        }
+    }
+    // The limit named, at the first depth refused: the levels open above the array or object that was refused.
+    let leaf = LEAVES[0];
+    let named = |chain, levels| answers(&nested(chain, levels, leaf), &limits).map(|(_, a)| a);
+    let too_deep = Answer::TooDeep;
+    // `not`: the 127th is the leaf, under 125 `not`s in a request and under 126 alone.
+    assert_eq!(
+        named(Chain::Not, 124),
+        [Answer::Parsed, Answer::Parsed, Answer::Parsed]
+    );
+    assert_eq!(
+        named(Chain::Not, 125),
+        [too_deep(125), too_deep(125), Answer::Parsed]
+    );
+    assert_eq!(
+        named(Chain::Not, 126),
+        [too_deep(125), too_deep(125), too_deep(126)]
+    );
+    // `and`: in a request the 127th is the array of the 63rd `and`, which may be empty: the filter is certainly
+    // deeper than 62 levels, not than 63. Alone it is the leaf under 63 of them.
+    assert_eq!(
+        named(Chain::And, 62),
+        [Answer::Parsed, Answer::Parsed, Answer::Parsed]
+    );
+    assert_eq!(
+        named(Chain::And, 63),
+        [too_deep(62), too_deep(62), too_deep(63)]
+    );
+    // A `max_depth` under the levels the reader admits is the limit named, as it is at the default.
+    let smaller = QueryLimits {
+        max_depth: 40,
+        ..limits
+    };
+    for (reader, answer) in answers(&nested(Chain::Or, 200, leaf), &smaller) {
+        assert_eq!(answer, Answer::TooDeep(40), "{reader}");
+    }
+}
+
+/// The other side (SPEC §7.1.4): arrays and objects that are not filter nesting keep the answer of text that is not
+/// a request or a filter at every depth, under the reader's bound and past it. No depth makes them a limit.
+#[test]
+fn nesting_that_is_not_filter_nesting_is_never_a_limit() {
+    let limits = QueryLimits::default();
+    let arrays = |depth: usize| format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+    let objects = |depth: usize| format!("{}1{}", "{\"a\":".repeat(depth), "}".repeat(depth));
+    // From 2: one empty array is a legal `facets`, and `fields` refuses it as a field list, not as a shape.
+    for depth in [
+        2, 3, 50, 100, 120, 123, 124, 125, 126, 127, 128, 129, 200, 1_000, 100_000,
+    ] {
+        let (deep, keyed) = (arrays(depth), objects(depth));
+        // Each a filter of a legal nesting whose deep part is no filter nesting.
+        let filters = [
+            ("a term's value", format!(r#"{{"term":["brand",{deep}]}}"#)),
+            (
+                "a term's value, objects",
+                format!(r#"{{"term":["brand",{keyed}]}}"#),
+            ),
+            (
+                "a value of terms",
+                format!(r#"{{"terms":["brand",[{deep}]]}}"#),
+            ),
+            (
+                "a range's bound",
+                format!(r#"{{"range":["price",{{"lte":{deep}}}]}}"#),
+            ),
+            ("an exists' field", format!(r#"{{"exists":{deep}}}"#)),
+            (
+                "a term's value under a not",
+                format!(r#"{{"not":{{"term":["brand",{deep}]}}}}"#),
+            ),
+            (
+                "an array in an and's array",
+                format!(r#"{{"and":[{deep}]}}"#),
+            ),
+            (
+                "an array in an or's array",
+                format!(r#"{{"or":[{{"exists":"brand"}},{deep}]}}"#),
+            ),
+            (
+                "objects for an and's array",
+                format!(r#"{{"and":{keyed}}}"#),
+            ),
+            ("arrays for a not's filter", format!(r#"{{"not":{deep}}}"#)),
+            ("an unknown operator", format!(r#"{{"nor":{keyed}}}"#)),
+            ("arrays for the filter", deep.clone()),
+        ];
+        for (what, filter) in &filters {
+            for (reader, answer) in answers(filter, &limits) {
+                assert!(
+                    matches!(answer, Answer::Invalid(_)),
+                    "{what}, {depth} deep, {reader}: {answer:?}"
+                );
+            }
+        }
+        // The keys of a request that take no filter, and the request itself.
+        let mut requests = vec![deep.clone(), keyed.clone()];
+        for key in [
+            "q",
+            "fields",
+            "sort",
+            "facets",
+            "relax",
+            "limit",
+            "projection",
+            "unknown",
+        ] {
+            requests.push(format!("{{\"{key}\":{deep}}}"));
+            requests.push(format!("{{\"{key}\":{keyed}}}"));
+        }
+        requests.push(format!("{{\"sort\":[{{\"field\":{deep}}}]}}"));
+        // After a filter of a legal nesting: its path does not reach the next key.
+        requests.push(format!(
+            "{{\"filter\":{},\"q\":{deep}}}",
+            nested(Chain::Not, 20, LEAVES[1])
+        ));
+        for json in &requests {
+            let answer = request_answer(json, &limits);
+            assert!(
+                matches!(answer, Answer::Invalid(_)),
+                "{depth} deep: {}: {answer:?}",
+                &json[..json.len().min(60)]
+            );
+        }
+    }
+}
+
+/// Past the bound the syntax error's message is the reader's own, which states the bound (SPEC §7.1.4), not the
+/// wording of a dependency.
+#[test]
+fn past_the_bound_the_syntax_error_states_the_readers_bound() {
+    let limits = QueryLimits::default();
+    let arrays = |depth: usize| format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+    let own = "nested deeper than 126 arrays and objects";
+    let Answer::Invalid(message) = request_answer(&format!("{{\"q\":{}}}", arrays(200)), &limits)
+    else {
+        panic!("a deep q");
+    };
+    assert!(message.contains(own), "{message}");
+    let deep_term = format!(r#"{{"term":["brand",{}]}}"#, arrays(200));
+    for (reader, answer) in answers(&deep_term, &limits) {
+        let Answer::Invalid(message) = answer else {
+            panic!("{reader}: {answer:?}");
+        };
+        assert!(message.contains(own), "{reader}: {message}");
+    }
+}
+
+/// The reader stops at the first fault it meets, in text order (SPEC §7.1.4): malformed text nested past the bound
+/// on a path of filter nesting is `TooDeep`, and malformed before the bound it is the syntax error.
+#[test]
+fn malformed_text_answers_by_text_order() {
+    let limits = QueryLimits::default();
+    for chain in CHAINS {
+        // Never closed: the reader refuses the 127th array or object long before the text ends.
+        for levels in [127, 1_000, 100_000] {
+            for (reader, answer) in answers(&unclosed(chain, levels), &limits) {
+                // `{"filter":` + the text + `}`: still unclosed, in a request too.
+                assert_eq!(
+                    answer,
+                    Answer::TooDeep(32),
+                    "{chain:?} x {levels} unclosed, {reader}"
+                );
+            }
+        }
+        // Unclosed under the bound: the text ends first.
+        for levels in [1, 31, 32, 50] {
+            for (reader, answer) in answers(&unclosed(chain, levels), &limits) {
+                assert!(
+                    matches!(answer, Answer::Invalid(_)),
+                    "{chain:?} x {levels} unclosed, {reader}: {answer:?}"
+                );
+            }
+        }
+        // A fault before the bound is met first, whatever follows it.
+        let broken = format!(
+            "{}?{}",
+            unclosed(chain, 40),
+            nested(chain, 1_000, LEAVES[0])
+        );
+        for (reader, answer) in answers(&broken, &limits) {
+            assert!(
+                matches!(answer, Answer::Invalid(_)),
+                "{chain:?}, {reader}: {answer:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_bounded_reader_still_refuses_trailing_text_and_repeated_keys() {
+    let limits = QueryLimits::default();
+    let invalid = |answer: Answer, part: &str, what: &str| {
+        let Answer::Invalid(message) = answer else {
+            panic!("{what}: {answer:?}");
+        };
+        assert!(message.contains(part), "{what}: {message}");
+    };
+    // Trailing text, after a request and after a filter: one value, then nothing but whitespace.
+    let request = r#"{"q":"red","filter":{"exists":"brand"}}"#;
+    assert_eq!(request_answer(request, &limits), Answer::Parsed);
+    assert_eq!(
+        request_answer(&format!("{request} \n"), &limits),
+        Answer::Parsed
+    );
+    for tail in ["x", "{}", request, "]", "}", "\0", "1"] {
+        let what = format!("a request, then {tail:?}");
+        invalid(
+            request_answer(&format!("{request}{tail}"), &limits),
+            "trailing",
+            &what,
+        );
+        invalid(
+            request_answer(&format!("{request} {tail}"), &limits),
+            "trailing",
+            &what,
+        );
+    }
+    let schema = schema();
+    let filter = r#"{"exists":"brand"}"#;
+    assert!(Filter::from_json(&format!(" {filter}\t\n"), &schema, &limits).is_ok());
+    for tail in ["x", "{}", filter, "]", "}", "\0", "1"] {
+        let answer = Filter::from_json(&format!("{filter}{tail}"), &schema, &limits)
+            .map_or_else(query_answer, |_| Answer::Parsed);
+        invalid(answer, "trailing", &format!("a filter, then {tail:?}"));
+    }
+    // A key repeated at depth, on a path of filter nesting and off it, under every chain.
+    let twice = [
+        r#"{"exists":"brand","exists":"brand"}"#,
+        r#"{"not":{"exists":"brand"},"not":{"exists":"brand"}}"#,
+        r#"{"range":["price",{"lte":1,"lte":2}]}"#,
+        r#"{"term":["brand",{"a":1,"a":1}]}"#,
+    ];
+    for chain in CHAINS {
+        for leaf in twice {
+            for levels in [0, 1, 20, 31] {
+                for (reader, answer) in answers(&nested(chain, levels, leaf), &limits) {
+                    let what = format!("{chain:?} x {levels} around {leaf}, {reader}");
+                    invalid(answer, "duplicate key", &what);
+                }
+            }
+        }
+    }
+    // The top of a request: its second `filter` is refused before it is read, however deep it nests.
+    let again = format!(
+        r#"{{"filter":{filter},"filter":{}}}"#,
+        nested(Chain::Not, 1_000, filter)
+    );
+    invalid(
+        request_answer(&again, &limits),
+        "duplicate key",
+        "two filters",
+    );
 }
 
 // --- 5: huge numbers --------------------------------------------------------------------------------------------------

@@ -158,9 +158,11 @@ pub(crate) fn invalid(text: &str) -> Status {
     made(grpc_code(code), code, text)
 }
 
-/// The status of a request that is over a limit of the service's own, which no embedded call would see (blob data
-/// over the blob cap, SPEC §12.2): `RESOURCE_EXHAUSTED` as `Limit`, a code a request causes, so `text` is the whole
-/// message, as an embedded message is. The request id travels beside it, as with every status the service makes.
+/// The status of a request that is over a limit of the service's own, which no embedded call would see (SPEC §12.2:
+/// a request message over the request limit, a `Put` message of too many documents, blob data over the blob cap, a
+/// `Get` or `Search` response over the response limit): `RESOURCE_EXHAUSTED` as `Limit`, a code a request causes,
+/// so `text` is the whole message, as an embedded message is. The request id travels beside it, as with every
+/// status the service makes.
 pub(crate) fn limit(text: &str) -> Status {
     let code = ErrorCode::Limit;
     made(grpc_code(code), code, text)
@@ -544,7 +546,9 @@ mod tests {
         );
         assert_eq!(key(&counted), Some("PERSIA_CLOSED"));
 
-        // A status tonic made for the stream: it has no embedded code, and gets none.
+        // A status tonic made for the stream: it has no embedded code, and gets none. A message over the request
+        // limit passes here in the same way, with tonic's code and text: the request-id service rewrites it on
+        // its way out (`request_id::rewrite_oversize`), and keeps this count.
         let text = "Error, decoded message length too large: found 17825793 bytes, the limit is: 17825792 bytes";
         let mut tonics = Status::out_of_range(text);
         tonics
@@ -558,6 +562,18 @@ mod tests {
         let other = counted.metadata().get("x-other").unwrap();
         assert_eq!(other.to_str().unwrap(), "kept");
         assert_eq!(counted.metadata().len(), 2, "{counted:?}");
+
+        // What a client reads of it (SPEC §12.2 "Message sizes"; ROADMAP 13.0.12): on its way out the request-id
+        // service makes it the service's own refusal, and keeps the count and the other metadata.
+        let mut leaving = counted.clone().into_http::<()>();
+        crate::request_id::rewrite_oversize(&mut leaving, crate::limits::Limits::DEFAULT);
+        let read = Status::from_header_map(leaving.headers()).unwrap();
+        assert_eq!(read.code(), Code::ResourceExhausted);
+        assert_eq!(key(&read), Some("PERSIA_LIMIT"));
+        assert_eq!(count(&read), ["12"]);
+        assert!(!read.message().contains("17825793"), "{read:?}");
+        let other = read.metadata().get("x-other").unwrap();
+        assert_eq!(other.to_str().unwrap(), "kept");
 
         // Set twice, the key holds one value: the later one.
         let twice = with_put_count(with_put_count(counted, 3), 7);

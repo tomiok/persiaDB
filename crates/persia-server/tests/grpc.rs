@@ -2,7 +2,8 @@
 //! (ROADMAP 13.0.4: `Commit`, `Stats`, a method the service does not have, and the stop; ROADMAP 13.0.8, in
 //! `errors`: what a failure looks like to a client, and the request ids; ROADMAP 13.0.18, in `admin`: the collection
 //! calls; ROADMAP 13.0.5, in `put`, `documents`, `sizes` and `differential`: the document calls and the message
-//! size; ROADMAP 13.0.6, in `search`: `Search`; ROADMAP 13.0.7, in `blobs`: `PutBlob` and `GetBlob`).
+//! size; ROADMAP 13.0.6, in `search`: `Search`; ROADMAP 13.0.7, in `blobs`: `PutBlob` and `GetBlob`; ROADMAP 13.0.12,
+//! in `limits`: the message limits at lowered settings).
 //!
 //! A stop waits for the calls in flight and for every connection to end, up to its bound (SPEC §14). `Served`
 //! passes a bound that never passes, so a stop that needed it fails its test; the tests of the bound pass their
@@ -18,6 +19,8 @@ mod blobs;
 mod differential;
 #[path = "grpc/documents.rs"]
 mod documents;
+#[path = "grpc/limits.rs"]
+mod limits;
 #[path = "grpc/put.rs"]
 mod put;
 #[path = "grpc/search.rs"]
@@ -34,7 +37,7 @@ use std::time::Duration;
 
 use persia::{AsyncCollection, AsyncDb, Db, Document, ErrorCode, OpenOptions, PutBlobOptions};
 use persia_proto::v1 as proto;
-use persia_server::ServeOptions;
+use persia_server::{DEFAULT_MAX_REQUEST_BYTES, DEFAULT_MAX_RESPONSE_BYTES, ServeOptions};
 use tonic::Code;
 
 use support::{Client, LIMIT, Runtime, parked};
@@ -94,6 +97,37 @@ impl Served {
         Self::serve(runtime, db, notes, dir, path, stop_bound)
     }
 
+    /// A server over a new database with an empty `notes`, which reads a request message of at most
+    /// `max_request_bytes` and sends a `Get`, `Search` or `GetBlob` response of at most `max_response_bytes` (SPEC
+    /// §12.2 "Message sizes"): what the binary's two size flags set. Every other server here has the defaults.
+    fn start_limited(max_request_bytes: u32, max_response_bytes: u32) -> Self {
+        Self::start_limited_schema(
+            r#"{"name": "notes", "fields": {}}"#,
+            max_request_bytes,
+            max_response_bytes,
+        )
+    }
+
+    /// [`Served::start_limited`], with a `notes` of the schema `schema_json`.
+    fn start_limited_schema(
+        schema_json: &str,
+        max_request_bytes: u32,
+        max_response_bytes: u32,
+    ) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        let runtime = Runtime::new();
+        let options = OpenOptions::new().idle_flush(NEVER).commit_interval(NEVER);
+        let db = runtime
+            .block_on(AsyncDb::open_with(options, &path))
+            .unwrap();
+        let notes = runtime
+            .block_on(db.create_collection_json(schema_json))
+            .unwrap();
+        let limits = (max_request_bytes, max_response_bytes);
+        Self::serve_limited(runtime, db, notes, dir, path, Duration::MAX, limits)
+    }
+
     fn serve(
         runtime: Runtime,
         db: AsyncDb,
@@ -101,6 +135,20 @@ impl Served {
         dir: tempfile::TempDir,
         path: PathBuf,
         stop_bound: Duration,
+    ) -> Self {
+        let limits = (DEFAULT_MAX_REQUEST_BYTES, DEFAULT_MAX_RESPONSE_BYTES);
+        Self::serve_limited(runtime, db, notes, dir, path, stop_bound, limits)
+    }
+
+    /// [`Served::serve`], with the request limit and the response limit, in that order.
+    fn serve_limited(
+        runtime: Runtime,
+        db: AsyncDb,
+        notes: AsyncCollection,
+        dir: tempfile::TempDir,
+        path: PathBuf,
+        stop_bound: Duration,
+        (max_request_bytes, max_response_bytes): (u32, u32),
     ) -> Self {
         let listener = runtime
             .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
@@ -113,6 +161,8 @@ impl Served {
         let options = ServeOptions {
             stop_bound,
             write_permits: WRITE_PERMITS,
+            max_request_bytes,
+            max_response_bytes,
         };
         let serving = runtime.spawn(persia_server::serve(db, listener, stopped, options));
         Self {
@@ -869,6 +919,8 @@ mod admin {
         let options = ServeOptions {
             stop_bound: Duration::MAX,
             write_permits: WRITE_PERMITS,
+            max_request_bytes: DEFAULT_MAX_REQUEST_BYTES,
+            max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
         };
         let serving = runtime.spawn(persia_server::serve(db, listener, stopped, options));
         let mut client = runtime.client(addr);

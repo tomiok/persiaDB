@@ -653,20 +653,25 @@ wait on the embedded API (M10), not on the server.
 `persia`'s `AsyncDb` (ADR-0064). It serves the eleven calls of the service below: `Commit` and `Stats` (ROADMAP
 13.0.4), `CreateCollection`, `ListCollections` and `DropCollection` (13.0.18), the document calls `Put`, `Delete` and
 `Get` (13.0.5), `Search` (13.0.6), and the blob calls `PutBlob` and `GetBlob` (13.0.7), with gRPC error codes and
-request ids (13.0.8). `Put` is a client stream: each message is one batch of documents for one collection. A request
-message is at most 17 MiB (SPEC §12.2 "Message sizes"). `Search` takes the search request's JSON and answers the
-response's JSON, the text the embedded `search_json_text` writes, with the relaxation information; a search request
-is at most 1 MiB, and the server sets no bound on its response (`limit` and `projection` are the client's levers,
-SPEC §12.2). `PutBlob` and `GetBlob` are unary: one message carries a whole blob of at most 16 MiB (16 777 216 bytes)
-of data, and data over that cap is `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`. `PutBlob` answers once the blob is
-durable, with no `Commit`, and takes an optional `expected_blob_id` that its response echoes; the server never
-collects blobs, so a blob no document names stays until `persia gc` runs on a database no server holds. A client
-reads a blob over 4 MiB only with its own receive limit raised. From this server the gRPC status `UNIMPLEMENTED`
-means a method the protocol does not have. Not there yet: authentication and TLS (13.0.11), so the default listen
-address is loopback; health endpoints (13.0.9); the limits as settings (13.0.12); a container image (13.0.14);
-blob streaming with ranges (11.2.5) and the HTTP/JSON gateway (11.3.1), both in M11; reader nodes (13.2); the
-network clients (M14). Configuration is flags only (SPEC §14): `--db <PATH>` (required; a missing database
-is created unless `--must-exist` is given), `--listen <IP:PORT>` (default `127.0.0.1:7878`), `--log-level` and
+request ids (13.0.8). `Put` is a client stream: each message is one batch of at most 10 000 documents for one
+collection. Two flags bound a message (13.0.12; SPEC §12.2 "Message sizes"): a request message is at most
+`--max-request-bytes` long (17 MiB by default), and a `Get`, `Search` or `GetBlob` response at most
+`--max-response-bytes` (128 MiB by default). A message, a batch or a response over its limit is refused with
+`RESOURCE_EXHAUSTED` and `PERSIA_LIMIT`. `Search` takes the search request's JSON and answers the response's JSON,
+the text the embedded `search_json_text` writes, with the relaxation information; a search request is at most 1 MiB,
+and `limit` and `projection` are the client's levers on the size of the response (SPEC §12.2). `PutBlob` and
+`GetBlob` are unary: one message carries a whole blob of at most 16 MiB (16 777 216 bytes) of data, or of 16 bytes
+less than `--max-response-bytes` where that is smaller, and data over that cap is `RESOURCE_EXHAUSTED` with
+`PERSIA_LIMIT`. `PutBlob` answers once the blob is durable, with no `Commit`, and takes an optional
+`expected_blob_id` that its response echoes; the server never collects blobs, so a blob no document names stays until
+`persia gc` runs on a database no server holds. A client reads a blob over 4 MiB only with its own receive limit
+raised. From this server the gRPC status `UNIMPLEMENTED` means a method the protocol does not have. Not there yet:
+authentication and TLS (13.0.11), so the default listen address is loopback; health endpoints (13.0.9); the limits on
+load, such as concurrent requests, connections and deadlines (13.0.12); a container image (13.0.14); blob streaming
+with ranges (11.2.5) and the HTTP/JSON gateway (11.3.1), both in M11; reader nodes (13.2); the network clients (M14).
+Configuration is flags only (SPEC §14): `--db <PATH>` (required; a missing database is created unless `--must-exist`
+is given), `--listen <IP:PORT>` (default `127.0.0.1:7878`), `--log-level`, `--max-request-bytes <BYTES>` and
+`--max-response-bytes <BYTES>` (each a plain count of bytes from 1 024 to 4 294 967 295, with no unit suffix), and
 `--version`. On SIGINT or SIGTERM (Ctrl-C on Windows) it stops, closes the database and exits with status 0. The
 `persia-server` in the `v0.1.0-alpha` archives is the earlier placeholder, which answers only `--version`. The
 rest of this section is the design (SPEC §12), not what runs today.
@@ -796,12 +801,12 @@ not here.
 | **M7** Query | Parser, BM25F, top-k, facets | M5 (M6 for end-to-end) | Done, 51/51 |
 | **M8** Relaxation | The zero-results cascade | M7 | In progress, 56/60 |
 | **M9** Blobs | Pack file, remote blobs, GC | M1, M2 | Done, 44/44 |
-| **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1.0-alpha` | M6, M7, M8, M9 | In progress, 117/124 |
+| **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1.0-alpha` | M6, M7, M8, M9 | In progress, 117/125 |
 | **M11** Server | HTTP gateway, config, metrics, blob streaming (its gRPC core is 13.0) | M10 | Blocked, 0/9 |
-| **M12** Cloud | S3, GCS, Azure, cache, replicate | M2, M6, M9 | In progress, 5/56 |
-| **M13** Kubernetes | Server (13.0), lease, shards, router, Helm | M10, M12 | In progress, 14/67 |
+| **M12** Cloud | S3, GCS, Azure, cache, replicate | M2, M6, M9 | In progress, 5/57 |
+| **M13** Kubernetes | Server (13.0), lease, shards, router, Helm | M10, M12 | In progress, 16/71 |
 | **M14** SDKs | Network clients after M13 (Rust and Go 14.2–14.3, compatibility 14.4, TypeScript 14.5 also after M11's gateway); embedded SDKs after M10 (14.6) | M13 for the network clients and M11 for 14.5; M10 for 14.6 | In progress, 1/31 |
-| **M15** v1.0 | Benchmarks, hardening, format freeze | M1–M14 (benchmarks may start after M7) | In progress, 40/84 |
+| **M15** v1.0 | Benchmarks, hardening, format freeze | M1–M14 (benchmarks may start after M7) | In progress, 40/85 |
 
 M0 to M7 and M9 are done; M8, M10 and M12 to M15 are in progress; M11 is blocked. The generated ready-next
 list is in [`PROGRESS.md`](../PROGRESS.md).
@@ -904,7 +909,7 @@ handle holds a reader lease (13.7.7).
 
 ### M10 — Embedded API
 
-In progress (117 of 124). Depends on M6, M7, M8, and M9. The first user-facing release, `v0.1.0-alpha`, was tagged and
+In progress (117 of 125). Depends on M6, M7, M8, and M9. The first user-facing release, `v0.1.0-alpha`, was tagged and
 published on 2026-12-14 (10.5.2): a GitHub Release marked as a pre-release, and the crates `persia`, `persia-engine`,
 `persia-blob`, `persia-storage`, `persia-format`, `persia-analysis` and `persia-cli` on crates.io. Done: public `Db`,
 `OpenOptions` and `Collection` (with documents, search, blobs, `Db::backup`, and the `async` feature's `AsyncDb` and
@@ -944,13 +949,13 @@ with its protocol, collection admin calls, health checks, authentication, TLS, l
 
 ### M12 — Cloud storage backends
 
-In progress (5 of 56). S3, GCS, and Azure through one synchronous storage layer (the persia-cloud crate), the remote commit
+In progress (5 of 57). S3, GCS, and Azure through one synchronous storage layer (the persia-cloud crate), the remote commit
 protocol, a block cache, replicated mode, and conformance tests against MinIO, fake-gcs-server,
 and Azurite. Documentation of IAM and request cost is part of the milestone.
 
 ### M13 — Distribution and Kubernetes
 
-In progress (14 of 67). Writer leases and fencing, reader refresh, hash sharding and the router,
+In progress (16 of 71). Writer leases and fencing, reader refresh, hash sharding and the router,
 role flags and discovery, the Helm chart, and a `kind` end-to-end test (ingest, query, kill the
 writer, fail over, roll). Resharding is a design record only for v1, with an optional prototype
 behind a flag.
@@ -965,7 +970,7 @@ automation. Rust and Go network clients are 14.2 and 14.3, compatibility is 14.4
 
 ### M15 — Benchmarks, hardening, v1.0
 
-In progress (40 of 84). The v1.0 release depends on M1 through M14; benchmark and performance work started early,
+In progress (40 of 85). The v1.0 release depends on M1 through M14; benchmark and performance work started early,
 after M7. A reproducible harness and a regression gate, SIMD and other work driven by profiles, soak and chaos
 tests, a security review, and the format 1.0 freeze: open questions closed as ADRs, golden fixtures for every released
 version, a documentation site (embedded, server, cloud, Kubernetes, relaxation tuning, operations),

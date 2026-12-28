@@ -4,6 +4,9 @@
 //! success, a failed embedded call, the server's own refusals, and the generated code's answers to a message that
 //! does not decode or to an unknown method. It sits inside what tonic adds around a service, so a status tonic
 //! makes itself (a client deadline that passed) has no id.
+//!
+//! The same service turns the transport's refusal of a request message over the request limit into the service's
+//! own (SPEC §12.2 "Message sizes"; ROADMAP 13.0.12): [`rewrite_oversize`].
 
 use std::fmt;
 use std::hash::{BuildHasher as _, RandomState};
@@ -13,6 +16,9 @@ use std::sync::{Arc, OnceLock};
 use tonic::codegen::http::{HeaderMap, HeaderValue, Request, Response};
 use tonic::codegen::{BoxFuture, Context, Poll, Service};
 use tracing::Instrument as _;
+
+use crate::limits::Limits;
+use crate::status;
 
 /// The metadata key of a request id, on a request and on its response.
 pub(crate) const KEY: &str = "x-request-id";
@@ -98,16 +104,53 @@ fn fresh_nonce() -> u64 {
     RandomState::new().hash_one(std::process::id())
 }
 
+/// The header that carries a call's gRPC code: in a response's headers only when the response is nothing else
+/// (Trailers-Only), which is how a status leaves when no response message was sent.
+const GRPC_STATUS: &str = "grpc-status";
+
+/// `OUT_OF_RANGE` as `grpc-status` writes it: the code tonic gives a message over its receive limit.
+const OUT_OF_RANGE: &[u8] = b"11";
+
+/// Turns the transport's refusal of a request message over the request limit into the service's own (SPEC §12.2
+/// "Message sizes"; ADR-0079 item 11): `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT` and a message that names the limit
+/// and its flag. Every other header stays: the `persia-put-count` a `Put` handler added, the content type.
+///
+/// The condition is the code alone, `OUT_OF_RANGE` in the headers of a response with no `persia-error-code`; the
+/// transport's text is never read. That is enough because the receive limit is the one source of that code in this
+/// server: no row of the status table has it, and the transport's other source, its send limit, is never set
+/// (`serve`). A status the service made has `persia-error-code` and passes as it is, and so does a response that
+/// has a body, whose headers hold no status.
+pub(crate) fn rewrite_oversize<T>(response: &mut Response<T>, limits: Limits) {
+    let headers = response.headers_mut();
+    let oversize = headers
+        .get(GRPC_STATUS)
+        .is_some_and(|code| code.as_bytes() == OUT_OF_RANGE);
+    if !oversize || headers.contains_key(status::ERROR_CODE_KEY) {
+        return;
+    }
+    let refusal = limits.request_too_long();
+    // The status's own headers replace the transport's code and message. It cannot fail: the message is ASCII.
+    if refusal.add_header(headers).is_err() {
+        tracing::error!("the refusal of an oversize message did not fit its headers");
+        return;
+    }
+    // tonic leaves its status beside the headers for the layers around a service: they read the same refusal.
+    response.extensions_mut().insert(refusal);
+}
+
 /// A service that gives each request its [`RequestId`] before `S` sees it, runs the call in a `tracing` span that
-/// records the method and the id, and returns the id as `x-request-id` on the response `S` produces.
+/// records the method and the id, and returns the id as `x-request-id` on the response `S` produces. On the way
+/// back it also makes the refusal of an oversize request message the service's own ([`rewrite_oversize`]).
 #[derive(Debug, Clone)]
 pub(crate) struct WithRequestId<S> {
     inner: S,
+    /// For the request limit, which the refusal of an oversize message names.
+    limits: Limits,
 }
 
 impl<S> WithRequestId<S> {
-    pub(crate) const fn new(inner: S) -> Self {
-        Self { inner }
+    pub(crate) const fn new(inner: S, limits: Limits) -> Self {
+        Self { inner, limits }
     }
 }
 
@@ -135,9 +178,11 @@ where
         }
         request.extensions_mut().insert(id.clone());
         let call = self.inner.call(request);
+        let limits = self.limits;
         Box::pin(
             async move {
                 let mut response = call.await?;
+                rewrite_oversize(&mut response, limits);
                 // An id is ASCII by its rule, so it is always a header value.
                 if let Ok(value) = HeaderValue::from_str(id.as_str()) {
                     response.headers_mut().insert(KEY, value);
@@ -340,7 +385,7 @@ mod tests {
                 .headers_mut()
                 .insert(KEY, HeaderValue::from_bytes(id).unwrap());
         }
-        block_on(WithRequestId::new(service).call(request)).unwrap()
+        block_on(WithRequestId::new(service, Limits::DEFAULT).call(request)).unwrap()
     }
 
     fn id_of<T>(response: &Response<T>) -> String {
@@ -453,7 +498,8 @@ mod tests {
 
         use crate::service::Node;
 
-        let service = WithRequestId::new(PersiaServiceServer::new(Node::opening(1)));
+        let service =
+            WithRequestId::new(PersiaServiceServer::new(Node::opening(1)), Limits::DEFAULT);
         let answer = |path: &str, id: &str| {
             let request = Request::builder()
                 .method("POST")
@@ -499,7 +545,8 @@ mod tests {
 
         use crate::service::Node;
 
-        let service = WithRequestId::new(PersiaServiceServer::new(Node::opening(1)));
+        let service =
+            WithRequestId::new(PersiaServiceServer::new(Node::opening(1)), Limits::DEFAULT);
         let request = Request::builder()
             .method("POST")
             .uri("/persia.v1.PersiaService/Put")
@@ -527,6 +574,200 @@ mod tests {
         assert_eq!(
             header("grpc-message").as_deref(),
             Some("PERSIA_CLOSED:%20the%20server%20is%20starting%20(request%20id%20kept-put)")
+        );
+    }
+    /// A response that is only a status, as tonic sends a refusal made before any response message: the status in
+    /// the headers, with these other headers beside it.
+    fn refused(status: &tonic::Status, others: &[(&'static str, &'static str)]) -> Response<()> {
+        let mut response = status.clone().into_http::<()>();
+        for (name, value) in others {
+            response
+                .headers_mut()
+                .insert(*name, HeaderValue::from_static(value));
+        }
+        response
+    }
+
+    /// Every header of `response` as text, in name order: what a rewrite may or may not have touched.
+    fn headers_of<T>(response: &Response<T>) -> Vec<(String, String)> {
+        let mut headers: Vec<(String, String)> = response
+            .headers()
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_str().unwrap().to_owned()))
+            .collect();
+        headers.sort();
+        headers
+    }
+
+    /// The text tonic 0.14 gives a message over its receive limit. The rewrite never reads it: the tests pass it so
+    /// that a status is the one the transport makes.
+    const TONICS: &str = "Error, decoded message length too large: found 17825793 bytes, the limit is: 17825792 bytes";
+
+    /// SPEC §12.2 "Message sizes" (ROADMAP 13.0.12): the transport's refusal of a message over the request limit,
+    /// `OUT_OF_RANGE` with no `persia-error-code`, leaves as the service's own: `RESOURCE_EXHAUSTED` with
+    /// `PERSIA_LIMIT` and a message that names the limit and the flag, not the length the message declared. The
+    /// other headers stay, a `Put` status's count among them.
+    #[test]
+    fn an_oversize_refusal_becomes_the_services_own_and_keeps_its_other_headers() {
+        let limits = Limits::new(2_048, 4_096);
+        let mut response = refused(
+            &tonic::Status::out_of_range(TONICS),
+            &[("persia-put-count", "12"), (KEY, "kept-id")],
+        );
+        rewrite_oversize(&mut response, limits);
+
+        let said = "a request message longer than 2048 bytes: the server reads at most that \
+                    (--max-request-bytes)";
+        assert_eq!(
+            headers_of(&response),
+            [
+                ("content-type".to_owned(), "application/grpc".to_owned()),
+                (
+                    "grpc-message".to_owned(),
+                    "a%20request%20message%20longer%20than%202048%20bytes:%20the%20server%20reads%20at%20most\
+                     %20that%20(--max-request-bytes)"
+                        .to_owned()
+                ),
+                ("grpc-status".to_owned(), "8".to_owned()),
+                ("persia-error-code".to_owned(), "PERSIA_LIMIT".to_owned()),
+                ("persia-put-count".to_owned(), "12".to_owned()),
+                (KEY.to_owned(), "kept-id".to_owned()),
+            ]
+        );
+        // As a client reads it, and as a layer around the service finds it beside the headers.
+        let read = tonic::Status::from_header_map(response.headers()).unwrap();
+        assert_eq!(read.code(), tonic::Code::ResourceExhausted);
+        assert_eq!(read.message(), said);
+        assert!(!read.message().contains("17825793"), "{read:?}");
+        let beside = response.extensions().get::<tonic::Status>().unwrap();
+        assert_eq!(beside.code(), tonic::Code::ResourceExhausted);
+        assert_eq!(beside.message(), said);
+
+        // The message names the limit of the server that refused.
+        let mut default = refused(&tonic::Status::out_of_range(TONICS), &[]);
+        rewrite_oversize(&mut default, Limits::DEFAULT);
+        let read = tonic::Status::from_header_map(default.headers()).unwrap();
+        assert_eq!(
+            read.message(),
+            "a request message longer than 17825792 bytes: the server reads at most that \
+             (--max-request-bytes)"
+        );
+
+        // By the code alone: whatever the transport's text is, or with none.
+        for text in ["", "another wording"] {
+            let mut response = refused(&tonic::Status::out_of_range(text), &[]);
+            rewrite_oversize(&mut response, limits);
+            let read = tonic::Status::from_header_map(response.headers()).unwrap();
+            assert_eq!(read.code(), tonic::Code::ResourceExhausted, "{text:?}");
+            assert_eq!(read.message(), said, "{text:?}");
+        }
+    }
+
+    /// The rewrite's condition is exact: `OUT_OF_RANGE` with a `persia-error-code` passes unchanged (a status the
+    /// service made, should it ever make one of that code), and so does every other code, with or without the key.
+    #[test]
+    fn only_an_out_of_range_without_an_error_code_is_rewritten() {
+        let limits = Limits::new(2_048, 4_096);
+        let unchanged = |response: Response<()>, what: &str| {
+            let before = headers_of(&response);
+            let mut response = response;
+            rewrite_oversize(&mut response, limits);
+            assert_eq!(headers_of(&response), before, "{what}");
+        };
+
+        let keyed = refused(
+            &tonic::Status::out_of_range(TONICS),
+            &[
+                ("persia-error-code", "PERSIA_INVALID_ARGUMENT"),
+                ("persia-put-count", "3"),
+            ],
+        );
+        unchanged(keyed, "OUT_OF_RANGE with a persia-error-code");
+
+        for code in 0..=16 {
+            let code = tonic::Code::from_i32(code);
+            if code == tonic::Code::OutOfRange {
+                continue;
+            }
+            let plain = tonic::Status::new(code, TONICS);
+            unchanged(refused(&plain, &[]), &format!("{code:?}"));
+            let keyed = refused(&plain, &[("persia-error-code", "PERSIA_LIMIT")]);
+            unchanged(keyed, &format!("{code:?} with a persia-error-code"));
+        }
+
+        // A `grpc-status` that only starts or ends like 11, or is not a number at all.
+        for code in ["1", "110", "011", "11 ", "eleven", ""] {
+            let mut response = Response::new(());
+            response
+                .headers_mut()
+                .insert(GRPC_STATUS, HeaderValue::from_str(code).unwrap());
+            unchanged(response, code);
+        }
+    }
+
+    /// A response with a message has no status in its headers: nothing of it is touched, whatever its headers say
+    /// otherwise.
+    #[test]
+    fn a_response_with_no_status_in_its_headers_is_untouched() {
+        let limits = Limits::new(2_048, 4_096);
+        let mut response = Response::new(());
+        response
+            .headers_mut()
+            .insert("content-type", HeaderValue::from_static("application/grpc"));
+        response
+            .headers_mut()
+            .insert("persia-put-count", HeaderValue::from_static("11"));
+        let before = headers_of(&response);
+        rewrite_oversize(&mut response, limits);
+        assert_eq!(headers_of(&response), before);
+        assert!(response.extensions().get::<tonic::Status>().is_none());
+
+        let mut empty = Response::new(());
+        rewrite_oversize(&mut empty, limits);
+        assert!(empty.headers().is_empty());
+    }
+
+    /// Through the service, as a call leaves it: a refusal of an oversize message gets the call's id and the
+    /// service's code, in one response.
+    #[test]
+    fn the_wrapper_rewrites_an_oversize_refusal_and_adds_the_id() {
+        #[derive(Clone)]
+        struct Oversize;
+
+        impl Service<Request<()>> for Oversize {
+            type Response = Response<()>;
+            type Error = std::convert::Infallible;
+            type Future = BoxFuture<Self::Response, Self::Error>;
+
+            fn poll_ready(&mut self, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+                Poll::Ready(Ok(()))
+            }
+
+            fn call(&mut self, _: Request<()>) -> Self::Future {
+                Box::pin(async { Ok(tonic::Status::out_of_range(TONICS).into_http::<()>()) })
+            }
+        }
+
+        let mut request = Request::new(());
+        request
+            .headers_mut()
+            .insert(KEY, HeaderValue::from_static("oversize-7"));
+        let limits = Limits::new(1_024, 1_024);
+        let response = block_on(WithRequestId::new(Oversize, limits).call(request)).unwrap();
+        assert_eq!(id_of(&response), "oversize-7");
+        let read = tonic::Status::from_header_map(response.headers()).unwrap();
+        assert_eq!(read.code(), tonic::Code::ResourceExhausted);
+        assert_eq!(
+            read.metadata()
+                .get("persia-error-code")
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            "PERSIA_LIMIT"
+        );
+        assert_eq!(
+            read.message(),
+            "a request message longer than 1024 bytes: the server reads at most that (--max-request-bytes)"
         );
     }
 }

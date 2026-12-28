@@ -31,7 +31,7 @@ relaxation types), which the file lists in full.
 - The other published library crates: `persia-engine`, `persia-format`, `persia-storage`, `persia-analysis` and
   `persia-blob` are published because `persia` depends on them, each at the same version, pinned exactly. Their own
   APIs may change in any release: depend on `persia`. `persia-proto` and `persia-server` have that version too and
-  stay off crates.io until the server serves documents and search (ROADMAP 13.0.5, 13.0.6).
+  stay off crates.io until authentication and limits land (ROADMAP 13.0.11, 13.0.12).
 - The text of `Display`, `Debug` and log output, and the order of fields in them.
 - Performance, and the relevance of results beyond what SPEC states (a ranking change is a release-note item, not a
   breaking change).

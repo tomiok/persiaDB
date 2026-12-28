@@ -3,13 +3,16 @@
 //! In development (ROADMAP 13.0). The server serves the eleven calls of `persia.proto`: `Commit` and `Stats`
 //! (ROADMAP 13.0.4), the collection calls, `CreateCollection`, `ListCollections` and `DropCollection` (ROADMAP
 //! 13.0.18), the document calls, `Put`, `Delete` and `Get` (ROADMAP 13.0.5), `Search` (ROADMAP 13.0.6), and the
-//! unary blob calls, `PutBlob` and `GetBlob`, whose blob is one message of at most [`MAX_BLOB_BYTES`] of data
-//! (ROADMAP 13.0.7). A failure is a gRPC status whose code follows the embedded `ErrorCode`, named under the
-//! metadata key `persia-error-code`; a `Put` status the service returns also carries `persia-put-count`, the
-//! documents of the messages put before the failing one; and every response the service produces carries the
-//! call's `x-request-id` (ROADMAP 13.0.8; SPEC §12.2 "Errors" and "Request ids"). A request message is at most
-//! 17 MiB (SPEC §12.2 "Message sizes"). The binary's flags and exit statuses are SPEC §14's: [`Config`],
-//! [`Failure::exit_status`].
+//! unary blob calls, `PutBlob` and `GetBlob`, whose blob is one message of at most [`MAX_BLOB_BYTES`] of data (ROADMAP
+//! 13.0.7), or less where the response limit is set under it. A failure is a gRPC status whose code follows the
+//! embedded `ErrorCode`, named under the metadata key `persia-error-code`; a `Put` status the service returns also
+//! carries `persia-put-count`, the documents of the messages put before the failing one; and every response the
+//! service produces carries the call's `x-request-id` (ROADMAP 13.0.8; SPEC §12.2 "Errors" and "Request ids"). Two
+//! settings bound a message (ROADMAP 13.0.12; SPEC §12.2 "Message sizes"): a request message is at most
+//! `--max-request-bytes` long, 17 MiB by default,
+//! and a `Get`, `Search` or `GetBlob` response at most `--max-response-bytes`, 128 MiB by default; a `Put` message
+//! holds at most [`MAX_PUT_DOCUMENTS`] documents. What is over one of them is `RESOURCE_EXHAUSTED` with
+//! `PERSIA_LIMIT`. The binary's flags and exit statuses are SPEC §14's: [`Config`], [`Failure::exit_status`].
 //!
 //! The library target exists for the binary and for the crate's tests, which run a server in their own process
 //! through [`serve`]. It is not a published API.
@@ -23,7 +26,7 @@
 //! read as ended (tonic reports a cancel as the end of the stream), so the end of a stream writes nothing. The
 //! server bounds the writes it submits at a time (ROADMAP 13.0.5: a `Put` stream has one batch in flight, and every
 //! write takes a permit of one gate); the queue itself, the calls and the connections are not bounded yet (ROADMAP
-//! 13.0.12).
+//! 13.0.12, its half about load).
 //!
 //! # Start and stop
 //!
@@ -35,6 +38,7 @@
 
 mod blobs;
 mod config;
+mod limits;
 mod request_id;
 mod service;
 mod status;
@@ -57,6 +61,10 @@ use tonic::transport::Server;
 use tonic::transport::server::TcpIncoming;
 
 pub use config::{Config, DEFAULT_LISTEN, LogLevel};
+use limits::Limits;
+pub use limits::{
+    DEFAULT_MAX_REQUEST_BYTES, DEFAULT_MAX_RESPONSE_BYTES, MAX_PUT_DOCUMENTS, MIN_MESSAGE_BYTES,
+};
 use request_id::WithRequestId;
 use service::Node;
 
@@ -66,20 +74,16 @@ use service::Node;
 /// It bounds the wait for connections only: the close that follows, with its final commit, is never cut.
 pub const STOP_BOUND: Duration = Duration::from_secs(5);
 
-/// The largest request message the server reads, in bytes (SPEC §12.2 "Message sizes"): 17 MiB, above the 16 MiB
-/// of the longest JSON text `put_json` takes (SPEC §6.4.1) and the 71 bytes a `PutRequest` adds at most. tonic
-/// refuses a longer one from its five-byte prefix, with `OUT_OF_RANGE`. Fixed until ROADMAP 13.0.12 makes it a
-/// setting; what the server sends has no bound here, but a blob's ([`MAX_BLOB_BYTES`]).
-const MAX_REQUEST_BYTES: usize = 17 << 20;
-
-/// The blob cap (SPEC §12.2; ROADMAP 13.0.7): the most bytes of blob data one message carries, 16 MiB
-/// (16 777 216 bytes), one number for both unary blob calls. `PutBlob` refuses data over it and `GetBlob` a
+/// The most the blob cap is (SPEC §12.2; ROADMAP 13.0.7): 16 MiB (16 777 216 bytes) of blob data in one message, one
+/// number for both unary blob calls. The cap of a running server is the smaller of this and its response limit less
+/// 16 bytes (ROADMAP 13.0.12), so this at the default limits. `PutBlob` refuses data over the cap and `GetBlob` a
 /// reference whose `size` is over it, each with `RESOURCE_EXHAUSTED` and `PERSIA_LIMIT`. So every blob `PutBlob`
-/// took fits a `GetBlob` answer, and a `GetBlob` answer is the one response the server bounds itself.
+/// took fits a `GetBlob` answer, at any setting.
 ///
 /// It is a cap of the data, not of the message, so that it does not move with a request's `mime` and `user_meta`:
-/// the largest request under it, 16 814 697 bytes, still fits the receive limit of 17 MiB (a constant assertion
-/// below). A message over that limit never reaches the service, and keeps tonic's `OUT_OF_RANGE`.
+/// the largest request under it, 16 814 697 bytes, still fits the default request limit of 17 MiB (a constant
+/// assertion below). A message over the request limit never reaches a handler: it is refused by its size, with the
+/// same code. A server whose request limit is set under the cap takes the blobs that fit a message.
 pub const MAX_BLOB_BYTES: usize = 16 << 20;
 
 /// The longest `PutBlobRequest` the service does not refuse for a size, in bytes, as protobuf encodes it: data of
@@ -97,8 +101,9 @@ const LARGEST_PUT_BLOB_REQUEST: usize = {
     data + mime + user_meta + expected_blob_id
 };
 
-// The blob cap is reachable: no request it allows is refused by the receive limit first (SPEC §12.2).
-const _: () = assert!(LARGEST_PUT_BLOB_REQUEST <= MAX_REQUEST_BYTES);
+// At the default limits the blob cap is reachable: no request it allows is refused by the request limit first (SPEC
+// §12.2). A `u32` widens to a length here, where a constant cannot call `try_from`.
+const _: () = assert!(LARGEST_PUT_BLOB_REQUEST <= DEFAULT_MAX_REQUEST_BYTES as usize);
 
 /// What [`serve`] is told beside the database, the listener and the stop.
 #[derive(Debug, Clone, Copy)]
@@ -112,6 +117,13 @@ pub struct ServeOptions {
     /// value of the caller's because a database has no public call for the size of its pool, and a test opens its
     /// own.
     pub write_permits: usize,
+    /// The longest request message the server reads, in bytes (SPEC §12.2 "Message sizes"): `--max-request-bytes`,
+    /// whose default is [`DEFAULT_MAX_REQUEST_BYTES`]. The binary's flag holds it to 1 024 and above; a test may pass
+    /// less.
+    pub max_request_bytes: u32,
+    /// The longest `Get`, `Search` or `GetBlob` response the server sends, in bytes (SPEC §12.2 "Message sizes"):
+    /// `--max-response-bytes`, whose default is [`DEFAULT_MAX_RESPONSE_BYTES`]. The blob cap follows from it.
+    pub max_response_bytes: u32,
 }
 
 /// The size of the write gate for a database opened with `async_threads` threads (SPEC §14): one fewer than the
@@ -214,6 +226,8 @@ pub fn run(config: &Config) -> Result<(), Failure> {
         let bounded = ServeOptions {
             stop_bound: STOP_BOUND,
             write_permits: write_permits(threads),
+            max_request_bytes: config.max_request_bytes,
+            max_response_bytes: config.max_response_bytes,
         };
         serve(db, listener, stop.received(), bounded)
             .await
@@ -228,7 +242,8 @@ pub fn run(config: &Config) -> Result<(), Failure> {
 
 /// Serves `db` on `listener` until `stop` completes, waits for the connections for at most `options.stop_bound`,
 /// then closes `db`. Meanwhile it submits at most `options.write_permits` writes to `db` at a time (SPEC §12.2
-/// "Load").
+/// "Load"), reads a request message of at most `options.max_request_bytes`, and sends a `Get`, `Search` or `GetBlob`
+/// response of at most `options.max_response_bytes` (SPEC §12.2 "Message sizes").
 ///
 /// When `stop` completes the server stops accepting, refuses writes, lets the calls in flight end, waits for every
 /// connection to end or for the bound, and closes the database: its final commit, its threads joined, its lock
@@ -257,7 +272,8 @@ pub async fn serve<F>(
 where
     F: Future<Output = ()>,
 {
-    let node = Arc::new(Node::opening(options.write_permits));
+    let limits = Limits::new(options.max_request_bytes, options.max_response_bytes);
+    let node = Arc::new(Node::opening(options.write_permits).limited(limits));
     node.ready(db);
     serve_node(node, listener, stop, options).await
 }
@@ -333,12 +349,19 @@ where
         // The receiver is gone only when the serving has already ended: nothing is left to bound then.
         tell.send(()).ok();
     };
-    // One receive limit for the whole service: tonic's generated server has no limit per method. No send limit: the
-    // client's receive limit decides what it reads (SPEC §12.2 "Message sizes").
+    // One receive limit for the whole service: tonic's generated server has no limit per method. tonic refuses a
+    // longer message from its five-byte prefix, and the request-id service turns that refusal into the service's
+    // own (SPEC §12.2 "Message sizes"). tonic's send limit (`max_encoding_message_size`) is never set: its refusal
+    // has the receive limit's code, which would make that rewrite ambiguous, and it fires only after the whole
+    // message was encoded (ADR-0079 item 11). The handlers of `Get`, `Search` and `GetBlob` bound what is sent.
+    let limits = node.limits();
     let service = PersiaServiceServer::from_arc(Arc::clone(node))
-        .max_decoding_message_size(MAX_REQUEST_BYTES);
-    let serving =
-        Server::builder().serve_with_incoming_shutdown(WithRequestId::new(service), incoming, stop);
+        .max_decoding_message_size(limits.max_request_bytes());
+    let serving = Server::builder().serve_with_incoming_shutdown(
+        WithRequestId::new(service, limits),
+        incoming,
+        stop,
+    );
     tokio::pin!(serving);
     // Never ready before the stop began: a serving that ends by itself (it failed) is not cut by a timer.
     let bound_passed = async {
@@ -457,6 +480,8 @@ mod tests {
     const UNBOUNDED: ServeOptions = ServeOptions {
         stop_bound: Duration::MAX,
         write_permits: GATE,
+        max_request_bytes: DEFAULT_MAX_REQUEST_BYTES,
+        max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
     };
 
     /// A bound that passes about a millisecond after the stop. It orders nothing: it is for a stop beside a peer
@@ -464,6 +489,8 @@ mod tests {
     const AT_ONCE: ServeOptions = ServeOptions {
         stop_bound: Duration::ZERO,
         write_permits: GATE,
+        max_request_bytes: DEFAULT_MAX_REQUEST_BYTES,
+        max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
     };
 
     /// Far enough away that the database never commits by its own clock in a test: only a call or the close does.
@@ -809,16 +836,16 @@ mod tests {
         assert!((1..=4).contains(&threads), "{threads}");
     }
 
-    /// SPEC §12.2 (ROADMAP 13.0.7): the blob cap is 16 MiB of data, under a receive limit of 17 MiB, and the longest
-    /// `PutBlobRequest` the cap allows is 16 814 697 bytes, 1 011 095 under that limit. The numbers are written out:
+    /// SPEC §12.2 (ROADMAP 13.0.7): the blob cap is 16 MiB of data, under a default request limit of 17 MiB, and the
+    /// longest `PutBlobRequest` the cap allows is 16 814 697 bytes, 1 011 095 under that limit. The numbers are written out:
     /// they are the wire contract. That such a request encodes to that length is `persia-proto`'s test
     /// (`the_largest_put_blob_request_fits_the_receive_limit`), which has the encoder.
     #[test]
     fn the_blob_cap_is_reachable_under_the_receive_limit() {
         assert_eq!(MAX_BLOB_BYTES, 16_777_216);
-        assert_eq!(MAX_REQUEST_BYTES, 17_825_792);
+        assert_eq!(DEFAULT_MAX_REQUEST_BYTES, 17_825_792);
         assert_eq!(LARGEST_PUT_BLOB_REQUEST, 16_814_697);
-        assert_eq!(MAX_REQUEST_BYTES - LARGEST_PUT_BLOB_REQUEST, 1_011_095);
+        assert_eq!(17_825_792 - LARGEST_PUT_BLOB_REQUEST, 1_011_095);
     }
 
     /// One line for people: the chain is printed down to the first `persia::Error`, whose message already holds
