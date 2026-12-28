@@ -229,13 +229,10 @@ fn a_400_is_io_and_not_retried() {
 
 #[test]
 fn a_refused_connection_is_transient() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let endpoint = format!("http://{}", listener.local_addr().unwrap());
-    drop(listener);
     let url = CloudUrl::parse("s3://bucket").unwrap();
     let options = CloudOptions::new()
         .environment(Environment::empty())
-        .endpoint(endpoint)
+        .endpoint(common::REFUSED_ENDPOINT)
         .allow_http(true)
         .skip_signature(true)
         .retry(RetryPolicy::NONE);
