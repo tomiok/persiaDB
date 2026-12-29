@@ -10,6 +10,11 @@
 //! At the limit it still accepts [`RESERVE`] connections more, for the health checks (SPEC §12.2 "Health"; ROADMAP
 //! 13.0.44; ADR-0079 item 14): a [`Conn`] of the reserve says so in its [`ConnInfo`], which the transport gives each
 //! of its requests, and fails its read [`RESERVE_LIFETIME`] after its accept, so that no peer holds the reserve.
+//!
+//! With TLS (SPEC §12.3; ROADMAP 13.0.11; ADR-0080 item 2) the listener also makes each connection's handshake, in
+//! a task of its own, and yields the connection once the handshake has finished: an [`Io`] is the accepted socket
+//! or a TLS stream over it. The handshake and the first byte of a request share the silent-peer bound, counted from
+//! the accept, and a connection holds its place from the accept, its handshake included.
 
 use std::convert::Infallible;
 use std::future::Future;
@@ -22,7 +27,10 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::task::JoinSet;
 use tokio::time::Sleep;
+use tokio_rustls::TlsAcceptor;
+use tokio_rustls::server::TlsStream;
 use tonic::codegen::tokio_stream::Stream;
 use tonic::transport::server::Connected;
 
@@ -74,6 +82,12 @@ impl Conn {
             reserve: reserve.map(|lifetime| Box::pin(tokio::time::sleep(lifetime))),
             _permit: permit,
         }
+    }
+
+    /// When the silent-peer bound passes for a peer that has sent nothing yet: the time the listener gives a TLS
+    /// handshake and the first byte of a request together (SPEC §12.3).
+    fn silent_deadline(&self) -> Option<tokio::time::Instant> {
+        self.silent.as_ref().map(|timer| timer.deadline())
     }
 
     /// The failure of a connection of the reserve that has reached its time, whatever it has read or has to write
@@ -171,6 +185,142 @@ impl Connected for Conn {
     }
 }
 
+/// A connection as the transport gets it (SPEC §12.3): the accepted socket, or a TLS stream over it whose handshake
+/// the listener made. Either gives its requests the same [`ConnInfo`].
+pub(crate) enum Io {
+    /// Cleartext: the server has no TLS.
+    Plain(Conn),
+    /// TLS, after its handshake.
+    Tls {
+        /// Boxed: a TLS session is some kilobytes, and the transport moves a connection it has not polled.
+        stream: Box<TlsStream<Conn>>,
+        /// Set until the first byte of a request was read: past it a read fails, as a silent peer's does over
+        /// cleartext. The socket's own timer ended at the handshake's first byte, so it cannot be the one.
+        silent: Option<Pin<Box<Sleep>>>,
+    },
+}
+
+impl std::fmt::Debug for Io {
+    /// The kind alone: nothing of a TLS session.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Plain(_) => "Io::Plain",
+            Self::Tls { .. } => "Io::Tls",
+        })
+    }
+}
+
+impl AsyncRead for Io {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        match &mut *self {
+            Self::Plain(conn) => Pin::new(conn).poll_read(cx, buf),
+            Self::Tls { stream, silent } => {
+                let before = buf.filled().len();
+                let read = Pin::new(&mut **stream).poll_read(cx, buf);
+                match &read {
+                    // The peer sent a byte of a request: from here on it may be idle for as long as it likes.
+                    Poll::Ready(Ok(())) if buf.filled().len() > before => *silent = None,
+                    Poll::Pending => {
+                        if let Some(timer) = silent.as_mut()
+                            && timer.as_mut().poll(cx).is_ready()
+                        {
+                            return Poll::Ready(Err(io::Error::new(
+                                io::ErrorKind::TimedOut,
+                                "the peer sent nothing after its TLS handshake",
+                            )));
+                        }
+                    }
+                    Poll::Ready(_) => {}
+                }
+                read
+            }
+        }
+    }
+}
+
+impl AsyncWrite for Io {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        match &mut *self {
+            Self::Plain(conn) => Pin::new(conn).poll_write(cx, buf),
+            Self::Tls { stream, .. } => Pin::new(&mut **stream).poll_write(cx, buf),
+        }
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        match &mut *self {
+            Self::Plain(conn) => Pin::new(conn).poll_flush(cx),
+            Self::Tls { stream, .. } => Pin::new(&mut **stream).poll_flush(cx),
+        }
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        match &mut *self {
+            Self::Plain(conn) => Pin::new(conn).poll_shutdown(cx),
+            Self::Tls { stream, .. } => Pin::new(&mut **stream).poll_shutdown(cx),
+        }
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        match &mut *self {
+            Self::Plain(conn) => Pin::new(conn).poll_write_vectored(cx, bufs),
+            Self::Tls { stream, .. } => Pin::new(&mut **stream).poll_write_vectored(cx, bufs),
+        }
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        match self {
+            Self::Plain(conn) => conn.is_write_vectored(),
+            Self::Tls { stream, .. } => stream.is_write_vectored(),
+        }
+    }
+}
+
+impl Connected for Io {
+    type ConnectInfo = ConnInfo;
+
+    fn connect_info(&self) -> Self::ConnectInfo {
+        match self {
+            Self::Plain(conn) => conn.connect_info(),
+            Self::Tls { stream, .. } => stream.get_ref().0.connect_info(),
+        }
+    }
+}
+
+/// The TLS handshake of one accepted connection (SPEC §12.3): the connection as the transport gets it, or why the
+/// handshake failed. It has the time that is left of the silent-peer bound, which then also bounds the first byte
+/// of a request. A connection of the reserve fails its reads and writes at its own time, so its handshake ends
+/// there too.
+async fn handshake(acceptor: TlsAcceptor, conn: Conn) -> io::Result<Io> {
+    let deadline = conn.silent_deadline();
+    let stream = match deadline {
+        Some(deadline) => tokio::time::timeout_at(deadline, acceptor.accept(conn))
+            .await
+            .map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "the TLS handshake did not finish in time",
+                )
+            })??,
+        None => acceptor.accept(conn).await?,
+    };
+    Ok(Io::Tls {
+        stream: Box::new(stream),
+        silent: deadline.map(|deadline| Box::pin(tokio::time::sleep_until(deadline))),
+    })
+}
+
 /// Whether a failed accept is the fault of the connection that was being accepted, which its peer reset or aborted
 /// before the server took it: the next accept is another connection, so it is tried at once. Every other failure
 /// (no file descriptor, no memory, anything this list does not name) is the process's or the system's, and an accept
@@ -253,6 +403,12 @@ pub(crate) struct Incoming {
     next: Pin<Box<dyn Future<Output = Conn> + Send>>,
     /// Completes when the stop begins (SPEC §14), until it has.
     stopped: Option<Pin<Box<dyn Future<Output = ()> + Send>>>,
+    /// What makes a connection's TLS handshake; `None` serves cleartext (SPEC §12.3).
+    tls: Option<TlsAcceptor>,
+    /// The handshakes in progress, one task a connection, so that a slow peer delays no other. At most the limit
+    /// and the reserve together: each holds its connection, and with it the connection's place. Dropped at the
+    /// stop, with their connections.
+    handshakes: JoinSet<io::Result<Io>>,
 }
 
 impl Incoming {
@@ -282,7 +438,16 @@ impl Incoming {
             places,
             next,
             stopped: Some(Box::pin(stopped)),
+            tls: None,
+            handshakes: JoinSet::new(),
         }
+    }
+
+    /// The same stream, whose connections are TLS when `tls` is given (SPEC §12.3): each is yielded once its
+    /// handshake has finished, and a connection whose handshake fails is dropped and logged at `debug`.
+    pub(crate) fn secured(mut self, tls: Option<&crate::tls::Tls>) -> Self {
+        self.tls = tls.map(|tls| tls.acceptor().clone());
+        self
     }
 
     /// The gate of the connections, for a test to read how many the server holds.
@@ -309,7 +474,7 @@ impl Incoming {
 }
 
 impl Stream for Incoming {
-    type Item = Result<Conn, Infallible>;
+    type Item = Result<Io, Infallible>;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         if let Some(stopped) = self.stopped.as_mut()
@@ -319,14 +484,38 @@ impl Stream for Incoming {
             self.stopped = None;
             self.listener = None;
             self.next = Box::pin(std::future::pending());
+            // A handshake in progress goes with its connection (SPEC §14): dropping the set ends its tasks.
+            self.handshakes = JoinSet::new();
         }
         // Never woken again, and never `None`: the transport takes the end of this stream for its own stop.
         let Some(listener) = self.listener.clone() else {
             return Poll::Pending;
         };
-        let conn = ready!(self.next.as_mut().poll(cx));
-        self.next = Box::pin(next_conn(listener, self.places.clone()));
-        Poll::Ready(Some(Ok(conn)))
+        loop {
+            // A handshake that has finished first: its connection is ready to be served. An empty set is ready
+            // with nothing, and wakes nobody: the accept below does.
+            match self.handshakes.poll_join_next(cx) {
+                Poll::Ready(Some(Ok(Ok(io)))) => return Poll::Ready(Some(Ok(io))),
+                Poll::Ready(Some(Ok(Err(err)))) => {
+                    // At `debug` and no higher: a peer must not be able to fill the log (SPEC §12.3).
+                    tracing::debug!("a TLS handshake failed: {err}");
+                    continue;
+                }
+                Poll::Ready(Some(Err(err))) => {
+                    // The task panicked: its connection is gone, and the listener goes on.
+                    tracing::error!("a TLS handshake ended abnormally: {err}");
+                    continue;
+                }
+                Poll::Ready(None) | Poll::Pending => {}
+            }
+            let conn = ready!(self.next.as_mut().poll(cx));
+            self.next = Box::pin(next_conn(Arc::clone(&listener), self.places.clone()));
+            let Some(acceptor) = self.tls.clone() else {
+                return Poll::Ready(Some(Ok(Io::Plain(conn))));
+            };
+            // Polled at the top of the loop, which also registers this task for the handshake's end.
+            self.handshakes.spawn(handshake(acceptor, conn));
+        }
     }
 }
 
@@ -363,7 +552,7 @@ mod tests {
         )
     }
 
-    async fn accepted(incoming: &mut Incoming) -> Conn {
+    async fn accepted(incoming: &mut Incoming) -> Io {
         tokio::time::timeout(Duration::from_secs(10), incoming.next())
             .await
             .expect("a connection is accepted")

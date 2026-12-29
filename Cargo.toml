@@ -67,6 +67,9 @@ tokio = { version = "1.55.0", default-features = false, features = ["rt", "net",
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "http2"] }
 # One crypto provider across the workspace: ring (`aws-lc-*` banned in deny.toml).
 rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+# The TLS handshake of `persia-server`'s own listener (ADR-0080 item 2; `persia-server` only). Already in the graph
+# through reqwest and tonic. No default features: no `aws-lc-rs`, and rustls's `logging` comes from the entry above.
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
 ring = "0.17.14"
 # The request and response bodies of Persia's `HttpService` (`persia-cloud` only; already in the graph through reqwest).
 http-body = "1.1.0"

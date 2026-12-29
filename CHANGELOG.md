@@ -307,6 +307,15 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   and the connection is closed 1 second after its accept. A probe waited in the listen queue of a server at its
   limit, and a liveness probe with a short timeout failed on a healthy server. The process now needs file
   descriptors for `--max-connections` plus 8 connections.
+- `persia-server` serves TLS (ROADMAP 13.0.11; SPEC §12.3, §14, ADR-0080): with `--tls-cert <PATH>` and
+  `--tls-key <PATH>`, the server's certificate chain and its private key as PEM files, the port serves TLS only,
+  versions 1.2 and 1.3, by rustls on the ring provider. The flags come together or not at all, and the files are
+  read once, before the server binds: a file that cannot be read or is not what its flag asks for ends the start
+  with exit status 1 and a line that names the flag and the path, never what the file holds. The server offers `h2`
+  and `http/1.1`, so `/livez` and `/readyz` are answered over TLS on the same port, also to a probe that speaks
+  HTTP/1.1 only. The handshake counts against `--max-connections` and is inside the 10 seconds a peer has to send
+  its first byte of a request; a handshake that fails is logged at `debug` only. Replacing a certificate needs a
+  restart (ROADMAP 13.0.51).
 - `persia-server` takes two flags for its message limits (ROADMAP 13.0.12, the half that is about messages; SPEC
   §12.2 "Message sizes", §14, ADR-0079 item 11): `--max-request-bytes`, the longest request message it reads
   (default 17 825 792, 17 MiB), and `--max-response-bytes`, the longest `Get`, `Search` or `GetBlob` response it
@@ -336,6 +345,11 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 
 ### Changed
 
+- `persia-server` refuses a request over HTTP/2 that is no health check and has not gRPC's content type (ROADMAP
+  13.0.11; SPEC §12.2 "Health", ADR-0080 item 8): HTTP status 415, with no gRPC status and no request id. The
+  content type is `application/grpc`, in any case, alone or followed by `+` or `;`. Until now the transport's
+  library ran such a request as a call, and under TLS a web page can post one across origins with a content type
+  that needs no preflight. Every gRPC client sends the content type, so no client changes.
 - `persia-server` accepts HTTP/1.1 beside HTTP/2, for its health checks (ROADMAP 13.0.9; SPEC §12.2 "Health"). The
   transport now reads a connection's first bytes before it writes: a peer that connected and never spoke is sent
   nothing, where it was sent the HTTP/2 settings, and is dropped when the stop begins, where it held the stop to

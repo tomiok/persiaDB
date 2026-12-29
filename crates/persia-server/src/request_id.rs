@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use tokio::sync::Semaphore;
 use tokio::time::Sleep;
-use tonic::codegen::http::header::CONNECTION;
+use tonic::codegen::http::header::{CONNECTION, CONTENT_TYPE};
 use tonic::codegen::http::{HeaderMap, HeaderValue, Request, Response, StatusCode, Version};
 use tonic::codegen::{BoxFuture, Context, Poll, Service};
 use tracing::Instrument as _;
@@ -240,6 +240,15 @@ where
                 *refused.status_mut() = StatusCode::HTTP_VERSION_NOT_SUPPORTED;
                 return Box::pin(std::future::ready(Ok(closing(refused, last))));
             }
+            // And a call has gRPC's content type (SPEC §12.2 "Health"; ADR-0080 item 8). tonic checks none, and a
+            // browser speaks HTTP/2 over TLS: it posts a form's content types across origins without asking, with
+            // the client certificate it holds, and asks first (a preflight, refused here too) only for a content
+            // type like gRPC's. The refusal is plain HTTP, as the one above: no call, no id.
+            if !is_grpc(request.headers()) {
+                let mut refused = Response::new(ResBody::default());
+                *refused.status_mut() = StatusCode::UNSUPPORTED_MEDIA_TYPE;
+                return Box::pin(std::future::ready(Ok(refused)));
+            }
         }
         let (id, replaced) = RequestId::read(request.headers());
         // An error-level span, so that it exists at every `--log-level`: a failure logged inside it names its call.
@@ -336,6 +345,25 @@ where
             .instrument(span),
         )
     }
+}
+
+/// gRPC's content type, without what may follow it.
+const GRPC_CONTENT_TYPE: &[u8] = b"application/grpc";
+
+/// Whether a request has gRPC's content type (SPEC §12.2 "Health"): `application/grpc` in any case, alone or
+/// followed by `+` (a message format, `+proto`) or `;` (a parameter). `application/grpc-web` is another protocol,
+/// which this server does not speak. A request with several content types is judged by its first.
+fn is_grpc(headers: &HeaderMap) -> bool {
+    let Some(value) = headers.get(CONTENT_TYPE).map(HeaderValue::as_bytes) else {
+        return false;
+    };
+    let (Some(name), rest) = (
+        value.get(..GRPC_CONTENT_TYPE.len()),
+        value.get(GRPC_CONTENT_TYPE.len()),
+    ) else {
+        return false;
+    };
+    name.eq_ignore_ascii_case(GRPC_CONTENT_TYPE) && matches!(rest, None | Some(b'+' | b';'))
 }
 
 /// How the wait for a call ended.
@@ -1090,6 +1118,10 @@ mod tests {
         // A call is HTTP/2: the service refuses any other version before it is one (SPEC §12.2 "Health").
         *request.version_mut() = Version::HTTP_2;
         *request.uri_mut() = "/persia.v1.PersiaService/Commit".parse().unwrap();
+        // And has gRPC's content type: the service refuses any other (SPEC §12.2 "Health").
+        request
+            .headers_mut()
+            .insert(CONTENT_TYPE, HeaderValue::from_static("application/grpc"));
         request
             .headers_mut()
             .insert(KEY, HeaderValue::from_static(id));
@@ -1404,6 +1436,101 @@ mod tests {
             assert_eq!(dropped.load(Ordering::Relaxed), 0);
             drop(held);
             assert_eq!(dropped.load(Ordering::Relaxed), 1);
+        });
+    }
+
+    /// SPEC §12.2 "Health" (ROADMAP 13.0.11; ADR-0080 item 8): gRPC's content type is `application/grpc`, in any
+    /// case, alone or followed by `+` or `;`. Anything else is not: a form's types, gRPC-Web, a prefix, nothing.
+    #[test]
+    fn grpcs_content_type_is_told_from_every_other() {
+        let of = |value: Option<&'static str>| {
+            let mut headers = HeaderMap::new();
+            if let Some(value) = value {
+                headers.insert(CONTENT_TYPE, HeaderValue::from_static(value));
+            }
+            is_grpc(&headers)
+        };
+        for grpc in [
+            "application/grpc",
+            "application/grpc+proto",
+            "application/grpc+json",
+            "application/grpc;charset=utf-8",
+            "Application/GRPC",
+            "APPLICATION/gRPC+proto",
+        ] {
+            assert!(of(Some(grpc)), "{grpc}");
+        }
+        for other in [
+            "text/plain",
+            "application/x-www-form-urlencoded",
+            "multipart/form-data",
+            "application/json",
+            "application/grpc-web",
+            "application/grpc-web+proto",
+            "application/grpcx",
+            "application/grpc ",
+            "application/grp",
+            " application/grpc",
+            "text/plain; application/grpc",
+            "",
+        ] {
+            assert!(!of(Some(other)), "{other:?}");
+        }
+        assert!(!of(None), "no content type");
+    }
+
+    /// SPEC §12.2 "Health": over HTTP/2 a request that is no health check and has not gRPC's content type is
+    /// refused 415, as plain HTTP: no status of the service, no request id, no place taken, and it never reaches
+    /// the service. tonic would run it (ADR-0079 item 13), and a browser can post it to a server that serves TLS.
+    /// A health check needs no content type.
+    #[test]
+    fn a_request_over_http2_without_grpcs_content_type_is_refused_415_and_reaches_no_call() {
+        let node = Arc::new(Node::opening(1));
+        let waits = Waits::new(false);
+        let dropped = Arc::clone(&waits.dropped);
+        let mut service = WithRequestId::new(waits, Limits::DEFAULT)
+            .probed(Arc::clone(&node))
+            .at_most(1);
+        let typed = |content_type: Option<&'static str>| {
+            let mut request = commit_request("typed");
+            request.headers_mut().remove(CONTENT_TYPE);
+            if let Some(content_type) = content_type {
+                request
+                    .headers_mut()
+                    .insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
+            }
+            request
+        };
+        block_on(async {
+            // Each answer is there at the first poll: a refusal that reached the service instead would wait for
+            // it, and `now` fails a call that does not answer.
+            for refused in [None, Some("text/plain"), Some("application/grpc-web")] {
+                let answer = now(&mut service.call(typed(refused))).unwrap();
+                assert_eq!(
+                    answer.status(),
+                    StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                    "{refused:?}"
+                );
+                assert_eq!(answer.headers().get(GRPC_STATUS), None, "{refused:?}");
+                assert_eq!(answer.headers().get(KEY), None, "{refused:?}");
+            }
+            // A browser's preflight is refused the same way: it has no such content type.
+            let mut preflight = typed(None);
+            *preflight.method_mut() = tonic::codegen::http::Method::OPTIONS;
+            let answer = now(&mut service.call(preflight)).unwrap();
+            assert_eq!(answer.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+            // None of them took the one place or reached the service: a call still does.
+            let mut held = service.call(typed(Some("application/grpc+proto")));
+            assert!(is_pending(&mut held));
+            assert_eq!(dropped.load(Ordering::Relaxed), 0);
+            drop(held);
+            assert_eq!(dropped.load(Ordering::Relaxed), 1);
+            // A health check has no content type, and is answered.
+            let mut probe = Request::new(());
+            *probe.version_mut() = Version::HTTP_2;
+            *probe.uri_mut() = "/livez".parse().unwrap();
+            let answer = now(&mut service.call(probe)).unwrap();
+            assert_eq!(answer.status(), StatusCode::OK);
         });
     }
 }

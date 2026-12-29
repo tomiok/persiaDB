@@ -33,7 +33,10 @@ Three facts shaped it.
    `rustls` (already allowed for the binaries, ADR-0078) and builds its configuration with the ring provider named
    explicitly, with rustls's safe default versions (TLS 1.2 and 1.3). It also installs that provider as the
    process's default before anything else, so no code in the process can fall back to another one. The PEM files
-   are parsed by rustls's own types (`rustls::pki_types`), so no PEM crate is added.
+   are parsed by rustls's own types (`rustls::pki_types`), so no PEM crate is added. rustls deprecated the ring
+   provider in 0.23.48 for its lack of post-quantum key exchange; ADR-0078 took ring anyway, since rustls's
+   default provider needs cmake, and the cost here is the same: the server offers no post-quantum key exchange
+   until that decision changes.
 
 2. **The handshake is the server's own, with `tokio-rustls` as a direct dependency** (owner, 2026-12-29).
    `tokio-rustls` 0.26 was already in the lock file through `reqwest` and `tonic`; it becomes a direct dependency
@@ -43,7 +46,9 @@ Three facts shaped it.
    - ALPN `h2` and `http/1.1`: a probe by `curl --http1.1` is answered 200 over TLS.
    - One bound: the 10 seconds of the peer that never speaks (ADR-0079 item 12) now run from the accept to the
      first byte of a request, handshake included, and a connection of the reserve still lives 1 second, handshake
-     included (a half-sent `ClientHello` on a reserve connection was closed after 1.003 s).
+     included (a half-sent `ClientHello` on a reserve connection was closed after 1.003 s). Without a timer of
+     the server's own after the handshake, a peer that finished it and sent no request was closed by the
+     transport's library after its 30 seconds (found by a mutation of this part's tests).
    - The connection carries whether its peer presented a client certificate to each of its requests, through the
      connection information the reserve's mark already travels in (item 14).
    - A later reload replaces the configuration the next handshake reads, with no new transport.

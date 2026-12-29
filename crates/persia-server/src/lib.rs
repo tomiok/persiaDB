@@ -49,12 +49,14 @@ mod health;
 mod incoming;
 mod limits;
 mod request_id;
+mod security;
 mod service;
 mod status;
 #[cfg(test)]
 mod test_hold;
 #[cfg(test)]
 mod test_log;
+mod tls;
 
 use std::fmt;
 use std::future::Future;
@@ -77,7 +79,9 @@ pub use limits::{
     MAX_PUT_DOCUMENTS, MIN_MESSAGE_BYTES,
 };
 use request_id::WithRequestId;
+pub use security::Security;
 use service::Node;
+pub use tls::{Tls, TlsError, install_provider};
 
 /// How long the server still serves its connections after the close of a stop that the bound cut (SPEC §14;
 /// ROADMAP 13.0.10): 1 second, a constant. A call that reaches the service in that time is answered, an answer not
@@ -171,7 +175,7 @@ const LARGEST_PUT_BLOB_REQUEST: usize = {
 const _: () = assert!(LARGEST_PUT_BLOB_REQUEST <= DEFAULT_MAX_REQUEST_BYTES as usize);
 
 /// What [`serve`] is told beside the database, the listener and the stop.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ServeOptions {
     /// The stop bound (SPEC §14): how long the stop waits for the calls in flight and for the connections to end,
     /// counted from the completion of `stop`. The binary passes `--shutdown-timeout`. It bounds the waits only: the
@@ -208,6 +212,9 @@ pub struct ServeOptions {
     /// binary passes [`FLUSH_WAIT`]. A value of the caller's so that a test of it waits for events, not for a
     /// second of real time.
     pub flush_wait: Duration,
+    /// TLS and authentication (SPEC §12.3). The binary passes what its flags ask for ([`Security::from_config`]);
+    /// the default asks for nothing.
+    pub security: Security,
 }
 
 /// The size of the write gate for a database opened with `async_threads` threads (SPEC §14): one fewer than the
@@ -290,6 +297,13 @@ impl From<anyhow::Error> for Failure {
 /// [`Failure::Open`] when the database did not open; [`Failure::Other`] for the runtime, the bind, the signal
 /// handlers, the serving and the close.
 pub fn run(config: &Config) -> Result<(), Failure> {
+    // First of all, so that nothing in the process makes a TLS configuration on another provider (SPEC §12.3).
+    install_provider();
+    // The files of SPEC §12.3 before the bind: a file the server refuses binds nothing and creates no database.
+    let security = Security::from_config(config)?;
+    if security.tls.is_some() {
+        tracing::info!("TLS: the port serves TLS only (--tls-cert, --tls-key)");
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -315,6 +329,7 @@ pub fn run(config: &Config) -> Result<(), Failure> {
             max_concurrent_requests: config.max_concurrent_requests,
             request_timeout: Duration::from_secs(u64::from(config.request_timeout_seconds)),
             flush_wait: FLUSH_WAIT,
+            security,
         };
         // The open runs beside the serving: the health checks are answered while it lasts (SPEC §12.2 "Health").
         let open = AsyncDb::open_with(options, &config.db);
@@ -335,7 +350,8 @@ pub fn run(config: &Config) -> Result<(), Failure> {
             never = signals => match never {},
         }
     });
-    // The server spawns no task of its own and uses no `spawn_blocking`. The transport's tasks, one for each
+    // The server uses no `spawn_blocking`, and spawns one kind of task of its own: a connection's TLS handshake
+    // (`incoming`), which ends with the handshake or is dropped at the stop. The transport's tasks, one for each
     // connection and each call, ended with their connections in the wait; one that did not (a call whose client
     // reset it, a connection the bound left) is dropped here, after the database is closed.
     drop(runtime);
@@ -376,7 +392,7 @@ pub async fn serve<F>(
 where
     F: Future<Output = ()>,
 {
-    let node = Arc::new(node_of(options));
+    let node = Arc::new(node_of(&options));
     // No early return from here on: every path below closes the database.
     let addr = listener.local_addr().ok();
     // A new node takes its database: nothing stopped or closed it yet.
@@ -397,7 +413,7 @@ fn log_listening(addr: Option<std::net::SocketAddr>) {
 }
 
 /// A node that is starting, with the limits of `options`.
-fn node_of(options: ServeOptions) -> Node {
+fn node_of(options: &ServeOptions) -> Node {
     let limits = Limits::new(options.max_request_bytes, options.max_response_bytes);
     Node::opening(options.write_permits)
         .limited(limits)
@@ -431,7 +447,7 @@ where
     F: Future<Output = ()>,
     H: Future<Output = ()>,
 {
-    let node = Arc::new(node_of(options));
+    let node = Arc::new(node_of(&options));
     // No early return from here on: `open` may already run, and is awaited to its end below.
     let addr = listener.local_addr().ok();
     tracing::debug!("accepting while the database opens");
@@ -491,9 +507,9 @@ where
 fn transport(
     node: &Arc<Node>,
     listener: TcpListener,
-    options: ServeOptions,
+    options: &ServeOptions,
     told: tokio::sync::oneshot::Receiver<()>,
-) -> impl Future<Output = Result<(), tonic::transport::Error>> {
+) -> impl Future<Output = Result<(), tonic::transport::Error>> + use<> {
     // The server's own listener, not tonic's: it holds the limit on connections, waits after an accept the system
     // refused, times a peer that never speaks (SPEC §12.2 "Load limits"; ROADMAP 13.0.24), and closes at the stop,
     // which the transport hears of later.
@@ -503,7 +519,8 @@ fn transport(
         options.max_connections,
         options.silent_peer_bound,
         async move { stopped.stopping().await },
-    );
+    )
+    .secured(options.security.tls.as_ref());
     // One receive limit for the whole service: tonic's generated server has no limit per method. tonic refuses a
     // longer message from its five-byte prefix, and the request-id service turns that refusal into the service's
     // own (SPEC §12.2 "Message sizes"). tonic's send limit (`max_encoding_message_size`) is never set: its refusal
@@ -570,7 +587,7 @@ where
     let flush = tokio::time::sleep(Duration::MAX);
     tokio::pin!(timer, flush);
     let (tell, told) = tokio::sync::oneshot::channel::<()>();
-    let serving = transport(&node, listener, options, told);
+    let serving = transport(&node, listener, &options, told);
     tokio::pin!(serving, stop, hurry);
 
     // The serving's own end, once it has one: a failure, since the listener never ends. Never polled again then.
@@ -775,6 +792,7 @@ mod tests {
         max_concurrent_requests: DEFAULT_MAX_CONCURRENT_REQUESTS,
         request_timeout: Duration::MAX,
         flush_wait: Duration::ZERO,
+        security: Security::NONE,
     };
 
     /// A bound that passes about a millisecond after the stop. It orders nothing: it is for a stop beside a peer
@@ -789,6 +807,7 @@ mod tests {
         max_concurrent_requests: DEFAULT_MAX_CONCURRENT_REQUESTS,
         request_timeout: Duration::MAX,
         flush_wait: Duration::ZERO,
+        security: Security::NONE,
     };
 
     /// Far enough away that the database never commits by its own clock in a test: only a call or the close does.

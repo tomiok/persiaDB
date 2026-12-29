@@ -27,6 +27,8 @@ mod load;
 mod put;
 #[path = "grpc/search.rs"]
 mod search;
+#[path = "grpc/security.rs"]
+mod security;
 #[path = "grpc/sizes.rs"]
 mod sizes;
 #[path = "grpc/stop.rs"]
@@ -66,11 +68,15 @@ struct Served {
 }
 
 /// The limits on load a test server runs under (SPEC §12.2 "Load limits").
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Load {
     max_connections: usize,
     max_concurrent_requests: usize,
     request_timeout: Duration,
+    /// How long a peer may send nothing after its accept: never, unless a test of that bound sets it.
+    silent_peer_bound: Duration,
+    /// TLS and authentication (SPEC §12.3): none, unless a test of them sets it.
+    security: persia_server::Security,
 }
 
 impl Load {
@@ -79,6 +85,8 @@ impl Load {
         max_connections: persia_server::DEFAULT_MAX_CONNECTIONS,
         max_concurrent_requests: persia_server::DEFAULT_MAX_CONCURRENT_REQUESTS,
         request_timeout: Duration::MAX,
+        silent_peer_bound: Duration::MAX,
+        security: persia_server::Security::NONE,
     };
 }
 
@@ -162,6 +170,11 @@ impl Served {
     /// A server over a new database with an empty `notes`, under these limits on load (SPEC §12.2 "Load limits"):
     /// what the binary's three load flags set. Every other server here has the defaults, and no request timeout.
     fn start_loaded(load: Load) -> Self {
+        Self::start_loaded_bounded(load, Duration::MAX)
+    }
+
+    /// [`Served::start_loaded`], with a stop that waits for its connections for at most `stop_bound`.
+    fn start_loaded_bounded(load: Load, stop_bound: Duration) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("app.persia");
         let runtime = Runtime::new();
@@ -173,7 +186,7 @@ impl Served {
             .block_on(db.create_collection_json(r#"{"name": "notes", "fields": {}}"#))
             .unwrap();
         let limits = (DEFAULT_MAX_REQUEST_BYTES, DEFAULT_MAX_RESPONSE_BYTES);
-        Self::serve_loaded(runtime, db, notes, dir, path, Duration::MAX, limits, load)
+        Self::serve_loaded(runtime, db, notes, dir, path, stop_bound, limits, load)
     }
 
     /// [`Served::serve`], with the request limit and the response limit, in that order.
@@ -224,10 +237,11 @@ impl Served {
             max_request_bytes,
             max_response_bytes,
             max_connections: load.max_connections,
-            silent_peer_bound: Duration::MAX,
+            silent_peer_bound: load.silent_peer_bound,
             max_concurrent_requests: load.max_concurrent_requests,
             request_timeout: load.request_timeout,
             flush_wait: persia_server::FLUSH_WAIT,
+            security: load.security,
         };
         let serving = runtime.spawn(persia_server::serve(db, listener, stopped, options));
         Self {
@@ -991,6 +1005,7 @@ mod admin {
             max_concurrent_requests: persia_server::DEFAULT_MAX_CONCURRENT_REQUESTS,
             request_timeout: Duration::MAX,
             flush_wait: persia_server::FLUSH_WAIT,
+            security: persia_server::Security::NONE,
         };
         let serving = runtime.spawn(persia_server::serve(db, listener, stopped, options));
         let mut client = runtime.client(addr);

@@ -5098,8 +5098,8 @@ certificate followed by the rest of its chain, the second a PEM file of that cer
 encrypted (PKCS#8, PKCS#1 or SEC1). With them the port serves TLS only, versions 1.2 and 1.3: a peer that speaks
 cleartext to it fails its handshake and is served nothing. Without them the port serves cleartext only. The library
 is rustls on the ring provider, which the server installs as the process's default at its start (ADR-0078 bans the
-others); the cipher suites and key exchange groups are that provider's defaults. One certificate answers every
-name: the server does not read the name a client asks for (SNI).
+others); the cipher suites and key exchange groups are that provider's defaults, which include no post-quantum key
+exchange. One certificate answers every name: the server does not read the name a client asks for (SNI).
 
 The server offers two protocols in the handshake (ALPN), `h2` and `http/1.1`, and a peer that names neither of them
 fails its handshake; a peer that offers none is served by its first bytes, as over cleartext. So the health checks

@@ -100,6 +100,15 @@ pub struct Config {
         value_parser = limits::parse_timeout_seconds
     )]
     pub shutdown_timeout_seconds: u32,
+
+    /// The server's certificate, then the rest of its chain: a PEM file, read once at the start. With `--tls-key`
+    /// the port serves TLS only (1.2 and 1.3), the health checks included.
+    #[arg(long, value_name = "PATH", requires = "tls_key")]
+    pub tls_cert: Option<PathBuf>,
+
+    /// The private key of `--tls-cert`: a PEM file, not encrypted, read once at the start.
+    #[arg(long, value_name = "PATH", requires = "tls_cert")]
+    pub tls_key: Option<PathBuf>,
 }
 
 /// The default of `--listen` (SPEC §14).
@@ -163,6 +172,8 @@ mod tests {
                 max_concurrent_requests: 128,
                 request_timeout_seconds: 300,
                 shutdown_timeout_seconds: 5,
+                tls_cert: None,
+                tls_key: None,
             }
         );
         assert!(config.listen.ip().is_loopback());
@@ -190,8 +201,14 @@ mod tests {
             "11",
             "--shutdown-timeout",
             "13",
+            "--tls-cert",
+            "/etc/persia/tls.pem",
+            "--tls-key",
+            "/etc/persia/tls.key",
         ])
         .unwrap();
+        assert_eq!(config.tls_cert, Some(PathBuf::from("/etc/persia/tls.pem")));
+        assert_eq!(config.tls_key, Some(PathBuf::from("/etc/persia/tls.key")));
         assert_eq!(config.max_request_bytes, 1_048_576);
         assert_eq!(config.max_response_bytes, 2_097_152);
         assert_eq!(config.max_connections, 7);
@@ -237,6 +254,15 @@ mod tests {
             ),
             (&["--db", "x", "serve"], ErrorKind::UnknownArgument),
             (&["x"], ErrorKind::UnknownArgument),
+            // SPEC §14: the two TLS flags come together or not at all.
+            (
+                &["--db", "x", "--tls-cert", "tls.pem"],
+                ErrorKind::MissingRequiredArgument,
+            ),
+            (
+                &["--db", "x", "--tls-key", "tls.key"],
+                ErrorKind::MissingRequiredArgument,
+            ),
         ] {
             let err = parse(args).unwrap_err();
             assert_eq!(err.kind(), kind, "{args:?}");

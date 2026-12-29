@@ -1,0 +1,406 @@
+//! TLS and authentication, over the channel (SPEC §12.3; ROADMAP 13.0.11; ADR-0080): a server started with the
+//! security the binary's flags set, here given to `serve` directly. Every certificate is a TEST one
+//! (`tests/fixtures/tls`).
+
+use persia_server::Security;
+use tonic::codegen::http;
+use tonic::transport::Channel;
+
+use super::support::tls::{self, Peer};
+use super::support::{message, raw};
+use super::*;
+
+/// TLS with the TEST server's certificate, and nothing else asked of a peer.
+fn tls_only() -> Security {
+    Security {
+        tls: Some(tls::server_tls()),
+    }
+}
+
+/// A server that serves TLS with the TEST server's certificate, under the default limits.
+fn start_tls() -> Served {
+    Served::start_loaded(Load {
+        security: tls_only(),
+        ..Load::DEFAULT
+    })
+}
+
+/// The status and the headers of a `POST` of `body` to `path` with this content type, or with none: a request no
+/// gRPC client sends. Over HTTP/2, on `channel`.
+async fn post(
+    channel: &mut Channel,
+    path: &str,
+    content_type: Option<&str>,
+    body: String,
+) -> (http::StatusCode, http::HeaderMap) {
+    use tonic::codegen::Service as _;
+    std::future::poll_fn(|cx| channel.poll_ready(cx))
+        .await
+        .unwrap();
+    let mut request = http::Request::builder().method("POST").uri(path);
+    if let Some(content_type) = content_type {
+        request = request.header("content-type", content_type);
+    }
+    let request = request.body(tonic::body::Body::new(body)).unwrap();
+    let head = channel.call(request).await.unwrap().into_parts().0;
+    (head.status, head.headers)
+}
+
+/// One message of a `CreateCollectionRequest` for a collection of this name: field 1, `schema_json`.
+fn create_message(name: &str) -> String {
+    let schema = format!(r#"{{"name": "{name}", "fields": {{}}}}"#);
+    let len = char::from(u8::try_from(schema.len()).unwrap());
+    assert!(len.is_ascii(), "a length of one byte");
+    message(&format!("\u{a}{len}{schema}"))
+}
+
+/// The names `ListCollections` answers.
+fn collections(served: &Served, client: &mut Client) -> Vec<String> {
+    served
+        .runtime
+        .block_on(client.list_collections(proto::ListCollectionsRequest { min_seq: 0 }))
+        .unwrap()
+        .into_inner()
+        .names
+}
+
+/// SPEC §12.3: with a certificate and its key the port serves TLS, 1.2 and 1.3. A client that trusts the
+/// certificate's CA calls as over cleartext, and the health checks are answered on the same port over HTTP/1.1 and
+/// over HTTP/2. The server offers `h2` and `http/1.1`: a peer that offers both gets `h2`, one that offers only
+/// `http/1.1` gets that, one that offers none is served by its first bytes, and one that offers neither fails its
+/// handshake. Over HTTP/1.1 nothing but the health checks is served, as over cleartext (505).
+#[test]
+fn calls_and_health_checks_are_served_over_tls() {
+    let served = start_tls();
+    let rt = &served.runtime;
+    let addr = served.addr;
+    let mut client = tls::client(rt, addr);
+    let seq = served.commit(&mut client);
+    assert_eq!(served.stats(&mut client).manifest_seq, seq);
+
+    rt.block_on(async {
+        let offers = |alpn: &[&'static str]| Peer {
+            alpn: alpn.to_vec(),
+            ..Peer::default()
+        };
+        let both = offers(&["h2", "http/1.1"]).connect(addr).await.unwrap();
+        assert_eq!(both.get_ref().1.alpn_protocol(), Some(&b"h2"[..]));
+        let reversed = offers(&["http/1.1", "h2"]).connect(addr).await.unwrap();
+        assert_eq!(
+            reversed.get_ref().1.alpn_protocol(),
+            Some(&b"h2"[..]),
+            "the server's order decides"
+        );
+
+        let mut http1 = offers(&["http/1.1"]).connect(addr).await.unwrap();
+        assert_eq!(http1.get_ref().1.alpn_protocol(), Some(&b"http/1.1"[..]));
+        assert_eq!(tls::get(&mut http1, "/livez").await, 200);
+        assert_eq!(tls::get(&mut http1, "/readyz").await, 200);
+        // Anything else over HTTP/1.1 is refused, over TLS as over cleartext.
+        assert_eq!(
+            tls::get(&mut http1, "/persia.v1.PersiaService/Stats").await,
+            505
+        );
+
+        let mut none = Peer::default().connect(addr).await.unwrap();
+        assert_eq!(none.get_ref().1.alpn_protocol(), None);
+        assert_eq!(tls::get(&mut none, "/livez").await, 200);
+
+        let neither = offers(&["spdy/3.1"]).connect(addr).await;
+        assert!(neither.is_err(), "a protocol the server does not offer");
+
+        for version in [&rustls::version::TLS12, &rustls::version::TLS13] {
+            let peer = Peer {
+                only: Some(version),
+                ..Peer::default()
+            };
+            let mut stream = peer.connect(addr).await.unwrap();
+            assert_eq!(stream.get_ref().1.protocol_version(), Some(version.version));
+            assert_eq!(tls::get(&mut stream, "/readyz").await, 200);
+        }
+    });
+    // The failed handshake left the server serving.
+    served.commit(&mut client);
+    drop(client);
+    served.stop();
+}
+
+/// SPEC §12.3: with TLS the port serves TLS only. A peer that speaks cleartext to it is served nothing: no call,
+/// and no health check either.
+#[test]
+fn a_cleartext_peer_of_a_tls_port_is_served_nothing() {
+    use tokio::io::AsyncWriteExt as _;
+    let served = start_tls();
+    let rt = &served.runtime;
+    // The generated client over cleartext: its connection fails, or its first call does.
+    if let Ok(mut cleartext) = rt.connect(served.addr) {
+        let refused = rt.block_on(cleartext.stats(proto::StatsRequest {}));
+        assert!(refused.is_err(), "a cleartext call was served: {refused:?}");
+    }
+    let answer = rt.block_on(async {
+        let mut stream = tokio::net::TcpStream::connect(served.addr).await.unwrap();
+        stream
+            .write_all(b"GET /livez HTTP/1.1\r\nhost: persia\r\n\r\n")
+            .await
+            .unwrap();
+        tls::until_closed(&mut stream).await
+    });
+    assert!(
+        !answer.starts_with(b"HTTP/"),
+        "a cleartext health check was answered: {:?}",
+        String::from_utf8_lossy(&answer)
+    );
+    // A TLS client is served beside them.
+    let mut client = tls::client(rt, served.addr);
+    served.commit(&mut client);
+    drop(client);
+    served.stop();
+}
+
+/// SPEC §12.2 "Health" (ADR-0080 item 8): over HTTP/2 a request that is no health check needs gRPC's content type.
+/// A well-formed `CreateCollection` posted with a content type a web page may send, or with none, is refused 415
+/// with no status of the service and no request id, and creates nothing: the transport's library would run it,
+/// and under TLS a browser speaks HTTP/2. The same message with gRPC's content type is a call. Over TLS and over
+/// cleartext alike.
+#[test]
+fn a_call_without_grpcs_content_type_is_refused_415_and_writes_nothing() {
+    for over_tls in [true, false] {
+        let served = if over_tls {
+            start_tls()
+        } else {
+            Served::start_loaded(Load::DEFAULT)
+        };
+        let rt = &served.runtime;
+        let mut channel = if over_tls {
+            tls::channel(rt, served.addr, None).unwrap()
+        } else {
+            rt.channel(served.addr)
+        };
+        let path = "/persia.v1.PersiaService/CreateCollection";
+        for content_type in [
+            Some("text/plain"),
+            Some("application/x-www-form-urlencoded"),
+            Some("multipart/form-data"),
+            Some("application/grpc-web"),
+            None,
+        ] {
+            let (status, headers) = rt.block_on(post(
+                &mut channel,
+                path,
+                content_type,
+                create_message("posted"),
+            ));
+            assert_eq!(
+                status,
+                http::StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "TLS {over_tls}, {content_type:?}"
+            );
+            assert!(
+                !headers.contains_key("grpc-status") && !headers.contains_key("x-request-id"),
+                "TLS {over_tls}, {content_type:?}: {headers:?}"
+            );
+        }
+        let mut client = Client::new(channel.clone());
+        assert_eq!(
+            collections(&served, &mut client),
+            ["notes"],
+            "TLS {over_tls}"
+        );
+
+        // gRPC's content type, as a client's library may write it: the call runs.
+        let (status, headers) = rt.block_on(post(
+            &mut channel,
+            path,
+            Some("application/grpc+proto"),
+            create_message("posted"),
+        ));
+        assert_eq!(status, http::StatusCode::OK, "TLS {over_tls}");
+        assert!(headers.contains_key("x-request-id"), "{headers:?}");
+        assert_eq!(
+            collections(&served, &mut client),
+            ["notes", "posted"],
+            "TLS {over_tls}"
+        );
+        // And the plain one, which every test's calls have.
+        let created = rt.block_on(raw(&mut channel, path, create_message("posted")));
+        assert_eq!(created.code(), Code::AlreadyExists, "{created:?}");
+        drop((client, channel));
+        served.stop();
+    }
+}
+
+/// How long a silent peer has in the tests of that bound: long enough that a handshake on a busy machine ends
+/// inside it, short enough to wait for.
+const SILENT: Duration = Duration::from_millis(1500);
+
+/// SPEC §12.3 and §12.2 "Load limits": the 10 seconds of the peer that never speaks cover the TLS handshake and
+/// the first byte of a request, counted from the accept. A peer that sends nothing, one that sends half a
+/// `ClientHello`, and one that finishes its handshake and then sends no request, are each closed at the bound and
+/// not before; a peer that sent a request in time stays past it. Each handshake is a task of its own, so a call
+/// is served while the others stall.
+#[test]
+fn a_peer_that_stalls_in_or_after_its_handshake_is_closed_at_the_silent_bound() {
+    use tokio::io::AsyncWriteExt as _;
+    let served = Served::start_loaded(Load {
+        silent_peer_bound: SILENT,
+        security: tls_only(),
+        ..Load::DEFAULT
+    });
+    let rt = &served.runtime;
+    let addr = served.addr;
+    let began = std::time::Instant::now();
+    let (mut silent, mut half, mut idle, mut spoke) = rt.block_on(async {
+        let silent = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let mut half = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let hello = Peer::default().hello();
+        half.write_all(hello.split_at(hello.len() / 2).0)
+            .await
+            .unwrap();
+        let idle = Peer::default().connect(addr).await.unwrap();
+        let mut spoke = Peer::default().connect(addr).await.unwrap();
+        assert_eq!(tls::get(&mut spoke, "/livez").await, 200);
+        (silent, half, idle, spoke)
+    });
+    // Every peer was accepted before this moment, so the bound of each has passed `SILENT` after it.
+    let all_accepted = std::time::Instant::now();
+    // A call beside the stalled handshakes: none of them delays it.
+    let mut client = tls::client(rt, addr);
+    served.commit(&mut client);
+    assert!(
+        began.elapsed() < SILENT,
+        "the test's own steps took the whole bound: {:?}",
+        began.elapsed()
+    );
+
+    rt.block_on(async {
+        tls::until_closed(&mut silent).await;
+        tls::until_closed(&mut half).await;
+        tls::until_closed(&mut idle).await;
+    });
+    let closed = began.elapsed();
+    assert!(
+        closed >= SILENT,
+        "a stalled peer was closed before the bound: {closed:?}"
+    );
+    // At the bound, not at a later one of the transport's library, which closes a connection that sent no request
+    // after 30 seconds.
+    assert!(
+        closed < SILENT + Duration::from_secs(10),
+        "a stalled peer was closed long after the bound: {closed:?}"
+    );
+    // The peer that sent a request in time is served after the bound, on the same connection: after its own
+    // bound, which passed a little later than the others', with a margin for the server to act on it.
+    rt.block_on(async {
+        let past = all_accepted + SILENT + Duration::from_millis(500);
+        tokio::time::sleep_until(past.into()).await;
+        assert_eq!(tls::get(&mut spoke, "/readyz").await, 200);
+    });
+    served.commit(&mut client);
+    drop((client, spoke));
+    served.stop();
+}
+
+/// SPEC §12.3 and §14: a connection counts against `--max-connections` from its accept, its handshake included,
+/// and a handshake in progress when the stop begins is dropped with its connection, so it does not hold the stop.
+#[test]
+fn a_handshake_in_progress_holds_a_place_and_is_dropped_at_the_stop() {
+    use tokio::io::AsyncWriteExt as _;
+    let served = Served::start_loaded(Load {
+        max_connections: 1,
+        security: tls_only(),
+        ..Load::DEFAULT
+    });
+    let rt = &served.runtime;
+    let addr = served.addr;
+    // A peer in the middle of its handshake holds the one place: no bound ends it here.
+    let mut stalled = rt.block_on(async {
+        let mut stalled = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let hello = Peer::default().hello();
+        stalled
+            .write_all(hello.split_at(hello.len() / 2).0)
+            .await
+            .unwrap();
+        stalled
+    });
+    // So the next connection is one of the health checks' reserve: its call is refused, and a check is answered.
+    // The server may take the two in either order of arrival; the stalled peer connected first and is accepted
+    // first.
+    let mut client = tls::client(rt, addr);
+    let refused = rt
+        .block_on(client.stats(proto::StatsRequest {}))
+        .unwrap_err();
+    assert_eq!(refused.code(), Code::Unavailable, "{refused:?}");
+    assert!(
+        refused.message().contains("(--max-connections)"),
+        "{refused:?}"
+    );
+    rt.block_on(async {
+        let mut probe = Peer::default().connect(addr).await.unwrap();
+        assert_eq!(tls::get(&mut probe, "/livez").await, 200);
+    });
+    drop(client);
+    // The stop has no bound here: it ends although the handshake never does, and the peer is closed. On the
+    // server's runtime, which the peer's socket belongs to.
+    let (stop, serving) = (served.stop, served.serving);
+    stop.send(()).unwrap();
+    rt.within(LIMIT, serving).unwrap().unwrap();
+    rt.block_on(tls::until_closed(&mut stalled));
+}
+
+/// How long the stop of the test below waits for its connections: a client that keeps calling holds it for all
+/// of it.
+const HELD_STOP: Duration = Duration::from_secs(4);
+
+/// SPEC §14 and §12.3: a handshake in progress when the stop begins is dropped then, with the listener, and not
+/// when the transport is told of the stop, which is when the transport drops the listener's stream. A client that
+/// keeps reading holds this stop to its bound, and the transport is told only then (SPEC §14); the peer in the
+/// middle of its handshake is closed long before.
+#[test]
+fn a_handshake_in_progress_is_dropped_when_the_stop_begins() {
+    use tokio::io::AsyncWriteExt as _;
+    let served = Served::start_loaded_bounded(
+        Load {
+            security: tls_only(),
+            ..Load::DEFAULT
+        },
+        HELD_STOP,
+    );
+    let rt = &served.runtime;
+    let addr = served.addr;
+    let mut stalled = rt.block_on(async {
+        let mut stalled = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let hello = Peer::default().hello();
+        stalled
+            .write_all(hello.split_at(hello.len() / 2).0)
+            .await
+            .unwrap();
+        stalled
+    });
+    // Reads are served during a stop, until its bound: a client that calls one after the other leaves no 50 ms
+    // without a call in flight, so the transport is not told before the bound.
+    let mut client = tls::client(rt, addr);
+    served.commit(&mut client);
+    let reading = rt.spawn(async move {
+        let mut served = 0_u64;
+        while client.stats(proto::StatsRequest {}).await.is_ok() {
+            served += 1;
+        }
+        served
+    });
+
+    let began = std::time::Instant::now();
+    served.stop.send(()).unwrap();
+    rt.block_on(tls::until_closed(&mut stalled));
+    let dropped = began.elapsed();
+    rt.within(LIMIT, served.serving).unwrap().unwrap();
+    let stopped = began.elapsed();
+    let reads = rt.block_on(reading).unwrap();
+    assert!(
+        stopped >= HELD_STOP,
+        "the stop was not held to its bound: {stopped:?}, after {reads} reads"
+    );
+    assert!(
+        dropped < HELD_STOP / 2,
+        "the handshake was dropped {dropped:?} after the stop began, which lasted {stopped:?}"
+    );
+}

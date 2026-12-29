@@ -100,6 +100,9 @@ fn a_usage_error_exits_with_two_and_serves_nothing() {
         &["--db", db, "serve"],
         &[db],
         &["--db"],
+        // SPEC §14: the two TLS flags come together or not at all.
+        &["--db", db, "--tls-cert", "tls.pem"],
+        &["--db", db, "--tls-key", "tls.key"],
     ] {
         let out = run(args);
         assert_eq!(out.status.code(), Some(2), "{args:?}");
@@ -135,6 +138,8 @@ fn help_names_every_flag_and_exits_zero() {
             "[default: 300]",
             "--shutdown-timeout <SECONDS>",
             "[default: 5]",
+            "--tls-cert <PATH>",
+            "--tls-key <PATH>",
             "--version",
         ] {
             assert!(help.contains(part), "{flag}: {part} in\n{help}");
@@ -655,4 +660,169 @@ fn the_size_flags_set_the_message_limits_and_default_to_17_and_128_mib() {
         "blob data of 16777217 bytes: a PutBlob message carries at most 16777216",
     );
     stopped(started);
+}
+
+/// SPEC §12.3, §14 (ROADMAP 13.0.11): with `--tls-cert` and `--tls-key` the binary serves TLS only. A client that
+/// trusts the certificate's CA is answered, a cleartext client is not, and the stop is the same. The files are the
+/// TEST certificate and key of `tests/fixtures/tls`.
+#[cfg(unix)]
+#[test]
+fn the_tls_flags_make_the_port_serve_tls_only() {
+    use support::tls;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let (cert, key) = (
+        tls::fixture_path(tls::SERVER.0),
+        tls::fixture_path(tls::SERVER.1),
+    );
+    let flags = [
+        "--tls-cert",
+        cert.to_str().unwrap(),
+        "--tls-key",
+        key.to_str().unwrap(),
+    ];
+    let mut started = start_with(&path, &flags);
+    {
+        let runtime = support::Runtime::new();
+        let mut client = tls::client(&runtime, started.addr);
+        let stats = runtime
+            .block_on(client.stats(proto::StatsRequest {}))
+            .unwrap()
+            .into_inner();
+        assert!(stats.block_cache.is_some());
+        // Cleartext: the connection fails, or the call on it does.
+        if let Ok(mut cleartext) = runtime.connect(started.addr) {
+            let refused = runtime.block_on(cleartext.stats(proto::StatsRequest {}));
+            assert!(refused.is_err(), "a cleartext call was served: {refused:?}");
+        }
+    }
+    let exit = started.signalled("-TERM");
+    let (log, _) = started.output();
+    assert_eq!(exit.code(), Some(0), "{log}");
+    assert!(log.contains("stopped"), "{log}");
+    // SPEC §12.3: a handshake that fails is logged at `debug` and no higher, and this log is at `info`: the
+    // cleartext client's failed handshake is not in it.
+    assert!(!log.contains("handshake"), "{log}");
+}
+
+/// SPEC §12.3: a handshake that fails is logged at `debug`, with the library's reason.
+#[cfg(unix)]
+#[test]
+fn a_failed_handshake_is_logged_at_debug() {
+    use std::io::Write as _;
+    use support::tls;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let (cert, key) = (
+        tls::fixture_path(tls::SERVER.0),
+        tls::fixture_path(tls::SERVER.1),
+    );
+    let flags = [
+        "--tls-cert",
+        cert.to_str().unwrap(),
+        "--tls-key",
+        key.to_str().unwrap(),
+        "--log-level",
+        "debug",
+    ];
+    let mut started = start_with(&path, &flags);
+    {
+        // Cleartext to the TLS port: the server reads no handshake in it, and closes.
+        let mut stream = std::net::TcpStream::connect(started.addr).unwrap();
+        stream.set_read_timeout(Some(LIMIT)).unwrap();
+        stream
+            .write_all(b"GET /livez HTTP/1.1\r\nhost: persia\r\n\r\n")
+            .unwrap();
+        let mut answer = Vec::new();
+        // The end of the connection, in order or not: the server has given up on the handshake by then.
+        let _ = stream.read_to_end(&mut answer);
+        assert!(!answer.starts_with(b"HTTP/"), "{answer:?}");
+    }
+    let exit = started.signalled("-TERM");
+    let (log, _) = started.output();
+    assert_eq!(exit.code(), Some(0), "{log}");
+    let line = log
+        .lines()
+        .find(|line| line.contains("a TLS handshake failed"))
+        .unwrap_or_else(|| panic!("no line for the failed handshake:\n{log}"));
+    assert!(line.contains("DEBUG"), "{line}");
+}
+
+/// SPEC §12.3, §14: a TLS file the server cannot read, or that breaks its rule, ends the start with exit status 1
+/// and one line that names the flag and the path, and nothing of what the file holds. The files are read before
+/// the database is opened, so no database is created.
+#[test]
+fn a_tls_file_the_server_refuses_exits_with_one_and_creates_no_database() {
+    use support::tls;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let (cert, key) = (
+        tls::fixture_path(tls::SERVER.0),
+        tls::fixture_path(tls::SERVER.1),
+    );
+    let other_key = tls::fixture_path(tls::CLIENT.1);
+    let missing = dir.path().join("missing.pem");
+    let (cert, key, other_key, missing) = (
+        cert.to_str().unwrap(),
+        key.to_str().unwrap(),
+        other_key.to_str().unwrap(),
+        missing.to_str().unwrap(),
+    );
+    // What the private key file holds, which no message may quote: its base64 lines.
+    let secret: Vec<String> = std::fs::read_to_string(key)
+        .unwrap()
+        .lines()
+        .filter(|line| !line.starts_with('#') && !line.starts_with("-----"))
+        .map(str::to_owned)
+        .collect();
+    assert_ne!(secret, Vec::<String>::new());
+    for (cert_flag, key_flag, starts) in [
+        (
+            missing,
+            key,
+            format!("persia-server: --tls-cert {missing}: "),
+        ),
+        (
+            cert,
+            missing,
+            format!("persia-server: --tls-key {missing}: "),
+        ),
+        // A key where the certificate should be, and the reverse.
+        (
+            key,
+            key,
+            format!("persia-server: --tls-cert {key}: the certificate chain holds no certificate"),
+        ),
+        (
+            cert,
+            cert,
+            format!("persia-server: --tls-key {cert}: the private key holds no private key"),
+        ),
+        // A key that is not the certificate's.
+        (
+            cert,
+            other_key,
+            format!("persia-server: --tls-cert {cert} and --tls-key {other_key}: "),
+        ),
+    ] {
+        let out = run(&[
+            "--db",
+            path.to_str().unwrap(),
+            "--listen",
+            "127.0.0.1:0",
+            "--tls-cert",
+            cert_flag,
+            "--tls-key",
+            key_flag,
+        ]);
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(1), "{stderr}");
+        assert!(stderr.starts_with(&starts), "{stderr}\nexpected: {starts}");
+        assert_eq!(stderr.lines().count(), 1, "{stderr}");
+        for line in &secret {
+            assert!(!stderr.contains(line.as_str()), "{stderr}");
+        }
+        assert_eq!(out.stdout, b"");
+    }
+    assert_eq!(entries(dir.path()), Vec::<String>::new(), "nothing opened");
 }
