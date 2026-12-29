@@ -27,6 +27,11 @@ pub const OTHER_CA: &str = "test-other-ca.pem";
 pub const OTHER_CLIENT: (&str, &str) = ("test-other-client.pem", "test-other-client.key");
 /// A TEST client certificate of the TEST CA that was valid on one day of 2020 only, and its key.
 pub const EXPIRED_CLIENT: (&str, &str) = ("test-expired-client.pem", "test-expired-client.key");
+/// A TEST client certificate of the TEST CA that will be valid on one day of 2120 only, and its key.
+pub const FUTURE_CLIENT: (&str, &str) = ("test-future-client.pem", "test-future-client.key");
+/// A TEST self-signed certificate that says it is no CA (`CA:FALSE`), and a TEST client certificate it signed.
+pub const PLAIN_ANCHOR: &str = "test-plain-anchor.pem";
+pub const PLAIN_CLIENT: (&str, &str) = ("test-plain-client.pem", "test-plain-client.key");
 
 /// The path of a TEST certificate or key.
 pub fn fixture_path(name: &str) -> PathBuf {
@@ -130,10 +135,22 @@ impl Peer {
         &self,
         addr: SocketAddr,
     ) -> std::io::Result<tokio_rustls::client::TlsStream<TcpStream>> {
-        let stream = TcpStream::connect(addr).await?;
+        Self::connect_by(&self.connector(), addr).await
+    }
+
+    /// What makes this peer's handshakes. Connections made by one connector share its session store, so a later
+    /// one resumes an earlier one's session where the server lets it.
+    pub fn connector(&self) -> tokio_rustls::TlsConnector {
         tokio_rustls::TlsConnector::from(self.config())
-            .connect(Self::name(), stream)
-            .await
+    }
+
+    /// A connection to `addr` after its handshake by `connector`, or the handshake's failure.
+    pub async fn connect_by(
+        connector: &tokio_rustls::TlsConnector,
+        addr: SocketAddr,
+    ) -> std::io::Result<tokio_rustls::client::TlsStream<TcpStream>> {
+        let stream = TcpStream::connect(addr).await?;
+        connector.connect(Self::name(), stream).await
     }
 
     /// The first bytes the peer sends in a handshake: its `ClientHello`.

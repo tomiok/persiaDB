@@ -701,6 +701,16 @@ fn mtls(keys: bool) -> Security {
     }
 }
 
+/// TEST certificates the server's handshake refuses under the TEST CA (SPEC §12.3): one of another CA, one that
+/// expired, one that is not valid yet, and the TEST server's own, which the TEST CA signed for servers and not for
+/// clients (its extended key usage is `serverAuth`).
+const REFUSED_CLIENTS: [(&str, &str); 4] = [
+    tls::OTHER_CLIENT,
+    tls::EXPIRED_CLIENT,
+    tls::FUTURE_CLIENT,
+    tls::SERVER,
+];
+
 /// Whether a peer that presents `identity` is served nothing by the server at `addr`: its handshake fails, or,
 /// where the client's side of the handshake ends before the server has read the certificate (TLS 1.3), the
 /// connection is closed with no answer to the health check the peer asked.
@@ -767,7 +777,7 @@ fn with_a_client_ca_a_call_needs_a_client_certificate_and_a_health_check_none() 
                 assert_eq!(tls::get(&mut stream, "/livez").await, 200, "{identity:?}");
                 assert_eq!(tls::get(&mut stream, "/readyz").await, 200, "{identity:?}");
             }
-            for identity in [tls::OTHER_CLIENT, tls::EXPIRED_CLIENT] {
+            for identity in REFUSED_CLIENTS {
                 assert!(
                     is_served_nothing(addr, &peer(Some(identity))).await,
                     "{identity:?} under {version:?}"
@@ -777,7 +787,7 @@ fn with_a_client_ca_a_call_needs_a_client_certificate_and_a_health_check_none() 
     });
     // The generated client with such a certificate: its connection fails, or its call does, by the transport and
     // not by a status of the service.
-    for identity in [tls::OTHER_CLIENT, tls::EXPIRED_CLIENT] {
+    for identity in REFUSED_CLIENTS {
         if let Ok(channel) = tls::channel(rt, addr, Some(identity)) {
             let mut client = Client::new(channel);
             let failed = rt
@@ -834,4 +844,91 @@ fn with_keys_and_a_client_ca_a_call_needs_both() {
     });
     drop((certified, bare));
     served.stop();
+}
+
+/// SPEC §12.3: every certificate of the clients' CA file is a trust anchor, whatever its extensions say. A file of
+/// the TEST CA and of a TEST certificate that says it is no CA admits a client either of them signed; the TEST CA
+/// alone does not admit the client the other signed.
+#[test]
+fn every_certificate_of_the_client_ca_file_is_a_trust_anchor() {
+    let anchors = [tls::fixture(tls::CA), tls::fixture(tls::PLAIN_ANCHOR)].concat();
+    let both = persia_server::Tls::with_client_ca(
+        &tls::fixture(tls::SERVER.0),
+        &tls::fixture(tls::SERVER.1),
+        &anchors,
+    )
+    .unwrap();
+    let served = Served::start_loaded(Load {
+        security: Security {
+            tls: Some(both),
+            ..Security::NONE
+        },
+        ..Load::DEFAULT
+    });
+    for identity in [tls::CLIENT, tls::PLAIN_CLIENT] {
+        let channel = tls::channel(&served.runtime, served.addr, Some(identity)).unwrap();
+        let mut client = Client::new(channel);
+        served.stats(&mut client);
+    }
+    served.stop();
+
+    let served = Served::start_loaded(Load {
+        security: mtls(false),
+        ..Load::DEFAULT
+    });
+    let peer = Peer {
+        alpn: vec!["http/1.1"],
+        only: None,
+        identity: Some(tls::PLAIN_CLIENT),
+    };
+    let refused = served
+        .runtime
+        .block_on(is_served_nothing(served.addr, &peer));
+    assert!(refused, "a client of a certificate the file does not hold");
+    served.stop();
+}
+
+/// How the second of two connections of one client was made: a full handshake, or a resumed session. The first
+/// asks a health check and reads its answer, so the client has read the session tickets a server sends after a
+/// TLS 1.3 handshake.
+async fn second_handshake(addr: SocketAddr, peer: &Peer) -> rustls::HandshakeKind {
+    let connector = peer.connector();
+    let mut first = Peer::connect_by(&connector, addr).await.unwrap();
+    assert_eq!(
+        first.get_ref().1.handshake_kind(),
+        Some(rustls::HandshakeKind::Full)
+    );
+    assert_eq!(tls::get(&mut first, "/livez").await, 200);
+    drop(first);
+    let mut second = Peer::connect_by(&connector, addr).await.unwrap();
+    assert_eq!(tls::get(&mut second, "/livez").await, 200);
+    second.get_ref().1.handshake_kind().unwrap()
+}
+
+/// SPEC §12.3: with a client CA the server resumes no TLS session, so every connection's certificate is verified
+/// at its own handshake. Without one it does resume, which is what shows that this client asks for it.
+#[test]
+fn with_a_client_ca_no_session_is_resumed() {
+    for (security, identity, expected) in [
+        (tls_only(), None, rustls::HandshakeKind::Resumed),
+        (mtls(false), Some(tls::CLIENT), rustls::HandshakeKind::Full),
+        (mtls(false), None, rustls::HandshakeKind::Full),
+    ] {
+        let served = Served::start_loaded(Load {
+            security,
+            ..Load::DEFAULT
+        });
+        for version in [&rustls::version::TLS12, &rustls::version::TLS13] {
+            let peer = Peer {
+                alpn: vec!["http/1.1"],
+                only: Some(version),
+                identity,
+            };
+            let second = served
+                .runtime
+                .within(LIMIT, second_handshake(served.addr, &peer));
+            assert_eq!(second, expected, "{identity:?} under {version:?}");
+        }
+        served.stop();
+    }
 }

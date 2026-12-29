@@ -11,6 +11,7 @@
 //! rustls; the PEM parser's own errors can quote a line of the file, so they are never shown.
 
 use std::fmt;
+use std::io::Read as _;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -39,6 +40,9 @@ pub fn install_provider() {
         // Another thread installed one between the check and the install: that one stays.
     }
 }
+
+/// The longest certificate, private key or client CA file the server reads, in bytes (SPEC §12.3): 1 MiB.
+pub const MAX_PEM_FILE_BYTES: usize = 1 << 20;
 
 /// The ring provider, named: a configuration built with it does not depend on the process's default.
 #[allow(deprecated)]
@@ -231,9 +235,25 @@ impl Tls {
     }
 }
 
-/// The bytes of the file a flag names. The failure is the operating system's, with the flag and the path.
+/// The bytes of the file a flag names, which holds at most [`MAX_PEM_FILE_BYTES`]: that many and one byte are
+/// read, whatever the file is (a device that never ends), and a longer file is refused. The failure names the flag
+/// and the path, with the operating system's reason or the limit.
 pub(crate) fn read(flag: &str, path: &Path) -> anyhow::Result<Vec<u8>> {
-    std::fs::read(path).map_err(|err| anyhow::anyhow!("{flag} {}: {err}", path.display()))
+    let failed = |err: &dyn fmt::Display| anyhow::anyhow!("{flag} {}: {err}", path.display());
+    let file = std::fs::File::open(path).map_err(|err| failed(&err))?;
+    let mut bytes = Vec::new();
+    let most = u64::try_from(MAX_PEM_FILE_BYTES)
+        .unwrap_or(u64::MAX)
+        .saturating_add(1);
+    file.take(most)
+        .read_to_end(&mut bytes)
+        .map_err(|err| failed(&err))?;
+    if bytes.len() > MAX_PEM_FILE_BYTES {
+        return Err(failed(&format_args!(
+            "is longer than {MAX_PEM_FILE_BYTES} bytes"
+        )));
+    }
+    Ok(bytes)
 }
 
 #[cfg(test)]
@@ -322,6 +342,81 @@ mod tests {
             .to_string();
         assert!(err.starts_with("the private key "), "{err}");
         assert!(!err.contains("MARKER"), "{err}");
+    }
+
+    /// SPEC §12.3: the private key is read in each of its three forms, PKCS#8 (the other tests), SEC1 and PKCS#1.
+    #[test]
+    fn a_private_key_in_sec1_or_pkcs1_is_read() {
+        let sec1 = include_bytes!("../tests/fixtures/tls/test-server-sec1.key");
+        assert!(
+            sec1.windows(22)
+                .any(|line| line == b"BEGIN EC PRIVATE KEY--")
+        );
+        Tls::from_pem(SERVER_CERT, sec1).unwrap();
+
+        let rsa_cert = include_bytes!("../tests/fixtures/tls/test-rsa-server.pem");
+        let pkcs1 = include_bytes!("../tests/fixtures/tls/test-rsa-server.key");
+        assert!(
+            pkcs1
+                .windows(23)
+                .any(|line| line == b"BEGIN RSA PRIVATE KEY--")
+        );
+        Tls::from_pem(rsa_cert, pkcs1).unwrap();
+        // Each key is its own certificate's and not the other's.
+        let err = Tls::from_pem(SERVER_CERT, pkcs1).unwrap_err();
+        assert!(matches!(err, TlsError::Pair(_)), "{err}");
+    }
+
+    /// SPEC §12.3: a file of a flag is at most 1 MiB, and no more than that and one byte is read of it: a device
+    /// that never ends is refused, by its flag and path, and does not grow the process.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_longer_than_the_limit_is_refused_and_not_read_to_its_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cert, key) = (dir.path().join("cert.pem"), dir.path().join("key.pem"));
+        std::fs::write(&cert, SERVER_CERT).unwrap();
+        std::fs::write(&key, SERVER_KEY).unwrap();
+        let endless = Path::new("/dev/zero");
+        let reason = format!("is longer than {MAX_PEM_FILE_BYTES} bytes");
+        for (flag, files) in [
+            ("--tls-cert", (endless, key.as_path(), None)),
+            ("--tls-key", (cert.as_path(), endless, None)),
+            (
+                "--tls-client-ca",
+                (cert.as_path(), key.as_path(), Some(endless)),
+            ),
+        ] {
+            let (cert, key, client_ca) = files;
+            let err = Tls::from_files(cert, key, client_ca)
+                .unwrap_err()
+                .to_string();
+            assert_eq!(err, format!("{flag} /dev/zero: {reason}"));
+        }
+        // A file of exactly the limit is read: it is refused for what it holds, not for its length.
+        let padded = [
+            SERVER_CERT,
+            &vec![b'\n'; MAX_PEM_FILE_BYTES - SERVER_CERT.len()],
+        ]
+        .concat();
+        std::fs::write(&cert, &padded).unwrap();
+        Tls::from_files(&cert, &key, None).unwrap();
+        std::fs::write(&cert, [&padded[..], b"\n"].concat()).unwrap();
+        let err = Tls::from_files(&cert, &key, None).unwrap_err().to_string();
+        assert_eq!(err, format!("--tls-cert {}: {reason}", cert.display()));
+    }
+
+    /// SPEC §12.3: the server installs the ring provider as the process's default, and a second install changes
+    /// nothing.
+    #[test]
+    fn the_ring_provider_is_installed_as_the_process_default() {
+        install_provider();
+        let installed = rustls::crypto::CryptoProvider::get_default().unwrap();
+        let ring = provider();
+        assert_eq!(
+            format!("{:?}", installed.cipher_suites),
+            format!("{:?}", ring.cipher_suites)
+        );
+        install_provider();
     }
 
     #[test]

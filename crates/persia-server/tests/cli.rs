@@ -993,13 +993,24 @@ fn an_address_beyond_loopback_with_no_authentication_exits_with_two() {
         "--tls-key",
         key.to_str().unwrap(),
     ];
+    let (no_cert, no_key) = (
+        dir.path().join("no-cert.pem"),
+        dir.path().join("no-key.pem"),
+    );
+    let no_files = [
+        "--tls-cert",
+        no_cert.to_str().unwrap(),
+        "--tls-key",
+        no_key.to_str().unwrap(),
+    ];
     for listen in [
         "0.0.0.0:0",
         "[::]:0",
         "192.0.2.1:7878",
         "[::ffff:127.0.0.1]:0",
     ] {
-        for flags in [&[][..], &tls[..]] {
+        // The rule is checked before any file of a flag is read: TLS files that do not exist change nothing.
+        for flags in [&[][..], &tls[..], &no_files[..]] {
             let mut args = vec!["--db", path.to_str().unwrap(), "--listen", listen];
             args.extend_from_slice(flags);
             let out = run(&args);
@@ -1331,4 +1342,83 @@ fn a_client_ca_file_the_server_refuses_exits_with_one_and_creates_no_database() 
         assert_eq!(stderr.lines().count(), 1, "{stderr}");
     }
     assert_eq!(entries(dir.path()), Vec::<String>::new(), "nothing opened");
+}
+
+/// SPEC §12.3 (found by the security review of part 40): the log holds no record of the TLS library's own, at any
+/// level. rustls logs with the `log` crate, at `warn` what a peer sent before it authenticated anything (an alert,
+/// a server name that is not one, with the peer's bytes), and the server does not bridge those records into its
+/// log: a peer with no credentials makes a server at the default level log nothing, and at `trace` the failed
+/// handshake is the server's own line. A call with a key over TLS leaves no key in either log.
+#[cfg(unix)]
+#[test]
+fn the_tls_librarys_own_records_are_in_no_log() {
+    use std::io::Write as _;
+    use support::{TEST_KEY, tls, with_key};
+    let dir = tempfile::tempdir().unwrap();
+    let (cert, key) = (
+        tls::fixture_path(tls::SERVER.0),
+        tls::fixture_path(tls::SERVER.1),
+    );
+    let keys = test_key_file(dir.path());
+    for level in ["info", "trace"] {
+        let path = dir.path().join(format!("{level}.persia"));
+        let flags = [
+            "--tls-cert",
+            cert.to_str().unwrap(),
+            "--tls-key",
+            key.to_str().unwrap(),
+            "--api-keys-file",
+            keys.to_str().unwrap(),
+            "--log-level",
+            level,
+        ];
+        let mut started = start_with(&path, &flags);
+        // Read while the server runs: at `trace` the log is longer than a pipe holds.
+        let mut stderr = started.stderr.take().unwrap();
+        let reading = std::thread::spawn(move || {
+            let mut log = String::new();
+            stderr.read_to_string(&mut log).map(|_| log)
+        });
+        {
+            // One TLS record before any handshake: an alert of level `warning` (`bad_certificate`), which rustls
+            // logs at `warn`. Then the end of the stream: the handshake fails, and the server closes.
+            let mut stream = std::net::TcpStream::connect(started.addr).unwrap();
+            stream.set_read_timeout(Some(LIMIT)).unwrap();
+            stream
+                .write_all(&[0x15, 0x03, 0x03, 0x00, 0x02, 0x01, 0x2a])
+                .unwrap();
+            stream.shutdown(std::net::Shutdown::Write).unwrap();
+            let mut answer = Vec::new();
+            let _ = stream.read_to_end(&mut answer);
+        }
+        {
+            let runtime = support::Runtime::new();
+            let mut client = tls::client(&runtime, started.addr);
+            let request = with_key(proto::StatsRequest {}, TEST_KEY);
+            runtime.within(LIMIT, client.stats(request)).unwrap();
+        }
+        let exit = started.signalled("-TERM");
+        let log = reading.join().unwrap().unwrap();
+        assert_eq!(exit.code(), Some(0), "{level}: {log}");
+        for held in ["rustls", "alert", TEST_KEY] {
+            let lines: Vec<&str> = log.lines().filter(|line| line.contains(held)).collect();
+            assert_eq!(lines, Vec::<&str>::new(), "{level}: {held} is in the log");
+        }
+        if level == "info" {
+            // What a peer with no credentials sent is in no line: every line is the server's own, at `info`.
+            let above: Vec<&str> = log
+                .lines()
+                .filter(|line| !line.contains(" INFO "))
+                .collect();
+            assert_eq!(above, Vec::<&str>::new(), "{level}");
+        } else {
+            // The log is the one the test means: the failed handshake is there, as the server's line.
+            let line = log
+                .lines()
+                .find(|line| line.contains("a TLS handshake failed"))
+                .unwrap_or_else(|| panic!("no line for the failed handshake:\n{log}"));
+            assert!(line.contains("DEBUG persia_server::"), "{line}");
+            assert!(log.contains("TRACE"), "{log}");
+        }
+    }
 }

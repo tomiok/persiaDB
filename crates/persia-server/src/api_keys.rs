@@ -95,13 +95,16 @@ fn is_key(key: &[u8]) -> bool {
         && key.iter().all(|byte| (0x21..=0x7e).contains(byte))
 }
 
-/// Whether two digests are the same, in a time that does not depend on where they differ.
+/// Whether two digests are the same, written so that the time does not depend on where they differ: every byte is
+/// folded in before the one comparison.
 fn same(left: &Digest, right: &Digest) -> bool {
     let mut difference = 0_u8;
     for (a, b) in left.iter().zip(right) {
         difference |= a ^ b;
     }
-    // Opaque to the optimizer, so the loop above is not turned into one that stops at the first difference.
+    // A hint to the optimizer and no promise: it is asked not to turn the loop above into one that stops at the
+    // first difference. What a peer could time is the digest of its own guess against a stored digest, which
+    // tells it nothing of a key (SPEC §12.3).
     std::hint::black_box(difference) == 0
 }
 
@@ -210,7 +213,7 @@ impl ApiKeys {
 }
 
 /// What a request's `authorization` header holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Presented<'a> {
     /// No such header.
     Absent,
@@ -219,6 +222,18 @@ pub(crate) enum Presented<'a> {
     /// A key within the rule: 32 to 512 visible ASCII characters. Whether it is one of the server's is
     /// [`ApiKeys::admits`]'s to say.
     Key(&'a [u8]),
+}
+
+/// The kind and, for a key, its length: never the key, so a log line or a failed assertion that formats one of
+/// these holds no key (SPEC §12.3).
+impl fmt::Debug for Presented<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Absent => f.write_str("Absent"),
+            Self::Malformed => f.write_str("Malformed"),
+            Self::Key(key) => write!(f, "Key({} bytes)", key.len()),
+        }
+    }
 }
 
 /// The key a request carries (SPEC §12.3): `authorization: Bearer <key>`, the scheme in any case, one space, the
@@ -539,5 +554,32 @@ mod tests {
                 .unwrap()
                 .admits(TEST_KEY.as_bytes())
         );
+    }
+
+    /// SPEC §12.3: no more than the limit and one byte is read of the key file, so a device that never ends is
+    /// refused for its length and does not grow the process.
+    #[cfg(unix)]
+    #[test]
+    fn a_key_file_that_never_ends_is_refused_and_not_read_to_its_end() {
+        let refused = ApiKeys::from_file(Path::new("/dev/zero"))
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            refused,
+            "--api-keys-file /dev/zero: is longer than 1048576 bytes"
+        );
+    }
+
+    /// SPEC §12.3: a key is in no debug output. What a header holds is printed by its kind and its length.
+    #[test]
+    fn the_debug_output_of_a_presented_key_holds_its_length_and_not_the_key() {
+        let map = headers(&[&format!("Bearer {TEST_KEY}")]);
+        let key = presented(&map);
+        assert_eq!(key, Presented::Key(TEST_KEY.as_bytes()));
+        let printed = format!("{key:?}");
+        assert_eq!(printed, format!("Key({} bytes)", TEST_KEY.len()));
+        assert!(!printed.contains(TEST_KEY));
+        assert_eq!(format!("{:?}", Presented::Absent), "Absent");
+        assert_eq!(format!("{:?}", Presented::Malformed), "Malformed");
     }
 }

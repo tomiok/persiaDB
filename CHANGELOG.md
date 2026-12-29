@@ -315,7 +315,9 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   with exit status 1 and a line that names the flag and the path, never what the file holds. The server offers `h2`
   and `http/1.1`, so `/livez` and `/readyz` are answered over TLS on the same port, also to a probe that speaks
   HTTP/1.1 only. The handshake counts against `--max-connections` and is inside the 10 seconds a peer has to send
-  its first byte of a request; a handshake that fails is logged at `debug` only. Replacing a certificate needs a
+  its first byte of a request; a handshake that fails is logged at `debug` only, and the TLS library's own log
+  records are written at no level (at `warn` they hold what a peer sent before it authenticated anything). Each
+  file of a flag is at most 1 MiB. Replacing a certificate needs a
   restart (ROADMAP 13.0.51).
 - `persia-server` authenticates its calls with API keys (ROADMAP 13.0.11; SPEC §12.3, §14, ADR-0080):
   `--api-keys-file <PATH>` names a file of the keys' SHA-256 digests, one `sha256:<64 lowercase hex digits>` a line

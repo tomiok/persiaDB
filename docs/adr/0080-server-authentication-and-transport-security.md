@@ -68,10 +68,12 @@ Three facts shaped it.
 4. **A call carries `authorization: Bearer <key>` and is refused at its headers.** The request-id service, which
    every request passes (ADR-0079 items 7, 12, 13, 14), checks it after the health checks and the two plain-HTTP
    refusals and before the reserve's refusal and the place among the calls: a peer with no key takes no place,
-   has no message read, and learns nothing of the server's load. The service hashes the key it was sent and
+   has no message read, and is refused the same way whatever the server's load (the reserve's connection is
+   still closed after its second, which a peer can see). The service hashes the key it was sent and
    compares the digest with every stored one, with no early exit, in code of its own (32 bytes folded with OR of
-   XOR): what it compares are digests, so a timing difference would say little, and the constant time costs
-   nothing. It removes the header from the request before the handler runs.
+   XOR, behind `black_box`, which is a hint to the compiler and no promise): what it compares are digests, so a
+   timing difference would say little, and the constant time costs nothing. It removes the header from the
+   request before the handler runs.
 
 5. **A new embedded code, `16 PERSIA_UNAUTHENTICATED`** (owner, 2026-12-29), appended to `persia::ErrorCode` and
    to `docs/sdk/c-abi.md`, reserved for the server as `Busy` and `Panic` are reserved for the C ABI: the embedded
@@ -108,6 +110,21 @@ Three facts shaped it.
    always, a request over HTTP/2 that is neither a health check nor of content type `application/grpc` (alone, or
    followed by `+` or `;`), as the gRPC protocol says a server should.
 
+9. **The server's log holds no record of the TLS library's own** (found by the security review of part 40).
+   rustls logs with the `log` crate, and at `warn` it logs what a peer sent before it authenticated anything: an
+   alert, and a server name that is not a host name, quoted, up to the length of a handshake message. With
+   `tracing-subscriber`'s default bridge those records were in the server's log at its default level, so a peer
+   with no credentials could write lines to it, each with bytes of its own. The binary sets its subscriber as the
+   default without installing the bridge: no `log` record is written, at any level, and a failed handshake is the
+   server's own line, at `debug`, with the library's reason. Turning rustls's `logging` feature off instead would
+   change the workspace's declaration of rustls, which `persia-cloud` shares, and a test build would unify the
+   feature back in; dropping `tracing-log` from `tracing-subscriber` is the same fix as a manifest change. What
+   is lost is rustls's own detail at `debug` and `trace`.
+
+10. **A file of a flag is at most 1 MiB, and is not read past that** (the same review): the certificate, the
+    private key, the client CAs and the key file. A flag that names a device that never ends is refused for its
+    length and does not grow the process.
+
 ## Alternatives
 
 - **tonic's own TLS** (`tls-ring`): less code, but `h2` only, a second handshake bound beside the server's, and
@@ -130,5 +147,8 @@ Three facts shaped it.
   rustls). The first two are added to the fuzz targets ROADMAP 13.0.27 asks for.
 - Certificates and keys are read once: replacing them needs a restart until ROADMAP 13.0.51.
 - A peer with no key still holds a connection, and failed attempts are not counted (ROADMAP 13.0.52; SPEC §12.3
-  "What authentication does not bound").
+  "What authentication does not bound"). The connections are one limit for every peer, and a handshake's cost is
+  paid before a peer has authenticated anything (ROADMAP 13.0.53).
+- A client certificate is verified at the handshake only: a connection that stays open is served after its
+  certificate expired.
 - `ErrorCode` has 16 codes. It is `#[non_exhaustive]`, so the new one breaks no caller.

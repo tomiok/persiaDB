@@ -5092,7 +5092,8 @@ The embedded API has neither: whoever can open the file reads and writes it. The
 off until its flag is given (§14; ROADMAP 13.0.11; ADR-0080): TLS, API keys, and client certificates (mTLS). Every
 file they name is read once, before the server binds its address; a change needs a restart (ROADMAP 13.0.51). A
 file that cannot be read, or that breaks its rule below, ends the start with exit status 1 and a message that
-names the file and, for a key file, the line, and never what the file holds.
+names the file and, for a key file, the line, and never what the file holds. Each file is at most 1 MiB: the
+server reads no more than that and one byte of it, whatever the file is.
 
 **TLS.** `--tls-cert <PATH>` and `--tls-key <PATH>`, both or neither. The first is a PEM file of the server's
 certificate followed by the rest of its chain, the second a PEM file of that certificate's private key, not
@@ -5100,7 +5101,8 @@ encrypted (PKCS#8, PKCS#1 or SEC1). With them the port serves TLS only, versions
 cleartext to it fails its handshake and is served nothing. Without them the port serves cleartext only. The library
 is rustls on the ring provider, which the server installs as the process's default at its start (ADR-0078 bans the
 others); the cipher suites and key exchange groups are that provider's defaults, which include no post-quantum key
-exchange. One certificate answers every name: the server does not read the name a client asks for (SNI).
+exchange. One certificate answers every name: the server does not use the name a client asks for (SNI). The library
+reads it all the same, and fails the handshake of a peer whose name is not a host name.
 
 The server offers two protocols in the handshake (ALPN), `h2` and `http/1.1`, and a peer that names neither of them
 fails its handshake; a peer that offers none is served by its first bytes, as over cleartext. So the health checks
@@ -5114,7 +5116,9 @@ included, and the 10 seconds of §12.2 "Load limits" cover the handshake too: a 
 finished the handshake and sent the first byte of a request 10 seconds after the accept is closed. A connection of
 the health checks' reserve still lives 1 second, handshake included. A handshake that fails is logged at `debug`
 and no higher, with the library's reason; a peer can make the server log nothing above that level by failing
-handshakes. A handshake in progress when the stop begins is dropped with its connection (§14).
+handshakes. The library's own log records are not written, at any level: at `warn` they hold what a peer sent
+before it authenticated anything (an alert, a server name that is not one). A handshake in progress when the stop
+begins is dropped with its connection (§14).
 
 **API keys.** `--api-keys-file <PATH>` names a file of the keys' SHA-256 digests, not of the keys: one entry a
 line, `sha256:` and 64 lowercase hex digits, the digest of the key's bytes (`printf %s "$KEY" | sha256sum`). A line
@@ -5130,16 +5134,19 @@ key. A call with no such header, with more than one `authorization` header, with
 with a key whose digest the file does not hold, is refused `UNAUTHENTICATED` with `PERSIA_UNAUTHENTICATED` (code
 16 of `docs/sdk/c-abi.md`, which the embedded API never returns) and the call's request id. The refusal is made at
 the call's headers: before any message of the call is read, before the call takes a place among the
-`--max-concurrent-requests`, and before the refusal of a call on a connection of the health checks' reserve, so a
-peer with no key learns nothing of the server's load. Nothing of a refused call is applied. The status says the
+`--max-concurrent-requests`, and before the refusal of a call on a connection of the health checks' reserve, so the
+refusal of a call with no key is the same whatever the server's load. (A connection of the reserve is still told
+`connection: close` and closed after 1 second, key or no key: that much shows a peer that the server is at
+`--max-connections`.) Nothing of a refused call is applied. The status says the
 same for every cause; the cause's kind (no header, a malformed one, an unknown key) is logged at `debug`. Every
 call of `persia.proto` needs a key, `Stats` included. The health checks need none: `/livez` and `/readyz` say
 whether the server is alive and ready, to anyone.
 
-The server compares the digest of the key it was sent with every digest of the file, in a time that does not
-depend on where they differ or on which entry matched. It never writes a key: not to a log at any level, not into
-a status, not into a span, and it takes the header out of the request before the call's handler sees it. The
-digests are not printed either.
+The server compares the digest of the key it was sent with every digest of the file, and the comparison is written
+so that its time does not depend on where they differ or on which entry matched; no test measures that, and what a
+peer could time is the digest of its own guess against a stored digest, which tells it nothing of a key. It never
+writes a key: not to a log at any level, not into a status, not into a span, not into a debug output, and it takes
+the header out of the request before the call's handler sees it. The digests are not printed either.
 
 **Client certificates (mTLS).** `--tls-client-ca <PATH>`, with the two TLS flags: a PEM file of one or more CA
 certificates. The handshake then asks the peer for a certificate and does not require one, so a probe that has
@@ -5147,11 +5154,14 @@ none still reads the health checks. A peer that presents a certificate which doe
 or is not valid at that time, fails its handshake. A call on a connection whose peer presented no certificate is
 refused as a call with no key is: `UNAUTHENTICATED` with `PERSIA_UNAUTHENTICATED`, at its headers. With a key file
 too, a call needs both, the certificate and the key. A certificate is not mapped to an identity: any certificate
-of those CAs may call everything, and its names are not read. No revocation list is read: a certificate is taken
-back by replacing the CA. Every certificate of the file is a trust anchor, whatever its extensions say: the server
-does not check that it is a CA's. With a client CA the server resumes no TLS session, so each connection's
-certificate is verified at its own handshake: a resumed session would carry the certificate its first handshake
-verified, also after that certificate expired.
+of those CAs that is one for clients may call everything (the library refuses one whose extended key usage does
+not include client authentication, a server's certificate for one), and its names are not read. No revocation
+list is read: a certificate is taken back by replacing the CA. Every certificate of the file is a trust anchor,
+whatever its extensions say: the server does not check that it is a CA's. With a client CA the server resumes no
+TLS session, so each connection's certificate is verified at its own handshake: a resumed session would carry the
+certificate its first handshake verified, also after that certificate expired. A certificate is verified at the
+handshake only: a connection made with a valid certificate is served for as long as it stays open, also after the
+certificate expired.
 
 **The listen rule.** The server refuses to start on an address that is not loopback with neither a key file nor a
 client CA: a usage error (exit status 2), unless `--allow-unauthenticated` is given, a flag that says so by name
@@ -5165,10 +5175,17 @@ it may call everything). On loopback the server starts with no authentication, a
 **What authentication does not bound.** A peer with no key, or with no certificate, still holds a connection for
 as long as it likes once it has spoken, up to `--max-connections` of them, and on each the request bytes its
 flow-control windows admit unread (§12.2 "Load limits"); it can open calls, each refused at its headers; and it
-can ask the health checks. It takes no place among the calls and makes the server read no message. The server
-counts no failed attempts and slows no peer down for them (ROADMAP 13.0.52): the bound on guessing is the key's
-128 bits. A call whose content type is not gRPC's is refused before any of this (§12.2 "Health"), so a web page
-cannot post a call to a server that serves TLS.
+can ask the health checks. It takes no place among the calls and makes the server read no message. The
+connections are one limit for every peer, so a peer with no credentials that holds `--max-connections` of them
+keeps every client with a key out, until one of its connections ends; a client CA does not prevent it, as the
+handshake admits a peer with no certificate (ROADMAP 13.0.53). Each handshake costs the server a signature with
+its private key, and with a client CA the verification of whatever chain the peer presents, within the library's
+limit on a handshake message,
+before the peer has authenticated anything; that work runs on the threads that serve the calls, and its cost is
+not measured (ROADMAP 13.0.53). The memory of a connection in its handshake, the library's buffers, is not in the
+sum of §12.2 "Load limits" and not measured either. The server counts no failed attempts and slows no peer down
+for them (ROADMAP 13.0.52): the bound on guessing is the key's 128 bits. A call whose content type is not gRPC's
+is refused before any of this (§12.2 "Health"), so a web page cannot post a call to a server that serves TLS.
 
 ### 12.4 Observability
 `tracing` spans + OpenTelemetry export; Prometheus `/metrics`
