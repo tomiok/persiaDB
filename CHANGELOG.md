@@ -338,6 +338,15 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   valid at that time, fails the handshake. With a key file too a call needs both. A certificate maps to no identity:
   any certificate of those CAs may call everything, and no revocation list is read. With a client CA the server
   resumes no TLS session. The flag satisfies the listen rule below, and `--allow-unauthenticated` is refused with it.
+- A `Dockerfile` for `persia-server`, and a `docker-compose.yml` example of one node (ROADMAP 13.0.14, 11.5.2;
+  SPEC §14 "The image"). The image is distroless (`cc`, Debian 12), built in two stages with the pinned Rust, both
+  base images pinned by digest. It runs as the user `65532`, keeps the database on the volume `/data` and writes
+  nowhere else, so its root filesystem can be read-only, and it declares no `HEALTHCHECK` (`/livez` and `/readyz`
+  are the probes). Its default arguments listen beyond loopback and are refused by themselves until a key file, a
+  client CA or `--allow-unauthenticated` is added. The compose example mounts a key file as a secret, keeps the
+  database on a named volume and publishes the port on the host's loopback only. `just image` builds the image and
+  tests it on a container (non-root, read-only, a probe, a call with a key and one without, SIGTERM). No image is
+  published yet (ROADMAP 13.0.15).
 - `persia`: `ErrorCode::Unauthenticated`, number 16, `PERSIA_UNAUTHENTICATED` (SPEC §12.3, `docs/sdk/c-abi.md`):
   the code of a call the server refuses for its credentials. It is reserved for the server and its clients: no call
   of the embedded API returns it. `ErrorCode::ALL` has 16 codes.

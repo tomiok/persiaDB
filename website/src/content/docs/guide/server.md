@@ -107,8 +107,8 @@ server does not start on an address that is not loopback with neither keys nor a
 `--allow-unauthenticated` says so by name; TLS alone authenticates no client. A key sent without TLS travels in
 cleartext, and the server warns of that start beyond loopback. It counts no failed attempts (13.0.52).
 
-A container image (13.0.14), the HTTP/JSON gateway (11.3.1), and reader nodes (13.2) are not there yet. The
-paragraphs below on observability and the container image are the design.
+A published container image (13.0.15), the HTTP/JSON gateway (11.3.1), and reader nodes (13.2) are not there yet.
+The paragraph below on observability is the design; the `Dockerfile` it is followed by exists.
 
 The `persia-server` binary in the released v0.1.0-alpha archives is the earlier placeholder: it answers only
 `--version`, and otherwise prints a line that starts "persia-server: not implemented" and exits with status 1.
@@ -131,8 +131,11 @@ query latency by relaxation level, cache hit ratio, segment counts, merge backlo
 replica lag, and blob throughput (SPEC §12.4). Logs are structured JSON, and secrets are not logged
 (SPEC §17).
 
-The container image is planned as distroless, non-root, with a read-only root filesystem, built in
-CI for amd64 and arm64 with an SBOM (ROADMAP 13.0.14 and 13.0.15, SPEC §11.6).
+The repository's `Dockerfile` builds the container image (ROADMAP 13.0.14, SPEC §14 "The image"): distroless, the
+user `65532`, the database on the volume `/data`, so the root filesystem can be read-only. `just image` builds
+and tests it, and `docker-compose.yml` is a one-node example with a volume and a mounted key file (ROADMAP
+11.5.2). No image is published yet: building it in CI for amd64 and arm64 with an SBOM is ROADMAP 13.0.15 (SPEC
+§11.6).
 
 ## Cloud
 

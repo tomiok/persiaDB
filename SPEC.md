@@ -5394,6 +5394,25 @@ Embedded only, with the cargo feature `async`: `async_threads`, the threads of a
 `min(4, cores)` itself until ROADMAP 11.4.1 and bounds the writes it submits at a time from it: one fewer, and at
 least one (§12.2).
 
+**The image.** The repository's `Dockerfile` builds the server's container image (ROADMAP 13.0.14); none is
+published yet (ROADMAP 13.0.15). It has two stages: the official Rust image at the pinned toolchain builds
+`persia-server` with `--locked`, and the binary is copied into distroless `cc` (Debian 12: glibc, libgcc, the CA
+certificates, no shell and no package manager). Both base images are pinned by the digest of their multi-arch
+index. The image's user is `65532:65532` (distroless's `nonroot`), in numbers, so that an orchestrator can check
+that it is not root. The server writes to its database and nowhere else, and in the image the database is on the
+volume `/data`, so the root filesystem can be read-only (`docker run --read-only`, Kubernetes'
+`readOnlyRootFilesystem`) and the container needs no capability. The image declares no `HEALTHCHECK`: it holds
+nothing to probe with, and an orchestrator asks `/livez` and `/readyz` (§12.2 "Health"). Its stop signal is
+SIGTERM, the server's stop (above); the grace period of a stop must be longer than `--shutdown-timeout` and the
+final commit after it. The image's default arguments are `--db /data/app.persia --listen 0.0.0.0:7878`: an address
+beyond loopback, as a container needs, and so refused by themselves (exit status 2, §12.3) until `--api-keys-file`,
+a client CA or `--allow-unauthenticated` is added; arguments given to the container replace the whole list.
+`docker-compose.yml` is an example of one node (ROADMAP 11.5.2): the image built from the repository, the database
+on a named volume, a key file mounted as a secret, the port published on the host's loopback only (the example
+serves cleartext), a read-only root filesystem and no capabilities. `just image` builds the image and tests these
+properties on a container; it is not part of `just check`, as it needs Docker and the network. `cargo test -p
+xtask` holds the Dockerfile to the pinned toolchain, the digests, the user and the absent `HEALTHCHECK`.
+
 ---
 
 ## 15. Versioning and compatibility

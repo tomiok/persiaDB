@@ -47,3 +47,6 @@ waitlist-private.pem
 
 # Staged outputs of `cargo xtask progress` a crash left behind (xtask/src/progress.rs).
 *.xtask-tmp.*
+
+# The key file of the docker-compose.yml example: digests only, but each deployment has its own.
+/persia-api-keys

@@ -74,6 +74,7 @@ just fuzz <target> [seconds]                 # dated nightly from .github/nightl
 cargo bench -p persia-engine
 just miri                                    # Miri on persia-format and the engine's pure parsers (dated nightly)
 just integration                             # docker-compose: MinIO, fake-gcs, azurite
+just image                                   # build persia-server's image from the Dockerfile and test it (Docker; not in `just check`)
 cargo xtask progress --record                # regenerate PROGRESS.md + append today's snapshot
 cargo xtask progress --check                 # CI: fail if PROGRESS.md is stale
 cargo xtask check-deps                       # crate dependency rules (direction, allowed list, no build.rs)

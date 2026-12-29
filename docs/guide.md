@@ -666,7 +666,7 @@ less than `--max-response-bytes` where that is smaller, and data over that cap i
 `expected_blob_id` that its response echoes; the server never collects blobs, so a blob no document names stays until
 `persia gc` runs on a database no server holds. A client reads a blob over 4 MiB only with its own receive limit
 raised. From this server the gRPC status `UNIMPLEMENTED` means a method the protocol does not have. Not there yet: a
-container image (13.0.14); blob streaming
+published container image (13.0.15; the `Dockerfile` builds one, below); blob streaming
 with ranges (11.2.5) and the HTTP/JSON gateway (11.3.1), both in M11; reader nodes (13.2); the network clients (M14).
 Configuration is flags only (SPEC §14): `--db <PATH>` (required; a missing database is created unless `--must-exist`
 is given), `--listen <IP:PORT>` (default `127.0.0.1:7878`), `--log-level`, `--max-request-bytes <BYTES>` and
@@ -751,8 +751,11 @@ query latency by relaxation level, cache hit ratio, segment counts, merge backlo
 replica lag, and blob throughput (SPEC §12.4). Logs are structured JSON, and secrets are not logged
 (SPEC §17).
 
-The container image is planned as distroless, non-root, with a read-only root filesystem, built in
-CI for amd64 and arm64 with an SBOM (ROADMAP 13.0.14 and 13.0.15, SPEC §11.6).
+The repository's `Dockerfile` builds the container image (ROADMAP 13.0.14, SPEC §14 "The image"): distroless, the
+user `65532`, the database on the volume `/data`, so the root filesystem can be read-only. `just image` builds
+and tests it, and `docker-compose.yml` is a one-node example with a volume and a mounted key file (ROADMAP
+11.5.2). No image is published yet: building it in CI for amd64 and arm64 with an SBOM is ROADMAP 13.0.15 (SPEC
+§11.6).
 
 ### Cloud
 
