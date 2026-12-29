@@ -676,13 +676,14 @@ requests and to 4 294 967 295 for responses), three limits on load (13.0.12; SPE
 count: `--max-connections <COUNT>` (default 512; at the limit a new connection waits to be accepted),
 `--max-concurrent-requests <COUNT>` (default 128; a call over it is refused at once, `UNAVAILABLE` with
 `PERSIA_TRANSIENT`, worth retrying with backoff) and `--request-timeout <SECONDS>` (default 300; the longest a call
-waits for its turn among the writes or for the next message of its `Put` stream, then `DEADLINE_EXCEEDED`; a write
+waits for its turn among the writes, for the next message of its `Put` stream or for the request of a unary call,
+then `DEADLINE_EXCEEDED`; a write
 or a read that has started is never cut by it), and
 `--version`. Two health checks are answered on the same port as plain HTTP (13.0.9; SPEC §12.2 "Health"): `GET /livez`
 is 200 while the process serves, and `GET /readyz` is 200 while the server serves calls and 503 while the database
 opens, once the stop began, and after a call was answered `PERSIA_POISONED`. On SIGINT or SIGTERM (Ctrl-C on Windows) it stops:
 it waits for its connections for at most `--shutdown-timeout <SECONDS>` (default 5), answers the calls still open
-then with `UNAVAILABLE` and `PERSIA_CLOSED`, closes the database and exits with status 0 (SPEC §14). The
+then with `UNAVAILABLE` and `PERSIA_CLOSED`, closes the database and exits with status 0 (SPEC §14). A second signal ends that wait at once. The
 `persia-server` in the `v0.1.0-alpha` archives is the earlier placeholder, which answers only `--version`. The
 rest of this section is the design (SPEC §12), not what runs today.
 

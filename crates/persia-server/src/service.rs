@@ -129,6 +129,12 @@ impl Node {
         self
     }
 
+    /// The request timeout, if the node has one (SPEC §12.2 "Load limits"): the request-id service times the
+    /// arrival of a unary call's request with it.
+    pub(crate) const fn request_timeout(&self) -> Option<Duration> {
+        self.request_timeout
+    }
+
     /// Completes once a wait that began at the first poll has lasted the request timeout: never, on a node that has
     /// none. For a handler to race against the two waits the stop's signal ends, and never against a job.
     async fn timed_out(&self) -> Duration {
@@ -177,6 +183,12 @@ impl Node {
             *self.phase.read().unwrap_or_else(PoisonError::into_inner),
             Phase::Ready(_) | Phase::Stopping(_)
         )
+    }
+
+    /// How many calls the request-id service is serving, for a test to see that a call was taken.
+    #[cfg(test)]
+    pub(crate) fn calls_in_flight(&self) -> usize {
+        *self.calls.borrow()
     }
 
     /// The permits of the write gate that no write holds, for a test to see that a write was submitted.
@@ -2349,6 +2361,34 @@ mod tests {
         within(call.scope(node.commit(Request::new(proto::CommitRequest {})))).unwrap_err();
         assert!(!marked(&call), "a refused write is marked");
         within(node.close()).unwrap();
+    }
+
+    /// SPEC §12.2 "Load limits" (ROADMAP 13.0.41): every unary handler marks its call as entered when it starts,
+    /// which is what ends the request-id service's timing of the request's arrival: a handler that did not would
+    /// be cut at the request timeout while its job runs. On a node with no database, so that each handler ends at
+    /// once, refused. `Put` takes its stream, which only the transport makes: a system test has a `Put` stream that
+    /// outlives the timeout.
+    #[test]
+    fn every_unary_handler_marks_its_call_as_entered() {
+        macro_rules! assert_entered {
+            ($node:ident . $handler:ident, $request:ty) => {{
+                let call = Arc::new(Call::default());
+                let request = Request::new(<$request>::default());
+                within(call.scope($node.$handler(request))).unwrap_err();
+                assert!(call.has_entered(), stringify!($handler));
+            }};
+        }
+        let node = Node::opening(1);
+        assert_entered!(node.create_collection, proto::CreateCollectionRequest);
+        assert_entered!(node.list_collections, proto::ListCollectionsRequest);
+        assert_entered!(node.drop_collection, proto::DropCollectionRequest);
+        assert_entered!(node.delete, proto::DeleteRequest);
+        assert_entered!(node.get, proto::GetRequest);
+        assert_entered!(node.search, proto::SearchRequest);
+        assert_entered!(node.put_blob, proto::PutBlobRequest);
+        assert_entered!(node.get_blob, proto::GetBlobRequest);
+        assert_entered!(node.commit, proto::CommitRequest);
+        assert_entered!(node.stats, proto::StatsRequest);
     }
     /// One message of a `Put` stream with `count` documents for `collection`, each with an id of its own.
     fn message_of(collection: &str, count: usize) -> proto::PutRequest {

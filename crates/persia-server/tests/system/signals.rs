@@ -4,12 +4,13 @@ use std::io::{Read as _, Write as _};
 
 use super::*;
 
-/// More signals while the stop waits change nothing: the process is not ended in the middle of its stop, and
-/// exits 0 once the stop is free to end. A connection that never sent a byte holds the stop meanwhile, up to the
-/// bound (SPEC §14; ROADMAP 13.0.20), which keeps the server in its stop long enough to be signalled: the test
-/// frees it within milliseconds.
+/// A second signal ends the wait of a stop, and the signals after it change nothing (SPEC §14; ROADMAP 13.0.10).
+/// A peer that never acknowledges the shutdown holds the stop, up to the bound of 5 seconds: the second signal
+/// passes that bound at once, so the server closes its database and exits 0 with the peer still connected, and its
+/// log names the second signal and not the bound. The process is never ended by a signal in the middle of its
+/// stop: the exit status and the reopened file are what fail then.
 #[test]
-fn more_signals_do_not_cut_the_stop() {
+fn a_second_signal_ends_the_wait_and_more_change_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("app.persia");
     let mut server = Server::start(&path, "signals");
@@ -41,18 +42,21 @@ fn more_signals_do_not_cut_the_stop() {
         );
         std::thread::sleep(Duration::from_millis(1));
     }
-    for signal in ["-TERM", "-INT", "-TERM"] {
+    // Still in its stop: the peer holds it. One-sided: a stop that had ended by itself would pass the rest too,
+    // but for its log, which would not name a second signal.
+    assert!(server.is_running(), "{}", server.log());
+    // The second signal, of the other kind, and two more that find a stop already hurried.
+    for signal in ["-INT", "-TERM", "-INT"] {
         server.signal(signal);
     }
-    // Still in its stop: the connection holds it. One-sided: a signal sent and not yet handled passes this too; the
-    // exit status below is what fails when a signal ends the process.
-    assert!(server.is_running(), "{}", server.log());
-    drop(silent);
     let exit = server.exit();
     let log = server.log();
     assert_eq!(exit.code(), Some(0), "{log}");
+    assert!(log.contains("stopping: a second signal"), "{log}");
     assert!(log.contains("stopped"), "{log}");
-    // The dropped peer freed the stop. A stop that it did not free would exit 0 as well, at the bound.
+    // The peer never freed the stop, and the bound did not end it either: the second signal did.
     assert!(!log.contains(CUT_AT_THE_BOUND), "{log}");
+    assert!(!log.contains("panicked"), "{log}");
     assert_eq!(on_disk(&path).collection_names().unwrap(), ["kept"]);
+    drop(silent);
 }

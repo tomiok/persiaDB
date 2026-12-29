@@ -753,3 +753,76 @@ fn a_call_over_http1_is_refused_and_writes_nothing() {
     }
     server.stop_cleanly(context);
 }
+
+/// `--request-timeout 1` on the binary, for a unary call (SPEC §12.2 "Load limits"; ROADMAP 13.0.41's [T]): a call
+/// whose message never comes is ended about a second after its headers, `DEADLINE_EXCEEDED` with
+/// `PERSIA_CANCELLED` and a request id, and gives its place back. With `--max-concurrent-requests 1` that place is
+/// the only one: a call on another connection is refused while the first is open, and served once it was ended. A
+/// call whose message came and whose stream never ends is ended the same way, and the connection of both serves
+/// the next call.
+///
+/// Real time, by design: about a second for each of the two timeouts. The clocks start before the headers are
+/// sent, so a call cannot seem to end early; 15 s is the ceiling for a loaded machine.
+#[test]
+fn a_unary_call_whose_request_never_arrives_is_ended_at_the_request_timeout() {
+    let context = "--request-timeout 1, a unary call";
+    let flags = ["--request-timeout", "1", "--max-concurrent-requests", "1"];
+    let (_dir, server) = started(&flags, context);
+    let runtime = support::Runtime::new();
+    let mut other = runtime.client(server.addr);
+    let ceiling = Duration::from_secs(15);
+    let timeout = Duration::from_secs(1);
+    let mut peer = Peer::connect(server.addr, context);
+    let empty_message = prefixed(&[]);
+
+    for (what, message) in [
+        ("headers and no message", None),
+        ("a message and no end of the stream", Some(&empty_message)),
+    ] {
+        let what = format!("{context}: {what}");
+        let began = Instant::now();
+        let stream = peer.open("Commit", None);
+        if let Some(message) = message {
+            peer.send(stream, message, false);
+        }
+        // The server has read what was sent, and the call holds the one place: another call is refused.
+        peer.round_trip();
+        peer.round_trip();
+        let refused = stats(&runtime, &mut other).unwrap_err();
+        assert_eq!(
+            error_code(&refused),
+            Some("PERSIA_TRANSIENT"),
+            "{what}: the open call holds no place: {refused:?}"
+        );
+
+        let ended = peer.answer(stream).status(&what);
+        let took = began.elapsed();
+        assert_eq!(ended.code(), Code::DeadlineExceeded, "{what}: {ended:?}");
+        assert_eq!(
+            error_code(&ended),
+            Some("PERSIA_CANCELLED"),
+            "{what}: {ended:?}"
+        );
+        assert!(
+            is_generated(&request_id(ended.metadata()).unwrap()),
+            "{what}: {ended:?}"
+        );
+        assert_eq!(
+            ended.message(),
+            "waited more than 1 s for the call's request (--request-timeout)",
+            "{what}"
+        );
+        assert!(
+            (timeout..ceiling).contains(&took),
+            "{what}: ended after {took:?}"
+        );
+        // The place is given back.
+        stats(&runtime, &mut other).unwrap_or_else(|status| panic!("{what}: {status:?}"));
+    }
+
+    // The connection of the two calls still serves: a whole call is answered.
+    let whole = peer.call("Commit", None, &empty_message).status(context);
+    assert_eq!(whole.code(), Code::Ok, "{context}: {whole:?}");
+    drop((peer, other, runtime));
+    server.stop_cleanly(context);
+}

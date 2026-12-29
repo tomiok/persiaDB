@@ -13,10 +13,13 @@
 
 use std::fmt;
 use std::hash::{BuildHasher as _, RandomState};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use tokio::sync::Semaphore;
+use tokio::time::Sleep;
 use tonic::codegen::http::{HeaderMap, HeaderValue, Request, Response, StatusCode, Version};
 use tonic::codegen::{BoxFuture, Context, Poll, Service};
 use tracing::Instrument as _;
@@ -62,7 +65,12 @@ impl RequestId {
 
     /// The id the wrapper put on `request`. A request that did not come through the wrapper (a handler called
     /// directly) gets a generated one.
+    ///
+    /// Every handler starts with this call, which is why it also marks the call as entered: the request has
+    /// arrived, and the wrapper stops timing its arrival (SPEC §12.2 "Load limits"; ROADMAP 13.0.41). A handler
+    /// that did not start with it would be cut at the request timeout while it runs.
     pub(crate) fn of<T>(request: &tonic::Request<T>) -> Self {
+        Call::entered();
         request
             .extensions()
             .get::<Self>()
@@ -256,28 +264,69 @@ where
                 let _counted = node.count_call();
                 let marks = Arc::new(Call::default());
                 let call = marks.scope(call);
-                tokio::pin!(call);
+                let bound = node.bound_passed();
+                tokio::pin!(call, bound);
+                // The timer of the request's arrival (SPEC §12.2 "Load limits"; ROADMAP 13.0.41): the transport
+                // reads a unary call's message inside `call`, before the handler starts, and nothing else times
+                // that read. Made only for a call whose handler has not started at a poll: most have by the
+                // first, and need none.
+                let timeout = node.request_timeout();
+                let mut arrival: Option<Pin<Box<Sleep>>> = None;
                 // The call first: one that can answer does, also when the bound has passed.
-                let wrote = tokio::select! {
-                    biased;
-                    response = &mut call => return Ok(answered(response?, limits, &id)),
-                    () = node.bound_passed() => marks.has_written(),
-                };
-                // The stop bound passed with the call still open (SPEC §14; ROADMAP 13.0.10). A call that queued a
-                // write is awaited: its job runs to its end, and the answer says what it did. Any other is answered
-                // here, and its future dropped: a read that is running is cancelled by that (ADR-0064 item 13), a
-                // wait for the client ends.
-                let response = if wrote {
-                    call.await?
-                } else {
-                    tracing::debug!("answered at the stop bound: the server is stopping");
-                    status::not_serving("stopping", &id).into_http()
+                let ended = std::future::poll_fn(|cx| {
+                    if let Poll::Ready(response) = call.as_mut().poll(cx) {
+                        return Poll::Ready(Ended::Answered(response));
+                    }
+                    if bound.as_mut().poll(cx).is_ready() {
+                        return Poll::Ready(Ended::AtTheBound);
+                    }
+                    if let Some(timeout) = timeout
+                        && !marks.has_entered()
+                    {
+                        let timer =
+                            arrival.get_or_insert_with(|| Box::pin(tokio::time::sleep(timeout)));
+                        if timer.as_mut().poll(cx).is_ready() {
+                            return Poll::Ready(Ended::Late(timeout));
+                        }
+                    }
+                    Poll::Pending
+                })
+                .await;
+                let response = match ended {
+                    Ended::Answered(response) => response?,
+                    // The stop bound passed with the call still open (SPEC §14; ROADMAP 13.0.10). A call that
+                    // queued a write is awaited: its job runs to its end, and the answer says what it did.
+                    Ended::AtTheBound if marks.has_written() => call.await?,
+                    // Any other is answered here, and its future dropped: a read that is running is cancelled
+                    // by that (ADR-0064 item 13), a wait for the client ends.
+                    Ended::AtTheBound => {
+                        tracing::debug!("answered at the stop bound: the server is stopping");
+                        status::not_serving("stopping", &id).into_http()
+                    }
+                    // The handler never started, so nothing of the call was submitted.
+                    Ended::Late(timeout) => {
+                        tracing::debug!(
+                            "answered at the request timeout: the request has not arrived"
+                        );
+                        status::waited_too_long("the call's request", timeout).into_http()
+                    }
                 };
                 Ok(answered(response, limits, &id))
             }
             .instrument(span),
         )
     }
+}
+
+/// How the wait for a call ended.
+enum Ended<R> {
+    /// The call answered: its handler, or the transport before it.
+    Answered(R),
+    /// The stop bound passed first (SPEC §14).
+    AtTheBound,
+    /// The request had not arrived when this timeout passed, counted from the call's first poll (SPEC §12.2 "Load
+    /// limits").
+    Late(Duration),
 }
 
 /// `response` as the service sends it: the refusal of an oversize request message made the service's own
@@ -947,6 +996,9 @@ mod tests {
     #[derive(Clone)]
     struct Waits {
         writes: bool,
+        /// When set, the call's handler starts once this is notified: until then the stub is the transport that
+        /// still reads the request. When not, the handler never starts.
+        enters: Option<Arc<tokio::sync::Notify>>,
         released: Arc<tokio::sync::Notify>,
         dropped: Arc<AtomicU64>,
     }
@@ -963,6 +1015,7 @@ mod tests {
         fn new(writes: bool) -> Self {
             Self {
                 writes,
+                enters: None,
                 released: Arc::new(tokio::sync::Notify::new()),
                 dropped: Arc::new(AtomicU64::new(0)),
             }
@@ -980,9 +1033,14 @@ mod tests {
 
         fn call(&mut self, _: Request<()>) -> Self::Future {
             let (writes, released) = (self.writes, Arc::clone(&self.released));
+            let enters = self.enters.clone();
             let dropped = CountsItsDrop(Arc::clone(&self.dropped));
             Box::pin(async move {
                 let _dropped = dropped;
+                if let Some(enters) = enters {
+                    enters.notified().await;
+                    Call::entered();
+                }
                 if writes {
                     Call::wrote();
                 }
@@ -1013,7 +1071,7 @@ mod tests {
     fn now<F: Future + Unpin>(call: &mut F) -> F::Output {
         let mut cx = Context::from_waker(std::task::Waker::noop());
         for _ in 0..3 {
-            if let Poll::Ready(answer) = std::pin::Pin::new(&mut *call).poll(&mut cx) {
+            if let Poll::Ready(answer) = Pin::new(&mut *call).poll(&mut cx) {
                 return answer;
             }
         }
@@ -1023,7 +1081,7 @@ mod tests {
     /// Polls `call` a few times with a waker that wakes nobody: whether it is still pending.
     fn is_pending<F: Future + Unpin>(call: &mut F) -> bool {
         let mut cx = Context::from_waker(std::task::Waker::noop());
-        (0..3).all(|_| std::pin::Pin::new(&mut *call).poll(&mut cx).is_pending())
+        (0..3).all(|_| Pin::new(&mut *call).poll(&mut cx).is_pending())
     }
 
     /// SPEC §14 (ROADMAP 13.0.10): at the stop bound, and not at the stop, the service answers a call that is still
@@ -1107,6 +1165,94 @@ mod tests {
         }
     }
 
+    /// The request timeout of the tests that need a clock: short, and several of it is still short.
+    const ARRIVAL: Duration = Duration::from_millis(50);
+
+    fn with_a_clock<F: Future>(future: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(future)
+    }
+
+    /// SPEC §12.2 "Load limits" (ROADMAP 13.0.41): a call whose handler has not started when the request timeout
+    /// has passed, because the transport is still reading its request, is answered `DEADLINE_EXCEEDED` as
+    /// `PERSIA_CANCELLED` with its id. Its future is dropped and its place among the calls is given back.
+    #[test]
+    fn a_call_whose_request_never_arrives_is_answered_at_the_request_timeout() {
+        let node = Arc::new(Node::opening(1).timed(ARRIVAL));
+        let waits = Waits::new(false);
+        let dropped = Arc::clone(&waits.dropped);
+        let mut service = WithRequestId::new(waits, Limits::DEFAULT)
+            .at_most(1)
+            .probed(Arc::clone(&node));
+        with_a_clock(async {
+            let started = std::time::Instant::now();
+            let call = service.call(commit_request("late"));
+            let answered = tokio::time::timeout(crate::test_hold::LIMIT, call)
+                .await
+                .expect("the request timeout did not end the call")
+                .unwrap();
+            assert!(started.elapsed() >= ARRIVAL, "answered early");
+            let header = |name: &str| answered.headers().get(name).unwrap().to_str().unwrap();
+            assert_eq!(header(GRPC_STATUS), "4", "DEADLINE_EXCEEDED");
+            assert_eq!(header(status::ERROR_CODE_KEY), "PERSIA_CANCELLED");
+            assert_eq!(id_of(&answered), "late");
+            assert!(answered.headers().get("its-own").is_none());
+            assert_eq!(dropped.load(Ordering::Relaxed), 1, "the call was dropped");
+            // The one place is free again: the next call is taken, not refused.
+            let mut next = service.call(commit_request("next"));
+            assert!(is_pending(&mut next), "the place was not given back");
+        });
+    }
+
+    /// The timeout bounds the arrival of the request and nothing after it: a call whose handler started is never
+    /// cut by it, whether the handler started before the timer was made or while it ran. A job is never timed
+    /// (ADR-0064).
+    #[test]
+    fn a_call_whose_handler_started_is_not_cut_by_the_request_timeout() {
+        // Started at the first poll: no timer is made, which a runtime without a clock shows, since making one
+        // there panics.
+        let node = Arc::new(Node::opening(1).timed(Duration::from_millis(1)));
+        let mut waits = Waits::new(false);
+        let enters = Arc::new(tokio::sync::Notify::new());
+        enters.notify_one();
+        waits.enters = Some(enters);
+        let released = Arc::clone(&waits.released);
+        let mut service = WithRequestId::new(waits, Limits::DEFAULT).probed(Arc::clone(&node));
+        block_on(async {
+            let mut call = service.call(commit_request("at once"));
+            assert!(is_pending(&mut call));
+            released.notify_one();
+            let answered = now(&mut call).unwrap();
+            assert_eq!(answered.headers().get("its-own").unwrap(), "answer");
+        });
+
+        // Started while the timer ran: the timer passes, and the call goes on.
+        let node = Arc::new(Node::opening(1).timed(ARRIVAL));
+        let mut waits = Waits::new(false);
+        let enters = Arc::new(tokio::sync::Notify::new());
+        waits.enters = Some(Arc::clone(&enters));
+        let (released, dropped) = (Arc::clone(&waits.released), Arc::clone(&waits.dropped));
+        let mut service = WithRequestId::new(waits, Limits::DEFAULT).probed(Arc::clone(&node));
+        with_a_clock(async {
+            let mut call = service.call(commit_request("meanwhile"));
+            assert!(is_pending(&mut call));
+            enters.notify_one();
+            let waited = tokio::time::timeout(ARRIVAL * 6, &mut call).await;
+            assert!(
+                waited.is_err(),
+                "the timeout ended a call whose handler runs"
+            );
+            assert_eq!(dropped.load(Ordering::Relaxed), 0);
+            released.notify_one();
+            let answered = now(&mut call).unwrap();
+            assert_eq!(answered.headers().get("its-own").unwrap(), "answer");
+            assert!(answered.headers().get(GRPC_STATUS).is_none());
+        });
+    }
+
     /// The calls in flight are counted for the stop (SPEC §14), from the call to its answer or its drop, and a
     /// health check is not one.
     #[test]
@@ -1116,7 +1262,7 @@ mod tests {
         let released = Arc::clone(&waits.released);
         let mut service = WithRequestId::new(waits, Limits::DEFAULT).probed(Arc::clone(&node));
         let quiet = || {
-            let mut waiting = Box::pin(node.quiet_for(std::time::Duration::ZERO));
+            let mut waiting = Box::pin(node.quiet_for(Duration::ZERO));
             let mut cx = Context::from_waker(std::task::Waker::noop());
             waiting.as_mut().poll(&mut cx).is_ready()
         };
@@ -1140,6 +1286,6 @@ mod tests {
             .enable_time()
             .build()
             .unwrap()
-            .block_on(node.quiet_for(std::time::Duration::from_millis(1)));
+            .block_on(node.quiet_for(Duration::from_millis(1)));
     }
 }

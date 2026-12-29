@@ -1027,10 +1027,6 @@ fn put_streams_still_sending_at_the_stop_read_the_services_answer() {
 /// under a peer that does not acknowledge the shutdown, waits that second and no less, then closes the database and
 /// exits 0. The warning prints the bound the server used, so its text holds the value with no timing; the default,
 /// 5 seconds, is the other test's.
-///
-/// And the second after a cut: the server still serves its connections then, so a call that the peer starts after
-/// the close is answered by the service, `PERSIA_CLOSED` in one frame, and the connection ends in order once the
-/// peer acknowledges the shutdown at last.
 #[test]
 fn the_bound_is_the_shutdown_timeout() {
     let context = "a bound of one second";
@@ -1051,32 +1047,10 @@ fn the_bound_is_the_shutdown_timeout() {
 
     let signalled = Instant::now();
     server.signal("-TERM");
-    // The bound has passed once the close is logged. The close of this database is a matter of milliseconds, so
-    // 300 ms later the server is in the second it still serves its connections for, and nowhere else: a call that
-    // the peer starts then reaches the service and is answered, where a server that had exited at the end of its
-    // close would have left the peer a closed connection.
-    while !server.log().contains("stopping: closing the database") {
-        assert!(
-            signalled.elapsed() < LIMIT,
-            "{context}: the bound never passed: {}",
-            server.log()
-        );
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    std::thread::sleep(Duration::from_millis(300));
-    never_acknowledges
-        .write_all(&headers(1, "Commit"))
-        .unwrap_or_else(|err| panic!("{context}: the server is gone: {err}"));
-    let read = read_the_stop(&mut never_acknowledges, signalled, context);
     let exit = server.exit();
     let took = signalled.elapsed();
     let log = server.log();
     assert_eq!(exit.code(), Some(0), "{context}: {log}");
-    assert!(
-        read.answered_after.is_some() && !read.reset_unanswered,
-        "{context}: a call started after the bound was not answered: {read:?}\n{log}"
-    );
-    assert_eq!(read.last_stream, Some(1), "{context}: {read:?}");
     assert!(
         took >= Duration::from_secs(1),
         "{context}: the stop took {took:?}, less than the bound: {log}"
@@ -1087,9 +1061,6 @@ fn the_bound_is_the_shutdown_timeout() {
     );
     assert!(log.contains("stopped"), "{context}: {log}");
     assert!(!log.contains("panicked"), "{context}: {log}");
-    println!(
-        "stop: {context}: exit 0 in {took:?}; a call started after the bound was answered after {:?}, and the \
-         peer read {}",
-        read.answered_after, read.ending
-    );
+    let (ending, _) = read_to_the_end(&mut never_acknowledges, context);
+    println!("stop: {context}: exit 0 in {took:?}; the peer read {ending}");
 }

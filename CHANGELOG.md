@@ -285,6 +285,15 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   result instead. The close is still never cut, and after a stop that reached its bound the server serves its
   connections for one second more, in which those answers are written. A stop now lasts at least 50 ms, and
   clients that keep calling hold it to the bound.
+- A second SIGINT or SIGTERM (Ctrl-C on Windows) ends the waits of `persia-server`'s stop (ROADMAP 13.0.10; SPEC
+  §14): the stop bound passes at once, the writes that are running run to their end, the database is closed with
+  its final commit, and the server exits 0 without the second of serving that follows a bound. Until now a second
+  signal did nothing. The close is not cut by any signal, and signals after the second change nothing.
+- `persia-server` bounds the time the request of a unary call takes to arrive (ROADMAP 13.0.41; SPEC §12.2 "Load
+  limits"): a call whose message, or whose end of stream, has not arrived `--request-timeout` after its headers is
+  answered `DEADLINE_EXCEEDED` with `PERSIA_CANCELLED` and gives back its place among the
+  `--max-concurrent-requests`. A client that sent a call's headers and nothing more held that place for as long as
+  its connection lived.
 - `persia-server` takes two flags for its message limits (ROADMAP 13.0.12, the half that is about messages; SPEC
   §12.2 "Message sizes", §14, ADR-0079 item 11): `--max-request-bytes`, the longest request message it reads
   (default 17 825 792, 17 MiB), and `--max-response-bytes`, the longest `Get`, `Search` or `GetBlob` response it

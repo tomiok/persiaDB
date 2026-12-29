@@ -6,6 +6,10 @@
 //! [`Call`], and the node marks it from within: [`Call::wrote`] once the call has queued a write, which runs to its
 //! end and must be answered for what it did (ADR-0064 item 13). A task-local and not a request extension, so that
 //! the node's one path of writes marks it without every handler passing it down.
+//!
+//! The second mark is [`Call::entered`], set when the call's handler starts: the transport reads a unary call's
+//! message before that, inside the same future, and the service times that read (SPEC §12.2 "Load limits";
+//! ROADMAP 13.0.41).
 
 use std::future::Future;
 use std::sync::Arc;
@@ -21,6 +25,8 @@ tokio::task_local! {
 pub(crate) struct Call {
     /// Whether the call queued a write job.
     wrote: AtomicBool,
+    /// Whether the call's handler started: its request has arrived.
+    entered: AtomicBool,
 }
 
 impl Call {
@@ -41,6 +47,17 @@ impl Call {
     pub(crate) fn has_written(&self) -> bool {
         self.wrote.load(Ordering::Acquire)
     }
+
+    /// Marks the call that is running as one whose handler started. Outside a call there is none to mark.
+    pub(crate) fn entered() {
+        CALL.try_with(|call| call.entered.store(true, Ordering::Release))
+            .ok();
+    }
+
+    /// Whether the call's handler started: the transport has read what it reads of the request before that.
+    pub(crate) fn has_entered(&self) -> bool {
+        self.entered.load(Ordering::Acquire)
+    }
 }
 
 #[cfg(test)]
@@ -59,14 +76,15 @@ mod tests {
     fn a_mark_is_the_running_calls() {
         let (first, second) = (Arc::new(Call::default()), Arc::new(Call::default()));
         block_on(first.scope(async { Call::wrote() }));
-        block_on(second.scope(async {}));
-        assert!(first.has_written());
-        assert!(!second.has_written());
+        block_on(second.scope(async { Call::entered() }));
+        assert!(first.has_written() && !first.has_entered());
+        assert!(!second.has_written() && second.has_entered());
     }
 
     /// Outside a call a mark is dropped: a handler that a unit test calls directly still runs.
     #[test]
     fn a_mark_outside_a_call_does_nothing() {
         Call::wrote();
+        Call::entered();
     }
 }

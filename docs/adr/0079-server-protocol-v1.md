@@ -579,8 +579,8 @@ critic that checked their claims against the sources) laid out the options; the 
       race that is left, a call started as its connection is told, has no cure in the server (ROADMAP 13.0.45).
     - **One second of serving after a cut.** The transport's tasks write the answers, so the server keeps driving
       them after the close: for 1 s, a constant, or until the last connection has ended. What it changes, by a
-      test on the binary: a call that a peer starts after the close is answered by the service, where a server
-      that exits at the end of its close leaves a closed connection. The answers made at the bound were written
+      test: a call that a peer starts after the close is answered by the service, where a server that ends at
+      the end of its close leaves a closed connection. The answers made at the bound were written
       without it in every run, since the close takes longer than their write (no run had a client that reads
       slowly). No linger on the sockets: the answer of a `Put` stream whose client is still sending was read
       in 600 of 600 runs without one (the 13 of 75 that part 33 measured are gone since the flow-control windows

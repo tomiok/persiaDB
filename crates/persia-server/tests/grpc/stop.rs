@@ -77,7 +77,7 @@ fn hold(served: &Served) -> (mpsc::Sender<()>, persia::JobFuture<persia::BlobRef
 /// open at any bound. The bound is 20 ms. They are answered while that job still holds the thread, and the close
 /// waits for the job: a write that is running runs to its end, and its document is in the final commit. This test
 /// does not tell the bound's answer from the close's, which refuses a job it finds queued with the same status: the
-/// unit tests of the request-id service do, and `stop::the_bound_is_the_shutdown_timeout` on the binary.
+/// unit tests of the request-id service do, and those of the stop with a peer whose call has no job (`src/lib.rs`).
 #[test]
 fn a_read_left_at_the_bound_is_answered_closed_in_every_run() {
     let rounds = if cfg!(feature = "slow") { 200 } else { 20 };
