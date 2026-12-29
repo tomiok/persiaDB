@@ -4391,14 +4391,13 @@ never another `Db`'s, of the same file or of another.
   reads it whole. The reopen of the documents, the longer part, runs before the lock is taken; only another refresh
   waits for it. A blob stream already in flight keeps the handle it reads. Nothing changes on an error: the lookups
   after a failed refresh see the pair they saw before it.
-- **One cache for several `Db`s** has no form in the embedded API. The engine allows it (above), but the facade
-  exposes no cache handle, and a `Db` can only be given a size. What the server needs (ROADMAP 11.4.7: one cache for
-  all the server's segments, sized by a flag, its hits and misses in the metrics, §12.4 "cache hit ratio") is not
-  decided here. A server process that serves one database has it in this option and these counters on its one `Db`.
-  A process that opens several `Db`s under one budget (a reader or a co-located router of several shards, each an
-  independent database, §11.1, §11.2) needs a facade handle with a lifetime of its own, in every binding too
-  (ADR-0018). Whether a server process opens one database or several is decided with the server (ROADMAP 13.0.13) and the
-  shards (M13), and the handle with it.
+- **One cache for several `Db`s** has no form in the embedded API, and the server needs none. The engine allows it
+  (above), but the facade exposes no cache handle, and a `Db` can only be given a size. One server process opens one
+  database (§12; ROADMAP 13.0.13; owner, 2026-12-29), so what the server needs (ROADMAP 11.4.7: the cache of all its
+  segments sized by a flag, its hits and misses in the metrics, §12.4 "cache hit ratio") is this option and these
+  counters on its one `Db`. A process that opened several `Db`s under one budget would need a facade handle with a
+  lifetime of its own, in every binding too (ADR-0018). No such handle is planned: a program that embeds several
+  databases sizes each.
 
 The memtable's views share one copy per field of its column keys and of a `keyword` column's dictionary and ords
 (ROADMAP 7.5.7), as the segments share their decoded dictionaries. A view's copy is the part of the column below its
@@ -4419,7 +4418,8 @@ creation in v1; resharding (split) is a post-v1 operation designed around segmen
 ### 11.2 Roles (all in `persia-server`, selected by flags/env)
 - **writer**: owns one shard's lease, accepts writes, runs compaction, uploads segments.
 - **reader**: serves queries from committed manifests; stateless; scales via HPA; warms cache from object storage.
-- **router/coordinator** (may be co-located): scatter-gather queries across shards; merges top-k and facets.
+- **router/coordinator** (may be co-located, in the process of a writer or a reader, whose one database that
+  process serves, §12): scatter-gather queries across shards; merges top-k and facets.
 
 ### 11.3 Writer lease and fencing
 Lease object `LEASE` = `{holder_id, fence_token, expires_at}` renewed periodically via conditional update.
@@ -4443,6 +4443,13 @@ graceful shutdown (drain, flush, release lease), `ServiceMonitor`.
 ---
 
 ## 12. Server and API
+
+One server process opens one database, the one `--db` names (§14; ROADMAP 13.0.13; owner, 2026-12-29). A node of a
+cluster is one process over one shard's database (§11.1, §11.2), and a router that shares a process with a writer
+or a reader serves that node's one database and reaches the other shards over the network, as any router does. So
+the server needs nothing of the embedded API that spans databases: its block cache is its one `Db`'s, sized by
+`OpenOptions::block_cache_bytes` (§10.6; ROADMAP 11.4.7 makes that a setting of the server), and the cache's
+counters are `Db::block_cache_stats`, which `Stats` returns (§12.2).
 
 ### 12.1 Transports
 gRPC (tonic) is primary; HTTP/JSON (axum, ROADMAP 11.3.1) mirrors it for tooling and the TypeScript client (§13.2).
@@ -4741,7 +4748,8 @@ server queues none of it.
   checks, below: past both a new connection waits in the operating system's listen queue until a connection of the
   server's ends, and is sent nothing meanwhile; past that queue's length the operating system answers no connect. A connection counts from its accept
   until the transport has dropped it. A connection whose peer has sent no byte 10 seconds after its accept is
-  closed (a constant): without that, peers that connect and send nothing would hold the limit. A peer that has
+  closed (a constant): without that, peers that connect and send nothing would hold the limit. Under TLS the byte
+  is the first of a request, so the handshake is within the 10 seconds (§12.3). A peer that has
   spoken may then stay idle for as long as it likes, as a client's pooled connection does, and counts. An accept
   that fails is tried again after 100 ms, not at once: for want of file descriptors or memory (`EMFILE`, `ENFILE`,
   `ENOBUFS`, `ENOMEM`) or for any reason the server does not know (ROADMAP 13.0.24: the transport's own loop
@@ -4791,7 +4799,8 @@ What the server can hold unread follows, at the defaults (computed, not measured
 the transport's bookkeeping for up to 1 MiB of charged small frames a connection (520 MiB); and at most 128 calls
 that each assemble one request message of at most `--max-request-bytes`, 17 MiB, so 2 176 MiB of messages being
 read. An operator lowers the three numbers together: the sum is `--max-connections` plus 8, times 2 MiB, and
-`--max-concurrent-requests` times `--max-request-bytes`.
+`--max-concurrent-requests` times `--max-request-bytes`. Under TLS each connection also has the library's record
+buffers, which the sum leaves out.
 The sum is of request bytes only: a call gives its place back when the service has answered, before the response
 is sent, so a client that reads slowly holds a response of up to `--max-response-bytes` with no place (ROADMAP
 13.0.47).
@@ -4815,7 +4824,8 @@ body. Any other method on the two paths is 405 with `allow: GET, HEAD`, and any 
   as long as the process lives. Between the write that failed (`PERSIA_IO`) and the first call answered
   `PERSIA_POISONED` both checks still pass (observed for `/readyz`, 3 of 3 runs): the database has no call that
   says "poisoned", so a poisoned server that gets no further write stays ready and alive (ROADMAP 13.0.46).
-- A health check is not a call: it has no request id and takes no place among the `--max-concurrent-requests`, so
+- A health check is not a call: it has no request id, needs no API key and no client certificate (§12.3), and
+  takes no place among the `--max-concurrent-requests`, so
   a server at that limit answers its checks. A server at `--max-connections` answers them too (ROADMAP 13.0.44;
   owner, 2026-12-28): it accepts up to 8 connections beyond the limit, the checks' reserve, which serve the two
   checks and nothing else ("Load limits", above). The server cannot know a probe from any other peer before it has
@@ -4833,7 +4843,15 @@ The server therefore accepts HTTP/1.1 beside HTTP/2, and the transport reads a c
 them apart. Over HTTP/1.1 it answers the two checks and nothing else: any other request is refused with 505 (HTTP
 Version Not Supported), no body, and reaches no call. That refusal is the server's own, not the transport's: the
 transport's library would run a call posted over HTTP/1.1 whatever its content type, so a web page could post a
-write to a server on loopback; a call needs HTTP/2, which no browser speaks without TLS. Three things
+write to a server on loopback; a call needs HTTP/2, which no browser speaks without TLS. Over HTTP/2 a request that
+is not a health check is a call only when its content type is gRPC's: `application/grpc`, in any case, alone or
+followed by `+` or `;` and more. Any other content type, or none, is refused with 415 (Unsupported Media Type),
+with no body and no request id, before the authentication of §12.3, on every connection, and reaches no call
+(ROADMAP 13.0.11). That refusal is the server's own too: a browser speaks HTTP/2 over TLS and posts a form's
+content types across origins without asking, so the transport's library would run a call that a web page posted
+to a server that serves TLS, with the certificate the browser holds for it. With gRPC's content type a browser
+asks first (a CORS preflight: an `OPTIONS` request, which has no such content type and is refused the same way).
+Three things
 follow for a peer that is no gRPC client (observed with hyper 1.13.1; constants of the transport, not settings):
 the server sends nothing to a peer that has not spoken, where it sent its HTTP/2 settings first; a peer that
 connected and never spoke is dropped when the stop begins, so it no longer holds the stop to its bound (§14); and
@@ -4982,6 +5000,7 @@ follows the embedded `ErrorCode` (`docs/sdk/c-abi.md`):
 | `Transient`, `Closed`, `Poisoned` | `UNAVAILABLE` |
 | `Limit` | `RESOURCE_EXHAUSTED` |
 | `Cancelled` | `DEADLINE_EXCEEDED` |
+| `Unauthenticated` (the server's own, §12.3: the embedded API never returns it) | `UNAUTHENTICATED` |
 
 The metadata key `persia-error-code` holds the code's name (`PERSIA_NOT_FOUND`, ...). It is the stable part to branch
 on, since several codes share a gRPC code. The service's own refusals carry it too: a node that is starting or stopping
@@ -4994,7 +5013,9 @@ documents, blob data over the blob cap, a `GetBlob` reference whose `size` is ov
 response over `--max-response-bytes`, answers `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT` ("Calls" and "Message sizes",
 above); a call over `--max-concurrent-requests`, or on a connection of the health checks' reserve, answers
 `UNAVAILABLE` with `PERSIA_TRANSIENT`, and a wait that passed `--request-timeout`, the wait for a unary call's
-request included, `DEADLINE_EXCEEDED` with `PERSIA_CANCELLED` ("Load limits", above); the message of each is the
+request included, `DEADLINE_EXCEEDED` with `PERSIA_CANCELLED` ("Load limits", above); a call without the key or
+the client certificate the server asks for, `UNAUTHENTICATED` with `PERSIA_UNAUTHENTICATED` (§12.3); the message
+of each is the
 service's own text, since no embedded call refused the request. A client meets a
 starting node while the database opens, since the server accepts before its open ends ("Health", above). A stopping
 node (§14) answers `PERSIA_CLOSED` to a write that reaches the service once the stop began, to a call that is still
@@ -5049,7 +5070,8 @@ as well. A message is cut to 1024 bytes at a character boundary.
 `-`, `_`, `.`, `:`. The server replaces an absent one, or one that breaks that rule, with an id of its own: 32
 lowercase hex digits, unique within the process and not secret. Every response the service produces, success or
 failure, returns the id it used as `x-request-id`, and the call's `tracing` span records it (§12.4). Statuses tonic
-produces around the service (a passed client deadline, an overload refusal) have none. On a success the id is in the
+produces around the service (a passed client deadline, an overload refusal) have none, and neither have the
+refusals that are plain HTTP (505 and 415, "Health", above). On a success the id is in the
 response's initial metadata. On a failure it travels with the status, next to `persia-error-code`: a failed call is
 a Trailers-Only response, whose fields a client other than tonic reads as trailing metadata.
 
@@ -5064,7 +5086,85 @@ settings, not the protocol's ("Message sizes", above; §14): two servers of one 
 sizes. So are the limits on load ("Load limits", above).
 
 ### 12.3 Auth and transport security
-TLS (rustls) optional-on by config; API keys / bearer tokens in v1; mTLS supported. No auth in embedded mode.
+
+The embedded API has neither: whoever can open the file reads and writes it. The server has three settings, each
+off until its flag is given (§14; ROADMAP 13.0.11; ADR-0080): TLS, API keys, and client certificates (mTLS). Every
+file they name is read once, before the server binds its address; a change needs a restart (ROADMAP 13.0.51). A
+file that cannot be read, or that breaks its rule below, ends the start with exit status 1 and a message that
+names the file and, for a key file, the line, and never what the file holds.
+
+**TLS.** `--tls-cert <PATH>` and `--tls-key <PATH>`, both or neither. The first is a PEM file of the server's
+certificate followed by the rest of its chain, the second a PEM file of that certificate's private key, not
+encrypted (PKCS#8, PKCS#1 or SEC1). With them the port serves TLS only, versions 1.2 and 1.3: a peer that speaks
+cleartext to it fails its handshake and is served nothing. Without them the port serves cleartext only. The library
+is rustls on the ring provider, which the server installs as the process's default at its start (ADR-0078 bans the
+others); the cipher suites and key exchange groups are that provider's defaults. One certificate answers every
+name: the server does not read the name a client asks for (SNI).
+
+The server offers two protocols in the handshake (ALPN), `h2` and `http/1.1`, and a peer that names neither of them
+fails its handshake; a peer that offers none is served by its first bytes, as over cleartext. So the health checks
+of §12.2 are answered over TLS on the same port, over HTTP/2 and over HTTP/1.1, and a probe that does not verify
+the certificate (Kubernetes' `httpGet` with `scheme: HTTPS`) needs nothing else. Everything of §12.2 holds over
+TLS as it does over cleartext: the limits, the request ids, the stop.
+
+The handshake is the server's own step between the accept and the transport, one task a connection, so a peer that
+is slow at it delays no other. A connection counts against `--max-connections` from its accept, its handshake
+included, and the 10 seconds of §12.2 "Load limits" cover the handshake too: a connection whose peer has not
+finished the handshake and sent the first byte of a request 10 seconds after the accept is closed. A connection of
+the health checks' reserve still lives 1 second, handshake included. A handshake that fails is logged at `debug`
+and no higher, with the library's reason; a peer can make the server log nothing above that level by failing
+handshakes. A handshake in progress when the stop begins is dropped with its connection (§14).
+
+**API keys.** `--api-keys-file <PATH>` names a file of the keys' SHA-256 digests, not of the keys: one entry a
+line, `sha256:` and 64 lowercase hex digits, the digest of the key's bytes (`printf %s "$KEY" | sha256sum`). A line
+that is empty or starts with `#` is skipped; a line may end in CR LF; any other line is refused, with no space
+before, inside or after an entry. The file holds at least one entry and at most 1 024, in at most 1 MiB; an entry
+that appears twice counts twice. A key is 32 to 512 visible ASCII characters (0x21 to 0x7E) that its owner drew at
+random, with at least 128 bits (`openssl rand -hex 32`): SHA-256 is fast, so the file protects a random key and
+would not protect a password. Every key may call everything (scopes, enforced filters and expiry are ROADMAP
+11.4.10 to 11.4.12).
+
+With a key file, a call carries the header `authorization: Bearer <key>`: the scheme in any case, one space, the
+key. A call with no such header, with more than one `authorization` header, with a key outside the rule above, or
+with a key whose digest the file does not hold, is refused `UNAUTHENTICATED` with `PERSIA_UNAUTHENTICATED` (code
+16 of `docs/sdk/c-abi.md`, which the embedded API never returns) and the call's request id. The refusal is made at
+the call's headers: before any message of the call is read, before the call takes a place among the
+`--max-concurrent-requests`, and before the refusal of a call on a connection of the health checks' reserve, so a
+peer with no key learns nothing of the server's load. Nothing of a refused call is applied. The status says the
+same for every cause; the cause's kind (no header, a malformed one, an unknown key) is logged at `debug`. Every
+call of `persia.proto` needs a key, `Stats` included. The health checks need none: `/livez` and `/readyz` say
+whether the server is alive and ready, to anyone.
+
+The server compares the digest of the key it was sent with every digest of the file, in a time that does not
+depend on where they differ or on which entry matched. It never writes a key: not to a log at any level, not into
+a status, not into a span, and it takes the header out of the request before the call's handler sees it. The
+digests are not printed either.
+
+**Client certificates (mTLS).** `--tls-client-ca <PATH>`, with the two TLS flags: a PEM file of one or more CA
+certificates. The handshake then asks the peer for a certificate and does not require one, so a probe that has
+none still reads the health checks. A peer that presents a certificate which does not chain to one of those CAs,
+or is not valid at that time, fails its handshake. A call on a connection whose peer presented no certificate is
+refused as a call with no key is: `UNAUTHENTICATED` with `PERSIA_UNAUTHENTICATED`, at its headers. With a key file
+too, a call needs both, the certificate and the key. A certificate is not mapped to an identity: any certificate
+of those CAs may call everything, and its names are not read. No revocation list is read: a certificate is taken
+back by replacing the CA.
+
+**The listen rule.** The server refuses to start on an address that is not loopback with neither a key file nor a
+client CA: a usage error (exit status 2), unless `--allow-unauthenticated` is given, a flag that says so by name
+and does nothing else. It is refused together with `--api-keys-file` or `--tls-client-ca`, which it would
+contradict. TLS alone authenticates no client, so it does not satisfy the rule. An address that is not loopback is
+any address `--listen` takes other than `127.0.0.0/8` and `::1`; the unspecified addresses (`0.0.0.0`, `::`) and an
+IPv4 address mapped into IPv6 are not loopback. Two starts log a warning: a key file without TLS on an address that
+is not loopback (the keys travel in cleartext), and `--allow-unauthenticated` on such an address (whoever reaches
+it may call everything). On loopback the server starts with no authentication, as before: the default.
+
+**What authentication does not bound.** A peer with no key, or with no certificate, still holds a connection for
+as long as it likes once it has spoken, up to `--max-connections` of them, and on each the request bytes its
+flow-control windows admit unread (§12.2 "Load limits"); it can open calls, each refused at its headers; and it
+can ask the health checks. It takes no place among the calls and makes the server read no message. The server
+counts no failed attempts and slows no peer down for them (ROADMAP 13.0.52): the bound on guessing is the key's
+128 bits. A call whose content type is not gRPC's is refused before any of this (§12.2 "Health"), so a web page
+cannot post a call to a server that serves TLS.
 
 ### 12.4 Observability
 `tracing` spans + OpenTelemetry export; Prometheus `/metrics`
@@ -5124,8 +5224,8 @@ to true; `false` requires the container to exist and creates nothing. `read_only
 container and does not create it. Read-only wins when `create_if_missing` is also true (§8.1).
 Server: flags → env (`PERSIA_*`) → optional TOML. Defaults MUST be production-safe.
 Until ROADMAP 11.4.1 the server takes flags only: `--db <PATH>` (required; the open rule of §8.1, so a missing
-container is created), `--must-exist` (create nothing), `--listen <IP:PORT>` (default `127.0.0.1:7878`: loopback
-while the server has no authentication, ROADMAP 13.0.11; port 0 picks a free one), `--log-level`
+container is created), `--must-exist` (create nothing), `--listen <IP:PORT>` (default `127.0.0.1:7878`, loopback: an
+address that is not loopback needs authentication or `--allow-unauthenticated`, below; port 0 picks a free one), `--log-level`
 (`error`|`warn`|`info`|`debug`|`trace`, default `info`, plain text to standard error), `--max-request-bytes <BYTES>`
 (default `17825792`, 17 MiB: the longest request message the server reads), `--max-response-bytes <BYTES>` (default
 `134217728`, 128 MiB: the longest `Get`, `Search` or `GetBlob` response it sends), `--version`. The two sizes are
@@ -5142,17 +5242,28 @@ connections the server holds), `--max-concurrent-requests <COUNT>` (default `128
 serves at a time, and the streams of one connection) and `--request-timeout <SECONDS>` (default `300`, from 1 to
 86 400: the longest a call waits for its turn among the writes, for its client's next message, or for the request
 of a unary call). A value of another form or outside its flag's range is a usage error. `--shutdown-timeout <SECONDS>`
-(default `5`, from 1 to 86 400, in the same form) is the stop bound, below (ROADMAP 13.0.10). The process needs a
+(default `5`, from 1 to 86 400, in the same form) is the stop bound, below (ROADMAP 13.0.10). Five flags are those
+of §12.3 (ROADMAP 13.0.11), each off unless given: `--tls-cert <PATH>` and `--tls-key <PATH>` (the server's
+certificate chain and its private key, PEM; both or neither, and with them the port serves TLS only),
+`--tls-client-ca <PATH>` (the CAs of the client certificates, PEM; with the two TLS flags only),
+`--api-keys-file <PATH>` (the SHA-256 digests of the API keys, one a line) and `--allow-unauthenticated` (start on
+an address that is not loopback with neither a key file nor a client CA; refused together with either). One flag
+without the flag it needs, two that contradict each other, or an address that is not loopback with no
+authentication and without `--allow-unauthenticated`, is a usage error. No key and no private key is ever a flag's
+value: a process's arguments can be read by other users of its machine, so each is a file, which the server reads
+once at its start and whose mode it does not check. The process needs a
 file descriptor for each connection beside those of its database, and holds up to 8 connections more than
 `--max-connections` (the health checks' reserve, §12.2 "Load limits"), so `--max-connections` plus 8 belongs under
 the descriptor limit it runs with; where it is not, the server waits and accepts again once a descriptor is free
 (§12.2). It serves read-write only until ROADMAP 13.2.
-It binds its address, then opens the database, so an address in use creates no file; it accepts connections from
+It reads the files of §12.3, then binds its address, then opens the database, so a file it refuses binds nothing
+and an address in use creates no file; it accepts connections from
 the bind on, and answers the health checks `/livez` and `/readyz` on the same port while the database opens and
 afterwards (§12.2 "Health"; ROADMAP 13.0.9). An open that fails ends the server with the open's exit status, below,
 once the connections it accepted meanwhile have ended, or at the stop bound and the second that follows it.
 It stops on SIGINT or SIGTERM (Ctrl-C on Windows), in this order (ROADMAP 13.0.20, 13.0.10; ADR-0079 item 14). It
-closes its listener, so a connection it has not accepted is refused by the operating system.
+closes its listener, so a connection it has not accepted is refused by the operating system, and a connection whose
+TLS handshake has not finished is dropped (§12.3).
 From then on a write (`Put`, `Delete`, `PutBlob`, `Commit`, `CreateCollection`, `DropCollection`) that reaches the
 service is refused with `UNAVAILABLE` and `PERSIA_CLOSED` and is not applied (a request message of a unary call over
 `--max-request-bytes` is refused for its size first, and a `PutBlob` whose request has a fault of its own is
@@ -5224,7 +5335,8 @@ the kill after its grace period, ends such a server, and the database is crash s
 acknowledged is lost by it.
 
 A log line that cannot be written is dropped. Exit status: 2 for a usage error, 3
-when the open fails on corrupt bytes, 1 for any other failure.
+when the open fails on corrupt bytes, 1 for any other failure (a file of §12.3 that cannot be read or breaks its
+rule is one).
 `PERSIA_LIB` is not a server knob. It is a runtime variable of the Go embedded SDK only
 (`persia_purego`, `docs/sdk/go.md`): the path of the shared library, read when that package's `Open`
 runs. The server does not read it, and a future server knob must not take that name.
@@ -5367,7 +5479,9 @@ its output say so, and reproducible numbers, with their method, go in `docs/benc
 - A cursor token (§7.4) is client-held input like any other: checksummed against damage, not authenticated, decoded
   without panicking, and checked against the search it is given to.
 - Path traversal safe (collection/blob names validated); no shelling out.
-- Secrets never logged; redaction in debug output of storage config.
+- Secrets never logged; redaction in debug output of storage config. The server takes an API key and a TLS private
+  key from a file, never as a flag's value; it keeps digests of the keys, and writes no key to a log, a status or a
+  span (§12.3).
 - Supply chain: `cargo deny`, `cargo audit`, pinned toolchain, reproducible container builds, SBOM. A release's
   prebuilt archives come with a checksum file and a keyless signature of it and of each archive, made by the release
   workflow and checked with the commands of `docs/releasing.md` (ADR-0077).

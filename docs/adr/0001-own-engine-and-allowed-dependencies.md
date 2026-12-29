@@ -1,6 +1,7 @@
 # ADR-0001: Own search engine, and a closed list of allowed dependencies
 
-- Status: accepted (enforcement details amended by ADR-0003; a cloud tier added by ADR-0078)
+- Status: accepted (enforcement details amended by ADR-0003; a cloud tier added by ADR-0078; `tokio-rustls` for the
+  server by ADR-0080)
 - Date: 2026-10-09
 - Related: CLAUDE.md "Product pillars" (2) and "Dependencies"; SPEC §1, §5, §17; ROADMAP 0.4.2
 
@@ -31,6 +32,8 @@ Unicode tables, the async/gRPC/HTTP stack and object-store clients.
    - *Amended 2026-12-23 (ADR-0078):* a cloud tier, `CLOUD_ONLY` in `xtask/src/check_deps.rs`: `object_store`,
      `reqwest` and `ring` in `persia-cloud` only, `rustls` in `persia-cloud` and the binaries, `tokio` in
      `persia-cloud` and `persia-server`.
+   - *Amended 2026-12-29 (ADR-0080):* `tokio-rustls` in `persia-server` only, for the TLS handshake of the
+     server's own listener; `sha2` is also a dependency of `persia-server`, for the digests of API keys.
 3. Enforcement is mechanical, not by review alone:
    - `scripts/check_deps.py` rejects any direct dependency missing from the table, any tier violation, and any
      dependency not inherited with `.workspace = true`;

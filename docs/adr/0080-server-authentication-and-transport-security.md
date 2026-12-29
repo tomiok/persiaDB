@@ -1,0 +1,121 @@
+# ADR-0080: Server authentication and transport security: TLS by rustls on ring with the server's own handshake, API keys as SHA-256 digests in a file, optional client certificates, and no start on a public address without authentication
+
+- Status: proposed
+- Date: 2026-12-29
+- Related: SPEC §12.2 ("Load limits", "Health", "Errors"), §12.3, §14, §17; ROADMAP 13.0.11, 13.0.27, 13.0.51,
+  13.0.52, 11.4.1, 11.4.10–11.4.12; ADR-0001, ADR-0002, ADR-0063, ADR-0078, ADR-0079 (items 12, 13, 14, 15)
+
+## Context
+
+Until this decision the server had no authentication and spoke cleartext, so its default address was loopback
+(SPEC §14). ROADMAP 13.0.11 asks for API keys, TLS by rustls, and optional mTLS, with rustls on ring (ADR-0078 bans
+`aws-lc-*`, `openssl*` and `native-tls`). SPEC §12.3 was one line. The owner proposed the design on 2026-12-29 and
+decided the open points after a design step that ran the experiments below on a scratch copy of the server
+(part 40). Out of scope by the owner's decision: scoped keys, enforced filters and key expiry (ROADMAP 11.4.10 to
+11.4.12, v1.1), configuration from the environment or a file (11.4.1), and the image build in CI (13.0.15).
+
+Three facts shaped it.
+
+- **The health checks share the port** (ADR-0079 item 13): a probe is an HTTP/1.1 `GET` with no key and, under
+  Kubernetes, no client certificate, on a connection that may be one of the reserve (item 14).
+- **tonic 0.14.11's TLS serves `h2` only.** Its `tls-ring` feature builds a rustls configuration whose ALPN list
+  is `h2` and nothing else, with no setting for it. Measured with the feature on: a probe by `curl --http1.1`
+  (ALPN `http/1.1`) fails its handshake (curl's exit status 35), while one that offers both or none is answered.
+  Go's HTTP client offers either both or none, so the kubelet's probe would pass, but any HTTP/1.1-only client
+  would not. tonic also bounds a handshake with a timeout of its own and reads the files through its own types,
+  which leaves no way to replace a certificate without a new server (ROADMAP 13.0.51).
+- **The server already owns its listener** (ADR-0079 item 12): the stream of connections it gives tonic is its
+  own code, and tonic takes any stream of connections that implement its `Connected`.
+
+## Decision
+
+1. **rustls on the ring provider, installed as the process's default at the start.** `persia-server` depends on
+   `rustls` (already allowed for the binaries, ADR-0078) and builds its configuration with the ring provider named
+   explicitly, with rustls's safe default versions (TLS 1.2 and 1.3). It also installs that provider as the
+   process's default before anything else, so no code in the process can fall back to another one. The PEM files
+   are parsed by rustls's own types (`rustls::pki_types`), so no PEM crate is added.
+
+2. **The handshake is the server's own, with `tokio-rustls` as a direct dependency** (owner, 2026-12-29).
+   `tokio-rustls` 0.26 was already in the lock file through `reqwest` and `tonic`; it becomes a direct dependency
+   of `persia-server` only (`cargo xtask check-deps`), and tonic's `tls-ring` feature stays off in the server
+   itself. The server's stream of connections accepts, then runs each handshake in a task of its own, and yields
+   the connection when its handshake has finished. What that buys, each measured on the scratch copy:
+   - ALPN `h2` and `http/1.1`: a probe by `curl --http1.1` is answered 200 over TLS.
+   - One bound: the 10 seconds of the peer that never speaks (ADR-0079 item 12) now run from the accept to the
+     first byte of a request, handshake included, and a connection of the reserve still lives 1 second, handshake
+     included (a half-sent `ClientHello` on a reserve connection was closed after 1.003 s).
+   - The connection carries whether its peer presented a client certificate to each of its requests, through the
+     connection information the reserve's mark already travels in (item 14).
+   - A later reload replaces the configuration the next handshake reads, with no new transport.
+   The server therefore spawns tasks of its own, one a handshake, at most `--max-connections` plus the reserve at
+   a time, since a connection holds its place from the accept. A handshake in progress at the stop is dropped: its
+   peer reads a closed connection, as it would read a refused one a moment later.
+
+3. **API keys are stored as SHA-256 digests, in a file** (owner, 2026-12-29). `--api-keys-file` names a file of
+   `sha256:<64 hex>` lines, read once at the start. `sha2` is already in the workspace for blob ids (ADR-0002) and
+   becomes a dependency of `persia-server`. A copy of the file (a backup, a mounted secret read by another
+   container) gives no key. SHA-256 is fast, which is acceptable only because a key is random: the SPEC requires
+   at least 128 bits and the server refuses a key under 32 characters, so the digest is not a password hash and
+   must not be used as one. A slow hash (argon2, bcrypt) would be a new dependency and a cost on every call, which
+   the server would then have to cache. No key is a flag's value: a process's arguments are readable by other
+   users of the machine.
+
+4. **A call carries `authorization: Bearer <key>` and is refused at its headers.** The request-id service, which
+   every request passes (ADR-0079 items 7, 12, 13, 14), checks it after the health checks and the two plain-HTTP
+   refusals and before the reserve's refusal and the place among the calls: a peer with no key takes no place,
+   has no message read, and learns nothing of the server's load. The service hashes the key it was sent and
+   compares the digest with every stored one, with no early exit, in code of its own (32 bytes folded with OR of
+   XOR): what it compares are digests, so a timing difference would say little, and the constant time costs
+   nothing. It removes the header from the request before the handler runs.
+
+5. **A new embedded code, `16 PERSIA_UNAUTHENTICATED`** (owner, 2026-12-29), appended to `persia::ErrorCode` and
+   to `docs/sdk/c-abi.md`, reserved for the server as `Busy` and `Panic` are reserved for the C ABI: the embedded
+   API never returns it. Its gRPC code is `UNAUTHENTICATED`. The alternative, `UNAUTHENTICATED` with no
+   `persia-error-code`, would be the one refusal of the service without the key every client branches on. One
+   status for every cause (no header, a malformed one, an unknown key, no client certificate): the cause's kind
+   goes to the log at `debug`.
+
+6. **Client certificates are asked for and not required by the handshake; the service requires them.**
+   `--tls-client-ca` builds a verifier that admits a peer without a certificate and refuses one whose certificate
+   does not chain to the CAs. The request-id service refuses every call on a connection without a certificate,
+   and answers the health checks on it. Requiring the certificate in the handshake would fail every probe; a
+   second port for the probes was rejected in ADR-0079 item 13. With a key file too, a call needs both. A
+   certificate maps to no identity, and no revocation list is read.
+
+7. **No start on an address that is not loopback without authentication**, unless `--allow-unauthenticated` says
+   so by name. A key file or a client CA satisfies the rule; TLS alone does not, since it authenticates the
+   server only. Keys without TLS on such an address start with a warning, not a refusal: a deployment that ends
+   TLS in front of the server (a sidecar, a load balancer) is legitimate. The default address stays loopback.
+
+8. **A call needs gRPC's content type: 415 otherwise.** tonic checks neither the HTTP version nor the content
+   type of a call (ADR-0079 item 13). Part 38 closed the hole over HTTP/1 with the 505 and noted that no browser
+   speaks HTTP/2 in cleartext. Under TLS a browser does speak HTTP/2, and measured on the scratch copy, a call
+   posted with `content-type: text/plain` over TLS ran (`grpc-status: 0`). A content type a form can send needs
+   no preflight, and the browser would add a client certificate it holds. The request-id service now refuses,
+   always, a request over HTTP/2 that is neither a health check nor of content type `application/grpc` (alone, or
+   followed by `+` or `;`), as the gRPC protocol says a server should.
+
+## Alternatives
+
+- **tonic's own TLS** (`tls-ring`): less code, but `h2` only, a second handshake bound beside the server's, and
+  no path to a reload. Both were built and run side by side before the choice (evidence of part 40).
+- **Keys in the file as they are.** Simpler to operate, but the file is then a credential wherever it is copied.
+- **A key as a flag or an environment variable.** Visible in the process list, or inherited by every child.
+- **Requiring a client certificate in the handshake**, with the probes on another port: a flag, a socket and a
+  second thing to secure.
+- **Refusing keys without TLS on a public address.** It would refuse the deployments that end TLS in front.
+- **A limit on failed attempts now.** It needs a table of peers with a bound of its own and a decision on what a
+  peer is behind a proxy: ROADMAP 13.0.52.
+
+## Consequences
+
+- `persia-server` gains three direct dependencies, each already in the lock file: `rustls`, `tokio-rustls` and
+  `sha2`. Its release binary for Windows links two more system libraries through ring's random source
+  (`bcrypt.dll` and `advapi32.dll`, read in getrandom 0.2.17, to be confirmed by the release dry run):
+  `scripts/dist.sh` allows them in its own pull request, as #215 did for `ws2_32`.
+- The server parses three new inputs: the key file, the `authorization` header, and PEM files (the last by
+  rustls). The first two are added to the fuzz targets ROADMAP 13.0.27 asks for.
+- Certificates and keys are read once: replacing them needs a restart until ROADMAP 13.0.51.
+- A peer with no key still holds a connection, and failed attempts are not counted (ROADMAP 13.0.52; SPEC §12.3
+  "What authentication does not bound").
+- `ErrorCode` has 16 codes. It is `#[non_exhaustive]`, so the new one breaks no caller.
