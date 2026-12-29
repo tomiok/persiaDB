@@ -570,9 +570,13 @@ critic that checked their claims against the sources) laid out the options; the 
       skipped, a running search or get has its token set. A call that queued a write is the exception, marked in
       a task-local value where the node submits a write: its job runs to its end whatever the future does, so the
       call is awaited and its own handler answers: a `Put` stream with the count of what it put, which the bound's
-      answer would lack. A unary write whose job ends after the bound still reads `PERSIA_CLOSED` although it was
-      applied, since its handler reads the committed seq after the job, from a database that is closing by then
-      (found in the review; ROADMAP 13.0.50).
+      answer would lack. A unary write whose job ended after the bound read `PERSIA_CLOSED` although it was
+      applied, since its handler read the committed seq after the job, from a database that was closing by then
+      (found in the review; ROADMAP 13.0.50). Amended in part 40 (13.0.50): the stop waits for the write gate,
+      all of its permits, before it closes the database, and a write reads its seq while it holds its permit, so
+      a unary write that was applied is answered with its result; a write queued before the stop runs, and
+      holds the stop for as long. While the stop waits there the node is still stopping, so a call that reaches
+      the service after the bound and can answer at once is answered as during the stop (SPEC §14).
       Rejected: closing the database first and letting its `Closed` errors answer (the order of 13.0.20: the
       answer then raced the exit, and a running search held the close), and tonic's `Server::timeout` (item 12).
     - **The transport is told late, the listener closed at once.** Telling it at the signal is what makes a

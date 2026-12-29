@@ -19,9 +19,11 @@
 # - SIGTERM (`docker stop`) ends it with exit 0 within the stop bound;
 # - the database is on the volume: a second container on that volume starts with `--must-exist`;
 # - docker-compose.yml is a valid compose file, and what it resolves to has the properties SPEC §14 states of the
-#   example: a read-only root filesystem, no capabilities, the database on a named volume at /data, the key file
-#   as a secret, and every published port on the host's loopback. The example itself is not started.
+#   example: a read-only root filesystem, every capability dropped and none added, the database on a named volume
+#   at /data and no other mount, the key file as a secret that the command reads, and every published port on the
+#   host's loopback. The example itself is not started.
 #
+# Needs bash 4.4 or later (an empty array under `set -u`), GNU date (`%N`) and Docker with compose.
 # The key is random and made here, in a temporary directory that is removed: it is a test key and no credential.
 # The calls are gRPC over cleartext HTTP/2 by curl: `Stats` has an empty request, five zero bytes on the wire.
 set -euo pipefail
@@ -106,7 +108,7 @@ address() {
     docker port "$1" "$port/tcp" | head -n 1
 }
 
-# ready <name> <address>: waits for /readyz, for 20 s at most.
+# ready <name> <address>: waits for /readyz, for 100 attempts of 2 s at most each, 0.2 s apart.
 ready() {
     local attempt
     for attempt in $(seq 1 100); do
@@ -119,11 +121,13 @@ ready() {
     fail "$1 was not ready after $attempt attempts"
 }
 
-# stats <address> <headers file> [key]: one `Stats` call; the response's headers and trailers go to the file.
+# stats <address> <headers file> [key]: one `Stats` call; the response's headers and trailers go to the file. The
+# key goes to curl in a file and not in its arguments, which other users of the machine can read (SPEC §14).
 stats() {
     local authorization=()
     if [ $# -ge 3 ]; then
-        authorization=(--header "authorization: Bearer $3")
+        printf 'authorization: Bearer %s\n' "$3" >"$work/authorization"
+        authorization=(--header "@$work/authorization")
     fi
     curl --silent --show-error --max-time 10 --http2-prior-knowledge --request POST \
         --header 'content-type: application/grpc' --header 'te: trailers' "${authorization[@]}" \
@@ -174,8 +178,10 @@ docker logs "$first" >"$work/log" 2>&1
 if grep -qF "$key" "$work/log"; then
     fail "the key is in the server's log"
 fi
-# What the container's own layer holds beside the image: only the mount point Docker made for the key file.
-changed=$(docker diff "$first" | grep -v -E '^[AC] /run(/secrets(/test-api-keys)?)?$' || true)
+# What the container's own layer holds beside the image: only the mount point Docker made for the key file. The
+# root filesystem is read-only here, so a write would have failed in the server first: this holds the listing.
+docker diff "$first" >"$work/diff" || fail "docker diff failed"
+changed=$(grep -v -E '^[AC] /run(/secrets(/test-api-keys)?)?$' "$work/diff" || true)
 [ -z "$changed" ] || fail "the server changed its root filesystem: $changed"
 stopped "$first"
 
@@ -192,15 +198,46 @@ cp docker-compose.yml "$work/docker-compose.yml"
 cp "$work/test-api-keys" "$work/persia-api-keys"
 docker compose --file "$work/docker-compose.yml" config >"$work/compose-config" \
     || fail "docker-compose.yml is not valid"
-# What the example resolves to, as compose prints it: one property a line.
-for property in 'read_only: true' '- ALL' 'no-new-privileges:true' 'type: volume' 'target: /data' \
-    'source: persia-api-keys' 'target: /run/secrets/persia-api-keys'; do
-    grep -qF -- "$property" "$work/compose-config" \
-        || fail "docker-compose.yml: '$property' is not in what it resolves to"
+# What the example resolves to, as compose prints it: its one service, a key of the service at four spaces and
+# what the key holds deeper. Each property is looked for under its own key, as a whole line: `- ALL` under
+# `cap_add` or `read_only: true` of a mount is not the property.
+compose="$work/compose-config"
+services=$(awk '/^services:$/ { inside = 1; next } /^[^ ]/ { inside = 0 } inside && /^  [^ ]/' "$compose" | wc -l)
+[ "$services" -eq 1 ] || fail "docker-compose.yml has $services services, not one"
+# under <key>: the lines the service's <key> holds.
+under() {
+    awk -v key="    $1:" '
+        $0 == key { inside = 1; next }
+        inside && substr($0, 1, 6) != "      " { inside = 0 }
+        inside { print }' "$compose"
+}
+# holds <key> <line>: whether the service's <key> holds <line>, a whole line.
+holds() {
+    under "$1" >"$work/under"
+    grep -qxF -- "$2" "$work/under"
+}
+grep -qx '    read_only: true' "$compose" || fail "docker-compose.yml: the root filesystem is not read-only"
+[ "$(under cap_drop)" = "      - ALL" ] || fail "docker-compose.yml: cap_drop is not ALL alone: $(under cap_drop)"
+for key in cap_add privileged devices; do
+    if grep -q "^    $key:" "$compose"; then
+        fail "docker-compose.yml: the service has $key"
+    fi
 done
+holds security_opt '      - no-new-privileges:true' || fail "docker-compose.yml: no-new-privileges is not set"
+# The key file: the server is told to read it, and it is the secret, mounted where the flag says.
+flag=$(under command | grep -x -A 1 -- '      - --api-keys-file' | tail -n 1 || true)
+[ "$flag" = "      - /run/secrets/persia-api-keys" ] \
+    || fail "docker-compose.yml: the command does not read the key file: $(under command)"
+holds secrets '      - source: persia-api-keys' || fail "docker-compose.yml: the key file is not the service's secret"
+holds secrets '        target: /run/secrets/persia-api-keys' \
+    || fail "docker-compose.yml: the secret is not mounted where the command reads it"
+# The database on a named volume at /data, and no other mount.
+mounts=$(under volumes | grep '^      - type: ' || true)
+[ "$mounts" = "      - type: volume" ] || fail "docker-compose.yml: its mounts are not one named volume: $mounts"
+holds volumes '        target: /data' || fail "docker-compose.yml: the volume is not at /data"
 # The example serves cleartext: every port it publishes is on the host's loopback.
-published=$(grep -c 'published:' "$work/compose-config" || true)
-loopback=$(grep -c 'host_ip: 127\.0\.0\.1$' "$work/compose-config" || true)
+published=$(under ports | grep -c '^        published: ' || true)
+loopback=$(under ports | grep -c -x '        host_ip: 127\.0\.0\.1' || true)
 if [ "$published" -lt 1 ] || [ "$published" != "$loopback" ]; then
     fail "docker-compose.yml publishes $published ports, $loopback of them on 127.0.0.1"
 fi

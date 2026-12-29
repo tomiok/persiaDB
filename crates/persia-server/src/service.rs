@@ -54,8 +54,8 @@ pub(crate) struct Node {
     /// A health check is not a call, and is not counted.
     calls: watch::Sender<usize>,
     /// The write gate (SPEC §12.2 "Load"; ADR-0064, amended for ROADMAP 13.0.5): a write holds one of its permits
-    /// from before its job is queued until the job returned, so the server has at most that many writes submitted
-    /// at a time. Never closed.
+    /// from before its job is queued until the job returned and its handler has read the answer's `manifest_seq`
+    /// (ROADMAP 13.0.50), so the server has at most that many writes submitted at a time. Never closed.
     gate: Semaphore,
     /// How many permits the gate has: the close takes them all, which is how it waits for the writes in flight
     /// (SPEC §14; ROADMAP 13.0.50).

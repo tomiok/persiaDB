@@ -754,8 +754,10 @@ fn searched_at_length() -> String {
 
 /// SPEC §14 (ROADMAP 13.0.48), on the binary: one search that lasts longer than `--shutdown-timeout` is answered
 /// `PERSIA_CLOSED` at the bound, and the server exits 0 soon after. The service drops the call at the bound, which
-/// cancels the search at its next check (ADR-0064 item 13): the search does not run to its end, and the close
-/// does not wait for it.
+/// cancels the search at its next check (ADR-0064 item 13). That the search's job itself stops there is not shown
+/// here: the exit's ceiling is wide enough for a search that ran to its end before the final commit (some 5 s
+/// against the 3.3 s measured), so the job's end at its next check rests on the tests of `persia` and of the
+/// request-id service, and this test shows the answer at the bound and the exit.
 ///
 /// No hook makes the search long: it walks 1 008 lists over a corpus that no call committed (measured in part 40:
 /// 2.9 s over 20 000 documents on the machine that wrote this, against a bound of 1 s). The corpus grows until
@@ -881,10 +883,12 @@ fn a_kill_during_the_final_commit_loses_nothing_answered() {
         let log = server.log();
         assert!(!log.contains("panicked"), "{context}: {log}");
         let ended = match (exit.signal(), exit.code()) {
-            (Some(9), _) => {
+            // In the close: the server had logged that it closes the database, and never that it stopped.
+            (Some(9), _) if log.contains(CLOSING) && !log.contains("stopped") => {
                 killed += 1;
                 "killed in the close"
             }
+            (Some(9), _) => "killed after the close had ended",
             (None, Some(0)) => "exited 0 before the kill",
             _ => panic!("{context}: the server ended with {exit}: {log}"),
         };
