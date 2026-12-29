@@ -4637,7 +4637,7 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
 
     `timeout_ms` runs from when the search starts on the database's thread, not while it waits for one. A client's
     gRPC deadline is not the search's: when it passes, the client reads tonic's `CANCELLED` ("Errors", below), and
-    the server sees a call its client gave up. Whether that deadline feeds `timeout_ms` is ROADMAP 13.0.12.
+    the server sees a call its client gave up. That deadline does not feed `timeout_ms` (ROADMAP 13.0.42).
   - **Cursors** stay inside the JSON (§7.4): a hit's `cursor` goes into the `search_after` of a later request for
     the same search of the same collection (its page, facets, projection and `explain` may differ). A cursor
     belongs to its snapshot and to its view of the memtable, so one used after a write to its collection (any
@@ -5049,6 +5049,18 @@ met its own receive limit, on a response longer than that limit admits. Only `UN
 blindly, with backoff, as only
 `Transient` is in the embedded API; a poisoned writer stays unavailable until it is restarted, and `/readyz` and `/livez`
 fail from its first such answer on ("Health", above).
+A client's own deadline (`grpc-timeout`) is kept by the transport and not by the service (decided, ROADMAP
+13.0.42). tonic times every call that carries one, whatever the server's settings, and when the deadline passes it
+drops the call's handler and answers `CANCELLED` with the message "Timeout expired" and none of the three keys.
+For the server the call then ended as one its client reset. It gives its place among the calls back at that
+moment. A write that was not submitted yet, or whose job was still queued, never runs; a write whose job had
+started runs to its end and is applied, with nobody left to answer; a `Search` or a `Get` that is running is
+cancelled at its next check; a `Put` stream keeps what it had put ("Calls", above). So a client whose deadline
+passed on a write does not know whether it was applied, as the next paragraph says. The service does not answer
+first with a status of its own (`DEADLINE_EXCEEDED` with `PERSIA_CANCELLED`, the id and the count): its timer
+would race tonic's, of the same length. The deadline changes neither `--request-timeout`, whose waits end with the
+service's status when they are the shorter ("Load limits", above), nor a search's `timeout_ms`.
+
 A write whose client gave up (`CANCELLED`, `DEADLINE_EXCEEDED`), that failed with `UNAVAILABLE`, `INTERNAL` or
 `DATA_LOSS`, or whose connection was closed with no status (`UNKNOWN` at a tonic client), may have been applied: a
 retried `Put` replaces the same documents, a retried `Delete` succeeds again, a retried `PutBlob` answers the same

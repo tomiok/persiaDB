@@ -694,3 +694,164 @@ fn a_commit_running_at_the_bound_is_answered_with_its_seq() {
         documents *= 2;
     }
 }
+
+/// How many terms the request of [`searched_at_length`] has: every word of the corpus 42 times over.
+const LONG_SEARCH_TERMS: usize = 42 * WORDS;
+
+/// The request of a search that lasts: [`searched`] with every word 42 times over, 1 008 terms in a request of
+/// about 4 KiB. Every term matches every document, so each is one more list to walk over the whole corpus, and
+/// the search's time grows with the corpus.
+fn searched_at_length() -> String {
+    let words: Vec<String> = (0..LONG_SEARCH_TERMS)
+        .map(|word| format!("w{:02}", word % WORDS))
+        .collect();
+    format!(
+        r#"{{"q": "{}", "relax": false, "limit": {PAGE}, "projection": "none"}}"#,
+        words.join(" ")
+    )
+}
+
+/// SPEC §14 (ROADMAP 13.0.48), on the binary: one search that lasts longer than `--shutdown-timeout` is answered
+/// `PERSIA_CLOSED` at the bound, and the server exits 0 soon after. The service drops the call at the bound, which
+/// cancels the search at its next check (ADR-0064 item 13): the search does not run to its end, and the close
+/// does not wait for it.
+///
+/// No hook makes the search long: it walks 1 008 lists over a corpus that no call committed (measured in part 40:
+/// 2.9 s over 20 000 documents on the machine that wrote this, against a bound of 1 s). The corpus grows until
+/// the search outlasts the bound on this machine: a search that was answered before the bound says nothing, and
+/// the round is run again with twice the documents. A search answered OK after the bound was not cut, and fails.
+///
+/// The stated times: the answer comes no sooner than the bound and within 2 s of it (measured: 3 ms), and the
+/// server exits within 15 s of the signal, its final commit of the corpus included.
+///
+/// More than a second of real time, by design: the bound is a timer.
+#[test]
+fn a_search_running_at_the_bound_is_cut_there() {
+    let bound = Duration::from_secs(1);
+    let mut documents = 20_000;
+    for attempt in 0..3 {
+        let context = format!("a search at the bound, {documents} documents");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        let mut server = started_with(&path, &["--shutdown-timeout", "1"], &context);
+        a_collection_to_search(&server, documents, &context);
+        let runtime = support::Runtime::new();
+        let mut client = runtime.client(server.addr);
+        let request = proto::SearchRequest {
+            collection: "notes".to_owned(),
+            request_json: searched_at_length(),
+            min_seq: 0,
+        };
+        let search = runtime.spawn(async move {
+            let answer = client.search(request).await;
+            (answer.map(|_| ()), Instant::now())
+        });
+        // The runtime has one thread, this one: the spawned call is sent only while it is driven.
+        runtime.block_on(async { tokio::time::sleep(Duration::from_millis(100)).await });
+        let signalled = Instant::now();
+        server.signal("-TERM");
+        let (answer, read) = runtime.within(LIMIT, search).unwrap();
+        let read_after = read.saturating_duration_since(signalled);
+        let exit = server.exit();
+        let exited_after = signalled.elapsed();
+        let log = server.log();
+        println!(
+            "in flight: {context}: the search read {:?} {read_after:?} after the signal; exit {:?} after \
+             {exited_after:?}",
+            answer.as_ref().map_err(error_code),
+            exit.code()
+        );
+        assert_eq!(exit.code(), Some(0), "{context}: {log}");
+        assert!(!log.contains("panicked"), "{context}: {log}");
+        let status = match answer {
+            Err(status) => status,
+            Ok(()) if read_after < bound => {
+                // The search ended before the bound: this machine is faster than the corpus is large.
+                assert!(attempt < 2, "{context}: no search outlasted the bound");
+                documents *= 2;
+                continue;
+            }
+            Ok(()) => panic!(
+                "{context}: a search that was running at the bound was answered {read_after:?} after the \
+                 signal: it was not cut\n{log}"
+            ),
+        };
+        assert_eq!(status.code(), Code::Unavailable, "{context}: {status:?}");
+        assert_eq!(
+            error_code(&status),
+            Some("PERSIA_CLOSED"),
+            "{context}: {status:?}"
+        );
+        assert!(
+            read_after >= bound,
+            "{context}: a call in flight was refused {read_after:?} after the signal, before the bound"
+        );
+        assert!(
+            read_after < bound + Duration::from_secs(2),
+            "{context}: the search was cut {read_after:?} after the signal"
+        );
+        assert_cut_at_one_second(exit, exited_after, &log, &context);
+        assert_the_put_is_kept(&path, documents, &context);
+        return;
+    }
+}
+
+/// What the server logs when the stop closes the database.
+const CLOSING: &str = "stopping: closing the database";
+
+/// `kill -9` during the close's final commit, on the binary (SPEC §8.6, §14; ROADMAP 13.0.48, its second half):
+/// the server holds a `Put` of 4 000 documents that was answered and that no call committed, SIGTERM starts the
+/// stop with no call in flight, and SIGKILL comes a drawn moment after the server logged that it closes the
+/// database, while the final commit writes those documents (some hundreds of milliseconds of work; the kill comes
+/// within 100 ms). After a restart the file verifies and every document of the answered `Put` is there.
+///
+/// A round whose server had exited before the kill says nothing, and is printed as such; at least one round's
+/// kill must land in the close.
+#[test]
+fn a_kill_during_the_final_commit_loses_nothing_answered() {
+    let seed = seed();
+    let rounds = count("PERSIA_SYSTEM_KILLED_CLOSE_ROUNDS", 3);
+    let documents = 4_000;
+    let mut killed = 0;
+    for round in 0..rounds {
+        let context = format!("a kill during the final commit: seed {seed}, round {round}");
+        let mut rng = Rng::new(seed, 0x4816_0000 | round);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        let mut server = started_with(&path, &[], &context);
+        a_collection_to_search(&server, documents, &context);
+
+        server.signal("-TERM");
+        let signalled = Instant::now();
+        while !server.log().contains(CLOSING) {
+            assert!(
+                signalled.elapsed() < LIMIT,
+                "{context}: the close did not begin: {}",
+                server.log()
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let wait = Duration::from_millis(rng.below(100));
+        std::thread::sleep(wait);
+        // The kill of a process that has ended already changes nothing, and fails or not as the system likes.
+        let _ = server.process.child.kill();
+        let exit = server.process.child.wait().unwrap();
+        server.process.read_to_the_end();
+        let log = server.log();
+        assert!(!log.contains("panicked"), "{context}: {log}");
+        let ended = match (exit.signal(), exit.code()) {
+            (Some(9), _) => {
+                killed += 1;
+                "killed in the close"
+            }
+            (None, Some(0)) => "exited 0 before the kill",
+            _ => panic!("{context}: the server ended with {exit}: {log}"),
+        };
+        assert_the_put_is_kept(&path, documents, &context);
+        println!("in flight: {context}: {ended}, {wait:?} after the close began; the put is kept");
+    }
+    assert!(
+        killed > 0,
+        "no kill landed in the close in {rounds} rounds: seed {seed}"
+    );
+}

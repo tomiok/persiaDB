@@ -1,10 +1,12 @@
 //! The limits on load, over the channel (SPEC §12.2 "Load limits", §14; ROADMAP 13.0.12): a server started with a
 //! lowered `--max-concurrent-requests`, `--request-timeout` or `--max-connections`, as the binary's flags set them.
 
+use std::time::Instant;
+
 use tonic::Status;
 
 use super::errors::{ERROR_CODE, request_id, text};
-use super::put::{bare, batch, put_count, seen};
+use super::put::{PUT_COUNT, bare, batch, put, put_count, seen};
 use super::support::fed;
 use super::*;
 
@@ -148,7 +150,7 @@ fn a_connection_over_the_limit_is_refused_its_calls_until_one_ends() {
     // again when the server has closed its connection of the reserve: neither is an event a client sees, so the
     // call is tried until it is served. Meanwhile it is refused for the reserve, or finds the connection closing.
     drop(first);
-    let began = std::time::Instant::now();
+    let began = Instant::now();
     loop {
         match rt.within(LIMIT, second.stats(proto::StatsRequest {})) {
             Ok(_) => break,
@@ -160,5 +162,167 @@ fn a_connection_over_the_limit_is_refused_its_calls_until_one_ends() {
         std::thread::sleep(Duration::from_millis(1));
     }
     drop(second);
+    served.stop();
+}
+
+/// The status tonic makes when a client's own deadline (`grpc-timeout`) passes (SPEC §12.2 "Errors"; ROADMAP
+/// 13.0.42): `CANCELLED`, tonic's text, and none of the service's three keys.
+#[track_caller]
+fn assert_tonics_deadline(status: &Status, call: &str) {
+    assert_eq!(status.code(), Code::Cancelled, "{call}: {status:?}");
+    assert_eq!(status.message(), "Timeout expired", "{call}: {status:?}");
+    for key in [ERROR_CODE, PUT_COUNT, "x-request-id"] {
+        assert_eq!(
+            text(status.metadata(), key),
+            None,
+            "{call}: {key}: {status:?}"
+        );
+    }
+}
+
+/// SPEC §12.2 "Errors" (ROADMAP 13.0.42): a client's deadline is kept by the transport and not by the service.
+/// When it passes, the client reads tonic's status with no key of the service, and for the server the call ended
+/// as one its client reset: a write whose job had started runs to its end and is applied.
+///
+/// The write is a `Commit` of 5 000 documents with 72 words each, under a deadline of 20 ms: no hook holds it,
+/// and a machine that commits them inside the deadline fails the test where it reads the answer. No background
+/// commit runs (`Served::start_with`), so the seq moves only by that `Commit`.
+#[test]
+fn a_passed_client_deadline_is_tonics_answer_and_a_write_that_started_is_applied() {
+    let schema = r#"{"name": "notes", "fields": {"t": {"type": "text", "stored": true}}}"#;
+    let served = Served::start_schema(OpenOptions::new().async_threads(1), schema);
+    let rt = &served.runtime;
+    let mut client = served.client();
+    let ids: Vec<usize> = (0..5_000).collect();
+    let messages = ids
+        .chunks(500)
+        .map(|ids| {
+            let documents: Vec<String> = ids
+                .iter()
+                .map(|n| {
+                    let words: Vec<String> = (0..72)
+                        .map(|word| format!("w{:02}", (word + n) % 24))
+                        .collect();
+                    format!(r#"{{"id":"d{n}","t":"{}"}}"#, words.join(" "))
+                })
+                .collect();
+            batch("notes", &documents)
+        })
+        .collect();
+    let before = put(&served, &mut client, messages).unwrap();
+    assert_eq!(served.stats(&mut client).manifest_seq, before);
+
+    let mut request = tonic::Request::new(proto::CommitRequest {});
+    request.set_timeout(Duration::from_millis(20));
+    let status = rt
+        .within(LIMIT, client.commit(request))
+        .expect_err("the commit ended inside a deadline of 20 ms: the test needs a longer write");
+    assert_tonics_deadline(&status, "Commit");
+
+    // The handler was dropped, and its job runs on: the seq moves, by no other call.
+    let started = Instant::now();
+    let committed = loop {
+        let seq = served.stats(&mut client).manifest_seq;
+        if seq > before {
+            break seq;
+        }
+        assert!(
+            started.elapsed() < LIMIT,
+            "the commit whose client gave up was not applied"
+        );
+        rt.block_on(tokio::task::yield_now());
+    };
+    // The server goes on: the next commit is answered.
+    assert!(served.commit(&mut client) >= committed);
+    drop(client);
+    let (path, _collection, _dir) = served.stop();
+    let found = on_disk(&path);
+    let notes = found.collection("notes").unwrap();
+    for id in ["d0", "d4999"] {
+        assert!(notes.get(id).unwrap().is_some(), "{id}");
+    }
+}
+
+/// SPEC §12.2 "Errors" (ROADMAP 13.0.42), the other half: a write whose job was still queued when its client's
+/// deadline passed never runs, and the call gives its place among the calls back when the deadline passes, not
+/// when the database gets to it.
+///
+/// The order is forced: one thread runs the database's jobs and a held job holds it, so the `CreateCollection`
+/// is queued behind it for as long as the test likes. One call at a time is admitted
+/// (`--max-concurrent-requests 1`), so a call served while the job is still held shows the place given back.
+#[test]
+fn a_write_still_queued_when_its_clients_deadline_passed_never_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let runtime = Runtime::new();
+    let options = OpenOptions::new()
+        .async_threads(1)
+        .idle_flush(NEVER)
+        .commit_interval(NEVER);
+    let db = runtime
+        .block_on(AsyncDb::open_with(options, &path))
+        .unwrap();
+    let notes = runtime
+        .block_on(db.create_collection_json(r#"{"name": "notes", "fields": {}}"#))
+        .unwrap();
+    let limits = (DEFAULT_MAX_REQUEST_BYTES, DEFAULT_MAX_RESPONSE_BYTES);
+    let load = Load {
+        max_concurrent_requests: 1,
+        ..Load::DEFAULT
+    };
+    let served = Served::serve_loaded(runtime, db, notes, dir, path, Duration::MAX, limits, load);
+    let rt = &served.runtime;
+    let mut client = served.client();
+
+    let (started, reading) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    let reader = Held {
+        started: Some(started),
+        released,
+    };
+    let held = served
+        .notes
+        .put_with_blob(Document::new("held"), reader, PutBlobOptions::new());
+    reading.recv_timeout(LIMIT).unwrap();
+
+    let mut request = tonic::Request::new(proto::CreateCollectionRequest {
+        schema_json: r#"{"name": "late", "fields": {}}"#.to_owned(),
+    });
+    request.set_timeout(Duration::from_millis(50));
+    let status = rt
+        .within(LIMIT, client.create_collection(request))
+        .unwrap_err();
+    assert_tonics_deadline(&status, "CreateCollection");
+
+    // The one place is free again while the job that held the create is still held: `Stats` queues no job.
+    let waited = Instant::now();
+    loop {
+        match rt.within(LIMIT, client.stats(proto::StatsRequest {})) {
+            Ok(_) => break,
+            Err(refused) => {
+                assert_refused(&refused, Code::Unavailable, "PERSIA_TRANSIENT", "Stats");
+                assert!(
+                    waited.elapsed() < LIMIT,
+                    "the call whose deadline passed kept its place"
+                );
+                rt.block_on(tokio::task::yield_now());
+            }
+        }
+    }
+
+    release.send(()).unwrap();
+    rt.within(LIMIT, held).unwrap();
+    // A commit runs after every job queued before it: had the create's job run, the collection would be there.
+    served.commit(&mut client);
+    let names = rt
+        .within(
+            LIMIT,
+            client.list_collections(proto::ListCollectionsRequest { min_seq: 0 }),
+        )
+        .unwrap()
+        .into_inner()
+        .names;
+    assert_eq!(names, ["notes"]);
+    drop(client);
     served.stop();
 }
