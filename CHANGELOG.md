@@ -266,7 +266,8 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 - `persia-server` takes three flags for its limits on load (ROADMAP 13.0.12, the half that is about load, with
   13.0.24 and 13.0.36; SPEC §12.2 "Load limits", §14, ADR-0079 item 12), each a plain count in decimal digits.
   `--max-connections` (default 512, from 1 to 65 536): the connections the server holds; at the limit a new
-  connection waits to be accepted until one ends, and a connection whose peer sent nothing for 10 seconds is closed.
+  connection is one of the health checks' reserve, below, or waits to be accepted until one ends, and a connection
+  whose peer sent nothing for 10 seconds is closed.
   `--max-concurrent-requests` (default 128, from 1 to 65 536): the calls it serves at a time over all connections,
   and the streams of one connection; a call over it is refused at once, `UNAVAILABLE` with `PERSIA_TRANSIENT`.
   `--request-timeout` (default 300 seconds, from 1 to 86 400): the longest a call waits for its turn among the
@@ -274,6 +275,38 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   `PERSIA_CANCELLED` (a `Put` stream with its count); a write or a read that has started is never cut by it. The
   server also ends a connection on which it had to reset more than 1 024 streams for the peer's protocol errors
   (the transport's library ran with no limit), and sets the request header list's limit, 16 384 bytes, explicitly.
+- `persia-server` stops in order, and its stop bound is a flag (ROADMAP 13.0.10; SPEC §14, §12.2 "Errors",
+  ADR-0079 item 14). `--shutdown-timeout` (default 5 seconds, from 1 to 86 400) is how long a stop waits for its
+  connections, counted from the signal. At the signal the server closes its listener and refuses writes; it tells
+  its connections to go away once no call has been in flight for 50 ms, so clients read the stop from the
+  service's status first (measured over 100 stops under four client loops: 400 of 400 loops ended on
+  `PERSIA_CLOSED`, where 131 did and 36 read `INTERNAL`, `UNKNOWN` or `CANCELLED` from their own transport). At the
+  bound every call still open is answered `UNAVAILABLE` with `PERSIA_CLOSED` and its request id, in every run: a
+  search or a get that is running is cancelled, and a call that queued a write is awaited instead: a `Put` stream
+  is answered with the count of what it put, and a unary write that ends after the bound reads `PERSIA_CLOSED`
+  although it was applied, as before (ROADMAP 13.0.50). The close is still never cut, and after a stop that reached its bound the server serves its
+  connections for one second more, in which those answers are written. A stop now lasts at least 50 ms, and
+  clients that keep calling hold it to the bound.
+- A second SIGINT or SIGTERM (Ctrl-C on Windows) ends the waits of `persia-server`'s stop (ROADMAP 13.0.10; SPEC
+  §14): the stop bound passes at once, the writes that are running run to their end, the database is closed with
+  its final commit, and the server exits 0 without the second of serving that follows a bound. Until now a second
+  signal did nothing. The close is not cut by any signal, and signals after the second change nothing.
+- `persia-server` bounds the time the request of a unary call takes to arrive (ROADMAP 13.0.41; SPEC §12.2 "Load
+  limits"): a call whose message, or whose end of stream, has not arrived `--request-timeout` after its headers is
+  answered `DEADLINE_EXCEEDED` with `PERSIA_CANCELLED` and gives back its place among the
+  `--max-concurrent-requests`. A client that sent a call's headers and nothing more held that place for as long as
+  its connection lived.
+- `/livez` of `persia-server` is 503 from the first call answered `PERSIA_POISONED` on (ROADMAP 13.0.43; SPEC
+  §12.2 "Health"), as `/readyz` is: a poisoned writer needs a restart, and an orchestrator that restarts on its
+  liveness check alone, as Kubernetes does, now restarts the server. Where the poison comes from a disk that is
+  full or broken, the restarted server is poisoned again and the orchestrator restarts it in a loop until the disk
+  is seen to.
+- `persia-server` keeps a reserve of 8 connections for its health checks (ROADMAP 13.0.44; SPEC §12.2 "Load
+  limits" and "Health"): a server that holds `--max-connections` still accepts, up to 8 connections more, and such
+  a connection serves `/livez` and `/readyz` only. A call on one is refused, `UNAVAILABLE` with `PERSIA_TRANSIENT`,
+  and the connection is closed 1 second after its accept. A probe waited in the listen queue of a server at its
+  limit, and a liveness probe with a short timeout failed on a healthy server. The process now needs file
+  descriptors for `--max-connections` plus 8 connections.
 - `persia-server` takes two flags for its message limits (ROADMAP 13.0.12, the half that is about messages; SPEC
   §12.2 "Message sizes", §14, ADR-0079 item 11): `--max-request-bytes`, the longest request message it reads
   (default 17 825 792, 17 MiB), and `--max-response-bytes`, the longest `Get`, `Search` or `GetBlob` response it

@@ -1,0 +1,599 @@
+//! A stop with work in flight that the other scenarios do not hold there (SPEC §14, §12.2 "The stop"; ROADMAP
+//! 13.0.10): searches that run when the bound passes, writes in flight when a second signal comes, and a kill in
+//! the middle of a stop.
+//!
+//! The binary has no test hooks, so nothing here places a job: the load is closed-loop (each client sends its next
+//! call when the last was answered), and every assertion is an invariant of whatever was in flight. What was in
+//! flight is counted and printed, not asserted beyond what the load makes certain.
+
+use std::io::{Read as _, Write as _};
+use std::os::unix::process::ExitStatusExt as _;
+
+use super::*;
+
+/// A server over the database at `path`, started with `flags` after the ones every scenario gives.
+fn started_with(path: &Path, flags: &[&str], context: &str) -> Server {
+    let mut command = command(path);
+    command.args(flags);
+    Server::launch(command).unwrap_or_else(|(exit, log)| {
+        panic!("{context}: the server ended ({exit}) before it listened:\n{log}")
+    })
+}
+
+/// A peer that holds a stop to its bound, as `signals` builds one: it opens HTTP/2 (the preface and an empty
+/// SETTINGS frame), reads the header of the transport's settings frame, so the server has accepted it, and says
+/// nothing more, so it never acknowledges the shutdown.
+fn holding_the_stop(addr: SocketAddr, context: &str) -> std::net::TcpStream {
+    let mut silent = std::net::TcpStream::connect(addr).unwrap();
+    silent.set_read_timeout(Some(LIMIT)).unwrap();
+    silent.write_all(stop::PREFACE).unwrap();
+    silent
+        .write_all(&stop::frame(stop::SETTINGS, 0, 0, &[]))
+        .unwrap();
+    silent.read_exact(&mut [0; 9]).unwrap_or_else(|err| {
+        panic!("{context}: the peer that holds the stop was not accepted: {err}")
+    });
+    silent
+}
+
+/// Waits, up to [`LIMIT`], until the server's log says that it saw the signal.
+fn wait_for_the_signal(server: &Server, context: &str) {
+    let started = Instant::now();
+    while !server.log().contains("SIGTERM") {
+        assert!(
+            started.elapsed() < LIMIT,
+            "{context}: the signal was not seen: {}",
+            server.log()
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Waits, up to [`LIMIT`], until the clients were answered `target` times.
+fn wait_for_answers(answers: &AtomicUsize, target: usize, server: &Server, context: &str) {
+    let started = Instant::now();
+    while answers.load(Ordering::SeqCst) < target {
+        assert!(
+            started.elapsed() < LIMIT,
+            "{context}: the clients got {} answers of {target}:\n{}",
+            answers.load(Ordering::SeqCst),
+            server.log()
+        );
+        std::thread::sleep(Duration::from_micros(200));
+    }
+}
+
+/// The words every document of [`a_collection_to_search`] holds, and the query for all of them.
+const WORDS: usize = 24;
+
+/// How many hits a search of [`SEARCHED`] asks for; every document matches.
+const PAGE: usize = 100;
+
+/// Creates the collection `notes` with one text field and puts `documents` documents into it, each holding every
+/// one of the [`WORDS`] words three times over, in an order of its own. No call commits them.
+fn a_collection_to_search(server: &Server, documents: usize, context: &str) {
+    let runtime = support::Runtime::new();
+    let mut client = runtime.client(server.addr);
+    let schema = r#"{"name": "notes", "fields": {"t": {"type": "text", "stored": true}}}"#;
+    let create = proto::CreateCollectionRequest {
+        schema_json: schema.to_owned(),
+    };
+    runtime
+        .within(LIMIT, client.create_collection(create))
+        .unwrap_or_else(|status| panic!("{context}: {status:?}"));
+    let ids: Vec<usize> = (0..documents).collect();
+    let messages = ids
+        .chunks(500)
+        .map(|ids| {
+            let texts = ids.iter().map(|n| {
+                let words: Vec<String> = (0..3 * WORDS)
+                    .map(|word| format!("w{:02}", (word + n) % WORDS))
+                    .collect();
+                format!(r#"{{"id":"d{n}","t":"{}"}}"#, words.join(" "))
+            });
+            putting("notes", texts.collect())
+        })
+        .collect();
+    put(&runtime, &mut client, messages).unwrap_or_else(|status| panic!("{context}: {status:?}"));
+}
+
+/// The request of the searches: every word, no relaxation (so no time budget cuts it, SPEC §7.6), ids only.
+fn searched() -> String {
+    let words: Vec<String> = (0..WORDS).map(|word| format!("w{word:02}")).collect();
+    format!(
+        r#"{{"q": "{}", "relax": false, "limit": {PAGE}, "projection": "none"}}"#,
+        words.join(" ")
+    )
+}
+
+/// How one closed loop of searches ended.
+struct Searched {
+    /// The searches this loop was answered OK.
+    answered: usize,
+    /// The status that ended the loop, and when the client read it.
+    status: Status,
+    read: Instant,
+}
+
+/// A closed loop of searches on `client`: the next is sent when the last was answered, until one fails. Each OK
+/// answer is checked: a page of [`PAGE`] hits.
+async fn searching_in_a_loop(mut client: Client, me: usize, answers: Arc<AtomicUsize>) -> Searched {
+    let request = searched();
+    let mut answered = 0;
+    loop {
+        match client.search(searching("notes", &request, 0)).await {
+            Ok(found) => {
+                let response = parsed(&found.into_inner().response_json);
+                let hits = response.get("hits").unwrap().as_array().unwrap().len();
+                assert_eq!(hits, PAGE, "search loop {me}: {response}");
+                answered += 1;
+                answers.fetch_add(1, Ordering::SeqCst);
+            }
+            Err(status) => {
+                return Searched {
+                    answered,
+                    status,
+                    read: Instant::now(),
+                };
+            }
+        }
+    }
+}
+
+/// A stop that its bound of one second cut: status 0, no sooner than the bound and within this scenario's ceiling
+/// of 15 s, and the one warning of the bound, which prints the bound the server used.
+fn assert_cut_at_one_second(exit: ExitStatus, took: Duration, log: &str, context: &str) {
+    assert_eq!(exit.code(), Some(0), "{context}: {log}");
+    assert!(
+        took >= Duration::from_secs(1),
+        "{context}: the stop took {took:?}, less than the bound: {log}"
+    );
+    assert!(
+        took < Duration::from_secs(15),
+        "{context}: the stop took {took:?}: {log}"
+    );
+    assert!(
+        log.contains("SIGTERM") && log.contains("stopped"),
+        "{context}: {log}"
+    );
+    assert_eq!(
+        log.matches(CUT_AT_THE_BOUND).count(),
+        1,
+        "{context}: one warning for the bound: {log}"
+    );
+    assert!(
+        log.contains("connections are still open after 1s"),
+        "{context}: the bound is 1 second: {log}"
+    );
+    assert!(!log.contains("panicked"), "{context}: {log}");
+}
+
+/// The database at `path` was closed and holds what was answered: every one of the `documents` documents of the
+/// `Put` into `notes`, which no call committed. And the writer's lock is free.
+fn assert_the_put_is_kept(path: &Path, documents: usize, context: &str) {
+    verify(path, context);
+    let found = on_disk(path);
+    assert_eq!(found.collection_names().unwrap(), ["notes"], "{context}");
+    let notes = found.collection("notes").unwrap();
+    for n in 0..documents {
+        assert!(
+            notes.get(&format!("d{n}")).unwrap().is_some(),
+            "{context}: the document d{n} of the answered put is gone"
+        );
+    }
+    drop(found);
+    let db = Db::open(path).unwrap_or_else(|err| panic!("{context}: {err}"));
+    db.close().unwrap();
+}
+
+/// ROADMAP 13.0.10's [T], its first half, on the binary (SPEC §14): a stop with searches running when the bound
+/// passes closes the database and exits 0 within a stated time.
+///
+/// The load makes the running searches certain without a hook: 16 closed loops of `Search` over 4 connections,
+/// against a pool of at most 4 threads (`min(4, cores)`), so from the first answers on a search is running at every
+/// moment and others are queued behind it, also when `--shutdown-timeout 1` passes. Reads are served during a stop,
+/// so these loops hold it to the bound (§14: "clients that keep calling, reads included, hold it to the bound").
+///
+/// Then: no search is answered `PERSIA_CLOSED` before the bound (the clock starts before the signal, so the bound
+/// cannot seem early); at least one loop reads `UNAVAILABLE` with `PERSIA_CLOSED` and a request id: the bound's
+/// answer, which a running search is cancelled for and a queued one dropped for, or the same status from the
+/// closing server for a search that reached it after the bound, which this test cannot tell apart; the server logs its one warning with
+/// the bound it used, and exits 0 at least 1 s and less than 15 s after the signal (the ceiling is this test's, for
+/// the close, the second the server still serves its connections after a cut, and a loaded machine); and the file
+/// opens again with every document of the answered `Put`. A loop whose call raced the shutdown may read a status
+/// its own transport made (§12.2 "Errors"): told apart, counted, printed.
+///
+/// One second of real time, by design: the bound is a timer.
+#[test]
+fn searches_running_at_the_bound_are_answered_and_the_stop_exits_in_time() {
+    const DOCUMENTS: usize = 2_000;
+    const LOOPS: usize = 16;
+    let context = "searches running at the bound";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let mut server = started_with(&path, &["--shutdown-timeout", "1"], context);
+    a_collection_to_search(&server, DOCUMENTS, context);
+
+    let runtime = clients_runtime();
+    let answers = Arc::new(AtomicUsize::new(0));
+    let addr = server.addr;
+    let connections: Vec<Client> = (0..4)
+        .map(|_| runtime.block_on(connect(addr)).unwrap())
+        .collect();
+    let loops: Vec<_> = (0..LOOPS)
+        .map(|me| {
+            let client = connections[me % connections.len()].clone();
+            runtime.spawn(searching_in_a_loop(client, me, Arc::clone(&answers)))
+        })
+        .collect();
+    drop(connections);
+    // Every loop is in its cycle: more answers than loops, twice over.
+    wait_for_answers(&answers, 4 * LOOPS, &server, context);
+
+    let before = answers.load(Ordering::SeqCst);
+    let signalled = Instant::now();
+    server.signal("-TERM");
+    let exit = server.exit();
+    let took = signalled.elapsed();
+    let log = server.log();
+    let bound = Duration::from_secs(1);
+
+    assert_cut_at_one_second(exit, took, &log, context);
+
+    let (mut closed, mut transport) = (0, Vec::new());
+    let during = answers.load(Ordering::SeqCst) - before;
+    let mut total = 0;
+    let mut earliest = None;
+    for (me, ended) in loops.into_iter().enumerate() {
+        let ended = runtime
+            .block_on(async { tokio::time::timeout(LIMIT, ended).await })
+            .unwrap_or_else(|_| panic!("{context}: loop {me} did not see the stop"))
+            .unwrap_or_else(|panic| panic!("{context}: loop {me} failed: {panic}"));
+        let status = &ended.status;
+        if answered(status) {
+            assert_eq!(status.code(), Code::Unavailable, "{context}: {status:?}");
+            assert_eq!(
+                error_code(status),
+                Some("PERSIA_CLOSED"),
+                "{context}: {status:?}"
+            );
+            let id = request_id(status.metadata()).unwrap();
+            assert!(is_generated(&id), "{context}: {status:?}");
+            // A read is served until the bound: its refusal is never read before the bound can have passed.
+            let after = ended.read.duration_since(signalled);
+            assert!(
+                after >= bound,
+                "{context}: loop {me} read PERSIA_CLOSED {after:?} after the signal, before the bound: {log}"
+            );
+            earliest = Some(earliest.map_or(after, |first: Duration| first.min(after)));
+            closed += 1;
+        } else {
+            assert_eq!(error_code(status), None, "{context}: {status:?}");
+            transport.push(format!("{:?} ({})", status.code(), status.message()));
+        }
+        total += ended.answered;
+    }
+    assert!(
+        closed >= 1,
+        "{context}: no loop was answered PERSIA_CLOSED; transport statuses: {transport:?}\n{log}"
+    );
+
+    assert_the_put_is_kept(&path, DOCUMENTS, context);
+    println!(
+        "in flight: {context}: exit 0 in {took:?}; {before} searches answered before the signal, {during} \
+         between the signal and the end, {total} in all; {closed} of {LOOPS} loops read PERSIA_CLOSED, the first {earliest:?} \
+         after the signal; {} read a transport status: {transport:?}",
+        transport.len()
+    );
+}
+
+/// What one writer was told.
+struct Written {
+    /// The ids of every document of a `Put` stream that was answered OK.
+    answered: BTreeSet<String>,
+    /// The ids of the stream that the failed call was sending, in the order sent; empty when it was a `Commit`.
+    doubt: Vec<String>,
+    commits: usize,
+    /// The call that failed, and its status.
+    last: &'static str,
+    status: Status,
+}
+
+/// One writer, on a connection of its own, for its own collection `w{me}`, which exists: `Put` streams of one to
+/// three messages of 1 to 32 documents, a `Commit` after every third, until a call fails. Then it closes its
+/// connection.
+async fn writer(addr: SocketAddr, me: u64, mut rng: Rng, answers: Arc<AtomicUsize>) -> Written {
+    let mut client = connect(addr).await.unwrap();
+    let collection = format!("w{me}");
+    let (mut answered, mut commits) = (BTreeSet::new(), 0);
+    let mut n = 0_u64;
+    loop {
+        let (failed, last, doubt) = if n % 4 == 3 {
+            let failed = client.commit(proto::CommitRequest {}).await.err();
+            commits += usize::from(failed.is_none());
+            (failed, "Commit", Vec::new())
+        } else {
+            let mut ids = Vec::new();
+            let messages: Vec<proto::PutRequest> = (0..=rng.below(3))
+                .map(|message| {
+                    let documents = (0..=rng.below(32)).map(|document| {
+                        let id = format!("s{n}m{message}d{document}");
+                        ids.push(id.clone());
+                        bare(&id)
+                    });
+                    putting(&collection, documents.collect())
+                })
+                .collect();
+            let failed = client.put(support::sent(messages)).await.err();
+            if failed.is_none() {
+                answered.extend(ids.drain(..));
+            }
+            (failed, "Put", ids)
+        };
+        if let Some(status) = failed {
+            return Written {
+                answered,
+                doubt,
+                commits,
+                last,
+                status,
+            };
+        }
+        answers.fetch_add(1, Ordering::SeqCst);
+        n += 1;
+    }
+}
+
+const WRITERS: u64 = 4;
+
+/// A server over `path` with `flags`, the collections of [`WRITERS`] writers, and the writers started on `runtime`.
+fn a_server_under_writers(
+    path: &Path,
+    flags: &[&str],
+    runtime: &tokio::runtime::Runtime,
+    stream: u64,
+    answers: &Arc<AtomicUsize>,
+    context: &str,
+) -> (Server, Vec<tokio::task::JoinHandle<Written>>) {
+    let server = started_with(path, flags, context);
+    {
+        let calls = support::Runtime::new();
+        let mut client = calls.client(server.addr);
+        for me in 0..WRITERS {
+            calls
+                .within(LIMIT, client.create_collection(named(&format!("w{me}"))))
+                .unwrap_or_else(|status| panic!("{context}: {status:?}"));
+        }
+    }
+    let writers = (0..WRITERS)
+        .map(|me| {
+            let rng = Rng::new(seed(), (stream << 8) | me);
+            runtime.spawn(writer(server.addr, me, rng, Arc::clone(answers)))
+        })
+        .collect();
+    (server, writers)
+}
+
+/// What the writers were told, once each has seen its connection's end.
+fn told(
+    runtime: &tokio::runtime::Runtime,
+    writers: Vec<tokio::task::JoinHandle<Written>>,
+    context: &str,
+) -> Vec<Written> {
+    let ended = writers.into_iter().enumerate().map(|(me, writer)| {
+        runtime
+            .block_on(async { tokio::time::timeout(LIMIT, writer).await })
+            .unwrap_or_else(|_| panic!("{context}: writer {me} did not see the end"))
+            .unwrap_or_else(|panic| panic!("{context}: writer {me} failed: {panic}"))
+    });
+    ended.collect()
+}
+
+/// What a restart finds, held to what the writers were told (SPEC §8.6, §12.2): a new server over the file opens
+/// it, and each writer's collection holds every document of its answered streams, a prefix of the stream its failed
+/// call was sending (at least the documents that status counted, if it counted any), and nothing else. Returns the
+/// documents answered, and the documents kept of the streams in doubt, over the documents in doubt.
+fn assert_nothing_answered_is_lost(path: &Path, written: &[Written], context: &str) -> String {
+    verify(path, context);
+    let server = Server::start(path, context);
+    let runtime = support::Runtime::new();
+    let mut client = runtime.client(server.addr);
+    let (mut answered, mut kept, mut doubt) = (0, 0, 0);
+    for (me, written) in written.iter().enumerate() {
+        let context = format!(
+            "{context}: writer {me}, whose {} ended {:?}",
+            written.last, written.status
+        );
+        let found = search(&runtime, &mut client, &format!("w{me}"), EVERY_DOCUMENT)
+            .unwrap_or_else(|status| panic!("{context}: {status:?}"));
+        let found: BTreeSet<String> = hit_ids(&found).into_iter().collect();
+        assert!(found.len() < 10_000, "{context}: more than one page");
+        let lost: Vec<&String> = written.answered.difference(&found).collect();
+        assert!(
+            lost.is_empty(),
+            "{context}: {} documents of answered streams are gone: {lost:?}",
+            lost.len()
+        );
+        let prefix = written
+            .doubt
+            .iter()
+            .take_while(|id| found.contains(*id))
+            .count();
+        let counted: usize = put_count(&written.status).map_or(0, |count| count.parse().unwrap());
+        assert!(
+            prefix >= counted,
+            "{context}: the status counted {counted} documents, and {prefix} of them are there"
+        );
+        assert_eq!(
+            found.len(),
+            written.answered.len() + prefix,
+            "{context}: documents that are neither of an answered stream nor a prefix of the one in doubt \
+             ({:?})",
+            written.doubt
+        );
+        answered += written.answered.len();
+        kept += prefix;
+        doubt += written.doubt.len();
+    }
+    drop(client);
+    drop(runtime);
+    server.stop_cleanly(context);
+    format!("{answered} documents answered, all there; {kept} of {doubt} in doubt kept")
+}
+
+/// How the writers' calls ended, for a report: the call and the status of each.
+fn endings(written: &[Written]) -> Vec<String> {
+    let ending = |written: &Written| {
+        let status = &written.status;
+        let code = error_code(status)
+            .map_or_else(|| format!("transport {:?}", status.code()), str::to_owned);
+        format!("{} {code}", written.last)
+    };
+    written.iter().map(ending).collect()
+}
+
+/// A second signal with writes in flight, on the binary (SPEC §14: "A second signal ends the waits"; ROADMAP
+/// 13.0.10): four writers send `Put` streams and `Commit`s when SIGTERM comes, and a second signal follows as soon
+/// as the server has logged the first (two signals sent together may reach a process as one). A peer that never
+/// acknowledges the shutdown holds the stop, under `--shutdown-timeout 30`, so the first signal alone would take
+/// 30 seconds: the server exits 0 in less than 15 (this test's ceiling, half the bound), its log names the second
+/// signal and not the bound, and after a restart every document of a stream that was answered OK is there; of the
+/// stream a writer was sending, a prefix. A status the service answered is `PERSIA_CLOSED`; a writer may read a
+/// status of its transport instead (§14: without the second after a bound, an answer not yet written is lost).
+#[test]
+fn a_second_signal_with_writes_in_flight_exits_at_once_and_loses_nothing_answered() {
+    let seed = seed();
+    let rounds = count("PERSIA_SYSTEM_SECOND_SIGNAL_ROUNDS", 3);
+    let runtime = clients_runtime();
+    for round in 0..rounds {
+        let context = format!("a second signal under writes: seed {seed}, round {round}");
+        let mut rng = Rng::new(seed, 0x2516_0000 | round);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        let answers = Arc::new(AtomicUsize::new(0));
+        let flags = ["--shutdown-timeout", "30"];
+        let stream = 0x2516_C11E_0000 | round;
+        let (mut server, writers) =
+            a_server_under_writers(&path, &flags, &runtime, stream, &answers, &context);
+        let silent = holding_the_stop(server.addr, &context);
+        let target = usize::try_from(10 + rng.below(30)).unwrap();
+        wait_for_answers(&answers, target, &server, &context);
+        std::thread::sleep(Duration::from_micros(rng.below(2_000)));
+
+        let signalled = Instant::now();
+        server.signal("-TERM");
+        wait_for_the_signal(&server, &context);
+        std::thread::sleep(Duration::from_micros(rng.below(2_000)));
+        let at_the_second = answers.load(Ordering::SeqCst);
+        server.signal(if round % 2 == 0 { "-TERM" } else { "-INT" });
+        let exit = server.exit();
+        let took = signalled.elapsed();
+        let log = server.log();
+        assert_eq!(exit.code(), Some(0), "{context}: {log}");
+        assert!(
+            log.contains("stopping: a second signal"),
+            "{context}: {log}"
+        );
+        assert!(log.contains("stopped"), "{context}: {log}");
+        assert!(!log.contains(CUT_AT_THE_BOUND), "{context}: {log}");
+        assert!(!log.contains("panicked"), "{context}: {log}");
+        assert!(
+            took < Duration::from_secs(15),
+            "{context}: the stop took {took:?}, with a bound of 30 s: {log}"
+        );
+
+        let written = told(&runtime, writers, &context);
+        for written in &written {
+            let status = &written.status;
+            if answered(status) {
+                assert_eq!(status.code(), Code::Unavailable, "{context}: {status:?}");
+                assert_eq!(
+                    error_code(status),
+                    Some("PERSIA_CLOSED"),
+                    "{context}: {status:?}"
+                );
+            } else {
+                assert_eq!(error_code(status), None, "{context}: {status:?}");
+            }
+        }
+        let kept = assert_nothing_answered_is_lost(&path, &written, &context);
+        let commits: usize = written.iter().map(|written| written.commits).sum();
+        println!(
+            "in flight: {context}: exit 0 in {took:?}; {at_the_second} answers before the second signal, {} in \
+             all, {commits} commits; {kept}; endings {:?}",
+            answers.load(Ordering::SeqCst),
+            endings(&written)
+        );
+        drop(silent);
+    }
+}
+
+/// `kill -9` in the middle of a stop, on the binary (SPEC §8.6, §14; ROADMAP 13.0.10): four writers send `Put`
+/// streams and `Commit`s when SIGTERM comes, and SIGKILL follows a drawn moment later. After a restart every
+/// document of a stream that was answered OK is there, before the signal or during the stop; of the stream a
+/// writer was sending, a prefix; and nothing else.
+///
+/// In the even rounds a peer that never acknowledges the shutdown holds the stop (`--shutdown-timeout 30`) and the
+/// kill waits for the server's log of the signal, so the kill is certain to land in the stop, after the writes in
+/// flight at the signal were answered or while they are: the process ends by the kill's signal, which is asserted.
+/// In the odd rounds nothing holds the stop and the kill follows the signal without a wait, so it races the calls
+/// in flight, the close and its final commit, and the exit: the round prints which came first.
+#[test]
+fn a_kill_during_the_stop_loses_nothing_answered() {
+    let seed = seed();
+    let rounds = count("PERSIA_SYSTEM_KILLED_STOP_ROUNDS", 4);
+    let runtime = clients_runtime();
+    for round in 0..rounds {
+        let context = format!("a kill during the stop: seed {seed}, round {round}");
+        let mut rng = Rng::new(seed, 0x9516_0000 | round);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        let answers = Arc::new(AtomicUsize::new(0));
+        let flags = ["--shutdown-timeout", "30"];
+        let stream = 0x9516_C11E_0000 | round;
+        let (mut server, writers) =
+            a_server_under_writers(&path, &flags, &runtime, stream, &answers, &context);
+        let held = round % 2 == 0;
+        let silent = held.then(|| holding_the_stop(server.addr, &context));
+        let target = usize::try_from(10 + rng.below(30)).unwrap();
+        wait_for_answers(&answers, target, &server, &context);
+        std::thread::sleep(Duration::from_micros(rng.below(2_000)));
+
+        server.signal("-TERM");
+        if held {
+            wait_for_the_signal(&server, &context);
+        }
+        std::thread::sleep(Duration::from_micros(rng.below(3_000)));
+        // The kill of a process that has ended already changes nothing, and fails or not as the system likes.
+        let _ = server.process.child.kill();
+        let exit = server.process.child.wait().unwrap();
+        server.process.read_to_the_end();
+        let log = server.log();
+        assert!(!log.contains("panicked"), "{context}: {log}");
+        let ended = match (exit.signal(), exit.code()) {
+            (Some(9), _) => "killed",
+            (None, Some(0)) => "exited 0 before the kill",
+            _ => panic!("{context}: the server ended with {exit}: {log}"),
+        };
+        if held {
+            assert_eq!(
+                ended, "killed",
+                "{context}: a held stop ended by itself: {log}"
+            );
+        }
+        drop(silent);
+
+        let written = told(&runtime, writers, &context);
+        let kept = assert_nothing_answered_is_lost(&path, &written, &context);
+        println!(
+            "in flight: {context}: {ended}, {}; {} answers; {kept}; endings {:?}",
+            if log.contains("SIGTERM") {
+                "its stop begun"
+            } else {
+                "before it logged the signal"
+            },
+            answers.load(Ordering::SeqCst),
+            endings(&written)
+        );
+    }
+}

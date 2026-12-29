@@ -575,6 +575,8 @@ pub(super) const GOAWAY: u8 = 7;
 pub(super) const ACK: u8 = 0x1;
 /// `END_HEADERS` on HEADERS, without `END_STREAM`: the request's body is still to come.
 pub(super) const END_HEADERS: u8 = 0x4;
+/// `END_STREAM` on HEADERS: a response that is a status with no body ends its stream there.
+const END_STREAM: u8 = 0x1;
 
 /// One HTTP/2 frame: its 9-byte header (length, type, flags, stream), then the payload.
 pub(super) fn frame(kind: u8, flags: u8, stream: u32, payload: &[u8]) -> Vec<u8> {
@@ -604,15 +606,26 @@ fn headers(stream: u32, method: &str) -> Vec<u8> {
     frame(HEADERS, END_HEADERS, stream, &block)
 }
 
-/// The type, the flags and the payload of the next frame the server sent.
-fn read_frame(peer: &mut std::net::TcpStream) -> std::io::Result<(u8, u8, Vec<u8>)> {
+/// The type, the flags, the stream and the payload of the next frame the server sent.
+fn read_frame_of(peer: &mut std::net::TcpStream) -> std::io::Result<(u8, u8, u32, Vec<u8>)> {
     let mut head = [0_u8; 9];
     peer.read_exact(&mut head)?;
-    let [high, middle, low, kind, flags, ..] = head;
+    let [high, middle, low, kind, flags, stream @ ..] = head;
     let length = usize::from(high) << 16 | usize::from(middle) << 8 | usize::from(low);
     let mut payload = vec![0; length];
     peer.read_exact(&mut payload)?;
-    Ok((kind, flags, payload))
+    // Under a reserved bit (RFC 9113 §4.1).
+    Ok((
+        kind,
+        flags,
+        u32::from_be_bytes(stream) & 0x7fff_ffff,
+        payload,
+    ))
+}
+
+/// The type, the flags and the payload of the next frame the server sent.
+fn read_frame(peer: &mut std::net::TcpStream) -> std::io::Result<(u8, u8, Vec<u8>)> {
+    read_frame_of(peer).map(|(kind, flags, _, payload)| (kind, flags, payload))
 }
 
 /// A raw connection that the server has accepted, and that has sent the HTTP/2 preface: the transport reads before
@@ -647,42 +660,69 @@ fn read_to_the_end(peer: &mut std::net::TcpStream, context: &str) -> (&'static s
     }
 }
 
-/// Whether the server answered or refused a stream: its HEADERS, also those of a status with no body, or its
-/// `RST_STREAM`. Neither comes for a call that is accepted and whose request has not ended.
-fn ends_a_call(kind: u8) -> bool {
-    kind == HEADERS || kind == RST_STREAM
+/// What a peer with one open call on stream 1 read of a stop, to the end of its connection.
+#[derive(Debug)]
+struct ReadOfTheStop {
+    /// When the frame that answered the call came, counted from `since`: its HEADERS with the end of the stream,
+    /// a status with no body. `None` when the call was never answered.
+    answered_after: Option<Duration>,
+    /// When the first GOAWAY came, counted from `since`.
+    told_after: Option<Duration>,
+    /// The last stream the final GOAWAY says the server took.
+    last_stream: Option<u32>,
+    /// Whether the server reset the call before it answered it.
+    reset_unanswered: bool,
+    /// How the connection ended.
+    ending: &'static str,
 }
 
-/// The next frame of a peer with one open call, during the stop: a frame that ends the call fails the test.
-fn next_frame(peer: &mut std::net::TcpStream, awaited: &str, context: &str) -> (u8, u8, Vec<u8>) {
-    let (kind, flags, payload) = read_frame(peer)
-        .unwrap_or_else(|err| panic!("{context}: no {awaited} from the stop: {err}"));
-    assert!(
-        !ends_a_call(kind),
-        "{context}: a frame of type {kind} ended the call before the {awaited}"
-    );
-    (kind, flags, payload)
-}
-
-/// The shutdown as a peer with one open call answers it: reads up to the stop's PING, acknowledges it, and reads
-/// up to the GOAWAY that follows the acknowledgement. Returns the last stream which that GOAWAY says the server
-/// took.
-fn acknowledge_the_shutdown(peer: &mut std::net::TcpStream, context: &str) -> u32 {
+/// The stop as a peer with one open call on stream 1 reads it: every frame to the end of its connection, with the
+/// shutdown's PING acknowledged when it comes, so that only the call holds the connection.
+fn read_the_stop(peer: &mut std::net::TcpStream, since: Instant, context: &str) -> ReadOfTheStop {
+    use std::io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset, UnexpectedEof};
+    let mut read = ReadOfTheStop {
+        answered_after: None,
+        told_after: None,
+        last_stream: None,
+        reset_unanswered: false,
+        ending: "",
+    };
     loop {
-        let (kind, flags, payload) = next_frame(peer, "PING", context);
-        if kind == PING && flags & ACK == 0 {
-            let acknowledged = frame(PING, ACK, 0, &payload);
-            peer.write_all(&acknowledged).unwrap();
-            break;
-        }
-    }
-    loop {
-        let (kind, _, payload) = next_frame(peer, "GOAWAY after the acknowledgement", context);
-        if kind == GOAWAY {
-            // The payload starts with the last stream id, under a reserved bit (RFC 9113 §6.8).
-            let id = payload.first_chunk::<4>().copied();
-            let id = id.unwrap_or_else(|| panic!("{context}: a GOAWAY of {payload:?}"));
-            return u32::from_be_bytes(id) & 0x7fff_ffff;
+        let (kind, flags, stream, payload) = match read_frame_of(peer) {
+            Ok(frame) => frame,
+            Err(err) if err.kind() == UnexpectedEof => {
+                read.ending = "the end of its stream";
+                return read;
+            }
+            Err(err) if matches!(err.kind(), ConnectionReset | ConnectionAborted | BrokenPipe) => {
+                read.ending = "a reset";
+                return read;
+            }
+            Err(err) => panic!("{context}: the connection did not end: {err}"),
+        };
+        match kind {
+            PING if flags & ACK == 0 => {
+                // A peer that has gone is the end the next read reports.
+                let _ = peer.write_all(&frame(PING, ACK, 0, &payload));
+            }
+            GOAWAY => {
+                read.told_after.get_or_insert(since.elapsed());
+                // The payload starts with the last stream id, under a reserved bit (RFC 9113 §6.8).
+                let id = payload.first_chunk::<4>().copied();
+                let id = id.unwrap_or_else(|| panic!("{context}: a GOAWAY of {payload:?}"));
+                read.last_stream = Some(u32::from_be_bytes(id) & 0x7fff_ffff);
+            }
+            HEADERS if stream == 1 => {
+                assert_eq!(
+                    flags & (END_STREAM | END_HEADERS),
+                    END_STREAM | END_HEADERS,
+                    "{context}: the answer is a status with no body, in one frame"
+                );
+                assert!(read.answered_after.is_none(), "{context}: answered twice");
+                read.answered_after = Some(since.elapsed());
+            }
+            RST_STREAM if stream == 1 => read.reset_unanswered |= read.answered_after.is_none(),
+            _ => {}
         }
     }
 }
@@ -711,19 +751,25 @@ fn a_collection_and_a_put_that_no_call_commits(server: &Server, context: &str) -
     (created, put)
 }
 
-/// ROADMAP 13.0.20's [T], on the binary and its real bound (SPEC §14): peers that never end hold the stop for the
-/// bound's 5 seconds and no longer. Then the server closes the database without them and exits 0, with one
-/// warning in its log, and their connections end with the process.
+/// ROADMAP 13.0.20's [T] and 13.0.10's, on the binary and its real bound (SPEC §14): peers that never end hold the
+/// stop for the bound's 5 seconds and no longer. Then the server answers the call that is left, closes the database
+/// and exits 0, with one warning in its log, and the connections that are still open end with the process.
 ///
 /// The four peers are the ways a connection stays open that no client library would produce, so they are raw
 /// sockets: one that sent nothing; one that sent only the HTTP/2 preface; one that completed the handshake and
 /// never acknowledges the shutdown's PING; and one that does acknowledge it, with a `Commit` whose request never
-/// ends (its HEADERS and no body), so a call that no handler has started holds its connection.
+/// ends (its HEADERS and no body), so a call that no handler has started holds the stop.
 ///
-/// This test waits 5 seconds of real time, by design: it is the one test of the bound the binary passes. The two
-/// numbers are written out, not read from the server: 5 s is the SPEC's, and 15 s is this test's ceiling for the
-/// bound, the close and a loaded machine. The time is counted from before the signal, so the stop cannot seem to
-/// end early.
+/// The fourth peer's call is in flight from before the signal, so the transport is told at the bound and not
+/// before (SPEC §14: once no call is in flight, and no later than the bound): nothing reaches that peer for 5
+/// seconds. Then its call is answered, a status with no body in one HEADERS frame, and never reset unanswered; it
+/// is told to go away; and since it acknowledges, its connection ends cleanly, with the final GOAWAY naming its
+/// stream as taken. What the status says is a client's to read: the tests of `tests/grpc/stop.rs` read it with one.
+///
+/// This test waits 5 seconds of real time, by design: it is the one test of the bound the binary passes. The
+/// numbers are written out, not read from the server: 5 s is the SPEC's default, and 15 s is this test's ceiling
+/// for the bound, the close, the second the server still serves its connections after a cut, and a loaded machine.
+/// The time is counted from before the signal, so the stop cannot seem to end early.
 ///
 /// The close's commit is shown by a `Put` that no call committed: the seq its answer named is below the one a
 /// read-only open finds after the exit. The binary keeps its background commits (an idle flush after 10 s), so
@@ -739,8 +785,8 @@ fn a_stop_held_by_peers_that_never_end_closes_the_database_at_the_bound() {
     assert_eq!(put, created, "{context}: the put committed nothing");
 
     // The first peer sends nothing, so the server sends it nothing: that it was accepted follows from the peers
-    // after it, which the listener takes in the order of their connects. It does not hold the stop: the transport
-    // drops a connection that has not spoken when it is told to stop. The other three hold it.
+    // after it, which the listener takes in the order of their connects. The transport drops a connection that has
+    // not spoken when it is told to stop.
     let silent = std::net::TcpStream::connect(server.addr).unwrap();
     silent.set_read_timeout(Some(LIMIT)).unwrap();
     let preface_only = accepted(server.addr, "the peer that sends the preface");
@@ -756,15 +802,7 @@ fn a_stop_held_by_peers_that_never_end_closes_the_database_at_the_bound() {
 
     let signalled = Instant::now();
     server.signal("-TERM");
-    // The fourth peer answers the shutdown: only its call holds its connection. The call must be one the server
-    // took, or this peer would be a second one that only shook hands, and nothing here would show that a call
-    // which has not ended holds the wait. So no frame ends its stream, and the GOAWAY that follows the
-    // acknowledgement names stream 1 as the last one the server took.
-    assert_eq!(
-        acknowledge_the_shutdown(&mut unended_call, context),
-        1,
-        "{context}: the server did not take the call of the fourth peer"
-    );
+    let read = read_the_stop(&mut unended_call, signalled, context);
     let exit = server.exit();
     let took = signalled.elapsed();
     let log = server.log();
@@ -795,24 +833,37 @@ fn a_stop_held_by_peers_that_never_end_closes_the_database_at_the_bound() {
     );
     assert!(!log.contains("panicked"), "{context}: {log}");
 
+    // The call that was left: answered at the bound and not before, never reset unanswered, and its connection
+    // told and then ended cleanly, with the call's stream named as taken.
+    let bound = Duration::from_secs(5);
+    let answered = read.answered_after.unwrap_or_else(|| {
+        panic!("{context}: the call left at the bound was not answered: {read:?}")
+    });
+    assert!(
+        answered >= bound,
+        "{context}: answered before the bound: {read:?}"
+    );
+    assert!(!read.reset_unanswered, "{context}: {read:?}");
+    let told = read
+        .told_after
+        .unwrap_or_else(|| panic!("{context}: the connection was cut with no GOAWAY: {read:?}"));
+    assert!(
+        told >= bound,
+        "{context}: told while its call was in flight: {read:?}"
+    );
+    assert_eq!(read.last_stream, Some(1), "{context}: {read:?}");
+    assert_eq!(read.ending, "the end of its stream", "{context}: {read:?}");
+
     let peers = [
         ("the peer that sent nothing", silent),
         ("the peer that sent the preface", preface_only),
         ("the peer that never acknowledged", never_acknowledges),
-        ("the peer whose call never ended", unended_call),
     ];
     let mut endings = Vec::new();
-    let mut frames_of_the_last = Vec::new();
     for (name, mut peer) in peers {
-        let (ending, kinds) = read_to_the_end(&mut peer, name);
+        let (ending, _) = read_to_the_end(&mut peer, name);
         endings.push(format!("{name} read {ending}"));
-        frames_of_the_last = kinds;
     }
-    // The call of the fourth peer was held to the end: the server neither answered nor reset it.
-    assert!(
-        !frames_of_the_last.iter().copied().any(ends_a_call),
-        "{context}: the call was ended before its connection: frames of types {frames_of_the_last:?}"
-    );
 
     // The database was closed: a read-only open finds the collection and the document that no call committed, at
     // a commit above the one the `Put` named (the close's commit), and the writer's lock is free.
@@ -833,7 +884,183 @@ fn a_stop_held_by_peers_that_never_end_closes_the_database_at_the_bound() {
     let db = Db::open(&path).unwrap_or_else(|err| panic!("{context}: {err}"));
     db.close().unwrap();
     println!(
-        "stop: {context}: exit 0 in {took:?}; {}",
+        "stop: {context}: exit 0 in {took:?}; the call was answered after {answered:?}; {}",
         endings.join("; ")
     );
+}
+
+/// The create of a collection `name` whose documents hold one stored text, `t`: a message of any size is one
+/// document with a long text.
+fn texted(name: &str) -> proto::CreateCollectionRequest {
+    proto::CreateCollectionRequest {
+        schema_json: format!(
+            r#"{{"name": "{name}", "fields": {{"t": {{"type": "text", "stored": true}}}}}}"#
+        ),
+    }
+}
+
+/// A `Put` stream for `collection` that never ends by itself: message `n` is the document `d{n}` with a text of
+/// `size` bytes. `produced` counts the messages the client's transport took from it.
+fn endless_stream(
+    collection: String,
+    size: usize,
+    produced: Arc<AtomicUsize>,
+) -> impl tonic::codegen::tokio_stream::Stream<Item = proto::PutRequest> + Send + 'static {
+    let text = "x".repeat(size);
+    tonic::codegen::tokio_stream::iter((0_u64..).map(move |n| {
+        produced.fetch_add(1, Ordering::SeqCst);
+        putting(
+            &collection,
+            vec![format!(r#"{{"id":"d{n}","t":"{text}"}}"#)],
+        )
+    }))
+}
+
+/// SPEC §12.2 "The stop" and §14, on the binary (ROADMAP 13.0.10): a `Put` stream whose client is still sending
+/// when SIGTERM comes reads the service's answer, `UNAVAILABLE` as `PERSIA_CLOSED` with its count, in every run:
+/// never a status its own transport made for a connection that the server closed under its writes. Part 33 measured
+/// 13 of 75 such clients reading a transport error with no count; the server answered each of them, and then closed
+/// a socket that still held the client's unread messages, which resets the connection.
+///
+/// Three clients a round, each with a collection of its own and an endless stream of one-document messages of
+/// 1 MiB (two clients) or 3 MiB (one). The signal comes once every stream has had two messages taken by its
+/// transport. Then each client's status is the service's, and the documents its count covers are in the file.
+#[test]
+fn put_streams_still_sending_at_the_stop_read_the_services_answer() {
+    let default = if cfg!(feature = "slow") { 25 } else { 3 };
+    let rounds = count("PERSIA_SYSTEM_SENDING_ROUNDS", default);
+    let seed = seed();
+    let runtime = clients_runtime();
+    let mut endings: BTreeMap<String, usize> = BTreeMap::new();
+    let mut failures = Vec::new();
+    for round in 0..rounds {
+        let context = format!("seed {seed}, round {round}");
+        let mut rng = Rng::new(seed, 0x5E4D_0000 | round);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        let mut server = Server::start(&path, &context);
+        let addr = server.addr;
+        let produced: Vec<_> = (0..3).map(|_| Arc::new(AtomicUsize::new(0))).collect();
+        let clients: Vec<_> = (0..3_usize)
+            .map(|me| {
+                let size = if me == 2 { 3 << 20 } else { 1 << 20 };
+                let produced = Arc::clone(&produced[me]);
+                runtime.spawn(async move {
+                    let mut client = connect(addr).await.unwrap();
+                    let collection = format!("c{me}");
+                    client.create_collection(texted(&collection)).await.unwrap();
+                    let stream = endless_stream(collection, size, produced);
+                    client.put(stream).await
+                })
+            })
+            .collect();
+        let started = Instant::now();
+        while produced
+            .iter()
+            .any(|count| count.load(Ordering::SeqCst) < 2)
+        {
+            assert!(
+                started.elapsed() < LIMIT,
+                "{context}: the streams sent nothing:\n{}",
+                server.log()
+            );
+            std::thread::sleep(Duration::from_micros(200));
+        }
+        std::thread::sleep(Duration::from_micros(rng.below(20_000)));
+        server.signal("-TERM");
+        let exit = server.exit();
+        let log = server.log();
+        assert_eq!(exit.code(), Some(0), "{context}: {log}");
+        assert!(log.contains("stopped"), "{context}: {log}");
+        assert!(!log.contains("panicked"), "{context}: {log}");
+        assert!(!log.contains(CUT_AT_THE_BOUND), "{context}: {log}");
+
+        let mut counts = Vec::new();
+        for (me, client) in clients.into_iter().enumerate() {
+            let status = runtime
+                .block_on(async { tokio::time::timeout(LIMIT, client).await })
+                .unwrap_or_else(|_| panic!("{context}: client {me} did not see the stop"))
+                .unwrap_or_else(|panic| panic!("{context}: client {me} failed: {panic}"))
+                .expect_err("an endless stream is never answered with a response");
+            if answered(&status) {
+                assert_eq!(status.code(), Code::Unavailable, "{context}: {status:?}");
+                assert_eq!(
+                    error_code(&status),
+                    Some("PERSIA_CLOSED"),
+                    "{context}: {status:?}"
+                );
+                let count: u64 = put_count(&status)
+                    .unwrap_or_else(|| panic!("{context}: no {PUT_COUNT}: {status:?}"))
+                    .parse()
+                    .unwrap();
+                counts.push((me, count));
+                *endings.entry("PERSIA_CLOSED".to_owned()).or_default() += 1;
+            } else {
+                assert_eq!(error_code(&status), None, "{context}: {status:?}");
+                let ending = format!("transport {:?} ({})", status.code(), status.message());
+                failures.push(format!("{context}: client {me}: {ending}"));
+                *endings.entry(ending).or_default() += 1;
+            }
+        }
+        // What a count covers is in the file: the first documents of the stream, whole messages.
+        verify(&path, &context);
+        let db = on_disk(&path);
+        for (me, count) in counts {
+            let collection = db.collection(&format!("c{me}")).unwrap();
+            for n in 0..count {
+                assert!(
+                    collection.get(&format!("d{n}")).unwrap().is_some(),
+                    "{context}: client {me}: lost d{n}, which the count {count} covers"
+                );
+            }
+        }
+    }
+    println!("stop: still sending: seed {seed}, {rounds} rounds, endings {endings:?}");
+    assert!(
+        failures.is_empty(),
+        "a stream that was still sending read its transport's status, not the service's:\n{}",
+        failures.join("\n")
+    );
+}
+
+/// SPEC §14 (ROADMAP 13.0.10): the stop bound is `--shutdown-timeout`. A server started with a bound of 1 second,
+/// under a peer that does not acknowledge the shutdown, waits that second and no less, then closes the database and
+/// exits 0. The warning prints the bound the server used, so its text holds the value with no timing; the default,
+/// 5 seconds, is the other test's.
+#[test]
+fn the_bound_is_the_shutdown_timeout() {
+    let context = "a bound of one second";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let mut command = command(&path);
+    command.args(["--shutdown-timeout", "1"]);
+    let mut server = Server::launch(command).unwrap_or_else(|(exit, log)| {
+        panic!("{context}: the server ended ({exit}) before it listened:\n{log}")
+    });
+    let mut never_acknowledges = accepted(server.addr, context);
+    never_acknowledges
+        .write_all(&frame(SETTINGS, 0, 0, &[]))
+        .unwrap();
+    never_acknowledges
+        .write_all(&frame(SETTINGS, ACK, 0, &[]))
+        .unwrap();
+
+    let signalled = Instant::now();
+    server.signal("-TERM");
+    let exit = server.exit();
+    let took = signalled.elapsed();
+    let log = server.log();
+    assert_eq!(exit.code(), Some(0), "{context}: {log}");
+    assert!(
+        took >= Duration::from_secs(1),
+        "{context}: the stop took {took:?}, less than the bound: {log}"
+    );
+    assert!(
+        log.contains("connections are still open after 1s"),
+        "{context}: {log}"
+    );
+    assert!(log.contains("stopped"), "{context}: {log}");
+    assert!(!log.contains("panicked"), "{context}: {log}");
+    let (ending, _) = read_to_the_end(&mut never_acknowledges, context);
+    println!("stop: {context}: exit 0 in {took:?}; the peer read {ending}");
 }

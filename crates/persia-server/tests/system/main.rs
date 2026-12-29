@@ -6,6 +6,8 @@
 //! - `soak`: many clients at once, on names they share and names of their own, beside read-only embedded opens.
 //! - `stop`, `signals`: SIGTERM under load (`Search` and `PutBlob` among the calls), under peers that never answer
 //!   (the bound, ROADMAP 13.0.20) and under an open `Put` stream; more signals during the stop.
+//! - `in_flight`: searches running when the stop bound passes, writes in flight at a second signal, and a kill in
+//!   the middle of a stop (ROADMAP 13.0.10).
 //! - `hostile`: schemas, names, documents, ids, request ids, search requests, cursors, blob references and blobs,
 //!   `Put` streams that never end, bytes that are not the protocol, connections that are not HTTP/2.
 //! - `files`: a second server on the same file, paths that name no database, a file removed or cut under the
@@ -51,6 +53,7 @@ mod crash;
 mod defects;
 mod files;
 mod hostile;
+mod in_flight;
 mod limits;
 mod load;
 mod peer;

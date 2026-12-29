@@ -118,14 +118,64 @@ fn health_over_http2(peer: &mut Peer, path: &str, context: &str) -> String {
     (*status).to_owned()
 }
 
-/// `--max-connections 2` on the binary (SPEC §12.2 "Load limits"; ROADMAP 13.0.12, 13.0.24): two connections are
-/// served at once; a third is answered by the operating system and sent nothing by the server, not even the
-/// transport's settings, while both live; when one ends, the third is served, its call included, which waited in
-/// the socket meanwhile.
+/// The status of a `Stats` on a connection of the health checks' reserve (SPEC §12.2 "Load limits"; ROADMAP
+/// 13.0.44): refused by the service, `UNAVAILABLE` with `PERSIA_TRANSIENT` and a request id, for the limit on
+/// connections.
+#[track_caller]
+fn assert_refused_for_the_reserve(status: &Status, context: &str) {
+    assert!(answered(status), "{context}: {status:?}");
+    assert_eq!(status.code(), Code::Unavailable, "{context}: {status:?}");
+    assert_eq!(
+        error_code(status),
+        Some("PERSIA_TRANSIENT"),
+        "{context}: {status:?}"
+    );
+    assert!(
+        is_generated(&request_id(status.metadata()).unwrap()),
+        "{context}: {status:?}"
+    );
+    assert!(
+        status.message().contains("(--max-connections)"),
+        "{context}: {status:?}"
+    );
+}
+
+/// A new connection whose `Stats` is served: one that took a place of the limit. A place comes free when the
+/// transport has dropped the connection that held it, which no peer sees, so a connection made before that is one
+/// of the reserve, is refused, and the next one is tried: until [`LIMIT`], and only that refusal is waited over.
+#[track_caller]
+fn served_on_a_new_connection(addr: SocketAddr, context: &str) -> Peer {
+    let began = Instant::now();
+    loop {
+        let mut peer = Peer::connect(addr, context);
+        let status = peer.call("Stats", None, &prefixed(&[])).status(context);
+        if status.code() == Code::Ok {
+            return peer;
+        }
+        assert_refused_for_the_reserve(&status, context);
+        assert!(
+            began.elapsed() < LIMIT,
+            "{context}: no place of the limit came free"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// `--max-connections 2` on the binary (SPEC §12.2 "Load limits" and "Health"; ROADMAP 13.0.12, 13.0.24, and
+/// 13.0.44 with its [T]): two connections are served at once, and a server that holds both still answers its
+/// health checks, on a connection of the reserve. A call on such a connection is refused by the service, and the
+/// connection is closed about a second after its accept, whatever it sent. Eight peers that hold the reserve hold
+/// it for that second and no longer: the health check behind them is answered. When a connection of the limit
+/// ends, a new one is served.
+///
+/// Real time, by design: the reserve's second, twice. Each clock starts before its connect and the server's timer
+/// at the accept, so a close cannot seem early; 15 s is the ceiling for a loaded machine.
 #[test]
-fn a_third_connection_at_a_limit_of_two_is_sent_nothing_until_one_ends() {
+fn a_server_at_its_connection_limit_answers_its_health_checks_and_refuses_calls() {
     let context = "--max-connections 2";
     let (_dir, server) = started(&["--max-connections", "2"], context);
+    let lifetime = Duration::from_secs(1);
+    let ceiling = Duration::from_secs(15);
 
     let mut first = Peer::connect(server.addr, "the first connection");
     let mut second = Peer::connect(server.addr, "the second connection");
@@ -134,30 +184,79 @@ fn a_third_connection_at_a_limit_of_two_is_sent_nothing_until_one_ends() {
     served(&mut second, context);
     served(&mut first, context);
 
-    // The third connects to the listen queue and writes its handshake and a whole call there.
+    // The [T] of 13.0.44: at its limit the server answers both checks.
+    assert_eq!(health(server.addr, "/livez", context), 200, "{context}");
+    assert_eq!(health(server.addr, "/readyz", context), 200, "{context}");
+
+    // A third connection is one of the reserve: its checks are answered, its call is refused, and it is closed.
+    let connected = Instant::now();
     let mut third = Peer::connect(server.addr, "the third connection");
-    let stream = third.open("Stats", None);
-    third.send(stream, &prefixed(&[]), true);
+    assert_eq!(
+        health_over_http2(&mut third, "/livez", context),
+        "200",
+        "{context}"
+    );
+    let refused = third.call("Stats", None, &prefixed(&[])).status(context);
+    assert_refused_for_the_reserve(&refused, context);
+    let ending = third.until_closed();
+    let closed = connected.elapsed();
     assert!(
-        third.is_sent_nothing_for(Duration::from_millis(300)),
-        "{context}: the server answered a third connection"
+        (lifetime..ceiling).contains(&closed),
+        "{context}: the connection of the reserve was closed after {closed:?}"
     );
     // The two it holds are served meanwhile.
     served(&mut second, context);
 
+    // Eight peers that say nothing take the whole reserve. The health check behind them waits in the listen
+    // queue for the first of them to reach its time, and is answered: a silent peer of the reserve is closed after
+    // that second, not after the ten of a silent peer.
+    let held = Instant::now();
+    let mut silent: Vec<TcpStream> = (0..8)
+        .map(|_| TcpStream::connect(server.addr).unwrap())
+        .collect();
+    assert_eq!(health(server.addr, "/livez", context), 200, "{context}");
+    let probed = held.elapsed();
+    // It waited for a place of the reserve: eight hold all of it, and no ninth is accepted beside them.
+    assert!(
+        (lifetime..ceiling).contains(&probed),
+        "{context}: probed after {probed:?}"
+    );
+    let mut sent = Vec::new();
+    silent[0].set_read_timeout(Some(LIMIT)).unwrap();
+    match silent[0].read_to_end(&mut sent) {
+        Ok(_) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::ConnectionReset => {}
+        Err(err) => panic!("{context}: a silent peer of the reserve was not closed: {err}"),
+    }
+    let freed = held.elapsed();
+    assert!(sent.is_empty(), "{context}: the server sent {sent:?}");
+    assert!(
+        (lifetime..ceiling).contains(&freed),
+        "{context}: a silent peer of the reserve was closed after {freed:?}"
+    );
+    drop(silent);
+
+    // A connection of the limit ends: a new connection takes its place, and is served.
     drop(first);
-    let status = third.answer(stream).status(context);
-    assert_eq!(status.code(), Code::Ok, "{context}: {status:?}");
+    let mut next = served_on_a_new_connection(server.addr, context);
+    served(&mut next, context);
     served(&mut second, context);
 
-    drop((second, third));
+    drop((second, next));
+    let log = server.log();
     server.stop_cleanly(context);
+    println!(
+        "load: {context}: the third connection read {ending} after {closed:?}; a check behind eight silent peers \
+         was answered after {probed:?}, and the first of them was closed after {freed:?}; the log before the \
+         stop:\n{log}"
+    );
 }
 
 /// The silent-peer bound on the binary (SPEC §12.2 "Load limits": 10 seconds, a constant). A peer that connects and
 /// sends nothing is closed by the server after 10 s; a peer that sent the HTTP/2 preface and its settings is still
 /// open then, and served. And what the bound is for: under `--max-connections 2` the two hold both places, so a
-/// third connection waits, and it is served once the silent one was closed, not before.
+/// third connection is one of the reserve and its call is refused, and a new connection is served once the silent
+/// one was closed.
 ///
 /// This test waits 10 seconds of real time, by design. Both clocks start before the connect, and the server's
 /// timer starts at the accept, so the close can never seem early: at least 10 s, and 20 s is this test's ceiling
@@ -173,9 +272,11 @@ fn a_peer_that_sends_nothing_is_closed_after_ten_seconds_and_frees_its_place() {
     let mut speaking = Peer::connect(server.addr, "the peer that spoke");
     // Its handshake was taken in: it has spoken, and it is one of the two.
     speaking.round_trip();
+    // The two hold both places: a third connection is one of the reserve, and its call is refused.
     let mut third = Peer::connect(server.addr, "the third connection");
-    let stream = third.open("Stats", None);
-    third.send(stream, &prefixed(&[]), true);
+    let refused = third.call("Stats", None, &prefixed(&[])).status(context);
+    assert_refused_for_the_reserve(&refused, context);
+    drop(third);
 
     // The server sends a peer that never spoke nothing, and then closes it.
     let mut sent = Vec::new();
@@ -195,14 +296,9 @@ fn a_peer_that_sends_nothing_is_closed_after_ten_seconds_and_frees_its_place() {
         "{context}: closed after {closed:?}"
     );
 
-    // Its place is free: the third connection is served, and it was not before the close.
-    let status = third.answer(stream).status(context);
-    assert_eq!(status.code(), Code::Ok, "{context}: {status:?}");
+    // Its place is free: a new connection is served.
+    let third = served_on_a_new_connection(server.addr, context);
     let third_served = connected.elapsed();
-    assert!(
-        third_served >= Duration::from_secs(10),
-        "{context}: the third connection was served after {third_served:?}, while the silent one held its place"
-    );
 
     // The peer that spoke and then sent nothing of a call is still open, and served.
     speaking.round_trip();
@@ -213,19 +309,48 @@ fn a_peer_that_sends_nothing_is_closed_after_ten_seconds_and_frees_its_place() {
     let log = server.log();
     server.stop_cleanly(context);
     println!(
-        "load: {context}: read {ending} after {closed:?}; the third connection was served after {third_served:?}; \
+        "load: {context}: read {ending} after {closed:?}; a new connection was served after {third_served:?}; \
          the log before the stop:\n{log}"
     );
 }
+
+/// Calls `Stats` on `other` until one fails, for at most `wait`: its status, or `None` when every one was served.
+/// At a limit of one call, the first refusal is the event that the call another connection opened holds the place.
+///
+/// A peer cannot see that event on its own connection. The acknowledgement of a PING it sent after the call's
+/// headers does not show it, nor does that of a second one sent once the first was read: the transport
+/// acknowledges every PING it finds while it reads, and hands the headers it read before them to the service only
+/// afterwards (seen as a `Stats` that was served, once in some 40 runs of this suite).
+///
+/// `None` has two causes, and the caller opens its call again for both. Each `Stats` holds the place for its
+/// moment, so an open call whose headers the service gets in such a moment is refused itself (seen once in some
+/// 10 runs); and a machine that stalls for `wait` shows nothing. [`ATTEMPTS`] bounds them: a server whose open
+/// call holds no place fails the test instead of hanging it.
+fn refused_within(
+    runtime: &support::Runtime,
+    other: &mut Client,
+    wait: Duration,
+) -> Option<Status> {
+    let began = Instant::now();
+    loop {
+        match stats(runtime, other) {
+            Err(refused) => return Some(refused),
+            Ok(_) if began.elapsed() >= wait => return None,
+            Ok(_) => std::thread::sleep(Duration::from_millis(1)),
+        }
+    }
+}
+
+/// How often a test opens the call that is to hold the one place ([`refused_within`]).
+const ATTEMPTS: usize = 5;
 
 /// `--max-concurrent-requests 1` on the binary (SPEC §12.2 "Load limits"): while a `Put` stream is open on one
 /// connection, a call on another is `UNAVAILABLE` with `PERSIA_TRANSIENT` and a request id, and the health checks
 /// are answered; once the stream ended, the same connection is served.
 ///
-/// The stream's place is taken when the service is called with its headers. The stream acknowledges nothing, and
-/// no other call can look (it would be refused), so the event is the transport's: the holder is a raw peer, and
-/// the acknowledgement of a second PING, sent after the first's was read, is written by a poll of the connection
-/// that began after the one that took the HEADERS frame, which called the service before it returned.
+/// The stream's place is taken when the service is called with its headers. The stream acknowledges nothing, so
+/// the event is the first refusal of a call on the other connection, which the test waits for ([`refused_within`]);
+/// from then on every call is refused, for as long as the stream is open.
 #[test]
 fn a_call_beside_an_open_put_stream_at_a_limit_of_one_is_unavailable_until_the_stream_ends() {
     let context = "--max-concurrent-requests 1";
@@ -237,11 +362,27 @@ fn a_call_beside_an_open_put_stream_at_a_limit_of_one_is_unavailable_until_the_s
         .unwrap_or_else(|status| panic!("{context}: {status:?}"));
 
     let mut holder = Peer::connect(server.addr, "the connection of the stream");
-    let stream = holder.open("Put", None);
     let message = prefixed(&put_request("notes", &[bare("a")]));
-    holder.send(stream, &message, false);
-    holder.round_trip();
-    holder.round_trip();
+    // An attempt that showed no refusal is a stream that was refused itself, and is made again.
+    let mut attempt = 0;
+    let stream = loop {
+        let stream = holder.open("Put", None);
+        holder.send(stream, &message, false);
+        if refused_within(&runtime, &mut other, Duration::from_secs(2)).is_some() {
+            break stream;
+        }
+        attempt += 1;
+        assert!(
+            attempt < ATTEMPTS,
+            "{context}: the open stream never held its place"
+        );
+        let lost = holder.answer(stream).status(context);
+        assert_eq!(
+            error_code(&lost),
+            Some("PERSIA_TRANSIENT"),
+            "{context}: {lost:?}"
+        );
+    };
 
     // Refused, each time, for as long as the stream is open: with the server's own id, and with the client's.
     for n in 0..20 {
@@ -752,4 +893,267 @@ fn a_call_over_http1_is_refused_and_writes_nothing() {
         );
     }
     server.stop_cleanly(context);
+}
+
+/// `--request-timeout 1` on the binary, for a unary call (SPEC §12.2 "Load limits"; ROADMAP 13.0.41's [T]): a call
+/// whose message never comes is ended about a second after its headers, `DEADLINE_EXCEEDED` with
+/// `PERSIA_CANCELLED` and a request id, and gives its place back. With `--max-concurrent-requests 1` that place is
+/// the only one: a call on another connection is refused while the first is open, and served once it was ended. A
+/// call whose message came and whose stream never ends is ended the same way, and the connection of both serves
+/// the next call.
+///
+/// Real time, by design: about a second for each of the two timeouts. The clocks start before the headers are
+/// sent, so a call cannot seem to end early; 15 s is the ceiling for a loaded machine.
+#[test]
+fn a_unary_call_whose_request_never_arrives_is_ended_at_the_request_timeout() {
+    let context = "--request-timeout 1, a unary call";
+    let flags = ["--request-timeout", "1", "--max-concurrent-requests", "1"];
+    let (_dir, server) = started(&flags, context);
+    let runtime = support::Runtime::new();
+    let mut other = runtime.client(server.addr);
+    let ceiling = Duration::from_secs(15);
+    let timeout = Duration::from_secs(1);
+    let mut peer = Peer::connect(server.addr, context);
+    let empty_message = prefixed(&[]);
+
+    for (what, message) in [
+        ("headers and no message", None),
+        ("a message and no end of the stream", Some(&empty_message)),
+    ] {
+        let what = format!("{context}: {what}");
+        // The call holds the one place once the service was called with its headers: another call is refused.
+        // An attempt that showed no refusal is ended by the server, refused or timed out, and made again.
+        let mut attempt = 0;
+        let (began, stream, refused) = loop {
+            let began = Instant::now();
+            let stream = peer.open("Commit", None);
+            if let Some(message) = message {
+                peer.send(stream, message, false);
+            }
+            if let Some(refused) = refused_within(&runtime, &mut other, timeout / 2) {
+                break (began, stream, refused);
+            }
+            attempt += 1;
+            assert!(
+                attempt < ATTEMPTS,
+                "{what}: the open call never held its place"
+            );
+            let lost = peer.answer(stream).status(&what);
+            assert!(
+                matches!(
+                    error_code(&lost),
+                    Some("PERSIA_TRANSIENT" | "PERSIA_CANCELLED")
+                ),
+                "{what}: {lost:?}"
+            );
+        };
+        assert_eq!(
+            error_code(&refused),
+            Some("PERSIA_TRANSIENT"),
+            "{what}: the open call holds no place: {refused:?}"
+        );
+
+        let ended = peer.answer(stream).status(&what);
+        let took = began.elapsed();
+        assert_eq!(ended.code(), Code::DeadlineExceeded, "{what}: {ended:?}");
+        assert_eq!(
+            error_code(&ended),
+            Some("PERSIA_CANCELLED"),
+            "{what}: {ended:?}"
+        );
+        assert!(
+            is_generated(&request_id(ended.metadata()).unwrap()),
+            "{what}: {ended:?}"
+        );
+        assert_eq!(
+            ended.message(),
+            "waited more than 1 s for the call's request (--request-timeout)",
+            "{what}"
+        );
+        assert!(
+            (timeout..ceiling).contains(&took),
+            "{what}: ended after {took:?}"
+        );
+        // The place is given back.
+        stats(&runtime, &mut other).unwrap_or_else(|status| panic!("{what}: {status:?}"));
+    }
+
+    // The connection of the two calls still serves: a whole call is answered.
+    let whole = peer.call("Commit", None, &empty_message).status(context);
+    assert_eq!(whole.code(), Code::Ok, "{context}: {whole:?}");
+    drop((peer, other, runtime));
+    server.stop_cleanly(context);
+}
+
+/// The open descriptors of the process `pid`: the entries of `/proc/<pid>/fd`.
+fn descriptors(pid: u32) -> usize {
+    std::fs::read_dir(format!("/proc/{pid}/fd"))
+        .unwrap()
+        .count()
+}
+
+/// One peer that connects and calls in a loop until `stop`: each connection sends one `Stats`, reads its answer and
+/// is dropped. Every place of the limit is held, so each of its connections is one of the reserve, and its call is
+/// refused for the limit. Returns the calls refused, and the connections that ended with no answer (the reserve
+/// closes a connection a second after its accept, whatever it is doing).
+fn connecting_in_a_loop(
+    addr: SocketAddr,
+    me: usize,
+    stop: &std::sync::atomic::AtomicBool,
+    calls: &AtomicUsize,
+) -> (usize, usize) {
+    let context = format!("the peer {me} that connects in a loop");
+    let (mut refused, mut unanswered) = (0, 0);
+    while !stop.load(Ordering::SeqCst) {
+        let mut peer = Peer::connect(addr, &context);
+        let stream = peer.open("Stats", None);
+        peer.send(stream, &prefixed(&[]), true);
+        match peer.answer_or_the_end(stream) {
+            Some(answer) => {
+                assert_refused_for_the_reserve(&answer.status(&context), &context);
+                refused += 1;
+            }
+            None => unanswered += 1,
+        }
+        calls.fetch_add(1, Ordering::SeqCst);
+    }
+    (refused, unanswered)
+}
+
+/// `checks` rounds of both health checks over HTTP/1.1 at `addr`, each answered 200 within 15 s (the ceiling of
+/// the scenario that calls this), with a `Stats` served on one of the `held` connections after each round, and
+/// `sample` called after each check: the slowest check.
+fn checked_beside(
+    addr: SocketAddr,
+    held: &mut [Peer],
+    checks: usize,
+    sample: &dyn Fn(),
+    context: &str,
+) -> Duration {
+    let mut slowest = Duration::ZERO;
+    for check in 0..checks {
+        for path in ["/livez", "/readyz"] {
+            let began = Instant::now();
+            let status = health(addr, path, context);
+            let took = began.elapsed();
+            assert_eq!(status, 200, "{context}: check {check} of {path}");
+            assert!(
+                took < Duration::from_secs(15),
+                "{context}: check {check} of {path} took {took:?}"
+            );
+            slowest = slowest.max(took);
+            sample();
+        }
+        let peer = check % held.len();
+        served(held.get_mut(peer).unwrap(), context);
+    }
+    slowest
+}
+
+/// The health checks' reserve under churn, on the binary (SPEC §12.2 "Load limits" and "Health"; ROADMAP 13.0.44):
+/// `--max-connections 4` with all four places held by clients that stay, and 24 peers that connect, call and
+/// leave in a loop, so the reserve of 8 is taken again as fast as it comes free. Twenty times over, `/livez` and
+/// `/readyz` over HTTP/1.1 are each answered 200, within 15 s (this test's ceiling: a check waits in the listen
+/// queue behind the peers, for a place of the reserve); the four held connections are served between the checks;
+/// every call of the churning peers is refused for the limit, none served; and the server never holds more
+/// descriptors than it did with its four connections alone, plus the 8 of the reserve (§12.2: "the server holds
+/// at most `--max-connections` plus 8 connections"), counted in `/proc/<pid>/fd` by a thread that samples
+/// throughout and after every check.
+#[test]
+fn the_reserve_answers_the_health_checks_under_peers_that_connect_and_call_in_a_loop() {
+    const HELD: usize = 4;
+    const CHURNING: usize = 24;
+    const CHECKS: usize = 20;
+    const RESERVE: usize = 8;
+    let context = "--max-connections 4 under churn";
+    let (_dir, server) = started(&["--max-connections", "4"], context);
+    let pid = server.process.child.id();
+    let addr = server.addr;
+
+    let mut held: Vec<Peer> = (0..HELD)
+        .map(|n| Peer::connect(addr, &format!("the held connection {n}")))
+        .collect();
+    for peer in &mut held {
+        served(peer, context);
+    }
+    // At the limit, and no connection of the reserve has existed yet, so none is on its way out: the count that
+    // the ceiling is from. Then one check on the reserve, alone.
+    let at_the_limit = descriptors(pid);
+    assert_eq!(health(addr, "/livez", context), 200, "{context}");
+    let ceiling = at_the_limit + RESERVE;
+
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let calls = AtomicUsize::new(0);
+    let most = AtomicUsize::new(at_the_limit);
+    let sample = || {
+        most.fetch_max(descriptors(pid), Ordering::SeqCst);
+    };
+    let mut slowest = Duration::ZERO;
+    let (refused, unanswered, sampled) = std::thread::scope(|scope| {
+        let churning: Vec<_> = (0..CHURNING)
+            .map(|me| {
+                let (stop, calls) = (&stop, &calls);
+                scope.spawn(move || connecting_in_a_loop(addr, me, stop, calls))
+            })
+            .collect();
+        let counting = scope.spawn(|| {
+            let mut taken = 0_usize;
+            while !stop.load(Ordering::SeqCst) {
+                sample();
+                taken += 1;
+                // The pace of the samples, not a wait for anything.
+                std::thread::sleep(Duration::from_micros(500));
+            }
+            taken
+        });
+        // The checks begin under churn: every peer has made a call.
+        let began = Instant::now();
+        while calls.load(Ordering::SeqCst) < 2 * CHURNING && began.elapsed() < LIMIT {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            assert!(
+                calls.load(Ordering::SeqCst) >= 2 * CHURNING,
+                "{context}: the peers made {} calls",
+                calls.load(Ordering::SeqCst)
+            );
+            slowest = checked_beside(addr, &mut held, CHECKS, &sample, context);
+        }));
+        // The peers end also when a check failed: the scope joins them.
+        stop.store(true, Ordering::SeqCst);
+        let (mut refused, mut unanswered) = (0, 0);
+        for peer in churning {
+            let (r, u) = peer
+                .join()
+                .unwrap_or_else(|_| panic!("{context}: a peer that connects in a loop failed"));
+            refused += r;
+            unanswered += u;
+        }
+        let sampled = counting.join().unwrap();
+        if let Err(panic) = checked {
+            std::panic::resume_unwind(panic);
+        }
+        (refused, unanswered, sampled)
+    });
+
+    let most = most.load(Ordering::SeqCst);
+    assert!(
+        most <= ceiling,
+        "{context}: {most} descriptors, over the {at_the_limit} of the limit's connections plus the reserve's \
+         {RESERVE}"
+    );
+    assert!(
+        refused >= CHURNING,
+        "{context}: {refused} calls refused, {unanswered} connections ended unanswered"
+    );
+    for peer in &mut held {
+        served(peer, context);
+    }
+    drop(held);
+    server.stop_cleanly(context);
+    println!(
+        "load: {context}: {CHECKS} checks of each path answered 200, the slowest in {slowest:?}; {refused} calls \
+         of {CHURNING} peers refused, {unanswered} connections ended unanswered; at most {most} descriptors in \
+         {sampled} samples, {at_the_limit} at the limit alone (ceiling {ceiling})"
+    );
 }

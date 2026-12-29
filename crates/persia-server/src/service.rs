@@ -8,7 +8,7 @@
 use std::future::Future;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{PoisonError, RwLock};
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use persia::{AsyncDb, JobFuture, PutBlobOptions};
@@ -17,6 +17,7 @@ use persia_proto::v1::persia_service_server::PersiaService;
 use tokio::sync::{Semaphore, SemaphorePermit, watch};
 use tonic::{Request, Response, Status};
 
+use crate::call::Call;
 use crate::limits::{self, Limits};
 use crate::request_id::RequestId;
 use crate::{blobs, status};
@@ -46,6 +47,12 @@ pub(crate) struct Node {
     /// it reads no phase. Set after the phase has turned (a node that is starting has none to turn: see
     /// [`Node::ready`]), and never unset.
     stopping: watch::Sender<bool>,
+    /// Whether the stop bound passed (SPEC §14; ROADMAP 13.0.10): from then on the request-id service answers a
+    /// call that is still open, unless it queued a write. Set after the stop's signal, and never unset.
+    bound: watch::Sender<bool>,
+    /// How many calls the request-id service is serving: the stop tells the transport once it is none (SPEC §14).
+    /// A health check is not a call, and is not counted.
+    calls: watch::Sender<usize>,
     /// The write gate (SPEC §12.2 "Load"; ADR-0064, amended for ROADMAP 13.0.5): a write holds one of its permits
     /// from before its job is queued until the job returned, so the server has at most that many writes submitted
     /// at a time. Never closed.
@@ -60,6 +67,18 @@ pub(crate) struct Node {
     /// Whether a call was answered `Poisoned` (SPEC §12.2 "Health"; ROADMAP 13.0.19): a poisoned writer needs a
     /// restart, so from the first such answer on the node is not ready, and stays so. Never unset.
     poisoned: AtomicBool,
+}
+
+/// One call counted as in flight ([`Node::count_call`]), until it is dropped.
+pub(crate) struct CountedCall(Arc<Node>);
+
+impl Drop for CountedCall {
+    fn drop(&mut self) {
+        // Every guard was counted once, so the count is at least one here.
+        self.0
+            .calls
+            .send_modify(|calls| *calls = calls.saturating_sub(1));
+    }
 }
 
 /// What the refusal of a `Search` response over the response limit adds to its text: the client's levers on a page's
@@ -88,6 +107,8 @@ impl Node {
         Self {
             phase: RwLock::new(Phase::Opening),
             stopping: watch::Sender::new(false),
+            bound: watch::Sender::new(false),
+            calls: watch::Sender::new(0),
             gate: Semaphore::new(write_permits.clamp(1, Semaphore::MAX_PERMITS)),
             limits: Limits::DEFAULT,
             request_timeout: None,
@@ -106,6 +127,12 @@ impl Node {
     pub(crate) fn timed(mut self, request_timeout: Duration) -> Self {
         self.request_timeout = Some(request_timeout);
         self
+    }
+
+    /// The request timeout, if the node has one (SPEC §12.2 "Load limits"): the request-id service times the
+    /// arrival of a unary call's request with it.
+    pub(crate) const fn request_timeout(&self) -> Option<Duration> {
+        self.request_timeout
     }
 
     /// Completes once a wait that began at the first poll has lasted the request timeout: never, on a node that has
@@ -158,6 +185,25 @@ impl Node {
         )
     }
 
+    /// How many calls the request-id service is serving, for a test to see that a call was taken.
+    #[cfg(test)]
+    pub(crate) fn calls_in_flight(&self) -> usize {
+        *self.calls.borrow()
+    }
+
+    /// The permits of the write gate that no write holds, for a test to see that a write was submitted.
+    #[cfg(test)]
+    pub(crate) fn free_write_permits(&self) -> usize {
+        self.gate.available_permits()
+    }
+
+    /// Whether the process is worth keeping (SPEC §12.2 "Health"; ROADMAP 13.0.43): no call was answered
+    /// `Poisoned`. A poisoned writer needs a restart, which an orchestrator makes on a failed liveness check. What
+    /// `/livez` reports: a node that is starting or stopping is alive.
+    pub(crate) fn is_alive(&self) -> bool {
+        !self.poisoned.load(Ordering::Relaxed)
+    }
+
     /// Whether the node serves calls (SPEC §12.2 "Health"): its database is open, the stop has not begun, and no
     /// call was answered `Poisoned`. What `/readyz` reports.
     pub(crate) fn is_ready(&self) -> bool {
@@ -179,7 +225,7 @@ impl Node {
     fn note(&self, code: persia::ErrorCode) {
         if code == persia::ErrorCode::Poisoned && !self.poisoned.swap(true, Ordering::Relaxed) {
             tracing::error!(
-                "the database is poisoned: the server is not ready until it is restarted"
+                "the database is poisoned: the server is neither ready nor alive until it is restarted"
             );
         }
     }
@@ -205,6 +251,42 @@ impl Node {
         let mut seen = self.stopping.subscribe();
         // The sender is this node's, which the borrow keeps alive: the wait ends only by the signal.
         seen.wait_for(|began| *began).await.ok();
+    }
+
+    /// The stop bound passed (SPEC §14): whoever waits in [`Node::bound_passed`] is told. The caller has stopped the
+    /// node first, so no write is queued from here on: a call that has queued none never will.
+    pub(crate) fn pass_bound(&self) {
+        self.bound.send_replace(true);
+    }
+
+    /// Completes once the stop bound passed, also for a waiter that starts later. For the request-id service to race
+    /// a whole call against: it answers the call itself then, unless the call queued a write.
+    pub(crate) async fn bound_passed(&self) {
+        let mut seen = self.bound.subscribe();
+        // The sender is this node's, which the borrow keeps alive: the wait ends only by the signal.
+        seen.wait_for(|passed| *passed).await.ok();
+    }
+
+    /// Counts one call as in flight until the returned guard is dropped.
+    pub(crate) fn count_call(self: &Arc<Self>) -> CountedCall {
+        self.calls.send_modify(|calls| *calls += 1);
+        CountedCall(Arc::clone(self))
+    }
+
+    /// Completes once no call has been in flight for `quiet`: at the first moment at which none is, and none has
+    /// started or ended for that long. A server with no call waits `quiet` once.
+    pub(crate) async fn quiet_for(&self, quiet: Duration) {
+        let mut calls = self.calls.subscribe();
+        loop {
+            // The sender is this node's, so neither wait fails. Every start and every end of a call is a change,
+            // also a call that came and went between two polls: the wait below is cut by it, and starts again.
+            if calls.wait_for(|calls| *calls == 0).await.is_err() {
+                return;
+            }
+            if tokio::time::timeout(quiet, calls.changed()).await.is_err() {
+                return;
+            }
+        }
     }
 
     /// Takes the database out, so that later calls answer that the server is stopping, and closes it: every job
@@ -296,6 +378,8 @@ impl Node {
         let job = self
             .for_write(id, queue)?
             .map_err(|err| self.failed(err, id))?;
+        // Queued: from here on the call is awaited, also past the stop bound, and its handler answers it (SPEC §14).
+        Call::wrote();
         job.await.map_err(|err| self.failed(err, id))
     }
 
@@ -2217,6 +2301,102 @@ mod tests {
         assert_eq!(Node::opening(1).gate.available_permits(), 1);
         assert_eq!(Node::opening(3).gate.available_permits(), 3);
     }
+
+    /// SPEC §14 (ROADMAP 13.0.10), ADR-0064 item 13: a call is marked as one that wrote at the moment its write is
+    /// queued, and not before, since the stop bound cuts a call that has no such mark: a write that still waits at
+    /// the gate has queued nothing, and neither has one that the stop refused. A read never marks its call.
+    #[test]
+    fn a_call_is_marked_when_its_write_is_queued_and_a_read_never_marks_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (node, _notes) = gated_node(&dir.path().join("app.persia"));
+        let mut cx = Context::from_waker(Waker::noop());
+
+        // A write at the gate: no mark while it waits, and one from the poll that queues its job.
+        let permits = node
+            .gate
+            .try_acquire_many(u32::try_from(PERMITS).unwrap())
+            .unwrap();
+        let waiting = Arc::new(Call::default());
+        let mut commit = pin!(waiting.scope(node.commit(Request::new(proto::CommitRequest {}))));
+        assert!(commit.as_mut().poll(&mut cx).is_pending());
+        assert!(
+            !waiting.has_written(),
+            "a write that waits at the gate queued nothing"
+        );
+        drop(permits);
+        // The job is queued in this poll, whether or not it has ended by then.
+        let _ = commit.as_mut().poll(&mut cx);
+        assert!(waiting.has_written(), "a queued write is not marked");
+        within(commit).unwrap();
+
+        // Every write marks its call, and no read does.
+        let marked = |call: &Arc<Call>| call.has_written();
+        let call = Arc::new(Call::default());
+        within(call.scope(node.create_collection(creating_made()))).unwrap();
+        assert!(marked(&call), "CreateCollection");
+        let call = Arc::new(Call::default());
+        within(call.scope(node.drop_collection(dropping_dropped()))).unwrap();
+        assert!(marked(&call), "DropCollection");
+        let call = Arc::new(Call::default());
+        within(call.scope(node.delete(deleting_deleted()))).unwrap();
+        assert!(marked(&call), "Delete");
+        let call = Arc::new(Call::default());
+        within(call.scope(node.put_blob(putting_blob(SENT_BLOB)))).unwrap();
+        assert!(marked(&call), "PutBlob");
+        let call = Arc::new(Call::default());
+        let id = RequestId::generate();
+        let stream = Queue::ended([message("notes", &["streamed"])]);
+        within(call.scope(node.put_stream(&id, stream))).unwrap();
+        assert!(marked(&call), "Put");
+
+        let call = Arc::new(Call::default());
+        within(call.scope(node.stats(Request::new(proto::StatsRequest {})))).unwrap();
+        within(call.scope(node.search(searching("notes")))).unwrap();
+        let listing = Request::new(proto::ListCollectionsRequest { min_seq: 0 });
+        within(call.scope(node.list_collections(listing))).unwrap();
+        let getting = Request::new(proto::GetRequest {
+            collection: "notes".to_owned(),
+            id: "unflushed".to_owned(),
+            min_seq: 0,
+        });
+        within(call.scope(node.get(getting))).unwrap();
+        assert!(!marked(&call), "a read marked its call");
+
+        // A write that the stop refuses queued nothing.
+        node.stop();
+        let call = Arc::new(Call::default());
+        within(call.scope(node.commit(Request::new(proto::CommitRequest {})))).unwrap_err();
+        assert!(!marked(&call), "a refused write is marked");
+        within(node.close()).unwrap();
+    }
+
+    /// SPEC §12.2 "Load limits" (ROADMAP 13.0.41): every unary handler marks its call as entered when it starts,
+    /// which is what ends the request-id service's timing of the request's arrival: a handler that did not would
+    /// be cut at the request timeout while its job runs. On a node with no database, so that each handler ends at
+    /// once, refused. `Put` takes its stream, which only the transport makes: a system test has a `Put` stream that
+    /// outlives the timeout.
+    #[test]
+    fn every_unary_handler_marks_its_call_as_entered() {
+        macro_rules! assert_entered {
+            ($node:ident . $handler:ident, $request:ty) => {{
+                let call = Arc::new(Call::default());
+                let request = Request::new(<$request>::default());
+                within(call.scope($node.$handler(request))).unwrap_err();
+                assert!(call.has_entered(), stringify!($handler));
+            }};
+        }
+        let node = Node::opening(1);
+        assert_entered!(node.create_collection, proto::CreateCollectionRequest);
+        assert_entered!(node.list_collections, proto::ListCollectionsRequest);
+        assert_entered!(node.drop_collection, proto::DropCollectionRequest);
+        assert_entered!(node.delete, proto::DeleteRequest);
+        assert_entered!(node.get, proto::GetRequest);
+        assert_entered!(node.search, proto::SearchRequest);
+        assert_entered!(node.put_blob, proto::PutBlobRequest);
+        assert_entered!(node.get_blob, proto::GetBlobRequest);
+        assert_entered!(node.commit, proto::CommitRequest);
+        assert_entered!(node.stats, proto::StatsRequest);
+    }
     /// One message of a `Put` stream with `count` documents for `collection`, each with an id of its own.
     fn message_of(collection: &str, count: usize) -> proto::PutRequest {
         proto::PutRequest {
@@ -2571,6 +2751,7 @@ mod tests {
 
         let node = Node::opening(GATE);
         assert!(!node.is_ready(), "starting");
+        assert!(node.is_alive(), "starting");
         let db = block_on(AsyncDb::open(dir.path().join("a.persia"))).unwrap();
         assert!(node.ready(db).is_none());
         assert!(node.is_ready(), "serving");
@@ -2586,21 +2767,29 @@ mod tests {
             ErrorCode::Cancelled,
         ] {
             node.note(code);
-            assert!(node.is_ready(), "{code:?}");
+            assert!(node.is_ready() && node.is_alive(), "{code:?}");
         }
+        // SPEC §12.2 "Health" (ROADMAP 13.0.43): a poisoned node is neither ready nor alive, for as long as it
+        // lives.
         node.note(ErrorCode::Poisoned);
-        assert!(!node.is_ready(), "poisoned");
+        assert!(!node.is_ready() && !node.is_alive(), "poisoned");
         node.note(ErrorCode::NotFound);
-        assert!(!node.is_ready(), "a poisoned node stays not ready");
+        assert!(
+            !node.is_ready() && !node.is_alive(),
+            "a poisoned node stays so"
+        );
         block_on(node.close()).unwrap();
-        assert!(!node.is_ready(), "closed");
+        assert!(!node.is_ready() && !node.is_alive(), "closed");
 
         let node = Node::opening(GATE);
         let db = block_on(AsyncDb::open(dir.path().join("b.persia"))).unwrap();
         assert!(node.ready(db).is_none());
         node.stop();
         assert!(!node.is_ready(), "stopping");
+        // A node that stops, or has stopped, is alive: liveness is about the poison alone.
+        assert!(node.is_alive(), "stopping");
         block_on(node.close()).unwrap();
+        assert!(node.is_alive(), "closed");
     }
 
     /// ROADMAP 13.0.9: a server accepts before its open ends, so a stop can come first, and the open's end must not

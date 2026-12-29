@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use crate::limits::{
     self, DEFAULT_MAX_CONCURRENT_REQUESTS, DEFAULT_MAX_CONNECTIONS, DEFAULT_MAX_REQUEST_BYTES,
-    DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_REQUEST_TIMEOUT_SECONDS,
+    DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_REQUEST_TIMEOUT_SECONDS, DEFAULT_SHUTDOWN_TIMEOUT_SECONDS,
 };
 
 /// The server's flags (SPEC §14). Every flag is a promise (`docs/stability.md`): a new one states its default here
@@ -89,6 +89,17 @@ pub struct Config {
         value_parser = limits::parse_timeout_seconds
     )]
     pub request_timeout_seconds: u32,
+
+    /// The longest a stop waits for the calls in flight and the connections to end, in seconds: a plain count from
+    /// 1 to 86400. Past it the calls that are left are answered (`UNAVAILABLE`, `PERSIA_CLOSED`) and the database is
+    /// closed. A write that has started is never cut by it.
+    #[arg(
+        long = "shutdown-timeout",
+        value_name = "SECONDS",
+        default_value_t = DEFAULT_SHUTDOWN_TIMEOUT_SECONDS,
+        value_parser = limits::parse_timeout_seconds
+    )]
+    pub shutdown_timeout_seconds: u32,
 }
 
 /// The default of `--listen` (SPEC §14).
@@ -151,6 +162,7 @@ mod tests {
                 max_connections: 512,
                 max_concurrent_requests: 128,
                 request_timeout_seconds: 300,
+                shutdown_timeout_seconds: 5,
             }
         );
         assert!(config.listen.ip().is_loopback());
@@ -176,6 +188,8 @@ mod tests {
             "9",
             "--request-timeout",
             "11",
+            "--shutdown-timeout",
+            "13",
         ])
         .unwrap();
         assert_eq!(config.max_request_bytes, 1_048_576);
@@ -183,6 +197,7 @@ mod tests {
         assert_eq!(config.max_connections, 7);
         assert_eq!(config.max_concurrent_requests, 9);
         assert_eq!(config.request_timeout_seconds, 11);
+        assert_eq!(config.shutdown_timeout_seconds, 13);
         assert_eq!(config.db, PathBuf::from("/data/app.persia"));
         assert!(config.must_exist);
         assert_eq!(config.listen, "[::1]:0".parse().unwrap());

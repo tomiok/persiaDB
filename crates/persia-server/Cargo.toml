@@ -15,7 +15,8 @@ homepage.workspace = true
 persia = { workspace = true, features = ["async"] }
 persia-proto.workspace = true
 # `server`: `Server` and `TcpIncoming` (ROADMAP 13.0.4). `codegen`: `tonic::async_trait` for the generated trait, and
-# `codegen::{Service, http}` for the request-id service (13.0.8). No `router` (axum) before 13.0.9, no `channel`
+# `codegen::{Service, http}` for the request-id service (13.0.8). No `router` (axum): the
+# health checks of 13.0.9 are answered by the request-id service (ADR-0079 item 13). No `channel`
 # outside the tests, never `zstd` (ADR-0005) or `tls-aws-lc`; `tls-ring` waits for 13.0.11.
 tonic = { workspace = true, features = ["server", "codegen"] }
 # The multi-thread scheduler, SIGINT/SIGTERM and Ctrl-C for the stop, and `select!` (`macros`, already on through

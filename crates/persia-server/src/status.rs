@@ -179,6 +179,16 @@ pub(crate) fn overloaded(max: usize, id: &RequestId) -> Status {
     server_side(grpc_code(code), code, &text, id)
 }
 
+/// The status of a call on a connection of the health checks' reserve (SPEC §12.2 "Load limits"; ROADMAP
+/// 13.0.44): `UNAVAILABLE` as `Transient`, as a call over the limit on calls. The server holds `--max-connections`,
+/// so the call was not started, and nothing of it was read: a client connects again, with backoff.
+pub(crate) fn reserved(id: &RequestId) -> Status {
+    let code = ErrorCode::Transient;
+    let text = "the server is at its limit of connections (--max-connections), and this connection serves the \
+                health checks only";
+    server_side(grpc_code(code), code, text, id)
+}
+
 /// The status of a call whose wait passed `--request-timeout` (SPEC §12.2 "Load limits"): `DEADLINE_EXCEEDED` as
 /// `Cancelled`, a code a request causes, so the text is the whole message. `waiting_for` is what the call waited
 /// for; nothing of that wait was submitted.

@@ -115,10 +115,12 @@ fn a_put_stream_that_waits_for_its_client_past_the_timeout_is_ended_with_its_cou
     served.stop();
 }
 
-/// At `--max-connections` the server accepts nothing: a second client's call waits, and is served once the first
-/// client's connection ended.
+/// At `--max-connections` a new connection is one of the health checks' reserve (SPEC §12.2 "Load limits"; ROADMAP
+/// 13.0.44): a call on it is refused by the service, `UNAVAILABLE` with `PERSIA_TRANSIENT`, and the server closes
+/// it a second later, so the client connects again. The health checks are answered meanwhile. Once the first
+/// client's connection ended, that new connection takes its place and the call is served.
 #[test]
-fn a_connection_over_the_limit_waits_until_one_ends() {
+fn a_connection_over_the_limit_is_refused_its_calls_until_one_ends() {
     let served = Served::start_loaded(Load {
         max_connections: 1,
         ..Load::DEFAULT
@@ -127,17 +129,36 @@ fn a_connection_over_the_limit_waits_until_one_ends() {
     let mut first = served.client();
     served.commit(&mut first);
 
-    // The second connects to the listen queue; its call is not answered while the first connection lives.
     let mut second = served.client();
-    let mut waiting = rt.spawn(async move { second.stats(proto::StatsRequest {}).await });
-    let waited =
-        rt.block_on(async { tokio::time::timeout(Duration::from_millis(300), &mut waiting).await });
+    let refused = rt
+        .within(LIMIT, second.stats(proto::StatsRequest {}))
+        .unwrap_err();
+    assert_refused(&refused, Code::Unavailable, "PERSIA_TRANSIENT", "Stats");
     assert!(
-        waited.is_err(),
-        "a second connection was served: {waited:?}"
+        refused.message().contains("(--max-connections)"),
+        "{refused:?}"
     );
+    // The health checks are answered at the limit, each on a connection of the reserve, and the first connection
+    // is served meanwhile.
+    assert_eq!(rt.within(LIMIT, probe(served.addr, "/livez")), 200);
+    assert_eq!(rt.within(LIMIT, probe(served.addr, "/readyz")), 200);
+    served.commit(&mut first);
 
+    // The place comes free when the transport has dropped the first connection, and the second client connects
+    // again when the server has closed its connection of the reserve: neither is an event a client sees, so the
+    // call is tried until it is served. Meanwhile it is refused for the reserve, or finds the connection closing.
     drop(first);
-    rt.within(LIMIT, waiting).unwrap().unwrap();
+    let began = std::time::Instant::now();
+    loop {
+        match rt.within(LIMIT, second.stats(proto::StatsRequest {})) {
+            Ok(_) => break,
+            Err(status) => assert!(
+                began.elapsed() < LIMIT,
+                "the second client was never served: {status:?}"
+            ),
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    drop(second);
     served.stop();
 }

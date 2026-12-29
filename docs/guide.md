@@ -673,14 +673,21 @@ Configuration is flags only (SPEC §14): `--db <PATH>` (required; a missing data
 is given), `--listen <IP:PORT>` (default `127.0.0.1:7878`), `--log-level`, `--max-request-bytes <BYTES>` and
 `--max-response-bytes <BYTES>` (each a plain count of bytes with no unit suffix, from 1 024 to 1 073 741 824 for
 requests and to 4 294 967 295 for responses), three limits on load (13.0.12; SPEC §12.2 "Load limits"), each a plain
-count: `--max-connections <COUNT>` (default 512; at the limit a new connection waits to be accepted),
+count: `--max-connections <COUNT>` (default 512; at the limit a new connection serves the health checks only, its
+calls are refused `UNAVAILABLE` with `PERSIA_TRANSIENT`, and it is closed after a second; 8 such connections are
+kept beside the limit, 13.0.44),
 `--max-concurrent-requests <COUNT>` (default 128; a call over it is refused at once, `UNAVAILABLE` with
 `PERSIA_TRANSIENT`, worth retrying with backoff) and `--request-timeout <SECONDS>` (default 300; the longest a call
-waits for its turn among the writes or for the next message of its `Put` stream, then `DEADLINE_EXCEEDED`; a write
+waits for its turn among the writes, for the next message of its `Put` stream or for the request of a unary call,
+then `DEADLINE_EXCEEDED`; a write
 or a read that has started is never cut by it), and
 `--version`. Two health checks are answered on the same port as plain HTTP (13.0.9; SPEC §12.2 "Health"): `GET /livez`
-is 200 while the process serves, and `GET /readyz` is 200 while the server serves calls and 503 while the database
-opens, once the stop began, and after a call was answered `PERSIA_POISONED`. On SIGINT or SIGTERM (Ctrl-C on Windows) it stops, closes the database and exits with status 0. The
+is 200 while the process serves and 503 after a call was answered `PERSIA_POISONED` (13.0.43: the server needs a
+restart; where a full or broken disk is the cause, the restarted server is poisoned again), and `GET /readyz` is 200
+while the server serves calls and 503 while the database opens, once the stop began, and after a call was answered
+`PERSIA_POISONED`. On SIGINT or SIGTERM (Ctrl-C on Windows) it stops:
+it waits for its connections for at most `--shutdown-timeout <SECONDS>` (default 5), answers the calls still open
+then with `UNAVAILABLE` and `PERSIA_CLOSED`, closes the database and exits with status 0 (SPEC §14). A second signal ends that wait at once. The
 `persia-server` in the `v0.1.0-alpha` archives is the earlier placeholder, which answers only `--version`. The
 rest of this section is the design (SPEC §12), not what runs today.
 
@@ -812,7 +819,7 @@ not here.
 | **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1.0-alpha` | M6, M7, M8, M9 | In progress, 117/125 |
 | **M11** Server | HTTP gateway, config, metrics, blob streaming (its gRPC core is 13.0) | M10 | Blocked, 0/9 |
 | **M12** Cloud | S3, GCS, Azure, cache, replicate | M2, M6, M9 | In progress, 6/57 |
-| **M13** Kubernetes | Server (13.0), lease, shards, router, Helm | M10, M12 | In progress, 23/78 |
+| **M13** Kubernetes | Server (13.0), lease, shards, router, Helm | M10, M12 | In progress, 27/84 |
 | **M14** SDKs | Network clients after M13 (Rust and Go 14.2–14.3, compatibility 14.4, TypeScript 14.5 also after M11's gateway); embedded SDKs after M10 (14.6) | M13 for the network clients and M11 for 14.5; M10 for 14.6 | In progress, 1/31 |
 | **M15** v1.0 | Benchmarks, hardening, format freeze | M1–M14 (benchmarks may start after M7) | In progress, 40/85 |
 
@@ -963,7 +970,7 @@ and Azurite. Documentation of IAM and request cost is part of the milestone.
 
 ### M13 — Distribution and Kubernetes
 
-In progress (23 of 78). Writer leases and fencing, reader refresh, hash sharding and the router,
+In progress (27 of 84). Writer leases and fencing, reader refresh, hash sharding and the router,
 role flags and discovery, the Helm chart, and a `kind` end-to-end test (ingest, query, kill the
 writer, fail over, roll). Resharding is a design record only for v1, with an optional prototype
 behind a flag.

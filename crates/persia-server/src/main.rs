@@ -3,6 +3,8 @@
 //! ```text
 //! persia-server --db <PATH> [--must-exist] [--listen <IP:PORT>] [--log-level <LEVEL>]
 //!               [--max-request-bytes <BYTES>] [--max-response-bytes <BYTES>]
+//!               [--max-connections <COUNT>] [--max-concurrent-requests <COUNT>]
+//!               [--request-timeout <SECONDS>] [--shutdown-timeout <SECONDS>]
 //! persia-server --version
 //! ```
 //!

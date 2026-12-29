@@ -227,6 +227,7 @@ impl Served {
             silent_peer_bound: Duration::MAX,
             max_concurrent_requests: load.max_concurrent_requests,
             request_timeout: load.request_timeout,
+            flush_wait: persia_server::FLUSH_WAIT,
         };
         let serving = runtime.spawn(persia_server::serve(db, listener, stopped, options));
         Self {
@@ -989,6 +990,7 @@ mod admin {
             silent_peer_bound: Duration::MAX,
             max_concurrent_requests: persia_server::DEFAULT_MAX_CONCURRENT_REQUESTS,
             request_timeout: Duration::MAX,
+            flush_wait: persia_server::FLUSH_WAIT,
         };
         let serving = runtime.spawn(persia_server::serve(db, listener, stopped, options));
         let mut client = runtime.client(addr);

@@ -133,6 +133,8 @@ fn help_names_every_flag_and_exits_zero() {
             "[default: 128]",
             "--request-timeout <SECONDS>",
             "[default: 300]",
+            "--shutdown-timeout <SECONDS>",
+            "[default: 5]",
             "--version",
         ] {
             assert!(help.contains(part), "{flag}: {part} in\n{help}");
@@ -475,7 +477,7 @@ fn a_size_flag_outside_its_range_or_of_another_form_exits_with_two() {
 }
 
 /// SPEC §14 (ROADMAP 13.0.12): each load flag takes a plain count from 1 to its own largest value, 65 536 for
-/// `--max-connections` and `--max-concurrent-requests` and 86 400 for `--request-timeout`. A value one outside
+/// `--max-connections` and `--max-concurrent-requests` and 86 400 for `--request-timeout` and `--shutdown-timeout` (ROADMAP 13.0.10). A value one outside
 /// either end, or of any other form, is a usage error: exit status 2, a line that names the flag and its range, and
 /// nothing opened. Each end of a range is accepted by the parser's own tests (`src/limits.rs`).
 #[test]
@@ -496,6 +498,11 @@ fn a_load_flag_outside_its_range_or_of_another_form_exits_with_two() {
         ),
         (
             "--request-timeout",
+            "a count of seconds from 1 to 86400",
+            "86401",
+        ),
+        (
+            "--shutdown-timeout",
             "a count of seconds from 1 to 86400",
             "86401",
         ),
