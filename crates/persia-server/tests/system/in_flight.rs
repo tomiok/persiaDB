@@ -597,3 +597,100 @@ fn a_kill_during_the_stop_loses_nothing_answered() {
         );
     }
 }
+
+/// What one round of [`a_commit_running_at_the_bound_is_answered_with_its_seq`] saw.
+struct CommitAtTheBound {
+    /// What the commit's client read.
+    answer: Result<u64, Status>,
+    /// How long after the signal it read that.
+    read_after: Duration,
+    exit: ExitStatus,
+    exited_after: Duration,
+    log: String,
+    /// The committed seq before the commit was sent.
+    before: u64,
+}
+
+/// One server with `--shutdown-timeout 1` over `documents` documents that no call committed; a `Commit`, which
+/// has all of them to write; and SIGTERM 30 ms after the commit was sent.
+fn a_commit_under_a_stop(path: &Path, documents: usize, context: &str) -> CommitAtTheBound {
+    let mut server = started_with(path, &["--shutdown-timeout", "1"], context);
+    a_collection_to_search(&server, documents, context);
+    let runtime = support::Runtime::new();
+    let mut client = runtime.client(server.addr);
+    let before = runtime
+        .within(LIMIT, client.stats(proto::StatsRequest {}))
+        .unwrap_or_else(|status| panic!("{context}: {status:?}"))
+        .into_inner()
+        .manifest_seq;
+    let commit = runtime.spawn(async move {
+        let answer = client.commit(proto::CommitRequest {}).await;
+        (answer, Instant::now())
+    });
+    // The runtime has one thread, this one: the spawned call is sent only while it is driven.
+    runtime.block_on(async { tokio::time::sleep(Duration::from_millis(30)).await });
+    let signalled = Instant::now();
+    server.signal("-TERM");
+    let (answer, read) = runtime.within(LIMIT, commit).unwrap();
+    let exit = server.exit();
+    CommitAtTheBound {
+        answer: answer.map(|answer| answer.into_inner().manifest_seq),
+        read_after: read.saturating_duration_since(signalled),
+        exit,
+        exited_after: signalled.elapsed(),
+        log: server.log(),
+        before,
+    }
+}
+
+/// SPEC §14 (ROADMAP 13.0.50), on the binary: a `Commit` that is still running when the stop bound passes is
+/// answered with its `manifest_seq`, not with `PERSIA_CLOSED`. The service awaits the call past the bound, the close
+/// waits for the write before it takes the database, and the answer is written before the process exits. The seq
+/// the client read is one the file holds, with every document the commit covered, and the stop exits 0.
+///
+/// No hook makes the commit long: it has a corpus to write that no call committed. The corpus grows until the
+/// commit outlasts the bound on this machine, which the round shows by its own clock (the answer came at least a
+/// second after the signal, and the server logged that the bound cut its wait); a round whose commit ended before
+/// the bound says nothing, and is run again with twice the documents.
+///
+/// More than a second of real time, by design: the bound is a timer.
+#[test]
+fn a_commit_running_at_the_bound_is_answered_with_its_seq() {
+    let mut documents = 20_000;
+    for attempt in 0..4 {
+        let context = format!("a commit at the bound, {documents} documents");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        let round = a_commit_under_a_stop(&path, documents, &context);
+        let log = &round.log;
+        let at_the_bound =
+            round.read_after >= Duration::from_secs(1) && log.contains(CUT_AT_THE_BOUND);
+        println!(
+            "in flight: {context}: the commit read {:?} {:?} after the signal; exit {:?} after {:?}; running at \
+             the bound: {at_the_bound}",
+            round.answer.as_ref().map_err(error_code),
+            round.read_after,
+            round.exit.code(),
+            round.exited_after
+        );
+        assert_eq!(round.exit.code(), Some(0), "{context}: {log}");
+        assert!(!log.contains("panicked"), "{context}: {log}");
+        // Whenever the commit ended, before the bound or after it, it was applied, so it is answered with its seq.
+        let seq = round.answer.unwrap_or_else(|status| {
+            panic!("{context}: a commit that was sent before the stop read {status:?}\n{log}")
+        });
+        assert!(seq > round.before, "{context}: {} -> {seq}", round.before);
+        let found = on_disk(&path).committed_seq().unwrap();
+        assert!(
+            found >= seq,
+            "{context}: answered {seq}, the file has {found}"
+        );
+        assert_the_put_is_kept(&path, documents, &context);
+        if at_the_bound {
+            assert_cut_at_one_second(round.exit, round.exited_after, log, &context);
+            return;
+        }
+        assert!(attempt < 3, "{context}: no commit outlasted the bound");
+        documents *= 2;
+    }
+}

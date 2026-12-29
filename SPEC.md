@@ -5020,7 +5020,8 @@ service's own text, since no embedded call refused the request. A client meets a
 starting node while the database opens, since the server accepts before its open ends ("Health", above). A stopping
 node (§14) answers `PERSIA_CLOSED` to a write that reaches the service once the stop began, to a call that is still
 open at the stop bound unless it has queued a write, to any call that reaches the service after the bound, and to a
-call whose job was still queued when the database closed. During a stop a client can also read the transport's
+read whose job was still queued when the database closed. A unary write that is answered `PERSIA_CLOSED` was not
+applied: one that was is answered with its result, also during the stop (§14; ROADMAP 13.0.50). During a stop a client can also read the transport's
 refusals, which carry none of the service's keys and whose code is the client library's (observed with a tonic 0.14
 client: a refused connection is `UNAVAILABLE`, a call started on a connection that was told to go away `CANCELLED`, a
 stream that the shutdown's last-stream id leaves out `INTERNAL` ("h2 protocol error"), and a call whose connection
@@ -5296,17 +5297,22 @@ whatever its client is still sending: a unary call whose request has not arrived
 running. That drops the call: a job still queued never runs, and a `Search` or a `Get` that is running is cancelled
 and stops at its next check (§7.3; ADR-0064); any other read that is running runs to its end, and its result is
 discarded. One kind of call is not answered so, a call that has queued a write: a write that started runs to its end
-(ADR-0064), so the call is awaited, and its own handler answers it once its job has ended or the close has refused
-it. A `Put` stream's answer then has the count of what it put, which the bound's answer would lack. A unary write
-(`Delete`, `PutBlob`, `Commit`, `CreateCollection`, `DropCollection`) whose job ends after the bound is applied and
-still answered `PERSIA_CLOSED`: its handler reads the response's `manifest_seq` after the job, from a database that
-is closing by then (ROADMAP 13.0.50). A call that reaches the service after the bound is answered `PERSIA_CLOSED`
-at once. A stop that reached its bound logs one warning.
+(ADR-0064), so the call is awaited, and its own handler answers it once its job has ended, with the write's own
+result (ROADMAP 13.0.50): a unary write (`Delete`, `PutBlob`, `Commit`, `CreateCollection`, `DropCollection`) is
+answered as at any other time, with the `manifest_seq` read after its job, and a `Put` stream with `PERSIA_CLOSED`
+and the count of what it put, which the bound's answer would lack. A call that reaches the service after the bound
+is answered `PERSIA_CLOSED` at once. A stop that reached its bound logs one warning.
 
-At the bound, or earlier once every connection has ended, the server closes the database: a job still queued is
-refused with `PERSIA_CLOSED`, a job that is running runs to its end, and the final commit is made. The close is
-never cut and the bound does not cover it, so a write that is running at the bound holds the stop past it for as
-long as it takes, and a read that is running holds it until it stops or ends. After a close that followed the
+At the bound, or earlier once every connection has ended, the server closes the database, and first it waits for
+the writes in flight (ROADMAP 13.0.50). A write holds its place among the writes (§12.2 "Load") from before its job
+is queued until its handler has read its answer, and the database is closed only once every place is free: a write
+queued before the stop runs, also one whose job had not started at the bound, and its handler reads the answer's
+`manifest_seq` from a database that is still open. No write takes a place during that wait: the stop refuses
+them. A write whose call its client has reset holds no place: its job is skipped if it had not started (ADR-0064).
+Then a read's job that is still queued is refused with `PERSIA_CLOSED`, a job that is running runs to its end, and
+the final commit is made. The close is never cut and the bound does not cover it, so the writes in flight at the
+bound, at most as many as the server submits at a time, hold the stop past it for as long as they take, and a read
+that is running holds it until it stops or ends. After a close that followed the
 bound, the server serves its connections for 1 second more (a constant), or until the last of them has ended: a
 call that reaches the service in that time is answered `PERSIA_CLOSED`, an answer that was not written yet is
 written, and a connection whose peer acknowledges the shutdown ends in order. A connection still
@@ -5314,10 +5320,11 @@ open after it ends with the process, with no status, which a client's library re
 "Errors"). Three things the bound's answer cannot reach: a call whose response had begun, its headers sent and its
 body held by a client that reads slowly, is cut with its connection; the transport has no shutdown to send over
 HTTP/1.1, or to a peer it has read nothing from, so such a connection is closed with no word; and an answer that
-its client did not read within that second is lost with the connection. A write in flight whose job ends during the
-close is applied, and its client reads `PERSIA_CLOSED`, a `Put` stream with a count that includes it, or a closed
-connection where the answer was not written in that second: a client that read `PERSIA_CLOSED` for a write it sent
-before the stop, or no status, does not know whether that write was applied (§12.2 "Errors"). The server
+its client did not read within that second is lost with the connection. A write in flight at the bound is applied,
+and its client reads its result, a `Put` stream `PERSIA_CLOSED` with a count that includes it, or a closed
+connection where the answer was not written in that second: a client that read no status does not know whether its
+write was applied, and a client that read `PERSIA_CLOSED` for a unary write knows that it was not (§12.2
+"Errors"). The server
 exits 0, also when the bound cut the wait. Whoever sends the signal and kills after a grace period allows for the
 bound, for the final commit and for that second.
 

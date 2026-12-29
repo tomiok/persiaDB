@@ -1192,17 +1192,16 @@ mod tests {
     }
 
     /// The client of a write that is queued when the bound passes reads its handler's answer before the server's
-    /// runtime ends (SPEC §14): here a `Put` stream, answered with the refusal of the job that the close found
-    /// queued and with its count, which only the handler's answer has. The server has a runtime of its own, of one
-    /// thread, which is dropped as soon as the serving returns, as the binary's is: the answer is written before
-    /// that.
+    /// runtime ends (SPEC §14; ROADMAP 13.0.50): the close waits for the write, so its job runs, and the answer
+    /// says so. Here a `Put` stream: its one message is put and counted, and the stream, which reads no further
+    /// message once the stop began, is answered with the stop's refusal and that count, which only the handler's
+    /// answer has. The server has a runtime of its own, of one thread, which is dropped as soon as the serving
+    /// returns, as the binary's is: the answer is written before that.
     ///
-    /// This does not show that the bound awaits a call that queued a write: the close refuses a queued job at
-    /// once, so the handler answers before the bound's answer could be made, with the mark or without it. That is
-    /// `request_id::tests::a_call_that_queued_a_write_is_awaited_past_the_bound`, with a stub whose write does not
-    /// end; a client's write that is still running at the bound needs a hook the database does not have here.
+    /// The job ends long after the bound, so this also shows that the bound awaits a call that queued a write:
+    /// the bound's own answer has no count.
     #[test]
-    fn a_write_queued_at_the_bound_reads_the_services_answer_before_the_runtime_ends() {
+    fn a_write_queued_at_the_bound_runs_and_reads_its_handlers_answer_before_the_runtime_ends() {
         use persia_proto::v1::persia_service_client::PersiaServiceClient;
         use tonic::transport::Endpoint;
 
@@ -1259,13 +1258,18 @@ mod tests {
             }
 
             stop.send(()).unwrap();
-            // Once a read is refused, the bound has passed and the close has begun: it waits for the held job.
-            while node.stats(stats()).await.is_ok() {
+            // An event, not a time: the close has begun, which is after the bound, once it holds every permit of
+            // the gate but the write's. It waits for that one, and a read is still served meanwhile.
+            while node.free_write_permits() > 0 {
                 tokio::task::yield_now().await;
             }
+            node.stats(stats()).await.unwrap();
+            assert!(
+                !put_stream.is_finished(),
+                "the write was answered before it ran"
+            );
             let put = hold.release();
-            // The stream's own answer, from its handler: the refusal of the job the close found queued, with the
-            // count of a stream that put nothing.
+            // The stream's own answer, from its handler: its message was put, and the stream ends at the stop.
             let status = put_stream.await.unwrap().unwrap_err();
             let text = |key: &str| status.metadata().get(key).and_then(|v| v.to_str().ok());
             assert_eq!(
@@ -1273,7 +1277,7 @@ mod tests {
                 Some("PERSIA_CLOSED"),
                 "{status:?}"
             );
-            assert_eq!(text(status::PUT_COUNT_KEY), Some("0"), "{status:?}");
+            assert_eq!(text(status::PUT_COUNT_KEY), Some("1"), "{status:?}");
             put.await.unwrap();
             // The thread ends with its serving: waited for here, where `block_on`'s limit sees a stop that never
             // returns. The answer above came first.
@@ -1281,6 +1285,10 @@ mod tests {
                 tokio::time::sleep(Duration::from_millis(1)).await;
             }
             server.join().unwrap().unwrap();
+            // The document the stream counted is in the file.
+            let found = on_disk(&path);
+            let queued = found.collection("notes").unwrap().get("queued").unwrap();
+            assert!(queued.is_some());
         });
     }
 
