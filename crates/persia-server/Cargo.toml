@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "The Persia DB server: the gRPC service of persia.proto over the embedded engine. In development: every call of persia.proto v1 is served; authentication, limits and the HTTP/JSON gateway follow."
+description = "The Persia DB server: the gRPC service of persia.proto over the embedded engine. In development: every call of persia.proto v1 is served, with TLS, API keys and client certificates; the HTTP/JSON gateway follows."
 repository.workspace = true
 homepage.workspace = true
 

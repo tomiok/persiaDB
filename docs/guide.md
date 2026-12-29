@@ -151,7 +151,7 @@ local path or a `file://` URL today.
 | Analyzers (`standard`, `en`, `es`, `pt`, …) | Done (M4) | SPEC §6.3 |
 | Crash-safe commit and recovery | Done (M2, M6); the 9 open M6 leaves are post-MVP (v1.1) | SPEC §4.5, §8.6 |
 | Blob storage | Done (M9): hashing, chunking, blob manifest, local pack file, remote layout, document integration (`put(doc, blob)` ordering), GC; follow-ups in ROADMAP 13.7 | SPEC §9 |
-| gRPC and HTTP server | In progress: gRPC (ROADMAP 13.0) serves `Commit`, `Stats`, the collection admin calls, the document calls, `Search` and the unary blob calls (13.0.4, 13.0.18, 13.0.5, 13.0.6, 13.0.7); authentication and TLS (13.0.11) are not there yet. Planned: the HTTP/JSON gateway and blob streaming (M11, 11.3, 11.2.5) | SPEC §12 |
+| gRPC and HTTP server | In progress: gRPC (ROADMAP 13.0) serves `Commit`, `Stats`, the collection admin calls, the document calls, `Search` and the unary blob calls (13.0.4, 13.0.18, 13.0.5, 13.0.6, 13.0.7), with TLS, API keys and client certificates (13.0.11). Planned: the HTTP/JSON gateway and blob streaming (M11, 11.3, 11.2.5) | SPEC §12 |
 | S3, GCS, Azure, replication | Planned (M12) | SPEC §10 |
 | Kubernetes, sharding | Planned (M13) | SPEC §11 |
 | Embedded Go, TypeScript, and Python bindings | Planned (14.6, v1.0). Design: ADR-0018, `docs/sdk/`. Duplicate leaves stay on M16 and 21.1. 16.4.1 and 16.6 stay v1.1. The Python HTTP client (21.2) stays v1.2. | SPEC §13.1 |
@@ -665,8 +665,7 @@ less than `--max-response-bytes` where that is smaller, and data over that cap i
 `PERSIA_LIMIT`. `PutBlob` answers once the blob is durable, with no `Commit`, and takes an optional
 `expected_blob_id` that its response echoes; the server never collects blobs, so a blob no document names stays until
 `persia gc` runs on a database no server holds. A client reads a blob over 4 MiB only with its own receive limit
-raised. From this server the gRPC status `UNIMPLEMENTED` means a method the protocol does not have. Not there yet:
-authentication and TLS (13.0.11), so the default listen address is loopback; a
+raised. From this server the gRPC status `UNIMPLEMENTED` means a method the protocol does not have. Not there yet: a
 container image (13.0.14); blob streaming
 with ranges (11.2.5) and the HTTP/JSON gateway (11.3.1), both in M11; reader nodes (13.2); the network clients (M14).
 Configuration is flags only (SPEC §14): `--db <PATH>` (required; a missing database is created unless `--must-exist`
@@ -680,14 +679,36 @@ kept beside the limit, 13.0.44),
 `PERSIA_TRANSIENT`, worth retrying with backoff) and `--request-timeout <SECONDS>` (default 300; the longest a call
 waits for its turn among the writes, for the next message of its `Put` stream or for the request of a unary call,
 then `DEADLINE_EXCEEDED`; a write
-or a read that has started is never cut by it), and
+or a read that has started is never cut by it), the flags of TLS and authentication below, and
 `--version`. Two health checks are answered on the same port as plain HTTP (13.0.9; SPEC §12.2 "Health"): `GET /livez`
 is 200 while the process serves and 503 after a call was answered `PERSIA_POISONED` (13.0.43: the server needs a
 restart; where a full or broken disk is the cause, the restarted server is poisoned again), and `GET /readyz` is 200
 while the server serves calls and 503 while the database opens, once the stop began, and after a call was answered
 `PERSIA_POISONED`. On SIGINT or SIGTERM (Ctrl-C on Windows) it stops:
 it waits for its connections for at most `--shutdown-timeout <SECONDS>` (default 5), answers the calls still open
-then with `UNAVAILABLE` and `PERSIA_CLOSED`, closes the database and exits with status 0 (SPEC §14). A second signal ends that wait at once. The
+then with `UNAVAILABLE` and `PERSIA_CLOSED`, closes the database and exits with status 0 (SPEC §14). A second signal ends that wait at once.
+
+TLS and authentication are off until their flags are given (13.0.11; SPEC §12.3, ADR-0080), and each file is read
+once, at the start: a change needs a restart. `--tls-cert <PATH>` and `--tls-key <PATH>` (PEM, both or neither) make
+the port serve TLS only, versions 1.2 and 1.3; the health checks are answered over TLS on the same port.
+`--api-keys-file <PATH>` names a file of the keys' SHA-256 digests, one `sha256:<64 lowercase hex digits>` a line,
+so the file is not a list of credentials:
+
+```bash
+KEY=$(openssl rand -hex 32)                                  # the key: 32 to 512 visible ASCII characters
+printf 'sha256:%s\n' "$(printf %s "$KEY" | sha256sum | cut -d' ' -f1)" >> api-keys
+persia-server --db app.persia --api-keys-file api-keys       # a call then sends "authorization: Bearer $KEY"
+```
+
+With the file every call needs a key, `Stats` included, and every key may call everything; a call without one of
+them is refused `UNAUTHENTICATED` with `PERSIA_UNAUTHENTICATED` before any of it is read. `--tls-client-ca <PATH>`
+(with the two TLS flags) asks for client certificates of those CAs (mTLS): a call on a connection that presented none
+is refused the same way, and with a key file too a call needs both. `/livez` and `/readyz` need neither. The server
+does not start on an address that is not loopback with neither keys nor a client CA, unless
+`--allow-unauthenticated` says so by name; TLS alone authenticates no client. A key sent without TLS travels in
+cleartext, and the server warns of that start beyond loopback. It counts no failed attempts (13.0.52).
+
+The
 `persia-server` in the `v0.1.0-alpha` archives is the earlier placeholder, which answers only `--version`. The
 rest of this section is the design (SPEC §12), not what runs today.
 
@@ -720,8 +741,9 @@ produces carries the call's `x-request-id` (ROADMAP 13.0.8).
 A failed `Put` the service answered also carries `persia-put-count`: the number of documents of the messages put
 before the failing one (ROADMAP 13.0.5).
 
-TLS is optional and on by configuration, with API keys or bearer tokens, and optional mutual TLS
-(SPEC §12.3). Embedded mode stays unauthenticated. Health checks are `/livez` and `/readyz`
+TLS is optional and on by configuration, with API keys sent as bearer tokens, and optional mutual TLS
+(SPEC §12.3; the paragraph on TLS and authentication above is what runs today). Embedded mode stays
+unauthenticated. Health checks are `/livez` and `/readyz`
 (ready means recovery has finished). Shutdown drains, flushes, and drops the writer lock or lease.
 
 Observability is `tracing` spans, OpenTelemetry export, and a Prometheus `/metrics` endpoint:

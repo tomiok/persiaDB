@@ -84,8 +84,16 @@ Three facts shaped it.
    `--tls-client-ca` builds a verifier that admits a peer without a certificate and refuses one whose certificate
    does not chain to the CAs. The request-id service refuses every call on a connection without a certificate,
    and answers the health checks on it. Requiring the certificate in the handshake would fail every probe; a
-   second port for the probes was rejected in ADR-0079 item 13. With a key file too, a call needs both. A
-   certificate maps to no identity, and no revocation list is read.
+   second port for the probes was rejected in ADR-0079 item 13. With a key file too, a call needs both, and the
+   certificate is asked first, so a peer without one learns nothing of a key. A certificate maps to no identity,
+   and no revocation list is read.
+   - With a client CA the server resumes no session (no session cache, no TLS 1.3 tickets). rustls keeps the
+     verified client certificate with a resumable session and does not verify it again at the resumption, so a
+     certificate that expired would authenticate for as long as its sessions are resumed. A gRPC connection is
+     long-lived, so a full handshake a connection costs little. Without a client CA sessions are resumed as the
+     library's default has it: nothing of a client is verified there.
+   - Every certificate of the file is a trust anchor: the library takes any certificate as one, and the server
+     reads no extension of it to check that it is a CA's. The file is the operator's.
 
 7. **No start on an address that is not loopback without authentication**, unless `--allow-unauthenticated` says
    so by name. A key file or a client CA satisfies the rule; TLS alone does not, since it authenticates the

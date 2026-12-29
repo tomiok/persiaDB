@@ -376,6 +376,11 @@ fn say_what_is_asked(config: &Config, security: &Security) {
     if security.tls.is_some() {
         tracing::info!("TLS: the port serves TLS only (--tls-cert, --tls-key)");
     }
+    if security.asks_client_certificate() {
+        tracing::info!(
+            "authentication: every call needs a client certificate of the CAs in --tls-client-ca"
+        );
+    }
     if let Some(keys) = &security.api_keys {
         tracing::info!(
             "authentication: every call needs an API key ({} in --api-keys-file)",

@@ -14,7 +14,7 @@ head:
       content: "gRPC server in development, object storage, Kubernetes | PersiaDB"
 ---
 
-**In development.** The repository's `persia-server` is a gRPC server over the embedded engine (ROADMAP 13.0, in M13) that serves the eleven calls of the protocol: `CreateCollection`, `ListCollections`, `DropCollection`, `Put`, `Delete`, `Get`, `Search`, `PutBlob`, `GetBlob`, `Commit`, and `Stats`. A blob travels whole in one message, at most 16 MiB of data; there is no blob streaming yet, no authentication or TLS, and no client SDK exists. Nothing else on this page is running; the HTTP/JSON gateway, blob streaming, configuration, and metrics (M11) are part of v1.0 too.
+**In development.** The repository's `persia-server` is a gRPC server over the embedded engine (ROADMAP 13.0, in M13) that serves the eleven calls of the protocol: `CreateCollection`, `ListCollections`, `DropCollection`, `Put`, `Delete`, `Get`, `Search`, `PutBlob`, `GetBlob`, `Commit`, and `Stats`. A blob travels whole in one message, at most 16 MiB of data; it has TLS, API keys and client certificates (13.0.11); there is no blob streaming yet, and no client SDK exists. Nothing else on this page is running; the HTTP/JSON gateway, blob streaming, configuration, and metrics (M11) are part of v1.0 too.
 Cloud backends (M12) do not need the server; distribution (M13) holds its gRPC core (13.0). The network SDKs (M14,
 ROADMAP 14.2–14.5) follow the protocol, the TypeScript one (14.5) through the HTTP/JSON gateway (11.3.1); the embedded SDKs (ROADMAP 14.6) need only the embedded API (M10),
 see [Embedded SDKs](/guide/sdks/).
@@ -85,10 +85,30 @@ restarted server is poisoned again), and `GET /readyz` is 200 while the server s
 database opens, once the stop began, and after a call was answered `PERSIA_POISONED`. It stops on
 SIGINT or SIGTERM (Ctrl-C on Windows): it waits for its connections for at most `--shutdown-timeout <SECONDS>`
 (default `5`), answers the calls still open then with `UNAVAILABLE` and `PERSIA_CLOSED`, closes the database, and
-exits with status 0 (SPEC §14). A second signal ends that wait at once. Authentication and TLS
-(13.0.11), a container image (13.0.14), the HTTP/JSON gateway (11.3.1), and reader nodes (13.2) are not there
-yet; the default listen address is loopback because the server has no authentication. The paragraphs below on TLS,
-observability, and the container image are the design.
+exits with status 0 (SPEC §14). A second signal ends that wait at once.
+
+TLS and authentication are off until their flags are given (13.0.11; SPEC §12.3), and each file is read once, at
+the start: a change needs a restart. `--tls-cert <PATH>` and `--tls-key <PATH>` (PEM, both or neither) make the port
+serve TLS only, versions 1.2 and 1.3; the health checks are answered over TLS on the same port.
+`--api-keys-file <PATH>` names a file of the keys' SHA-256 digests, one `sha256:<64 lowercase hex digits>` a line,
+so the file is not a list of credentials:
+
+```bash
+KEY=$(openssl rand -hex 32)                                  # the key: 32 to 512 visible ASCII characters
+printf 'sha256:%s\n' "$(printf %s "$KEY" | sha256sum | cut -d' ' -f1)" >> api-keys
+persia-server --db app.persia --api-keys-file api-keys       # a call then sends "authorization: Bearer $KEY"
+```
+
+With the file every call needs a key, `Stats` included, and every key may call everything; a call without one of
+them is refused `UNAUTHENTICATED` with `PERSIA_UNAUTHENTICATED` before any of it is read. `--tls-client-ca <PATH>`
+(with the two TLS flags) asks for client certificates of those CAs (mTLS): a call on a connection that presented
+none is refused the same way, and with a key file too a call needs both. `/livez` and `/readyz` need neither. The
+server does not start on an address that is not loopback with neither keys nor a client CA, unless
+`--allow-unauthenticated` says so by name; TLS alone authenticates no client. A key sent without TLS travels in
+cleartext, and the server warns of that start beyond loopback. It counts no failed attempts (13.0.52).
+
+A container image (13.0.14), the HTTP/JSON gateway (11.3.1), and reader nodes (13.2) are not there yet. The
+paragraphs below on observability and the container image are the design.
 
 The `persia-server` binary in the released v0.1.0-alpha archives is the earlier placeholder: it answers only
 `--version`, and otherwise prints a line that starts "persia-server: not implemented" and exits with status 1.
@@ -102,8 +122,8 @@ produces carries the call's `x-request-id` (ROADMAP 13.0.8).
 A failed `Put` the service answered also carries `persia-put-count`: the number of documents of the messages put
 before the failing one (ROADMAP 13.0.5).
 
-TLS is optional and on by configuration, with API keys or bearer tokens, and optional mutual TLS
-(SPEC §12.3). Embedded mode stays unauthenticated. Health checks are `/livez` and `/readyz`
+TLS is optional and on by configuration, with API keys sent as bearer tokens, and optional mutual TLS
+(SPEC §12.3; the flags are above). Embedded mode stays unauthenticated. Health checks are `/livez` and `/readyz`
 (ready means recovery has finished). Shutdown drains, flushes, and drops the writer lock or lease.
 
 Observability is `tracing` spans, OpenTelemetry export, and a Prometheus `/metrics` endpoint:

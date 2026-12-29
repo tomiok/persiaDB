@@ -25,6 +25,8 @@ pub const CLIENT: (&str, &str) = ("test-client.pem", "test-client.key");
 /// Another TEST CA, which the TEST server's `--tls-client-ca` does not name, and a TEST client of it.
 pub const OTHER_CA: &str = "test-other-ca.pem";
 pub const OTHER_CLIENT: (&str, &str) = ("test-other-client.pem", "test-other-client.key");
+/// A TEST client certificate of the TEST CA that was valid on one day of 2020 only, and its key.
+pub const EXPIRED_CLIENT: (&str, &str) = ("test-expired-client.pem", "test-expired-client.key");
 
 /// The path of a TEST certificate or key.
 pub fn fixture_path(name: &str) -> PathBuf {
@@ -42,6 +44,12 @@ pub fn fixture(name: &str) -> Vec<u8> {
 /// The TLS of a test server: the TEST server's certificate and key.
 pub fn server_tls() -> persia_server::Tls {
     persia_server::Tls::from_pem(&fixture(SERVER.0), &fixture(SERVER.1)).unwrap()
+}
+
+/// The TEST server's TLS configuration that asks for client certificates of the TEST CA (SPEC §12.3).
+pub fn server_mtls() -> persia_server::Tls {
+    persia_server::Tls::with_client_ca(&fixture(SERVER.0), &fixture(SERVER.1), &fixture(CA))
+        .unwrap()
 }
 
 /// A channel over TLS to the server at `addr`, from a client that trusts the TEST CA and presents `identity`, a

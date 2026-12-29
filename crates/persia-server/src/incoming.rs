@@ -52,6 +52,9 @@ pub(crate) const RESERVE_LIFETIME: Duration = Duration::from_secs(1);
 pub(crate) struct ConnInfo {
     /// Whether the connection is one of the reserve: it serves the health checks and nothing else.
     pub(crate) reserve: bool,
+    /// Whether the peer presented a certificate in its handshake, which the handshake verified (SPEC §12.3
+    /// "Client certificates"). Never over cleartext, and never when the server asks for none.
+    pub(crate) client_cert: bool,
 }
 
 /// One accepted connection: its socket, the permit that counts it against `--max-connections` or against the
@@ -181,6 +184,7 @@ impl Connected for Conn {
     fn connect_info(&self) -> Self::ConnectInfo {
         ConnInfo {
             reserve: self.reserve.is_some(),
+            client_cert: false,
         }
     }
 }
@@ -293,7 +297,15 @@ impl Connected for Io {
     fn connect_info(&self) -> Self::ConnectInfo {
         match self {
             Self::Plain(conn) => conn.connect_info(),
-            Self::Tls { stream, .. } => stream.get_ref().0.connect_info(),
+            // After the handshake, which is where an `Io` over TLS is made: the session then holds the
+            // certificate the peer presented and the handshake verified, or none.
+            Self::Tls { stream, .. } => {
+                let (conn, session) = stream.get_ref();
+                ConnInfo {
+                    client_cert: session.peer_certificates().is_some(),
+                    ..conn.connect_info()
+                }
+            }
         }
     }
 }

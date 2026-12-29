@@ -111,6 +111,19 @@ fn a_usage_error_exits_with_two_and_serves_nothing() {
             "keys",
             "--allow-unauthenticated",
         ],
+        // SPEC §12.3: client certificates are a part of TLS, and the same flag contradicts them too.
+        &["--db", db, "--tls-client-ca", "ca.pem"],
+        &[
+            "--db",
+            db,
+            "--tls-cert",
+            "tls.pem",
+            "--tls-key",
+            "tls.key",
+            "--tls-client-ca",
+            "ca.pem",
+            "--allow-unauthenticated",
+        ],
     ] {
         let out = run(args);
         assert_eq!(out.status.code(), Some(2), "{args:?}");
@@ -148,6 +161,7 @@ fn help_names_every_flag_and_exits_zero() {
             "[default: 5]",
             "--tls-cert <PATH>",
             "--tls-key <PATH>",
+            "--tls-client-ca <PATH>",
             "--api-keys-file <PATH>",
             "--allow-unauthenticated",
             "--version",
@@ -996,8 +1010,8 @@ fn an_address_beyond_loopback_with_no_authentication_exits_with_two() {
                 stderr,
                 format!(
                     "persia-server: --listen {listen} is not a loopback address and the server would \
-                     authenticate no call: give --api-keys-file, or --allow-unauthenticated to serve everyone \
-                     who reaches the address\n"
+                     authenticate no call: give --api-keys-file or --tls-client-ca, or \
+                     --allow-unauthenticated to serve everyone who reaches the address\n"
                 ),
                 "{listen}"
             );
@@ -1211,4 +1225,110 @@ fn a_key_is_in_no_line_of_the_log_at_trace() {
         let lines: Vec<&str> = log.lines().filter(|line| line.contains(held)).collect();
         assert_eq!(lines, Vec::<&str>::new(), "{held} is in the log");
     }
+}
+
+/// SPEC §12.3 "Client certificates", §14 (ROADMAP 13.0.11): with `--tls-client-ca` beside the two TLS flags the
+/// binary asks every call for a client certificate of those CAs. A client that presents the TEST client's
+/// certificate is served, one that presents none is refused, and the start says what it asks for. The CA file alone
+/// satisfies the listen rule, with no warning: the address here is not loopback by that rule.
+#[cfg(unix)]
+#[test]
+fn the_tls_client_ca_flag_asks_every_call_for_a_client_certificate() {
+    use support::tls;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let (cert, key, ca) = (
+        tls::fixture_path(tls::SERVER.0),
+        tls::fixture_path(tls::SERVER.1),
+        tls::fixture_path(tls::CA),
+    );
+    let flags = [
+        "--tls-cert",
+        cert.to_str().unwrap(),
+        "--tls-key",
+        key.to_str().unwrap(),
+        "--tls-client-ca",
+        ca.to_str().unwrap(),
+    ];
+    let mut started = start_with(&path, &flags);
+    {
+        let runtime = support::Runtime::new();
+        let channel = tls::channel(&runtime, started.addr, Some(tls::CLIENT)).unwrap();
+        let mut certified = support::Client::new(channel);
+        let stats = runtime
+            .within(LIMIT, certified.stats(proto::StatsRequest {}))
+            .unwrap()
+            .into_inner();
+        assert!(stats.block_cache.is_some());
+        let mut bare = tls::client(&runtime, started.addr);
+        let refused = runtime
+            .within(LIMIT, bare.stats(proto::StatsRequest {}))
+            .unwrap_err();
+        assert_eq!(refused.code(), tonic::Code::Unauthenticated, "{refused}");
+        assert_eq!(
+            refused.metadata().get("persia-error-code").unwrap(),
+            "PERSIA_UNAUTHENTICATED"
+        );
+    }
+    let exit = started.signalled("-TERM");
+    let (log, _) = started.output();
+    assert_eq!(exit.code(), Some(0), "{log}");
+    assert!(log.contains("stopped"), "{log}");
+
+    let (exit, log) = started_and_stopped(MAPPED_LOOPBACK, &path, &flags);
+    assert_eq!(exit, Some(0), "{log}");
+    assert!(!log.contains("WARN"), "{log}");
+    assert!(
+        log.contains(
+            "authentication: every call needs a client certificate of the CAs in --tls-client-ca"
+        ),
+        "{log}"
+    );
+}
+
+/// SPEC §12.3, §14: a client CA file the server cannot read, or that holds no certificate, ends the start with exit
+/// status 1 and one line that names the flag and the path. No database is created.
+#[test]
+fn a_client_ca_file_the_server_refuses_exits_with_one_and_creates_no_database() {
+    use support::tls;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let (cert, key) = (
+        tls::fixture_path(tls::SERVER.0),
+        tls::fixture_path(tls::SERVER.1),
+    );
+    let (cert, key) = (cert.to_str().unwrap(), key.to_str().unwrap());
+    let missing = dir.path().join("missing.pem");
+    let missing = missing.to_str().unwrap();
+    for (ca, starts) in [
+        (
+            missing,
+            format!("persia-server: --tls-client-ca {missing}: "),
+        ),
+        // A private key where the CA certificates should be.
+        (
+            key,
+            format!(
+                "persia-server: --tls-client-ca {key}: the client CA file holds no certificate\n"
+            ),
+        ),
+    ] {
+        let out = run(&[
+            "--db",
+            path.to_str().unwrap(),
+            "--listen",
+            "127.0.0.1:0",
+            "--tls-cert",
+            cert,
+            "--tls-key",
+            key,
+            "--tls-client-ca",
+            ca,
+        ]);
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(1), "{stderr}");
+        assert!(stderr.starts_with(&starts), "{stderr}");
+        assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    }
+    assert_eq!(entries(dir.path()), Vec::<String>::new(), "nothing opened");
 }

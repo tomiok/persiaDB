@@ -691,3 +691,147 @@ fn a_key_is_asked_for_over_tls_as_over_cleartext() {
     drop(client);
     served.stop();
 }
+
+/// TLS with the TEST server's certificate that asks for client certificates of the TEST CA; and the two TEST keys,
+/// when `keys`.
+fn mtls(keys: bool) -> Security {
+    Security {
+        tls: Some(tls::server_mtls()),
+        api_keys: keys.then(|| ApiKeys::of_keys(&[TEST_KEY, SECOND_TEST_KEY])),
+    }
+}
+
+/// Whether a peer that presents `identity` is served nothing by the server at `addr`: its handshake fails, or,
+/// where the client's side of the handshake ends before the server has read the certificate (TLS 1.3), the
+/// connection is closed with no answer to the health check the peer asked.
+async fn is_served_nothing(addr: SocketAddr, peer: &Peer) -> bool {
+    use tokio::io::AsyncWriteExt as _;
+    let Ok(mut stream) = peer.connect(addr).await else {
+        return true;
+    };
+    // The write itself may fail: the server has closed by then, or closes meanwhile.
+    let _ = stream
+        .write_all(b"GET /livez HTTP/1.1\r\nhost: persia\r\n\r\n")
+        .await;
+    let closed = tokio::time::timeout(LIMIT, tls::until_closed(&mut stream)).await;
+    let Ok(answer) = closed else {
+        panic!("the server did not close the connection");
+    };
+    answer.is_empty()
+}
+
+/// SPEC §12.3 "Client certificates" (ROADMAP 13.0.11): with the clients' CAs, a client that presents a certificate
+/// of one of them is served. A peer that presents none finishes its handshake and reads the health checks; each of
+/// its calls is refused `UNAUTHENTICATED` with `PERSIA_UNAUTHENTICATED`, at its headers, and nothing it asked for
+/// is done. A peer that presents a certificate of another CA, or one that is not valid any more, fails its
+/// handshake and is served nothing, not a health check either. Under TLS 1.2 and under TLS 1.3.
+#[test]
+fn with_a_client_ca_a_call_needs_a_client_certificate_and_a_health_check_none() {
+    let served = Served::start_loaded(Load {
+        security: mtls(false),
+        ..Load::DEFAULT
+    });
+    let rt = &served.runtime;
+    let addr = served.addr;
+
+    let mut certified = Client::new(tls::channel(rt, addr, Some(tls::CLIENT)).unwrap());
+    let seq = served.commit(&mut certified);
+    assert_eq!(served.stats(&mut certified).manifest_seq, seq);
+
+    // No certificate: the handshake ends, and every call is refused. A `Put` that sends nothing is answered too.
+    let mut bare = tls::client(rt, addr);
+    let refused = rt
+        .within(LIMIT, bare.stats(proto::StatsRequest {}))
+        .unwrap_err();
+    assert_unauthenticated(&refused, "Stats");
+    let refused = rt
+        .within(LIMIT, bare.commit(proto::CommitRequest {}))
+        .unwrap_err();
+    assert_unauthenticated(&refused, "Commit");
+    let (silent, stream) = fed::<proto::PutRequest>();
+    let refused = rt.within(LIMIT, bare.put(stream)).unwrap_err();
+    assert_unauthenticated(&refused, "Put");
+    drop(silent);
+    assert_eq!(served.stats(&mut certified).manifest_seq, seq);
+
+    rt.block_on(async {
+        for version in [&rustls::version::TLS12, &rustls::version::TLS13] {
+            let peer = |identity| Peer {
+                alpn: vec!["http/1.1"],
+                only: Some(version),
+                identity,
+            };
+            // A health check needs no certificate, and a certificate does not hinder one.
+            for identity in [None, Some(tls::CLIENT)] {
+                let mut stream = peer(identity).connect(addr).await.unwrap();
+                assert_eq!(tls::get(&mut stream, "/livez").await, 200, "{identity:?}");
+                assert_eq!(tls::get(&mut stream, "/readyz").await, 200, "{identity:?}");
+            }
+            for identity in [tls::OTHER_CLIENT, tls::EXPIRED_CLIENT] {
+                assert!(
+                    is_served_nothing(addr, &peer(Some(identity))).await,
+                    "{identity:?} under {version:?}"
+                );
+            }
+        }
+    });
+    // The generated client with such a certificate: its connection fails, or its call does, by the transport and
+    // not by a status of the service.
+    for identity in [tls::OTHER_CLIENT, tls::EXPIRED_CLIENT] {
+        if let Ok(channel) = tls::channel(rt, addr, Some(identity)) {
+            let mut client = Client::new(channel);
+            let failed = rt
+                .within(LIMIT, client.stats(proto::StatsRequest {}))
+                .unwrap_err();
+            assert_eq!(text(failed.metadata(), ERROR_CODE), None, "{failed:?}");
+        }
+    }
+    // The failed handshakes left the server serving.
+    assert!(served.commit(&mut certified) >= seq);
+    drop((certified, bare));
+    served.stop();
+}
+
+/// SPEC §12.3: with a key file and the clients' CAs a call needs both, the certificate and the key. Each one
+/// alone is refused as a call with neither is. The health checks need neither.
+#[test]
+fn with_keys_and_a_client_ca_a_call_needs_both() {
+    let served = Served::start_loaded(Load {
+        security: mtls(true),
+        ..Load::DEFAULT
+    });
+    let rt = &served.runtime;
+    let addr = served.addr;
+    let mut certified = Client::new(tls::channel(rt, addr, Some(tls::CLIENT)).unwrap());
+    let mut bare = tls::client(rt, addr);
+    let stats = || proto::StatsRequest {};
+
+    rt.within(LIMIT, certified.stats(with_key(stats(), TEST_KEY)))
+        .unwrap();
+    let refused = rt.within(LIMIT, certified.stats(stats())).unwrap_err();
+    assert_unauthenticated(&refused, "a certificate and no key");
+    let refused = rt
+        .within(LIMIT, certified.stats(with_key(stats(), UNKNOWN_TEST_KEY)))
+        .unwrap_err();
+    assert_unauthenticated(&refused, "a certificate and an unknown key");
+    let refused = rt
+        .within(LIMIT, bare.stats(with_key(stats(), TEST_KEY)))
+        .unwrap_err();
+    assert_unauthenticated(&refused, "a key and no certificate");
+    let refused = rt.within(LIMIT, bare.stats(stats())).unwrap_err();
+    assert_unauthenticated(&refused, "neither");
+
+    rt.block_on(async {
+        let mut probe = Peer {
+            alpn: vec!["http/1.1"],
+            ..Peer::default()
+        }
+        .connect(addr)
+        .await
+        .unwrap();
+        assert_eq!(tls::get(&mut probe, "/livez").await, 200);
+        assert_eq!(tls::get(&mut probe, "/readyz").await, 200);
+    });
+    drop((certified, bare));
+    served.stop();
+}

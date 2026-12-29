@@ -117,8 +117,13 @@ pub struct Config {
 
     /// Start on an address that is not loopback with no authentication: whoever reaches it may call everything.
     /// Without this flag such a start is refused.
-    #[arg(long, conflicts_with = "api_keys_file")]
+    #[arg(long, conflicts_with_all = ["api_keys_file", "tls_client_ca"])]
     pub allow_unauthenticated: bool,
+
+    /// The CA certificates a client's certificate must chain to (mTLS): a PEM file, read once at the start, with
+    /// `--tls-cert` and `--tls-key`. With it every call needs a client certificate; the health checks need none.
+    #[arg(long, value_name = "PATH", requires = "tls_cert")]
+    pub tls_client_ca: Option<PathBuf>,
 }
 
 impl Config {
@@ -137,11 +142,13 @@ impl Config {
     pub fn check_listen(&self) -> Result<(), String> {
         if self.listens_beyond_loopback()
             && self.api_keys_file.is_none()
+            && self.tls_client_ca.is_none()
             && !self.allow_unauthenticated
         {
             return Err(format!(
                 "--listen {} is not a loopback address and the server would authenticate no call: give \
-                 --api-keys-file, or --allow-unauthenticated to serve everyone who reaches the address",
+                 --api-keys-file or --tls-client-ca, or --allow-unauthenticated to serve everyone who reaches \
+                 the address",
                 self.listen
             ));
         }
@@ -214,6 +221,7 @@ mod tests {
                 tls_key: None,
                 api_keys_file: None,
                 allow_unauthenticated: false,
+                tls_client_ca: None,
             }
         );
         assert!(config.listen.ip().is_loopback());
@@ -245,8 +253,14 @@ mod tests {
             "/etc/persia/tls.pem",
             "--tls-key",
             "/etc/persia/tls.key",
+            "--tls-client-ca",
+            "/etc/persia/clients.pem",
         ])
         .unwrap();
+        assert_eq!(
+            config.tls_client_ca,
+            Some(PathBuf::from("/etc/persia/clients.pem"))
+        );
         assert_eq!(config.tls_cert, Some(PathBuf::from("/etc/persia/tls.pem")));
         assert_eq!(config.tls_key, Some(PathBuf::from("/etc/persia/tls.key")));
         assert_eq!(config.api_keys_file, None);
@@ -317,6 +331,25 @@ mod tests {
                     "x",
                     "--api-keys-file",
                     "keys",
+                    "--allow-unauthenticated",
+                ],
+                ErrorKind::ArgumentConflict,
+            ),
+            // SPEC §12.3: client certificates are a part of TLS, and the same flag contradicts them too.
+            (
+                &["--db", "x", "--tls-client-ca", "ca.pem"],
+                ErrorKind::MissingRequiredArgument,
+            ),
+            (
+                &[
+                    "--db",
+                    "x",
+                    "--tls-cert",
+                    "tls.pem",
+                    "--tls-key",
+                    "tls.key",
+                    "--tls-client-ca",
+                    "ca.pem",
                     "--allow-unauthenticated",
                 ],
                 ErrorKind::ArgumentConflict,
@@ -438,15 +471,20 @@ mod tests {
                 "{refused}"
             );
             assert!(
-                refused.contains("--api-keys-file") && refused.contains("--allow-unauthenticated"),
+                refused.ends_with(
+                    "give --api-keys-file or --tls-client-ca, or --allow-unauthenticated to serve everyone \
+                     who reaches the address"
+                ),
                 "{refused}"
             );
-            // TLS alone is not authentication.
+            // TLS alone is not authentication; with the clients' CAs it is.
             let tls = ["--tls-cert", "tls.pem", "--tls-key", "tls.key"];
             assert!(with(beyond, &tls).check_listen().is_err(), "{beyond}");
+            let mtls = [&tls[..], &["--tls-client-ca", "ca.pem"]].concat();
             for satisfied in [
                 &["--api-keys-file", "keys"][..],
                 &["--allow-unauthenticated"],
+                &mtls,
             ] {
                 assert_eq!(
                     with(beyond, satisfied).check_listen(),

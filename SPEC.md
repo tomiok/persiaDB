@@ -5147,7 +5147,10 @@ or is not valid at that time, fails its handshake. A call on a connection whose 
 refused as a call with no key is: `UNAUTHENTICATED` with `PERSIA_UNAUTHENTICATED`, at its headers. With a key file
 too, a call needs both, the certificate and the key. A certificate is not mapped to an identity: any certificate
 of those CAs may call everything, and its names are not read. No revocation list is read: a certificate is taken
-back by replacing the CA.
+back by replacing the CA. Every certificate of the file is a trust anchor, whatever its extensions say: the server
+does not check that it is a CA's. With a client CA the server resumes no TLS session, so each connection's
+certificate is verified at its own handshake: a resumed session would carry the certificate its first handshake
+verified, also after that certificate expired.
 
 **The listen rule.** The server refuses to start on an address that is not loopback with neither a key file nor a
 client CA: a usage error (exit status 2), unless `--allow-unauthenticated` is given, a flag that says so by name

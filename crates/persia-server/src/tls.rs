@@ -4,6 +4,9 @@
 //! handshake reads; the handshake itself is the listener's (`incoming`), one task a connection. The files are read
 //! once, at the start ([`Tls::from_files`]): a reload is ROADMAP 13.0.51.
 //!
+//! With a client CA ([`Tls::with_client_ca`]) the handshake asks the peer for a certificate and verifies the one it
+//! presents; it lets a peer with none through, for the health checks, and the service refuses that peer's calls.
+//!
 //! Nothing here prints what a file holds. A failure names the flag, the path and a reason of this module's own or of
 //! rustls; the PEM parser's own errors can quote a line of the file, so they are never shown.
 
@@ -13,6 +16,8 @@ use std::sync::Arc;
 
 use rustls::pki_types::pem::{self, PemObject as _};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use rustls::server::danger::ClientCertVerifier;
+use rustls::server::{NoServerSessionStorage, WebPkiClientVerifier};
 use tokio_rustls::TlsAcceptor;
 
 /// The protocols the server offers in a handshake (ALPN), the one it prefers first (SPEC §12.3): HTTP/2 for the
@@ -50,6 +55,8 @@ pub enum TlsError {
     Key(String),
     /// The two together: the key is not the certificate's, or the library refuses the pair.
     Pair(String),
+    /// The CA certificates of the clients: why the file was refused.
+    ClientCa(String),
 }
 
 impl fmt::Display for TlsError {
@@ -58,6 +65,7 @@ impl fmt::Display for TlsError {
             Self::Certificate(why) => write!(f, "the certificate chain {why}"),
             Self::Key(why) => write!(f, "the private key {why}"),
             Self::Pair(why) => write!(f, "the certificate and its private key: {why}"),
+            Self::ClientCa(why) => write!(f, "the client CA file {why}"),
         }
     }
 }
@@ -98,11 +106,31 @@ fn private_key(pem: &[u8]) -> Result<PrivateKeyDer<'static>, String> {
     })
 }
 
-/// The server's TLS configuration (SPEC §12.3): its certificate chain and private key, TLS 1.2 and 1.3, and the
-/// protocols it offers. Cheap to clone: every clone is the same configuration.
+/// What verifies a client's certificate (SPEC §12.3 "Client certificates"): it chains to one of the certificates of
+/// `pem`, each a trust anchor, and is valid now. A peer that presents none is let through the handshake, so a probe
+/// reads the health checks; the service refuses that peer's calls.
+fn client_verifier(pem: &[u8]) -> Result<Arc<dyn ClientCertVerifier>, TlsError> {
+    let mut roots = rustls::RootCertStore::empty();
+    for ca in certificates(pem).map_err(TlsError::ClientCa)? {
+        // The library's reason names what it could not parse, never the bytes.
+        roots.add(ca).map_err(|err| {
+            TlsError::ClientCa(format!("holds a certificate the library refuses: {err}"))
+        })?;
+    }
+    WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider())
+        .allow_unauthenticated()
+        .build()
+        .map_err(|err| TlsError::ClientCa(format!("makes no verifier: {err}")))
+}
+
+/// The server's TLS configuration (SPEC §12.3): its certificate chain and private key, TLS 1.2 and 1.3, the
+/// protocols it offers, and the CAs of its clients when it asks for client certificates. Cheap to clone: every
+/// clone is the same configuration.
 #[derive(Clone)]
 pub struct Tls {
     acceptor: TlsAcceptor,
+    /// Whether the handshake asks the peer for a certificate.
+    asks_client_certificate: bool,
 }
 
 impl fmt::Debug for Tls {
@@ -119,37 +147,82 @@ impl Tls {
     /// # Errors
     /// A file that is not PEM or holds none of what it should, and a key that is not the certificate's.
     pub fn from_pem(cert: &[u8], key: &[u8]) -> Result<Self, TlsError> {
+        Self::build(cert, key, None)
+    }
+
+    /// [`Tls::from_pem`], with client certificates (SPEC §12.3 "Client certificates"): `client_ca` is the bytes of a
+    /// PEM file of one or more CA certificates. The handshake asks the peer for a certificate and does not require
+    /// one. A certificate that does not chain to one of those CAs, or is not valid now, fails the handshake; a peer
+    /// that presents none finishes it, and the service refuses its calls. Every certificate of the file is a trust
+    /// anchor, whatever its extensions say. No session is resumed, so every connection's certificate is verified
+    /// at its own handshake.
+    ///
+    /// # Errors
+    /// [`Tls::from_pem`]'s, and a CA file that is not PEM, holds no certificate, or holds one the library refuses.
+    pub fn with_client_ca(cert: &[u8], key: &[u8], client_ca: &[u8]) -> Result<Self, TlsError> {
+        Self::build(cert, key, Some(client_ca))
+    }
+
+    fn build(cert: &[u8], key: &[u8], client_ca: Option<&[u8]>) -> Result<Self, TlsError> {
         let chain = certificates(cert).map_err(TlsError::Certificate)?;
         let key = private_key(key).map_err(TlsError::Key)?;
-        let mut config = rustls::ServerConfig::builder_with_provider(provider())
+        let builder = rustls::ServerConfig::builder_with_provider(provider())
             .with_safe_default_protocol_versions()
-            .map_err(|err| TlsError::Pair(err.to_string()))?
-            .with_no_client_auth()
+            .map_err(|err| TlsError::Pair(err.to_string()))?;
+        let builder = match client_ca {
+            Some(pem) => builder.with_client_cert_verifier(client_verifier(pem)?),
+            None => builder.with_no_client_auth(),
+        };
+        let mut config = builder
             .with_single_cert(chain, key)
             .map_err(|err| TlsError::Pair(err.to_string()))?;
         config.alpn_protocols = ALPN.iter().map(|name| name.to_vec()).collect();
+        if client_ca.is_some() {
+            // A resumed session carries the certificate its first handshake verified, and is not verified again:
+            // a certificate that expired since would still authenticate. So nothing is resumed (SPEC §12.3).
+            config.session_storage = Arc::new(NoServerSessionStorage {});
+            config.send_tls13_tickets = 0;
+        }
         Ok(Self {
             acceptor: TlsAcceptor::from(Arc::new(config)),
+            asks_client_certificate: client_ca.is_some(),
         })
     }
 
-    /// [`Tls::from_pem`] of the files `--tls-cert` and `--tls-key` name (SPEC §14).
+    /// The configuration of the files `--tls-cert`, `--tls-key` and, when given, `--tls-client-ca` name (SPEC
+    /// §14): [`Tls::from_pem`], or [`Tls::with_client_ca`].
     ///
     /// # Errors
-    /// A file that cannot be read, and [`Tls::from_pem`]'s. The message names the flag and the path, never what
-    /// the file holds.
-    pub fn from_files(cert: &Path, key: &Path) -> anyhow::Result<Self> {
+    /// A file that cannot be read, and [`Tls::with_client_ca`]'s. The message names the flag and the path, never
+    /// what the file holds.
+    pub fn from_files(cert: &Path, key: &Path, client_ca: Option<&Path>) -> anyhow::Result<Self> {
         let cert_pem = read("--tls-cert", cert)?;
         let key_pem = read("--tls-key", key)?;
-        Self::from_pem(&cert_pem, &key_pem).map_err(|err| match &err {
-            TlsError::Certificate(_) => anyhow::anyhow!("--tls-cert {}: {err}", cert.display()),
-            TlsError::Key(_) => anyhow::anyhow!("--tls-key {}: {err}", key.display()),
-            TlsError::Pair(_) => anyhow::anyhow!(
+        let ca_pem = match client_ca {
+            Some(path) => Some(read("--tls-client-ca", path)?),
+            None => None,
+        };
+        Self::build(&cert_pem, &key_pem, ca_pem.as_deref()).map_err(|err| match (&err, client_ca) {
+            (TlsError::Certificate(_), _) => {
+                anyhow::anyhow!("--tls-cert {}: {err}", cert.display())
+            }
+            (TlsError::Key(_), _) => anyhow::anyhow!("--tls-key {}: {err}", key.display()),
+            (TlsError::ClientCa(_), Some(ca)) => {
+                anyhow::anyhow!("--tls-client-ca {}: {err}", ca.display())
+            }
+            (TlsError::Pair(_) | TlsError::ClientCa(_), _) => anyhow::anyhow!(
                 "--tls-cert {} and --tls-key {}: {err}",
                 cert.display(),
                 key.display()
             ),
         })
+    }
+
+    /// Whether the handshake asks the peer for a certificate (`--tls-client-ca`): the service then refuses a call
+    /// on a connection whose peer presented none (SPEC §12.3).
+    #[must_use]
+    pub const fn asks_client_certificate(&self) -> bool {
+        self.asks_client_certificate
     }
 
     /// What makes a connection's handshake.
@@ -174,6 +247,7 @@ mod tests {
     const SERVER_KEY: &[u8] = include_bytes!("../tests/fixtures/tls/test-server.key");
     const CLIENT_KEY: &[u8] = include_bytes!("../tests/fixtures/tls/test-client.key");
     const CA_CERT: &[u8] = include_bytes!("../tests/fixtures/tls/test-ca.pem");
+    const OTHER_CA_CERT: &[u8] = include_bytes!("../tests/fixtures/tls/test-other-ca.pem");
 
     #[test]
     fn a_certificate_and_its_key_make_a_configuration_that_offers_h2_and_http1() {
@@ -260,20 +334,20 @@ mod tests {
     fn a_file_that_cannot_be_read_names_its_flag_and_path() {
         let dir = tempfile::tempdir().unwrap();
         let (cert, key) = (dir.path().join("cert.pem"), dir.path().join("key.pem"));
-        let missing = Tls::from_files(&cert, &key).unwrap_err().to_string();
+        let missing = Tls::from_files(&cert, &key, None).unwrap_err().to_string();
         assert!(
             missing.starts_with(&format!("--tls-cert {}: ", cert.display())),
             "{missing}"
         );
         std::fs::write(&cert, SERVER_CERT).unwrap();
-        let missing = Tls::from_files(&cert, &key).unwrap_err().to_string();
+        let missing = Tls::from_files(&cert, &key, None).unwrap_err().to_string();
         assert!(
             missing.starts_with(&format!("--tls-key {}: ", key.display())),
             "{missing}"
         );
         // The private key file holds a certificate: the message names the flag, the path and the reason.
         std::fs::write(&key, SERVER_CERT).unwrap();
-        let wrong = Tls::from_files(&cert, &key).unwrap_err().to_string();
+        let wrong = Tls::from_files(&cert, &key, None).unwrap_err().to_string();
         assert_eq!(
             wrong,
             format!(
@@ -282,7 +356,7 @@ mod tests {
             )
         );
         std::fs::write(&key, CLIENT_KEY).unwrap();
-        let pair = Tls::from_files(&cert, &key).unwrap_err().to_string();
+        let pair = Tls::from_files(&cert, &key, None).unwrap_err().to_string();
         assert!(
             pair.starts_with(&format!(
                 "--tls-cert {} and --tls-key {}: ",
@@ -292,6 +366,109 @@ mod tests {
             "{pair}"
         );
         std::fs::write(&key, SERVER_KEY).unwrap();
-        Tls::from_files(&cert, &key).unwrap();
+        Tls::from_files(&cert, &key, None).unwrap();
+    }
+
+    /// SPEC §12.3 "Client certificates": with a client CA the configuration asks for client certificates and
+    /// resumes no session, so every connection's certificate is verified at its own handshake. Without one it asks
+    /// for none, and sessions are resumed as the library has it.
+    #[test]
+    fn a_client_ca_makes_a_configuration_that_asks_for_certificates_and_resumes_nothing() {
+        let plain = Tls::from_pem(SERVER_CERT, SERVER_KEY).unwrap();
+        assert!(!plain.asks_client_certificate());
+        assert!(plain.acceptor().config().session_storage.can_cache());
+        assert_ne!(plain.acceptor().config().send_tls13_tickets, 0);
+
+        let asking = Tls::with_client_ca(SERVER_CERT, SERVER_KEY, CA_CERT).unwrap();
+        assert!(asking.asks_client_certificate());
+        let config = asking.acceptor().config();
+        assert!(!config.session_storage.can_cache());
+        assert_eq!(config.send_tls13_tickets, 0);
+        assert_eq!(
+            config.alpn_protocols,
+            [b"h2".to_vec(), b"http/1.1".to_vec()]
+        );
+        assert_eq!(format!("{asking:?}"), "Tls { .. }");
+        // A file of two CAs.
+        let two = [CA_CERT, OTHER_CA_CERT].concat();
+        assert!(
+            Tls::with_client_ca(SERVER_CERT, SERVER_KEY, &two)
+                .unwrap()
+                .asks_client_certificate()
+        );
+    }
+
+    /// SPEC §12.3: a client CA file that holds no certificate, or one the library cannot read, is refused with a
+    /// reason that quotes nothing of it.
+    #[test]
+    fn a_client_ca_file_that_is_not_one_is_refused_without_quoting_it() {
+        let not_base64 = "-----BEGIN CERTIFICATE-----\nMARKER-must-not-be-printed!!\n-----END CERTIFICATE-----\n";
+        for (ca, expected) in [
+            (&b""[..], "the client CA file holds no certificate"),
+            (SERVER_KEY, "the client CA file holds no certificate"),
+            (
+                not_base64.as_bytes(),
+                "the client CA file has a PEM section that is not base64",
+            ),
+        ] {
+            let err = Tls::with_client_ca(SERVER_CERT, SERVER_KEY, ca).unwrap_err();
+            assert!(matches!(err, TlsError::ClientCa(_)), "{err}");
+            assert_eq!(err.to_string(), expected);
+        }
+        // A certificate section whose bytes are no certificate: base64 of "MARKER-must-not-be-printed".
+        let no_certificate = "-----BEGIN CERTIFICATE-----\nTUFSS0VSLW11c3Qtbm90LWJlLXByaW50ZWQ=\n-----END CERTIFICATE-----\n";
+        let err = Tls::with_client_ca(SERVER_CERT, SERVER_KEY, no_certificate.as_bytes())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.starts_with("the client CA file holds a certificate the library refuses: "),
+            "{err}"
+        );
+        assert!(
+            !err.contains("MARKER") && !err.contains("TUFSS0VS"),
+            "{err}"
+        );
+        // The server's own files are still checked first.
+        let err = Tls::with_client_ca(SERVER_KEY, SERVER_KEY, CA_CERT).unwrap_err();
+        assert!(matches!(err, TlsError::Certificate(_)), "{err}");
+    }
+
+    /// SPEC §14: a client CA file the server cannot read or refuses is named by its flag and its path.
+    #[test]
+    fn a_client_ca_file_that_is_refused_names_its_flag_and_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cert, key, ca) = (
+            dir.path().join("cert.pem"),
+            dir.path().join("key.pem"),
+            dir.path().join("ca.pem"),
+        );
+        std::fs::write(&cert, SERVER_CERT).unwrap();
+        std::fs::write(&key, SERVER_KEY).unwrap();
+        let missing = Tls::from_files(&cert, &key, Some(&ca))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            missing.starts_with(&format!("--tls-client-ca {}: ", ca.display())),
+            "{missing}"
+        );
+        std::fs::write(&ca, SERVER_KEY).unwrap();
+        let refused = Tls::from_files(&cert, &key, Some(&ca))
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            refused,
+            format!(
+                "--tls-client-ca {}: the client CA file holds no certificate",
+                ca.display()
+            )
+        );
+        std::fs::write(&ca, CA_CERT).unwrap();
+        let tls = Tls::from_files(&cert, &key, Some(&ca)).unwrap();
+        assert!(tls.asks_client_certificate());
+        assert!(
+            !Tls::from_files(&cert, &key, None)
+                .unwrap()
+                .asks_client_certificate()
+        );
     }
 }

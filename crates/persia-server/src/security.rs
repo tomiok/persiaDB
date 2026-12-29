@@ -10,7 +10,8 @@ use crate::tls::Tls;
 /// every peer may call everything, which is what the server does on loopback with no flag.
 #[derive(Debug, Clone)]
 pub struct Security {
-    /// TLS on every connection (`--tls-cert`, `--tls-key`). Without it the port serves cleartext only.
+    /// TLS on every connection (`--tls-cert`, `--tls-key`), with the clients' CAs when the server asks for client
+    /// certificates (`--tls-client-ca`). Without it the port serves cleartext only.
     pub tls: Option<Tls>,
     /// The API keys (`--api-keys-file`): with them every call carries one. Without them no call needs a key.
     pub api_keys: Option<ApiKeys>,
@@ -36,7 +37,9 @@ impl Security {
     /// what the file holds.
     pub fn from_config(config: &Config) -> anyhow::Result<Self> {
         let tls = match (&config.tls_cert, &config.tls_key) {
-            (Some(cert), Some(key)) => Some(Tls::from_files(cert, key)?),
+            (Some(cert), Some(key)) => {
+                Some(Tls::from_files(cert, key, config.tls_client_ca.as_deref())?)
+            }
             // The flags come together or not at all: a usage error before this (`Config`).
             _ => None,
         };
@@ -47,10 +50,17 @@ impl Security {
         Ok(Self { tls, api_keys })
     }
 
-    /// Whether a call must show something: a key. The listen rule asks (SPEC §12.3).
+    /// Whether a call needs a client certificate: TLS with the clients' CAs (SPEC §12.3 "Client certificates").
     #[must_use]
-    pub const fn authenticates(&self) -> bool {
-        self.api_keys.is_some()
+    pub fn asks_client_certificate(&self) -> bool {
+        self.tls.as_ref().is_some_and(Tls::asks_client_certificate)
+    }
+
+    /// Whether a call must show something: a key, a client certificate, or both. The listen rule asks (SPEC
+    /// §12.3).
+    #[must_use]
+    pub fn authenticates(&self) -> bool {
+        self.api_keys.is_some() || self.asks_client_certificate()
     }
 }
 
@@ -58,6 +68,8 @@ impl Security {
 /// at `debug`, by its kind and never with what the call carried.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Refused {
+    /// The server asks for client certificates, and the connection's peer presented none.
+    NoCertificate,
     /// The call has no `authorization` header.
     Missing,
     /// The header is not `Bearer` and a key within the rule, or there are several.
@@ -70,6 +82,7 @@ impl Refused {
     /// The cause's kind, for the log: a fixed text.
     pub(crate) const fn kind(self) -> &'static str {
         match self {
+            Self::NoCertificate => "no client certificate",
             Self::Missing => "no authorization header",
             Self::Malformed => "a malformed authorization header",
             Self::Unknown => "an unknown key",
@@ -81,6 +94,8 @@ impl Refused {
 /// the handshake being the listener's.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Auth {
+    /// Whether a call needs a connection whose peer presented a certificate.
+    certificate: bool,
     keys: Option<ApiKeys>,
 }
 
@@ -88,12 +103,19 @@ impl Auth {
     /// The checks `security` asks for.
     pub(crate) fn of(security: &Security) -> Self {
         Self {
+            certificate: security.asks_client_certificate(),
             keys: security.api_keys.clone(),
         }
     }
 
-    /// Whether a call with these headers may run (SPEC §12.3): with keys, it carries one of them.
-    pub(crate) fn check(&self, headers: &HeaderMap) -> Result<(), Refused> {
+    /// Whether a call with these headers may run (SPEC §12.3), on a connection whose peer presented a verified
+    /// certificate or not (`certified`): with client certificates the peer presented one, and with keys the call
+    /// carries one of them. With both it needs both, and the certificate is asked first: a peer with none learns
+    /// nothing of a key.
+    pub(crate) fn check(&self, headers: &HeaderMap, certified: bool) -> Result<(), Refused> {
+        if self.certificate && !certified {
+            return Err(Refused::NoCertificate);
+        }
         let Some(keys) = &self.keys else {
             return Ok(());
         };

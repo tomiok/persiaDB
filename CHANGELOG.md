@@ -327,6 +327,14 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   server binds; one the server refuses ends the start with exit status 1 and a line that names the flag, the path
   and the line's number, never what the line holds. A key is written to no log, status or span, and the server
   counts no failed attempts (ROADMAP 13.0.52). Replacing the keys needs a restart (ROADMAP 13.0.51).
+- `persia-server` takes client certificates, mTLS (ROADMAP 13.0.11; SPEC §12.3 "Client certificates", §14,
+  ADR-0080 item 6): `--tls-client-ca <PATH>`, with the two TLS flags, names a PEM file of one or more CA
+  certificates. The handshake then asks the peer for a certificate and does not require one, so a probe without one
+  still reads `/livez` and `/readyz`; a call on a connection whose peer presented none is refused `UNAUTHENTICATED`
+  with `PERSIA_UNAUTHENTICATED`, at its headers. A certificate that does not chain to one of those CAs, or is not
+  valid at that time, fails the handshake. With a key file too a call needs both. A certificate maps to no identity:
+  any certificate of those CAs may call everything, and no revocation list is read. With a client CA the server
+  resumes no TLS session. The flag satisfies the listen rule below, and `--allow-unauthenticated` is refused with it.
 - `persia`: `ErrorCode::Unauthenticated`, number 16, `PERSIA_UNAUTHENTICATED` (SPEC §12.3, `docs/sdk/c-abi.md`):
   the code of a call the server refuses for its credentials. It is reserved for the server and its clients: no call
   of the embedded API returns it. `ErrorCode::ALL` has 16 codes.
@@ -366,9 +374,10 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   that needs no preflight. Every gRPC client sends the content type, so no client changes.
 - `persia-server` does not start on an address that is not loopback with no authentication (ROADMAP 13.0.11; SPEC
   §12.3 "The listen rule", ADR-0080 item 7): a `--listen` other than `127.0.0.0/8` and `::1` needs
-  `--api-keys-file`, or the new `--allow-unauthenticated`, which says by name that whoever reaches the address may
-  call everything. Without either the start is a usage error (exit status 2) that names the address and both flags;
-  TLS alone does not satisfy the rule, and the two flags together are a usage error. Until now such a start served
+  `--api-keys-file` or `--tls-client-ca`, or the new `--allow-unauthenticated`, which says by name that whoever
+  reaches the address may call everything. Without one of them the start is a usage error (exit status 2) that names
+  the address and the flags; TLS alone does not satisfy the rule, and `--allow-unauthenticated` with either of the
+  other two is a usage error. Until now such a start served
   every peer. The server warns at its start when keys travel without TLS beyond loopback, and when
   `--allow-unauthenticated` is used there. A start on loopback, the default, is as before.
 - `persia-server` accepts HTTP/1.1 beside HTTP/2, for its health checks (ROADMAP 13.0.9; SPEC §12.2 "Health"). The

@@ -220,7 +220,11 @@ impl<S> WithRequestId<S> {
         span: &tracing::Span,
         id: &RequestId,
     ) -> Option<Response<ResBody>> {
-        let checked = self.auth.check(request.headers());
+        let certified = request
+            .extensions()
+            .get::<ConnInfo>()
+            .is_some_and(|conn| conn.client_cert);
+        let checked = self.auth.check(request.headers(), certified);
         request.headers_mut().remove(AUTHORIZATION);
         let refused = checked.err()?;
         span.in_scope(|| tracing::debug!(cause = refused.kind(), "refused: not authenticated"));
@@ -1394,6 +1398,15 @@ mod tests {
             });
     }
 
+    /// `request`, as one that arrived on a connection of the health checks' reserve.
+    fn of_the_reserve(mut request: Request<()>) -> Request<()> {
+        request.extensions_mut().insert(ConnInfo {
+            reserve: true,
+            ..ConnInfo::default()
+        });
+        request
+    }
+
     /// SPEC §12.2 "Load limits" and "Health" (ROADMAP 13.0.44): a connection of the reserve serves the health
     /// checks and nothing else. A check over HTTP/1.1 ends its connection (`connection: close`), so the next probe
     /// makes its own; one over HTTP/2 or on a connection of the limit does not. A call is refused with its id,
@@ -1406,10 +1419,6 @@ mod tests {
         let mut service = WithRequestId::new(waits, Limits::DEFAULT)
             .probed(Arc::clone(&node))
             .at_most(1);
-        let of_the_reserve = |mut request: Request<()>| {
-            request.extensions_mut().insert(ConnInfo { reserve: true });
-            request
-        };
         let probe = |version: Version| {
             let mut request = Request::new(());
             *request.version_mut() = version;
@@ -1682,10 +1691,6 @@ mod tests {
             assert_eq!(header(&answer, status::ERROR_CODE_KEY), "PERSIA_TRANSIENT");
 
             // The same on a connection of the health checks' reserve, which refuses every call.
-            let of_the_reserve = |mut request: Request<()>| {
-                request.extensions_mut().insert(ConnInfo { reserve: true });
-                request
-            };
             let request = of_the_reserve(commit_request("auth-reserve"));
             let answer = now(&mut service.call(request)).unwrap();
             is_unauthenticated(&answer, "auth-reserve");
@@ -1792,5 +1797,110 @@ mod tests {
             assert_eq!(answer.headers().get(GRPC_STATUS), None, "{values:?}");
             assert_eq!(seen.lock().unwrap().len(), 1, "{values:?}");
         }
+    }
+
+    /// TEST certificates (`tests/fixtures/tls`): public, never a real credential.
+    const SERVER_CERT: &[u8] = include_bytes!("../tests/fixtures/tls/test-server.pem");
+    const SERVER_KEY: &[u8] = include_bytes!("../tests/fixtures/tls/test-server.key");
+    const CA_CERT: &[u8] = include_bytes!("../tests/fixtures/tls/test-ca.pem");
+
+    /// SPEC §12.3 "Client certificates" (ROADMAP 13.0.11): with the clients' CAs, a call on a connection whose peer
+    /// presented no certificate is refused as a call with no key is, and never reaches the service; on a
+    /// connection whose peer presented one it is served. With a key file too a call needs both, and the
+    /// certificate is asked first. A connection the listener said nothing of presented none.
+    #[test]
+    fn a_call_on_a_connection_without_a_client_certificate_is_refused() {
+        crate::test_log::capture();
+        let tls = crate::Tls::with_client_ca(SERVER_CERT, SERVER_KEY, CA_CERT).unwrap();
+        let bearer = format!("Bearer {TEST_KEY}");
+        // The id, whether the server has keys, what the connection says of a certificate, whether the call
+        // carries the key; and the cause of the refusal, or none for a call that is served.
+        let cases = [
+            (
+                "cert-0",
+                false,
+                Some(false),
+                false,
+                Some("no client certificate"),
+            ),
+            ("cert-1", false, None, false, Some("no client certificate")),
+            ("cert-2", false, Some(true), false, None),
+            (
+                "cert-3",
+                true,
+                Some(false),
+                false,
+                Some("no client certificate"),
+            ),
+            (
+                "cert-4",
+                true,
+                Some(false),
+                true,
+                Some("no client certificate"),
+            ),
+            ("cert-5", true, None, true, Some("no client certificate")),
+            (
+                "cert-6",
+                true,
+                Some(true),
+                false,
+                Some("no authorization header"),
+            ),
+            ("cert-7", true, Some(true), true, None),
+        ];
+        for (id, keys, conn, key, cause) in cases {
+            let stub = SeesHeaders::default();
+            let seen = Arc::clone(&stub.0);
+            let auth = Auth::of(&Security {
+                tls: Some(tls.clone()),
+                api_keys: keys.then(|| ApiKeys::of_keys(&[TEST_KEY])),
+            });
+            let mut service = WithRequestId::new(stub, Limits::DEFAULT)
+                .authenticated(auth)
+                .probed(Arc::new(Node::opening(1)));
+            let mut request = commit_request(id);
+            if key {
+                request = with_authorization(request, &[bearer.as_str()]);
+            }
+            if let Some(client_cert) = conn {
+                request.extensions_mut().insert(ConnInfo {
+                    client_cert,
+                    ..ConnInfo::default()
+                });
+            }
+            let answer = block_on(async { now(&mut service.call(request)).unwrap() });
+            let reached = seen.lock().unwrap().len();
+            let Some(cause) = cause else {
+                assert_eq!(answer.headers().get(GRPC_STATUS), None, "{id}: served");
+                assert_eq!(reached, 1, "{id}");
+                continue;
+            };
+            assert_eq!(answer.headers().get(GRPC_STATUS).unwrap(), "16", "{id}");
+            assert_eq!(
+                answer.headers().get(status::ERROR_CODE_KEY).unwrap(),
+                "PERSIA_UNAUTHENTICATED",
+                "{id}"
+            );
+            assert_eq!(id_of(&answer), id);
+            assert_eq!(reached, 0, "{id}: the call never reached the service");
+            let lines = crate::test_log::lines(&format!("request_id={id}}}"));
+            assert_eq!(lines.len(), 1, "{lines:#?}");
+            let expected = format!("refused: not authenticated cause=\"{cause}\"");
+            assert!(lines.first().unwrap().contains(&expected), "{lines:#?}");
+        }
+
+        // A health check needs no certificate: a probe has none (SPEC §12.2 "Health").
+        let auth = Auth::of(&Security {
+            tls: Some(tls),
+            api_keys: None,
+        });
+        let mut service = WithRequestId::new(Waits::new(false), Limits::DEFAULT)
+            .authenticated(auth)
+            .probed(Arc::new(Node::opening(1)));
+        let mut probe = Request::new(());
+        *probe.uri_mut() = "/livez".parse().unwrap();
+        let answer = block_on(async { now(&mut service.call(probe)).unwrap() });
+        assert_eq!(answer.status(), StatusCode::OK);
     }
 }
