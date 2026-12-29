@@ -329,7 +329,10 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   included; `/livez` and `/readyz` need none. Every key may call everything. The file is read once, before the
   server binds; one the server refuses ends the start with exit status 1 and a line that names the flag, the path
   and the line's number, never what the line holds. A key is written to no log, status or span, and the server
-  counts no failed attempts (ROADMAP 13.0.52). Replacing the keys needs a restart (ROADMAP 13.0.51).
+  counts no failed attempts (ROADMAP 13.0.52). Replacing the keys needs a restart (ROADMAP 13.0.51). Known defect
+  (ROADMAP 13.0.54; SPEC §12.2 "Load"): after some 4 178 calls of one connection that were refused before their
+  message was read, for a key or at `--max-concurrent-requests`, the transport ends that connection, and its
+  client connects again.
 - `persia-server` takes client certificates, mTLS (ROADMAP 13.0.11; SPEC §12.3 "Client certificates", §14,
   ADR-0080 item 6): `--tls-client-ca <PATH>`, with the two TLS flags, names a PEM file of one or more CA
   certificates. The handshake then asks the peer for a certificate and does not require one, so a probe without one

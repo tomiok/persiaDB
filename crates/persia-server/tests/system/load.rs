@@ -122,7 +122,7 @@ fn health_over_http2(peer: &mut Peer, path: &str, context: &str) -> String {
 /// 13.0.44): refused by the service, `UNAVAILABLE` with `PERSIA_TRANSIENT` and a request id, for the limit on
 /// connections.
 #[track_caller]
-fn assert_refused_for_the_reserve(status: &Status, context: &str) {
+pub(super) fn assert_refused_for_the_reserve(status: &Status, context: &str) {
     assert!(answered(status), "{context}: {status:?}");
     assert_eq!(status.code(), Code::Unavailable, "{context}: {status:?}");
     assert_eq!(
@@ -326,7 +326,7 @@ fn a_peer_that_sends_nothing_is_closed_after_ten_seconds_and_frees_its_place() {
 /// moment, so an open call whose headers the service gets in such a moment is refused itself (seen once in some
 /// 10 runs); and a machine that stalls for `wait` shows nothing. [`ATTEMPTS`] bounds them: a server whose open
 /// call holds no place fails the test instead of hanging it.
-fn refused_within(
+pub(super) fn refused_within(
     runtime: &support::Runtime,
     other: &mut Client,
     wait: Duration,
@@ -342,7 +342,7 @@ fn refused_within(
 }
 
 /// How often a test opens the call that is to hold the one place ([`refused_within`]).
-const ATTEMPTS: usize = 5;
+pub(super) const ATTEMPTS: usize = 5;
 
 /// `--max-concurrent-requests 1` on the binary (SPEC §12.2 "Load limits"): while a `Put` stream is open on one
 /// connection, a call on another is `UNAVAILABLE` with `PERSIA_TRANSIENT` and a request id, and the health checks

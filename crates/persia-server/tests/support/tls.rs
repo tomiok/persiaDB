@@ -57,6 +57,22 @@ pub fn server_mtls() -> persia_server::Tls {
         .unwrap()
 }
 
+/// Where a client over TLS connects to the server at `addr`: one that trusts the TEST CA and presents `identity`,
+/// a certificate and its key, when it has one. For a client that connects on a runtime of its own; [`channel`]
+/// connects on a [`Runtime`].
+pub fn endpoint(
+    addr: SocketAddr,
+    identity: Option<(&str, &str)>,
+) -> Result<Endpoint, tonic::transport::Error> {
+    let mut tls = ClientTlsConfig::new().ca_certificate(Certificate::from_pem(fixture(CA)));
+    if let Some((cert, key)) = identity {
+        tls = tls.identity(Identity::from_pem(fixture(cert), fixture(key)));
+    }
+    Endpoint::from_shared(format!("https://{addr}"))
+        .unwrap()
+        .tls_config(tls)
+}
+
 /// A channel over TLS to the server at `addr`, from a client that trusts the TEST CA and presents `identity`, a
 /// certificate and its key, when it has one. An error is a handshake the server or the client refused.
 pub fn channel(
@@ -64,14 +80,7 @@ pub fn channel(
     addr: SocketAddr,
     identity: Option<(&str, &str)>,
 ) -> Result<Channel, tonic::transport::Error> {
-    let mut tls = ClientTlsConfig::new().ca_certificate(Certificate::from_pem(fixture(CA)));
-    if let Some((cert, key)) = identity {
-        tls = tls.identity(Identity::from_pem(fixture(cert), fixture(key)));
-    }
-    let endpoint = Endpoint::from_shared(format!("https://{addr}"))
-        .unwrap()
-        .tls_config(tls)?;
-    runtime.block_on(endpoint.connect())
+    runtime.block_on(endpoint(addr, identity)?.connect())
 }
 
 /// A generated client over TLS that trusts the TEST CA and presents no certificate.

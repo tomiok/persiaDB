@@ -21,6 +21,9 @@
 //!   that never speaks, concurrent calls, the request timeout, the streams a connection may make the server reset,
 //!   a header list over the transport's limit; and the health checks (ROADMAP 13.0.9, 13.0.19) over HTTP/1.1, of
 //!   a poisoned server (in `resources`) and during a stop.
+//! - `security`: TLS, API keys and client certificates under the binary's flags (ROADMAP 13.0.11): valid and refused
+//!   clients under load, a stop and a kill under TLS writes, and handshakes that never finish against the connection
+//!   limit and the reserve.
 //! - `defects`: what the scenarios found and is not fixed yet, as ignored tests with their ROADMAP leaves, and the
 //!   tests of the ones fixed since, which run.
 //!
@@ -39,6 +42,7 @@
 //! and after the stops of `crash`, `stop` and the refused writes of `resources` ([`verify`]). The two loops that
 //! write blobs to disk have a variable only, which the feature leaves alone: the rounds of
 //! `PERSIA_SYSTEM_BLOB_CRASH_ROUNDS` and of `PERSIA_SYSTEM_BLOB_MEMORY_ROUNDS`.
+//! The rounds under TLS have theirs: `PERSIA_SYSTEM_TLS_STOP_ROUNDS` and `PERSIA_SYSTEM_TLS_KILL_ROUNDS`.
 //!
 //! Linux only. The stop is a signal, and the refused write and the missing descriptors are `ulimit`'s, so the
 //! scenarios need a Unix; they were written and measured on Linux, and no other Unix has run them (ROADMAP 13.0.21).
@@ -58,6 +62,7 @@ mod limits;
 mod load;
 mod peer;
 mod resources;
+mod security;
 mod signals;
 mod soak;
 mod stop;

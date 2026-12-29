@@ -12,7 +12,7 @@ use std::os::unix::process::ExitStatusExt as _;
 use super::*;
 
 /// A server over the database at `path`, started with `flags` after the ones every scenario gives.
-fn started_with(path: &Path, flags: &[&str], context: &str) -> Server {
+pub(super) fn started_with(path: &Path, flags: &[&str], context: &str) -> Server {
     let mut command = command(path);
     command.args(flags);
     Server::launch(command).unwrap_or_else(|(exit, log)| {
@@ -37,7 +37,7 @@ fn holding_the_stop(addr: SocketAddr, context: &str) -> std::net::TcpStream {
 }
 
 /// Waits, up to [`LIMIT`], until the server's log says that it saw the signal.
-fn wait_for_the_signal(server: &Server, context: &str) {
+pub(super) fn wait_for_the_signal(server: &Server, context: &str) {
     let started = Instant::now();
     while !server.log().contains("SIGTERM") {
         assert!(
@@ -50,7 +50,12 @@ fn wait_for_the_signal(server: &Server, context: &str) {
 }
 
 /// Waits, up to [`LIMIT`], until the clients were answered `target` times.
-fn wait_for_answers(answers: &AtomicUsize, target: usize, server: &Server, context: &str) {
+pub(super) fn wait_for_answers(
+    answers: &AtomicUsize,
+    target: usize,
+    server: &Server,
+    context: &str,
+) {
     let started = Instant::now();
     while answers.load(Ordering::SeqCst) < target {
         assert!(
@@ -288,28 +293,50 @@ fn searches_running_at_the_bound_are_answered_and_the_stop_exits_in_time() {
 }
 
 /// What one writer was told.
-struct Written {
+pub(super) struct Written {
     /// The ids of every document of a `Put` stream that was answered OK.
-    answered: BTreeSet<String>,
+    pub(super) answered: BTreeSet<String>,
     /// The ids of the stream that the failed call was sending, in the order sent; empty when it was a `Commit`.
-    doubt: Vec<String>,
-    commits: usize,
+    pub(super) doubt: Vec<String>,
+    pub(super) commits: usize,
     /// The call that failed, and its status.
-    last: &'static str,
-    status: Status,
+    pub(super) last: &'static str,
+    pub(super) status: Status,
+}
+
+/// `message` as a request that carries `key`, for a server that asks its calls for one (SPEC §12.3), and as it is
+/// for a server that asks for none.
+pub(super) fn carrying<T>(message: T, key: Option<&str>) -> tonic::Request<T> {
+    match key {
+        Some(key) => support::with_key(message, key),
+        None => tonic::Request::new(message),
+    }
 }
 
 /// One writer, on a connection of its own, for its own collection `w{me}`, which exists: `Put` streams of one to
 /// three messages of 1 to 32 documents, a `Commit` after every third, until a call fails. Then it closes its
 /// connection.
-async fn writer(addr: SocketAddr, me: u64, mut rng: Rng, answers: Arc<AtomicUsize>) -> Written {
-    let mut client = connect(addr).await.unwrap();
+async fn writer(addr: SocketAddr, me: u64, rng: Rng, answers: Arc<AtomicUsize>) -> Written {
+    let client = connect(addr).await.unwrap();
+    writing(client, None, me, rng, answers).await
+}
+
+/// The calls of [`writer`] on `client`, the writer's own connection however it was made (cleartext, or TLS with
+/// or without a client certificate: `security`), each carrying `key` when the server asks for one.
+pub(super) async fn writing(
+    mut client: Client,
+    key: Option<&'static str>,
+    me: u64,
+    mut rng: Rng,
+    answers: Arc<AtomicUsize>,
+) -> Written {
     let collection = format!("w{me}");
     let (mut answered, mut commits) = (BTreeSet::new(), 0);
     let mut n = 0_u64;
     loop {
         let (failed, last, doubt) = if n % 4 == 3 {
-            let failed = client.commit(proto::CommitRequest {}).await.err();
+            let commit = carrying(proto::CommitRequest {}, key);
+            let failed = client.commit(commit).await.err();
             commits += usize::from(failed.is_none());
             (failed, "Commit", Vec::new())
         } else {
@@ -324,7 +351,8 @@ async fn writer(addr: SocketAddr, me: u64, mut rng: Rng, answers: Arc<AtomicUsiz
                     putting(&collection, documents.collect())
                 })
                 .collect();
-            let failed = client.put(support::sent(messages)).await.err();
+            let stream = carrying(support::sent(messages), key);
+            let failed = client.put(stream).await.err();
             if failed.is_none() {
                 answered.extend(ids.drain(..));
             }
@@ -344,7 +372,7 @@ async fn writer(addr: SocketAddr, me: u64, mut rng: Rng, answers: Arc<AtomicUsiz
     }
 }
 
-const WRITERS: u64 = 4;
+pub(super) const WRITERS: u64 = 4;
 
 /// A server over `path` with `flags`, the collections of [`WRITERS`] writers, and the writers started on `runtime`.
 fn a_server_under_writers(
@@ -375,7 +403,7 @@ fn a_server_under_writers(
 }
 
 /// What the writers were told, once each has seen its connection's end.
-fn told(
+pub(super) fn told(
     runtime: &tokio::runtime::Runtime,
     writers: Vec<tokio::task::JoinHandle<Written>>,
     context: &str,
@@ -398,14 +426,30 @@ fn assert_nothing_answered_is_lost(path: &Path, written: &[Written], context: &s
     let server = Server::start(path, context);
     let runtime = support::Runtime::new();
     let mut client = runtime.client(server.addr);
+    let kept = held_to_what_was_told(written, context, |collection| {
+        search(&runtime, &mut client, collection, EVERY_DOCUMENT)
+    });
+    drop(client);
+    drop(runtime);
+    server.stop_cleanly(context);
+    kept
+}
+
+/// The check of [`assert_nothing_answered_is_lost`] on a server that serves the file again, however its caller
+/// reaches it: `search` is the response of a `Search` for every document of a collection ([`EVERY_DOCUMENT`]).
+pub(super) fn held_to_what_was_told(
+    written: &[Written],
+    context: &str,
+    mut search: impl FnMut(&str) -> Result<String, Status>,
+) -> String {
     let (mut answered, mut kept, mut doubt) = (0, 0, 0);
     for (me, written) in written.iter().enumerate() {
         let context = format!(
             "{context}: writer {me}, whose {} ended {:?}",
             written.last, written.status
         );
-        let found = search(&runtime, &mut client, &format!("w{me}"), EVERY_DOCUMENT)
-            .unwrap_or_else(|status| panic!("{context}: {status:?}"));
+        let found =
+            search(&format!("w{me}")).unwrap_or_else(|status| panic!("{context}: {status:?}"));
         let found: BTreeSet<String> = hit_ids(&found).into_iter().collect();
         assert!(found.len() < 10_000, "{context}: more than one page");
         let lost: Vec<&String> = written.answered.difference(&found).collect();
@@ -435,14 +479,11 @@ fn assert_nothing_answered_is_lost(path: &Path, written: &[Written], context: &s
         kept += prefix;
         doubt += written.doubt.len();
     }
-    drop(client);
-    drop(runtime);
-    server.stop_cleanly(context);
     format!("{answered} documents answered, all there; {kept} of {doubt} in doubt kept")
 }
 
 /// How the writers' calls ended, for a report: the call and the status of each.
-fn endings(written: &[Written]) -> Vec<String> {
+pub(super) fn endings(written: &[Written]) -> Vec<String> {
     let ending = |written: &Written| {
         let status = &written.status;
         let code = error_code(status)
@@ -797,7 +838,7 @@ fn a_search_running_at_the_bound_is_cut_there() {
 }
 
 /// What the server logs when the stop closes the database.
-const CLOSING: &str = "stopping: closing the database";
+pub(super) const CLOSING: &str = "stopping: closing the database";
 
 /// `kill -9` during the close's final commit, on the binary (SPEC §8.6, §14; ROADMAP 13.0.48, its second half):
 /// the server holds a `Put` of 4 000 documents that was answered and that no call committed, SIGTERM starts the

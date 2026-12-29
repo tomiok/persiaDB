@@ -4579,7 +4579,14 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
     no call has read, where it held 1 MiB, and the transport's bookkeeping for up to 1 MiB of charged small
     frames, where it held 512 KiB; a message longer than a stream's window is sent in as many rounds of window
     updates; the limit on connections bounds the sum ("Load limits", below). The transport also
-    ends a connection that sent more than 100 empty DATA frames that did not end a stream, whatever the windows. The calls of one HTTP/2 connection share its window, so with 32 streams
+    ends a connection that sent more than 100 empty DATA frames that did not end a stream, whatever the windows.
+    A defect (ROADMAP 13.0.54): the charge of a small frame is given back when a call reads the frame, and no call
+    reads the message of a call that was refused before its message ("Load limits" below, and a call refused for
+    its key or its certificate, §12.3). When that message reaches the server after the refusal, in a frame under
+    256 bytes that does not end its stream, as a client's usually does, its charge stays for as long as the
+    connection lives, whatever is served on that connection in between. A connection whose calls were refused
+    that way is ended by the transport, with no status of the service, after some 4 178 of them when the message
+    is 5 bytes (1 048 576 / 251), measured; its client connects again. The calls of one HTTP/2 connection share its window, so with 32 streams
     unread the other calls of that connection may wait: a client that puts in bulk and reads at the same time
     uses a connection for each. The streams of a connection, the connections, the calls served at a time and how
     long a stream waits for its client are bounded by settings ("Load limits", below).

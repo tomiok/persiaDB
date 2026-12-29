@@ -10,13 +10,17 @@
 # What is tested, on a container with a read-only root filesystem, no capabilities and a new volume for /data:
 #
 # - the image's user is 65532 and it declares no HEALTHCHECK; the server's process runs as that user;
-# - started with the image's own arguments it refuses to start, exit 2: an address beyond loopback and no
-#   authentication (SPEC §12.3);
+# - its stop signal is SIGTERM, its volume /data, and its default arguments the two of SPEC §14;
+# - it holds no shell, no package manager and nothing to probe with, and it holds the server;
+# - started with the image's own arguments it refuses to start, exit 2, and says what is missing: an address
+#   beyond loopback and no authentication (SPEC §12.3);
 # - with a key file it answers /livez and /readyz, serves a call that carries the key (`Stats`, gRPC status 0)
 #   and refuses the same call without one (status 16, PERSIA_UNAUTHENTICATED);
 # - SIGTERM (`docker stop`) ends it with exit 0 within the stop bound;
 # - the database is on the volume: a second container on that volume starts with `--must-exist`;
-# - docker-compose.yml is a valid compose file.
+# - docker-compose.yml is a valid compose file, and what it resolves to has the properties SPEC §14 states of the
+#   example: a read-only root filesystem, no capabilities, the database on a named volume at /data, the key file
+#   as a secret, and every published port on the host's loopback. The example itself is not started.
 #
 # The key is random and made here, in a temporary directory that is removed: it is a test key and no credential.
 # The calls are gRPC over cleartext HTTP/2 by curl: `Stats` has an empty request, five zero bytes on the wire.
@@ -28,7 +32,7 @@ port=7878
 # The stop bound of the server (`--shutdown-timeout`, 5 s by default) and a margin for the container's own end.
 stop_limit_ms=8000
 
-for tool in docker curl sha256sum od; do
+for tool in docker curl sha256sum od tar; do
     command -v "$tool" >/dev/null || { echo "image: $tool is needed" >&2; exit 1; }
 done
 
@@ -61,6 +65,22 @@ user=$(docker image inspect --format '{{.Config.User}}' "$image")
 [ "$user" = "65532:65532" ] || fail "the image's user is '$user', not 65532:65532"
 healthcheck=$(docker image inspect --format '{{if .Config.Healthcheck}}yes{{else}}no{{end}}' "$image")
 [ "$healthcheck" = "no" ] || fail "the image declares a HEALTHCHECK"
+# `docker stop` below would pass with SIGINT too: the server stops on either (SPEC §14).
+stop_signal=$(docker image inspect --format '{{.Config.StopSignal}}' "$image")
+[ "$stop_signal" = "SIGTERM" ] || fail "the image's stop signal is '$stop_signal', not SIGTERM"
+arguments=$(docker image inspect --format '{{json .Config.Cmd}}' "$image")
+[ "$arguments" = '["--db","/data/app.persia","--listen","0.0.0.0:7878"]' ] \
+    || fail "the image's default arguments are $arguments"
+volumes=$(docker image inspect --format '{{json .Config.Volumes}}' "$image")
+[ "$volumes" = '{"/data":{}}' ] || fail "the image's volumes are $volumes, not /data alone"
+
+# Every file of the image, from a container that is made and never started: nothing to run beside the server.
+containers+=("persia-image-files-$suffix")
+docker create --name "persia-image-files-$suffix" "$image" >/dev/null
+docker export "persia-image-files-$suffix" | tar -t >"$work/files"
+grep -qx 'usr/local/bin/persia-server' "$work/files" || fail "the image does not hold the server"
+tools=$(grep -E '(^|/)(sh|bash|dash|ash|busybox|apt|apt-get|dpkg|curl|wget)$' "$work/files" || true)
+[ -z "$tools" ] || fail "the image holds a shell, a package manager or a probe: $tools"
 
 # The key and its file. chmod: the server's user in the container is not this one.
 key=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
@@ -128,6 +148,10 @@ containers+=("persia-image-open-$suffix")
 docker run --detach --name "persia-image-open-$suffix" --read-only --volume "$volume:/data" "$image" >/dev/null
 code=$(timeout 30 docker wait "persia-image-open-$suffix") || fail "the server without authentication did not end"
 [ "$code" = "2" ] || fail "the server without authentication exited with $code, not 2"
+# Exit 2 is every usage error: this one is the listen rule's, which names the flags that satisfy it.
+docker logs "persia-image-open-$suffix" >"$work/open-log" 2>&1
+grep -qF -- '--allow-unauthenticated' "$work/open-log" \
+    || fail "the refusal does not say what is missing: $(cat "$work/open-log")"
 
 echo "image: with a key file"
 first="persia-image-test-$suffix"
@@ -166,6 +190,19 @@ echo "image: docker-compose.yml"
 # The example names a key file beside it, which a checkout does not have: the check runs on a copy with one.
 cp docker-compose.yml "$work/docker-compose.yml"
 cp "$work/test-api-keys" "$work/persia-api-keys"
-docker compose --file "$work/docker-compose.yml" config --quiet || fail "docker-compose.yml is not valid"
+docker compose --file "$work/docker-compose.yml" config >"$work/compose-config" \
+    || fail "docker-compose.yml is not valid"
+# What the example resolves to, as compose prints it: one property a line.
+for property in 'read_only: true' '- ALL' 'no-new-privileges:true' 'type: volume' 'target: /data' \
+    'source: persia-api-keys' 'target: /run/secrets/persia-api-keys'; do
+    grep -qF -- "$property" "$work/compose-config" \
+        || fail "docker-compose.yml: '$property' is not in what it resolves to"
+done
+# The example serves cleartext: every port it publishes is on the host's loopback.
+published=$(grep -c 'published:' "$work/compose-config" || true)
+loopback=$(grep -c 'host_ip: 127\.0\.0\.1$' "$work/compose-config" || true)
+if [ "$published" -lt 1 ] || [ "$published" != "$loopback" ]; then
+    fail "docker-compose.yml publishes $published ports, $loopback of them on 127.0.0.1"
+fi
 
 echo "image: OK ($image)"
