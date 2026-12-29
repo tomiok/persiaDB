@@ -7,7 +7,8 @@
   2026-12-25 (ROADMAP 13.0.20: the server's stop is bounded, and refuses writes once it began); amended
   2026-12-25 (ROADMAP 13.0.5: `AsyncCollection::put_batch_json`, the server gates its writes); amended
   2026-12-26 (ROADMAP 13.0.6: `AsyncCollection::search_json_text`, the server's `Search`; ROADMAP 13.0.7: the
-  server's `PutBlob` is a gated write, its `GetBlob` a read)
+  server's `PutBlob` is a gated write, its `GetBlob` a read); amended 2026-12-29 (ROADMAP 13.0.10: the stop
+  answers the calls left at its bound, and the bound is a setting)
 - Date: 2026-11-23
 - Related: SPEC §8.1, §8.2, §8.4, §8.5, §14; ROADMAP 10.1.6, 10.1.11, 10.2.1–10.2.3, 10.2.6; ADR-0029, ADR-0032,
   ADR-0063; `docs/sdk/c-abi.md`
@@ -528,3 +529,17 @@ Decided by the owner on 2026-12-26 (part 35, decisions 1 to 3 and 5), before the
    its job has started runs to its end (the ROADMAP 10.1.26 amendment's table); one dropped while its job is still
    queued is skipped, and its bytes stay in the queued job until the pool reaches it. The server's `GetBlob` is
    `AsyncDb::get_blob_range` over the whole blob, a read: it takes no permit, and a stopping node serves it.
+
+## Amendment (2026-12-29): the stop answers the calls left at its bound (ROADMAP 13.0.10)
+
+Decided by the owner on 2026-12-28 (part 39). The design is ADR-0079 item 14; what it changes here:
+
+1. **The bound is a setting**, `--shutdown-timeout` (5 s by default), no longer `STOP_BOUND` (item 2 of the
+   amendment for ROADMAP 13.0.20).
+2. **At the bound the server ends the calls, not only its wait.** The request-id service drops the future of each
+   call that is still open and answers `Closed` itself. That is item 13's cancellation and nothing new in the
+   facade: a queued job is skipped, a search or a get that is running has its token set. A call that queued a
+   write is awaited instead, since its job runs to its end. So a read no longer holds a stop past the bound (item
+   3 of that amendment, and item 4 of the amendment for ROADMAP 13.0.6); a write that is running still does.
+3. **The close is still never raced**: not by the bound, and not by a second signal, which only passes the bound
+   at once.

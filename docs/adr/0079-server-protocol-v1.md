@@ -3,7 +3,8 @@
 - Status: proposed
 - Date: 2026-12-24
 - Related: SPEC §6.2, §6.4.1, §7.1.4, §7.4, §7.5.2, §8.2.1, §8.4, §9.1, §9.6, §12.1, §12.2, §13.2, §14; ROADMAP
-  13.0.1–13.0.8, 13.0.12, 13.0.18, 13.0.20, 13.0.31, 13.0.34–13.0.36, 11.1.2, 11.2.5, 11.3.1, 13.2, 14.1, 14.5;
+  13.0.1–13.0.8, 13.0.10, 13.0.12, 13.0.18, 13.0.20, 13.0.25, 13.0.31, 13.0.34–13.0.36, 13.0.41, 13.0.43, 13.0.44,
+  11.1.2, 11.2.5, 11.3.1, 13.2, 14.1, 14.5;
   ADR-0003, ADR-0018 (item 8), ADR-0034 (item 5, amended here), ADR-0062 (item 1), ADR-0063, ADR-0064 (items 1, 10
   and 13), ADR-0065
 
@@ -543,6 +544,65 @@ critic that checked their claims against the sources) laid out the options; the 
       reads before it writes, so a peer that never spoke gets no settings frame and is dropped at the stop, where
       it held the stop to its bound; an idle kept-alive HTTP/1 connection is closed after hyper's 30 s header-read
       timeout, which tonic does not let a server set.
+
+14. **The stop in order (ROADMAP 13.0.10, 13.0.41, 13.0.43, 13.0.44, 13.0.25; added 2026-12-29, part 39).** No
+    message changes. One flag, `--shutdown-timeout` (5 s): the stop bound of ADR-0064's amendment for ROADMAP
+    13.0.20, a constant until now (SPEC §14, §12.2 "Errors", "Load limits", "Health").
+    - **What the transport gives a stop** (read in tonic 0.14.11, hyper 1.13.1, hyper-util 0.1.22 and h2 0.4.21).
+      tonic's shutdown signal ends its accept loop and calls hyper's graceful shutdown once on each connection,
+      which is a task that tonic spawned and keeps no handle on. h2 then sends `GOAWAY` (last stream 2^31-1) and a
+      `PING`, and the final `GOAWAY`, with the last stream it processed, only when the `PING` is acknowledged:
+      there is no timer, a stream that arrives after the acknowledgement is ignored without a word, and a peer
+      that withholds the acknowledgement holds even an idle connection. A service cannot make the transport send
+      a `GOAWAY`, end one connection, or learn which connections are open; a connection that is dropped writes
+      nothing.
+    - **The calls left at the bound are answered by the request-id service, not by the transport.** That service
+      wraps every call, so it races each call against the node's bound: at the bound it drops the call's future
+      and answers `UNAVAILABLE` with `PERSIA_CLOSED` itself. A response with no body is one HEADERS frame with
+      END_STREAM, which flow control does not hold, and h2 resets the stream after it (NO_ERROR) when the client
+      is still sending. Dropping the future is the cancellation ADR-0064 item 13 already has: a queued job is
+      skipped, a running search or get has its token set. A call that queued a write is the exception, marked in
+      a task-local value where the node submits a write: its job runs to its end whatever the future does, so the
+      call is awaited and answers what the job did, instead of `PERSIA_CLOSED` for a write that is then applied.
+      Rejected: closing the database first and letting its `Closed` errors answer (the order of 13.0.20: the
+      answer then raced the exit, and a running search held the close), and tonic's `Server::timeout` (item 12).
+    - **The transport is told late, the listener closed at once.** Telling it at the signal is what makes a
+      client's library fail calls with statuses of its own: a tonic client that has a call in flight on a
+      connection that was told to go away fails the next one (`CANCELLED`), and one whose HEADERS are queued
+      behind its acknowledgement of the `PING` loses that stream (`INTERNAL`). So the stop closes the server's
+      own listener at the signal (its stream of connections stays pending: an end of that stream is tonic's own
+      stop) and tells tonic once no call has been in flight for 50 ms, or at the bound. Three candidates were
+      measured before one was kept, 100 stops under four client loops each: told at the signal, 131 of 400 loops
+      ended on the service's status and 36 on a transport status that is not `UNAVAILABLE`; told at the first
+      moment with no call in flight, 273 and 45; after 5 ms without one, 370 and 24; after 50 ms, 400 and none.
+      The cost is a stop that lasts at least 50 ms, and that clients which keep calling hold to the bound. The
+      race that is left, a call started as its connection is told, has no cure in the server (ROADMAP 13.0.45).
+    - **One second of serving after a cut.** The answers of the bound, and of the writes the close waited for,
+      are written by the transport's tasks, so the server keeps driving them after the close: for 1 s, a
+      constant, or until the last connection has ended. Without it the process exits with those frames
+      unwritten. No linger on the sockets: the answer of a `Put` stream whose client is still sending was read
+      in 600 of 600 runs without one (the 13 of 75 that part 33 measured are gone since the flow-control windows
+      of ROADMAP 13.0.37; that they are the cause is not confirmed).
+    - **A second signal passes the bound at once.** It does not end the process by itself: the close, with its
+      final commit, is never cut (ADR-0064's amendment for ROADMAP 13.0.20, item 3), so "at once" is after the
+      writes that are running and the close. It skips the second of serving.
+    - **A unary call's request is timed by the request-id service** (13.0.41), from its headers until its handler
+      starts, which every handler marks in the same task-local value. tonic reads a unary call's message and the
+      end of its stream inside the future that service holds, before the handler runs. A timed request body
+      would need the body's frame type, which tonic does not re-export, so a new dependency of the server
+      (`http-body` is allowed in `persia-cloud` only); HTTP/2 keepalive does not time a peer that answers each
+      `PING` and never sends its message.
+    - **`/livez` fails for a poisoned server** (13.0.43; owner, 2026-12-28). The alternatives were a server that
+      exits by itself, and a deployment guide that restarts on readiness, which Kubernetes does not do.
+    - **The health checks' reserve is 8 connections beyond the limit, marked at the accept** (13.0.44; owner,
+      2026-12-28). A second semaphore beside the limit's: the listener takes a permit of the reserve only when
+      the limit has none, and the connection carries the mark to each of its requests through tonic's connection
+      information, where the request-id service refuses everything but the two checks. A reserve connection is
+      closed 1 s after its accept, or 8 idle peers would hold the reserve as they held the limit. Rejected: a
+      second listener (a flag, a socket and a second thing to secure, item 13), and a bound on every idle
+      connection, which would cut the pooled connections of clients.
+    - **The signal lost at the start stays** (13.0.25; owner, 2026-12-28): no new operating-system call and no
+      manifest change. SPEC §14 states the loss and what ends such a server.
 
 ## Alternatives
 
