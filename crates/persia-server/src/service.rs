@@ -7,7 +7,9 @@
 
 use std::future::Future;
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{PoisonError, RwLock};
+use std::time::Duration;
 
 use persia::{AsyncDb, JobFuture, PutBlobOptions};
 use persia_proto::v1 as proto;
@@ -51,6 +53,13 @@ pub(crate) struct Node {
     /// The message limits (SPEC §12.2 "Message sizes"): the response limit, which `Get` and `Search` check, and
     /// the blob cap that follows from it. The request limit is the transport's to enforce.
     limits: Limits,
+    /// The request timeout (SPEC §12.2 "Load limits"): the longest a call waits for the write gate or for its
+    /// stream's next message. Never a job's bound. `None` times nothing, and makes no timer: a unit test's runtime
+    /// may have no clock.
+    request_timeout: Option<Duration>,
+    /// Whether a call was answered `Poisoned` (SPEC §12.2 "Health"; ROADMAP 13.0.19): a poisoned writer needs a
+    /// restart, so from the first such answer on the node is not ready, and stays so. Never unset.
+    poisoned: AtomicBool,
 }
 
 /// What the refusal of a `Search` response over the response limit adds to its text: the client's levers on a page's
@@ -81,6 +90,8 @@ impl Node {
             stopping: watch::Sender::new(false),
             gate: Semaphore::new(write_permits.clamp(1, Semaphore::MAX_PERMITS)),
             limits: Limits::DEFAULT,
+            request_timeout: None,
+            poisoned: AtomicBool::new(false),
         }
     }
 
@@ -90,33 +101,100 @@ impl Node {
         self
     }
 
+    /// The node with this request timeout (SPEC §12.2 "Load limits"), set before it serves. The runtime that drives
+    /// its calls then needs its time driver.
+    pub(crate) fn timed(mut self, request_timeout: Duration) -> Self {
+        self.request_timeout = Some(request_timeout);
+        self
+    }
+
+    /// Completes once a wait that began at the first poll has lasted the request timeout: never, on a node that has
+    /// none. For a handler to race against the two waits the stop's signal ends, and never against a job.
+    async fn timed_out(&self) -> Duration {
+        match self.request_timeout {
+            Some(timeout) => {
+                tokio::time::sleep(timeout).await;
+                timeout
+            }
+            None => std::future::pending().await,
+        }
+    }
+
     /// The node's message limits: the transport and the request-id service are built from them.
     pub(crate) const fn limits(&self) -> Limits {
         self.limits
     }
 
-    /// The database is open: calls are served from now on.
+    /// The database is open: calls are served from now on, unless the stop came first.
     ///
-    /// To be called before any [`Node::stop`], as `serve` does: it accepts nothing before this call. A stop that
-    /// found the node starting set only the signal, and this call would then serve writes on a node whose signal
-    /// says that it stops. A server that accepts before its open ends can make that order, and has to settle it
-    /// (ROADMAP 13.0.9).
-    pub(crate) fn ready(&self, db: AsyncDb) {
-        *self.phase.write().unwrap_or_else(PoisonError::into_inner) = Phase::Ready(db);
+    /// A server accepts before its open ends (SPEC §12.2 "Health"; ROADMAP 13.0.9), so a stop can find the node
+    /// starting, and the open's end must not undo it:
+    /// - a node that is starting and was not stopped serves, and `None` is returned;
+    /// - a node that was stopped while it was starting takes the database as a stopping node does, so reads are
+    ///   served, writes are refused, and [`Node::close`] closes it: `None`;
+    /// - a node that already has a database, or whose close has run, does not take this one: it is returned, for
+    ///   the caller to close.
+    ///
+    /// The signal is read under the lock that [`Node::stop`] sets it under, so no stop falls between the check
+    /// and the phase.
+    pub(crate) fn ready(&self, db: AsyncDb) -> Option<AsyncDb> {
+        let mut phase = self.phase.write().unwrap_or_else(PoisonError::into_inner);
+        if !matches!(*phase, Phase::Opening) {
+            return Some(db);
+        }
+        *phase = if *self.stopping.borrow() {
+            Phase::Stopping(db)
+        } else {
+            Phase::Ready(db)
+        };
+        None
+    }
+
+    /// Whether the node holds a database, serving or stopping: what its close will close.
+    pub(crate) fn has_database(&self) -> bool {
+        matches!(
+            *self.phase.read().unwrap_or_else(PoisonError::into_inner),
+            Phase::Ready(_) | Phase::Stopping(_)
+        )
+    }
+
+    /// Whether the node serves calls (SPEC §12.2 "Health"): its database is open, the stop has not begun, and no
+    /// call was answered `Poisoned`. What `/readyz` reports.
+    pub(crate) fn is_ready(&self) -> bool {
+        let serving = matches!(
+            *self.phase.read().unwrap_or_else(PoisonError::into_inner),
+            Phase::Ready(_)
+        );
+        serving && !self.poisoned.load(Ordering::Relaxed)
+    }
+
+    /// The status of a failed embedded call ([`status::from_error`]), which also notes a `Poisoned` failure: the
+    /// node is not ready from then on (ROADMAP 13.0.19). Every embedded failure of a handler goes through here.
+    fn failed(&self, err: persia::Error, id: &RequestId) -> Status {
+        self.note(err.code());
+        status::from_error(err, id)
+    }
+
+    /// Notes the code of a failed embedded call: the first `Poisoned` makes the node not ready, for good.
+    fn note(&self, code: persia::ErrorCode) {
+        if code == persia::ErrorCode::Poisoned && !self.poisoned.swap(true, Ordering::Relaxed) {
+            tracing::error!(
+                "the database is poisoned: the server is not ready until it is restarted"
+            );
+        }
     }
 
     /// The stop began (SPEC §14): from now on a write is refused, while reads and the calls in flight are served
     /// until [`Node::close`]. Only a node that serves turns: one that is starting, stopping or closing keeps its
     /// phase. In every phase [`Node::stopping`] is ready afterwards.
     pub(crate) fn stop(&self) {
-        {
-            let mut phase = self.phase.write().unwrap_or_else(PoisonError::into_inner);
-            *phase = match std::mem::replace(&mut *phase, Phase::Closing) {
-                Phase::Ready(db) => Phase::Stopping(db),
-                other => other,
-            };
-        }
-        // After the phase: whoever sees the signal finds its next write refused.
+        let mut phase = self.phase.write().unwrap_or_else(PoisonError::into_inner);
+        *phase = match std::mem::replace(&mut *phase, Phase::Closing) {
+            Phase::Ready(db) => Phase::Stopping(db),
+            other => other,
+        };
+        // After the phase: whoever sees the signal finds its next write refused. Under the lock: a database that
+        // arrives now ([`Node::ready`]) either came before this stop or sees its signal.
         self.stopping.send_replace(true);
     }
 
@@ -175,12 +253,13 @@ impl Node {
     fn refused_at_the_stop(&self, id: &RequestId) -> Status {
         match self.for_write(id, |_| ()) {
             Err(refused) => refused,
-            // The signal without the phase: a `Node::ready` after a stop, an order `serve` never makes.
+            // The signal without the phase: only a waiter whose gate was closed, which no path does.
             Ok(()) => status::not_serving("stopping", id),
         }
     }
 
     /// A permit of the write gate, or the refusal of a write that was still waiting for one when the stop began.
+    /// A write that waited for one longer than the request timeout is refused too (SPEC §12.2 "Load limits").
     /// The permit first: a write that finds one free is answered by its phase, in [`Node::for_write`].
     async fn permit(&self, id: &RequestId) -> Result<SemaphorePermit<'_>, Status> {
         tokio::select! {
@@ -191,6 +270,9 @@ impl Node {
                 Err(_) => Err(self.refused_at_the_stop(id)),
             },
             () = self.stopping() => Err(self.refused_at_the_stop(id)),
+            timeout = self.timed_out() => {
+                Err(status::waited_too_long("its turn among the writes", timeout))
+            }
         }
     }
 
@@ -213,15 +295,15 @@ impl Node {
         let _permit = self.permit(id).await?;
         let job = self
             .for_write(id, queue)?
-            .map_err(|err| status::from_error(err, id))?;
-        job.await.map_err(|err| status::from_error(err, id))
+            .map_err(|err| self.failed(err, id))?;
+        job.await.map_err(|err| self.failed(err, id))
     }
 
     /// The `manifest_seq` of a response (SPEC §12.2): the committed seq (§8.4), read once the call's own work has
     /// completed, so a call that commits returns a seq that includes its commit.
     fn manifest_seq(&self, id: &RequestId) -> Result<u64, Status> {
         self.with_db(id, AsyncDb::committed_seq)?
-            .map_err(|err| status::from_error(err, id))
+            .map_err(|err| self.failed(err, id))
     }
 
     /// Refuses a read whose `min_seq` this node cannot serve (SPEC §12.2): the node answers from its newest commit,
@@ -269,6 +351,8 @@ impl Node {
     /// - Once the stop began no further message is read: the read is raced against the stop's signal, the stop
     ///   first, and a message that was read is refused at the gate or by its phase. A job is never raced: the batch
     ///   in flight returns and is counted before the stream is answered.
+    /// - The read of each message, the first included, is also raced against the request timeout (SPEC §12.2 "Load
+    ///   limits"), which counts from when that read began: a stream is timed per message, never as a whole.
     async fn put_messages<M: Messages>(
         &self,
         id: &RequestId,
@@ -280,6 +364,9 @@ impl Node {
                 biased;
                 () = self.stopping() => return Err(self.refused_at_the_stop(id)),
                 read = messages.next() => read,
+                timeout = self.timed_out() => {
+                    return Err(status::waited_too_long("the stream's next message", timeout));
+                }
             };
             let Some(message) = read? else { break };
             let proto::PutRequest {
@@ -334,7 +421,7 @@ impl PersiaService for Node {
         self.at_least(request.into_inner().min_seq, &id)?;
         let names = self
             .with_db(&id, AsyncDb::collection_names)?
-            .map_err(|err| status::from_error(err, &id))?;
+            .map_err(|err| self.failed(err, &id))?;
         let manifest_seq = self.manifest_seq(&id)?;
         Ok(Response::new(proto::ListCollectionsResponse {
             names,
@@ -405,8 +492,8 @@ impl PersiaService for Node {
                 db.collection(&named.collection)
                     .map(|collection| collection.get_json(named.id))
             })?
-            .map_err(|err| status::from_error(err, &id))?;
-        let document_json = job.await.map_err(|err| status::from_error(err, &id))?;
+            .map_err(|err| self.failed(err, &id))?;
+        let document_json = job.await.map_err(|err| self.failed(err, &id))?;
         let manifest_seq = self.manifest_seq(&id)?;
         let response = proto::GetResponse {
             document_json,
@@ -439,8 +526,8 @@ impl PersiaService for Node {
                 db.collection(&asked.collection)
                     .map(|collection| collection.search_json_text(asked.request_json))
             })?
-            .map_err(|err| status::from_error(err, &id))?;
-        let response_json = job.await.map_err(|err| status::from_error(err, &id))?;
+            .map_err(|err| self.failed(err, &id))?;
+        let response_json = job.await.map_err(|err| self.failed(err, &id))?;
         let manifest_seq = self.manifest_seq(&id)?;
         let response = proto::SearchResponse {
             response_json,
@@ -533,7 +620,7 @@ impl PersiaService for Node {
         self.limits
             .admit_blob("a blob", "GetBlob", size, usize::try_from(size).ok())?;
         let job = self.with_db(&id, |db| db.get_blob_range(blob_ref, 0..size))?;
-        let data = job.await.map_err(|err| status::from_error(err, &id))?;
+        let data = job.await.map_err(|err| self.failed(err, &id))?;
         let manifest_seq = self.manifest_seq(&id)?;
         Ok(Response::new(proto::GetBlobResponse { data, manifest_seq }))
     }
@@ -555,7 +642,7 @@ impl PersiaService for Node {
         let id = RequestId::of(&request);
         let cache = self
             .with_db(&id, AsyncDb::block_cache_stats)?
-            .map_err(|err| status::from_error(err, &id))?;
+            .map_err(|err| self.failed(err, &id))?;
         let manifest_seq = self.manifest_seq(&id)?;
         Ok(Response::new(proto::StatsResponse {
             manifest_seq,
@@ -584,7 +671,7 @@ mod tests {
     use tonic::Code;
 
     use super::*;
-    use crate::test_hold::{Hold, within};
+    use crate::test_hold::{Hold, LIMIT, within};
 
     /// The write gate of the tests that are not about its size: three permits, as many as writes any of them has
     /// in flight at once, and more than one, so that the gate is not what orders two writes.
@@ -1376,7 +1463,7 @@ mod tests {
             stop.send(()).unwrap();
             serving.await.unwrap().unwrap();
         };
-        let limit = std::time::Duration::from_secs(60);
+        let limit = Duration::from_secs(60);
         runtime
             .block_on(async { tokio::time::timeout(limit, test).await })
             .unwrap();
@@ -1454,7 +1541,7 @@ mod tests {
     const SECOND: &str = r#"{"name": "raced", "fields": {"views": {"type": "i64"}}}"#;
 
     /// Far enough away that the database never commits by its own clock in a test: only a call or the close does.
-    const NEVER: std::time::Duration = std::time::Duration::from_hours(24);
+    const NEVER: Duration = Duration::from_hours(24);
 
     /// The text the database stores for the schema `json`, read on a database of its own through a handle: what
     /// `CreateCollection` must answer for it, taken without the call the handler makes.
@@ -2376,5 +2463,192 @@ mod tests {
              --max-response-bytes)",
         );
         block_on(smaller.close()).unwrap();
+    }
+    /// SPEC §12.2 "Load limits": the request timeout ends a wait for the write gate and a wait for a stream's next
+    /// message, each `DEADLINE_EXCEEDED` with `PERSIA_CANCELLED` and nothing submitted, a `Put` stream's with its
+    /// count; and it never ends a job, however long the job takes.
+    #[test]
+    fn the_request_timeout_ends_a_wait_and_never_a_job() {
+        // A wait that the timeout did not end fails its case here, where it would otherwise hang the test.
+        async fn soon<F: Future>(waiting: F) -> F::Output {
+            tokio::time::timeout(LIMIT, waiting)
+                .await
+                .expect("the wait did not end at the request timeout")
+        }
+        #[track_caller]
+        fn assert_timed_out(call: &str, refused: &Status, waiting_for: &str) {
+            assert_eq!(
+                refused.code(),
+                Code::DeadlineExceeded,
+                "{call}: {refused:?}"
+            );
+            assert_eq!(error_code(refused), "PERSIA_CANCELLED", "{call}");
+            assert_eq!(
+                refused.message(),
+                format!("waited more than 0 s for {waiting_for} (--request-timeout)"),
+                "{call}"
+            );
+        }
+        const TIMEOUT: Duration = Duration::from_millis(50);
+        // The timeout is a tokio timer, so these calls run on a runtime with a clock.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let id = RequestId::generate();
+
+        // (a) Writes that wait for the gate: every permit is held for the whole case.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        let (node, _notes) = gated_node(&path);
+        let node = node.timed(TIMEOUT);
+        let permits = node
+            .gate
+            .try_acquire_many(u32::try_from(PERMITS).unwrap())
+            .unwrap();
+        let before = node.with_db(&id, AsyncDb::committed_seq).unwrap().unwrap();
+        runtime.block_on(async {
+            let refused = soon(node.commit(Request::new(proto::CommitRequest {})))
+                .await
+                .unwrap_err();
+            assert_timed_out("Commit", &refused, "its turn among the writes");
+            let refused = soon(node.delete(deleting_deleted())).await.unwrap_err();
+            assert_timed_out("Delete", &refused, "its turn among the writes");
+            let stream = Queue::open([message("notes", &["second"])]);
+            let refused = soon(node.put_stream(&id, stream)).await.unwrap_err();
+            assert_timed_out("Put", &refused, "its turn among the writes");
+            assert_eq!(put_count(&refused), Some("0"), "{refused:?}");
+        });
+        drop(permits);
+        // Nothing of a wait that timed out was submitted.
+        assert_eq!(
+            node.with_db(&id, AsyncDb::committed_seq).unwrap().unwrap(),
+            before
+        );
+        block_on(node.close()).unwrap();
+        let db = persia::Db::open(&path).unwrap();
+        let found = db.collection("notes").unwrap();
+        assert!(found.get("second").unwrap().is_none());
+        assert!(found.get("deleted").unwrap().is_some());
+        db.close().unwrap();
+
+        // (b) A stream whose client sent one message and then nothing: timed from the read of the second.
+        let dir = tempfile::tempdir().unwrap();
+        let (node, notes) = node_with_one_thread(&dir.path().join("app.persia"));
+        let node = node.timed(TIMEOUT);
+        let refused = runtime.block_on(async {
+            let stream = Queue::open([message("notes", &["a"])]);
+            soon(node.put_stream(&id, stream)).await.unwrap_err()
+        });
+        assert_timed_out("Put", &refused, "the stream's next message");
+        assert_eq!(put_count(&refused), Some("1"), "{refused:?}");
+        assert!(within(notes.get("a")).unwrap().is_some());
+
+        // (c) A batch queued behind a held job for several timeouts: the job is not timed, and it is answered.
+        let hold = Hold::start(&notes);
+        runtime.block_on(async {
+            let stream = Queue::ended([message("notes", &["b", "c"])]);
+            let mut put = pin!(node.put_stream(&id, stream));
+            let waited = tokio::time::timeout(TIMEOUT * 6, put.as_mut()).await;
+            assert!(waited.is_err(), "the timeout ended a job: {waited:?}");
+            within(hold.release()).unwrap();
+            soon(put).await.unwrap();
+        });
+        for document in ["b", "c"] {
+            assert!(within(notes.get(document)).unwrap().is_some(), "{document}");
+        }
+        block_on(node.close()).unwrap();
+
+        // A node with no timeout makes no timer: the other tests here run with no clock.
+        assert_eq!(Node::opening(1).request_timeout, None);
+    }
+    /// SPEC §12.2 "Health" (ROADMAP 13.0.9, 13.0.19): a node is ready only while its database is open, the stop
+    /// has not begun, and no call was answered `Poisoned`; a poisoned node stays not ready.
+    #[test]
+    fn a_node_is_ready_only_while_it_serves_and_was_never_poisoned() {
+        use persia::ErrorCode;
+        let dir = tempfile::tempdir().unwrap();
+
+        let node = Node::opening(GATE);
+        assert!(!node.is_ready(), "starting");
+        let db = block_on(AsyncDb::open(dir.path().join("a.persia"))).unwrap();
+        assert!(node.ready(db).is_none());
+        assert!(node.is_ready(), "serving");
+        // No other failure makes a node not ready: a request's fault, a fault of the storage, a transient one.
+        for code in [
+            ErrorCode::NotFound,
+            ErrorCode::InvalidArgument,
+            ErrorCode::Limit,
+            ErrorCode::Io,
+            ErrorCode::Corrupt,
+            ErrorCode::Transient,
+            ErrorCode::Closed,
+            ErrorCode::Cancelled,
+        ] {
+            node.note(code);
+            assert!(node.is_ready(), "{code:?}");
+        }
+        node.note(ErrorCode::Poisoned);
+        assert!(!node.is_ready(), "poisoned");
+        node.note(ErrorCode::NotFound);
+        assert!(!node.is_ready(), "a poisoned node stays not ready");
+        block_on(node.close()).unwrap();
+        assert!(!node.is_ready(), "closed");
+
+        let node = Node::opening(GATE);
+        let db = block_on(AsyncDb::open(dir.path().join("b.persia"))).unwrap();
+        assert!(node.ready(db).is_none());
+        node.stop();
+        assert!(!node.is_ready(), "stopping");
+        block_on(node.close()).unwrap();
+    }
+
+    /// ROADMAP 13.0.9: a server accepts before its open ends, so a stop can come first, and the open's end must not
+    /// undo it. A node stopped while it was starting takes its database as a stopping node: reads are served,
+    /// writes are refused, and the close closes it. A node whose close has run, or that has a database, takes none.
+    #[test]
+    fn a_database_that_arrives_after_the_stop_does_not_undo_the_stop() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+
+        // The stop, then the database.
+        let node = Node::opening(GATE);
+        node.stop();
+        assert!(
+            node.ready(block_on(AsyncDb::open(&path)).unwrap())
+                .is_none()
+        );
+        assert!(!node.is_ready());
+        let refused = within(node.commit(Request::new(proto::CommitRequest {}))).unwrap_err();
+        assert_closed("Commit", &refused, "stopping");
+        within(node.stats(Request::new(proto::StatsRequest {}))).unwrap();
+        block_on(node.close()).unwrap();
+        // The close closed it: its lock is free.
+        persia::Db::open(&path).unwrap().close().unwrap();
+
+        // The close, then the database: the node does not take it.
+        let node = Node::opening(GATE);
+        block_on(node.close()).unwrap();
+        let refused = node
+            .ready(block_on(AsyncDb::open(&path)).unwrap())
+            .expect("a closed node takes no database");
+        block_on(refused.close()).unwrap();
+        for (call, refused) in refusals(&node) {
+            assert_not_serving(call, &refused, "stopping");
+        }
+
+        // A second database: the node keeps its first.
+        let node = Node::opening(GATE);
+        assert!(
+            node.ready(block_on(AsyncDb::open(&path)).unwrap())
+                .is_none()
+        );
+        let other = block_on(AsyncDb::open(dir.path().join("other.persia"))).unwrap();
+        let refused = node
+            .ready(other)
+            .expect("a serving node takes no second database");
+        block_on(refused.close()).unwrap();
+        assert!(node.is_ready());
+        block_on(node.close()).unwrap();
     }
 }

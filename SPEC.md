@@ -4560,20 +4560,22 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
     not read while its batch is put or waits its turn, so the transport's flow control holds a client that sends
     faster than the server writes. The transport also charges a connection for every DATA frame under 256 bytes that no call has read yet
     (256 bytes less the frame's length), against half the connection's flow-control window, and past that it ends
-    the connection, with no status of the service. The server sets the connection's window to 32 MiB (33 554 432;
-    a stream's stays 1 MiB), so that charge may reach 16 MiB (ROADMAP 13.0.37): a stream holds at most 1 MiB
-    unread, so one stream of messages of 16 bytes or more, each in a frame of its own, is held by flow control and
-    never ended (65 536 frames of 16 bytes charge 15 MiB; a stream of 3 000 one-document messages is put, tested;
+    the connection, with no status of the service. The server sets a stream's window to 64 KiB (65 536) and the connection's to 2 MiB (2 097 152), the
+    smallest pair that holds what follows, so that charge may reach 1 MiB (ROADMAP 13.0.37): a stream holds at
+    most 64 KiB unread, so one stream of messages of 16 bytes or more, each in a frame of its own, is held by flow control and
+    never ended (4 096 frames of 16 bytes charge 983 040; a stream of 3 000 one-document messages, more than its window, is
+    put, tested;
     at a window of 1 MiB the transport ended it after some 2 300). Frames shorter than that, or several such
-    streams on one connection, can still reach the charge (two streams of 25-byte frames: 18 MiB), and that
+    streams on one connection, can still reach the charge (two streams of 25-byte frames: 1 210 902), and that
     connection is ended; a client puts several documents in one message, since a frame of 256 bytes or more is not
-    charged. Both windows are constants. A connection can therefore hold 32 MiB of request bytes
-    no call has read, where it held 1 MiB, and the transport's bookkeeping for up to 16 MiB of charged small
-    frames; nothing bounds the connections until ROADMAP 13.0.12, so nothing bounds the sum. The transport also
+    charged. Both windows are constants. A connection can therefore hold 2 MiB of request bytes
+    no call has read, where it held 1 MiB, and the transport's bookkeeping for up to 1 MiB of charged small
+    frames, where it held 512 KiB; a message longer than a stream's window is sent in as many rounds of window
+    updates; the limit on connections bounds the sum ("Load limits", below). The transport also
     ends a connection that sent more than 100 empty DATA frames that did not end a stream, whatever the windows. The calls of one HTTP/2 connection share its window, so with 32 streams
     unread the other calls of that connection may wait: a client that puts in bulk and reads at the same time
-    uses a connection for each. Until ROADMAP 13.0.12 nothing bounds the streams of a connection, the connections, or how
-    long a stream stays open.
+    uses a connection for each. The streams of a connection, the connections, the calls served at a time and how
+    long a stream waits for its client are bounded by settings ("Load limits", below).
 - `Delete` and `Get` take a collection and a document id, and are the embedded `delete` and `get_json` of that
   collection (§8.1), validated by the embedded API alone (ROADMAP 13.0.5). The collection is looked up by name at
   each call: a name no collection has is `NOT_FOUND`, whatever its form, and so is a collection dropped while the
@@ -4730,6 +4732,85 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
 - `Stats` returns `manifest_seq` and the block cache's counters (hits, misses, entries, bytes, capacity, as the
   embedded `Db::block_cache_stats`); later counters are added as new fields.
 
+**Load limits.** Three settings of the server bound its load (§14; ROADMAP 13.0.12), beside the write gate and the
+flow-control windows of "Load", above. What is over a limit is refused or left waiting outside the server; the
+server queues none of it.
+
+- **Connections.** The server holds at most `--max-connections` connections (default 512). It accepts on a listener
+  of its own, one connection at a time, and only while it holds fewer than the limit: at the limit a new connection
+  waits in the operating system's listen queue until a connection of the server's ends, and is sent nothing
+  meanwhile; past that queue's length the operating system answers no connect. A connection counts from its accept
+  until the transport has dropped it. A connection whose peer has sent no byte 10 seconds after its accept is
+  closed (a constant): without that, peers that connect and send nothing would hold the limit. A peer that has
+  spoken may then stay idle for as long as it likes, as a client's pooled connection does, and counts. An accept
+  that fails is tried again after 100 ms, not at once: for want of file descriptors or memory (`EMFILE`, `ENFILE`,
+  `ENOBUFS`, `ENOMEM`) or for any reason the server does not know (ROADMAP 13.0.24: the transport's own loop
+  retried with no pause, which took a whole core); the connections the server holds are served meanwhile, and a
+  run of such failures is logged as one warning. Only an accept that failed for its own connection, which its peer
+  reset or aborted first, is tried again at once: the next one is another connection.
+- **Concurrent requests.** The server serves at most `--max-concurrent-requests` calls at a time, over all
+  connections (default 128). A call over that is answered at once, `UNAVAILABLE` with `PERSIA_TRANSIENT`, before its
+  request message is read, and waits nowhere: it is worth retrying with backoff ("Errors", below). A call counts
+  from its headers until the service has answered it, so a `Put` stream counts for as long as it is open. The same
+  number is the most streams one HTTP/2 connection may have open (`SETTINGS_MAX_CONCURRENT_STREAMS`): the transport
+  refuses a stream over that itself (`REFUSED_STREAM`), with no status of the service.
+- **Request timeout.** `--request-timeout` (default 300 seconds) bounds each wait of a call that is not a job: a
+  write's wait for its turn among the writes ("Load", above), and a `Put` stream's wait for its client's next
+  message, the first included. Each wait is timed on its own, so a `Put` stream is timed per message and never as a
+  whole. The wait for a message ends when the whole message has arrived, so a message that takes longer than the
+  timeout to arrive is cut too. A wait that passes the timeout ends the call, `DEADLINE_EXCEEDED` with `PERSIA_CANCELLED`, and nothing of
+  that wait was submitted; a `Put` stream's status carries its count. A job is never timed (ADR-0064): a write that
+  was submitted runs to its end and is answered, however long it takes, and a read is submitted at once, so the
+  setting bounds no read (a `Search` has its own `timeout_ms`, §7.1.4). They are the two waits the stop ends (§14).
+  Not bounded yet: the time a client takes to send the message of a unary call (ROADMAP 13.0.41). A client's own
+  deadline (`grpc-timeout`) is kept by the transport, not by the service ("Errors", below).
+
+Three constants of the transport are set beside them. A request's header list is at most 16 384 bytes
+(`SETTINGS_MAX_HEADER_LIST_SIZE`, the transport's default, now set explicitly): a call over it is answered by the
+transport, HTTP status 431 with no status of the service and no request id, and its connection stays. A connection on which the server had to reset more than 1 024 streams for the peer's protocol
+errors is ended (ROADMAP 13.0.36: the transport's library ran with no limit). And the two windows of "Load".
+
+What the server can hold unread follows, at the defaults (computed, not measured): at most 512 connections of
+2 MiB each, so 1 GiB of request bytes that no call has read, with the transport's bookkeeping for up to 1 MiB of
+charged small frames a connection (512 MiB); and at most 128 calls that each assemble one request message of at
+most `--max-request-bytes`, 17 MiB, so 2 176 MiB of messages being read. An operator lowers the three numbers
+together: the sum is `--max-connections` times 2 MiB, and `--max-concurrent-requests` times `--max-request-bytes`.
+The sum is of request bytes only: a call gives its place back when the service has answered, before the response
+is sent, so a client that reads slowly holds a response of up to `--max-response-bytes` with no place.
+
+**Health.** The server answers two health checks on the port of the gRPC service, as plain HTTP, over HTTP/1.1 and
+over HTTP/2 (ROADMAP 13.0.9, 13.0.19): `GET` or `HEAD` of `/livez` and of `/readyz`. An answer is a status with no
+body. Any other method on the two paths is 405 with `allow: GET, HEAD`, and any other path is the gRPC service's.
+
+- `/livez` is 200 whenever it is answered: the process runs and serves its connections. It says nothing about the
+  database.
+- `/readyz` is 200 while the server serves calls, and 503 otherwise: while the database opens (recovery is part of
+  the open, §8.6), once the stop began (§14; the listener is closed then, so only a connection that is already open
+  can ask, and the transport closes an idle HTTP/1.1 connection at the stop, so such a check reads 503 or the end
+  of its connection, never 200), and from the first call that was answered `PERSIA_POISONED` on, for as long as the process lives: a
+  poisoned writer needs a restart ("Errors", below). `/livez` stays 200 for a poisoned server (whether it should
+  fail too, so that an orchestrator which restarts only on liveness restarts the node, is ROADMAP 13.0.43).
+- A health check is not a call: it has no request id and takes no place among the `--max-concurrent-requests`, so
+  a server at that limit answers its checks. Its connection is one of the `--max-connections`, so at that limit a
+  check waits with every other connection, and a probe with a short timeout then fails on a healthy server: a
+  deployment keeps the limit above the connections its clients hold (ROADMAP 13.0.44).
+
+For the checks to be answered while the database opens, the server accepts connections before the open ends
+(§14). A call that arrives meanwhile is answered `UNAVAILABLE` with `PERSIA_CLOSED` ("the server is starting")
+instead of waiting in the listen queue, and the "listening on" line is logged once the database serves. A stop
+that comes during the open stays a stop: the open runs to its end, the database it returns is closed without
+having served a write, and the server exits 0.
+
+The server therefore accepts HTTP/1.1 beside HTTP/2, and the transport reads a connection's first bytes to tell
+them apart. Over HTTP/1.1 it answers the two checks and nothing else: any other request is refused with 505 (HTTP
+Version Not Supported), no body, and reaches no call. That refusal is the server's own, not the transport's: the
+transport's library would run a call posted over HTTP/1.1 whatever its content type, so a web page could post a
+write to a server on loopback; a call needs HTTP/2, which no browser speaks without TLS. Three things
+follow for a peer that is no gRPC client (observed with hyper 1.13.1; constants of the transport, not settings):
+the server sends nothing to a peer that has not spoken, where it sent its HTTP/2 settings first; a peer that
+connected and never spoke is dropped when the stop begins, so it no longer holds the stop to its bound (§14); and
+an HTTP/1.1 connection that is kept alive is closed after 30 seconds without a request.
+
 **Message sizes.** Two settings of the server bound a message (§14; ROADMAP 13.0.12): `--max-request-bytes`, the
 longest request message the server reads, and `--max-response-bytes`, the longest `Get`, `Search` or `GetBlob`
 response it sends. Each is a count of bytes, the request limit from 1 024 to 1 073 741 824 (1 GiB) and the response
@@ -4883,9 +4964,9 @@ key that appears twice, or a `Put` message with no documents, answers `INVALID_A
 `PERSIA_INVALID_ARGUMENT`; a request message over `--max-request-bytes`, a `Put` message of more than 10 000
 documents, blob data over the blob cap, a `GetBlob` reference whose `size` is over it, or a `Get` or `Search`
 response over `--max-response-bytes`, answers `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT` ("Calls" and "Message sizes",
-above); the message of each is the service's own text, since no embedded call refused the request. No client meets a
-starting node yet:
-until ROADMAP 13.0.9 the server accepts only once its database is open, so during a start a client waits. A stopping
+above); a call over `--max-concurrent-requests` answers `UNAVAILABLE` with `PERSIA_TRANSIENT`, and a wait that passed
+`--request-timeout` `DEADLINE_EXCEEDED` with `PERSIA_CANCELLED` ("Load limits", above); the message of each is the service's own text, since no embedded call refused the request. A client meets a
+starting node while the database opens, since the server accepts before its open ends ("Health", above). A stopping
 node (§14) answers `PERSIA_CLOSED` to a write that reaches the service once the stop began, to any call that reaches
 it once the database is closing, and to a call whose job was still queued then. During a stop a client also sees the
 transport's refusals, which carry none of the service's keys and whose code is the client library's (observed with
@@ -4904,7 +4985,8 @@ service's own refusal above, `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`, the reque
 count ("Message sizes", above). So no status of this server is `OUT_OF_RANGE`: a tonic client that reads that code
 met its own receive limit, on a response longer than that limit admits. Only `UNAVAILABLE` is worth retrying
 blindly, with backoff, as only
-`Transient` is in the embedded API; a poisoned writer stays unavailable until it is restarted.
+`Transient` is in the embedded API; a poisoned writer stays unavailable until it is restarted, and `/readyz` reports
+the server not ready from its first such answer on ("Health", above).
 A write whose client gave up (`CANCELLED`, `DEADLINE_EXCEEDED`), that failed with `UNAVAILABLE`, `INTERNAL` or
 `DATA_LOSS`, or whose connection was closed with no status (`UNKNOWN` at a tonic client), may have been applied: a
 retried `Put` replaces the same documents, a retried `Delete` succeeds again, a retried `PutBlob` answers the same
@@ -4939,7 +5021,7 @@ advertises. The expected blob id is echoed: `PutBlobResponse.expected_blob_id` (
 `persia.v1` stays the package through the 0.x releases, which may still break it (docs/stability.md);
 after 1.0 an incompatible change is a new package, `persia.v2`, served beside v1. The message limits are a server's
 settings, not the protocol's ("Message sizes", above; §14): two servers of one `persia.proto` may refuse different
-sizes. Deadlines are ROADMAP 13.0.12.
+sizes. So are the limits on load ("Load limits", above).
 
 ### 12.3 Auth and transport security
 TLS (rustls) optional-on by config; API keys / bearer tokens in v1; mTLS supported. No auth in embedded mode.
@@ -5014,8 +5096,18 @@ message's prefix declares). No sign, no separator and no unit suffix: a value of
 range is a usage error. The blob cap follows from
 `--max-response-bytes`: the smaller of 16 MiB and that limit less 16 bytes (§12.2). Raising `--max-request-bytes`
 raises the memory one request message can take in the server, and lowering it is the operator's bound on that memory
-(§12.2). The limits on load (concurrent requests, connections, deadlines, the size of the request headers) are not
-there yet: ROADMAP 13.0.12. It serves read-write only until ROADMAP 13.2.
+(§12.2). Three more flags are the limits on load of §12.2 "Load limits" (ROADMAP 13.0.12), each a count in decimal
+digits alone, with no sign, separator or unit: `--max-connections <COUNT>` (default `512`, from 1 to 65 536: the
+connections the server holds), `--max-concurrent-requests <COUNT>` (default `128`, from 1 to 65 536: the calls it
+serves at a time, and the streams of one connection) and `--request-timeout <SECONDS>` (default `300`, from 1 to
+86 400: the longest a call waits for its turn among the writes or for its client's next message). A value of
+another form or outside its flag's range is a usage error. The process needs a file descriptor for each connection
+beside those of its database, so `--max-connections` belongs under the descriptor limit it runs with; where it is
+not, the server waits and accepts again once a descriptor is free (§12.2). It serves read-write only until ROADMAP 13.2.
+It binds its address, then opens the database, so an address in use creates no file; it accepts connections from
+the bind on, and answers the health checks `/livez` and `/readyz` on the same port while the database opens and
+afterwards (§12.2 "Health"; ROADMAP 13.0.9). An open that fails ends the server with the open's exit status, below,
+once the connections it accepted meanwhile have ended, or at the stop bound.
 It stops on SIGINT or SIGTERM (Ctrl-C on Windows), in this order (ROADMAP 13.0.20). It stops accepting connections.
 From then on a write (`Put`, `Delete`, `PutBlob`, `Commit`, `CreateCollection`, `DropCollection`) that reaches the
 service is refused with `UNAVAILABLE` and `PERSIA_CLOSED` and is not applied (a request message of a unary call over
@@ -5026,8 +5118,8 @@ flight, until the database closes. An open `Put` stream reads no
 further message: it is answered, once the batch it is applying has returned, with `PERSIA_CLOSED` and its count
 (§12.2). The server waits for its connections to end, for at most the stop bound: 5 seconds from the signal, a
 constant until ROADMAP 13.0.10 makes it a setting (with 11.4.1). A connection with no call in flight ends when its
-peer acknowledges the shutdown, so only a peer that never answers, one that connected and sent nothing, or a call
-that has not ended holds the wait to the bound. At the bound, or earlier once every connection has ended, the
+peer acknowledges the shutdown, so only a peer that never answers or a call that has not ended holds the wait to
+the bound; a peer that connected and never sent a byte is dropped when the stop begins (§12.2 "Health"). At the bound, or earlier once every connection has ended, the
 server closes the database: a job still queued is refused with `PERSIA_CLOSED`, a job that is running runs to its
 end, and the final commit is made. The close is never cut and the bound does not cover it, so a job that is running
 at the bound holds the stop past it: a `Search` too, since nothing cancels a read that is running at the stop or at

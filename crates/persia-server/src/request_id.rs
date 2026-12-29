@@ -7,18 +7,23 @@
 //!
 //! The same service turns the transport's refusal of a request message over the request limit into the service's
 //! own (SPEC §12.2 "Message sizes"; ROADMAP 13.0.12): [`rewrite_oversize`].
+//!
+//! It also holds the limit on the calls served at a time (SPEC §12.2 "Load limits") and answers the health checks
+//! (SPEC §12.2 "Health"), since it is the one place every request of every connection passes.
 
 use std::fmt;
 use std::hash::{BuildHasher as _, RandomState};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use tonic::codegen::http::{HeaderMap, HeaderValue, Request, Response};
+use tokio::sync::Semaphore;
+use tonic::codegen::http::{HeaderMap, HeaderValue, Request, Response, StatusCode, Version};
 use tonic::codegen::{BoxFuture, Context, Poll, Service};
 use tracing::Instrument as _;
 
 use crate::limits::Limits;
-use crate::status;
+use crate::service::Node;
+use crate::{health, status};
 
 /// The metadata key of a request id, on a request and on its response.
 pub(crate) const KEY: &str = "x-request-id";
@@ -141,16 +146,45 @@ pub(crate) fn rewrite_oversize<T>(response: &mut Response<T>, limits: Limits) {
 /// A service that gives each request its [`RequestId`] before `S` sees it, runs the call in a `tracing` span that
 /// records the method and the id, and returns the id as `x-request-id` on the response `S` produces. On the way
 /// back it also makes the refusal of an oversize request message the service's own ([`rewrite_oversize`]).
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(crate) struct WithRequestId<S> {
     inner: S,
     /// For the request limit, which the refusal of an oversize message names.
     limits: Limits,
+    /// The calls the server serves at a time, over all connections (SPEC §12.2 "Load limits"): one permit a call,
+    /// tried and never waited for. Shared by every clone, and the transport makes one for each connection.
+    calls: Arc<Semaphore>,
+    /// The size of `calls`, which the refusal of a call over it names.
+    max_calls: usize,
+    /// The node whose readiness `/readyz` reports (SPEC §12.2 "Health"); without one the service answers no health
+    /// check, and the two paths are the inner service's, as any other.
+    node: Option<Arc<Node>>,
 }
 
 impl<S> WithRequestId<S> {
-    pub(crate) const fn new(inner: S, limits: Limits) -> Self {
-        Self { inner, limits }
+    /// The service around `inner`, with no bound on its calls until [`WithRequestId::at_most`] sets one.
+    pub(crate) fn new(inner: S, limits: Limits) -> Self {
+        Self {
+            inner,
+            limits,
+            calls: Arc::new(Semaphore::new(Semaphore::MAX_PERMITS)),
+            max_calls: Semaphore::MAX_PERMITS,
+            node: None,
+        }
+    }
+
+    /// The service that also answers the health checks, `/livez` and `/readyz`, for `node` (SPEC §12.2 "Health").
+    pub(crate) fn probed(mut self, node: Arc<Node>) -> Self {
+        self.node = Some(node);
+        self
+    }
+
+    /// The service that serves at most `max_calls` calls at a time, at least one: `--max-concurrent-requests`.
+    pub(crate) fn at_most(mut self, max_calls: usize) -> Self {
+        let max_calls = max_calls.clamp(1, Semaphore::MAX_PERMITS);
+        self.calls = Arc::new(Semaphore::new(max_calls));
+        self.max_calls = max_calls;
+        self
     }
 }
 
@@ -158,6 +192,8 @@ impl<S, ReqBody, ResBody> Service<Request<ReqBody>> for WithRequestId<S>
 where
     S: Service<Request<ReqBody>, Response = Response<ResBody>>,
     S::Future: Send + 'static,
+    S::Error: Send + 'static,
+    ResBody: Default + Send + 'static,
 {
     type Response = S::Response;
     type Error = S::Error;
@@ -168,6 +204,23 @@ where
     }
 
     fn call(&mut self, mut request: Request<ReqBody>) -> Self::Future {
+        // A health check first: before the limit on calls, which a probe must not count against or be refused by,
+        // and with no span and no id, since a probe is not a call of the service (SPEC §12.2 "Health").
+        if let Some(node) = &self.node {
+            if let Some(answer) =
+                health::answer(request.method(), request.uri().path(), || node.is_ready())
+            {
+                return Box::pin(std::future::ready(Ok(answer)));
+            }
+            // Nothing else is served over HTTP/1: the transport accepts it for the health checks alone, and tonic
+            // would run a call over it whatever its content type, so a web page could post one to a server on
+            // loopback. A call needs HTTP/2, which no browser speaks in cleartext (SPEC §12.2 "Health").
+            if request.version() != Version::HTTP_2 {
+                let mut refused = Response::new(ResBody::default());
+                *refused.status_mut() = StatusCode::HTTP_VERSION_NOT_SUPPORTED;
+                return Box::pin(std::future::ready(Ok(refused)));
+            }
+        }
         let (id, replaced) = RequestId::read(request.headers());
         // An error-level span, so that it exists at every `--log-level`: a failure logged inside it names its call.
         // The path is the client's text, so it is recorded escaped (`?`): a quote, a brace or a control character
@@ -176,11 +229,24 @@ where
         if let Some(len) = replaced {
             span.in_scope(|| tracing::debug!(len, "replaced an x-request-id that breaks the rule"));
         }
+        // A place among the calls first, tried and never waited for: a call over the limit is answered here, before
+        // the service reads anything of it (SPEC §12.2 "Load limits"). Its answer has the id, as every answer has.
+        let Ok(place) = Arc::clone(&self.calls).try_acquire_owned() else {
+            let refusal = status::overloaded(self.max_calls, &id);
+            span.in_scope(|| tracing::debug!("refused: the server is at its limit of calls"));
+            let mut response = refusal.into_http();
+            if let Ok(value) = HeaderValue::from_str(id.as_str()) {
+                response.headers_mut().insert(KEY, value);
+            }
+            return Box::pin(std::future::ready(Ok(response)));
+        };
         request.extensions_mut().insert(id.clone());
         let call = self.inner.call(request);
         let limits = self.limits;
         Box::pin(
             async move {
+                // Held until the service answered: a `Put` stream counts for as long as it is open.
+                let _place = place;
                 let mut response = call.await?;
                 rewrite_oversize(&mut response, limits);
                 // An id is ASCII by its rule, so it is always a header value.
@@ -769,5 +835,78 @@ mod tests {
             read.message(),
             "a request message longer than 1024 bytes: the server reads at most that (--max-request-bytes)"
         );
+    }
+    /// SPEC §12.2 "Load limits": a call over the limit is answered at once, `UNAVAILABLE` with `PERSIA_TRANSIENT`
+    /// and its request id, and never reaches the service; a call that ended gives its place back; and the limit is
+    /// one for every clone, as the transport makes a clone for each connection.
+    #[test]
+    fn a_call_over_the_limit_is_refused_at_once_and_never_reaches_the_service() {
+        /// A service that counts its calls and never answers one.
+        #[derive(Clone)]
+        struct Never(Arc<AtomicU64>);
+
+        impl Service<Request<()>> for Never {
+            type Response = Response<()>;
+            type Error = std::convert::Infallible;
+            type Future = BoxFuture<Self::Response, Self::Error>;
+
+            fn poll_ready(&mut self, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+                Poll::Ready(Ok(()))
+            }
+
+            fn call(&mut self, _: Request<()>) -> Self::Future {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                Box::pin(std::future::pending())
+            }
+        }
+
+        let reached = Arc::new(AtomicU64::new(0));
+        let mut service =
+            WithRequestId::new(Never(Arc::clone(&reached)), Limits::DEFAULT).at_most(2);
+        let mut another_connection = service.clone();
+        let request = |id: &'static str| {
+            let mut request = Request::new(());
+            *request.uri_mut() = "/persia.v1.PersiaService/Commit".parse().unwrap();
+            request
+                .headers_mut()
+                .insert(KEY, HeaderValue::from_static(id));
+            request
+        };
+        let first = service.call(request("first"));
+        let second = another_connection.call(request("second"));
+        assert_eq!(reached.load(Ordering::Relaxed), 2);
+
+        for _ in 0..3 {
+            let refused = block_on(service.call(request("third"))).unwrap();
+            let header = |name: &str| refused.headers().get(name).unwrap().to_str().unwrap();
+            assert_eq!(header(GRPC_STATUS), "14", "UNAVAILABLE");
+            assert_eq!(header(status::ERROR_CODE_KEY), "PERSIA_TRANSIENT");
+            assert_eq!(id_of(&refused), "third");
+            assert!(
+                header("grpc-message").contains("concurrent%20calls,%202%20")
+                    || header("grpc-message").contains("concurrent calls, 2 "),
+                "{}",
+                header("grpc-message")
+            );
+        }
+        assert_eq!(
+            reached.load(Ordering::Relaxed),
+            2,
+            "a refused call was served"
+        );
+
+        // A call that ended, here one whose client went away, gives its place back.
+        drop(first);
+        let third = another_connection.call(request("third"));
+        assert_eq!(reached.load(Ordering::Relaxed), 3);
+        drop((second, third));
+
+        // A limit of none would refuse every call: it is one.
+        let mut one = WithRequestId::new(Never(Arc::clone(&reached)), Limits::DEFAULT).at_most(0);
+        let held = one.call(request("held"));
+        assert_eq!(reached.load(Ordering::Relaxed), 4);
+        let refused = block_on(one.call(request("over"))).unwrap();
+        assert_eq!(refused.headers().get(GRPC_STATUS).unwrap(), "14");
+        drop(held);
     }
 }

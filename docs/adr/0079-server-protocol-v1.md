@@ -130,15 +130,16 @@ critic that checked their claims against the sources) laid out the options; the 
      handler has read, against half the target connection window, and past it ends the connection
      (`too_many_data_frames`); at hyper's window of 1 MiB a stream of 3 000 one-document messages, each a frame of
      25 bytes, was ended after some 2 300. hyper 1.13.1 and tonic 0.14.11 expose no setting for that budget (read),
-     so the server sets what it follows from: a connection window of 32 MiB, the stream window unchanged at 1 MiB.
+     so the server sets what it follows from: a stream window of 64 KiB and a connection window of 2 MiB, the smallest pair for frames of 16 bytes (owner, 2026-12-28: as small as the rule allows; hyper's were 1 MiB each).
      One stream of frames of 16 bytes or more then meets its own window first. Two other fixes were tried and
      dropped. A handler that reads its stream ahead of the batch in flight was not enough alone (5 runs of 5 ended):
      the connection took in the frames before the handler ran. With a connection that also returned to the scheduler
      after each read the stream was put when run alone, and ended in 1 of 5 runs of the whole system suite: it
-     depends on which task runs first, where the window is arithmetic. The cost: a connection may hold 32 MiB of
-     unread request bytes where it held 1 MiB, and 16 MiB of small-frame charge where it held 512 KiB; the connection
-     limit (ROADMAP 13.0.12, 13.0.24) is what bounds the sum over connections. Not run: a stream long enough to meet its window
-     (41 943 frames of 25 bytes), which is computed from h2's rule. Nothing
+     depends on which task runs first, where the window is arithmetic. The cost: a connection may hold 2 MiB of
+     unread request bytes where it held 1 MiB, and 1 MiB of small-frame charge where it held 512 KiB; a message
+     longer than 64 KiB needs a window update for each 64 KiB, which was not measured over a slow link; the connection
+     limit (ROADMAP 13.0.12, 13.0.24) is what bounds the sum over connections. The tested stream meets its window (3 000 frames of 25 bytes or more are over 64 KiB), so the holding is run, not
+     only computed. Nothing
      ties the messages together (ADR-0064 item 1: writes are ordered, not transactional), and no all-or-nothing
      per message is promised: a rejection met while a batch is put keeps the documents before it, and a failed
      write or sync leaves the message unseen, apart from a prefix a flush inside it published, and undecided
@@ -157,7 +158,7 @@ critic that checked their claims against the sources) laid out the options; the 
      in its queue (measured: a `get` at 34 ms against 45 µs). The gate is a mitigation, and the SPEC promises
      only that the server bounds the writes it submits: on one core the gate is the pool's size, and a write
      whose call was dropped runs on, uncounted. The transport keeps tonic's defaults: the calls of a connection
-     share one window of 1 MiB (32 MiB since ROADMAP 13.0.37, amended above), and the streams of a connection, the connections and a stream's life are
+     share one window of 1 MiB (2 MiB, and 64 KiB a stream, since ROADMAP 13.0.37, amended above), and the streams of a connection, the connections and a stream's life are
      unbounded until 13.0.12.
    - **The count key.** `persia-put-count`, a third metadata key: ASCII, decimal, on every status the `Put`
      handler returns, `0` included, the number of documents of the messages put before the failing one.
@@ -483,6 +484,65 @@ critic that checked their claims against the sources) laid out the options; the 
     - **What stays in 13.0.12** is the load half: a bound on the requests in flight, a bound on the connections
       (with the accept loop of 13.0.24), a deadline for a call, and the size of the request headers set explicitly.
       Found beside it: tonic passes no limit for HTTP/2's count of locally reset streams (ROADMAP 13.0.36).
+
+12. **The load limits (ROADMAP 13.0.12, its load half, with 13.0.24 and 13.0.36; added 2026-12-28, part 38).** No
+    message changes. Three flags (SPEC §12.2 "Load limits", §14): `--max-connections` (512), `--max-concurrent-requests`
+    (128), `--request-timeout` (300 s).
+    - **What the transport does by a setting, and what is the server's own code** (read in tonic 0.14.11, hyper
+      1.13.1 and hyper-util 0.1.22). By a setting: the streams of a connection, the header list (16 384 bytes, hyper's
+      default written out), and the locally reset streams, which tonic passed to hyper as "no limit" over hyper's
+      default of 1 024 and now passes as 1 024 (13.0.36). The server's own: the other three.
+    - **Connections: a listener the server owns.** tonic's accept loop takes any stream of connections and tries
+      again at once when the stream yields an error, which is the spin of 13.0.24. The server's stream never yields
+      one: it waits 100 ms after an accept that failed for want of descriptors or memory, and takes a permit of a
+      semaphore before each accept, which the connection holds until the transport drops it. At the limit a
+      connection waits in the listen queue. The alternative, to accept and close at once, needs a descriptor for
+      every refusal, which is what the server lacks when the limit is there to protect its descriptors; and a
+      client's library reads a closed connection and a slow connect alike, as `UNAVAILABLE`.
+    - **The peer that never speaks: a timer of the server's own on the connection's first byte**, 10 s. hyper has a
+      header-read timeout (30 s, which tonic does not let a server set) only for HTTP/1 and for the detection of the
+      protocol, so only on a server that accepts HTTP/1; the server's timer does not depend on that.
+    - **Concurrent requests: one semaphore over all connections, in the request-id service**, tried and never waited
+      for. tonic's `concurrency_limit_per_connection` counts one connection, and its refusal (`load_shed`) is made
+      around the service: `RESOURCE_EXHAUSTED` with no `persia-error-code` and no request id. The refusal is
+      `UNAVAILABLE` with `PERSIA_TRANSIENT`: the one code worth retrying blindly, and `RESOURCE_EXHAUSTED` is taken
+      by `PERSIA_LIMIT`, which a retry never cures. A call that waited for a permit instead would be a queue with
+      no bound of its own.
+    - **The request timeout bounds waits, never a job** (ADR-0064): the wait for the write gate and the read of a
+      `Put` stream's next message, the two places the stop's signal already ends. tonic's `Server::timeout` is not
+      used: it drops the handler in the middle of a job, a write then runs on unanswered, and its status is
+      `CANCELLED` from around the service. A read has no wait of the server's own, so the setting bounds none.
+    - **A client's `grpc-timeout` stays tonic's.** tonic installs its timeout service around every service whether
+      a server timeout is set or not, and no setting removes it; the answer is `CANCELLED` with none of the
+      service's keys (SPEC §12.2 "Errors", as before). Answering it from the service would be a race of two timers
+      of one length (ROADMAP 13.0.42).
+
+13. **Health (ROADMAP 13.0.9, 13.0.19; added 2026-12-28, part 38).** `/livez` and `/readyz` as plain HTTP on the
+    gRPC port (SPEC §12.2 "Health").
+    - **No router, no second listener, no new dependency.** hyper's HTTP/1 is already built with tonic's `server`
+      feature, so `accept_http1(true)` lets a probe's `GET` reach the request-id service, which sees every request
+      of every connection and answers the two paths itself with a status and an empty body. axum's router (tonic's
+      `router` feature) would add a dependency for two fixed paths, and a second port would add a flag, a socket
+      and a second thing to secure.
+    - **Nothing else over HTTP/1: 505.** tonic 0.14.11 checks neither the HTTP version nor the content type of a
+      call, so with HTTP/1 accepted a `POST` of a well-formed message ran the call (found in this part's review, by
+      a run: a `CreateCollection` posted with `text/plain` created the collection). A browser sends such a request
+      across origins with no preflight, to a server that has no authentication yet. The request-id service refuses
+      every request that is neither a health check nor HTTP/2.
+    - **Before the limit on calls and with no request id.** A probe is not a call: a server at
+      `--max-concurrent-requests` must still say that it is alive.
+    - **The server accepts before its open ends**, or a probe during a long recovery would wait in the listen
+      queue and read as a dead server. So the `Opening` phase is reachable, and a stop can come before the
+      database: `Node::ready` takes the database of a stopped node as a stopping node does, under the lock the
+      stop sets its signal under, and a node whose close has run gives the database back to be closed. The open
+      is awaited, never dropped. The "listening on" line moves to the moment the database serves, so that whoever
+      waits for it (the tests, a script) still finds a server that answers calls.
+    - **Not ready once a call was answered `Poisoned`**, noted where a handler turns an embedded error into a
+      status. The database has no call that says "poisoned", and the first answer is when a client first sees it.
+    - **What accepting HTTP/1 changed in the transport** (observed, hyper 1.13.1 and hyper-util 0.1.22): the server
+      reads before it writes, so a peer that never spoke gets no settings frame and is dropped at the stop, where
+      it held the stop to its bound; an idle kept-alive HTTP/1 connection is closed after hyper's 30 s header-read
+      timeout, which tonic does not let a server set.
 
 ## Alternatives
 

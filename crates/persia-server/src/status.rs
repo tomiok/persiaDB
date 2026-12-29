@@ -9,6 +9,7 @@
 
 use std::borrow::Cow;
 use std::sync::Arc;
+use std::time::Duration;
 
 use persia::ErrorCode;
 use tonic::metadata::MetadataValue;
@@ -166,6 +167,29 @@ pub(crate) fn invalid(text: &str) -> Status {
 pub(crate) fn limit(text: &str) -> Status {
     let code = ErrorCode::Limit;
     made(grpc_code(code), code, text)
+}
+
+/// The status of a call over `--max-concurrent-requests` (SPEC §12.2 "Load limits"): `UNAVAILABLE` as `Transient`,
+/// the one code worth retrying blindly. The call was not started, and nothing of it was read.
+pub(crate) fn overloaded(max: usize, id: &RequestId) -> Status {
+    let code = ErrorCode::Transient;
+    let text = format!(
+        "the server is at its limit of concurrent calls, {max} (--max-concurrent-requests)"
+    );
+    server_side(grpc_code(code), code, &text, id)
+}
+
+/// The status of a call whose wait passed `--request-timeout` (SPEC §12.2 "Load limits"): `DEADLINE_EXCEEDED` as
+/// `Cancelled`, a code a request causes, so the text is the whole message. `waiting_for` is what the call waited
+/// for; nothing of that wait was submitted.
+pub(crate) fn waited_too_long(waiting_for: &str, timeout: Duration) -> Status {
+    let code = ErrorCode::Cancelled;
+    let seconds = timeout.as_secs();
+    made(
+        grpc_code(code),
+        code,
+        &format!("waited more than {seconds} s for {waiting_for} (--request-timeout)"),
+    )
 }
 
 /// `status` with the count of a `Put` stream under [`PUT_COUNT_KEY`] (SPEC §12.2): the documents of the messages

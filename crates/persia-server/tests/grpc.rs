@@ -21,6 +21,8 @@ mod differential;
 mod documents;
 #[path = "grpc/limits.rs"]
 mod limits;
+#[path = "grpc/load.rs"]
+mod load;
 #[path = "grpc/put.rs"]
 mod put;
 #[path = "grpc/search.rs"]
@@ -61,6 +63,23 @@ struct Served {
     /// A handle taken before the database went to the server: the tests put and read documents through it beside
     /// the calls. A `Put` stream has no acknowledgment inside it, so a test waits for a message by reading here.
     notes: AsyncCollection,
+}
+
+/// The limits on load a test server runs under (SPEC §12.2 "Load limits").
+#[derive(Debug, Clone, Copy)]
+struct Load {
+    max_connections: usize,
+    max_concurrent_requests: usize,
+    request_timeout: Duration,
+}
+
+impl Load {
+    /// The defaults of the two counts, and a timeout that never passes: no test waits 300 seconds.
+    const DEFAULT: Self = Self {
+        max_connections: persia_server::DEFAULT_MAX_CONNECTIONS,
+        max_concurrent_requests: persia_server::DEFAULT_MAX_CONCURRENT_REQUESTS,
+        request_timeout: Duration::MAX,
+    };
 }
 
 impl Served {
@@ -140,6 +159,23 @@ impl Served {
         Self::serve_limited(runtime, db, notes, dir, path, stop_bound, limits)
     }
 
+    /// A server over a new database with an empty `notes`, under these limits on load (SPEC §12.2 "Load limits"):
+    /// what the binary's three load flags set. Every other server here has the defaults, and no request timeout.
+    fn start_loaded(load: Load) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        let runtime = Runtime::new();
+        let options = OpenOptions::new().idle_flush(NEVER).commit_interval(NEVER);
+        let db = runtime
+            .block_on(AsyncDb::open_with(options, &path))
+            .unwrap();
+        let notes = runtime
+            .block_on(db.create_collection_json(r#"{"name": "notes", "fields": {}}"#))
+            .unwrap();
+        let limits = (DEFAULT_MAX_REQUEST_BYTES, DEFAULT_MAX_RESPONSE_BYTES);
+        Self::serve_loaded(runtime, db, notes, dir, path, Duration::MAX, limits, load)
+    }
+
     /// [`Served::serve`], with the request limit and the response limit, in that order.
     fn serve_limited(
         runtime: Runtime,
@@ -148,7 +184,31 @@ impl Served {
         dir: tempfile::TempDir,
         path: PathBuf,
         stop_bound: Duration,
+        limits: (u32, u32),
+    ) -> Self {
+        Self::serve_loaded(
+            runtime,
+            db,
+            notes,
+            dir,
+            path,
+            stop_bound,
+            limits,
+            Load::DEFAULT,
+        )
+    }
+
+    /// [`Served::serve_limited`], with the limits on load.
+    #[allow(clippy::too_many_arguments)] // The harness's one constructor: every other one names fewer.
+    fn serve_loaded(
+        runtime: Runtime,
+        db: AsyncDb,
+        notes: AsyncCollection,
+        dir: tempfile::TempDir,
+        path: PathBuf,
+        stop_bound: Duration,
         (max_request_bytes, max_response_bytes): (u32, u32),
+        load: Load,
     ) -> Self {
         let listener = runtime
             .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
@@ -163,6 +223,10 @@ impl Served {
             write_permits: WRITE_PERMITS,
             max_request_bytes,
             max_response_bytes,
+            max_connections: load.max_connections,
+            silent_peer_bound: Duration::MAX,
+            max_concurrent_requests: load.max_concurrent_requests,
+            request_timeout: load.request_timeout,
         };
         let serving = runtime.spawn(persia_server::serve(db, listener, stopped, options));
         Self {
@@ -921,6 +985,10 @@ mod admin {
             write_permits: WRITE_PERMITS,
             max_request_bytes: DEFAULT_MAX_REQUEST_BYTES,
             max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
+            max_connections: persia_server::DEFAULT_MAX_CONNECTIONS,
+            silent_peer_bound: Duration::MAX,
+            max_concurrent_requests: persia_server::DEFAULT_MAX_CONCURRENT_REQUESTS,
+            request_timeout: Duration::MAX,
         };
         let serving = runtime.spawn(persia_server::serve(db, listener, stopped, options));
         let mut client = runtime.client(addr);

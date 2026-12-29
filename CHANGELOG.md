@@ -255,6 +255,25 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   another `size` or `chunk_size` is `INVALID_ARGUMENT`. A stopping server still serves `GetBlob`. A client reads a
   blob over 4 MiB only with its own receive limit raised (tonic's default): the longest `GetBlobResponse` is
   16 777 232 bytes, so a limit of 17 MiB reads every blob. Streamed blob calls with ranges are ROADMAP 11.2.5.
+- `persia-server` answers two health checks on its gRPC port, as plain HTTP over HTTP/1.1 and HTTP/2 (ROADMAP
+  13.0.9, 13.0.19; SPEC §12.2 "Health", ADR-0079 item 13): `GET` or `HEAD` of `/livez` is 200 while the process
+  serves its connections, and of `/readyz` 200 while the server serves calls and 503 while the database opens, once
+  the stop began, and from the first call answered `PERSIA_POISONED` on. An answer has no body. The server now
+  accepts connections before its database is open, so a check is answered during recovery; a call that arrives
+  then is answered `UNAVAILABLE` with `PERSIA_CLOSED`, where it waited, and the "listening on" log line still comes
+  once the database serves. A stop during the open stays a stop. Over HTTP/1.1 the server answers the two checks
+  and nothing else: any other request is refused with 505 and reaches no call.
+- `persia-server` takes three flags for its limits on load (ROADMAP 13.0.12, the half that is about load, with
+  13.0.24 and 13.0.36; SPEC §12.2 "Load limits", §14, ADR-0079 item 12), each a plain count in decimal digits.
+  `--max-connections` (default 512, from 1 to 65 536): the connections the server holds; at the limit a new
+  connection waits to be accepted until one ends, and a connection whose peer sent nothing for 10 seconds is closed.
+  `--max-concurrent-requests` (default 128, from 1 to 65 536): the calls it serves at a time over all connections,
+  and the streams of one connection; a call over it is refused at once, `UNAVAILABLE` with `PERSIA_TRANSIENT`.
+  `--request-timeout` (default 300 seconds, from 1 to 86 400): the longest a call waits for its turn among the
+  writes or for the next message of its `Put` stream, after which it ends `DEADLINE_EXCEEDED` with
+  `PERSIA_CANCELLED` (a `Put` stream with its count); a write or a read that has started is never cut by it. The
+  server also ends a connection on which it had to reset more than 1 024 streams for the peer's protocol errors
+  (the transport's library ran with no limit), and sets the request header list's limit, 16 384 bytes, explicitly.
 - `persia-server` takes two flags for its message limits (ROADMAP 13.0.12, the half that is about messages; SPEC
   §12.2 "Message sizes", §14, ADR-0079 item 11): `--max-request-bytes`, the longest request message it reads
   (default 17 825 792, 17 MiB), and `--max-response-bytes`, the longest `Get`, `Search` or `GetBlob` response it
@@ -284,6 +303,10 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 
 ### Changed
 
+- `persia-server` accepts HTTP/1.1 beside HTTP/2, for its health checks (ROADMAP 13.0.9; SPEC §12.2 "Health"). The
+  transport now reads a connection's first bytes before it writes: a peer that connected and never spoke is sent
+  nothing, where it was sent the HTTP/2 settings, and is dropped when the stop begins, where it held the stop to
+  its 5-second bound.
 - `Db::open`, `OpenOptions::open` and `backup` refuse a malformed `s3://`, `gs://` or `az://` URL with
   `InvalidArgument`, saying which rule it breaks (an uppercase or too-short bucket, a missing Azure container, a query,
   a `..` in the prefix), instead of `Unsupported` (ROADMAP 12.1.2). A well-formed one is still `Unsupported`: those
@@ -412,10 +435,13 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 
 ### Fixed
 
+- `persia-server` no longer takes a whole processor core while it is out of file descriptors (ROADMAP 13.0.24): it
+  accepts on a listener of its own, which waits 100 ms after an accept the operating system refused, where the
+  transport's loop retried at once.
 - `persia-server` puts a `Put` stream of many small messages, each in an HTTP/2 frame of its own, sent faster than
   they are written (ROADMAP 13.0.37; SPEC §12.2 "Load", ADR-0079 item 8 amended): the transport ended such a
   connection after some 2 300 frames, with no status of the service and no count. The server now sets the
-  connection's flow-control window to 32 MiB (a stream's stays 1 MiB), so one stream of frames of 16 bytes or more
+  stream's flow-control window to 64 KiB and the connection's to 2 MiB (they were 1 MiB each), so one stream of frames of 16 bytes or more
   is held by flow control. Shorter frames, or several such streams on one connection, can still end it; a client
   puts several documents in one message.
 - `persia_storage::retry::RetryPolicy::run_put_if_absent` no longer reports a read-back that finds no object as
