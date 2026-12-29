@@ -282,8 +282,9 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   service's status first (measured over 100 stops under four client loops: 400 of 400 loops ended on
   `PERSIA_CLOSED`, where 131 did and 36 read `INTERNAL`, `UNKNOWN` or `CANCELLED` from their own transport). At the
   bound every call still open is answered `UNAVAILABLE` with `PERSIA_CLOSED` and its request id, in every run: a
-  search or a get that is running is cancelled, and a call that queued a write is answered with its write's
-  result instead. The close is still never cut, and after a stop that reached its bound the server serves its
+  search or a get that is running is cancelled, and a call that queued a write is awaited instead: a `Put` stream
+  is answered with the count of what it put, and a unary write that ends after the bound reads `PERSIA_CLOSED`
+  although it was applied, as before (ROADMAP 13.0.50). The close is still never cut, and after a stop that reached its bound the server serves its
   connections for one second more, in which those answers are written. A stop now lasts at least 50 ms, and
   clients that keep calling hold it to the bound.
 - A second SIGINT or SIGTERM (Ctrl-C on Windows) ends the waits of `persia-server`'s stop (ROADMAP 13.0.10; SPEC

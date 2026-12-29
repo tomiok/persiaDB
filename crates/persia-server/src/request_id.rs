@@ -225,16 +225,12 @@ where
             .is_some_and(|conn| conn.reserve);
         if let Some(node) = &self.node {
             let (method, path) = (request.method(), request.uri().path());
-            if let Some(mut answer) =
+            // Over HTTP/1.1 a connection of the reserve ends with each answer: the next probe makes its own.
+            let last = reserve && request.version() != Version::HTTP_2;
+            if let Some(answer) =
                 health::answer(method, path, || node.is_alive(), || node.is_ready())
             {
-                // Over HTTP/1.1 the reserve's connection ends with its answer: the next probe makes its own.
-                if reserve && request.version() != Version::HTTP_2 {
-                    answer
-                        .headers_mut()
-                        .insert(CONNECTION, HeaderValue::from_static("close"));
-                }
-                return Box::pin(std::future::ready(Ok(answer)));
+                return Box::pin(std::future::ready(Ok(closing(answer, last))));
             }
             // Nothing else is served over HTTP/1: the transport accepts it for the health checks alone, and tonic
             // would run a call over it whatever its content type, so a web page could post one to a server on
@@ -242,7 +238,7 @@ where
             if request.version() != Version::HTTP_2 {
                 let mut refused = Response::new(ResBody::default());
                 *refused.status_mut() = StatusCode::HTTP_VERSION_NOT_SUPPORTED;
-                return Box::pin(std::future::ready(Ok(refused)));
+                return Box::pin(std::future::ready(Ok(closing(refused, last))));
             }
         }
         let (id, replaced) = RequestId::read(request.headers());
@@ -319,7 +315,7 @@ where
                 let response = match ended {
                     Ended::Answered(response) => response?,
                     // The stop bound passed with the call still open (SPEC §14; ROADMAP 13.0.10). A call that
-                    // queued a write is awaited: its job runs to its end, and the answer says what it did.
+                    // queued a write is awaited: its job runs to its end, and its own handler answers.
                     Ended::AtTheBound if marks.has_written() => call.await?,
                     // Any other is answered here, and its future dropped: a read that is running is cancelled
                     // by that (ADR-0064 item 13), a wait for the client ends.
@@ -351,6 +347,17 @@ enum Ended<R> {
     /// The request had not arrived when this timeout passed, counted from the call's first poll (SPEC §12.2 "Load
     /// limits").
     Late(Duration),
+}
+
+/// `response`, which ends its connection when `last`: an answer over HTTP/1.1 on a connection of the health checks'
+/// reserve (SPEC §12.2 "Load limits").
+fn closing<B>(mut response: Response<B>, last: bool) -> Response<B> {
+    if last {
+        response
+            .headers_mut()
+            .insert(CONNECTION, HeaderValue::from_static("close"));
+    }
+    response
 }
 
 /// `response` as the service sends it: the refusal of an oversize request message made the service's own
@@ -1285,32 +1292,40 @@ mod tests {
         let waits = Waits::new(false);
         let released = Arc::clone(&waits.released);
         let mut service = WithRequestId::new(waits, Limits::DEFAULT).probed(Arc::clone(&node));
-        let quiet = || {
-            let mut waiting = Box::pin(node.quiet_for(Duration::ZERO));
-            let mut cx = Context::from_waker(std::task::Waker::noop());
-            waiting.as_mut().poll(&mut cx).is_ready()
-        };
         block_on(async {
-            // No timer in this runtime: a server with no call is quiet only after its wait, which a zero wait
-            // still makes a timer for. So only "not quiet" is read here, which needs none.
+            assert_eq!(node.calls_in_flight(), 0);
+            // A call is counted once it is polled: the transport polls it as soon as it has it.
             let mut answered = service.call(commit_request("answered"));
             let mut dropped = service.call(commit_request("dropped"));
             assert!(is_pending(&mut answered) && is_pending(&mut dropped));
-            assert!(!quiet(), "two calls in flight");
+            assert_eq!(node.calls_in_flight(), 2);
             let mut probe = Request::new(());
             *probe.uri_mut() = "/livez".parse().unwrap();
-            service.call(probe).await.unwrap();
+            let mut probed = service.call(probe);
+            assert_eq!(node.calls_in_flight(), 2, "a health check is no call");
+            now(&mut probed).unwrap();
+            assert_eq!(node.calls_in_flight(), 2);
             drop(dropped);
-            assert!(!quiet(), "one call in flight");
+            assert_eq!(node.calls_in_flight(), 1, "a dropped call is still counted");
             released.notify_one();
             now(&mut answered).unwrap();
+            assert_eq!(
+                node.calls_in_flight(),
+                0,
+                "an answered call is still counted"
+            );
         });
-        // With timers: once the calls have ended the server is quiet.
+        // With timers: once the calls have ended the server is quiet. Bounded: a count that leaked never is.
         tokio::runtime::Builder::new_current_thread()
             .enable_time()
             .build()
             .unwrap()
-            .block_on(node.quiet_for(Duration::from_millis(1)));
+            .block_on(async {
+                let quiet = node.quiet_for(Duration::from_millis(1));
+                tokio::time::timeout(Duration::from_secs(10), quiet)
+                    .await
+                    .expect("a server with no call is quiet");
+            });
     }
 
     /// SPEC §12.2 "Load limits" and "Health" (ROADMAP 13.0.44): a connection of the reserve serves the health
@@ -1353,6 +1368,22 @@ mod tests {
             assert_eq!(closes(&answer), None, "HTTP/2 has no such header");
             let answer = service.call(probe(Version::HTTP_11)).await.unwrap();
             assert_eq!(closes(&answer), None, "a connection of the limit is kept");
+            // Any other request over HTTP/1.1 is refused as on every connection, and ends this one too.
+            let other = |reserve: bool| {
+                let mut request = Request::new(());
+                *request.uri_mut() = "/x".parse().unwrap();
+                if reserve {
+                    of_the_reserve(request)
+                } else {
+                    request
+                }
+            };
+            let refused = service.call(other(true)).await.unwrap();
+            assert_eq!(refused.status(), StatusCode::HTTP_VERSION_NOT_SUPPORTED);
+            assert_eq!(refused.headers().get(CONNECTION).unwrap(), "close");
+            let refused = service.call(other(false)).await.unwrap();
+            assert_eq!(refused.status(), StatusCode::HTTP_VERSION_NOT_SUPPORTED);
+            assert_eq!(refused.headers().get(CONNECTION), None);
 
             // A call of the limit holds the one place among the calls. The call of the reserve is refused for
             // the connections, not for the calls: before it asks for a place.

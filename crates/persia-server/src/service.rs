@@ -378,7 +378,7 @@ impl Node {
         let job = self
             .for_write(id, queue)?
             .map_err(|err| self.failed(err, id))?;
-        // Queued: from here on the call is answered for what its job did, also past the stop bound (SPEC §14).
+        // Queued: from here on the call is awaited, also past the stop bound, and its handler answers it (SPEC §14).
         Call::wrote();
         job.await.map_err(|err| self.failed(err, id))
     }

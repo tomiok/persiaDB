@@ -175,8 +175,8 @@ const _: () = assert!(LARGEST_PUT_BLOB_REQUEST <= DEFAULT_MAX_REQUEST_BYTES as u
 pub struct ServeOptions {
     /// The stop bound (SPEC §14): how long the stop waits for the calls in flight and for the connections to end,
     /// counted from the completion of `stop`. The binary passes `--shutdown-timeout`. It bounds the waits only: the
-    /// close that follows, with its final commit, is never cut. A value, not a clock the tests could pause: the database's jobs run on its own
-    /// threads, in real time, so a paused clock would run ahead of every one of them.
+    /// close that follows, with its final commit, is never cut. A value, not a clock the tests could pause: the
+    /// database's jobs run on its own threads, in real time, so a paused clock would run ahead of every one of them.
     pub stop_bound: Duration,
     /// How many writes the server submits to the database at a time, at least one (SPEC §12.2 "Load"): the size of
     /// the write gate. The binary passes [`write_permits`] of the `async_threads` it opens its database with. A
@@ -629,7 +629,9 @@ where
     if open {
         tracing::info!("stopping: closing the database");
     }
-    // The close is not raced: a second signal that comes during it is only noted, for what follows.
+    // The close is not raced: a second signal that comes during it is only noted, for what follows. The serving is
+    // polled beside it, since the transport hears what it was told only there: a stop that was cut sends its
+    // connections their `GOAWAY` now, at the bound, and not once the close has returned.
     let closed = {
         let close = node.close();
         tokio::pin!(close);
@@ -637,6 +639,7 @@ where
             tokio::select! {
                 biased;
                 closed = &mut close => break closed,
+                ended = &mut serving, if served.is_none() => served = Some(ended),
                 () = &mut hurry, if !hurried => hurried = true,
             }
         }
@@ -675,9 +678,9 @@ where
 /// server as soon as it serves.
 ///
 /// A second signal passes the stop bound at once (SPEC §14; ROADMAP 13.0.10), and the signals after it do nothing,
-/// as long as the `Stop` lives, so [`run`] keeps it until the close has ended. On Unix a handler stays installed for the process's life either way. On Windows a Ctrl-C that
-/// finds no listener falls to the default handler, which ends the process: in the middle of the final commit, if
-/// the `Stop` were dropped at the first one.
+/// as long as the `Stop` lives, so [`run`] keeps it until the close has ended. On Unix a handler stays installed for
+/// the process's life either way. On Windows a Ctrl-C that finds no listener falls to the default handler, which
+/// ends the process: in the middle of the final commit, if the `Stop` were dropped at the first one.
 struct Stop {
     #[cfg(unix)]
     interrupt: tokio::signal::unix::Signal,
@@ -1081,7 +1084,13 @@ mod tests {
                 },
                 AT_ONCE,
             ));
-            let silent = silent_connection(addr).await;
+            // A peer that opens HTTP/2 and never acknowledges a shutdown, read from its first frame on: the
+            // transport's SETTINGS (frame type 4), which it sends once it has read the peer's preface.
+            let mut silent = TcpStream::connect(addr).await.unwrap();
+            tokio::io::AsyncWriteExt::write_all(&mut silent, PREFACE_AND_SETTINGS)
+                .await
+                .unwrap();
+            assert_eq!(read_frame(&mut silent).await.0, 4);
             let hold = Hold::start(&notes);
 
             stop.send(()).unwrap();
@@ -1089,6 +1098,9 @@ mod tests {
             while node.stats(stats()).await.is_ok() {
                 tokio::task::yield_now().await;
             }
+            // The transport was told at the bound, and its connection reads so while the close still waits: the
+            // shutdown's GOAWAY (frame type 7), not one sent once the close has returned.
+            while read_frame(&mut silent).await.0 != 7 {}
             // Nor does a second signal that comes while the close waits (SPEC §14).
             hurry.send(()).unwrap();
             for _ in 0..100 {
@@ -1114,10 +1126,16 @@ mod tests {
         });
     }
 
-    /// A call that queued a write is not answered by the bound (SPEC §14): it is awaited, and its client reads the
-    /// service's answer for its job, here the refusal of a job that the close found queued. The server has a
-    /// runtime of its own, of one thread, which is dropped as soon as the serving returns, as the binary's is: the
-    /// answer is written before that.
+    /// The client of a write that is queued when the bound passes reads its handler's answer before the server's
+    /// runtime ends (SPEC §14): here a `Put` stream, answered with the refusal of the job that the close found
+    /// queued and with its count, which only the handler's answer has. The server has a runtime of its own, of one
+    /// thread, which is dropped as soon as the serving returns, as the binary's is: the answer is written before
+    /// that.
+    ///
+    /// This does not show that the bound awaits a call that queued a write: the close refuses a queued job at
+    /// once, so the handler answers before the bound's answer could be made, with the mark or without it. That is
+    /// `request_id::tests::a_call_that_queued_a_write_is_awaited_past_the_bound`, with a stub whose write does not
+    /// end; a client's write that is still running at the bound needs a hook the database does not have here.
     #[test]
     fn a_write_queued_at_the_bound_reads_the_services_answer_before_the_runtime_ends() {
         use persia_proto::v1::persia_service_client::PersiaServiceClient;
@@ -1158,8 +1176,15 @@ mod tests {
             let hold = Hold::start(&notes);
             let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
             let mut client = PersiaServiceClient::new(endpoint.connect().await.unwrap());
-            let commit =
-                tokio::spawn(async move { client.commit(proto::CommitRequest::default()).await });
+            let message = proto::PutRequest {
+                collection: "notes".to_owned(),
+                documents_json: vec![r#"{"id": "queued"}"#.to_owned()],
+            };
+            let put_stream = tokio::spawn(async move {
+                client
+                    .put(tonic::codegen::tokio_stream::once(message))
+                    .await
+            });
             // An event, not a time: the write holds its permit from before its job is queued.
             while node.free_write_permits() == GATE {
                 tokio::task::yield_now().await;
@@ -1173,22 +1198,23 @@ mod tests {
             while node.stats(stats()).await.is_ok() {
                 tokio::task::yield_now().await;
             }
-            assert!(!commit.is_finished(), "a write that was queued was cut");
             let put = hold.release();
-            // The call's own answer, from the service: its commit, or the refusal of a job the close found queued.
-            match commit.await.unwrap() {
-                Ok(_) => {}
-                Err(status) => {
-                    let code = status.metadata().get(status::ERROR_CODE_KEY);
-                    assert_eq!(
-                        code.and_then(|code| code.to_str().ok()),
-                        Some("PERSIA_CLOSED"),
-                        "{status:?}"
-                    );
-                }
-            }
+            // The stream's own answer, from its handler: the refusal of the job the close found queued, with the
+            // count of a stream that put nothing.
+            let status = put_stream.await.unwrap().unwrap_err();
+            let text = |key: &str| status.metadata().get(key).and_then(|v| v.to_str().ok());
+            assert_eq!(
+                text(status::ERROR_CODE_KEY),
+                Some("PERSIA_CLOSED"),
+                "{status:?}"
+            );
+            assert_eq!(text(status::PUT_COUNT_KEY), Some("0"), "{status:?}");
             put.await.unwrap();
-            // The thread ends with its serving, which `block_on`'s limit does not see: the answer above came first.
+            // The thread ends with its serving: waited for here, where `block_on`'s limit sees a stop that never
+            // returns. The answer above came first.
+            while !server.is_finished() {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
             server.join().unwrap().unwrap();
         });
     }

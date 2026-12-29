@@ -4793,7 +4793,8 @@ that each assemble one request message of at most `--max-request-bytes`, 17 MiB,
 read. An operator lowers the three numbers together: the sum is `--max-connections` plus 8, times 2 MiB, and
 `--max-concurrent-requests` times `--max-request-bytes`.
 The sum is of request bytes only: a call gives its place back when the service has answered, before the response
-is sent, so a client that reads slowly holds a response of up to `--max-response-bytes` with no place.
+is sent, so a client that reads slowly holds a response of up to `--max-response-bytes` with no place (ROADMAP
+13.0.47).
 
 **Health.** The server answers two health checks on the port of the gRPC service, as plain HTTP, over HTTP/1.1 and
 over HTTP/2 (ROADMAP 13.0.9, 13.0.19): `GET` or `HEAD` of `/livez` and of `/readyz`. An answer is a status with no
@@ -5149,7 +5150,7 @@ the descriptor limit it runs with; where it is not, the server waits and accepts
 It binds its address, then opens the database, so an address in use creates no file; it accepts connections from
 the bind on, and answers the health checks `/livez` and `/readyz` on the same port while the database opens and
 afterwards (§12.2 "Health"; ROADMAP 13.0.9). An open that fails ends the server with the open's exit status, below,
-once the connections it accepted meanwhile have ended, or at the stop bound.
+once the connections it accepted meanwhile have ended, or at the stop bound and the second that follows it.
 It stops on SIGINT or SIGTERM (Ctrl-C on Windows), in this order (ROADMAP 13.0.20, 13.0.10; ADR-0079 item 14). It
 closes its listener, so a connection it has not accepted is refused by the operating system.
 From then on a write (`Put`, `Delete`, `PutBlob`, `Commit`, `CreateCollection`, `DropCollection`) that reaches the
@@ -5181,8 +5182,12 @@ whatever its client is still sending: a unary call whose request has not arrived
 running. That drops the call: a job still queued never runs, and a `Search` or a `Get` that is running is cancelled
 and stops at its next check (§7.3; ADR-0064); any other read that is running runs to its end, and its result is
 discarded. One kind of call is not answered so, a call that has queued a write: a write that started runs to its end
-(ADR-0064), so the call is awaited and answered with its job's result. A call that reaches the service after the
-bound is answered `PERSIA_CLOSED` at once. A stop that reached its bound logs one warning.
+(ADR-0064), so the call is awaited, and its own handler answers it once its job has ended or the close has refused
+it. A `Put` stream's answer then has the count of what it put, which the bound's answer would lack. A unary write
+(`Delete`, `PutBlob`, `Commit`, `CreateCollection`, `DropCollection`) whose job ends after the bound is applied and
+still answered `PERSIA_CLOSED`: its handler reads the response's `manifest_seq` after the job, from a database that
+is closing by then (ROADMAP 13.0.50). A call that reaches the service after the bound is answered `PERSIA_CLOSED`
+at once. A stop that reached its bound logs one warning.
 
 At the bound, or earlier once every connection has ended, the server closes the database: a job still queued is
 refused with `PERSIA_CLOSED`, a job that is running runs to its end, and the final commit is made. The close is
@@ -5196,8 +5201,9 @@ open after it ends with the process, with no status, which a client's library re
 body held by a client that reads slowly, is cut with its connection; the transport has no shutdown to send over
 HTTP/1.1, or to a peer it has read nothing from, so such a connection is closed with no word; and an answer that
 its client did not read within that second is lost with the connection. A write in flight whose job ends during the
-close is applied, and its client reads the job's result, or a closed connection where the result was not written in
-that second: a client that read no status does not know whether its write was applied (§12.2 "Errors"). The server
+close is applied, and its client reads `PERSIA_CLOSED`, a `Put` stream with a count that includes it, or a closed
+connection where the answer was not written in that second: a client that read `PERSIA_CLOSED` for a write it sent
+before the stop, or no status, does not know whether that write was applied (§12.2 "Errors"). The server
 exits 0, also when the bound cut the wait. Whoever sends the signal and kills after a grace period allows for the
 bound, for the final commit and for that second.
 

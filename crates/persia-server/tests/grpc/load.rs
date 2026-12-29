@@ -117,8 +117,8 @@ fn a_put_stream_that_waits_for_its_client_past_the_timeout_is_ended_with_its_cou
 
 /// At `--max-connections` a new connection is one of the health checks' reserve (SPEC §12.2 "Load limits"; ROADMAP
 /// 13.0.44): a call on it is refused by the service, `UNAVAILABLE` with `PERSIA_TRANSIENT`, and the server closes
-/// it a second later, so the client connects again. The health checks are answered meanwhile. Once the first client's connection ended, that new connection
-/// takes its place and the call is served.
+/// it a second later, so the client connects again. The health checks are answered meanwhile. Once the first
+/// client's connection ended, that new connection takes its place and the call is served.
 #[test]
 fn a_connection_over_the_limit_is_refused_its_calls_until_one_ends() {
     let served = Served::start_loaded(Load {

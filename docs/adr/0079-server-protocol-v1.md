@@ -564,7 +564,10 @@ critic that checked their claims against the sources) laid out the options; the 
       is still sending. Dropping the future is the cancellation ADR-0064 item 13 already has: a queued job is
       skipped, a running search or get has its token set. A call that queued a write is the exception, marked in
       a task-local value where the node submits a write: its job runs to its end whatever the future does, so the
-      call is awaited and answers what the job did, instead of `PERSIA_CLOSED` for a write that is then applied.
+      call is awaited and its own handler answers: a `Put` stream with the count of what it put, which the bound's
+      answer would lack. A unary write whose job ends after the bound still reads `PERSIA_CLOSED` although it was
+      applied, since its handler reads the committed seq after the job, from a database that is closing by then
+      (found in the review; ROADMAP 13.0.50).
       Rejected: closing the database first and letting its `Closed` errors answer (the order of 13.0.20: the
       answer then raced the exit, and a running search held the close), and tonic's `Server::timeout` (item 12).
     - **The transport is told late, the listener closed at once.** Telling it at the signal is what makes a

@@ -4,7 +4,7 @@
 //! that is still open, and drops its future. Whether it may do so is the handler's to say, and the handler is
 //! several layers below, behind tonic's generated code. So the service runs each call's future inside a
 //! [`Call`], and the node marks it from within: [`Call::wrote`] once the call has queued a write, which runs to its
-//! end and must be answered for what it did (ADR-0064 item 13). A task-local and not a request extension, so that
+//! end, so the call is awaited and its own handler answers it (ADR-0064 item 13). A task-local and not a request extension, so that
 //! the node's one path of writes marks it without every handler passing it down.
 //!
 //! The second mark is [`Call::entered`], set when the call's handler starts: the transport reads a unary call's

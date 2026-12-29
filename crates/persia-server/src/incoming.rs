@@ -75,6 +75,20 @@ impl Conn {
             _permit: permit,
         }
     }
+
+    /// The failure of a connection of the reserve that has reached its time, whatever it has read or has to write
+    /// (SPEC §12.2 "Load limits"). Asked at every read, write and flush, which also wakes the transport when the
+    /// time passes: at the reads alone, a peer that reads nothing would keep its connection, since a transport with
+    /// an answer it cannot write does not read (found in the review of part 39, by a run).
+    fn past_its_time(&mut self, cx: &mut Context<'_>) -> Option<io::Error> {
+        let timer = self.reserve.as_mut()?;
+        timer.as_mut().poll(cx).is_ready().then(|| {
+            io::Error::new(
+                io::ErrorKind::TimedOut,
+                "a connection of the health checks' reserve reached its time",
+            )
+        })
+    }
 }
 
 impl AsyncRead for Conn {
@@ -83,15 +97,8 @@ impl AsyncRead for Conn {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        // A connection of the reserve ends at its time, whatever it has to read: its timer is polled first, and at
-        // every read, so the transport is woken when it passes.
-        if let Some(timer) = self.reserve.as_mut()
-            && timer.as_mut().poll(cx).is_ready()
-        {
-            return Poll::Ready(Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "a connection of the health checks' reserve reached its time",
-            )));
+        if let Some(err) = self.past_its_time(cx) {
+            return Poll::Ready(Err(err));
         }
         let before = buf.filled().len();
         let read = Pin::new(&mut self.stream).poll_read(cx, buf);
@@ -121,10 +128,16 @@ impl AsyncWrite for Conn {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
+        if let Some(err) = self.past_its_time(cx) {
+            return Poll::Ready(Err(err));
+        }
         Pin::new(&mut self.stream).poll_write(cx, buf)
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        if let Some(err) = self.past_its_time(cx) {
+            return Poll::Ready(Err(err));
+        }
         Pin::new(&mut self.stream).poll_flush(cx)
     }
 
@@ -137,6 +150,9 @@ impl AsyncWrite for Conn {
         cx: &mut Context<'_>,
         bufs: &[io::IoSlice<'_>],
     ) -> Poll<io::Result<usize>> {
+        if let Some(err) = self.past_its_time(cx) {
+            return Poll::Ready(Err(err));
+        }
         Pin::new(&mut self.stream).poll_write_vectored(cx, bufs)
     }
 
@@ -241,9 +257,10 @@ pub(crate) struct Incoming {
 
 impl Incoming {
     /// Accepts on `listener`, holding at most `max_connections` connections, at least one, with [`RESERVE`] more
-    /// for the health checks, and closing one whose peer sent nothing for `silent_bound`. It closes the listener when `stopped` completes, and yields nothing
-    /// from then on: the stop closes the listener first, and tells the transport later (SPEC §14), so the transport
-    /// must not be the one that drops it. Dropping it closes the listener too.
+    /// for the health checks, and closing one whose peer sent nothing for `silent_bound`. It closes the listener
+    /// when `stopped` completes, and yields nothing from then on: the stop closes the listener first, and tells the
+    /// transport later (SPEC §14), so the transport must not be the one that drops it. Dropping it closes the
+    /// listener too.
     pub(crate) fn new(
         listener: TcpListener,
         max_connections: usize,
@@ -429,6 +446,7 @@ mod tests {
 
     /// SPEC §12.2 "Load limits": a connection of the reserve fails its read at its time, whatever its peer sent,
     /// so that the transport closes it and no peer holds the reserve. A connection of the limit has no such time.
+    /// The byte the peer sent may be read before the time or not: no read succeeds after it.
     #[test]
     fn a_connection_of_the_reserve_ends_at_its_time_whatever_its_peer_sent() {
         runtime().block_on(async {
@@ -444,11 +462,16 @@ mod tests {
 
             let mut byte = [0_u8; 1];
             probing.write_all(b"x").await.unwrap();
-            assert_eq!(reserved.read(&mut byte).await.unwrap(), 1);
-            let cut = tokio::time::timeout(Duration::from_secs(10), reserved.read(&mut byte))
+            let reads = async {
+                loop {
+                    if let Err(cut) = reserved.read(&mut byte).await {
+                        break cut;
+                    }
+                }
+            };
+            let cut = tokio::time::timeout(Duration::from_secs(10), reads)
                 .await
-                .expect("the read of a connection of the reserve ends at its time")
-                .unwrap_err();
+                .expect("the read of a connection of the reserve ends at its time");
             assert_eq!(cut.kind(), io::ErrorKind::TimedOut);
             drop(reserved);
             assert_eq!(reserve.available_permits(), RESERVE);
@@ -457,6 +480,39 @@ mod tests {
             assert_eq!(held.read(&mut byte).await.unwrap(), 1);
             let idle = tokio::time::timeout(lifetime * 3, held.read(&mut byte)).await;
             assert!(idle.is_err(), "a connection of the limit was cut: {idle:?}");
+        });
+    }
+
+    /// SPEC §12.2 "Load limits": a peer that reads nothing does not keep its connection of the reserve. The
+    /// transport that has an answer it cannot write stops reading, so the time fails the writes and the flushes
+    /// too.
+    #[test]
+    fn a_connection_of_the_reserve_ends_at_its_time_though_its_peer_reads_nothing() {
+        runtime().block_on(async {
+            let (incoming, addr) = listening(1, Duration::from_secs(3600)).await;
+            let mut incoming = incoming.living(Duration::from_millis(100));
+            let _held_peer = TcpStream::connect(addr).await.unwrap();
+            let _held = accepted(&mut incoming).await;
+            let _deaf = TcpStream::connect(addr).await.unwrap();
+            let mut reserved = accepted(&mut incoming).await;
+            assert!(reserved.connect_info().reserve);
+
+            // More than the two sockets buffer: the writes fill them and wait, and the time ends the wait. A
+            // write that came after the time fails at once.
+            let chunk = vec![0_u8; 1 << 16];
+            let writes = async {
+                loop {
+                    if let Err(cut) = reserved.write_all(&chunk).await {
+                        break cut;
+                    }
+                }
+            };
+            let cut = tokio::time::timeout(Duration::from_secs(10), writes)
+                .await
+                .expect("the write of a connection of the reserve ends at its time");
+            assert_eq!(cut.kind(), io::ErrorKind::TimedOut);
+            let flushed = std::future::poll_fn(|cx| Pin::new(&mut reserved).poll_flush(cx)).await;
+            assert_eq!(flushed.unwrap_err().kind(), io::ErrorKind::TimedOut);
         });
     }
 
@@ -474,7 +530,7 @@ mod tests {
             });
             let gate = incoming.gate();
             let _peer = TcpStream::connect(addr).await.unwrap();
-            let accepted = incoming.next().await.unwrap().unwrap();
+            let accepted = accepted(&mut incoming).await;
             assert!(TcpStream::connect(addr).await.is_ok(), "it listens");
 
             stop.send(()).unwrap();

@@ -5,15 +5,20 @@ use std::io::{Read as _, Write as _};
 use super::*;
 
 /// A second signal ends the wait of a stop, and the signals after it change nothing (SPEC §14; ROADMAP 13.0.10).
-/// A peer that never acknowledges the shutdown holds the stop, up to the bound of 5 seconds: the second signal
-/// passes that bound at once, so the server closes its database and exits 0 with the peer still connected, and its
+/// A peer that never acknowledges the shutdown holds the stop, up to a bound of 30 seconds here, so that a second
+/// signal that a slow machine delivers late still finds the stop waiting: the second signal passes that bound at
+/// once, so the server closes its database and exits 0 with the peer still connected, and its
 /// log names the second signal and not the bound. The process is never ended by a signal in the middle of its
 /// stop: the exit status and the reopened file are what fail then.
 #[test]
 fn a_second_signal_ends_the_wait_and_more_change_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("app.persia");
-    let mut server = Server::start(&path, "signals");
+    let mut command = command(&path);
+    command.args(["--shutdown-timeout", "30"]);
+    let mut server = Server::launch(command).unwrap_or_else(|(exit, log)| {
+        panic!("signals: the server ended ({exit}) before it listened:\n{log}")
+    });
     {
         let runtime = support::Runtime::new();
         let mut client = runtime.client(server.addr);
