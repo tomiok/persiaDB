@@ -1468,6 +1468,7 @@ dependencies = [
  "persia-proto",
  "rustls",
  "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
  "tokio-rustls",

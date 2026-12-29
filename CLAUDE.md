@@ -136,7 +136,7 @@ Always run fmt, clippy and tests before declaring a task done.
 - Public APIs are small, documented (`#![deny(missing_docs)]` on public crates), and have doctests.
 
 **Dependencies**
-- Allowed building blocks (libraries): `fst`, `roaring`, `zstd`, `crc32c`, `xxhash-rust`, `memmap2`, `ciborium`, `sha2` (blob ids, ADR-0002),
+- Allowed building blocks (libraries): `fst`, `roaring`, `zstd`, `crc32c`, `xxhash-rust`, `memmap2`, `ciborium`, `sha2` (blob ids, ADR-0002; the digests of the server's API keys, ADR-0080),
   `serde`, `serde_json`, `thiserror`, `tracing`, `bytes`, `arc-swap`, `rayon`, `object_store`, `tokio`, `tonic`, `prost`, `tonic-prost` (tonic's prost codec, ADR-0079), `axum`,
   `reqwest`, `ring` and `http-body` (`persia-cloud` only, ADR-0078), `rustls` (`persia-cloud` and the binaries), `unicode-segmentation` (UAX#29), `unicode-normalization` (NFKC) — Unicode data tables are not worth hand-maintaining;
   `libc` and `windows-sys` in `persia-storage` only (its `sys` module wraps them; ADR-0021: OS calls std lacks).

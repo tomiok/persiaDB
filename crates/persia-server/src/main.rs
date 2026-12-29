@@ -6,6 +6,7 @@
 //!               [--max-connections <COUNT>] [--max-concurrent-requests <COUNT>]
 //!               [--request-timeout <SECONDS>] [--shutdown-timeout <SECONDS>]
 //!               [--tls-cert <PATH> --tls-key <PATH>]
+//!               [--api-keys-file <PATH> | --allow-unauthenticated]
 //! persia-server --version
 //! ```
 //!

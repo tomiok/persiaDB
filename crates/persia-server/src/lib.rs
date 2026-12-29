@@ -42,6 +42,7 @@
 //! 13.0.20 and 13.0.10).
 #![forbid(unsafe_code)]
 
+mod api_keys;
 mod blobs;
 mod call;
 mod config;
@@ -70,6 +71,9 @@ use persia_proto::v1::persia_service_server::PersiaServiceServer;
 use tokio::net::TcpListener;
 use tonic::transport::Server;
 
+pub use api_keys::{
+    ApiKeys, KeyFileError, MAX_KEY_BYTES, MAX_KEY_FILE_BYTES, MAX_KEYS, MIN_KEY_BYTES,
+};
 pub use config::{Config, DEFAULT_LISTEN, LogLevel};
 use incoming::Incoming;
 use limits::Limits;
@@ -238,6 +242,9 @@ fn async_threads() -> usize {
 /// Why [`run`] failed.
 #[derive(Debug)]
 pub enum Failure {
+    /// The flags together ask for a start the server refuses (SPEC §12.3: the listen rule): a usage error, as
+    /// one flag that clap refuses is.
+    Usage(String),
     /// The database did not open.
     Open(persia::Error),
     /// Any other failure: the address is in use, a signal handler was refused, the serving or the close failed.
@@ -245,11 +252,13 @@ pub enum Failure {
 }
 
 impl Failure {
-    /// The process's exit status (SPEC §14): 3 when the open failed on corrupt bytes (a file that is not a Persia
-    /// database is one), 1 for any other failure. A usage error is clap's 2, and never reaches [`run`].
+    /// The process's exit status (SPEC §14): 2 for a usage error, 3 when the open failed on corrupt bytes (a file
+    /// that is not a Persia database is one), 1 for any other failure. A usage error of one flag is clap's, with
+    /// the same status, and never reaches [`run`].
     #[must_use]
     pub fn exit_status(&self) -> u8 {
         match self {
+            Self::Usage(_) => 2,
             Self::Open(err) if err.code() == ErrorCode::Corrupt => 3,
             Self::Open(_) | Self::Other(_) => 1,
         }
@@ -261,6 +270,7 @@ impl fmt::Display for Failure {
     /// printed down to the first one and no further (as `persia-cli` prints it, ROADMAP 10.5.58).
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Usage(why) => f.write_str(why),
             Self::Open(err) => write!(f, "{err}"),
             Self::Other(err) => {
                 for (index, cause) in err.chain().enumerate() {
@@ -299,11 +309,11 @@ impl From<anyhow::Error> for Failure {
 pub fn run(config: &Config) -> Result<(), Failure> {
     // First of all, so that nothing in the process makes a TLS configuration on another provider (SPEC §12.3).
     install_provider();
+    // The listen rule (SPEC §12.3), from the flags alone and before any file is read.
+    config.check_listen().map_err(Failure::Usage)?;
     // The files of SPEC §12.3 before the bind: a file the server refuses binds nothing and creates no database.
     let security = Security::from_config(config)?;
-    if security.tls.is_some() {
-        tracing::info!("TLS: the port serves TLS only (--tls-cert, --tls-key)");
-    }
+    say_what_is_asked(config, &security);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -356,6 +366,36 @@ pub fn run(config: &Config) -> Result<(), Failure> {
     // reset it, a connection the bound left) is dropped here, after the database is closed.
     drop(runtime);
     served
+}
+
+/// The lines of the start about TLS and authentication (SPEC §12.3): what the server asks of a peer, and the two
+/// warnings, for keys that travel in cleartext beyond loopback and for an address beyond loopback that authenticates
+/// nobody. Nothing of a key or a certificate.
+fn say_what_is_asked(config: &Config, security: &Security) {
+    let beyond = config.listens_beyond_loopback();
+    if security.tls.is_some() {
+        tracing::info!("TLS: the port serves TLS only (--tls-cert, --tls-key)");
+    }
+    if let Some(keys) = &security.api_keys {
+        tracing::info!(
+            "authentication: every call needs an API key ({} in --api-keys-file)",
+            keys.len()
+        );
+        if beyond && security.tls.is_none() {
+            tracing::warn!(
+                "--listen {} is not a loopback address and the server has no TLS: the API keys travel in \
+                 cleartext",
+                config.listen
+            );
+        }
+    }
+    if beyond && !security.authenticates() {
+        tracing::warn!(
+            "--allow-unauthenticated: the server authenticates no call, and whoever reaches {} may call \
+             everything",
+            config.listen
+        );
+    }
 }
 
 /// Serves `db` on `listener` until `stop` completes, waits for the connections for at most `options.stop_bound`,
@@ -543,7 +583,8 @@ fn transport(
         .serve_with_incoming_shutdown(
             WithRequestId::new(service, limits)
                 .at_most(options.max_concurrent_requests)
-                .probed(Arc::clone(node)),
+                .probed(Arc::clone(node))
+                .authenticated(security::Auth::of(&options.security)),
             incoming,
             // A sender that was dropped tells nothing: the serving had ended by itself.
             async move {

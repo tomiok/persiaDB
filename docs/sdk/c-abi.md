@@ -131,6 +131,7 @@ report the wrong call.
 | 13 | `PERSIA_READ_ONLY` | A write on a database opened read-only | `ErrorCode::ReadOnly` |
 | 14 | `PERSIA_POISONED` | An earlier write, sync or commit failed and stopped the writer (SPEC §4.5, §8.2): what reached the disk is known only after a reopen. Close and open again | `ErrorCode::Poisoned` |
 | 15 | `PERSIA_CANCELLED` | The call was cancelled or ran past its deadline | `ErrorCode::Cancelled` |
+| 16 | `PERSIA_UNAUTHENTICATED` | Reserved for the server (SPEC §12.3): a call without the API key or the client certificate the server asks for. No export of the ABI returns it: an embedded database has no authentication | `ErrorCode::Unauthenticated` is reserved for the server and never returned from Rust |
 
 Codes are append-only: a number never changes its meaning, within an ABI major or across them. The Rust
 error type is the source of the mapping (ROADMAP 10.1.5, ADR-0063): `persia::ErrorCode` has these numbers

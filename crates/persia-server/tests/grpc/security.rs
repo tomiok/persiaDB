@@ -2,18 +2,24 @@
 //! security the binary's flags set, here given to `serve` directly. Every certificate is a TEST one
 //! (`tests/fixtures/tls`).
 
-use persia_server::Security;
+use persia_server::{ApiKeys, Security};
 use tonic::codegen::http;
 use tonic::transport::Channel;
 
+use super::errors::{ERROR_CODE, request_id, text};
+use super::load::probe;
+use super::put::{bare, batch, seen};
 use super::support::tls::{self, Peer};
-use super::support::{message, raw};
+use super::support::{
+    SECOND_TEST_KEY, TEST_KEY, UNKNOWN_TEST_KEY, fed, message, raw, raw_with, with_key,
+};
 use super::*;
 
 /// TLS with the TEST server's certificate, and nothing else asked of a peer.
 fn tls_only() -> Security {
     Security {
         tls: Some(tls::server_tls()),
+        ..Security::NONE
     }
 }
 
@@ -403,4 +409,285 @@ fn a_handshake_in_progress_is_dropped_when_the_stop_begins() {
         dropped < HELD_STOP / 2,
         "the handshake was dropped {dropped:?} after the stop began, which lasted {stopped:?}"
     );
+}
+
+/// The two TEST keys asked of every call, and nothing else asked of a peer: cleartext.
+fn keys_only() -> Security {
+    Security {
+        api_keys: Some(ApiKeys::of_keys(&[TEST_KEY, SECOND_TEST_KEY])),
+        ..Security::NONE
+    }
+}
+
+/// A status of a call that was refused for its credentials (SPEC §12.3): `UNAUTHENTICATED` as
+/// `PERSIA_UNAUTHENTICATED`, a request id, and the one text every cause has, which holds nothing of a key.
+#[track_caller]
+fn assert_unauthenticated(refused: &tonic::Status, what: &str) {
+    assert_eq!(refused.code(), Code::Unauthenticated, "{what}: {refused}");
+    assert_eq!(
+        text(refused.metadata(), ERROR_CODE),
+        Some("PERSIA_UNAUTHENTICATED"),
+        "{what}: {refused:?}"
+    );
+    let id = request_id(refused.metadata());
+    assert_eq!(
+        refused.message(),
+        format!(
+            "PERSIA_UNAUTHENTICATED: the call does not carry the credentials this server asks for (request id {id})"
+        ),
+        "{what}"
+    );
+    assert!(
+        !format!("{refused:?}").contains("TEST-KEY"),
+        "{what}: {refused:?}"
+    );
+}
+
+/// SPEC §12.3 (ROADMAP 13.0.11): with API keys a call carries one of them as `authorization: Bearer <key>`, the
+/// scheme in any case. Every call of the service needs one, `Stats` included, and so does a method the service
+/// does not have: a peer with no key learns nothing of what the server serves. Nothing a refused call asked for is
+/// done. The health checks need no key.
+#[test]
+fn with_api_keys_every_call_needs_one_and_a_health_check_none() {
+    let served = Served::start_loaded(Load {
+        security: keys_only(),
+        ..Load::DEFAULT
+    });
+    let rt = &served.runtime;
+    let mut client = served.client();
+    let mut channel = rt.channel(served.addr);
+
+    // Either key is served, and the scheme's case does not matter.
+    for authorization in [
+        format!("Bearer {TEST_KEY}"),
+        format!("Bearer {SECOND_TEST_KEY}"),
+        format!("bearer {TEST_KEY}"),
+        format!("BEARER {SECOND_TEST_KEY}"),
+    ] {
+        let mut request = tonic::Request::new(proto::StatsRequest {});
+        request
+            .metadata_mut()
+            .insert("authorization", authorization.parse().unwrap());
+        rt.within(LIMIT, client.stats(request))
+            .unwrap_or_else(|refused| panic!("{authorization}: {refused}"));
+    }
+    let stats = |client: &mut Client| {
+        rt.within(
+            LIMIT,
+            client.stats(with_key(proto::StatsRequest {}, TEST_KEY)),
+        )
+        .unwrap()
+        .into_inner()
+    };
+    let list = |client: &mut Client| {
+        let request = proto::ListCollectionsRequest { min_seq: 0 };
+        rt.within(LIMIT, client.list_collections(with_key(request, TEST_KEY)))
+            .unwrap()
+            .into_inner()
+            .names
+    };
+    let before = (stats(&mut client).manifest_seq, list(&mut client));
+
+    // Every call of the protocol with no key, each with a message it would be served for or refused for by its
+    // own rule; and a method that does not exist, which a server without keys answers `UNIMPLEMENTED`.
+    let create = create_message("made-without-a-key");
+    for (call, body) in [
+        ("CreateCollection", create.as_str()),
+        ("ListCollections", ""),
+        ("DropCollection", ""),
+        ("Put", ""),
+        ("Delete", ""),
+        ("Get", ""),
+        ("Search", ""),
+        ("PutBlob", ""),
+        ("GetBlob", ""),
+        ("Commit", ""),
+        ("Stats", ""),
+        ("NoSuchCall", ""),
+    ] {
+        let path = format!("/persia.v1.PersiaService/{call}");
+        let body = if body.is_empty() {
+            message("")
+        } else {
+            body.to_owned()
+        };
+        let refused = rt.within(LIMIT, raw(&mut channel, &path, body));
+        assert_unauthenticated(&refused, call);
+    }
+    // The generated client's calls too, on its own connection.
+    let refused = rt
+        .within(LIMIT, client.stats(proto::StatsRequest {}))
+        .unwrap_err();
+    assert_unauthenticated(&refused, "Stats");
+    let refused = rt
+        .within(LIMIT, client.commit(proto::CommitRequest {}))
+        .unwrap_err();
+    assert_unauthenticated(&refused, "Commit");
+
+    // Nothing a refused call asked for was done: no collection, no commit.
+    assert_eq!((stats(&mut client).manifest_seq, list(&mut client)), before);
+
+    // A health check is not a call, and carries no key (SPEC §12.2 "Health").
+    assert_eq!(rt.within(LIMIT, probe(served.addr, "/livez")), 200);
+    assert_eq!(rt.within(LIMIT, probe(served.addr, "/readyz")), 200);
+    drop((client, channel));
+    served.stop();
+}
+
+/// SPEC §12.3: the header is `authorization: Bearer <key>` and nothing else. Any other form of it, a key outside
+/// the rule of a key, a key the server does not hold, and two headers are each refused as a call with no header
+/// is, with the call's request id; the same request with the key alone is then served on the same connection.
+#[test]
+fn a_header_of_another_form_or_with_an_unknown_key_is_refused() {
+    let served = Served::start_loaded(Load {
+        security: keys_only(),
+        ..Load::DEFAULT
+    });
+    let rt = &served.runtime;
+    let mut channel = rt.channel(served.addr);
+    let bearer = format!("Bearer {TEST_KEY}");
+    let unknown = format!("Bearer {UNKNOWN_TEST_KEY}");
+    let basic = format!("Basic {TEST_KEY}");
+    let two_spaces = format!("Bearer  {TEST_KEY}");
+    let no_space = format!("Bearer{TEST_KEY}");
+    let more = format!("Bearer {TEST_KEY} more");
+    let short = format!("Bearer {}", TEST_KEY.get(..31).unwrap());
+    let long = format!("Bearer {}", "k".repeat(513));
+    // Its digest is the one of a key the server holds only if the server compares less than the whole key.
+    let longer = format!("Bearer {TEST_KEY}{TEST_KEY}");
+    // A scheme as long as `Bearer`, with a key the server holds.
+    let digest = format!("Digest {TEST_KEY}");
+    let forms: [(&str, Vec<&str>); 12] = [
+        ("an-unknown-key", vec![&unknown]),
+        ("another-scheme", vec![&basic]),
+        ("another-scheme-of-six-letters", vec![&digest]),
+        ("no-scheme", vec![TEST_KEY]),
+        ("two-spaces", vec![&two_spaces]),
+        ("no-space", vec![&no_space]),
+        ("text-after-the-key", vec![&more]),
+        ("a-short-key", vec![&short]),
+        ("a-long-key", vec![&long]),
+        ("a-key-twice-as-long", vec![&longer]),
+        ("the-key-twice", vec![&bearer, &bearer]),
+        ("a-key-and-another", vec![&unknown, &bearer]),
+    ];
+    for (id, values) in &forms {
+        let mut headers = vec![("x-request-id", *id)];
+        headers.extend(values.iter().map(|value| ("authorization", *value)));
+        let path = "/persia.v1.PersiaService/Stats";
+        let refused = rt.within(LIMIT, raw_with(&mut channel, path, &headers, message("")));
+        assert_unauthenticated(&refused, id);
+        assert_eq!(request_id(refused.metadata()), *id);
+    }
+    // And the same request with the key alone is served, on the connection that was refused all of those.
+    let headers = [("x-request-id", "the-key"), ("authorization", &bearer)];
+    let path = "/persia.v1.PersiaService/Stats";
+    let answer = rt.within(LIMIT, raw_with(&mut channel, path, &headers, message("")));
+    assert_eq!(answer.code(), Code::Ok, "{answer}");
+    drop(channel);
+    served.stop();
+}
+
+/// SPEC §12.3 (ADR-0080 item 4): a call with no key is refused at its headers. Before any message of it is read: a
+/// `Put` whose client sends nothing and never ends its stream is answered. Without a place among
+/// `--max-concurrent-requests`: at the limit it is still refused for its key, where a call with a key is refused
+/// for the load. And it is the call that is refused, not its connection: after 1 500 refusals, more than the 1 024
+/// streams a connection may have reset for its own errors, the same connection serves a call with a key.
+#[test]
+fn a_call_without_a_key_is_refused_at_its_headers_and_takes_no_place() {
+    let served = Served::start_loaded(Load {
+        max_concurrent_requests: 1,
+        security: keys_only(),
+        ..Load::DEFAULT
+    });
+    let rt = &served.runtime;
+    let mut holder = served.client();
+    let mut other = served.client();
+
+    // A `Put` with a key holds the one place for as long as its stream is open.
+    let (sender, stream) = fed();
+    let held = rt.spawn(async move { holder.put(with_key(stream, TEST_KEY)).await });
+    sender.send(batch("notes", &[bare("a")])).unwrap();
+    seen(&served, &served.notes, "a");
+
+    // A `Put` with no key, which sends no message and keeps its stream open: answered all the same.
+    let (silent, stream) = fed::<proto::PutRequest>();
+    let refused = rt.within(LIMIT, other.put(stream)).unwrap_err();
+    assert_unauthenticated(&refused, "Put");
+    drop(silent);
+
+    for n in 0..1_500 {
+        let refused = rt
+            .within(LIMIT, other.stats(proto::StatsRequest {}))
+            .unwrap_err();
+        assert_unauthenticated(&refused, &format!("call {n}"));
+    }
+    // With a key the call is refused for the load: the place is held.
+    let refused = rt
+        .within(
+            LIMIT,
+            other.stats(with_key(proto::StatsRequest {}, TEST_KEY)),
+        )
+        .unwrap_err();
+    assert_eq!(refused.code(), Code::Unavailable, "{refused}");
+    assert_eq!(
+        text(refused.metadata(), ERROR_CODE),
+        Some("PERSIA_TRANSIENT")
+    );
+
+    // The stream ends: the place is free, and the connection that was refused 1 501 times is served.
+    drop(sender);
+    rt.within(LIMIT, held).unwrap().unwrap();
+    rt.within(
+        LIMIT,
+        other.stats(with_key(proto::StatsRequest {}, TEST_KEY)),
+    )
+    .unwrap();
+    drop(other);
+    served.stop();
+}
+
+/// SPEC §12.3: keys and TLS together, which is how a key crosses a network. Over TLS a call with a key is served
+/// and one without is refused, and the health checks need none.
+#[test]
+fn a_key_is_asked_for_over_tls_as_over_cleartext() {
+    let served = Served::start_loaded(Load {
+        security: Security {
+            tls: Some(tls::server_tls()),
+            ..keys_only()
+        },
+        ..Load::DEFAULT
+    });
+    let rt = &served.runtime;
+    let addr = served.addr;
+    let mut client = tls::client(rt, addr);
+    rt.within(
+        LIMIT,
+        client.stats(with_key(proto::StatsRequest {}, TEST_KEY)),
+    )
+    .unwrap();
+    let refused = rt
+        .within(LIMIT, client.stats(proto::StatsRequest {}))
+        .unwrap_err();
+    assert_unauthenticated(&refused, "Stats");
+    let refused = rt
+        .within(
+            LIMIT,
+            client.stats(with_key(proto::StatsRequest {}, UNKNOWN_TEST_KEY)),
+        )
+        .unwrap_err();
+    assert_unauthenticated(&refused, "Stats with an unknown key");
+    rt.block_on(async {
+        let mut http1 = Peer {
+            alpn: vec!["http/1.1"],
+            ..Peer::default()
+        }
+        .connect(addr)
+        .await
+        .unwrap();
+        assert_eq!(tls::get(&mut http1, "/livez").await, 200);
+        assert_eq!(tls::get(&mut http1, "/readyz").await, 200);
+    });
+    drop(client);
+    served.stop();
 }

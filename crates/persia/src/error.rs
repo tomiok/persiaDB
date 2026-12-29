@@ -97,6 +97,9 @@ pub enum ErrorCode {
     Poisoned,
     /// `15 PERSIA_CANCELLED`: the call was cancelled or ran past its deadline.
     Cancelled,
+    /// `16 PERSIA_UNAUTHENTICATED`: reserved for the server (SPEC §12.3): a call without the API key or the client
+    /// certificate the server asks for. Never returned from Rust: the embedded API has no authentication.
+    Unauthenticated,
 }
 
 impl ErrorCode {
@@ -105,7 +108,7 @@ impl ErrorCode {
     /// ```
     /// use persia::ErrorCode;
     ///
-    /// assert_eq!(ErrorCode::ALL.len(), 15);
+    /// assert_eq!(ErrorCode::ALL.len(), 16);
     /// assert!(ErrorCode::ALL.windows(2).all(|pair| pair[0].number() < pair[1].number()));
     /// ```
     pub const ALL: &'static [Self] = &[
@@ -124,6 +127,7 @@ impl ErrorCode {
         Self::ReadOnly,
         Self::Poisoned,
         Self::Cancelled,
+        Self::Unauthenticated,
     ];
 
     /// The code's number in the C ABI's error table: stable, never reused, never `0` (which is success).
@@ -149,6 +153,7 @@ impl ErrorCode {
             Self::ReadOnly => 13,
             Self::Poisoned => 14,
             Self::Cancelled => 15,
+            Self::Unauthenticated => 16,
         }
     }
 
@@ -175,6 +180,7 @@ impl ErrorCode {
             Self::ReadOnly => "PERSIA_READ_ONLY",
             Self::Poisoned => "PERSIA_POISONED",
             Self::Cancelled => "PERSIA_CANCELLED",
+            Self::Unauthenticated => "PERSIA_UNAUTHENTICATED",
         }
     }
 
@@ -430,7 +436,7 @@ mod tests {
     const fn next(code: Option<ErrorCode>) -> Option<ErrorCode> {
         use ErrorCode::{
             AlreadyExists, Busy, Cancelled, Closed, Conflict, Corrupt, InvalidArgument, Io, Limit,
-            NotFound, Panic, Poisoned, ReadOnly, Transient, Unsupported,
+            NotFound, Panic, Poisoned, ReadOnly, Transient, Unauthenticated, Unsupported,
         };
         match code {
             None => Some(NotFound),
@@ -448,7 +454,8 @@ mod tests {
             Some(Limit) => Some(ReadOnly),
             Some(ReadOnly) => Some(Poisoned),
             Some(Poisoned) => Some(Cancelled),
-            Some(Cancelled) => None,
+            Some(Cancelled) => Some(Unauthenticated),
+            Some(Unauthenticated) => None,
         }
     }
 
@@ -481,6 +488,7 @@ mod tests {
         (13, "PERSIA_READ_ONLY"),
         (14, "PERSIA_POISONED"),
         (15, "PERSIA_CANCELLED"),
+        (16, "PERSIA_UNAUTHENTICATED"),
     ];
 
     #[test]
@@ -504,7 +512,7 @@ mod tests {
             assert_eq!(code.to_string(), code.as_str());
             assert_ne!(code.number(), 0, "0 is success");
         }
-        for number in [i32::MIN, -1, 0, 16, i32::MAX] {
+        for number in [i32::MIN, -1, 0, 17, i32::MAX] {
             assert_eq!(ErrorCode::from_number(number), None);
         }
     }

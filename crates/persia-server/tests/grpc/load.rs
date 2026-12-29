@@ -22,7 +22,7 @@ fn assert_refused(refused: &Status, code: Code, name: &str, what: &str) {
 
 /// The status of a health check over HTTP/1.1, on a connection of its own that the server closes after it. On
 /// the test's runtime, which also drives the server: a blocking read here would wait for a server that cannot run.
-async fn probe(addr: SocketAddr, path: &str) -> u16 {
+pub(super) async fn probe(addr: SocketAddr, path: &str) -> u16 {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
     let request = format!("GET {path} HTTP/1.1\r\nhost: persia\r\nconnection: close\r\n\r\n");

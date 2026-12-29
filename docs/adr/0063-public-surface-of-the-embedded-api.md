@@ -53,7 +53,8 @@ would freeze the engine's shape. The owner decided the surface on 2026-11-23 (wa
    has no backend for (every scheme but `file://`, owner decision b: an unknown scheme is not
    malformed input), and three appended: 13 `PERSIA_READ_ONLY`, 14 `PERSIA_POISONED` (a failed write stopped the
    writer; reopen), 15 `PERSIA_CANCELLED` (deadline or cancel). 9 `BUSY` and 10 `PANIC` are reserved for the ABI and
-   never returned from Rust. The list is append-only.
+   never returned from Rust. The list is append-only. (Appended 2026-12-29 by ADR-0080: 16
+   `PERSIA_UNAUTHENTICATED`, reserved for the server and never returned from Rust.)
 8. **The mapping is one module**, `crates/persia/src/error/classify.rs`: one exhaustive `match` per engine error enum,
    so a new variant does not compile until it has a code. Choices that are not obvious:
    - A missing document is `Ok(None)` from `get` in Rust; the ABI turns it into `NOT_FOUND`.

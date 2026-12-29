@@ -316,6 +316,20 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   HTTP/1.1 only. The handshake counts against `--max-connections` and is inside the 10 seconds a peer has to send
   its first byte of a request; a handshake that fails is logged at `debug` only. Replacing a certificate needs a
   restart (ROADMAP 13.0.51).
+- `persia-server` authenticates its calls with API keys (ROADMAP 13.0.11; SPEC §12.3, §14, ADR-0080):
+  `--api-keys-file <PATH>` names a file of the keys' SHA-256 digests, one `sha256:<64 lowercase hex digits>` a line
+  (`printf %s "$KEY" | sha256sum`), with `#` comments and empty lines, at least one entry and at most 1 024. A key is
+  32 to 512 visible ASCII characters drawn at random (`openssl rand -hex 32`). With the file every call carries
+  `authorization: Bearer <key>`; a call without it, with a header of another form or with a key the file does not
+  hold is refused `UNAUTHENTICATED` with `PERSIA_UNAUTHENTICATED` and its request id, at its headers: before any
+  message of it is read and without a place among `--max-concurrent-requests`. Every call needs a key, `Stats`
+  included; `/livez` and `/readyz` need none. Every key may call everything. The file is read once, before the
+  server binds; one the server refuses ends the start with exit status 1 and a line that names the flag, the path
+  and the line's number, never what the line holds. A key is written to no log, status or span, and the server
+  counts no failed attempts (ROADMAP 13.0.52). Replacing the keys needs a restart (ROADMAP 13.0.51).
+- `persia`: `ErrorCode::Unauthenticated`, number 16, `PERSIA_UNAUTHENTICATED` (SPEC §12.3, `docs/sdk/c-abi.md`):
+  the code of a call the server refuses for its credentials. It is reserved for the server and its clients: no call
+  of the embedded API returns it. `ErrorCode::ALL` has 16 codes.
 - `persia-server` takes two flags for its message limits (ROADMAP 13.0.12, the half that is about messages; SPEC
   §12.2 "Message sizes", §14, ADR-0079 item 11): `--max-request-bytes`, the longest request message it reads
   (default 17 825 792, 17 MiB), and `--max-response-bytes`, the longest `Get`, `Search` or `GetBlob` response it
@@ -350,6 +364,13 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   content type is `application/grpc`, in any case, alone or followed by `+` or `;`. Until now the transport's
   library ran such a request as a call, and under TLS a web page can post one across origins with a content type
   that needs no preflight. Every gRPC client sends the content type, so no client changes.
+- `persia-server` does not start on an address that is not loopback with no authentication (ROADMAP 13.0.11; SPEC
+  §12.3 "The listen rule", ADR-0080 item 7): a `--listen` other than `127.0.0.0/8` and `::1` needs
+  `--api-keys-file`, or the new `--allow-unauthenticated`, which says by name that whoever reaches the address may
+  call everything. Without either the start is a usage error (exit status 2) that names the address and both flags;
+  TLS alone does not satisfy the rule, and the two flags together are a usage error. Until now such a start served
+  every peer. The server warns at its start when keys travel without TLS beyond loopback, and when
+  `--allow-unauthenticated` is used there. A start on loopback, the default, is as before.
 - `persia-server` accepts HTTP/1.1 beside HTTP/2, for its health checks (ROADMAP 13.0.9; SPEC §12.2 "Health"). The
   transport now reads a connection's first bytes before it writes: a peer that connected and never spoke is sent
   nothing, where it was sent the HTTP/2 settings, and is dropped when the stop begins, where it held the stop to

@@ -29,8 +29,8 @@ pub struct Config {
     #[arg(long)]
     pub must_exist: bool,
 
-    /// The address to listen on. The default is loopback, since the server has no authentication yet (ROADMAP
-    /// 13.0.11); port 0 picks a free port, which the "listening on" log line names.
+    /// The address to listen on. The default is loopback: any other address needs authentication, or
+    /// `--allow-unauthenticated`. Port 0 picks a free port, which the "listening on" log line names.
     #[arg(long, value_name = "IP:PORT", default_value = DEFAULT_LISTEN)]
     pub listen: SocketAddr,
 
@@ -109,6 +109,44 @@ pub struct Config {
     /// The private key of `--tls-cert`: a PEM file, not encrypted, read once at the start.
     #[arg(long, value_name = "PATH", requires = "tls_cert")]
     pub tls_key: Option<PathBuf>,
+
+    /// The SHA-256 digests of the API keys, one `sha256:<64 hex digits>` a line, read once at the start. With it
+    /// every call carries `authorization: Bearer <key>`; the health checks need none.
+    #[arg(long, value_name = "PATH")]
+    pub api_keys_file: Option<PathBuf>,
+
+    /// Start on an address that is not loopback with no authentication: whoever reaches it may call everything.
+    /// Without this flag such a start is refused.
+    #[arg(long, conflicts_with = "api_keys_file")]
+    pub allow_unauthenticated: bool,
+}
+
+impl Config {
+    /// Whether `--listen` is an address other machines can reach: any but `127.0.0.0/8` and `::1` (SPEC §12.3).
+    /// The unspecified addresses and an IPv4 address mapped into IPv6 are not loopback.
+    #[must_use]
+    pub fn listens_beyond_loopback(&self) -> bool {
+        !self.listen.ip().is_loopback()
+    }
+
+    /// The listen rule (SPEC §12.3; ADR-0080 item 7): on an address that is not loopback the server authenticates
+    /// its calls, or `--allow-unauthenticated` says by name that it does not.
+    ///
+    /// # Errors
+    /// The usage error's text, when the rule refuses the start.
+    pub fn check_listen(&self) -> Result<(), String> {
+        if self.listens_beyond_loopback()
+            && self.api_keys_file.is_none()
+            && !self.allow_unauthenticated
+        {
+            return Err(format!(
+                "--listen {} is not a loopback address and the server would authenticate no call: give \
+                 --api-keys-file, or --allow-unauthenticated to serve everyone who reaches the address",
+                self.listen
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// The default of `--listen` (SPEC §14).
@@ -174,6 +212,8 @@ mod tests {
                 shutdown_timeout_seconds: 5,
                 tls_cert: None,
                 tls_key: None,
+                api_keys_file: None,
+                allow_unauthenticated: false,
             }
         );
         assert!(config.listen.ip().is_loopback());
@@ -209,6 +249,13 @@ mod tests {
         .unwrap();
         assert_eq!(config.tls_cert, Some(PathBuf::from("/etc/persia/tls.pem")));
         assert_eq!(config.tls_key, Some(PathBuf::from("/etc/persia/tls.key")));
+        assert_eq!(config.api_keys_file, None);
+        assert!(!config.allow_unauthenticated);
+        let keyed = parse(&["--db", "x", "--api-keys-file", "/etc/persia/keys"]).unwrap();
+        assert_eq!(keyed.api_keys_file, Some(PathBuf::from("/etc/persia/keys")));
+        assert!(!keyed.allow_unauthenticated);
+        let open = parse(&["--db", "x", "--allow-unauthenticated"]).unwrap();
+        assert!(open.allow_unauthenticated);
         assert_eq!(config.max_request_bytes, 1_048_576);
         assert_eq!(config.max_response_bytes, 2_097_152);
         assert_eq!(config.max_connections, 7);
@@ -262,6 +309,17 @@ mod tests {
             (
                 &["--db", "x", "--tls-key", "tls.key"],
                 ErrorKind::MissingRequiredArgument,
+            ),
+            // SPEC §12.3: the flag that waives authentication contradicts a key file.
+            (
+                &[
+                    "--db",
+                    "x",
+                    "--api-keys-file",
+                    "keys",
+                    "--allow-unauthenticated",
+                ],
+                ErrorKind::ArgumentConflict,
             ),
         ] {
             let err = parse(args).unwrap_err();
@@ -343,6 +401,59 @@ mod tests {
             let err = parse(&["--db", "x", flag]).unwrap_err();
             assert_eq!(err.kind(), ErrorKind::InvalidValue, "{flag} alone");
             assert_eq!(err.exit_code(), 2, "{flag} alone");
+        }
+    }
+
+    /// SPEC §12.3 (ROADMAP 13.0.11; ADR-0080 item 7): the server does not start on an address other machines can
+    /// reach with no authentication, unless `--allow-unauthenticated` says so. Loopback is `127.0.0.0/8` and `::1`
+    /// and nothing else: not the unspecified addresses, not an IPv4 address mapped into IPv6. TLS alone
+    /// authenticates no client, so it does not satisfy the rule.
+    #[test]
+    fn an_address_beyond_loopback_needs_authentication_or_the_flag_that_waives_it() {
+        let with = |listen: &str, flags: &[&str]| {
+            let mut args = vec!["--db", "x", "--listen", listen];
+            args.extend_from_slice(flags);
+            parse(&args).unwrap()
+        };
+        for loopback in ["127.0.0.1:1", "127.9.8.7:1", "[::1]:1"] {
+            let config = with(loopback, &[]);
+            assert!(!config.listens_beyond_loopback(), "{loopback}");
+            assert_eq!(config.check_listen(), Ok(()), "{loopback}");
+        }
+        for beyond in [
+            "0.0.0.0:1",
+            "[::]:1",
+            "192.168.1.9:1",
+            "10.0.0.1:1",
+            "203.0.113.5:1",
+            "[2001:db8::1]:1",
+            "[::ffff:127.0.0.1]:1",
+            "128.0.0.1:1",
+        ] {
+            let config = with(beyond, &[]);
+            assert!(config.listens_beyond_loopback(), "{beyond}");
+            let refused = config.check_listen().unwrap_err();
+            assert!(
+                refused.starts_with(&format!("--listen {beyond} is not a loopback address")),
+                "{refused}"
+            );
+            assert!(
+                refused.contains("--api-keys-file") && refused.contains("--allow-unauthenticated"),
+                "{refused}"
+            );
+            // TLS alone is not authentication.
+            let tls = ["--tls-cert", "tls.pem", "--tls-key", "tls.key"];
+            assert!(with(beyond, &tls).check_listen().is_err(), "{beyond}");
+            for satisfied in [
+                &["--api-keys-file", "keys"][..],
+                &["--allow-unauthenticated"],
+            ] {
+                assert_eq!(
+                    with(beyond, satisfied).check_listen(),
+                    Ok(()),
+                    "{beyond} {satisfied:?}"
+                );
+            }
         }
     }
 }

@@ -103,6 +103,14 @@ fn a_usage_error_exits_with_two_and_serves_nothing() {
         // SPEC §14: the two TLS flags come together or not at all.
         &["--db", db, "--tls-cert", "tls.pem"],
         &["--db", db, "--tls-key", "tls.key"],
+        // SPEC §12.3: the flag that waives authentication contradicts a key file.
+        &[
+            "--db",
+            db,
+            "--api-keys-file",
+            "keys",
+            "--allow-unauthenticated",
+        ],
     ] {
         let out = run(args);
         assert_eq!(out.status.code(), Some(2), "{args:?}");
@@ -140,6 +148,8 @@ fn help_names_every_flag_and_exits_zero() {
             "[default: 5]",
             "--tls-cert <PATH>",
             "--tls-key <PATH>",
+            "--api-keys-file <PATH>",
+            "--allow-unauthenticated",
             "--version",
         ] {
             assert!(help.contains(part), "{flag}: {part} in\n{help}");
@@ -266,8 +276,13 @@ fn start(db: &Path) -> Started {
 
 /// [`start`], with more flags.
 fn start_with(db: &Path, flags: &[&str]) -> Started {
+    start_on("127.0.0.1:0", db, flags)
+}
+
+/// [`start_with`], on this `--listen`.
+fn start_on(listen: &str, db: &Path, flags: &[&str]) -> Started {
     let mut child = server()
-        .args(["--db", db.to_str().unwrap(), "--listen", "127.0.0.1:0"])
+        .args(["--db", db.to_str().unwrap(), "--listen", listen])
         .args(flags)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -825,4 +840,375 @@ fn a_tls_file_the_server_refuses_exits_with_one_and_creates_no_database() {
         assert_eq!(out.stdout, b"");
     }
     assert_eq!(entries(dir.path()), Vec::<String>::new(), "nothing opened");
+}
+
+/// A key file in `dir` that holds the entry of the TEST key, a comment and an empty line.
+fn test_key_file(dir: &Path) -> std::path::PathBuf {
+    let path = dir.join("test-api-keys");
+    let text = format!(
+        "# TEST: the digest of a key of the tests, a credential of nothing\n\n{}\n",
+        support::TEST_KEY_ENTRY
+    );
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+/// The status line's code of `GET path` over HTTP/1.1 with these headers, on a connection of its own.
+fn http1_get(addr: SocketAddr, path: &str, headers: &[(&str, &str)]) -> u16 {
+    use std::fmt::Write as _;
+    use std::io::Write as _;
+    let mut stream = std::net::TcpStream::connect(addr).unwrap();
+    stream.set_read_timeout(Some(LIMIT)).unwrap();
+    let mut request = format!("GET {path} HTTP/1.1\r\nhost: persia\r\nconnection: close\r\n");
+    for (name, value) in headers {
+        write!(request, "{name}: {value}\r\n").unwrap();
+    }
+    request.push_str("\r\n");
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    let status = answer.strip_prefix("HTTP/1.1 ").unwrap();
+    status.split(' ').next().unwrap().parse().unwrap()
+}
+
+/// SPEC §12.3, §14 (ROADMAP 13.0.11): with `--api-keys-file` the binary asks every call for a key whose digest the
+/// file holds. The file is what an operator writes: the output of `sha256sum`, a comment, an empty line. A call
+/// with the key is served, one without and one with another key are refused, a health check needs none, and the
+/// start says how many keys it read. On loopback no warning is logged.
+#[cfg(unix)]
+#[test]
+fn the_api_keys_file_flag_asks_every_call_for_a_key() {
+    use support::{TEST_KEY, UNKNOWN_TEST_KEY, with_key};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let keys = test_key_file(dir.path());
+    let mut started = start_with(&path, &["--api-keys-file", keys.to_str().unwrap()]);
+    {
+        let runtime = support::Runtime::new();
+        let mut client = runtime.client(started.addr);
+        let stats = runtime
+            .within(
+                LIMIT,
+                client.stats(with_key(proto::StatsRequest {}, TEST_KEY)),
+            )
+            .unwrap()
+            .into_inner();
+        assert!(stats.block_cache.is_some());
+        for refused in [
+            tonic::Request::new(proto::StatsRequest {}),
+            with_key(proto::StatsRequest {}, UNKNOWN_TEST_KEY),
+        ] {
+            let refused = runtime.within(LIMIT, client.stats(refused)).unwrap_err();
+            assert_eq!(refused.code(), tonic::Code::Unauthenticated, "{refused}");
+            assert_eq!(
+                refused.metadata().get("persia-error-code").unwrap(),
+                "PERSIA_UNAUTHENTICATED"
+            );
+        }
+    }
+    assert_eq!(http1_get(started.addr, "/livez", &[]), 200);
+    assert_eq!(http1_get(started.addr, "/readyz", &[]), 200);
+    let exit = started.signalled("-TERM");
+    let (log, _) = started.output();
+    assert_eq!(exit.code(), Some(0), "{log}");
+    assert!(log.contains("stopped"), "{log}");
+    assert!(!log.contains("WARN"), "{log}");
+}
+
+/// What the start logs before its "listening on" line is not kept by [`start_with`], so the tests of those lines
+/// run the binary to its end: started, stopped by SIGTERM once it listens, and its whole standard error returned
+/// with its exit status.
+#[cfg(unix)]
+fn started_and_stopped(listen: &str, db: &Path, flags: &[&str]) -> (Option<i32>, String) {
+    let mut child = server()
+        .args(["--db", db.to_str().unwrap(), "--listen", listen])
+        .args(flags)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stderr = BufReader::new(child.stderr.take().unwrap());
+    let pid = child.id().to_string();
+    let (done, whole) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut log = String::new();
+        let mut told = false;
+        loop {
+            let mut line = String::new();
+            if !matches!(stderr.read_line(&mut line), Ok(read) if read > 0) {
+                return done.send(log);
+            }
+            if !told && line.contains("listening on ") {
+                told = true;
+                let sent = Command::new("kill").args(["-TERM", &pid]).status().unwrap();
+                assert!(sent.success());
+            }
+            log.push_str(&line);
+        }
+    });
+    let Ok(log) = whole.recv_timeout(LIMIT) else {
+        child.kill().unwrap();
+        child.wait().unwrap();
+        panic!("the server did not end");
+    };
+    (ended(&mut child).code(), log)
+}
+
+/// An address that is not loopback by the listen rule and that no other machine can reach: `127.0.0.1` mapped into
+/// IPv6 (SPEC §12.3). The tests that start a server beyond loopback bind this one, so no test opens a port to the
+/// network.
+#[cfg(unix)]
+const MAPPED_LOOPBACK: &str = "[::ffff:127.0.0.1]:0";
+
+/// SPEC §12.3, §14 (ROADMAP 13.0.11; ADR-0080 item 7), the listen rule: on an address that is not loopback the
+/// server does not start with no authentication. The refusal is a usage error: exit status 2, one line that names
+/// the address and the two flags, nothing bound and no database created. TLS alone authenticates no client, so it
+/// does not satisfy the rule.
+#[test]
+fn an_address_beyond_loopback_with_no_authentication_exits_with_two() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let (cert, key) = (
+        support::tls::fixture_path(support::tls::SERVER.0),
+        support::tls::fixture_path(support::tls::SERVER.1),
+    );
+    let tls = [
+        "--tls-cert",
+        cert.to_str().unwrap(),
+        "--tls-key",
+        key.to_str().unwrap(),
+    ];
+    for listen in [
+        "0.0.0.0:0",
+        "[::]:0",
+        "192.0.2.1:7878",
+        "[::ffff:127.0.0.1]:0",
+    ] {
+        for flags in [&[][..], &tls[..]] {
+            let mut args = vec!["--db", path.to_str().unwrap(), "--listen", listen];
+            args.extend_from_slice(flags);
+            let out = run(&args);
+            let stderr = String::from_utf8(out.stderr).unwrap();
+            assert_eq!(out.status.code(), Some(2), "{listen}: {stderr}");
+            assert_eq!(out.stdout, b"", "{listen}");
+            assert_eq!(
+                stderr,
+                format!(
+                    "persia-server: --listen {listen} is not a loopback address and the server would \
+                     authenticate no call: give --api-keys-file, or --allow-unauthenticated to serve everyone \
+                     who reaches the address\n"
+                ),
+                "{listen}"
+            );
+        }
+    }
+    assert_eq!(entries(dir.path()), Vec::<String>::new(), "nothing opened");
+}
+
+/// SPEC §12.3: beyond loopback the server starts with a key file, or with `--allow-unauthenticated`, and each
+/// start says what it leaves open, as a warning: keys without TLS travel in cleartext; the flag that waives
+/// authentication lets whoever reaches the address call everything. Keys with TLS warn of nothing.
+#[cfg(unix)]
+#[test]
+fn a_start_beyond_loopback_warns_of_what_it_leaves_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let keys = test_key_file(dir.path());
+    let keys = ["--api-keys-file", keys.to_str().unwrap()];
+    let (cert, key) = (
+        support::tls::fixture_path(support::tls::SERVER.0),
+        support::tls::fixture_path(support::tls::SERVER.1),
+    );
+    let tls = [
+        "--tls-cert",
+        cert.to_str().unwrap(),
+        "--tls-key",
+        key.to_str().unwrap(),
+    ];
+    let warnings = |log: &str| -> Vec<String> {
+        log.lines()
+            .filter(|line| line.contains("WARN"))
+            .map(str::to_owned)
+            .collect()
+    };
+
+    let (exit, log) = started_and_stopped(MAPPED_LOOPBACK, &path, &["--allow-unauthenticated"]);
+    assert_eq!(exit, Some(0), "{log}");
+    let warned = warnings(&log);
+    assert_eq!(warned.len(), 1, "{log}");
+    assert!(
+        warned[0].contains(
+            "--allow-unauthenticated: the server authenticates no call, and whoever reaches \
+             [::ffff:127.0.0.1]:0 may call everything"
+        ),
+        "{log}"
+    );
+
+    let (exit, log) = started_and_stopped(MAPPED_LOOPBACK, &path, &keys);
+    assert_eq!(exit, Some(0), "{log}");
+    let warned = warnings(&log);
+    assert_eq!(warned.len(), 1, "{log}");
+    assert!(
+        warned[0].contains(
+            "--listen [::ffff:127.0.0.1]:0 is not a loopback address and the server has no TLS: the API \
+             keys travel in cleartext"
+        ),
+        "{log}"
+    );
+    assert!(
+        log.contains("authentication: every call needs an API key (1 in --api-keys-file)"),
+        "{log}"
+    );
+
+    let both: Vec<&str> = keys.iter().chain(&tls).copied().collect();
+    let (exit, log) = started_and_stopped(MAPPED_LOOPBACK, &path, &both);
+    assert_eq!(exit, Some(0), "{log}");
+    assert_eq!(warnings(&log), Vec::<String>::new(), "{log}");
+    assert!(log.contains("TLS: the port serves TLS only"), "{log}");
+
+    // On loopback the flag that waives authentication waives nothing, and warns of nothing; and keys without TLS
+    // cross no network there.
+    for flags in [&["--allow-unauthenticated"][..], &keys] {
+        let (exit, log) = started_and_stopped("127.0.0.1:0", &path, flags);
+        assert_eq!(exit, Some(0), "{log}");
+        assert_eq!(warnings(&log), Vec::<String>::new(), "{flags:?}: {log}");
+    }
+}
+
+/// SPEC §12.3, §14: a key file the server cannot read, or that breaks its rule, ends the start with exit status 1
+/// and one line that names the flag, the path and, for a line, its number: never what the file holds, since a line
+/// that is no entry may be a key written there by mistake. The file is read before the database is opened, so no
+/// database is created.
+#[test]
+fn a_key_file_the_server_refuses_exits_with_one_and_creates_no_database() {
+    use support::{TEST_KEY, TEST_KEY_ENTRY};
+    let dir = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let path = data.path().join("app.persia");
+    let file = dir.path().join("test-api-keys");
+    let name = file.to_str().unwrap();
+    let cases: [(Option<String>, String); 6] = [
+        (None, format!("persia-server: --api-keys-file {name}: ")),
+        (
+            Some(String::new()),
+            format!("persia-server: --api-keys-file {name}: holds no key\n"),
+        ),
+        (
+            Some("# no entry\n\n".to_owned()),
+            format!("persia-server: --api-keys-file {name}: holds no key\n"),
+        ),
+        // The key itself where its digest should be.
+        (
+            Some(format!("{TEST_KEY_ENTRY}\n{TEST_KEY}\n")),
+            format!("persia-server: --api-keys-file {name}: line 2 is not an entry"),
+        ),
+        (
+            Some(format!("# keys\n{}\n", TEST_KEY_ENTRY.to_uppercase())),
+            format!("persia-server: --api-keys-file {name}: line 2 is not an entry"),
+        ),
+        (
+            Some(format!("{TEST_KEY_ENTRY}\n").repeat(1025)),
+            format!("persia-server: --api-keys-file {name}: holds more than 1024 keys\n"),
+        ),
+    ];
+    for (text, starts) in &cases {
+        match text {
+            Some(text) => std::fs::write(&file, text).unwrap(),
+            None => assert!(!file.exists()),
+        }
+        let out = run(&[
+            "--db",
+            path.to_str().unwrap(),
+            "--listen",
+            "127.0.0.1:0",
+            "--api-keys-file",
+            name,
+        ]);
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(1), "{stderr}");
+        assert_eq!(out.stdout, b"", "{stderr}");
+        assert!(stderr.starts_with(starts.as_str()), "{stderr}");
+        assert_eq!(stderr.lines().count(), 1, "{stderr}");
+        let hex = TEST_KEY_ENTRY.strip_prefix("sha256:").unwrap();
+        for held in [TEST_KEY, hex, &hex.to_uppercase()] {
+            assert!(!stderr.contains(held), "{stderr}");
+        }
+    }
+    assert_eq!(entries(data.path()), Vec::<String>::new(), "nothing opened");
+}
+
+/// SPEC §12.3, §17: a key is in no line of the log, at any level. A server at `--log-level trace`, where the
+/// transport logs what it reads, serves calls with a key, refuses a call with another key, and answers HTTP/1.1
+/// requests that carry a key; its whole log holds neither key, and not the digest of the file either.
+#[cfg(unix)]
+#[test]
+fn a_key_is_in_no_line_of_the_log_at_trace() {
+    use support::{TEST_KEY, TEST_KEY_ENTRY, UNKNOWN_TEST_KEY, with_key};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let keys = test_key_file(dir.path());
+    let flags = [
+        "--api-keys-file",
+        keys.to_str().unwrap(),
+        "--log-level",
+        "trace",
+    ];
+    let mut started = start_with(&path, &flags);
+    // Read while the server runs: at `trace` the log is longer than a pipe holds, and a server whose standard
+    // error nobody reads waits in its next line.
+    let mut stderr = started.stderr.take().unwrap();
+    let reading = std::thread::spawn(move || {
+        let mut log = String::new();
+        stderr.read_to_string(&mut log).map(|_| log)
+    });
+    {
+        let runtime = support::Runtime::new();
+        let mut client = runtime.client(started.addr);
+        runtime
+            .within(
+                LIMIT,
+                client.stats(with_key(proto::StatsRequest {}, TEST_KEY)),
+            )
+            .unwrap();
+        runtime
+            .within(
+                LIMIT,
+                client.commit(with_key(proto::CommitRequest {}, TEST_KEY)),
+            )
+            .unwrap();
+        let request = with_key(proto::StatsRequest {}, UNKNOWN_TEST_KEY);
+        let refused = runtime.within(LIMIT, client.stats(request)).unwrap_err();
+        assert_eq!(refused.code(), tonic::Code::Unauthenticated, "{refused}");
+        // A failed embedded call, whose error is logged: its message has nothing of the key either.
+        let request = proto::GetRequest {
+            collection: "no-such-collection".to_owned(),
+            ..proto::GetRequest::default()
+        };
+        let failed = runtime.within(LIMIT, client.get(with_key(request, TEST_KEY)));
+        assert!(failed.is_err(), "{failed:?}");
+    }
+    let bearer = format!("Bearer {TEST_KEY}");
+    let authorization = [("authorization", bearer.as_str())];
+    assert_eq!(http1_get(started.addr, "/livez", &authorization), 200);
+    let call = "/persia.v1.PersiaService/Stats";
+    assert_eq!(http1_get(started.addr, call, &authorization), 505);
+    let exit = started.signalled("-TERM");
+    let log = reading.join().unwrap().unwrap();
+    assert_eq!(exit.code(), Some(0), "{log}");
+    // The log is the one the test means: at `trace`, with the calls and the refusal in it.
+    assert!(log.contains("TRACE"), "{log}");
+    assert!(log.contains("refused: not authenticated"), "{log}");
+    assert!(log.contains("an unknown key"), "{log}");
+    let hex = TEST_KEY_ENTRY.strip_prefix("sha256:").unwrap();
+    for held in [
+        TEST_KEY,
+        UNKNOWN_TEST_KEY,
+        "TEST-KEY",
+        "not-a-credential",
+        hex,
+    ] {
+        let lines: Vec<&str> = log.lines().filter(|line| line.contains(held)).collect();
+        assert_eq!(lines, Vec::<&str>::new(), "{held} is in the log");
+    }
 }

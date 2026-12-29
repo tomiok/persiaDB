@@ -1042,6 +1042,7 @@ pub variant persia::ErrorCode::Panic
 pub variant persia::ErrorCode::Poisoned
 pub variant persia::ErrorCode::ReadOnly
 pub variant persia::ErrorCode::Transient
+pub variant persia::ErrorCode::Unauthenticated
 pub variant persia::ErrorCode::Unsupported
 pub variant persia::Explanation::All
 pub variant persia::Explanation::Bool { .. }
