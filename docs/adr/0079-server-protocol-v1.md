@@ -577,10 +577,12 @@ critic that checked their claims against the sources) laid out the options; the 
       moment with no call in flight, 273 and 45; after 5 ms without one, 370 and 24; after 50 ms, 400 and none.
       The cost is a stop that lasts at least 50 ms, and that clients which keep calling hold to the bound. The
       race that is left, a call started as its connection is told, has no cure in the server (ROADMAP 13.0.45).
-    - **One second of serving after a cut.** The answers of the bound, and of the writes the close waited for,
-      are written by the transport's tasks, so the server keeps driving them after the close: for 1 s, a
-      constant, or until the last connection has ended. Without it the process exits with those frames
-      unwritten. No linger on the sockets: the answer of a `Put` stream whose client is still sending was read
+    - **One second of serving after a cut.** The transport's tasks write the answers, so the server keeps driving
+      them after the close: for 1 s, a constant, or until the last connection has ended. What it changes, by a
+      test on the binary: a call that a peer starts after the close is answered by the service, where a server
+      that exits at the end of its close leaves a closed connection. The answers made at the bound were written
+      without it in every run, since the close takes longer than their write (no run had a client that reads
+      slowly). No linger on the sockets: the answer of a `Put` stream whose client is still sending was read
       in 600 of 600 runs without one (the 13 of 75 that part 33 measured are gone since the flow-control windows
       of ROADMAP 13.0.37; that they are the cause is not confirmed).
     - **A second signal passes the bound at once.** It does not end the process by itself: the close, with its

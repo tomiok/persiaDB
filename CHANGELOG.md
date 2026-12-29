@@ -274,6 +274,17 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   `PERSIA_CANCELLED` (a `Put` stream with its count); a write or a read that has started is never cut by it. The
   server also ends a connection on which it had to reset more than 1 024 streams for the peer's protocol errors
   (the transport's library ran with no limit), and sets the request header list's limit, 16 384 bytes, explicitly.
+- `persia-server` stops in order, and its stop bound is a flag (ROADMAP 13.0.10; SPEC §14, §12.2 "Errors",
+  ADR-0079 item 14). `--shutdown-timeout` (default 5 seconds, from 1 to 86 400) is how long a stop waits for its
+  connections, counted from the signal. At the signal the server closes its listener and refuses writes; it tells
+  its connections to go away once no call has been in flight for 50 ms, so clients read the stop from the
+  service's status first (measured over 100 stops under four client loops: 400 of 400 loops ended on
+  `PERSIA_CLOSED`, where 131 did and 36 read `INTERNAL`, `UNKNOWN` or `CANCELLED` from their own transport). At the
+  bound every call still open is answered `UNAVAILABLE` with `PERSIA_CLOSED` and its request id, in every run: a
+  search or a get that is running is cancelled, and a call that queued a write is answered with its write's
+  result instead. The close is still never cut, and after a stop that reached its bound the server serves its
+  connections for one second more, in which those answers are written. A stop now lasts at least 50 ms, and
+  clients that keep calling hold it to the bound.
 - `persia-server` takes two flags for its message limits (ROADMAP 13.0.12, the half that is about messages; SPEC
   §12.2 "Message sizes", §14, ADR-0079 item 11): `--max-request-bytes`, the longest request message it reads
   (default 17 825 792, 17 MiB), and `--max-response-bytes`, the longest `Get`, `Search` or `GetBlob` response it

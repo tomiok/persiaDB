@@ -168,19 +168,25 @@ async fn next_conn(
 
 /// The stream of connections the transport serves: at most `max_connections` at a time, and never an error.
 pub(crate) struct Incoming {
-    listener: Arc<TcpListener>,
+    /// `None` once the stop began: the listener is closed then, and nothing more is accepted.
+    listener: Option<Arc<TcpListener>>,
     gate: Arc<Semaphore>,
     silent_bound: Duration,
     next: Pin<Box<dyn Future<Output = Conn> + Send>>,
+    /// Completes when the stop begins (SPEC §14), until it has.
+    stopped: Option<Pin<Box<dyn Future<Output = ()> + Send>>>,
 }
 
 impl Incoming {
     /// Accepts on `listener`, holding at most `max_connections` connections, at least one, and closing one whose
-    /// peer sent nothing for `silent_bound`. Dropping it closes the listener.
+    /// peer sent nothing for `silent_bound`. It closes the listener when `stopped` completes, and yields nothing
+    /// from then on: the stop closes the listener first, and tells the transport later (SPEC §14), so the transport
+    /// must not be the one that drops it. Dropping it closes the listener too.
     pub(crate) fn new(
         listener: TcpListener,
         max_connections: usize,
         silent_bound: Duration,
+        stopped: impl Future<Output = ()> + Send + 'static,
     ) -> Self {
         let listener = Arc::new(listener);
         let gate = Arc::new(Semaphore::new(
@@ -192,10 +198,11 @@ impl Incoming {
             silent_bound,
         ));
         Self {
-            listener,
+            listener: Some(listener),
             gate,
             silent_bound,
             next,
+            stopped: Some(Box::pin(stopped)),
         }
     }
 
@@ -210,9 +217,21 @@ impl Stream for Incoming {
     type Item = Result<Conn, Infallible>;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        if let Some(stopped) = self.stopped.as_mut()
+            && stopped.as_mut().poll(cx).is_ready()
+        {
+            // The accept that was waiting holds the other reference to the listener: both go, and it is closed.
+            self.stopped = None;
+            self.listener = None;
+            self.next = Box::pin(std::future::pending());
+        }
+        // Never woken again, and never `None`: the transport takes the end of this stream for its own stop.
+        let Some(listener) = self.listener.clone() else {
+            return Poll::Pending;
+        };
         let conn = ready!(self.next.as_mut().poll(cx));
         self.next = Box::pin(next_conn(
-            Arc::clone(&self.listener),
+            listener,
             Arc::clone(&self.gate),
             self.silent_bound,
         ));
@@ -242,7 +261,15 @@ mod tests {
     ) -> (Incoming, std::net::SocketAddr) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        (Incoming::new(listener, max_connections, silent_bound), addr)
+        (
+            Incoming::new(
+                listener,
+                max_connections,
+                silent_bound,
+                std::future::pending(),
+            ),
+            addr,
+        )
     }
 
     /// SPEC §12.2: at the limit nothing is accepted, and a connection that ends makes room for the next.
@@ -272,6 +299,40 @@ mod tests {
             assert_eq!(gate.available_permits(), 0);
             drop((second, third));
             assert_eq!(gate.available_permits(), 2);
+        });
+    }
+
+    /// SPEC §14: the listener is closed when the stop begins, by this stream and not by the transport, which hears
+    /// of the stop later. A connect is refused from then on; the stream yields nothing more and does not end,
+    /// since the transport takes its end for a stop of its own; a connection it had accepted is untouched.
+    #[test]
+    fn the_listener_is_closed_when_the_stop_begins() {
+        runtime().block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+            let mut incoming = Incoming::new(listener, 2, Duration::from_secs(3600), async move {
+                stopped.await.ok();
+            });
+            let gate = incoming.gate();
+            let _peer = TcpStream::connect(addr).await.unwrap();
+            let accepted = incoming.next().await.unwrap().unwrap();
+            assert!(TcpStream::connect(addr).await.is_ok(), "it listens");
+
+            stop.send(()).unwrap();
+            let waited = tokio::time::timeout(Duration::from_millis(50), incoming.next()).await;
+            assert!(
+                waited.is_err(),
+                "the stream yielded or ended after the stop"
+            );
+            let refused = TcpStream::connect(addr).await;
+            assert!(refused.is_err(), "the listener is still open");
+            assert_eq!(
+                gate.available_permits(),
+                1,
+                "the accepted connection is kept"
+            );
+            drop(accepted);
         });
     }
 

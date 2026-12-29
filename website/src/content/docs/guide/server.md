@@ -81,7 +81,9 @@ to be accepted), `--max-concurrent-requests <COUNT>` (default `128`; a call over
 as plain HTTP (13.0.9; SPEC §12.2 "Health"): `GET /livez` is 200 while the process serves, and `GET /readyz` is 200
 while the server serves calls and 503 while the database opens, once the stop began, and after a call was answered
 `PERSIA_POISONED`. It stops on
-SIGINT or SIGTERM (Ctrl-C on Windows), closes the database, and exits with status 0. Authentication and TLS
+SIGINT or SIGTERM (Ctrl-C on Windows): it waits for its connections for at most `--shutdown-timeout <SECONDS>`
+(default `5`), answers the calls still open then with `UNAVAILABLE` and `PERSIA_CLOSED`, closes the database, and
+exits with status 0 (SPEC §14). Authentication and TLS
 (13.0.11), a container image (13.0.14), the HTTP/JSON gateway (11.3.1), and reader nodes (13.2) are not there
 yet; the default listen address is loopback because the server has no authentication. The paragraphs below on TLS,
 observability, and the container image are the design.

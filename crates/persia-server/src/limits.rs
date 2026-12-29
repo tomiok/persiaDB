@@ -170,7 +170,10 @@ pub const DEFAULT_MAX_CONCURRENT_REQUESTS: usize = 128;
 /// The default of `--request-timeout` (SPEC §14, §12.2 "Load limits"), in seconds.
 pub const DEFAULT_REQUEST_TIMEOUT_SECONDS: u32 = 300;
 
-/// The largest value of `--request-timeout` (SPEC §14), in seconds: one day.
+/// The default of `--shutdown-timeout` (SPEC §14), in seconds: the stop bound.
+pub const DEFAULT_SHUTDOWN_TIMEOUT_SECONDS: u32 = 5;
+
+/// The largest value of `--request-timeout` and of `--shutdown-timeout` (SPEC §14), in seconds: one day.
 pub(crate) const MAX_REQUEST_TIMEOUT_SECONDS: u32 = 86_400;
 
 /// The largest value of a count flag (SPEC §14): 65 536, above any number of connections or calls one process serves
@@ -187,7 +190,7 @@ pub(crate) fn parse_concurrent_requests(text: &str) -> Result<usize, String> {
     parse_count(text, "calls", MAX_COUNT).and_then(as_length)
 }
 
-/// The value of `--request-timeout` (SPEC §14): [`parse_count`] of seconds, up to a day.
+/// The value of `--request-timeout` and of `--shutdown-timeout` (SPEC §14): [`parse_count`] of seconds, up to a day.
 pub(crate) fn parse_timeout_seconds(text: &str) -> Result<u32, String> {
     parse_count(text, "seconds", MAX_REQUEST_TIMEOUT_SECONDS)
 }

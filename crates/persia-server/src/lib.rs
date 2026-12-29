@@ -34,12 +34,16 @@
 //! [`run`] binds the address before it opens the database, so an address in use creates no file, and accepts while
 //! the database opens: the health checks `/livez` and `/readyz` are answered on the same port from then on (SPEC
 //! §12.2 "Health"; ROADMAP 13.0.9), and a call answers that the server is starting. It stops on the
-//! first SIGINT or SIGTERM (Ctrl-C on Windows), in this order: stop accepting and refuse writes, let the calls in
-//! flight end, wait for the connections to end for at most [`STOP_BOUND`], close the database (its final commit),
-//! then drop the runtime, and with it any connection the bound left ([`serve`]; SPEC §14, ROADMAP 13.0.20).
+//! first SIGINT or SIGTERM (Ctrl-C on Windows), in this order: stop accepting and refuse writes; tell the transport
+//! once no call has been in flight for [`QUIET`]; wait for the connections to end, all of it for at most the stop
+//! bound (`--shutdown-timeout`); at the bound, answer the calls that are left; close the database (its final
+//! commit); after a bound that cut the wait, serve the connections for [`FLUSH_WAIT`] more, so that those answers
+//! are written; then drop the runtime, and with it any connection that is still open ([`serve`]; SPEC §14, ROADMAP
+//! 13.0.20 and 13.0.10).
 #![forbid(unsafe_code)]
 
 mod blobs;
+mod call;
 mod config;
 mod health;
 mod incoming;
@@ -69,17 +73,29 @@ use incoming::Incoming;
 use limits::Limits;
 pub use limits::{
     DEFAULT_MAX_CONCURRENT_REQUESTS, DEFAULT_MAX_CONNECTIONS, DEFAULT_MAX_REQUEST_BYTES,
-    DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_REQUEST_TIMEOUT_SECONDS, MAX_PUT_DOCUMENTS,
-    MIN_MESSAGE_BYTES,
+    DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_REQUEST_TIMEOUT_SECONDS, DEFAULT_SHUTDOWN_TIMEOUT_SECONDS,
+    MAX_PUT_DOCUMENTS, MIN_MESSAGE_BYTES,
 };
 use request_id::WithRequestId;
 use service::Node;
 
-/// The stop bound of SPEC §14: how long a stop waits for its connections to end before it closes the database
-/// without them. A constant until ROADMAP 13.0.10 makes it a setting (with 11.4.1).
+/// How long the server still serves its connections after the close of a stop that the bound cut (SPEC §14;
+/// ROADMAP 13.0.10): 1 second, a constant. A call that reaches the service in that time is answered, an answer not
+/// yet written is, and a connection whose peer acknowledges the shutdown ends in order; a connection that is still
+/// open after it ends with the process.
+pub const FLUSH_WAIT: Duration = Duration::from_secs(1);
+
+/// How long no call may have been in flight before a stop tells the transport, which then sends every connection
+/// its `GOAWAY` (SPEC §14; ROADMAP 13.0.10): 50 milliseconds, a constant.
 ///
-/// It bounds the wait for connections only: the close that follows, with its final commit, is never cut.
-pub const STOP_BOUND: Duration = Duration::from_secs(5);
+/// A client's library fails a call that it starts on a connection which was told to go away, with a status of its
+/// own, while a call that reaches the service is answered with the service's keys (SPEC §12.2 "Errors"). So the
+/// stop first lets the clients read that the server is stopping, from the service, and tells the transport once
+/// they have stopped calling. Measured over 100 stops under four client loops: with the transport told at the
+/// signal 131 of 400 loops ended on the service's status and 36 on a status of the client's transport that is not
+/// `UNAVAILABLE`; told at the first moment with no call in flight, 273 and 45; after 5 ms without one, 370 and 24;
+/// after 50 ms, 400 and none.
+pub const QUIET: Duration = Duration::from_millis(50);
 
 /// How long a connection's peer may send nothing after its accept before the server closes it (SPEC §12.2 "Load
 /// limits"): 10 seconds, a constant. Without it, peers that connect and say nothing would hold `--max-connections`.
@@ -157,8 +173,9 @@ const _: () = assert!(LARGEST_PUT_BLOB_REQUEST <= DEFAULT_MAX_REQUEST_BYTES as u
 /// What [`serve`] is told beside the database, the listener and the stop.
 #[derive(Debug, Clone, Copy)]
 pub struct ServeOptions {
-    /// How long the stop waits for the connections to end, counted from the completion of `stop`: the binary
-    /// passes [`STOP_BOUND`]. A value, not a clock the tests could pause: the database's jobs run on its own
+    /// The stop bound (SPEC §14): how long the stop waits for the calls in flight and for the connections to end,
+    /// counted from the completion of `stop`. The binary passes `--shutdown-timeout`. It bounds the waits only: the
+    /// close that follows, with its final commit, is never cut. A value, not a clock the tests could pause: the database's jobs run on its own
     /// threads, in real time, so a paused clock would run ahead of every one of them.
     pub stop_bound: Duration,
     /// How many writes the server submits to the database at a time, at least one (SPEC §12.2 "Load"): the size of
@@ -261,7 +278,8 @@ impl From<anyhow::Error> for Failure {
 /// Runs the server until SIGINT or SIGTERM (Ctrl-C on Windows), on a multi-thread runtime of its own (SPEC §14).
 ///
 /// The order is part of the contract: bind `config.listen`, then open `config.db` (so an address in use creates
-/// no database) while the health checks are already answered ([`serve_opening`]), then serve, with [`STOP_BOUND`]; at the signal, [`serve`]'s stop order, then the runtime is dropped.
+/// no database) while the health checks are already answered ([`serve_opening`]), then serve; at the signal,
+/// [`serve`]'s stop order under the bound of `config.shutdown_timeout_seconds`, then the runtime is dropped.
 /// `Ok` is a clean stop: the database made its final commit and released its lock.
 ///
 /// # Errors
@@ -284,7 +302,7 @@ pub fn run(config: &Config) -> Result<(), Failure> {
             .create_if_missing(!config.must_exist)
             .async_threads(threads);
         let bounded = ServeOptions {
-            stop_bound: STOP_BOUND,
+            stop_bound: Duration::from_secs(u64::from(config.shutdown_timeout_seconds)),
             write_permits: write_permits(threads),
             max_request_bytes: config.max_request_bytes,
             max_response_bytes: config.max_response_bytes,
@@ -309,16 +327,18 @@ pub fn run(config: &Config) -> Result<(), Failure> {
 /// "Load"), reads a request message of at most `options.max_request_bytes`, and sends a `Get`, `Search` or `GetBlob`
 /// response of at most `options.max_response_bytes` (SPEC §12.2 "Message sizes").
 ///
-/// When `stop` completes the server stops accepting, refuses writes, lets the calls in flight end, waits for every
-/// connection to end or for the bound, and closes the database: its final commit, its threads joined, its lock
-/// released. The close also runs when the serving failed. Await the returned future to its end: a close that is
-/// dropped finishes on a detached thread.
+/// When `stop` completes the server closes its listener and refuses writes; it tells the transport once no call
+/// has been in flight for [`QUIET`]; it waits for every connection to end; and it closes the database: its final
+/// commit, its threads joined, its lock released. The close also runs when the serving failed. Await the returned
+/// future to its end: a close that is dropped finishes on a detached thread.
 ///
-/// The wait is for connections, not only for calls, and it ends at the bound, counted from `stop`'s completion
-/// (SPEC §14). A connection with no call in flight ends once its peer acknowledges the shutdown (HTTP/2's `GOAWAY`
-/// and the `PING` after it). A peer that never answers, or one that has not sent the HTTP/2 preface, is left at
-/// the bound: the database is closed without it, and its connection ends when the caller drops the runtime. The
-/// close itself is never cut: a job that is running holds it.
+/// The waits end at the bound, `options.stop_bound`, counted from `stop`'s completion (SPEC §14). A connection with
+/// no call in flight ends once its peer acknowledges the shutdown (HTTP/2's `GOAWAY` and the `PING` after it). At
+/// the bound the transport is told if it was not, and a call that is still open is answered `UNAVAILABLE` with
+/// `PERSIA_CLOSED` by the server: a search or a get that is running is cancelled by that, and a call that queued a
+/// write is awaited instead, since its job runs to its end. Then the close, which is never cut: a write that is
+/// running holds it. After such a cut the connections are served for [`FLUSH_WAIT`] more, in which a call that
+/// still arrives is answered; a connection that is still open then ends when the caller drops the runtime.
 ///
 /// The runtime that drives the returned future needs its time driver (`enable_time`), not only its I/O driver:
 /// the bound is a tokio timer, whatever the bound is. The timer is made when the serving starts and set when `stop`
@@ -439,7 +459,21 @@ where
     served.map_err(Failure::Other)
 }
 
-/// [`serve`], on a node that holds the database. Every path closes the node: none returns with the database open.
+/// [`serve`], on a node that holds the database or waits for it: the serving, then the stop order of SPEC §14.
+/// Every path closes the node: none returns with the database open.
+///
+/// The stop, once `stop` completes:
+/// 1. The node is stopped: a write is refused from here on, and the listener is closed.
+/// 2. The transport is told once no call is in flight, and no later than the bound: only then are its connections
+///    sent their `GOAWAY`. Told at the signal instead, a client's library fails the next call it starts on a
+///    connection that a call in flight still holds open, with a status of its own; while the transport is not told,
+///    that call reaches the service and is answered with the service's keys (SPEC §12.2 "Errors"; ROADMAP 13.0.10).
+/// 3. The wait for every connection to end, up to the bound, which counts from the stop.
+/// 4. At the bound the calls still open are answered by the request-id service (`Node::pass_bound`).
+/// 5. The close, outside every race: the bound covers the waits only. A close that is cut finishes on a detached
+///    thread, which the process's exit would kill in its final commit.
+/// 6. After a bound that cut the wait, the connections are served for [`FLUSH_WAIT`] more, or until the last has
+///    ended: a call that arrives then is answered, and an answer that was not written yet is.
 async fn serve_node<F>(
     node: Arc<Node>,
     listener: TcpListener,
@@ -449,80 +483,32 @@ async fn serve_node<F>(
 where
     F: Future<Output = ()>,
 {
-    let served = accept(&node, listener, stop, options).await;
-    // A node that never got its database (its open failed, or has not ended) has none to close, and says nothing:
-    // the lines of a stop are for a database that was served.
-    let open = node.has_database();
-    if open {
-        tracing::info!("stopping: closing the database");
-    }
-    // Outside every race, whatever the wait returned: the bound covers the wait for connections only. A close
-    // that is cut finishes on a detached thread, which the process's exit would kill in its final commit.
-    let closed = node.close().await;
-    match (served, closed) {
-        // Also when the bound cut the wait: the database is closed, so the stop is a clean one (SPEC §14).
-        (Ok(Drain::Ended | Drain::Cut), Ok(())) => {
-            if open {
-                tracing::info!("stopped");
-            }
-            Ok(())
-        }
-        (Ok(_), Err(err)) => Err(anyhow::Error::new(err).context("closing the database")),
-        (Err(err), closed) => {
-            if let Err(close) = closed {
-                tracing::error!("closing the database after the serving failed: {close}");
-            }
-            Err(err.context("serving"))
-        }
-    }
-}
-
-/// How the wait for the connections ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Drain {
-    /// Every connection ended.
-    Ended,
-    /// The bound passed with a connection still open.
-    Cut,
-}
-
-/// Accepts connections for `node` until `stop` completes, then waits for every connection to end, for at most
-/// `bound`: [`Drain::Cut`] when the bound ended the wait.
-async fn accept<F>(
-    node: &Arc<Node>,
-    listener: TcpListener,
-    stop: F,
-    options: ServeOptions,
-) -> anyhow::Result<Drain>
-where
-    F: Future<Output = ()>,
-{
     let bound = options.stop_bound;
-    // The bound's timer, made before anything is served although it counts only from the stop: tokio panics where
-    // a timer is made on a runtime without its time driver, and at the stop that panic would unwind past the
-    // close, with the final commit due. Its deadline here is tokio's farthest, and nothing polls it before the stop.
+    // The stop's two timers, made before anything is served although each counts only from its own moment: tokio
+    // panics where a timer is made on a runtime without its time driver, and at the stop that panic would unwind
+    // past the close, with the final commit due. Their deadline here is tokio's farthest, and nothing polls them
+    // before the stop.
     let timer = tokio::time::sleep(Duration::MAX);
-    tokio::pin!(timer);
+    let flush = tokio::time::sleep(Duration::MAX);
+    tokio::pin!(timer, flush);
     // The server's own listener, not tonic's: it holds the limit on connections, waits after an accept the system
-    // refused, and times a peer that never speaks (SPEC §12.2 "Load limits"; ROADMAP 13.0.24).
-    let incoming = Incoming::new(listener, options.max_connections, options.silent_peer_bound);
-    let (tell, begun) = tokio::sync::oneshot::channel::<()>();
-    let stopping = Arc::clone(node);
-    // What the transport is given as its stop: the phase turns first, so no write is queued once the transport
-    // has been told, and the bound is counted from the stop, not from when the serving starts.
-    let stop = async move {
-        stop.await;
-        stopping.stop();
-        // The receiver is gone only when the serving has already ended: nothing is left to bound then.
-        tell.send(()).ok();
-    };
+    // refused, times a peer that never speaks (SPEC §12.2 "Load limits"; ROADMAP 13.0.24), and closes at the stop,
+    // which the transport hears of later.
+    let stopped = Arc::clone(&node);
+    let incoming = Incoming::new(
+        listener,
+        options.max_connections,
+        options.silent_peer_bound,
+        async move { stopped.stopping().await },
+    );
+    let (tell, told) = tokio::sync::oneshot::channel::<()>();
     // One receive limit for the whole service: tonic's generated server has no limit per method. tonic refuses a
     // longer message from its five-byte prefix, and the request-id service turns that refusal into the service's
     // own (SPEC §12.2 "Message sizes"). tonic's send limit (`max_encoding_message_size`) is never set: its refusal
     // has the receive limit's code, which would make that rewrite ambiguous, and it fires only after the whole
     // message was encoded (ADR-0079 item 11). The handlers of `Get`, `Search` and `GetBlob` bound what is sent.
     let limits = node.limits();
-    let service = PersiaServiceServer::from_arc(Arc::clone(node))
+    let service = PersiaServiceServer::from_arc(Arc::clone(&node))
         .max_decoding_message_size(limits.max_request_bytes());
     let serving = Server::builder()
         .initial_connection_window_size(CONNECTION_WINDOW)
@@ -538,38 +524,86 @@ where
         .serve_with_incoming_shutdown(
             WithRequestId::new(service, limits)
                 .at_most(options.max_concurrent_requests)
-                .probed(Arc::clone(node)),
+                .probed(Arc::clone(&node)),
             incoming,
-            stop,
+            // A sender that was dropped tells nothing: the serving had ended by itself.
+            async move {
+                told.await.ok();
+            },
         );
-    tokio::pin!(serving);
-    // Never ready before the stop began: a serving that ends by itself (it failed) is not cut by a timer.
-    let bound_passed = async {
-        if begun.await.is_ok() {
-            // Counted from here. A bound too long for the clock to hold keeps the farthest deadline.
-            if let Some(deadline) = tokio::time::Instant::now().checked_add(bound) {
-                timer.as_mut().reset(deadline);
-            }
-            timer.as_mut().await;
-        } else {
-            std::future::pending::<()>().await;
-        }
+    tokio::pin!(serving, stop);
+
+    // The serving's own end, once it has one: a failure, since the listener never ends. Never polled again then.
+    let mut served = tokio::select! {
+        served = &mut serving => Some(served),
+        () = &mut stop => None,
     };
-    tokio::select! {
-        served = &mut serving => {
-            served?;
-            Ok(Drain::Ended)
+    let mut cut = false;
+    if served.is_none() {
+        // The phase turns first, so no write is queued once the transport has been told, and the bound is counted
+        // from the stop, not from when the serving starts. A bound too long for the clock keeps the farthest
+        // deadline.
+        node.stop();
+        if let Some(deadline) = tokio::time::Instant::now().checked_add(bound) {
+            timer.as_mut().reset(deadline);
         }
-        () = bound_passed => {
-            // No count: the transport keeps none of its connections. Not for a node with no database, whose open
-            // failed: it has none to close, and its failure is reported by the open.
-            if node.has_database() {
-                tracing::warn!(
-                    "stopping: connections are still open after {bound:?}; closing the database without them"
-                );
+        tokio::select! {
+            biased;
+            ended = &mut serving => served = Some(ended),
+            () = node.quiet_for(QUIET) => {}
+            () = &mut timer => cut = true,
+        }
+        // The receiver is gone only when the serving has already ended.
+        tell.send(()).ok();
+        if served.is_none() && !cut {
+            tokio::select! {
+                ended = &mut serving => served = Some(ended),
+                () = &mut timer => cut = true,
             }
-            Ok(Drain::Cut)
         }
+    }
+    if cut {
+        // No count: the transport keeps none of its connections. Not for a node with no database, whose open
+        // failed: it has none to close, and its failure is reported by the open.
+        if node.has_database() {
+            tracing::warn!(
+                "stopping: connections are still open after {bound:?}; answering their calls and closing the database"
+            );
+        }
+        node.pass_bound();
+    }
+    // A node that never got its database (its open failed, or has not ended) has none to close, and says nothing:
+    // the lines of a stop are for a database that was served.
+    let open = node.has_database();
+    if open {
+        tracing::info!("stopping: closing the database");
+    }
+    let closed = node.close().await;
+    if cut && served.is_none() {
+        // Counted from here: the close has no bound. A call that arrives meanwhile is answered (SPEC §14).
+        if let Some(deadline) = tokio::time::Instant::now().checked_add(FLUSH_WAIT) {
+            flush.as_mut().reset(deadline);
+        }
+        tokio::select! {
+            ended = &mut serving => served = Some(ended),
+            () = &mut flush => {}
+        }
+    }
+    match (served, closed) {
+        (Some(Err(err)), closed) => {
+            if let Err(close) = closed {
+                tracing::error!("closing the database after the serving failed: {close}");
+            }
+            Err(anyhow::Error::new(err).context("serving"))
+        }
+        // Also when the bound cut the wait: the database is closed, so the stop is a clean one (SPEC §14).
+        (_, Ok(())) => {
+            if open {
+                tracing::info!("stopped");
+            }
+            Ok(())
+        }
+        (_, Err(err)) => Err(anyhow::Error::new(err).context("closing the database")),
     }
 }
 
@@ -936,16 +970,95 @@ mod tests {
         });
     }
 
+    /// A call that queued a write is not answered by the bound (SPEC §14): it is awaited, and its client reads the
+    /// service's answer for its job, here the refusal of a job that the close found queued. The server has a
+    /// runtime of its own, of one thread, which is dropped as soon as the serving returns, as the binary's is: the
+    /// answer is written before that.
+    #[test]
+    fn a_write_queued_at_the_bound_reads_the_services_answer_before_the_runtime_ends() {
+        use persia_proto::v1::persia_service_client::PersiaServiceClient;
+        use tonic::transport::Endpoint;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        block_on(async {
+            // One thread runs the database's jobs, and the held job has it: the client's write waits behind it.
+            let (db, notes) = database(&path, 1).await;
+            let node = Arc::new(Node::opening(GATE));
+            node.ready(db);
+            let (stop, stopped) = oneshot::channel::<()>();
+            let serving = Arc::clone(&node);
+            let server = std::thread::spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                let served = runtime.block_on(async move {
+                    let listener = TcpListener::from_std(listener).unwrap();
+                    let options = ServeOptions {
+                        stop_bound: Duration::from_millis(20),
+                        ..UNBOUNDED
+                    };
+                    let stop = async move {
+                        stopped.await.ok();
+                    };
+                    serve_node(serving, listener, stop, options).await
+                });
+                // What `run` does: the connections' tasks end here, whatever they still had to write.
+                drop(runtime);
+                served
+            });
+            let hold = Hold::start(&notes);
+            let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
+            let mut client = PersiaServiceClient::new(endpoint.connect().await.unwrap());
+            let commit =
+                tokio::spawn(async move { client.commit(proto::CommitRequest::default()).await });
+            // An event, not a time: the write holds its permit from before its job is queued.
+            while node.free_write_permits() == GATE {
+                tokio::task::yield_now().await;
+            }
+            for _ in 0..100 {
+                tokio::task::yield_now().await;
+            }
+
+            stop.send(()).unwrap();
+            // Once a read is refused, the bound has passed and the close has begun: it waits for the held job.
+            while node.stats(stats()).await.is_ok() {
+                tokio::task::yield_now().await;
+            }
+            assert!(!commit.is_finished(), "a write that was queued was cut");
+            let put = hold.release();
+            // The call's own answer, from the service: its commit, or the refusal of a job the close found queued.
+            match commit.await.unwrap() {
+                Ok(_) => {}
+                Err(status) => {
+                    let code = status.metadata().get(status::ERROR_CODE_KEY);
+                    assert_eq!(
+                        code.and_then(|code| code.to_str().ok()),
+                        Some("PERSIA_CLOSED"),
+                        "{status:?}"
+                    );
+                }
+            }
+            put.await.unwrap();
+            // The thread ends with its serving, which `block_on`'s limit does not see: the answer above came first.
+            server.join().unwrap().unwrap();
+        });
+    }
+
     /// One warning, and only when the bound cut the wait (SPEC §14). The line prints its bound, and each case
     /// passes a bound no other test passes, so each finds its own lines in the log the test process shares.
     #[test]
     fn the_warning_is_logged_only_when_the_bound_cut_the_wait() {
         test_log::capture();
         let dir = tempfile::tempdir().unwrap();
-        // What `accept` returns and what it logged for a stop under `bound`, with or without a silent peer.
+        // What the serving logged for a stop under `bound`, with or without a peer that never acknowledges.
         let stopped = |name: &str, bound: Duration, with_peer: bool| {
             let path = dir.path().join(name);
-            let drain = block_on(async {
+            block_on(async {
                 let node = Arc::new(Node::opening(GATE));
                 node.ready(AsyncDb::open(&path).await.unwrap());
                 let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -960,7 +1073,7 @@ mod tests {
                         stop_bound: bound,
                         ..UNBOUNDED
                     };
-                    accept(&accepting, listener, stop, options).await
+                    serve_node(accepting, listener, stop, options).await
                 });
                 let peer = if with_peer {
                     Some(silent_connection(addr).await)
@@ -968,30 +1081,26 @@ mod tests {
                     None
                 };
                 stop.send(()).unwrap();
-                let drain = serving.await.unwrap().unwrap();
-                node.close().await.unwrap();
+                serving.await.unwrap().unwrap();
+                assert!(!node.has_database(), "the serving closes the database");
                 drop(peer);
-                drain
             });
-            let warnings = test_log::lines(&format!("still open after {bound:?}"));
-            (drain, warnings)
+            test_log::lines(&format!("still open after {bound:?}"))
         };
 
-        let (drain, warnings) = stopped("cut.persia", Duration::from_nanos(1_000_033), true);
-        assert_eq!(drain, Drain::Cut);
+        let warnings = stopped("cut.persia", Duration::from_nanos(1_000_033), true);
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         let warning = warnings.first().unwrap();
         assert!(warning.contains("WARN"), "{warning}");
         assert!(
             warning.contains(
-                "stopping: connections are still open after 1.000033ms; closing the database without them"
+                "stopping: connections are still open after 1.000033ms; answering their calls and closing the database"
             ),
             "{warning}"
         );
 
         // No connection was left, so the wait ended by itself, long before this bound.
-        let (drain, warnings) = stopped("ended.persia", Duration::from_secs(86_433), false);
-        assert_eq!(drain, Drain::Ended);
+        let warnings = stopped("ended.persia", Duration::from_secs(86_433), false);
         assert_eq!(warnings, Vec::<String>::new());
     }
 

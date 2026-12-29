@@ -680,7 +680,9 @@ waits for its turn among the writes or for the next message of its `Put` stream,
 or a read that has started is never cut by it), and
 `--version`. Two health checks are answered on the same port as plain HTTP (13.0.9; SPEC §12.2 "Health"): `GET /livez`
 is 200 while the process serves, and `GET /readyz` is 200 while the server serves calls and 503 while the database
-opens, once the stop began, and after a call was answered `PERSIA_POISONED`. On SIGINT or SIGTERM (Ctrl-C on Windows) it stops, closes the database and exits with status 0. The
+opens, once the stop began, and after a call was answered `PERSIA_POISONED`. On SIGINT or SIGTERM (Ctrl-C on Windows) it stops:
+it waits for its connections for at most `--shutdown-timeout <SECONDS>` (default 5), answers the calls still open
+then with `UNAVAILABLE` and `PERSIA_CLOSED`, closes the database and exits with status 0 (SPEC §14). The
 `persia-server` in the `v0.1.0-alpha` archives is the earlier placeholder, which answers only `--version`. The
 rest of this section is the design (SPEC §12), not what runs today.
 

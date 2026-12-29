@@ -5188,8 +5188,9 @@ At the bound, or earlier once every connection has ended, the server closes the 
 refused with `PERSIA_CLOSED`, a job that is running runs to its end, and the final commit is made. The close is
 never cut and the bound does not cover it, so a write that is running at the bound holds the stop past it for as
 long as it takes, and a read that is running holds it until it stops or ends. After a close that followed the
-bound, the server serves its connections for 1 second more (a constant), or until the last of them has ended: the
-bound's answers, and the results of the writes the close waited for, are written in that time. A connection still
+bound, the server serves its connections for 1 second more (a constant), or until the last of them has ended: a
+call that reaches the service in that time is answered `PERSIA_CLOSED`, an answer that was not written yet is
+written, and a connection whose peer acknowledges the shutdown ends in order. A connection still
 open after it ends with the process, with no status, which a client's library reports in its own way (§12.2
 "Errors"). Three things the bound's answer cannot reach: a call whose response had begun, its headers sent and its
 body held by a client that reads slowly, is cut with its connection; the transport has no shutdown to send over
