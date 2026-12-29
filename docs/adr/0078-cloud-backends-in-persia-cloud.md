@@ -159,9 +159,9 @@ the "also decided" list; SPEC §10.1, §10.1.2, §10.2 and §10.3 have the rules
   need: ROADMAP 12.1.11.
 - The conformance suite of `persia-storage` (`tests/conformance/`) is included by path in `persia-cloud`'s tests,
   which works only inside the workspace; where it lives once `persia-cloud` is published is part of 12.1.13.
-- Cloud backends in the `persia` CLI and the server binary change `scripts/dist.sh` (`crypt32`, `bcrypt` and
-  `advapi32` through ring's getrandom 0.2, at least, beside the `ws2_32` the server's listener added in ROADMAP
-  13.0.4; the real set from a Windows build): decided
+- Cloud backends in the `persia` CLI and the server binary change `scripts/dist.sh` (`crypt32` at least, beside the
+  `ws2_32` the server's listener added in ROADMAP 13.0.4 and the `bcrypt` and `advapi32` its TLS added through
+  ring's random source in ROADMAP 13.0.11; the real set from a Windows build): decided
   with 12.5.4 and 13.0 (ROADMAP 12.1.14), not here.
 
 ## Alternatives considered
